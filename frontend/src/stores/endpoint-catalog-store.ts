@@ -22,6 +22,7 @@ interface EndpointCatalogState {
   endpointPaths: Record<string, EndpointPath>;
   endpointToImageCapabilities: Record<string, ImageCap[]>;
   endpointToEndImageCapable: Record<string, boolean>;
+  endpointToImageUrlSupported: Record<string, boolean>;
   endpointConstraints: Record<string, EndpointConstraints>;
   loading: boolean;
   initialized: boolean;
@@ -34,12 +35,14 @@ function deriveMaps(endpoints: EndpointDescriptor[]): {
   endpointPaths: Record<string, EndpointPath>;
   endpointToImageCapabilities: Record<string, ImageCap[]>;
   endpointToEndImageCapable: Record<string, boolean>;
+  endpointToImageUrlSupported: Record<string, boolean>;
   endpointConstraints: Record<string, EndpointConstraints>;
 } {
   const endpointToMediaType: Record<string, MediaType> = {};
   const endpointPaths: Record<string, EndpointPath> = {};
   const endpointToImageCapabilities: Record<string, ImageCap[]> = {};
   const endpointToEndImageCapable: Record<string, boolean> = {};
+  const endpointToImageUrlSupported: Record<string, boolean> = {};
   const endpointConstraints: Record<string, EndpointConstraints> = {};
   for (const e of endpoints) {
     endpointToMediaType[e.key] = e.media_type;
@@ -48,6 +51,7 @@ function deriveMaps(endpoints: EndpointDescriptor[]): {
       endpointToImageCapabilities[e.key] = e.image_capabilities;
     }
     endpointToEndImageCapable[e.key] = e.end_image_capable;
+    endpointToImageUrlSupported[e.key] = Boolean(e.image_url_input_supported);
     endpointConstraints[e.key] = {
       sizeFixed: e.size_fixed,
       durationFixed: e.duration_fixed,
@@ -61,6 +65,7 @@ function deriveMaps(endpoints: EndpointDescriptor[]): {
     endpointPaths,
     endpointToImageCapabilities,
     endpointToEndImageCapable,
+    endpointToImageUrlSupported,
     endpointConstraints,
   };
 }
@@ -71,6 +76,7 @@ export const useEndpointCatalogStore = create<EndpointCatalogState>((set, get) =
   endpointPaths: {},
   endpointToImageCapabilities: {},
   endpointToEndImageCapable: {},
+  endpointToImageUrlSupported: {},
   endpointConstraints: {},
   loading: false,
   initialized: false,
@@ -90,6 +96,7 @@ export const useEndpointCatalogStore = create<EndpointCatalogState>((set, get) =
         endpointPaths,
         endpointToImageCapabilities,
         endpointToEndImageCapable,
+        endpointToImageUrlSupported,
         endpointConstraints,
       } = deriveMaps(res.endpoints);
       set({
@@ -98,6 +105,7 @@ export const useEndpointCatalogStore = create<EndpointCatalogState>((set, get) =
         endpointPaths,
         endpointToImageCapabilities,
         endpointToEndImageCapable,
+        endpointToImageUrlSupported,
         endpointConstraints,
         loading: false,
         initialized: true,

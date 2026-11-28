@@ -14,6 +14,7 @@ from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError
 from lib.backends.backend_assembly.assembler import load_builtin_config
 from lib.backends.backend_assembly.specs import (
+    builtin_endpoint_supports_image_url,
     builtin_video_snapshot_from_view,
     get_provider_spec,
 )
@@ -41,6 +42,7 @@ from lib.custom_provider.endpoints import EndpointSpec, ProviderConnectionSnapsh
 from lib.custom_provider.model_facts import model_entry
 from lib.custom_provider.path_overrides import effective_path_overrides, endpoint_guard
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
+from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.video_request_facts import (
@@ -223,7 +225,20 @@ async def builtin_video_spec(
 ) -> BuiltinVideoSpec:
     snapshot, builtin, definition, entry = _builtin_video_snapshot(selected, submitted=submitted, bucket=bucket)
     config = await load_builtin_config(resolver, selected.provider_id, rate_limiter)
-    return BuiltinVideoSpec(snapshot, builtin.endpoint, builtin.registry_backend, config, definition, entry)
+    prefer_image_url = False
+    if builtin_endpoint_supports_image_url(selected.provider_id, "video", builtin.endpoint):
+        async with resolver._open_session() as (session, _):
+            state_row = await BuiltinProviderModelRepository(session).get(selected.provider_id, selected.model_id)
+            prefer_image_url = state_row is not None and state_row.image_input_mode == "url"
+    return BuiltinVideoSpec(
+        snapshot,
+        builtin.endpoint,
+        builtin.registry_backend,
+        config,
+        definition,
+        entry,
+        prefer_image_url=prefer_image_url,
+    )
 
 
 async def _read_bucket_or_fail(
@@ -382,6 +397,7 @@ def custom_video_spec(
         connection,
         effective_path_overrides(row.path_overrides, endpoint.requests),
         entry,
+        prefer_image_url=row.image_input_mode == "url" and endpoint.image_url_input_supported,
     )
 
 

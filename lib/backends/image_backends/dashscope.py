@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import ClassVar
 
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, aspect_size, resolution_to_short_edge
@@ -21,6 +22,7 @@ from lib.backends.dashscope_shared import (
     resolve_dashscope_api_key,
     safe_body_for_log,
 )
+from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -55,11 +57,12 @@ _DASHSCOPE_MAX_RATIO = 8.0
 _EDIT_MAX_RATIO = 4.0
 
 
-class DashScopeImageBackend:
+class DashScopeImageBackend(UrlImageInputMixin):
     """阿里百炼图像后端（同步 multimodal 端点）。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     def __init__(
         self,
@@ -123,7 +126,6 @@ class DashScopeImageBackend:
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         has_refs = bool(request.reference_images)
         size = self._resolve_size(request, has_refs)
-        content = await asyncio.to_thread(self._build_content, request, has_refs)
 
         parameters: dict = {
             "n": 1,
@@ -134,31 +136,44 @@ class DashScopeImageBackend:
         if request.seed is not None:
             parameters["seed"] = request.seed
 
-        payload = {
-            "model": self._model,
-            "input": {"messages": [{"role": "user", "content": content}]},
-            "parameters": parameters,
-        }
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if has_refs and self.image_input_uses_url("reference_images"):
+                content: list[dict] = [
+                    {"image": await url_session.issue_url(Path(ref.path))} for ref in request.reference_images
+                ]
+                content.append({"text": request.prompt})
+            else:
+                content = await asyncio.to_thread(self._build_content, request, has_refs)
 
-        logger.info(
-            "调用 %s 图片 API model=%s body=%s",
-            self.name,
-            self._model,
-            format_kwargs_for_log(safe_body_for_log(payload)),
-        )
-        async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            resp = await submit_post(
-                lambda: client.post(
-                    f"{self._base_url}{_IMAGE_ENDPOINT}",
-                    json=payload,
-                    headers=dashscope_headers(self._api_key),
-                ),
-                provider=PROVIDER_DASHSCOPE,
+            payload = {
+                "model": self._model,
+                "input": {"messages": [{"role": "user", "content": content}]},
+                "parameters": parameters,
+            }
+
+            logger.info(
+                "调用 %s 图片 API model=%s body=%s",
+                self.name,
+                self._model,
+                format_kwargs_for_log(safe_body_for_log(payload)),
             )
-            data = resp.json()
+            url_session.mark_submitting()
+            async with artifact_http_client(
+                timeout=self._http_timeout, transport_layer=self._transport_layer
+            ) as client:
+                resp = await submit_post(
+                    lambda: client.post(
+                        f"{self._base_url}{_IMAGE_ENDPOINT}",
+                        json=payload,
+                        headers=dashscope_headers(self._api_key),
+                    ),
+                    provider=PROVIDER_DASHSCOPE,
+                )
+                data = resp.json()
+            url_session.mark_submitted()
 
-        url = extract_image_url(data)
-        await download_image_to_path(url, request.output_path)
+            url = extract_image_url(data)
+            await download_image_to_path(url, request.output_path)
         logger.info("DashScope 图片生成完成: %s", request.output_path)
 
         return ImageGenerationResult(

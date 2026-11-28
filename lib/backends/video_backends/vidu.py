@@ -14,6 +14,7 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import ClassVar
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import (
@@ -31,6 +32,11 @@ from lib.backends.backend_runtime import (
     reference_audio_to_data_uri,
     should_retry_submit,
     submit_post,
+)
+from lib.backends.external_image_inputs import (
+    ExternalImageUrlSession,
+    UrlImageInputMixin,
+    external_image_url_session,
 )
 from lib.backends.input_limits import excess_image_names
 from lib.backends.providers import PROVIDER_VIDU
@@ -189,10 +195,11 @@ VIDU_Q3_AD = ViduEndpoint(
 _ENDPOINTS_WITH_ASPECT_RATIO = frozenset({"/text2video", "/reference2video"})
 
 
-class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
+class ViduVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBoundCapabilities):
     """Vidu 视频生成后端，按 request 字段分派到不同端点。"""
 
     endpoint = VIDU_Q3_TURBO
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"start_image", "end_image", "reference_images"})
 
     def __init__(
         self,
@@ -247,41 +254,48 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
         raise NotImplementedError("ViduVideoBackend 暂不支持 resume_video")
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
-        endpoint, body = await asyncio.to_thread(self._build_request, request)
-        coerced_duration = int(body["duration"])
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if self.prefer_image_url:
+                endpoint, body = await self._build_request_async(request, url_session)
+            else:
+                endpoint, body = await asyncio.to_thread(self._build_request, request)
+            coerced_duration = int(body["duration"])
 
-        async with create_vidu_client(
-            api_key=self._api_key, base_url=self._base_url, transport_layer=self._transport_layer
-        ) as client:
-            payload = await self._create_task(client, endpoint, body, request)
-            task_id = payload["task_id"]
-            if request.on_provider_resubmit_unsafe is not None:
-                request.on_provider_resubmit_unsafe()
-            credits = payload.get("credits")
-            logger.info(
-                "Vidu 视频任务已创建: endpoint=%s task_id=%s credits=%s model=%s",
-                endpoint,
-                task_id,
-                credits,
-                self._model,
-            )
+            async with create_vidu_client(
+                api_key=self._api_key, base_url=self._base_url, transport_layer=self._transport_layer
+            ) as client:
+                url_session.mark_submitting()
+                payload = await self._create_task(client, endpoint, body, request)
+                url_session.mark_submitted()
+                task_id = payload["task_id"]
+                if request.on_provider_resubmit_unsafe is not None:
+                    request.on_provider_resubmit_unsafe()
+                credits = payload.get("credits")
+                logger.info(
+                    "Vidu 视频任务已创建: endpoint=%s task_id=%s credits=%s model=%s",
+                    endpoint,
+                    task_id,
+                    credits,
+                    self._model,
+                )
 
-            final = await poll_with_retry(
-                poll_fn=recording_poll(lambda: fetch_vidu_task(client, task_id), request),
-                is_done=is_vidu_done,
-                is_failed=vidu_failure_reason,
-                max_wait=request.poll_timeout_seconds,
-                retryable_errors=VIDU_RETRYABLE_ERRORS,
-                label="Vidu",
-                on_progress=lambda v, elapsed: logger.info(
-                    "Vidu 视频生成中... state=%s elapsed=%ds", v.get("state"), int(elapsed)
-                ),
-            )
-            url = extract_vidu_url(final)
-            final_credits = final.get("credits")
-            actual_credits = final_credits if final_credits is not None else credits
+                final = await poll_with_retry(
+                    poll_fn=recording_poll(lambda: fetch_vidu_task(client, task_id), request),
+                    is_done=is_vidu_done,
+                    is_failed=vidu_failure_reason,
+                    max_wait=request.poll_timeout_seconds,
+                    retryable_errors=VIDU_RETRYABLE_ERRORS,
+                    label="Vidu",
+                    on_progress=lambda v, elapsed: logger.info(
+                        "Vidu 视频生成中... state=%s elapsed=%ds", v.get("state"), int(elapsed)
+                    ),
+                )
+                url = extract_vidu_url(final)
+                final_credits = final.get("credits")
+                actual_credits = final_credits if final_credits is not None else credits
 
-        await self._download_video(url, request.output_path)
+            await self._download_video(url, request.output_path)
+
         logger.info("Vidu 视频下载完成: %s", request.output_path)
 
         return VideoGenerationResult(
@@ -297,7 +311,32 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
             .output_audio(request.generate_audio),
         )
 
-    def _build_request(self, request: VideoGenerationRequest) -> tuple[str, dict]:
+    async def _build_request_async(
+        self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession
+    ) -> tuple[str, dict]:
+        endpoint, body, audio_files = self._build_request_skeleton(request)
+        if endpoint == "/reference2video":
+            body["images"] = [await url_session.issue_url(Path(p)) for p in _reference_images(request)]
+            if audio_files:
+                body["sounds"] = await asyncio.to_thread(
+                    lambda: [
+                        reference_audio_to_data_uri(p, model=self._model, mime_types=_REFERENCE_AUDIO_MIME_TYPES)
+                        for p in audio_files
+                    ]
+                )
+        elif endpoint == "/start-end2video":
+            assert request.start_image is not None
+            assert request.end_image is not None
+            body["images"] = [
+                await url_session.issue_url(Path(request.start_image)),
+                await url_session.issue_url(Path(request.end_image)),
+            ]
+        elif endpoint == "/img2video":
+            assert request.start_image is not None
+            body["images"] = [await url_session.issue_url(Path(request.start_image))]
+        return endpoint, body
+
+    def _build_request_skeleton(self, request: VideoGenerationRequest) -> tuple[str, dict, list[Path]]:
         endpoint = self._select_endpoint(request)
 
         profile = self.endpoint
@@ -375,6 +414,10 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
         if endpoint in _ENDPOINTS_WITH_ASPECT_RATIO and request.aspect_ratio:
             body["aspect_ratio"] = request.aspect_ratio
 
+        return endpoint, body, audio_files
+
+    def _build_request(self, request: VideoGenerationRequest) -> tuple[str, dict]:
+        endpoint, body, audio_files = self._build_request_skeleton(request)
         images = read_video_images(request, self._model)
         if endpoint == "/reference2video":
             body["images"] = [images[Path(p)].data_uri() for p in _reference_images(request)]

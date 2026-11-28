@@ -210,6 +210,8 @@ export interface NewCatalogEntry extends CatalogEntryKey {
   price?: CatalogPriceTable;
 }
 
+export type ImageInputMode = "default" | "url";
+
 export interface ProviderModelDetail {
   model: ProviderModelItem;
   multiplier: number | null;
@@ -222,12 +224,15 @@ export interface ProviderModelDetail {
   path_overrides: PathOverrides | null;
   requests: EndpointRequest[];
   endpoint_options: BuiltinEndpointOption[];
+  image_input_mode?: ImageInputMode;
+  image_url_input_supported?: boolean;
 }
 
 export interface BuiltinEndpointOption {
   key: string;
   display_name_key: string;
   display_name: string | null;
+  image_url_input_supported?: boolean;
 }
 
 export interface ProviderModelSettingsUpdate {
@@ -242,6 +247,7 @@ export interface ProviderModelSettingsUpdate {
   entry?: CatalogEntryUpdate;
   entry_binding?: string | null;
   new_entry?: NewCatalogEntry;
+  image_input_mode?: ImageInputMode | null;
 }
 
 export interface ProviderModelReferences {

@@ -908,4 +908,6 @@ MESSAGES = {
     "provider_input_image_rejected": "The provider's review rejected an input image in this request ({error_code}). You can upload the asset images involved to the provider asset library and generate again once they are available",
     "provider_input_image_rejected_at": "The provider's review rejected image {index} ({name}) ({error_code}). You can upload this image to the provider asset library from its asset card and generate again once it is available",
     "provider_input_asset_rejected_at": "The provider rejected image {index} ({name}), which was sent as an asset library asset ({error_code}). Check the asset in the provider console, or unlink it and use another image",
+    "image_input_mode_url_unsupported": "This endpoint does not support passing input images via external image URLs",
+    "image_input_mode_invalid": "Invalid image input mode ({value}); expected default or url",
 }

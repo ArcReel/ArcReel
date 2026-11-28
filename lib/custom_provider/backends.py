@@ -180,6 +180,10 @@ class CustomImageBackend:
         probe = getattr(self._delegate, "image_input_uses_url", None)
         return bool(probe(slot)) if callable(probe) else False
 
+    @property
+    def external_image_session_factory(self) -> object:
+        return getattr(self._delegate, "external_image_session_factory", None)
+
     def with_prefer_image_url(self, prefer_image_url: bool) -> CustomImageBackend:
         rebind = getattr(self._delegate, "with_prefer_image_url", None)
         if not callable(rebind):
@@ -337,6 +341,10 @@ class CustomVideoBackend:
     def image_input_uses_url(self, slot: str) -> bool:
         probe = getattr(self._delegate, "image_input_uses_url", None)
         return bool(probe(slot)) if callable(probe) else False
+
+    @property
+    def external_image_session_factory(self) -> object:
+        return getattr(self._delegate, "external_image_session_factory", None)
 
     def with_prefer_image_url(self, prefer_image_url: bool) -> CustomVideoBackend:
         rebind = getattr(self._delegate, "with_prefer_image_url", None)

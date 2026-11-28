@@ -86,6 +86,7 @@ def _validate_endpoint(value: str) -> str:
 
 EndpointType = Annotated[str, AfterValidator(_validate_endpoint)]
 DiscoveryFormatLiteral = Literal["openai", "google", "comfyui"]
+ImageInputMode = Literal["default", "url"]
 
 MaxWorkers = Annotated[int | None, Field(default=None, ge=1)]
 
@@ -162,6 +163,7 @@ class ModelInput(BaseModel):
 
     multiplier: float = Field(default=1.0, ge=0, allow_inf_nan=False)
     entry_binding: str | None = None
+    image_input_mode: ImageInputMode | None = None
 
     @field_validator("entry_binding")
     @classmethod
@@ -212,6 +214,7 @@ class ModelInput(BaseModel):
             ):
                 overrides = {k: v for k, v in overrides.items() if k != "durations"}
             d["capability_overrides"] = overrides or None
+        d["image_input_mode"] = "url" if self.image_input_mode == "url" else None
         return d
 
 
@@ -283,6 +286,8 @@ class ModelResponse(BaseModel):
     entry_binding: str | None = None
     matched_entry: dict[str, object] | None = None
     qualities: list[str] = []
+    image_input_mode: ImageInputMode = "default"
+    image_url_input_supported: bool = False
 
 
 class ProviderResponse(BaseModel):
@@ -329,6 +334,7 @@ class EndpointDescriptor(BaseModel):
     request_path_template: str
     image_capabilities: list[str] | None = None
     end_image_capable: bool = False
+    image_url_input_supported: bool = False
     size_fixed: bool = False
     duration_fixed: bool = False
     duration_frame_rate_missing: bool = False
@@ -473,6 +479,12 @@ def _model_to_response(
             if endpoint_spec is not None and endpoint_spec.media_type == "image"
             else []
         ),
+        image_input_mode=(
+            "url"
+            if (m.image_input_mode == "url" and endpoint_spec is not None and endpoint_spec.image_url_input_supported)
+            else "default"
+        ),
+        image_url_input_supported=bool(endpoint_spec is not None and endpoint_spec.image_url_input_supported),
     )
 
 
@@ -805,6 +817,36 @@ def _drop_rebound_path_overrides(m: ModelInput, stored: CustomProviderModel | No
     return m.model_copy(update={"path_overrides": kept or None})
 
 
+def _drop_rebound_image_input_mode(
+    m: ModelInput,
+    stored: CustomProviderModel | None,
+    spec: EndpointSpec,
+    *,
+    explicit: bool = False,
+) -> ModelInput:
+    """更换到不支持外部图片 URL 的调用端点时，若调用方未显式要求开启 URL 传图则自动回到默认。"""
+    if (
+        explicit
+        or stored is None
+        or stored.endpoint == m.endpoint
+        or m.image_input_mode != "url"
+        or spec.image_url_input_supported
+    ):
+        return m
+    return m.model_copy(update={"image_input_mode": None})
+
+
+def _check_model_image_input_mode(
+    models: list[ModelInput],
+    specs: Mapping[str, EndpointSpec],
+    _t: Callable[..., str],
+) -> None:
+    """校验模型级图片传入方式：不支持外部图片 URL 的调用端点禁止设为 ``"url"``。"""
+    for m in models:
+        if m.image_input_mode == "url" and not specs[m.endpoint].image_url_input_supported:
+            raise HTTPException(status_code=422, detail=_t("image_input_mode_url_unsupported"))
+
+
 def _check_protocol_constraints(
     models: list[ModelInput],
     discovery_format: str,
@@ -924,6 +966,7 @@ CUSTOM_MODEL_SETTING_FIELDS = frozenset(
         "path_overrides",
         "multiplier",
         "entry_binding",
+        "image_input_mode",
     }
 )
 
@@ -940,6 +983,7 @@ def _row_to_input(row: CustomProviderModel, changes: Mapping[str, object] | None
         "path_overrides": row.path_overrides,
         "multiplier": row.multiplier,
         "entry_binding": row.entry_binding,
+        "image_input_mode": row.image_input_mode,
     }
     data.update(changes or {})
     return ModelInput.model_validate(data)
@@ -1006,11 +1050,13 @@ async def update_custom_model(
 
     specs = await _resolve_model_endpoint_specs(session, [target], _t)
     target = _drop_rebound_path_overrides(target, row)
+    target = _drop_rebound_image_input_mode(target, row, specs[target.endpoint], explicit="image_input_mode" in patch)
     _check_protocol_constraints([target], provider.discovery_format, specs, _t)
     _check_model_capability_overrides(
         [target], _t, specs, {target.model_id: row}, pending, explicit="capability_overrides" in patch
     )
     _check_model_path_overrides([target], specs, _t)
+    _check_model_image_input_mode([target], specs, _t)
     if target.is_default:
         default_rows = [r for r in others if r.is_default]
         default_specs = await _read_endpoint_specs(session, default_rows)
@@ -1154,6 +1200,8 @@ class CustomModelSettings:
     path_overrides: dict[str, str] | None
     requests: list[EndpointRequestDescriptor]
     capabilities: CapabilityView | None
+    image_input_mode: ImageInputMode = "default"
+    image_url_input_supported: bool = False
 
 
 async def custom_model_settings(session: AsyncSession, row: CustomProviderModel) -> CustomModelSettings:
@@ -1162,6 +1210,7 @@ async def custom_model_settings(session: AsyncSession, row: CustomProviderModel)
     spec = specs.get(row.endpoint)
     if spec is None:
         return CustomModelSettings(row.endpoint, row.resolution, None, [], None)
+    image_url_supported = spec.image_url_input_supported
     return CustomModelSettings(
         endpoint=row.endpoint,
         resolution=row.resolution,
@@ -1179,6 +1228,8 @@ async def custom_model_settings(session: AsyncSession, row: CustomProviderModel)
             ),
             entry_binding=row.entry_binding,
         ),
+        image_input_mode="url" if (row.image_input_mode == "url" and image_url_supported) else "default",
+        image_url_input_supported=image_url_supported,
     )
 
 
@@ -1253,6 +1304,7 @@ async def create_provider(
         _check_protocol_constraints(body.models, body.discovery_format, specs, _t)
         _check_model_capability_overrides(body.models, _t, specs)
         _check_model_path_overrides(body.models, specs, _t)
+        _check_model_image_input_mode(body.models, specs, _t)
     repo = CustomProviderRepository(session)
     model_dicts = [m.to_db_dict(specs[m.endpoint]) for m in body.models] if body.models else None
     provider = await repo.create_provider(
@@ -1355,10 +1407,18 @@ async def full_update_provider(
         _check_duplicate_model_ids(body.models, _t)
         specs = await _resolve_model_endpoint_specs(session, body.models, _t)
         _check_unique_defaults(body.models, specs, _t)
-        models = [_drop_rebound_path_overrides(m, stored_models.get(m.model_id)) for m in body.models]
+        models = [
+            _drop_rebound_image_input_mode(
+                _drop_rebound_path_overrides(m, stored_models.get(m.model_id)),
+                stored_models.get(m.model_id),
+                specs[m.endpoint],
+            )
+            for m in body.models
+        ]
         _check_protocol_constraints(models, provider.discovery_format, specs, _t)
         _check_model_capability_overrides(models, _t, specs, stored_models)
         _check_model_path_overrides(models, specs, _t)
+        _check_model_image_input_mode(models, specs, _t)
     kwargs: dict = {
         "display_name": body.display_name,
         "base_url": body.base_url,

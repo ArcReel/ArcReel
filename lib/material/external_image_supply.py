@@ -1310,7 +1310,7 @@ class _DeclarativeExternalImageSupplyAdapter:
 
 
 def _register_declarative_supply_adapter() -> None:
-    from lib.custom_provider.declarative_image_inputs import install_external_image_supply_adapter
+    from lib.backends.external_image_inputs import install_external_image_supply_adapter
 
     install_external_image_supply_adapter(_DeclarativeExternalImageSupplyAdapter())
 

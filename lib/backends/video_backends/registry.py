@@ -124,3 +124,19 @@ def metered_usage_for_model(
     if not isinstance(usage, Usage):
         raise ValueError(f"video backend {name!r} metered_usage returned {type(usage).__name__}")
     return usage
+
+
+def url_image_slots_of(backend_class: object) -> frozenset[str]:
+    """视频调用通道类显式声明的外部图片 URL 支持槽位集合；未声明时抛 ``ValueError``。"""
+    declared = getattr(backend_class, "URL_IMAGE_SLOTS", None)
+    if not isinstance(declared, frozenset):
+        raise ValueError(f"video backend {backend_class!r} does not declare URL_IMAGE_SLOTS")
+    return declared
+
+
+def channel_url_image_slots(name: str) -> frozenset[str]:
+    """读某个内置视频调用通道声明支持外部图片 URL 的槽位集合，不构造实例。"""
+    factory = _BACKEND_FACTORIES.get(name)
+    if factory is None:
+        raise ValueError(f"Unknown video backend: {name}")
+    return url_image_slots_of(factory)

@@ -39,3 +39,4 @@ class BuiltinProviderModelState(TimestampMixin, Base):
     entry_binding: Mapped[str | None] = mapped_column(String(255), nullable=True)
     capability_overrides: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
     endpoint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    image_input_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)

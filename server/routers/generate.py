@@ -28,6 +28,7 @@ from lib.config.resolver import (
     ConfigResolver,
     ImageBucketCapabilityError,
     NoAvailableProviderError,
+    VideoGenerationType,
     video_bucket_for_generation_mode,
 )
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
@@ -294,6 +295,12 @@ async def generate_video(
             duration = project.get("default_duration")
         if (failure := end_frame_duration_failure(facts, duration)) is not None:
             raise UnprocessableError(failure.code, **failure.parameters())
+    await _require_video_external_image_supply_if_needed(
+        project,
+        _video_bucket,
+        has_start_image=True,
+        has_end_image=bool(item.get("end_frame_image")),
+    )
 
     extra_payload: dict[str, object] = {
         "seed": req.seed,
@@ -881,6 +888,35 @@ async def generate_product(
     )
 
 
+async def _require_video_external_image_supply_if_needed(
+    project: dict,
+    bucket: VideoGenerationType,
+    *,
+    has_start_image: bool,
+    has_end_image: bool,
+) -> None:
+    """仅当本次视频请求实际存在需要外部图片 URL 的槽位时校验外部图片 URL 供给是否就绪。"""
+    from lib.db import async_session_factory
+    from lib.material.external_image_supply import ensure_external_image_supply_ready
+    from lib.video_runtime.assembly import video_spec_uses_image_url
+    from lib.video_runtime.resolution import VideoRuntime
+
+    slots = []
+    if has_start_image:
+        slots.append("start_image")
+    if has_end_image:
+        slots.append("end_image")
+    if not slots:
+        return
+    try:
+        target = await VideoRuntime(ConfigResolver(async_session_factory)).bucket(project, bucket)
+    except Exception:
+        return
+    if any(video_spec_uses_image_url(target.spec, slot) for slot in slots):
+        async with async_session_factory() as session:
+            await ensure_external_image_supply_ready(session)
+
+
 async def _require_i2i_image_provider_configured(project: dict) -> str:
     """项目 i2i 槽解析不出可用供应商时直接 400，不创建任务。
 
@@ -889,16 +925,26 @@ async def _require_i2i_image_provider_configured(project: dict) -> str:
     返回解析出的 provider_id，入队时直接复用（限流池路由按 i2i 槽精确记账）。
     """
     from lib.db import async_session_factory
+    from lib.material.external_image_supply import ensure_external_image_supply_ready
+    from lib.video_runtime.image_assembly import image_spec_uses_image_url
     from lib.video_runtime.image_resolution import ImageRuntime
 
+    runtime = ImageRuntime(ConfigResolver(async_session_factory))
     try:
-        snapshot = await ImageRuntime(ConfigResolver(async_session_factory)).read_bucket(project, "i2i")
+        snapshot = await runtime.read_bucket(project, "i2i")
     except ImageBucketCapabilityError as exc:
         raise BadRequestError(exc.code, **exc.params) from exc
     except ModelNotInCatalogError:
         raise
     except ValueError as exc:
         raise BadRequestError("image_edit_i2i_unavailable") from exc
+    try:
+        target = await runtime.resolve(project, None, bucket="i2i")
+    except Exception:
+        target = None
+    if target is not None and image_spec_uses_image_url(target.spec, "reference_images"):
+        async with async_session_factory() as session:
+            await ensure_external_image_supply_ready(session)
     return snapshot.provider_id
 
 
