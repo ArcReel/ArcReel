@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import ClassVar
 
 from lib.backends.backend_runtime import read_reference_images
+from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.grok_shared import create_grok_client, grok_should_retry
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -53,11 +55,12 @@ def _validate_aspect_ratio(aspect_ratio: str) -> str:
     return aspect_ratio
 
 
-class GrokImageBackend:
+class GrokImageBackend(UrlImageInputMixin):
     """xAI Grok (Aurora) 图片生成后端，支持 T2I 和 I2I。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _MAX_REFERENCE_IMAGES
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     CHANNEL_DEFAULT_QUALITY: ClassVar[dict[bool, str]] = {False: "low", True: "medium"}
 
@@ -108,24 +111,32 @@ class GrokImageBackend:
             generate_kwargs["resolution"] = request.image_size.lower()
 
         reference_count = 0
-        if request.reference_images:
-            data_uris = await asyncio.to_thread(
-                lambda: [
-                    image.data_uri()
-                    for image in read_reference_images((ref.path for ref in request.reference_images), self.model)
-                ]
-            )
-            generate_kwargs["image_urls"] = data_uris
-            reference_count = len(data_uris)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if request.reference_images:
+                if self.image_input_uses_url("reference_images"):
+                    image_values = [await url_session.issue_url(Path(ref.path)) for ref in request.reference_images]
+                else:
+                    image_values = await asyncio.to_thread(
+                        lambda: [
+                            image.data_uri()
+                            for image in read_reference_images(
+                                (ref.path for ref in request.reference_images), self.model
+                            )
+                        ]
+                    )
+                generate_kwargs["image_urls"] = image_values
+                reference_count = len(image_values)
 
-        logger.info("Grok 图片生成开始: model=%s", self._model)
-        logger.info("调用 %s 图片 SDK kwargs=%s", self.name, format_kwargs_for_log(generate_kwargs))
-        response = await self._client.image.sample(**generate_kwargs)
+            logger.info("Grok 图片生成开始: model=%s", self._model)
+            logger.info("调用 %s 图片 SDK kwargs=%s", self.name, format_kwargs_for_log(generate_kwargs))
+            url_session.mark_submitting()
+            response = await self._client.image.sample(**generate_kwargs)
+            url_session.mark_submitted()
 
-        if not response.respect_moderation:
-            raise RuntimeError("Grok 图片生成被内容审核拒绝")
+            if not response.respect_moderation:
+                raise RuntimeError("Grok 图片生成被内容审核拒绝")
 
-        await download_image_to_path(response.url, request.output_path)
+            await download_image_to_path(response.url, request.output_path)
 
         logger.info("Grok 图片下载完成: %s", request.output_path)
 

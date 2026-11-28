@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import CatalogEntry
 from lib.backends.backend_assembly.assembler import load_builtin_config
-from lib.backends.backend_assembly.specs import get_provider_spec
+from lib.backends.backend_assembly.specs import builtin_endpoint_supports_image_url, get_provider_spec
 from lib.backends.builtin_endpoints import get_provider_endpoints
 from lib.backends.image_capabilities import builtin_image_snapshot_from_view
 from lib.capabilities.kernel import CapabilitySnapshot, bucket_fit
@@ -25,6 +25,7 @@ from lib.custom_provider.endpoints import EndpointSpec, ProviderConnectionSnapsh
 from lib.custom_provider.model_facts import model_entry
 from lib.custom_provider.path_overrides import effective_path_overrides
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
+from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.video_runtime.image_assembly import BuiltinImageSpec, CustomImageSpec, ImageAssemblySpec
@@ -125,12 +126,18 @@ async def builtin_image_spec(
 ) -> BuiltinImageSpec:
     snapshot, builtin, api_model_name = _builtin_image_snapshot(selected)
     config = await load_builtin_config(resolver, selected.provider_id, rate_limiter)
+    prefer_image_url = False
+    if builtin_endpoint_supports_image_url(selected.provider_id, "image", builtin.endpoint):
+        async with resolver._open_session() as (session, _):
+            state_row = await BuiltinProviderModelRepository(session).get(selected.provider_id, selected.model_id)
+            prefer_image_url = state_row is not None and state_row.image_input_mode == "url"
     return BuiltinImageSpec(
         snapshot,
         builtin.endpoint,
         builtin.registry_backend,
         config,
         api_model_name=api_model_name,
+        prefer_image_url=prefer_image_url,
     )
 
 
@@ -159,6 +166,7 @@ def custom_image_spec(
         endpoint.build_backend,
         connection,
         effective_path_overrides(row.path_overrides, endpoint.requests),
+        prefer_image_url=row.image_input_mode == "url" and endpoint.image_url_input_supported,
     )
 
 

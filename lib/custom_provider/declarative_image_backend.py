@@ -164,6 +164,10 @@ class DeclarativeImageBackend:
         self._definition = definition
         self._provider = provider
 
+    @property
+    def external_image_session_factory(self) -> async_sessionmaker[AsyncSession] | None:
+        return self._external_image_session_factory
+
     def with_prefer_image_url(self, prefer_image_url: bool) -> DeclarativeImageBackend:
         """返回应用了模型级图片 URL 偏好的新实例（供 ``#4215`` 注入供应商模型偏好）。"""
         return DeclarativeImageBackend(
@@ -211,6 +215,7 @@ class DeclarativeImageBackend:
             },
             {"reference_images": [Path(ref.path) for ref in references]},
             require_declared_inputs=True,
+            task_id=request.task_id,
         )
         call = JobCall(
             poll_timeout_seconds=IMAGE_POLL_TIMEOUT_SECONDS,

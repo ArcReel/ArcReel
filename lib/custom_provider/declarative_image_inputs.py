@@ -17,12 +17,10 @@ import asyncio
 import logging
 import mimetypes
 import uuid
-from collections.abc import Generator, Mapping, Sequence
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -35,99 +33,39 @@ from arcreel_market_core.endpoint_definition import (
 )
 from arcreel_market_core.video_backend_contract import VideoCapabilityError
 from lib.backends.backend_runtime import read_reference_images, read_video_image_slots
+from lib.backends.external_image_inputs import (
+    ExternalImageHolderKind as ExternalImageHolderKind,
+)
+from lib.backends.external_image_inputs import (
+    ExternalImageLeaseContext as ExternalImageLeaseContext,
+)
+from lib.backends.external_image_inputs import (
+    ExternalImageLeaseOutcome as ExternalImageLeaseOutcome,
+)
+from lib.backends.external_image_inputs import (
+    ExternalImageSupplyAdapter as ExternalImageSupplyAdapter,
+)
+from lib.backends.external_image_inputs import (
+    active_external_image_lease_context as active_external_image_lease_context,
+)
+from lib.backends.external_image_inputs import (
+    default_external_image_session_factory as _default_session_factory,
+)
+from lib.backends.external_image_inputs import (
+    external_image_lease_context as external_image_lease_context,
+)
+from lib.backends.external_image_inputs import (
+    finalize_external_image_leases,
+)
+from lib.backends.external_image_inputs import (
+    install_external_image_supply_adapter as install_external_image_supply_adapter,
+)
+from lib.backends.external_image_inputs import (
+    require_external_image_supply_adapter as _require_supply_adapter,
+)
 from lib.backends.image_errors import ImageCapabilityError
-from lib.infra.async_thread import run_noninterruptible_async
 
 logger = logging.getLogger(__name__)
-
-ExternalImageHolderKind = Literal["ingest", "task", "trial_run"]
-ExternalImageLeaseOutcome = Literal["rejected", "settled", "ambiguous"]
-
-
-class ExternalImageSupplyAdapter(Protocol):
-    """外部图片 URL 供给边界适配器，由 ``lib.material.external_image_supply`` 登记实现。"""
-
-    async def ensure_ready(self, session_factory: async_sessionmaker[AsyncSession]) -> None: ...
-
-    async def issue_url_for_path(
-        self,
-        session_factory: async_sessionmaker[AsyncSession],
-        *,
-        path: Path,
-        holder_kind: ExternalImageHolderKind,
-        holder_id: str,
-        data_root: Path | None,
-    ) -> tuple[str, str]:
-        """为图片路径签发外部 URL，返回 ``(url, lease_id)``；远端正式对象直签做到 ``GET=0, PUT=0``。"""
-        ...
-
-    async def mark_outcome(
-        self,
-        session_factory: async_sessionmaker[AsyncSession],
-        *,
-        lease_ids: Sequence[str],
-        outcome: ExternalImageLeaseOutcome,
-    ) -> None: ...
-
-
-_supply_adapter: ExternalImageSupplyAdapter | None = None
-
-
-def install_external_image_supply_adapter(adapter: ExternalImageSupplyAdapter) -> None:
-    """登记外部图片 URL 供给适配器（由 ``lib.material.external_image_supply`` 模块加载时调用）。"""
-    global _supply_adapter
-    _supply_adapter = adapter
-
-
-def _require_supply_adapter() -> ExternalImageSupplyAdapter:
-    if _supply_adapter is None:
-        raise RuntimeError(
-            "external image supply adapter not installed: lib.material.external_image_supply was never imported"
-        )
-    return _supply_adapter
-
-
-@dataclass(frozen=True)
-class ExternalImageLeaseContext:
-    """外部图片 URL 租约的调用上下文（如试跑 ``trial_run:<id>``）。"""
-
-    holder_kind: ExternalImageHolderKind
-    holder_id: str
-    session_factory: async_sessionmaker[AsyncSession] | None = None
-    data_root: Path | None = None
-
-
-_EXTERNAL_IMAGE_LEASE_CONTEXT: ContextVar[ExternalImageLeaseContext | None] = ContextVar(
-    "declarative_external_image_lease_context",
-    default=None,
-)
-
-
-@contextmanager
-def external_image_lease_context(
-    *,
-    holder_kind: ExternalImageHolderKind,
-    holder_id: str,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
-    data_root: Path | None = None,
-) -> Generator[None]:
-    """在当前异步上下文绑定外部图片 URL 租约持有方（试跑入口用 ``trial_run:<run_id>``）。"""
-    token = _EXTERNAL_IMAGE_LEASE_CONTEXT.set(
-        ExternalImageLeaseContext(
-            holder_kind=holder_kind,
-            holder_id=holder_id,
-            session_factory=session_factory,
-            data_root=data_root,
-        )
-    )
-    try:
-        yield
-    finally:
-        _EXTERNAL_IMAGE_LEASE_CONTEXT.reset(token)
-
-
-def active_external_image_lease_context() -> ExternalImageLeaseContext | None:
-    return _EXTERNAL_IMAGE_LEASE_CONTEXT.get()
 
 
 @dataclass(frozen=True)
@@ -157,10 +95,9 @@ def definition_image_slot_uses_url(
     )
 
 
-def _default_session_factory() -> async_sessionmaker[AsyncSession]:
-    from lib.db import async_session_factory
-
-    return async_session_factory
+def definition_supports_image_url(definition: Mapping[str, Any]) -> bool:
+    """该声明式定义是否至少有一个图片槽位支持以 URL 方式传入（本身为 ``url`` 或可由偏好切为 ``url``）。"""
+    return any(definition_image_slot_uses_url(definition, slot, prefer_image_url=True) for slot in IMAGE_INPUT_SOURCES)
 
 
 def _audio_assets(paths: list[Path]) -> list[AssetData] | None:
@@ -379,20 +316,8 @@ async def finalize_declarative_leases(
     prepared: PreparedDeclarativeInputs, *, outcome: ExternalImageLeaseOutcome
 ) -> None:
     """推进本次声明式调用签发的外部取图租约终态；清理记录失败不掩盖主流程结果。"""
-    if not prepared.lease_ids or prepared.session_factory is None or _supply_adapter is None:
-        return
-    try:
-        await run_noninterruptible_async(
-            _supply_adapter.mark_outcome(
-                prepared.session_factory,
-                lease_ids=prepared.lease_ids,
-                outcome=outcome,
-            )
-        )
-    except Exception:
-        logger.warning(
-            "更新声明式外部取图租约终态失败 outcome=%s lease_count=%d",
-            outcome,
-            len(prepared.lease_ids),
-            exc_info=True,
-        )
+    await finalize_external_image_leases(
+        prepared.lease_ids,
+        session_factory=prepared.session_factory,
+        outcome=outcome,
+    )

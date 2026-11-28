@@ -750,6 +750,22 @@ class MediaGenerator:
             snapshot=self._image_snapshot,
         )
 
+        from lib.references.reference_compression import ReferenceSpec, RefRole
+
+        image_backend = self._image_backend
+        uses_url_fn = getattr(image_backend, "image_input_uses_url", None)
+        refs_use_url = bool(uses_url_fn("reference_images")) if callable(uses_url_fn) else False
+        specs = [ReferenceSpec(source=Path(r.path), role=RefRole.ARRAY, external_url=refs_use_url) for r in ref_images]
+        if any(spec.external_url for spec in specs):
+            import importlib
+
+            importlib.import_module("lib.material.external_image_supply")
+            from lib.backends.external_image_inputs import ensure_external_image_supply_ready_for_context
+
+            await ensure_external_image_supply_ready_for_context(
+                session_factory=getattr(image_backend, "external_image_session_factory", None)
+            )
+
         async with _remove_staged_output_on_error(staged_output_path):
             async with self.ledger.record(
                 project_name=self.project_name,
@@ -772,15 +788,6 @@ class MediaGenerator:
                     ]
                 ),
             ) as call:
-                from lib.references.reference_compression import ReferenceSpec, RefRole
-
-                image_backend = self._image_backend
-                uses_url_fn = getattr(image_backend, "image_input_uses_url", None)
-                refs_use_url = bool(uses_url_fn("reference_images")) if callable(uses_url_fn) else False
-                specs = [
-                    ReferenceSpec(source=Path(r.path), role=RefRole.ARRAY, external_url=refs_use_url)
-                    for r in ref_images
-                ]
 
                 def _call_image(compressed: "list[CompressedRef]"):
                     return image_backend.generate(
@@ -792,6 +799,7 @@ class MediaGenerator:
                             image_size=image_size,
                             quality=quality,
                             project_name=self.project_name,
+                            task_id=task_id,
                         )
                     )
 
@@ -1114,6 +1122,15 @@ class MediaGenerator:
             reference_audio_files=reference_audio_files,
             reference_audio_total_seconds=reference_audio_total_seconds,
         )
+        if any(spec.external_url for spec in slot_plan.specs):
+            import importlib
+
+            importlib.import_module("lib.material.external_image_supply")
+            from lib.backends.external_image_inputs import ensure_external_image_supply_ready_for_context
+
+            await ensure_external_image_supply_ready_for_context(
+                session_factory=getattr(self._video_backend, "external_image_session_factory", None)
+            )
         request_aspect_ratio = resolve_first_frame_aspect_ratio(
             caps=video_caps,
             aspect_ratio=aspect_ratio,
