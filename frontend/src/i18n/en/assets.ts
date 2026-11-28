@@ -347,7 +347,7 @@ export default {
   "provider_asset_upload_version": "Current version: v{{version}}",
   "provider_asset_upload_no_image": "This image has no version to upload yet. Generate or upload an image first.",
   "provider_asset_upload_no_account": "No asset library accounts yet. Add one under Provider asset library in Settings, then upload.",
-  "provider_asset_upload_no_storage": "Uploading goes through your own object storage. Configure object storage under Media storage in Settings, then upload.",
+  "provider_asset_upload_no_storage": "Uploading requires an externally fetchable image URL. Configure object storage or an instance public URL under Media storage in Settings, then upload.",
   "provider_asset_upload_action_volcengine": "Upload to Volcengine asset library",
   "provider_asset_upload_action_byteplus": "Upload to BytePlus asset library",
   "provider_asset_not_linked": "Not linked",

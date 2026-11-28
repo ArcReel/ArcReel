@@ -46,7 +46,25 @@ _SINGLE_QUOTED_SECRET_RE = re.compile(
 )
 _INLINE_SECRET_RE = re.compile(rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*[=:]\s*)" r"(?!['\"])([^\s,;&]+)")
 _SIGNED_QUERY_RE = re.compile(
-    r"(?i)([?&](?:x-amz-signature|x-goog-signature|signature|sig|access_token|auth_token|token|api_key|key|password)=)([^&#\s]*)"
+    r"(?i)([?&](?:"
+    r"x-amz-signature|x-amz-credential|x-amz-security-token|"
+    r"x-tos-signature|x-tos-credential|x-tos-security-token|"
+    r"x-goog-signature|x-goog-credential|"
+    r"awsaccesskeyid|ossaccesskeyid|security-token|"
+    r"q-signature|q-ak|q-sign-algorithm|q-key-time|"
+    r"signature|sig|access_token|auth_token|token|api_key|key|password"
+    r")=)([^&#\s\"'<>]*)"
+)
+_PUBLIC_RELAY_URL_QUERY_RE = re.compile(
+    r"(/api/v1/external-image-relay/[^\s?#\"'<>]+)\?[^\s#\"'<>]*",
+    re.IGNORECASE,
+)
+_PRESIGNED_URL_QUERY_RE = re.compile(
+    r"(https?://[^\s?#\"'<>]+)\?([^\s#\"'<>]*(?:"
+    r"x-amz-signature|x-amz-credential|x-tos-signature|x-goog-signature|"
+    r"ossaccesskeyid|awsaccesskeyid|q-signature"
+    r")=[^\s#\"'<>]*)",
+    re.IGNORECASE,
 )
 _URL_PASSWORD_RE = re.compile(r"(?i)([a-z][a-z0-9+.-]*://[^/@\s:]*:)([^@/\s]+)(@)")
 _API_KEY_VALUE_RE = re.compile(r"(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{8,}")
@@ -85,6 +103,13 @@ def _is_token_count(key: str | None, value: object) -> bool:
     return len(segments) < 2 or segments[-2].lower() not in _CREDENTIAL_TOKEN_QUALIFIERS
 
 
+def redact_url_credentials(value: str) -> str:
+    """剥离公网单文件回源 URL 与对象存储预签名 URL 中的查询串凭证。"""
+    cleaned = _PUBLIC_RELAY_URL_QUERY_RE.sub(r"\1?<redacted>", value)
+    cleaned = _PRESIGNED_URL_QUERY_RE.sub(r"\1?<redacted>", cleaned)
+    return _SIGNED_QUERY_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", cleaned)
+
+
 def redact_diagnostic_text(value: object) -> str:
     """完整保留诊断文本，只遮蔽可直接用于认证或签名的值。"""
     try:
@@ -102,7 +127,7 @@ def redact_diagnostic_text(value: object) -> str:
     rendered = _PROSE_CREDENTIAL_RE.sub(
         lambda match: f"{match.group(1)}{match.group(2)}{_MASKED}{match.group(2)}", rendered
     )
-    rendered = _SIGNED_QUERY_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", rendered)
+    rendered = redact_url_credentials(rendered)
     rendered = _URL_PASSWORD_RE.sub(lambda match: f"{match.group(1)}{_MASKED}{match.group(3)}", rendered)
     return _API_KEY_VALUE_RE.sub(_MASKED, rendered)
 
@@ -181,7 +206,7 @@ def _to_safe(obj: Any, key_hint: str | None = None) -> Any:
         data_uri = re.match(r"^data:([^;,]+);base64,(.*)$", obj, re.DOTALL)
         if data_uri:
             return f"<data-uri:mime={data_uri.group(1)},chars={len(data_uri.group(2))}>"
-        return _truncate_str(obj)
+        return _truncate_str(redact_url_credentials(obj))
 
     if isinstance(obj, bytes | bytearray):
         return f"<bytes:{len(obj)}>"

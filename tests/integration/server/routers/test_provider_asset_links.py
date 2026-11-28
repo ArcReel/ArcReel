@@ -432,9 +432,6 @@ async def test_relay_read_of_a_remote_version_is_not_evicted_between_fetch_and_r
         await session.commit()
     _upload_sheet(api, solid_png_bytes((90, 30, 60), size=(400, 400)))
 
-    async def _unavailable(*_args: Any, **_kwargs: Any) -> bool:
-        return False
-
     fetch = ingest.ensure_content_version_file
     cleanups: list[Any] = []
 
@@ -443,7 +440,12 @@ async def test_relay_read_of_a_remote_version_is_not_evicted_between_fetch_and_r
         cleanups.append(await cleanup_work_cache(project.projects_dir, min_idle=timedelta(0), session_factory=sessions))
         return path
 
-    monkeypatch.setattr(ingest, "add_reference", _unavailable)
+    from lib.material import external_image_supply
+
+    async def _no_formal_ref(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(external_image_supply, "_try_issue_formal_object", _no_formal_ref)
     monkeypatch.setattr(ingest, "ensure_content_version_file", _fetch_then_cleanup)
     job = _start_upload(api, account_id)
     await _run(sessions, ControlPlane(), utc_now())
@@ -857,7 +859,9 @@ async def test_connection_disposal_waits_for_relay_upload_and_clears_its_records
             return result
 
     use_object_storage_sdk(monkeypatch, lambda config: PausedS3(bucket))
-    shared_lock = ingest.connection_change_lock()
+    from lib.material.formal_objects import connection_change_lock
+
+    shared_lock = connection_change_lock()
 
     acquire = shared_lock.acquire
 

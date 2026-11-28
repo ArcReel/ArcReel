@@ -12,6 +12,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from lib.material.external_image_supply import sweep_external_image_leases
 from lib.material.formal_objects import recover_formal_commits, retain_formal_objects, sweep_formal_objects
 from lib.material.global_library import cleanup_global_work_files
 from lib.material.work_files import DEFAULT_MIN_IDLE, cleanup_work_cache
@@ -47,6 +48,10 @@ class MaterialMaintenance:
                 await sweep_formal_objects(self._session_factory)
             except Exception:
                 logger.warning("重试删除正式素材对象失败，等下一轮", exc_info=True)
+            try:
+                await sweep_external_image_leases(self._session_factory, data_root=self._data_root)
+            except Exception:
+                logger.warning("清理外部取图租约失败，等下一轮", exc_info=True)
             if time.monotonic() - last_cleanup >= CACHE_CLEANUP_INTERVAL.total_seconds():
                 last_cleanup = time.monotonic()
                 try:

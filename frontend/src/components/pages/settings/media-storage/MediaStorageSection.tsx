@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { ObjectStorageBlock } from "./ObjectStorageBlock";
+import { PublicBaseUrlBlock } from "./PublicBaseUrlBlock";
 
 export function MediaStorageSection() {
   const { t } = useTranslation("dashboard");
@@ -12,6 +13,7 @@ export function MediaStorageSection() {
       </div>
 
       <ObjectStorageBlock />
+      <PublicBaseUrlBlock />
     </div>
   );
 }

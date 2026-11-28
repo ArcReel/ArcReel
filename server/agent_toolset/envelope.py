@@ -13,9 +13,22 @@ import json
 from dataclasses import asdict, dataclass, is_dataclass
 from typing import Any
 
+from lib.infra.logging_utils import redact_url_credentials
 from lib.project.project_migration_failure import MIGRATION_FAILURE_CODE
 from server.agent_toolset.declaration import AgentToolDeclaration, ToolDeclaration, ToolImage
 from server.tool_runtime import ToolOutcome, ToolProblem
+
+
+def _redact_urls_deep(value: Any) -> Any:
+    """确保 Agent 工具输出（结构化与文本）绝不泄露预签名查询串或公网回源 token。"""
+    if isinstance(value, str):
+        return redact_url_credentials(value)
+    if isinstance(value, dict):
+        return {k: _redact_urls_deep(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_urls_deep(item) for item in value]
+    return value
+
 
 _PROBLEM_SUMMARIES: dict[str, str] = {
     MIGRATION_FAILURE_CODE: (
@@ -69,6 +82,9 @@ def encode_outcome(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any])
         is_error = scoped.is_error(value) if scoped is not None and scoped.is_error is not None else False
         if scoped is not None and scoped.images is not None:
             images = tuple(scoped.images(value))
+    structured = _redact_urls_deep(structured)
+    if summary is not None:
+        summary = redact_url_credentials(summary)
     encoded = json.dumps(structured, ensure_ascii=False)
     return ToolEnvelope(
         structured=structured,

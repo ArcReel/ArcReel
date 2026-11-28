@@ -107,6 +107,7 @@ const RECORDINGS: Recording[] = [
   },
   { file: "market-submissions", method: "GET", path: "/api/v1/market/submissions" },
   { file: "object-storage-connection", method: "GET", path: "/api/v1/object-storage/connection" },
+  { file: "object-storage-public-base-url", method: "GET", path: "/api/v1/object-storage/public-base-url" },
   { file: "asset-library-accounts", method: "GET", path: "/api/v1/asset-library/accounts" },
   { file: "asset-library-bindings", method: "GET", path: "/api/v1/asset-library/bindings" },
   { file: "market-sources", method: "GET", path: "/api/v1/market/sources" },

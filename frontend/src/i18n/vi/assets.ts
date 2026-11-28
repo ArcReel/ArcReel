@@ -349,7 +349,7 @@ export default {
   "provider_asset_upload_version": "Phiên bản hiện tại: v{{version}}",
   "provider_asset_upload_no_image": "Ảnh này chưa có phiên bản nào để tải lên. Hãy tạo hoặc tải ảnh lên trước.",
   "provider_asset_upload_no_account": "Chưa có tài khoản thư viện tư liệu. Hãy thêm tài khoản trong mục Thư viện tư liệu nhà cung cấp của Cài đặt rồi tải lên.",
-  "provider_asset_upload_no_storage": "Tải lên cần đi qua lưu trữ đối tượng của bạn. Cấu hình lưu trữ đối tượng trong mục Lưu trữ phương tiện của Cài đặt rồi tải lên.",
+  "provider_asset_upload_no_storage": "Tải lên cần một URL ảnh có thể truy xuất từ bên ngoài. Hãy cấu hình lưu trữ đối tượng hoặc địa chỉ công khai của phiên bản trong mục Lưu trữ phương tiện của Cài đặt rồi tải lên.",
   "provider_asset_upload_action_volcengine": "Tải lên thư viện tư liệu Volcengine",
   "provider_asset_upload_action_byteplus": "Tải lên thư viện tư liệu BytePlus",
   "provider_asset_not_linked": "Chưa liên kết",
