@@ -349,7 +349,7 @@ export default {
   "provider_asset_upload_version": "当前版本：第 {{version}} 版",
   "provider_asset_upload_no_image": "这张图片还没有可上传的版本。先生成或上传图片。",
   "provider_asset_upload_no_account": "还没有素材库账号。在设置的「供应商素材库」中添加账号后再上传。",
-  "provider_asset_upload_no_storage": "上传需要经你的对象存储中转。在设置的「媒体存储」中配置对象存储后再上传。",
+  "provider_asset_upload_no_storage": "上传需要提供外部可拉取的图片地址。请在设置的「媒体存储」中配置对象存储或实例公网访问地址后再上传。",
   "provider_asset_upload_action_volcengine": "上传到火山素材库",
   "provider_asset_upload_action_byteplus": "上传到 BytePlus 素材库",
   "provider_asset_not_linked": "未关联",

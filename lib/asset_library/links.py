@@ -51,8 +51,9 @@ from lib.asset_library.control_plane import ProviderAssetDetail
 from lib.db.base import utc_now
 from lib.db.models.asset_library import AssetLibraryAccount, ProviderAssetLink
 from lib.db.repositories.asset_library_repo import AssetLibraryRepository
-from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, UnprocessableError
+from lib.material.external_image_supply import get_external_image_supply_status
+from lib.material.formal_objects import ObjectStorageRelocatingError
 from lib.material.storage import ContentVersion, LocalMaterialStorage
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 
@@ -195,7 +196,10 @@ async def request_upload(
     account = await AssetLibraryRepository(session).get_account(account_id)
     if account is None:
         raise NotFoundError("asset_library_account_not_found")
-    if await ObjectStorageConnectionRepository(session).get() is None:
+    supply = await get_external_image_supply_status(session)
+    if not supply.available:
+        if supply.blocked_reason == "object_storage_relocating":
+            raise ObjectStorageRelocatingError()
         raise UnprocessableError("provider_asset_upload_needs_object_storage")
     content_version = target.content_version
     if content_version.id is None or content_version.digest is None:

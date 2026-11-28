@@ -13,28 +13,61 @@ import httpx
 
 from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout, is_project_dir
 from lib.infra.env_init import PROJECT_ROOT
+from lib.infra.logging_utils import redact_diagnostic_text, redact_url_credentials
 
 _HANDLER_ATTR = "_arcreel_logging"
 _FILE_HANDLER_ATTR = "_arcreel_file_logging"
 _DISABLED_TRUTHY = frozenset({"1", "true", "yes"})
+_REDACTED_LOGGERS = ("httpx", "httpcore", "urllib3", "boto3", "botocore", "s3transfer")
+
+
+def _sanitize_log_arg(arg: object, *, aggressive: bool) -> object:
+    if isinstance(arg, httpx.URL):
+        return arg.copy_with(query=None) if arg.query else arg
+    if isinstance(arg, str):
+        return redact_diagnostic_text(arg) if aggressive else redact_url_credentials(arg)
+    if isinstance(arg, bytes):
+        text = arg.decode("latin-1")
+        cleaned = redact_diagnostic_text(text) if aggressive else redact_url_credentials(text)
+        return cleaned.encode("latin-1", errors="replace") if cleaned != text else arg
+    if aggressive and isinstance(arg, dict):
+        return {k: _sanitize_log_arg(v, aggressive=True) for k, v in arg.items()}
+    if aggressive and isinstance(arg, tuple):
+        return tuple(_sanitize_log_arg(item, aggressive=True) for item in arg)
+    if aggressive and isinstance(arg, list):
+        return [_sanitize_log_arg(item, aggressive=True) for item in arg]
+    if aggressive and not isinstance(arg, int | float | bool | type(None)):
+        rendered = str(arg)
+        cleaned = redact_diagnostic_text(rendered)
+        if cleaned != rendered:
+            return cleaned
+    return arg
 
 
 class _StripUrlQueryFilter(logging.Filter):
-    """httpx 在 INFO 级别记录每个请求的完整 URL。预签名 URL 的 query 在有效期内等同下载凭证，记录前去掉 query。"""
+    """脱敏 HTTP 客户端与 S3 SDK 日志中的预签名查询串、公网回源 token 与认证头。"""
+
+    def __init__(self, *, aggressive: bool = False) -> None:
+        super().__init__()
+        self._aggressive = aggressive
 
     def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = redact_diagnostic_text(record.msg) if self._aggressive else redact_url_credentials(record.msg)
         args = record.args
-        if isinstance(args, tuple) and any(isinstance(arg, httpx.URL) and arg.query for arg in args):
-            record.args = tuple(
-                arg.copy_with(query=None) if isinstance(arg, httpx.URL) and arg.query else arg for arg in args
-            )
+        if isinstance(args, tuple):
+            record.args = tuple(_sanitize_log_arg(arg, aggressive=self._aggressive) for arg in args)
+        elif isinstance(args, dict):
+            record.args = {k: _sanitize_log_arg(v, aggressive=self._aggressive) for k, v in args.items()}
         return True
 
 
 def _install_httpx_url_redaction() -> None:
-    httpx_logger = logging.getLogger("httpx")
-    if not any(isinstance(f, _StripUrlQueryFilter) for f in httpx_logger.filters):
-        httpx_logger.addFilter(_StripUrlQueryFilter())
+    for name in _REDACTED_LOGGERS:
+        target = logging.getLogger(name)
+        aggressive = name in ("boto3", "botocore", "s3transfer", "urllib3", "httpcore")
+        if not any(isinstance(f, _StripUrlQueryFilter) for f in target.filters):
+            target.addFilter(_StripUrlQueryFilter(aggressive=aggressive))
 
 
 def _file_logging_disabled() -> bool:
@@ -155,6 +188,7 @@ def setup_logging(level: str | None = None, *, file: bool = True) -> None:
     if not any(getattr(h, _HANDLER_ATTR, False) for h in root.handlers):
         handler = logging.StreamHandler()
         handler.setFormatter(formatter)
+        handler.addFilter(_StripUrlQueryFilter(aggressive=False))
         setattr(handler, _HANDLER_ATTR, True)
         root.addHandler(handler)
 
@@ -217,6 +251,7 @@ def attach_file_handler(formatter: logging.Formatter | None = None) -> None:
             utc=False,
         )
         file_handler.setFormatter(formatter)
+        file_handler.addFilter(_StripUrlQueryFilter(aggressive=False))
         setattr(file_handler, _FILE_HANDLER_ATTR, True)
         root.addHandler(file_handler)
     except Exception as exc:

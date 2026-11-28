@@ -48,6 +48,13 @@ from lib.material.convergence import (
     probe_relocation_lock,
     run_relocation,
 )
+from lib.material.external_image_supply import (
+    SupplyMode,
+    active_public_relay_lease_count,
+    get_external_image_supply_status,
+    get_public_base_url,
+    set_public_base_url,
+)
 from lib.material.formal_objects import (
     NewContentTarget,
     ObjectStorageRelocatingError,
@@ -57,6 +64,11 @@ from lib.material.formal_objects import (
     set_new_content_target,
 )
 from lib.material.global_library import cleanup_global_work_files
+from lib.material.public_relay_probe import (
+    PublicBaseUrlProbeErrorKind,
+    PublicBaseUrlProbeResult,
+    probe_public_base_url,
+)
 from lib.material.work_files import cleanup_work_cache
 from lib.object_storage.client import (
     DEFAULT_ADDRESSING_STYLE,
@@ -86,6 +98,31 @@ router = APIRouter(prefix="/object-storage", tags=["Object Storage"])
 
 
 _Stripped = Annotated[str, AfterValidator(str.strip), Field(max_length=2048)]
+_OptionalPublicUrl = Annotated[str, AfterValidator(str.strip), Field(max_length=2048)] | None
+
+
+class PublicBaseUrlSettingsResponse(BaseModel):
+    public_base_url: str | None = None
+    active_public_relay_leases: int = 0
+    supply_mode: SupplyMode = "none"
+    object_storage_configured: bool = False
+
+
+class SavePublicBaseUrlRequest(BaseModel):
+    public_base_url: _OptionalPublicUrl = None
+
+
+class TestPublicBaseUrlRequest(BaseModel):
+    public_base_url: _OptionalPublicUrl = None
+
+
+class PublicBaseUrlTestResponse(BaseModel):
+    success: bool
+    tested_url: str
+    self_check_only: bool = True
+    error_kind: PublicBaseUrlProbeErrorKind | None = None
+    message: str | None = None
+    diagnostic: dict[str, Any] | None = None
 
 
 class ObjectStorageConnectionResponse(BaseModel):
@@ -741,3 +778,84 @@ async def cleanup_cache(body: WorkCacheCleanupRequest | None = None) -> WorkCach
         freed_bytes=sum(result.freed_bytes for result in results),
         kept_in_use=sum(result.kept_in_use for result in results),
     )
+
+
+_PUBLIC_BASE_URL_PROBE_ERROR_KEYS: dict[PublicBaseUrlProbeErrorKind, str] = {
+    "invalid_url": "public_base_url_invalid",
+    "redirect_blocked": "public_base_url_probe_redirect_blocked",
+    "timeout": "public_base_url_probe_timeout",
+    "network": "public_base_url_probe_unreachable",
+    "http_error": "public_base_url_probe_http_error",
+    "response_too_large": "public_base_url_probe_response_too_large",
+    "mismatch": "public_base_url_probe_mismatch",
+}
+
+
+async def _public_base_url_settings_response(session: AsyncSession) -> PublicBaseUrlSettingsResponse:
+    status = await get_external_image_supply_status(session)
+    active_leases = await active_public_relay_lease_count(session)
+    return PublicBaseUrlSettingsResponse(
+        public_base_url=status.public_base_url,
+        active_public_relay_leases=active_leases,
+        supply_mode=status.mode,
+        object_storage_configured=status.object_storage_configured,
+    )
+
+
+def _public_base_url_probe_response(result: PublicBaseUrlProbeResult, _t: Translator) -> PublicBaseUrlTestResponse:
+    if result.success:
+        return PublicBaseUrlTestResponse(
+            success=True,
+            tested_url=result.tested_url,
+            self_check_only=True,
+            message=_t("public_base_url_probe_self_check_passed"),
+        )
+    diagnostic: dict[str, Any] | None = None
+    if result.error_code or result.status_code is not None or result.error_message:
+        diagnostic = {
+            "code": result.error_code,
+            "status": result.status_code,
+            "message": result.error_message,
+        }
+    key = _PUBLIC_BASE_URL_PROBE_ERROR_KEYS.get(result.error_kind or "network", "public_base_url_probe_unreachable")
+    return PublicBaseUrlTestResponse(
+        success=False,
+        tested_url=result.tested_url,
+        self_check_only=True,
+        error_kind=result.error_kind,
+        message=_t(key),
+        diagnostic=diagnostic,
+    )
+
+
+@router.get("/public-base-url", response_model=PublicBaseUrlSettingsResponse)
+async def read_public_base_url(
+    session: AsyncSession = Depends(get_async_session),
+) -> PublicBaseUrlSettingsResponse:
+    """读取可选的实例公网访问地址配置及当前在途公网回源租约计数。"""
+    return await _public_base_url_settings_response(session)
+
+
+@router.put("/public-base-url", response_model=PublicBaseUrlSettingsResponse)
+async def save_public_base_url(
+    body: SavePublicBaseUrlRequest,
+    session: AsyncSession = Depends(get_async_session),
+) -> PublicBaseUrlSettingsResponse:
+    """保存或清空管理员显式配置的实例公网访问地址（传空字符串或 null 表示关闭公网回源）。"""
+    await set_public_base_url(session, body.public_base_url)
+    await session.commit()
+    return await _public_base_url_settings_response(session)
+
+
+@router.post("/public-base-url/test", response_model=PublicBaseUrlTestResponse)
+async def check_public_base_url(
+    _t: Translator,
+    body: TestPublicBaseUrlRequest | None = None,
+    session: AsyncSession = Depends(get_async_session),
+) -> PublicBaseUrlTestResponse:
+    """仅向管理员显式填写（或已保存）的公网基址固定验证路径发起可达性自测，绝不从 Host 推导。"""
+    candidate = body.public_base_url if body and body.public_base_url else await get_public_base_url(session)
+    if not candidate:
+        raise UnprocessableError("public_base_url_required_for_test")
+    result = await probe_public_base_url(candidate)
+    return _public_base_url_probe_response(result, _t)
