@@ -317,6 +317,8 @@ MESSAGES = {
     ),
     "val_ce_template_url_not_string": "Шаблон URL при подстановке должен давать строку",
     "val_ce_unknown_asset_encoding": "Неизвестная кодировка материала: {encoding}",
+    "val_ce_input_encoding_not_allowed": "Источник материала {source} не поддерживает кодировку {encoding} (url допускается только для слотов изображений)",
+    "val_ce_input_url_required": "Слот ввода {name} требует внешний URL изображения, но допустимый URL не передан",
     "val_ce_enum_map_value_missing": "В enum_maps.{name} нет записи для «{value}»",
     "val_ce_template_text_variable_null": "Переменная {name} равна null, её нельзя вставить в текст",
     "val_ce_each_value_not_list": "$each.in указывает на {name}, значение которого во время выполнения не является списком",

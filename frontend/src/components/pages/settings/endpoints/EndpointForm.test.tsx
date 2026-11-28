@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import type { EndpointDefinition } from "@/types";
@@ -53,6 +54,32 @@ describe("EndpointForm", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "添加素材" }));
     expect(onChange.mock.calls[2][0].inputs).toEqual({ "": { source: "reference_images", encoding: "data_uri" } });
+  });
+
+  it("offers url encoding for image inputs and resets encoding when switched to reference audio", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const videoDef: EndpointDefinition = {
+      ...IMAGE_DEFINITION,
+      media_type: "video",
+      inputs: { first: { source: "start_image", encoding: "url" } },
+      poll: {
+        method: "GET",
+        url: "{{ base_url }}/v1/tasks/{{ task_id }}",
+        extract: { status: ["$.data.status"], video_url: ["$.data.video_url"] },
+      },
+      capabilities: { first_frame: true },
+    };
+    render(<EndpointForm definition={videoDef} onChange={onChange} readOnly={false} />);
+
+    const encodingTrigger = screen.getByLabelText("编码方式");
+    expect(encodingTrigger).toHaveTextContent("外部图片 URL");
+
+    await user.click(screen.getByLabelText("素材类型"));
+    await user.click(screen.getByRole("option", { name: "参考音频" }));
+    expect(onChange.mock.calls[0][0].inputs).toEqual({
+      first: { source: "reference_audio_files", encoding: "data_uri" },
+    });
   });
 
   it("sets request paths, headers, value paths and the body in monospace, and leaves the base URL proportional", () => {

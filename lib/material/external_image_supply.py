@@ -1200,6 +1200,124 @@ async def sweep_external_image_leases(
     )
 
 
+_MIME_TO_IMAGE_EXT: dict[str, str] = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+}
+
+
+def _resolve_local_image_ext(path: Path, data: bytes) -> str:
+    from lib.backends.data_uri import image_mime_from_bytes
+
+    mime = image_mime_from_bytes(data)
+    if mime is not None and mime in _MIME_TO_IMAGE_EXT:
+        return _MIME_TO_IMAGE_EXT[mime]
+    suffix = path.suffix.lower()
+    if suffix in IMAGE_CONTENT_TYPES:
+        return suffix
+    return ".png"
+
+
+def _build_local_frozen_source(path: Path) -> FrozenImageSource:
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    return FrozenImageSource(
+        content_digest=digest,
+        file_ext=_resolve_local_image_ext(path, data),
+        inline_bytes=data,
+    )
+
+
+async def _load_remote_or_local_bytes(
+    locator: ObjectLocator,
+    path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> bytes:
+    from lib.material.work_files import fetch_object_content
+
+    if await asyncio.to_thread(path.is_file):
+        return await asyncio.to_thread(path.read_bytes)
+    return await fetch_object_content(locator, session_factory=session_factory)
+
+
+def _find_remote_work_file_for_path(path: Path):
+    from lib.backends.input_limits import reference_image_source_path
+    from lib.material.work_files import find_remote_work_file
+
+    direct = find_remote_work_file(path)
+    if direct is not None:
+        return direct
+    original = reference_image_source_path(path)
+    if original != path:
+        return find_remote_work_file(original)
+    return None
+
+
+async def resolve_frozen_image_source_for_path(
+    path: Path,
+    *,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> FrozenImageSource:
+    """将图片路径解析为 :class:`FrozenImageSource`；远端正式对象不读本地字节，直签满足 ``GET=0, PUT=0``。"""
+    remote = await asyncio.to_thread(_find_remote_work_file_for_path, path)
+    if remote is not None:
+        _project_path, work_file = remote
+        ext = Path(work_file.path).suffix.lower()
+        file_ext = ext if ext in IMAGE_CONTENT_TYPES else ".png"
+        return FrozenImageSource(
+            content_digest=work_file.digest,
+            file_ext=file_ext,
+            content_version_id=work_file.content_version_id,
+            formal_locator=work_file.stored,
+            load_bytes=lambda loc=work_file.stored, p=path: _load_remote_or_local_bytes(loc, p, session_factory),
+        )
+    return await asyncio.to_thread(_build_local_frozen_source, path)
+
+
+class _DeclarativeExternalImageSupplyAdapter:
+    async def ensure_ready(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        async with session_factory() as session:
+            await ensure_external_image_supply_ready(session)
+
+    async def issue_url_for_path(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        path: Path,
+        holder_kind: HolderKind,
+        holder_id: str,
+        data_root: Path | None,
+    ) -> tuple[str, str]:
+        source = await resolve_frozen_image_source_for_path(path, session_factory=session_factory)
+        issued = await issue_external_image_url(
+            session_factory,
+            source=source,
+            holder_kind=holder_kind,
+            holder_id=holder_id,
+            data_root=data_root,
+        )
+        return issued.url, issued.lease_id
+
+    async def mark_outcome(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        lease_ids: Sequence[str],
+        outcome: LeaseOutcome,
+    ) -> None:
+        await mark_lease_outcome(session_factory, lease_ids=lease_ids, outcome=outcome)
+
+
+def _register_declarative_supply_adapter() -> None:
+    from lib.custom_provider.declarative_image_inputs import install_external_image_supply_adapter
+
+    install_external_image_supply_adapter(_DeclarativeExternalImageSupplyAdapter())
+
+
+_register_declarative_supply_adapter()
+
+
 __all__ = [
     "EXTERNAL_FETCH_HOLDER_PREFIXES",
     "HOLDER_KINDS",

@@ -30,6 +30,24 @@ _TIER_SHORT_EDGE_BY_MEDIA_TYPE: Mapping[str, dict[str, int]] = {
     "video": VIDEO_TIER_SHORT_EDGE,
 }
 
+IMAGE_INPUT_SOURCES = frozenset({"start_image", "end_image", "reference_images"})
+
+
+def effective_input_encoding(declaration: Mapping[str, Any], *, prefer_url: bool = False) -> str:
+    """判定单条 input 声明的实际编码方式。
+
+    - ``encoding: "url"`` 始终走外部图片 URL；
+    - ``encoding: "data_uri"`` 默认保持内联，但图片输入槽位在 ``prefer_url=True`` 时允许由模型级偏好覆盖为 URL；
+    - 裸 ``base64`` 与非图片输入（如 ``reference_audio_files``）保持原契约。
+    """
+    encoding = str(declaration["encoding"])
+    source = str(declaration.get("source", ""))
+    if encoding == "url":
+        return "url"
+    if encoding == "data_uri" and prefer_url and source in IMAGE_INPUT_SOURCES:
+        return "url"
+    return encoding
+
 
 class TemplateRenderError(ValueError):
     """模板无法在给定上下文中安全渲染。"""
@@ -58,19 +76,26 @@ class RenderedRequest:
 
 
 def encode_inputs(
-    declarations: Mapping[str, Mapping[str, str]],
-    assets: Mapping[str, AssetData | Sequence[AssetData] | None],
+    declarations: Mapping[str, Mapping[str, Any]],
+    assets: Mapping[str, AssetData | str | Sequence[AssetData | str] | None],
+    *,
+    prefer_url: bool = False,
 ) -> dict[str, str | list[str] | None]:
-    """按 inputs 声明把素材编码为 data URI 或裸 base64。"""
+    """按 inputs 声明把素材编码为 data URI、裸 base64，或透传运行时已准备好的图片 URL / 素材引用字符串。
+
+    本包保持纯函数边界，绝不接触存储凭证、数据库或签名逻辑：URL 槽位只渲染调用方已准备好的字符串值。
+    """
     encoded: dict[str, str | list[str] | None] = {}
     for name, declaration in declarations.items():
-        raw = assets.get(declaration["source"])
+        source = str(declaration["source"])
+        encoding = effective_input_encoding(declaration, prefer_url=prefer_url)
+        raw = assets.get(source)
         if raw is None:
             encoded[name] = None
-        elif isinstance(raw, AssetData):
-            encoded[name] = _encode_asset(raw, declaration["encoding"])
+        elif isinstance(raw, (AssetData, str)):
+            encoded[name] = _encode_asset(raw, encoding, source=source, name=name)
         else:
-            encoded[name] = [_encode_asset(asset, declaration["encoding"]) for asset in raw]
+            encoded[name] = [_encode_asset(asset, encoding, source=source, name=name) for asset in raw]
     return encoded
 
 
@@ -144,12 +169,22 @@ def render_request(
     )
 
 
-def _encode_asset(asset: AssetData, encoding: str) -> str:
-    payload = base64.b64encode(asset.content).decode("ascii")
-    if encoding == "base64":
-        return payload
+def _encode_asset(asset: AssetData | str, encoding: str, *, source: str = "", name: str = "") -> str:
+    if encoding == "url":
+        if isinstance(asset, str) and asset.strip():
+            return asset
+        raise TemplateRenderError(DefinitionErrorCode.INPUT_URL_REQUIRED, name=name or source)
     if encoding == "data_uri":
+        if isinstance(asset, str) and source in IMAGE_INPUT_SOURCES and asset.strip():
+            return asset
+        if not isinstance(asset, AssetData):
+            raise TemplateRenderError(DefinitionErrorCode.UNKNOWN_ASSET_ENCODING, encoding=encoding)
+        payload = base64.b64encode(asset.content).decode("ascii")
         return f"data:{asset.mime_type};base64,{payload}"
+    if encoding == "base64":
+        if not isinstance(asset, AssetData):
+            raise TemplateRenderError(DefinitionErrorCode.UNKNOWN_ASSET_ENCODING, encoding=encoding)
+        return base64.b64encode(asset.content).decode("ascii")
     raise TemplateRenderError(DefinitionErrorCode.UNKNOWN_ASSET_ENCODING, encoding=encoding)
 
 

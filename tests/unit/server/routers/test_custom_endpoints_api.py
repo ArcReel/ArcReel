@@ -343,6 +343,25 @@ class TestValidateMinAppVersion:
         assert body["min_app_version"] == {"required": required, "current": "0.30.0", "satisfied": satisfied}
         assert body["errors"] == [], "版本门槛只是提示，不拦导入"
 
+    def test_url_encoding_definition_with_min_app_version_reports_unsatisfied_but_validates_schema(
+        self, endpoints_client: TestClient
+    ):
+        definition = custom_endpoint_definition(
+            inputs={"first_frame": {"source": "start_image", "encoding": "url"}},
+            capabilities={"first_frame": True},
+        )
+        definition["submit"]["body"] = {
+            "model": "{{ model }}",
+            "prompt": "{{ prompt }}",
+            "image_url": "{{ inputs.first_frame }}",
+        }
+        definition["meta"]["min_app_version"] = "0.39.0"
+
+        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=definition).json()
+
+        assert body["errors"] == []
+        assert body["min_app_version"] == {"required": "0.39.0", "current": "0.30.0", "satisfied": False}
+
     def test_unreadable_app_version_skips_the_comparison(self, endpoints_app: FastAPI):
         def _broken() -> str:
             raise OSError("pyproject missing")

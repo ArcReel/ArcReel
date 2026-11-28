@@ -176,6 +176,18 @@ class CustomImageBackend:
         result = await self._delegate.generate(request)
         return replace(result, usage=with_image_counts(result.usage, len(request.reference_images)))
 
+    def image_input_uses_url(self, slot: str) -> bool:
+        probe = getattr(self._delegate, "image_input_uses_url", None)
+        return bool(probe(slot)) if callable(probe) else False
+
+    def with_prefer_image_url(self, prefer_image_url: bool) -> CustomImageBackend:
+        rebind = getattr(self._delegate, "with_prefer_image_url", None)
+        if not callable(rebind):
+            return self
+        backend = copy(self)
+        backend._delegate = cast("ImageBackend", rebind(prefer_image_url))
+        return backend
+
 
 class CustomAudioBackend:
     """自定义供应商语音合成后端包装类。"""
@@ -321,6 +333,18 @@ class CustomVideoBackend:
             endpoint=self._endpoint,
             path_overrides=self._path_overrides,
         )
+
+    def image_input_uses_url(self, slot: str) -> bool:
+        probe = getattr(self._delegate, "image_input_uses_url", None)
+        return bool(probe(slot)) if callable(probe) else False
+
+    def with_prefer_image_url(self, prefer_image_url: bool) -> CustomVideoBackend:
+        rebind = getattr(self._delegate, "with_prefer_image_url", None)
+        if not callable(rebind):
+            return self
+        backend = copy(self)
+        backend._delegate = cast("VideoBackend", rebind(prefer_image_url))
+        return backend
 
     @property
     def name(self) -> str:

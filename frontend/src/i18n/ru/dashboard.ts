@@ -3362,6 +3362,7 @@ export default {
   'ce_input_source_reference_audio_files': 'Образец голоса',
   'ce_input_encoding_data_uri': 'data URI base64',
   'ce_input_encoding_base64': 'Чистый base64',
+  'ce_input_encoding_url': 'Внешний URL изображения',
   'ce_section_submit': 'Отправка задачи',
   'ce_section_submit_desc': 'Запрос, который запускает генерацию, и место, откуда из его ответа читается ID задачи.',
   'ce_request_method': 'Метод',

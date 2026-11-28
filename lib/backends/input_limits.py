@@ -35,8 +35,12 @@ def reference_image_sources(paths: Mapping[Path, Path]):
         _reference_sources.reset(token)
 
 
+def reference_image_source_path(path: Path) -> Path:
+    return (_reference_sources.get() or {}).get(path, path)
+
+
 def reference_image_name(path: Path) -> str:
-    return (_reference_sources.get() or {}).get(path, path).name
+    return reference_image_source_path(path).name
 
 
 def excess_image_names(limit: int, count: int, paths: Iterable[str | Path] = ()) -> str:

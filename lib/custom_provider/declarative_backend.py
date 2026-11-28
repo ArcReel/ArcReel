@@ -12,7 +12,7 @@ import asyncio
 import logging
 import mimetypes
 import re
-from collections.abc import Awaitable, Callable, Collection, Generator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -21,6 +21,7 @@ from typing import Any, Protocol
 from urllib.parse import quote
 
 import httpx
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.endpoint_definition import (
@@ -61,11 +62,21 @@ from lib.backends.backend_runtime import (
     url_origin,
     with_artifact_retry,
 )
-from lib.backends.http_status_errors import redacted_status_error
+from lib.backends.http_status_errors import (
+    AmbiguousGatewaySubmitError,
+    AmbiguousSubmitError,
+    redacted_status_error,
+)
 from lib.backends.image_errors import ImageCapabilityError
 from lib.backends.video_backends.metering import video_usage
 from lib.billing.metering import Usage
 from lib.config.url_utils import strip_base_url_version
+from lib.custom_provider.declarative_image_inputs import (
+    PreparedDeclarativeInputs,
+    definition_image_slot_uses_url,
+    finalize_declarative_leases,
+    prepare_declarative_inputs,
+)
 from lib.custom_provider.path_overrides import NO_PATH_OVERRIDES, PathOverrides, raw_base_url
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 from lib.infra.logging_utils import format_kwargs_for_log
@@ -384,6 +395,9 @@ class DeclarativeJobEngine[StateT: JobState]:
         read_state: StateReader[StateT],
         log_label: str,
         path_overrides: PathOverrides = NO_PATH_OVERRIDES,
+        prefer_image_url: bool = False,
+        external_image_session_factory: async_sessionmaker[AsyncSession] | None = None,
+        external_image_data_root: Path | None = None,
     ) -> None:
         self._api_key = api_key
         self._raw_base_url = raw_base_url(base_url)
@@ -394,11 +408,73 @@ class DeclarativeJobEngine[StateT: JobState]:
         self._provider = provider
         self._read_state = read_state
         self._log_label = log_label
+        self._prefer_image_url = prefer_image_url
+        self._external_image_session_factory = external_image_session_factory
+        self._external_image_data_root = external_image_data_root
 
     @property
     def base_url(self) -> str:
         """供应商配置的域名（补协议、去尾斜杠，未归一化），提交后随任务落库供续跑回放。"""
         return self._raw_base_url
+
+    @property
+    def prefer_image_url(self) -> bool:
+        """模型级图片 URL 偏好开关（供 ``#4215`` 将 ``data_uri`` 图片槽位覆写为外部图片 URL）。"""
+        return self._prefer_image_url
+
+    def image_input_uses_url(self, slot: str) -> bool:
+        """指定图片输入槽位在当前定义与模型偏好下是否走外部图片 URL。"""
+        return definition_image_slot_uses_url(
+            self._definition,
+            slot,
+            prefer_image_url=self._prefer_image_url,
+        )
+
+    async def prepare_request_context(
+        self,
+        variables: Mapping[str, object],
+        assets: Mapping[str, AssetPaths],
+        *,
+        reference_image_asset_uris: Sequence[str | None] | None = None,
+        submitted_base_url: str | None = None,
+        require_declared_inputs: bool = False,
+        task_id: str | None = None,
+    ) -> tuple[dict[str, object], PreparedDeclarativeInputs]:
+        """异步构造提交期模板上下文：走 URL 的槽位跳过本地读字节并签发外部取图租约。"""
+        try:
+            prepared = await prepare_declarative_inputs(
+                self._definition,
+                assets,
+                provider=self._provider,
+                model=self._model,
+                prefer_image_url=self._prefer_image_url,
+                reference_image_asset_uris=reference_image_asset_uris,
+                require_declared_inputs=require_declared_inputs,
+                task_id=task_id,
+                session_factory=self._external_image_session_factory,
+                data_root=self._external_image_data_root,
+            )
+            context = build_context(
+                {
+                    "api_key": self._api_key,
+                    "base_url": (
+                        normalize_declarative_base_url(submitted_base_url, self._source_definition)
+                        if submitted_base_url
+                        else self._base_url
+                    ),
+                    OVERRIDE_BASE_URL: raw_base_url(submitted_base_url) if submitted_base_url else self._raw_base_url,
+                    "model": self._model,
+                    **variables,
+                },
+                prepared.encoded,
+                self._definition.get("defaults"),
+                media_type=definition_media_type(self._definition),
+            )
+            return context, prepared
+        except TemplateRenderError as exc:
+            raise DeclarativeRuntimeError("declarative_template_render_failed", detail=exc.message) from exc
+        except (OSError, ValueError) as exc:
+            raise DeclarativeRuntimeError("declarative_template_render_failed", detail=str(exc)) from exc
 
     def request_context(
         self,
@@ -760,7 +836,16 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
         definition: Mapping[str, Any],
         provider: str,
         path_overrides: PathOverrides = NO_PATH_OVERRIDES,
+        prefer_image_url: bool = False,
+        external_image_session_factory: async_sessionmaker[AsyncSession] | None = None,
+        external_image_data_root: Path | None = None,
     ) -> None:
+        self._api_key = api_key
+        self._base_url = base_url
+        self._path_overrides = path_overrides
+        self._prefer_image_url = prefer_image_url
+        self._external_image_session_factory = external_image_session_factory
+        self._external_image_data_root = external_image_data_root
         self._engine = DeclarativeJobEngine(
             api_key=api_key,
             base_url=base_url,
@@ -770,10 +855,30 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
             read_state=extract_provider_state,
             log_label="声明式视频请求",
             path_overrides=path_overrides,
+            prefer_image_url=prefer_image_url,
+            external_image_session_factory=external_image_session_factory,
+            external_image_data_root=external_image_data_root,
         )
         self._model = model
         self._definition = definition
         self._provider = provider
+
+    def with_prefer_image_url(self, prefer_image_url: bool) -> DeclarativeVideoBackend:
+        """返回应用了模型级图片 URL 偏好的新实例（供 ``#4215`` 注入供应商模型偏好）。"""
+        return DeclarativeVideoBackend(
+            api_key=self._api_key,
+            base_url=self._base_url,
+            model=self._model,
+            definition=self._definition,
+            provider=self._provider,
+            path_overrides=self._path_overrides,
+            prefer_image_url=prefer_image_url,
+            external_image_session_factory=self._external_image_session_factory,
+            external_image_data_root=self._external_image_data_root,
+        )
+
+    def image_input_uses_url(self, slot: str) -> bool:
+        return self._engine.image_input_uses_url(slot)
 
     @property
     def name(self) -> str:
@@ -802,18 +907,65 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
         return declarative_video_usage(self._definition, request, result)
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
-        context = await asyncio.to_thread(self._request_context, request, require_declared_inputs=True)
-        async with artifact_http_client(timeout=_HTTP_TIMEOUT_SECONDS, follow_redirects=True) as client:
-            job_id = await self._engine.submit(client, context, _job_call(request))
-            await self._persist_provider_job_id(
-                request, job_id, provider=self._provider, endpoint=self._engine.base_url
-            )
-            return await self._poll_download(client, job_id, request, context=context, is_resume=False)
+        context, prepared_inputs = await self._prepare_request_context(request, require_declared_inputs=True)
+        submitted = False
+        outcome_recorded = False
+        try:
+            async with artifact_http_client(timeout=_HTTP_TIMEOUT_SECONDS, follow_redirects=True) as client:
+                job_id = await self._engine.submit(client, context, _job_call(request))
+                submitted = True
+                await self._persist_provider_job_id(
+                    request, job_id, provider=self._provider, endpoint=self._engine.base_url
+                )
+                result = await self._poll_download(client, job_id, request, context=context, is_resume=False)
+                await finalize_declarative_leases(prepared_inputs, outcome="settled")
+                outcome_recorded = True
+                return result
+        except (AmbiguousSubmitError, AmbiguousGatewaySubmitError):
+            await finalize_declarative_leases(prepared_inputs, outcome="ambiguous")
+            outcome_recorded = True
+            raise
+        except asyncio.CancelledError:
+            await finalize_declarative_leases(prepared_inputs, outcome="ambiguous")
+            outcome_recorded = True
+            raise
+        except Exception:
+            if not outcome_recorded:
+                await finalize_declarative_leases(
+                    prepared_inputs,
+                    outcome="settled" if submitted else "rejected",
+                )
+            raise
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
         context = await asyncio.to_thread(self._request_context, request)
         async with artifact_http_client(timeout=_HTTP_TIMEOUT_SECONDS, follow_redirects=True) as client:
             return await self._poll_download(client, job_id, request, context=context, is_resume=True)
+
+    async def _prepare_request_context(
+        self, request: VideoGenerationRequest, *, require_declared_inputs: bool = False
+    ) -> tuple[dict[str, object], PreparedDeclarativeInputs]:
+        return await self._engine.prepare_request_context(
+            {
+                "prompt": request.prompt,
+                "duration": request.duration_seconds,
+                "duration_seconds": request.duration_seconds,
+                "aspect_ratio": request.aspect_ratio,
+                "resolution": request.resolution,
+                "generate_audio": request.generate_audio,
+                "seed": request.seed,
+            },
+            {
+                "start_image": request.start_image,
+                "end_image": request.end_image,
+                "reference_images": request.reference_images,
+                "reference_audio_files": request.reference_audio_files,
+            },
+            reference_image_asset_uris=request.reference_image_asset_uris,
+            submitted_base_url=request.submitted_base_url,
+            require_declared_inputs=require_declared_inputs,
+            task_id=request.task_id,
+        )
 
     def _request_context(
         self, request: VideoGenerationRequest, *, require_declared_inputs: bool = False
