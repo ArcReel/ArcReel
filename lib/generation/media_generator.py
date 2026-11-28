@@ -633,6 +633,7 @@ class MediaGenerator:
         from lib.backends.input_limits import reference_image_sources
         from lib.references.reference_compression import (
             LADDER_STEPS,
+            CompressedRef,
             ReferencePayloadFloorError,
             compressed_reference_payload,
         )
@@ -654,6 +655,9 @@ class MediaGenerator:
 
         if not specs:
             return await _call_once([])
+
+        if not any(not (spec.provider_asset or spec.external_url) for spec in specs):
+            return await _call_once([CompressedRef(path=spec.source, role=spec.role) for spec in specs])
 
         limits = await self._reference_limits(provider_id)
         step = 0
@@ -771,7 +775,12 @@ class MediaGenerator:
                 from lib.references.reference_compression import ReferenceSpec, RefRole
 
                 image_backend = self._image_backend
-                specs = [ReferenceSpec(source=Path(r.path), role=RefRole.ARRAY) for r in ref_images]
+                uses_url_fn = getattr(image_backend, "image_input_uses_url", None)
+                refs_use_url = bool(uses_url_fn("reference_images")) if callable(uses_url_fn) else False
+                specs = [
+                    ReferenceSpec(source=Path(r.path), role=RefRole.ARRAY, external_url=refs_use_url)
+                    for r in ref_images
+                ]
 
                 def _call_image(compressed: "list[CompressedRef]"):
                     return image_backend.generate(
@@ -1083,6 +1092,16 @@ class MediaGenerator:
             for offset, uri in enumerate(asset_uris):
                 if uri is not None:
                     slot_plan.specs[slot_plan.reference_start_index + offset].provider_asset = True
+        uses_url_fn = getattr(self._video_backend, "image_input_uses_url", None)
+        if callable(uses_url_fn):
+            if slot_plan.start_index is not None and uses_url_fn("start_image"):
+                slot_plan.specs[slot_plan.start_index].external_url = True
+            if slot_plan.end_index is not None and uses_url_fn("end_image"):
+                slot_plan.specs[slot_plan.end_index].external_url = True
+            if slot_plan.reference_start_index is not None and uses_url_fn("reference_images"):
+                for spec in slot_plan.specs[slot_plan.reference_start_index :]:
+                    if not spec.provider_asset:
+                        spec.external_url = True
         gate_video_request(
             caps=video_caps,
             provider=self._video_backend.name,

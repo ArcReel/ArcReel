@@ -37,6 +37,7 @@ export default {
   "val_ce_template_url_not_string": "URL 模板必须渲染为字符串",
   "val_ce_undeclared_variable": "占位符 {{name}} 引用了未声明的变量",
   "val_ce_unknown_asset_encoding": "未知素材编码：{{encoding}}",
+  "val_ce_input_url_required": "输入槽位 {{name}} 需要外部图片 URL，但未提供有效 URL",
   "image_capability_missing_i2i": "{{provider}}/{{model}} 不支持图生图；请配置一个支持图生图的默认模型",
   "image_capability_missing_t2i": "{{provider}}/{{model}} 不支持文生图；请配置一个支持文生图的默认模型",
   "image_dashscope_4k_t2i_only": "模型 {{model}} 的 4K 输出仅 wan2.7-image-pro 文生图支持；请改用 2K 或更低分辨率",
