@@ -47,6 +47,7 @@ from lib.billing.metering import RequestTokens, Usage, token_usage
 from lib.db import safe_session_factory
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.usage_repo import AgentModelCall, SettlementInput, UsageRepository
+from lib.infra.logging_utils import redact_diagnostic_text, sanitize_diagnostic_payload
 from lib.project.project_change_hints import emit_project_change_batch
 
 logger = logging.getLogger(__name__)
@@ -144,6 +145,20 @@ def _text_settlement(requests: Sequence[RequestTokens]) -> SettlementInput:
         cache_write_5m_tokens=totals.get("cache_write_5m_tokens"),
         cache_write_1h_tokens=totals.get("cache_write_1h_tokens"),
         usage=tuple(usage) or (Usage(),),
+    )
+
+
+def _sanitize_failure(failure: CallFailure) -> CallFailure:
+    """持久化账本失败字段前统一脱敏，防止预签名查询串或回源 token 落入 api_calls。"""
+    sanitized_params = (
+        sanitize_diagnostic_payload(failure.error_params, redact_text=redact_diagnostic_text)
+        if failure.error_params is not None
+        else None
+    )
+    return CallFailure(
+        error_code=failure.error_code,
+        error_params=sanitized_params,
+        error_message=redact_diagnostic_text(failure.error_message),
     )
 
 
@@ -413,14 +428,15 @@ class Ledger:
         return True
 
     async def _write_failed(self, call_id: int, failure: CallFailure, settlement: SettlementInput) -> None:
+        safe = _sanitize_failure(failure)
         async with self._session_factory() as session:
             await UsageRepository(session).finish_call(
                 call_id,
                 status=CallStatus.FAILED,
                 settlement=settlement,
-                error_message=failure.error_message,
-                error_code=failure.error_code,
-                error_params=failure.error_params,
+                error_message=safe.error_message,
+                error_code=safe.error_code,
+                error_params=safe.error_params,
             )
 
     async def _finish_cancelled(self, call_id: int) -> bool:
@@ -445,15 +461,16 @@ class Ledger:
     async def _finalize(
         self, *, call_id: int, status: CallStatus, settlement: SettlementInput, failure: CallFailure | None = None
     ) -> int:
+        safe = None if failure is None else _sanitize_failure(failure)
         async with self._session_factory() as session:
             repo = UsageRepository(session)
             affected = await repo.finalize_pending_by_call_id(
                 call_id=call_id,
                 status=status,
                 settlement=settlement,
-                error_message=None if failure is None else failure.error_message,
-                error_code=None if failure is None else failure.error_code,
-                error_params=None if failure is None else failure.error_params,
+                error_message=None if safe is None else safe.error_message,
+                error_code=None if safe is None else safe.error_code,
+                error_params=None if safe is None else safe.error_params,
             )
             project_name = await repo.get_call_project_name(call_id) if affected else ""
         self._emit_recorded(project_name, call_id, status)

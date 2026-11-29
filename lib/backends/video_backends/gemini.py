@@ -33,6 +33,7 @@ from lib.backends.backend_runtime import (
     should_retry_poll,
     with_artifact_retry,
 )
+from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.gemini_shared import (
     GEMINI_DEFAULT_VIDEO_MODEL,
     VERTEX_SCOPES,
@@ -61,12 +62,15 @@ _DOWNLOAD_CHUNK_BYTES = 1024 * 1024
 _AISTUDIO_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/"
 
 
-class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
-    """Gemini (Veo) 视频生成后端。"""
+class GeminiVideoBackend(
+    UrlImageInputMixin, VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin
+):
+    """Gemini (Veo) 视频生成后端（内联字节输入，不支持外部图片 URL）。"""
 
     audio_track: ClassVar[VideoAudioMode] = VideoAudioMode.ALWAYS_ON
     default_backend_type: ClassVar[str] = "aistudio"
     default_model: ClassVar[str] = GEMINI_DEFAULT_VIDEO_MODEL
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(
         self,

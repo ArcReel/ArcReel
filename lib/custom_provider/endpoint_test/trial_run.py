@@ -31,6 +31,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 from arcreel_market_core.endpoint_definition import definition_media_type
 from arcreel_market_core.video_backend_contract import (
     ProviderResponseStage,
@@ -60,11 +62,14 @@ from lib.capabilities.kernel import CapabilitySnapshot
 from lib.custom_provider.comfyui.failures import ComfyuiError
 from lib.custom_provider.declarative_backend import DeclarativeRuntimeError, DeclarativeVideoBackend
 from lib.custom_provider.declarative_image_backend import DeclarativeImageBackend
+from lib.custom_provider.declarative_image_inputs import external_image_lease_context
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.usage_repo import bound_provider_response
 from lib.generation.task_failure import encode_failure
+from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_noninterruptible_async, run_noninterruptible_sync, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
+from lib.infra.logging_utils import redact_diagnostic_text, redact_url_credentials, sanitize_diagnostic_payload
 
 from .check import STAGES, check_response, stage_report_payload
 from .inputs import EndpointTestCredentials, EndpointTestParameters
@@ -255,10 +260,14 @@ class TrialRunManager:
         root: Path | None = None,
         ledger: Ledger | None = None,
         read_poll_timeout: Callable[[], Awaitable[int]] | None = None,
+        session_factory: async_sessionmaker[AsyncSession] | None = None,
+        data_root: Path | None = None,
     ) -> None:
         self._root = root
         self._ledger = ledger or Ledger()
         self._read_poll_timeout = read_poll_timeout
+        self._session_factory = session_factory or getattr(self._ledger, "_session_factory", None)
+        self._data_root = data_root
         self._runs: dict[str, TrialRun] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._owners: dict[str, str] = {}
@@ -495,7 +504,13 @@ class TrialRunManager:
                         run_dir, parameters, assets, aspect_ratio=request_aspect_ratio, on_provider_response=on_response
                     )
                 )
-                result = await backend.generate(request)
+                with external_image_lease_context(
+                    holder_kind="trial_run",
+                    holder_id=run.id,
+                    session_factory=self._session_factory,
+                    data_root=self._data_root,
+                ):
+                    result = await backend.generate(request)
                 self._settling.add(run.id)
                 usage = (
                     backend_metered_usage(backend, request, result)
@@ -504,17 +519,22 @@ class TrialRunManager:
                 )
                 call.success(result, usage=usage)
                 run.provider_job_id = getattr(result, "task_id", None)
-                run.video_url = getattr(result, "video_uri", None) or getattr(result, "image_uri", None)
+                raw_url = getattr(result, "video_uri", None) or getattr(result, "image_uri", None)
+                run.video_url = redact_url_credentials(raw_url) if isinstance(raw_url, str) else raw_url
                 run.duration_seconds = getattr(result, "duration_seconds", None)
                 run.has_artifact = await run_noninterruptible_sync(_artifact_file(run_dir, target.media_type).is_file)
             await run_noninterruptible_async(self._finish(run, run_dir, target, capture, TrialRunStatus.SUCCEEDED))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            structured = isinstance(
-                exc, DeclarativeRuntimeError | ComfyuiError | VideoCapabilityError | ImageCapabilityError
-            )
-            run.error = encode_failure(exc.code, **exc.params) if structured else str(exc)
+            if isinstance(exc, DeclarativeRuntimeError | ComfyuiError | VideoCapabilityError | ImageCapabilityError):
+                sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
+                run.error = encode_failure(exc.code, **sanitized_params)
+            elif isinstance(exc, ApiError):
+                sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
+                run.error = encode_failure(exc.key, **sanitized_params)
+            else:
+                run.error = redact_diagnostic_text(str(exc))
             self._settling.add(run.id)
             await run_noninterruptible_async(self._finish(run, run_dir, target, capture, TrialRunStatus.FAILED))
 
@@ -524,6 +544,7 @@ class TrialRunManager:
         """供应商响应的诊断回调：并进结果体并写进账本的诊断列。两种请求形状共用这一个。"""
 
         async def on_provider_response(stage: ProviderResponseStage, body: object) -> None:
+            body = sanitize_diagnostic_payload(body, redact_text=redact_diagnostic_text)
             capture.add(stage, body)
             _merge_capture(run, capture)
             write = asyncio.ensure_future(self._ledger.record_provider_response(call_id=call_id, body=body))

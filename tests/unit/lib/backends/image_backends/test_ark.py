@@ -103,7 +103,7 @@ class TestArkImageBackendInit:
             from lib.backends.image_backends.ark import ArkImageBackend
 
             ArkImageBackend(api_key="my-key")
-        assert created == [{"api_key": "my-key", "base_url": None, "transport_layer": None}]
+        assert created == [{"api_key": "my-key", "base_url": None, "transport_layer": None, "max_retries": 0}]
 
     def test_custom_base_url_passed_through(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.delenv("ARK_API_KEY", raising=False)
@@ -112,7 +112,12 @@ class TestArkImageBackendInit:
 
             ArkImageBackend(api_key="k", base_url="https://ark.cn-beijing.volces.com/api/plan/v3")
         assert created == [
-            {"api_key": "k", "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3", "transport_layer": None}
+            {
+                "api_key": "k",
+                "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3",
+                "transport_layer": None,
+                "max_retries": 0,
+            }
         ]
 
 
@@ -374,6 +379,38 @@ class TestArkImageBackendGenerate:
                 result = await backend.generate(request)
 
             assert only_request(download).url.host == "gateway"
+
+        assert result.image_path == output
+        assert output.read_bytes() == downloaded
+
+    async def test_t2i_url_download_retries_without_resubmitting_post(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ):
+        """产物 URL 下载遇到短暂读超时时只重试 GET，绝不重发付费 images.generate。"""
+        from tests.fakes import bounded_poll_clock
+
+        monkeypatch.delenv("ARK_API_KEY", raising=False)
+        response = _FakeImagesResponse(data=[_FakeImageData(b64_json=None, url="https://gateway/retry.png")])
+        downloaded = b"downloaded-after-retry"
+
+        with _recorded_ark_client(response) as (_created, client):
+            from lib.backends.image_backends.ark import ArkImageBackend
+
+            backend = ArkImageBackend(api_key="test-key")
+            output = tmp_path / "retry.png"
+            request = ImageGenerationRequest(prompt="a cat", output_path=output)
+
+            with capture_http() as router, bounded_poll_clock():
+                download = router.get("https://gateway/retry.png").mock(
+                    side_effect=[
+                        httpx.ReadTimeout("transient download timeout"),
+                        httpx.Response(200, content=downloaded),
+                    ]
+                )
+                result = await backend.generate(request)
+
+            assert len(client.requests) == 1
+            assert download.call_count == 2
 
         assert result.image_path == output
         assert output.read_bytes() == downloaded

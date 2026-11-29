@@ -109,6 +109,7 @@ from lib.custom_provider.declarative_image_backend import (
     DeclarativeImageBackend,
     image_capabilities_from_definition,
 )
+from lib.custom_provider.declarative_image_inputs import definition_supports_image_url
 from lib.custom_provider.definition_capabilities import decode_definition
 from lib.custom_provider.path_overrides import (
     NO_PATH_OVERRIDES,
@@ -211,6 +212,19 @@ class EndpointSpec:
     @property
     def reference_audio_capable(self) -> bool:
         return self.media_type == "video" and "reference_audio" in self.video_description("").slots
+
+    @property
+    def image_url_input_supported(self) -> bool:
+        """该端点是否支持通过外部图片 URL 传入图片（单通道事实真相源）。"""
+        if self.media_type not in ("image", "video"):
+            return False
+        if self.definition is not None:
+            if self.kind == COMFYUI_KIND:
+                return False
+            return definition_supports_image_url(self.definition)
+        if self.metering_backend is None:
+            return False
+        return bool(getattr(self.metering_backend, "URL_IMAGE_SLOTS", ()))
 
     @property
     def kind(self) -> str:
@@ -1640,6 +1654,7 @@ def endpoint_spec_to_dict(spec: EndpointSpec) -> dict:
     data["requests"] = tuple(asdict(request) for request in spec.requests)
     data["end_image_capable"] = spec.end_image_capable
     data["reference_audio_capable"] = spec.reference_audio_capable
+    data["image_url_input_supported"] = spec.image_url_input_supported
     data["kind"] = spec.kind
     data["display_name"] = spec.display_name
     data["size_fixed"] = spec.size_fixed

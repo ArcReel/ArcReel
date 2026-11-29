@@ -18,6 +18,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_market_core.endpoint_definition import (
@@ -34,10 +35,11 @@ from arcreel_market_core.endpoint_definition import (
 from lib.custom_provider import make_endpoint_key, make_provider_id
 from lib.custom_provider.comfyui.import_shapes import ImportShape, route_import_payload, ui_workflow_refusal
 from lib.custom_provider.discovery_formats import endpoint_attachment_holds
-from lib.custom_provider.endpoint_resolution import derive_mirror_columns
+from lib.custom_provider.endpoint_resolution import derive_mirror_columns, endpoint_spec_from_row
 from lib.db import get_async_session
 from lib.db.base import dt_to_iso
 from lib.db.models.custom_endpoint import CustomEndpoint
+from lib.db.models.custom_provider import CustomProviderModel
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository, EndpointReference
 from lib.infra.api_errors import ConflictError, NotFoundError, UnprocessableError
 from server.i18n import Translator
@@ -383,6 +385,15 @@ async def update_endpoint(
     )
     if row is None:
         raise NotFoundError("custom_endpoint_not_found")
+    if not endpoint_spec_from_row(row).image_url_input_supported:
+        await session.execute(
+            update(CustomProviderModel)
+            .where(
+                CustomProviderModel.endpoint == make_endpoint_key(endpoint_id),
+                CustomProviderModel.image_input_mode == "url",
+            )
+            .values(image_input_mode=None)
+        )
     await session.commit()
     await _invalidate_backend_cache()
     await session.refresh(row)

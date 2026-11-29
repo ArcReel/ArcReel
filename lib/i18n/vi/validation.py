@@ -331,6 +331,8 @@ MESSAGES = {
     ),
     "val_ce_template_url_not_string": "Mẫu URL phải được dựng thành chuỗi",
     "val_ce_unknown_asset_encoding": "Kiểu mã hóa tư liệu không xác định: {encoding}",
+    "val_ce_input_encoding_not_allowed": "Nguồn tư liệu {source} không hỗ trợ kiểu mã hóa {encoding} (url chỉ hỗ trợ các khe đầu vào ảnh)",
+    "val_ce_input_url_required": "Khe đầu vào {name} yêu cầu URL ảnh bên ngoài nhưng chưa có URL hợp lệ",
     "val_ce_enum_map_value_missing": "enum_maps.{name} không có ánh xạ cho '{value}'",
     "val_ce_template_text_variable_null": "Biến {name} rỗng nên không thể chèn vào văn bản",
     "val_ce_each_value_not_list": "$each.in trỏ tới {name}, có giá trị khi chạy không phải danh sách",

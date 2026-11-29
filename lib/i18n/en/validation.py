@@ -323,6 +323,8 @@ MESSAGES = {
     ),
     "val_ce_template_url_not_string": "The URL template must render to a string",
     "val_ce_unknown_asset_encoding": "Unknown asset encoding: {encoding}",
+    "val_ce_input_encoding_not_allowed": "Input source {source} does not support encoding {encoding} (url is only allowed for image input slots)",
+    "val_ce_input_url_required": "Input slot {name} requires an external image URL, but none was provided",
     "val_ce_enum_map_value_missing": "enum_maps.{name} has no entry for '{value}'",
     "val_ce_template_text_variable_null": "Variable {name} is null and cannot be embedded in text",
     "val_ce_each_value_not_list": "$each.in points at {name}, whose runtime value is not a list",

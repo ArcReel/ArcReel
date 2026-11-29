@@ -38,6 +38,31 @@ class BuiltinProviderModelRepository(BaseRepository):
             row.enabled = enabled
         await self.session.flush()
 
+    async def set_image_input_mode(
+        self,
+        provider_id: str,
+        model_id: str,
+        image_input_mode: str | None,
+        *,
+        default_enabled: bool = True,
+    ) -> None:
+        """写入官方收录模型或用户添加模型的图片传入方式本地偏好；还没有状态行时按需新建。"""
+        row = await self.get(provider_id, model_id)
+        if row is None:
+            if image_input_mode is None:
+                return
+            self.session.add(
+                BuiltinProviderModelState(
+                    provider_id=provider_id,
+                    model_id=model_id,
+                    enabled=default_enabled,
+                    image_input_mode=image_input_mode,
+                )
+            )
+        else:
+            row.image_input_mode = image_input_mode
+        await self.session.flush()
+
     async def add_user_model(
         self, provider_id: str, model_id: str, *, media_type: str, entry_binding: str | None, endpoint: str
     ) -> BuiltinProviderModelState:
