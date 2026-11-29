@@ -27,6 +27,7 @@ MESSAGES = {
     "val_path_outside_dir": "{field}: đường dẫn tham chiếu phải nằm trong thư mục {dir}/: {path}",
     "val_path_missing": "{field}: tệp được tham chiếu không tồn tại: {path}",
     "val_path_must_be_relative": "{field} phải là đường dẫn tương đối trong dự án: {path}",
+    "val_image_extension_unsupported": "{field}: phần mở rộng ảnh không được hỗ trợ: {path} (chỉ hỗ trợ png/jpg/jpeg/webp)",
     "val_content_mode_invalid": "content_mode không hợp lệ: '{value}', phải thuộc {allowed}",
     "val_source_kind_invalid": "{prefix}: source_kind không hợp lệ: '{value}', phải thuộc {allowed}",
     "val_generation_mode_invalid": "generation_mode không hợp lệ: '{value}', phải thuộc {allowed}",
