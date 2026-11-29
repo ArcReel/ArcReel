@@ -215,6 +215,38 @@ def builtin_model_spec(provider_id: str, media_type: str, model_id: str | None) 
     return PROVIDER_ENDPOINT_SPECS[(provider_id, builtin_model_endpoint(provider_id, media_type, model_id))]
 
 
+def builtin_endpoint_supports_image_url(provider_id: str, media_type: str, endpoint: str | None = None) -> bool:
+    """该内置供应商端点是否支持通过外部图片 URL 传入图片（按具体通道与随版定义实时派生）。"""
+    import importlib
+
+    if media_type not in ("image", "video"):
+        return False
+    spec = get_provider_spec(provider_id, media_type, endpoint)
+    if spec.registry_backend == "declarative":
+        from arcreel_market_core.endpoint_definition import IMAGE_INPUT_SOURCES, effective_input_encoding
+        from lib.custom_provider.builtin_definitions import builtin_definitions
+
+        definition = builtin_definitions().get(spec.endpoint)
+        if definition is None:
+            return False
+        declarations = definition.get("inputs") or {}
+        return any(
+            isinstance(decl, Mapping)
+            and decl.get("source") in IMAGE_INPUT_SOURCES
+            and effective_input_encoding(decl, prefer_url=True) == "url"
+            for decl in declarations.values()
+        )
+    if media_type == "image":
+        importlib.import_module("lib.backends.image_backends")
+        from lib.backends.image_backends.registry import channel_url_image_slots
+
+        return bool(channel_url_image_slots(spec.registry_backend))
+    importlib.import_module("lib.backends.video_backends")
+    from lib.backends.video_backends.registry import channel_url_image_slots
+
+    return bool(channel_url_image_slots(spec.registry_backend))
+
+
 def builtin_video_capabilities_for_model(
     provider_id: str, model_id: str, *, endpoint: str | None = None
 ) -> VideoCapabilities:

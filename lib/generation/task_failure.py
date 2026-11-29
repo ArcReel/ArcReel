@@ -148,6 +148,8 @@ FAILURE_CODE_KEYS: dict[str, str] = {
     "ark_agent_plan_tts_incomplete": "ark_agent_plan_tts_incomplete",
     "ark_agent_plan_tts_unreachable": "ark_agent_plan_tts_unreachable",
     "model_not_in_provider_catalog": "model_not_in_provider_catalog",
+    "external_image_supply_unavailable": "external_image_supply_unavailable",
+    "object_storage_relocating": "object_storage_relocating",
     "model_not_selected": "model_not_selected",
     "model_discontinued": "model_discontinued",
     "provider_rejected": "task_fail_provider_rejected",

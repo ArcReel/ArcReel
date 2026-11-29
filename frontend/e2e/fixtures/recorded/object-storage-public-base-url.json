@@ -1,0 +1,11 @@
+{
+  "method": "GET",
+  "path": "/api/v1/object-storage/public-base-url",
+  "status": 200,
+  "body": {
+    "public_base_url": null,
+    "active_public_relay_leases": 0,
+    "supply_mode": "none",
+    "object_storage_configured": false
+  }
+}

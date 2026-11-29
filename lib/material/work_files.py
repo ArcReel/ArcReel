@@ -358,6 +358,23 @@ def locked_remote_work_files(project_path: Path) -> list[RemoteWorkFile]:
     return _locked_work_files(Path(project_path))
 
 
+def find_remote_work_file(path: Path) -> tuple[Path, RemoteWorkFile] | None:
+    """按路径反查所属项目内的远端内容版本工作文件，不触发对象存储下载。
+
+    若 ``path`` 指向某项目中已登记为远端内容版本的工作文件（无论本地缓存是否已清理），
+    返回 ``(project_path, RemoteWorkFile)``；否则返回 ``None``。
+    """
+    absolute = Path(os.path.abspath(path))
+    project_path = _owning_project(absolute)
+    if project_path is None:
+        return None
+    relative = absolute.relative_to(project_path).as_posix()
+    for work_file in _locked_work_files(project_path):
+        if work_file.path == relative:
+            return project_path, work_file
+    return None
+
+
 def _same_work_file(project_path: Path, work_file: _WorkFile, data: object) -> bool:
     """``data`` 是版本锁内读取的版本历史：工作文件仍对应同一个内容版本（正式文件仍是它被选中时的位置）。"""
     return work_file in _work_files_from_rows(data, load_project_json(project_path))
@@ -655,6 +672,7 @@ __all__ = [
     "ensure_work_file",
     "evict_idle_work_file",
     "fetch_object_content",
+    "find_remote_work_file",
     "formal_path",
     "held_work_files",
     "hold_work_file",

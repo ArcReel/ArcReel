@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
-from typing import cast
+from typing import ClassVar, cast
 
 import httpx
 
@@ -36,6 +36,11 @@ from lib.backends.backend_runtime import (
     read_video_images,
     recording_poll,
     resume_expiry_gate,
+)
+from lib.backends.external_image_inputs import (
+    ExternalImageUrlSession,
+    UrlImageInputMixin,
+    external_image_url_session,
 )
 from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.kling_backend_base import KlingBackendBase
@@ -95,12 +100,17 @@ def decode_job_id(job_id: str) -> str:
 
 
 class KlingModelPathVideoBackend(
-    VideoEndpointCapabilities, EntryBoundCapabilities, KlingBackendBase, ProviderJobIdPersistenceMixin
+    UrlImageInputMixin,
+    VideoEndpointCapabilities,
+    EntryBoundCapabilities,
+    KlingBackendBase,
+    ProviderJobIdPersistenceMixin,
 ):
     """可灵新版 API 视频后端（Bearer API Key，异步轮询）。"""
 
     _media_label = "视频"
     endpoint_key = ENDPOINT_KEY
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"start_image", "end_image"})
 
     def __init__(
         self,
@@ -180,6 +190,46 @@ class KlingModelPathVideoBackend(
     def _failure_reason(self, payload: dict) -> str | None:
         return kling_model_path_failure_reason(payload)
 
+    async def _build_payload_async(
+        self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession
+    ) -> tuple[str, dict]:
+        if request.reference_audio_files:
+            raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
+        if request.reference_images:
+            raise VideoCapabilityError("video_reference_images_unsupported", model=self._model)
+        if (
+            not request.generate_audio
+            and (request.video_capabilities or self.video_capabilities)
+            .audio_track_for_route("r2v" if request.reference_images else "i2v")
+            .has_audio_track
+        ):
+            raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
+
+        caps = request.video_capabilities or self.video_capabilities
+        settings: dict = {"resolution": _resolution_for(request), "duration": int(request.duration_seconds)}
+        route = _route_for(request)
+        model_path = f"{route}/{self._model}"
+
+        if route == TEXT_TO_VIDEO:
+            if not caps.text_to_video:
+                raise VideoCapabilityError("video_capability_missing_t2v", provider=self.name, model=self._model)
+            if _has_image(request.end_image):
+                raise VideoCapabilityError("video_end_image_requires_start_image", model=self._model)
+            settings["aspect_ratio"] = request.aspect_ratio
+            return model_path, {"prompt": request.prompt, "settings": settings}
+
+        if _has_image(request.end_image) and not caps.last_frame:
+            raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
+        contents: list[dict] = []
+        if request.prompt:
+            contents.append({"type": "prompt", "text": request.prompt})
+        first_url = await url_session.issue_url(Path(cast(Path, request.start_image)))
+        contents.append({"type": "first_frame", "url": first_url})
+        if _has_image(request.end_image):
+            last_url = await url_session.issue_url(Path(cast(Path, request.end_image)))
+            contents.append({"type": "last_frame", "url": last_url})
+        return model_path, {"contents": contents, "settings": settings}
+
     def _build_payload(self, request: VideoGenerationRequest) -> tuple[str, dict]:
         """返回 (提交路径, 请求体)；发不出的输入在付费前拒绝，不静默丢弃。"""
         if request.reference_audio_files:
@@ -239,15 +289,23 @@ class KlingModelPathVideoBackend(
         }
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
-        path, payload = await asyncio.to_thread(self._build_payload, request)
-        logger.info("调用 Kling 新版视频 API payload=%s", self._safe_log_view(path, payload))
-        async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            task_id = await self._submit_task(client, path, payload, request)
-            logger.info("Kling 视频任务已创建: task_id=%s model=%s", task_id, self._model)
-            await self._persist_provider_job_id(
-                request, encode_job_id(task_id), provider=PROVIDER_KLING, endpoint=self._base_url
-            )
-            return await self._poll_and_build(client, task_id, request)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if self.prefer_image_url:
+                path, payload = await self._build_payload_async(request, url_session)
+            else:
+                path, payload = await asyncio.to_thread(self._build_payload, request)
+            logger.info("调用 Kling 新版视频 API payload=%s", self._safe_log_view(path, payload))
+            async with artifact_http_client(
+                timeout=self._http_timeout, transport_layer=self._transport_layer
+            ) as client:
+                url_session.mark_submitting()
+                task_id = await self._submit_task(client, path, payload, request)
+                url_session.mark_submitted()
+                logger.info("Kling 视频任务已创建: task_id=%s model=%s", task_id, self._model)
+                await self._persist_provider_job_id(
+                    request, encode_job_id(task_id), provider=PROVIDER_KLING, endpoint=self._base_url
+                )
+                return await self._poll_and_build(client, task_id, request)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
         """接续已提交的任务：只轮询、取件，不重新提交（ADR 0007）。"""

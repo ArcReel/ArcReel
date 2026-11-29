@@ -903,6 +903,22 @@ def captured_ark_clients(module: str, client: Any = None) -> Generator[list[dict
 
 
 @contextmanager
+def captured_grok_clients(module: str, client: Any = None) -> Generator[list[dict[str, Any]]]:
+    """create_grok_client 的记录器：收下建客户端的参数，回给定（或空）客户端替身。"""
+    from unittest.mock import MagicMock
+
+    created: list[dict[str, Any]] = []
+    instance = MagicMock() if client is None else client
+
+    def _create(**kwargs: Any) -> Any:
+        created.append(kwargs)
+        return instance
+
+    with patch(f"{module}.create_grok_client", _create):
+        yield created
+
+
+@contextmanager
 def captured_openai_clients(client: Any = None) -> Generator[list[dict[str, Any]]]:
     """AsyncOpenAI 构造的记录器：收下建客户端的参数，回给定（或空）客户端替身。
 

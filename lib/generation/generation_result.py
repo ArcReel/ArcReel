@@ -239,6 +239,8 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "video_reference_audio_unreadable": GenerationAction.GENERATE_DEPENDENCY,
     "provider_asset_link_processing": GenerationAction.FIX_INPUT,
     "provider_asset_link_failed": GenerationAction.FIX_INPUT,
+    "external_image_supply_unavailable": GenerationAction.CONFIGURE_PROVIDER,
+    "object_storage_relocating": GenerationAction.CONFIGURE_PROVIDER,
     "provider_input_image_rejected": GenerationAction.FIX_INPUT,
     "provider_input_image_rejected_at": GenerationAction.FIX_INPUT,
     "provider_input_asset_rejected_at": GenerationAction.FIX_INPUT,

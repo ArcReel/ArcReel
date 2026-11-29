@@ -161,6 +161,33 @@ export interface ObjectStorageConnection {
 
 export type NewImageTarget = "local" | "object_storage";
 
+export type ExternalImageSupplyMode = "object_storage" | "public_relay" | "none";
+
+export type PublicBaseUrlProbeErrorKind =
+  | "invalid_url"
+  | "redirect_blocked"
+  | "timeout"
+  | "network"
+  | "http_error"
+  | "response_too_large"
+  | "mismatch";
+
+export interface PublicBaseUrlSettings {
+  public_base_url: string | null;
+  active_public_relay_leases: number;
+  supply_mode: ExternalImageSupplyMode;
+  object_storage_configured: boolean;
+}
+
+export interface PublicBaseUrlTestResult {
+  success: boolean;
+  tested_url: string;
+  self_check_only: boolean;
+  error_kind?: PublicBaseUrlProbeErrorKind | null;
+  message?: string | null;
+  diagnostic?: ObjectStorageProbeDiagnostic | null;
+}
+
 export interface ObjectStorageSettings {
   connection: ObjectStorageConnection | null;
   new_image_target: NewImageTarget;
@@ -292,6 +319,8 @@ export interface ProviderAssetLinkAccount {
 export interface ProviderAssetLinkPanel {
   content_version: { id: string | null; version: number; digest: string | null } | null;
   object_storage_configured: boolean;
+  external_image_url_ready?: boolean;
+  external_image_url_mode?: ExternalImageSupplyMode;
   accounts: ProviderAssetLinkAccount[];
   links: ProviderAssetLink[];
 }

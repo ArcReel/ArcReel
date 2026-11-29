@@ -420,3 +420,62 @@ async def test_installation_states_follow_index_version_source_availability_and_
     endpoint_side = (await install_client.get(endpoint_url)).json()["installation"]
     assert (endpoint_side["state"], endpoint_side["modified"]) == ("unavailable", False)
     assert endpoint_side["installed_version"] == definition["meta"]["version"]
+
+
+async def test_url_encoding_market_entry_min_app_version_blocks_install_and_preserves_existing_on_update(
+    install_client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+):
+    original = custom_endpoint_definition()
+    with respx.mock() as remote:
+        remote.get(URL).respond(json=original)
+        installed = (await install_client.post(f"{BASE}/install", json=_install_body(original))).json()
+    endpoint_id = installed["endpoint"]["id"]
+
+    upgraded = custom_endpoint_definition(
+        inputs={"first_frame": {"source": "start_image", "encoding": "url"}},
+        capabilities={"first_frame": True},
+    )
+    upgraded["submit"]["body"] = {
+        "model": "{{ model }}",
+        "prompt": "{{ prompt }}",
+        "image_url": "{{ inputs.first_frame }}",
+    }
+    upgraded["meta"]["version"] = "2.0.0"
+    upgraded["meta"]["min_app_version"] = "0.39.0"
+
+    async with session_factory() as session:
+        source = await session.get(MarketSource, 1)
+        assert source is not None
+        assert source.cached_index is not None
+        source.cached_index = {
+            **source.cached_index,
+            "entries": [
+                {
+                    "type": "endpoint",
+                    "slug": "example",
+                    "path": "endpoints/example/definition.json",
+                    **project_meta(upgraded),
+                }
+            ],
+        }
+        await session.commit()
+
+    entry_detail = (await install_client.get(BASE)).json()["entry"]
+    assert entry_detail["min_app_version"] == "0.39.0"
+    assert entry_detail["min_app_version_satisfied"] is False
+
+    with respx.mock() as remote:
+        remote.get(URL).respond(json=upgraded)
+        update_resp = await install_client.post(
+            f"{BASE}/install", json=_install_body(upgraded, overwrite_endpoint_id=endpoint_id)
+        )
+    assert update_resp.status_code == 422
+    assert update_resp.json()["detail"] == "此条目需要应用版本 ≥ 0.39.0"
+
+    async with session_factory() as session:
+        stored = await session.get(CustomEndpoint, endpoint_id)
+        record = await session.get(MarketInstallation, endpoint_id)
+        assert stored is not None
+        assert stored.definition == original
+        assert record is not None
+        assert record.installed_version == original["meta"]["version"]

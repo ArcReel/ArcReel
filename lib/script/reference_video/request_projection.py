@@ -396,6 +396,8 @@ _PROBLEM_PRESENTATION: dict[str, tuple[str, tuple[tuple[str | int, ...], ...]]] 
     "video_reference_images_exceeded": ("review_reference_selection", (("text",),)),
     "provider_asset_link_processing": ("review_reference_selection", (("text",),)),
     "provider_asset_link_failed": ("review_reference_selection", (("text",),)),
+    "external_image_supply_unavailable": ("configure_provider", ()),
+    "object_storage_relocating": ("configure_provider", ()),
     "video_audio_switch_not_supported": (
         "enable_model_audio",
         (("generation_settings", "generate_audio"),),

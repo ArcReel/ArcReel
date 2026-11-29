@@ -14,6 +14,7 @@ import * as clipboard from "@/utils/clipboard";
 
 import { detectPresetForEndpoint } from "./object-storage-presets";
 import { MediaStorageSection } from "./MediaStorageSection";
+import { validatePublicBaseUrl } from "./PublicBaseUrlBlock";
 
 const CONNECTION = {
   id: 1,
@@ -32,6 +33,13 @@ const LOCAL_ONLY = {
   connection: null,
   new_image_target: "local" as const,
   pending_ingest_tasks: 0,
+};
+
+const EMPTY_PUBLIC_BASE_URL = {
+  public_base_url: null,
+  active_public_relay_leases: 0,
+  supply_mode: "none" as const,
+  object_storage_configured: false,
 };
 
 const ALL_PASSED_PROBE: ObjectStorageTestResult = {
@@ -61,6 +69,7 @@ describe("MediaStorageSection", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(API, "getObjectStorageConnection").mockResolvedValue(LOCAL_ONLY);
+    vi.spyOn(API, "getPublicBaseUrlSettings").mockResolvedValue(EMPTY_PUBLIC_BASE_URL);
   });
 
   it("卸载时取消在途连接读取", () => {
@@ -1074,5 +1083,237 @@ describe("MediaStorageSection", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(await within(dialog).findByRole("button", { name: "重试" })).toBeEnabled();
     expect(within(dialog).getByRole("button", { name: "确认强制断开" })).toBeDisabled();
+  });
+
+  it("实例公网访问地址校验严格使用 URL 解析，拒绝非法协议、凭证段、查询串与点段", () => {
+    expect(validatePublicBaseUrl("")).toEqual({ valid: true, normalized: "" });
+    expect(validatePublicBaseUrl("HTTPS://ArcReel.Example.com/app/")).toEqual({
+      valid: true,
+      normalized: "https://arcreel.example.com/app",
+    });
+    expect(validatePublicBaseUrl("http://127.0.0.1:1241/")).toEqual({
+      valid: true,
+      normalized: "http://127.0.0.1:1241",
+    });
+    for (const invalid of [
+      "arcreel.example.com",
+      "ftp://arcreel.example.com",
+      "https:arcreel.example.com/a/../b",
+      "https://user:pass@arcreel.example.com",
+      "https://arcreel.example.com?a=1",
+      "https://arcreel.example.com#frag",
+      "https://arcreel.example.com/a/../b",
+    ]) {
+      expect(validatePublicBaseUrl(invalid)).toEqual({ valid: false });
+    }
+  });
+
+  it("实例公网访问地址支持首次保存、可达性自测、更改/清空影响确认与状态区分", async () => {
+    const saveSpy = vi.spyOn(API, "savePublicBaseUrl").mockResolvedValue({
+      public_base_url: "https://arcreel.example.com",
+      active_public_relay_leases: 2,
+      supply_mode: "public_relay",
+      object_storage_configured: false,
+    });
+    const testSpy = vi.spyOn(API, "testPublicBaseUrl").mockResolvedValue({
+      success: true,
+      tested_url: "https://arcreel.example.com/api/v1/external-image-relay/ping",
+      self_check_only: true,
+      message: "实例自测通过",
+    });
+
+    const user = userEvent.setup();
+    render(<MediaStorageSection />);
+
+    const region = await screen.findByRole("region", { name: "实例公网访问地址（可选）" });
+    expect(within(region).getByText(/未配置（公网单文件回源路由默认关闭拒绝访问）/)).toBeInTheDocument();
+    const input = within(region).getByLabelText("实例公网访问地址");
+    expect(within(region).getByRole("button", { name: "保存" })).toBeDisabled();
+    expect(within(region).getByRole("button", { name: "测试可达性" })).toBeDisabled();
+
+    await user.type(input, "https://arcreel.example.com/");
+    await user.click(within(region).getByRole("button", { name: "测试可达性" }));
+    expect(testSpy).toHaveBeenCalledWith("https://arcreel.example.com");
+    expect(await within(region).findByText("实例自测通过")).toBeInTheDocument();
+    expect(within(region).getByText(/外部模型或素材库供应商能否从公网访问/)).toBeInTheDocument();
+
+    await user.click(within(region).getByRole("button", { name: "保存" }));
+    expect(saveSpy).toHaveBeenCalledWith("https://arcreel.example.com");
+    expect(await within(region).findByText(/已启用（未配置对象存储/)).toBeInTheDocument();
+
+    await user.clear(input);
+    await user.type(input, "https://next.example.com");
+    await user.click(within(region).getByRole("button", { name: "保存" }));
+    const changeDialog = await screen.findByRole("alertdialog", { name: "更改实例公网访问地址？" });
+    expect(within(changeDialog).getByText(/当前有 2 条仍在有效期内的公网回源链接将受影响/)).toBeInTheDocument();
+    await user.click(within(changeDialog).getByRole("button", { name: "取消" }));
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+
+    saveSpy.mockResolvedValueOnce({
+      public_base_url: null,
+      active_public_relay_leases: 0,
+      supply_mode: "none",
+      object_storage_configured: false,
+    });
+    await user.click(within(region).getByRole("button", { name: "清空并关闭" }));
+    const clearDialog = await screen.findByRole("alertdialog", { name: "关闭实例公网回源？" });
+    await user.click(within(clearDialog).getByRole("button", { name: "确认关闭" }));
+    expect(saveSpy).toHaveBeenLastCalledWith(null);
+    expect(await within(region).findByText(/未配置（公网单文件回源路由默认关闭拒绝访问）/)).toBeInTheDocument();
+  });
+
+  it("实例公网访问地址可达性自测失败时展示摘要与可展开诊断详情", async () => {
+    vi.spyOn(API, "testPublicBaseUrl").mockResolvedValue({
+      success: false,
+      tested_url: "https://arcreel.example.com/api/v1/external-image-relay/ping",
+      self_check_only: true,
+      error_kind: "redirect_blocked",
+      message: "目标地址返回了 HTTP 重定向",
+      diagnostic: { code: "HTTP_302", status: 302, message: "" },
+    });
+
+    const user = userEvent.setup();
+    render(<MediaStorageSection />);
+    const region = await screen.findByRole("region", { name: "实例公网访问地址（可选）" });
+    await user.type(within(region).getByLabelText("实例公网访问地址"), "https://arcreel.example.com");
+    await user.click(within(region).getByRole("button", { name: "测试可达性" }));
+
+    expect(await within(region).findByText("可达性自测未通过")).toBeInTheDocument();
+    expect(within(region).getByText("目标地址返回了 HTTP 重定向")).toBeInTheDocument();
+    await user.click(within(region).getByRole("button", { name: "详情" }));
+    expect(within(region).getByText("HTTP_302: HTTP 302")).toBeInTheDocument();
+  });
+
+  it("更改实例公网访问地址在确认弹层内保存失败时直接在弹层中显示错误", async () => {
+    vi.mocked(API.getPublicBaseUrlSettings).mockResolvedValue({
+      public_base_url: "https://arcreel.example.com",
+      active_public_relay_leases: 1,
+      supply_mode: "public_relay",
+      object_storage_configured: false,
+    });
+    vi.spyOn(API, "savePublicBaseUrl").mockRejectedValue(new ApiRequestError("公网地址保存失败", undefined, 500));
+
+    const user = userEvent.setup();
+    render(<MediaStorageSection />);
+    const region = await screen.findByRole("region", { name: "实例公网访问地址（可选）" });
+    const input = within(region).getByLabelText("实例公网访问地址");
+    await user.clear(input);
+    await user.type(input, "https://next.example.com");
+    await user.click(within(region).getByRole("button", { name: "保存" }));
+
+    const dialog = await screen.findByRole("alertdialog", { name: "更改实例公网访问地址？" });
+    await user.click(within(dialog).getByRole("button", { name: "确认更改" }));
+    expect(await within(dialog).findByText("公网地址保存失败")).toBeInTheDocument();
+  });
+
+  it("同页配置或删除对象存储连接后自动刷新实例公网访问地址状态且保留未保存草稿", async () => {
+    vi.mocked(API.getPublicBaseUrlSettings).mockResolvedValue({
+      public_base_url: "https://arcreel.example.com",
+      active_public_relay_leases: 0,
+      supply_mode: "public_relay",
+      object_storage_configured: false,
+    });
+    vi.spyOn(API, "saveObjectStorageConnection").mockResolvedValue({
+      ...CONNECTION,
+      bucket: "arcreel-relay",
+      cleanup_failures: {},
+    });
+
+    const user = userEvent.setup();
+    render(<MediaStorageSection />);
+    const region = await screen.findByRole("region", { name: "实例公网访问地址（可选）" });
+    expect(await within(region).findByText(/已启用（未配置对象存储/)).toBeInTheDocument();
+
+    const input = within(region).getByLabelText("实例公网访问地址");
+    await user.clear(input);
+    await user.type(input, "https://draft.example.com");
+
+    vi.mocked(API.getObjectStorageConnection).mockResolvedValue({
+      ...LOCAL_ONLY,
+      connection: { ...CONNECTION, bucket: "arcreel-relay" },
+    });
+    vi.mocked(API.getPublicBaseUrlSettings).mockResolvedValue({
+      public_base_url: "https://arcreel.example.com",
+      active_public_relay_leases: 0,
+      supply_mode: "object_storage",
+      object_storage_configured: true,
+    });
+
+    await user.click(await screen.findByRole("button", { name: "配置对象存储" }));
+    const dialog = await screen.findByRole("dialog", { name: "配置对象存储" });
+    await user.type(within(dialog).getByLabelText("区域"), "cn-beijing");
+    await user.type(within(dialog).getByLabelText("Endpoint"), "https://tos-s3-cn-beijing.volces.com");
+    await user.type(within(dialog).getByLabelText("桶名"), "arcreel-relay");
+    await user.type(within(dialog).getByLabelText("Access Key ID"), "TEST-TOS-AK-0001");
+    await user.type(within(dialog).getByLabelText("Secret Access Key"), "tos-secret-0001");
+    await user.click(within(dialog).getByRole("button", { name: "保存" }));
+
+    expect(await within(region).findByText(/已保存，待命中（已配置对象存储时优先使用对象存储预签名/)).toBeInTheDocument();
+    expect(input).toHaveValue("https://draft.example.com");
+  });
+
+  it("保存实例公网访问地址后作废此前在途的后台刷新读取", async () => {
+    const staleRefresh = createDeferred<{
+      public_base_url: string | null;
+      active_public_relay_leases: number;
+      supply_mode: "none" | "object_storage" | "public_relay";
+      object_storage_configured: boolean;
+    }>();
+    vi.mocked(API.getPublicBaseUrlSettings)
+      .mockResolvedValueOnce({
+        public_base_url: "https://old.example.com",
+        active_public_relay_leases: 0,
+        supply_mode: "public_relay",
+        object_storage_configured: false,
+      })
+      .mockReturnValueOnce(staleRefresh.promise);
+    vi.spyOn(API, "saveObjectStorageConnection").mockResolvedValue({
+      ...CONNECTION,
+      bucket: "arcreel-relay",
+      cleanup_failures: {},
+    });
+    vi.spyOn(API, "savePublicBaseUrl").mockResolvedValue({
+      public_base_url: "https://new.example.com",
+      active_public_relay_leases: 0,
+      supply_mode: "object_storage",
+      object_storage_configured: true,
+    });
+
+    const user = userEvent.setup();
+    render(<MediaStorageSection />);
+    const region = await screen.findByRole("region", { name: "实例公网访问地址（可选）" });
+    const input = within(region).getByLabelText("实例公网访问地址");
+    expect(input).toHaveValue("https://old.example.com");
+
+    vi.mocked(API.getObjectStorageConnection).mockResolvedValue({
+      ...LOCAL_ONLY,
+      connection: { ...CONNECTION, bucket: "arcreel-relay" },
+    });
+    await user.click(await screen.findByRole("button", { name: "配置对象存储" }));
+    const dialog = await screen.findByRole("dialog", { name: "配置对象存储" });
+    await user.type(within(dialog).getByLabelText("区域"), "cn-beijing");
+    await user.type(within(dialog).getByLabelText("Endpoint"), "https://tos-s3-cn-beijing.volces.com");
+    await user.type(within(dialog).getByLabelText("桶名"), "arcreel-relay");
+    await user.type(within(dialog).getByLabelText("Access Key ID"), "TEST-TOS-AK-0001");
+    await user.type(within(dialog).getByLabelText("Secret Access Key"), "tos-secret-0001");
+    await user.click(within(dialog).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(API.getPublicBaseUrlSettings).toHaveBeenCalledTimes(2));
+
+    await user.clear(input);
+    await user.type(input, "https://new.example.com");
+    await user.click(within(region).getByRole("button", { name: "保存" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "更改实例公网访问地址？" });
+    await user.click(within(confirm).getByRole("button", { name: "确认更改" }));
+    await waitFor(() => expect(input).toHaveValue("https://new.example.com"));
+
+    await act(async () => {
+      staleRefresh.resolve({
+        public_base_url: "https://old.example.com",
+        active_public_relay_leases: 0,
+        supply_mode: "public_relay",
+        object_storage_configured: false,
+      });
+    });
+    expect(input).toHaveValue("https://new.example.com");
   });
 });

@@ -174,13 +174,14 @@ function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAss
   }
 
   const orphanLinks = panel.links.filter((link) => !panel.accounts.some((account) => sameScope(link, account)));
+  const canUpload = panel.external_image_url_ready ?? panel.object_storage_configured;
   return (
     <DialogBody>
       <div className="flex flex-col gap-3">
         <p className="text-sm text-muted-foreground">
           {t("provider_asset_upload_version", { version: panel.content_version.version })}
         </p>
-        {!panel.object_storage_configured && (
+        {!canUpload && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2">
             <p className="text-sm">{t("provider_asset_upload_no_storage")}</p>
             {mediaStorageSettingsLink}
@@ -198,7 +199,7 @@ function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAss
               site={account.site}
               accountId={account.id}
               link={panel.links.find((link) => sameScope(link, account)) ?? null}
-              canUpload={panel.object_storage_configured}
+              canUpload={canUpload}
               onChanged={() => void fetchPanel(false)}
             />
           ))}

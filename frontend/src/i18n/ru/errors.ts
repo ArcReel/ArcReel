@@ -37,6 +37,7 @@ export default {
   "val_ce_template_url_not_string": "Шаблон URL при подстановке должен давать строку",
   "val_ce_undeclared_variable": "Плейсхолдер {{name}} ссылается на необъявленную переменную",
   "val_ce_unknown_asset_encoding": "Неизвестная кодировка материала: {{encoding}}",
+  "val_ce_input_url_required": "Слот ввода {{name}} требует внешний URL изображения, но допустимый URL не передан",
   "image_capability_missing_i2i": "{{provider}}/{{model}} не поддерживает «изображение в изображение». Настройте модель по умолчанию, поддерживающую редактирование изображений",
   "image_capability_missing_t2i": "{{provider}}/{{model}} не поддерживает «текст в изображение». Настройте модель по умолчанию, поддерживающую «текст в изображение»",
   "image_dashscope_4k_t2i_only": "Модель {{model}}: вывод в 4K поддерживает только wan2.7-image-pro при генерации из текста; используйте 2K или ниже",

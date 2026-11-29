@@ -48,6 +48,56 @@ async def reference_image_limit(
     return lane.max_reference_images, lane.backend_model
 
 
+async def i2i_uses_external_image_url(project: Mapping[str, Any]) -> bool:
+    """当前项目 i2i 图像通道在 ``reference_images`` 槽位是否需要外部图片 URL 供给。"""
+    from lib.config.resolver import ConfigResolver
+    from lib.db import async_session_factory
+    from lib.video_runtime.image_assembly import image_spec_uses_image_url
+    from lib.video_runtime.image_resolution import ImageRuntime
+
+    try:
+        target = await ImageRuntime(ConfigResolver(async_session_factory)).resolve(dict(project), None, bucket="i2i")
+    except Exception:
+        return False
+    return image_spec_uses_image_url(target.spec, "reference_images")
+
+
+async def require_i2i_external_image_supply_if_needed(project: Mapping[str, Any], *, has_references: bool) -> None:
+    """仅当本次图像生成实际携带参考图且 i2i 通道走外部 URL 时校验外部图片 URL 供给就绪。"""
+    if not has_references:
+        return
+    if not await i2i_uses_external_image_url(project):
+        return
+    from lib.db import async_session_factory
+    from lib.material.external_image_supply import ensure_external_image_supply_ready
+
+    async with async_session_factory() as session:
+        await ensure_external_image_supply_ready(session)
+
+
+async def i2i_external_image_supply_problem(project: Mapping[str, Any]) -> GenerationProblem | None:
+    """若当前项目 i2i 通道需要外部图片 URL 且供给未就绪，返回对应的阻断问题。"""
+    if not await i2i_uses_external_image_url(project):
+        return None
+    from lib.db import async_session_factory
+    from lib.material.external_image_supply import (
+        ExternalImageSupplyUnavailableError,
+        ensure_external_image_supply_ready,
+    )
+    from lib.material.formal_objects import ObjectStorageRelocatingError
+
+    try:
+        async with async_session_factory() as session:
+            await ensure_external_image_supply_ready(session)
+    except (ExternalImageSupplyUnavailableError, ObjectStorageRelocatingError) as exc:
+        return GenerationProblem(
+            code=exc.key,
+            detail=_(exc.key),
+            action=GenerationAction.CONFIGURE_PROVIDER,
+        )
+    return None
+
+
 def limit_problem(exc: ImageCapabilityError) -> GenerationProblem:
     return GenerationProblem(
         code=exc.code, detail=_(exc.code, **exc.params), action=GenerationAction.FIX_INPUT, params=exc.params
@@ -73,10 +123,8 @@ def check_asset_image_limit(
     *,
     owner: str | None,
     limit: tuple[int | None, str],
-) -> None:
+) -> int:
     maximum, model = limit
-    if maximum is None:
-        return
     if owner is not None:
         visuals = [VisualReference(project_path, "asset_sheet", "character", owner)]
     else:
@@ -84,7 +132,9 @@ def check_asset_image_limit(
             project, asset_type=asset_type, name=name, observation=project_input_observation(project_path)
         )
         visuals = [ref.visual for ref in assembled.references]
-    require_reference_image_limit(visuals, maximum, model=model)
+    if maximum is not None:
+        require_reference_image_limit(visuals, maximum, model=model)
+    return len(visuals)
 
 
 def planned_previous_storyboard_id(items: Sequence[Any], id_field: str, index: int) -> str | None:
@@ -136,11 +186,9 @@ def check_storyboard_image_limit(
     limit: tuple[int | None, str],
     planned_ids: Set[str] = frozenset(),
     observation: InputObservation | None = None,
-) -> None:
-    """检查预计携带的参考图；``planned_ids`` 包含在途和本批已放行的分镜。"""
+) -> int:
+    """检查预计携带的参考图并返回预计参考图数量；``planned_ids`` 包含在途和本批已放行的分镜。"""
     maximum, model = limit
-    if maximum is None:
-        return
     assembled = storyboard_image_input(
         project,
         script,
@@ -164,4 +212,6 @@ def check_storyboard_image_limit(
                         logical_id=previous_id,
                     )
                 )
-    require_reference_image_limit(visuals, maximum, model=model)
+    if maximum is not None:
+        require_reference_image_limit(visuals, maximum, model=model)
+    return len(visuals)

@@ -6,7 +6,7 @@ import asyncio
 import logging
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import (
@@ -16,6 +16,11 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationResult,
 )
 from lib.backends.backend_runtime import download_video, read_video_images
+from lib.backends.external_image_inputs import (
+    ExternalImageUrlSession,
+    UrlImageInputMixin,
+    external_image_url_session,
+)
 from lib.backends.grok_shared import create_grok_client
 from lib.backends.providers import PROVIDER_GROK
 from lib.backends.video_backends.metering import video_usage
@@ -33,11 +38,12 @@ _REFERENCE_ROUTE_MAX_RESOLUTION = "720p"
 _REFERENCE_ROUTE_BLOCKED_RESOLUTION = "1080p"
 
 
-class GrokVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
+class GrokVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBoundCapabilities):
     """xAI Grok 视频生成后端。"""
 
     endpoint_key = "grok-video-classic"
     mixed_frames_and_references = False
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"start_image", "end_image", "reference_images"})
 
     DEFAULT_MODEL = "grok-imagine-video"
 
@@ -111,25 +117,24 @@ class GrokVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
             raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
         self._check_reference_route_resolution(request)
         self._check_classic_first_frame_with_references(request)
-        if request.on_provider_resubmit_unsafe is not None:
-            request.on_provider_resubmit_unsafe()
-        response = await self._create_video(request)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            response = await self._create_video(request, url_session=url_session)
 
-        video_url = response.url
-        raw_duration = getattr(response, "duration", None)
-        actual_duration = request.duration_seconds
-        try:
-            if raw_duration is not None:
-                parsed = float(raw_duration)
-                if 0 < parsed <= MAX_BILLED_DURATION_SECONDS:
-                    rounded = int(parsed + 0.5)
-                    if rounded > 0:
-                        actual_duration = rounded
-        except (TypeError, ValueError, OverflowError):
-            logger.debug("Grok 回报的 duration 无法解析: %r，回落请求时长 %s 秒", raw_duration, actual_duration)
+            video_url = response.url
+            raw_duration = getattr(response, "duration", None)
+            actual_duration = request.duration_seconds
+            try:
+                if raw_duration is not None:
+                    parsed = float(raw_duration)
+                    if 0 < parsed <= MAX_BILLED_DURATION_SECONDS:
+                        rounded = int(parsed + 0.5)
+                        if rounded > 0:
+                            actual_duration = rounded
+            except (TypeError, ValueError, OverflowError):
+                logger.debug("Grok 回报的 duration 无法解析: %r，回落请求时长 %s 秒", raw_duration, actual_duration)
 
-        await download_video(video_url, request.output_path, label="Grok")
-        logger.info("Grok 视频下载完成: %s", request.output_path)
+            await download_video(video_url, request.output_path, label="Grok")
+            logger.info("Grok 视频下载完成: %s", request.output_path)
 
         return VideoGenerationResult(
             video_path=request.output_path,
@@ -161,9 +166,14 @@ class GrokVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
         if not self.mixed_frames_and_references and request.start_image and request.reference_images:
             raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=self._model)
 
-    async def _create_video(self, request: VideoGenerationRequest):
+    async def _create_video(
+        self,
+        request: VideoGenerationRequest,
+        *,
+        url_session: ExternalImageUrlSession | None = None,
+    ):
         """通过不可判定收单边界的 SDK 调用生成视频。"""
-        generate_kwargs = {
+        generate_kwargs: dict[str, Any] = {
             "prompt": request.prompt,
             "model": self._model,
             "duration": request.duration_seconds,
@@ -175,11 +185,29 @@ class GrokVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
         if request.resolution is not None:
             generate_kwargs["resolution"] = request.resolution
 
-        generate_kwargs.update(await asyncio.to_thread(self._encode_image_inputs, request))
+        if self.prefer_image_url and url_session is not None:
+            if request.start_image:
+                generate_kwargs["image_url"] = await url_session.issue_url(Path(request.start_image))
+            if request.end_image:
+                generate_kwargs["last_frame_url"] = await url_session.issue_url(Path(request.end_image))
+            if request.reference_images:
+                generate_kwargs["reference_image_urls"] = [
+                    await url_session.issue_url(Path(p)) for p in request.reference_images
+                ]
+        else:
+            generate_kwargs.update(await asyncio.to_thread(self._encode_image_inputs, request))
 
+        if request.on_provider_resubmit_unsafe is not None:
+            request.on_provider_resubmit_unsafe()
         logger.info("Grok 视频生成开始: model=%s, duration=%ds", self._model, request.duration_seconds)
         logger.info("调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(generate_kwargs))
-        return await self._client.video.generate(**generate_kwargs)
+        if url_session is not None:
+            url_session.mark_submitting()
+        response = await self._client.video.generate(**generate_kwargs)
+        if url_session is not None:
+            url_session.mark_submitted()
+            url_session.mark_settled()
+        return response
 
     def _encode_image_inputs(self, request: VideoGenerationRequest) -> dict[str, Any]:
         """首帧 / 尾帧 / 参考图 → SDK 的 data URI 参数（同步：读本地图片，调用方放线程里跑）。"""

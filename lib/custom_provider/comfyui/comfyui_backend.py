@@ -23,7 +23,7 @@ import asyncio
 import logging
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from uuid import uuid4
 
 import httpx
@@ -42,6 +42,7 @@ from lib.backends.backend_runtime import (
     notify_provider_response,
     read_video_images,
 )
+from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.input_limits import excess_image_names
 from lib.custom_provider.comfyui.capabilities import derive_video_capabilities
 from lib.custom_provider.comfyui.comfyui_client import ComfyuiClient, client_id_for, upload_filename
@@ -53,8 +54,10 @@ logger = logging.getLogger(__name__)
 MEDIA_TYPE = "video"
 
 
-class ComfyuiVideoBackend(ProviderJobIdPersistenceMixin):
-    """把一份 ComfyUI 端点定义跑成一个分镜视频。"""
+class ComfyuiVideoBackend(UrlImageInputMixin, ProviderJobIdPersistenceMixin):
+    """把一份 ComfyUI 端点定义跑成一个分镜视频（本地节点上传图片字节，不支持外部图片 URL）。"""
+
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(
         self,

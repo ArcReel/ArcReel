@@ -37,6 +37,7 @@ export default {
   "val_ce_template_url_not_string": "Mẫu URL phải được dựng thành chuỗi",
   "val_ce_undeclared_variable": "Chỗ giữ {{name}} tham chiếu tới một biến chưa được khai báo",
   "val_ce_unknown_asset_encoding": "Kiểu mã hóa tư liệu không xác định: {{encoding}}",
+  "val_ce_input_url_required": "Khe đầu vào {{name}} yêu cầu URL ảnh bên ngoài nhưng chưa có URL hợp lệ",
   "image_capability_missing_i2i": "{{provider}}/{{model}} không hỗ trợ image-to-image; hãy cấu hình mô hình mặc định có hỗ trợ chỉnh sửa ảnh",
   "image_capability_missing_t2i": "{{provider}}/{{model}} không hỗ trợ text-to-image; hãy cấu hình mô hình mặc định có hỗ trợ text-to-image",
   "image_dashscope_4k_t2i_only": "Mô hình {{model}}: đầu ra 4K chỉ được wan2.7-image-pro hỗ trợ cho text-to-image; hãy dùng 2K hoặc thấp hơn",
