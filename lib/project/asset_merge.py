@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactKind, ArtifactManifestError, ArtifactStatus
+from lib.material.work_files import material_file_present
 from lib.project.asset_derivatives import derivative_sheet_relative_path, derivative_table, find_derivative_name
 from lib.project.asset_rename import asset_files_named
 from lib.project.asset_types import ALIASES_FIELD, ASSET_SPECS, asset_name_comparison_key, resolve_asset_key
@@ -415,7 +416,9 @@ def grid_merge_references(
     }
     names = {
         grid.id: tuple(
-            reference.name for reference in grid.reference_images or [] if (project_dir / reference.path).is_file()
+            reference.name
+            for reference in grid.reference_images or []
+            if material_file_present(project_dir / reference.path)
         )
         for grid in grids
     }

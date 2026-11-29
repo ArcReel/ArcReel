@@ -142,7 +142,7 @@ class _WorkFile:
     extension: str | None = None
 
 
-def _work_file_from_media_locator(locator: MediaLocator) -> _WorkFile:
+def work_file_from_media_locator(locator: MediaLocator) -> _WorkFile:
     assert locator.stored is not None
     return _WorkFile(
         path=locator.path,
@@ -360,7 +360,7 @@ def _locked_work_files(project_path: Path) -> list[_WorkFile]:
     if manager.sqlite.is_enabled():
         versioned = _work_files_from_rows(manager.sqlite.rows(remote_only=True), project)
         unversioned = [
-            _work_file_from_media_locator(locator) for locator in manager.sqlite.list_media_locators(remote_only=True)
+            work_file_from_media_locator(locator) for locator in manager.sqlite.list_media_locators(remote_only=True)
         ]
         return [*versioned, *unversioned]
     with manager.locked_rows(remote_only=True) as data:
@@ -743,4 +743,5 @@ __all__ = [
     "material_file_present",
     "remote_work_file_digests",
     "remote_work_files",
+    "work_file_from_media_locator",
 ]

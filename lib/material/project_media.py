@@ -380,7 +380,9 @@ def relocate_unversioned_media(
         new_target = _safe_project_target(root, new_rel)
         if old_rel == new_rel:
             return SQLiteHistory(root).get_media_locator(old_rel)
-        if new_target.exists() or new_target.is_symlink():
+        if new_target.is_symlink() or (
+            new_target.exists() and not (old_target.exists() and new_target.samefile(old_target))
+        ):
             raise FileExistsError(new_rel)
         with formal_write_transaction(old_target, new_target):
             moved = SQLiteHistory(root).move_media_locator(old_rel, new_rel)
@@ -388,6 +390,49 @@ def relocate_unversioned_media(
                 new_target.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(old_target, new_target)
             return moved
+
+
+def restore_unversioned_media_locator(
+    project_path: Path,
+    relative_path: str,
+    locator: MediaLocator,
+    *,
+    local_file: Path | None = None,
+) -> MediaLocator:
+    """在项目锁内恢复一条无版本媒体定位（供项目回收站恢复流水线使用）。
+
+    本地文件存在且字节摘要与记录一致时沿用原内容身份与远端定位；字节与摘要不符时降级为本地定位并记录实际摘要。
+    本地文件缺席（删除前已清缓存）时要求 ``locator.stored`` 不为空，直接恢复远端定位、零下载。
+    """
+    root = Path(project_path)
+    normalized_rel = normalize_project_media_path(relative_path)
+    with project_metadata_lock(root):
+        store = _ensure_sqlite_history_ready(root)
+        store.validate_unversioned_media_path(normalized_rel)
+        if local_file is not None and local_file.is_file() and not local_file.is_symlink():
+            actual_digest = sha256_file(local_file)
+            if actual_digest == locator.digest:
+                digest = locator.digest
+                stored = locator.stored
+                content_id: str | None = locator.content_id
+            else:
+                digest = actual_digest
+                stored = None
+                content_id = None
+        else:
+            if locator.stored is None:
+                raise FileNotFoundError(f"cannot restore local media locator without file: {normalized_rel}")
+            digest = locator.digest
+            stored = locator.stored
+            content_id = locator.content_id
+        return store.put_media_locator(
+            normalized_rel,
+            digest=digest,
+            extension=locator.extension,
+            stored=stored,
+            content_id=content_id,
+            updated_at=locator.updated_at,
+        )
 
 
 __all__ = [
@@ -401,5 +446,6 @@ __all__ = [
     "project_media_path_occupied",
     "relocate_unversioned_media",
     "remove_unversioned_media",
+    "restore_unversioned_media_locator",
     "save_unversioned_media",
 ]

@@ -20,9 +20,11 @@ from typing import Any
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
 from lib.artifacts.artifact_registration import register_artifact_entries_atomically
 from lib.artifacts.formal_write import formal_write_transaction
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_trash import require_live_episode
 from lib.infra.api_errors import ConflictError
+from lib.material.project_media import get_unversioned_media_locator
 from lib.project import project_trash
 from lib.project.asset_types import resolve_asset_key
 from lib.project.project_change_hints import emit_project_change_hint
@@ -103,7 +105,23 @@ def trash_end_frame(
         "episode": episode,
         **position_snapshot(script, shot_id),
     }
-    return project_trash.record_deletion(project_dir, obj, [rel], snapshot=True)
+    locator = get_unversioned_media_locator(project_dir, rel)
+    local_files = [rel] if _is_plain_file(project_dir / rel) else []
+    locators = [locator] if locator is not None else []
+    record = project_trash.record_deletion(
+        project_dir,
+        obj,
+        local_files,
+        snapshot=True,
+        media_locators=locators,
+    )
+    if locator is not None:
+        try:
+            SQLiteHistory(project_dir).delete_media_locator(rel)
+        except BaseException:
+            project_trash.withdraw(project_dir, record.id, moved_files=local_files)
+            raise
+    return record
 
 
 def trash_reference_audio(project_dir: Path, character: str, rel: str) -> project_trash.TrashRecord:
@@ -163,7 +181,9 @@ def take_grid(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restor
 def take_end_frame(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restoration:
     """取出分镜的尾帧快照：原位置空闲则回原位并让分镜重新指向它，被占用则换新名、不改分镜。"""
     rel, script_file, shot_id = str(obj.get("path")), str(obj.get("script_file")), str(obj.get("shot_id"))
-    if not _is_plain_file(staged / rel):
+    staged_file = staged / rel if _is_plain_file(staged / rel) else None
+    staged_locator = get_unversioned_media_locator(staged, rel)
+    if staged_file is None and (staged_locator is None or staged_locator.stored is None):
         raise _failed(rel)
     projects = ProjectManager.for_project_dir(project_dir)
 
@@ -188,7 +208,7 @@ def take_end_frame(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> R
                 shot["end_frame_image"] = rel
 
         with formal_write_transaction(project_dir / "scripts" / script_file, project_dir / ProjectManager.PROJECT_FILE):
-            landing.place(staged / rel, landed, original=rel)
+            landing.place_media(staged_file, landed, original=rel, locator=staged_locator)
             projects.update_script_locked(project_dir.name, script_file, relink)
         return {**obj, "path": landed}
 

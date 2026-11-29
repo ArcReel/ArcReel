@@ -4114,6 +4114,8 @@ export default {
   "object_storage_relocation_completed_notice": "All old bucket images are now permanent local files ({{objects}} objects, {{references}} references).",
   object_storage_holder_version: "Project version",
   object_storage_holder_deleted_version: "Deleted project version",
+  object_storage_holder_media: "Project image",
+  object_storage_holder_deleted_media: "Deleted project image",
   object_storage_holder_asset: "Global asset",
   object_storage_holder_derivative: "Global derivative",
   object_storage_holder_trash: "Project trash",

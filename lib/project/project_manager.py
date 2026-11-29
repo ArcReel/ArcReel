@@ -2141,12 +2141,24 @@ class ProjectManager:
 
         from lib.artifacts.artifact_activation import reconcile_artifact_target_claims
         from lib.artifacts.artifact_manifest import ArtifactKey
+        from lib.material.project_media import remove_unversioned_media
 
         spec = ASSET_SPECS[asset_type]
         project_dir = self.get_project_path(project_name)
         canonical_name: str | None = None
         sheet_path_changed = False
+        removed_originals: list[str] = []
         result: dict[str, Any] = {}
+
+        def _original_paths(entry: Mapping[str, Any]) -> set[str]:
+            found: set[str] = set()
+            for field_name in spec.original_image_fields:
+                value = entry.get(field_name)
+                if isinstance(value, str) and value:
+                    found.add(value)
+                elif isinstance(value, list):
+                    found.update(item for item in value if isinstance(item, str) and item)
+            return found
 
         def _mutate(project: dict) -> None:
             nonlocal canonical_name, sheet_path_changed
@@ -2158,9 +2170,11 @@ class ProjectManager:
             if not isinstance(entry, dict):
                 raise ValueError(f"project asset {spec.bucket_key}/{key} must be an object")
             previous_sheet_path = entry.get(spec.sheet_field)
+            previous_originals = _original_paths(entry)
             mutate_fn(entry)
             canonical_name = key
             sheet_path_changed = entry.get(spec.sheet_field) != previous_sheet_path
+            removed_originals[:] = sorted(previous_originals - _original_paths(entry))
             result.update(entry)
 
         def _reconcile_claim(_project_file: Path) -> None:
@@ -2173,8 +2187,16 @@ class ProjectManager:
                 (ArtifactKey.asset_sheet(asset_type, canonical_name),),
             )
 
+        def _cleanup_removed_originals() -> None:
+            if canonical_name is None or not removed_originals:
+                return
+            for rel in removed_originals:
+                if owns_named_file(spec, canonical_name, rel):
+                    remove_unversioned_media(project_dir, rel, remove_local_file=True)
+
         def _commit(project_file: Path) -> None:
             _reconcile_claim(project_file)
+            _cleanup_removed_originals()
             if on_commit is not None:
                 on_commit(project_file)
 
@@ -2185,6 +2207,8 @@ class ProjectManager:
         self,
         project_name: str,
         mutate_fn: Callable[[dict], None],
+        *,
+        on_commit: Callable[[Path], None] | None = None,
     ) -> dict:
         """Update project metadata and forget claims unowned after rebinding.
 
@@ -2227,12 +2251,15 @@ class ProjectManager:
                 episode for episode in before.keys() | after.keys() if before.get(episode) != after.get(episode)
             )
 
-        def _reconcile_claims(_project_file: Path) -> None:
-            if not changed_episodes:
-                return
-            adapter = ProjectArtifactManifestAdapter(project_dir)
-            claimed_keys = tuple(key for key in adapter.snapshot_entries() if key.episode_number in changed_episodes)
-            reconcile_artifact_target_claims(project_dir, claimed_keys, adapter=adapter)
+        def _reconcile_claims(project_file: Path) -> None:
+            if changed_episodes:
+                adapter = ProjectArtifactManifestAdapter(project_dir)
+                claimed_keys = tuple(
+                    key for key in adapter.snapshot_entries() if key.episode_number in changed_episodes
+                )
+                reconcile_artifact_target_claims(project_dir, claimed_keys, adapter=adapter)
+            if on_commit is not None:
+                on_commit(project_file)
 
         return self.update_project(project_name, _mutate, on_commit=_reconcile_claims)
 
@@ -3149,8 +3176,14 @@ class ProjectManager:
             self._rename_grid_references(
                 project_dir, asset_type, ((old_key, new_clean),), moves=(*moves, *derivatives.moves)
             )
+            from lib.material.project_media import get_unversioned_media_locator, relocate_unversioned_media
+
             for src, dst in moves:
-                if src.exists():
+                src_rel = src.relative_to(project_dir).as_posix()
+                dst_rel = dst.relative_to(project_dir).as_posix()
+                if get_unversioned_media_locator(project_dir, src_rel) is not None:
+                    relocate_unversioned_media(project_dir, src_rel, dst_rel)
+                elif src.exists():
                     track_write(src, dst)
                     os.replace(src, dst)
             version_manager.rename_resource(spec.bucket_key, old_key, new_clean)

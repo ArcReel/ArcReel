@@ -19,6 +19,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from lib.material.project_media import get_unversioned_media_locator, list_unversioned_media_locators
+from lib.material.storage import MediaLocator
 from lib.project.asset_types import (
     ASSET_SPECS,
     AssetSpec,
@@ -302,51 +304,65 @@ def asset_files_named(project_dir: Path, spec: AssetSpec, name: str) -> list[Pat
     ]
 
 
+def asset_media_locators_named(project_dir: Path, spec: AssetSpec, name: str) -> list[MediaLocator]:
+    """该项目媒体定位表中以 *name* 命名的无版本媒体定位，与 :func:`asset_files_named` 同一归属范围。"""
+    return [
+        locator
+        for locator in list_unversioned_media_locators(project_dir, prefix=f"{spec.subdir}/")
+        if owns_named_file(spec, name, locator.path)
+    ]
+
+
 def plan_asset_file_renames(
     project_dir: Path, spec: AssetSpec, old_name: str, new_name: str
 ) -> list[tuple[Path, Path]]:
-    """扫描该资产类型的落盘目录，规划 stem 命中旧名的文件迁移，返回 ``(src, dst)`` 列表。
+    """扫描该资产类型的落盘目录与项目媒体定位表，规划 stem 命中旧名的文件迁移，返回 ``(src, dst)`` 列表。
 
     覆盖资产图目录本级与其上传子目录（``refs`` / ``refs_audio``），版本快照另由
-    VersionManager 迁移。按目录扫描而非只信 entry 路径字段：生成中间产物可能已按旧名
-    落盘而字段未写，旧名文件不应残留。
-
-    不按文件名前缀排除隐藏文件：命中与否只由 stem 是否等于资产名决定，这已足以排除杂物
-    （``.DS_Store`` 的 stem 就是 ``.DS_Store``，原子写的临时文件形如 ``tmpXXXX.tmp``），
-    而前导点是合法资产名，一刀切跳过会让名为 ``.甲`` 的资产改名后留下失效的路径字段。
-
-    ``旧名_{序号}`` 形态只在多图序列资产（entry 带 ``reference_images``）的 ``refs``
-    子目录放行——那里的文件名由上传侧按序号机械生成，不会是别的资产的名字；其余目录
-    一律精确同名，否则兄弟资产「旧名_2」的资产图会被一并卷走。
-
-    目标已被占用时抛 :class:`AssetRenameFileCollisionError`：规划早于任何写入，因此整体
-    拒绝、不落盘。占用有两种来源，都要拦：磁盘上已有的孤儿文件，以及同批两个源文件（如
-    NFC / NFD 两种编码的同名文件）撞到同一个目标——后者若放行，第二次 ``os.replace``
-    会吃掉第一次的成果。
-
-    大小写不敏感或归一化不敏感的文件系统（APFS / NTFS）上，仅改大小写或仅改编码形式的
-    改名会让目标解析回源文件自身，那不是占用，按 ``samefile`` 豁免。
-
-    这不影响「中途失败重跑收敛」——已完成的迁移其 ``src`` 已不存在，扫描不会再把它规划进来。
+    VersionManager 迁移。同时核对磁盘文件与 ``media_locator``，保证缓存已清理的远端原图
+    在重命名时一并迁移，且目标路径被远端独存定位占用时同样拒绝碰撞。
 
     Raises:
         AssetRenameFileCollisionError: 某个迁移目标路径已被他人占用或被同批另一次迁移占用。
     """
     moves: list[tuple[Path, Path]] = []
     planned: set[Path] = set()
+    planned_rels: set[str] = set()
+    seen_sources: set[str] = set()
+
+    def _plan_candidate(src: Path, src_rel: str, allow_sequence: bool) -> None:
+        if src_rel in seen_sources:
+            return
+        seen_sources.add(src_rel)
+        new_stem = renamed_file_stem(src.stem, old_name, new_name, allow_sequence=allow_sequence)
+        if new_stem is None or src.stem == new_stem:
+            return
+        destination = src.with_name(new_stem + src.suffix)
+        dst_rel = destination.relative_to(project_dir).as_posix()
+        if destination in planned or dst_rel in planned_rels:
+            raise AssetRenameFileCollisionError(destination)
+        if destination.exists() and not (src.exists() and destination.samefile(src)):
+            raise AssetRenameFileCollisionError(destination)
+        if dst_rel != src_rel and get_unversioned_media_locator(project_dir, dst_rel) is not None:
+            raise AssetRenameFileCollisionError(destination)
+        planned.add(destination)
+        planned_rels.add(dst_rel)
+        moves.append((src, destination))
+
     for directory, allow_sequence in _named_file_dirs(project_dir, spec):
         for file in sorted(directory.iterdir()):
             if not file.is_file():
                 continue
-            new_stem = renamed_file_stem(file.stem, old_name, new_name, allow_sequence=allow_sequence)
-            if new_stem is not None and file.stem != new_stem:
-                destination = file.with_name(new_stem + file.suffix)
-                if destination in planned:
-                    raise AssetRenameFileCollisionError(destination)
-                if destination.exists() and not destination.samefile(file):
-                    raise AssetRenameFileCollisionError(destination)
-                planned.add(destination)
-                moves.append((file, destination))
+            _plan_candidate(file, file.relative_to(project_dir).as_posix(), allow_sequence)
+
+    layout = dict(_named_file_layout(spec))
+    for locator in list_unversioned_media_locators(project_dir, prefix=f"{spec.subdir}/"):
+        rel_path = PurePosixPath(locator.path)
+        allow_sequence = layout.get(rel_path.parent)
+        if allow_sequence is None:
+            continue
+        _plan_candidate(project_dir / locator.path, locator.path, allow_sequence)
+
     return moves
 
 
@@ -377,6 +393,7 @@ __all__ = [
     "AssetRenameNotFoundError",
     "AssetRenameReport",
     "asset_files_named",
+    "asset_media_locators_named",
     "foreign_named_file_field",
     "named_file_fields",
     "owns_named_file",

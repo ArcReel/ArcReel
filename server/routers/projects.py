@@ -71,7 +71,8 @@ from lib.infra.content_digest import file_identity, file_version
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.json_io import domain_error_on_value_error
 from lib.infra.path_safety import safe_join
-from lib.material.formal_objects import formal_commit_on, release_holder
+from lib.material.formal_objects import formal_commit_on, reconcile_and_collect, release_holder
+from lib.material.project_media import remove_unversioned_media
 from lib.project import deleted_projects
 from lib.project.asset_fingerprints import compute_asset_fingerprints
 from lib.project.asset_types import asset_name_comparison_key
@@ -1104,11 +1105,19 @@ async def reset_agent_profile(name: str, _t: Translator):
 @router.patch("/projects/{name}")
 async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
     """更新项目元数据"""
+    from server.routers.files import invalidate_pending_style_upload, is_style_reference_path
+
     bridge = EventLoopBridge.capture()
     try:
 
         def _sync():
             manager = get_project_manager()
+            project_dir = manager.get_project_path(name)
+            style_mutated = (
+                ("style_template_id" in req.model_fields_set) or (req.style is not None) or bool(req.clear_style_image)
+            )
+            cleared_style_images: list[str] = []
+            removed_remote_style = False
 
             def _mutate(project: dict) -> None:
                 is_ad = project.get("content_mode") == "ad"
@@ -1187,12 +1196,18 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
                                 status_code=400,
                                 detail=_t("unknown_style_template", template_id=req.style_template_id),
                             )
+                        old_style = project.get("style_image")
+                        if isinstance(old_style, str) and old_style:
+                            cleared_style_images.append(old_style)
                         project["style_template_id"] = req.style_template_id
                         project["style"] = resolve_template_prompt(req.style_template_id)
                         project.pop("style_image", None)
                         project.pop("style_description", None)
 
                 if req.clear_style_image:
+                    old_style = project.get("style_image")
+                    if isinstance(old_style, str) and old_style:
+                        cleared_style_images.append(old_style)
                     project.pop("style_image", None)
                     project.pop("style_description", None)
 
@@ -1229,11 +1244,29 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
 
                     project["episodes"] = new_episodes
 
-            with project_change_source("webui"):
-                project = manager.update_project_reconciling_episode_bindings(name, _mutate)
-                return {"success": True, "project": project}
+            def _cleanup_style(_project_file: Path) -> None:
+                nonlocal removed_remote_style
+                if style_mutated:
+                    invalidate_pending_style_upload(project_dir)
+                for old_rel in dict.fromkeys(cleared_style_images):
+                    if is_style_reference_path(old_rel):
+                        removed = remove_unversioned_media(project_dir, old_rel, remove_local_file=True)
+                        if removed is not None and removed.stored is not None:
+                            removed_remote_style = True
 
-        return await run_sync_transaction(_sync)
+            with project_change_source("webui"):
+                project = manager.update_project_reconciling_episode_bindings(
+                    name, _mutate, on_commit=_cleanup_style if style_mutated else None
+                )
+                return {"success": True, "project": project}, removed_remote_style, project_dir
+
+        payload, removed_remote_style, project_dir = await run_sync_transaction(_sync)
+        if removed_remote_style:
+            try:
+                await reconcile_and_collect(name, project_dir)
+            except Exception:
+                logger.warning("清除风格参考图后回收正式对象失败 project=%s", name, exc_info=True)
+        return payload
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
     except (HTTPException, ApiError, ModelNotInCatalogError):

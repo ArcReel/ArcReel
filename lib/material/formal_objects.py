@@ -728,9 +728,17 @@ def _trash_uses(project_path: Path, uses: _Uses) -> None:
     结构快照收的是删除前整份版本历史，其中也有删除后仍留在项目里的版本；多算只会让对象多保留到记录清除，
     不会少算。快照读不出时抛错，调用方放弃这次重算，不据此撤下引用。
     """
+    from lib.material.storage import MediaLocator
     from lib.project import project_trash
 
     for record in project_trash.list_records(project_path):
+        for raw_locator in record.media_locators:
+            media_locator = MediaLocator.from_record(raw_locator)
+            if media_locator is not None and media_locator.stored is not None:
+                uses.setdefault(
+                    (media_locator.stored.connection_id, media_locator.stored.bucket, media_locator.stored.key),
+                    set(),
+                ).add((media_locator.content_id, REF_TRASHED))
         if record.object.get("kind") == project_trash.SCRIPT_OVERWRITE_KIND and _VERSIONS_FILE in record.files:
             with project_trash.open_record_file(project_path, record.id, _VERSIONS_FILE)[0] as handle:
                 _add_uses(uses, json.load(handle), REF_TRASHED)
