@@ -84,7 +84,9 @@ class ProviderJobIdStore(Protocol):
 _provider_job_id_store: Callable[[], ProviderJobIdStore] | None = None
 
 
-def install_provider_job_id_store(get_store: Callable[[], ProviderJobIdStore]) -> None:
+def install_provider_job_id_store(
+    get_store: Callable[[], ProviderJobIdStore] | None,
+) -> Callable[[], ProviderJobIdStore] | None:
     """登记落库入口的取用方式；由生成队列在其模块加载时登记。
 
     落库入口由上层注入而非在此导入：生成队列经配置解析够得到声明式运行时，运行支持直接导入它，
@@ -92,7 +94,9 @@ def install_provider_job_id_store(get_store: Callable[[], ProviderJobIdStore]) -
     ``get_store``，不缓存它返回的实例。
     """
     global _provider_job_id_store
+    previous = _provider_job_id_store
     _provider_job_id_store = get_store
+    return previous
 
 
 @with_retry_async(

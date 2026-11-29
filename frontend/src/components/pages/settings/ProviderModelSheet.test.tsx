@@ -772,6 +772,66 @@ describe("ProviderModelSheet", () => {
       await waitFor(() => expect(restore).toHaveBeenCalledWith({ maker: "google", name: "veo-3", media_type: "video" }));
     });
   });
+
+  describe("image input mode", () => {
+    it("allows toggling image input mode on a supported official model and sends image_input_mode on save", async () => {
+      const user = userEvent.setup();
+      const detail = unmatchedVideo({
+        model: item({ official: true, flags: [], media_type: "video", endpoint: "ark-seedance-2" }),
+        endpoint: "ark-seedance-2",
+        image_input_mode: "default",
+        image_url_input_supported: true,
+      });
+      vi.spyOn(API, "getProviderModel").mockResolvedValue(detail);
+      const update = vi
+        .spyOn(API, "updateProviderModel")
+        .mockResolvedValue({ ...detail, image_input_mode: "url" });
+      renderSheet({ providerId: "ark", custom: undefined });
+
+      const trigger = await screen.findByLabelText("图片传入方式");
+      expect(trigger).toBeEnabled();
+      await user.click(trigger);
+      await user.click(await screen.findByRole("option", { name: "通过图片 URL 传入" }));
+      await user.click(screen.getByRole("button", { name: "保存" }));
+
+      await waitFor(() =>
+        expect(update).toHaveBeenCalledWith("ark", "relay-video", { image_input_mode: "url" }),
+      );
+    });
+
+    it("disables image input mode and shows unsupported hint when endpoint does not support URL input", async () => {
+      vi.spyOn(API, "getProviderModel").mockResolvedValue(
+        unmatchedVideo({
+          model: item({ official: true, flags: [], media_type: "image", endpoint: "openai-images" }),
+          endpoint: "openai-images",
+          image_input_mode: "default",
+          image_url_input_supported: false,
+          capabilities: { media_type: "image", editable: [], displayed: [], base: {}, overrides: {}, effective: {} },
+        }),
+      );
+      renderSheet({ providerId: "openai", custom: undefined });
+
+      const trigger = await screen.findByLabelText("图片传入方式");
+      expect(trigger).toBeDisabled();
+      expect(screen.getByText("当前调用端点不支持外部图片 URL，无法切换。")).toBeInTheDocument();
+    });
+
+    it("omits image input mode control for text models", async () => {
+      vi.spyOn(API, "getProviderModel").mockResolvedValue(
+        unmatchedVideo({
+          model: item({ official: true, flags: [], media_type: "text", endpoint: "openai-chat" }),
+          endpoint: "openai-chat",
+          image_input_mode: "default",
+          image_url_input_supported: false,
+          capabilities: { media_type: "text", editable: [], displayed: [], base: {}, overrides: {}, effective: {} },
+        }),
+      );
+      renderSheet({ providerId: "openai", custom: undefined });
+
+      await screen.findByRole("dialog");
+      expect(screen.queryByLabelText("图片传入方式")).not.toBeInTheDocument();
+    });
+  });
 });
 
 function veoDetail(entry: Partial<NonNullable<ProviderModelDetail["entry"]>> = {}): ProviderModelDetail {

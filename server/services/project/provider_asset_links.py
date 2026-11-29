@@ -27,8 +27,8 @@ from lib.asset_library.ingest import wake_asset_ingest
 from lib.db.base import dt_to_iso
 from lib.db.models.asset_library import ProviderAssetLink
 from lib.db.repositories.asset_library_repo import AssetLibraryRepository
-from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.infra.api_errors import BadRequestError, NotFoundError
+from lib.material.external_image_supply import SupplyMode, get_external_image_supply_status
 from lib.material.storage import CONTENT_DIGEST, CONTENT_VERSION_ID
 
 
@@ -72,6 +72,8 @@ class ContentVersionInfo(BaseModel):
 class LinkPanelResponse(BaseModel):
     content_version: ContentVersionInfo | None
     object_storage_configured: bool
+    external_image_url_ready: bool
+    external_image_url_mode: SupplyMode
     accounts: list[AccountSummary]
     links: list[LinkResponse]
 
@@ -152,9 +154,12 @@ async def load_link_panel(
                 )
             ]
     accounts = await AssetLibraryRepository(session).list_accounts()
+    supply = await get_external_image_supply_status(session)
     return LinkPanelResponse(
         content_version=content_version,
-        object_storage_configured=await ObjectStorageConnectionRepository(session).get() is not None,
+        object_storage_configured=supply.object_storage_configured,
+        external_image_url_ready=supply.available,
+        external_image_url_mode=supply.mode,
         accounts=[
             AccountSummary(
                 id=a.id,

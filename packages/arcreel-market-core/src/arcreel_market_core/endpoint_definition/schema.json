@@ -211,8 +211,8 @@
           "enum": ["start_image", "end_image", "reference_images", "reference_audio_files"]
         },
         "encoding": {
-          "description": "素材编码方式：data_uri 或裸 base64。素材格式不做白名单，由供应商在提交时拒绝。",
-          "enum": ["data_uri", "base64"]
+          "description": "素材编码方式：data_uri（默认内联，图片输入允许被模型级偏好覆盖为 URL）、base64（裸 base64，保持内联契约）或 url（仅图片输入槽位，强制走外部图片 URL）。素材格式不做白名单，由供应商在提交时拒绝。",
+          "enum": ["data_uri", "base64", "url"]
         },
         "required": {
           "description": "该素材是否是此请求形状的必需输入。缺省 false 表示可选；必需图输入会让 text_to_video 推导为 false。",

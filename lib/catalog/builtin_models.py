@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,12 +33,29 @@ class BuiltinModelError(Exception):
         self.params = params
 
 
+ImageInputMode = Literal["default", "url"]
+
+
+def normalize_image_input_mode_for_storage(value: object) -> str | None:
+    """规范化模型级图片传入方式：``None`` / ``"default"`` 落库为 ``None``，``"url"`` 落库为 ``"url"``。"""
+    if value is None or value == "default":
+        return None
+    if value == "url":
+        return "url"
+    raise BuiltinModelError("image_input_mode_invalid", value=value)
+
+
+def image_input_mode_from_storage(value: str | None) -> ImageInputMode:
+    return "url" if value == "url" else "default"
+
+
 @dataclass(frozen=True)
 class BuiltinModelItem:
-    """内置供应商名下的一个供应商模型及其启用状态。"""
+    """内置供应商名下的一个供应商模型及其启用状态与实例本地偏好。"""
 
     view: catalog.ProviderModelView
     enabled: bool
+    image_input_mode: ImageInputMode = "default"
 
     @property
     def is_default(self) -> bool:
@@ -62,11 +80,18 @@ async def list_user_added_rows(session: AsyncSession) -> list[BuiltinProviderMod
 
 
 async def list_builtin_models(session: AsyncSession, provider_id: str) -> list[BuiltinModelItem]:
-    """供应商的全部供应商模型（官方收录在前、用户添加在后）及启用状态。"""
+    """供应商的全部供应商模型（官方收录在前、用户添加在后）及启用状态与本地偏好。"""
     _ensure_builtin(provider_id)
     rows = {row.model_id: row for row in await BuiltinProviderModelRepository(session).list_for_provider(provider_id)}
     return [
-        BuiltinModelItem(view, _enabled(view, rows.get(view.model_id))) for view in catalog.provider_models(provider_id)
+        BuiltinModelItem(
+            view,
+            _enabled(view, rows.get(view.model_id)),
+            image_input_mode=image_input_mode_from_storage(
+                rows[view.model_id].image_input_mode if view.model_id in rows else None
+            ),
+        )
+        for view in catalog.provider_models(provider_id)
     ]
 
 
@@ -253,17 +278,25 @@ async def update_builtin_model(
     capability_overrides: object = _UNCHANGED,
     entry_binding: object = _UNCHANGED,
     endpoint: str | None = None,
+    image_input_mode: object = _UNCHANGED,
+    image_url_supported: bool | None = None,
 ) -> str:
     """保存供应商模型 Sheet 上的供应商设置，返回保存后的模型键。
 
-    官方收录的模型只能启用、停用，其余设置由官方维护；用户添加的模型另可修改模型 ID、调用端点（须是这个供应商在
-    该媒体类型下的内置调用端点）、供应商模型倍率与能力覆盖。
+    官方收录的模型可保存启用状态与图片传入方式（实例本地偏好，不改动官方目录），其余设置由官方维护；
+    用户添加的模型另可修改模型 ID、调用端点（须是这个供应商在该媒体类型下的内置调用端点）、供应商模型倍率与能力覆盖。
     ``capability_overrides`` 不传时不改（换了调用端点时清除），传 ``None`` 时清除；值须已经过写入校验
     （``lib.custom_provider.capability_view.check_user_added_overrides``）。``entry_binding`` 同理：传
     「模型厂商/官方模型名」关联到目录里的条目，传 ``None`` 解除，改回按名字对应；条目是否存在由调用方核对。
     """
     item = _find_item(await list_builtin_models(session, provider_id), model_id)
     renamed = new_model_id is not None and new_model_id.strip() != model_id
+    normalized_image_mode: str | None = None
+    if image_input_mode is not _UNCHANGED:
+        normalized_image_mode = normalize_image_input_mode_for_storage(image_input_mode)
+        if normalized_image_mode == "url" and image_url_supported is False:
+            raise BuiltinModelError("image_input_mode_url_unsupported")
+
     if item.view.official:
         if (
             renamed
@@ -273,8 +306,16 @@ async def update_builtin_model(
             or endpoint is not None
         ):
             raise BuiltinModelError("builtin_model_official_settings", model=model_id)
+        repo = BuiltinProviderModelRepository(session)
         if enabled is not None:
-            await BuiltinProviderModelRepository(session).set_enabled(provider_id, model_id, enabled)
+            await repo.set_enabled(provider_id, model_id, enabled)
+        if image_input_mode is not _UNCHANGED:
+            await repo.set_image_input_mode(
+                provider_id,
+                model_id,
+                normalized_image_mode,
+                default_enabled=enabled if enabled is not None else item.enabled,
+            )
         return model_id
 
     repo = BuiltinProviderModelRepository(session)
@@ -301,6 +342,8 @@ async def update_builtin_model(
         ):
             capability_overrides = None
         row.endpoint = checked
+        if image_input_mode is _UNCHANGED and image_url_supported is False:
+            row.image_input_mode = None
     if enabled is not None:
         row.enabled = enabled
     if multiplier is not None:
@@ -312,5 +355,7 @@ async def update_builtin_model(
         if binding and catalog.binding_key(binding, row.media_type or "") is None:
             raise BuiltinModelError("builtin_model_binding_invalid", binding=binding)
         row.entry_binding = binding or None
+    if image_input_mode is not _UNCHANGED:
+        row.image_input_mode = normalized_image_mode
     await session.flush()
     return target

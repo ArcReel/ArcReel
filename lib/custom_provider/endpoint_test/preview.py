@@ -165,15 +165,36 @@ def asset_summaries(
         if ASSET_SOURCES.get(source, False):
             items = assets.items(source) if assets else []
             if items:
-                summaries[name] = [_summary(encoding, item.mime_type, len(item.content)) for item in items]
+                summaries[name] = [
+                    _example_url(source, item.mime_type, index)
+                    if encoding == "url"
+                    else _summary(encoding, item.mime_type, len(item.content))
+                    for index, item in enumerate(items, 1)
+                ]
+            elif placeholder_missing:
+                summaries[name] = [
+                    _example_url(source, _PLACEHOLDER_MIME_TYPES[source], 1)
+                    if encoding == "url"
+                    else _placeholder_summary(encoding, source)
+                ]
             else:
-                summaries[name] = [_placeholder_summary(encoding, source)] if placeholder_missing else None
+                summaries[name] = None
             continue
         raw = assets.single(source) if assets else None
         if raw is not None:
-            summaries[name] = _summary(encoding, raw.mime_type, len(raw.content))
+            summaries[name] = (
+                _example_url(source, raw.mime_type)
+                if encoding == "url"
+                else _summary(encoding, raw.mime_type, len(raw.content))
+            )
+        elif placeholder_missing:
+            summaries[name] = (
+                _example_url(source, _PLACEHOLDER_MIME_TYPES[source])
+                if encoding == "url"
+                else _placeholder_summary(encoding, source)
+            )
         else:
-            summaries[name] = _placeholder_summary(encoding, source) if placeholder_missing else None
+            summaries[name] = None
     return summaries
 
 
@@ -241,6 +262,19 @@ def _placeholder_summary(encoding: str, source: str) -> str:
 
 def _encoding_label(encoding: str, mime_type: str) -> str:
     return f"data:{mime_type};base64" if encoding == "data_uri" else "base64"
+
+
+def _example_url(source: str, mime_type: str, index: int | None = None) -> str:
+    ext = _URL_EXT_BY_MIME.get(mime_type, ".png")
+    suffix = f"_{index}" if index is not None else ""
+    return f"https://example.com/arcreel-preview/{source}{suffix}{ext}"
+
+
+_URL_EXT_BY_MIME = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+}
 
 
 _PLACEHOLDER_MIME_TYPES = {

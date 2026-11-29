@@ -42,12 +42,12 @@ from lib.infra.api_errors import ConflictError, NotFoundError, UnprocessableErro
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
 from lib.material.formal_objects import (
-    INGEST_HOLDER_PREFIX,
     NewContentTarget,
     connection_change_lock,
     formal_object_sizes,
     holding_object_count,
     in_flight_upload_count,
+    is_external_fetch_holder_expr,
     new_content_target,
     reconcile_project_references,
     set_new_content_target,
@@ -372,7 +372,7 @@ async def _reconcile_remaining_db_refs(
             .join(FormalObject, FormalObject.id == FormalObjectRef.object_id)
             .where(
                 FormalObject.connection_id == connection_id,
-                ~FormalObjectRef.project_name.startswith(INGEST_HOLDER_PREFIX),
+                ~is_external_fetch_holder_expr(FormalObjectRef.project_name),
                 FormalObjectRef.state.in_(("active", "trashed")),
             )
             .distinct()
@@ -936,7 +936,7 @@ async def force_disconnect_connection(
                     .join(FormalObjectRef, FormalObjectRef.object_id == FormalObject.id)
                     .where(
                         FormalObject.connection_id == conn_id,
-                        ~FormalObjectRef.project_name.startswith(INGEST_HOLDER_PREFIX),
+                        ~is_external_fetch_holder_expr(FormalObjectRef.project_name),
                         FormalObjectRef.state.in_(("active", "trashed")),
                     )
                     .distinct()

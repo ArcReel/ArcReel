@@ -97,6 +97,16 @@ Select a model in the provider details to open Provider settings and Model info.
 | The catalog lists an incorrect capability or price | Edit Model info. The change applies to every provider using the entry. |
 | A gateway renamed a model and ArcReel found no matching entry | Choose Link to another model under Model info. You can enter model information if there is no matching entry. |
 | Change the protocol, request path, or price multiplier | Edit the call endpoint, request URL, or multiplier under Provider settings. Editable fields depend on the provider and endpoint. |
+| Send reference images or start/end frames as image URLs | Under Provider settings, switch **Image input mode** to **Pass via image URL**. |
+
+**Image input mode**
+
+Image and video models offer an **Image input mode** option under Provider settings. It defaults to **Follow endpoint default** and never silently changes existing Base64 or endpoint-default image input behavior.
+
+- For call endpoints that accept external image URLs (including Volcengine Ark, DashScope, Vidu, Kling, OpenRouter, OpenAI Chat, MiniMax, Grok, and URL-capable declarative channels), choosing **Pass via image URL** lets ArcReel issue short-lived read-only image URLs via [Media storage](./asset-storage.md#configure-asset-storage) right before submission: images already stored in object storage are presigned directly without extra download or re-upload; local images are frozen as relay copies in object storage or served through the instance public URL. Image slots sent by URL skip the 8 MiB inline compression step.
+- Both officially listed models and custom models store this setting as an instance-local preference without modifying the official model catalog or market entries. Channels without an external URL protocol (such as ComfyUI and pure-bytes endpoints) are marked unswitchable in the UI.
+- For Volcengine Ark and BytePlus Seedance 2.0 / 2.5 reference images, available `asset://` library references still take priority; remaining reference images and start/end frames follow the model preference.
+- External image supply readiness is checked only when a request actually contains an image slot that requires an external URL; text-only generation, omitted optional images, and requests fully satisfied by available `asset://` references proceed without it.
 
 **Check the effective capabilities**
 

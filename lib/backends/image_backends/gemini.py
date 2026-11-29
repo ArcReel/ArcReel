@@ -11,6 +11,7 @@ from typing import ClassVar
 from PIL import Image
 
 from lib.backends.backend_runtime import read_reference_images
+from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.gemini_shared import (
     GEMINI_DEFAULT_IMAGE_MODEL,
     VERTEX_SCOPES,
@@ -44,11 +45,12 @@ DEFAULT_IMAGE_MODEL = GEMINI_DEFAULT_IMAGE_MODEL
 _GEMINI_IMAGE_MIME_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"})
 
 
-class GeminiImageBackend:
-    """Gemini 图片生成后端，支持 AI Studio 和 Vertex AI。"""
+class GeminiImageBackend(UrlImageInputMixin):
+    """Gemini 图片生成后端，支持 AI Studio 和 Vertex AI（内联图片字节，不支持外部图片 URL）。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(
         self,

@@ -27,6 +27,7 @@ from arcreel_market_core.aspect_size import (
 )
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.backend_runtime import read_reference_images, should_retry_submit, submit_post, with_artifact_retry
+from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -76,12 +77,13 @@ def _clamp_edge(value: int) -> int:
     return max(_MIN_EDGE, min(_MAX_EDGE, value))
 
 
-class MiniMaxImageBackend:
+class MiniMaxImageBackend(UrlImageInputMixin):
     """MiniMax 图像后端（单步同步 image_generation 端点）。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _SUBJECT_REF_LIMIT
     CHANNEL_REFERENCE_LIMIT_HARD: ClassVar[bool] = True
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     def __init__(
         self,
@@ -133,11 +135,36 @@ class MiniMaxImageBackend:
         }
         if request.seed is not None:
             payload["seed"] = request.seed
-        if request.reference_images:
-            payload["subject_reference"] = await asyncio.to_thread(self._build_subject_reference, request)
+        if request.reference_images and len(request.reference_images) > _SUBJECT_REF_LIMIT:
+            raise ImageCapabilityError(
+                "image_reference_images_exceeded",
+                names=excess_image_names(
+                    _SUBJECT_REF_LIMIT,
+                    len(request.reference_images),
+                    (ref.path for ref in request.reference_images),
+                ),
+                model=self._model,
+                limit=self.CHANNEL_REFERENCE_LIMIT,
+                count=len(request.reference_images),
+            )
 
-        data = await self._submit(payload)
-        image_uri = await self._persist_image(data, request.output_path)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if request.reference_images:
+                if self.image_input_uses_url("reference_images"):
+                    image_url = await url_session.issue_url(Path(request.reference_images[0].path))
+                    payload["subject_reference"] = [{"type": "character", "image_file": image_url}]
+                else:
+                    payload["subject_reference"] = await asyncio.to_thread(self._build_subject_reference, request)
+
+            url_session.mark_submitting()
+            resp = await self._submit(payload)
+            url_session.mark_submitted()
+            data = resp.json()
+            if not isinstance(data, dict):
+                raise RuntimeError(f"MiniMax 图像响应不是 JSON 对象: {type(data).__name__}")
+            url_session.mark_settled()
+            image_uri = await self._persist_image(data, request.output_path)
+
         logger.info("MiniMax 图片生成完成: %s", request.output_path)
 
         return ImageGenerationResult(
@@ -153,8 +180,8 @@ class MiniMaxImageBackend:
         )
 
     @with_retry_async(retry_if=should_retry_submit)
-    async def _submit(self, payload: dict) -> dict:
-        """单步图像生成 POST（非幂等「建图 + 计费」），返回解析后的响应体。
+    async def _submit(self, payload: dict) -> httpx.Response:
+        """单步图像生成 POST（非幂等「建图 + 计费」），返回 HTTP 响应。
 
         重试范围严格限定在本方法内、不含下载——下载失败不会触发整流程重试导致重复建图与
         重复计费。submit_post 把歧义传输错误转 AmbiguousSubmitError 终态失败避免重复计费；
@@ -168,7 +195,7 @@ class MiniMaxImageBackend:
             format_kwargs_for_log(safe_body_for_log(payload)),
         )
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            resp = await submit_post(
+            return await submit_post(
                 lambda: client.post(
                     f"{self._base_url}{_IMAGE_ENDPOINT}",
                     json=payload,
@@ -176,7 +203,6 @@ class MiniMaxImageBackend:
                 ),
                 provider=PROVIDER_MINIMAX,
             )
-            return resp.json()
 
     def _resolve_dimensions(self, request: ImageGenerationRequest) -> tuple[int, int]:
         """按「比例优先、清晰度其次」算出 (宽, 高)。
@@ -355,16 +381,16 @@ def _h3_token_counts(payload: dict) -> tuple[int | None, int | None, int | None]
     return text_in, image_in, image_out
 
 
-def _h3_safe_log_view(fields: dict, reference_count: int) -> dict:
-    """请求日志视图：标量字段原样，提示词只记长度，参考图只记张数。"""
-    view = safe_body_for_log(fields)
+def _h3_safe_log_view(fields: dict, reference_count: int, *, url_mode: bool = False) -> dict:
+    """请求日志视图：标量字段原样，提示词只记长度，参考图只记张数，绝不展开 URL 或文件字节。"""
+    view = safe_body_for_log({key: value for key, value in fields.items() if key != "images"})
     if reference_count:
-        view["image"] = f"<{reference_count} files>"
+        view["images" if url_mode else "image"] = f"<{reference_count} {'urls' if url_mode else 'files'}>"
     return view
 
 
-class MiniMaxH3ImageBackend:
-    """MiniMax H3 图像后端：文生图 /images/generations（JSON），参考图编辑 /images/edits（multipart）。
+class MiniMaxH3ImageBackend(UrlImageInputMixin):
+    """MiniMax H3 图像后端：文生图 /images/generations（JSON），参考图编辑 /images/edits（默认 multipart，URL 偏好切 JSON ``images[].image_url`` 变体）。
 
     提交与下载分属两段重试：生成 POST 只在请求确定未被受理时重试；结果 URL 的下载在产物下载预算内
     单独重试，失败不会重新提交生成。
@@ -373,6 +399,7 @@ class MiniMaxH3ImageBackend:
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _H3_REFERENCE_LIMIT
     CHANNEL_REFERENCE_LIMIT_HARD: ClassVar[bool] = True
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     def __init__(
         self,
@@ -428,21 +455,40 @@ class MiniMaxH3ImageBackend:
             **params,
         }
         refs = request.reference_images
-        if refs:
-            if len(refs) > _H3_REFERENCE_LIMIT:
-                raise ImageCapabilityError(
-                    "image_reference_images_exceeded",
-                    names=excess_image_names(_H3_REFERENCE_LIMIT, len(refs), (ref.path for ref in refs)),
-                    model=self._model,
-                    limit=_H3_REFERENCE_LIMIT,
-                    count=len(refs),
-                )
-            files = await asyncio.to_thread(self._read_reference_files, request)
-            data = await self._submit_edit(fields, files)
-        else:
-            data = await self._submit_generation({**fields, "disable_prompt_enhanced": True})
+        if refs and len(refs) > _H3_REFERENCE_LIMIT:
+            raise ImageCapabilityError(
+                "image_reference_images_exceeded",
+                names=excess_image_names(_H3_REFERENCE_LIMIT, len(refs), (ref.path for ref in refs)),
+                model=self._model,
+                limit=_H3_REFERENCE_LIMIT,
+                count=len(refs),
+            )
 
-        image_uri = await self._persist_image(data, request.output_path)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if refs:
+                if self.image_input_uses_url("reference_images"):
+                    urls = [await url_session.issue_url(Path(ref.path)) for ref in refs]
+                    json_payload = {
+                        **fields,
+                        "images": [{"image_url": url} for url in urls],
+                    }
+                    url_session.mark_submitting()
+                    resp = await self._submit_edit_json(json_payload)
+                else:
+                    files = await asyncio.to_thread(self._read_reference_files, request)
+                    url_session.mark_submitting()
+                    resp = await self._submit_edit(fields, files)
+            else:
+                url_session.mark_submitting()
+                resp = await self._submit_generation({**fields, "disable_prompt_enhanced": True})
+            url_session.mark_submitted()
+            data = resp.json()
+            if not isinstance(data, dict):
+                raise RuntimeError(f"MiniMax H3 图像响应不是 JSON 对象: {type(data).__name__}")
+            url_session.mark_settled()
+
+            image_uri = await self._persist_image(data, request.output_path)
+
         logger.info("MiniMax H3 图片生成完成: %s", request.output_path)
 
         text_in, image_in, image_out = _h3_token_counts(data)
@@ -482,8 +528,8 @@ class MiniMaxH3ImageBackend:
         ]
 
     @with_retry_async(retry_if=_should_retry_h3_submit)
-    async def _submit_generation(self, payload: dict) -> dict:
-        """文生图 POST（非幂等「出图 + 计费」），返回解析后的响应体。"""
+    async def _submit_generation(self, payload: dict) -> httpx.Response:
+        """文生图 POST（非幂等「出图 + 计费」），返回 HTTP 响应。"""
         logger.info(
             "调用 %s 图片 API (T2I) model=%s body=%s",
             self.name,
@@ -491,7 +537,7 @@ class MiniMaxH3ImageBackend:
             format_kwargs_for_log(_h3_safe_log_view(payload, 0)),
         )
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            resp = await submit_post(
+            return await submit_post(
                 lambda: client.post(
                     f"{self._base_url}{H3_GENERATIONS_PATH}",
                     json=payload,
@@ -499,11 +545,31 @@ class MiniMaxH3ImageBackend:
                 ),
                 provider=PROVIDER_MINIMAX,
             )
-            return resp.json()
 
     @with_retry_async(retry_if=_should_retry_h3_submit)
-    async def _submit_edit(self, fields: dict, files: list[tuple[str, tuple[str, bytes, str]]]) -> dict:
-        """参考图编辑 POST（multipart，非幂等「出图 + 计费」），返回解析后的响应体。
+    async def _submit_edit_json(self, payload: dict) -> httpx.Response:
+        """参考图编辑 POST（JSON ``images[].image_url`` 变体，非幂等「出图 + 计费」）。"""
+        images = payload.get("images")
+        ref_count = len(images) if isinstance(images, list) else 0
+        logger.info(
+            "调用 %s 图片 API (I2I JSON) model=%s body=%s",
+            self.name,
+            self._model,
+            format_kwargs_for_log(_h3_safe_log_view(payload, ref_count, url_mode=True)),
+        )
+        async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
+            return await submit_post(
+                lambda: client.post(
+                    f"{self._base_url}{H3_EDITS_PATH}",
+                    json=payload,
+                    headers=minimax_headers(self._api_key),
+                ),
+                provider=PROVIDER_MINIMAX,
+            )
+
+    @with_retry_async(retry_if=_should_retry_h3_submit)
+    async def _submit_edit(self, fields: dict, files: list[tuple[str, tuple[str, bytes, str]]]) -> httpx.Response:
+        """参考图编辑 POST（multipart，非幂等「出图 + 计费」），返回 HTTP 响应。
 
         只带鉴权头：Content-Type 由 httpx 按 multipart 边界生成，不能沿用 JSON 的固定值。
         """
@@ -515,7 +581,7 @@ class MiniMaxH3ImageBackend:
         )
         form = {key: str(value) for key, value in fields.items()}
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            resp = await submit_post(
+            return await submit_post(
                 lambda: client.post(
                     f"{self._base_url}{H3_EDITS_PATH}",
                     data=form,
@@ -524,7 +590,6 @@ class MiniMaxH3ImageBackend:
                 ),
                 provider=PROVIDER_MINIMAX,
             )
-            return resp.json()
 
     async def _persist_image(self, data: dict, output_path: Path) -> str | None:
         """把首张结果落地为本地文件，返回远端 URL（b64_json 路径返回 None）。

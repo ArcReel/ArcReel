@@ -36,6 +36,7 @@ export default {
   "val_ce_template_url_not_string": "The URL template must render to a string",
   "val_ce_undeclared_variable": "Placeholder {{name}} references a variable that is not declared",
   "val_ce_unknown_asset_encoding": "Unknown asset encoding: {{encoding}}",
+  "val_ce_input_url_required": "Input slot {{name}} requires an external image URL, but none was provided",
   "image_capability_missing_i2i": "{{provider}}/{{model}} does not support image-to-image; configure a default model that supports image edits",
   "image_capability_missing_t2i": "{{provider}}/{{model}} does not support text-to-image; configure a default model that supports text-to-image",
   "image_dashscope_4k_t2i_only": "Model {{model}}: 4K output is only supported by wan2.7-image-pro for text-to-image; use 2K or lower",

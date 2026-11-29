@@ -68,6 +68,7 @@ class ReferenceSpec:
     source: Path
     role: RefRole
     provider_asset: bool = False
+    external_url: bool = False
 
 
 @dataclass
@@ -234,7 +235,7 @@ def compressed_reference_payload(
     compressible_raws: list[bytes] = []
     compressible_roles: list[RefRole] = []
     for i, spec in enumerate(specs):
-        raw = None if spec.provider_asset else _try_read_image(spec.source)
+        raw = None if (spec.provider_asset or spec.external_url) else _try_read_image(spec.source)
         if raw is None:
             continue
         compressible_indices.append(i)

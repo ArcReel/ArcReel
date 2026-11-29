@@ -12,6 +12,7 @@ from lib.db.models.config import ProviderConfig, SystemSetting
 from lib.db.models.credential import ProviderCredential
 from lib.db.models.custom_endpoint import CustomEndpoint
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
+from lib.db.models.external_image_lease import ExternalImageLease
 from lib.db.models.market_installation import MarketInstallation
 from lib.db.models.market_source import MarketSource
 from lib.db.models.market_submission import MarketSubmission
@@ -40,6 +41,7 @@ __all__ = [
     "CustomEndpoint",
     "CustomProvider",
     "CustomProviderModel",
+    "ExternalImageLease",
     "FormalObject",
     "FormalObjectRef",
     "GenerationBatch",

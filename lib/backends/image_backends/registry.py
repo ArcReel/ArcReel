@@ -122,3 +122,19 @@ def channel_usage_estimator(name: str) -> ImageUsageEstimator:
     if not callable(estimator):
         raise ValueError(f"image backend {name!r} does not provide estimate_usage")
     return cast(ImageUsageEstimator, estimator)
+
+
+def url_image_slots_of(backend_class: object) -> frozenset[str]:
+    """调用通道类显式声明的外部图片 URL 支持槽位集合；未声明时抛 ``ValueError``。"""
+    declared = getattr(backend_class, "URL_IMAGE_SLOTS", _UNDECLARED)
+    if declared is _UNDECLARED or not isinstance(declared, frozenset):
+        raise ValueError(f"image backend {backend_class!r} does not declare URL_IMAGE_SLOTS")
+    return declared
+
+
+def channel_url_image_slots(name: str) -> frozenset[str]:
+    """读某个内置图片调用通道声明支持外部图片 URL 的槽位集合，不构造实例。"""
+    factory = _BACKEND_FACTORIES.get(name)
+    if factory is None:
+        raise ValueError(f"Unknown image backend: {name}")
+    return url_image_slots_of(factory)

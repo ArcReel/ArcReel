@@ -136,7 +136,7 @@ type ForceDisconnectModalState = {
   items?: ObjectStorageUnrecoverableItem[] | null;
 };
 
-export function ObjectStorageBlock() {
+export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChanged?: () => void } = {}) {
   const { t } = useTranslation(["dashboard", "common"]);
   const headingId = useId();
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
@@ -238,8 +238,9 @@ export function ObjectStorageBlock() {
       invalidateReads();
       patchSettings({ connection: saved });
       void fetchConnection();
+      onConnectionChanged?.();
     },
-    [resetTest, patchSettings, fetchConnection, invalidateReads],
+    [resetTest, patchSettings, fetchConnection, invalidateReads, onConnectionChanged],
   );
   const handleRelocationCompleted = useCallback(
     async (result: ObjectStorageRelocationRunResult) => {
@@ -253,12 +254,13 @@ export function ObjectStorageBlock() {
       setCleanupFailures({});
       invalidateReads();
       setLoad({ status: "loading" });
+      onConnectionChanged?.();
       if (await fetchConnection()) {
         setRelocationResult(result);
         setCleanupFailures(result.cleanup_failures);
       }
     },
-    [resetTest, fetchConnection, invalidateReads],
+    [resetTest, fetchConnection, invalidateReads, onConnectionChanged],
   );
   const handleRelocationCancelled = useCallback(
     (nextSettings: ObjectStorageSettings) => {
@@ -268,13 +270,14 @@ export function ObjectStorageBlock() {
       setRelocationModal(null);
       setRelocationCancelError(null);
       if (connectionChanged) {
+        onConnectionChanged?.();
         void fetchConnection();
         return;
       }
       latestSettings.current = nextSettings;
       setLoad({ status: "ready", settings: nextSettings });
     },
-    [fetchConnection, invalidateReads],
+    [fetchConnection, invalidateReads, onConnectionChanged],
   );
   const handleForceDisconnected = useCallback(
     async (result: ObjectStorageForceDisconnectResult) => {
@@ -289,9 +292,10 @@ export function ObjectStorageBlock() {
       setForceDisconnectResult(null);
       invalidateReads();
       setLoad({ status: "loading" });
+      onConnectionChanged?.();
       if (await fetchConnection()) setForceDisconnectResult(result);
     },
-    [resetTest, fetchConnection, invalidateReads],
+    [resetTest, fetchConnection, invalidateReads, onConnectionChanged],
   );
   const handleBannerCancelRelocation = async () => {
     if (cancellingRelocation || !connection) return;
@@ -457,6 +461,7 @@ export function ObjectStorageBlock() {
               pending_ingest_tasks: 0,
               ...(resetTarget ? { new_image_target: "local" as const } : {}),
             });
+            onConnectionChanged?.();
           }}
         />
       )}

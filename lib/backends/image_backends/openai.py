@@ -13,6 +13,7 @@ import openai
 from arcreel_catalog_core import ImageFacts, ScaledOutputTokenBase
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, aspect_size, resolution_to_short_edge
 from lib.backends.backend_runtime import read_reference_images
+from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -168,12 +169,13 @@ def _dimensions(params: dict[str, str]) -> dict[str, object]:
     return dims
 
 
-class OpenAIImageBackend:
-    """OpenAI 图片生成后端，按 mode 决定支持 T2I / I2I / 两者。"""
+class OpenAIImageBackend(UrlImageInputMixin):
+    """OpenAI 图片生成后端，按 mode 决定支持 T2I / I2I / 两者（multipart 纯字节上传，不支持外部图片 URL）。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _MAX_REFERENCE_IMAGES
     CHANNEL_ACCEPTS_QUALITY: ClassVar[bool] = True
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
 
     _MODE_TO_CAPS: ClassVar[dict[str, set[ImageCapability]]] = {
         "both": {ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE},

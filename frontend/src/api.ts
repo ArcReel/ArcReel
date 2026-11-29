@@ -68,6 +68,8 @@ import type {
   ProviderAssetLink,
   ProviderAssetLinkPanel,
   ProviderAssetPage,
+  PublicBaseUrlSettings,
+  PublicBaseUrlTestResult,
   SaveObjectStorageConnectionPayload,
   UpdateAssetLibraryAccountPayload,
   CreateApiKeyResponse,
@@ -3128,6 +3130,24 @@ class API {
 
   static async checkObjectStorageConnection(): Promise<ObjectStorageTestResult> {
     return this.request("/object-storage/connection/test", { method: "POST" });
+  }
+
+  static async getPublicBaseUrlSettings(options: { signal?: AbortSignal } = {}): Promise<PublicBaseUrlSettings> {
+    return this.request("/object-storage/public-base-url", { signal: options.signal });
+  }
+
+  static async savePublicBaseUrl(publicBaseUrl: string | null): Promise<PublicBaseUrlSettings> {
+    return this.request("/object-storage/public-base-url", {
+      method: "PUT",
+      body: JSON.stringify({ public_base_url: publicBaseUrl }),
+    });
+  }
+
+  static async testPublicBaseUrl(publicBaseUrl?: string | null): Promise<PublicBaseUrlTestResult> {
+    return this.request("/object-storage/public-base-url/test", {
+      method: "POST",
+      body: JSON.stringify({ public_base_url: publicBaseUrl ?? null }),
+    });
   }
 
   static async getObjectStorageRelocationPlan(

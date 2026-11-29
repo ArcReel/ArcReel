@@ -275,3 +275,48 @@ class TestImageDefinition:
         image_field = next(field for field in payload["fields"] if field["key"] == "image_b64")
         assert image_field["value"] == {"image_bytes": None}
         assert payload["image_bytes"] is None
+
+
+class TestUrlEncodingPreview:
+    def test_offline_preview_renders_example_placeholder_urls_without_upload(self):
+        definition = custom_endpoint_definition(
+            inputs={
+                "first_frame": {"source": "start_image", "encoding": "url"},
+                "refs": {"source": "reference_images", "encoding": "url"},
+            },
+            capabilities={"first_frame": True, "max_reference_images": 4},
+        )
+        definition["submit"]["body"] = {
+            "model": "{{ model }}",
+            "prompt": "{{ prompt }}",
+            "first": "{{ inputs.first_frame }}",
+            "refs": [{"$each": {"in": "inputs.refs", "as": "ref", "item": "{{ ref }}"}}],
+        }
+
+        preview = preview_request(definition, PARAMETERS, credentials=CREDENTIALS)
+
+        assert preview.submit.body == {
+            "model": PARAMETERS.model,
+            "prompt": PARAMETERS.prompt,
+            "first": "https://example.com/arcreel-preview/start_image.png",
+            "refs": ["https://example.com/arcreel-preview/reference_images_1.png"],
+        }
+
+    def test_preview_with_uploaded_assets_uses_example_urls_and_drops_when_not_placeholdered(self):
+        definition = custom_endpoint_definition(
+            inputs={"first_frame": {"source": "start_image", "encoding": "url"}},
+            capabilities={"first_frame": True},
+        )
+        definition["submit"]["body"] = {"model": "{{ model }}", "first": "{{ inputs.first_frame }}"}
+        uploaded = EndpointTestAssets(by_source={"start_image": AssetData("image/jpeg", b"fake-jpeg")})
+
+        with_asset = preview_request(definition, PARAMETERS, credentials=CREDENTIALS, assets=uploaded)
+        without_placeholder = preview_request(
+            definition, PARAMETERS, credentials=CREDENTIALS, placeholder_missing_assets=False
+        )
+
+        assert with_asset.submit.body == {
+            "model": PARAMETERS.model,
+            "first": "https://example.com/arcreel-preview/start_image.jpg",
+        }
+        assert without_placeholder.submit.body == {"model": PARAMETERS.model}

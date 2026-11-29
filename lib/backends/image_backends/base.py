@@ -89,6 +89,7 @@ class ImageGenerationRequest:
     quality: str | None = None
     project_name: str | None = None
     seed: int | None = None
+    task_id: str | None = None
     on_provider_response: Callable[[ProviderResponseStage, object], Awaitable[None]] | None = None
 
 

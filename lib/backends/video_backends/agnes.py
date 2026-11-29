@@ -42,6 +42,7 @@ from lib.backends.backend_runtime import (
     should_retry_submit,
     submit_post,
 )
+from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.input_limits import excess_image_names
 from lib.backends.providers import PROVIDER_AGNES
@@ -240,11 +241,14 @@ def _failure_reason(state: dict) -> str | None:
     return f"Agnes 视频生成失败: {message}"
 
 
-class AgnesVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
-    """Agnes 视频后端（异步 submit/poll，裸 base64 图像，支持 resume）。"""
+class AgnesVideoBackend(
+    UrlImageInputMixin, VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin
+):
+    """Agnes 视频后端（异步 submit/poll，裸 base64 / Data URI 图像，不支持外部图片 URL，支持 resume）。"""
 
     endpoint: ClassVar[AgnesVideoEndpoint] = AgnesVideoEndpoint(v25=False)
     default_model: ClassVar[str] = "agnes-video-v2.0"
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(
         self,

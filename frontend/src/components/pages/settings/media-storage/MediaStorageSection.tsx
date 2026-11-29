@@ -1,9 +1,15 @@
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ObjectStorageBlock } from "./ObjectStorageBlock";
+import { PublicBaseUrlBlock } from "./PublicBaseUrlBlock";
 
 export function MediaStorageSection() {
   const { t } = useTranslation("dashboard");
+  const [publicBaseUrlRefreshNonce, setPublicBaseUrlRefreshNonce] = useState(0);
+  const refreshPublicBaseUrl = useCallback(() => {
+    setPublicBaseUrlRefreshNonce((prev) => prev + 1);
+  }, []);
   return (
     <div className="flex flex-col gap-6">
       <div className="flex min-w-0 flex-col gap-1">
@@ -11,7 +17,8 @@ export function MediaStorageSection() {
         <p className="max-w-[40em] text-sm text-muted-foreground">{t("media_storage_section_desc")}</p>
       </div>
 
-      <ObjectStorageBlock />
+      <ObjectStorageBlock onConnectionChanged={refreshPublicBaseUrl} />
+      <PublicBaseUrlBlock refreshNonce={publicBaseUrlRefreshNonce} />
     </div>
   );
 }
