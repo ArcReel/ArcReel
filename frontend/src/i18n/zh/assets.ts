@@ -345,7 +345,7 @@ export default {
   "provider_asset_import_unknown_left": "无法确认供应商素材是否已导入项目「{{project}}」：导入期间没有收到服务端的确定结果。回到该项目查看版本历史，确认没有新版本后再重新选择。",
   "provider_asset_upload": "上传到供应商素材库",
   "provider_asset_upload_title": "上传到供应商素材库",
-  "provider_asset_upload_desc": "上传这张图片当前选中的版本，经你的对象存储中转后提交入库。供应商审核期间可以关闭窗口，只有可用的关联会用于生成。",
+  "provider_asset_upload_desc": "上传这张图片当前选中的版本，经你配置的对象存储或实例公网访问地址提供图片后提交入库。供应商审核期间可以关闭窗口，只有可用的关联会用于生成。",
   "provider_asset_upload_version": "当前版本：第 {{version}} 版",
   "provider_asset_upload_no_image": "这张图片还没有可上传的版本。先生成或上传图片。",
   "provider_asset_upload_no_account": "还没有素材库账号。在设置的「供应商素材库」中添加账号后再上传。",

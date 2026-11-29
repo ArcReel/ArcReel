@@ -62,6 +62,7 @@ from lib.backends.backend_runtime import (
     url_origin,
     with_artifact_retry,
 )
+from lib.backends.external_image_inputs import is_definite_external_submit_rejection
 from lib.backends.http_status_errors import (
     AmbiguousGatewaySubmitError,
     AmbiguousSubmitError,
@@ -73,6 +74,7 @@ from lib.billing.metering import Usage
 from lib.config.url_utils import strip_base_url_version
 from lib.custom_provider.declarative_image_inputs import (
     PreparedDeclarativeInputs,
+    definition_image_slot_only_uses_url,
     definition_image_slot_uses_url,
     finalize_declarative_leases,
     prepare_declarative_inputs,
@@ -427,8 +429,16 @@ class DeclarativeJobEngine[StateT: JobState]:
         return self._prefer_image_url
 
     def image_input_uses_url(self, slot: str) -> bool:
-        """指定图片输入槽位在当前定义与模型偏好下是否走外部图片 URL。"""
+        """指定图片输入槽位在当前定义与模型偏好下是否存在需要外部图片 URL 的声明。"""
         return definition_image_slot_uses_url(
+            self._definition,
+            slot,
+            prefer_image_url=self._prefer_image_url,
+        )
+
+    def image_input_skips_inline_compression(self, slot: str) -> bool:
+        """指定图片输入槽位的全部绑定是否均走外部 URL（混合 url + base64 绑定时不跳过内联压缩）。"""
+        return definition_image_slot_only_uses_url(
             self._definition,
             slot,
             prefer_image_url=self._prefer_image_url,
@@ -888,6 +898,9 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
     def image_input_uses_url(self, slot: str) -> bool:
         return self._engine.image_input_uses_url(slot)
 
+    def image_input_skips_inline_compression(self, slot: str) -> bool:
+        return self._engine.image_input_skips_inline_compression(slot)
+
     @property
     def name(self) -> str:
         return self._provider
@@ -937,12 +950,17 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
             await finalize_declarative_leases(prepared_inputs, outcome="ambiguous")
             outcome_recorded = True
             raise
-        except Exception:
+        except Exception as exc:
             if not outcome_recorded:
-                await finalize_declarative_leases(
-                    prepared_inputs,
-                    outcome="settled" if submitted else "rejected",
-                )
+                if submitted:
+                    is_terminal = isinstance(exc, DeclarativeRuntimeError) and exc.code in {
+                        "declarative_job_failed",
+                        "artifact_download_failed",
+                    }
+                    outcome = "settled" if is_terminal else "ambiguous"
+                else:
+                    outcome = "rejected" if is_definite_external_submit_rejection(exc) else "ambiguous"
+                await finalize_declarative_leases(prepared_inputs, outcome=outcome)
             raise
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:

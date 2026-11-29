@@ -12,7 +12,7 @@ import json
 import logging
 import threading
 from collections.abc import Generator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -440,12 +440,13 @@ async def test_relay_read_of_a_remote_version_is_not_evicted_between_fetch_and_r
         cleanups.append(await cleanup_work_cache(project.projects_dir, min_idle=timedelta(0), session_factory=sessions))
         return path
 
-    from lib.material import external_image_supply
+    issue = ingest.issue_external_image_url
 
-    async def _no_formal_ref(*_args: Any, **_kwargs: Any) -> None:
-        return None
+    async def _issue_without_formal_locator(*args: Any, **kwargs: Any):
+        kwargs["source"] = replace(kwargs["source"], formal_locator=None)
+        return await issue(*args, **kwargs)
 
-    monkeypatch.setattr(external_image_supply, "_try_issue_formal_object", _no_formal_ref)
+    monkeypatch.setattr(ingest, "issue_external_image_url", _issue_without_formal_locator)
     monkeypatch.setattr(ingest, "ensure_content_version_file", _fetch_then_cleanup)
     job = _start_upload(api, account_id)
     await _run(sessions, ControlPlane(), utc_now())

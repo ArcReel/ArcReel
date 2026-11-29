@@ -68,6 +68,7 @@ from server.services.admission.image_references import (
     check_storyboard_image_limit,
     planned_previous_storyboard_id,
     reference_image_limit,
+    require_i2i_external_image_supply_if_needed,
 )
 from server.services.admission.reference_admission import require_admitted_storyboard_references
 from server.services.tasks.derivative_sheet_tasks import build_derivative_sheet_instruction
@@ -164,35 +165,33 @@ async def generate_storyboard(
     project, script, episode, path, previous_id = await run_sync_transaction(_sync)
     queue = get_generation_queue()
     maximum, model = await reference_image_limit(project_name, project, path)
-    if maximum is not None:
-        planned_ids = await active_storyboard_ids(
-            queue,
-            project_name=project_name,
-            resource_ids=[previous_id] if previous_id is not None else [],
-            script_file=req.script_file,
-            user_id=user.id,
+    planned_ids = await active_storyboard_ids(
+        queue,
+        project_name=project_name,
+        resource_ids=[previous_id] if previous_id is not None else [],
+        script_file=req.script_file,
+        user_id=user.id,
+    )
+
+    def check_limit() -> int:
+        current_script = (
+            get_project_manager().load_script(project_name, req.script_file) if previous_id is not None else script
+        )
+        return check_storyboard_image_limit(
+            project,
+            current_script,
+            path,
+            episode=episode,
+            resource_id=segment_id,
+            limit=(maximum, model),
+            planned_ids=planned_ids,
         )
 
-        def check_limit() -> None:
-            current_script = (
-                get_project_manager().load_script(project_name, req.script_file) if previous_id is not None else script
-            )
-            check_storyboard_image_limit(
-                project,
-                current_script,
-                path,
-                episode=episode,
-                resource_id=segment_id,
-                limit=(maximum, model),
-                planned_ids=planned_ids,
-            )
-
-        try:
-            await run_sync_transaction(check_limit)
-        except ImageCapabilityError as exc:
-            raise BadRequestError(exc.code, **exc.params).with_diagnostic(
-                {"code": exc.code, "params": exc.params}
-            ) from exc
+    try:
+        ref_count = await run_sync_transaction(check_limit)
+    except ImageCapabilityError as exc:
+        raise BadRequestError(exc.code, **exc.params).with_diagnostic({"code": exc.code, "params": exc.params}) from exc
+    await require_i2i_external_image_supply_if_needed(project, has_references=ref_count > 0)
 
     spec = TaskSpec.from_request(
         task_type="storyboard",
@@ -705,11 +704,13 @@ _ASSET_GENERATE_I18N: dict[str, dict[str, str]] = {
 
 async def _check_asset_limit(
     project_name: str, project: dict, asset_type: str, name: str, owner: str | None = None
-) -> None:
+) -> int:
     path = await asyncio.to_thread(get_project_manager().get_project_path, project_name)
     limit = await reference_image_limit(project_name, project, path)
     try:
-        await asyncio.to_thread(check_asset_image_limit, project, path, asset_type, name, owner=owner, limit=limit)
+        return await asyncio.to_thread(
+            check_asset_image_limit, project, path, asset_type, name, owner=owner, limit=limit
+        )
     except ImageCapabilityError as exc:
         raise BadRequestError(exc.code, **exc.params).with_diagnostic({"code": exc.code, "params": exc.params}) from exc
 
@@ -742,7 +743,8 @@ async def _enqueue_asset_generation(
 
     project, resource_key = await asyncio.to_thread(_sync)
     if asset_type in {"product", "character"}:
-        await _check_asset_limit(project_name, project, asset_type, resource_key)
+        ref_count = await _check_asset_limit(project_name, project, asset_type, resource_key)
+        await require_i2i_external_image_supply_if_needed(project, has_references=ref_count > 0)
 
     task_spec = TaskSpec.from_request(
         task_type=asset_type,

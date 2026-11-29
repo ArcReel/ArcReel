@@ -276,6 +276,7 @@ class TestEndpointCatalog:
                 "duration_frame_rate_missing",
                 "duration_tier_empty",
                 "native_resolution",
+                "image_url_input_supported",
                 "requests",
             }
             assert entry["request_method"] == "POST"

@@ -180,6 +180,12 @@ class CustomImageBackend:
         probe = getattr(self._delegate, "image_input_uses_url", None)
         return bool(probe(slot)) if callable(probe) else False
 
+    def image_input_skips_inline_compression(self, slot: str) -> bool:
+        probe = getattr(self._delegate, "image_input_skips_inline_compression", None)
+        if callable(probe):
+            return bool(probe(slot))
+        return self.image_input_uses_url(slot)
+
     @property
     def external_image_session_factory(self) -> object:
         return getattr(self._delegate, "external_image_session_factory", None)
@@ -341,6 +347,12 @@ class CustomVideoBackend:
     def image_input_uses_url(self, slot: str) -> bool:
         probe = getattr(self._delegate, "image_input_uses_url", None)
         return bool(probe(slot)) if callable(probe) else False
+
+    def image_input_skips_inline_compression(self, slot: str) -> bool:
+        probe = getattr(self._delegate, "image_input_skips_inline_compression", None)
+        if callable(probe):
+            return bool(probe(slot))
+        return self.image_input_uses_url(slot)
 
     @property
     def external_image_session_factory(self) -> object:

@@ -11,7 +11,6 @@ ArcReel 实例自身：
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import hmac
 import json
 import secrets
@@ -58,20 +57,26 @@ class PublicBaseUrlProbeResult:
     error_message: str = ""
 
 
-_ACTIVE_CHALLENGES: dict[str, float] = {}
+_ACTIVE_CHALLENGES: dict[str, tuple[str, float]] = {}
 
 
 def _prune_challenges(now_mono: float) -> None:
-    expired = [key for key, deadline in _ACTIVE_CHALLENGES.items() if deadline <= now_mono]
+    expired = [key for key, (_proof, deadline) in _ACTIVE_CHALLENGES.items() if deadline <= now_mono]
     for key in expired:
         _ACTIVE_CHALLENGES.pop(key, None)
 
 
-def issue_ping_challenge() -> str:
+def _issue_ping_challenge_pair() -> tuple[str, str]:
     now_mono = time.monotonic()
     _prune_challenges(now_mono)
     challenge = secrets.token_urlsafe(24)
-    _ACTIVE_CHALLENGES[challenge] = now_mono + _CHALLENGE_TTL_SECONDS
+    proof = secrets.token_hex(32)
+    _ACTIVE_CHALLENGES[challenge] = (proof, now_mono + _CHALLENGE_TTL_SECONDS)
+    return challenge, proof
+
+
+def issue_ping_challenge() -> str:
+    challenge, _proof = _issue_ping_challenge_pair()
     return challenge
 
 
@@ -80,15 +85,19 @@ def revoke_ping_challenge(challenge: str) -> None:
 
 
 def verify_ping_challenge(challenge: str | None) -> str | None:
-    """校验一次性 ping challenge，命中时返回其 SHA-256 摘要，否则返回 ``None``。"""
-    if not challenge or len(challenge) > 128:
+    """校验一次性 ping challenge，命中时消费并返回服务端私有证明值，否则返回 ``None``。"""
+    if not challenge or len(challenge) > 128 or not challenge.isascii():
         return None
     now_mono = time.monotonic()
     _prune_challenges(now_mono)
-    for active, deadline in list(_ACTIVE_CHALLENGES.items()):
+    matched: tuple[str, str] | None = None
+    for active, (proof, deadline) in list(_ACTIVE_CHALLENGES.items()):
         if deadline > now_mono and hmac.compare_digest(active, challenge):
-            return hashlib.sha256(challenge.encode("ascii")).hexdigest()
-    return None
+            matched = (active, proof)
+    if matched is None:
+        return None
+    _ACTIVE_CHALLENGES.pop(matched[0], None)
+    return matched[1]
 
 
 async def _fetch_limited(
@@ -96,21 +105,29 @@ async def _fetch_limited(
     *,
     http_client: httpx.AsyncClient | None,
     max_bytes: int,
-) -> tuple[int, bytes, bool]:
-    """发起禁止重定向的 GET 请求，最多读取 ``max_bytes + 1`` 字节以防超大响应体。"""
+) -> tuple[int, bytes, bool, bool]:
+    """发起禁止重定向与压缩解码的 GET 请求，按原始传输字节严格限制响应体大小。"""
 
-    async def _stream_once(client: httpx.AsyncClient) -> tuple[int, bytes, bool]:
-        async with client.stream("GET", url, follow_redirects=False) as response:
+    async def _stream_once(client: httpx.AsyncClient) -> tuple[int, bytes, bool, bool]:
+        async with client.stream(
+            "GET",
+            url,
+            headers={"Accept-Encoding": "identity"},
+            follow_redirects=False,
+        ) as response:
+            encoding = (response.headers.get("content-encoding") or "").strip().lower()
+            if encoding and encoding != "identity":
+                return response.status_code, b"", False, True
             chunks: list[bytes] = []
             total = 0
             too_large = False
-            async for chunk in response.aiter_bytes():
+            async for chunk in response.aiter_raw():
                 total += len(chunk)
                 if total > max_bytes:
                     too_large = True
                     break
                 chunks.append(chunk)
-            return response.status_code, b"".join(chunks), too_large
+            return response.status_code, b"".join(chunks), too_large, False
 
     if http_client is not None:
         return await _stream_once(http_client)
@@ -136,15 +153,14 @@ async def probe_public_base_url(
             error_code="InvalidPublicBaseUrl",
         )
 
-    challenge = issue_ping_challenge()
-    expected_sha256 = hashlib.sha256(challenge.encode("ascii")).hexdigest()
+    challenge, expected_proof = _issue_ping_challenge_pair()
     ping_base = f"{base_url}{PUBLIC_RELAY_PING_PATH}"
     ping_url = f"{ping_base}?challenge={challenge}"
 
     try:
         try:
             async with timeout_factory(PING_TIMEOUT_SECONDS):
-                status_code, body, too_large = await _fetch_limited(
+                status_code, body, too_large, encoded_rejected = await _fetch_limited(
                     ping_url,
                     http_client=http_client,
                     max_bytes=PING_MAX_BODY_BYTES,
@@ -184,6 +200,14 @@ async def probe_public_base_url(
             status_code=status_code,
             error_code=f"HTTP_{status_code}",
         )
+    if encoded_rejected:
+        return PublicBaseUrlProbeResult(
+            success=False,
+            tested_url=ping_base,
+            error_kind="mismatch",
+            status_code=status_code,
+            error_code="CompressedResponseRejected",
+        )
     if too_large:
         return PublicBaseUrlProbeResult(
             success=False,
@@ -203,7 +227,7 @@ async def probe_public_base_url(
 
     try:
         payload = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return PublicBaseUrlProbeResult(
             success=False,
             tested_url=ping_base,
@@ -216,7 +240,8 @@ async def probe_public_base_url(
         or payload.get("ok") is not True
         or payload.get("service") != PING_SERVICE_ID
         or not isinstance(payload.get("challenge_sha256"), str)
-        or not hmac.compare_digest(payload["challenge_sha256"], expected_sha256)
+        or not payload["challenge_sha256"].isascii()
+        or not hmac.compare_digest(payload["challenge_sha256"], expected_proof)
     ):
         return PublicBaseUrlProbeResult(
             success=False,

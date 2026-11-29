@@ -842,8 +842,9 @@ async def save_public_base_url(
     session: AsyncSession = Depends(get_async_session),
 ) -> PublicBaseUrlSettingsResponse:
     """保存或清空管理员显式配置的实例公网访问地址（传空字符串或 null 表示关闭公网回源）。"""
-    await set_public_base_url(session, body.public_base_url)
-    await session.commit()
+    async with connection_change_lock():
+        await set_public_base_url(session, body.public_base_url)
+        await session.commit()
     return await _public_base_url_settings_response(session)
 
 

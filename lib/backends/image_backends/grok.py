@@ -132,6 +132,7 @@ class GrokImageBackend(UrlImageInputMixin):
             url_session.mark_submitting()
             response = await self._client.image.sample(**generate_kwargs)
             url_session.mark_submitted()
+            url_session.mark_settled()
 
             if not response.respect_moderation:
                 raise RuntimeError("Grok 图片生成被内容审核拒绝")

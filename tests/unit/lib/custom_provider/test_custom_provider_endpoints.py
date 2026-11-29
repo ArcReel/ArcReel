@@ -171,6 +171,7 @@ class TestRegistry:
             "duration_frame_rate_missing": False,
             "duration_tier_empty": False,
             "native_resolution": None,
+            "image_url_input_supported": False,
             "requests": (
                 {
                     "name": "generate",

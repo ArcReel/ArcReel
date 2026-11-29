@@ -408,6 +408,7 @@ async def test_public_base_url_validation_and_reachability_probe(supply_api, sup
     for bad in (
         "example.com",
         "ftp://example.com",
+        "https://999.1.2.3",
         "https://user:pass@example.com",
         "https://example.com?a=1",
         "https://example.com#hash",
@@ -691,3 +692,254 @@ async def test_asset_library_ingest_via_public_relay_and_storage_disposal_does_n
         assert unauth.get(f"{parsed.path}?{parsed.query}").status_code == 403
         relay_dir = DataRootLayout(project.data_root).external_image_relay_dir
         assert list(relay_dir.iterdir()) == []
+
+
+async def test_public_relay_rejects_non_ascii_token_and_ping_challenge_without_500(
+    supply_api, supply_sessions, supply_project
+):
+    """非 ASCII token 与 ping challenge 必须统一返回 403 / 404，绝不触发 500。"""
+    api, sessions, project = supply_api, supply_sessions, supply_project
+    assert api.put(
+        "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://pub.example.com"}
+    ).is_success
+
+    image = solid_png_bytes((22, 33, 44), size=(32, 32))
+    issued = await issue_external_image_url(
+        sessions,
+        source=FrozenImageSource(
+            content_digest=hashlib.sha256(image).hexdigest(),
+            file_ext=".png",
+            inline_bytes=image,
+        ),
+        holder_kind="task",
+        holder_id="non-ascii-check",
+        data_root=project.data_root,
+    )
+    path = urlsplit(issued.url).path
+    with TestClient(_build_test_app(sessions, authenticated=False)) as unauth:
+        assert unauth.get(f"{path}?token=中文token").status_code == 403
+        assert unauth.get("/api/v1/external-image-relay/ping?challenge=中文").status_code == 404
+
+
+async def test_public_base_url_probe_rejects_spoofed_challenge_echo_and_compressed_body():
+    """外部服务仅回显 challenge 的 SHA-256 或返回压缩响应时，自测必须拒绝。"""
+    with respx.mock(assert_all_called=True) as router:
+
+        def _spoof(request: httpx.Request) -> httpx.Response:
+            challenge = request.url.params.get("challenge", "")
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "service": "arcreel-external-image-relay",
+                    "challenge_sha256": hashlib.sha256(challenge.encode("ascii")).hexdigest(),
+                },
+            )
+
+        router.get("https://arcreel.example.com/api/v1/external-image-relay/ping").mock(side_effect=_spoof)
+        spoofed = await probe_public_base_url("https://arcreel.example.com")
+        assert spoofed.success is False
+        assert spoofed.error_kind == "mismatch"
+
+    with respx.mock(assert_all_called=True) as router:
+        router.get("https://arcreel.example.com/api/v1/external-image-relay/ping").mock(
+            return_value=httpx.Response(
+                200,
+                headers={"Content-Encoding": "gzip"},
+                content=b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03",
+            )
+        )
+        compressed = await probe_public_base_url("https://arcreel.example.com")
+        assert compressed.success is False
+        assert compressed.error_kind == "mismatch"
+
+
+async def test_frozen_image_source_does_not_drift_when_project_remote_version_changes(
+    supply_api, supply_sessions, supply_project, supply_bucket, tmp_path
+):
+    """冻结后若原项目图被新远端版本替换，签发 URL 仍必须提供冻结时的旧字节而非新版本。"""
+    from lib.backends.input_limits import reference_image_sources
+    from lib.config.repository import SystemSettingRepository
+    from lib.material.external_image_supply import resolve_frozen_image_source_for_path
+    from lib.material.formal_objects import MATERIAL_STORAGE_TARGET_SETTING
+
+    api, sessions, project = supply_api, supply_sessions, supply_project
+    assert api.put("/api/v1/object-storage/connection", json=S3_CONN).is_success
+    async with sessions() as session:
+        await SystemSettingRepository(session).set(MATERIAL_STORAGE_TARGET_SETTING, "object_storage")
+        await session.commit()
+
+    image_v1 = solid_png_bytes((10, 20, 30), size=(32, 32))
+    image_v2 = solid_png_bytes((200, 100, 50), size=(32, 32))
+    v1_sha = hashlib.sha256(image_v1).hexdigest()
+
+    assert (
+        api.post(
+            "/api/v1/projects/demo/upload/character?name=Alice",
+            files={"file": ("v1.png", image_v1, "image/png")},
+        ).status_code
+        == 200
+    )
+    orig_path = project.get_project_path("demo") / "assets" / "characters" / "Alice" / "character_sheet.png"
+    frozen_copy = tmp_path / "0000-character_sheet.png"
+    frozen_copy.write_bytes(image_v1)
+
+    assert (
+        api.post(
+            "/api/v1/projects/demo/upload/character?name=Alice",
+            files={"file": ("v2.png", image_v2, "image/png")},
+        ).status_code
+        == 200
+    )
+
+    with reference_image_sources({frozen_copy: orig_path}):
+        source = await resolve_frozen_image_source_for_path(frozen_copy, session_factory=sessions)
+
+    assert source.content_digest == v1_sha
+    assert source.formal_locator is None
+    assert source.inline_bytes == image_v1
+    frozen_copy.unlink()
+    with reference_image_sources({frozen_copy: orig_path}), pytest.raises(FileNotFoundError):
+        await resolve_frozen_image_source_for_path(frozen_copy, session_factory=sessions)
+
+
+@pytest.mark.parametrize(
+    ("action", "unknown", "expected"),
+    [("CreateAsset", True, "uncertain"), ("CreateAsset", False, "failed"), ("ListAssetGroups", False, "failed")],
+)
+async def test_ingest_persists_error_before_lease_write(
+    supply_api, supply_sessions, supply_project, monkeypatch, action, unknown, expected
+):
+    api = supply_api
+    account = await _add_account(supply_sessions)
+    assert api.put(
+        "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://pub.example.com"}
+    ).is_success
+    image = solid_png_bytes((3, 4, 5), size=(32, 32))
+    assert api.post(
+        "/api/v1/projects/demo/upload/character?name=Alice", files={"file": ("alice.png", image, "image/png")}
+    ).is_success
+    job = api.post(LINKS, json={"resource_type": "characters", "resource_id": "Alice", "account_id": account})
+    assert job.status_code == 202
+    control = _FakeVolcControl()
+
+    def respond(request):
+        if request.url.params.get("Action") == action:
+            if unknown:
+                raise httpx.ReadTimeout("read timed out", request=request)
+            return httpx.Response(
+                403, json={"ResponseMetadata": {"Error": {"Code": "AccessDenied", "Message": "denied"}}}
+            )
+        return control(request)
+
+    observed = []
+
+    async def fail_write(*args, **kwargs):
+        async with supply_sessions() as session:
+            observed.append((await session.get(ProviderAssetLink, job.json()["id"])).state)
+        raise RuntimeError("fixture write failure")
+
+    monkeypatch.setattr(ingest, "mark_lease_outcome", fail_write)
+    with capture_http() as router:
+        router.post(VOLC_HOST).mock(side_effect=respond)
+        await ingest.run_once(supply_sessions, data_root=supply_project.data_root)
+    assert observed == [expected]
+    async with supply_sessions() as session:
+        assert (await session.get(ProviderAssetLink, job.json()["id"])).state == expected
+
+
+async def test_public_relay_cannot_reactivate_cleaned_lease(supply_api, supply_sessions, supply_project, monkeypatch):
+    import asyncio
+    import os
+    import threading
+
+    assert supply_api.put(
+        "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://pub.example.com"}
+    ).is_success
+    relay_dir = DataRootLayout(supply_project.data_root).external_image_relay_dir
+    write_started = threading.Event()
+    resume_write = threading.Event()
+    real_replace = os.replace
+
+    def paused_replace(src, dst):
+        real_replace(src, dst)
+        if Path(dst).parent == relay_dir:
+            write_started.set()
+            assert resume_write.wait(timeout=5)
+
+    monkeypatch.setattr(os, "replace", paused_replace)
+    data = b"fixture"
+    t0 = utc_now()
+    issue_task = asyncio.create_task(
+        issue_external_image_url(
+            supply_sessions,
+            source=FrozenImageSource(
+                content_digest=hashlib.sha256(data).hexdigest(), file_ext=".png", inline_bytes=data
+            ),
+            holder_kind="task",
+            holder_id="stale",
+            data_root=supply_project.data_root,
+            now=t0,
+        )
+    )
+    try:
+        assert await asyncio.to_thread(write_started.wait, 5)
+        swept = await sweep_external_image_leases(
+            supply_sessions,
+            now=t0 + timedelta(hours=1),
+            data_root=supply_project.data_root,
+        )
+        assert swept.public_relays_deleted == 1
+    finally:
+        resume_write.set()
+    with pytest.raises(ExternalImageSupplyUnavailableError):
+        await issue_task
+    assert not list(relay_dir.iterdir())
+    async with supply_sessions() as session:
+        assert (await session.scalars(select(ExternalImageLease.state))).one() == "cleaned"
+
+
+@pytest.mark.parametrize("use_s3", [False, True])
+async def test_lease_ttl_starts_at_signing(
+    supply_api, supply_sessions, supply_project, supply_bucket, monkeypatch, use_s3
+):
+    from lib.material import external_image_supply as supply
+
+    if use_s3:
+        assert supply_api.put("/api/v1/object-storage/connection", json=S3_CONN).is_success
+    else:
+        assert supply_api.put(
+            "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://pub.example.com"}
+        ).is_success
+    prepared_at = utc_now()
+    signed_at = prepared_at + timedelta(minutes=7)
+    times = iter((prepared_at, signed_at))
+    monkeypatch.setattr(supply, "utc_now", lambda: next(times))
+    data = b"fixture"
+    ttl = timedelta(hours=1)
+    issued = await issue_external_image_url(
+        supply_sessions,
+        source=FrozenImageSource(content_digest=hashlib.sha256(data).hexdigest(), file_ext=".png", inline_bytes=data),
+        holder_kind="task",
+        holder_id="slow",
+        data_root=supply_project.data_root,
+        ttl=ttl,
+    )
+    assert issued.expires_at == signed_at + ttl
+    async with supply_sessions() as session:
+        lease = (await session.scalars(select(ExternalImageLease))).one()
+        assert lease.signed_at == signed_at.replace(tzinfo=None)
+        assert lease.expires_at == (signed_at + ttl).replace(tzinfo=None)
+
+
+async def test_public_probe_handles_parser_recursion_error():
+    deeply_nested = b"[" * 2000 + b"]" * 2000
+    assert len(deeply_nested) < 4096
+    with capture_http() as router:
+        router.get("https://pub.example.com/api/v1/external-image-relay/ping").mock(
+            return_value=httpx.Response(200, content=deeply_nested)
+        )
+        result = await probe_public_base_url("https://pub.example.com")
+    assert result.success is False
+    assert result.error_kind == "mismatch"
+    assert result.error_code in {"UnexpectedResponse", "InstanceMismatch"}

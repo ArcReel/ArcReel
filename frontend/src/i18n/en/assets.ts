@@ -343,7 +343,7 @@ export default {
   "provider_asset_import_unknown_left": "Couldn't confirm whether the provider asset was imported into project “{{project}}”: no definite result came back from the server during the import. Return to the project and check its version history before choosing again.",
   "provider_asset_upload": "Upload to provider asset library",
   "provider_asset_upload_title": "Upload to provider asset library",
-  "provider_asset_upload_desc": "Uploads the currently selected version of this image through your object storage and submits it to the asset library. You can close this window while the provider reviews it. Only available links are used for generation.",
+  "provider_asset_upload_desc": "Uploads the currently selected version of this image via your configured object storage or instance public URL and submits it to the asset library. You can close this window while the provider reviews it. Only available links are used for generation.",
   "provider_asset_upload_version": "Current version: v{{version}}",
   "provider_asset_upload_no_image": "This image has no version to upload yet. Generate or upload an image first.",
   "provider_asset_upload_no_account": "No asset library accounts yet. Add one under Provider asset library in Settings, then upload.",

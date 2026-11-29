@@ -191,7 +191,7 @@ async def finalize_external_image_leases(
         )
 
 
-def _is_definite_rejection(exc: BaseException) -> bool:
+def is_definite_external_submit_rejection(exc: BaseException) -> bool:
     """判断提交阶段异常是否属于上游明确未受理（可安全按 ``rejected`` 立即清理租约）。
 
     兼容 httpx、OpenAI 兼容 SDK（``status_code`` 属性）与 gRPC（如 ``xai_sdk`` 错误码），不引入第三方 SDK 依赖。
@@ -215,7 +215,10 @@ def _is_definite_rejection(exc: BaseException) -> bool:
                 return code_name in _DEFINITE_GRPC_REJECTION_CODES
         except Exception:
             return False
-    return isinstance(exc, (ValueError, TypeError, FileNotFoundError))
+    return False
+
+
+_is_definite_rejection = is_definite_external_submit_rejection
 
 
 class UrlImageInputMixin:
@@ -244,6 +247,10 @@ class UrlImageInputMixin:
         """当前实例在指定图片槽位上是否走外部图片 URL（供编排层按槽位跳过内联压缩与准入判断）。"""
         return self.prefer_image_url and slot in self.URL_IMAGE_SLOTS
 
+    def image_input_skips_inline_compression(self, slot: str) -> bool:
+        """指定槽位是否全部走外部 URL 从而可安全跳过 8 MiB 内联压缩（内置通道每槽位仅单一编码）。"""
+        return self.image_input_uses_url(slot)
+
     @classmethod
     def supports_image_url_input(cls) -> bool:
         """该通道协议是否至少支持一个图片槽位的外部 URL 传图。"""
@@ -256,8 +263,10 @@ class ExternalImageUrlSession:
     用法：
     1. 在实际发送付费请求前（推迟签发）调用 :meth:`issue_url` 为走 URL 的槽位签发限时链接；
     2. 即将发送提交请求前调用 :meth:`mark_submitting`；
-    3. 供应商明确受理提交后立即调用 :meth:`mark_submitted`；
-    4. 退出 ``async with`` 块时自动按 ``rejected`` / ``ambiguous`` / ``settled`` 推进租约清理。
+    3. 供应商明确受理提交后立即调用 :meth:`mark_submitted`（异步轮询通道若在轮询或持久化 job_id 阶段异常，
+       租约将按 ``ambiguous`` 保留至过期后 1 小时，防止提前释放仍在执行的任务输入）；
+    4. 同步生成已返回结果或异步轮询确认到达供应商终态后调用 :meth:`mark_settled`（正常退出 ``async with`` 亦视作 ``settled``）；
+    5. 退出 ``async with`` 块时自动按 ``rejected`` / ``ambiguous`` / ``settled`` 推进租约清理。
     """
 
     def __init__(
@@ -278,6 +287,7 @@ class ExternalImageUrlSession:
         self._lease_ids: list[str] = []
         self._submitting = False
         self._submitted = False
+        self._settled = False
         self._ambiguous = False
 
     @property
@@ -289,6 +299,9 @@ class ExternalImageUrlSession:
 
     def mark_submitted(self) -> None:
         self._submitted = True
+
+    def mark_settled(self) -> None:
+        self._settled = True
 
     def mark_ambiguous(self) -> None:
         self._ambiguous = True
@@ -329,16 +342,16 @@ class ExternalImageUrlSession:
         outcome: ExternalImageLeaseOutcome
         if exc is None:
             outcome = "settled"
-        elif self._ambiguous or isinstance(
-            exc, (AmbiguousSubmitError, AmbiguousGatewaySubmitError, asyncio.CancelledError)
-        ):
+        elif self._ambiguous or isinstance(exc, (AmbiguousSubmitError, AmbiguousGatewaySubmitError)):
             outcome = "ambiguous"
-        elif self._submitted:
+        elif self._settled:
             outcome = "settled"
+        elif self._submitted:
+            outcome = "ambiguous"
         elif not self._submitting:
             outcome = "rejected"
         else:
-            outcome = "rejected" if _is_definite_rejection(exc) else "ambiguous"
+            outcome = "rejected" if is_definite_external_submit_rejection(exc) else "ambiguous"
         await finalize_external_image_leases(
             self._lease_ids,
             session_factory=self._resolved_factory,

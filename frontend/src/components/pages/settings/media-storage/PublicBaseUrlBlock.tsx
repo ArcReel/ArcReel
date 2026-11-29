@@ -45,6 +45,8 @@ export function validatePublicBaseUrl(raw: string): { valid: true; normalized: s
     const code = trimmed.charCodeAt(i);
     if (code <= 32 || code === 127) return { valid: false };
   }
+  const schemeEnd = trimmed.indexOf("://");
+  if (schemeEnd < 0) return { valid: false };
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
@@ -54,8 +56,7 @@ export function validatePublicBaseUrl(raw: string): { valid: true; normalized: s
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return { valid: false };
   if (!parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) return { valid: false };
   if (parsed.pathname.includes("\\") || trimmed.includes("\\")) return { valid: false };
-  const schemeEnd = trimmed.indexOf("://");
-  const pathStart = schemeEnd >= 0 ? trimmed.indexOf("/", schemeEnd + 3) : -1;
+  const pathStart = trimmed.indexOf("/", schemeEnd + 3);
   if (pathStart >= 0) {
     const rawSegments = trimmed.slice(pathStart).split("/").filter(Boolean);
     for (const seg of rawSegments) {
@@ -118,9 +119,7 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
       }
     } catch (error) {
       if (signal?.aborted || seq !== readSeq.current) return;
-      if (syncDraft) {
-        setLoad({ status: "error", error });
-      }
+      setLoad((prev) => (prev.status === "ready" ? prev : { status: "error", error }));
     }
   }, []);
 
@@ -152,6 +151,7 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
       setSaveError(null);
       try {
         const updated = await API.savePublicBaseUrl(valueToSave);
+        readSeq.current += 1;
         setLoad({ status: "ready", settings: updated });
         setDraft(updated.public_base_url ?? "");
         setConfirmMode(null);
@@ -170,8 +170,13 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
   const handleSaveDirect = useCallback(async (): Promise<boolean> => {
     const currentValidation = validatePublicBaseUrl(draft);
     if (!currentValidation.valid) return false;
+    if (savedUrl && currentValidation.normalized !== savedUrl) {
+      setSaveError(null);
+      setConfirmMode(currentValidation.normalized ? "change" : "clear");
+      return false;
+    }
     return commitSave(currentValidation.normalized || null);
-  }, [draft, commitSave]);
+  }, [draft, savedUrl, commitSave]);
 
   const handleDiscard = useCallback(() => {
     setDraft(savedUrl);
@@ -189,6 +194,7 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
   const handleSaveClick = () => {
     if (!validation.valid || !dirty || saving) return;
     if (savedUrl && validation.normalized !== savedUrl) {
+      setSaveError(null);
       setConfirmMode(validation.normalized ? "change" : "clear");
       return;
     }
@@ -197,6 +203,7 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
 
   const handleClearClick = () => {
     if (!savedUrl || saving) return;
+    setSaveError(null);
     setConfirmMode("clear");
   };
 
@@ -353,7 +360,10 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
       <AlertDialog
         open={confirmMode !== null}
         onOpenChange={(open) => {
-          if (!open && !saving) setConfirmMode(null);
+          if (!open && !saving) {
+            setConfirmMode(null);
+            setSaveError(null);
+          }
         }}
       >
         <AlertDialogContent>
@@ -373,6 +383,7 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
                 </p>
               )}
               <p>{t("public_base_url_inflight_impact_note")}</p>
+              {saveError != null && <RequestErrorNotice error={saveError} />}
             </div>
           </AlertDialogBody>
           <AlertDialogFooter>

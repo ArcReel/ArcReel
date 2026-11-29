@@ -99,7 +99,7 @@ The Agent uploads only when you explicitly ask. After a provider rejects a gener
 
 ## Save New Images to Object Storage {#remote-image-storage}
 
-By default, the object storage connection is only used to relay images when adding them to an asset library. To keep new images in the bucket and leave only a cache that can be cleaned up on this machine, choose **Object storage** under **Save new images to** in the **Settings → Media storage** section. This is a global setting for the instance. It defaults to **Local**, and there is no per-project or per-image option.
+By default, the object storage connection is only used to relay images for asset library uploads and model image URL inputs. To keep new images in the bucket and leave only a cache that can be cleaned up on this machine, choose **Object storage** under **Save new images to** in the **Settings → Media storage** section. This is a global setting for the instance. It defaults to **Local**, and there is no per-project or per-image option.
 
 **Minimum setup**
 

@@ -315,6 +315,7 @@ class OpenRouterImageBackend(UrlImageInputMixin):
             url_session.mark_submitting()
             body = await self._submit(payload)
             url_session.mark_submitted()
+            url_session.mark_settled()
             await self._persist_image(body, request.output_path)
 
         logger.info("OpenRouter 图片生成完成: %s", request.output_path)
