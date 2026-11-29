@@ -76,7 +76,7 @@ describe("EndpointForm", () => {
     expect(encodingTrigger).toHaveTextContent("外部图片 URL");
 
     await user.click(screen.getByLabelText("素材类型"));
-    await user.click(screen.getByRole("option", { name: "参考音频" }));
+    await user.click(await screen.findByRole("option", { name: "参考音频" }));
     expect(onChange.mock.calls[0][0].inputs).toEqual({
       first: { source: "reference_audio_files", encoding: "data_uri" },
     });

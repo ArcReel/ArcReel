@@ -401,4 +401,4 @@ class TestAssistantRoutes:
         assert set(raw_exception) == {"type", "module", "message", "traceback"}
         assert long_detail in raw_exception["message"]
         assert "/opt/arcreel/runtime.py?line=42" in raw_exception["message"]
-        assert failure["raw"]["sdk_stderr"].splitlines()[3].endswith("part=1&X-Amz-Signature=••••")
+        assert failure["raw"]["sdk_stderr"].splitlines()[3] == "https://example.test/file?<redacted>"

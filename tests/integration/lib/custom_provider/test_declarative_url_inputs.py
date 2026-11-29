@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -30,6 +31,7 @@ from lib.custom_provider.endpoint_test import (
     declarative_target,
 )
 from lib.db.base import utc_now
+from lib.db.models.api_call import ApiCall
 from lib.db.models.external_image_lease import ExternalImageLease
 from lib.db.models.object_storage import FormalObject, FormalObjectRef
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
@@ -187,7 +189,11 @@ class _NoopJobIdStore:
 @pytest.fixture(autouse=True)
 def _bind_s3(monkeypatch: pytest.MonkeyPatch, bucket_store: _MemoryBucket):
     use_object_storage_sdk(monkeypatch, bucket_store.client)
-    backend_runtime.install_provider_job_id_store(_NoopJobIdStore)
+    previous = backend_runtime.install_provider_job_id_store(_NoopJobIdStore)
+    try:
+        yield
+    finally:
+        backend_runtime.install_provider_job_id_store(previous)
 
 
 def _url_video_definition() -> dict[str, Any]:
@@ -380,8 +386,7 @@ async def test_prefer_image_url_overrides_data_uri_only_and_keeps_base64_inline(
         )
 
     assert captured["first"].startswith(f"https://{BUCKET}.s3.example/")
-    assert not captured["tail"].startswith("http")
-    assert not captured["tail"].startswith("data:")
+    assert base64.b64decode(captured["tail"], validate=True) == PNG_BYTES
 
 
 async def test_asset_uri_priority_and_selective_supply_readiness(
@@ -564,6 +569,7 @@ async def test_trial_run_issues_lease_redacts_tokens_and_cleans_up_public_relay(
                 json={
                     "status": "completed",
                     "video_url": "https://relay.test/out.mp4",
+                    "signed_url": "https://store.test/a?X-Amz-Signature=fixture-123",
                     "debug_url": "https://public.arcreel.test/api/v1/external-image-relay/abc.png?token=leaked-tok",
                 },
             )
@@ -596,6 +602,9 @@ async def test_trial_run_issues_lease_redacts_tokens_and_cleans_up_public_relay(
 
         leases = list((await session.execute(select(ExternalImageLease))).scalars())
         assert len(leases) == 1
+        ledger_body = json.dumps((await session.scalars(select(ApiCall.last_provider_response))).one())
+        assert "debug_url" in ledger_body
+        assert all(value not in ledger_body for value in (token, "leaked-tok", "fixture-123"))
         assert leases[0].holder_key == f"trial_run:{run.id}"
         assert leases[0].outcome == "settled"
 
@@ -650,3 +659,100 @@ async def test_trial_run_submit_rejection_redacts_error_and_marks_lease_rejected
 
 async def _fixed_timeout() -> int:
     return 600
+
+
+async def test_declarative_unreadable_2xx_submit_and_poll_failure_mark_lease_ambiguous(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+):
+    """HTTP 200 响应缺少 task_id 与提交后轮询失败均不得误标为 rejected / settled，须保留为 ambiguous。"""
+    await _configure_s3(session_factory)
+    definition = _url_video_definition()
+    frame = tmp_path / "start.png"
+    frame.write_bytes(PNG_BYTES)
+
+    backend = DeclarativeVideoBackend(
+        definition=definition,
+        base_url="https://relay.test",
+        api_key="sk-test",
+        model="vid-url",
+        provider="custom-url",
+        external_image_session_factory=session_factory,
+    )
+
+    from lib.custom_provider.declarative_backend import DeclarativeRuntimeError
+
+    with capture_http() as router:
+        router.post("https://relay.test/v1/video/create").mock(return_value=httpx.Response(200, json={"unexpected": 1}))
+        with pytest.raises(DeclarativeRuntimeError):
+            await backend.generate(
+                VideoGenerationRequest(
+                    prompt="missing task id",
+                    output_path=tmp_path / "out1.mp4",
+                    start_image=frame,
+                    task_id="task-bad-2xx",
+                )
+            )
+
+    from tests.fakes import bounded_poll_clock
+
+    with capture_http() as router, bounded_poll_clock():
+        router.post("https://relay.test/v1/video/create").mock(
+            return_value=httpx.Response(200, json={"task_id": "job-poll-500"})
+        )
+        poll_route = router.get("https://relay.test/v1/video/fetch/job-poll-500").mock(
+            return_value=httpx.Response(500, json={"error": "transient"})
+        )
+        with pytest.raises((DeclarativeRuntimeError, httpx.HTTPStatusError, TimeoutError)):
+            await backend.generate(
+                VideoGenerationRequest(
+                    prompt="poll failure",
+                    output_path=tmp_path / "out2.mp4",
+                    start_image=frame,
+                    task_id="task-poll-err",
+                    poll_timeout_seconds=1,
+                )
+            )
+        assert poll_route.called
+
+    async with session_factory() as session:
+        leases = list((await session.execute(select(ExternalImageLease).order_by(ExternalImageLease.id))).scalars())
+        assert len(leases) == 2
+        assert leases[0].holder_id == "task-bad-2xx"
+        assert leases[0].outcome == "ambiguous"
+        assert leases[1].holder_id == "task-poll-err"
+        assert leases[1].outcome == "ambiguous"
+
+
+def test_mixed_url_and_base64_on_same_slot_keeps_inline_compression_enabled():
+    """同一槽位同时绑定 url 与 base64 时，仍需外部 URL 供给但不跳过 8 MiB 内联压缩。"""
+    definition = {
+        "schema_version": "1.2.0",
+        "media_type": "image",
+        "inputs": {
+            "ref_urls": {"source": "reference_images", "encoding": "url"},
+            "ref_b64": {"source": "reference_images", "encoding": "base64"},
+        },
+        "submit": {
+            "method": "POST",
+            "path": "/v1/images",
+            "body": {"urls": "{{ inputs.ref_urls }}", "b64": "{{ inputs.ref_b64 }}"},
+            "extract": {"task_id": "$.id"},
+        },
+        "poll": {
+            "method": "GET",
+            "path": "/v1/images/{{ job_id }}",
+            "status_path": "$.status",
+            "status_map": {"succeeded": ["ok"], "failed": ["err"]},
+            "extract": {"image_url": "$.url"},
+        },
+    }
+    backend = DeclarativeImageBackend(
+        definition=definition,
+        base_url="https://relay.test",
+        api_key="sk-test",
+        model="img-mix",
+        provider="custom-mix",
+    )
+    assert backend.image_input_uses_url("reference_images") is True
+    assert backend.image_input_skips_inline_compression("reference_images") is False

@@ -127,7 +127,9 @@ async def builtin_image_spec(
     snapshot, builtin, api_model_name = _builtin_image_snapshot(selected)
     config = await load_builtin_config(resolver, selected.provider_id, rate_limiter)
     prefer_image_url = False
-    if builtin_endpoint_supports_image_url(selected.provider_id, "image", builtin.endpoint):
+    if hasattr(resolver, "_open_session") and builtin_endpoint_supports_image_url(
+        selected.provider_id, "image", builtin.endpoint
+    ):
         async with resolver._open_session() as (session, _):
             state_row = await BuiltinProviderModelRepository(session).get(selected.provider_id, selected.model_id)
             prefer_image_url = state_row is not None and state_row.image_input_mode == "url"

@@ -829,6 +829,7 @@ def _drop_rebound_image_input_mode(
         explicit
         or stored is None
         or stored.endpoint == m.endpoint
+        or stored.image_input_mode != "url"
         or m.image_input_mode != "url"
         or spec.image_url_input_supported
     ):

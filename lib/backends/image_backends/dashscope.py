@@ -169,8 +169,9 @@ class DashScopeImageBackend(UrlImageInputMixin):
                     ),
                     provider=PROVIDER_DASHSCOPE,
                 )
+                url_session.mark_submitted()
                 data = resp.json()
-            url_session.mark_submitted()
+            url_session.mark_settled()
 
             url = extract_image_url(data)
             await download_image_to_path(url, request.output_path)

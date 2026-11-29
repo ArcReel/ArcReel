@@ -754,9 +754,14 @@ class MediaGenerator:
 
         image_backend = self._image_backend
         uses_url_fn = getattr(image_backend, "image_input_uses_url", None)
+        skips_comp_fn = getattr(image_backend, "image_input_skips_inline_compression", None)
         refs_use_url = bool(uses_url_fn("reference_images")) if callable(uses_url_fn) else False
-        specs = [ReferenceSpec(source=Path(r.path), role=RefRole.ARRAY, external_url=refs_use_url) for r in ref_images]
-        if any(spec.external_url for spec in specs):
+        refs_skip_compression = bool(skips_comp_fn("reference_images")) if callable(skips_comp_fn) else refs_use_url
+        specs = [
+            ReferenceSpec(source=Path(r.path), role=RefRole.ARRAY, external_url=refs_skip_compression)
+            for r in ref_images
+        ]
+        if ref_images and refs_use_url:
             import importlib
 
             importlib.import_module("lib.material.external_image_supply")
@@ -1101,15 +1106,25 @@ class MediaGenerator:
                 if uri is not None:
                     slot_plan.specs[slot_plan.reference_start_index + offset].provider_asset = True
         uses_url_fn = getattr(self._video_backend, "image_input_uses_url", None)
+        skips_comp_fn = getattr(self._video_backend, "image_input_skips_inline_compression", None)
+        needs_external_url_supply = False
         if callable(uses_url_fn):
+            skip_fn = skips_comp_fn if callable(skips_comp_fn) else uses_url_fn
             if slot_plan.start_index is not None and uses_url_fn("start_image"):
-                slot_plan.specs[slot_plan.start_index].external_url = True
+                needs_external_url_supply = True
+                if skip_fn("start_image"):
+                    slot_plan.specs[slot_plan.start_index].external_url = True
             if slot_plan.end_index is not None and uses_url_fn("end_image"):
-                slot_plan.specs[slot_plan.end_index].external_url = True
+                needs_external_url_supply = True
+                if skip_fn("end_image"):
+                    slot_plan.specs[slot_plan.end_index].external_url = True
             if slot_plan.reference_start_index is not None and uses_url_fn("reference_images"):
+                skip_refs = bool(skip_fn("reference_images"))
                 for spec in slot_plan.specs[slot_plan.reference_start_index :]:
                     if not spec.provider_asset:
-                        spec.external_url = True
+                        needs_external_url_supply = True
+                        if skip_refs:
+                            spec.external_url = True
         gate_video_request(
             caps=video_caps,
             provider=self._video_backend.name,
@@ -1122,7 +1137,7 @@ class MediaGenerator:
             reference_audio_files=reference_audio_files,
             reference_audio_total_seconds=reference_audio_total_seconds,
         )
-        if any(spec.external_url for spec in slot_plan.specs):
+        if needs_external_url_supply:
             import importlib
 
             importlib.import_module("lib.material.external_image_supply")

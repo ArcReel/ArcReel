@@ -206,6 +206,7 @@ class GrokVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
         response = await self._client.video.generate(**generate_kwargs)
         if url_session is not None:
             url_session.mark_submitted()
+            url_session.mark_settled()
         return response
 
     def _encode_image_inputs(self, request: VideoGenerationRequest) -> dict[str, Any]:

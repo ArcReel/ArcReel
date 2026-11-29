@@ -7,8 +7,10 @@ import logging
 from pathlib import Path
 from typing import ClassVar
 
+import httpx
+
 from lib.backends.ark_shared import create_ark_client
-from lib.backends.backend_runtime import read_reference_images
+from lib.backends.backend_runtime import read_reference_images, with_artifact_retry
 from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -49,6 +51,20 @@ _SEEDREAM_1K_SIZE_MAP: dict[str, str] = {
 }
 
 
+def _retry_ark_submit(exc: Exception) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code == 429
+    status = getattr(exc, "status_code", None)
+    if status is not None:
+        return status == 429
+    connection_errors = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError)
+    from volcenginesdkarkruntime._exceptions import ArkAPIConnectionError
+
+    return isinstance(exc, connection_errors) or (
+        isinstance(exc, ArkAPIConnectionError) and isinstance(exc.__cause__, connection_errors)
+    )
+
+
 class ArkImageBackend(UrlImageInputMixin):
     """Ark (火山方舟) Seedream 图片生成后端。"""
 
@@ -69,7 +85,9 @@ class ArkImageBackend(UrlImageInputMixin):
         base_url: str | None = None,
         transport_layer: TransportLayer | None = None,
     ):
-        self._client = create_ark_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
+        self._client = create_ark_client(
+            api_key=api_key, base_url=base_url, transport_layer=transport_layer, max_retries=0
+        )
         self._model = model or self.DEFAULT_MODEL
 
     @property
@@ -99,7 +117,10 @@ class ArkImageBackend(UrlImageInputMixin):
             dimensions={"resolution": cls._size(facts.image_size, facts.aspect_ratio)},
         )
 
-    @with_retry_async()
+    @with_retry_async(retry_if=_retry_ark_submit)
+    async def _submit(self, kwargs: dict):
+        return await asyncio.to_thread(self._client.images.generate, **kwargs)
+
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         """异步生成图片（T2I / I2I）。"""
         kwargs: dict = {
@@ -131,18 +152,19 @@ class ArkImageBackend(UrlImageInputMixin):
 
             logger.info("调用 %s 图片 SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
             url_session.mark_submitting()
-            response = await asyncio.to_thread(
-                self._client.images.generate,
-                **kwargs,
-            )
+            response = await self._submit(kwargs)
             url_session.mark_submitted()
+            url_session.mark_settled()
 
             data = getattr(response, "data", None) or []
             if not data:
                 raise RuntimeError(
                     f"Ark 图片生成响应 data 为空 (model={self._model})，可能触发内容安全过滤或上游服务异常"
                 )
-            await save_image_from_response_item(data[0], request.output_path)
+            await with_artifact_retry(
+                lambda: save_image_from_response_item(data[0], request.output_path),
+                label="Ark 图像",
+            )
 
         return ImageGenerationResult(
             image_path=request.output_path,

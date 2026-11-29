@@ -169,6 +169,7 @@ class KlingImageBackend(UrlImageInputMixin, KlingBackendBase):
                     poll_interval=_POLL_INTERVAL_SECONDS,
                     max_wait=_POLL_MAX_WAIT_SECONDS,
                 )
+                url_session.mark_settled()
                 download_url = extract_kling_image_urls(final)[0]
 
             await download_image_to_path(download_url, request.output_path)

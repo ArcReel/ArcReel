@@ -37,11 +37,11 @@ _INLINE_AUTH_RE = re.compile(
 _BEARER_RE = re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]+")
 _SENSITIVE_TEXT_KEY_PATTERN = rf"(?:(?i:{_SEPARATED_SENSITIVE_KEY_PATTERN})|{_CAMEL_SENSITIVE_KEY_PATTERN})"
 _DOUBLE_QUOTED_SECRET_RE = re.compile(
-    rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*[\'\"]?\s*[=:]\s*\")"
+    rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*[\'\"]?\s*[=:]\s*b?\")"
     r'((?:\\.|[^"\\])*)(\")'
 )
 _SINGLE_QUOTED_SECRET_RE = re.compile(
-    rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*['\"]?\s*[=:]\s*')"
+    rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*['\"]?\s*[=:]\s*b?')"
     r"((?:\\.|[^'\\])*)(')"
 )
 _INLINE_SECRET_RE = re.compile(rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*[=:]\s*)" r"(?!['\"])([^\s,;&]+)")
@@ -152,7 +152,7 @@ def sanitize_diagnostic_payload(
         return redact_text(value)
     if isinstance(value, Mapping):
         return {
-            str(key): sanitize_diagnostic_payload(item, redact_text=redact_text, _key=str(key))
+            redact_text(str(key)): sanitize_diagnostic_payload(item, redact_text=redact_text, _key=str(key))
             for key, item in value.items()
         }
     if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):

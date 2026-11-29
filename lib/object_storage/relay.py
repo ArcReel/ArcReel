@@ -127,13 +127,11 @@ def _same_connection(relay: RelayObject, connection: ObjectStorageConnection | N
     )
 
 
-def _relay_deletable_at_with_lease(
-    relay: RelayObject,
-    link: ProviderAssetLink | None,
-    lease: ExternalImageLease | None,
+def external_lease_deletable_at(
+    lease: ExternalImageLease,
+    link: ProviderAssetLink | None = None,
 ) -> datetime:
-    if lease is None:
-        return relay_deletable_at(relay, link)
+    """统一外部取图租约的最早可清理时间（沿用 ADR 0111 / ADR 0131 保留口径）。"""
     created = _aware(lease.created_at)
     if lease.signed_at is None or lease.expires_at is None:
         return created + RELAY_UNSIGNED_GRACE
@@ -149,6 +147,16 @@ def _relay_deletable_at_with_lease(
         settled = _aware(link.settled_at) if link.settled_at else signed_at
         return min(max(signed_at + RELAY_MIN_RETENTION, settled), expired)
     return expired
+
+
+def _relay_deletable_at_with_lease(
+    relay: RelayObject,
+    link: ProviderAssetLink | None,
+    lease: ExternalImageLease | None,
+) -> datetime:
+    if lease is None:
+        return relay_deletable_at(relay, link)
+    return external_lease_deletable_at(lease, link)
 
 
 async def _lease_for_relay(session: AsyncSession, relay_id: int) -> ExternalImageLease | None:

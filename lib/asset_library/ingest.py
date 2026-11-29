@@ -47,6 +47,7 @@ from lib.material.external_image_supply import (
     ExternalImageContentMismatchError,
     ExternalImageSupplyUnavailableError,
     FrozenImageSource,
+    LeaseOutcome,
     get_external_image_supply_status,
     issue_external_image_url,
     mark_lease_outcome,
@@ -251,12 +252,22 @@ class _LinkNotPendingError(Exception):
     """签发外部取图链接前，入库任务已离开 pending 状态或已解除选定。"""
 
 
+async def _record_submit_outcome(
+    session_factory: async_sessionmaker[AsyncSession], lease_id: str, outcome: LeaseOutcome, now: datetime
+) -> None:
+    try:
+        await mark_lease_outcome(session_factory, lease_ids=[lease_id], outcome=outcome, now=now)
+    except Exception:
+        logger.warning("Failed to record lease outcome for ingest lease %s", lease_id, exc_info=True)
+
+
 async def _submit(
     session_factory: async_sessionmaker[AsyncSession],
     link: _LinkSnapshot,
     now: datetime,
     project_path_of: Callable[[str], Path],
     data_root: Path | None,
+    lease_now: datetime | None,
 ) -> None:
     if not link.selected:
         await _fail(session_factory, link.id, now, "unlinked_before_submit")
@@ -312,7 +323,7 @@ async def _submit(
             holder_kind="ingest",
             holder_id=link.id,
             data_root=data_root,
-            now=now,
+            now=lease_now,
             ttl=RELAY_URL_TTL,
             pre_issue_check=_ensure_pending,
         )
@@ -352,8 +363,10 @@ async def _submit(
     try:
         group_id = await ensure_asset_group(credentials, ASSET_GROUP_NAME, description=_ASSET_GROUP_DESCRIPTION)
     except AssetLibraryRequestError as exc:
-        await mark_lease_outcome(session_factory, lease_ids=[lease_id], outcome="rejected", now=now)
-        await _fail_before_submit(session_factory, link.id, now, exc.code or f"request_{exc.kind}", exc.message)
+        await run_noninterruptible_async(
+            _fail_before_submit(session_factory, link.id, now, exc.code or f"request_{exc.kind}", exc.message)
+        )
+        await run_noninterruptible_async(_record_submit_outcome(session_factory, lease_id, "rejected", now))
         return
     raise_if_cancel_absorbed()
 
@@ -367,10 +380,10 @@ async def _submit(
         provider_group_id=group_id,
     )
     if not started:
-        await mark_lease_outcome(session_factory, lease_ids=[lease_id], outcome="rejected", now=now)
         current = await _load(session_factory, link.id)
         if current is not None and current.state == "pending":
-            await _fail(session_factory, link.id, now, "unlinked_before_submit")
+            await run_noninterruptible_async(_fail(session_factory, link.id, now, "unlinked_before_submit"))
+        await run_noninterruptible_async(_record_submit_outcome(session_factory, lease_id, "rejected", now))
         return
 
     try:
@@ -387,11 +400,9 @@ async def _submit(
             values |= {"state": "failed", "settled_at": now, "next_check_at": None}
             outcome = "rejected"
         await run_noninterruptible_async(
-            mark_lease_outcome(session_factory, lease_ids=[lease_id], outcome=outcome, now=now)
-        )
-        await run_noninterruptible_async(
             _update(session_factory, link.id, ProviderAssetLink.state == "submitting", **values)
         )
+        await run_noninterruptible_async(_record_submit_outcome(session_factory, lease_id, outcome, now))
         return
     await run_noninterruptible_async(
         _update(
@@ -584,12 +595,13 @@ async def run_once(
     data_root: Path | None = None,
 ) -> None:
     """处理一轮：到期的入库任务逐条推进，然后清理到期的外部取图租约与中转副本。单条失败不影响其余。"""
+    lease_now = now
     now = now or utc_now()
     resolved_data_root = data_root if data_root is not None else get_project_manager().data_root
     for link in await _due_links(session_factory, now):
         try:
             if link.state == "pending":
-                await _submit(session_factory, link, now, project_path_of, resolved_data_root)
+                await _submit(session_factory, link, now, project_path_of, resolved_data_root, lease_now)
             elif link.state == "processing" and link.provider_asset_id:
                 await _check_processing(session_factory, link, now)
             elif link.state == "uncertain":

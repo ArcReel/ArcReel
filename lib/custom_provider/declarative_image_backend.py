@@ -25,6 +25,7 @@ from arcreel_market_core.video_backend_contract import ProviderJobStatus
 from lib.backends.artifact_download_guard import IMAGE_ARTIFACT_MAX_BYTES, artifact_http_client
 from lib.backends.backend_runtime import ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
+from lib.backends.external_image_inputs import is_definite_external_submit_rejection
 from lib.backends.http_status_errors import AmbiguousGatewaySubmitError, AmbiguousSubmitError
 from lib.backends.image_backends.base import ImageCapability, ImageGenerationRequest, ImageGenerationResult
 from lib.custom_provider.declarative_backend import (
@@ -185,6 +186,9 @@ class DeclarativeImageBackend:
     def image_input_uses_url(self, slot: str) -> bool:
         return self._engine.image_input_uses_url(slot)
 
+    def image_input_skips_inline_compression(self, slot: str) -> bool:
+        return self._engine.image_input_skips_inline_compression(slot)
+
     @property
     def name(self) -> str:
         return self._provider
@@ -245,12 +249,18 @@ class DeclarativeImageBackend:
             await finalize_declarative_leases(prepared_inputs, outcome="ambiguous")
             outcome_recorded = True
             raise
-        except Exception:
+        except Exception as exc:
             if not outcome_recorded:
-                await finalize_declarative_leases(
-                    prepared_inputs,
-                    outcome="settled" if submitted else "rejected",
-                )
+                if submitted:
+                    is_terminal = isinstance(exc, DeclarativeRuntimeError) and exc.code in {
+                        "declarative_job_failed",
+                        "artifact_download_failed",
+                        IMAGE_SAVE_FAILED_CODE,
+                    }
+                    outcome = "settled" if is_terminal else "ambiguous"
+                else:
+                    outcome = "rejected" if is_definite_external_submit_rejection(exc) else "ambiguous"
+                await finalize_declarative_leases(prepared_inputs, outcome=outcome)
             raise
 
     async def _collect(

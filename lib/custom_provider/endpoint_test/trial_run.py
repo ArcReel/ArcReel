@@ -242,8 +242,7 @@ class _ResponseCapture:
         self.result: object | None = None
 
     def add(self, stage: ProviderResponseStage, body: object) -> None:
-        sanitized = sanitize_diagnostic_payload(body, redact_text=redact_diagnostic_text)
-        bounded = bound_provider_response(sanitized)
+        bounded = bound_provider_response(body)
         if stage == "submit":
             self.submit = bounded
         elif stage == "poll":
@@ -545,6 +544,7 @@ class TrialRunManager:
         """供应商响应的诊断回调：并进结果体并写进账本的诊断列。两种请求形状共用这一个。"""
 
         async def on_provider_response(stage: ProviderResponseStage, body: object) -> None:
+            body = sanitize_diagnostic_payload(body, redact_text=redact_diagnostic_text)
             capture.add(stage, body)
             _merge_capture(run, capture)
             write = asyncio.ensure_future(self._ledger.record_provider_response(call_id=call_id, body=body))

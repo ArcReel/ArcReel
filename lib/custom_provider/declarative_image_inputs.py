@@ -83,7 +83,7 @@ def definition_image_slot_uses_url(
     *,
     prefer_image_url: bool = False,
 ) -> bool:
-    """该声明式定义在指定图片槽位上是否走外部图片 URL（供编排层按槽位跳过内联压缩）。"""
+    """该声明式定义在指定图片槽位上是否存在需要外部图片 URL 的声明（供准入校验与能力展示）。"""
     if slot not in IMAGE_INPUT_SOURCES:
         return False
     declarations = definition.get("inputs") or {}
@@ -92,6 +92,22 @@ def definition_image_slot_uses_url(
         and decl.get("source") == slot
         and effective_input_encoding(decl, prefer_url=prefer_image_url) == "url"
         for decl in declarations.values()
+    )
+
+
+def definition_image_slot_only_uses_url(
+    definition: Mapping[str, Any],
+    slot: str,
+    *,
+    prefer_image_url: bool = False,
+) -> bool:
+    """该声明式定义在指定图片槽位上的全部绑定是否均走外部图片 URL（仅此时可跳过 8 MiB 内联压缩）。"""
+    if slot not in IMAGE_INPUT_SOURCES:
+        return False
+    declarations = definition.get("inputs") or {}
+    matched = [decl for decl in declarations.values() if isinstance(decl, Mapping) and decl.get("source") == slot]
+    return bool(matched) and all(
+        effective_input_encoding(decl, prefer_url=prefer_image_url) == "url" for decl in matched
     )
 
 
@@ -287,7 +303,11 @@ async def prepare_declarative_inputs(
             else:
                 img = inline_images[Path(raw_val)]
                 prepared_asset = AssetData(img.mime, img.content)
-            encoded.update(encode_inputs({name: declaration}, {source: prepared_asset}, prefer_url=prefer_image_url))
+            encoded.update(
+                await asyncio.to_thread(
+                    encode_inputs, {name: declaration}, {source: prepared_asset}, prefer_url=prefer_image_url
+                )
+            )
 
         if require_declared_inputs:
             missing = [name for name, value in encoded.items() if declarations[name].get("required") and not value]

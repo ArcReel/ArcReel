@@ -134,6 +134,7 @@ class OpenAIChatImageBackend(UrlImageInputMixin):
             url_session.mark_submitting()
             response = await self._complete(content, request)
             url_session.mark_submitted()
+            url_session.mark_settled()
             message = response.choices[0].message if response.choices else None
             url = _extract_image_url(message) if message is not None else None
             if not url:

@@ -65,6 +65,7 @@ _DATA_ROOT_FIELDS: list[tuple[str, Callable[[], object]]] = [
     ("Vertex credentials directory", _layout_location(lambda layout: layout.vertex_keys_dir)),
     ("Trial runs directory", _layout_location(lambda layout: layout.trial_runs_dir)),
     ("Runtime state directory", _layout_location(lambda layout: layout.runtime_dir)),
+    ("External image relay directory", _layout_location(lambda layout: layout.external_image_relay_dir)),
 ]
 
 

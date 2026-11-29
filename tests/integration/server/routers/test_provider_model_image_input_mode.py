@@ -31,7 +31,7 @@ from lib.custom_provider.endpoints import ENDPOINT_REGISTRY
 from lib.db import get_async_session
 from lib.db.models.builtin_provider_model import BuiltinProviderModelState
 from server.error_handlers import register_error_handlers
-from server.routers import custom_providers, provider_models
+from server.routers import custom_endpoints, custom_providers, provider_models
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 
 
@@ -46,6 +46,7 @@ def mode_client(db_factory: async_sessionmaker[AsyncSession]) -> Generator[TestC
 
     app.dependency_overrides[get_async_session] = _override_session
     override_auth(app)
+    app.include_router(custom_endpoints.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(custom_providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(provider_models.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     with TestClient(app) as client:
@@ -195,6 +196,24 @@ def test_custom_provider_model_image_input_mode_lifecycle_and_validation(mode_cl
     assert detail.json()["image_input_mode"] == "default"
     assert detail.json()["image_url_input_supported"] is True
 
+    invalid_put = mode_client.put(
+        f"/api/v1/custom-providers/{pid}",
+        json={
+            "display_name": "Good Relay",
+            "base_url": "https://relay.example.invalid/v1",
+            "models": [
+                {
+                    "model_id": "vid-default",
+                    "display_name": "Vid Default",
+                    "endpoint": "openai-video",
+                    "image_input_mode": "url",
+                }
+            ],
+        },
+    )
+    assert invalid_put.status_code == 422
+    assert "URL" in invalid_put.json()["detail"]
+
     switched = mode_client.patch(
         f"/api/v1/providers/{provider_id}/models/vid-default",
         json={"image_input_mode": "url"},
@@ -280,3 +299,31 @@ async def test_builtin_official_model_persists_local_preference_without_mutating
         json={"image_input_mode": "url"},
     )
     assert bad.status_code == 422
+
+
+def test_definition_update_clears_stale_image_mode(mode_client):
+    from tests.factories import custom_endpoint_definition
+
+    definition = custom_endpoint_definition()
+    endpoint = mode_client.post("/api/v1/custom-endpoints", json=definition)
+    assert endpoint.status_code == 201, endpoint.text
+    key = endpoint.json()["key"]
+    created = mode_client.post(
+        "/api/v1/custom-providers",
+        json={
+            "display_name": "Relay",
+            "discovery_format": "openai",
+            "base_url": "https://relay.test",
+            "api_key": "fixture",
+            "models": [{"model_id": "video", "display_name": "Video", "endpoint": key, "image_input_mode": "url"}],
+        },
+    )
+    assert created.status_code == 201, created.text
+    definition["inputs"]["first_frame"]["encoding"] = "base64"
+    saved = mode_client.put(f"/api/v1/custom-endpoints/{endpoint.json()['id']}", json=definition)
+    assert saved.status_code == 200, saved.text
+    model = mode_client.patch(
+        f"/api/v1/providers/custom-{created.json()['id']}/models/video", json={"display_name": "Edited"}
+    )
+    assert model.status_code == 200, model.text
+    assert model.json()["image_input_mode"] == "default"
