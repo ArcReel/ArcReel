@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import chain
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -47,6 +47,7 @@ from lib.material.storage import (
     STORAGE,
     ContentVersion,
     LocalMaterialStorage,
+    MediaLocator,
     ObjectLocator,
 )
 from lib.object_storage.client import ObjectStorageClient, ObjectStorageError
@@ -137,6 +138,24 @@ class _WorkFile:
     stored: ObjectLocator
     formal: bool
     created_at: object = field(default=None, compare=False)
+    source: Literal["version_history", "media_locator"] = "version_history"
+    extension: str | None = None
+
+
+def _work_file_from_media_locator(locator: MediaLocator) -> _WorkFile:
+    assert locator.stored is not None
+    return _WorkFile(
+        path=locator.path,
+        resource_type="media_locator",
+        resource_id=locator.path,
+        content_version_id=locator.content_id,
+        digest=locator.digest,
+        stored=locator.stored,
+        formal=True,
+        created_at=locator.updated_at,
+        source="media_locator",
+        extension=locator.extension,
+    )
 
 
 def load_project_json(project_path: Path) -> dict[str, Any]:
@@ -261,6 +280,8 @@ def remote_work_file_digests(project_path: Path, *, history: LegacyHistoryIndex 
     if sqlite:
         files = _work_files_from_rows(store.rows(remote_only=True), load_project_json(project_path))
         index = {item.path: item.digest for item in files}
+        for locator in store.list_media_locators(remote_only=True):
+            index[locator.path] = locator.digest
     else:
         try:
             rows = (history or LegacyHistoryIndex()).remote_rows(versions_file)
@@ -337,7 +358,11 @@ def _locked_work_files(project_path: Path) -> list[_WorkFile]:
     project = load_project_json(project_path)
     manager = VersionManager(project_path)
     if manager.sqlite.is_enabled():
-        return _work_files_from_rows(manager.sqlite.rows(remote_only=True), project)
+        versioned = _work_files_from_rows(manager.sqlite.rows(remote_only=True), project)
+        unversioned = [
+            _work_file_from_media_locator(locator) for locator in manager.sqlite.list_media_locators(remote_only=True)
+        ]
+        return [*versioned, *unversioned]
     with manager.locked_rows(remote_only=True) as data:
         return _work_files_from_rows(data, project)
 
@@ -378,6 +403,19 @@ def find_remote_work_file(path: Path) -> tuple[Path, RemoteWorkFile] | None:
 def _same_work_file(project_path: Path, work_file: _WorkFile, data: object) -> bool:
     """``data`` 是版本锁内读取的版本历史：工作文件仍对应同一个内容版本（正式文件仍是它被选中时的位置）。"""
     return work_file in _work_files_from_rows(data, load_project_json(project_path))
+
+
+def _same_media_locator(project_path: Path, work_file: _WorkFile) -> bool:
+    """在项目锁内复核无版本媒体定位表仍指向同一内容身份、摘要与远端对象。"""
+    from lib.artifacts.sqlite_history import SQLiteHistory
+
+    current = SQLiteHistory(project_path).get_media_locator(work_file.path)
+    return (
+        current is not None
+        and current.stored == work_file.stored
+        and current.content_id == work_file.content_version_id
+        and current.digest == work_file.digest
+    )
 
 
 _FETCH_LOCKS: dict[tuple[int, str], asyncio.Lock] = {}
@@ -440,7 +478,8 @@ def evict_idle_work_file(
 
 
 def _install(project_path: Path, work_file: _WorkFile, data: bytes) -> None:
-    """校验内容后在版本锁内安装工作文件；记录已变或文件已在时放弃，不覆盖。"""
+    """校验内容后在锁内安装工作文件；记录已变或文件已在时放弃，不覆盖。"""
+    from lib.artifacts.formal_write import project_metadata_lock
     from lib.artifacts.version_manager import VersionManager
 
     if hashlib.sha256(data).hexdigest() != work_file.digest:
@@ -454,9 +493,14 @@ def _install(project_path: Path, work_file: _WorkFile, data: bytes) -> None:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        with VersionManager(project_path).locked_rows(remote_only=True) as history:
-            if not target.exists() and _same_work_file(project_path, work_file, history):
-                os.replace(tmp, target)
+        if work_file.source == "media_locator":
+            with project_metadata_lock(project_path):
+                if not target.exists() and _same_media_locator(project_path, work_file):
+                    os.replace(tmp, target)
+        else:
+            with VersionManager(project_path).locked_rows(remote_only=True) as history:
+                if not target.exists() and _same_work_file(project_path, work_file, history):
+                    os.replace(tmp, target)
     finally:
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)  # hard-delete: temp -- 取回工作文件的临时文件
@@ -483,10 +527,11 @@ async def ensure_work_file(
         MaterialFetchFailedError: 下载失败或内容与摘要不符。
     """
     project_path = Path(project_path)
-    if await asyncio.to_thread((project_path / relative_path).is_file):
+    normalized_rel = PurePosixPath(relative_path).as_posix()
+    if await asyncio.to_thread((project_path / normalized_rel).is_file):
         return False
     candidates = await asyncio.to_thread(_locked_work_files, project_path)
-    work_file = next((item for item in candidates if item.path == relative_path), None)
+    work_file = next((item for item in candidates if item.path == normalized_rel), None)
     if work_file is None:
         return False
     await _fetch(project_path, work_file, session_factory or _default_session_factory())
@@ -596,6 +641,7 @@ class CacheCleanupResult:
 
 def _evict(project_path: Path, work_file: _WorkFile, idle_before: float) -> tuple[int, int, int]:
     """删除一个可清理的工作文件，返回 (删除数, 释放字节, 因使用中保留数)。"""
+    from lib.artifacts.formal_write import project_metadata_lock
     from lib.artifacts.version_manager import VersionManager
 
     target = project_path / work_file.path
@@ -604,6 +650,19 @@ def _evict(project_path: Path, work_file: _WorkFile, idle_before: float) -> tupl
             return 0, 0, 1
     except FileNotFoundError:
         return 0, 0, 0
+    if work_file.source == "media_locator":
+        with project_metadata_lock(project_path):
+            if is_connection_relocating_in_process(work_file.stored.connection_id):
+                return 0, 0, 0
+            try:
+                stat_result = target.stat()
+            except OSError:
+                return 0, 0, 0
+            if in_use_or_recent(target, stat_result, idle_before):
+                return 0, 0, 1
+            if not _same_media_locator(project_path, work_file) or sha256_file(target) != work_file.digest:
+                return 0, 0, 0
+            return evict_idle_work_file(target, stat_result, idle_before, work_file.stored.connection_id)
     with VersionManager(project_path).locked_rows(remote_only=True) as data:
         if is_connection_relocating_in_process(work_file.stored.connection_id):
             return 0, 0, 0

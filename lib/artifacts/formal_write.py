@@ -121,6 +121,13 @@ def formal_write_transaction(*paths: Path) -> Generator[None]:
         track_write(path)
         seen.add(identity)
         snapshots.append(_snapshot_file(path))
+        for ancestor in identity.parents:
+            if active_journal(ancestor) is not None and has_sqlite_history(ancestor):
+                resolved_project = ancestor.resolve(strict=False)
+                if resolved_project not in seen_sqlite:
+                    seen_sqlite.add(resolved_project)
+                    sqlite_projects.append(ancestor)
+                break
 
     with ExitStack() as stack:
         if sqlite_projects:

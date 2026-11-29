@@ -30,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.artifacts.formal_write import project_metadata_lock
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
 from lib.db.models.asset import Asset, AssetDerivative
 from lib.db.models.object_storage import FormalObject, FormalObjectRef
@@ -58,10 +59,12 @@ _RECORD_FILE = "record.json"
 
 HolderKind = Literal[
     "project_version",
+    "project_media_locator",
     "project_trash_version",
     "project_trash_snapshot",
     "project_trash_script_overwrite",
     "deleted_project_version",
+    "deleted_project_media_locator",
     "deleted_project_trash_version",
     "deleted_project_trash_snapshot",
     "deleted_project_trash_script_overwrite",
@@ -335,6 +338,7 @@ def _enumerate_project_directory(
     if project_dir.is_symlink() or not project_dir.is_dir() or not (project_dir / "project.json").is_file():
         return []
     version_kind = "deleted_project_version" if is_deleted else "project_version"
+    media_locator_kind = "deleted_project_media_locator" if is_deleted else "project_media_locator"
     trash_version_kind = "deleted_project_trash_version" if is_deleted else "project_trash_version"
     trash_snapshot_kind = "deleted_project_trash_snapshot" if is_deleted else "project_trash_snapshot"
     trash_overwrite_kind = "deleted_project_trash_script_overwrite" if is_deleted else "project_trash_script_overwrite"
@@ -388,6 +392,33 @@ def _enumerate_project_directory(
                             "file_rel": file_rel,
                             "formal_rel": formal_rel,
                             "is_current": current_version == version_num,
+                        },
+                    )
+                )
+
+        sqlite_store = SQLiteHistory(project_dir)
+        if sqlite_store.is_enabled():
+            for media_loc in sqlite_store.list_media_locators(remote_only=True):
+                if not _matches_connection(media_loc.stored, connection_id, bucket):
+                    continue
+                assert media_loc.stored is not None
+                try:
+                    safe_join(project_dir, media_loc.path)
+                except PathTraversalError:
+                    continue
+                items.append(
+                    RemoteContentItem(
+                        holder_kind=media_locator_kind,
+                        holder_key=holder_key,
+                        display_label=f"{display_prefix} / {media_loc.path}",
+                        path=media_loc.path,
+                        locator=media_loc.stored,
+                        digest=media_loc.digest,
+                        content_version_id=media_loc.content_id,
+                        local_paths=(project_dir / media_loc.path,),
+                        metadata={
+                            "project_dir": str(project_dir),
+                            "media_path": media_loc.path,
                         },
                     )
                 )
@@ -654,6 +685,39 @@ def _promote_project_version_sync(item: RemoteContentItem, data: bytes) -> Promo
             return PromoteResult(promoted=True, conflict_preserved=conflict)
 
 
+def _promote_project_media_locator_sync(item: RemoteContentItem, data: bytes) -> PromoteResult:
+    project_dir = Path(item.metadata["project_dir"])
+    media_path = str(item.metadata["media_path"])
+    if not (project_dir / "project.json").is_file():
+        return PromoteResult(promoted=False)
+    safe_join(project_dir, media_path)
+    target = project_dir / media_path
+
+    with project_metadata_lock(project_dir):
+        if not (project_dir / "project.json").is_file():
+            return PromoteResult(promoted=False)
+        store = SQLiteHistory(project_dir)
+        current = store.get_media_locator(media_path)
+        if (
+            current is None
+            or current.content_id != item.content_version_id
+            or current.stored != item.locator
+            or current.digest != item.digest
+        ):
+            return PromoteResult(promoted=False)
+        with hold_work_file(target):
+            _, conflict = _place_verified_bytes(target, data, item.digest)
+            cleared = store.clear_media_locator_storage(
+                media_path,
+                expected_content_id=current.content_id,
+                expected_locator=item.locator,
+                expected_digest=item.digest,
+            )
+            if not cleared:
+                return PromoteResult(promoted=False)
+        return PromoteResult(promoted=True, conflict_preserved=conflict)
+
+
 def _promote_trash_version_sync(item: RemoteContentItem, data: bytes) -> PromoteResult:
     project_dir = Path(item.metadata["project_dir"])
     record_id = str(item.metadata["record_id"])
@@ -834,6 +898,15 @@ class _BaseProjectDirectoryHolder:
                                 for path in paths
                                 if isinstance(path, str) and _safe_candidate(directory, path)
                             )
+                    sqlite_store = SQLiteHistory(directory)
+                    if sqlite_store.is_enabled():
+                        candidates.extend(
+                            (media_loc.digest, directory / media_loc.path)
+                            for media_loc in sqlite_store.list_media_locators(remote_only=False)
+                            if media_loc.stored is None
+                            and media_loc.digest in missing
+                            and _safe_candidate(directory, media_loc.path)
+                        )
                     for trash, folder in _list_trash_records(directory, label, strict=True):
                         files = folder / project_trash.FILES_DIRNAME
                         meta = trash.object.get("metadata")
@@ -894,6 +967,8 @@ class _BaseProjectDirectoryHolder:
     async def promote_item(self, item: RemoteContentItem, data: bytes) -> PromoteResult:
         if item.holder_kind in ("project_version", "deleted_project_version"):
             return await run_sync_transaction(_promote_project_version_sync, item, data)
+        if item.holder_kind in ("project_media_locator", "deleted_project_media_locator"):
+            return await run_sync_transaction(_promote_project_media_locator_sync, item, data)
         if item.holder_kind in ("project_trash_version", "deleted_project_trash_version"):
             return await run_sync_transaction(_promote_trash_version_sync, item, data)
         if item.holder_kind in ("project_trash_snapshot", "deleted_project_trash_snapshot"):
