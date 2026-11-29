@@ -728,6 +728,43 @@ async def _reference_ticket(projection: ReferenceUnitRequestProjection) -> UnitA
     )
 
 
+async def _storyboard_external_url_slots(
+    project: dict[str, Any], config_resolver: ConfigResolver | None
+) -> frozenset[str]:
+    """查询分镜图生视频当前模型会在哪些图片槽位使用外部图片 URL；装配不出时返回空集。"""
+    from lib.video_runtime.assembly import video_spec_uses_image_url
+    from lib.video_runtime.resolution import VideoRuntime
+
+    resolver = config_resolver or ConfigResolver(async_session_factory)
+    bucket = video_bucket_for_generation_mode(project.get("generation_mode"))
+    try:
+        target = await VideoRuntime(resolver).bucket(project, bucket)
+    except Exception:
+        return frozenset()
+    return frozenset(slot for slot in ("start_image", "end_image") if video_spec_uses_image_url(target.spec, slot))
+
+
+async def _check_external_image_supply_problem(config_resolver: ConfigResolver | None) -> GenerationProblem | None:
+    """校验外部图片 URL 供给是否就绪；不可用或收敛阻断时折成阻断问题。"""
+    from lib.material.external_image_supply import (
+        ExternalImageSupplyUnavailableError,
+        ensure_external_image_supply_ready,
+    )
+    from lib.material.formal_objects import ObjectStorageRelocatingError
+
+    resolver = config_resolver or ConfigResolver(async_session_factory)
+    try:
+        async with resolver._open_session() as (session, _):
+            await ensure_external_image_supply_ready(session)
+    except (ExternalImageSupplyUnavailableError, ObjectStorageRelocatingError) as exc:
+        return GenerationProblem(
+            code=exc.key,
+            detail=exc.key,
+            action=GenerationAction.CONFIGURE_PROVIDER,
+        )
+    return None
+
+
 async def admit_storyboard_video_batch(
     *,
     project_name: str,
@@ -770,6 +807,18 @@ async def admit_storyboard_video_batch(
             base=video_request_facts,
         )
     tickets: list[UnitAdmissionTicket] = list(extra_tickets)
+    external_url_slots = (
+        await _storyboard_external_url_slots(project, config_resolver)
+        if items and not isinstance(video_request_facts, VideoRequestFactsFailure)
+        else frozenset()
+    )
+    external_url_problem: GenerationProblem | None = None
+    if external_url_slots and any(
+        "start_image" in external_url_slots or (bool(item.get("end_frame_image")) and "end_image" in external_url_slots)
+        for _, item in items
+    ):
+        external_url_problem = await _check_external_image_supply_problem(config_resolver)
+
     for resource_id, item in items:
         if resource_id in conflicts:
             tickets.append(
@@ -797,7 +846,13 @@ async def admit_storyboard_video_batch(
             )
         )
         problems = (_facts_failure_problem(failure, resource_id),) if failure is not None else ()
-        tickets.append(UnitAdmissionTicket(unit_id=resource_id, problems=(*problems, *reference_problems)))
+        needs_url = "start_image" in external_url_slots or (
+            bool(item.get("end_frame_image")) and "end_image" in external_url_slots
+        )
+        url_problems = (external_url_problem,) if (external_url_problem is not None and needs_url) else ()
+        tickets.append(
+            UnitAdmissionTicket(unit_id=resource_id, problems=(*problems, *reference_problems, *url_problems))
+        )
 
     return BatchAdmission(
         operation=operation,

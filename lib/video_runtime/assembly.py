@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import VideoBackend
@@ -13,7 +13,8 @@ from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.video_backends.name_family import EntryBoundCapabilities
 from lib.capabilities.kernel import CapabilitySnapshot
 from lib.custom_provider.backends import CustomVideoBackend
-from lib.custom_provider.endpoints import BackendBuilder, ProviderConnectionSnapshot
+from lib.custom_provider.declarative_image_inputs import definition_image_slot_uses_url
+from lib.custom_provider.endpoints import ENDPOINT_REGISTRY, BackendBuilder, ProviderConnectionSnapshot
 from lib.custom_provider.path_overrides import PathOverrides
 from lib.video_runtime.builtin import build_builtin_video
 
@@ -26,6 +27,7 @@ class BuiltinVideoSpec:
     config: LoadedConfig = field(repr=False)
     definition: Mapping[str, Any] | None
     entry: CatalogEntry | None
+    prefer_image_url: bool = False
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,7 @@ class CustomVideoSpec:
     connection: ProviderConnectionSnapshot
     paths: PathOverrides
     entry: CatalogEntry | None
+    prefer_image_url: bool = False
 
 
 type VideoAssemblySpec = BuiltinVideoSpec | CustomVideoSpec
@@ -48,16 +51,39 @@ def build_video(spec: VideoAssemblySpec) -> VideoBackend:
         backend = spec.build_backend(spec.connection, model, spec.paths)
         if not isinstance(backend, CustomVideoBackend):
             raise ValueError(f"expected video endpoint: {spec.endpoint}")
-        return (
+        assembled = (
             backend.with_endpoint(spec.endpoint, path_overrides=spec.paths)
             .with_snapshot(spec.snapshot)
             .with_catalog_entry(spec.entry)
         )
+        return assembled.with_prefer_image_url(spec.prefer_image_url) if spec.prefer_image_url else assembled
     backend = build_builtin_video(spec.config, model, spec.snapshot.provider_id, spec.registry_backend, spec.definition)
     if isinstance(backend, EntryBoundCapabilities):
-        return backend.with_catalog_entry(spec.entry)
+        backend = backend.with_catalog_entry(spec.entry)
+    if spec.prefer_image_url:
+        rebind = getattr(backend, "with_prefer_image_url", None)
+        if callable(rebind):
+            backend = cast(VideoBackend, rebind(True))
     return backend
 
 
 async def assemble_video(spec: VideoAssemblySpec) -> VideoBackend:
     return await asyncio.to_thread(build_video, spec)
+
+
+def video_spec_uses_image_url(spec: VideoAssemblySpec, slot: str) -> bool:
+    """不构造完整客户端，直接按装配规格判定指定视频图片槽位是否走外部图片 URL。"""
+    if spec.definition is not None:
+        return definition_image_slot_uses_url(spec.definition, slot, prefer_image_url=spec.prefer_image_url)
+    if not spec.prefer_image_url:
+        return False
+    if isinstance(spec, BuiltinVideoSpec):
+        import importlib
+
+        importlib.import_module("lib.backends.video_backends")
+        from lib.backends.video_backends.registry import channel_url_image_slots
+
+        return slot in channel_url_image_slots(spec.registry_backend)
+    ep = ENDPOINT_REGISTRY.get(spec.endpoint)
+    slots = getattr(ep.metering_backend, "URL_IMAGE_SLOTS", frozenset()) if ep and ep.metering_backend else frozenset()
+    return slot in slots

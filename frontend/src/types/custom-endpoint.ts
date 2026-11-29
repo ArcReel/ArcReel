@@ -6,7 +6,7 @@ export type EndpointInputSource =
   | "reference_images"
   | "reference_audio_files";
 
-export type EndpointInputEncoding = "data_uri" | "base64";
+export type EndpointInputEncoding = "data_uri" | "base64" | "url";
 
 export type EndpointStandardStatus = "queued" | "running" | "succeeded" | "failed";
 

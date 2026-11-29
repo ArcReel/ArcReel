@@ -19,6 +19,7 @@ from openai.types.chat import ChatCompletion, ChatCompletionContentPartImagePara
 
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE
 from lib.backends.backend_runtime import read_reference_images, with_artifact_retry
+from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -77,11 +78,12 @@ async def _save_image(url: str, output_path: Path) -> None:
     await run_noninterruptible_sync(_decode_and_save)
 
 
-class OpenAIChatImageBackend:
+class OpenAIChatImageBackend(UrlImageInputMixin):
     """经 Chat Completions 出图，支持文生图与图生图。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     def __init__(
         self,
@@ -122,16 +124,25 @@ class OpenAIChatImageBackend:
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         content: list[ChatCompletionContentPartParam] = [{"type": "text", "text": request.prompt}]
-        content.extend(await asyncio.to_thread(self._reference_parts, request))
-        response = await self._complete(content, request)
-        message = response.choices[0].message if response.choices else None
-        url = _extract_image_url(message) if message is not None else None
-        if not url:
-            raise RuntimeError(
-                f"Chat Completions 出图响应中没有图片 (model={self._model})，可能触发内容安全过滤或模型不支持出图"
-            )
-        await _save_image(url, request.output_path)
-        logger.info("Chat Completions 出图完成: %s", request.output_path)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if request.reference_images and self.image_input_uses_url("reference_images"):
+                for ref in request.reference_images:
+                    url = await url_session.issue_url(Path(ref.path))
+                    content.append({"type": "image_url", "image_url": {"url": url}})
+            else:
+                content.extend(await asyncio.to_thread(self._reference_parts, request))
+            url_session.mark_submitting()
+            response = await self._complete(content, request)
+            url_session.mark_submitted()
+            url_session.mark_settled()
+            message = response.choices[0].message if response.choices else None
+            url = _extract_image_url(message) if message is not None else None
+            if not url:
+                raise RuntimeError(
+                    f"Chat Completions 出图响应中没有图片 (model={self._model})，可能触发内容安全过滤或模型不支持出图"
+                )
+            await _save_image(url, request.output_path)
+            logger.info("Chat Completions 出图完成: %s", request.output_path)
 
         usage = response.usage
         return ImageGenerationResult(

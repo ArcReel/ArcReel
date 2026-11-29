@@ -17,6 +17,7 @@ from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, aspect_size, 
 from lib.backends.agnes_shared import agnes_base_url, agnes_headers, resolve_agnes_api_key
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.backend_runtime import read_reference_images, should_retry_submit, submit_post, with_artifact_retry
+from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -69,14 +70,15 @@ def _safe_body_for_log(body: dict) -> dict:
     return view
 
 
-class AgnesImageBackend:
-    """Agnes 像素尺寸请求与按短边档位计量。"""
+class AgnesImageBackend(UrlImageInputMixin):
+    """Agnes 像素尺寸请求与按短边档位计量（网关仅收内联 data URI，不支持外部图片 URL）。"""
 
     DEFAULT_MODEL = "agnes-image-2.1-flash"
     SENDS_RATIO = False
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(
         self,

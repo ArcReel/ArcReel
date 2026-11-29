@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import ClassVar
 
 from lib.backends.backend_runtime import (
@@ -16,6 +17,7 @@ from lib.backends.backend_runtime import (
     should_retry_submit,
     submit_post,
 )
+from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -54,11 +56,12 @@ _ASPECT_RATIO_WHITELIST: dict[str, list[str]] = {
 }
 
 
-class ViduImageBackend:
+class ViduImageBackend(UrlImageInputMixin):
     """Vidu 图片生成后端。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _MAX_REFERENCE_IMAGES
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     def __init__(
         self,
@@ -104,13 +107,6 @@ class ViduImageBackend:
             "model": self._model,
             "prompt": prompt,
         }
-        if refs:
-            body["images"] = await asyncio.to_thread(
-                lambda: [
-                    image.data_uri()
-                    for image in read_reference_images((ref.path for ref in request.reference_images), self.model)
-                ]
-            )
 
         if request.aspect_ratio:
             ar_allowed = _ASPECT_RATIO_WHITELIST.get(self._model)
@@ -130,29 +126,45 @@ class ViduImageBackend:
         if request.seed is not None:
             body["seed"] = request.seed
 
-        async with create_vidu_client(api_key=self._api_key, base_url=self._base_url) as client:
-            payload = await self._create_task(client, body)
-            task_id = payload["task_id"]
-            credits = payload.get("credits")
-            logger.info("Vidu 图片任务已创建: task_id=%s credits=%s", task_id, credits)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if refs:
+                if self.image_input_uses_url("reference_images"):
+                    body["images"] = [await url_session.issue_url(Path(ref.path)) for ref in refs]
+                else:
+                    body["images"] = await asyncio.to_thread(
+                        lambda: [
+                            image.data_uri()
+                            for image in read_reference_images(
+                                (ref.path for ref in request.reference_images), self.model
+                            )
+                        ]
+                    )
 
-            final = await poll_with_retry(
-                poll_fn=lambda: fetch_vidu_task(client, task_id),
-                is_done=is_vidu_done,
-                is_failed=vidu_failure_reason,
-                poll_interval=_POLL_INTERVAL_SECONDS,
-                max_wait=_POLL_MAX_WAIT_SECONDS,
-                retryable_errors=VIDU_RETRYABLE_ERRORS,
-                label="Vidu",
-                on_progress=lambda v, elapsed: logger.info(
-                    "Vidu 图片生成中... state=%s elapsed=%ds", v.get("state"), int(elapsed)
-                ),
-            )
-            url = extract_vidu_url(final)
-            final_credits = final.get("credits")
-            actual_credits = final_credits if final_credits is not None else credits
+            async with create_vidu_client(api_key=self._api_key, base_url=self._base_url) as client:
+                url_session.mark_submitting()
+                payload = await self._create_task(client, body)
+                url_session.mark_submitted()
+                task_id = payload["task_id"]
+                credits = payload.get("credits")
+                logger.info("Vidu 图片任务已创建: task_id=%s credits=%s", task_id, credits)
 
-        await download_image_to_path(url, request.output_path)
+                final = await poll_with_retry(
+                    poll_fn=lambda: fetch_vidu_task(client, task_id),
+                    is_done=is_vidu_done,
+                    is_failed=vidu_failure_reason,
+                    poll_interval=_POLL_INTERVAL_SECONDS,
+                    max_wait=_POLL_MAX_WAIT_SECONDS,
+                    retryable_errors=VIDU_RETRYABLE_ERRORS,
+                    label="Vidu",
+                    on_progress=lambda v, elapsed: logger.info(
+                        "Vidu 图片生成中... state=%s elapsed=%ds", v.get("state"), int(elapsed)
+                    ),
+                )
+                url = extract_vidu_url(final)
+                final_credits = final.get("credits")
+                actual_credits = final_credits if final_credits is not None else credits
+
+            await download_image_to_path(url, request.output_path)
         logger.info("Vidu 图片下载完成: %s", request.output_path)
 
         return ImageGenerationResult(

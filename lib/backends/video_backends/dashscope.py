@@ -65,6 +65,11 @@ from lib.backends.dashscope_shared import (
     safe_body_for_log,
 )
 from lib.backends.data_uri import file_to_data_uri
+from lib.backends.external_image_inputs import (
+    ExternalImageUrlSession,
+    UrlImageInputMixin,
+    external_image_url_session,
+)
 from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.input_limits import excess_image_names
 from lib.backends.providers import PROVIDER_DASHSCOPE
@@ -168,10 +173,13 @@ def _profile_key_for_model(model: str | None, entry: CatalogEntry | None = None)
     return match_by_names(model or "", _match_profile_key, entry=entry)
 
 
-class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
+class DashScopeVideoBackend(
+    UrlImageInputMixin, VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin
+):
     """阿里百炼视频后端（异步 video-synthesis 端点）；本类即通用端点 ``dashscope-video``，不下发音轨开关、固定有声。"""
 
     endpoint: ClassVar[DashScopeVideoEndpoint] = DashScopeVideoEndpoint()
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"start_image", "end_image", "reference_images"})
 
     def __init__(
         self,
@@ -230,20 +238,28 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
         return self._base_url
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
-        payload = await asyncio.to_thread(self._build_payload, request)
-        logger.info(
-            "调用 %s 视频 API model=%s body=%s",
-            self.name,
-            self._model,
-            format_kwargs_for_log(safe_body_for_log(payload)),
-        )
-        async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            task_id = await self._create_task(client, payload, request)
-            logger.info("DashScope 视频任务已创建: task_id=%s model=%s", task_id, self._model)
-            await self._persist_provider_job_id(
-                request, task_id, provider=PROVIDER_DASHSCOPE, endpoint=self._request_base_url
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if self.prefer_image_url:
+                payload = await self._build_payload_async(request, url_session)
+            else:
+                payload = await asyncio.to_thread(self._build_payload, request)
+            logger.info(
+                "调用 %s 视频 API model=%s body=%s",
+                self.name,
+                self._model,
+                format_kwargs_for_log(safe_body_for_log(payload)),
             )
-            return await self._poll_and_build(client, task_id, request, is_resume=False)
+            async with artifact_http_client(
+                timeout=self._http_timeout, transport_layer=self._transport_layer
+            ) as client:
+                url_session.mark_submitting()
+                task_id = await self._create_task(client, payload, request)
+                url_session.mark_submitted()
+                logger.info("DashScope 视频任务已创建: task_id=%s model=%s", task_id, self._model)
+                await self._persist_provider_job_id(
+                    request, task_id, provider=PROVIDER_DASHSCOPE, endpoint=self._request_base_url
+                )
+                return await self._poll_and_build(client, task_id, request, is_resume=False)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
         """接续已 submit 的 DashScope task：仅 poll + 下载（ADR 0007）。"""
@@ -275,6 +291,75 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
             audio=request.generate_audio if cls.endpoint.audio_switch else True,
             reference_images=len(provided) if bound is None else min(len(provided), bound),
         )
+
+    async def _build_payload_async(self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession) -> dict:
+        """URL 传图路径：先完成能力与音频校验，再按需签发外部图片 URL 并组装请求体。"""
+        self._validate_media_and_audio_before_issue(request)
+        if not self.endpoint.audio_switch and (
+            not request.generate_audio
+            and (request.video_capabilities or self.video_capabilities)
+            .audio_track_for_route("r2v" if request.reference_images else "i2v")
+            .has_audio_track
+        ):
+            raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
+
+        media: list[dict] = []
+        if request.start_image is not None:
+            url = await url_session.issue_url(Path(request.start_image))
+            media.append({"type": "first_frame", "url": url})
+        if request.end_image is not None:
+            url = await url_session.issue_url(Path(request.end_image))
+            media.append({"type": "last_frame", "url": url})
+        provided = request.reference_images or []
+        reference_items: list[dict] = [
+            {"type": "reference_image", "url": await url_session.issue_url(Path(p))} for p in provided
+        ]
+        standalone_audio_items: list[dict] = []
+        if self.endpoint.reference_audio_per_image:
+            await asyncio.to_thread(self._attach_reference_voices, reference_items, request)
+        else:
+            standalone_audio_items = await asyncio.to_thread(self._build_reference_audio_items, request)
+        media.extend(reference_items)
+        media.extend(standalone_audio_items)
+
+        input_block: dict = {"prompt": request.prompt}
+        if media:
+            input_block["media"] = media
+        parameters: dict = {
+            "resolution": _sent_resolution(request),
+            "duration": request.duration_seconds,
+            "watermark": False,
+        }
+        has_first_frame = any(m.get("type") == "first_frame" for m in media)
+        if request.aspect_ratio and not has_first_frame:
+            parameters["ratio"] = request.aspect_ratio
+        if request.seed is not None:
+            parameters["seed"] = request.seed
+        if self.endpoint.audio_switch:
+            parameters["audio"] = request.generate_audio
+        return {"model": self._model, "input": input_block, "parameters": parameters}
+
+    def _validate_media_and_audio_before_issue(self, request: VideoGenerationRequest) -> None:
+        caps = request.video_capabilities or self.video_capabilities
+        if request.start_image and not caps.first_frame:
+            raise VideoCapabilityError("video_first_frame_unsupported", provider=self.name, model=self._model)
+        if request.end_image and not caps.last_frame:
+            raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
+        provided = request.reference_images or []
+        if not provided and self.endpoint.reference_required:
+            raise VideoCapabilityError("video_reference_images_required", model=self._model)
+        image_limit = reference_image_limit(caps)
+        if not image_limit.accepts_input and provided:
+            raise VideoCapabilityError("video_reference_images_unsupported", model=self._model)
+        bound = image_limit.clamp_bound()
+        if bound is not None and len(provided) > bound:
+            raise VideoCapabilityError(
+                "video_reference_images_exceeded",
+                names=excess_image_names(bound, len(provided), provided),
+                model=self.model,
+                limit=bound,
+                count=len(provided),
+            )
 
     def _build_payload(self, request: VideoGenerationRequest) -> dict:
         media = self._build_media(request)

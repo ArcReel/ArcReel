@@ -10,14 +10,16 @@ from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any, NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_market_core.market.address import source_identity
 from arcreel_market_core.market.index import MarketIndexEntry
-from lib.custom_provider.endpoint_resolution import derive_mirror_columns
+from lib.custom_provider import make_endpoint_key
+from lib.custom_provider.endpoint_resolution import derive_mirror_columns, endpoint_spec_from_row
 from lib.db.base import utc_now
 from lib.db.models.custom_endpoint import CustomEndpoint
+from lib.db.models.custom_provider import CustomProviderModel
 from lib.db.models.market_installation import MarketInstallation
 from lib.db.models.market_source import MarketSource
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
@@ -126,6 +128,15 @@ async def write_installation(
         )
         if endpoint is None:
             raise NotFoundError("custom_endpoint_not_found")
+        if not endpoint_spec_from_row(endpoint).image_url_input_supported:
+            await session.execute(
+                update(CustomProviderModel)
+                .where(
+                    CustomProviderModel.endpoint == make_endpoint_key(overwrite_endpoint_id),
+                    CustomProviderModel.image_input_mode == "url",
+                )
+                .values(image_input_mode=None)
+            )
     record = existing or MarketInstallation(custom_endpoint_id=endpoint.id, slug=slug)
     record.source_key = source_key
     record.installed_version = definition["meta"]["version"]

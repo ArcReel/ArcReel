@@ -56,7 +56,12 @@ from lib.script.grid.prompt_builder import build_grid_prompt, pending_grid_promp
 from lib.script.script_models import get_generated_assets, resolve_content_mode
 from lib.script.script_skeleton import SkeletonRouteMismatchError, ensure_route_skeleton
 from lib.script.storyboard_sequence import get_storyboard_items, group_scenes_by_segment_break
-from server.services.admission.image_references import check_grid_image_limit, limit_problem, reference_image_limit
+from server.services.admission.image_references import (
+    check_grid_image_limit,
+    i2i_external_image_supply_problem,
+    limit_problem,
+    reference_image_limit,
+)
 from server.services.admission.reference_admission import reference_admission_problems
 
 GRID_IN_FLIGHT_STATUSES = ("pending", "generating")
@@ -293,6 +298,7 @@ async def plan_grid_submission(
     ensure_grid_submittable(project, script)
     allow_large_grid = await large_grid_gate(project)
     image_limit = await reference_image_limit(project_path.name, project, project_path)
+    external_url_problem = await i2i_external_image_supply_problem(project)
 
     def episode_records() -> list[GridGeneration]:
         if not (project_path / "grids").is_dir():
@@ -319,6 +325,7 @@ async def plan_grid_submission(
             script_file=script_file,
             episode=episode,
             image_limit=image_limit,
+            external_url_problem=external_url_problem,
             allow_large_grid=allow_large_grid,
             records=records,
             in_flight=in_flight,
@@ -428,6 +435,7 @@ class _Planner:
         script_file: str,
         episode: int,
         image_limit: tuple[int | None, str],
+        external_url_problem: GenerationProblem | None,
         allow_large_grid: bool,
         records: list[GridGeneration],
         in_flight: list[GridGeneration],
@@ -437,6 +445,7 @@ class _Planner:
         self._project_path = project_path
         self._script = script
         self._image_limit = image_limit
+        self._external_url_problem = external_url_problem
         self._project = project
         self._script_file = script_file
         self._episode = episode
@@ -659,6 +668,9 @@ class _Planner:
             )
         except ImageCapabilityError as exc:
             self._block_chunk(index, chunk, layout, report_ids, limit_problem(exc))
+            return
+        if count > 0 and self._external_url_problem is not None:
+            self._block_chunk(index, chunk, layout, report_ids, self._external_url_problem)
             return
         self._append(index, chunk, layout, report_ids, GridChunkAction.GENERATE, reference_count=count)
 

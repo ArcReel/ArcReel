@@ -56,7 +56,11 @@ export const MEDIA_TYPE_FORM_PROFILES: Record<EndpointMediaType, MediaTypeFormPr
   },
 };
 
-export const INPUT_ENCODINGS: EndpointInputEncoding[] = ["data_uri", "base64"];
+export const INPUT_ENCODINGS: EndpointInputEncoding[] = ["data_uri", "base64", "url"];
+
+export function inputEncodingsForSource(source: EndpointInputSource): EndpointInputEncoding[] {
+  return source === "reference_audio_files" ? ["data_uri", "base64"] : INPUT_ENCODINGS;
+}
 
 export const STANDARD_STATUSES: EndpointStandardStatus[] = [
   "queued",

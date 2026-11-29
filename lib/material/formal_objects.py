@@ -42,7 +42,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.config.repository import SystemSettingRepository
@@ -70,6 +70,24 @@ FORMAL_PREFIX = "arcreel-materials/"
 MATERIAL_STORAGE_TARGET_SETTING = "material_storage_target"
 NewContentTarget = Literal["local", "object_storage"]
 INGEST_HOLDER_PREFIX = "ingest:"
+TASK_HOLDER_PREFIX = "task:"
+TRIAL_RUN_HOLDER_PREFIX = "trial_run:"
+EXTERNAL_FETCH_HOLDER_PREFIXES: tuple[str, ...] = (
+    INGEST_HOLDER_PREFIX,
+    TASK_HOLDER_PREFIX,
+    TRIAL_RUN_HOLDER_PREFIX,
+)
+
+
+def is_external_fetch_holder(holder: str) -> bool:
+    """判断引用方键是否属于外部取图持有方（素材入库、生成任务或端点试跑）。"""
+    return holder.startswith(EXTERNAL_FETCH_HOLDER_PREFIXES)
+
+
+def is_external_fetch_holder_expr(column: Any) -> Any:
+    """SQLAlchemy 过滤表达式：命中 ``ingest:``、``task:`` 或 ``trial_run:`` 任一外部取图持有方。"""
+    return or_(*(column.startswith(prefix) for prefix in EXTERNAL_FETCH_HOLDER_PREFIXES))
+
 
 _RETRY_BASE = timedelta(minutes=5)
 _RETRY_CAP = timedelta(hours=6)
@@ -984,10 +1002,10 @@ async def in_flight_upload_count(session: AsyncSession, connection_id: int) -> i
 
 
 async def holding_object_count(session: AsyncSession, connection_id: int) -> int:
-    """上传未确认，或尚未删除且有非入库引用的对象继续保护连接；调用方持有连接锁。"""
+    """上传未确认，或尚未删除且有非外部取图引用的对象继续保护连接；调用方持有连接锁。"""
     protected_ref = exists().where(
         FormalObjectRef.object_id == FormalObject.id,
-        (~FormalObjectRef.project_name.startswith(INGEST_HOLDER_PREFIX)) | (FormalObjectRef.state == REF_PENDING),
+        (~is_external_fetch_holder_expr(FormalObjectRef.project_name)) | (FormalObjectRef.state == REF_PENDING),
     )
     stmt = (
         select(func.count())
@@ -1103,12 +1121,15 @@ def formal_commit_on(
 
 
 __all__ = [
+    "EXTERNAL_FETCH_HOLDER_PREFIXES",
     "FORMAL_PREFIX",
     "INGEST_HOLDER_PREFIX",
     "MATERIAL_STORAGE_TARGET_SETTING",
     "REF_ACTIVE",
     "REF_PENDING",
     "REF_TRASHED",
+    "TASK_HOLDER_PREFIX",
+    "TRIAL_RUN_HOLDER_PREFIX",
     "NewContentTarget",
     "ObjectContentStorage",
     "ObjectStorageRelocatingError",
@@ -1124,6 +1145,8 @@ __all__ = [
     "formal_object_sizes",
     "holding_object_count",
     "in_flight_upload_count",
+    "is_external_fetch_holder",
+    "is_external_fetch_holder_expr",
     "iter_version_records",
     "new_content_target",
     "object_key_lock",

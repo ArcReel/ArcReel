@@ -238,6 +238,8 @@ MESSAGES = {
     "val_ce_auth_literal_credential": "该值疑似直接填写了真实密钥：请改用 api_key 占位符引用凭证，否则导出或分享定义时会泄露该密钥",
     "val_ce_template_url_not_string": "URL 模板必须渲染为字符串",
     "val_ce_unknown_asset_encoding": "未知素材编码：{encoding}",
+    "val_ce_input_encoding_not_allowed": "素材来源 {source} 不支持编码方式 {encoding}（url 仅支持图片输入槽位）",
+    "val_ce_input_url_required": "输入槽位 {name} 需要外部图片 URL，但未提供有效 URL",
     "val_ce_enum_map_value_missing": "enum_maps.{name} 缺少 '{value}' 的映射",
     "val_ce_template_text_variable_null": "变量 {name} 为空，不能嵌入混合文本",
     "val_ce_each_value_not_list": "$each.in 指向的 {name} 在运行时不是列表",

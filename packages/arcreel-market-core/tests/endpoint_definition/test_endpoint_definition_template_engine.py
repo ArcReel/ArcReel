@@ -8,6 +8,7 @@ from arcreel_market_core.endpoint_definition import (
     AssetData,
     DefinitionErrorCode,
     build_context,
+    effective_input_encoding,
     encode_inputs,
     render_request,
 )
@@ -259,6 +260,63 @@ def test_array_each_honours_sibling_when_guard(assets, expected):
     )
 
     assert request.body == expected
+
+
+def test_url_encoding_passes_prepared_urls_verbatim():
+    encoded = encode_inputs(
+        {
+            "first": {"source": "start_image", "encoding": "url"},
+            "refs": {"source": "reference_images", "encoding": "url"},
+        },
+        {
+            "start_image": "https://cdn.example/first.png?sig=1",
+            "reference_images": ["asset://provider-1", "https://cdn.example/ref2.png?sig=2"],
+        },
+    )
+
+    assert encoded == {
+        "first": "https://cdn.example/first.png?sig=1",
+        "refs": ["asset://provider-1", "https://cdn.example/ref2.png?sig=2"],
+    }
+
+
+def test_url_encoding_rejects_raw_asset_bytes():
+    with pytest.raises(TemplateRenderError) as caught:
+        encode_inputs(
+            {"first": {"source": "start_image", "encoding": "url"}},
+            {"start_image": AssetData("image/png", b"png")},
+        )
+
+    assert caught.value.code is DefinitionErrorCode.INPUT_URL_REQUIRED
+
+
+def test_prefer_url_overrides_data_uri_images_only_and_keeps_base64_and_audio():
+    declarations = {
+        "first": {"source": "start_image", "encoding": "data_uri"},
+        "raw": {"source": "end_image", "encoding": "base64"},
+        "audio": {"source": "reference_audio_files", "encoding": "data_uri"},
+    }
+
+    assert effective_input_encoding(declarations["first"], prefer_url=False) == "data_uri"
+    assert effective_input_encoding(declarations["first"], prefer_url=True) == "url"
+    assert effective_input_encoding(declarations["raw"], prefer_url=True) == "base64"
+    assert effective_input_encoding(declarations["audio"], prefer_url=True) == "data_uri"
+
+    encoded = encode_inputs(
+        declarations,
+        {
+            "start_image": "https://cdn.example/first.png",
+            "end_image": AssetData("image/png", b"end"),
+            "reference_audio_files": [AssetData("audio/mpeg", b"mp3")],
+        },
+        prefer_url=True,
+    )
+
+    assert encoded == {
+        "first": "https://cdn.example/first.png",
+        "raw": "ZW5k",
+        "audio": ["data:audio/mpeg;base64,bXAz"],
+    }
 
 
 @pytest.mark.parametrize(

@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import ClassVar
 
 import httpx
 
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.backend_runtime import read_reference_images, with_artifact_retry
+from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -103,12 +105,13 @@ def _resolve_aspect_ratio(aspect_ratio: str | None, model: str) -> str:
     return normalized
 
 
-class KlingModelPathImageBackend(KlingBackendBase):
+class KlingModelPathImageBackend(UrlImageInputMixin, KlingBackendBase):
     """可灵新版 API 普通单图后端（Bearer API Key，异步轮询）。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _MAX_REFERENCE_IMAGES
     CHANNEL_REFERENCE_LIMIT_HARD: ClassVar[bool] = True
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     _media_label = "图像"
 
@@ -162,7 +165,9 @@ class KlingModelPathImageBackend(KlingBackendBase):
     def _failure_reason(self, payload: dict) -> str | None:
         return kling_model_path_failure_reason(payload)
 
-    def _build_payload(self, request: ImageGenerationRequest) -> tuple[str, dict]:
+    def _build_payload(
+        self, request: ImageGenerationRequest, *, reference_values: list[str] | None = None
+    ) -> tuple[str, dict]:
         """返回 (提交路径, 请求体)；超出官方分辨率、比例或参考图约束时在提交前拒绝。"""
         resolution = _resolve_resolution(request.image_size, self._model)
         aspect_ratio = _resolve_aspect_ratio(request.aspect_ratio, self._model)
@@ -178,9 +183,13 @@ class KlingModelPathImageBackend(KlingBackendBase):
 
         contents: list[dict[str, str]] = [{"type": "prompt", "text": request.prompt}]
         if refs:
-            encoded = read_reference_images((ref.path for ref in refs), self._model)
-            for index, image in enumerate(encoded, start=1):
-                contents.append({"type": "refer_image", "url": image.base64(), "id": f"image_{index}"})
+            if reference_values is not None:
+                for index, value in enumerate(reference_values, start=1):
+                    contents.append({"type": "refer_image", "url": value, "id": f"image_{index}"})
+            else:
+                encoded = read_reference_images((ref.path for ref in refs), self._model)
+                for index, image in enumerate(encoded, start=1):
+                    contents.append({"type": "refer_image", "url": image.base64(), "id": f"image_{index}"})
 
         payload = {
             "contents": contents,
@@ -242,31 +251,55 @@ class KlingModelPathImageBackend(KlingBackendBase):
         return resp.json()
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        path, payload = await asyncio.to_thread(self._build_payload, request)
-        logger.info("调用 Kling 新版图像 API payload=%s", self._safe_log_view(path, payload))
-        async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            task_id = await self._submit_task(client, path, payload)
-            logger.info("Kling 图像任务已创建: task_id=%s model=%s", task_id, self._model)
-
-            final = await self._poll_until_terminal(
-                lambda: self._query_task(client, task_id),
-                poll_interval=_POLL_INTERVAL_SECONDS,
-                max_wait=_POLL_MAX_WAIT_SECONDS,
+        _resolve_resolution(request.image_size, self._model)
+        _resolve_aspect_ratio(request.aspect_ratio, self._model)
+        if len(request.reference_images) > _MAX_REFERENCE_IMAGES:
+            raise ImageCapabilityError(
+                "image_reference_images_exceeded",
+                names=excess_image_names(
+                    _MAX_REFERENCE_IMAGES,
+                    len(request.reference_images),
+                    (ref.path for ref in request.reference_images),
+                ),
+                model=self._model,
+                limit=_MAX_REFERENCE_IMAGES,
+                count=len(request.reference_images),
             )
 
-        urls = kling_model_path_image_urls(final)
-        if not urls:
-            reason = kling_response_error(final)
-            if reason is not None:
-                raise RuntimeError(reason)
-            raise ImageOutputMissingError(model=self._model)
-        download_url = urls[0]
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if request.reference_images and self.image_input_uses_url("reference_images"):
+                urls = [await url_session.issue_url(Path(ref.path)) for ref in request.reference_images]
+                path, payload = self._build_payload(request, reference_values=urls)
+            else:
+                path, payload = await asyncio.to_thread(self._build_payload, request)
+            logger.info("调用 Kling 新版图像 API payload=%s", self._safe_log_view(path, payload))
+            async with artifact_http_client(
+                timeout=self._http_timeout, transport_layer=self._transport_layer
+            ) as client:
+                url_session.mark_submitting()
+                task_id = await self._submit_task(client, path, payload)
+                url_session.mark_submitted()
+                logger.info("Kling 图像任务已创建: task_id=%s model=%s", task_id, self._model)
 
-        await with_artifact_retry(
-            lambda: download_image_to_path(download_url, request.output_path),
-            label="Kling 图像",
-        )
-        logger.info("Kling 图像下载完成: %s", request.output_path)
+                final = await self._poll_until_terminal(
+                    lambda: self._query_task(client, task_id),
+                    poll_interval=_POLL_INTERVAL_SECONDS,
+                    max_wait=_POLL_MAX_WAIT_SECONDS,
+                )
+
+            urls = kling_model_path_image_urls(final)
+            if not urls:
+                reason = kling_response_error(final)
+                if reason is not None:
+                    raise RuntimeError(reason)
+                raise ImageOutputMissingError(model=self._model)
+            download_url = urls[0]
+
+            await with_artifact_retry(
+                lambda: download_image_to_path(download_url, request.output_path),
+                label="Kling 图像",
+            )
+            logger.info("Kling 图像下载完成: %s", request.output_path)
 
         reference_count = sum(1 for item in payload["contents"] if item.get("type") == "refer_image")
         resolution = str(payload["settings"]["resolution"]).upper()

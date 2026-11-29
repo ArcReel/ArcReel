@@ -90,6 +90,7 @@ from server.routers import (
     episode_management,
     episode_planning,
     episodes_view,
+    external_image_relay,
     file_view,
     files,
     generate,
@@ -835,6 +836,7 @@ app.include_router(
 
 app.include_router(auth_router.public_router, prefix="/api/v1", tags=["认证"])
 app.include_router(files.public_router, prefix="/api/v1", tags=["文件管理"])
+app.include_router(external_image_relay.router, prefix="/api/v1", tags=["外部图片回源"])
 
 app.include_router(projects.self_auth_router, prefix="/api/v1", tags=["项目管理"])
 app.include_router(edit_timelines.self_auth_router, prefix="/api/v1", tags=["剪辑时间线"])

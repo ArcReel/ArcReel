@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { useCapabilitiesStore } from "@/stores/capabilities-store";
@@ -29,6 +30,7 @@ import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
   CapabilityOverrides,
   DiscoveryFormat,
+  ImageInputMode,
   PathOverrides,
   ProviderModelDetail,
   ProviderModelItem,
@@ -192,6 +194,7 @@ interface Draft {
   endpoint: string;
   pathOverrides: PathOverrides | null;
   resolution: string;
+  imageInputMode: ImageInputMode;
   entry: EntryDraft | null;
   pending: PendingEntryChange | null;
 }
@@ -206,6 +209,7 @@ function draftOf(detail: ProviderModelDetail): Draft {
     endpoint: detail.endpoint ?? "",
     pathOverrides: detail.path_overrides,
     resolution: detail.resolution ?? "",
+    imageInputMode: detail.image_input_mode ?? "default",
     entry: entryDraftOf(detail.entry),
     pending: null,
   };
@@ -272,6 +276,7 @@ function ModelSheetForm({
     async (value: Draft, saved: Draft): Promise<Draft> => {
       const patch: ProviderModelSettingsUpdate = {};
       if (value.enabled !== saved.enabled) patch.enabled = value.enabled;
+      if (value.imageInputMode !== saved.imageInputMode) patch.image_input_mode = value.imageInputMode;
       if (isCustom && value.isDefault !== saved.isDefault) patch.is_default = value.isDefault;
       if (userOwned) {
         const modelId = value.modelId.trim();
@@ -333,9 +338,15 @@ function ModelSheetForm({
   const endpointChanged = (isCustom || builtinEndpoint) && draft.endpoint !== detail.endpoint;
   const endpointMedia = useEndpointCatalogStore((s) => s.endpointToMediaType[draft.endpoint]);
   const endpointConstraints = useEndpointCatalogStore((s) => s.endpointConstraints[draft.endpoint]);
+  const endpointToImageUrlSupported = useEndpointCatalogStore((s) => s.endpointToImageUrlSupported);
   const endpointRequests = useEndpointCatalogStore((s) => s.endpoints.find((e) => e.key === draft.endpoint)?.requests);
   const requests = endpointChanged ? (endpointRequests ?? []) : detail.requests;
   const media = isCustom ? (endpointMedia ?? detail.model.media_type) : detail.model.media_type;
+  const imageUrlInputSupported = !endpointChanged
+    ? Boolean(detail.image_url_input_supported)
+    : isCustom
+      ? Boolean(endpointToImageUrlSupported[draft.endpoint])
+      : Boolean(detail.endpoint_options.find((option) => option.key === draft.endpoint)?.image_url_input_supported);
 
   const multiplier = parseMultiplier(draft.multiplierText);
   const showCapabilities = detail.capabilities.displayed.length > 0;
@@ -442,12 +453,16 @@ function ModelSheetForm({
                 onChange={(endpoint) =>
                   unit.setValue((prev) => {
                     const back = endpoint === detail.endpoint;
+                    const nextSupported = back
+                      ? Boolean(detail.image_url_input_supported)
+                      : Boolean(endpointToImageUrlSupported[endpoint]);
                     return {
                       ...prev,
                       endpoint,
                       pathOverrides: back ? source.pathOverrides : null,
                       overrides: back ? source.overrides : {},
                       resolution: back ? source.resolution : "",
+                      imageInputMode: back ? source.imageInputMode : nextSupported ? prev.imageInputMode : "default",
                     };
                   })
                 }
@@ -471,11 +486,18 @@ function ModelSheetForm({
                 value={draft.endpoint}
                 options={detail.endpoint_options}
                 onChange={(endpoint) =>
-                  unit.setValue((prev) => ({
-                    ...prev,
-                    endpoint,
-                    overrides: endpoint === detail.endpoint ? source.overrides : {},
-                  }))
+                  unit.setValue((prev) => {
+                    const back = endpoint === detail.endpoint;
+                    const nextSupported = back
+                      ? Boolean(detail.image_url_input_supported)
+                      : Boolean(detail.endpoint_options.find((option) => option.key === endpoint)?.image_url_input_supported);
+                    return {
+                      ...prev,
+                      endpoint,
+                      overrides: back ? source.overrides : {},
+                      imageInputMode: back ? source.imageInputMode : nextSupported ? prev.imageInputMode : "default",
+                    };
+                  })
                 }
               />
             </FieldRow>
@@ -524,6 +546,44 @@ function ModelSheetForm({
                 aria-label={t("resolution_label")}
                 disabled={endpointConstraints?.sizeFixed ?? false}
               />
+            </FieldRow>
+          )}
+
+          {(media === "image" || media === "video") && (
+            <FieldRow
+              label={t("pm_sheet_image_input_mode_label")}
+              htmlFor={`${idPrefix}-image-input-mode`}
+              hint={
+                imageUrlInputSupported ? (
+                  <FieldHint>{t("pm_sheet_image_input_mode_hint")}</FieldHint>
+                ) : (
+                  <FieldHint>{t("pm_sheet_image_input_mode_unsupported_hint")}</FieldHint>
+                )
+              }
+            >
+              <Select<ImageInputMode>
+                value={imageUrlInputSupported ? draft.imageInputMode : "default"}
+                onValueChange={(next) => {
+                  if (next === "default" || next === "url") setDraft({ imageInputMode: next });
+                }}
+                disabled={!imageUrlInputSupported}
+              >
+                <SelectTrigger id={`${idPrefix}-image-input-mode`} className="w-full">
+                  <SelectValue>
+                    {(selected) => (
+                      <span className="truncate">
+                        {selected === "url"
+                          ? t("pm_sheet_image_input_mode_url")
+                          : t("pm_sheet_image_input_mode_default")}
+                      </span>
+                    )}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectItem value="default">{t("pm_sheet_image_input_mode_default")}</SelectItem>
+                  <SelectItem value="url">{t("pm_sheet_image_input_mode_url")}</SelectItem>
+                </SelectContent>
+              </Select>
             </FieldRow>
           )}
 

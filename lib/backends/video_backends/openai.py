@@ -6,6 +6,7 @@ import asyncio
 import logging
 from pathlib import Path
 from types import EllipsisType
+from typing import ClassVar
 
 from openai import AsyncOpenAI
 
@@ -28,6 +29,7 @@ from lib.backends.backend_runtime import (
     read_video_images,
     with_artifact_retry,
 )
+from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.input_limits import excess_image_names
 from lib.backends.openai_shared import OPENAI_RETRYABLE_ERRORS, create_openai_client
 from lib.backends.providers import PROVIDER_OPENAI
@@ -133,8 +135,12 @@ def _resolve_size(
     return chosen
 
 
-class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
-    """OpenAI Sora 视频生成后端。"""
+class OpenAIVideoBackend(
+    UrlImageInputMixin, VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin
+):
+    """OpenAI Sora 视频生成后端（multipart 字节上传，不支持外部图片 URL）。"""
+
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(
         self,
