@@ -31,6 +31,7 @@ MESSAGES = {
     "val_path_outside_dir": "{field}: 引用路径必须位于 {dir}/ 目录下：{path}",
     "val_path_missing": "{field}: 引用的文件不存在：{path}",
     "val_path_must_be_relative": "{field} 必须是项目内相对路径：{path}",
+    "val_image_extension_unsupported": "{field}: 不支持的图片扩展名：{path}（仅支持 png/jpg/jpeg/webp）",
     "val_content_mode_invalid": "content_mode 值无效：'{value}'，必须是 {allowed}",
     "val_source_kind_invalid": "{prefix}: source_kind 值无效：'{value}'，必须是 {allowed}",
     "val_generation_mode_invalid": "generation_mode 值无效：'{value}'，必须是 {allowed}",

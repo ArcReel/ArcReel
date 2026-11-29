@@ -43,6 +43,7 @@ from lib.episode.source_kinds import SOURCE_KIND_FIELD, SOURCE_KINDS, is_source_
 from lib.infra.json_io import load_json_or_none
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.infra.validation_messages import ValidationResult
+from lib.material.formal_objects import stores_extension_remotely
 from lib.material.work_files import material_file_present
 from lib.project.asset_types import (
     ASSET_SPECS,
@@ -1574,13 +1575,20 @@ class DataValidator:
                 ref_images = product_data.get("reference_images")
                 if isinstance(ref_images, list):
                     for idx, ref_img in enumerate(ref_images):
-                        self._validate_local_reference(
+                        field = f"products[{product_name}].reference_images[{idx}]"
+                        if isinstance(ref_img, str) and not ref_img.strip():
+                            errors.append(_m("val_path_empty", field=field))
+                            continue
+                        resolved_ref = self._validate_local_reference(
                             project_dir,
                             ref_img,
                             errors,
-                            f"products[{product_name}].reference_images[{idx}]",
+                            field,
                             default_dir="products/refs",
+                            confine_to_default_dir=True,
                         )
+                        if resolved_ref is not None and not stores_extension_remotely(Path(resolved_ref).suffix):
+                            errors.append(_m("val_image_extension_unsupported", field=field, path=resolved_ref))
 
         episodes = project.get("episodes", [])
         if isinstance(episodes, list):
