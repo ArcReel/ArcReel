@@ -155,6 +155,11 @@ class DataRootLayout:
         return self.runtime_dir / "generation-admission-locks"
 
     @property
+    def project_directory_move_lock_path(self) -> Path:
+        """串行化项目目录移走与缓存的最终安装。"""
+        return self.runtime_dir / "project-directory-move.lock"
+
+    @property
     def project_names_lock_path(self) -> Path:
         """新建和恢复项目时共同持有的项目名分配锁。"""
         return self.runtime_dir / "project-names.lock"

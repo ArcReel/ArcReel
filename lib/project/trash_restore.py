@@ -250,6 +250,18 @@ def _restore_files_only(project_dir: Path, record: TrashRecord, staged: Path) ->
     """降级：临时项目里被删的非结构文件与无版本远端定位按它们此刻的路径加回，记录里的结构文件留着只能下载。"""
     disk_rels = _non_structure_files(staged)
     staged_locators = {loc.path: loc for loc in list_unversioned_media_locators(staged)}
+    seen_content_ids = {loc.content_id for loc in staged_locators.values()}
+    for raw in record.media_locators:
+        parsed = MediaLocator.from_record(raw)
+        if (
+            parsed is None
+            or parsed.content_id in seen_content_ids
+            or parsed.path in staged_locators
+            or project_trash.is_structure_file(parsed.path)
+        ):
+            continue
+        staged_locators[parsed.path] = parsed
+        seen_content_ids.add(parsed.content_id)
     files = [(staged / rel, rel) for rel in disk_rels]
     kept = tuple(rel for rel in record.files if project_trash.is_structure_file(rel))
 

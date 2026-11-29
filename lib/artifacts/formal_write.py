@@ -104,7 +104,6 @@ def project_metadata_lock(project_dir: Path, *, journal: bool = True) -> Generat
                     held.pop(key, None)
         return
     lock_path = Path(project_dir) / ".project.json.lock"
-    lock_path.touch(exist_ok=True)
     with portalocker.Lock(lock_path, flags=portalocker.LOCK_EX):
         held[key] = held.get(key, 0) + 1
         try:

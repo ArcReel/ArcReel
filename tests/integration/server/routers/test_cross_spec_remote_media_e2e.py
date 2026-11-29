@@ -1,19 +1,19 @@
 """跨三份 Spec（#4204 对象存储收敛 + #4205 外部 URL 传图 + #4206 无版本远端图片）端到端联合集成测试（Issue #4217）。
 
 全链路采用真实 FastAPI 路由、SQLite 数据库、正式提交、工作缓存清理、内置视频通道 URL 传图执行冻结、
-项目回收站与对象存储收敛编排，仅在 S3 SDK（``use_object_storage_sdk``）、文本模型（``use_text_generator``）
-与外部 HTTP 传输层（``capture_http``）替换网络边界。
+项目回收站与对象存储收敛编排，仅在 S3 SDK 与模型供应商的 HTTP 传输层替换网络边界。
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import io
 import json
 from collections.abc import Generator
 from pathlib import Path
-from types import SimpleNamespace
+from threading import Event
 from typing import Any
 
 import httpx
@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
 from lib.backends.external_image_inputs import external_image_lease_context
 from lib.backends.video_backends.kling import KlingVideoBackend
+from lib.config.service import ConfigService
 from lib.db import get_async_session
 from lib.db.models.external_image_lease import ExternalImageLease
 from lib.db.models.object_storage import FormalObjectRef
@@ -52,9 +53,8 @@ from tests.fakes import (
     use_object_storage_sdk,
     use_project_manager,
     use_projects_session_factory,
-    use_text_generator,
 )
-from tests.http_capture import capture_http
+from tests.http_capture import capture_http, only_request, request_json
 
 BUCKET = "cross-spec-bucket"
 S3_CONN = {
@@ -70,6 +70,10 @@ S3_CONN = {
 
 class _CrossSpecS3:
     def __init__(self) -> None:
+        self.download_started = Event()
+        self.allow_download = Event()
+        self.allow_download.set()
+        self.issued_urls: set[str] = set()
         self.objects: dict[tuple[str, str], bytes] = {}
         self.calls: list[tuple[str, str, str]] = []
 
@@ -90,6 +94,8 @@ class _CrossSpecS3:
 
     def get_object(self, *, Bucket: str, Key: str):
         self.calls.append(("get", Bucket, Key))
+        self.download_started.set()
+        assert self.allow_download.wait(timeout=10), "relocation download was not released"
         if (Bucket, Key) not in self.objects:
             raise s3_client_error(404, "NoSuchKey")
         return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
@@ -102,24 +108,15 @@ class _CrossSpecS3:
     def generate_presigned_url(self, _client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
         bucket, key = Params["Bucket"], Params["Key"]
         self.calls.append(("presign", bucket, key))
-        return f"https://{bucket}.s3.example/{key}?X-Amz-Expires={ExpiresIn}"
+        url = f"https://{bucket}.s3.example/{key}?X-Amz-Expires={ExpiresIn}&X-Amz-Signature=test-signature"
+        self.issued_urls.add(url)
+        return url
 
 
 def _img_bytes(fmt: str, color: tuple[int, int, int], size: tuple[int, int] = (32, 32)) -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", size, color).save(buf, format=fmt)
     return buf.getvalue()
-
-
-def _install_style_analyzer(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def generate(request: Any, *, project_name: str):
-        assert await asyncio.to_thread(request.images[0].path.is_file)
-        return SimpleNamespace(text="cinematic neon style")
-
-    async def create(*args: Any, **kwargs: Any):
-        return SimpleNamespace(generate=generate)
-
-    use_text_generator(monkeypatch, create)
 
 
 @pytest.fixture
@@ -160,9 +157,9 @@ def cross_spec_env(
     with monkeypatch.context() as patch:
         use_project_manager(patch, pm)
         bind_session_factory(patch, sessions)
+        patch.setattr("lib.db.engine.async_session_factory", sessions)
         use_projects_session_factory(patch, sessions)
         use_object_storage_sdk(patch, lambda _cfg: s3)
-        _install_style_analyzer(patch)
 
         app = FastAPI()
 
@@ -228,11 +225,29 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
     )
     assert r_pr.status_code == 200, r_pr.text
     prod_ref_rel = r_pr.json()["path"]
-    r_st = api.post(
-        "/api/v1/projects/demo/style-image",
-        files={"file": ("style.png", style_bytes, "image/png")},
-    )
-    assert r_st.status_code == 200, r_st.text
+    async with sessions.begin() as session:
+        config = ConfigService(session)
+        await config.set_provider_config("gemini-aistudio", "api_key", "test-gemini-key")
+        await config.set_setting("default_text_backend", "gemini-aistudio/gemini-3-flash-preview")
+
+    style_description = "cinematic neon style"
+    candidate = {"content": {"parts": [{"text": style_description}]}, "finishReason": "STOP"}
+    with capture_http() as router:
+        analyze = router.post(path__regex="gemini-3-flash-preview:streamGenerateContent$").respond(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content="data: " + json.dumps({"candidates": [candidate]}) + "\n\n",
+        )
+        r_st = api.post(
+            "/api/v1/projects/demo/style-image",
+            files={"file": ("style.png", style_bytes, "image/png")},
+        )
+        assert r_st.status_code == 200, r_st.text
+        assert r_st.json()["style_description"] == style_description
+        parts = request_json(only_request(analyze))["contents"][0]["parts"]
+        (image,) = [part["inlineData"] for part in parts if "inlineData" in part]
+        assert image["mime_type"] == "image/png"
+        assert base64.urlsafe_b64decode(image["data"]) == style_bytes
 
     cleanup = api.post("/api/v1/object-storage/work-cache/cleanup", json={})
     assert cleanup.status_code == 200, cleanup.text
@@ -259,6 +274,10 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
     captured_payload: dict[str, Any] = {}
 
     def _serve_presigned(request: httpx.Request) -> httpx.Response:
+        assert "cookie" not in request.headers
+        assert "authorization" not in request.headers
+        if str(request.url) not in s3.issued_urls:
+            return httpx.Response(403)
         key = request.url.path.lstrip("/")
         data = s3.objects.get((BUCKET, key))
         if data is None:
@@ -314,65 +333,106 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
 
         gen_task = asyncio.create_task(_run_video_generation())
 
-        await asyncio.wait_for(submitted_event.wait(), timeout=5.0)
+        try:
+            await asyncio.wait_for(submitted_event.wait(), timeout=5.0)
 
-        end_url = captured_payload["image_tail"]
-        start_url = captured_payload["image"]
-        assert start_url.startswith(f"https://{BUCKET}.s3.example/arcreel-materials/")
-        assert end_url.startswith(f"https://{BUCKET}.s3.example/arcreel-materials/")
-        assert [op for op, _b, _k in s3.calls if op in ("get", "put")] == []
+            end_url = captured_payload["image_tail"]
+            start_url = captured_payload["image"]
+            assert start_url in s3.issued_urls
+            assert end_url in s3.issued_urls
+            assert [op for op, _b, _k in s3.calls if op in ("get", "put")] == []
 
-        async with httpx.AsyncClient() as anon_client:
-            fetched_end = await anon_client.get(end_url)
-            assert fetched_end.status_code == 200
-            assert hashlib.sha256(fetched_end.content).hexdigest() == hashlib.sha256(end_frame_bytes).hexdigest()
+            async with httpx.AsyncClient() as anon_client:
+                for url in (start_url, end_url):
+                    unsigned = httpx.URL(url).copy_with(query=None)
+                    assert (await anon_client.get(unsigned)).status_code == 403
+                fetched_end = await anon_client.get(end_url)
+                assert fetched_end.status_code == 200
+                assert hashlib.sha256(fetched_end.content).hexdigest() == hashlib.sha256(end_frame_bytes).hexdigest()
 
-        del_ef = api.delete("/api/v1/projects/demo/shots/E1S01/end-frame?script_file=episode_1.json")
-        assert del_ef.status_code == 200, del_ef.text
-        trash_items = api.get("/api/v1/projects/demo/trash").json()["records"]
-        assert len(trash_items) == 1
-        trash_record_id = trash_items[0]["id"]
-        assert get_unversioned_media_locator(project_dir, "end_frames/scene_E1S01.png") is None
+            del_ef = api.delete("/api/v1/projects/demo/shots/E1S01/end-frame?script_file=episode_1.json")
+            assert del_ef.status_code == 200, del_ef.text
+            trash_items = api.get("/api/v1/projects/demo/trash").json()["records"]
+            assert len(trash_items) == 1
+            trash_record_id = trash_items[0]["id"]
+            assert get_unversioned_media_locator(project_dir, "end_frames/scene_E1S01.png") is None
 
-        async with sessions() as session:
-            task_refs = list(
-                (
-                    await session.execute(
-                        select(FormalObjectRef).where(FormalObjectRef.project_name.startswith(TASK_HOLDER_PREFIX))
-                    )
-                ).scalars()
+            async with sessions() as session:
+                task_refs = list(
+                    (
+                        await session.execute(
+                            select(FormalObjectRef).where(FormalObjectRef.project_name.startswith(TASK_HOLDER_PREFIX))
+                        )
+                    ).scalars()
+                )
+                active_leases = list(
+                    (
+                        await session.execute(select(ExternalImageLease).where(ExternalImageLease.state == "active"))
+                    ).scalars()
+                )
+            assert len(task_refs) >= 2
+            assert len(active_leases) >= 2
+
+            async with httpx.AsyncClient() as anon_client:
+                fetched_after_delete = await anon_client.get(end_url)
+                assert fetched_after_delete.status_code == 200
+                assert (
+                    hashlib.sha256(fetched_after_delete.content).hexdigest()
+                    == hashlib.sha256(end_frame_bytes).hexdigest()
+                )
+
+            plan_resp = api.get("/api/v1/object-storage/connection/relocation-plan")
+            assert plan_resp.status_code == 200, plan_resp.text
+            plan = plan_resp.json()
+            assert plan["in_use_object_count"] >= 5
+
+            s3.download_started.clear()
+            s3.allow_download.clear()
+            relocation = asyncio.create_task(
+                asyncio.to_thread(
+                    api.post,
+                    "/api/v1/object-storage/connection/relocation/run",
+                    json={
+                        "mode": "delete",
+                        "expected_connection_id": plan["connection_id"],
+                        "delete_remote_objects": True,
+                    },
+                )
             )
-            active_leases = list(
-                (
-                    await session.execute(select(ExternalImageLease).where(ExternalImageLease.state == "active"))
-                ).scalars()
-            )
-        assert len(task_refs) >= 2
-        assert len(active_leases) >= 2
+            try:
+                assert await asyncio.to_thread(s3.download_started.wait, 5), "relocation did not start downloading"
+                progress = api.get("/api/v1/object-storage/connection/relocation-status")
+                assert progress.status_code == 200, progress.text
+                assert progress.json()["phase"] == "converging"
+                assert not gen_task.done()
+                async with httpx.AsyncClient() as anon_client:
+                    for url, expected in ((start_url, start_frame_bytes), (end_url, end_frame_bytes)):
+                        fetched = await anon_client.get(url)
+                        assert fetched.status_code == 200
+                        assert fetched.content == expected
+            finally:
+                s3.allow_download.set()
+                await asyncio.gather(relocation, return_exceptions=True)
 
-        async with httpx.AsyncClient() as anon_client:
-            fetched_after_delete = await anon_client.get(end_url)
-            assert fetched_after_delete.status_code == 200
-            assert (
-                hashlib.sha256(fetched_after_delete.content).hexdigest() == hashlib.sha256(end_frame_bytes).hexdigest()
-            )
+            run_reloc = await relocation
+            assert run_reloc.status_code == 200, run_reloc.text
+            assert run_reloc.json()["status"] == "completed"
+            assert run_reloc.json()["new_image_target"] == "local"
+            assert not gen_task.done()
+            async with httpx.AsyncClient() as anon_client:
+                for url in (start_url, end_url):
+                    assert (await anon_client.get(url)).status_code == 404
 
-        plan_resp = api.get("/api/v1/object-storage/connection/relocation-plan")
-        assert plan_resp.status_code == 200, plan_resp.text
-        plan = plan_resp.json()
-        assert plan["in_use_object_count"] >= 5
+            allow_finish_event.set()
+            gen_result = await asyncio.wait_for(gen_task, timeout=5.0)
+        finally:
+            allow_finish_event.set()
+            if not gen_task.done():
+                gen_task.cancel()
+            await asyncio.gather(gen_task, return_exceptions=True)
 
-        allow_finish_event.set()
-        gen_result = await asyncio.wait_for(gen_task, timeout=5.0)
         assert gen_result.video_path == project_dir / "videos" / "scene_E1S01.mp4"
         assert (project_dir / "videos" / "scene_E1S01.mp4").read_bytes() == b"fake-mp4"
-
-    run_reloc = api.post(
-        "/api/v1/object-storage/connection/relocation/run",
-        json={"mode": "delete", "expected_connection_id": plan["connection_id"], "delete_remote": True},
-    )
-    assert run_reloc.status_code == 200, run_reloc.text
-    assert run_reloc.json()["new_image_target"] == "local"
 
     for localized_path, expected_bytes in (
         (start_path, start_frame_bytes),

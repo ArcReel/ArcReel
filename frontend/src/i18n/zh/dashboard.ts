@@ -4004,7 +4004,7 @@ export default {
   "object_storage_delete_title": "删除对象存储连接？",
   "object_storage_delete_desc": "删除后不能再经这个桶中转图片。桶里不是 ArcReel 写入的对象不会被删除。",
   "new_image_target_title": "新增图片保存位置",
-  "new_image_target_desc": "之后新生成、上传和导入的图片保存在这里，切换后立即生效。已有图片与历史版本不搬迁，仍从原来的位置读取。分镜尾帧、角色与商品原图、风格参考图始终保存在本地。",
+  "new_image_target_desc": "此设置立即适用于项目内所有新增图片（包括分镜尾帧、角色原图、商品原图和风格参考图），也适用于新存入全局资产库的图片。已有图片与历史版本仍从原位置读取。视频、音频、项目结构数据和数据库仍保存在本地。",
   "new_image_target_local": "本地",
   "new_image_target_local_hint": "保存在 ArcReel 的项目目录中",
   "new_image_target_object_storage": "对象存储",

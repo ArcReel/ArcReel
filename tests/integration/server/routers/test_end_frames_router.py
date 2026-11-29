@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import httpx
+import portalocker
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -126,9 +127,9 @@ def end_frames_client(tmp_path, monkeypatch, script_io):
     return _build_client(pm, monkeypatch), pm
 
 
-def _upload(end_frames_client, content: bytes, filename="frame.jpg", shot_id="E1S01"):
+def _upload(end_frames_client, content: bytes, filename="frame.jpg", shot_id="E1S01", script_file="episode_1.json"):
     return end_frames_client.post(
-        f"/api/v1/projects/demo/shots/{shot_id}/end-frame/upload?script_file=episode_1.json",
+        f"/api/v1/projects/demo/shots/{shot_id}/end-frame/upload?script_file={script_file}",
         files={"file": (filename, BytesIO(content), "application/octet-stream")},
     )
 
@@ -344,25 +345,26 @@ class _InterleavedResponses(NamedTuple):
 
 
 def _interleave_across_critical_section(
-    script_io: _ScriptIOHooks, first: Callable[[], httpx.Response], second: Callable[[], httpx.Response]
+    script_io: _ScriptIOHooks,
+    first: Callable[[], httpx.Response],
+    second: Callable[[], httpx.Response],
+    *,
+    fail_first: bool = False,
 ) -> _InterleavedResponses:
     """让 `first` 停在剧本锁临界区内，确认 `second` 被锁挡在外面后再放行，返回两者的响应。
 
-    交错点由钩子对齐而非靠线程调度碰运气：钩子挂在剧本写盘 seam 上（`locked_script`
-    退出前的最后一步），此时先到的一方已经做完自己的文件副作用、字段写回尚未落盘——正是
-    「一方写完文件、对方抢在字段写回前动手」这一悬空引用场景的临界点。后到的一方在此期间
-    必须仍被剧本锁挡住：它若能完成，就说明两段操作没有真正互斥。
+    在剧本写盘前暂停先到的请求，此时它同时持有剧本锁与项目锁。放行后可让其继续提交或
+    注入写盘失败，两种情况下后到的请求都应等到事务结束才能写入。
 
     两个请求错开发出还有一层必要性：TestClient 每个请求起独立线程与事件循环，而 FastAPI 对
     `include_router` 的路由展开是首次匹配时惰性构建、且不加锁；同时发出的两个首请求会撞上
     半构建的路由表，随机得到路由级 404。此处第二个请求在第一个请求完成路由之后才发出。
 
-    「后到的一方没能完成」这一断言以固定等待窗口否证，是单向的：互斥若被破坏，慢机上后到
-    的一方也可能因窗口内尚未跑完而漏报；但绝不会反过来把守规矩的实现判成失败，故不引入
-    时序敏感性。不带锁的整条 set/clear 是毫秒级，窗口取值远宽于此。
+    后到的请求用非阻塞方式试取同一把文件锁，只有内核报告竞争才放行先到的请求。
     """
     entered_section = threading.Event()
     resume = threading.Event()
+    contended = threading.Event()
     gate_lock = threading.Lock()
     gate_open = True
 
@@ -373,6 +375,8 @@ def _interleave_across_critical_section(
         if take_gate:
             entered_section.set()
             assert resume.wait(timeout=10), "主线程未放行临界区"
+            if fail_first:
+                raise OSError("script write failed")
         script_io.real_write(path, script)
 
     script_io.write = _gated_persist
@@ -391,17 +395,30 @@ def _interleave_across_critical_section(
         thread.start()
         return thread
 
-    t_first = _run("first", first)
-    try:
-        assert entered_section.wait(timeout=10), "先到的请求没能进入剧本锁临界区"
+    lock = portalocker.portalocker.lock
+    lock_names = {".episode_1.json.lock", ".project.json.lock"}
 
-        t_second = _run("second", second)
-        t_second.join(timeout=0.3)
-        assert "second" not in results, f"后到的请求插进了对方的临界区：{results.get('second')}"
-    finally:
-        resume.set()
-    t_first.join(timeout=10)
-    t_second.join(timeout=10)
+    def observe_contention(handle, flags):
+        if entered_section.is_set() and not resume.is_set() and Path(handle.name).name in lock_names:
+            try:
+                return lock(handle, flags | portalocker.LOCK_NB)
+            except portalocker.AlreadyLocked:
+                contended.set()
+        return lock(handle, flags)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(portalocker.portalocker, "lock", observe_contention)
+        t_first = _run("first", first)
+        t_second = None
+        try:
+            assert entered_section.wait(timeout=10), "先到的请求没能进入剧本锁临界区"
+            t_second = _run("second", second)
+            assert contended.wait(timeout=10), "后到的请求没有遇到锁竞争"
+        finally:
+            resume.set()
+            t_first.join(timeout=10)
+            if t_second is not None:
+                t_second.join(timeout=10)
     assert not t_first.is_alive(), "先到的请求未在超时内结束"
     assert not t_second.is_alive(), "后到的请求未在超时内结束"
     assert not errors, f"请求线程内抛出异常：{errors}"
@@ -446,11 +463,6 @@ class TestConcurrentSetClear:
 
 
 def _fail_first_persist(script_io: _ScriptIOHooks) -> None:
-    """让下一次剧本持久化失败一次，随后（补偿回滚重新过锁触发的第二次）恢复真实写盘。
-
-    补偿回滚本身也要走一次 `locked_script`（读快照现状、必要时改写、重新持久化），若一律
-    拦截会连回滚自身的持久化也打断，所以只失败第一次。
-    """
     calls = {"n": 0}
 
     def _boom(path: Path, script: dict) -> None:
@@ -460,34 +472,6 @@ def _fail_first_persist(script_io: _ScriptIOHooks) -> None:
         script_io.real_write(path, script)
 
     script_io.write = _boom
-
-
-def _inject_concurrent_takeover_before_nth_load(
-    script_io: _ScriptIOHooks, key, target: Path, content: bytes | None, n: int
-) -> None:
-    """模拟「回滚重新过锁前，另一个并发请求已抢先完整地执行完自己的一次操作」。
-
-    回滚判定的是「操作代次」而非文件内容（见 end_frame.py 模块 docstring 的退化值说明），
-    所以这里不能只改文件字节，还要推进该分镜的代次，否则复现不出代次判定要拦截的场景。
-    `content=None` 表示并发的那一次是清除（文件被删）；否则表示并发的那一次是设置。
-
-    补偿回滚会再发起一次 `locked_script`，其剧本读取即回滚临界区的起点——在其第 n 次被
-    调用时执行注入的「并发接管」，相当于恰好在回滚拿到锁之前完成。挂钩点取剧本读盘 seam：
-    锁外的 `load_script` 与锁内的读-改-写都经它读盘，计数才覆盖两类临界区起点。
-    """
-    calls = {"n": 0}
-
-    def _load_with_race(path: Path) -> dict:
-        calls["n"] += 1
-        if calls["n"] == n:
-            end_frame_service._advance_shot_generation(key)
-            if content is None:
-                target.unlink(missing_ok=True)
-            else:
-                target.write_bytes(content)
-        return script_io.real_read(path)
-
-    script_io.read = _load_with_race
 
 
 class TestPersistFailureRestoresSnapshot:
@@ -532,82 +516,41 @@ class TestPersistFailureRestoresSnapshot:
         assert snapshot.exists()
         assert snapshot.read_bytes() == before
 
-    def test_set_failure_skips_restore_when_concurrent_write_supersedes(self, end_frames_client, script_io):
-        """回滚重新过锁时若该分镜的操作代次已前移，说明并发请求已经接管，
-        必须跳过回滚——否则会用陈旧字节覆盖对方刚成功落盘的内容。"""
-        c, pm = end_frames_client
-        snapshot = pm.get_project_path("demo") / END_FRAME_REL
-        key = ("demo", "episode_1.json", "E1S01")
-        concurrent_bytes = _img_bytes("PNG", size=(32, 32))
-
-        _fail_first_persist(script_io)
-        _inject_concurrent_takeover_before_nth_load(script_io, key, snapshot, concurrent_bytes, n=3)
-
-        resp = _upload(c, _img_bytes("PNG", size=(16, 16)))
-        assert resp.status_code == 500
-
-        assert snapshot.read_bytes() == concurrent_bytes
-
-    def test_clear_failure_skips_restore_when_concurrent_write_recreates_snapshot(self, end_frames_client, script_io):
-        c, pm = end_frames_client
-        _upload(c, _img_bytes("PNG"))
-        snapshot = pm.get_project_path("demo") / END_FRAME_REL
-        key = ("demo", "episode_1.json", "E1S01")
-        concurrent_bytes = _img_bytes("PNG", size=(40, 40))
-
-        _fail_first_persist(script_io)
-        _inject_concurrent_takeover_before_nth_load(script_io, key, snapshot, concurrent_bytes, n=3)
-
-        resp = _delete(c)
-        assert resp.status_code == 500
-
-        assert snapshot.exists()
-        assert snapshot.read_bytes() == concurrent_bytes
-
-    def test_clear_failure_skips_restore_when_concurrent_clear_wins(self, end_frames_client, script_io):
-        """退化值场景：清除失败后文件已被删（期望内容与「无人接手」的期望值同为 None），
-        并发的另一次清除随后也成功完成，结果同样是文件不存在——若
-        仅比对文件内容将无法区分两者，误判为无人接手并把旧快照字节回滚出孤儿文件。
-        代次判定下，并发清除会推进代次，回滚据此正确跳过。"""
-        c, pm = end_frames_client
-        _upload(c, _img_bytes("PNG"))
-        snapshot = pm.get_project_path("demo") / END_FRAME_REL
-        key = ("demo", "episode_1.json", "E1S01")
-
-        _fail_first_persist(script_io)
-        _inject_concurrent_takeover_before_nth_load(script_io, key, snapshot, None, n=3)
-
-        resp = _delete(c)
-        assert resp.status_code == 500
-
-        assert not snapshot.exists()
-
-    def test_set_failure_skips_restore_when_concurrent_takeover_uses_other_alias(self, end_frames_client, script_io):
-        """别名归一：失败的这次操作用 `scripts/episode_1.json` 这个别名，
-        代次键若不归一化会与并发接管（用 `episode_1.json` 归一后的键）各自生成一把代次，
-        互相看不见——回滚会误判「无人接手」，用旧字节覆盖对方已成功落盘的内容。"""
-        c, pm = end_frames_client
-        snapshot = pm.get_project_path("demo") / END_FRAME_REL
-        normalized_key = ("demo", "episode_1.json", "E1S01")
-        concurrent_bytes = _img_bytes("PNG", size=(48, 48))
-
-        _fail_first_persist(script_io)
-        _inject_concurrent_takeover_before_nth_load(script_io, normalized_key, snapshot, concurrent_bytes, n=3)
-
-        resp = c.post(
-            "/api/v1/projects/demo/shots/E1S01/end-frame/upload?script_file=scripts/episode_1.json",
-            files={"file": ("f.png", BytesIO(_img_bytes("PNG", size=(16, 16))), "application/octet-stream")},
+    @pytest.mark.parametrize(
+        ("first_clear", "second_clear", "script_file"),
+        [
+            (False, False, "episode_1.json"),
+            (True, False, "episode_1.json"),
+            (True, True, "episode_1.json"),
+            (False, False, "scripts/episode_1.json"),
+        ],
+    )
+    def test_concurrent_request_survives_failed_commit(
+        self, end_frames_client, script_io, first_clear, second_clear, script_file
+    ):
+        client, manager = end_frames_client
+        target = manager.get_project_path("demo") / END_FRAME_REL
+        if first_clear:
+            assert _upload(client, _img_bytes("PNG")).status_code == 200
+        replacement = _img_bytes("PNG", size=(40, 40))
+        results = _interleave_across_critical_section(
+            script_io,
+            first=lambda: (
+                _delete(client) if first_clear else _upload(client, _img_bytes("PNG"), script_file=script_file)
+            ),
+            second=lambda: _delete(client) if second_clear else _upload(client, replacement),
+            fail_first=True,
         )
-        assert resp.status_code == 500
-
-        assert snapshot.read_bytes() == concurrent_bytes
+        assert results.first.status_code == 500
+        assert results.second.status_code == 200, results.second.text
+        if second_clear:
+            assert _segment(manager)["end_frame_image"] is None
+            assert not target.exists()
+        else:
+            assert _segment(manager)["end_frame_image"] == END_FRAME_REL
+            assert target.read_bytes() == replacement
 
     def test_set_failure_restore_uses_bytes_read_inside_critical_section(self, end_frames_client, script_io):
-        """陈旧基线问题：`old_bytes` 若在取得剧本锁之前预读，读到的是「进入临界区之前」
-        而非「进入临界区那一刻」的文件内容。这里不推进代次，只在本次操作自己的
-        剧本读盘（进入临界区的时点）直接改写文件——代次检查不会拦截
-        （因为没有别的操作声称接管），能否回滚出这份改写后的内容，才真正区分基线是在
-        锁内读还是锁外预读：锁外预读会读到改写前的旧内容，回滚会把改写后的内容覆盖掉。"""
         c, pm = end_frames_client
         _upload(c, _img_bytes("PNG", size=(8, 8)))
         snapshot = pm.get_project_path("demo") / END_FRAME_REL

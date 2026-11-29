@@ -15,15 +15,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
+import json
 import os
 import sqlite3
+import threading
 from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+import portalocker
 import pytest
 from botocore.exceptions import EndpointConnectionError
 from sqlalchemy import select
@@ -37,6 +41,7 @@ from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepos
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.project_write_journal import HISTORY_UNDO_RELATIVE_PATH, project_operation
+from lib.material import work_files
 from lib.material.convergence import (
     RelocationTargetConfig,
     force_disconnect_connection,
@@ -56,7 +61,6 @@ from lib.material.formal_objects import (
     formal_object_key,
     reconcile_and_collect,
     recover_formal_commits,
-    release_holder,
     retain_formal_objects,
     set_new_content_target,
 )
@@ -85,8 +89,15 @@ from lib.material.work_files import (
 from lib.project import deleted_projects
 from lib.project.file_view import list_file_view
 from lib.project.project_manager import ProjectManager
+from server.routers.projects import purge_deleted_project
 from server.services.project.project_retirement import restore_retired_project, retiring_project
-from tests.fakes import bind_session_factory, s3_client_error, use_object_storage_sdk, use_project_manager
+from tests.fakes import (
+    bind_session_factory,
+    intercept_file_replace,
+    s3_client_error,
+    use_object_storage_sdk,
+    use_project_manager,
+)
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 
 BUCKET = "media-locator-bucket"
@@ -165,8 +176,7 @@ class MemoryS3:
         return {}
 
     def generate_presigned_url(self, client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
-        del client_method
-        self._record("presign", Params["Bucket"], Params["Key"])
+        self._record(f"presign:{client_method}", Params["Bucket"], Params["Key"])
         return f"https://{Params['Bucket']}.example/{Params['Key']}?expires={ExpiresIn}"
 
 
@@ -348,6 +358,9 @@ async def test_dual_authority_non_overlap_and_unified_query_enumeration(
             {"version": 1, "file": "versions/end_frames/E01S01_v1_20261129.png"},
         )
 
+    assert SQLiteHistory(project_dir).current_record(("end_frames", "E01S01")) is None
+    assert SQLiteHistory(project_dir).get_media_locator(end_frame_loc.path) == end_frame_loc
+
     sheet_entry = get_project_media(project_dir, "characters/Alice.png")
     assert sheet_entry is not None
     assert sheet_entry.source == "version_history"
@@ -369,6 +382,48 @@ async def test_dual_authority_non_overlap_and_unified_query_enumeration(
         entry.source == ("version_history" if entry.path == "characters/Alice.png" else "media_locator")
         for entry in all_formal
     )
+
+
+@pytest.mark.parametrize("sqlite", [True, False])
+def test_media_queries_read_project_with_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sqlite: bool) -> None:
+    rel = "products/Mug.jpg"
+    history = {"products": {"Mug": {"current_version": 1, "versions": [{"version": 1, "file": "versions/Mug.png"}]}}}
+    project_file = tmp_path / "project.json"
+    project_file.write_text(json.dumps({"products": {"Mug": {"product_sheet": rel}}}), encoding="utf-8")
+    manager = VersionManager(tmp_path)
+    if sqlite:
+        manager.enable_sqlite_history(history)
+    else:
+        manager.versions_dir.mkdir()
+        manager.versions_file.write_text(json.dumps(history), encoding="utf-8")
+    previous_files = set(tmp_path.rglob("*"))
+    read_text = Path.read_text
+    observed_read = False
+
+    def read_while_writer_excluded(path, *args, **kwargs):
+        nonlocal observed_read
+        if path == project_file and sqlite:
+            observed_read = True
+            with (
+                pytest.raises(portalocker.exceptions.AlreadyLocked),
+                portalocker.Lock(tmp_path / ".project.json.lock", mode="a", timeout=0),
+            ):
+                pytest.fail("project.json read outside the project lock")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_while_writer_excluded)
+    (entry,) = list_project_media(tmp_path, include_snapshots=False)
+    assert entry.path == rel
+    if sqlite:
+        assert observed_read
+    observed_read = False
+    assert get_project_media(tmp_path, rel) == entry
+    if sqlite:
+        assert observed_read
+    assert list_project_media(tmp_path, remote_only=True) == []
+    assert list_project_media(tmp_path, source="media_locator") == []
+    if not sqlite:
+        assert set(tmp_path.rglob("*")) == previous_files
 
 
 def test_legacy_sqlite_database_upgrades_smoothly_and_idempotently(tmp_path: Path) -> None:
@@ -413,10 +468,17 @@ def test_journal_and_formal_write_transaction_rollback_media_locators(layout: Da
     initial = commit_unversioned_media_bytes(project_dir, "style_reference.png", first_bytes)
     assert (project_dir / "style_reference.png").read_bytes() == first_bytes
 
+    def write_and_verify(path: str) -> None:
+        commit_unversioned_media_bytes(project_dir, path, second_bytes)
+        locator = get_unversioned_media_locator(project_dir, path)
+        assert locator is not None
+        assert locator.digest == hashlib.sha256(second_bytes).hexdigest()
+        assert (project_dir / path).read_bytes() == second_bytes
+
     def _abort_outer() -> None:
         with project_metadata_lock(project_dir):
-            commit_unversioned_media_bytes(project_dir, "style_reference.png", second_bytes)
-            commit_unversioned_media_bytes(project_dir, "products/refs/New_1.png", second_bytes)
+            write_and_verify("style_reference.png")
+            write_and_verify("products/refs/New_1.png")
             raise RuntimeError("abort outer operation")
 
     with pytest.raises(RuntimeError, match="abort outer operation"):
@@ -429,7 +491,7 @@ def test_journal_and_formal_write_transaction_rollback_media_locators(layout: Da
 
     def _abort_nested() -> None:
         with formal_write_transaction(project_dir / "style_reference.png"):
-            commit_unversioned_media_bytes(project_dir, "style_reference.png", second_bytes)
+            write_and_verify("style_reference.png")
             raise RuntimeError("abort nested transaction")
 
     with project_metadata_lock(project_dir):
@@ -547,6 +609,7 @@ async def test_formal_commit_settlement_startup_recovery_and_zero_ref_collection
     )
     settled_count = await recover_formal_commits(sessions, project_path_of=lambda name: layout.projects_dir / name)
     assert settled_count == 1
+    assert await recover_formal_commits(sessions, project_path_of=lambda name: layout.projects_dir / name) == 0
     assert ("demo", unsettled_loc.content_id, REF_ACTIVE, recovered_key) in await _all_formal_refs(sessions)
     assert (BUCKET, recovered_key) in s3.objects
 
@@ -608,9 +671,121 @@ async def test_evicted_work_file_zero_get_status_and_verified_on_demand_fetch(
     await cleanup_work_cache(layout.projects_dir, min_idle=timedelta(seconds=-1), session_factory=sessions)
     assert not end_path.exists()
     s3.objects[(BUCKET, loc_end.stored.key)] = b"corrupted-remote-bytes"
-    with pytest.raises(MaterialFetchFailedError):
+    with pytest.raises(MaterialFetchFailedError) as error:
         await ensure_work_file(project_dir, loc_end.path, session_factory=sessions)
+    assert error.value.params["reason"] == "content_mismatch"
     assert not end_path.exists()
+
+
+@pytest.mark.parametrize("query", ["present", "digest"])
+async def test_work_file_appearing_during_digest_lookup(media_locator_sessions, layout, s3, monkeypatch, query):
+    await _enable_object_storage(media_locator_sessions)
+    project = layout.projects_dir / "demo"
+    rel = "end_frames/scene_E01S01.png"
+    await save_unversioned_media("demo", project, rel, b"registered", session_factory=media_locator_sessions)
+    path = project / rel
+    path.unlink()
+    if query == "present":
+        path = path.with_name("newly-local.png")
+    connect = sqlite3.connect
+
+    def publish_during_lookup(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        if not path.exists():
+            path.write_bytes(b"now local")
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", publish_during_lookup)
+    if query == "present":
+        assert material_file_present(path)
+    else:
+        assert material_file_digest(path) == hashlib.sha256(b"now local").hexdigest()
+    assert not any(op == "get" for op, _, _ in s3.calls)
+
+
+async def test_failed_batch_holds_fetch_lock_until_install_finishes(media_locator_sessions, layout, s3, monkeypatch):
+    await _enable_object_storage(media_locator_sessions)
+    project = layout.projects_dir / "demo"
+    installing = asyncio.Event()
+    allow_failure = threading.Event()
+    pending_download = threading.Event()
+    sibling_started = asyncio.Event()
+    sibling_finished = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    paths = []
+    keys = []
+    for name in ("a", "b", "c"):
+        locator = await save_unversioned_media(
+            "demo", project, f"end_frames/{name}.png", name.encode(), session_factory=media_locator_sessions
+        )
+        paths.append(locator.path)
+        assert locator.stored is not None
+        keys.append(locator.stored.key)
+        (project / locator.path).unlink()
+    get_object = s3.get_object
+    replace = os.replace
+    target = project / paths[0]
+
+    def fetch(*, Bucket, Key):
+        if Key == keys[1]:
+            allow_failure.wait()
+            raise s3_client_error(404, "NoSuchKey")
+        if Key == keys[2]:
+            pending_download.set()
+            loop.call_soon_threadsafe(sibling_started.set)
+            try:
+                release.wait()
+                return get_object(Bucket=Bucket, Key=Key)
+            finally:
+                loop.call_soon_threadsafe(sibling_finished.set)
+        return get_object(Bucket=Bucket, Key=Key)
+
+    def pause_before_publish(src, dst, **kwargs):
+        if Path(dst) == target:
+            loop.call_soon_threadsafe(installing.set)
+            release.wait()
+        return replace(src, dst, **kwargs)
+
+    async def batch():
+        async with work_files.held_work_files(project, paths, session_factory=media_locator_sessions):
+            pytest.fail("failed download must stop the batch")
+
+    monkeypatch.setattr(s3, "get_object", fetch)
+    intercept_file_replace(monkeypatch, pause_before_publish)
+    task = asyncio.create_task(batch())
+    try:
+        await asyncio.wait_for(asyncio.gather(installing.wait(), sibling_started.wait()), 10)
+        allow_failure.set()
+        async with asyncio.timeout(10), work_files._fetch_lock(project / paths[2]):
+            pass
+        locked = work_files._fetch_lock(target).locked()
+        leased = work_files.in_use_or_recent(target, project.stat(), float("inf"))
+    finally:
+        allow_failure.set()
+        release.set()
+        if pending_download.is_set():
+            await asyncio.wait_for(sibling_finished.wait(), 10)
+        with pytest.raises(MaterialFetchFailedError) as error:
+            await task
+        assert error.value.params["reason"] == "not_found"
+    assert locked
+    assert leased
+    assert target.read_bytes() == b"a"
+    assert not work_files._fetch_lock(target).locked()
+    assert not work_files.in_use_or_recent(target, project.stat(), float("inf"))
+
+
+@pytest.mark.asyncio
+async def test_evicted_image_with_explicit_extension(media_locator_sessions, layout, s3):
+    sessions = media_locator_sessions
+    await _enable_object_storage(sessions)
+    project = layout.projects_dir / "demo"
+    relative = "characters/refs/portrait"
+    data = solid_png_bytes((10, 20, 30))
+    await save_unversioned_media("demo", project, relative, data, extension=".png", session_factory=sessions)
+    (project / relative).unlink()
+    assert material_file_digest(project / relative) == hashlib.sha256(data).hexdigest()
 
 
 @pytest.mark.asyncio
@@ -652,7 +827,13 @@ async def test_project_retirement_restore_and_permanent_delete_for_unversioned_m
     refs_after_restore = await _all_formal_refs(sessions)
     assert ("demo", loc.content_id, REF_ACTIVE, loc.stored.key) in refs_after_restore
 
-    assert await release_holder("demo", session_factory=sessions) == 1
+    async with retiring_project(sessions, restored_dir) as retired_again:
+        tombstone_dir = deleted_projects.move_in(layout, restored_dir, retired_again)
+    assert (retired_again, loc.content_id, REF_ACTIVE, loc.stored.key) in await _all_formal_refs(sessions)
+    await purge_deleted_project(retired_again)
+    assert not tombstone_dir.exists()
+    async with sessions() as session:
+        assert (await session.scalars(select(FormalObjectRef.id))).all() == []
     assert (BUCKET, loc.stored.key) not in s3.objects
 
 
@@ -802,7 +983,9 @@ async def test_external_image_url_direct_sign_hits_evicted_unversioned_media_zer
     )
     assert issued.mode == "formal_object"
     assert [op for op, _b, _k in s3.calls if op in ("get", "put")] == []
-    assert [op for op, _b, _k in s3.calls if op == "presign"] == ["presign"]
+    assert [call for call in s3.calls if call[0].startswith("presign:")] == [
+        ("presign:get_object", loc.stored.bucket, loc.stored.key)
+    ]
 
     relocated = relocate_unversioned_media(project_dir, loc.path, "products/refs/Soda_1.jpeg")
     assert relocated is not None

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sqlite3
 import tempfile
 import threading
@@ -16,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from lib.infra.content_digest import CONTENT_DIGEST_RE
 from lib.infra.project_write_journal import HISTORY_DB_RELATIVE_PATH
 from lib.material.storage import (
     MediaLocator,
@@ -32,7 +32,6 @@ type Identity = tuple[str, str]
 type History = dict[str, dict[str, Any]]
 
 _rollback_local = threading.local()
-_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _RESERVED_MEDIA_ROOTS = frozenset({"versions", ".trash"})
 _RESERVED_MEDIA_FILES = frozenset({"project.json", "artifact_manifest.json", ".project.json.lock"})
 
@@ -108,7 +107,7 @@ def _utc_now_iso() -> str:
 
 def _normalize_digest(digest: str) -> str:
     normalized = digest.strip().lower()
-    if not _SHA256_HEX.fullmatch(normalized):
+    if not CONTENT_DIGEST_RE.fullmatch(normalized):
         raise ValueError(f"invalid sha256 digest: {digest!r}")
     return normalized
 

@@ -14,9 +14,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
-from collections.abc import Iterable
+from collections.abc import AsyncGenerator, Iterable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -30,7 +33,7 @@ from lib.infra.content_digest import sha256_file
 from lib.infra.json_io import atomic_write_bytes
 from lib.infra.path_safety import safe_join
 from lib.infra.project_write_journal import track_write
-from lib.material.formal_objects import NewContentTarget, formal_commit
+from lib.material.formal_objects import NewContentTarget, formal_commit, reconcile_and_collect
 from lib.material.storage import (
     CONTENT_DIGEST,
     CONTENT_VERSION_ID,
@@ -45,7 +48,34 @@ from lib.material.storage import (
 )
 from lib.material.work_files import formal_path, load_project_json
 
+logger = logging.getLogger(__name__)
+
 MediaAuthoritySource = Literal["all", "version_history", "media_locator"]
+
+
+_displaced_media_projects: ContextVar[set[Path] | None] = ContextVar("displaced_media_projects", default=None)
+
+
+@asynccontextmanager
+async def collect_displaced_media() -> AsyncGenerator[None]:
+    """在同步项目事务及正式提交结算后，回收本次失去远端定位的项目对象。"""
+    projects: set[Path] = set()
+    token = _displaced_media_projects.set(projects)
+    try:
+        yield
+    finally:
+        _displaced_media_projects.reset(token)
+        for project in projects:
+            try:
+                await reconcile_and_collect(project.name, project)
+            except Exception:
+                logger.warning("回收旧媒体对象失败 project=%s", project.name, exc_info=True)
+
+
+def _record_displaced_media(root: Path, locator: MediaLocator | None) -> None:
+    projects = _displaced_media_projects.get()
+    if projects is not None and locator is not None and locator.stored is not None:
+        projects.add(root)
 
 
 def _safe_project_target(project_path: Path, normalized_rel: str) -> Path:
@@ -83,6 +113,7 @@ def _safe_normalized_ext(path: str) -> str:
 def _entries_from_version_rows(
     rows: Iterable[tuple[str, str, object, dict[str, object]]],
     project: dict[str, object],
+    locator_paths: set[str],
     *,
     remote_only: bool,
     include_snapshots: bool,
@@ -117,7 +148,7 @@ def _entries_from_version_rows(
                 )
             )
         if version_num is not None and current_version == version_num:
-            formal_rel = formal_path(project, resource_type, resource_id)
+            formal_rel = formal_path(project, resource_type, resource_id, lookup_locator=locator_paths.__contains__)
             if formal_rel is not None:
                 entries.append(
                     ProjectMediaEntry(
@@ -148,6 +179,13 @@ def _entry_from_media_locator(locator: MediaLocator) -> ProjectMediaEntry:
         formal=True,
         updated_at=locator.updated_at,
     )
+
+
+def ensure_project_media_store(project_path: Path) -> SQLiteHistory:
+    """确保项目本地 SQLite 元数据库已就绪（供复合写入事务在进入项目日志与回滚作用域前调用）。"""
+    root = Path(project_path)
+    with project_metadata_lock(root, journal=False):
+        return _ensure_sqlite_history_ready(root)
 
 
 def get_unversioned_media_locator(project_path: Path, relative_path: str) -> MediaLocator | None:
@@ -181,46 +219,49 @@ def list_project_media(
 ) -> list[ProjectMediaEntry]:
     """统一枚举项目内的版本化与无版本媒体定位（双权威互不重叠），不访问对象存储。"""
     root = Path(project_path)
-    entries: list[ProjectMediaEntry] = []
-    if source in ("all", "version_history"):
-        project = load_project_json(root)
-        manager = VersionManager(root)
-        if manager.sqlite.is_enabled():
-            entries.extend(
-                _entries_from_version_rows(
+    manager = VersionManager(root)
+    if not manager.sqlite.is_enabled():
+        if source == "media_locator":
+            return []
+        with manager.locked_rows(remote_only=remote_only) as rows:
+            entries = _entries_from_version_rows(
+                rows, load_project_json(root), set(), remote_only=remote_only, include_snapshots=include_snapshots
+            )
+    else:
+        with project_metadata_lock(root, journal=False):
+            locators = manager.sqlite.list_media_locators(remote_only=remote_only and source == "media_locator")
+            entries = []
+            if source != "media_locator":
+                entries = _entries_from_version_rows(
                     manager.sqlite.rows(remote_only=remote_only),
-                    project,
+                    load_project_json(root),
+                    {locator.path for locator in locators},
                     remote_only=remote_only,
                     include_snapshots=include_snapshots,
                 )
-            )
-        else:
-            with manager.locked_rows(remote_only=remote_only) as rows:
+            if source != "version_history":
                 entries.extend(
-                    _entries_from_version_rows(
-                        rows,
-                        project,
-                        remote_only=remote_only,
-                        include_snapshots=include_snapshots,
-                    )
+                    _entry_from_media_locator(locator) for locator in locators if not remote_only or locator.stored
                 )
-    if source in ("all", "media_locator"):
-        locators = SQLiteHistory(root).list_media_locators(remote_only=remote_only)
-        entries.extend(_entry_from_media_locator(locator) for locator in locators)
-    return sorted(entries, key=lambda item: (item.path, 0 if item.source == "version_history" else 1))
+    return sorted(entries, key=lambda item: item.path)
 
 
 def get_project_media(project_path: Path, relative_path: str) -> ProjectMediaEntry | None:
     """按项目内规范相对路径统一查询版本化或无版本媒体定位，不访问对象存储。"""
     root = Path(project_path)
     normalized = normalize_project_media_path(relative_path)
-    locator = SQLiteHistory(root).get_media_locator(normalized)
-    if locator is not None:
-        return _entry_from_media_locator(locator)
-    for entry in list_project_media(root, source="version_history"):
-        if entry.path == normalized:
-            return entry
-    return None
+    manager = VersionManager(root)
+    if manager.sqlite.is_enabled():
+        with project_metadata_lock(root, journal=False):
+            locator = manager.sqlite.get_media_locator(normalized)
+            if locator is not None:
+                return _entry_from_media_locator(locator)
+            entries = _entries_from_version_rows(
+                manager.sqlite.rows(), load_project_json(root), set(), remote_only=False, include_snapshots=True
+            )
+    else:
+        entries = list_project_media(root, source="version_history")
+    return next((entry for entry in entries if entry.path == normalized), None)
 
 
 def commit_unversioned_media_file(
@@ -271,6 +312,8 @@ def commit_unversioned_media_file(
                 atomic_write_bytes(target, data)
             else:
                 track_write(target)
+            if _displaced_media_projects.get() is not None:
+                _record_displaced_media(root, store.get_media_locator(normalized_rel))
             return store.put_media_locator(
                 normalized_rel,
                 digest=persisted.digest,
@@ -360,6 +403,7 @@ def remove_unversioned_media(
             removed = SQLiteHistory(root).delete_media_locator(normalized_rel)
             if remove_local_file and target.is_file():
                 target.unlink()  # hard-delete: derived -- 显式清除无版本媒体记录及其本地文件
+            _record_displaced_media(root, removed)
             return removed
 
 
@@ -437,8 +481,10 @@ def restore_unversioned_media_locator(
 
 __all__ = [
     "MediaAuthoritySource",
+    "collect_displaced_media",
     "commit_unversioned_media_bytes",
     "commit_unversioned_media_file",
+    "ensure_project_media_store",
     "get_project_media",
     "get_unversioned_media_locator",
     "list_project_media",
