@@ -28,7 +28,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal, Protocol
 
 from lib.infra.api_errors import ConflictError
-from lib.infra.content_digest import sha256_file
+from lib.infra.content_digest import CONTENT_DIGEST_RE, sha256_file
 
 CONTENT_VERSION_ID = "content_version_id"
 CONTENT_DIGEST = "content_digest"
@@ -185,11 +185,13 @@ class MediaLocator:
         if (
             not isinstance(raw_path, str)
             or not isinstance(content_id, str)
-            or not content_id
+            or not content_id.strip()
             or not isinstance(digest, str)
-            or not digest
             or not isinstance(raw_ext, str)
         ):
+            return None
+        normalized_digest = digest.strip().lower()
+        if not CONTENT_DIGEST_RE.fullmatch(normalized_digest):
             return None
         try:
             path = normalize_project_media_path(raw_path)
@@ -209,7 +211,7 @@ class MediaLocator:
         return cls(
             path=path,
             content_id=content_id,
-            digest=digest,
+            digest=normalized_digest,
             extension=extension,
             stored=stored,
             updated_at=updated_at,

@@ -101,3 +101,24 @@ def test_media_locator_record_round_trip() -> None:
         )
         is None
     )
+    assert (
+        MediaLocator.from_record(
+            {
+                "path": "style_reference.png",
+                "content_version_id": "x",
+                "content_digest": "not-a-sha256",
+                "extension": ".png",
+            }
+        )
+        is None
+    )
+    upper = MediaLocator.from_record(
+        {
+            "path": "style_reference.png",
+            "content_version_id": "x",
+            "content_digest": digest.upper(),
+            "extension": ".png",
+        }
+    )
+    assert upper is not None
+    assert upper.digest == digest

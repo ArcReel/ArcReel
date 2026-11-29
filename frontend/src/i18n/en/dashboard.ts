@@ -4004,7 +4004,7 @@ export default {
   "object_storage_delete_title": "Delete the object storage connection?",
   "object_storage_delete_desc": "Images can no longer be relayed through this bucket. Objects in the bucket that ArcReel did not write are not deleted.",
   "new_image_target_title": "Save new images to",
-  "new_image_target_desc": "Images generated, uploaded or imported from now on are saved here, effective immediately. Existing images and earlier versions are not moved and are still read from where they are. Shot end frames, character and product original images, and style reference images always stay local.",
+  "new_image_target_desc": "This setting takes effect immediately for all new project images, including shot end frames, original images for characters and products, and style reference images. It also applies to images added to the global asset library. Existing images and earlier versions are read from their original locations. Video, audio, project structure data, and the database stay local.",
   "new_image_target_local": "Local",
   "new_image_target_local_hint": "Saved in the ArcReel project folder",
   "new_image_target_object_storage": "Object storage",

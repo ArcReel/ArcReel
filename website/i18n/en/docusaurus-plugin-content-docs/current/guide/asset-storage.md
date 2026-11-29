@@ -113,7 +113,7 @@ The connection's Access Key needs bucket-level list/probe permission (such as `s
 - The setting applies only to images saved from now on: versioned images (generated and inpainted images, grid images and the storyboard images split from them, manually uploaded asset images, storyboard images, derivatives and grid images, and images selected from an asset library), unversioned project images (storyboard end frames, character original images, multi-format product original images, and the project's style reference image), imported project ZIPs, and images saved to the global asset library or applied to a project.
 - Existing images and earlier versions are not moved and are still read from where they are. Switching back to an earlier version or restoring from the trash keeps that version's original location and does not count as saving a new image.
 - Switching back to **Local** affects only images saved afterwards; images already in the bucket are still read as usual. A project can contain local and remote images at the same time.
-- All newly saved project images follow this setting (scenes and props do not have original image fields). Video, audio, rendered outputs, project structure data, and databases are still always saved locally.
+- All newly saved project images follow this setting (scenes and props do not have original image fields, though their asset images follow this setting). Video, audio, rendered outputs, project structure data, and databases are still always saved locally.
 
 **Relay copies and image objects**
 

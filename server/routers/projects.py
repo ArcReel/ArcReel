@@ -1246,13 +1246,12 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
 
             def _cleanup_style(_project_file: Path) -> None:
                 nonlocal removed_remote_style
-                if style_mutated:
-                    invalidate_pending_style_upload(project_dir)
                 for old_rel in dict.fromkeys(cleared_style_images):
                     if is_style_reference_path(old_rel):
                         removed = remove_unversioned_media(project_dir, old_rel, remove_local_file=True)
                         if removed is not None and removed.stored is not None:
                             removed_remote_style = True
+                invalidate_pending_style_upload(project_dir)
 
             with project_change_source("webui"):
                 project = manager.update_project_reconciling_episode_bindings(
@@ -1324,7 +1323,7 @@ async def _restore_deleted_project(layout: DataRootLayout, deleted_id: str) -> P
             async_session_factory, deleted_id, project_dir, sdk_config_dir=default_sdk_config_dir()
         )
     except BaseException:
-        await run_sync_transaction(project_dir.rename, layout.deleted_projects_dir / deleted_id)
+        await run_sync_transaction(deleted_projects.move_in, layout, project_dir, deleted_id)
         raise
     await run_sync_transaction(
         deleted_projects.migrate_restored,

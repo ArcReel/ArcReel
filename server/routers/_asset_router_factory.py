@@ -27,8 +27,7 @@ from pydantic import BaseModel, ConfigDict
 from lib.generation.asset_admission import AssetTarget, asset_admission_locks, check_asset_write
 from lib.infra.api_errors import ApiError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
-from lib.material.formal_objects import reconcile_and_collect
-from lib.material.project_media import get_unversioned_media_locator
+from lib.material.project_media import collect_displaced_media
 from lib.project import asset_trash
 from lib.project.asset_merge import (
     MERGEABLE_ASSET_TYPES,
@@ -288,25 +287,11 @@ def build_asset_router(
         bridge = EventLoopBridge.capture()
         try:
 
-            def _sync() -> tuple[dict[str, Any], bool, Any]:
+            def _sync() -> dict[str, Any]:
                 manager = pm_getter()
-                project_dir = manager.get_project_path(project_name)
-                removed_remote = False
-
-                def _originals(entry: Mapping[str, Any]) -> set[str]:
-                    found: set[str] = set()
-                    for field in spec.original_image_fields:
-                        value = entry.get(field)
-                        if isinstance(value, str) and value:
-                            found.add(value)
-                        elif isinstance(value, list):
-                            found.update(item for item in value if isinstance(item, str) and item)
-                    return found
 
                 def _mutate(entry: dict) -> None:
-                    nonlocal removed_remote
                     _require_owned_files(spec, entry_name, entry, req)
-                    before_originals = _originals(entry)
                     image_changed = any(
                         req.get(field) is not None and req[field] != entry.get(field) for field in image_fields
                     )
@@ -329,26 +314,16 @@ def build_asset_router(
                                 record_asset_aliases(entry, req[field], asset_name=entry_name)
                                 continue
                             entry[field] = req[field]
-                    for rel in before_originals - _originals(entry):
-                        locator = get_unversioned_media_locator(project_dir, rel)
-                        if locator is not None and locator.stored is not None:
-                            removed_remote = True
 
                 with project_change_source("webui"):
                     result = manager.update_asset_entry(asset_type, project_name, entry_name, _mutate)
-                return {"success": True, result_key: result}, removed_remote, project_dir
+                return {"success": True, result_key: result}
 
-            if any(req.get(field) is not None for field in (*image_fields, *voice_fields)):
-                async with asset_admission_locks(project_name, AssetTarget(asset_type, entry_name, "whole_asset")):
-                    payload, removed_remote, project_dir = await run_sync_transaction(_sync)
-            else:
-                payload, removed_remote, project_dir = await run_sync_transaction(_sync)
-            if removed_remote:
-                try:
-                    await reconcile_and_collect(project_name, project_dir)
-                except Exception:
-                    logger.warning("清除资产原图后回收正式对象失败 project=%s", project_name, exc_info=True)
-            return payload
+            async with collect_displaced_media():
+                if any(req.get(field) is not None for field in (*image_fields, *voice_fields)):
+                    async with asset_admission_locks(project_name, AssetTarget(asset_type, entry_name, "whole_asset")):
+                        return await run_sync_transaction(_sync)
+                return await run_sync_transaction(_sync)
         except ProjectAssetNameConflictError as exc:
             raise HTTPException(status_code=409, detail=localize_project_asset_name_conflict(exc, _t)) from exc
         except KeyError as exc:

@@ -6,46 +6,14 @@
 只存该固定相对路径。源图与快照就此彻底解耦——源图重生成、版本回滚、删除都动不到
 已定尾帧，结构上不存在悬空引用。
 
-设置写快照文件 + 写字段、清除把快照文件移进项目回收站 + 置空字段，各自整段落在同一把剧本锁
-（`ProjectManager.locked_script`）临界区内完成，与对方互斥——不会出现一方写完文件、
-对方抢在字段写回前把文件删掉的交错，结构上杜绝悬空引用。临界区内因目标分镜
-mid-flight 被删除而失败时跳过整段写回，不留半截状态。
-
-`locked_script` 在锁内完成剧本持久化，校验/落盘异常向调用方传出前锁已释放，故文件
-系统副作用（写快照 / 删快照）不能靠锁外的 try/except 直接回滚——那样回滚本身会跟同
-一间隙内另一个成功落盘的并发请求打架。补偿改为重新过锁并按「本分镜的操作代次是否仍是
-失败前那一次」做条件回滚（见 `_restore_after_persist_failure`），只撤销自己的效果、不
-覆盖旁人已落盘的成果。代次而非文件内容——内容比对有退化值问题：并发的另一次清除同样会
-让文件落到「不存在」，与「无人接手」的期望内容（None）无法区分，会把并发清除的结果误判
-为无人接手，回滚出不该存在的孤儿文件。代次在临界区内随每次进入自增，无论那次操作最终
-成功与否，只要有人在本次失败到回滚重新过锁之间进入过临界区，代次必然前移，据此可靠判定
-是否跳过。孤儿快照文件（如进程在文件写完、锁释放前被杀）仍可能残留，无害，与 storyboards
-现状一致，不做清理机制。
-
-代次键须按 `ProjectManager.normalize_script_filename` 归一化剧本文件名——`episode_1.json`
-与 `scripts/episode_1.json` 是同一剧本的合法别名，不归一的话两个别名各自生成一把代次键，
-用不同别名操作同一分镜的并发请求就互相看不见。归一化调用 `ProjectManager` 的公开入口而非
-在本文件复刻其内部规则，避免上游改动（如支持新别名形式）时两处静默漂移、代次键重新分裂。
-
-回滚基线（`old_bytes`）须在取得剧本锁之后、mutation 之前读取，不能在锁外预读——锁外预读的话，
-若本次操作前还有一次并发写入抢先成功落盘，读到的就是比"操作前"更早的陈旧内容，失败时会用
-它覆盖那次已成功的写入，即便代次判定本身没有问题。
-
-标记"可补偿"（`entered`）须在基线读取*成功之后*才置位，不能在读之前——读之前置位的话，
-读基线本身失败（权限 / 临时 IO 错误）时 `old_bytes` 仍是初始的 `None`，补偿会把"读失败"
-误判成"目标文件原本不存在"，进而 unlink 一个从未被本次操作触碰过的既有快照。
-
-操作代次的推进（`_advance_shot_generation`）须放在分镜匹配成功、紧邻首次文件 mutation
-之前，不能在此之前就推进——提前推进的话，一次因分镜未找到而空手退出的请求也会让代次
-前移，导致同一时间段内另一个真正持久化失败、正在等待重新过锁补偿的请求，把这次空手
-退出误判成"已被接管、自身状态自洽"而跳过回滚，把它自己失败前的半截效果留在磁盘上。
+设置与清除先在剧本锁内修改字段，再在项目锁内提交剧本和媒体。媒体提交与回收站在
+同一项目事务内记录文件及定位的变更，失败时在释放项目锁前回滚。
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -54,35 +22,20 @@ from lib.infra.image_utils import normalize_storyboard_upload
 from lib.infra.json_io import domain_error_on_value_error
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.material.formal_objects import formal_commit, reconcile_and_collect, reconcile_project_references
-from lib.material.project_media import commit_unversioned_media_bytes, get_unversioned_media_locator
+from lib.material.project_media import (
+    commit_unversioned_media_bytes,
+    ensure_project_media_store,
+    get_unversioned_media_locator,
+)
 from lib.material.work_files import local_work_files
 from lib.project.media_trash import trash_end_frame
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import ProjectManager, get_project_manager, is_reference_video_project
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE, resource_relative_path
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
-from server.services.currency.upload_finalize import UPLOAD_IMAGE_MAX_BYTES, write_bytes_atomic
+from server.services.currency.upload_finalize import UPLOAD_IMAGE_MAX_BYTES
 
 logger = logging.getLogger(__name__)
-
-_ShotKey = tuple[str, str, str]
-_generation_lock = threading.Lock()
-_shot_generations: dict[_ShotKey, int] = {}
-
-
-def _current_shot_generation(key: _ShotKey) -> int:
-    with _generation_lock:
-        return _shot_generations.get(key, 0)
-
-
-def _advance_shot_generation(key: _ShotKey) -> int:
-    """推进该分镜的操作代次，返回新值。在临界区内、mutation 之前调用——无论后续
-    是否失败，都代表「一次操作进入过临界区」，供失败一方的补偿回滚据此判断有无被接手。
-    """
-    with _generation_lock:
-        generation = _shot_generations.get(key, 0) + 1
-        _shot_generations[key] = generation
-        return generation
 
 
 class EndFrameError(Exception):
@@ -140,74 +93,27 @@ def _snapshot_target(project_path: Path, shot_id: str) -> tuple[Path, str]:
     return target, relative
 
 
-class _RollbackDone(Exception):
-    """哨兵：标记补偿分支已跑完，用于跳过 `locked_script` 退出时的正常剧本写回。
-
-    `locked_script` 基于 `@contextmanager`：`with` 体内无论正常落出还是 `return`，生成器都
-    会在 `yield` 之后继续跑 `_write_script_unlocked`。补偿只改快照文件，从不读改 `script`，
-    正常落出会触发一次多余落盘（附带更新 `metadata["updated_at"]`、触发项目同步与变更事件，
-    失败时还会被这里的 `except Exception` 误记成"回滚失败"）。抛这个哨兵异常换生成器在
-    `yield` 处直接重新抛出，绕过写回；下面的 `except _RollbackDone: pass` 吞掉它。
-    """
-
-
-def _restore_after_persist_failure(
-    manager: ProjectManager,
-    project_name: str,
-    script_file: str,
-    target: Path,
-    old_bytes: bytes | None,
-    key: _ShotKey,
-    expected_generation: int,
-) -> None:
-    """剧本持久化失败后的补偿：在新的一次剧本锁临界区内条件回滚快照文件。
-
-    补偿本身必须重新过锁——`locked_script` 在锁内完成持久化，异常向上传播前锁已释放，
-    若在锁外直接按调用方持有的旧字节回写，会跟同一间隙内另一个成功落盘的并发请求打架。
-    回滚前用 `expected_generation` 复核该分镜的操作代次是否仍是本次失败前那一次：仍是
-    则说明这段时间无人进入过临界区，安全回滚；已前移则说明并发操作已经接管（不论其
-    自身成败），当前状态可能已自洽，回滚只会用陈旧字节覆盖它的成果，直接跳过。
-    """
-    try:
-        with manager.locked_script(project_name, script_file):
-            if _current_shot_generation(key) != expected_generation:
-                raise _RollbackDone
-            if old_bytes is not None:
-                write_bytes_atomic(old_bytes, target)
-            else:
-                target.unlink(missing_ok=True)  # hard-delete: rollback -- 设置尾帧失败时移除本次新建的快照
-            raise _RollbackDone
-    except _RollbackDone:
-        pass
-    except Exception:
-        logger.exception(
-            "尾帧快照回滚失败：project=%s script=%s target=%s（原持久化异常见上一条 traceback）",
-            project_name,
-            script_file,
-            target,
-        )
+def _set_field(script: dict, shot_id: str, value: str | None) -> None:
+    items, id_field, _, _, _ = get_storyboard_items(script)
+    matched = find_storyboard_item(items, id_field, shot_id)
+    if matched is None:
+        raise EndFrameError("segment_not_found", status_code=404, id=shot_id)
+    matched[0]["end_frame_image"] = value
 
 
 def _write_snapshot_and_field(
     project_name: str,
     script_file: str,
     shot_id: str,
-    target: Path,
     png_bytes: bytes,
     relative: str,
 ) -> bool:
     """在剧本锁与项目锁临界区内完成「写字段 + 正式提交尾帧媒体」，与清除操作互斥。
 
     返回本次覆盖是否替换了原有的远端尾帧定位（供调用方在正式提交结算后回收零引用旧对象）。
-    剧本持久化失败时按操作代次条件回滚本地快照；媒体提交失败时由 ``formal_write_transaction``
-    同步回滚剧本与媒体定位表。
     """
     manager = get_project_manager()
     project_path = manager.get_project_path(project_name)
-    key = (project_name, ProjectManager.normalize_script_filename(script_file), shot_id)
-    generation = 0
-    old_bytes: bytes | None = None
-    entered = False
     replaced_remote = False
 
     def prepare_commit(_script: dict) -> Callable[[Path], None]:
@@ -220,26 +126,12 @@ def _write_snapshot_and_field(
 
         return commit_media
 
-    try:
-        with (
-            project_change_source("webui"),
-            manager.locked_script(project_name, script_file, prepare_on_commit=prepare_commit) as script,
-        ):
-            old_bytes = target.read_bytes() if target.exists() else None
-            items, id_field, _, _, _ = get_storyboard_items(script)
-            matched = find_storyboard_item(items, id_field, shot_id)
-            if matched is None:
-                raise EndFrameError("segment_not_found", status_code=404, id=shot_id)
-            generation = _advance_shot_generation(key)
-            entered = True
-            target.parent.mkdir(parents=True, exist_ok=True)
-            matched[0]["end_frame_image"] = relative
-    except EndFrameError:
-        raise
-    except BaseException:
-        if entered:
-            _restore_after_persist_failure(manager, project_name, script_file, target, old_bytes, key, generation)
-        raise
+    ensure_project_media_store(project_path)
+    with (
+        project_change_source("webui"),
+        manager.locked_script(project_name, script_file, prepare_on_commit=prepare_commit) as script,
+    ):
+        _set_field(script, shot_id, relative)
     return replaced_remote
 
 
@@ -252,45 +144,25 @@ def _clear_snapshot_and_field(project_name: str, script_file: str, shot_id: str,
     manager = get_project_manager()
     project_path = manager.get_project_path(project_name)
     relative = resource_relative_path(END_FRAME_RESOURCE_TYPE, shot_id)
-    key = (project_name, ProjectManager.normalize_script_filename(script_file), shot_id)
-    generation = 0
-    old_bytes: bytes | None = None
-    entered = False
-    trash = False
     had_remote = False
 
     def prepare_trash(script: dict) -> Callable[[Path], None] | None:
         nonlocal had_remote
         locator = get_unversioned_media_locator(project_path, relative)
         had_remote = locator is not None and locator.stored is not None
-        if not trash and locator is None:
+        if locator is None and (not target.is_file() or target.is_symlink()):
             return None
 
         def record(_output: Path) -> None:
-            trash_end_frame(project_path, key[1], shot_id, script)
+            trash_end_frame(project_path, ProjectManager.normalize_script_filename(script_file), shot_id, script)
 
         return record
 
-    try:
-        with (
-            project_change_source("webui"),
-            manager.locked_script(project_name, script_file, prepare_on_commit=prepare_trash) as script,
-        ):
-            old_bytes = target.read_bytes() if target.exists() else None
-            items, id_field, _, _, _ = get_storyboard_items(script)
-            matched = find_storyboard_item(items, id_field, shot_id)
-            if matched is None:
-                raise EndFrameError("segment_not_found", status_code=404, id=shot_id)
-            generation = _advance_shot_generation(key)
-            entered = True
-            matched[0]["end_frame_image"] = None
-            trash = target.is_file() and not target.is_symlink()
-    except EndFrameError:
-        raise
-    except BaseException:
-        if entered:
-            _restore_after_persist_failure(manager, project_name, script_file, target, old_bytes, key, generation)
-        raise
+    with (
+        project_change_source("webui"),
+        manager.locked_script(project_name, script_file, prepare_on_commit=prepare_trash) as script,
+    ):
+        _set_field(script, shot_id, None)
     return had_remote
 
 
@@ -333,7 +205,7 @@ async def _apply_snapshot(
 
     换图即原地覆盖同一路径：字段值不变，前端靠资产指纹 cache-bust。
     """
-    target, relative = _snapshot_target(project_path, shot_id)
+    _, relative = _snapshot_target(project_path, shot_id)
 
     try:
         png_bytes = await asyncio.to_thread(normalize_storyboard_upload, content)
@@ -342,7 +214,7 @@ async def _apply_snapshot(
 
     async with formal_commit(project_name):
         replaced_remote = await run_sync_transaction(
-            _write_snapshot_and_field, project_name, script_file, shot_id, target, png_bytes, relative
+            _write_snapshot_and_field, project_name, script_file, shot_id, png_bytes, relative
         )
     if replaced_remote:
         try:

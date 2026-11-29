@@ -99,6 +99,7 @@ describe("MediaStorageSection", () => {
     render(<MediaStorageSection />);
 
     const targets = await screen.findByRole("radiogroup", { name: "新增图片保存位置" });
+    expect(screen.getByText(/项目内所有新增图片.*分镜尾帧、角色原图、商品原图和风格参考图/)).toBeInTheDocument();
     expect(within(targets).getByRole("radio", { name: /^本地/ })).toBeChecked();
     expect(within(targets).getByRole("radio", { name: /^对象存储/ })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText("配置对象存储连接后才能选择对象存储")).toBeInTheDocument();

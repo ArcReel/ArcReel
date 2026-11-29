@@ -30,7 +30,7 @@ from lib.infra.api_errors import ConflictError
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.material.formal_objects import formal_object_sizes
 from lib.material.storage import ObjectLocator
-from lib.material.work_files import local_work_files, remote_work_file_digests, remote_work_files
+from lib.material.work_files import ensure_work_file, hold_work_file, remote_work_file_digests, remote_work_files
 from lib.project import project_trash
 from lib.project.reference_index import FileReference, FileRole, ReferenceIndex, is_infrastructure_path
 
@@ -308,10 +308,12 @@ def _fetch_needed(project_dir: Path, rel: str, *, deleting: bool) -> bool:
             return False
     except FileNotFoundError:
         return False
-    if (project_dir / rel).is_symlink() or rel not in remote_work_file_digests(project_dir):
+    if (project_dir / rel).is_symlink():
         return False
     if not deleting:
         return True
+    if rel not in remote_work_file_digests(project_dir):
+        return False
     reference = ReferenceIndex.build(project_dir).reference_of(rel)
     return reference.role is FileRole.HISTORY and not reference.current
 
@@ -333,7 +335,11 @@ async def local_file(
         MaterialConnectionUnavailableError, MaterialFetchFailedError: 取回失败。
     """
     fetch = await asyncio.to_thread(_fetch_needed, project_dir, rel, deleting=deleting)
-    async with local_work_files(project_dir, [rel] if fetch else [], session_factory=session_factory):
+    if not fetch:
+        yield
+        return
+    with hold_work_file(project_dir / rel):
+        await ensure_work_file(project_dir, rel, session_factory=session_factory, follow_replacement=not deleting)
         yield
 
 
