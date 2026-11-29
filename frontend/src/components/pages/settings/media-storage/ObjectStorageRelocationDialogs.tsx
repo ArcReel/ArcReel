@@ -34,6 +34,8 @@ import { copyText } from "@/utils/clipboard";
 const holderKeys = new Map([
   ["project_version", "object_storage_holder_version"],
   ["deleted_project_version", "object_storage_holder_deleted_version"],
+  ["project_media_locator", "object_storage_holder_media"],
+  ["deleted_project_media_locator", "object_storage_holder_deleted_media"],
   ["global_asset", "object_storage_holder_asset"],
   ["global_derivative", "object_storage_holder_derivative"],
   ["project_trash_version", "object_storage_holder_trash"],

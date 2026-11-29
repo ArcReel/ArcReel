@@ -164,7 +164,7 @@ def resolve_end_frame_snapshot(*, project_path: Path, resource_id: str, item: di
             break
     if end_frame_file is None or end_frame_file != expected_file or canonical_path_tampered:
         raise EndFrameImageUnavailable(f"invalid end frame snapshot path: {end_frame_rel!r}")
-    if not end_frame_file.is_file():
+    if not material_file_present(end_frame_file):
         raise EndFrameImageUnavailable(f"end frame snapshot not found: {end_frame_file.name}")
     return end_frame_file
 

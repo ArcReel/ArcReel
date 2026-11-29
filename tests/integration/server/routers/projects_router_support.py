@@ -232,8 +232,11 @@ class _FakePM:
         self.save_project(name, project)
         return project
 
-    def update_project_reconciling_episode_bindings(self, name, mutate_fn):
-        return self.update_project(name, mutate_fn)
+    def update_project_reconciling_episode_bindings(self, name, mutate_fn, *, on_commit=None):
+        project = self.update_project(name, mutate_fn)
+        if on_commit is not None:
+            on_commit(self.get_project_path(name) / "project.json")
+        return project
 
     @contextmanager
     def locked_script(self, name, script_file):

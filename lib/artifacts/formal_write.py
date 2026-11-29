@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
@@ -68,6 +69,17 @@ def _restore_snapshots(snapshots: tuple[_FileSnapshot, ...]) -> None:
         raise RuntimeError("durable rollback was incomplete") from rollback_errors[0]
 
 
+_LOCK_LOCAL = threading.local()
+
+
+def _held_project_locks() -> dict[Path, int]:
+    held = getattr(_LOCK_LOCAL, "held", None)
+    if held is None:
+        held = {}
+        _LOCK_LOCAL.held = held
+    return held
+
+
 @contextmanager
 def project_metadata_lock(project_dir: Path, *, journal: bool = True) -> Generator[None]:
     """Serialize project metadata and formal-artifact transactions across processes.
@@ -77,16 +89,33 @@ def project_metadata_lock(project_dir: Path, *, journal: bool = True) -> Generat
     """
 
     ensure_task_project_claim(Path(project_dir).name)
-    if active_journal(project_dir) is not None:
-        yield
+    key = Path(os.path.realpath(project_dir))
+    held = _held_project_locks()
+    if held.get(key, 0) > 0 or active_journal(project_dir) is not None:
+        with project_operation(project_dir) if (journal and active_journal(project_dir) is None) else nullcontext():
+            held[key] = held.get(key, 0) + 1
+            try:
+                yield
+            finally:
+                remaining = held.get(key, 1) - 1
+                if remaining > 0:
+                    held[key] = remaining
+                else:
+                    held.pop(key, None)
         return
     lock_path = Path(project_dir) / ".project.json.lock"
     lock_path.touch(exist_ok=True)
-    with (
-        portalocker.Lock(lock_path, flags=portalocker.LOCK_EX),
-        project_operation(project_dir) if journal else nullcontext(),
-    ):
-        yield
+    with portalocker.Lock(lock_path, flags=portalocker.LOCK_EX):
+        held[key] = held.get(key, 0) + 1
+        try:
+            with project_operation(project_dir) if journal else nullcontext():
+                yield
+        finally:
+            remaining = held.get(key, 1) - 1
+            if remaining > 0:
+                held[key] = remaining
+            else:
+                held.pop(key, None)
 
 
 @contextmanager

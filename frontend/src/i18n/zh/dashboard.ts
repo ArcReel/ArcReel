@@ -4114,6 +4114,8 @@ export default {
   "object_storage_relocation_completed_notice": "旧桶图片已全部收敛为永久本地文件（共 {{objects}} 个对象、{{references}} 处引用）。",
   object_storage_holder_version: "项目版本",
   object_storage_holder_deleted_version: "已删除项目版本",
+  object_storage_holder_media: "项目图片",
+  object_storage_holder_deleted_media: "已删除项目图片",
   object_storage_holder_asset: "全局资产",
   object_storage_holder_derivative: "全局衍生图",
   object_storage_holder_trash: "项目回收站",

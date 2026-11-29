@@ -210,42 +210,67 @@ def list_directory(
     列为 ``remote_only`` 文件，更深的计入所在子目录的大小。盘上已有同名条目时以盘上为准。
     """
     parts = _parts(rel)
-    directory = _resolve(project_dir, parts)
-    if not directory.is_dir():
-        raise NotADirectoryError(rel)
-    index = index or ReferenceIndex.build(project_dir)
     prefix = "".join(f"{part}/" for part in parts)
     remote_here: dict[str, RemoteFile] = {}
     remote_below: dict[str, int] = {}
+    remote_below_time: dict[str, str] = {}
     for item in remote:
         if not item.path.startswith(prefix):
             continue
         head, nested, _rest = item.path.removeprefix(prefix).partition("/")
         if nested:
             remote_below[head] = remote_below.get(head, 0) + item.size
+            if head not in remote_below_time or item.modified_at > remote_below_time[head]:
+                remote_below_time[head] = item.modified_at
         elif head:
             remote_here[head] = item
+
+    directory: Path | None = None
+    try:
+        directory = _resolve(project_dir, parts)
+        if not directory.is_dir():
+            raise NotADirectoryError(rel)
+    except FileNotFoundError:
+        if not remote_here and not remote_below:
+            raise
+        lexical = project_dir
+        for part in parts:
+            lexical /= part
+            if lexical.is_symlink():
+                raise
+        try:
+            safe_join(project_dir, *parts, allow_base=True, must_exist=False)
+        except PathTraversalError as exc:
+            raise FileNotFoundError("/".join(parts)) from exc
+
+    index = index or ReferenceIndex.build(project_dir)
     found: list[FileViewEntry] = []
     on_disk: set[str] = set()
-    with os.scandir(directory) as entries:
-        for entry in entries:
-            on_disk.add(entry.name)
-            child = "/".join((*parts, entry.name))
-            if entry.is_symlink() or is_infrastructure_path(child):
-                continue
-            try:
-                info = entry.stat(follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            if entry.is_dir(follow_symlinks=False):
-                size = _visible_size(Path(entry.path), child) + remote_below.get(entry.name, 0)
-                found.append(FileViewEntry(entry.name, child, True, size, _iso(info.st_mtime)))
-            elif stat.S_ISREG(info.st_mode):
-                found.append(
-                    FileViewEntry(
-                        entry.name, child, False, info.st_size, _iso(info.st_mtime), index.reference_of(child)
+    if directory is not None:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                on_disk.add(entry.name)
+                child = "/".join((*parts, entry.name))
+                if entry.is_symlink() or is_infrastructure_path(child):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    size = _visible_size(Path(entry.path), child) + remote_below.get(entry.name, 0)
+                    found.append(FileViewEntry(entry.name, child, True, size, _iso(info.st_mtime)))
+                elif stat.S_ISREG(info.st_mode):
+                    found.append(
+                        FileViewEntry(
+                            entry.name, child, False, info.st_size, _iso(info.st_mtime), index.reference_of(child)
+                        )
                     )
-                )
+    for name, size in remote_below.items():
+        if name not in on_disk:
+            child = "/".join((*parts, name))
+            if not is_infrastructure_path(child):
+                found.append(FileViewEntry(name, child, True, size, remote_below_time[name]))
     for name, item in remote_here.items():
         if name not in on_disk:
             reference = index.reference_of(item.path)
@@ -272,7 +297,15 @@ def _fetch_needed(project_dir: Path, rel: str, *, deleting: bool) -> bool:
         parts = _parts(rel)
         if not parts:
             return False
-        _resolve(project_dir, parts[:-1])
+        lexical = project_dir
+        for part in parts[:-1]:
+            lexical /= part
+            if lexical.is_symlink():
+                return False
+        try:
+            safe_join(project_dir, *parts, allow_base=False, must_exist=False)
+        except PathTraversalError:
+            return False
     except FileNotFoundError:
         return False
     if (project_dir / rel).is_symlink() or rel not in remote_work_file_digests(project_dir):

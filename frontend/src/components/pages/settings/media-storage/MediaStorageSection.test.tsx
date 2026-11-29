@@ -1316,4 +1316,45 @@ describe("MediaStorageSection", () => {
     });
     expect(input).toHaveValue("https://new.example.com");
   });
+
+  it("强制断开缺件清单本地化展示无版本项目图片与已删除项目图片持有方", async () => {
+    const activeMediaItem = {
+      confirmation_key: "active-media-confirmation",
+      holder_kind: "project_media_locator",
+      holder_label: "demo / end_frames/scene_1-1.png",
+      path: "end_frames/scene_1-1.png",
+      digest: "1111111111111111111111111111111111111111111111111111111111111111",
+      object_key: "arcreel-materials/sha256/11/1111.png",
+      size: 2048,
+    };
+    const deletedMediaItem = {
+      confirmation_key: "deleted-media-confirmation",
+      holder_kind: "deleted_project_media_locator",
+      holder_label: "demo (20260101T000000Z) / style_reference.png",
+      path: "style_reference.png",
+      digest: "2222222222222222222222222222222222222222222222222222222222222222",
+      object_key: "arcreel-materials/sha256/22/2222.png",
+      size: 1024,
+    };
+    vi.mocked(API.getObjectStorageConnection).mockResolvedValue({
+      connection: { ...CONNECTION, in_use_object_count: 2, relocating: true },
+      new_image_target: "object_storage",
+      pending_ingest_tasks: 0,
+    });
+    vi.spyOn(API, "getObjectStorageRelocationPlan").mockResolvedValue({
+      ...relocationPlan,
+      relocating: true,
+      unrecoverable_items: [activeMediaItem, deletedMediaItem],
+    });
+
+    const user = userEvent.setup();
+    render(<MediaStorageSection />);
+
+    await user.click(await screen.findByRole("button", { name: "旧桶不可达？强制断开" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "旧桶永久不可达，强制断开连接？" });
+    expect(await within(dialog).findByText("项目图片")).toBeInTheDocument();
+    expect(within(dialog).getByText("已删除项目图片")).toBeInTheDocument();
+    expect(within(dialog).queryByText("project_media_locator")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("deleted_project_media_locator")).not.toBeInTheDocument();
+  });
 });

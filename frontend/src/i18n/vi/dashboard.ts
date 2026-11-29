@@ -4118,6 +4118,8 @@ export default {
   "object_storage_relocation_completed_notice": "Toàn bộ ảnh từ bucket cũ đã thành tệp cục bộ vĩnh viễn ({{objects}} đối tượng, {{references}} tham chiếu).",
   object_storage_holder_version: "Phiên bản dự án",
   object_storage_holder_deleted_version: "Phiên bản dự án đã xóa",
+  object_storage_holder_media: "Ảnh dự án",
+  object_storage_holder_deleted_media: "Ảnh của dự án đã xóa",
   object_storage_holder_asset: "Tài sản toàn cục",
   object_storage_holder_derivative: "Ảnh phái sinh toàn cục",
   object_storage_holder_trash: "Thùng rác dự án",

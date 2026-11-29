@@ -4245,6 +4245,8 @@ export default {
   "object_storage_relocation_completed_notice": "Все изображения из старого бакета переведены в постоянные локальные файлы ({{objects}} объектов, {{references}} ссылок).",
   object_storage_holder_version: "Версия проекта",
   object_storage_holder_deleted_version: "Версия удалённого проекта",
+  object_storage_holder_media: "Изображение проекта",
+  object_storage_holder_deleted_media: "Изображение удалённого проекта",
   object_storage_holder_asset: "Глобальный ресурс",
   object_storage_holder_derivative: "Производное изображение",
   object_storage_holder_trash: "Корзина проекта",

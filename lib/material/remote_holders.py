@@ -46,7 +46,7 @@ from lib.material.formal_objects import (
     reconcile_project_references,
 )
 from lib.material.global_library import GlobalImage, library_entry_lock, library_holder
-from lib.material.storage import CONTENT_DIGEST, CONTENT_VERSION_ID, STORAGE, ObjectLocator
+from lib.material.storage import CONTENT_DIGEST, CONTENT_VERSION_ID, STORAGE, MediaLocator, ObjectLocator
 from lib.material.work_files import formal_path, hold_work_file, load_project_json
 from lib.project import deleted_projects, project_trash
 from lib.project.asset_derivatives import derivative_artifact_id
@@ -217,6 +217,16 @@ def _load_trash_record_strict(record_dir: Path, project_label: str) -> tuple[pro
         files_raw = raw["files"]
         if not isinstance(files_raw, list):
             raise ValueError("record.files must be a list")
+        media_locators_raw = raw.get("media_locators")
+        parsed_media_locators: list[dict[str, Any]] = []
+        if media_locators_raw is not None:
+            if not isinstance(media_locators_raw, list):
+                raise ValueError("record.media_locators must be a list")
+            for entry in media_locators_raw:
+                parsed = MediaLocator.from_record(entry)
+                if parsed is None:
+                    raise ValueError("record.media_locators contains an invalid entry")
+                parsed_media_locators.append(parsed.to_record())
         record = project_trash.TrashRecord(
             id=record_dir.name,
             object=obj,
@@ -227,6 +237,7 @@ def _load_trash_record_strict(record_dir: Path, project_label: str) -> tuple[pro
             size=int(raw["size"]),
             has_snapshot=bool(raw.get("has_snapshot", False)),
             download_only=bool(raw.get("download_only", False)),
+            media_locators=tuple(parsed_media_locators),
         )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise CorruptedTrashRecordError(project_label, record_dir.name) from exc
@@ -425,8 +436,42 @@ def _enumerate_project_directory(
 
         for record, record_dir in _list_trash_records(project_dir, display_prefix, strict=strict_trash):
             files_root = record_dir / project_trash.FILES_DIRNAME
+            is_script_overwrite_record = record.object.get("kind") == project_trash.SCRIPT_OVERWRITE_KIND
 
-            if record.object.get("kind") == project_trash.SCRIPT_OVERWRITE_KIND and _VERSIONS_FILE in record.files:
+            for raw_loc in record.media_locators:
+                media_loc = MediaLocator.from_record(raw_loc)
+                if media_loc is None:
+                    if strict_trash:
+                        raise CorruptedTrashRecordError(display_prefix, record.id)
+                    continue
+                if not _matches_connection(media_loc.stored, connection_id, bucket):
+                    continue
+                assert media_loc.stored is not None
+                try:
+                    safe_join(files_root, media_loc.path)
+                except PathTraversalError:
+                    if strict_trash:
+                        raise CorruptedTrashRecordError(display_prefix, record.id) from None
+                    continue
+                items.append(
+                    RemoteContentItem(
+                        holder_kind=trash_overwrite_kind if is_script_overwrite_record else trash_snapshot_kind,
+                        holder_key=holder_key,
+                        display_label=f"{display_prefix} / {record.id} / {media_loc.path}",
+                        path=media_loc.path,
+                        locator=media_loc.stored,
+                        digest=media_loc.digest,
+                        content_version_id=media_loc.content_id,
+                        local_paths=(files_root / media_loc.path,),
+                        metadata={
+                            "project_dir": str(project_dir),
+                            "record_id": record.id,
+                            "media_locator_path": media_loc.path,
+                        },
+                    )
+                )
+
+            if is_script_overwrite_record and _VERSIONS_FILE in record.files:
                 archived_versions_path = files_root / _VERSIONS_FILE
                 try:
                     archived_versions = _read_json_dict_strict(archived_versions_path, display_prefix, record.id)
@@ -832,6 +877,55 @@ def _promote_trash_versions_manifest_sync(
         return PromoteResult(promoted=True, conflict_preserved=conflict)
 
 
+def _promote_trash_media_locator_sync(item: RemoteContentItem, data: bytes) -> PromoteResult:
+    project_dir = Path(item.metadata["project_dir"])
+    record_id = str(item.metadata["record_id"])
+    media_path = str(item.metadata["media_locator_path"])
+    record_dir = project_trash.trash_dir(project_dir) / record_id
+    files_root = record_dir / project_trash.FILES_DIRNAME
+    safe_join(files_root, media_path)
+    target = files_root / media_path
+
+    with project_metadata_lock(project_dir):
+        record_file = record_dir / _RECORD_FILE
+        if not record_file.is_file():
+            return PromoteResult(promoted=False)
+        raw = json.loads(record_file.read_text(encoding="utf-8"))
+        raw_locators = raw.get("media_locators")
+        if not isinstance(raw_locators, list):
+            return PromoteResult(promoted=False)
+        target_rec = next(
+            (
+                entry
+                for entry in raw_locators
+                if isinstance(entry, dict)
+                and entry.get("path") == media_path
+                and entry.get(CONTENT_VERSION_ID) == item.content_version_id
+            ),
+            None,
+        )
+        if target_rec is None:
+            return PromoteResult(promoted=False)
+        if ObjectLocator.from_record(target_rec.get(STORAGE)) != item.locator:
+            return PromoteResult(promoted=False)
+        if target_rec.get(CONTENT_DIGEST) != item.digest:
+            return PromoteResult(promoted=False)
+
+        _, conflict = _place_verified_bytes(target, data, item.digest)
+        target_rec.pop(STORAGE, None)
+        existing_files = list(raw.get("files") or [])
+        if not target.is_symlink() and target.is_file():
+            file_size = target.stat().st_size
+            recorded_size = int(raw.get("size") or 0)
+            if media_path not in existing_files:
+                raw["files"] = [*existing_files, media_path]
+                raw["size"] = recorded_size + file_size
+            else:
+                raw["size"] = max(recorded_size, file_size)
+        atomic_write_json(record_file, raw)
+        return PromoteResult(promoted=True, conflict_preserved=conflict)
+
+
 def _permanent_trash_paths(
     record: Mapping[str, Any], paths: Iterable[object], missing: set[str], owned: Sequence[str], root: Path
 ) -> list[tuple[str, Path]]:
@@ -909,6 +1003,16 @@ class _BaseProjectDirectoryHolder:
                         )
                     for trash, folder in _list_trash_records(directory, label, strict=True):
                         files = folder / project_trash.FILES_DIRNAME
+                        for raw_loc in trash.media_locators:
+                            media_loc = MediaLocator.from_record(raw_loc)
+                            if (
+                                media_loc is not None
+                                and media_loc.stored is None
+                                and media_loc.digest in missing
+                                and media_loc.path in trash.files
+                                and _safe_candidate(files, media_loc.path)
+                            ):
+                                candidates.append((media_loc.digest, files / media_loc.path))
                         meta = trash.object.get("metadata")
                         if trash.object.get("kind") == "version" and isinstance(meta, Mapping):
                             file = trash.object.get("path") or next(iter(trash.files), None)
@@ -972,10 +1076,14 @@ class _BaseProjectDirectoryHolder:
         if item.holder_kind in ("project_trash_version", "deleted_project_trash_version"):
             return await run_sync_transaction(_promote_trash_version_sync, item, data)
         if item.holder_kind in ("project_trash_snapshot", "deleted_project_trash_snapshot"):
+            if "media_locator_path" in item.metadata:
+                return await run_sync_transaction(_promote_trash_media_locator_sync, item, data)
             return await run_sync_transaction(
                 _promote_trash_versions_manifest_sync, item, data, is_script_overwrite=False
             )
         if item.holder_kind in ("project_trash_script_overwrite", "deleted_project_trash_script_overwrite"):
+            if "media_locator_path" in item.metadata:
+                return await run_sync_transaction(_promote_trash_media_locator_sync, item, data)
             return await run_sync_transaction(
                 _promote_trash_versions_manifest_sync, item, data, is_script_overwrite=True
             )
