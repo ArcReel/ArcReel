@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query
 
 from lib.infra.api_errors import BadRequestError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
-from lib.material.formal_objects import reconcile_and_collect
+from lib.material.formal_objects import reconcile_and_collect, reconcile_project_references
 from lib.material.work_files import fetch_archived_file
 from lib.project import project_trash
 from lib.project.project_change_hints import project_change_source
@@ -63,7 +63,12 @@ async def restore_trash_record(project_name: str, record_id: str):
         with project_change_source("webui"):
             return project_trash.restore(_project_dir(project_name), record_id).to_dict()
 
-    return await run_sync_transaction(_sync)
+    result = await run_sync_transaction(_sync)
+    try:
+        await reconcile_project_references(project_name, await asyncio.to_thread(_project_dir, project_name))
+    except Exception:
+        logger.warning("回收站恢复后重算正式对象引用失败 project=%s", project_name, exc_info=True)
+    return result
 
 
 @router.get("/{record_id}/files")

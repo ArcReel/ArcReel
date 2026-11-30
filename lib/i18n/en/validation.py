@@ -27,6 +27,7 @@ MESSAGES = {
     "val_path_outside_dir": "{field}: reference path must live under {dir}/: {path}",
     "val_path_missing": "{field}: referenced file does not exist: {path}",
     "val_path_must_be_relative": "{field} must be a project-relative path: {path}",
+    "val_image_extension_unsupported": "{field}: unsupported image extension: {path} (only png/jpg/jpeg/webp are supported)",
     "val_content_mode_invalid": "Invalid content_mode: '{value}', must be one of {allowed}",
     "val_source_kind_invalid": "{prefix}: invalid source_kind '{value}', must be one of {allowed}",
     "val_generation_mode_invalid": "Invalid generation_mode: '{value}', must be one of {allowed}",
