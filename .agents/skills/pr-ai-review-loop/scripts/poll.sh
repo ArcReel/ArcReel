@@ -462,7 +462,7 @@ jq --arg snapshot_file "$SNAPSHOT_FILE" --argjson rounds "$ROUNDS" '
     or any(.codex.reviews[]?; .is_new and .has_body_finding);
   def triage_hint($rounds):
     if has_new_findings then
-      "先定性再动代码：缺陷才修，YAGNI / nitpick / 存量 / 误报以回复结案；修根因而非症状（SKILL「工程判断」）。"
+      "先逐条定性再动代码，按 SKILL「工程判断」与 docs/agents/review-adjudication.md 处置，修根因而非症状。"
       + (if $rounds >= 3 then "已处置 \($rounds) 批：同一处又出意见时，回到根因重整实现（SKILL「收敛」）。" else "" end)
     else null end;
   . as $s
