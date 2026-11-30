@@ -42,6 +42,10 @@ async function configureFixtureProviders(request: APIRequestContext, baseURL: st
   });
 }
 
+test.beforeEach(async ({ request, baseURL }) => {
+  await configureFixtureProviders(request, baseURL!);
+});
+
 async function queueTextResponses(request: APIRequestContext, project: string, responses: unknown[]) {
   await post(request, `/__playwright/text-responses/${project}`, {
     responses: responses.map((item) => (typeof item === "string" ? item : JSON.stringify(item))),
@@ -96,9 +100,8 @@ function watchProtocolHealth(page: Page) {
   };
 }
 
-test("drama script review loads blocking issues inline, unlocks confirm after saving fixes, and materializes the formal script", async ({ page, request, baseURL }) => {
+test("drama script review loads blocking issues inline, unlocks confirm after saving fixes, and materializes the formal script", async ({ page, request }) => {
   const health = watchProtocolHealth(page);
-  await configureFixtureProviders(request, baseURL!);
 
   const project = "live-drama-review";
   const sourceText = "山雨初歇，林夕推开茶馆木窗，望着青石街尽头亮起的马灯。";
@@ -140,7 +143,27 @@ test("drama script review loads blocking issues inline, unlocks confirm after sa
   await health.assertClean();
 
   const sourceEditor = page.getByRole("textbox", { name: "原文锚（仅供追溯，不朗读）" });
-  await sourceEditor.fill(sourceText);
+  const workspaceUrl = `**/projects/${project}/workspace`;
+  let releaseWorkspace!: () => void;
+  const held = new Promise<void>((resolve) => { releaseWorkspace = resolve; });
+  const fullWorkspaceTitle = "第一集 · 完整工作区";
+  await page.route(workspaceUrl, async (route) => {
+    const response = await route.fetch();
+    const workspace = await response.json() as { project: { episodes: { title: string }[] } };
+    workspace.project.episodes[0].title = fullWorkspaceTitle;
+    await held;
+    await route.fulfill({ response, json: workspace });
+  }, { times: 1 });
+  const fullWorkspaceHeading = page.getByRole("heading", { name: fullWorkspaceTitle, exact: true });
+  try {
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await sourceEditor.fill(sourceText);
+    await expect(fullWorkspaceHeading).toHaveCount(0);
+  } finally {
+    releaseWorkspace();
+  }
+  await expect(fullWorkspaceHeading).toBeVisible();
+  await expect(sourceEditor).toHaveValue(sourceText);
   const saveResponse = page.waitForResponse(
     (reply) =>
       reply.request().method() === "PUT" &&
@@ -192,34 +215,21 @@ test("drama script review loads blocking issues inline, unlocks confirm after sa
   await health.assertClean();
 });
 
-test("reference video script review resolves blocking issues inline and materializes pending video units", async ({ page, request, baseURL }) => {
-  const health = watchProtocolHealth(page);
-  await configureFixtureProviders(request, baseURL!);
-
-  const project = "live-ref-review";
-  const { partOne, partTwo } = await createReferenceEpisode(request, project);
-
-  await queueTextResponses(request, project, [
-    {
-      units: [
-        {
-          duration_seconds: 4,
-          source_text: "不在原文里的错误锚点。",
-          text: "@[林夕] 推开茶馆木窗。",
-        },
-        {
-          duration_seconds: 4,
-          source_text: partTwo,
-          text: "街角亮起一盏马灯。",
-        },
-      ],
-      new_assets: [],
-    },
-  ]);
-
-  await page.goto(`/app/projects/${project}/episodes/1`);
-  await page.getByRole("button", { name: "AI 规划", exact: true }).click();
-
+async function resolveReferenceReviewAndConfirm(
+  page: Page,
+  request: APIRequestContext,
+  {
+    project,
+    partOne,
+    partTwo,
+    health,
+  }: {
+    project: string;
+    partOne: string;
+    partTwo: string;
+    health: ReturnType<typeof watchProtocolHealth>;
+  },
+) {
   await expect(page.getByText("1 项确认阻断项")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("非源文逐字子串")).toBeVisible();
   const confirmButton = page.getByRole("button", { name: "确认拆分，继续生成" });
@@ -259,11 +269,106 @@ test("reference video script review resolves blocking issues inline and material
     ],
   });
   await health.assertClean();
+}
+
+test("reference video script review resolves blocking issues inline and materializes pending video units", async ({ page, request }) => {
+  const health = watchProtocolHealth(page);
+
+  const project = "live-ref-review";
+  const { partOne, partTwo } = await createReferenceEpisode(request, project);
+
+  await queueTextResponses(request, project, [
+    {
+      units: [
+        {
+          duration_seconds: 4,
+          source_text: "不在原文里的错误锚点。",
+          text: "@[林夕] 推开茶馆木窗。",
+        },
+        {
+          duration_seconds: 4,
+          source_text: partTwo,
+          text: "街角亮起一盏马灯。",
+        },
+      ],
+      new_assets: [],
+    },
+  ]);
+
+  await page.goto(`/app/projects/${project}/episodes/1`);
+  await page.getByRole("button", { name: "AI 规划", exact: true }).click();
+
+  await resolveReferenceReviewAndConfirm(page, request, { project, partOne, partTwo, health });
 });
 
-test("reference video units persist partial prompt authoring outcome across reload and allow retrying failed units", async ({ page, request, baseURL }) => {
+test("reference video script review recovers when workspace reads script_status none before manifest registration", async ({ page, request }) => {
   const health = watchProtocolHealth(page);
-  await configureFixtureProviders(request, baseURL!);
+
+  const project = "live-ref-review-register-race";
+  const { partOne, partTwo } = await createReferenceEpisode(request, project);
+
+  await queueTextResponses(request, project, [
+    {
+      units: [
+        {
+          duration_seconds: 4,
+          source_text: "不在原文里的错误锚点。",
+          text: "@[林夕] 推开茶馆木窗。",
+        },
+        {
+          duration_seconds: 4,
+          source_text: partTwo,
+          text: "街角亮起一盏马灯。",
+        },
+      ],
+      new_assets: [],
+    },
+  ]);
+
+  const planButton = page.getByRole("button", { name: "AI 规划", exact: true });
+  await Promise.all([
+    page.waitForResponse(
+      (reply) =>
+        reply.request().method() === "GET" &&
+        new URL(reply.url()).pathname === `${API}/projects/${project}/events/stream` &&
+        reply.ok(),
+    ),
+    page.goto(`/app/projects/${project}/episodes/1`),
+    expect(planButton).toBeVisible(),
+  ]);
+
+  const gate = `/__playwright/script-plan-register-gate/${project}`;
+  await post(request, gate);
+  try {
+    await Promise.all([
+      page.waitForEvent("requestfinished", {
+        timeout: 15_000,
+        predicate: async (req) => {
+          if (req.method() !== "GET" || new URL(req.url()).pathname !== `${API}/projects/${project}/workspace`) return false;
+          const reply = await req.response();
+          if (!reply?.ok()) return false;
+          const body = await reply.json() as {
+            project?: { episodes?: { item_id_high_water?: number }[] };
+            summary?: { episodes?: { script_status?: string }[] };
+          };
+          return (
+            body.project?.episodes?.[0]?.item_id_high_water === 2 &&
+            body.summary?.episodes?.[0]?.script_status === "none"
+          );
+        },
+      }),
+      planButton.click(),
+      post(request, `${gate}/wait-entered`),
+    ]);
+  } finally {
+    await post(request, `${gate}/release`);
+  }
+
+  await resolveReferenceReviewAndConfirm(page, request, { project, partOne, partTwo, health });
+});
+
+test("reference video units persist partial prompt authoring outcome across reload and allow retrying failed units", async ({ page, request }) => {
+  const health = watchProtocolHealth(page);
 
   const project = "live-ref-partial";
   const { partOne, partTwo } = await createReferenceEpisode(request, project);
@@ -323,9 +428,8 @@ test("reference video units persist partial prompt authoring outcome across relo
   await health.assertClean();
 });
 
-test("v20 project migrated to v21 moves retired invalid drafts to trash and proceeds through script review to production", async ({ page, request, baseURL }) => {
+test("v20 project migrated to current schema moves retired invalid drafts to trash and proceeds through script review to production", async ({ page, request }) => {
   const health = watchProtocolHealth(page);
-  await configureFixtureProviders(request, baseURL!);
 
   const project = "live-v20-migrated";
   const sourceText = "山雨初歇，旧城青石板泛着微光。";
@@ -335,6 +439,13 @@ test("v20 project migrated to v21 moves retired invalid drafts to trash and proc
     content_mode: "narration",
     generation_mode: "storyboard",
   });
+  const initialProjectResp = await request.get(`${API}/projects/${project}`);
+  await expect(initialProjectResp).toBeOK();
+  const initialProjectBody = (await initialProjectResp.json()) as {
+    project: { schema_version: number };
+  };
+  const currentSchemaVersion = initialProjectBody.project.schema_version;
+  expect(currentSchemaVersion).toBeGreaterThanOrEqual(22);
   await post(request, `${API}/projects/${project}/episodes`, { title: "第一集", source_text: sourceText });
   await put(request, `${API}/projects/${project}/episodes/1/script-review/content`, {
     segments: [
@@ -357,7 +468,7 @@ test("v20 project migrated to v21 moves retired invalid drafts to trash and proc
   const projectResp = await request.get(`${API}/projects/${project}`);
   await expect(projectResp).toBeOK();
   expect(await projectResp.json()).toMatchObject({
-    project: { schema_version: 21 },
+    project: { schema_version: currentSchemaVersion },
   });
 
   const trashResp = await request.get(`${API}/projects/${project}/trash`);
@@ -386,5 +497,127 @@ test("v20 project migrated to v21 moves retired invalid drafts to trash and proc
   await page.getByRole("tab", { name: "分镜" }).click();
   await expect(page.getByRole("tab", { name: "分镜" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("navigation", { name: "分镜列表" })).toBeVisible();
+  await health.assertClean();
+});
+
+test("workbench home renders before full workspace, and in-app switch keeps episode draft editable and saves to target episode", async ({ page, request }) => {
+  const health = watchProtocolHealth(page);
+
+  const project = "live-home-overview-and-switch";
+  const ep1Source = "第一集原文：雨落长街，石板映灯。";
+  const ep2Source = "第二集原文：风过茶楼，铜铃轻响。";
+  const ep2Updated = "第二集切集后编辑的新草稿：风过茶楼，铜铃轻响。";
+  await post(request, `${API}/projects`, {
+    name: project,
+    title: "首页预加载与切集回归",
+    content_mode: "narration",
+    generation_mode: "storyboard",
+  });
+  await post(request, `${API}/projects/${project}/episodes`, { title: "第一集", source_text: ep1Source });
+  await post(request, `${API}/projects/${project}/episodes`, { title: "第二集", source_text: ep2Source });
+  await put(request, `${API}/projects/${project}/episodes/1/script-review/content`, {
+    segments: [
+      {
+        segment_id: "E1S01",
+        novel_text: ep1Source,
+        duration_seconds: 4,
+        segment_break: false,
+        characters_in_segment: [],
+        scenes: [],
+        props: [],
+      },
+    ],
+    new_assets: [],
+  });
+  await put(request, `${API}/projects/${project}/episodes/2/script-review/content`, {
+    segments: [
+      {
+        segment_id: "E2S01",
+        novel_text: "旧草稿文字",
+        duration_seconds: 4,
+        segment_break: false,
+        characters_in_segment: [],
+        scenes: [],
+        props: [],
+      },
+    ],
+    new_assets: [],
+  });
+
+  const isFullWorkspaceRequest = (url: URL) =>
+    url.pathname === `${API}/projects/${project}/workspace` && url.search === "";
+  let releaseHomeFull!: () => void;
+  const homeFullHeld = new Promise<void>((resolve) => { releaseHomeFull = resolve; });
+  const fullHomeTitle = "首页预加载与切集回归 · 全量到达";
+  await page.route(isFullWorkspaceRequest, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json() as { project: { title: string } };
+    body.project.title = fullHomeTitle;
+    await homeFullHeld;
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
+
+  const fullHomeHeading = page.getByRole("heading", { level: 1, name: fullHomeTitle, exact: true });
+  const synopsis = page.getByRole("textbox", { name: "梗概" });
+  const typedSynopsis = "冷开工作台首页在全量返回前输入的梗概";
+  try {
+    await page.goto(`/app/projects/${project}`, { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { level: 1, name: "首页预加载与切集回归", exact: true })).toBeVisible();
+    await expect(page.getByText("资产图")).toBeVisible();
+    await synopsis.fill(typedSynopsis);
+    await expect(fullHomeHeading).toHaveCount(0);
+  } finally {
+    releaseHomeFull();
+  }
+  await expect(fullHomeHeading).toBeVisible();
+  await expect(synopsis).toHaveValue(typedSynopsis);
+
+  const saveOverview = page.waitForResponse(
+    (reply) => reply.request().method() === "PATCH" && new URL(reply.url()).pathname === `${API}/projects/${project}/overview`,
+  );
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  expect((await saveOverview).ok()).toBe(true);
+
+  await page.goto("about:blank");
+
+  let releaseSwitchFull!: () => void;
+  const switchFullHeld = new Promise<void>((resolve) => { releaseSwitchFull = resolve; });
+  const fullEp2Title = "第二集 · 全量到达";
+  await page.route(isFullWorkspaceRequest, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json() as { project: { episodes: { title: string }[] } };
+    body.project.episodes[1].title = fullEp2Title;
+    await switchFullHeld;
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
+
+  const fullEp2Heading = page.getByRole("heading", { name: fullEp2Title, exact: true });
+  const novelEditor = page.getByRole("textbox", { name: "小说原文" });
+  try {
+    await page.goto(`/app/projects/${project}`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: /^2\s+第二集/ }).click();
+    await expect(novelEditor).toBeVisible();
+    await novelEditor.fill(ep2Updated);
+    await expect(fullEp2Heading).toHaveCount(0);
+  } finally {
+    releaseSwitchFull();
+  }
+  await expect(fullEp2Heading).toBeVisible();
+  await expect(novelEditor).toHaveValue(ep2Updated);
+
+  const saveEp2 = page.waitForResponse(
+    (reply) =>
+      reply.request().method() === "PUT" &&
+      new URL(reply.url()).pathname === `${API}/projects/${project}/episodes/2/script-review/content`,
+  );
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  expect((await saveEp2).ok()).toBe(true);
+
+  const ep1Review = await request.get(`${API}/projects/${project}/episodes/1/script-review`);
+  const ep2Review = await request.get(`${API}/projects/${project}/episodes/2/script-review`);
+  await expect(ep1Review).toBeOK();
+  await expect(ep2Review).toBeOK();
+  expect((await ep1Review.json() as { content: { segments: { novel_text: string }[] } }).content.segments[0].novel_text).toBe(ep1Source);
+  expect((await ep2Review.json() as { content: { segments: { novel_text: string }[] } }).content.segments[0].novel_text).toBe(ep2Updated);
   await health.assertClean();
 });

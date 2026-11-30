@@ -6,9 +6,13 @@ Single-file fakes stay in their respective test modules.
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import functools
+import importlib
 import itertools
 import json
+import os
 import tempfile
 import threading
 from collections.abc import AsyncIterator, Callable, Generator, Mapping, Sequence
@@ -20,6 +24,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import portalocker
 
 if TYPE_CHECKING:
+    import pytest
+
     from lib.artifacts.version_manager import PaidVersionCommit
     from lib.generation.media_generator import MediaGenerator
 
@@ -31,6 +37,10 @@ _STREAM_EOF = object()
 #: ``lib.custom_provider.comfyui.artifacts.container_matches``），裸占位字节会被判容器不符。
 MP4_BYTES = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00mp4-bytes"
 PNG_BYTES = b"\x89PNG\r\n\x1a\npng-bytes"
+
+
+def intercept_file_replace(monkeypatch: pytest.MonkeyPatch, replacement: Callable[..., None]) -> None:
+    monkeypatch.setattr(os, "replace", replacement)
 
 
 @contextmanager
@@ -668,7 +678,7 @@ class FakeConfigResolver:
         generation_type_errors: Mapping[str, BaseException] | None = None,
         error: BaseException | None = None,
         generate_audio_error: BaseException | None = None,
-        image_backend: tuple[str, str] = ("fake", "fake-image"),
+        image_backend: tuple[str, str] = ("gemini-aistudio", "gemini-3-pro-image"),
         image_backend_error: BaseException | None = None,
         reference_payload_limits: tuple[int, int] | None = None,
         image_resolution: str = "1080p",
@@ -893,6 +903,22 @@ def captured_ark_clients(module: str, client: Any = None) -> Generator[list[dict
 
 
 @contextmanager
+def captured_grok_clients(module: str, client: Any = None) -> Generator[list[dict[str, Any]]]:
+    """create_grok_client 的记录器：收下建客户端的参数，回给定（或空）客户端替身。"""
+    from unittest.mock import MagicMock
+
+    created: list[dict[str, Any]] = []
+    instance = MagicMock() if client is None else client
+
+    def _create(**kwargs: Any) -> Any:
+        created.append(kwargs)
+        return instance
+
+    with patch(f"{module}.create_grok_client", _create):
+        yield created
+
+
+@contextmanager
 def captured_openai_clients(client: Any = None) -> Generator[list[dict[str, Any]]]:
     """AsyncOpenAI 构造的记录器：收下建客户端的参数，回给定（或空）客户端替身。
 
@@ -1089,44 +1115,54 @@ def observe_file_lock_contention(monkeypatch) -> asyncio.Event:
     return contended
 
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+@functools.cache
+def _project_manager_consumers() -> tuple[tuple[str, str], ...]:
+    """发现 ``lib/`` 与 ``server/`` 中所有在顶层导入 ``get_project_manager`` 的模块与绑定名。"""
+    consumers: list[tuple[str, str]] = []
+    for root in ("lib", "server"):
+        for path in sorted((_REPO_ROOT / root).rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            if "get_project_manager" not in text:
+                continue
+            tree = ast.parse(text, filename=str(path))
+            parts = path.relative_to(_REPO_ROOT).with_suffix("").parts
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            module_name = ".".join(parts)
+            if module_name == "lib.project.project_manager":
+                continue
+            for node in tree.body:
+                if not isinstance(node, ast.ImportFrom):
+                    continue
+                consumers.extend(
+                    (module_name, alias.asname or alias.name)
+                    for alias in node.names
+                    if alias.name == "get_project_manager"
+                )
+    return tuple(consumers)
+
+
 def use_project_manager(monkeypatch, pm: Any) -> None:
     """让读 ``get_project_manager()`` 的项目入口、路由与任务执行模块都拿到 *pm*。
 
     生产里这些模块共用同一个进程级单例；用例按同一形状把替身装到所有调用方，而不是只换被测
     模块那一处。真实 ``ProjectManager`` 与只实现用到方法的替身都可以传。
+
+    替换 ``lib.project.project_manager`` 前先预导入并替换 ``lib/`` 与 ``server/`` 中全部顶层
+    导入方，最后再替换源模块，避免任何未导入模块在替换窗口内首次导入时把替身永久写入原值。
     """
-    for_pm = lambda: pm  # noqa: E731 -- 同一个工厂装到下列每个调用方
-    monkeypatch.setattr("lib.asset_library.ingest.get_project_manager", for_pm)
-    monkeypatch.setattr("lib.project.project_manager.get_project_manager", for_pm)
-    monkeypatch.setattr("lib.video_runtime.text.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.project.model_references.get_project_manager", for_pm)
-    monkeypatch.setattr("lib.generation.asset_admission.get_project_manager", for_pm)
-    monkeypatch.setattr("lib.project.project_migration_guard.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.asset_sheets.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.assets.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.characters.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.derivative_uploads.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.file_view.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.files.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.generate.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.grids.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.object_storage.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.products.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.projects.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.provider_asset_links.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.project_migration.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.project_trash.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.reference_videos.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.shot_uploads.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.versions.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.currency.upload_finalize.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.grid.grid_split.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.project.end_frame.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.project.provider_asset_import.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.tasks.generation_context.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.tasks.generation_tasks.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.tasks.image_edit_tasks.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.tasks.reference_video_tasks.get_project_manager", for_pm)
+
+    def _for_pm() -> Any:
+        return pm
+
+    consumers = [(importlib.import_module(name), attr) for name, attr in _project_manager_consumers()]
+    source = importlib.import_module("lib.project.project_manager")
+    for module, attr in consumers:
+        monkeypatch.setattr(module, attr, _for_pm)
+    monkeypatch.setattr(source, "get_project_manager", _for_pm)
 
 
 def use_generation_context(monkeypatch, resolve: Callable[..., Any]) -> None:
@@ -1199,12 +1235,27 @@ def use_system_config_router_sessions(monkeypatch, factory) -> None:
     monkeypatch.setattr("server.routers.system_config.async_session_factory", factory)
 
 
-def use_object_storage_sdk(monkeypatch, factory: Callable[..., Any]) -> None:
-    """对象存储的网络边界：``create_sdk_client`` 改调 *factory*（收 ``ObjectStorageConfig``，返回 TOS SDK 客户端替身）。
+def use_generation_worker_sessions(monkeypatch, factory) -> None:
+    """生成 worker 经 *factory* 开数据库会话：它在模块顶部绑定了 ``async_session_factory``。"""
+    monkeypatch.setattr("lib.generation.generation_worker.async_session_factory", factory)
 
-    TOS SDK 基于 requests，不经 httpx，respx 拦不到；所有对象存取都经这一处构造客户端。
+
+def use_object_storage_sdk(monkeypatch, factory: Callable[..., Any]) -> None:
+    """对象存储的网络边界：``create_sdk_client`` 改调 *factory*（收 ``ObjectStorageConfig``，返回 S3 SDK 客户端替身）。
+
+    boto3 / botocore 基于 urllib3，不经 httpx，respx 拦不到；所有对象存取都经这一处构造客户端。
     """
     monkeypatch.setattr("lib.object_storage.client.create_sdk_client", factory)
+
+
+def s3_client_error(status: int, code: str, message: str = "failed", operation: str = "S3Operation") -> Any:
+    """构造与 botocore 一致的 ``ClientError``，供各对象存储测试复用。"""
+    from botocore.exceptions import ClientError
+
+    return ClientError(
+        {"Error": {"Code": code, "Message": message}, "ResponseMetadata": {"HTTPStatusCode": status}},
+        operation,
+    )
 
 
 def use_sdk_client(monkeypatch, factory: Callable[..., Any]) -> None:
@@ -1275,6 +1326,13 @@ def use_video_read_bucket(monkeypatch, handler: Callable[..., Any]) -> None:
     from lib.video_runtime.resolution import VideoRuntime
 
     monkeypatch.setattr(VideoRuntime, "read_bucket", handler)
+
+
+def use_image_read_bucket(monkeypatch, handler: Callable[..., Any]) -> None:
+    """将 ``ImageRuntime.read_bucket`` 替换为 *handler*。"""
+    from lib.video_runtime.image_resolution import ImageRuntime
+
+    monkeypatch.setattr(ImageRuntime, "read_bucket", handler)
 
 
 def use_image_read_identity(monkeypatch, handler: Callable[..., Any]) -> None:

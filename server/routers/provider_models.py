@@ -27,10 +27,12 @@ from arcreel_catalog_core import (
     CatalogEntry,
     ImageFacts,
     MediaType,
+    PriceTable,
     TextFacts,
     VideoFacts,
     dump_entry,
 )
+from lib.backends.backend_assembly.specs import builtin_endpoint_supports_image_url
 from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS, builtin_model_endpoint
 from lib.billing.multipliers import get_provider_multiplier
 from lib.catalog import builtin_discovery, builtin_models
@@ -271,6 +273,7 @@ class EndpointOption(BaseModel):
     key: str
     display_name_key: str
     display_name: str | None = None
+    image_url_input_supported: bool = False
 
 
 class ProviderModelDetail(BaseModel):
@@ -281,6 +284,8 @@ class ProviderModelDetail(BaseModel):
     - ``entry``：对应到的条目；对应不上时为 ``null``，调用费用记为未定价。
     - ``entry_binding``：用户指定的条目绑定（「模型厂商/官方模型名」）；没有绑定、按名字对应时为 ``null``。官方收录的
       模型没有绑定。
+    - ``image_input_mode``：图片传入方式本地偏好（``"default"`` 跟随端点默认，``"url"`` 通过外部图片 URL 传入）；
+      仅当 ``image_url_input_supported`` 为真时允许切换。
     - 自定义供应商的模型另有 ``endpoint``、``resolution``、``path_overrides`` 与 ``requests``（调用端点可覆盖路径的
       请求）；内置供应商为空。
     - 内置供应商下用户添加的模型另有 ``endpoint``（挂接的内置调用端点）与 ``endpoint_options``（这个供应商在该媒体类型下
@@ -298,6 +303,8 @@ class ProviderModelDetail(BaseModel):
     path_overrides: dict[str, str] | None = None
     requests: list[EndpointRequestDescriptor] = []
     endpoint_options: list[EndpointOption] = []
+    image_input_mode: Literal["default", "url"] = "default"
+    image_url_input_supported: bool = False
 
 
 class EntryUpdate(BaseModel):
@@ -336,6 +343,7 @@ class ProviderModelSettingsUpdate(BaseModel):
     entry: EntryUpdate | None = None
     entry_binding: str | None = None
     new_entry: NewEntryBody | None = None
+    image_input_mode: Literal["default", "url"] | None = None
 
 
 class ProjectReference(BaseModel):
@@ -380,13 +388,18 @@ async def reload_user_added_models(session: AsyncSession) -> None:
     )
 
 
-def _flags(entry: CatalogEntry | None, multiplier: float, state: Lifecycle) -> list[ModelFlag]:
+def _flags(
+    entry: CatalogEntry | None,
+    *,
+    priced: bool,
+    multiplier: float,
+    state: Lifecycle,
+) -> list[ModelFlag]:
     flags: list[ModelFlag] = []
     if state.status == "discontinued":
         flags.append("discontinued")
     elif state.status == "retiring":
         flags.append("retiring")
-    priced = entry is not None and entry.price is not None and entry.price.is_priceable
     if not priced and multiplier != 0:
         flags.append("unpriced")
     if entry is not None and catalog.entry_source(entry.key) == "modified":
@@ -398,8 +411,8 @@ def _lifecycle(state: Lifecycle) -> LifecycleResponse:
     return LifecycleResponse(status=state.status, shutdown_date=state.shutdown_date, successor=state.successor)
 
 
-def _price(entry: CatalogEntry | None) -> PriceSummaryResponse | None:
-    summary = summarize_price(entry.price, entry.media_type) if entry is not None else None
+def _price(price: PriceTable | None, media_type: MediaType) -> PriceSummaryResponse | None:
+    summary = summarize_price(price, media_type)
     if summary is None:
         return None
     return PriceSummaryResponse(
@@ -419,16 +432,23 @@ def _builtin_item(item: builtin_models.BuiltinModelItem, provider_multiplier: fl
 def _builtin_view_item(
     view: catalog.ProviderModelView, provider_multiplier: float, *, enabled: bool, is_default: bool
 ) -> ProviderModelItem:
+    media_type = cast("MediaType", view.model.media_type)
+    price = _price(view.price, media_type)
     return ProviderModelItem(
         model_id=view.model_id,
         api_model_name=view.api_model_name,
         display_name=view.entry.display_name if view.entry is not None else None,
-        media_type=cast("MediaType", view.model.media_type),
+        media_type=media_type,
         enabled=enabled,
         is_default=is_default,
         official=view.official,
-        flags=_flags(view.entry, provider_multiplier * view.multiplier, view.lifecycle),
-        price=_price(view.entry),
+        flags=_flags(
+            view.entry,
+            priced=price is not None,
+            multiplier=provider_multiplier * view.multiplier,
+            state=view.lifecycle,
+        ),
+        price=price,
         lifecycle=_lifecycle(view.lifecycle),
         min_app_version=view.min_app_version,
         min_app_version_satisfied=view.min_app_version_satisfied,
@@ -456,6 +476,7 @@ def _custom_item(row: CustomProviderModel, media_type: MediaType, provider_multi
     )
     display_name = row.display_name.strip() if row.display_name and row.display_name.strip() != row.model_id else None
     state = entry_lifecycle(entry)
+    price = _price(entry.price if entry is not None else None, media_type)
     return ProviderModelItem(
         model_id=row.model_id,
         api_model_name=row.model_id,
@@ -464,8 +485,8 @@ def _custom_item(row: CustomProviderModel, media_type: MediaType, provider_multi
         enabled=row.is_enabled,
         is_default=row.is_enabled and row.is_default and not state.discontinued,
         official=False,
-        flags=_flags(entry, provider_multiplier * row.multiplier, state),
-        price=_price(entry),
+        flags=_flags(entry, priced=price is not None, multiplier=provider_multiplier * row.multiplier, state=state),
+        price=price,
         lifecycle=_lifecycle(state),
         endpoint=row.endpoint,
     )
@@ -857,6 +878,10 @@ async def _builtin_detail(
         overrides=view.capability_overrides,
     )
     media_type = view.model.media_type
+    resolved_endpoint = _user_added_endpoint(provider_id, media_type, model_id)
+    image_url_supported = resolved_endpoint is not None and builtin_endpoint_supports_image_url(
+        provider_id, media_type, resolved_endpoint
+    )
     return ProviderModelDetail(
         model=_builtin_item(item, provider_multiplier),
         multiplier=None if view.official else view.multiplier,
@@ -864,12 +889,17 @@ async def _builtin_detail(
         entry=await _entry_info(session, view.entry, provider_id),
         entry_binding=await _builtin_binding(session, provider_id, model_id, official=view.official),
         capabilities=_capabilities_response(capabilities, media_type),
-        endpoint=None if view.official else _user_added_endpoint(provider_id, media_type, model_id),
+        endpoint=None if view.official else resolved_endpoint,
         endpoint_options=(
             []
             if view.official
-            else [_endpoint_option(e) for e in builtin_models.endpoint_options(provider_id, media_type)]
+            else [
+                _endpoint_option(provider_id, media_type, e)
+                for e in builtin_models.endpoint_options(provider_id, media_type)
+            ]
         ),
+        image_input_mode="url" if (item.image_input_mode == "url" and image_url_supported) else "default",
+        image_url_input_supported=image_url_supported,
     )
 
 
@@ -880,12 +910,22 @@ def _user_added_endpoint(provider_id: str, media_type: str, model_id: str) -> st
         return None
 
 
-def _endpoint_option(endpoint: str) -> EndpointOption:
+def _endpoint_option(provider_id: str, media_type: str, endpoint: str) -> EndpointOption:
     """内置调用端点的界面名：与自定义供应商共用的端点取端点注册表的文案，只属于内置供应商的端点按端点名取 i18n key。"""
+    supported = builtin_endpoint_supports_image_url(provider_id, media_type, endpoint)
     if endpoint in PROVIDER_ONLY_ENDPOINTS:
-        return EndpointOption(key=endpoint, display_name_key=f"endpoint_{endpoint.replace('-', '_')}_display")
+        return EndpointOption(
+            key=endpoint,
+            display_name_key=f"endpoint_{endpoint.replace('-', '_')}_display",
+            image_url_input_supported=supported,
+        )
     spec = get_endpoint_spec(endpoint)
-    return EndpointOption(key=endpoint, display_name_key=spec.display_name_key, display_name=spec.display_name)
+    return EndpointOption(
+        key=endpoint,
+        display_name_key=spec.display_name_key,
+        display_name=spec.display_name,
+        image_url_input_supported=supported,
+    )
 
 
 async def _custom_detail(
@@ -907,6 +947,8 @@ async def _custom_detail(
         resolution=settings.resolution,
         path_overrides=settings.path_overrides,
         requests=settings.requests,
+        image_input_mode=settings.image_input_mode,
+        image_url_input_supported=settings.image_url_input_supported,
     )
 
 
@@ -926,7 +968,17 @@ async def get_provider_model(
 
 
 _BUILTIN_SETTING_FIELDS = frozenset(
-    {"enabled", "model_id", "endpoint", "multiplier", "capability_overrides", "entry", "entry_binding", "new_entry"}
+    {
+        "enabled",
+        "model_id",
+        "endpoint",
+        "multiplier",
+        "capability_overrides",
+        "entry",
+        "entry_binding",
+        "new_entry",
+        "image_input_mode",
+    }
 )
 
 
@@ -1022,11 +1074,16 @@ async def _save_builtin_settings(
             detail=_t("provider_model_setting_not_applicable", model=model_id, setting=unsupported[0]),
         )
     kwargs: dict[str, Any] = {}
-    if "capability_overrides" in fields or body.endpoint is not None:
-        item = next(
+    need_item = "capability_overrides" in fields or body.endpoint is not None or "image_input_mode" in fields
+    item = (
+        next(
             (i for i in await builtin_models.list_builtin_models(session, provider_id) if i.view.model_id == model_id),
             None,
         )
+        if need_item
+        else None
+    )
+    if "capability_overrides" in fields or body.endpoint is not None:
         if item is not None and not item.view.official:
             media = item.view.model.media_type
             endpoint = _endpoint_in_options(provider_id, media, body.endpoint)
@@ -1058,6 +1115,16 @@ async def _save_builtin_settings(
                     raise HTTPException(status_code=422, detail=_t(exc.code, **exc.params)) from exc
         elif "capability_overrides" in fields:
             kwargs["capability_overrides"] = body.capability_overrides
+    if item is not None and ("image_input_mode" in fields or body.endpoint is not None):
+        media = item.view.model.media_type
+        target_endpoint = _endpoint_in_options(provider_id, media, body.endpoint) or _user_added_endpoint(
+            provider_id, media, model_id
+        )
+        kwargs["image_url_supported"] = target_endpoint is not None and builtin_endpoint_supports_image_url(
+            provider_id, media, target_endpoint
+        )
+    if "image_input_mode" in fields:
+        kwargs["image_input_mode"] = body.image_input_mode
     if binding is not None:
         kwargs["entry_binding"] = binding.ref
     try:

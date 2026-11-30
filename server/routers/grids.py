@@ -42,7 +42,11 @@ from lib.script.grid.prompt_builder import pending_grid_prompt_ids
 from lib.script.storyboard_sequence import get_storyboard_items, group_scenes_by_segment_break
 from server.auth import CurrentUser
 from server.i18n import Translator
-from server.services.admission.image_references import check_grid_image_limit, reference_image_limit
+from server.services.admission.image_references import (
+    check_grid_image_limit,
+    reference_image_limit,
+    require_i2i_external_image_supply_if_needed,
+)
 from server.services.admission.reference_admission import require_admitted_storyboard_references
 from server.services.currency.upload_finalize import (
     UPLOAD_VERSION_SOURCE,
@@ -379,9 +383,12 @@ async def regenerate_grid(project_name: str, grid_id: str, user: CurrentUser):
         _require_grid_prompts_written(members, id_field)
         image_limit = await reference_image_limit(project_name, project, project_path)
         try:
-            await asyncio.to_thread(check_grid_image_limit, project, script, project_path, grid.scene_ids, image_limit)
+            ref_count = await asyncio.to_thread(
+                check_grid_image_limit, project, script, project_path, grid.scene_ids, image_limit
+            )
         except ImageCapabilityError as exc:
             raise BadRequestError(exc.code, **exc.params) from exc
+        await require_i2i_external_image_supply_if_needed(project, has_references=ref_count > 0)
 
         aspect_ratio = grid.video_aspect_ratio or video_aspect_ratio_of(project)
         grid_aspect_ratio = grid_aspect_ratio_for(grid.rows, grid.cols, aspect_ratio)

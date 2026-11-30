@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, ClassVar
 from uuid import uuid4
 
 import httpx
@@ -29,6 +29,7 @@ from arcreel_market_core.comfyui.bindings import targets_of
 from arcreel_market_core.video_backend_contract import ProviderResponseStage
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.backend_runtime import notify_provider_response_to, read_reference_images
+from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.image_backends.base import (
     ImageCapability,
     ImageCapabilityError,
@@ -48,13 +49,15 @@ MEDIA_TYPE = "image"
 IMAGE_POLL_TIMEOUT_SECONDS = 1800
 
 
-class ComfyuiImageBackend:
-    """把一份 ComfyUI 端点定义跑成一张图。
+class ComfyuiImageBackend(UrlImageInputMixin):
+    """把一份 ComfyUI 端点定义跑成一张图（本地节点上传图片字节，不支持外部图片 URL）。
 
     实现 ``lib.backends.image_backends.base.ImageBackend`` 协议。一次生成的四段与视频通道同构：上传参考图
     换回服务端认的引用名 → 在底稿深拷贝上构造实发 workflow → ``POST /prompt`` 拿 ``prompt_id`` →
     轮询 ``/history`` 到终态后按 ``output`` 绑定取产物下载入库。
     """
+
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(
         self,

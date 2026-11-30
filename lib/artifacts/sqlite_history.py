@@ -8,18 +8,42 @@ import sqlite3
 import tempfile
 import threading
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from copy import deepcopy
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from lib.infra.content_digest import CONTENT_DIGEST_RE
 from lib.infra.project_write_journal import HISTORY_DB_RELATIVE_PATH
+from lib.material.storage import (
+    MediaLocator,
+    ObjectLocator,
+    new_content_version_id,
+    normalize_media_extension,
+    normalize_project_media_path,
+)
 from lib.project.asset_types import normalize_asset_name
+from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE, resource_of_path, resource_relative_path
+from lib.script.item_ids import ITEM_ID_LETTERS, item_id_number
 
 type Identity = tuple[str, str]
 type History = dict[str, dict[str, Any]]
 
 _rollback_local = threading.local()
+_RESERVED_MEDIA_ROOTS = frozenset({"versions", ".trash"})
+_RESERVED_MEDIA_FILES = frozenset({"project.json", "artifact_manifest.json", ".project.json.lock"})
+
+_MEDIA_LOCATOR_DDL: tuple[str, ...] = (
+    "CREATE TABLE IF NOT EXISTS undo_media_locator("
+    "path TEXT PRIMARY KEY, content_id TEXT, digest TEXT, extension TEXT, storage TEXT, updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS media_locator ("
+    "path TEXT PRIMARY KEY, content_id TEXT NOT NULL, digest TEXT NOT NULL, "
+    "extension TEXT NOT NULL, storage TEXT, updated_at TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS media_locator_by_content ON media_locator(content_id)",
+    "CREATE INDEX IF NOT EXISTS media_locator_remote ON media_locator(path) WHERE storage IS NOT NULL",
+)
 
 _SCHEMA = """
 CREATE TABLE history_bucket(kind TEXT PRIMARY KEY);
@@ -29,6 +53,9 @@ CREATE TABLE staged_file(path TEXT PRIMARY KEY);
 CREATE TABLE undo_file(path TEXT PRIMARY KEY, backup TEXT);
 CREATE TABLE undo_resource(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, normalized TEXT, attributes TEXT);
 CREATE TABLE undo_version(resource INTEGER,number INTEGER,position INTEGER,payload TEXT,PRIMARY KEY(resource,number));
+CREATE TABLE undo_media_locator(
+    path TEXT PRIMARY KEY, content_id TEXT, digest TEXT, extension TEXT, storage TEXT, updated_at TEXT
+);
 CREATE TABLE resource (
     id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, normalized TEXT NOT NULL,
     attributes TEXT NOT NULL, current_version GENERATED ALWAYS AS (json_extract(attributes,'$.current_version')), UNIQUE(kind, name)
@@ -45,7 +72,97 @@ CREATE INDEX by_file ON version_record(file);
 CREATE INDEX by_content ON version_record(content_id);
 CREATE INDEX remote_records ON version_record(resource,position) WHERE json_type(payload,'$.storage')='object';
 CREATE INDEX by_position ON version_record(resource, position);
+CREATE TABLE media_locator (
+    path TEXT PRIMARY KEY,
+    content_id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    extension TEXT NOT NULL,
+    storage TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX media_locator_by_content ON media_locator(content_id);
+CREATE INDEX media_locator_remote ON media_locator(path) WHERE storage IS NOT NULL;
 """
+
+
+def _has_table(db: sqlite3.Connection, name: str) -> bool:
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def ensure_media_locator_tables(db: sqlite3.Connection) -> bool:
+    """在当前事务内幂等补建 ``media_locator`` 与 ``undo_media_locator`` 表及索引。
+
+    不使用 ``executescript``，避免隐式提交外层 ``BEGIN IMMEDIATE`` 事务。
+    """
+    if _has_table(db, "media_locator") and _has_table(db, "undo_media_locator"):
+        return False
+    for statement in _MEDIA_LOCATOR_DDL:
+        db.execute(statement)
+    return True
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _normalize_digest(digest: str) -> str:
+    normalized = digest.strip().lower()
+    if not CONTENT_DIGEST_RE.fullmatch(normalized):
+        raise ValueError(f"invalid sha256 digest: {digest!r}")
+    return normalized
+
+
+def _row_to_media_locator(row: tuple[Any, ...]) -> MediaLocator:
+    path, content_id, digest, extension, storage_json, updated_at = row
+    stored = ObjectLocator.from_record(json.loads(storage_json)) if isinstance(storage_json, str) else None
+    return MediaLocator(
+        path=path,
+        content_id=content_id,
+        digest=digest,
+        extension=extension,
+        stored=stored,
+        updated_at=updated_at,
+    )
+
+
+def _assert_unversioned_media_path(db: sqlite3.Connection, relative_path: str) -> str:
+    normalized = normalize_project_media_path(relative_path)
+    first_segment = normalized.split("/", 1)[0]
+    if first_segment in _RESERVED_MEDIA_ROOTS or normalized in _RESERVED_MEDIA_FILES:
+        raise ValueError(f"reserved path cannot be stored in media_locator: {normalized}")
+    if db.execute("SELECT 1 FROM version_record WHERE file=? LIMIT 1", (normalized,)).fetchone() is not None:
+        raise ValueError(f"path is managed by version history: {normalized}")
+    matched = resource_of_path(normalized)
+    if matched is not None:
+        kind, name = matched
+        if kind != END_FRAME_RESOURCE_TYPE:
+            raise ValueError(f"versioned resource path cannot be stored in media_locator: {normalized}")
+        if (
+            db.execute(
+                "SELECT 1 FROM resource r JOIN version_record v ON v.resource=r.id WHERE r.kind=? AND r.name=? LIMIT 1",
+                (kind, name),
+            ).fetchone()
+            is not None
+        ):
+            raise ValueError(f"path is managed by version history: {normalized}")
+    return normalized
+
+
+def _assert_version_not_in_media_locator(
+    db: sqlite3.Connection, key: Identity, records: Iterable[Mapping[str, Any]]
+) -> None:
+    if not _has_table(db, "media_locator"):
+        return
+    candidates: set[str] = set()
+    with suppress(ValueError):
+        candidates.add(resource_relative_path(key[0], key[1]))
+    for record in records:
+        file_rel = record.get("file")
+        if isinstance(file_rel, str) and file_rel:
+            candidates.add(file_rel)
+    for candidate in candidates:
+        if db.execute("SELECT 1 FROM media_locator WHERE path=? LIMIT 1", (candidate,)).fetchone() is not None:
+            raise ValueError(f"path is managed by media_locator: {candidate}")
 
 
 class ResourceBatch(dict):
@@ -56,7 +173,16 @@ class ResourceBatch(dict):
         self.original = deepcopy(data)
 
 
-def _rollback_stacks() -> dict[Path, list[dict[Identity, dict[str, Any] | None]]]:
+@dataclass
+class _RollbackFrame:
+    resources: dict[Identity, dict[str, Any] | None] = field(default_factory=dict)
+    media_locators: dict[str, MediaLocator | None] = field(default_factory=dict)
+
+    def has_changes(self) -> bool:
+        return bool(self.resources or self.media_locators)
+
+
+def _rollback_stacks() -> dict[Path, list[_RollbackFrame]]:
     stacks = getattr(_rollback_local, "stacks", None)
     if stacks is None:
         stacks = {}
@@ -105,7 +231,25 @@ class SQLiteHistory:
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE")
+            ensure_media_locator_tables(db)
             yield db
+
+    def upgrade_schema(self) -> bool:
+        """幂等补齐既有项目 SQLite 元数据库的新表（如 ``media_locator``），返回是否实际执行了建表。"""
+        if not self.is_enabled():
+            return False
+        self._check_symlinks()
+        from lib.artifacts.formal_write import project_metadata_lock
+
+        with (
+            project_metadata_lock(self.project),
+            closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True, timeout=30.0)) as db,
+            db,
+        ):
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("BEGIN IMMEDIATE")
+            return ensure_media_locator_tables(db)
 
     @contextmanager
     def rollback_scope(self) -> Generator[None]:
@@ -117,7 +261,7 @@ class SQLiteHistory:
         stacks = _rollback_stacks()
         root_key = self._root_key()
         stack = stacks.setdefault(root_key, [])
-        frame: dict[Identity, dict[str, Any] | None] = {}
+        frame = _RollbackFrame()
         stack.append(frame)
         try:
             yield
@@ -125,7 +269,7 @@ class SQLiteHistory:
             stack.pop()
             if not stack:
                 stacks.pop(root_key, None)
-            if frame:
+            if frame.has_changes():
                 self._restore_scope(frame)
             raise
         else:
@@ -138,21 +282,63 @@ class SQLiteHistory:
         if not stack:
             return
         for key in keys:
-            missing = [frame for frame in stack if key not in frame]
+            missing = [frame for frame in stack if key not in frame.resources]
             if not missing:
                 continue
             snapshot = self._fetch_resource(db, key)
             for frame in missing:
-                frame[key] = deepcopy(snapshot)
+                frame.resources[key] = deepcopy(snapshot)
 
-    def _restore_scope(self, frame: Mapping[Identity, dict[str, Any] | None]) -> None:
+    def _capture_media_for_scopes(self, db: sqlite3.Connection, paths: Iterable[str]) -> None:
+        stack = _rollback_stacks().get(self._root_key())
+        if not stack:
+            return
+        for path in paths:
+            missing = [frame for frame in stack if path not in frame.media_locators]
+            if not missing:
+                continue
+            snapshot = self._fetch_media_locator(db, path)
+            for frame in missing:
+                frame.media_locators[path] = snapshot
+
+    def _restore_scope(self, frame: _RollbackFrame) -> None:
         with self.connection() as db:
             self._journal_changes(db)
             db.execute("UPDATE history_state SET revision=randomblob(16)")
-            for key, before in frame.items():
+            for key, before in frame.resources.items():
                 current = self._fetch_resource(db, key)
                 if current != before:
                     self._update(db, key, current, before)
+            for path, before in frame.media_locators.items():
+                current = self._fetch_media_locator(db, path)
+                if current != before:
+                    self._write_media_locator_row(db, path, before)
+
+    @staticmethod
+    def _fetch_media_locator(db: sqlite3.Connection, path: str) -> MediaLocator | None:
+        if not _has_table(db, "media_locator"):
+            return None
+        row = db.execute(
+            "SELECT path,content_id,digest,extension,storage,updated_at FROM media_locator WHERE path=?",
+            (path,),
+        ).fetchone()
+        return _row_to_media_locator(row) if row is not None else None
+
+    @staticmethod
+    def _write_media_locator_row(db: sqlite3.Connection, path: str, locator: MediaLocator | None) -> None:
+        if locator is None:
+            db.execute("DELETE FROM media_locator WHERE path=?", (path,))
+            return
+        storage_json = json.dumps(locator.stored.to_record()) if locator.stored is not None else None
+        updated_at = locator.updated_at or _utc_now_iso()
+        db.execute(
+            "INSERT INTO media_locator(path,content_id,digest,extension,storage,updated_at) "
+            "VALUES (?,?,?,?,?,?) "
+            "ON CONFLICT(path) DO UPDATE SET "
+            "content_id=excluded.content_id, digest=excluded.digest, extension=excluded.extension, "
+            "storage=excluded.storage, updated_at=excluded.updated_at",
+            (locator.path, locator.content_id, locator.digest, locator.extension, storage_json, updated_at),
+        )
 
     @staticmethod
     def read_exchange(path: Path) -> History:
@@ -282,6 +468,19 @@ class SQLiteHistory:
             else:
                 yield from db.execute("SELECT kind,name FROM resource WHERE kind=? ORDER BY id", (kind,))
 
+    def episode_resource_names(self, episode: int, kinds: Iterable[str]) -> Iterator[str]:
+        letters = "".join(sorted(set(ITEM_ID_LETTERS.values())))
+        direct = f"E{episode}[{letters}]*"
+        padded = f"E0*{episode}[{letters}]*"
+        with self._read_connection() as db:
+            for kind in kinds:
+                for (name,) in db.execute(
+                    "SELECT name FROM resource WHERE kind=? AND (name GLOB ? OR name GLOB ?)",
+                    (kind, direct, padded),
+                ):
+                    if item_id_number(name, episode) is not None:
+                        yield name
+
     def equivalent_keys(self, kind: str, *names: str) -> Iterator[Identity]:
         with self._read_connection() as db:
             for name in dict.fromkeys(map(normalize_asset_name, names)):
@@ -333,6 +532,24 @@ class SQLiteHistory:
                 data.setdefault(kind, {})[name] = attrs
         return ResourceBatch(data)
 
+    def selected_equivalents(self, keys: Iterable[Identity]) -> dict[Identity, History]:
+        wanted = {(kind, normalize_asset_name(name)) for kind, name in keys}
+        result: dict[Identity, History] = {key: {} for key in wanted}
+        with self._read_connection() as db:
+            rows = db.execute(
+                "WITH wanted(kind,name) AS (SELECT value->>0,value->>1 FROM json_each(?)) "
+                "SELECT r.kind,r.normalized,r.name,r.current_version,v.payload FROM wanted w "
+                "JOIN resource r ON r.kind=w.kind AND r.normalized=w.name "
+                "LEFT JOIN version_record v ON v.resource=r.id AND v.number=r.current_version ORDER BY r.id",
+                (json.dumps(list(wanted)),),
+            )
+            for kind, normalized, name, current, payload in rows:
+                result[kind, normalized].setdefault(kind, {})[name] = {
+                    "current_version": current,
+                    "versions": [json.loads(payload)] if payload is not None else [],
+                }
+        return result
+
     def selected_resources(self, keys: Iterable[Identity], *, proof_version: int | None = None) -> History:
         result: History = {}
         with self._read_connection() as db:
@@ -371,6 +588,7 @@ class SQLiteHistory:
 
     def append_selected(self, key: Identity, record: dict) -> None:
         with self.connection() as db:
+            _assert_version_not_in_media_locator(db, key, (record,))
             self._capture_for_scopes(db, (key,))
             self._journal_changes(db)
             db.execute("UPDATE history_state SET revision=randomblob(16)")
@@ -397,6 +615,12 @@ class SQLiteHistory:
         for table, undo, keys, values in (
             ("resource", "undo_resource", ("id",), ("kind", "name", "normalized", "attributes")),
             ("version_record", "undo_version", ("resource", "number"), ("position", "payload")),
+            (
+                "media_locator",
+                "undo_media_locator",
+                ("path",),
+                ("content_id", "digest", "extension", "storage", "updated_at"),
+            ),
         ):
             for event in ("INSERT", "UPDATE", "DELETE"):
                 prefix = "NEW" if event == "INSERT" else "OLD"
@@ -439,6 +663,7 @@ class SQLiteHistory:
         if new is None:
             db.execute("DELETE FROM resource WHERE kind=? AND name=?", key)
             return
+        _assert_version_not_in_media_locator(db, key, new.get("versions", ()))
         attrs = json.dumps({k: v for k, v in new.items() if k != "versions"})
         (rid,) = db.execute(
             "INSERT INTO resource(kind,name,normalized,attributes) VALUES (?,?,?,?) "
@@ -454,6 +679,175 @@ class SQLiteHistory:
                     (rid, num, i, json.dumps(record)),
                 )
         db.executemany("DELETE FROM version_record WHERE resource=? AND number=?", ((rid, n) for n in previous))
+
+    def validate_unversioned_media_path(self, relative_path: str) -> str:
+        """校验 ``relative_path`` 规范且未由版本历史表管理（不写入）。"""
+        normalized = normalize_project_media_path(relative_path)
+        if not self.is_enabled():
+            first_segment = normalized.split("/", 1)[0]
+            if first_segment in _RESERVED_MEDIA_ROOTS or normalized in _RESERVED_MEDIA_FILES:
+                raise ValueError(f"reserved path cannot be stored in media_locator: {normalized}")
+            matched = resource_of_path(normalized)
+            if matched is not None and matched[0] != END_FRAME_RESOURCE_TYPE:
+                raise ValueError(f"versioned resource path cannot be stored in media_locator: {normalized}")
+            return normalized
+        with self._read_connection() as db:
+            return _assert_unversioned_media_path(db, normalized)
+
+    def get_media_locator(self, relative_path: str) -> MediaLocator | None:
+        if not self.is_enabled():
+            return None
+        normalized = normalize_project_media_path(relative_path)
+        with self._read_connection() as db:
+            return self._fetch_media_locator(db, normalized)
+
+    def list_media_locators(self, *, remote_only: bool = False, prefix: str | None = None) -> list[MediaLocator]:
+        if not self.is_enabled():
+            return []
+        with self._read_connection() as db:
+            if not _has_table(db, "media_locator"):
+                return []
+            clauses: list[str] = []
+            params: list[Any] = []
+            if remote_only:
+                clauses.append("storage IS NOT NULL")
+            if prefix is not None:
+                clauses.append("substr(path, 1, ?) = ?")
+                params.extend((len(prefix), prefix))
+            where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+            rows = db.execute(
+                f"SELECT path,content_id,digest,extension,storage,updated_at FROM media_locator{where} ORDER BY path",
+                params,
+            ).fetchall()
+            return [_row_to_media_locator(row) for row in rows]
+
+    def media_locators_by_content_id(self, content_id: str) -> list[MediaLocator]:
+        if not self.is_enabled():
+            return []
+        with self._read_connection() as db:
+            if not _has_table(db, "media_locator"):
+                return []
+            rows = db.execute(
+                "SELECT path,content_id,digest,extension,storage,updated_at FROM media_locator "
+                "WHERE content_id=? ORDER BY path",
+                (content_id,),
+            ).fetchall()
+            return [_row_to_media_locator(row) for row in rows]
+
+    def put_media_locator(
+        self,
+        relative_path: str,
+        *,
+        digest: str,
+        extension: str,
+        stored: ObjectLocator | None = None,
+        content_id: str | None = None,
+        updated_at: str | None = None,
+    ) -> MediaLocator:
+        """写入或替换项目无版本媒体存储定位。
+
+        默认每次写入/替换都分配独立 ``content_id`` 以区分同路径前后两份图片；
+        仅恢复或显式沿用身份时才传入 ``content_id``。
+        """
+        normalized_digest = _normalize_digest(digest)
+        normalized_ext = normalize_media_extension(extension)
+        resolved_content_id = content_id if content_id is not None else new_content_version_id()
+        if not resolved_content_id.strip():
+            raise ValueError("content_id must be a non-empty string")
+        resolved_updated_at = updated_at or _utc_now_iso()
+        with self.connection() as db:
+            normalized_path = _assert_unversioned_media_path(db, relative_path)
+            locator = MediaLocator(
+                path=normalized_path,
+                content_id=resolved_content_id,
+                digest=normalized_digest,
+                extension=normalized_ext,
+                stored=stored,
+                updated_at=resolved_updated_at,
+            )
+            self._capture_media_for_scopes(db, (normalized_path,))
+            self._journal_changes(db)
+            db.execute("UPDATE history_state SET revision=randomblob(16)")
+            self._write_media_locator_row(db, normalized_path, locator)
+            return locator
+
+    def delete_media_locator(self, relative_path: str) -> MediaLocator | None:
+        if not self.is_enabled():
+            return None
+        normalized_path = normalize_project_media_path(relative_path)
+        with self.connection() as db:
+            existing = self._fetch_media_locator(db, normalized_path)
+            if existing is None:
+                return None
+            self._capture_media_for_scopes(db, (normalized_path,))
+            self._journal_changes(db)
+            db.execute("UPDATE history_state SET revision=randomblob(16)")
+            db.execute("DELETE FROM media_locator WHERE path=?", (normalized_path,))
+            return existing
+
+    def move_media_locator(self, old_relative_path: str, new_relative_path: str) -> MediaLocator | None:
+        if not self.is_enabled():
+            return None
+        old_path = normalize_project_media_path(old_relative_path)
+        new_path = normalize_project_media_path(new_relative_path)
+        with self.connection() as db:
+            existing = self._fetch_media_locator(db, old_path)
+            if existing is None:
+                return None
+            if old_path == new_path:
+                return existing
+            _assert_unversioned_media_path(db, new_path)
+            if self._fetch_media_locator(db, new_path) is not None:
+                raise FileExistsError(new_path)
+            moved = MediaLocator(
+                path=new_path,
+                content_id=existing.content_id,
+                digest=existing.digest,
+                extension=existing.extension,
+                stored=existing.stored,
+                updated_at=_utc_now_iso(),
+            )
+            self._capture_media_for_scopes(db, (old_path, new_path))
+            self._journal_changes(db)
+            db.execute("UPDATE history_state SET revision=randomblob(16)")
+            db.execute("DELETE FROM media_locator WHERE path=?", (old_path,))
+            self._write_media_locator_row(db, new_path, moved)
+            return moved
+
+    def clear_media_locator_storage(
+        self,
+        relative_path: str,
+        *,
+        expected_content_id: str,
+        expected_locator: ObjectLocator,
+        expected_digest: str,
+    ) -> bool:
+        """在锁内复核身份、旧定位与摘要一致后，清除 ``storage`` 转为永久本地定位。"""
+        if not self.is_enabled():
+            return False
+        normalized_path = normalize_project_media_path(relative_path)
+        with self.connection() as db:
+            existing = self._fetch_media_locator(db, normalized_path)
+            if (
+                existing is None
+                or existing.content_id != expected_content_id
+                or existing.stored != expected_locator
+                or existing.digest != expected_digest
+            ):
+                return False
+            updated = MediaLocator(
+                path=existing.path,
+                content_id=existing.content_id,
+                digest=existing.digest,
+                extension=existing.extension,
+                stored=None,
+                updated_at=_utc_now_iso(),
+            )
+            self._capture_media_for_scopes(db, (normalized_path,))
+            self._journal_changes(db)
+            db.execute("UPDATE history_state SET revision=randomblob(16)")
+            self._write_media_locator_row(db, normalized_path, updated)
+            return True
 
 
 def restore_history(db: sqlite3.Connection) -> None:
@@ -472,3 +866,15 @@ def restore_history(db: sqlite3.Connection) -> None:
         "SELECT resource,number,position,payload FROM undo_version WHERE payload IS NOT NULL "
         "ON CONFLICT(resource,number) DO UPDATE SET position=excluded.position,payload=excluded.payload"
     )
+    if _has_table(db, "undo_media_locator") and _has_table(db, "media_locator"):
+        db.execute(
+            "DELETE FROM media_locator WHERE path IN (SELECT path FROM undo_media_locator WHERE content_id IS NULL)"
+        )
+        db.execute(
+            "INSERT INTO media_locator(path,content_id,digest,extension,storage,updated_at) "
+            "SELECT path,content_id,digest,extension,storage,updated_at FROM undo_media_locator "
+            "WHERE content_id IS NOT NULL "
+            "ON CONFLICT(path) DO UPDATE SET "
+            "content_id=excluded.content_id, digest=excluded.digest, extension=excluded.extension, "
+            "storage=excluded.storage, updated_at=excluded.updated_at"
+        )

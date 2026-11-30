@@ -37,6 +37,7 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "image_dashscope_4k_t2i_only",
         "image_endpoint_mismatch_no_i2i",
         "image_endpoint_mismatch_no_t2i",
+        "image_kling_api_key_required",
         "image_reference_images_exceeded",
         "image_reference_images_unreadable",
         "image_resolution_not_supported",
@@ -48,6 +49,7 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "video_end_image_requires_start_image",
         "video_end_image_unreadable",
         "video_first_frame_unsupported",
+        "video_kling_api_key_required",
         "video_last_frame_requires_pro",
         "video_last_frame_unsupported",
         "video_prompt_too_long",
@@ -124,6 +126,7 @@ PROVIDER_ASSET_FAILURE_CODES: frozenset[str] = frozenset(
 )
 
 FAILURE_CODE_KEYS: dict[str, str] = {
+    "submit_gateway_ambiguous": "submit_gateway_ambiguous",
     "text_wait_timeout": "text_wait_timeout",
     "text_default_model_not_set": "text_default_model_not_set",
     "audio_default_model_not_set": "audio_default_model_not_set",
@@ -145,6 +148,8 @@ FAILURE_CODE_KEYS: dict[str, str] = {
     "ark_agent_plan_tts_incomplete": "ark_agent_plan_tts_incomplete",
     "ark_agent_plan_tts_unreachable": "ark_agent_plan_tts_unreachable",
     "model_not_in_provider_catalog": "model_not_in_provider_catalog",
+    "external_image_supply_unavailable": "external_image_supply_unavailable",
+    "object_storage_relocating": "object_storage_relocating",
     "model_not_selected": "model_not_selected",
     "model_discontinued": "model_discontinued",
     "provider_rejected": "task_fail_provider_rejected",

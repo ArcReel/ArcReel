@@ -1,4 +1,4 @@
-import type { VoiceConsistencyTier } from "./provider";
+import type { ImageInputMode, VoiceConsistencyTier } from "./provider";
 
 export type EndpointKey = string;
 
@@ -20,6 +20,7 @@ export interface EndpointDescriptor {
   request_path_template: string;
   image_capabilities: ImageCap[] | null;
   end_image_capable: boolean;
+  image_url_input_supported?: boolean;
   size_fixed: boolean;
   duration_fixed: boolean;
   duration_frame_rate_missing: boolean;
@@ -78,6 +79,8 @@ export interface CustomProviderModelInfo {
   capability_overrides: CapabilityOverrides | null;
   path_overrides: PathOverrides | null;
   requests: EndpointRequest[];
+  image_input_mode?: ImageInputMode;
+  image_url_input_supported?: boolean;
 }
 
 export interface MatchedCatalogEntry {
@@ -176,6 +179,7 @@ export interface CustomProviderModelInput {
   path_overrides?: PathOverrides | null;
   multiplier?: number;
   entry_binding?: string | null;
+  image_input_mode?: ImageInputMode | null;
 }
 
 export interface ProviderMultiplierInfo {

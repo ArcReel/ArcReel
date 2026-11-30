@@ -65,6 +65,7 @@ _DATA_ROOT_FIELDS: list[tuple[str, Callable[[], object]]] = [
     ("Vertex credentials directory", _layout_location(lambda layout: layout.vertex_keys_dir)),
     ("Trial runs directory", _layout_location(lambda layout: layout.trial_runs_dir)),
     ("Runtime state directory", _layout_location(lambda layout: layout.runtime_dir)),
+    ("External image relay directory", _layout_location(lambda layout: layout.external_image_relay_dir)),
 ]
 
 
@@ -77,22 +78,37 @@ def _db_url() -> str:
     raw = get_database_url()
     try:
         parsed = urlparse(raw)
+        has_credentials = bool(parsed.username or parsed.password)
+        has_query = bool(parsed.query)
+        if not has_credentials and not has_query:
+            return raw
+
         netloc = parsed.netloc
-        if parsed.username or parsed.password:
+        if has_credentials:
             user = redact_value(parsed.username) if parsed.username else ""
             host = parsed.hostname or ""
             port = f":{parsed.port}" if parsed.port else ""
             netloc = f"{user}:••@{host}{port}" if parsed.password else f"{user}@{host}{port}"
 
         query = parsed.query
-        if query:
+        if has_query:
             masked = [
                 (k, "••" if k.lower() in _SENSITIVE_QUERY_KEYS else v)
                 for k, v in parse_qsl(query, keep_blank_values=True)
             ]
             query = urlencode(masked)
 
-        return urlunparse(parsed._replace(netloc=netloc, query=query))
+        rebuilt = urlunparse(parsed._replace(netloc=netloc, query=query))
+        if parsed.scheme and not netloc and parsed.path.startswith("//"):
+            expected_prefix = f"{parsed.scheme}://{parsed.path}"
+            collapsed_prefix = f"{parsed.scheme}:{parsed.path}"
+            if (
+                raw.startswith(expected_prefix)
+                and rebuilt.startswith(collapsed_prefix)
+                and not rebuilt.startswith(expected_prefix)
+            ):
+                rebuilt = f"{parsed.scheme}://{rebuilt[len(parsed.scheme) + 1 :]}"
+        return rebuilt
     except Exception:
         return raw
 

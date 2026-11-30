@@ -22,7 +22,7 @@ import logging
 import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from lib.artifacts.artifact_manifest import (
@@ -31,13 +31,14 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifestError,
     ProjectArtifactManifestAdapter,
 )
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_ids import (
     episode_display_name,
     episode_ids_in_names,
     item_id_episode,
 )
-from lib.episode.episode_ledger import discover_episode_file_aliases, parse_positive_episode_num
+from lib.episode.episode_ledger import parse_positive_episode_num
 from lib.episode.episode_management import EpisodeManagementError
 from lib.episode.episode_paths import episode_drafts_dir, episode_source_path
 from lib.episode.episode_sources import (
@@ -50,6 +51,8 @@ from lib.episode.episode_sources import (
     whole_source_files,
 )
 from lib.infra.text_metrics import count_reading_units, reading_unit_noun
+from lib.material.project_media import list_unversioned_media_locators
+from lib.material.storage import MediaLocator
 from lib.project import project_trash
 from lib.script.script_review import ForeignFormalScriptError, formal_script_filename, formal_script_overwrite
 
@@ -236,6 +239,7 @@ class EpisodeContent:
 
     files: list[str]
     versions: dict[str, dict[str, Any]]
+    media_locators: list[MediaLocator] = field(default_factory=list)
     leftovers: list[Path] = field(default_factory=list)
     dirs: list[Path] = field(default_factory=list)
 
@@ -245,7 +249,6 @@ def episode_content(project_dir: Path, project: Mapping[str, Any], episode: int)
     files: list[Path] = []
     leftovers: list[Path] = []
     source_dir = project_dir / "source"
-    files.extend(discover_episode_file_aliases(project_dir).get(episode, []))
     files.append(episode_source_path(project_dir, episode))
     for pattern in (f"_episode_{episode}.txt*.bak", f"raw/episode_{episode}.*"):
         files.extend(sorted(source_dir.glob(pattern)))
@@ -273,10 +276,16 @@ def episode_content(project_dir: Path, project: Mapping[str, Any], episode: int)
     versions = VersionManager(project_dir)
     records = versions.resource_records(_versioned_resources(project_dir, episode, grid_ids))
     files.extend(project_dir / rel for rel in versions.snapshot_files(records))
+    media_locators = [
+        locator
+        for locator in list_unversioned_media_locators(project_dir, prefix="end_frames/")
+        if episode_ids_in_names([PurePosixPath(locator.path).name]) == {episode}
+    ]
     plain = [path for path in files if path.is_file() and not path.is_symlink()]
     return EpisodeContent(
         files=list(dict.fromkeys(path.relative_to(project_dir).as_posix() for path in plain)),
         versions=records,
+        media_locators=media_locators,
         leftovers=[path for path in leftovers if path.is_file() and not path.is_symlink()],
         dirs=dirs,
     )
@@ -341,6 +350,7 @@ def delete_episode(
             snapshot=True,
             before={"project.json": committed["before"]},
             histories=content.versions,
+            media_locators=content.media_locators,
         )
         try:
             sync_source_snapshots(project_dir, committed["project"], {})
@@ -349,6 +359,10 @@ def delete_episode(
                 for resource_type, bucket in content.versions.items()
                 for resource_id in bucket
             )
+            if content.media_locators:
+                sqlite_store = SQLiteHistory(project_dir)
+                for locator in content.media_locators:
+                    sqlite_store.delete_media_locator(locator.path)
             expected: dict[ArtifactKey, ArtifactManifestEntry | None] = committed["expected"]
             if expected:
                 register_artifact_entries_atomically(project_dir, dict.fromkeys(expected), expected_entries=expected)

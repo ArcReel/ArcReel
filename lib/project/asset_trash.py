@@ -25,8 +25,11 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.artifacts.artifact_registration import forget_current_resource_artifact, register_artifact_entries_atomically
 from lib.artifacts.formal_write import formal_write_transaction
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
 from lib.infra.api_errors import ConflictError
+from lib.material.project_media import get_unversioned_media_locator
+from lib.material.storage import MediaLocator
 from lib.project import project_trash
 from lib.project.asset_derivatives import (
     derivative_artifact_id,
@@ -43,6 +46,7 @@ from lib.project.asset_rename import (
     AssetRenameFileCollisionError,
     AssetRenameHistoryCollisionError,
     asset_files_named,
+    asset_media_locators_named,
 )
 from lib.project.asset_types import (
     ALIASES_FIELD,
@@ -120,6 +124,7 @@ def trash_asset(
             *_relative(project_dir, asset_files_named(project_dir, spec, name)),
             *_derivative_sheets(project_dir, name, derivatives),
         ],
+        media_locators=asset_media_locators_named(project_dir, spec, name),
         before=before,
     )
 
@@ -146,6 +151,7 @@ def _record(
     resources: Sequence[tuple[str, str]],
     files: Sequence[str],
     before: Mapping[str, bytes],
+    media_locators: Sequence[MediaLocator] = (),
 ) -> project_trash.TrashRecord:
     """解除这些资源的清单登记与版本记录，把文件与版本快照记成一条删除记录，最后收掉空掉的衍生目录。"""
     for resource_type, resource_id in resources:
@@ -153,8 +159,17 @@ def _record(
     histories = _histories(project_dir, resources)
     snapshots = _history_files(project_dir, histories)
     VersionManager(project_dir).detach_resources(_ids(histories))
+    sqlite_store = SQLiteHistory(project_dir)
+    for locator in media_locators:
+        sqlite_store.delete_media_locator(locator.path)
     record = project_trash.record_deletion(
-        project_dir, obj, [*files, *snapshots], snapshot=True, before=before, histories=histories
+        project_dir,
+        obj,
+        [*files, *snapshots],
+        snapshot=True,
+        before=before,
+        histories=histories,
+        media_locators=media_locators,
     )
     for directory in (derivative_sheet_dir(owner), derivative_version_dir(owner)):
         with contextlib.suppress(OSError):
@@ -201,12 +216,22 @@ def take_asset(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Resto
 
     def files(name: str) -> list[str]:
         named = _relative(staged, asset_files_named(staged, spec, name))
+        media_paths = [locator.path for locator in asset_media_locators_named(staged, spec, name)]
         derivatives = [
             derivative_sheet_relative_path(*artifact_id.split("/", 1))
             for resource_type, artifact_id in resources(name)
             if resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE
         ]
-        return [*named, *_existing(staged, derivatives), *_history_files(staged, _histories(staged, resources(name)))]
+        return list(
+            dict.fromkeys(
+                [
+                    *named,
+                    *media_paths,
+                    *_existing(staged, derivatives),
+                    *_history_files(staged, _histories(staged, resources(name))),
+                ]
+            )
+        )
 
     def free(name: str) -> bool:
         current = projects.load_project(project_dir.name)
@@ -357,7 +382,12 @@ def _lift(
     staged_manifest = ProjectArtifactManifestAdapter(staged)
     with formal_write_transaction(*state_paths(project_dir)):
         for rel in files:
-            landing.place(staged / rel, rel, original=rel)
+            locator = get_unversioned_media_locator(staged, rel)
+            staged_file = staged / rel if (staged / rel).is_file() and not (staged / rel).is_symlink() else None
+            if locator is not None:
+                landing.place_media(staged_file, rel, original=rel, locator=locator)
+            elif staged_file is not None:
+                landing.place(staged_file, rel, original=rel)
         VersionManager(project_dir).attach_resources(histories)
         projects.update_project_locked(project_dir.name, add)
         entries = {key: entry for key in claims if (entry := staged_manifest.get_entry(key)) is not None}

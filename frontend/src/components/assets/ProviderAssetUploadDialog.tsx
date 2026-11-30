@@ -143,8 +143,13 @@ function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAss
   }
 
   const { panel } = state;
-  const settingsLink = (
+  const assetLibrarySettingsLink = (
     <Button variant="outline" size="sm" render={<Link href={`~${settingsSectionPath("asset-library")}`} />}>
+      {t("provider_asset_open_settings")}
+    </Button>
+  );
+  const mediaStorageSettingsLink = (
+    <Button variant="outline" size="sm" render={<Link href={`~${settingsSectionPath("media-storage")}`} />}>
       {t("provider_asset_open_settings")}
     </Button>
   );
@@ -162,23 +167,24 @@ function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAss
       <DialogBody>
         <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-4 py-8 text-center">
           <p className="text-sm text-muted-foreground">{t("provider_asset_upload_no_account")}</p>
-          {settingsLink}
+          {assetLibrarySettingsLink}
         </div>
       </DialogBody>
     );
   }
 
   const orphanLinks = panel.links.filter((link) => !panel.accounts.some((account) => sameScope(link, account)));
+  const canUpload = panel.external_image_url_ready ?? panel.object_storage_configured;
   return (
     <DialogBody>
       <div className="flex flex-col gap-3">
         <p className="text-sm text-muted-foreground">
           {t("provider_asset_upload_version", { version: panel.content_version.version })}
         </p>
-        {!panel.object_storage_configured && (
+        {!canUpload && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2">
             <p className="text-sm">{t("provider_asset_upload_no_storage")}</p>
-            {settingsLink}
+            {mediaStorageSettingsLink}
           </div>
         )}
         <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
@@ -193,7 +199,7 @@ function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAss
               site={account.site}
               accountId={account.id}
               link={panel.links.find((link) => sameScope(link, account)) ?? null}
-              canUpload={panel.object_storage_configured}
+              canUpload={canUpload}
               onChanged={() => void fetchPanel(false)}
             />
           ))}

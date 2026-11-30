@@ -81,8 +81,10 @@ from lib.project.asset_rename import (
     AssetRenameConflictError,
     AssetRenameNotFoundError,
     AssetRenameReport,
+    bind_original_image_paths,
     owns_named_file,
     plan_asset_file_renames,
+    removed_owned_original_images,
     rewrite_entry_paths,
     rewrite_grid_reference_images,
     rewrite_payload_references,
@@ -107,7 +109,7 @@ from lib.project.asset_types import (
 )
 from lib.project.project_change_hints import emit_project_change_hint
 from lib.project.project_schema import parse_project_schema_version
-from lib.project.script_entry_cleanup import trash_entries
+from lib.project.script_entry_cleanup import archive_script_overwrite, trash_entries
 from lib.project.task_project_claim import ensure_task_project_claim
 from lib.references.reference_catalog import derivative_reference
 from lib.script.item_ids import (
@@ -333,6 +335,16 @@ def project_names_lock(layout: DataRootLayout) -> Generator[None]:
     path = layout.project_names_lock_path
     path.parent.mkdir(parents=True, exist_ok=True)
     with portalocker.Lock(path, flags=portalocker.LOCK_EX):
+        yield
+
+
+@contextmanager
+def _retire_removed_originals(project_dir: Path, removed: Sequence[str]) -> Generator[None]:
+    from lib.material.project_media import remove_unversioned_media
+
+    with formal_write_transaction(*(project_dir / rel for rel in removed)):
+        for rel in removed:
+            remove_unversioned_media(project_dir, rel)
         yield
 
 
@@ -746,6 +758,7 @@ class ProjectManager:
         filename: str,
         *,
         validate: bool = True,
+        new_script_version: bool = False,
         artifact_basis: ArtifactBasisDescriptor | None = None,
         expected_fingerprint: str | _Unset | None = _UNSET,
         project_update: Callable[[dict[str, Any]], None] | None = None,
@@ -760,6 +773,7 @@ class ProjectManager:
                 其余文件名在写盘一致性校验处拒绝
             validate: 是否做「不更坏」结构校验（默认 True，fail-safe）。直连保存不持有
                 改前剧本，由写盘统一入口按需读盘取改前（已存在则不更坏，全新保存则严格校验）。
+            new_script_version: 按整份新剧本发号。已有正式文件时保存本次覆盖移除的文件。
             artifact_basis: 生成调用开始前冻结的剧本来源 basis；普通编辑不传，按提交时现值解析。
             expected_fingerprint: 可选的正式剧本内容基线；在剧本锁内不匹配时拒绝写入。
             project_update: 与剧本、集索引同一写事务内对 project.json 的额外修改；仅带集号的剧本可用。
@@ -790,13 +804,6 @@ class ProjectManager:
                 script_path = Path(self._safe_subpath(project_path / "scripts", filename))
                 before_script = self._load_script_or_none(script_path)
                 items, id_field, script_kind = resolve_items(script)
-                resource_ids = tuple(
-                    resource_id
-                    for item in items
-                    if isinstance(item, Mapping)
-                    and isinstance((resource_id := item.get(id_field)), str)
-                    and resource_id
-                )
                 previous_resource_ids: tuple[str, ...] = ()
                 previous_kind = script_kind
                 if before_script is not None:
@@ -814,12 +821,27 @@ class ProjectManager:
                         )
 
                 def _prepare_manifest_commit() -> Callable[[Path], None] | None:
+                    if new_script_version:
+                        from lib.project.item_id_history import issue_landing_item_ids
+
+                        issue_landing_item_ids(
+                            self.get_project_path(project_name), self._read_project_raw_unlocked(project_name), script
+                        )
+                    resource_ids = tuple(
+                        resource_id
+                        for item in items
+                        if isinstance(item, Mapping)
+                        and isinstance((resource_id := item.get(id_field)), str)
+                        and resource_id
+                    )
+                    remaining = set(resource_ids)
+                    removed_ids = tuple(dict.fromkeys(rid for rid in previous_resource_ids if rid not in remaining))
                     manifest_commit = prepare_episode_script_manifest_commit(
                         project_path,
                         episode=episode,
                         artifact_path=f"scripts/{filename}",
                         resource_ids=resource_ids,
-                        removed_resource_ids=tuple(set(previous_resource_ids) - set(resource_ids)),
+                        removed_resource_ids=removed_ids,
                         basis=artifact_basis,
                     )
                     before_files = {
@@ -829,14 +851,16 @@ class ProjectManager:
                     }
 
                     def _register_manifest(_script_path: Path) -> None:
+                        if new_script_version and f"scripts/{filename}" in before_files:
+                            archive_script_overwrite(
+                                project_path, episode, filename, removed_ids, before_files, manifest_commit
+                            )
+                            return
                         trash_entries(
                             project_path,
                             episode=episode,
                             script_file=filename,
-                            entries=dict.fromkeys(
-                                (rid for rid in previous_resource_ids if rid not in resource_ids),
-                                previous_kind,
-                            ),
+                            entries=dict.fromkeys(removed_ids, previous_kind),
                             before=before_files,
                             removed=previous_resource_ids,
                             then=manifest_commit,
@@ -2134,6 +2158,7 @@ class ProjectManager:
         project_dir = self.get_project_path(project_name)
         canonical_name: str | None = None
         sheet_path_changed = False
+        removed_originals: list[str] = []
         result: dict[str, Any] = {}
 
         def _mutate(project: dict) -> None:
@@ -2146,9 +2171,14 @@ class ProjectManager:
             if not isinstance(entry, dict):
                 raise ValueError(f"project asset {spec.bucket_key}/{key} must be an object")
             previous_sheet_path = entry.get(spec.sheet_field)
+            before_snapshot = copy.deepcopy(entry)
             mutate_fn(entry)
+            bind_original_image_paths(project_dir, spec, key, entry)
             canonical_name = key
             sheet_path_changed = entry.get(spec.sheet_field) != previous_sheet_path
+            removed_originals[:] = removed_owned_original_images(
+                project_dir, spec, canonical_name, before_snapshot, entry
+            )
             result.update(entry)
 
         def _reconcile_claim(_project_file: Path) -> None:
@@ -2162,9 +2192,10 @@ class ProjectManager:
             )
 
         def _commit(project_file: Path) -> None:
-            _reconcile_claim(project_file)
-            if on_commit is not None:
-                on_commit(project_file)
+            with _retire_removed_originals(project_dir, removed_originals):
+                _reconcile_claim(project_file)
+                if on_commit is not None:
+                    on_commit(project_file)
 
         self.update_project(project_name, _mutate, on_commit=_commit, formal_paths=formal_paths)
         return result
@@ -2173,6 +2204,8 @@ class ProjectManager:
         self,
         project_name: str,
         mutate_fn: Callable[[dict], None],
+        *,
+        on_commit: Callable[[Path], None] | None = None,
     ) -> dict:
         """Update project metadata and forget claims unowned after rebinding.
 
@@ -2215,12 +2248,15 @@ class ProjectManager:
                 episode for episode in before.keys() | after.keys() if before.get(episode) != after.get(episode)
             )
 
-        def _reconcile_claims(_project_file: Path) -> None:
-            if not changed_episodes:
-                return
-            adapter = ProjectArtifactManifestAdapter(project_dir)
-            claimed_keys = tuple(key for key in adapter.snapshot_entries() if key.episode_number in changed_episodes)
-            reconcile_artifact_target_claims(project_dir, claimed_keys, adapter=adapter)
+        def _reconcile_claims(project_file: Path) -> None:
+            if changed_episodes:
+                adapter = ProjectArtifactManifestAdapter(project_dir)
+                claimed_keys = tuple(
+                    key for key in adapter.snapshot_entries() if key.episode_number in changed_episodes
+                )
+                reconcile_artifact_target_claims(project_dir, claimed_keys, adapter=adapter)
+            if on_commit is not None:
+                on_commit(project_file)
 
         return self.update_project(project_name, _mutate, on_commit=_reconcile_claims)
 
@@ -2603,6 +2639,7 @@ class ProjectManager:
                 logger.debug("%s '%s' 已存在于 project.json，跳过", spec.label_zh, name)
                 return
             ensure_project_asset_name_available(project, name, requested_asset_type=asset_type)
+            bind_original_image_paths(self.get_project_path(project_name), spec, name, entry)
             bucket[name] = entry
             added = True
 
@@ -2643,6 +2680,7 @@ class ProjectManager:
                     logger.debug("%s '%s' 已存在，跳过", spec.label_zh, name)
                     continue
                 ensure_project_asset_name_available(project, name, requested_asset_type=asset_type)
+                bind_original_image_paths(self.get_project_path(project_name), spec, name, entry)
                 bucket[name] = entry
                 added += 1
                 logger.info("添加%s: %s", spec.label_zh, name)
@@ -3089,6 +3127,7 @@ class ProjectManager:
             before_errors = _rename_agnostic_errors(validator.validate_project_payload(mutated), old_key, new_clean)
             entry = rekey_equivalent_entries(mutated[spec.bucket_key], old_key, new_clean)
             if isinstance(entry, dict):
+                bind_original_image_paths(project_dir, spec, old_key, entry)
                 rewrite_entry_paths(entry, spec, old_key, new_clean)
                 if ALIASES_FIELD in spec.extra_list_fields:
                     record_asset_aliases(entry, (old_key,), asset_name=new_clean)
@@ -3137,8 +3176,14 @@ class ProjectManager:
             self._rename_grid_references(
                 project_dir, asset_type, ((old_key, new_clean),), moves=(*moves, *derivatives.moves)
             )
+            from lib.material.project_media import get_unversioned_media_locator, relocate_unversioned_media
+
             for src, dst in moves:
-                if src.exists():
+                src_rel = src.relative_to(project_dir).as_posix()
+                dst_rel = dst.relative_to(project_dir).as_posix()
+                if get_unversioned_media_locator(project_dir, src_rel) is not None:
+                    relocate_unversioned_media(project_dir, src_rel, dst_rel)
+                elif src.exists():
                     track_write(src, dst)
                     os.replace(src, dst)
             version_manager.rename_resource(spec.bucket_key, old_key, new_clean)
@@ -3601,7 +3646,8 @@ class ProjectManager:
         with self._project_lock(project_name):
             project = self._read_project_raw_unlocked(project_name)
             bucket = project.get(spec.bucket_key)
-            if resolve_asset_key(bucket, name) is None:
+            key = resolve_asset_key(bucket, name)
+            if not isinstance(bucket, dict) or key is None:
                 if require_asset:
                     return None
                 with formal_write_transaction(target):
@@ -3609,14 +3655,15 @@ class ProjectManager:
                     atomic_write_bytes(target, content)
                 return None
 
-            def _mutate(locked_project: dict) -> None:
-                locked_bucket = locked_project.get(spec.bucket_key)
-                key = resolve_asset_key(locked_bucket, name)
-                if not isinstance(locked_bucket, dict) or key is None:
-                    raise KeyError(f"{spec.label_zh} '{name}' 不存在")
-                locked_bucket[key][spec.sheet_field] = sheet_path
+            entry = bucket[key]
+            removed = removed_owned_original_images(
+                project_dir, spec, key, entry, {**entry, spec.sheet_field: sheet_path}
+            )
 
-            with formal_write_transaction(project_file, target):
+            def _mutate(locked_project: dict) -> None:
+                locked_project[spec.bucket_key][key][spec.sheet_field] = sheet_path
+
+            with formal_write_transaction(project_file, target), _retire_removed_originals(project_dir, removed):
                 self._apply_project_mutation_unlocked(project_name, project, _mutate)
                 atomic_write_json(project_file, project)
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -4029,6 +4076,7 @@ class ProjectManager:
         from lib.backends.text_generator import TextGenerator
         from lib.prompts.prompt_builders_script import build_overview_prompt
 
+        project_data = await asyncio.to_thread(self.load_project, project_name)
         source_content = await asyncio.to_thread(self._read_source_files, project_name)
         if not source_content:
             raise EmptySourceError("source 目录为空，无法生成概述")
@@ -4037,7 +4085,6 @@ class ProjectManager:
             TextTaskType.OVERVIEW, project_name, purpose=CallPurpose.PROJECT_OVERVIEW
         )
 
-        project_data = await asyncio.to_thread(self.load_project, project_name)
         source_kind = project_overview_source_kind(project_data)
         raw_source_language = project_data.get("source_language")
         target_language = (
@@ -4060,7 +4107,8 @@ class ProjectManager:
 
         def _mutate(project: dict) -> None:
             project["overview"] = overview_dict
-            project["source_language"] = overview_dict["language"]
+            if project.get("source_language") == raw_source_language:
+                project["source_language"] = overview_dict["language"]
 
         await run_sync_transaction(self.update_project, project_name, _mutate)
 

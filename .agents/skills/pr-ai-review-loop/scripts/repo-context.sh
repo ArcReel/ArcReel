@@ -67,3 +67,18 @@ rest_pages() {
     page=$((page + 1))
   done
 }
+
+remove_paths() {
+  python3 -c '
+import os, shutil, sys
+
+for path in sys.argv[1:]:
+    try:
+        if os.path.islink(path) or not os.path.isdir(path):
+            os.unlink(path)
+        else:
+            shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
+' "$@"
+}

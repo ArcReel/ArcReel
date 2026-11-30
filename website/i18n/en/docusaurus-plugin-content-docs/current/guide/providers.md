@@ -97,6 +97,16 @@ Select a model in the provider details to open Provider settings and Model info.
 | The catalog lists an incorrect capability or price | Edit Model info. The change applies to every provider using the entry. |
 | A gateway renamed a model and ArcReel found no matching entry | Choose Link to another model under Model info. You can enter model information if there is no matching entry. |
 | Change the protocol, request path, or price multiplier | Edit the call endpoint, request URL, or multiplier under Provider settings. Editable fields depend on the provider and endpoint. |
+| Send reference images or start/end frames as image URLs | Under Provider settings, switch **Image input mode** to **Pass via image URL**. |
+
+**Image input mode**
+
+Image and video models offer an **Image input mode** option under Provider settings. It defaults to **Follow endpoint default** and never silently changes existing Base64 or endpoint-default image input behavior.
+
+- For call endpoints that accept external image URLs (including Volcengine Ark, DashScope, Vidu, Kling, OpenRouter, OpenAI Chat, MiniMax, Grok, and URL-capable declarative channels), choosing **Pass via image URL** lets ArcReel issue short-lived read-only image URLs via [Media storage](./asset-storage.md#configure-asset-storage) right before submission: images already stored in object storage are presigned directly without extra download or re-upload; local images are frozen as relay copies in object storage or served through the instance public URL. Image slots sent by URL skip the 8 MiB inline compression step.
+- Both officially listed models and custom models store this setting as an instance-local preference without modifying the official model catalog or market entries. Channels without an external URL protocol (such as ComfyUI and pure-bytes endpoints) are marked unswitchable in the UI.
+- For Volcengine Ark and BytePlus Seedance 2.0 / 2.5 reference images, available `asset://` library references still take priority; remaining reference images and start/end frames follow the model preference.
+- External image supply readiness is checked only when a request actually contains an image slot that requires an external URL; text-only generation, omitted optional images, and requests fully satisfied by available `asset://` references proceed without it.
 
 **Check the effective capabilities**
 
@@ -109,6 +119,8 @@ Pre-submission estimates and usage records use the same audio pricing tier. Gemi
 If there is no matching catalog entry and you use the default provider parameters, the call endpoint determines whether a video model accepts text or a first frame and how many reference images it accepts. Last frames and reference audio are disabled by default. For an image model, the endpoint determines whether text-to-image and image-to-image are available. Quality options require a matching catalog entry. An image model with a reference image limit of zero cannot be used for image-to-image. For ComfyUI, [workflow node bindings](./comfyui.md#bindings) determine the capabilities.
 
 You can enable or disable officially listed provider models. Official data maintains their provider parameters. For a custom provider model or a model you added to a built-in provider, you can change the endpoint and supported parameters. Switching video endpoints clears incompatible capability overrides and resets request paths. Save and then check the new endpoint. When you change a custom provider model ID, ArcReel updates saved global and project references. Check the existing selections after changing the ID of a manually added model under a built-in provider.
+
+Disabling the last video model on a custom provider stops new video submissions to that provider. After a restart, ArcReel can still poll and download videos that already have a provider job ID, provided the credentials are valid and the endpoint remains compatible.
 
 **Maintain shared model information**
 
@@ -269,7 +281,7 @@ Choose a call endpoint that the provider supports. If a private gateway implemen
 - **OpenRouter Images**. Select OpenRouter Images for OpenRouter image models. This endpoint supports both text-to-image and image-to-image.
 - **Ark**. Choose Seedream (1K) or Seedream (2K) by generation. For Seedance, choose the endpoint for 1.x, 2.0, or 2.5. Confirm the endpoint if the model ID omits the generation, for example with an Ark inference endpoint ID.
 - **Gemini Video**. Gemini Omni uses the Interactions API and has a separate endpoint from Veo. For compatible Interactions API services, select Gemini Video (Omni) and override the submission and polling paths as needed. Vertex AI endpoints are reserved for built-in providers.
-- **Kling Video**. Choose the endpoint for the model's API version. The new API uses Kling Video (New API, Always With Audio) and requires an API key.
+- **Kling Image and Video**. Choose the endpoint for the model's API version. The new API uses Kling Image (new API) and Kling Video (new API, always with audio); both require an API key.
 - **ComfyUI**. Import an API-format workflow and select its endpoint for the provider model. See [Connect a ComfyUI Workflow](./comfyui.md). Node bindings determine which inputs are supported.
 - **Other APIs**. Look in the [Market](./market.md) for an endpoint first. If the provider uses JSON requests and responses, you can start from an example template to create a declarative image or video definition under Call Endpoints.
 
@@ -333,7 +345,7 @@ Recommended key rotation procedure:
 
 ## 11. Object Storage and Provider Asset Libraries {#object-storage-and-asset-library}
 
-Under Settings → Asset Library & Storage, you can link images reviewed by the provider or save new images to your TOS bucket. See [Asset Libraries and Object Storage](./asset-storage.md).
+Under Settings → Media storage and Settings → Provider asset library, you can configure your own S3-compatible object storage bucket or link images reviewed by the provider. See [Asset Libraries and Object Storage](./asset-storage.md).
 
 - <span id="upload-to-asset-library"></span>[Upload Images to an Asset Library](./asset-storage.md#upload-to-asset-library)
 - <span id="select-from-asset-library"></span>[Select an Existing Image from an Asset Library](./asset-storage.md#select-from-asset-library)

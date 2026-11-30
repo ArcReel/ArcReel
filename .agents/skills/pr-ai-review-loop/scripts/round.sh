@@ -71,6 +71,10 @@ case "$CMD" in
       echo "ROUND_ERROR: --pushback must be a non-negative integer, got: '$PUSHBACK'" >&2
       exit 2
     fi
+    if ! command -v python3 >/dev/null 2>&1; then
+      echo "ROUND_ERROR: python3 not found on PATH" >&2
+      exit 3
+    fi
 
     HEAD_SHA=$(gh api "repos/${OWNER_REPO}/pulls/${PR}" --jq .head.sha) || {
       echo "ROUND_ERROR: REST PR lookup $PR failed" >&2
@@ -79,7 +83,7 @@ case "$CMD" in
     MARKED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
     TMP_FILE=$(mktemp "$SNAP_DIR/rounds.XXXXXX")
-    trap 'rm -f "$TMP_FILE"' EXIT
+    trap 'remove_paths "$TMP_FILE"' EXIT
     if [[ -f "$LEDGER_FILE" ]]; then
       cat "$LEDGER_FILE"
     else

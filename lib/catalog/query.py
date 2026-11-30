@@ -64,6 +64,7 @@ ModelCapability = Literal[
 _LEGACY_MODEL_KEYS: Mapping[tuple[str, str, str], str] = {
     ("kling", "kling-v3", "image"): "kling-v3-image",
     ("kling", "kling-v3-omni", "image"): "kling-v3-omni-image",
+    ("kling", "kling-4.0", "image"): "kling-4.0-image",
 }
 
 
@@ -131,7 +132,58 @@ def official_data() -> CatalogData:
     return _official_cache[0][2]
 
 
-def _to_catalog_model(entry: CatalogEntry, api_model_name: str, key: str, default: bool) -> CatalogModel:
+def _effective_provider_resolutions(
+    facts_resolutions: tuple[str, ...], provider_resolutions: tuple[str, ...] | None
+) -> list[str]:
+    if provider_resolutions is None:
+        return list(facts_resolutions)
+    if not facts_resolutions:
+        return list(provider_resolutions)
+    allowed_cf = {res.casefold() for res in facts_resolutions}
+    return [res for res in provider_resolutions if res.casefold() in allowed_cf]
+
+
+def _narrow_price_table(price: PriceTable, resolutions: tuple[str, ...]) -> PriceTable:
+    """按供应商模型收窄后的分辨率裁剪价目表中未开放档位的报价行，避免未确认渠道按共享条目费率定价。"""
+    allowed_cf = {res.casefold() for res in resolutions}
+    narrowed_meters = []
+    changed = False
+    for meter in price.meters:
+        if "resolution" not in meter.dims:
+            narrowed_meters.append(meter)
+            continue
+        rows = tuple(
+            row
+            for row in meter.rows
+            if not isinstance(row.when.get("resolution"), str) or str(row.when["resolution"]).casefold() in allowed_cf
+        )
+        defaults = dict(meter.defaults)
+        default_res = defaults.get("resolution")
+        if isinstance(default_res, str) and default_res.casefold() not in allowed_cf:
+            defaults.pop("resolution", None)
+        if len(rows) != len(meter.rows) or defaults != dict(meter.defaults):
+            changed = True
+            narrowed_meters.append(replace(meter, rows=rows, defaults=defaults))
+        else:
+            narrowed_meters.append(meter)
+    return replace(price, meters=tuple(narrowed_meters)) if changed else price
+
+
+def _effective_price(entry: CatalogEntry | None, provider_resolutions: tuple[str, ...] | None) -> PriceTable | None:
+    price = entry.price if entry is not None else None
+    if price is not None and provider_resolutions is not None:
+        return _narrow_price_table(price, provider_resolutions)
+    return price
+
+
+def _to_catalog_model(
+    entry: CatalogEntry,
+    api_model_name: str,
+    key: str,
+    default: bool,
+    *,
+    provider_resolutions: tuple[str, ...] | None = None,
+) -> CatalogModel:
     capabilities: list[ModelCapability] = []
     durations: list[int] = []
     by_resolution: dict[str, list[int]] = {}
@@ -154,14 +206,19 @@ def _to_catalog_model(entry: CatalogEntry, api_model_name: str, key: str, defaul
                 capabilities.append("text_to_image")
             if facts.image_to_image:
                 capabilities.append("image_to_image")
-            resolutions = list(facts.resolutions)
+            resolutions = _effective_provider_resolutions(facts.resolutions, provider_resolutions)
             max_reference_images = facts.max_reference_images
         case VideoFacts():
             max_reference_images = facts.max_reference_images
             durations = list(facts.durations)
-            resolutions = list(facts.resolutions)
+            resolutions = _effective_provider_resolutions(facts.resolutions, provider_resolutions)
             constraints = facts.duration_constraints
-            by_resolution = {res: list(allowed) for res, allowed in constraints.by_resolution.items()}
+            allowed_resolutions = {res.casefold() for res in resolutions} if provider_resolutions is not None else None
+            by_resolution = {
+                res: list(allowed)
+                for res, allowed in constraints.by_resolution.items()
+                if allowed_resolutions is None or res.casefold() in allowed_resolutions
+            }
             reference_durations = list(constraints.with_reference_images)
             end_frame_durations = list(constraints.with_end_frame)
         case AudioFacts():
@@ -247,6 +304,7 @@ class _IndexedModel:
     capability_overrides: Mapping[str, object] = field(default_factory=dict)
     endpoint: str | None = None
     min_app_version: str | None = None
+    provider_resolutions: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -289,13 +347,14 @@ def _official_models(data: CatalogData, provider_id: str, current_version: str) 
         callable_here = meets_min_app_version(model.min_app_version, current_version)
         default = callable_here and listing.defaults.get(entry.media_type) == model.api_model_name
         (models if callable_here else version_gated)[key] = _IndexedModel(
-            _to_catalog_model(entry, model.api_model_name, key, default),
+            _to_catalog_model(entry, model.api_model_name, key, default, provider_resolutions=model.resolutions),
             entry,
             model.multiplier,
             model.api_model_name,
             official=True,
             endpoint=model.endpoint,
             min_app_version=model.min_app_version,
+            provider_resolutions=model.resolutions,
         )
     return _ProviderIndex(models, version_gated)
 
@@ -572,7 +631,10 @@ def list_models(provider_id: str) -> dict[str, CatalogModel]:
 
 @dataclass(frozen=True)
 class ProviderModelView:
-    """供应商模型列表里的一个模型：目录信息、对应的条目（对应不上时为 ``None``），以及它是官方收录还是用户添加。"""
+    """供应商模型列表里的一个模型：目录信息、对应的条目（对应不上时为 ``None``），以及它是官方收录还是用户添加。
+
+    ``price`` 是该供应商模型的有效价目表（与 :func:`provider_model_price` 同一收窄口径）；``entry`` 保持完整共用条目。
+    """
 
     model_id: str
     api_model_name: str
@@ -580,6 +642,7 @@ class ProviderModelView:
     entry: CatalogEntry | None
     official: bool
     multiplier: float
+    price: PriceTable | None = None
     base_model: CatalogModel | None = None
     capability_overrides: Mapping[str, object] = field(default_factory=dict)
     lifecycle: Lifecycle = AVAILABLE
@@ -596,6 +659,7 @@ def _view(key: str, indexed: _IndexedModel, *, min_app_version_satisfied: bool =
         indexed.entry,
         indexed.official,
         indexed.multiplier,
+        price=_effective_price(indexed.entry, indexed.provider_resolutions),
         base_model=indexed.base_model or indexed.model,
         capability_overrides=indexed.capability_overrides,
         lifecycle=entry_lifecycle(indexed.entry),
@@ -747,15 +811,14 @@ def provider_model_price(provider_id: str, model_id: str, media_type: str) -> Mo
     """内置供应商模型的价目表与供应商模型倍率。
 
     供应商或模型键不在目录中、或模型不是调用的 ``media_type``（与 :func:`get_model` 同一口径）时返回 ``None``，
-    按对应不上条目计。
+    按对应不上条目计。供应商模型声明了 ``resolutions`` 收窄时，同步裁剪未开放档位的报价行。
     """
     indexed = _indexed_model(provider_id, model_id, media_type)
     if indexed is None:
         return None
     entry = indexed.entry
-    return ModelPrice(
-        price=entry.price if entry is not None else None, multiplier=indexed.multiplier, entry_found=entry is not None
-    )
+    price = _effective_price(entry, indexed.provider_resolutions)
+    return ModelPrice(price=price, multiplier=indexed.multiplier, entry_found=entry is not None)
 
 
 @dataclass(frozen=True)

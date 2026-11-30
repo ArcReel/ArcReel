@@ -6,7 +6,7 @@
 
 1. 用[已知旧形态](#已知旧形态)定位相关规则，收集所有最早仍受影响的版本及其变体。用[旧项目样本](../../tests/legacy_project_shapes.py)构造复现，并登记到 `LEGACY_PROJECT_SHAPES`。媒体内容要能区分不同字段，缺失路径要能探测误绑到其他文件的情况。
 2. 比较当前 `CURRENT_PROJECT_SCHEMA_VERSION` 与最近的 `v*` 发版 tag 中的值。每个发行版最多加一步迁移，已有未发版的迁移步时合并进去。版本化备份用 [backups.py](../../lib/project/project_migrations/backups.py)，自行备份的步骤登记到 runner。存在内容冲突时，以保留副本保存被替下的文件，并把路径写进调整记录。
-3. 用[迁移集成测试](../../tests/integration/lib/project/project_migrations/)从已发版的样本跑完整的 `migrate_project_dir` 迁移链。至少有一条用例通过 `WorkflowStateService` 或相应读模型验证用户看到的计数、状态或预览。[媒体字段保真用例](../../tests/integration/server/services/project/test_legacy_media_preservation.py)对登记的样本同时跑完整原地迁移和带信封的 ZIP 导入。
+3. 用[迁移集成测试](../../tests/integration/lib/project/project_migrations/)从已发版的样本跑完整的 `migrate_project_dir` 迁移链。至少有一条用例通过 `WorkflowStateService` 或相应读模型验证用户看到的计数、状态或预览。[媒体字段保真用例](../../tests/integration/server/services/project/test_legacy_media_preservation.py)对登记的样本同时跑完整原地迁移和带完整清单信封的 ZIP 导入；改写已登记 JSON（如剧本、字幕、呈现）或产物清单的迁移步，归档导入回归须携带对应的完整清单信封（而非仅媒体登记），并验证导入成功及迁移后产物时效与原地迁移一致。
 4. 同步维护[迁移与归档不变量](../../tests/integration/server/services/project/test_legacy_media_preservation.py)和[旧发行版导出包](../../tests/fixtures/released_archives/README.md)：
    - 核对既有旧包是否覆盖受影响的已发版输入；补充旧包时记录发行标签、源码提交、原始项目和可读媒体字节。真实导出包单独保存，派生项目目录树与由当前代码按旧 schema 构造的样本需注明构造方式。
    - 属性测试的每个生成样例独立重建项目目录与历史数据库，按字段归属比对迁移前后的媒体字节，并分别验证归档导入补齐缺失引用、原地迁移保留悬空引用，以及二次迁移后业务状态不变。
@@ -29,6 +29,8 @@
 | 条目删后重用编号、分镜或宫格依据仍含资产名 | [条目编号与依据迁移](../../lib/project/project_migrations/v18_to_v19_item_id_high_water.py)。 |
 | 旁白配音版本与依赖配音的字幕、呈现及导出登记 | [旁白交付迁移](../../lib/project/project_migrations/audio_delivery.py) 在 v20→v21 按正文重算依据，仅更新改前时新的登记。 |
 | 各集遗留的隔离草稿 | [v20→v21](../../lib/project/project_migrations/v20_to_v21_retired_drafts.py) 将文件原样移入项目回收站。恢复删除记录时，暂存树保留这些文件供恢复入口取回。 |
+| 项目单体版本历史 `versions/versions.json` | [v20→v21](../../lib/project/project_migrations/v20_to_v21_retired_drafts.py) 将版本历史迁入项目内 SQLite 版本库 `versions/history.sqlite3`（WAL 模式），保留原文件版本化备份；若已存在冲突数据库文件则按 `.kept.v20-*` 另存并记入迁移报告；ZIP 归档仍通过逻辑 `versions/versions.json` 交换。 |
+| 补零或非规范分集源文文件名（如 `source/episode_01.txt`、`source/episode_0.txt`） | [v21→v22](../../lib/project/project_migrations/v21_to_v22_episode_source_names.py) 一次性归一化为唯一规范路径 `source/episode_N.txt`：可证明源自账本切片或与规范文件字节完全一致的冗余别名清理；仅当规范文件缺失、正整数集号已在账本登记且 `source_origin != "none"`、且无既有 `.kept.v21-*` 副本时，无歧义的常规补零别名改名落位；其余无法证明可重建或归属不明确的旧稿（含未登记孤儿别名、符号链接与 `episode_0.txt`）另存为 `.kept.v21-*` 保留副本并记入迁移报告。 |
 | 不可读的媒体、宫格或草稿、无法计算依据、导入引用未定义资产 | [规划器激活模式](../../lib/artifacts/artifact_planner.py)、[迁移报告](../../lib/project/project_migration_report.py)、[归档导入](../../server/services/project/project_archive.py)。 |
 
 ## 当前约定

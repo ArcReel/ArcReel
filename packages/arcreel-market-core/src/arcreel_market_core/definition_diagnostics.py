@@ -61,6 +61,7 @@ class DefinitionErrorCode(StrEnum):
     EACH_ALIAS_RESERVED = "each_alias_reserved"
     WHEN_UNKNOWN_INPUT = "when_unknown_input"
     INPUT_NOT_REFERENCED = "input_not_referenced"
+    INPUT_ENCODING_NOT_ALLOWED = "input_encoding_not_allowed"
 
     ENUM_MAP_VARIABLE_NOT_ALLOWED = "enum_map_variable_not_allowed"
     DEFAULT_VARIABLE_NOT_ALLOWED = "default_variable_not_allowed"
@@ -91,6 +92,7 @@ class DefinitionErrorCode(StrEnum):
     TEMPLATE_RENDER_FAILED = "template_render_failed"
     TEMPLATE_URL_NOT_STRING = "template_url_not_string"
     UNKNOWN_ASSET_ENCODING = "unknown_asset_encoding"
+    INPUT_URL_REQUIRED = "input_url_required"
     ENUM_MAP_VALUE_MISSING = "enum_map_value_missing"
     TEMPLATE_TEXT_VARIABLE_NULL = "template_text_variable_null"
     EACH_VALUE_NOT_LIST = "each_value_not_list"

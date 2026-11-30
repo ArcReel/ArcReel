@@ -53,7 +53,7 @@ from arcreel_market_core.video_backend_contract import (
 from .jsonpath_subset import JsonPathSubsetError, parse_json_path
 from .kinds import COMFYUI_KIND, DECLARATIVE_KIND
 from .media_type import definition_media_type
-from .template_engine import enum_map_key
+from .template_engine import IMAGE_INPUT_SOURCES, enum_map_key
 
 SCHEMA_PATH = Path(__file__).parent / "schema.json"
 
@@ -135,8 +135,6 @@ _ALL_DEFAULTABLE_VARIABLES = frozenset().union(*(rules.default_value_types for r
 _ALL_ARTIFACT_KEYS = frozenset().union(*(rules.artifact_keys for rules in MEDIA_TYPE_RULES.values()))
 
 LIST_INPUT_SOURCES = frozenset({"reference_images", "reference_audio_files"})
-
-IMAGE_INPUT_SOURCES = frozenset({"start_image", "end_image", "reference_images"})
 
 
 def requires_image_input(inputs: Mapping[str, Any] | None) -> bool:
@@ -563,6 +561,14 @@ class _SemanticChecker:
             source = str(declaration.get("source"))
             if source not in self._rules.input_sources:
                 self.errors.append(self._media_type_mismatch(join_path(join_path("inputs", name), "source"), source))
+            encoding = str(declaration.get("encoding"))
+            if encoding == "url" and source not in IMAGE_INPUT_SOURCES:
+                self._error(
+                    join_path(join_path("inputs", name), "encoding"),
+                    DefinitionErrorCode.INPUT_ENCODING_NOT_ALLOWED,
+                    encoding=encoding,
+                    source=source,
+                )
 
     def _check_artifact_extract(self) -> None:
         """产物所在节至少写一项本媒体类型的产物提取键。

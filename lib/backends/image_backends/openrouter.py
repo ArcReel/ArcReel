@@ -42,6 +42,7 @@ from arcreel_market_core.aspect_size import (
 )
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.backend_runtime import read_reference_images, should_retry_submit, submit_post, with_artifact_retry
+from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -236,12 +237,13 @@ def _resolve_model_params(supported: dict | None, image_size: str | None, aspect
     return params
 
 
-class OpenRouterImageBackend:
+class OpenRouterImageBackend(UrlImageInputMixin):
     """OpenRouter 统一图片后端：T2I 与 I2I 同 hit ``POST {base_url}/images``。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _MAX_REFERENCE_IMAGES
     CHANNEL_REFERENCE_LIMIT_HARD: ClassVar[bool] = True
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     def __init__(
         self,
@@ -287,7 +289,6 @@ class OpenRouterImageBackend:
         supported = await self._fetch_supported_params()
         refs = self._fit_references(request.reference_images, supported)
 
-        input_references = await asyncio.to_thread(self._encode_references, refs)
         payload: dict = {"model": self._model, "prompt": request.prompt}
         if supported is None or "n" in supported:
             payload["n"] = 1
@@ -299,11 +300,24 @@ class OpenRouterImageBackend:
             payload["output_format"] = "png"
         elif output_formats and not _RASTER_OUTPUT_FORMATS.intersection(output_formats):
             raise ImageOutputFormatError(model=self._model, media_type="/".join(output_formats))
-        if input_references:
-            payload["input_references"] = input_references
 
-        body = await self._submit(payload)
-        await self._persist_image(body, request.output_path)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if refs and self.image_input_uses_url("reference_images"):
+                input_references = [
+                    {"type": "image_url", "image_url": {"url": await url_session.issue_url(Path(ref.path))}}
+                    for ref in refs
+                ]
+            else:
+                input_references = await asyncio.to_thread(self._encode_references, refs)
+            if input_references:
+                payload["input_references"] = input_references
+
+            url_session.mark_submitting()
+            body = await self._submit(payload)
+            url_session.mark_submitted()
+            url_session.mark_settled()
+            await self._persist_image(body, request.output_path)
+
         logger.info("OpenRouter 图片生成完成: %s", request.output_path)
         return ImageGenerationResult(
             image_path=request.output_path,

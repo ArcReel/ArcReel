@@ -234,7 +234,17 @@ async def _enumerate_candidates(
         enabled_models = await repo.list_all_enabled_models()
         endpoint_repo = CustomEndpointRepository(session)
         for model in enabled_models:
-            endpoint_spec = await resolve_endpoint_spec(model.endpoint, endpoint_repo.get)
+            try:
+                endpoint_spec = await resolve_endpoint_spec(model.endpoint, endpoint_repo.get)
+            except ValueError as exc:
+                logger.warning(
+                    "Skipping custom model %s/%s with unresolvable endpoint %r: %s",
+                    model.provider_id,
+                    model.model_id,
+                    model.endpoint,
+                    exc,
+                )
+                continue
             if model_lifecycle(model, endpoint_spec.media_type).discontinued:
                 continue
             pid = make_provider_id(model.provider_id)
@@ -257,7 +267,7 @@ async def _enumerate_candidates(
             if pid not in provider_names and model.provider_id in provider_name_map:
                 provider_names[pid] = provider_name_map[model.provider_id]
     except Exception:
-        pass
+        logger.warning("Failed to enumerate custom provider candidates", exc_info=True)
 
     return candidates, provider_names
 

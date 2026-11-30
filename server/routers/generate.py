@@ -24,7 +24,13 @@ from lib.artifacts.artifact_activation import (
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.backends.image_errors import ImageCapabilityError
 from lib.catalog.errors import ModelNotInCatalogError
-from lib.config.resolver import ConfigResolver, NoAvailableProviderError, video_bucket_for_generation_mode
+from lib.config.resolver import (
+    ConfigResolver,
+    ImageBucketCapabilityError,
+    NoAvailableProviderError,
+    VideoGenerationType,
+    video_bucket_for_generation_mode,
+)
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
 from lib.generation.generation_queue import get_generation_queue
 from lib.generation.generation_queue_client import TaskSpec
@@ -41,7 +47,7 @@ from lib.project.asset_types import ASSET_SPECS, resolve_asset_key, validate_ass
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch, project_change_source
 from lib.project.project_manager import get_project_manager, is_reference_video_project
 from lib.script.script_editor import resolve_items
-from lib.script.script_models import get_generated_assets
+from lib.script.script_models import get_generated_assets, is_pending_authoring
 from lib.script.script_skeleton import resolve_script_kind
 from lib.script.storyboard_sequence import (
     EndFrameImageUnavailable,
@@ -62,6 +68,7 @@ from server.services.admission.image_references import (
     check_storyboard_image_limit,
     planned_previous_storyboard_id,
     reference_image_limit,
+    require_i2i_external_image_supply_if_needed,
 )
 from server.services.admission.reference_admission import require_admitted_storyboard_references
 from server.services.tasks.derivative_sheet_tasks import build_derivative_sheet_instruction
@@ -158,35 +165,33 @@ async def generate_storyboard(
     project, script, episode, path, previous_id = await run_sync_transaction(_sync)
     queue = get_generation_queue()
     maximum, model = await reference_image_limit(project_name, project, path)
-    if maximum is not None:
-        planned_ids = await active_storyboard_ids(
-            queue,
-            project_name=project_name,
-            resource_ids=[previous_id] if previous_id is not None else [],
-            script_file=req.script_file,
-            user_id=user.id,
+    planned_ids = await active_storyboard_ids(
+        queue,
+        project_name=project_name,
+        resource_ids=[previous_id] if previous_id is not None else [],
+        script_file=req.script_file,
+        user_id=user.id,
+    )
+
+    def check_limit() -> int:
+        current_script = (
+            get_project_manager().load_script(project_name, req.script_file) if previous_id is not None else script
+        )
+        return check_storyboard_image_limit(
+            project,
+            current_script,
+            path,
+            episode=episode,
+            resource_id=segment_id,
+            limit=(maximum, model),
+            planned_ids=planned_ids,
         )
 
-        def check_limit() -> None:
-            current_script = (
-                get_project_manager().load_script(project_name, req.script_file) if previous_id is not None else script
-            )
-            check_storyboard_image_limit(
-                project,
-                current_script,
-                path,
-                episode=episode,
-                resource_id=segment_id,
-                limit=(maximum, model),
-                planned_ids=planned_ids,
-            )
-
-        try:
-            await run_sync_transaction(check_limit)
-        except ImageCapabilityError as exc:
-            raise BadRequestError(exc.code, **exc.params).with_diagnostic(
-                {"code": exc.code, "params": exc.params}
-            ) from exc
+    try:
+        ref_count = await run_sync_transaction(check_limit)
+    except ImageCapabilityError as exc:
+        raise BadRequestError(exc.code, **exc.params).with_diagnostic({"code": exc.code, "params": exc.params}) from exc
+    await require_i2i_external_image_supply_if_needed(project, has_references=ref_count > 0)
 
     spec = TaskSpec.from_request(
         task_type="storyboard",
@@ -249,7 +254,7 @@ async def generate_video(
         admission = admit_script_unit(resolve_script_kind(script), resolved[0])
         if not admission.allowed:
             raise HTTPException(status_code=409, detail=admission.to_dict())
-        if resolved[0].get("video_prompt") is None:
+        if is_pending_authoring(resolved[0]) or resolved[0].get("video_prompt") is None:
             raise ConflictError("script_prompt_pending", segment_id=segment_id)
         try:
             resolve_usable_storyboard_video_inputs(
@@ -289,6 +294,12 @@ async def generate_video(
             duration = project.get("default_duration")
         if (failure := end_frame_duration_failure(facts, duration)) is not None:
             raise UnprocessableError(failure.code, **failure.parameters())
+    await _require_video_external_image_supply_if_needed(
+        project,
+        _video_bucket,
+        has_start_image=True,
+        has_end_image=bool(item.get("end_frame_image")),
+    )
 
     extra_payload: dict[str, object] = {
         "seed": req.seed,
@@ -693,11 +704,13 @@ _ASSET_GENERATE_I18N: dict[str, dict[str, str]] = {
 
 async def _check_asset_limit(
     project_name: str, project: dict, asset_type: str, name: str, owner: str | None = None
-) -> None:
+) -> int:
     path = await asyncio.to_thread(get_project_manager().get_project_path, project_name)
     limit = await reference_image_limit(project_name, project, path)
     try:
-        await asyncio.to_thread(check_asset_image_limit, project, path, asset_type, name, owner=owner, limit=limit)
+        return await asyncio.to_thread(
+            check_asset_image_limit, project, path, asset_type, name, owner=owner, limit=limit
+        )
     except ImageCapabilityError as exc:
         raise BadRequestError(exc.code, **exc.params).with_diagnostic({"code": exc.code, "params": exc.params}) from exc
 
@@ -730,7 +743,8 @@ async def _enqueue_asset_generation(
 
     project, resource_key = await asyncio.to_thread(_sync)
     if asset_type in {"product", "character"}:
-        await _check_asset_limit(project_name, project, asset_type, resource_key)
+        ref_count = await _check_asset_limit(project_name, project, asset_type, resource_key)
+        await require_i2i_external_image_supply_if_needed(project, has_references=ref_count > 0)
 
     task_spec = TaskSpec.from_request(
         task_type=asset_type,
@@ -876,6 +890,35 @@ async def generate_product(
     )
 
 
+async def _require_video_external_image_supply_if_needed(
+    project: dict,
+    bucket: VideoGenerationType,
+    *,
+    has_start_image: bool,
+    has_end_image: bool,
+) -> None:
+    """仅当本次视频请求实际存在需要外部图片 URL 的槽位时校验外部图片 URL 供给是否就绪。"""
+    from lib.db import async_session_factory
+    from lib.material.external_image_supply import ensure_external_image_supply_ready
+    from lib.video_runtime.assembly import video_spec_uses_image_url
+    from lib.video_runtime.resolution import VideoRuntime
+
+    slots = []
+    if has_start_image:
+        slots.append("start_image")
+    if has_end_image:
+        slots.append("end_image")
+    if not slots:
+        return
+    try:
+        target = await VideoRuntime(ConfigResolver(async_session_factory)).bucket(project, bucket)
+    except Exception:
+        return
+    if any(video_spec_uses_image_url(target.spec, slot) for slot in slots):
+        async with async_session_factory() as session:
+            await ensure_external_image_supply_ready(session)
+
+
 async def _require_i2i_image_provider_configured(project: dict) -> str:
     """项目 i2i 槽解析不出可用供应商时直接 400，不创建任务。
 
@@ -884,15 +927,27 @@ async def _require_i2i_image_provider_configured(project: dict) -> str:
     返回解析出的 provider_id，入队时直接复用（限流池路由按 i2i 槽精确记账）。
     """
     from lib.db import async_session_factory
+    from lib.material.external_image_supply import ensure_external_image_supply_ready
+    from lib.video_runtime.image_assembly import image_spec_uses_image_url
     from lib.video_runtime.image_resolution import ImageRuntime
 
+    runtime = ImageRuntime(ConfigResolver(async_session_factory))
     try:
-        resolved, _ = await ImageRuntime(ConfigResolver(async_session_factory)).read_identity(project, "i2i")
+        snapshot = await runtime.read_bucket(project, "i2i")
+    except ImageBucketCapabilityError as exc:
+        raise BadRequestError(exc.code, **exc.params) from exc
     except ModelNotInCatalogError:
         raise
     except ValueError as exc:
         raise BadRequestError("image_edit_i2i_unavailable") from exc
-    return resolved.provider_id
+    try:
+        target = await runtime.resolve(project, None, bucket="i2i")
+    except Exception:
+        target = None
+    if target is not None and image_spec_uses_image_url(target.spec, "reference_images"):
+        async with async_session_factory() as session:
+            await ensure_external_image_supply_ready(session)
+    return snapshot.provider_id
 
 
 @router.post("/projects/{project_name}/edit/image")

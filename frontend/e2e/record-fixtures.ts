@@ -47,6 +47,8 @@ const RECORDINGS: Recording[] = [
   { file: "projects", method: "GET", path: "/api/v1/projects" },
   { file: "deleted-projects", method: "GET", path: "/api/v1/deleted-projects" },
   { file: "project-demo-workspace", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/workspace` },
+  { file: "project-demo-workspace-overview", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/workspace?include_episodes=false` },
+  { file: "project-demo-workspace-episode-1", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/workspace?episodes=1` },
   { file: "project-demo-script-episode-1", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/scripts/episode_1.json` },
   { file: "project-demo-item-locations", method: "POST", path: `/api/v1/projects/${DEMO_PROJECT}/item-locations`, json: { item_ids: [] } },
   // 工作区与集页的启动请求（项目事件流是 SSE，不录制，场景里按需替换）。
@@ -105,6 +107,7 @@ const RECORDINGS: Recording[] = [
   },
   { file: "market-submissions", method: "GET", path: "/api/v1/market/submissions" },
   { file: "object-storage-connection", method: "GET", path: "/api/v1/object-storage/connection" },
+  { file: "object-storage-public-base-url", method: "GET", path: "/api/v1/object-storage/public-base-url" },
   { file: "asset-library-accounts", method: "GET", path: "/api/v1/asset-library/accounts" },
   { file: "asset-library-bindings", method: "GET", path: "/api/v1/asset-library/bindings" },
   { file: "market-sources", method: "GET", path: "/api/v1/market/sources" },

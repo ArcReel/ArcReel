@@ -21,6 +21,7 @@ from lib.db.base import DEFAULT_USER_ID, as_utc, dt_to_iso, utc_now
 from lib.db.models.api_call import ApiCall
 from lib.db.models.task import BatchTask, GenerationBatch, Task, WorkerLease
 from lib.db.repositories.base import BaseRepository, rowcount
+from lib.episode.episode_ids import parse_episode_resource_id
 from lib.generation.task_failure import bound_reason, collapse_cascade_reason, encode_failure, parse_failure
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.infra.error_params import FAILURE_MESSAGE_LIMIT
@@ -126,6 +127,15 @@ class TaskNotCancellableError(Exception):
         self.task_id = task_id
 
 
+def _task_episode(task: Task) -> int | None:
+    payload = _json_loads(task.payload_json, {})
+    if isinstance(payload, dict):
+        episode = payload.get("episode")
+        if type(episode) is int and episode >= 1:
+            return episode
+    return parse_episode_resource_id(task.resource_id or "")
+
+
 class TaskRepository(BaseRepository):
     def __init__(self, session: AsyncSession):
         super().__init__(session)
@@ -138,17 +148,19 @@ class TaskRepository(BaseRepository):
         project_name: str,
         status: str,
         task_type: str | None = None,
+        episode: int | None = None,
     ) -> None:
         """非终态调用是空操作：状态守卫兜住未来新增的非终态调用点，避免发出无对应动作的事件。"""
         if status in TERMINAL_TASK_STATUSES:
-            self.terminal_events.append(
-                {
-                    "task_id": task_id,
-                    "project_name": project_name,
-                    "status": status,
-                    "task_type": task_type,
-                }
-            )
+            event: dict[str, Any] = {
+                "task_id": task_id,
+                "project_name": project_name,
+                "status": status,
+                "task_type": task_type,
+            }
+            if episode is not None:
+                event["episode"] = episode
+            self.terminal_events.append(event)
 
     async def _require_batch_units(
         self,
@@ -593,6 +605,7 @@ class TaskRepository(BaseRepository):
             project_name=done_task.project_name,
             status="succeeded",
             task_type=done_task.task_type,
+            episode=_task_episode(done_task),
         )
         await self.session.commit()
         return affected
@@ -699,6 +712,7 @@ class TaskRepository(BaseRepository):
             project_name=failed_task.project_name,
             status="failed",
             task_type=failed_task.task_type,
+            episode=_task_episode(failed_task),
         )
         return affected
 
@@ -727,6 +741,7 @@ class TaskRepository(BaseRepository):
             project_name=failed_task.project_name,
             status="failed",
             task_type=failed_task.task_type,
+            episode=_task_episode(failed_task),
         )
         return affected
 
@@ -864,6 +879,7 @@ class TaskRepository(BaseRepository):
             project_name=cancelled_task.project_name,
             status="cancelled",
             task_type=cancelled_task.task_type,
+            episode=_task_episode(cancelled_task),
         )
 
         cancelled.append(task_data)
@@ -1022,6 +1038,7 @@ class TaskRepository(BaseRepository):
                 project_name=project_name,
                 status="cancelled",
                 task_type=updated_task.task_type,
+                episode=_task_episode(updated_task),
             )
 
         await self.session.commit()

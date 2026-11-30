@@ -38,6 +38,7 @@ from lib.backends.image_backends.base import ImageCapability
 from lib.backends.image_backends.dashscope import DASHSCOPE_IMAGE_BACKENDS
 from lib.backends.image_backends.gemini import GeminiImageBackend
 from lib.backends.image_backends.kling import KLING_IMAGE_BACKENDS
+from lib.backends.image_backends.kling_model_path import KlingModelPathImageBackend
 from lib.backends.image_backends.minimax import H3_EDITS_PATH as MINIMAX_H3_EDITS_PATH
 from lib.backends.image_backends.minimax import H3_GENERATIONS_PATH as MINIMAX_H3_GENERATIONS_PATH
 from lib.backends.image_backends.minimax import MiniMaxH3ImageBackend, MiniMaxImageBackend
@@ -108,6 +109,7 @@ from lib.custom_provider.declarative_image_backend import (
     DeclarativeImageBackend,
     image_capabilities_from_definition,
 )
+from lib.custom_provider.declarative_image_inputs import definition_supports_image_url
 from lib.custom_provider.definition_capabilities import decode_definition
 from lib.custom_provider.path_overrides import (
     NO_PATH_OVERRIDES,
@@ -210,6 +212,19 @@ class EndpointSpec:
     @property
     def reference_audio_capable(self) -> bool:
         return self.media_type == "video" and "reference_audio" in self.video_description("").slots
+
+    @property
+    def image_url_input_supported(self) -> bool:
+        """该端点是否支持通过外部图片 URL 传入图片（单通道事实真相源）。"""
+        if self.media_type not in ("image", "video"):
+            return False
+        if self.definition is not None:
+            if self.kind == COMFYUI_KIND:
+                return False
+            return definition_supports_image_url(self.definition)
+        if self.metering_backend is None:
+            return False
+        return bool(getattr(self.metering_backend, "URL_IMAGE_SLOTS", ()))
 
     @property
     def kind(self) -> str:
@@ -602,6 +617,11 @@ _KLING_IMAGE_REQUESTS = _python_requests(
     ("submit", "cp_request_submit", "/images/generations"),
     ("poll", "cp_request_poll", "/images/generations/{{ task_id }}"),
 )
+_KLING_MODEL_PATH_IMAGE_REQUESTS = _python_requests(
+    "strip_version",
+    ("submit", "cp_request_submit", "/image-generation/{{ model }}"),
+    ("poll", "cp_request_poll", "/tasks"),
+)
 _KLING_VIDEO_REQUESTS = _python_requests(
     "ensure_v1",
     ("submit_text2video", "cp_request_submit_text2video", "/videos/text2video"),
@@ -841,6 +861,21 @@ def _build_kling_image(
         model=model_id,
         transport_layer=path_override_layer(
             _KLING_IMAGE_REQUESTS, path_overrides, provider.base_url, base_url, model_id
+        ),
+    )
+    return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
+
+
+def _build_kling_model_path_image(
+    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
+) -> CustomImageBackend:
+    base_url = kling_model_path_base_url(provider.base_url)
+    delegate = KlingModelPathImageBackend(
+        api_key=provider.api_key,
+        base_url=base_url,
+        model=model_id,
+        transport_layer=path_override_layer(
+            _KLING_MODEL_PATH_IMAGE_REQUESTS, path_overrides, provider.base_url, base_url, model_id
         ),
     )
     return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
@@ -1198,6 +1233,18 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         )
         for key, backend in KLING_IMAGE_BACKENDS.items()
     },
+    "kling-image-model-path": EndpointSpec(
+        key="kling-image-model-path",
+        media_type="image",
+        family="kling",
+        display_name_key="endpoint_kling_image_model_path_display",
+        request_method="POST",
+        request_path_template="/image-generation/{model}",
+        image_capabilities=KlingModelPathImageBackend.CHANNEL_CAPABILITIES,
+        build_backend=_build_kling_model_path_image,
+        requests=_KLING_MODEL_PATH_IMAGE_REQUESTS,
+        metering_backend=KlingModelPathImageBackend,
+    ),
     **{
         key: EndpointSpec(
             key=key,
@@ -1607,6 +1654,7 @@ def endpoint_spec_to_dict(spec: EndpointSpec) -> dict:
     data["requests"] = tuple(asdict(request) for request in spec.requests)
     data["end_image_capable"] = spec.end_image_capable
     data["reference_audio_capable"] = spec.reference_audio_capable
+    data["image_url_input_supported"] = spec.image_url_input_supported
     data["kind"] = spec.kind
     data["display_name"] = spec.display_name
     data["size_fixed"] = spec.size_fixed

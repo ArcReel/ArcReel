@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -115,6 +116,9 @@ class RegisteredArtifactResolver:
         self._adapter = ProjectArtifactManifestAdapter(Path(project_dir).resolve(strict=True))
         self._entries = self._adapter.snapshot_entries()
 
+    def batch_inspect(self) -> AbstractContextManager[None]:
+        return self._adapter.batch_inspect()
+
     def compare(self, key: ArtifactKey, *, artifact_path: str) -> ArtifactComparison:
         observation = self._adapter.inspect_artifact(artifact_path)
         if observation.blocker is not None:
@@ -162,6 +166,10 @@ class ArtifactCurrencyResolver:
         history = SQLiteHistory(self._project_dir)
         self._history = history if history.path.is_file() else None
         self._manifest = ArtifactManifest(self._adapter)
+
+    def preload_sheet_history(self, keys: set[tuple[str, str]]) -> None:
+        if self._history is not None and keys:
+            self._runtime.selected_sheets.update(self._history.selected_equivalents(keys))
 
     def script_snapshot(self, path: str) -> ArtifactObservation:
         snapshot = self._runtime.script_snapshot

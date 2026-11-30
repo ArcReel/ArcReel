@@ -88,11 +88,10 @@ class TestVideoGenerationRequestNewFields:
 class TestGrokVideoCapabilities:
     def test_no_start_frame_overlay_field(self):
         """Grok 同时下发 image_url 与 reference_image_urls，但字段已收敛，不再单独声明该组合能力。"""
-        from unittest.mock import patch
-
         from lib.backends.video_backends.grok import GrokVideoBackend
+        from tests.fakes import captured_grok_clients
 
-        with patch("lib.backends.video_backends.grok.create_grok_client"):
+        with captured_grok_clients("lib.backends.video_backends.grok"):
             caps = GrokVideoBackend(api_key="test-key").video_capabilities
         assert caps.max_reference_images is None
         assert not hasattr(caps, "reference_images_with_start_frame")

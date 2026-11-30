@@ -79,3 +79,4 @@ class CustomProviderModel(TimestampMixin, Base):
     path_overrides: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
     multiplier: Mapped[float] = mapped_column(Float, nullable=False, default=1.0, server_default=sa_text("1"))
     entry_binding: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    image_input_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)

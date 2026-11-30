@@ -162,6 +162,8 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "image_capability_missing_t2i": GenerationAction.CONFIGURE_PROVIDER,
     "image_endpoint_mismatch_no_i2i": GenerationAction.CONFIGURE_PROVIDER,
     "image_endpoint_mismatch_no_t2i": GenerationAction.CONFIGURE_PROVIDER,
+    "image_kling_api_key_required": GenerationAction.CONFIGURE_PROVIDER,
+    "video_kling_api_key_required": GenerationAction.CONFIGURE_PROVIDER,
     "image_seedream_edits_unavailable": GenerationAction.CONFIGURE_PROVIDER,
     "provider_unsupported_media": GenerationAction.CONFIGURE_PROVIDER,
     "narration_tts_voice_invalid": GenerationAction.FIX_INPUT,
@@ -237,6 +239,8 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "video_reference_audio_unreadable": GenerationAction.GENERATE_DEPENDENCY,
     "provider_asset_link_processing": GenerationAction.FIX_INPUT,
     "provider_asset_link_failed": GenerationAction.FIX_INPUT,
+    "external_image_supply_unavailable": GenerationAction.CONFIGURE_PROVIDER,
+    "object_storage_relocating": GenerationAction.CONFIGURE_PROVIDER,
     "provider_input_image_rejected": GenerationAction.FIX_INPUT,
     "provider_input_image_rejected_at": GenerationAction.FIX_INPUT,
     "provider_input_asset_rejected_at": GenerationAction.FIX_INPUT,
@@ -246,6 +250,7 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "restart_lost_audio": GenerationAction.RETRY,
     "restart_lost_text": GenerationAction.RETRY,
     "text_wait_timeout": GenerationAction.RETRY,
+    "submit_gateway_ambiguous": GenerationAction.NONE,
     "restart_lost_render": GenerationAction.RETRY,
     "restart_lost_no_job_id": GenerationAction.RETRY,
     "restart_lost_resume_no_job_id": GenerationAction.RETRY,
@@ -563,10 +568,7 @@ def select_generation_targets(
     single gate every entry point feeds this through.
     """
 
-    if requested_ids is not None and not requested_ids:
-        raise ValueError("显式 ID 集合不能为空：省略该参数表示只补缺失项")
-
-    states = [
+    states = (
         GenerationTargetState(candidate=candidate, status=status, blocker=blocker)
         for candidate in candidates
         for status, blocker in [
@@ -576,8 +578,16 @@ def select_generation_targets(
                 artifact_path=candidate.artifact_path,
             )
         ]
-    ]
+    )
+    return select_observed_targets(states, requested_ids)
 
+
+def select_observed_targets(
+    states: Iterable[GenerationTargetState], requested_ids: Sequence[str] | None
+) -> GenerationSelection:
+    """Select targets without observing the same batch a second time."""
+    if requested_ids is not None and not requested_ids:
+        raise ValueError("显式 ID 集合不能为空：省略该参数表示只补缺失项")
     if requested_ids is not None:
         wanted = list(dict.fromkeys(str(value) for value in requested_ids))
         by_id = {state.unit_id: state for state in states if state.unit_id}
@@ -1159,4 +1169,5 @@ __all__ = [
     "record_batch_outcomes",
     "render_generation_result",
     "select_generation_targets",
+    "select_observed_targets",
 ]

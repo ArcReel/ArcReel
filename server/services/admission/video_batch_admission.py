@@ -12,6 +12,7 @@ so the two cannot reach different conclusions about the same project.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -25,6 +26,7 @@ from lib.artifacts.artifact_activation import (
     resolve_usable_storyboard_video_inputs,
 )
 from lib.artifacts.artifact_manifest import ArtifactKey
+from lib.artifacts.generation_input import PROMPT_PENDING_CODE
 from lib.config.resolver import ConfigResolver, video_bucket_for_generation_mode
 from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
@@ -45,7 +47,7 @@ from lib.generation.generation_result import (
     GenerationTargetState,
     artifact_state_problem,
     observe_artifact_status,
-    select_generation_targets,
+    select_observed_targets,
 )
 from lib.generation.video_request_facts import (
     VideoRequestCostFacts,
@@ -63,13 +65,16 @@ from lib.references.reference_catalog import build_reference_catalog
 from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
 from lib.script.reference_video.provider_asset_links import configured_asset_link_check
 from lib.script.reference_video.request_projection import (
+    MemoizedReferenceAssets,
     ProjectionProblem,
+    ReferenceExpansionCache,
     ReferenceRequestOptions,
     ReferenceUnitRequestProjection,
     configured_reference_request_facts,
     project_reference_unit_request,
+    resolve_reference_assets,
 )
-from lib.script.script_models import get_generated_assets
+from lib.script.script_models import get_generated_assets, is_pending_authoring
 from lib.script.storyboard_sequence import StoryboardImageUnavailable
 from lib.speech.speech_composition import SpeechAdmission, SpeechAdmissionError, require_script_unit_admitted
 from lib.video_runtime.resolution import read_video_facts_pair, read_video_request_facts
@@ -382,14 +387,35 @@ def resolve_reference_batch_targets(
     if resolver is None:
         resolver = active_artifact_currency_resolver(project_path, project)
     states = video_target_states(units, "unit_id", episode=episode, resolver=resolver)
-    selection = select_generation_targets(
-        candidates=[state.candidate for state in states.values()],
-        requested_ids=requested_ids,
-        resolver=resolver,
-    )
+    selection = select_observed_targets(states.values(), requested_ids)
     target_ids = set(selection.target_ids)
     targets = [unit for unit in units if isinstance(unit, dict) and str(unit.get("unit_id") or "") in target_ids]
     return targets, selection, states
+
+
+class PromptPendingAuthoringError(ValueError):
+    """条目仍标记为待编写，不能构造视频生成请求。"""
+
+    def __init__(self, unit_id: str) -> None:
+        self.unit_id = unit_id
+        super().__init__(f"单元 {unit_id} 的提示词待编写，请先完成提示词编写后再生成")
+
+
+def prompt_pending_problem(unit_id: str) -> GenerationProblem:
+    """条目仍处于待编写状态时的统一阻断问题。"""
+
+    return GenerationProblem(
+        code=PROMPT_PENDING_CODE,
+        detail=f"单元 {unit_id} 的提示词待编写，请先完成提示词编写后再生成",
+        action=GenerationAction.FIX_INPUT,
+        params={"segment_id": unit_id},
+    )
+
+
+def prompt_pending_ticket(unit_id: str) -> UnitAdmissionTicket:
+    """条目仍处于待编写状态时的准入拒绝票。"""
+
+    return UnitAdmissionTicket(unit_id=unit_id, problems=(prompt_pending_problem(unit_id),))
 
 
 def reference_unit_task_spec(unit: object, script_file: str) -> TaskSpec:
@@ -401,6 +427,8 @@ def reference_unit_task_spec(unit: object, script_file: str) -> TaskSpec:
     if not isinstance(unit, dict):
         raise ValueError("unit 必须是对象")
     unit_id = str(unit.get("unit_id") or "")
+    if is_pending_authoring(unit):
+        raise PromptPendingAuthoringError(unit_id)
     if unit.get("needs_replan") is True:
         require_script_unit_admitted("video_units", unit)
     text = unit.get("text")
@@ -561,6 +589,7 @@ async def admit_reference_video_batch(
     user_id: str = DEFAULT_USER_ID,
     queue: GenerationQueue | None = None,
     config_resolver: ConfigResolver | None = None,
+    currency_resolver: ArtifactCurrencyResolver | None = None,
 ) -> BatchAdmission:
     """Evaluate every reference unit of one request against the current state.
 
@@ -589,7 +618,14 @@ async def admit_reference_video_batch(
 
     tickets: list[UnitAdmissionTicket] = list(extra_tickets)
     seen_ids: set[str] = set()
-    shared_assets = functools.cache(lambda: CurrentReferenceAssets(project_path, project))
+    expansion = None
+
+    @functools.cache
+    def shared_assets() -> MemoizedReferenceAssets:
+        current = CurrentReferenceAssets(project_path, project, resolver=currency_resolver)
+        current.preload([resolve_reference_assets(project, project_path, unit, expansion=expansion) for unit in units])
+        return MemoizedReferenceAssets(current)
+
     for index, unit in enumerate(units):
         unit_id = str(unit.get("unit_id") or "")
         if not unit_id:
@@ -619,6 +655,8 @@ async def admit_reference_video_batch(
         if spec_check is not None:
             try:
                 spec_check(unit)
+            except PromptPendingAuthoringError as exc:
+                problems.append(prompt_pending_problem(exc.unit_id or unit_id))
             except SpeechAdmissionError as exc:
                 problems.append(_speech_problem(exc))
             except ValueError as exc:
@@ -633,6 +671,8 @@ async def admit_reference_video_batch(
             tickets.append(UnitAdmissionTicket(unit_id=unit_id, problems=tuple(problems)))
             continue
 
+        if expansion is None:
+            expansion = await asyncio.to_thread(ReferenceExpansionCache, project, project_path)
         unit_options = request_options_for_unit(request_options, unit_id, confirmed_request_durations)
         try:
             projection = await project_reference_unit_request(
@@ -643,6 +683,7 @@ async def admit_reference_video_batch(
                 project_path=project_path,
                 options=unit_options,
                 resolver=resolver,
+                expansion=expansion,
                 shared_assets=shared_assets,
                 asset_links=asset_links,
             )
@@ -687,6 +728,43 @@ async def _reference_ticket(projection: ReferenceUnitRequestProjection) -> UnitA
     )
 
 
+async def _storyboard_external_url_slots(
+    project: dict[str, Any], config_resolver: ConfigResolver | None
+) -> frozenset[str]:
+    """查询分镜图生视频当前模型会在哪些图片槽位使用外部图片 URL；装配不出时返回空集。"""
+    from lib.video_runtime.assembly import video_spec_uses_image_url
+    from lib.video_runtime.resolution import VideoRuntime
+
+    resolver = config_resolver or ConfigResolver(async_session_factory)
+    bucket = video_bucket_for_generation_mode(project.get("generation_mode"))
+    try:
+        target = await VideoRuntime(resolver).bucket(project, bucket)
+    except Exception:
+        return frozenset()
+    return frozenset(slot for slot in ("start_image", "end_image") if video_spec_uses_image_url(target.spec, slot))
+
+
+async def _check_external_image_supply_problem(config_resolver: ConfigResolver | None) -> GenerationProblem | None:
+    """校验外部图片 URL 供给是否就绪；不可用或收敛阻断时折成阻断问题。"""
+    from lib.material.external_image_supply import (
+        ExternalImageSupplyUnavailableError,
+        ensure_external_image_supply_ready,
+    )
+    from lib.material.formal_objects import ObjectStorageRelocatingError
+
+    resolver = config_resolver or ConfigResolver(async_session_factory)
+    try:
+        async with resolver._open_session() as (session, _):
+            await ensure_external_image_supply_ready(session)
+    except (ExternalImageSupplyUnavailableError, ObjectStorageRelocatingError) as exc:
+        return GenerationProblem(
+            code=exc.key,
+            detail=exc.key,
+            action=GenerationAction.CONFIGURE_PROVIDER,
+        )
+    return None
+
+
 async def admit_storyboard_video_batch(
     *,
     project_name: str,
@@ -729,6 +807,18 @@ async def admit_storyboard_video_batch(
             base=video_request_facts,
         )
     tickets: list[UnitAdmissionTicket] = list(extra_tickets)
+    external_url_slots = (
+        await _storyboard_external_url_slots(project, config_resolver)
+        if items and not isinstance(video_request_facts, VideoRequestFactsFailure)
+        else frozenset()
+    )
+    external_url_problem: GenerationProblem | None = None
+    if external_url_slots and any(
+        "start_image" in external_url_slots or (bool(item.get("end_frame_image")) and "end_image" in external_url_slots)
+        for _, item in items
+    ):
+        external_url_problem = await _check_external_image_supply_problem(config_resolver)
+
     for resource_id, item in items:
         if resource_id in conflicts:
             tickets.append(
@@ -756,7 +846,13 @@ async def admit_storyboard_video_batch(
             )
         )
         problems = (_facts_failure_problem(failure, resource_id),) if failure is not None else ()
-        tickets.append(UnitAdmissionTicket(unit_id=resource_id, problems=(*problems, *reference_problems)))
+        needs_url = "start_image" in external_url_slots or (
+            bool(item.get("end_frame_image")) and "end_image" in external_url_slots
+        )
+        url_problems = (external_url_problem,) if (external_url_problem is not None and needs_url) else ()
+        tickets.append(
+            UnitAdmissionTicket(unit_id=resource_id, problems=(*problems, *reference_problems, *url_problems))
+        )
 
     return BatchAdmission(
         operation=operation,
@@ -883,6 +979,10 @@ def build_storyboard_video_specs(
     for item in items:
         item_id = str(storyboard_item_id(item, id_field))
         if item_id in skip_set:
+            continue
+
+        if is_pending_authoring(item):
+            refused.append(prompt_pending_ticket(item_id))
             continue
 
         try:
@@ -1044,6 +1144,7 @@ async def admit_storyboard_video_request(
 
 
 __all__ = [
+    "PromptPendingAuthoringError",
     "active_task_problem",
     "admit_reference_video_batch",
     "admit_storyboard_video_batch",
@@ -1051,6 +1152,9 @@ __all__ = [
     "artifact_state_tickets",
     "audio_switch_conflict",
     "build_storyboard_video_specs",
+    "is_pending_authoring",
+    "prompt_pending_problem",
+    "prompt_pending_ticket",
     "reference_unit_task_spec",
     "request_options_for_unit",
     "resolve_reference_batch_targets",

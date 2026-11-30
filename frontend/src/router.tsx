@@ -27,6 +27,7 @@ import {
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useAuthStore } from "@/stores/auth-store";
+import { useCostStore } from "@/stores/cost-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useOnboardingStore } from "@/stores/onboarding-store";
 import { errMsg } from "@/utils/async";
@@ -122,12 +123,10 @@ function StudioWorkspace() {
   const projectName = params.projectName ?? null;
   const [location] = useLocation();
   const routeEpisode = parseWorkspaceEpisode(location);
-  const routeEpisodeRef = useRef(routeEpisode);
-  useEffect(() => {
-    routeEpisodeRef.current = routeEpisode;
-  }, [routeEpisode]);
+  const isOverviewRoute = location === "/";
   const { setCurrentProject, setProjectDetailLoading } = useProjectsStore();
   const currentProjectData = useProjectsStore((s) => s.currentProjectName === projectName ? s.currentProjectData : null);
+  const retryEpisodeProjection = useProjectsStore((s) => s.currentProjectName === projectName && s.currentProjectData !== null && !s.currentProjectData.status && !s.projectDetailLoading);
   const { t } = useTranslation("onboarding");
   const tRef = useRef(t);
   useEffect(() => {
@@ -157,14 +156,6 @@ function StudioWorkspace() {
     setApiReadOnly(false);
     setProjectDetailLoading(true);
     setCurrentProject(projectName, null);
-    const initialEpisode = routeEpisodeRef.current;
-    if (initialEpisode !== null) {
-      void useProjectsStore
-        .getState()
-        .loadEpisodeScript(projectName, initialEpisode, `episode_${initialEpisode}.json`, {
-          speculative: true,
-        });
-    }
     void useProjectsStore
       .getState()
       .refreshProject(projectName, {
@@ -177,6 +168,7 @@ function StudioWorkspace() {
 
     return () => {
       disposed = true;
+      useCostStore.getState().clear();
       setCurrentProject(null, null);
     };
   }, [projectName, setCurrentProject, setProjectDetailLoading]);
@@ -188,15 +180,25 @@ function StudioWorkspace() {
       if (store.activeEpisodeScript.episode !== null || Object.keys(store.currentScripts).length > 0) {
         store.clearActiveEpisodeScript();
       }
+      if (isOverviewRoute && !currentProjectData && store.projectDetailLoading) {
+        void store.hydrateOverviewWorkspace(projectName);
+        return () => useProjectsStore.getState().cancelWorkspacePreviewHydration();
+      }
       return;
     }
     if (!currentProjectData) {
       void store.loadEpisodeScript(projectName, routeEpisode, `episode_${routeEpisode}.json`, {
         speculative: true,
       });
-      return;
     }
-    const epMeta = currentProjectData.episodes.find((entry) => entry.episode === routeEpisode);
+    const epMeta = currentProjectData?.episodes.find((entry) => entry.episode === routeEpisode);
+    if (!currentProjectData || (!currentProjectData.status && epMeta && epMeta.script_status === undefined)) {
+      void store.hydrateEpisodeWorkspace(projectName, routeEpisode, {
+        onError: (error) =>
+          useAppStore.getState().pushToast(tRef.current("dashboard:project_load_failed", { message: errMsg(error) }), "error"),
+      });
+      return () => useProjectsStore.getState().cancelWorkspacePreviewHydration();
+    }
     const boundFile = normalizeScriptFile(epMeta?.script_file);
     if (!epMeta || !shouldLoadEpisodeScript(epMeta) || !boundFile) {
       if (
@@ -212,7 +214,7 @@ function StudioWorkspace() {
       onError: (err) =>
         useAppStore.getState().pushToast(tRef.current("dashboard:project_load_failed", { message: errMsg(err) }), "error"),
     });
-  }, [projectName, routeEpisode, currentProjectData]);
+  }, [projectName, routeEpisode, isOverviewRoute, currentProjectData, retryEpisodeProjection]);
 
   useEffect(() => {
     if (!projectName || !isDemoProject(projectName)) return;

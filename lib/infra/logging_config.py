@@ -8,33 +8,109 @@ import os
 import shutil
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
+from typing import Any
 
 import httpx
 
 from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout, is_project_dir
 from lib.infra.env_init import PROJECT_ROOT
+from lib.infra.logging_utils import redact_diagnostic_text, redact_url_credentials
 
 _HANDLER_ATTR = "_arcreel_logging"
 _FILE_HANDLER_ATTR = "_arcreel_file_logging"
 _DISABLED_TRUTHY = frozenset({"1", "true", "yes"})
+_REDACTED_LOGGERS = ("httpx", "httpcore", "urllib3", "boto3", "botocore", "s3transfer")
+
+
+def _sanitize_log_arg(arg: object, *, aggressive: bool) -> object:
+    if isinstance(arg, httpx.URL):
+        return arg.copy_with(query=None) if arg.query else arg
+    if isinstance(arg, str):
+        return redact_diagnostic_text(arg) if aggressive else redact_url_credentials(arg)
+    if isinstance(arg, bytes):
+        text = arg.decode("latin-1")
+        cleaned = redact_diagnostic_text(text) if aggressive else redact_url_credentials(text)
+        return cleaned.encode("latin-1", errors="replace") if cleaned != text else arg
+    if aggressive and isinstance(arg, dict):
+        return {k: _sanitize_log_arg(v, aggressive=True) for k, v in arg.items()}
+    if aggressive and isinstance(arg, tuple):
+        return tuple(_sanitize_log_arg(item, aggressive=True) for item in arg)
+    if aggressive and isinstance(arg, list):
+        return [_sanitize_log_arg(item, aggressive=True) for item in arg]
+    if aggressive and not isinstance(arg, int | float | bool | type(None)):
+        rendered = str(arg)
+        cleaned = redact_diagnostic_text(rendered)
+        if cleaned != rendered:
+            return cleaned
+    return arg
+
+
+def _sdk_record(record: logging.LogRecord) -> bool:
+    return record.name.partition(".")[0] in _REDACTED_LOGGERS
+
+
+def _redact_signing_record(record: logging.LogRecord) -> None:
+    if record.name == "botocore.auth" and isinstance(record.msg, str):
+        heading, _, _ = record.msg.partition(":")
+        if heading in {"Signature", "StringToSign", "CanonicalRequest"}:
+            record.msg = f"{heading}: <redacted>"
+            record.args = ()
 
 
 class _StripUrlQueryFilter(logging.Filter):
-    """httpx 在 INFO 级别记录每个请求的完整 URL。预签名 URL 的 query 在有效期内等同下载凭证，记录前去掉 query。"""
+    """脱敏 HTTP 客户端与 S3 SDK 日志中的预签名查询串、公网回源 token 与认证头。"""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        _redact_signing_record(record)
+        aggressive = _sdk_record(record)
         args = record.args
-        if isinstance(args, tuple) and any(isinstance(arg, httpx.URL) and arg.query for arg in args):
-            record.args = tuple(
-                arg.copy_with(query=None) if isinstance(arg, httpx.URL) and arg.query else arg for arg in args
-            )
+        if isinstance(args, tuple):
+            record.args = tuple(_sanitize_log_arg(arg, aggressive=aggressive) for arg in args)
+        elif isinstance(args, dict):
+            record.args = {k: _sanitize_log_arg(v, aggressive=aggressive) for k, v in args.items()}
+        if aggressive:
+            message = record.getMessage()
+            cleaned = redact_diagnostic_text(message)
+            if cleaned != message:
+                record.msg = cleaned
+                record.args = ()
+        elif isinstance(record.msg, str):
+            record.msg = redact_url_credentials(record.msg)
         return True
 
 
+class _RedactingFormatter(logging.Formatter):
+    """格式化日志与异常堆栈时兜底脱敏预签名 URL 与公网回源 token。
+
+    ``logging.Filter`` 仅能清洗 ``record.msg`` 与 ``record.args``，但 ``Formatter.format``
+    会在过滤之后追加 ``exc_info`` / ``stack_info``；在 formatter 出口统一脱敏可防止异常消息中的
+    预签名查询串或回源 token 落盘。
+    """
+
+    def formatException(self, ei: Any) -> str:
+        return redact_url_credentials(super().formatException(ei))
+
+    def formatStack(self, stack_info: str) -> str:
+        return redact_url_credentials(super().formatStack(stack_info))
+
+    def format(self, record: logging.LogRecord) -> str:
+        _redact_signing_record(record)
+        rendered = super().format(record)
+        return redact_diagnostic_text(rendered) if _sdk_record(record) else redact_url_credentials(rendered)
+
+
+def _default_log_formatter() -> logging.Formatter:
+    return _RedactingFormatter(
+        fmt="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+
+
 def _install_httpx_url_redaction() -> None:
-    httpx_logger = logging.getLogger("httpx")
-    if not any(isinstance(f, _StripUrlQueryFilter) for f in httpx_logger.filters):
-        httpx_logger.addFilter(_StripUrlQueryFilter())
+    for name in _REDACTED_LOGGERS:
+        target = logging.getLogger(name)
+        if not any(isinstance(f, _StripUrlQueryFilter) for f in target.filters):
+            target.addFilter(_StripUrlQueryFilter())
 
 
 def _file_logging_disabled() -> bool:
@@ -147,14 +223,12 @@ def setup_logging(level: str | None = None, *, file: bool = True) -> None:
     root = logging.getLogger()
     root.setLevel(numeric_level)
 
-    formatter = logging.Formatter(
-        fmt="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
+    formatter = _default_log_formatter()
 
     if not any(getattr(h, _HANDLER_ATTR, False) for h in root.handlers):
         handler = logging.StreamHandler()
         handler.setFormatter(formatter)
+        handler.addFilter(_StripUrlQueryFilter())
         setattr(handler, _HANDLER_ATTR, True)
         root.addHandler(handler)
 
@@ -172,9 +246,8 @@ def setup_logging(level: str | None = None, *, file: bool = True) -> None:
 
     logging.getLogger("aiosqlite").setLevel(max(numeric_level, logging.INFO))
 
-    # TOS SDK 在 INFO 级别记录重试时会带上请求体（上传的对象内容），DEBUG 级别记录签名过程；
-    # 媒体内容与签名不进普通诊断日志，只放行 WARNING 及以上。
-    logging.getLogger("tos").setLevel(max(numeric_level, logging.WARNING))
+    for sdk_logger in ("boto3", "botocore", "s3transfer"):
+        logging.getLogger(sdk_logger).setLevel(max(numeric_level, logging.WARNING))
 
     _install_httpx_url_redaction()
 
@@ -194,10 +267,7 @@ def attach_file_handler(formatter: logging.Formatter | None = None) -> None:
         return
 
     if formatter is None:
-        formatter = logging.Formatter(
-            fmt="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S",
-        )
+        formatter = _default_log_formatter()
 
     try:
         log_dir = resolve_log_dir()
@@ -218,6 +288,7 @@ def attach_file_handler(formatter: logging.Formatter | None = None) -> None:
             utc=False,
         )
         file_handler.setFormatter(formatter)
+        file_handler.addFilter(_StripUrlQueryFilter())
         setattr(file_handler, _FILE_HANDLER_ATTR, True)
         root.addHandler(file_handler)
     except Exception as exc:

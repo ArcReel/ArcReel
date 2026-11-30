@@ -24,9 +24,15 @@ from lib.backends.backend_runtime import (
     ProviderJobIdPersistenceMixin,
     download_video,
     poll_with_retry,
+    read_video_image_slots,
     read_video_images,
     reference_audio_to_data_uri,
     should_retry_download,
+)
+from lib.backends.external_image_inputs import (
+    ExternalImageUrlSession,
+    UrlImageInputMixin,
+    external_image_url_session,
 )
 from lib.backends.provider_assets import (
     REFERENCE_IMAGE_ROLE,
@@ -76,7 +82,7 @@ _SEEDANCE_2_PIXELS: dict[tuple[str, str], tuple[int, int]] = {
     ("4k", "21:9"): (4398, 1886),
 }
 _SEEDANCE_2_5_PIXELS: dict[tuple[str, str], tuple[int, int]] = {
-    **{key: size for key, size in _SEEDANCE_2_PIXELS.items() if key[0] != "4k"},
+    **_SEEDANCE_2_PIXELS,
     ("480p", "16:9"): (854, 480),
     ("480p", "9:16"): (480, 854),
 }
@@ -204,13 +210,14 @@ def _task_failure(task: Any, request: VideoGenerationRequest) -> str | None:
     return f"Ark 视频生成失败(status={task.status}): {error or 'Unknown error'}"
 
 
-class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
+class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
     """Ark (火山方舟) 视频生成后端：Seedance 各代端点的公共实现，请求结构与计量的差异由 :attr:`endpoint` 给出。
 
     三个端点各是一个子类（:class:`Seedance1VideoBackend` 等），注册表、能力声明与计量按子类认定端点，不按型号名。
     """
 
     endpoint: ClassVar[SeedanceEndpoint]
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"start_image", "end_image", "reference_images"})
 
     def __init__(
         self,
@@ -282,11 +289,12 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
         ``model`` 与 ``entry`` 是计量契约的统一入参，本通道不读。
         """
         del model, entry
+        resolution = request.resolution.lower() if request.resolution is not None else None
         tokens = (
             result.usage_tokens
             if result is not None
             else cls.estimate_video_tokens(
-                resolution=request.resolution, ratio=request.aspect_ratio, seconds=request.duration_seconds
+                resolution=resolution, ratio=request.aspect_ratio, seconds=request.duration_seconds
             )
         )
         tier = request.service_tier
@@ -294,7 +302,7 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
             request,
             result,
             seconds=request.duration_seconds,
-            resolution=request.resolution,
+            resolution=resolution,
             audio=request.generate_audio,
             video_tokens=tokens,
             dimensions=(
@@ -317,17 +325,23 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         """生成视频。任务创建和轮询阶段分离重试，避免瞬态错误导致重建任务。"""
-        try:
-            provider_task_id = await self._create_task(request)
-        except Exception as exc:
-            body = getattr(exc, "body", None)
-            reason = body.get("message") if isinstance(body, dict) else getattr(exc, "message", None)
-            rejection = _input_image_rejection(request, getattr(exc, "code", None), reason)
-            if rejection is not None:
-                raise rejection from exc
-            raise
-        await self._persist_provider_job_id(request, provider_task_id, provider=PROVIDER_ARK, endpoint=self._base_url)
-        return await self._poll_until_done(provider_task_id, request)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            image_content = await self._build_image_content_async(request, url_session)
+            try:
+                url_session.mark_submitting()
+                provider_task_id = await self._create_task(request, image_content=image_content)
+                url_session.mark_submitted()
+            except Exception as exc:
+                body = getattr(exc, "body", None)
+                reason = body.get("message") if isinstance(body, dict) else getattr(exc, "message", None)
+                rejection = _input_image_rejection(request, getattr(exc, "code", None), reason)
+                if rejection is not None:
+                    raise rejection from exc
+                raise
+            await self._persist_provider_job_id(
+                request, provider_task_id, provider=PROVIDER_ARK, endpoint=self._base_url
+            )
+            return await self._poll_until_done(provider_task_id, request)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
         """接续已 submit 的 Ark task：仅 poll + 下载。
@@ -343,11 +357,19 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
             raise
 
     @with_retry_async()
-    async def _create_task(self, request: VideoGenerationRequest) -> str:
+    async def _create_task(
+        self,
+        request: VideoGenerationRequest,
+        *,
+        image_content: list[dict[str, Any]] | None = None,
+    ) -> str:
         """创建 Ark 视频生成任务（带重试保护）。"""
         content: list[dict[str, Any]] = [{"type": "text", "text": request.prompt}]
 
-        content.extend(await asyncio.to_thread(self._build_image_content, request))
+        if image_content is not None:
+            content.extend(image_content)
+        else:
+            content.extend(await asyncio.to_thread(self._build_image_content, request))
 
         if request.reference_audio_files:
             audio_data_uris = await asyncio.gather(
@@ -379,7 +401,7 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
             "watermark": False,
         }
         if request.resolution is not None:
-            create_params["resolution"] = request.resolution
+            create_params["resolution"] = request.resolution.lower()
         if self.endpoint.sends_service_tier:
             create_params["service_tier"] = request.service_tier
         if request.seed is not None:
@@ -403,6 +425,73 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
         而非产物通道常见的 403/404，故在共用谓词之上补这一条。
         """
         await download_video(video_url, output_path, label="Ark", retry_if=_retry_ark_download)
+
+    async def _build_image_content_async(
+        self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession
+    ) -> list[dict[str, Any]]:
+        """首帧 / 尾帧 / 参考图 → image_url 条目；保持 ``asset://`` 优先于外部图片 URL。"""
+        asset_uris = _reference_asset_uris(request)
+        if any(asset_uris) and REFERENCE_IMAGE_ROLE not in self.provider_asset_roles:
+            raise ValueError(f"model {self._model} does not accept provider asset references")
+        if not self.prefer_image_url:
+            return await asyncio.to_thread(self._build_image_content, request)
+
+        start_url = (
+            await url_session.issue_url(Path(request.start_image))
+            if request.start_image is not None and self.image_input_uses_url("start_image")
+            else None
+        )
+        end_url = (
+            await url_session.issue_url(Path(request.end_image))
+            if request.end_image is not None and self.image_input_uses_url("end_image")
+            else None
+        )
+        ref_urls: list[str | None] = []
+        for path, uri in zip(request.reference_images or [], asset_uris, strict=True):
+            if uri is not None:
+                ref_urls.append(uri)
+            elif self.image_input_uses_url("reference_images"):
+                ref_urls.append(await url_session.issue_url(Path(path)))
+            else:
+                ref_urls.append(None)
+
+        inline_start = request.start_image if start_url is None else None
+        inline_end = request.end_image if end_url is None else None
+        inline_refs = request.reference_images if not self.image_input_uses_url("reference_images") else []
+        remote = frozenset(i for i, uri in enumerate(asset_uris, 1) if uri is not None)
+        images = (
+            await asyncio.to_thread(
+                read_video_image_slots,
+                Path(inline_start) if inline_start is not None else None,
+                Path(inline_end) if inline_end is not None else None,
+                inline_refs or [],
+                self._model,
+                remote_indices=remote,
+            )
+            if (
+                inline_start is not None
+                or inline_end is not None
+                or (inline_refs and any(u is None for u in asset_uris))
+            )
+            else {}
+        )
+
+        content: list[dict[str, Any]] = []
+        if request.start_image is not None:
+            url = start_url or images[Path(request.start_image)].data_uri()
+            content.append({"type": "image_url", "image_url": {"url": url}, "role": "first_frame"})
+        if request.end_image is not None:
+            url = end_url or images[Path(request.end_image)].data_uri()
+            content.append({"type": "image_url", "image_url": {"url": url}, "role": "last_frame"})
+        for path, resolved in zip(request.reference_images or [], ref_urls, strict=True):
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": resolved or images[Path(path)].data_uri()},
+                    "role": "reference_image",
+                }
+            )
+        return content
 
     def _build_image_content(self, request: VideoGenerationRequest) -> list[dict[str, Any]]:
         """首帧 / 尾帧 / 参考图 → image_url 条目（同步：读本地图片，调用方放线程里跑）。"""

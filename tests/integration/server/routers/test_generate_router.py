@@ -413,7 +413,7 @@ class TestGenerateRouter:
                 json={"script_file": "episode_1.json", "prompt": "请求体里带的提示词不算数"},
             )
             assert response.status_code == 409
-            assert "未命名集 · S02" in str(response.json()["detail"])
+            assert "第 1 集 · S02" in str(response.json()["detail"])
             assert fake_queue.calls == []
 
     def test_video_refuses_a_pending_video_prompt_before_enqueue(self, tmp_path, monkeypatch):
@@ -429,7 +429,24 @@ class TestGenerateRouter:
                 json={"script_file": "episode_1.json", "duration_seconds": 5, "prompt": "跑"},
             )
             assert response.status_code == 409
-            assert "未命名集 · S01" in str(response.json()["detail"])
+            assert "第 1 集 · S01" in str(response.json()["detail"])
+            assert fake_queue.calls == []
+
+    def test_video_refuses_pending_authoring_even_when_video_prompt_is_non_empty(self, tmp_path, monkeypatch):
+        project_path = _prepare_files(tmp_path)
+        fake_pm = _FakePM(project_path)
+        fake_pm.script["segments"][0]["video_prompt"] = "碰巧非空的视频提示词"
+        fake_pm.script["segments"][0]["pending_authoring"] = True
+        fake_queue = _FakeQueue()
+        client = _client(monkeypatch, fake_pm, fake_queue)
+
+        with client:
+            response = client.post(
+                "/api/v1/projects/demo/generate/video/E1S01",
+                json={"script_file": "episode_1.json", "duration_seconds": 5, "prompt": "跑"},
+            )
+            assert response.status_code == 409
+            assert "第 1 集 · S01" in str(response.json()["detail"])
             assert fake_queue.calls == []
 
     def test_video_enqueue_success(self, tmp_path, monkeypatch):
@@ -781,7 +798,7 @@ class TestGenerateRouter:
                 json={"script_file": "episode_1.json", "prompt": "x"},
             )
             assert video.status_code == 400, video.text
-            assert video.json()["detail"] == i18n_message("generate_storyboard_first", segment_id="未命名集 · S01")
+            assert video.json()["detail"] == i18n_message("generate_storyboard_first", segment_id="第 1 集 · S01")
             assert fake_queue.calls == []
 
     def test_video_does_not_infer_storyboard_from_same_name_file(self, tmp_path, monkeypatch):
@@ -798,7 +815,7 @@ class TestGenerateRouter:
             )
 
         assert video.status_code == 400, video.text
-        assert video.json()["detail"] == i18n_message("generate_storyboard_first", segment_id="未命名集 · S01")
+        assert video.json()["detail"] == i18n_message("generate_storyboard_first", segment_id="第 1 集 · S01")
         assert fake_queue.calls == []
 
     def test_storyboard_rejects_an_unbound_script_before_enqueue(self, tmp_path, monkeypatch):
@@ -848,7 +865,7 @@ class TestGenerateRouter:
             )
 
         assert response.status_code == 400
-        assert response.json()["detail"] == i18n_message("generate_storyboard_first", segment_id="未命名集 · S01")
+        assert response.json()["detail"] == i18n_message("generate_storyboard_first", segment_id="第 1 集 · S01")
         assert fake_queue.calls == []
 
     def test_video_invalid_end_frame_has_its_own_error_message(self, tmp_path, monkeypatch):
@@ -866,7 +883,7 @@ class TestGenerateRouter:
             )
 
         assert response.status_code == 400
-        assert response.json()["detail"] == i18n_message("invalid_end_frame_image_path", segment_id="未命名集 · S01")
+        assert response.json()["detail"] == i18n_message("invalid_end_frame_image_path", segment_id="第 1 集 · S01")
         assert fake_queue.calls == []
 
     def test_video_storyboard_image_non_string_returns_400(self, tmp_path, monkeypatch):
@@ -884,7 +901,7 @@ class TestGenerateRouter:
                 json={"script_file": "episode_1.json", "prompt": "x"},
             )
             assert video.status_code == 400, video.text
-            assert video.json()["detail"] == i18n_message("invalid_storyboard_image_path", segment_id="未命名集 · S01")
+            assert video.json()["detail"] == i18n_message("invalid_storyboard_image_path", segment_id="第 1 集 · S01")
             assert fake_queue.calls == []
 
     def test_video_storyboard_image_absolute_path_returns_400(self, tmp_path, monkeypatch):
@@ -901,7 +918,7 @@ class TestGenerateRouter:
                 json={"script_file": "episode_1.json", "prompt": "x"},
             )
             assert video.status_code == 400, video.text
-            assert video.json()["detail"] == i18n_message("invalid_storyboard_image_path", segment_id="未命名集 · S01")
+            assert video.json()["detail"] == i18n_message("invalid_storyboard_image_path", segment_id="第 1 集 · S01")
             assert fake_queue.calls == []
 
     def test_video_storyboard_image_path_traversal_returns_400(self, tmp_path, monkeypatch):
@@ -918,7 +935,7 @@ class TestGenerateRouter:
                 json={"script_file": "episode_1.json", "prompt": "x"},
             )
             assert video.status_code == 400, video.text
-            assert video.json()["detail"] == i18n_message("invalid_storyboard_image_path", segment_id="未命名集 · S01")
+            assert video.json()["detail"] == i18n_message("invalid_storyboard_image_path", segment_id="第 1 集 · S01")
             assert fake_queue.calls == []
 
     def test_video_dirty_script_fail_fast_400(self, tmp_path, monkeypatch):

@@ -8,8 +8,8 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from lib.artifacts.artifact_activation import activate_artifact_target_state
+from lib.backends.image_capabilities import builtin_image_snapshot
 from lib.catalog.errors import ModelNotInCatalogError
-from lib.config.resolver import ProviderModel
 from lib.i18n import _ as i18n_message
 from lib.project.project_migrations.runner import migrate_project_dir
 from server.auth import CurrentUserInfo, get_current_user
@@ -126,11 +126,11 @@ def _client(monkeypatch, fake_pm, fake_queue, *, i2i_ready=True, resolve_error: 
             raise resolve_error
         if not i2i_ready:
             raise ValueError("未找到可用的 image 供应商")
-        return ProviderModel("gemini-aistudio", "gemini-image"), None
+        return builtin_image_snapshot("gemini-aistudio", "gemini-3-pro-image")
 
-    from tests.fakes import use_image_read_identity
+    from tests.fakes import use_image_read_bucket
 
-    use_image_read_identity(monkeypatch, _resolve)
+    use_image_read_bucket(monkeypatch, _resolve)
 
     app = FastAPI()
     register_error_handlers(app)

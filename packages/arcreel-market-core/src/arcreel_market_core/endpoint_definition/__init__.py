@@ -24,6 +24,7 @@ from .template_engine import (
     RenderedRequest,
     TemplateRenderError,
     build_context,
+    effective_input_encoding,
     encode_inputs,
     render_request,
 )
@@ -66,6 +67,7 @@ __all__ = [
     "build_context",
     "current_schema_version",
     "definition_media_type",
+    "effective_input_encoding",
     "encode_inputs",
     "extract_value",
     "load_schema",

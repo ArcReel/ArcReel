@@ -43,6 +43,8 @@ from lib.episode.source_kinds import SOURCE_KIND_FIELD, SOURCE_KINDS, is_source_
 from lib.infra.json_io import load_json_or_none
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.infra.validation_messages import ValidationResult
+from lib.material.formal_objects import stores_extension_remotely
+from lib.material.work_files import material_file_present
 from lib.project.asset_types import (
     ASSET_SPECS,
     DERIVATIVES_FIELD,
@@ -243,7 +245,7 @@ class DataValidator:
                     saw_out_of_confine = True
                     continue
 
-            if resolved.is_file():
+            if material_file_present(resolved):
                 return candidate.as_posix(), None
 
         if saw_out_of_confine:
@@ -1328,9 +1330,8 @@ class DataValidator:
         *,
         validate_artifacts: bool = True,
         validate_route: bool = True,
+        reference_catalog: Any | None = None,
     ) -> None:
-        catalog = build_reference_catalog(project)
-
         if not isinstance(episode.get("episode"), int):
             errors.append(_m("val_episode_missing_num"))
 
@@ -1379,36 +1380,38 @@ class DataValidator:
                 warnings,
                 project_dir=artifact_root,
             )
-        elif kind == "segments":
-            self._validate_segments(
-                episode.get("segments", []),
-                catalog,
-                errors,
-                warnings,
-                project_dir=artifact_root,
-            )
-        elif kind == "shots":
-            shots = episode.get("shots", [])
-            self._validate_shots(
-                shots,
-                catalog,
-                errors,
-                warnings,
-                project_dir=artifact_root,
-            )
-            self._warn_ad_target_duration_drift(project, shots, warnings)
-        elif kind == "scenes":
-            self._validate_scenes(
-                episode.get("scenes", []),
-                catalog,
-                errors,
-                warnings,
-                project_dir=artifact_root,
-                language=scene_language,
-                speech_rate_override=scene_speech_rate,
-            )
-        else:  # pragma: no cover - resolve_declared_kind 只回四种骨架；第五种未处置即报错
-            raise ValueError(f"未处置的骨架种类: {kind!r}")
+        else:
+            catalog = build_reference_catalog(project) if reference_catalog is None else reference_catalog
+            if kind == "segments":
+                self._validate_segments(
+                    episode.get("segments", []),
+                    catalog,
+                    errors,
+                    warnings,
+                    project_dir=artifact_root,
+                )
+            elif kind == "shots":
+                shots = episode.get("shots", [])
+                self._validate_shots(
+                    shots,
+                    catalog,
+                    errors,
+                    warnings,
+                    project_dir=artifact_root,
+                )
+                self._warn_ad_target_duration_drift(project, shots, warnings)
+            elif kind == "scenes":
+                self._validate_scenes(
+                    episode.get("scenes", []),
+                    catalog,
+                    errors,
+                    warnings,
+                    project_dir=artifact_root,
+                    language=scene_language,
+                    speech_rate_override=scene_speech_rate,
+                )
+            else:  # pragma: no cover - resolve_declared_kind 只回四种骨架；第五种未处置即报错
+                raise ValueError(f"未处置的骨架种类: {kind!r}")
 
     def validate_episode(self, project_name: str, episode_file: str) -> ValidationResult:
         """验证 episode JSON"""
@@ -1422,6 +1425,7 @@ class DataValidator:
         *,
         validate_artifacts: bool = True,
         validate_route: bool = True,
+        reference_catalog: Any | None = None,
     ) -> ValidationResult:
         """Validate an already loaded episode without reading or rewriting project files.
 
@@ -1440,6 +1444,7 @@ class DataValidator:
             warnings,
             validate_artifacts=validate_artifacts,
             validate_route=validate_route,
+            reference_catalog=reference_catalog,
         )
         return ValidationResult(valid=len(errors) == 0, error_messages=errors, warning_messages=warnings)
 
@@ -1554,6 +1559,36 @@ class DataValidator:
                     f"props[{prop_name}].prop_sheet",
                     default_dir="props",
                 )
+
+        products_dict = project.get("products", {})
+        if isinstance(products_dict, dict):
+            for product_name, product_data in products_dict.items():
+                if not isinstance(product_data, dict):
+                    continue
+                self._validate_local_reference(
+                    project_dir,
+                    product_data.get("product_sheet"),
+                    errors,
+                    f"products[{product_name}].product_sheet",
+                    default_dir="products",
+                )
+                ref_images = product_data.get("reference_images")
+                if isinstance(ref_images, list):
+                    for idx, ref_img in enumerate(ref_images):
+                        field = f"products[{product_name}].reference_images[{idx}]"
+                        if isinstance(ref_img, str) and not ref_img.strip():
+                            errors.append(_m("val_path_empty", field=field))
+                            continue
+                        resolved_ref = self._validate_local_reference(
+                            project_dir,
+                            ref_img,
+                            errors,
+                            field,
+                            default_dir="products/refs",
+                            confine_to_default_dir=True,
+                        )
+                        if resolved_ref is not None and not stores_extension_remotely(Path(resolved_ref).suffix):
+                            errors.append(_m("val_image_extension_unsupported", field=field, path=resolved_ref))
 
         episodes = project.get("episodes", [])
         if isinstance(episodes, list):

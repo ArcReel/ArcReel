@@ -13,10 +13,10 @@ import type {
 import {
   type EndpointArtifactKey,
   HTTP_METHODS,
-  INPUT_ENCODINGS,
   MEDIA_TYPE_FORM_PROFILES,
   STANDARD_STATUSES,
   definitionMediaType,
+  inputEncodingsForSource,
   readPaths,
   renameKey,
   writePaths,
@@ -293,13 +293,20 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
                 disabled={readOnly}
                 ariaLabel={t("ce_input_source")}
                 options={profile.inputSources.map((s) => ({ value: s, label: t(`ce_input_source_${s}`) }))}
-                onChange={(source) => patch({ inputs: { ...inputs, [name]: { ...spec, source } } })}
+                onChange={(source) => {
+                  const allowed = inputEncodingsForSource(source);
+                  const encoding = allowed.includes(spec.encoding) ? spec.encoding : allowed[0];
+                  patch({ inputs: { ...inputs, [name]: { ...spec, source, encoding } } });
+                }}
               />
               <SelectField<EndpointInputEncoding>
                 value={spec.encoding}
                 disabled={readOnly}
                 ariaLabel={t("ce_input_encoding")}
-                options={INPUT_ENCODINGS.map((enc) => ({ value: enc, label: t(`ce_input_encoding_${enc}`) }))}
+                options={inputEncodingsForSource(spec.source).map((enc) => ({
+                  value: enc,
+                  label: t(`ce_input_encoding_${enc}`),
+                }))}
                 onChange={(encoding) => patch({ inputs: { ...inputs, [name]: { ...spec, encoding } } })}
               />
               <CheckboxField

@@ -57,11 +57,19 @@ import type {
   NewImageTarget,
   SavedObjectStorageConnection,
   ObjectStorageCleanupResult,
+  ObjectStorageForceDisconnectResult,
+  ObjectStorageRelocationPlan,
+  ObjectStorageRelocationProgress,
+  ObjectStorageRelocationRunResult,
   ObjectStorageSettings,
+  ObjectStorageTestResult,
+  RunObjectStorageRelocationPayload,
   ProviderAssetImportResult,
   ProviderAssetLink,
   ProviderAssetLinkPanel,
   ProviderAssetPage,
+  PublicBaseUrlSettings,
+  PublicBaseUrlTestResult,
   SaveObjectStorageConnectionPayload,
   UpdateAssetLibraryAccountPayload,
   CreateApiKeyResponse,
@@ -531,10 +539,11 @@ class API {
 
   static async getWorkspace(
     name: string,
-    options: { signal?: AbortSignal; episodes?: readonly number[] } = {}
+    options: { signal?: AbortSignal; episodes?: readonly number[]; includeEpisodes?: boolean } = {}
   ): Promise<WorkspaceResponse> {
     const params = new URLSearchParams();
     for (const episode of [...new Set(options.episodes)].sort((a, b) => a - b)) params.append("episodes", String(episode));
+    if (options.includeEpisodes === false) params.set("include_episodes", "false");
     const query = params.size ? `?${params}` : "";
     return this.request(`/projects/${encodeURIComponent(name)}/workspace${query}`, { signal: options.signal });
   }
@@ -3107,12 +3116,80 @@ class API {
     return this.request("/object-storage/connection", { method: "PUT", body: JSON.stringify(data) });
   }
 
-  static async deleteObjectStorageConnection(deleteRemoteObjects = true): Promise<ObjectStorageCleanupResult> {
-    return this.request(`/object-storage/connection?delete_remote_objects=${deleteRemoteObjects}`, { method: "DELETE" });
+  static async deleteObjectStorageConnection(
+    deleteRemoteObjects = true,
+    options?: { resetNewImageTarget?: boolean; expectedConnectionId?: number },
+  ): Promise<ObjectStorageCleanupResult> {
+    const params = new URLSearchParams({ delete_remote_objects: String(deleteRemoteObjects) });
+    if (options?.expectedConnectionId != null) params.set("expected_connection_id", String(options.expectedConnectionId));
+    if (options?.resetNewImageTarget) {
+      params.set("reset_new_image_target", "true");
+    }
+    return this.request(`/object-storage/connection?${params.toString()}`, { method: "DELETE" });
   }
 
-  static async checkObjectStorageConnection(): Promise<{ success: boolean }> {
+  static async checkObjectStorageConnection(): Promise<ObjectStorageTestResult> {
     return this.request("/object-storage/connection/test", { method: "POST" });
+  }
+
+  static async getPublicBaseUrlSettings(options: { signal?: AbortSignal } = {}): Promise<PublicBaseUrlSettings> {
+    return this.request("/object-storage/public-base-url", { signal: options.signal });
+  }
+
+  static async savePublicBaseUrl(publicBaseUrl: string | null): Promise<PublicBaseUrlSettings> {
+    return this.request("/object-storage/public-base-url", {
+      method: "PUT",
+      body: JSON.stringify({ public_base_url: publicBaseUrl }),
+    });
+  }
+
+  static async testPublicBaseUrl(publicBaseUrl?: string | null): Promise<PublicBaseUrlTestResult> {
+    return this.request("/object-storage/public-base-url/test", {
+      method: "POST",
+      body: JSON.stringify({ public_base_url: publicBaseUrl ?? null }),
+    });
+  }
+
+  static async getObjectStorageRelocationPlan(
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObjectStorageRelocationPlan> {
+    return this.request("/object-storage/connection/relocation-plan", { signal: options.signal });
+  }
+
+  static async getObjectStorageRelocationStatus(
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObjectStorageRelocationProgress> {
+    return this.request("/object-storage/connection/relocation-status", { signal: options.signal });
+  }
+
+  static async runObjectStorageRelocation(
+    data: RunObjectStorageRelocationPayload,
+  ): Promise<ObjectStorageRelocationRunResult> {
+    return this.request("/object-storage/connection/relocation/run", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  static async cancelObjectStorageRelocation(expectedConnectionId?: number | null): Promise<ObjectStorageSettings> {
+    return this.request("/object-storage/connection/relocation/cancel", {
+      method: "POST",
+      body: expectedConnectionId == null ? undefined : JSON.stringify({ expected_connection_id: expectedConnectionId }),
+    });
+  }
+
+  static async forceDisconnectObjectStorage(
+    expectedConnectionId: number,
+    acknowledgedUnrecoverableKeys: string[],
+  ): Promise<ObjectStorageForceDisconnectResult> {
+    return this.request("/object-storage/connection/relocation/force-disconnect", {
+      method: "POST",
+      body: JSON.stringify({
+        confirm: true,
+        expected_connection_id: expectedConnectionId,
+        acknowledged_unrecoverable_keys: acknowledgedUnrecoverableKeys,
+      }),
+    });
   }
 
   static async listAssetLibraryAccounts(options: { signal?: AbortSignal } = {}): Promise<AssetLibraryAccountList> {
