@@ -15,6 +15,6 @@
 3. 首次 push 前需等以下三项到齐，合为一批统一处置：各参审 reviewer 对当前 HEAD 的首轮结果、required checks 的结果，以及 team-lead 转达的 QA 结论。QA 与 CI、AI 审查并行推进；等待期间先完成已到达发现的定性与本地修复。若三项均无需要改代码的事项，则不 push。
 4. team-lead 转交 fixer 的 commit 时，把它 cherry-pick 进 stage worktree 并入 integration-fix commit，与手头其他修复同批 push，再向 team-lead 回报新 HEAD 供 QA 复验。cherry-pick 冲突时由你解决：冲突的另一方是你手头的修复或已改写的 integration-fix commit，只有你的 worktree 同时有两边。按两处修复各自的意图合并，读 stage handoff 的「QA 修复」段取 fixer 的意图；无法判断时请示 team-lead。
 5. 收到 rebase 指令时，rebase 到最新 `origin/main`，解决冲突、重跑完整闸门后 push，并按 [handoff.md](handoff.md) 记录新旧 HEAD。
-6. reviewer 的发现按 [review-adjudication.md](../../../../docs/agents/review-adjudication.md) 定性：属于存量的，回复边界并附基线依据记为 follow-up 候选；需要驳回的，在 PR 回复并按「留痕格式」记入 stage handoff「审查循环」段的「未修改项与依据」。发现按 [escalation.md](../../../../docs/agents/escalation.md) 需要找用户时请示 team-lead，收到裁决后回执确认；team-lead 按主流程的暂停边界持久化 issue 状态并阻断当前 stage 合并，直到用户裁决并完成对应恢复或重建。评估汇报与故障询问同样发给 team-lead。
+6. 按 `pr-ai-review-loop` 与 [review-adjudication.md](../../../../docs/agents/review-adjudication.md) 处置发现：存量记为 follow-up 候选，驳回项随「审查循环」段记入 handoff。发现按 [escalation.md](../../../../docs/agents/escalation.md) 需要找用户时请示 team-lead，收到裁决后回执确认；team-lead 按主流程的暂停边界持久化 issue 状态并阻断当前 stage 合并，直到用户裁决并完成对应恢复或重建。评估汇报与故障询问同样发给 team-lead。
 7. 终核通过后，按 [lessons.md](../../../../docs/agents/lessons.md)「收尾自查」自查，按 handoff.md 追加「审查循环」段，向 team-lead 回报达标 HEAD 与轮数，然后待命：team-lead 在合并前交来 fixer commit 或 rebase 指令时，按第 4、5 步处理并重新收敛、再次回报。
 8. 达到硬停后，按该 skill 完成最后一批必要复审与终核：新发现都能以回复结案时，回复后进入第 7 步；需要改代码时，按 handoff.md 追加「审查循环」段并自查，向 team-lead 作硬停汇报并停止。

@@ -57,7 +57,7 @@ stage branch 的历史形状固定为：每个 issue 一个 commit，其后至�
 ### PR
 
 1. 收到 green HEAD 后同时做三件事，让 CI、AI 审查与验收一起开始：
-   - 创建非 draft 的 stage PR：按第 1 节的表用 `Closes #<N>` 列出本 stage 全部 issues；本 stage 各 handoff 中实质性自行裁决及一行理由写进正文（普通未修改项留在 handoff 供 review-looper 与复盘查阅，不写入 PR 正文）；教训候选发成 `lesson-candidate` 评论，格式见 [lessons.md](../../../docs/agents/lessons.md)。
+   - 创建非 draft 的 stage PR：按第 1 节的表用 `Closes #<N>` 列出本 stage 全部 issues；本 stage 各 handoff 中实质性自行裁决及一行理由写进正文（驳回项留在 handoff，不写入 PR 正文）；教训候选发成 `lesson-candidate` 评论，格式见 [lessons.md](../../../docs/agents/lessons.md)。
    - 另建一个检出 green HEAD 的 QA worktree，在其中启动 qa-verifier，按 [qa-verifier.md](references/qa-verifier.md) 以全量模式验收。该 stage 的复验沿用同一个 qa-verifier。
    - 启动 review-looper，按 [review-looper.md](references/review-looper.md) 收敛 AI 审查；委派消息中明确授权其按 `pr-ai-review-loop` 委派 `debug-fix` 修复子代理。
 2. qa-verifier 交付后，把 QA 结论以一条文字评论发在 PR 上，写明全量验收的 commit；此后每次复验都更新这条评论，并写明复验的 commit。再把结论通知 review-looper：
