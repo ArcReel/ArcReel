@@ -53,6 +53,15 @@ paths:
 
 带用户指引的异常（如 `ModelNotInCatalogError`、`NoAvailableProviderError`）在调用链上会经过已有的 `except Exception` 兜底。新增或改动这类异常的抛出点时，逐个检查它到达的入口：路由在兜底之前把它映射成带指引的业务错误；后台路径（入队、认领时的供应商推算）遇到携带供应商与模型的异常（如 `ModelNotInCatalogError`）时使用它携带的身份，不回落到默认值；不带身份的异常（如 `NoAvailableProviderError`）按该入口原有的回退处理。指引文案不放进裸 `ValueError` 抛出，先定义专门的异常类型，兜底之前才能单独接住它。违反时用户只看到「服务器内部错误」或笼统失败，失败任务也会记到别的供应商名下（#3248、#3663、#3671）。
 
+## 凭据与脱敏
+
+### 凭据与签名 URL 脱敏覆盖异常堆栈、SDK 子 logger 与持久化出口
+
+新增或改动供应商请求构造、预签名链接、公网回源 token、日志过滤或失败持久化逻辑时，不能只在业务错误消息或父 logger 的 `logging.Filter` 里做局部脱敏：
+
+- **异常堆栈与日志出口**：`logging.Filter` 只作用于 `record.msg` 与 `record.args`，`Formatter.format()` 会在过滤之后拼接 `exc_info` 与 `stack_info`；同时 Python `logging` 中 SDK 子 logger（如 `botocore.endpoint`、`botocore.auth`）向上传播时会跳过父 logger 上的 `Filter`，且签名调试日志可能以独立多行输出裸 `Signature` / `StringToSign` / `CanonicalRequest` 或字节串请求头。日志脱敏须在 Formatter / Handler 出口统一覆写并结合 `record.name` 处理，参考 `lib/infra/logging_config.py` 的 `_RedactingFormatter`。
+- **传输异常与持久化边界**：底层 HTTP 分块错误、响应头与非法配置值回显同样会进入异常链；写入数据库账本的失败消息与参数（含字典键名）以及端点试跑等原始供应商响应体，须在持久化前经 `lib/infra/logging_utils.py` 的 `redact_diagnostic_text` / `sanitize_diagnostic_payload`（如 `lib/billing/ledger.py` 的 `_sanitize_failure`）统一脱敏，并配异常堆栈、子 logger 传播与持久化读回测试，防止凭据或有效期内签名链接落入日志与数据库（#3813、#4236）。
+
 ## 路径与删除
 
 ### 递归删除来自参数或配置的目录前，先确认归属
