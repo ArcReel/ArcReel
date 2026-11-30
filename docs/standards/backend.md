@@ -57,10 +57,10 @@ paths:
 
 ### 凭据与签名 URL 脱敏覆盖异常堆栈、SDK 子 logger 与持久化出口
 
-新增或改动供应商请求构造、预签名链接、公网回源 token、日志过滤或失败持久化逻辑时，不能只在业务错误消息或父 logger 的 `logging.Filter` 里做局部脱敏：
+改动供应商调用、预签名链接或公网回源凭据时，沿异常和诊断数据的实际路径核对日志与持久化出口。
 
-- **异常堆栈与日志出口**：`logging.Filter` 只作用于 `record.msg` 与 `record.args`，`Formatter.format()` 会在过滤之后拼接 `exc_info` 与 `stack_info`；同时 Python `logging` 中 SDK 子 logger（如 `botocore.endpoint`、`botocore.auth`）向上传播时会跳过父 logger 上的 `Filter`，且签名调试日志可能以独立多行输出裸 `Signature` / `StringToSign` / `CanonicalRequest` 或字节串请求头。日志脱敏须在 Formatter / Handler 出口统一覆写并结合 `record.name` 处理，参考 `lib/infra/logging_config.py` 的 `_RedactingFormatter`。
-- **传输异常与持久化边界**：底层 HTTP 分块错误、响应头与非法配置值回显同样会进入异常链；写入数据库账本的失败消息与参数（含字典键名）以及端点试跑等原始供应商响应体，须在持久化前经 `lib/infra/logging_utils.py` 的 `redact_diagnostic_text` / `sanitize_diagnostic_payload`（如 `lib/billing/ledger.py` 的 `_sanitize_failure`）统一脱敏，并配异常堆栈、子 logger 传播与持久化读回测试，防止凭据或有效期内签名链接落入日志与数据库（#3813、#4236）。
+- **日志**：子 logger 的记录向上传播时会跳过父 logger 的过滤器。Handler 应覆盖这些记录，包括 SDK 单独输出的签名行。只清洗消息与参数还会漏掉 Formatter 随后拼接的异常和调用堆栈。`lib/infra/logging_config.py` 的 `_RedactingFormatter` 对普通日志清洗 URL 查询串中的凭据，对已识别的 SDK 日志另用 `redact_diagnostic_text`。业务异常可能带认证头时，应在输出前清洗该头，并用包含模拟凭据的异常验证最终日志。
+- **持久化**：用 `redact_diagnostic_text` 清洗失败消息，用 `sanitize_diagnostic_payload` 清洗结构化参数、字典键名和供应商响应。这些函数只遮蔽已识别的形式。新接入的 SDK 若以其他形式回显凭据，应在产生处省略敏感内容，或扩展共享脱敏函数并补回归。测试通过账本或端点试跑记录读回结果，核对模拟凭据已遮蔽、诊断信息仍可用（#3813、#4236）。
 
 ## 路径与删除
 
