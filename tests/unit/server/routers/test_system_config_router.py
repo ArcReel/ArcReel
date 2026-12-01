@@ -627,9 +627,9 @@ class TestNarrationDefaults:
                 await session.commit()
 
         asyncio.run(_seed())
-        from tests.fakes import use_system_config_router_sessions
+        from tests.fakes import bind_session_factory
 
-        use_system_config_router_sessions(monkeypatch, db_factory)
+        bind_session_factory(monkeypatch, db_factory)
         with TestClient(_make_app_with_mock(_make_mock_svc())) as client:
             resp = client.get("/api/v1/system/global-narration-settings")
         assert resp.status_code == 200

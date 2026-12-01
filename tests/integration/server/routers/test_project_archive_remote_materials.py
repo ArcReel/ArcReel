@@ -52,7 +52,6 @@ from tests.fakes import (
     bind_session_factory,
     use_object_storage_sdk,
     use_project_manager,
-    use_projects_session_factory,
     use_text_generator,
 )
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
@@ -93,7 +92,6 @@ def _serving(monkeypatch, root: Path, sessions: async_sessionmaker[AsyncSession]
     with monkeypatch.context() as patch:
         use_project_manager(patch, pm)
         bind_session_factory(patch, sessions)
-        use_projects_session_factory(patch, sessions)
         app = FastAPI()
 
         async def _session():

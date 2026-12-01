@@ -36,7 +36,7 @@ from lib.script.reference_video.request_projection import (
 from lib.video_runtime.assembly import assemble_video
 from lib.video_runtime.resolution import VideoRuntime
 from tests.factories import activate_reference_project
-from tests.fakes import fake_reference_request_facts
+from tests.fakes import bind_session_factory, fake_reference_request_facts
 
 SEEDANCE_2 = "doubao-seedance-2-0-260128"
 OPAQUE_MODEL = "ep-20261103-opaque"
@@ -165,7 +165,7 @@ def _commit_sheet(project_path: Path, resource_type: str, name: str, data: bytes
 @pytest.fixture
 async def world(db_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _World:
     sessions = async_sessionmaker(db_engine, expire_on_commit=False)
-    monkeypatch.setattr("lib.db.async_session_factory", sessions)
+    bind_session_factory(monkeypatch, sessions)
     project_path = tmp_path / "demo"
     project_path.mkdir()
     zhang = _commit_sheet(project_path, "characters", "张三", b"zhang-v1")

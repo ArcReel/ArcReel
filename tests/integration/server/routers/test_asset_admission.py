@@ -25,8 +25,8 @@ from server.services.currency.upload_finalize import install_manual_asset_sheet_
 from server.tool_runtime import CallerContext
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import (
+    bind_session_factory,
     observe_file_lock_contention,
-    use_assets_router_sessions,
     use_generation_queue,
     use_project_manager,
 )
@@ -162,7 +162,7 @@ async def test_asset_admission_contention(asset_project, file_db_factory, monkey
             await super().commit()
 
     factory = async_sessionmaker(file_db_factory.kw["bind"], class_=PausedCommitSession, expire_on_commit=False)
-    use_assets_router_sessions(monkeypatch, factory)
+    bind_session_factory(monkeypatch, factory)
     queue = GenerationQueue(session_factory=factory, project_manager=asset_project)
     monkeypatch.setattr(generate, "get_generation_queue", lambda: queue)
     app = FastAPI()
@@ -229,7 +229,7 @@ async def test_agent_asset_generation_reports_conflicting_edit(asset_project, fi
 @pytest.fixture
 async def apply_client(asset_project, file_db_factory, monkeypatch):
     use_project_manager(monkeypatch, asset_project)
-    use_assets_router_sessions(monkeypatch, file_db_factory)
+    bind_session_factory(monkeypatch, file_db_factory)
     app = FastAPI()
     register_error_handlers(app)
     override_auth(app)

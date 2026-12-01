@@ -17,7 +17,6 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from arcreel_market_core.market.fetch import (
     INDEX_MAX_BYTES,
@@ -30,6 +29,7 @@ from arcreel_market_core.market.fetch import (
 from arcreel_market_core.market.icon import ICON_FORMATS, ICON_MAX_BYTES, inspect_icon
 from arcreel_market_core.market.index import ENDPOINT_ENTRY_TYPE, MarketIndexEntry, MarketIndexError, parse_index
 from lib.config.repository import SystemSettingRepository
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.market_source import MarketSource
 from lib.db.repositories.market_source_repo import MarketSourceRepository
 from lib.infra.httpx_shared import get_http_client
@@ -136,7 +136,7 @@ class MarketEntryService:
 
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         *,
         http_client: Callable[[], httpx.AsyncClient] = get_http_client,
         icon_cache_size: int = ICON_CACHE_SIZE,

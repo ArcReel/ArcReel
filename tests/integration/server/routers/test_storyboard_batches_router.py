@@ -23,6 +23,7 @@ from lib.project.project_manager import ProjectManager
 from server.error_handlers import register_error_handlers
 from server.routers import storyboard_batches
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
+from tests.fakes import bind_session_factory
 
 PROJECT = "demo"
 BASE = f"/api/v1/projects/{PROJECT}/episodes"
@@ -83,7 +84,7 @@ async def board_client(
 
     monkeypatch.setattr(storyboard_batches, "get_project_manager", lambda: board_projects)
     monkeypatch.setattr(storyboard_batches, "get_generation_queue", lambda: board_queue)
-    monkeypatch.setattr(storyboard_batches, "async_session_factory", session_factory)
+    bind_session_factory(monkeypatch, session_factory)
     app = FastAPI()
     register_error_handlers(app)
     override_auth(app)

@@ -16,12 +16,13 @@ from typing import Any
 
 import httpx
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_market_core.market.address import resolve_source_address, source_identity
 from arcreel_market_core.market.fetch import MarketFetchError, SourceStatus, fetch_index
 from lib.config.repository import SystemSettingRepository
 from lib.db.base import utc_now
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.market_source import MarketSource
 from lib.db.repositories.market_source_repo import CUSTOM_KIND, OFFICIAL_KIND, MarketSourceRepository
 from lib.i18n import _
@@ -92,7 +93,7 @@ class MarketSourceService:
 
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         *,
         http_client: Callable[[], httpx.AsyncClient] = get_http_client,
         clock: Callable[[], datetime] = utc_now,

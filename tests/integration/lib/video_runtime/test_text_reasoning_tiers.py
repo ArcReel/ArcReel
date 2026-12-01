@@ -24,7 +24,7 @@ from lib.video_runtime.text import TextRuntime, inspect_text_model_capabilities,
 from server.error_handlers import register_error_handlers
 from server.routers import projects as projects_router
 from server.routers import system_config as system_config_router
-from tests.fakes import bind_session_factory, use_project_manager, use_projects_session_factory
+from tests.fakes import bind_session_factory, use_project_manager
 
 
 def _openai_sse(text: str = "OK") -> str:
@@ -57,7 +57,6 @@ async def _seed_custom_text_provider(
 @pytest.fixture
 async def api_client(db_factory, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx.AsyncClient]:
     bind_session_factory(monkeypatch, db_factory)
-    use_projects_session_factory(monkeypatch, db_factory)
     test_app = FastAPI()
     register_error_handlers(test_app)
     test_app.include_router(system_config_router.router, prefix="/api/v1")

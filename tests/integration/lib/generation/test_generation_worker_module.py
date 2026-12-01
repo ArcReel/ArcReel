@@ -16,7 +16,7 @@ from lib.generation.generation_worker import (
 from lib.project.task_project_claim import revoke_task_project_claims
 from lib.script.script_editor import ScriptEditError
 from tests.factories import activate_reference_project
-from tests.fakes import bind_safe_session_factory, bind_session_factory, use_generation_worker_sessions
+from tests.fakes import bind_session_factory
 from tests.integration.lib.generation.worker_support import (
     FakeWorkerQueue,
     capacity_table,
@@ -55,7 +55,6 @@ async def patch_empty_db(db_factory, monkeypatch):
     它们读真实 dev 库，本机一旦配了其它 ready 供应商，回退断言就被污染。
     """
     bind_session_factory(monkeypatch, db_factory)
-    use_generation_worker_sessions(monkeypatch, db_factory)
     return db_factory
 
 
@@ -297,7 +296,7 @@ class TestExecuteTaskPollTimeout:
             async with db_factory() as session:
                 yield session
 
-        bind_safe_session_factory(monkeypatch, _safe_session_factory)
+        bind_session_factory(monkeypatch, _safe_session_factory)
         return db_factory
 
     @staticmethod
@@ -490,7 +489,7 @@ class TestGenerationWorker:
         async def _session_factory():
             yield _Session()
 
-        bind_safe_session_factory(monkeypatch, _session_factory)
+        bind_session_factory(monkeypatch, _session_factory)
 
         assert (
             await GenerationWorker(
@@ -504,7 +503,7 @@ class TestGenerationWorker:
         def _session_factory() -> contextlib.AbstractAsyncContextManager[object]:
             raise RuntimeError("database unavailable")
 
-        bind_safe_session_factory(monkeypatch, _session_factory)
+        bind_session_factory(monkeypatch, _session_factory)
 
         with pytest.raises(RuntimeError, match="database unavailable"):
             await GenerationWorker(
@@ -667,7 +666,7 @@ class TestGenerationWorker:
     @pytest.mark.asyncio
     async def test_stop_waits_for_running_task_to_finish_as_succeeded(self, concurrent_session_factory, monkeypatch):
         """服务关停不取消在跑任务：stop 等它跑完，任务落 succeeded；关停期间一直是 running。"""
-        bind_safe_session_factory(monkeypatch, concurrent_session_factory)
+        bind_session_factory(monkeypatch, concurrent_session_factory)
         worker_db = concurrent_session_factory
         await seed_running_task(
             worker_db, "shutdown-run", task_type="storyboard", media_type="image", status="queued", provider_id="ark"

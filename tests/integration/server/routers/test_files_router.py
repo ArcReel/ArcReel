@@ -34,9 +34,9 @@ from server.error_handlers import register_error_handlers
 from server.routers import files
 from tests.factories import wav_bytes
 from tests.fakes import (
+    bind_session_factory,
     fail_project_json_write,
     use_project_manager,
-    use_text_backend_sessions,
     use_text_generator,
     use_upload_claim_registration,
 )
@@ -1097,7 +1097,7 @@ class TestFilesRouter:
 
         client, pm = _client(monkeypatch, tmp_path)
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", resolve_and_assemble_text)
-        use_text_backend_sessions(monkeypatch, file_db_factory)
+        bind_session_factory(monkeypatch, file_db_factory)
         project_dir = pm.get_project_path("demo")
         original_image = _img_bytes("PNG", color=(0, 0, 255))
         (project_dir / "style_reference.png").write_bytes(original_image)

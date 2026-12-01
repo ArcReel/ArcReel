@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.backends.image_backends.base import ImageRequestFacts
@@ -32,6 +32,7 @@ from lib.config.resolver import (
     video_bucket_for_generation_mode,
 )
 from lib.custom_provider.metering import CustomPriceSource, load_custom_price_source
+from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.custom_provider_repo import CustomModelPricing
 from lib.db.repositories.usage_repo import PROJECT_LEVEL_SEGMENT_KEY, UsageRepository
 from lib.generation.video_request_facts import (
@@ -184,7 +185,7 @@ def quote_video_request_from_price(facts: VideoRequestCostFacts, source: VideoPr
 
 async def quote_video_request(
     facts: VideoRequestCostFacts,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
 ) -> VideoRequestQuote | None:
     """读取当前价格来源，给一次视频请求报价；读库失败或调用通道认不出请求时返回 ``None``。"""
 
@@ -385,7 +386,7 @@ class CostEstimationService:
     def __init__(
         self,
         resolver: ConfigResolver,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         *,
         project_path: Path | None = None,
     ) -> None:
@@ -1004,7 +1005,7 @@ async def estimate_image_batch_cost(
     *,
     aspect_ratio: str,
     resolver: ConfigResolver,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
 ) -> BatchCostEstimate:
     """一批图片生成按当前项目配置的预估费用：合计已定价的部分，并数出未定价的张数。
 
@@ -1034,7 +1035,7 @@ async def _quote_image_lane(
     *,
     aspect_ratio: str,
     resolver: ConfigResolver,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
 ) -> tuple[float, str] | None:
     """一条生图通道上每张图的预估单价；通道解析不出、读库失败或未定价时返回 ``None``。"""
 

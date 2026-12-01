@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Literal, get_args
 
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.artifacts.version_manager import VersionManager
 from lib.asset_library.bindings import account_identity
@@ -36,6 +36,7 @@ from lib.asset_library.control_plane import (
     get_asset,
 )
 from lib.db.base import utc_now
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset_library import AssetLibraryAccount, ProviderAssetLink
 from lib.db.models.object_storage import FormalObjectRef
 from lib.infra.api_errors import ApiError
@@ -171,9 +172,7 @@ def _clip(text: str | None) -> str | None:
     return redact_diagnostic_text(text)[:_MESSAGE_LIMIT] if text else None
 
 
-async def _update(
-    session_factory: async_sessionmaker[AsyncSession], link_id: int, *conditions: Any, **values: Any
-) -> bool:
+async def _update(session_factory: AsyncSessionFactory, link_id: int, *conditions: Any, **values: Any) -> bool:
     """按条件更新一条关联的状态事实，返回是否命中。不触碰 ``selected``。"""
     assert "selected" not in values
     async with session_factory() as session:
@@ -200,7 +199,7 @@ LOCAL_FAILURE_CODES: frozenset[str] = frozenset(get_args(LocalFailureCode))
 
 
 async def _fail(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     link_id: int,
     now: datetime,
     code: LocalFailureCode,
@@ -210,7 +209,7 @@ async def _fail(
 
 
 async def _fail_before_submit(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     link_id: int,
     now: datetime,
     code: str,
@@ -241,7 +240,7 @@ def _frozen_content_version(project_path: Path, link: _LinkSnapshot) -> ContentV
 
 
 async def _content_bytes(
-    project_path: Path, content_version: ContentVersion, session_factory: async_sessionmaker[AsyncSession]
+    project_path: Path, content_version: ContentVersion, session_factory: AsyncSessionFactory
 ) -> bytes:
     async with local_work_files(project_path, [content_version.locator.path], session_factory=session_factory):
         path = await ensure_content_version_file(project_path, content_version, session_factory=session_factory)
@@ -253,7 +252,7 @@ class _LinkNotPendingError(Exception):
 
 
 async def _record_submit_outcome(
-    session_factory: async_sessionmaker[AsyncSession], lease_id: str, outcome: LeaseOutcome, now: datetime
+    session_factory: AsyncSessionFactory, lease_id: str, outcome: LeaseOutcome, now: datetime
 ) -> None:
     try:
         await mark_lease_outcome(session_factory, lease_ids=[lease_id], outcome=outcome, now=now)
@@ -262,7 +261,7 @@ async def _record_submit_outcome(
 
 
 async def _submit(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     link: _LinkSnapshot,
     now: datetime,
     project_path_of: Callable[[str], Path],
@@ -420,7 +419,7 @@ async def _submit(
     raise_if_cancel_absorbed()
 
 
-async def release_ingest_holds(session_factory: async_sessionmaker[AsyncSession], *, now: datetime) -> int:
+async def release_ingest_holds(session_factory: AsyncSessionFactory, *, now: datetime) -> int:
     """撤下保留期已过的入库任务引用，并回收因此失去全部引用的正式对象；返回删除的对象数量。
 
     保留期与中转副本相同（:func:`~lib.object_storage.relay.signed_content_retained_until`），自最近一次签发起算：
@@ -460,9 +459,7 @@ def _schedule_after(link: _LinkSnapshot, now: datetime, window: timedelta) -> da
     return _next_check(now, link.check_attempts)
 
 
-async def _check_processing(
-    session_factory: async_sessionmaker[AsyncSession], link: _LinkSnapshot, now: datetime
-) -> None:
+async def _check_processing(session_factory: AsyncSessionFactory, link: _LinkSnapshot, now: datetime) -> None:
     async with session_factory() as session:
         account = await session.get(AssetLibraryAccount, link.account_id)
     if not _account_matches(account, link):
@@ -513,9 +510,7 @@ async def _check_processing(
         )
 
 
-async def _check_uncertain(
-    session_factory: async_sessionmaker[AsyncSession], link: _LinkSnapshot, now: datetime
-) -> None:
+async def _check_uncertain(session_factory: AsyncSessionFactory, link: _LinkSnapshot, now: datetime) -> None:
     """提交结果不确定：按提交时的唯一名称在素材组里查回素材，查到即转为处理中，不重新创建。"""
     async with session_factory() as session:
         account = await session.get(AssetLibraryAccount, link.account_id)
@@ -558,13 +553,13 @@ async def _check_uncertain(
     )
 
 
-async def _load(session_factory: async_sessionmaker[AsyncSession], link_id: int) -> _LinkSnapshot | None:
+async def _load(session_factory: AsyncSessionFactory, link_id: int) -> _LinkSnapshot | None:
     async with session_factory() as session:
         link = await session.get(ProviderAssetLink, link_id)
         return _snapshot(link) if link is not None else None
 
 
-async def _due_links(session_factory: async_sessionmaker[AsyncSession], now: datetime) -> list[_LinkSnapshot]:
+async def _due_links(session_factory: AsyncSessionFactory, now: datetime) -> list[_LinkSnapshot]:
     async with session_factory() as session:
         stmt = (
             select(ProviderAssetLink)
@@ -574,7 +569,7 @@ async def _due_links(session_factory: async_sessionmaker[AsyncSession], now: dat
         return [_snapshot(link) for link in (await session.execute(stmt)).scalars()]
 
 
-async def recover_interrupted(session_factory: async_sessionmaker[AsyncSession], *, now: datetime | None = None) -> int:
+async def recover_interrupted(session_factory: AsyncSessionFactory, *, now: datetime | None = None) -> int:
     """启动时把中断在提交中的任务改为结果不确定：CreateAsset 可能已经被供应商接受，不能重新提交。"""
     now = now or utc_now()
     async with session_factory() as session:
@@ -588,7 +583,7 @@ async def recover_interrupted(session_factory: async_sessionmaker[AsyncSession],
 
 
 async def run_once(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     now: datetime | None = None,
     project_path_of: Callable[[str], Path] = _default_project_path,
@@ -640,7 +635,7 @@ class AssetIngestRunner:
 
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         *,
         interval_seconds: float = LOOP_INTERVAL_SECONDS,
     ) -> None:
@@ -683,7 +678,7 @@ class AssetIngestRunner:
 _runner: list[AssetIngestRunner | None] = [None]
 
 
-def start_asset_ingest(session_factory: async_sessionmaker[AsyncSession]) -> AssetIngestRunner:
+def start_asset_ingest(session_factory: AsyncSessionFactory) -> AssetIngestRunner:
     """启动后台入库循环：启动时先恢复中断的提交，之后每隔一段时间或被唤醒时处理一轮。"""
     runner = AssetIngestRunner(session_factory)
     runner.start()

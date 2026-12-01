@@ -15,8 +15,6 @@ from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from lib.asset_library.bindings import AssetLibraryScope
 from lib.asset_library.generation_inputs import (
     ProviderAssetLinkUnavailableError,
@@ -25,6 +23,7 @@ from lib.asset_library.generation_inputs import (
     choose_in_scope,
     reference_image_sources,
 )
+from lib.db.engine import AsyncSessionFactory
 from lib.generation.video_request_facts import VideoRequestFacts
 from lib.infra.path_safety import PathTraversalError
 from lib.script.reference_video.request_projection import (
@@ -86,7 +85,7 @@ def configured_asset_link_check(
     *,
     project_path: Path,
     resolver: ConfigResolver,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> ReferenceAssetLinkCheck:
     """读侧：按投影所落桶的执行模型，以当前配置装配调用通道求素材库范围与外部图片 URL 需求。
 
@@ -97,7 +96,7 @@ def configured_asset_link_check(
     """
     scopes: dict[tuple[str, str], tuple[AssetLibraryScope | None, bool]] = {}
 
-    def sessions() -> async_sessionmaker[AsyncSession]:
+    def sessions() -> AsyncSessionFactory:
         if session_factory is not None:
             return session_factory
         from lib.db import async_session_factory
@@ -148,7 +147,7 @@ def configured_asset_link_check(
 
 
 async def _configured_scope_and_url(
-    facts: VideoRequestFacts, resolver: ConfigResolver, session_factory: async_sessionmaker[AsyncSession]
+    facts: VideoRequestFacts, resolver: ConfigResolver, session_factory: AsyncSessionFactory
 ) -> tuple[AssetLibraryScope | None, bool]:
     from lib.config.resolver import ProviderModel
     from lib.video_runtime.assembly import assemble_video, video_spec_uses_image_url

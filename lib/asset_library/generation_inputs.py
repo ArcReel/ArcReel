@@ -21,12 +21,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.artifacts.version_manager import VersionManager
 from lib.asset_library.bindings import AssetLibraryScope, resolve_bound_scope
 from lib.asset_library.links import UPLOADABLE_RESOURCE_TYPES, asset_uri, is_usable, selected_link
 from lib.backends.provider_assets import REFERENCE_IMAGE_ROLE, inference_credential, provider_asset_roles
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset_library import ProviderAssetLink
 from lib.infra.image_utils import IMAGE_FILE_EXTENSIONS
 from lib.infra.path_safety import safe_join
@@ -144,7 +145,7 @@ def _content_version_ids(project_path: Path, sources: Sequence[ReferenceImageSou
 
 
 async def choose_reference_image_assets(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     backend: object,
     project_name: str,
@@ -166,16 +167,14 @@ async def choose_reference_image_assets(
     )
 
 
-async def backend_call_scope(
-    session_factory: async_sessionmaker[AsyncSession], backend: object
-) -> AssetLibraryScope | None:
+async def backend_call_scope(session_factory: AsyncSessionFactory, backend: object) -> AssetLibraryScope | None:
     """:func:`call_scope` 自开会话的版本。范围为 None 时不必计算参考图摘要：每张图片都没有适用的关联。"""
     async with session_factory() as session:
         return await call_scope(session, backend)
 
 
 async def choose_in_scope(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     scope: AssetLibraryScope,
     project_name: str,

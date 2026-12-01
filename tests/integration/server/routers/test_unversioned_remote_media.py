@@ -90,7 +90,6 @@ from tests.fakes import (
     s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
-    use_projects_session_factory,
     use_text_generator,
 )
 
@@ -257,7 +256,6 @@ def media_env(
 ) -> _Env:
     session_factory = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
     bind_session_factory(monkeypatch, session_factory)
-    use_projects_session_factory(monkeypatch, session_factory)
 
     pm = ProjectManager(tmp_path / "data")
     pm.create_project("demo")

@@ -7,7 +7,7 @@ import logging
 from fastapi import APIRouter, Request
 
 from lib.config.resolver import ConfigResolver
-from lib.db import async_session_factory
+from lib.db import async_session_factory, runtime_session_identity
 from lib.infra.api_errors import ApiError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager, get_project_manager
@@ -32,7 +32,7 @@ async def get_cost_estimate(
     reject_retired_query_params(request, "narration_delivery", "reference_unit_id")
     pm = get_project_manager()
     return await coalescer.run(
-        ("cost-estimate", id(pm), project_name, current_user.id, current_user.role, id(async_session_factory)),
+        ("cost-estimate", id(pm), project_name, current_user.id, current_user.role, runtime_session_identity()),
         lambda: _estimate(pm, project_name),
     )
 
