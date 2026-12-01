@@ -513,9 +513,22 @@ class RetryTaskDownloadResult(BaseModel):
     batch_id: str | None = None
 
 
+def _is_retry_download_eligible(task: Mapping[str, Any]) -> bool:
+    """与 TaskRepository.retry_artifact_download 同口径的资格预检。"""
+    if str(task.get("status") or "") != "failed":
+        return False
+    parsed = parse_failure(str(task.get("error_message") or ""))
+    return (
+        parsed is not None
+        and parsed[0] == "artifact_download_failed"
+        and bool(task.get("provider_job_id"))
+        and bool(task.get("provider_id"))
+    )
+
+
 def _retry_download_ineligible_problem(task: Mapping[str, Any], task_id: str) -> ToolProblem:
     status = str(task.get("status") or "")
-    if status == "completed":
+    if status == "succeeded":
         return ToolProblem(
             "task_retry_download_unavailable",
             f"任务「{task_id}」已完成，无需接续下载；请调用 get_workflow_plan 刷新最新产物状态",
@@ -563,6 +576,8 @@ async def retry_task_download(
                     params={"task_id": task_id},
                 )
             )
+        if not _is_retry_download_eligible(task):
+            return ToolOutcome(problem=_retry_download_ineligible_problem(task, task_id))
         worker = services.generation_worker()
         if worker is None:
             return ToolOutcome(

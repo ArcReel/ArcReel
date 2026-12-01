@@ -78,8 +78,40 @@ function fileName(path: string): string {
   return path.split("/").pop() ?? path;
 }
 
+const SUMMARY_ENUM_KEYS = {
+  media_type: {
+    image: "tool_summary_media_type_image",
+    video: "tool_summary_media_type_video",
+  },
+  file_scope: {
+    all: "tool_summary_file_scope_all",
+    source: "tool_summary_file_scope_source",
+  },
+  provider_assets_view: {
+    links: "tool_summary_provider_assets_view_links",
+    library: "tool_summary_provider_assets_view_library",
+  },
+  timeline_view: {
+    list: "tool_summary_timeline_view_list",
+    detail: "tool_summary_timeline_view_detail",
+    revisions: "tool_summary_timeline_view_revisions",
+    bgm: "tool_summary_timeline_view_bgm",
+  },
+  timeline_action: {
+    create: "tool_summary_timeline_action_create",
+    rename: "tool_summary_timeline_action_rename",
+    restore_revision: "tool_summary_timeline_action_restore_revision",
+  },
+} as const;
+
+export type SummaryEnumGroup = keyof typeof SUMMARY_ENUM_KEYS;
+type SummaryEnumKey = {
+  [G in SummaryEnumGroup]: (typeof SUMMARY_ENUM_KEYS)[G][keyof (typeof SUMMARY_ENUM_KEYS)[G]];
+}[SummaryEnumGroup];
+
 export interface SummaryFormat {
   text: (value: unknown) => string;
+  enumLabel: (group: SummaryEnumGroup, value: unknown) => string;
   path: (value: unknown) => string;
   episode: (value: unknown) => string;
   script: (value: unknown) => string;
@@ -118,6 +150,11 @@ export function createSummaryFormat(
 
   return {
     text: str,
+    enumLabel: (group, value) => {
+      const token = str(value);
+      const key = token ? (SUMMARY_ENUM_KEYS[group] as Partial<Record<string, SummaryEnumKey>>)[token] : undefined;
+      return key ? t(`dashboard:${key}`) : "";
+    },
     path: (value) => str(value).split("/").slice(-2).join("/"),
     episode,
     script: (value) => {
@@ -247,6 +284,7 @@ export function extractToolItemIds(name: string, input: ToolInput | undefined): 
     value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const collector: SummaryFormat = {
     text: () => "",
+    enumLabel: () => "",
     path: () => "",
     episode: () => "",
     script: () => "",

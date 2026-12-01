@@ -27,7 +27,7 @@ from lib.episode.episode_ledger import (
     normalize_source_text,
     parse_positive_episode_num,
 )
-from lib.episode.episode_paths import episode_source_relpath
+from lib.episode.episode_paths import episode_drafts_relpath, episode_source_relpath
 from lib.episode.episode_replan import replan_candidate
 from lib.episode.episode_sources import (
     legacy_cut_episode_ids,
@@ -2052,7 +2052,9 @@ class WorkflowStateService:
                     if rule.script_plan_kind is not None:
                         prepare_args["script_plan_kind"] = rule.script_plan_kind
                     if rule.script_plan_artifact is not None:
-                        prepare_args["required_artifact"] = f"drafts/episode_{number}/{rule.script_plan_artifact}"
+                        prepare_args["required_artifact"] = (
+                            f"{episode_drafts_relpath(number)}/{rule.script_plan_artifact}"
+                        )
                     return respond(
                         target,
                         _action(

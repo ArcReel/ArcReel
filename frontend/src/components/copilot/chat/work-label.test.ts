@@ -61,12 +61,20 @@ describe("toolLabel", () => {
   });
 
   it("keeps opaque ids such as timeline ids out of the summary", () => {
-    expect(label("mcp__arcreel__get_timeline", { view: "detail", timeline: "tl-3f9a0c21" }).summary).not.toContain(
-      "tl-3f9a0c21",
-    );
+    expect(label("mcp__arcreel__get_timeline", { view: "detail", timeline: "tl-3f9a0c21" }).summary).toBe("详情");
     expect(label("mcp__arcreel__edit_timeline", { timeline: "tl-3f9a0c21", summary: "把推门镜头提前" }).summary).toBe(
       "把推门镜头提前",
     );
+    expect(label("mcp__arcreel__retry_task_download", { task_id: "task-opaque-123" }).summary).toBe("");
+  });
+
+  it("localizes closed enum summary arguments instead of exposing raw identifiers", () => {
+    expect(label("mcp__arcreel__get_model_capabilities", { media_type: "video" }).summary).toBe("视频");
+    expect(label("mcp__arcreel__list_project_files", { scope: "source" }).summary).toBe("源文件");
+    expect(label("mcp__arcreel__query_provider_assets", { view: "library", account_id: 1 }).summary).toBe("素材列表");
+    expect(
+      label("mcp__arcreel__manage_timeline", { action: "restore_revision", timeline: "tl-1", revision: 2 }).summary,
+    ).toBe("回滚修订 · 修订 2");
   });
 
   it("names built-in tools and falls back to truncated parameters for unknown tools", () => {
