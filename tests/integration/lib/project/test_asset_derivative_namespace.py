@@ -16,6 +16,8 @@ from server.routers import characters
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 @pytest.fixture
 def alice_pm(tmp_path: Path) -> ProjectManager:

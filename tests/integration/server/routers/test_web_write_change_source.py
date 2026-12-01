@@ -391,6 +391,7 @@ async def test_managing_an_edit_timeline_broadcasts_as_webui(
     assert _sources(batches) == {"webui"}
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_retrying_a_migration_broadcasts_its_changes_as_webui(tmp_path: Path, open_env) -> None:
     """升级链改写 project.json 与剧本时不发 hint；重试入口补发，这些变更按 webui 广播。"""
     _old_project(tmp_path)

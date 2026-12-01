@@ -21,6 +21,8 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_project_manager
 from tests.legacy_project_shapes import use_legacy_history
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _write_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)

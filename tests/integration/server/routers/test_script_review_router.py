@@ -24,6 +24,8 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_video_request_facts
 from tests.fakes import FakeConfigResolver
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _drama_script_plan() -> dict:
     return {

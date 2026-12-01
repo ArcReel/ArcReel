@@ -175,7 +175,7 @@ def test_teardown_failure_keeps_data_root(failing_teardown: None) -> None:
 
 def test_concurrent_session_factory_routes_postgresql_before_copying_sqlite_template(tmp_path: Path) -> None:
     basetemp = tmp_path / "pg-route-basetemp"
-    env = {k: v for k, v in os.environ.items() if k != "ARCREEL_TEST_OWNED_DB"}
+    env = os.environ.copy()
     env["DATABASE_URL"] = "postgresql+asyncpg://127.0.0.1:1/arcreel"
     completed = subprocess.run(
         [

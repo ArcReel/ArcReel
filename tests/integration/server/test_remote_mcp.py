@@ -119,7 +119,11 @@ def remote_server(remote_projects: ProjectManager):
 
 
 @pytest.fixture
-def remote_batch_server(remote_projects: ProjectManager, db_factory):
+def remote_batch_server(remote_projects: ProjectManager, db_factory, monkeypatch: pytest.MonkeyPatch):
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, db_factory)
+
     async def verify_api_key(token: str):
         subjects = {
             "arc-valid": "apikey:test",
@@ -571,6 +575,7 @@ async def test_remote_inspect_video_units_returns_contact_sheets_as_image_conten
     assert base64.b64decode(images[0].data).startswith(b"\xff\xd8")
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_remote_grid_list_only_returns_preview_without_a_batch(
     remote_server, remote_projects: ProjectManager
 ) -> None:
@@ -995,8 +1000,12 @@ async def test_remote_mcp_text_generation_and_script_patch_return_structured_con
 
 
 async def test_text_task_is_shared_by_remote_and_embedded_hosts_and_running_member_is_not_cancellable(
-    tmp_path: Path, file_db_factory
+    tmp_path: Path, file_db_factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
+
     class RecordingQueue(GenerationQueue):
         def __init__(self, projects: ProjectManager) -> None:
             super().__init__(session_factory=file_db_factory, project_manager=projects)

@@ -13,7 +13,10 @@ from tests.http_capture import capture_http
 
 
 @pytest.fixture
-async def tts_config_client(db_factory):
+async def tts_config_client(db_factory, monkeypatch: pytest.MonkeyPatch):
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, db_factory)
     app = FastAPI()
     register_error_handlers(app)
 

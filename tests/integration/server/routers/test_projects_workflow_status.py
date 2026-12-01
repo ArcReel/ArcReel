@@ -16,6 +16,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import projects
 from tests.fakes import use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _project(tmp_path: Path) -> ProjectManager:
     pm = ProjectManager(tmp_path / "projects")

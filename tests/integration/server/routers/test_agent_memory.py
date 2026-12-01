@@ -22,6 +22,8 @@ from server.routers import agent_memory
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 USER_BASE = "/api/v1/agent/memory"
 PROJECT_BASE = "/api/v1/projects/demo/agent-memory"
 

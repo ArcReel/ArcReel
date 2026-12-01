@@ -1,11 +1,14 @@
 """Smoke tests for task router endpoints against a real generation queue."""
 
+import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from server.auth import CurrentUserInfo, get_current_user
 from server.routers import tasks as tasks_router
 from tests.auth_deps import AUTH_DEPENDENCIES
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 def _build_app():

@@ -17,6 +17,8 @@ from tests.integration.server.routers.projects_router_support import (
     override,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class TestProjectsRouter:
     def test_scene_segment_and_overview_endpoints(self, tmp_path, monkeypatch):

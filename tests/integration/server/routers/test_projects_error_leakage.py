@@ -1,5 +1,7 @@
 """projects 路由的未预期异常不泄漏内部细节。"""
 
+import pytest
+
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.i18n.zh import errors as zh_errors
@@ -9,6 +11,8 @@ from tests.integration.server.routers.projects_router_support import (
     build_projects_client,
     override,
 )
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 def _raise(sentinel):

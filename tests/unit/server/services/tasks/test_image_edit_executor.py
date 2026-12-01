@@ -51,6 +51,8 @@ from tests.fakes import (
     use_project_manager,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 @pytest.fixture
 async def patched_session_factory(db_factory, monkeypatch):

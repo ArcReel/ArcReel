@@ -47,41 +47,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from tests.memory_db_guard import install_shared_connection_write_guard
 
-# `lib.db.engine` 的模块级 engine 在 import 期就按 `DATABASE_URL` 绑定，进程内不再重建，
-# 所以覆写必须发生在下方任何会传染到该模块的 import 之前。未显式指定时它落在仓库根的
-# `projects/arcreel.db`：一份文件被 xdist 的多个 worker 共用，且 schema 只由某个先跑到
-# 的用例顺带建出——用例间因此存在隐式顺序依赖。钉到本进程独占的临时库上，schema 由
-# `shared_db_schema` 显式建立。DATABASE_URL 已由外部给定（postgres-compat job、
-# 逐个用例 monkeypatch 的 alembic 用例）时不介入。
-#
-# xdist 的 worker 从 controller 继承 environ，会连这里写下的 URL 一起带过去；
-# `_OWNED_DB_MARKER` 让 worker 认出「这是测试自己铸的、不是外部给的」，各自另铸一份，
-# 从而每个进程都独占一个库。
-_OWNED_DB_MARKER = "ARCREEL_TEST_OWNED_DB"
-_OWNED_TEST_DB_DIR: str | None = None
-_OWNED_TEST_DB_OWNER_PID = os.getpid()
-
-
-def _remove_owned_test_db_dir() -> None:
-    """fork 子进程继承 atexit 回调，只有创建者可回收临时库。"""
-    if _OWNED_TEST_DB_DIR is None or os.getpid() != _OWNED_TEST_DB_OWNER_PID:
-        return
-    shutil.rmtree(_OWNED_TEST_DB_DIR, ignore_errors=True)
-
-
-if not os.environ.get("DATABASE_URL", "").strip() or os.environ.get(_OWNED_DB_MARKER) == "1":
-    _OWNED_TEST_DB_DIR = tempfile.mkdtemp(prefix="arcreel-test-db-")
-    os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_OWNED_TEST_DB_DIR}/arcreel.db"
-    os.environ[_OWNED_DB_MARKER] = "1"
-    # 回收挂在 atexit 而非 fixture teardown 上：`--collect-only`（CI 的分类 marker 闸门）
-    # 与收集期中断都只 import conftest、不跑 fixture。
-    atexit.register(_remove_owned_test_db_dir)
-
-# 数据根与 Claude SDK 配置目录同理：默认值是仓库根下的 `projects/` 与用户的 `~/.claude`，
-# 布局迁移会在其上挪目录、改会话目录。收集期 import `server.app` 就会建出 Assistant 服务
-# 单例并按当时的数据根固定下来，所以须在任何 import 之前钉到本进程独占的临时目录；
-# 每个用例再由 `isolated_data_root` 换成各自的空数据根。
 _OWNED_TEST_HOME_DIR = tempfile.mkdtemp(prefix="arcreel-test-home-")
+_OWNED_TEST_HOME_OWNER_PID = os.getpid()
 os.environ["ARCREEL_DATA_DIR"] = str(Path(_OWNED_TEST_HOME_DIR) / "data")
 os.environ["HYPOTHESIS_STORAGE_DIRECTORY"] = str(Path(_OWNED_TEST_HOME_DIR) / "hypothesis")
 os.environ["CLAUDE_CONFIG_DIR"] = str(Path(_OWNED_TEST_HOME_DIR) / "claude-config")
@@ -107,15 +74,27 @@ if not os.environ.get("AUTH_PASSWORD"):
 
 
 def _remove_owned_test_home_dir() -> None:
-    """只在创建临时目录的进程里回收（pid 守卫的理由同 ``_remove_owned_test_db_dir``）。"""
-    if os.getpid() == _OWNED_TEST_DB_OWNER_PID:
+    """fork 子进程继承 atexit 回调，只有创建者进程可回收临时主目录。"""
+    if os.getpid() == _OWNED_TEST_HOME_OWNER_PID:
         shutil.rmtree(_OWNED_TEST_HOME_DIR, ignore_errors=True)
 
 
 atexit.register(_remove_owned_test_home_dir)
 
 from lib.db.base import Base
-from lib.db.engine import register_sqlite_functions
+from lib.db.engine import register_sqlite_functions, set_default_database_access_guard
+
+
+def _fail_on_unbound_default_database(caller: str) -> None:
+    """未显式绑定测试库却触达默认引擎/会话工厂时直接 fail-fast（BaseException 穿透 except Exception）。"""
+    pytest.fail(
+        f"Unbound default database access via {caller}() during tests. "
+        "Bind an explicit test database via bind_session_factory(...) / bind_runtime_database(...) "
+        "or isolate the database dependency."
+    )
+
+
+set_default_database_access_guard(_fail_on_unbound_default_database)
 
 if TYPE_CHECKING:
     from lib.generation.video_request_facts import VideoRequestFacts, VideoRequestFactsFailure
@@ -542,27 +521,6 @@ def fd_count():
     return _count
 
 
-@pytest.fixture(scope="session", autouse=True)
-def shared_db_schema():
-    """把模块级 engine 所指的库迁到 head，使任何用例都能直接用它。
-
-    只对本 conftest 自建的临时库执行：外部给定 DATABASE_URL 时（postgres-compat job）
-    schema 由该 job 的 alembic 步骤负责。走 alembic 而非 ``create_all``，因为
-    ``lib.db.init_db()`` 对「有表无 alembic_version」的库会先 stamp base 再 upgrade，
-    预置的 create_all schema 会让它重复建表。
-    """
-    if _OWNED_TEST_DB_DIR is None:
-        return
-
-    from alembic.config import Config
-
-    from alembic import command
-
-    cfg = Config()
-    cfg.set_main_option("script_location", str(Path(__file__).parent.parent / "alembic"))
-    command.upgrade(cfg, "head")
-
-
 def _pg_url_from_env() -> str | None:
     """Return DATABASE_URL iff it's a PostgreSQL+asyncpg URL, else None."""
     url = os.environ.get("DATABASE_URL")
@@ -751,13 +709,25 @@ async def db_factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]
 
 
 @pytest.fixture
+def bound_db_factory(
+    db_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> async_sessionmaker[AsyncSession]:
+    """将内存 SQLite ``db_factory`` 单点绑定到运行期默认会话工厂（不注入 ``uses_db``）。"""
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, db_factory)
+    return db_factory
+
+
+@pytest.fixture
 async def custom_providers_app_session_factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     """``custom_providers_app`` 绑定的 session factory；用例也直接用它预置端点与模型行。"""
     return async_sessionmaker(db_engine, expire_on_commit=False)
 
 
 @pytest.fixture
-def custom_providers_app(custom_providers_app_session_factory):
+def custom_providers_app(custom_providers_app_session_factory, monkeypatch: pytest.MonkeyPatch):
     """只挂自定义供应商路由、绑内存库、以管理员身份免鉴权的 FastAPI 应用。
 
     三个测试文件（协议无关的 CRUD、能力覆盖、ComfyUI 协议）按行为域分文件，共用的是同一个
@@ -771,7 +741,9 @@ def custom_providers_app(custom_providers_app_session_factory):
     from server.error_handlers import register_error_handlers
     from server.routers import custom_providers
     from tests.auth_deps import AUTH_DEPENDENCIES
+    from tests.fakes import bind_session_factory
 
+    bind_session_factory(monkeypatch, custom_providers_app_session_factory)
     app = FastAPI()
 
     async def _override_session():
@@ -814,18 +786,25 @@ async def file_session_factory(tmp_path: Path) -> AsyncIterator[async_sessionmak
 
 
 @pytest.fixture
-async def meta_store(db_factory: async_sessionmaker[AsyncSession]) -> SessionMetaStore:
-    """Create an async SessionMetaStore backed by in-memory SQLite."""
+async def meta_store(file_db_factory: async_sessionmaker[AsyncSession]) -> SessionMetaStore:
+    """Create an async SessionMetaStore backed by an isolated file SQLite pool."""
     from server.agent_runtime.session_store import SessionMetaStore
 
-    return SessionMetaStore(session_factory=db_factory)
+    return SessionMetaStore(session_factory=file_db_factory)
 
 
 @pytest.fixture
-async def session_manager(tmp_path: Path, meta_store: SessionMetaStore) -> SessionManager:
+async def session_manager(
+    tmp_path: Path,
+    meta_store: SessionMetaStore,
+    file_db_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> SessionManager:
     """Create a SessionManager wired to *tmp_path* and *meta_store*."""
     from server.agent_runtime.session_manager import SessionManager
+    from tests.fakes import bind_session_factory
 
+    bind_session_factory(monkeypatch, file_db_factory)
     return SessionManager(
         project_root=tmp_path,
         meta_store=meta_store,

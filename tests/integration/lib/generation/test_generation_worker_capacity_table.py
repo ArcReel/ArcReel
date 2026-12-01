@@ -55,6 +55,7 @@ class TestCapacityTable:
         assert table.get("unknown", "image") == 7
         assert table.get("unknown", "video") == 2
 
+    @pytest.mark.usefixtures("worker_db")
     async def test_from_db_known_providers_and_unsupported_lanes_zero(self):
         """from_db：所有 registry provider 已知，不支持的 lane 强制 0。
 

@@ -128,8 +128,10 @@ def _build_test_app(sessions: async_sessionmaker[AsyncSession], *, authenticated
 
 
 @pytest.fixture
-def supply_sessions(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(db_engine, expire_on_commit=False)
+def supply_sessions(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> async_sessionmaker[AsyncSession]:
+    sessions = async_sessionmaker(db_engine, expire_on_commit=False)
+    bind_session_factory(monkeypatch, sessions)
+    return sessions
 
 
 @pytest.fixture

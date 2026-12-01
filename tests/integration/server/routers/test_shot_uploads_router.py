@@ -23,6 +23,8 @@ from server.services.tasks import formal_image_commit, reference_video_tasks
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_project_manager, use_upload_claim_registration
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _write_thumbnail(thumbnail_path: Path, content: bytes) -> None:
     """抽帧替身的落盘：生产的抽帧由 ffmpeg 子进程写文件，不占事件循环，替身经 to_thread 调用。"""

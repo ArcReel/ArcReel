@@ -124,6 +124,9 @@ def test_retired_tool_names_are_not_registered() -> None:
 async def test_timeline_revision_records_the_agent_author(
     tmp_path: Path, file_db_factory, resume: bool, monkeypatch
 ) -> None:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(tmp_path / "data")
     projects.create_project("demo")
     projects.create_project_metadata("demo", "Demo", "Anime", "narration")

@@ -6,12 +6,15 @@ import json
 import zipfile
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from server.error_handlers import register_error_handlers
 from server.routers import presentations
 from server.services.presentation.presentation_read_model import PresentationUnavailableError
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class _Result:

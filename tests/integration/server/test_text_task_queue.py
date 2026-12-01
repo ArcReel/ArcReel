@@ -205,6 +205,7 @@ async def test_prompt_authoring_off_tier_fails_as_fix_input_through_the_worker(
     file_db_factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """提交、执行、落库保留时长越档的修改输入指引，并在付费调用前停止。"""
+    bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(DataRootLayout.current().root)
     project_path = projects.create_project("demo")
     projects.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -269,6 +270,7 @@ async def test_prompt_authoring_off_tier_fails_as_fix_input_through_the_worker(
 @pytest.mark.parametrize("pending", [False, True])
 @pytest.mark.usefixtures("video_request_facts")
 async def test_prompt_authoring_zero_writes_persist_terminal_state(monkeypatch, file_db_factory, pending) -> None:
+    bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(DataRootLayout.current().root)
     project_path = projects.create_project("demo")
     projects.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -746,6 +748,7 @@ async def test_queued_reference_plan_fails_with_the_real_video_model_problem(set
 async def test_cancel_during_started_episode_script_commit_leaves_member_running_to_success(
     tmp_path: Path, file_db_factory, monkeypatch
 ) -> None:
+    bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(tmp_path / "projects")
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
     project_path = projects.create_project("script", content_mode="ad")
@@ -832,6 +835,7 @@ async def test_cancel_during_started_episode_plan_commit_leaves_member_running_t
     file_db_factory,
     monkeypatch,
 ) -> None:
+    bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(tmp_path / "projects")
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
     project_path = projects.create_project("planning", content_mode="narration")
@@ -940,6 +944,7 @@ async def test_cancel_during_first_blocked_plan_write_finishes_registration(
     plan_filename: str,
     generated_text: str,
 ) -> None:
+    bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(tmp_path / "projects")
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
     project_path = projects.create_project(project_name, content_mode="narration")
@@ -1091,6 +1096,7 @@ async def test_missing_text_default_survives_submission_execution_and_persistenc
 )
 @pytest.mark.usefixtures("video_request_facts")
 async def test_reference_authoring_partial_commit_and_accounting(file_db_factory, monkeypatch, race):
+    bind_session_factory(monkeypatch, file_db_factory)
     from unittest.mock import AsyncMock
 
     from lib.backends.providers import CallPurpose

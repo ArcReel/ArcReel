@@ -1,3 +1,4 @@
+import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
@@ -9,6 +10,8 @@ from server.i18n import get_display_names, get_locale
 from server.routers import tasks as tasks_router
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_display_names
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 _NO_SCRIPT = {"item_position": None, "item_excerpt": "", "item_thumbnail": None}
 

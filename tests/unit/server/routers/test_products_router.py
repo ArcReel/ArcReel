@@ -1,5 +1,6 @@
 """products 资产路由（spec 工厂自动生成）：CRUD 全通 + 列表字段读写。"""
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -8,6 +9,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import products
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import FakeProjectAssetMutationMixin
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class _FakePM(FakeProjectAssetMutationMixin):

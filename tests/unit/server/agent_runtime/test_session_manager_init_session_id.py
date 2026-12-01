@@ -40,6 +40,7 @@ def test_system_message_serializes_session_id_under_data() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_send_new_session_resolves_id_from_init_when_only_system_messages_arrive(
     tmp_path: Path, meta_store: SessionMetaStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:

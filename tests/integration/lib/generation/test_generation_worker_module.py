@@ -58,6 +58,7 @@ async def patch_empty_db(db_factory, monkeypatch):
     return db_factory
 
 
+@pytest.mark.usefixtures("worker_db")
 class TestExtractProvider:
     """_extract_provider 是解析链的薄投影：按 task_type 派发，取 .provider_id。"""
 
@@ -254,6 +255,7 @@ class TestExtractProvider:
         assert await _extract_provider(task) == DEFAULT_PROVIDER
 
 
+@pytest.mark.usefixtures("worker_db")
 class TestExtractProviderAlignsWithExecution:
     """M5 投影对齐：worker 取到的 provider_id 与执行层解析在同一 project/payload 下一致。"""
 
@@ -345,6 +347,7 @@ class TestExecuteTaskPollTimeout:
         assert "video_poll_timeout_seconds" not in captured
 
 
+@pytest.mark.usefixtures("worker_db")
 class TestGenerationWorker:
     @pytest.mark.asyncio
     async def test_process_task_success_and_failure(self, monkeypatch):
@@ -1491,6 +1494,7 @@ class TestOrphanOnceAndLeaseFlap:
         assert len(scan_count) == 2, "lost 超过 3×ttl 应重扫一次"
 
 
+@pytest.mark.usefixtures("worker_db")
 class TestStartupInterruptedCallSettlement:
     """启动收口挂在孤儿处理旁：同一 lease 内只跑一次，且跑在孤儿处理之后。"""
 

@@ -75,6 +75,8 @@ from server.tool_runtime import (
 )
 from tests.factories import install_current_video, make_test_clip
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _TOOLS_BY_POLICY = {
     UnscopedToolDeclaration: {
         "create_project",

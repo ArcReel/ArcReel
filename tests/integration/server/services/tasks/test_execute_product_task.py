@@ -13,6 +13,8 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     prepare_files,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class TestGenerationTasks:
     async def test_execute_product_task_injects_reference_images(self, tmp_path, monkeypatch):

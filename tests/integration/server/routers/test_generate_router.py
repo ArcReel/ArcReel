@@ -18,6 +18,8 @@ from tests.fakes import use_generation_queue, use_image_admission_context, use_p
 from tests.integration.server.services.tasks.generation_tasks_support import FakeGenerator, fake_resolve_ctx
 from tests.speech_contract_cases import SPEECH_CONTRACT_CASES, SpeechContractCase
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class _FakeQueue:
     """Mock GenerationQueue that records enqueue calls."""
