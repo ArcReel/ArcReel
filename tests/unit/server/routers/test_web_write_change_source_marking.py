@@ -99,6 +99,7 @@ _EXEMPT: dict[str, str] = {
         "server.services.project.episode_instructions"
     ),
     "script_plan:save_script_plan_instructions": _SERVICE.format("server.services.project.episode_instructions"),
+    "projects:update_project": _SERVICE.format("server.services.project.project_settings_patch"),
 }
 
 

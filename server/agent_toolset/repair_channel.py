@@ -27,10 +27,8 @@ PATCH_PROJECT = ToolDeclaration(
     name="patch_project",
     description=(
         "修改 project.json（三选一）：(1) 资产 upsert（table + entries）；"
-        "(2) settings 创作与模型配置（title / style / style_template_id / clear_style_image / aspect_ratio / "
-        "default_duration / target_duration / episode_target_duration / episode_target_units / grid_storyboard / "
-        "video_generate_audio / speech_rate_units_per_second / source_language / brief / 配音与音色 / "
-        "各媒体 *_backend、*_provider_*、text_reasoning_effort_* 与 model_settings，与 Web 共享校验；null 恢复全局）；"
+        "(2) settings 创作与模型配置（字段白名单见请求模型，与 Web 共享校验；可继承字段传 null 恢复全局，"
+        "brief 传 null 清空，target_duration 与 narration_delivery 不可为 null）；"
         f"(3) overview 白名单 {list(PROJECT_OVERVIEW_FIELDS)}。"
         "资产改名请用 rename_asset；数据升级失败时仍可用。"
     ),

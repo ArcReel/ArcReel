@@ -681,9 +681,12 @@ def test_text_generation_request_rejects_non_string_entry_ids(entry_ids: tuple[o
 
 def test_source_language_accepts_russian() -> None:
     """source_language 白名单包含 ru，俄语项目可保存；未登记语言仍被拒。"""
-    from server.tool_runtime import _SOURCE_LANGUAGE_VALUES, _coerce_setting_value
+    from server.services.project.project_settings_patch import (
+        SOURCE_LANGUAGE_VALUES,
+        coerce_project_setting_value,
+    )
 
-    assert "ru" in _SOURCE_LANGUAGE_VALUES
-    assert _coerce_setting_value("source_language", "ru") == "ru"
+    assert "ru" in SOURCE_LANGUAGE_VALUES
+    assert coerce_project_setting_value("source_language", "ru") == "ru"
     with pytest.raises(ValueError, match="source_language"):
-        _coerce_setting_value("source_language", "klingon")
+        coerce_project_setting_value("source_language", "klingon")

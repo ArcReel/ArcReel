@@ -11,10 +11,12 @@ user reviewed the composite and agreed to split it.
 from __future__ import annotations
 
 import asyncio
+import copy
 import functools
 import json
 import logging
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -27,7 +29,7 @@ from lib.artifacts.artifact_activation import (
     active_artifact_currency_resolver,
     resolve_artifact_episode,
 )
-from lib.artifacts.artifact_manifest import ArtifactKey
+from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
 from lib.config.resolver import ConfigResolver
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_queue_client import BatchTaskResult, TaskSpec
@@ -42,6 +44,7 @@ from lib.generation.generation_result import (
     GenerationTaskState,
     GenerationWarning,
     ProviderCheckpoint,
+    enqueue_problem,
     generation_warnings_from_result,
     normalize_requested_ids,
     observe_artifact_status,
@@ -51,7 +54,7 @@ from lib.generation.generation_result import (
 from lib.i18n import DEFAULT_LOCALE
 from lib.i18n import _ as translate
 from lib.infra.api_errors import ApiError
-from lib.infra.async_thread import run_sync_transaction
+from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.project.project_change_hints import project_change_source
 from lib.script.grid.grid_access import ensure_grid_writable
 from lib.script.grid.grid_manager import GridManager
@@ -676,20 +679,22 @@ async def list_grids(
                     code="grid_not_found",
                     params={"grid_id": value.grid_id},
                 )
-            return ToolOutcome(value=ListGridsResult(grids=[grid.to_dict()], total=1))
+            records = [grid]
+        else:
+            records = await asyncio.to_thread(lambda: GridManager(project_path).list_all())
 
-        def _list_all() -> list[dict[str, Any]]:
-            records = GridManager(project_path).list_all()
-            filtered = []
-            for rec in records:
-                if value.episode is not None and rec.episode != value.episode:
-                    continue
-                if value.script is not None and rec.script_file != value.script:
-                    continue
-                filtered.append(rec.to_dict())
-            return filtered
-
-        grids = await asyncio.to_thread(_list_all)
+        target_script = value.script.removeprefix("scripts/") if value.script is not None else None
+        grids: list[dict[str, Any]] = []
+        for rec in records:
+            if value.episode is not None and rec.episode != value.episode:
+                continue
+            if target_script is not None and rec.script_file.removeprefix("scripts/") != target_script:
+                continue
+            item = rec.to_dict()
+            raw_error = item.get("error_message")
+            if isinstance(raw_error, str) and raw_error:
+                item["error_message"] = problem_from_task_failure(raw_error).detail
+            grids.append(item)
         return ToolOutcome(value=ListGridsResult(grids=grids, total=len(grids)))
     except FileNotFoundError as exc:
         return tool_problem(f"项目未找到: {exc}", code="project_not_found")
@@ -710,6 +715,89 @@ class RegenerateGridRequest(BaseModel):
 
 
 _REGENERATE_OPERATION = "regenerate_grid"
+
+
+def _observe_grid_artifact_status(
+    project_path: Path,
+    project: dict[str, Any],
+    key: ArtifactKey,
+    path: str,
+) -> ArtifactStatus | None:
+    resolver = active_artifact_currency_resolver(project_path, project)
+    status, _ = observe_artifact_status(resolver=resolver, key=key, artifact_path=path)
+    return status
+
+
+def _collect_regenerate_result(
+    *,
+    project_path: Path,
+    project: dict[str, Any],
+    grid: GridGeneration,
+    key: ArtifactKey,
+    path: str,
+    successes: Sequence[BatchTaskResult],
+    failures: Sequence[BatchTaskResult],
+    batch_id: str,
+) -> ToolOutcome[GenerationToolValue]:
+    builder = GenerationResultBuilder(
+        operation=_REGENERATE_OPERATION,
+        selection=GenerationSelectionMode.EXPLICIT,
+    )
+    resolver = active_artifact_currency_resolver(project_path, project)
+    log: list[str] = []
+    awaiting_split: list[str] = []
+    if failures:
+        failure = failures[0]
+        status, _ = observe_artifact_status(resolver=resolver, key=key, artifact_path=path)
+        if not failure.task_id:
+            task_state = GenerationTaskState.NOT_QUEUED
+            problem = failure.enqueue_problem or enqueue_problem(failure.error, interrupted=failure.enqueue_interrupted)
+        else:
+            if failure.status == "interrupted":
+                task_state = GenerationTaskState.INTERRUPTED
+            elif failure.status == "cancelled":
+                task_state = GenerationTaskState.CANCELLED
+            else:
+                task_state = GenerationTaskState.FAILED
+            problem = problem_from_task_failure(
+                failure.error, cancelled=failure.status == "cancelled", interrupted=failure.status == "interrupted"
+            )
+        checkpoint = provider_checkpoint_from_task(failure.task or {})
+        for scene_id in grid.scene_ids:
+            builder.fail(
+                scene_id,
+                problem=problem,
+                task_id=failure.task_id or None,
+                task_state=task_state,
+                artifact_key=key,
+                artifact_path=path,
+                artifact_status=status,
+                provider_checkpoint=checkpoint,
+            )
+        log.append(f"宫格 {grid.id}（{'、'.join(grid.scene_ids)}）重绘失败：{problem.detail}")
+    elif successes:
+        success = successes[0]
+        status, _ = observe_artifact_status(resolver=resolver, key=key, artifact_path=path)
+        grid_warnings = generation_warnings_from_result(success.result)
+        for scene_id in grid.scene_ids:
+            builder.succeed(
+                scene_id,
+                task_id=success.task_id,
+                artifact_key=key,
+                artifact_path=path,
+                artifact_status=status,
+                provider_checkpoint=provider_checkpoint_from_task(success.task or {}),
+                warnings=grid_warnings,
+            )
+        awaiting_split.append(grid.id)
+        log.append(f"宫格 {grid.id}（{'、'.join(grid.scene_ids)}）重绘联合图已就绪、未切分")
+        log.append(_SPLIT_CONSENT_HINT + "：" + grid.id)
+    return generation_result_outcome(
+        builder.build(),
+        log,
+        batch_id=batch_id,
+        grid_ids_awaiting_split=awaiting_split,
+    )
 
 
 async def regenerate_grid(
@@ -804,13 +892,6 @@ async def regenerate_grid(
 
             aspect_ratio = grid.video_aspect_ratio or video_aspect_ratio_of(project)
             grid_aspect_ratio = grid_aspect_ratio_for(grid.rows, grid.cols, aspect_ratio)
-            grid.status = "pending"
-            grid.error_message = None
-            grid.provider = ""
-            grid.model = ""
-            grid.video_aspect_ratio = aspect_ratio
-            await run_sync_transaction(lambda: GridManager(project_path).save(grid))
-
             payload = build_grid_task_payload(
                 prompt=grid.prompt,
                 script_file=grid.script_file,
@@ -837,8 +918,7 @@ async def regenerate_grid(
             ).build()
             key = grid_artifact_key(grid.episode, grid.id)
             path = grid_artifact_path(grid.id)
-            resolver = await asyncio.to_thread(active_artifact_currency_resolver, project_path, project)
-            prior_status, _ = observe_artifact_status(resolver=resolver, key=key, artifact_path=path)
+            prior_status = await asyncio.to_thread(_observe_grid_artifact_status, project_path, project, key, path)
             states = {
                 scene_id: GenerationTargetState(
                     candidate=GenerationCandidate(
@@ -852,73 +932,56 @@ async def regenerate_grid(
                 )
                 for scene_id in grid.scene_ids
             }
-            submitted = await submit_media_generation(
-                scope=scope,
-                caller=caller.waiting_with(on_enqueued=section.end),
-                services=services,
-                operation=_REGENERATE_OPERATION,
-                preflight=preflight,
-                pending_ids=grid.scene_ids,
-                specs=[spec],
-                states=states,
-            )
+
+            prior_grid = copy.deepcopy(grid)
+            grid.status = "pending"
+            grid.error_message = None
+            grid.provider = ""
+            grid.model = ""
+            grid.video_aspect_ratio = aspect_ratio
+
+            async def rollback_if_unclaimed() -> None:
+                async with nullcontext() if section.held else grid_submission_section(scope.project_name):
+                    if await grid_is_in_flight(
+                        grid, queue=services.queue, project_name=scope.project_name, user_id=caller.user_id
+                    ):
+                        return
+                    await run_sync_transaction(
+                        lambda: GridManager(project_path).restore_if_unchanged(expected=grid, prior=prior_grid)
+                    )
+
+            try:
+                await run_sync_transaction(lambda: GridManager(project_path).save(grid))
+                submitted = await submit_media_generation(
+                    scope=scope,
+                    caller=caller.waiting_with(on_enqueued=section.end),
+                    services=services,
+                    operation=_REGENERATE_OPERATION,
+                    preflight=preflight,
+                    pending_ids=grid.scene_ids,
+                    specs=[spec],
+                    states=states,
+                )
+            except BaseException:
+                await run_noninterruptible_async(rollback_if_unclaimed())
+                raise
+
+            if not any(member.task_id for member in submitted.batch.members):
+                await run_noninterruptible_async(rollback_if_unclaimed())
 
         if submitted.successes is None or submitted.failures is None:
             return generation_batch_submission_outcome(submitted.batch)
 
-        builder = GenerationResultBuilder(
-            operation=_REGENERATE_OPERATION,
-            selection=GenerationSelectionMode.EXPLICIT,
-        )
-        resolver = await asyncio.to_thread(active_artifact_currency_resolver, project_path, project)
-        log: list[str] = []
-        awaiting_split: list[str] = []
-        if submitted.failures:
-            failure = submitted.failures[0]
-            _fail_scenes(
-                builder,
-                grid.scene_ids,
-                problem=problem_from_task_failure(
-                    failure.error,
-                    cancelled=failure.status == "cancelled",
-                    interrupted=failure.status == "interrupted",
-                ),
-                episode=grid.episode,
-                resolver=resolver,
-                task_id=failure.task_id or None,
-                task_state=(
-                    GenerationTaskState.INTERRUPTED
-                    if failure.status == "interrupted"
-                    else GenerationTaskState.CANCELLED
-                    if failure.status == "cancelled"
-                    else GenerationTaskState.FAILED
-                ),
-                provider_checkpoint=provider_checkpoint_from_task(failure.task or {}),
-                artifact_paths=dict.fromkeys(grid.scene_ids, path),
-            )
-            log.append(f"宫格 {grid.id}（{'、'.join(grid.scene_ids)}）重绘失败：{failure.error or 'unknown'}")
-        elif submitted.successes:
-            success = submitted.successes[0]
-            status, _ = observe_artifact_status(resolver=resolver, key=key, artifact_path=path)
-            grid_warnings = generation_warnings_from_result(success.result)
-            for scene_id in grid.scene_ids:
-                builder.succeed(
-                    scene_id,
-                    task_id=success.task_id,
-                    artifact_key=key,
-                    artifact_path=path,
-                    artifact_status=status,
-                    provider_checkpoint=provider_checkpoint_from_task(success.task or {}),
-                    warnings=grid_warnings,
-                )
-            awaiting_split.append(grid.id)
-            log.append(f"宫格 {grid.id}（{'、'.join(grid.scene_ids)}）重绘联合图已就绪、未切分")
-            log.append(_SPLIT_CONSENT_HINT + "：" + grid.id)
-        return generation_result_outcome(
-            builder.build(),
-            log,
+        return await asyncio.to_thread(
+            _collect_regenerate_result,
+            project_path=project_path,
+            project=project,
+            grid=grid,
+            key=key,
+            path=path,
+            successes=submitted.successes,
+            failures=submitted.failures,
             batch_id=submitted.batch.batch_id,
-            grid_ids_awaiting_split=awaiting_split,
         )
     except Exception as exc:
         return tool_error(_REGENERATE_OPERATION, exc)

@@ -26,7 +26,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 ## 1. 查询计划与路由
 
-进入工作流、用户询问进度或要求「继续 / 下一步」、以及每次工具或子智能体完成后，调用 `mcp__arcreel__get_workflow_plan`（用户指定某一集时，按 `episodes[]` 的播出位置或标题定位集 ID 并传 `episode_id`；重查时原样带回仍有效的 `confirmed_request_durations`）。
+进入工作流、用户询问进度或要求「继续 / 下一步」、以及每次推进或变更状态的工具或子智能体完成后（不含 `get_workflow_plan` 查询本身），调用 `mcp__arcreel__get_workflow_plan`（用户指定某一集时，按 `episodes[]` 的播出位置或标题定位集 ID 并传 `episode_id`；重查时原样带回仍有效的 `confirmed_request_durations`）。
 
 - **只看进度**：汇报 `status.content`、当前问题与 `next_action`，不改动项目。
 - **用户要求推进**：按 `next_action.type` 路由；`next_alternatives` 非空表示分岔，列出并列选项由用户选定。
@@ -62,7 +62,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 直接按 `next_action.type` 执行（参考生视频不走本节）：
 
-- `generate_storyboards`：调用 `mcp__arcreel__generate_storyboards({"script": target.script_filename, "segment_ids": requested_ids})`（`requested_ids` 为空时省略 `segment_ids`）。广告项目先核对[商品保真](references/ad-mode.md#商品保真检查分镜图--参考生视频前)。
+- `generate_storyboards`：提交前按 [generate-storyboard](../generate-storyboard/SKILL.md) 核对图像能力与参考图上限（广告项目同时核对[商品保真](references/ad-mode.md#商品保真检查分镜图--参考生视频前)），再调用 `mcp__arcreel__generate_storyboards({"script": target.script_filename, "segment_ids": requested_ids})`（`requested_ids` 为空时省略 `segment_ids`）。
 - `generate_grid`：调用 `mcp__arcreel__generate_grid({"script": target.script_filename})` 且**省略 `scene_ids`**（补缺并跳过待切分或在途宫格）。宫格为两段式：联合图就绪后请用户审阅（可用 `mcp__arcreel__list_grids` / `mcp__arcreel__regenerate_grid` / `mcp__arcreel__restore_resource_version` 调整），**获用户明确同意后再调用 `mcp__arcreel__split_grids`** 切分落格。切换 `grid_storyboard` 开关（经 `patch_project`）不会让旧分镜图失效，要按新装配重画须带显式 ID。
 
 分镜图写入（宫格在切分落格）后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」派发 `review-images` 并将结论交用户确认。

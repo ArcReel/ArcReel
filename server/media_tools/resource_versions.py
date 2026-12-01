@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -128,7 +129,9 @@ class ResourceVersionAdapter:
     """单类版本化资源的查看与恢复适配器。"""
 
     list_versions: Callable[[str, ProjectScope, Services], Awaitable[ToolOutcome[ResourceVersionListResult]]]
-    restore_version: Callable[[str, int, ProjectScope, Services], Awaitable[ToolOutcome[ResourceVersionRestoreResult]]]
+    restore_version: Callable[
+        [str, int, ProjectScope, Services, str], Awaitable[ToolOutcome[ResourceVersionRestoreResult]]
+    ]
 
 
 def _script_item_ids(projects: ProjectManager, project_name: str, *, kind: str | None = None) -> set[str]:
@@ -255,6 +258,7 @@ async def _restore_video_version(
     version: int,
     scope: ProjectScope,
     services: Services,
+    _user_id: str,
 ) -> ToolOutcome[ResourceVersionRestoreResult]:
     def _locate() -> tuple[bool, str, VersionManager]:
         project = services.projects.load_project(scope.project_name)
@@ -343,6 +347,7 @@ def _make_asset_adapter(asset_type: str) -> ResourceVersionAdapter:
         version: int,
         scope: ProjectScope,
         services: Services,
+        _user_id: str,
     ) -> ToolOutcome[ResourceVersionRestoreResult]:
         def _locate() -> tuple[str | None, VersionManager]:
             project = services.projects.load_project(scope.project_name)
@@ -441,6 +446,7 @@ async def _restore_character_derivative_version(
     version: int,
     scope: ProjectScope,
     services: Services,
+    _user_id: str,
 ) -> ToolOutcome[ResourceVersionRestoreResult]:
     try:
         owner_name, derivative_name = split_derivative_artifact_id(resource_id)
@@ -540,6 +546,7 @@ async def _restore_storyboard_version(
     version: int,
     scope: ProjectScope,
     services: Services,
+    _user_id: str,
 ) -> ToolOutcome[ResourceVersionRestoreResult]:
     def _locate() -> tuple[bool, VersionManager]:
         project = services.projects.load_project(scope.project_name)
@@ -602,7 +609,12 @@ async def _list_grid_versions(
         current, entries = _read_version_entries(vm, "grids", resource_id)
         return True, current, entries
 
-    exists, current_version, entries = await asyncio.to_thread(_load)
+    try:
+        exists, current_version, entries = await asyncio.to_thread(_load)
+    except ValueError as exc:
+        if isinstance(exc, json.JSONDecodeError):
+            raise
+        return tool_problem(str(exc), code="invalid_request")
     if not exists:
         return _resource_not_found_problem(
             "grid",
@@ -626,13 +638,19 @@ async def _restore_grid_version(
     version: int,
     scope: ProjectScope,
     services: Services,
+    user_id: str,
 ) -> ToolOutcome[ResourceVersionRestoreResult]:
     def _locate() -> tuple[bool, VersionManager]:
         project_path = services.projects.get_project_path(scope.project_name)
         exists = GridManager(project_path).get(resource_id) is not None
         return exists, VersionManager(project_path)
 
-    exists, versions = await asyncio.to_thread(_locate)
+    try:
+        exists, versions = await asyncio.to_thread(_locate)
+    except ValueError as exc:
+        if isinstance(exc, json.JSONDecodeError):
+            raise
+        return tool_problem(str(exc), code="invalid_request")
     if not exists:
         return _resource_not_found_problem(
             "grid",
@@ -650,6 +668,8 @@ async def _restore_grid_version(
             version=version,
             change_source="worker",
             session_factory=services.sessions,
+            queue=services.queue,
+            user_id=user_id,
         )
     except (ApiError, AssetResourceBusy) as exc:
         return await asyncio.to_thread(
@@ -709,6 +729,7 @@ async def _restore_narration_audio_version(
     version: int,
     scope: ProjectScope,
     services: Services,
+    _user_id: str,
 ) -> ToolOutcome[ResourceVersionRestoreResult]:
     def _locate() -> tuple[bool, VersionManager]:
         exists = resource_id in _script_item_ids(services.projects, scope.project_name)
@@ -814,7 +835,7 @@ async def restore_resource_version(
                 code="unsupported_resource_type",
                 params={"supported_resource_types": sorted(RESOURCE_VERSION_ADAPTERS)},
             )
-        return await adapter.restore_version(value.resource_id, value.version, scope, services)
+        return await adapter.restore_version(value.resource_id, value.version, scope, services, _caller.user_id)
     except Exception as exc:
         return tool_error("restore_resource_version", exc)
 

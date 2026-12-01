@@ -244,16 +244,20 @@ async def _copy_into_global_pool(
     source: Path,
     asset_type: str,
     default_ext: str,
+    *,
+    written: list[str] | None = None,
 ) -> str:
     ext = source.suffix.lower() or default_ext
 
-    def _copy() -> Path:
+    def _copy() -> str:
         target = project_manager.get_global_assets_root() / asset_type / f"{uuid.uuid4().hex}{ext}"
+        rel_path = target.relative_to(project_manager.data_root).as_posix()
+        if written is not None:
+            written.append(rel_path)
         shutil.copyfile(source, target)
-        return target
+        return rel_path
 
-    target = await run_sync_transaction(_copy)
-    return target.relative_to(project_manager.data_root).as_posix()
+    return await run_sync_transaction(_copy)
 
 
 async def _delete_global_asset_files(project_manager: ProjectManager, rel_paths: Iterable[str]) -> None:
@@ -347,7 +351,7 @@ async def save_project_asset_to_global_library_service(
             )
 
         try:
-            asset_name = validate_asset_name(override_name or resource_key)
+            asset_name = validate_asset_name(resource_key if override_name is None else override_name)
         except ValueError as exc:
             raise GlobalAssetInvalidError("asset_invalid_name", f"资产名不合法: {exc}") from exc
 
@@ -367,28 +371,34 @@ async def save_project_asset_to_global_library_service(
                 _locate_sources, source_project_dir, resource_type, resource_key, resource
             )
 
-            async def _write_locked() -> dict[str, Any]:
-                return await _write_from_project(
-                    project_manager=project_manager,
-                    session_factory=session_factory,
-                    project_name=project_name,
-                    resource_type=resource_type,
-                    resource=resource,
-                    located=located,
-                    asset_name=asset_name,
-                    overwrite=overwrite,
-                    overwrite_asset_id=overwrite_asset_id,
-                )
+            locked_id = overwrite_asset_id if overwrite else None
+            for _ in range(3):
+                lock = library_entry_lock(locked_id) if locked_id is not None else contextlib.nullcontext()
+                async with lock:
+                    try:
+                        return await _write_from_project(
+                            project_manager=project_manager,
+                            session_factory=session_factory,
+                            project_name=project_name,
+                            resource_type=resource_type,
+                            resource=resource,
+                            located=located,
+                            asset_name=asset_name,
+                            overwrite=overwrite,
+                            overwrite_asset_id=overwrite_asset_id,
+                            locked_id=locked_id,
+                        )
+                    except _LockExistingEntry as retry:
+                        locked_id = retry.asset_id
+            raise GlobalAssetConflictError(
+                "asset_overwrite_target_changed", f"本地全局资产库覆盖目标「{asset_name}」已变化，请重新查询后确认"
+            )
 
-            if overwrite and overwrite_asset_id is not None:
-                async with library_entry_lock(overwrite_asset_id):
-                    return await _write_locked()
-            async with session_factory() as session:
-                found = await AssetRepository(session).get_by_type_name(resource_type, asset_name)
-            if found is None:
-                return await _write_locked()
-            async with library_entry_lock(found.id):
-                return await _write_locked()
+
+class _LockExistingEntry(Exception):
+    def __init__(self, asset_id: str) -> None:
+        super().__init__(asset_id)
+        self.asset_id = asset_id
 
 
 async def _write_from_project(
@@ -402,6 +412,7 @@ async def _write_from_project(
     asset_name: str,
     overwrite: bool,
     overwrite_asset_id: str | None,
+    locked_id: str | None,
 ) -> dict[str, Any]:
     sheet_source, derivative_sources, source_audio_path = located
     description = str(resource.get("description") or "")
@@ -424,12 +435,17 @@ async def _write_from_project(
             existing=_serialize(existing, stale_derivatives) if existing is not None else None,
         )
 
+    if existing is not None and existing.id != locked_id:
+        raise _LockExistingEntry(existing.id)
+
     has_images = sheet_source.path is not None or any(src.path is not None for _n, _d, src in derivative_sources)
     data_root = project_manager.data_root
     asset_id = existing.id if existing is not None else str(uuid.uuid4())
     holder = library_holder(asset_id)
     bucket_key = BUCKET_KEY[resource_type]
 
+    stale_images = _row_images(existing, stale_derivatives) if existing is not None else []
+    committed = False
     async with global_image_commit(data_root, holder, saves_images=has_images) as writer:
         try:
             sheet_image = (
@@ -439,8 +455,13 @@ async def _write_from_project(
             )
             new_audio_path: str | None = None
             if source_audio_path is not None:
-                new_audio_path = await _copy_into_global_pool(project_manager, source_audio_path, resource_type, ".wav")
-                writer.written.append(new_audio_path)
+                new_audio_path = await _copy_into_global_pool(
+                    project_manager,
+                    source_audio_path,
+                    resource_type,
+                    ".wav",
+                    written=writer.written,
+                )
 
             derivative_rows: list[tuple[str, str, str | None]] = []
             derivative_fields: dict[str, dict[str, Any]] = {}
@@ -461,9 +482,7 @@ async def _write_from_project(
                 async with session_factory() as session:
                     repo = AssetRepository(session)
                     image_columns = sheet_image.columns() if sheet_image else NO_IMAGE_COLUMNS
-                    stale_images: list[GlobalImage | None] = []
                     if existing is not None:
-                        stale_images = _row_images(existing, stale_derivatives)
                         await delete_holder_links(
                             session,
                             project_name=library_holder(asset_id),
@@ -502,14 +521,19 @@ async def _write_from_project(
                             derivative_artifact_id(asset_row.id, derivative_name),
                         )
                     await writer.commit(session)
+                    committed = True
                     await session.refresh(asset_row)
                     payload = await _serialize_one(repo, asset_row)
             except IntegrityError as exc:
+                if committed:
+                    raise
                 if existing is None:
                     async with session_factory() as session:
                         repo = AssetRepository(session)
                         concurrent = await repo.get_by_type_name(resource_type, asset_name)
                         if concurrent is not None:
+                            if overwrite and overwrite_asset_id is None:
+                                raise _LockExistingEntry(concurrent.id) from exc
                             raise GlobalAssetConflictError(
                                 "asset_already_exists",
                                 f"本地全局资产库中已存在同名 {resource_type}「{asset_name}」",
@@ -519,17 +543,16 @@ async def _write_from_project(
                     "asset_already_exists",
                     f"本地全局资产库中已存在同名 {resource_type}「{asset_name}」",
                 ) from exc
-        except BaseException:
-            await _discard(writer)
-            raise
-
-    if existing is not None:
-        await _forget_after_commit(holder, stale_images)
-        await _delete_global_asset_files(
-            project_manager,
-            [path for path in (existing.image_path, existing.audio_path) if path]
-            + [d.image_path for d in stale_derivatives if d.image_path],
-        )
+        finally:
+            if not committed:
+                await _discard(writer)
+            elif existing is not None:
+                await _forget_after_commit(holder, stale_images)
+                await _delete_global_asset_files(
+                    project_manager,
+                    [path for path in (existing.image_path, existing.audio_path) if path]
+                    + [d.image_path for d in stale_derivatives if d.image_path],
+                )
 
     return {"asset": payload}
 
@@ -703,9 +726,13 @@ async def apply_global_assets_to_project_service(
 
             derivative_plans: list[dict[str, Any]] = []
             if ASSET_SPECS[a.type].supports_derivatives:
-                for derivative in derivatives_by_asset.get(a.id, ()):
+                derivatives = derivatives_by_asset.get(a.id, ())
+                if any(d.image_path and d.image_path not in present_files for d in derivatives):
+                    failed.append({"id": a.id, "reason": "image_missing"})
+                    continue
+                for derivative in derivatives:
                     derivative_src: Path | None = None
-                    if derivative.image_path and derivative.image_path in present_files:
+                    if derivative.image_path:
                         derivative_src = project_manager.data_root / derivative.image_path
                     derivative_plans.append(
                         {

@@ -23,9 +23,11 @@ from lib.artifacts.artifact_activation import (
 from lib.artifacts.artifact_version_provenance import parse_image_version_basis
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
+from lib.db.base import DEFAULT_USER_ID
 from lib.db.engine import AsyncSessionFactory
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
-from lib.infra.api_errors import BadRequestError
+from lib.generation.generation_queue import GenerationQueue, get_generation_queue
+from lib.infra.api_errors import BadRequestError, ConflictError
 from lib.infra.async_thread import run_sync_transaction
 from lib.material.work_files import local_work_files
 from lib.project.asset_derivatives import DerivativeSheetTarget, split_derivative_artifact_id
@@ -34,7 +36,9 @@ from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.grid.grid_access import ensure_grid_writable
 from lib.script.grid.grid_manager import GridManager
+from lib.script.grid.models import GridGeneration
 from server.services.currency.typed_media_restore import resolve_media_file
+from server.services.grid.grid_submission import grid_is_in_flight, grid_submission_section
 from server.services.tasks.derivative_sheet_tasks import point_derivative_at_sheet
 
 logger = logging.getLogger(__name__)
@@ -252,15 +256,21 @@ async def restore_non_typed_media_resource(
     version: int,
     change_source: ProjectChangeSource = "webui",
     session_factory: AsyncSessionFactory | None = None,
+    queue: GenerationQueue | None = None,
+    user_id: str = DEFAULT_USER_ID,
 ) -> dict[str, Any]:
     """把一个非 typed 媒体资源切回指定历史版本。"""
     if resource_type not in NON_TYPED_RESTORABLE_RESOURCE_TYPES:
         raise BadRequestError("unsupported_resource_type", resource_type=resource_type)
 
-    def _sync() -> dict[str, Any]:
-        if resource_type == "grids":
-            ensure_grid_writable(project_manager.load_project(project_name))
+    def _read_writable_grid(project_path: Path) -> GridGeneration | None:
+        ensure_grid_writable(project_manager.load_project(project_name))
+        try:
+            return GridManager(project_path).get(resource_id)
+        except (ValueError, KeyError, TypeError):
+            return None
 
+    def _sync() -> dict[str, Any]:
         project_path = project_manager.get_project_path(project_name)
         vm = VersionManager(project_path)
         current_file, file_path = resolve_media_file(resource_type, resource_id, project_path)
@@ -300,8 +310,18 @@ async def restore_non_typed_media_resource(
             project_path, file = await _locate_version_work_file(
                 project_manager, project_name, resource_type, resource_id, version
             )
-            async with local_work_files(project_path, [file] if file is not None else []):
-                return await run_sync_transaction(_sync)
+            async with local_work_files(
+                project_path, [file] if file is not None else [], session_factory=session_factory
+            ):
+                if resource_type != "grids":
+                    return await run_sync_transaction(_sync)
+                async with grid_submission_section(project_name):
+                    grid = await asyncio.to_thread(_read_writable_grid, project_path)
+                    if grid is not None and await grid_is_in_flight(
+                        grid, queue=queue or get_generation_queue(), project_name=project_name, user_id=user_id
+                    ):
+                        raise ConflictError("grid_generation_in_progress", grid_id=resource_id)
+                    return await run_sync_transaction(_sync)
     except ValueError as exc:
         logger.warning("版本还原请求非法: %s", exc)
         raise BadRequestError("request_invalid") from exc
