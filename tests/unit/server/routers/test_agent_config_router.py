@@ -14,6 +14,7 @@ from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import agent_config
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.fakes import bind_session_factory
 
 
 def _make_app(session_factory) -> FastAPI:
@@ -31,7 +32,8 @@ def _make_app(session_factory) -> FastAPI:
 
 
 @pytest_asyncio.fixture
-async def agent_config_client(db_factory):
+async def agent_config_client(db_factory, monkeypatch):
+    bind_session_factory(monkeypatch, db_factory)
     app = _make_app(db_factory)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     transport = ASGITransport(app=app)
@@ -42,6 +44,7 @@ async def agent_config_client(db_factory):
 @pytest_asyncio.fixture
 async def unauth_client(db_factory, monkeypatch):
     """No dependency override → real auth applies → expects 401/403."""
+    bind_session_factory(monkeypatch, db_factory)
     monkeypatch.setenv("AUTH_ENABLED", "true")
     app = _make_app(db_factory)
     transport = ASGITransport(app=app)
@@ -718,6 +721,20 @@ async def test_session_defaults_and_model_capabilities_endpoints(agent_config_cl
         json={"credential_id": cred_b["id"], "model": "custom-unlisted", "reasoning_effort": "ultra"},
     )
     assert bad_effort.status_code == 422
+
+    null_cred = await agent_config_client.put(
+        "/api/v1/agent/session-defaults",
+        json={"credential_id": None, "model": "custom-unlisted"},
+    )
+    assert null_cred.status_code == 400
+
+    reactivate_same = await agent_config_client.post(f"/api/v1/agent/credentials/{cred_a['id']}/activate")
+    assert reactivate_same.status_code == 200
+    after_same_activate = await agent_config_client.get("/api/v1/agent/session-defaults")
+    assert after_same_activate.status_code == 200
+    assert after_same_activate.json()["credential_id"] == cred_b["id"]
+    assert after_same_activate.json()["model"] == "custom-unlisted"
+    assert after_same_activate.json()["reasoning_effort"] == "xhigh"
 
     act = await agent_config_client.post(f"/api/v1/agent/credentials/{cred_b['id']}/activate")
     assert act.status_code == 200

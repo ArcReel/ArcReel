@@ -12,6 +12,7 @@ from typing import cast
 from pydantic import ValidationError
 
 from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort
+from lib.agent.session_config import AgentSessionConfig, save_agent_session_defaults
 from lib.db import safe_session_factory
 from lib.db.repositories.session_repo import SessionRepository
 from server.agent_runtime.models import ContextUsageSnapshot, SessionMeta, SessionStatus
@@ -127,18 +128,26 @@ class SessionMetaStore:
         reasoning_effort: ReasoningEffort | None,
         only_if_uninitialized: bool = False,
         clear_context_usage: bool = False,
+        defaults: AgentSessionConfig | None = None,
     ) -> bool:
 
         async with self._session_factory() as session:
             repo = SessionRepository(session)
-            return await repo.update_config(
+            updated = await repo.update_config(
                 session_id,
                 credential_id=credential_id,
                 model=model,
                 reasoning_effort=reasoning_effort,
                 only_if_uninitialized=only_if_uninitialized,
                 clear_context_usage=clear_context_usage,
+                commit=False,
             )
+            if defaults is not None:
+                if not updated:
+                    raise FileNotFoundError(session_id)
+                await save_agent_session_defaults(session, defaults)
+            await session.commit()
+            return updated
 
     async def update_context_usage(
         self,

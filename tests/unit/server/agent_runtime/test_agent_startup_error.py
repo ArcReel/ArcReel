@@ -223,6 +223,9 @@ async def test_get_or_connect_wraps_actor_failure_with_stderr(
             cb("resume-failed: cannot rehydrate transcript")
             raise RuntimeError("Command failed with exit code 1")
 
+        async def cancel_and_wait(self):
+            pass
+
         def add_done_callback(self, _cb):
             pass
 

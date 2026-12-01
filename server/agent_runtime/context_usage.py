@@ -18,7 +18,6 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
-from arcreel_catalog_core import normalize_model_name
 from lib.agent.credential_tiers import AgentPricing
 from lib.catalog import query as catalog
 from lib.db.base import utc_now
@@ -213,6 +212,6 @@ class ContextUsageTracker:
         key = self._model_keys.get(model)
         if key is None:
             entry = self._find_catalog_entry(model)
-            key = entry.key if entry is not None else normalize_model_name(model)
+            key = entry.key if entry is not None else ("unlisted", model.strip().lower())
             self._model_keys[model] = key
         return key

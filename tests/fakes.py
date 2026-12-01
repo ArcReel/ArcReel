@@ -10,6 +10,7 @@ import ast
 import asyncio
 import functools
 import importlib
+import inspect
 import itertools
 import json
 import os
@@ -494,7 +495,10 @@ class FakeSDKClient:
         if isinstance(source, Exception):
             raise source
         if callable(source):
-            return source()
+            result = source()
+            if inspect.isawaitable(result):
+                return await result
+            return result
         return source
 
     def push_frame(self, frame: ScriptedFrame) -> None:

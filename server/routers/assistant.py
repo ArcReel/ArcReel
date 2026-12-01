@@ -15,6 +15,7 @@ from pydantic_core import PydanticCustomError
 
 from lib import PROJECT_ROOT
 from lib.agent.session_config import (
+    InvalidAgentCredentialSelectionError,
     InvalidAgentReasoningEffortError,
     MissingAgentCredentialError,
     UnsupportedAgentReasoningEffortError,
@@ -26,6 +27,7 @@ from lib.infra.api_errors import (
     ServiceUnavailableError,
     UnprocessableError,
 )
+from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.failure_observation import build_startup_failure_observation
 from server.agent_runtime.models import SessionMeta, WithdrawalIntent
 from server.agent_runtime.service import (
@@ -48,6 +50,7 @@ from server.agent_runtime.session_manager import (
     UnrecordedMessageError,
 )
 from server.i18n import Translator, get_locale
+from server.routers.agent_config import raise_unsupported_agent_effort
 
 router = APIRouter()
 
@@ -164,21 +167,6 @@ class AnswerQuestionRequest(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
 
 
-def _raise_unsupported_agent_effort(exc: UnsupportedAgentReasoningEffortError) -> None:
-    if exc.allowed:
-        raise UnprocessableError(
-            "agent_reasoning_effort_unsupported_with_allowed",
-            model=exc.model,
-            effort=exc.effort,
-            allowed=", ".join(exc.allowed),
-        ) from exc
-    raise UnprocessableError(
-        "agent_reasoning_effort_unsupported_none",
-        model=exc.model,
-        effort=exc.effort,
-    ) from exc
-
-
 @router.post("/sessions/send")
 async def send_message(
     project_name: str,
@@ -209,7 +197,7 @@ async def send_message(
     except InvalidAgentReasoningEffortError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
     except UnsupportedAgentReasoningEffortError as exc:
-        _raise_unsupported_agent_effort(exc)
+        raise_unsupported_agent_effort(exc)
     except SessionSupersededError as exc:
         raise ConflictError("session_already_superseded") from exc
     except UnrecordedMessageError as exc:
@@ -264,10 +252,12 @@ async def update_session_config(
         raise ConflictError("agent_session_busy_switch_blocked") from exc
     except MissingAgentCredentialError as exc:
         raise NotFoundError("agent_credential_not_found") from exc
+    except InvalidAgentCredentialSelectionError as exc:
+        raise BadRequestError("request_invalid") from exc
     except InvalidAgentReasoningEffortError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
     except UnsupportedAgentReasoningEffortError as exc:
-        _raise_unsupported_agent_effort(exc)
+        raise_unsupported_agent_effort(exc)
     except SessionSupersededError as exc:
         raise ConflictError("session_already_superseded") from exc
     except SessionCapacityError as exc:
@@ -275,10 +265,11 @@ async def update_session_config(
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except SessionConfigSwitchError as exc:
-        detail = _t("agent_session_config_switch_failed")
-        if str(exc):
-            detail = f"{detail} ({exc})"
-        raise HTTPException(status_code=502, detail=detail) from exc
+        code = "agent_session_config_switch_failed"
+        raise HTTPException(
+            status_code=502,
+            detail={"code": code, "message": _t(code), "raw_detail": redact_diagnostic_text(exc) or None},
+        ) from exc
     except AgentStartupError as exc:
         raise HTTPException(
             status_code=502,

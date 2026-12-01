@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -98,6 +98,7 @@ describe("AgentCopilot session config switcher", () => {
     });
     render(<AgentCopilot />);
 
+    expect(screen.getByTestId("agent-model-switcher-trigger")).toHaveAccessibleName(/shared-model/);
     await user.click(screen.getByTestId("agent-model-switcher-trigger"));
     const modelInput = await screen.findByLabelText("主对话模型");
     await user.clear(modelInput);
@@ -246,5 +247,52 @@ describe("AgentCopilot session config switcher", () => {
     expect(await screen.findByTestId("agent-credential-select")).toHaveTextContent("网关 B");
     expect(screen.getByRole("combobox", { name: "主对话模型" })).toHaveValue("limited-model");
     expect(screen.queryByTestId("agent-switch-cache-warning")).not.toBeInTheDocument();
+  });
+
+  it("keeps the model picker open with draft selection when apply fails while switching", async () => {
+    const user = userEvent.setup();
+    let resolveSwitch!: (ok: boolean) => void;
+    updateSessionConfig.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          useAssistantStore.setState({ switchingConfig: true });
+          resolveSwitch = (ok) => {
+            useAssistantStore.setState({ switchingConfig: false });
+            resolve(ok);
+          };
+        }),
+    );
+    useAssistantStore.setState({
+      currentSessionId: "s-keep-draft",
+      sessionStatus: "idle",
+      sessionConfig: {
+        credential_id: 1,
+        model: "shared-model",
+        reasoning_effort: null,
+        credential_missing: false,
+        reasoning_efforts_known: false,
+        allowed_reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
+        hide_reasoning_effort: false,
+      },
+    });
+    render(<AgentCopilot />);
+
+    await user.click(screen.getByTestId("agent-model-switcher-trigger"));
+    await user.click(await screen.findByTestId("agent-credential-select"));
+    await user.click(await screen.findByRole("option", { name: "网关 B" }));
+    const modelInput = screen.getByLabelText("主对话模型");
+    fireEvent.change(modelInput, { target: { value: "custom-draft-model" } });
+    expect(modelInput).toHaveValue("custom-draft-model");
+    await user.click(screen.getByTestId("agent-model-switcher-apply"));
+
+    expect(screen.getByTestId("agent-credential-select")).toHaveTextContent("网关 B");
+    expect(screen.getByLabelText("主对话模型")).toHaveValue("custom-draft-model");
+    resolveSwitch(false);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("agent-model-switcher-apply")).toBeEnabled();
+    });
+    expect(screen.getByTestId("agent-credential-select")).toHaveTextContent("网关 B");
+    expect(screen.getByLabelText("主对话模型")).toHaveValue("custom-draft-model");
   });
 });

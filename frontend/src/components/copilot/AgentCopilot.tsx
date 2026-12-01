@@ -157,9 +157,7 @@ export function AgentCopilot() {
       <TodoProgress turns={turns} draftTurn={draftTurn} />
 
       {!pendingQuestion && error && (
-        <p role="alert" className="shrink-0 border-t border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {error}
-        </p>
+        <AssistantErrorBanner message={error} />
       )}
 
       {pendingQuestion && (
@@ -185,6 +183,22 @@ export function AgentCopilot() {
         onSendQueuedNow={handleSendQueuedNow}
         onSwitchConfig={updateSessionConfig}
       />
+    </div>
+  );
+}
+
+function AssistantErrorBanner({ message }: { message: string }) {
+  const errorDetail = useAssistantStore((s) => s.errorDetail);
+  const { t } = useTranslation("common");
+  return (
+    <div role="alert" className="shrink-0 border-t border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+      {message}
+      {errorDetail && (
+        <details className="mt-1">
+          <summary>{t("error_details")}</summary>
+          <pre className="relative mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap wrap-anywhere">{errorDetail}</pre>
+        </details>
+      )}
     </div>
   );
 }

@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { ContextUsageIndicator, formatCompactTokens } from "./ContextUsageIndicator";
+import { ContextUsageIndicator } from "./ContextUsageIndicator";
+
+import { formatCompactTokens } from "./context-usage-format";
 
 describe("ContextUsageIndicator", () => {
   it("formats compact token counts cleanly", () => {

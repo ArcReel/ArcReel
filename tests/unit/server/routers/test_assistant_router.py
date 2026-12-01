@@ -29,6 +29,7 @@ PREFIX = f"/api/v1/projects/{PROJECT}/assistant"
 
 class _FakeService:
     def __init__(self):
+        self.config_fields = None
         self.sessions = {
             "session-1": make_session_meta(id="session-1", project_name=PROJECT),
             "bad": make_session_meta(id="bad", project_name=PROJECT),
@@ -42,10 +43,18 @@ class _FakeService:
         images=None,
         locale=None,
         client_key=None,
+        credential_id_provided=False,
+        model_provided=False,
+        reasoning_effort_provided=False,
         credential_id=None,
         model=None,
         reasoning_effort=None,
     ):
+        self.config_fields = (
+            (credential_id_provided, credential_id),
+            (model_provided, model),
+            (reasoning_effort_provided, reasoning_effort),
+        )
         if project_name == "missing":
             raise FileNotFoundError(project_name)
         if project_name == "at-capacity":
@@ -74,6 +83,11 @@ class _FakeService:
         reasoning_effort=None,
         locale=None,
     ):
+        self.config_fields = (
+            (credential_id_provided, credential_id),
+            (model_provided, model),
+            (reasoning_effort_provided, reasoning_effort),
+        )
         if project_name != PROJECT or session_id not in self.sessions:
             raise FileNotFoundError(session_id)
         if session_id == "busy":
@@ -85,7 +99,7 @@ class _FakeService:
         if reasoning_effort == "max":
             raise UnsupportedAgentReasoningEffortError(effort="max", model="known-model", allowed=("low", "medium"))
         if model == "boom":
-            raise SessionConfigSwitchError("switch failed: sk-secret")
+            raise SessionConfigSwitchError("switch failed: api_key=secret-value")
         return {
             "session": make_session_meta(
                 id=session_id,
@@ -297,6 +311,25 @@ class TestAssistantRouter:
             )
             assert patch_wrong.status_code == 404
 
+    def test_config_fields_preserve_omission_null_and_values(self, monkeypatch):
+        with _client(monkeypatch) as client:
+            fake = _FakeService()
+            monkeypatch.setattr(assistant, "get_assistant_service", lambda: fake)
+            cases: list[dict] = [
+                {},
+                dict.fromkeys(("credential_id", "model", "reasoning_effort")),
+                {"credential_id": 2, "model": "m", "reasoning_effort": "high"},
+            ]
+            for fields in cases:
+                expected = tuple(
+                    (key in fields, fields.get(key)) for key in ("credential_id", "model", "reasoning_effort")
+                )
+                assert client.post(f"{PREFIX}/sessions/send", json={"content": "hi", **fields}).status_code == 200
+                assert fake.config_fields == expected
+                fake.config_fields = None
+                assert client.patch(f"{PREFIX}/sessions/session-1/config", json=fields).status_code == 200
+                assert fake.config_fields == expected
+
     def test_patch_session_config_and_error_mapping(self, monkeypatch):
         with _client(monkeypatch) as client:
             ok = client.patch(
@@ -322,7 +355,14 @@ class TestAssistantRouter:
             assert (
                 client.patch(f"{PREFIX}/sessions/session-1/config", json={"reasoning_effort": "max"}).status_code == 422
             )
-            assert client.patch(f"{PREFIX}/sessions/session-1/config", json={"model": "boom"}).status_code == 502
+            failed = client.patch(f"{PREFIX}/sessions/session-1/config", json={"model": "boom"})
+            assert failed.status_code == 502
+            detail = failed.json()["detail"]
+            assert detail["code"] == "agent_session_config_switch_failed"
+            assert detail["message"]
+            assert "switch failed" not in detail["message"]
+            assert "switch failed" in detail["raw_detail"]
+            assert "secret-value" not in detail["raw_detail"]
             assert (
                 client.post(f"{PREFIX}/sessions/send", json={"content": "hi", "session_id": "missing-cred"}).status_code
                 == 409

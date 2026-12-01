@@ -39,7 +39,6 @@ from lib.agent.session_config import (
     evaluate_agent_model_capability,
     resolve_agent_session_defaults,
     resolve_switch_target,
-    save_agent_session_defaults,
 )
 from lib.config.repository import SystemSettingRepository
 from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
@@ -173,19 +172,49 @@ class AssistantService:
         factory = self._db_session_factory()
         if factory is None or not hasattr(self.meta_store, "update_config"):
             return meta
+        sessions_map = getattr(self.session_manager, "sessions", None)
+        resident = sessions_map.get(meta.id) if isinstance(sessions_map, dict) else None
+        if resident is not None and (
+            getattr(resident, "status", None) == "running"
+            or getattr(resident, "queued_messages", None)
+            or getattr(resident, "pending_questions", None)
+        ):
+            return meta
         async with factory() as db:
             defaults, _cap, _cred = await resolve_agent_session_defaults(db)
         if defaults.is_uninitialized:
             return meta
-        await self.meta_store.update_config(
+        updated = await self.meta_store.update_config(
             meta.id,
             credential_id=defaults.credential_id,
             model=defaults.model,
             reasoning_effort=defaults.reasoning_effort,
+            clear_context_usage=True,
             only_if_uninitialized=True,
         )
-        fresh = await self.meta_store.get(meta.id)
-        return fresh or meta
+        if not updated:
+            return await self.meta_store.get(meta.id) or meta
+        resident = sessions_map.get(meta.id) if isinstance(sessions_map, dict) else None
+        if (
+            resident is not None
+            and getattr(resident, "status", None) != "running"
+            and not getattr(resident, "queued_messages", None)
+            and not getattr(resident, "pending_questions", None)
+            and (
+                getattr(resident, "credential_id", None) != defaults.credential_id
+                or getattr(resident, "model", None) != defaults.model
+                or getattr(resident, "reasoning_effort", None) != defaults.reasoning_effort
+            )
+        ):
+            await self.session_manager.close_session(meta.id, reason="session config initialized")
+        return meta.model_copy(
+            update={
+                "credential_id": defaults.credential_id,
+                "model": defaults.model,
+                "reasoning_effort": defaults.reasoning_effort,
+                "context_usage": None,
+            }
+        )
 
     async def _require_session_credential_exists(self, meta: SessionMeta) -> None:
         """若会话绑定了凭证但凭证已被删除，立即阻断发送并引导用户重选。"""
@@ -269,7 +298,12 @@ class AssistantService:
         meta = await self.meta_store.get(session_id)
         if meta is None:
             return None
-        meta = await self._ensure_session_config_initialized(meta)
+        if meta.credential_id is None and meta.model is None and meta.reasoning_effort is None:
+            async with self._admission_locks.lock_for(session_id):
+                meta = await self.meta_store.get(session_id)
+                if meta is None:
+                    return None
+                meta = await self._ensure_session_config_initialized(meta)
         if session_id in self.session_manager.sessions:
             managed = self.session_manager.sessions[session_id]
             meta = meta.model_copy(update={"status": managed.status})
@@ -308,7 +342,10 @@ class AssistantService:
         except Exception:
             logger.warning("删除会话事件日志失败 session_id=%s", session_id, exc_info=True)
 
-        return await self.meta_store.delete(session_id)
+        deleted = await self.meta_store.delete(session_id)
+        async with self._admission_locks.lock_for(session_id):
+            self.session_manager.forget_config_revision(session_id)
+        return deleted
 
     def _prepare_content(
         self,
@@ -367,6 +404,10 @@ class AssistantService:
                     raise SessionSupersededError(
                         f"session {session_id} has already been superseded by {meta.superseded_by}"
                     )
+                if client_key is not None and hasattr(self.session_manager, "find_accepted_message"):
+                    existing_accepted = await self.session_manager.find_accepted_message(session_id, client_key)
+                    if existing_accepted is not None:
+                        return self._accepted_response(session_id, existing_accepted)
                 meta = await self._ensure_session_config_initialized(meta)
                 await self._require_session_credential_exists(meta)
                 prompt = self._prepare_content(content, images)
@@ -624,6 +665,16 @@ class AssistantService:
         if await self.session_manager.get_pending_questions_snapshot(session_id):
             raise PendingQuestionError(f"session {session_id} has pending questions")
         async with self._admission_locks.lock_for(session_id):
+            meta = await self.meta_store.get(session_id)
+            if meta is None or meta.project_name != project_name:
+                raise FileNotFoundError(f"session not found: {session_id}")
+            if meta.superseded_by is not None:
+                replay = await self._replay_rewrite(meta.superseded_by, client_key)
+                if replay is not None:
+                    return replay
+                raise SessionSupersededError(
+                    f"session {session_id} has already been superseded by {meta.superseded_by}"
+                )
             meta = await self._ensure_session_config_initialized(meta)
             await self._require_session_credential_exists(meta)
             if self.session_manager.get_queued_messages_snapshot(session_id):
@@ -843,23 +894,43 @@ class AssistantService:
                 target_reasoning_effort=resolved.config.reasoning_effort,
                 locale=locale,
                 extra_broadcast=extra_broadcast,
+                defaults=resolved.config,
             )
+            config_epoch = self.session_manager.config_epoch
+            config_revision = self.session_manager.config_revision(session_id)
 
-            async with factory() as db:
-                await save_agent_session_defaults(db, resolved.config)
-                await db.commit()
-
+        try:
             updated = await self.get_session(session_id)
-            assert updated is not None
-            return {
-                "session": updated.model_dump(),
-                "switch_mode": switch_mode,
-                "reasoning_efforts_known": resolved.capability.reasoning_efforts_known,
-                "allowed_reasoning_efforts": list(resolved.capability.allowed_reasoning_efforts),
-                "hide_reasoning_effort": resolved.capability.hide_reasoning_effort,
-                "reasoning_effort_reset": resolved.reasoning_effort_reset,
-                "reasoning_effort_reset_from": resolved.reasoning_effort_reset_from,
-            }
+        except Exception:
+            logger.warning("配置切换已提交，但回读会话元数据失败，回退至已提交快照 session_id=%s", session_id)
+            updated = None
+        if updated is None:
+            model_or_cred_changed = (
+                resolved.config.credential_id != meta.credential_id or resolved.config.model != meta.model
+            )
+            updated = meta.model_copy(
+                update={
+                    "credential_id": resolved.config.credential_id,
+                    "model": resolved.config.model,
+                    "reasoning_effort": resolved.config.reasoning_effort,
+                    "credential_missing": False,
+                    "reasoning_efforts_known": resolved.capability.reasoning_efforts_known,
+                    "allowed_reasoning_efforts": list(resolved.capability.allowed_reasoning_efforts),
+                    "hide_reasoning_effort": resolved.capability.hide_reasoning_effort,
+                    "context_usage": None if model_or_cred_changed else meta.context_usage,
+                }
+            )
+        return {
+            "session": updated.model_dump(),
+            "switch_mode": switch_mode,
+            "config_epoch": config_epoch,
+            "config_revision": config_revision,
+            "reasoning_efforts_known": resolved.capability.reasoning_efforts_known,
+            "allowed_reasoning_efforts": list(resolved.capability.allowed_reasoning_efforts),
+            "hide_reasoning_effort": resolved.capability.hide_reasoning_effort,
+            "reasoning_effort_reset": resolved.reasoning_effort_reset,
+            "reasoning_effort_reset_from": resolved.reasoning_effort_reset_from,
+        }
 
     async def send_queued_message_now(self, project_name: str, session_id: str, message_id: str) -> dict[str, Any]:
         """立即发送一条排队消息：Agent 打断当前轮先处理它。
@@ -871,7 +942,18 @@ class AssistantService:
         if meta is None or meta.project_name != project_name:
             raise FileNotFoundError(f"session not found: {session_id}")
         async with self._admission_locks.lock_for(session_id):
-            outcome = await self.session_manager.send_queued_message_now(session_id, message_id)
+
+            async def _prepare_redelivery() -> SessionMeta:
+                fresh_meta = await self.meta_store.get(session_id)
+                if fresh_meta is None or fresh_meta.project_name != project_name:
+                    raise FileNotFoundError(f"session not found: {session_id}")
+                initialized = await self._ensure_session_config_initialized(fresh_meta)
+                await self._require_session_credential_exists(initialized)
+                return initialized
+
+            outcome = await self.session_manager.send_queued_message_now(
+                session_id, message_id, before_deliver=_prepare_redelivery
+            )
         return {"session_id": session_id, "id": message_id, "outcome": outcome}
 
     async def interrupt_session(self, session_id: str, *, meta: SessionMeta | None = None) -> dict[str, Any]:
@@ -925,8 +1007,9 @@ class AssistantService:
 
         生命周期跟随会话面板：开场依次下发 ``entry``×N（cursor 之后的存量）、
         ``draft``（流式累积态 + rev 过滤门槛）、``queue``（排队消息快照）、``question``×N
-        （未决问题）和当前 ``status``，之后直播 entry / delta / 排队消息变化（``queue_upsert`` /
-        ``queue_remove``，立即发送重排托盘时再发一次 ``queue``）/ question / status。``status`` 只更新
+        （未决问题）、当前 ``status``、``session_config`` 与 ``context_usage``，之后直播
+        entry / delta / 排队消息变化（``queue_upsert`` / ``queue_remove``，立即发送重排托盘时
+        再发一次 ``queue``）/ question / status / session_config / context_usage。``status`` 只更新
         状态、不关流；客户端离开、订阅队列溢出或服务停机时结束。
         会话不常驻时同样建流等待，之后由发送复活的会话照常推送。
         """
@@ -974,24 +1057,49 @@ class AssistantService:
             for question in await self.session_manager.get_pending_questions_snapshot(session_id):
                 yield self._sse_event("question", {**question, "session_id": session_id})
 
-            status: SessionStatus = await self.session_manager.get_status(session_id) or meta.status
+            async with self._admission_locks.lock_for(session_id):
+                fresh_meta = await self.meta_store.get(session_id) or meta
+                config_epoch = getattr(self.session_manager, "config_epoch", None)
+                config_revision = self.session_manager.config_revision(session_id)
+                sessions_map = getattr(self.session_manager, "sessions", None)
+                usage_getter = getattr(self.session_manager, "get_context_usage_snapshot", None)
+                raw_initial_usage = (
+                    usage_getter(session_id)
+                    if callable(usage_getter) and isinstance(sessions_map, dict) and session_id in sessions_map
+                    else fresh_meta.context_usage
+                )
+            enriched_meta = (await self._enrich_sessions([fresh_meta]))[0]
+
+            status: SessionStatus = await self.session_manager.get_status(session_id) or enriched_meta.status
             yield self._sse_event("status", self._build_status_event_payload(status=status, session_id=session_id))
 
-            sessions_map = getattr(self.session_manager, "sessions", None)
-            usage_getter = getattr(self.session_manager, "get_context_usage_snapshot", None)
-            raw_initial_usage = (
-                usage_getter(session_id)
-                if callable(usage_getter) and isinstance(sessions_map, dict) and session_id in sessions_map
-                else meta.context_usage
+            yield self._sse_event(
+                "session_config",
+                {
+                    "session_id": session_id,
+                    "config_epoch": config_epoch,
+                    "config_revision": config_revision,
+                    "credential_id": enriched_meta.credential_id,
+                    "model": enriched_meta.model,
+                    "reasoning_effort": enriched_meta.reasoning_effort,
+                    "credential_missing": enriched_meta.credential_missing,
+                    "reasoning_efforts_known": enriched_meta.reasoning_efforts_known,
+                    "allowed_reasoning_efforts": list(enriched_meta.allowed_reasoning_efforts),
+                    "hide_reasoning_effort": enriched_meta.hide_reasoning_effort,
+                },
             )
-            if isinstance(raw_initial_usage, ContextUsageSnapshot):
-                yield self._sse_event(
-                    "context_usage",
-                    {
-                        "session_id": session_id,
-                        "context_usage": raw_initial_usage.model_dump(mode="json"),
-                    },
-                )
+
+            yield self._sse_event(
+                "context_usage",
+                {
+                    "session_id": session_id,
+                    "context_usage": (
+                        raw_initial_usage.model_dump(mode="json")
+                        if isinstance(raw_initial_usage, ContextUsageSnapshot)
+                        else None
+                    ),
+                },
+            )
 
             async for stream_event in stream:
                 if request is not None and await request.is_disconnected():

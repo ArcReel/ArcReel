@@ -8,7 +8,7 @@ import json
 import logging
 import os
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar, Literal, Optional
@@ -17,7 +17,7 @@ from uuid import uuid4
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.agent_memory_paths import project_memory_dir
 from lib.agent.credential_tiers import AgentPricing
-from lib.agent.session_config import MissingAgentCredentialError
+from lib.agent.session_config import AgentSessionConfig, MissingAgentCredentialError
 from lib.db.base import DEFAULT_USER_ID
 from lib.i18n import DEFAULT_LOCALE
 from lib.infra.data_root_layout import DataRootLayout
@@ -87,6 +87,28 @@ SDK_AVAILABLE = True
 
 _INBOX_BACKLOG_WARN_THRESHOLD = 100
 _INBOX_BACKLOG_RESET_THRESHOLD = 50
+
+
+def _is_ambiguous_hot_switch_error(exc: BaseException, *, actor_exited: bool) -> bool:
+    """判断热切 set_model 失败后 CLI 实际模型状态是否可能已漂移。
+
+    claude-agent-sdk 将控制请求超时包装为 `Exception("Control request timeout: ...") from TimeoutError`，
+    传输/子进程异常则抛出 claude_agent_sdk 异常或 OSError；仅当 CLI 健康且明确拒绝时保留原 actor。
+    """
+    if actor_exited:
+        return True
+    seen: set[int] = set()
+    curr: BaseException | None = exc
+    while curr is not None and id(curr) not in seen:
+        seen.add(id(curr))
+        if isinstance(curr, (TimeoutError, OSError)):
+            return True
+        if type(curr).__module__.startswith("claude_agent_sdk"):
+            return True
+        if "control request timeout" in str(curr).lower():
+            return True
+        curr = curr.__cause__ if curr.__cause__ is not None else curr.__context__
+    return False
 
 
 class _StartupStderrCollector:
@@ -339,6 +361,9 @@ class ManagedSession:
     reasoning_effort: ReasoningEffort | None = None
     usage_meter: TurnUsageMeter = field(default_factory=lambda: TurnUsageMeter(resumed=False))
     context_usage: ContextUsageSnapshot | None = None
+    persisted_context_usage: ContextUsageSnapshot | None = None
+    context_usage_epoch: int = 0
+    context_usage_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     context_usage_tracker: ContextUsageTracker = field(default_factory=ContextUsageTracker)
     interrupt_requested: bool = False
     last_activity: float | None = None
@@ -525,10 +550,19 @@ class ManagedSession:
         if cmd.error is not None:
             raise cmd.error
 
-    async def get_context_usage(self) -> dict[str, Any] | None:
-        cmd = SessionCommand(type="get_context_usage")
+    async def get_context_usage(self, *, max_wait_seconds: float | None = None) -> dict[str, Any] | None:
+        cmd = SessionCommand(type="get_context_usage", max_wait_seconds=max_wait_seconds)
         await self.actor.enqueue(cmd)
-        await cmd.done.wait()
+        if max_wait_seconds is not None:
+            try:
+                async with asyncio.timeout(max_wait_seconds):
+                    await cmd.done.wait()
+            except TimeoutError as exc:
+                if not cmd.done.is_set():
+                    cmd.complete(exc)
+                raise
+        else:
+            await cmd.done.wait()
         if cmd.error is not None:
             raise cmd.error
         return cmd.context_usage
@@ -633,6 +667,8 @@ class SessionManager:
         self._autonomous_turn_listener: Callable[[str, str], None] | None = None
         self._disconnecting: dict[str, asyncio.Event] = {}
         self._session_actor_shutdown_timeout: float = session_actor_shutdown_timeout
+        self._config_epoch: str = uuid4().hex
+        self._config_revisions: dict[str, int] = {}
         self._connect_locks: dict[str, asyncio.Lock] = {}
         self._project_root_resolved = self.project_root.resolve()
         profile_override = os.getenv("ARCREEL_PROFILE_DIR", "").strip()
@@ -1161,31 +1197,34 @@ class SessionManager:
         消息分叉出的分支）：这类会话没有历史可 resume，改以 ``session_id=`` 预指定
         身份开一个全新会话。首轮跑完 transcript 即存在，之后照常按 resume 复活。
         """
-        cached = self.sessions.get(session_id)
-        if cached is not None and session_id not in self._disconnecting and not cached.actor_exited:
-            return cached
+        async with self._connection_lock(session_id):
+            cached, detached = await self._retire_exited_session(session_id)
+            if cached is not None:
+                return cached
+            try:
+                managed = await self._connect_resumed_session(session_id, meta=meta, locale=locale, resumable=resumable)
+            except BaseException:
+                channel = self._channels.get(session_id)
+                if detached is not None and channel is not None:
+                    for queued in detached.messages:
+                        channel.broadcast({"type": "queued_message", "op": "remove", "id": queued.id})
+                raise
+            if detached is not None:
+                managed.adopt_queued_messages(detached)
+            return managed
 
+    @contextlib.asynccontextmanager
+    async def _connection_lock(self, session_id: str) -> AsyncGenerator[None]:
         while True:
             lock = self._connect_locks.setdefault(session_id, asyncio.Lock())
             async with lock:
-                if self._connect_locks.get(session_id) is not lock:
-                    continue
-                cached, detached = await self._retire_exited_session(session_id)
-                if cached is not None:
-                    return cached
-                try:
-                    managed = await self._connect_resumed_session(
-                        session_id, meta=meta, locale=locale, resumable=resumable
-                    )
-                except BaseException:
-                    channel = self._channels.get(session_id)
-                    if detached is not None and channel is not None:
-                        for queued in detached.messages:
-                            channel.broadcast({"type": "queued_message", "op": "remove", "id": queued.id})
-                    raise
-                if detached is not None:
-                    managed.adopt_queued_messages(detached)
-                return managed
+                if self._connect_locks.get(session_id) is lock:
+                    try:
+                        yield
+                    finally:
+                        if session_id not in self.sessions:
+                            self._connect_locks.pop(session_id, None)
+                    return
 
     async def _retire_exited_session(self, session_id: str) -> tuple[ManagedSession | None, _DetachedQueue | None]:
         """连接锁内调用：返回仍可用的常驻会话，或在没有可用会话时返回需要转入新连接的排队消息。
@@ -1273,6 +1312,7 @@ class SessionManager:
             reasoning_effort=meta.reasoning_effort,
             usage_meter=TurnUsageMeter(resumed=resumable),
             context_usage=meta.context_usage,
+            persisted_context_usage=meta.context_usage,
             context_usage_tracker=ContextUsageTracker(pricing=pricing),
             resolved_sdk_id=meta.id,
             channel=self._session_channel(meta.id),
@@ -1285,17 +1325,16 @@ class SessionManager:
 
         try:
             await actor.start()
-        except Exception as exc:
-            sdk_stderr = startup_stderr.render()
-            startup_error = _make_agent_startup_error(
-                exc,
-                project_name=meta.project_name,
-                session_id=session_id,
-                sdk_stderr=sdk_stderr,
-            )
-            self.sessions.pop(session_id, None)
-            self._release_channel(session_id)
-            raise startup_error from exc
+        except BaseException as exc:
+            if self.sessions.get(session_id) is managed:
+                self.sessions.pop(session_id)
+                self._release_channel(session_id)
+            await actor.cancel_and_wait()
+            if not isinstance(exc, Exception):
+                raise
+            raise _make_agent_startup_error(
+                exc, project_name=meta.project_name, session_id=session_id, sdk_stderr=startup_stderr.render()
+            ) from exc
         finally:
             startup_stderr.stop()
 
@@ -1306,6 +1345,15 @@ class SessionManager:
             name=f"inbox-{session_id}",
         )
         return managed
+
+    async def find_accepted_message(self, session_id: str, client_key: str) -> dict[str, Any] | None:
+        """按幂等键查询会话内已受理的消息（排队中或已入日志），不触发连接或投递。"""
+        managed = self.sessions.get(session_id)
+        if managed is not None:
+            async with managed.send_lock:
+                return await self._find_sent_message(managed, session_id, client_key)
+        entry = await self.event_log_store.find_by_client_key(session_id, client_key)
+        return {"entry": entry} if entry is not None else None
 
     async def send_message(
         self,
@@ -1336,25 +1384,29 @@ class SessionManager:
             if accepted is not None:
                 return accepted
 
-        managed = await self.get_or_connect(session_id, meta=meta, locale=locale, resumable=resumable)
-        managed.last_activity = time.monotonic()
+        while True:
+            managed = await self.get_or_connect(session_id, meta=meta, locale=locale, resumable=resumable)
+            managed.last_activity = time.monotonic()
 
-        async with managed.send_lock:
-            if client_key is not None:
-                accepted = await self._find_sent_message(managed, session_id, client_key)
-                if accepted is not None:
-                    return accepted
+            async with managed.send_lock:
+                if client_key is not None:
+                    accepted = await self._find_sent_message(managed, session_id, client_key)
+                    if accepted is not None:
+                        return accepted
 
-            if user_entry is None:
-                user_entry = build_user_entry(
-                    [{"type": "text", "text": content}] if isinstance(content, str) else content
-                )
-            queued = QueuedMessage(entry=user_entry, cli_uuid=str(uuid4()), content=content, client_key=client_key)
-            managed.queued_messages.append(queued)
-            if client_key is not None:
-                managed.sent_client_keys[client_key] = queued.id
-            await self._deliver_queued_message(managed, queued, on_failure=managed.discard_queued_message)
-            return {"queued_message": queued.to_payload()}
+                if self.sessions.get(session_id) is not managed or session_id in self._disconnecting:
+                    meta = None
+                    continue
+                if user_entry is None:
+                    user_entry = build_user_entry(
+                        [{"type": "text", "text": content}] if isinstance(content, str) else content
+                    )
+                queued = QueuedMessage(entry=user_entry, cli_uuid=str(uuid4()), content=content, client_key=client_key)
+                managed.queued_messages.append(queued)
+                if client_key is not None:
+                    managed.sent_client_keys[client_key] = queued.id
+                await self._deliver_queued_message(managed, queued, on_failure=managed.discard_queued_message)
+                return {"queued_message": queued.to_payload()}
 
     async def _deliver_queued_message(
         self,
@@ -1487,7 +1539,13 @@ class SessionManager:
             return "withdrawn", queued
         return "accepted", None
 
-    async def send_queued_message_now(self, session_id: str, message_id: str) -> SendNowOutcome:
+    async def send_queued_message_now(
+        self,
+        session_id: str,
+        message_id: str,
+        *,
+        before_deliver: Callable[[], Awaitable[SessionMeta | None]] | None = None,
+    ) -> SendNowOutcome:
         """立即发送一条排队消息：先向 CLI 撤回，撤回成功以新的 uuid、``now`` 优先级重新送入。
 
         CLI 打断当前轮先处理它；它仍是同一条排队消息（id、幂等键不变），被接纳时照常写入日志。
@@ -1497,9 +1555,15 @@ class SessionManager:
         located = self._locate_queued_message(session_id, message_id)
         if located is None:
             return "accepted"
+        meta: SessionMeta | None = None
+        if before_deliver is not None:
+            meta = await before_deliver()
+            located = self._locate_queued_message(session_id, message_id)
+            if located is None:
+                return "accepted"
         managed, queued = located
         if queued.state == "unsent":
-            await self.resend_queued_message(session_id, message_id)
+            await self.resend_queued_message(session_id, message_id, meta=meta)
             return "sent"
         cancelled_uuid = queued.cli_uuid
         if await self._cancel_in_cli(managed, queued, "send_now"):
@@ -1635,6 +1699,16 @@ class SessionManager:
             raise SessionBusyError(f"session {session_id} has queued messages or pending questions")
         return managed
 
+    @property
+    def config_epoch(self) -> str:
+        return self._config_epoch
+
+    def config_revision(self, session_id: str) -> int:
+        return self._config_revisions.get(session_id, 0)
+
+    def forget_config_revision(self, session_id: str) -> None:
+        self._config_revisions.pop(session_id, None)
+
     def _broadcast_session_config(
         self,
         session_id: str,
@@ -1645,12 +1719,15 @@ class SessionManager:
         switch_mode: SwitchMode,
         extra: dict[str, Any] | None = None,
     ) -> None:
+        self._config_revisions[session_id] = self.config_revision(session_id) + 1
         managed = self.sessions.get(session_id)
         channel = managed.channel if managed is not None else self._channels.get(session_id)
         if channel is None:
             return
         payload: dict[str, Any] = {
             "type": "session_config",
+            "config_epoch": self._config_epoch,
+            "config_revision": self.config_revision(session_id),
             "session_id": session_id,
             "credential_id": credential_id,
             "model": model,
@@ -1671,57 +1748,119 @@ class SessionManager:
         target_reasoning_effort: ReasoningEffort | None,
         locale: str = DEFAULT_LOCALE,
         extra_broadcast: dict[str, Any] | None = None,
+        defaults: AgentSessionConfig | None = None,
     ) -> SwitchMode:
         """空闲串行切换会话凭证、主对话模型或推理强度。
 
         - 同凭证且生效推理强度不变时：常驻会话经 SDK ``set_model()`` 热切；失败保留旧状态。
-        - 推理强度变更或跨凭证切换时：常驻会话断开旧子进程并经 ``resume`` 重连；重连失败
-          保留旧持久化状态，新子进程不会替换旧元数据。
-        - 冷会话（无活跃子进程）：直接持久化新配置，下轮发送前经 ``resume`` 按新配置连接。
+        - 推理强度变更、跨凭证切换或冷会话配置变更：断开旧子进程（若有）并立即经 ``resume``
+          重连；重连失败保留旧持久化状态与上下文快照，不写入新配置。
         """
         managed = self._assert_idle_for_config_switch(session_id, meta)
 
-        if managed is not None and session_id not in self._disconnecting and not managed.actor_exited:
-            same_cred = target_credential_id == managed.credential_id
-            same_effort = target_reasoning_effort == managed.reasoning_effort
-            model_or_cred_changed = (not same_cred) or (target_model != managed.model)
-            broadcast_extra = dict(extra_broadcast or {})
-            if model_or_cred_changed:
-                broadcast_extra["context_usage"] = None
-            if same_cred and same_effort:
+        async def persist(clear_usage: bool) -> None:
+            await self.meta_store.update_config(
+                session_id,
+                credential_id=target_credential_id,
+                model=target_model,
+                reasoning_effort=target_reasoning_effort,
+                clear_context_usage=clear_usage,
+                defaults=defaults,
+            )
+
+        is_warm = managed is not None and session_id not in self._disconnecting and not managed.actor_exited
+        current = managed if is_warm and managed is not None else meta
+        same_cred = target_credential_id == current.credential_id
+        same_effort = target_reasoning_effort == current.reasoning_effort
+        model_or_cred_changed = not same_cred or target_model != current.model
+        broadcast_extra = dict(extra_broadcast or {})
+        if model_or_cred_changed:
+            broadcast_extra["context_usage"] = None
+        if is_warm and same_cred and same_effort:
+            assert managed is not None
+            persist_or_switch_started = False
+            evict_on_ambiguous_switch_error = False
+            try:
                 async with managed.send_lock:
+                    if self.sessions.get(session_id) is not managed or session_id in self._disconnecting:
+                        raise SessionBusyError(f"session {session_id} is disconnecting")
                     if managed.status == "running" or managed.queued_messages or managed.pending_questions:
                         raise SessionBusyError(f"session {session_id} became busy before switch")
+                    persist_or_switch_started = True
                     if target_model != managed.model:
                         try:
                             await managed.send_set_model(target_model)
                         except Exception as exc:
+                            if _is_ambiguous_hot_switch_error(exc, actor_exited=managed.actor_exited):
+                                evict_on_ambiguous_switch_error = True
                             raise SessionConfigSwitchError(redact_diagnostic_text(exc)) from exc
                         managed.model = target_model
+                        managed.context_usage_epoch += 1
                         managed.context_usage = None
                         managed.context_usage_tracker.reset()
                         mode: SwitchMode = "hot"
                     else:
                         mode = "noop"
-                await self.meta_store.update_config(
-                    session_id,
-                    credential_id=target_credential_id,
-                    model=target_model,
-                    reasoning_effort=target_reasoning_effort,
-                    clear_context_usage=model_or_cred_changed,
-                )
+                    async with managed.context_usage_lock:
+                        await persist(model_or_cred_changed)
+                        if model_or_cred_changed:
+                            managed.persisted_context_usage = None
+            except SessionBusyError:
+                raise
+            except SessionConfigSwitchError:
+                if evict_on_ambiguous_switch_error:
+                    await self._evict_one(managed, reason="session config switch outcome ambiguous")
+                raise
+            except BaseException:
+                if persist_or_switch_started:
+                    await self._evict_one(managed, reason="session config persist failed")
+                raise
+            self._broadcast_session_config(
+                session_id,
+                credential_id=target_credential_id,
+                model=target_model,
+                reasoning_effort=target_reasoning_effort,
+                switch_mode=mode,
+                extra=broadcast_extra,
+            )
+            return mode
+
+        async with self._connection_lock(session_id):
+            if self.sessions.get(session_id) is not managed or session_id in self._disconnecting:
+                raise SessionBusyError(f"session {session_id} changed before reconnect")
+            if is_warm:
+                assert managed is not None
+                cleanup = managed._cleanup_task
+                if cleanup is not None and not cleanup.done():
+                    cleanup.cancel()
+                    await asyncio.gather(cleanup, return_exceptions=True)
+                if self.sessions.get(session_id) is not managed or session_id in self._disconnecting:
+                    raise SessionBusyError(f"session {session_id} is disconnecting")
+                self._assert_idle_for_config_switch(session_id, meta)
+                await self._evict_one(managed, reason="session config changed")
+                changed = True
+            else:
+                if managed is not None and managed.actor_exited:
+                    await self._evict_one(managed)
+                changed = model_or_cred_changed or not same_effort
+
+            if not changed:
+                await persist(False)
                 self._broadcast_session_config(
                     session_id,
                     credential_id=target_credential_id,
                     model=target_model,
                     reasoning_effort=target_reasoning_effort,
-                    switch_mode=mode,
+                    switch_mode="noop",
                     extra=broadcast_extra,
                 )
-                return mode
+                return "noop"
 
-            await self._evict_one(managed, reason="session config changed")
+            meta = await self.meta_store.get(session_id) or meta
             preview_update: dict[str, Any] = {
+                "status": meta.status
+                if meta.status in ("completed", "idle", "interrupted", "error", "closed")
+                else "idle",
                 "credential_id": target_credential_id,
                 "model": target_model,
                 "reasoning_effort": target_reasoning_effort,
@@ -1729,26 +1868,15 @@ class SessionManager:
             if model_or_cred_changed:
                 preview_update["context_usage"] = None
             preview_meta = meta.model_copy(update=preview_update)
-            while True:
-                lock = self._connect_locks.setdefault(session_id, asyncio.Lock())
-                async with lock:
-                    if self._connect_locks.get(session_id) is not lock:
-                        continue
-                    reconnected = await self._connect_resumed_session(
-                        session_id, meta=preview_meta, locale=locale, resumable=True
-                    )
-                    break
+            reconnected = await self._connect_resumed_session(
+                session_id, meta=preview_meta, locale=locale, resumable=True
+            )
             try:
-                await self.meta_store.update_config(
-                    session_id,
-                    credential_id=target_credential_id,
-                    model=target_model,
-                    reasoning_effort=target_reasoning_effort,
-                    clear_context_usage=model_or_cred_changed,
-                )
+                await persist(model_or_cred_changed)
             except BaseException:
                 await self._evict_one(reconnected, reason="session config persist failed")
                 raise
+            self._schedule_cleanup(session_id)
             self._broadcast_session_config(
                 session_id,
                 credential_id=target_credential_id,
@@ -1758,32 +1886,6 @@ class SessionManager:
                 extra=broadcast_extra,
             )
             return "reconnect"
-
-        if managed is not None and managed.actor_exited:
-            await self._evict_one(managed)
-
-        model_or_cred_changed = (target_credential_id != meta.credential_id) or (target_model != meta.model)
-        changed = model_or_cred_changed or (target_reasoning_effort != meta.reasoning_effort)
-        await self.meta_store.update_config(
-            session_id,
-            credential_id=target_credential_id,
-            model=target_model,
-            reasoning_effort=target_reasoning_effort,
-            clear_context_usage=model_or_cred_changed,
-        )
-        mode = "reconnect" if changed else "noop"
-        broadcast_extra = dict(extra_broadcast or {})
-        if model_or_cred_changed:
-            broadcast_extra["context_usage"] = None
-        self._broadcast_session_config(
-            session_id,
-            credential_id=target_credential_id,
-            model=target_model,
-            reasoning_effort=target_reasoning_effort,
-            switch_mode=mode,
-            extra=broadcast_extra,
-        )
-        return mode
 
     async def interrupt_session(self, session_id: str) -> SessionStatus:
         """Interrupt a running session via the actor."""
@@ -1930,14 +2032,32 @@ class SessionManager:
         snapshot: ContextUsageSnapshot | None,
     ) -> None:
         """原子更新、持久化并广播会话的上下文窗口快照；指标未变时跳过冗余写入。"""
-        if snapshot_same_metrics(managed.context_usage, snapshot):
+        if self.sessions.get(managed.session_id) is not managed:
             return
+        if (
+            not managed.context_usage_lock.locked()
+            and snapshot_same_metrics(managed.context_usage, snapshot)
+            and snapshot_same_metrics(managed.persisted_context_usage, snapshot)
+        ):
+            return
+        managed.context_usage_epoch += 1
+        epoch = managed.context_usage_epoch
         managed.context_usage = snapshot
-        if managed.resolved_sdk_id is not None and hasattr(self.meta_store, "update_context_usage"):
-            try:
-                await self.meta_store.update_context_usage(managed.resolved_sdk_id, snapshot)
-            except Exception:
-                logger.exception("持久化会话 context_usage 失败 session_id=%s", managed.resolved_sdk_id)
+        async with managed.context_usage_lock:
+            if epoch != managed.context_usage_epoch or self.sessions.get(managed.session_id) is not managed:
+                return
+            if managed.resolved_sdk_id is not None and hasattr(self.meta_store, "update_context_usage"):
+                try:
+                    if await self.meta_store.update_context_usage(managed.resolved_sdk_id, snapshot):
+                        managed.persisted_context_usage = snapshot
+                except Exception:
+                    logger.exception("持久化会话 context_usage 失败 session_id=%s", managed.resolved_sdk_id)
+            if (
+                epoch != managed.context_usage_epoch
+                or managed.context_usage is not snapshot
+                or self.sessions.get(managed.session_id) is not managed
+            ):
+                return
         managed.channel.broadcast(
             {
                 "type": "context_usage",
@@ -1946,21 +2066,29 @@ class SessionManager:
             }
         )
 
+    context_usage_timeout: float = 3.0
+
     async def _refresh_idle_context_usage(self, managed: ManagedSession, epoch: int) -> None:
         """会话空闲时优先整组采用 SDK ``get_context_usage()``；不可用时保留既有回退快照。"""
-        if managed.actor_exited or epoch != managed._running_epoch or managed.status == "running":
+        if (
+            managed.actor.task is None
+            or managed.actor_exited
+            or epoch != managed._running_epoch
+            or managed.status == "running"
+        ):
             return
         cred_id = managed.credential_id
         model = managed.model
         try:
-            async with asyncio.timeout(3.0):
-                raw = await managed.get_context_usage()
+            raw = await managed.get_context_usage(max_wait_seconds=self.context_usage_timeout)
         except TimeoutError:
             logger.debug("空闲查询 SDK get_context_usage 超时，保留回退快照 session_id=%s", managed.session_id)
             return
-        except Exception:
+        except Exception as exc:
             logger.debug(
-                "空闲查询 SDK get_context_usage 失败，保留回退快照 session_id=%s", managed.session_id, exc_info=True
+                "空闲查询 SDK get_context_usage 失败，保留回退快照 session_id=%s error=%s",
+                managed.session_id,
+                redact_diagnostic_text(exc),
             )
             return
         if (

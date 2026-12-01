@@ -60,6 +60,9 @@ class _FakeEntrySessionManager:
     async def get_status(self, session_id):
         return self.status_value
 
+    def config_revision(self, session_id):
+        return 0
+
     def get_draft_state(self, session_id):
         return dict(self.draft_state)
 
@@ -139,10 +142,20 @@ class TestStreamEntryEvents:
 
         events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID)]
 
-        assert [name for name, _, _ in events] == ["entry", "entry", "draft", "queue", "status"]
+        assert [name for name, _, _ in events] == [
+            "entry",
+            "entry",
+            "draft",
+            "queue",
+            "status",
+            "session_config",
+            "context_usage",
+        ]
         assert [sse_id for _, _, sse_id in events[:2]] == ["0", "1"]
         assert events[3][1]["messages"] == []
         assert events[4][1]["status"] == "completed"
+        assert events[5][1]["session_id"] == SESSION_ID
+        assert events[6][1]["context_usage"] is None
 
     async def test_queue_upsert_on_a_terminal_stream_is_preceded_by_running(self, entry_service):
         """另一端发来的消息让会话重回 running：排队消息之前先推 running，不落在旧终态之下。"""
@@ -195,7 +208,19 @@ class TestStreamEntryEvents:
         events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID)]
 
         names = [name for name, _, _ in events]
-        assert names == ["entry", "draft", "queue", "status", "status", "status", "draft", "entry", "entry"]
+        assert names == [
+            "entry",
+            "draft",
+            "queue",
+            "status",
+            "session_config",
+            "context_usage",
+            "status",
+            "status",
+            "draft",
+            "entry",
+            "entry",
+        ]
         assert [e[1]["status"] for e in events if e[0] == "status"] == ["running", "completed", "running"]
         assert [e[2] for e in events if e[0] == "entry"] == ["0", "1", "2"]
 
@@ -264,7 +289,18 @@ class TestStreamEntryEvents:
         events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID, after_seq=-1)]
 
         names = [name for name, _, _ in events]
-        assert names == ["entry", "entry", "draft", "queue", "status", "entry", "delta", "status"]
+        assert names == [
+            "entry",
+            "entry",
+            "draft",
+            "queue",
+            "status",
+            "session_config",
+            "context_usage",
+            "entry",
+            "delta",
+            "status",
+        ]
         assert [e[2] for e in events if e[0] == "entry"] == ["0", "1", "2"]
         draft_payload = events[2][1]
         assert draft_payload["draft"]["message_id"] == "msg_9"
@@ -330,6 +366,38 @@ class TestStreamEntryEvents:
         question_events = [e for e in events if e[0] == "question"]
         assert len(question_events) == 1
         assert question_events[0][1]["question_id"] == "aq-1"
+
+    async def test_reconnect_re_reads_fresh_config_and_clears_stale_context_usage(self, entry_service):
+        """重连时按订阅后最新元数据补发 session_config 与 context_usage=None，防止多标签页残留旧状态。"""
+        service, _store = entry_service
+        manager = _FakeEntrySessionManager(status="idle")
+        service.session_manager = manager
+        stale_meta = make_session_meta(
+            id=SESSION_ID,
+            status="idle",
+            credential_id=1,
+            model="old-model",
+            reasoning_effort="high",
+        )
+        fresh_meta = make_session_meta(
+            id=SESSION_ID,
+            status="idle",
+            credential_id=2,
+            model="new-model",
+            reasoning_effort=None,
+            context_usage=None,
+        )
+        service.meta_store = _FakeMetaStore(fresh_meta)
+        manager.end_stream()
+
+        events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID, meta=stale_meta)]
+
+        cfg_event = next(data for name, data, _ in events if name == "session_config")
+        assert cfg_event["credential_id"] == 2
+        assert cfg_event["model"] == "new-model"
+        assert cfg_event["reasoning_effort"] is None
+        usage_event = next(data for name, data, _ in events if name == "context_usage")
+        assert usage_event["context_usage"] is None
 
 
 class TestListSessionEntries:

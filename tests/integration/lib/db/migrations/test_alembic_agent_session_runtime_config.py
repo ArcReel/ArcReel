@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 import sqlalchemy as sa
 from alembic.config import Config
 
@@ -74,5 +75,57 @@ def test_downgrade_drops_session_config_columns_and_keeps_rows(
                 sa.text("SELECT title FROM agent_sessions WHERE sdk_session_id = 'sdk-legacy-1'")
             ).scalar_one()
         assert title == "旧会话"
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("default_id", [17, 51])
+def test_sqlite_new_credentials_never_reuse_deleted_or_referenced_ids(alembic_cfg, migration_revisions, default_id):
+    revision, parent = migration_revisions(_GLOB)
+    cfg, db_path = alembic_cfg
+    command.upgrade(cfg, parent)
+    engine = sa.create_engine(f"sqlite:///{db_path}")
+    try:
+        with engine.begin() as db:
+            db.execute(
+                sa.text(
+                    "INSERT INTO api_calls(project_name, call_type, model, provider, started_at, created_at, updated_at) "
+                    "VALUES ('demo','text','model','agent-45',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                )
+            )
+            db.execute(
+                sa.text(
+                    "INSERT INTO system_setting(key,value,updated_at) "
+                    "VALUES ('agent_default_credential_id',:default_id,CURRENT_TIMESTAMP)"
+                ),
+                {"default_id": str(default_id)},
+            )
+        command.upgrade(cfg, revision)
+        with engine.begin() as db:
+            insert = sa.text(
+                "INSERT INTO agent_anthropic_credentials(user_id,preset_id,display_name,base_url,api_key,is_active,created_at,updated_at) "
+                "VALUES ('default','custom','GW','https://gw.example','test',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id"
+            )
+            first = db.execute(insert).scalar_one()
+            assert first > max(45, default_id)
+            db.execute(sa.text("DELETE FROM agent_anthropic_credentials WHERE id=:id"), {"id": first})
+            second = db.execute(insert).scalar_one()
+            assert second > first
+            db.execute(sa.text("DELETE FROM agent_anthropic_credentials WHERE id=:id"), {"id": second})
+
+        command.downgrade(cfg, parent)
+        with engine.begin() as db:
+            after_downgrade = db.execute(insert).scalar_one()
+            assert after_downgrade > second
+
+        with engine.begin() as db:
+            db.execute(sa.text("ALTER TABLE agent_sessions ADD COLUMN credential_id INTEGER"))
+        command.upgrade(cfg, revision)
+        assert {"credential_id", "model", "reasoning_effort"} <= _columns(engine)
+
+        with engine.begin() as db:
+            db.execute(sa.text("ALTER TABLE agent_sessions DROP COLUMN reasoning_effort"))
+        command.downgrade(cfg, parent)
+        assert not ({"credential_id", "model", "reasoning_effort"} & _columns(engine))
     finally:
         engine.dispose()

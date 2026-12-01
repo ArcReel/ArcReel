@@ -49,6 +49,7 @@ interface AssistantState {
   sending: boolean;
   interrupting: boolean;
   error: string | null;
+  errorDetail: string | null;
   startupFailure: FailureObservation | null;
   startupFailureOrigin: StartupFailureOrigin | null;
 
@@ -93,7 +94,7 @@ interface AssistantState {
   takeComposerAppends: () => ContentBlock[][];
   setSending: (sending: boolean) => void;
   setInterrupting: (interrupting: boolean) => void;
-  setError: (error: string | null) => void;
+  setError: (error: string | null, detail?: string | null) => void;
   setStartupFailure: (failure: FailureObservation | null, origin?: StartupFailureOrigin) => void;
   setSessionStatus: (status: SessionStatus | null) => void;
   setSessionStatusDetail: (detail: string | null) => void;
@@ -159,6 +160,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     sending: false,
     interrupting: false,
     error: null,
+    errorDetail: null,
     startupFailure: null,
     startupFailureOrigin: null,
     sessionStatus: null,
@@ -254,6 +256,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
         startupFailureOrigin: null,
         interrupting: false,
         editingTurnUuid: null,
+        sessionConfig: null,
         contextUsage: null,
       });
     },
@@ -290,7 +293,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     },
     setSending: (sending) => set({ sending }),
     setInterrupting: (interrupting) => set({ interrupting }),
-    setError: (error) => set({ error }),
+    setError: (error, errorDetail = null) => set({ error, errorDetail }),
     setStartupFailure: (failure, origin = "send") =>
       set({ startupFailure: failure, startupFailureOrigin: failure ? origin : null }),
     setSessionStatus: (status) => set({ sessionStatus: status }),

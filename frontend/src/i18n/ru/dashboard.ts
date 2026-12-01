@@ -1575,7 +1575,7 @@ export default {
   pm_cap_reasoning_effort_xhigh: "Очень высокая",
   pm_cap_reasoning_effort_max: "Максимум",
   pm_cap_reasoning_efforts_hint: "Пустой выбор означает, что модель не поддерживает явное задание уровня рассуждения.",
-  agent_switch_model_provider: "Переключить поставщика Agent и модель",
+  agent_switch_model_provider: "Переключить поставщика Agent и модель: {{current}}",
   agent_switch_provider_label: "Поставщик Agent",
   agent_switch_model_label: "Основная модель",
   agent_switch_model_placeholder: "Оставьте пустым для модели поставщика по умолчанию",
