@@ -147,7 +147,17 @@ def _create_engine() -> AsyncEngine:
     return engine
 
 
-def _discard_pooled_connections_in_child() -> None:
+def _before_fork() -> None:
+    _state_lock.acquire()
+
+
+def _after_in_parent() -> None:
+    _state_lock.release()
+
+
+def _after_in_child() -> None:
+    global _state_lock
+    _state_lock = threading.RLock()
     dispose_pool(close=False)
 
 
@@ -155,7 +165,11 @@ def _ensure_fork_hook() -> None:
     global _fork_hook_registered
     if _fork_hook_registered or not hasattr(os, "register_at_fork"):
         return
-    os.register_at_fork(after_in_child=_discard_pooled_connections_in_child)
+    os.register_at_fork(
+        before=_before_fork,
+        after_in_parent=_after_in_parent,
+        after_in_child=_after_in_child,
+    )
     _fork_hook_registered = True
 
 
@@ -198,6 +212,8 @@ def set_runtime_database(binding: RuntimeDatabaseBinding | None) -> RuntimeDatab
     """Install *binding* as the active runtime database target and return the previous one."""
     global _binding
     with _state_lock:
+        if binding is not None and binding.engine is not None:
+            _ensure_fork_hook()
         previous = _binding
         _binding = binding
         return previous

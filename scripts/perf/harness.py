@@ -461,7 +461,8 @@ async def ensure_db() -> None:
 
     register_agent_models()
     register_models()
-    async with get_async_engine().begin() as conn:
+    engine = await asyncio.to_thread(get_async_engine)
+    async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     async with async_session_factory() as session:
         repo = CredentialRepository(session)

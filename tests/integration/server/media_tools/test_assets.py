@@ -17,8 +17,6 @@ from tests.integration.server.agent_tool_support import (
     run_declared_tool,
 )
 
-pytestmark = pytest.mark.usefixtures("bound_db_factory")
-
 
 async def test_list_pending_assets_happy(fake_ctx: ToolHarness) -> None:
     fake_ctx.pm.mirror_to_disk()
@@ -32,6 +30,7 @@ async def test_list_pending_assets_happy(fake_ctx: ToolHarness) -> None:
     assert "保温杯" in out.value
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_pending_asset_tools_include_an_unclaimed_schema8_sheet(tmp_path: Path) -> None:
     projects_root = tmp_path / "projects"
     pm = ProjectManager(projects_root)
@@ -118,6 +117,7 @@ async def test_generate_assets_rejects_an_ambiguous_selection_before_enqueue(
     assert out.problem.code == "invalid_request"
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_episode_scope_matches_the_web_episode_plan(tmp_path: Path) -> None:
     """Agent 按 episode_id 列出与生成的，与 Web 集层批量生成同一份规划。"""
 
@@ -174,6 +174,7 @@ async def test_episode_scope_matches_the_web_episode_plan(tmp_path: Path) -> Non
     ]
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_an_unknown_episode_is_reported_as_such(tmp_path: Path) -> None:
     projects_root = tmp_path / "projects"
     pm = ProjectManager(projects_root)
