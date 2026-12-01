@@ -20,12 +20,12 @@ def _tables(db_path: Path) -> list[str]:
 
 
 def test_upgrade_creates_tables_and_downgrade_drops_them(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_object_storage_formal_objects.py")
 
     new_tables = {"object_storage_formal_object", "object_storage_formal_object_ref"}
+    cfg, db_path = alembic_at(parent)
     command.upgrade(cfg, revision)
     assert new_tables <= set(_tables(db_path))
 

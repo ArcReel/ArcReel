@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -40,11 +41,12 @@ def _columns(engine: sa.Engine) -> set[str]:
     return {r[1] for r in rows}
 
 
-def test_upgrade_adds_columns_existing_row_null(alembic_cfg: tuple[Config, Path], revisions: tuple[str, str]):
+def test_upgrade_adds_columns_existing_row_null(
+    alembic_at: Callable[[str], tuple[Config, Path]], revisions: tuple[str, str]
+):
     """升到加列前插一行，升级后三列存在且该行为 NULL（零回归）。"""
     revision_id, parent_id = revisions
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent_id)
+    cfg, db_path = alembic_at(parent_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
@@ -76,12 +78,11 @@ def test_upgrade_adds_columns_existing_row_null(alembic_cfg: tuple[Config, Path]
 @pytest.mark.parametrize("bad_value", [-1, 0])
 @pytest.mark.parametrize("col", _COLS)
 def test_upgrade_rejects_non_positive_workers(
-    alembic_cfg: tuple[Config, Path], revisions: tuple[str, str], col: str, bad_value: int
+    alembic_at: Callable[[str], tuple[Config, Path]], revisions: tuple[str, str], col: str, bad_value: int
 ):
     """升级后三列各带正整数 CHECK 约束，写入 0 与负值被 DB 拒绝；NULL 与 ≥1 仍合法。"""
     revision_id, _ = revisions
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, revision_id)
+    _cfg, db_path = alembic_at(revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
@@ -110,11 +111,10 @@ def test_upgrade_rejects_non_positive_workers(
         engine.dispose()
 
 
-def test_downgrade_drops_columns(alembic_cfg: tuple[Config, Path], revisions: tuple[str, str]):
+def test_downgrade_drops_columns(alembic_at: Callable[[str], tuple[Config, Path]], revisions: tuple[str, str]):
     """downgrade 回退后三列消失，其余数据保留。"""
     revision_id, parent_id = revisions
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, revision_id)
+    cfg, db_path = alembic_at(revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

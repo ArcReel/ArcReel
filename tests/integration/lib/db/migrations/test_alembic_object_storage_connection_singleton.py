@@ -54,11 +54,10 @@ def _insert_relay_object(conn: sa.Connection, connection_id: int, state: str) ->
 
 
 def test_duplicates_keep_lowest_as_current_and_retire_only_referenced_ones(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_object_storage_connection_singleton.py")
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
 
     engine = _engine(db_path)
     try:
@@ -104,11 +103,10 @@ def test_duplicates_keep_lowest_as_current_and_retire_only_referenced_ones(
 
 
 def test_single_existing_connection_becomes_current(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_object_storage_connection_singleton.py")
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     engine = _engine(db_path)
     try:
         with engine.begin() as conn:

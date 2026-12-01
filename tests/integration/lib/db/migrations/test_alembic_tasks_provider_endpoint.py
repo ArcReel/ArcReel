@@ -21,10 +21,9 @@ def _tasks_columns(db_path: Path) -> set[str]:
     return {r[1] for r in rows}
 
 
-def test_upgrade_adds_nullable_provider_endpoint(alembic_cfg):
+def test_upgrade_adds_nullable_provider_endpoint(alembic_at):
     """升级加列；存量任务该列为 NULL —— 无从比对 endpoint，续跑照常接续。"""
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, DOWN_REVISION)
+    cfg, db_path = alembic_at(DOWN_REVISION)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     with engine.begin() as conn:
@@ -47,9 +46,8 @@ def test_upgrade_adds_nullable_provider_endpoint(alembic_cfg):
     assert value is None
 
 
-def test_downgrade_drops_column(alembic_cfg):
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, REVISION)
+def test_downgrade_drops_column(alembic_at):
+    cfg, db_path = alembic_at(REVISION)
     assert "provider_endpoint" in _tasks_columns(db_path)
 
     command.downgrade(cfg, DOWN_REVISION)

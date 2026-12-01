@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -54,11 +55,12 @@ def _columns(engine: sa.Engine) -> set[str]:
     return {r[1] for r in rows}
 
 
-def test_upgrade_adds_column_existing_row_null(alembic_cfg: tuple[Config, Path], revisions: tuple[str, str]):
+def test_upgrade_adds_column_existing_row_null(
+    alembic_at: Callable[[str], tuple[Config, Path]], revisions: tuple[str, str]
+):
     """升到加列前插一行，升级后该列存在且存量行为 NULL —— 即全部跟随系统判定。"""
     revision_id, parent_id = revisions
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent_id)
+    cfg, db_path = alembic_at(parent_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
@@ -77,11 +79,12 @@ def test_upgrade_adds_column_existing_row_null(alembic_cfg: tuple[Config, Path],
         engine.dispose()
 
 
-def test_upgraded_column_round_trips_sparse_dict(alembic_cfg: tuple[Config, Path], revisions: tuple[str, str]):
+def test_upgraded_column_round_trips_sparse_dict(
+    alembic_at: Callable[[str], tuple[Config, Path]], revisions: tuple[str, str]
+):
     """稀疏覆盖字典可写入并原样读回（JSON 列，键集不受 schema 约束）。"""
     revision_id, _ = revisions
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, revision_id)
+    _cfg, db_path = alembic_at(revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
@@ -98,11 +101,10 @@ def test_upgraded_column_round_trips_sparse_dict(alembic_cfg: tuple[Config, Path
         engine.dispose()
 
 
-def test_downgrade_drops_column(alembic_cfg: tuple[Config, Path], revisions: tuple[str, str]):
+def test_downgrade_drops_column(alembic_at: Callable[[str], tuple[Config, Path]], revisions: tuple[str, str]):
     """downgrade 回退后该列消失，同行其余数据保留。"""
     revision_id, parent_id = revisions
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, revision_id)
+    cfg, db_path = alembic_at(revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

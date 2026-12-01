@@ -20,11 +20,11 @@ def _tables(db_path: Path) -> list[str]:
 
 
 def test_upgrade_creates_table_and_downgrade_drops_it(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_catalog_official_sync.py")
 
+    cfg, db_path = alembic_at(parent)
     command.upgrade(cfg, revision)
     assert "catalog_official_sync" in _tables(db_path)
 
