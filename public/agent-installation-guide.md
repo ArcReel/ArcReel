@@ -1,6 +1,6 @@
 # ArcReel 外部 Agent 接入任务
 
-你正在协助用户将当前 Agent 宿主连接到 ArcReel。请先完成以下步骤再结束任务；后续的项目创作流程由安装好的 skill 与 MCP 工具说明提供。
+你正在协助用户将当前 Agent 宿主连接到 ArcReel。请先完成以下步骤再结束任务；后续的项目创作、质检与剪辑流程由安装好的共享 skills 与 MCP 工具说明提供。
 
 ## 1. 安装 ArcReel skills
 
@@ -10,7 +10,7 @@
 npx skills add ArcReel/skills
 ```
 
-确认安装结果同时包含 `setup-arcreel-skills` 与 `video-workflow`。
+确认安装结果包含 `setup-arcreel-skills`、`video-workflow` 及配套创作与审阅技能（与内嵌 ArcReel Agent 单源共享）。
 
 ## 2. 接入 ArcReel
 

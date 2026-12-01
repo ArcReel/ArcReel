@@ -1,95 +1,59 @@
 ---
 name: manage-project
-description: 项目管理工具集。使用场景：新增/修改角色/场景/道具到 project.json（经 patch_project 工具，按 table+name upsert）、级联重命名资产（rename_asset 工具）、合并同一身份被重复登记的资产（merge_asset 工具）、写顶层 settings 字段、编辑项目概述 overview，以及查询模型能力（get_model_capabilities）。分集规划不在本 skill：走 mcp__arcreel__plan_episodes / reset_episode_planning 服务端工具。
+description: 项目创作配置、分集生命周期、资产与角色衍生整理、本地全局资产库复用、全媒体版本回滚、任务/费用排障与四类模型能力查询。需要改项目设置、增删移集、重命名/合并/删除资产或衍生、查能力或查费用任务时使用。
 user-invocable: false
 ---
 
-# 项目管理工具集
+# 项目管理与创作配置
 
-提供 project.json 的角色/场景/道具批量写入、项目级 settings 与项目概述编辑，以及视频模型能力查询。
+集中说明跨阶段的项目元数据、分集、资产、版本、任务/费用与模型能力工具；数据安全与回收站边界见[项目数据与运营操作](../video-workflow/references/project-operations.md)。
 
-## 工具一览
+## 1. 修改项目配置、资产与概述（`patch_project`）
 
-| 工具 | 功能 | 调用者 |
-|------|------|--------|
-| `mcp__arcreel__patch_project`（SDK tool） | 新增/修改 project.json 的角色/场景/道具（按 table+name upsert）、顶层 settings 字段或项目概述（overview 分支） | 子智能体 / 主 Agent |
-| `mcp__arcreel__rename_asset`（SDK tool） | 级联重命名资产：一次改齐资产表 key、全部剧集剧本与 script_plan 草稿的名称引用（引用数组 / speaker / `@[名称]` mention）及关联文件与版本历史 | 子智能体 / 主 Agent |
-| `mcp__arcreel__merge_asset`（SDK tool） | 把同一身份被登记成的两个同表资产并成一个：引用一次改指保留方，被并方的名字记为别名，或并为保留角色的衍生 | 主 Agent |
-| `mcp__arcreel__get_model_capabilities`（SDK tool） | 查图像/视频模型能力（model 粒度，按项目唯一 generation_mode 解析，全项目同一口径，无需指定剧集） | **主 Agent / 任意步骤**（执行任务时自行查询） |
+`mcp__arcreel__patch_project` 采用**三选一**形态（`table`+`entries`、`settings`、`overview` 不可混传），严禁直接改写 `project.json`：
 
-> 分集规划（拆集/调整）由服务端工具 `mcp__arcreel__plan_episodes` / `mcp__arcreel__reset_episode_planning` 完成，调整已规划内容走「重置 + 重新规划」，流程见 video-workflow 阶段 2。
+- **资产 upsert（`table` + `entries`）**：`table` 取 `characters` / `scenes` / `props` / `products`，按名称合并字段（修订已有描述须由用户明确意图驱动；`aliases` 只供规划认人，不进引用）。角色 `derivatives` 按衍生名合并，只写相对本体的 `description`。
+- **项目概述（`overview`）**：支持 `synopsis` / `genre` / `theme` / `world_setting`（merge 语义，修订须用户明确意图驱动）。
+- **创作与模型设置（`settings`）**：与 Web `PATCH /api/v1/projects/{name}` 共享同一参数校验，支持：
+  - 基础创作：`title`、`style`、`style_template_id`、`clear_style_image`、`aspect_ratio`、`default_duration`、`target_duration`（仅广告）、`brief`（仅广告）、`grid_storyboard`（仅非广告 storyboard 项目，切换不影响旧分镜图）、`video_generate_audio`、`speech_rate_units_per_second`、`source_language`（`zh` / `en` / `vi`）。
+  - 分集体量与时长（仅非广告）：`episode_target_units` 优先决定每集体量，未设置时 `plan_episodes` 才按 `episode_target_duration`（10–600 秒软目标）经口播语速折算。
+  - 配音与声线：`narration_delivery`（`use_tts` / `post_production`）、`audio_backend`（`null` 恢复跟随全局）、`narration_voice`、`narration_speed`、`character_voice_binding`（`prompt` / `reference_audio`）。
+  - 模型与推理覆盖：9 个媒体 `*_backend` / `*_provider_*`、`text_reasoning_effort_simple`、`text_reasoning_effort_complex`、`model_settings`。
+- **不可变字段**：`content_mode` 与 `generation_mode` 在项目创建后永久锁定，无法修改。
 
-## 角色/场景/道具写入
+## 2. 分集生命周期（`manage_episode` / `patch_episode_meta`）
 
-经 `mcp__arcreel__patch_project` 工具写入（项目名由 session 绑定，无需传参）。按 table 分别调用，
-每个 entry 以 name 为键 upsert：name 不存在则新增、存在则合并改字段。**修订已有资产描述需用户显式
-意图驱动**（避免静默覆盖人工编辑过的字段）。本集新出现的资产由脚本规划带出、内容确认时登记，不需要在这里预先写入。
-`aliases`（别名）是字符串列表，只供脚本规划认人，不能写进引用。
+- `mcp__arcreel__manage_episode`：
+  - `action="create"`：新建集（可带 `title` / `hook` / `source_text` / `source_kind` / `after`）。
+  - `action="move"`：调整播出顺序（`after: null` 移至最前；切出集遵守 `cut_order_locked`）。
+  - `action="start_blank_script"`：为无正式脚本的集建空白正式脚本（已有正式脚本报 `blank_script_formal_exists`）。
+  - `action="delete"`：两步确认删集移入回收站——先省略 `revision` 预览并向用户展示 `impact.text`，获确认后再传 `impact.revision` 执行（有在途任务时拒绝）。
+- `mcp__arcreel__patch_episode_meta`：修改单集标题 `title` 并自动同步至 `project.json`。
 
-```text
-mcp__arcreel__patch_project({"table": "characters", "entries": {"角色名": {"description": "...", "voice_style": "..."}}})
-mcp__arcreel__patch_project({"table": "characters", "entries": {"角色名": {"derivatives": {"战斗装": {"description": "换上黑色重甲，其余外观保持不变"}}}}})
-mcp__arcreel__patch_project({"table": "scenes", "entries": {"场景名": {"description": "..."}}})
-mcp__arcreel__patch_project({"table": "props", "entries": {"道具名": {"description": "..."}}})
-mcp__arcreel__patch_project({"settings": {"episode_target_units": 1000}})
-mcp__arcreel__patch_project({"settings": {"episode_target_duration": 90}})
-mcp__arcreel__patch_project({"settings": {"source_language": "en"}})
-mcp__arcreel__patch_project({"settings": {"audio_backend": "dashscope/qwen3-tts-flash", "narration_voice": "Ethan"}})
-mcp__arcreel__patch_project({"overview": {"genre": "悬疑", "theme": "复仇与救赎"}})
-```
+## 3. 资产、角色衍生与本地全局资产库
 
-角色条目的 `derivatives` 表登记同一角色在本体之外的另一套外观（跨场景持续存在、可由图像生成表现），
-脚本里引用作 `@[角色/衍生]`。它按衍生名合并：同名改描述、新名加入、未提及的衍生原样保留（连同其资产图）。
-衍生只写 `description`——相对本体的变化，图像编辑指令的口吻；资产图由生成流水线回写。
-改衍生名走衍生子资源的改名端点（Web 端角色卡「衍生」浮层），`patch_project` 写新名只会新建一条。
+| 操作 | 工具 |
+| --- | --- |
+| 级联重命名资产本体 | `mcp__arcreel__rename_asset`（同步更新资产表、全部剧本/规划引用及关联文件与版本史） |
+| 合并重复登记资产 | `mcp__arcreel__merge_asset`（先 `dry_run: true` 展示按集影响与不保留内容，获同意后执行；`as_derivative: true` 可将角色并为衍生） |
+| 列出 / 级联重命名角色衍生 | `mcp__arcreel__list_character_derivatives`、`mcp__arcreel__rename_character_derivative` |
+| 删除资产或角色衍生（进回收站） | `mcp__arcreel__delete_asset`（建议先 `dry_run: true` 预览按集引用影响） |
+| 查全项目资产图状态 / 预览提示词 | `mcp__arcreel__get_asset_sheet_status`、`mcp__arcreel__get_prompt_preview` |
+| 本地全局资产库跨项目复用 | `mcp__arcreel__list_global_assets`、`mcp__arcreel__apply_global_assets`、`mcp__arcreel__save_asset_to_global_library`（仅本地复用，绝不触发供应商上传） |
 
-**三种调用形态三选一**：传 `{"table", "entries"}` 走资产 upsert，传 `{"settings"}` 走顶层字段写入，
-传 `{"overview"}` 走项目概述编辑；同时给出多个或都不给会被拒。`settings` 白名单字段：
+供应商素材库操作（`query_provider_assets`、`upload_to_provider_asset_library`、`select_provider_library_asset`、`release_provider_asset_link`）规则见[项目数据与运营操作](../video-workflow/references/project-operations.md#供应商素材库)。
 
-- `episode_target_units`：`int >= 1` 设置 / `null` 清除。每集目标体量（按 `source_language` 解读为阅读单位），分集规划工具按它把握每集切分体量；未设置时工具按 `episode_target_duration` 经口播语速折算出等效体量，不必为了控体量而先问用户字数
-- `episode_target_duration`：`10`–`600` 的整数秒设置 / `null` 清除。单集成片目标时长，脚本规划据它决定本集拆多少个分镜 / 视频单元；未设 `episode_target_units` 时分集规划也按它折算每集塞多少原文（`episode_target_units` 显式设置时以后者为准）。软目标（可被内容需要覆盖，超出只提示不阻断），仅非广告/短片项目可写，ad 项目写入会被拒（整集体量已由 `target_duration` 预算表达）
-- `source_language`：`"zh" / "en" / "vi"` 设置 / `null` 清除。优先级：**用户显式配置 > 自动推断**——用户明确指定语言时即可写入（不限于 overview 跳过或失败的场景）；无用户显式确认时不要自行猜测写入，正常路径由 overview 生成自动落盘。发现显式配置与自动推断 / 源文实际语言不一致时，提醒用户（WARN）并按显式配置继续，不阻塞流程
-- `brief`：字符串设置 / `null` 清除。创作诉求短文本，仅广告/短片项目（`content_mode=ad`）可写，其他项目类型写入会被拒
-- `narration_delivery`：`use_tts` 使用 TTS 配音，`post_production` 使用后期配音。切换交付方式会保留项目配音设置。
-- `audio_backend`：建项时省略全部配音字段即跟随全局。传入 `provider/model` 建立项目覆盖，换模型时采用新模型首个建议音色并清空配音语速。没有建议音色时，同次提交非空 `narration_voice`。单独传 `audio_backend: null` 恢复跟随全局。
-- 已有覆盖可单独更新 `narration_voice` 或 `narration_speed`。配音语速传 `null` 表示使用供应商默认配音语速。
-- `character_voice_binding`：`"prompt" / "reference_audio"` 设置 / `null` 清除回默认（`prompt`）。角色声音靠什么约束：`prompt` 把角色 `voice_style` 写进提示词做软约束，`reference_audio` 才把角色已设的参考音频随请求挂给视频模型换取原生音色一致。要原生一致须两件事同时成立：本项设为 `reference_audio` 且该角色配了参考音频
+## 4. 全媒体版本、任务控制与项目费用
 
-`generation_mode`、`grid_storyboard` 不在白名单内，`patch_project` 会拒绝写入：`generation_mode` 项目创建后不可更改，用户要求改生成方式（storyboard ↔ reference_video）时明确告知不可更改、无绕过方式；`grid_storyboard` 由用户在 Web 设置页开关，用户要求改宫格装配时指引其前往设置页操作，并告知开关只影响后续生成——已生成的分镜图不会自动失效，要按新装配方式出图须显式重新生成对应分镜。
+- **版本回滚**：`mcp__arcreel__list_resource_versions` 与 `mcp__arcreel__restore_resource_version` 覆盖全部 9 类资源（`video` / `character` / `scene` / `prop` / `product` / `character_derivative` / `storyboard` / `grid` / `narration_audio`）。
+- **任务与续取**：`mcp__arcreel__list_active_tasks` 查项目在途任务；`mcp__arcreel__cancel_task` 取消归属本项目的单个排队任务（运行中不可取消，严禁跨项目传 `task_id`）；`mcp__arcreel__retry_task_download` 接续 `artifact_download_failed` 下载。
+- **费用查询**：`mcp__arcreel__get_project_cost({"view": "estimate"})` 查预估与实际汇总；`view: "usage"` 分页查当前项目调用与计费明细。
 
-`overview` 白名单字段：`synopsis` / `genre` / `theme` / `world_setting`，**merge 语义**（只改传入字段、
-概述不存在时创建）。**修订概述需用户显式意图驱动**（避免静默覆盖人工编辑过的字段）。
+## 5. 查询四类模型能力（`get_model_capabilities`）
 
-工具返回会区分**新增 N 个 / 合并改字段 N 个**,并显式列出被忽略的字段（``reference_image`` /
-``character_sheet`` 等系统管理字段、``type`` / ``importance`` 等已废弃字段）。结构非法（如缺
-description）时不落盘并返回 `is_error: true`。
-**严禁**用 Write/Edit/Bash 直接改 `project.json`——改字段走 patch_project 工具，改资产名走 rename_asset 工具，
-两个资产合一走 merge_asset 工具。`patch_project` 按 name upsert，用它改名只会「新名新建 + 旧名残留」且不更新任何引用。
+调用 `mcp__arcreel__get_model_capabilities`（可传 `media_type`: `"image"` / `"video"` / `"grid"` / `"audio"`，省略返回全部）：
 
-## 合并重复登记的资产
-
-同一个人、地点或物件被登记成两个同表资产时（如「老王」与「王建国」），用 `mcp__arcreel__merge_asset` 把
-`source` 并入 `target`。合并不可撤销，按以下顺序进行：
-
-1. 与用户确认保留哪一个作 `target`，以及并法：同一外观并为本体（默认）；`source` 是 `target` 的另一套外观
-   （如「黑衣人」是主角易容后的样子）时传 `as_derivative: true`，只适用于角色。
-2. 传 `dry_run: true` 调用，把回执里按集列出的引用改写数、将过期的分镜图与视频数，以及 `source` 不保留的内容
-   （描述、资产图及版本历史、声音设置、原图、参考音频）转述给用户。`source` 的描述里有 `target` 需要的信息时，
-   一并问用户是否先经 `patch_project` 补进 `target`。
-3. 得到用户同意后，去掉 `dry_run` 再调用一次执行。
-
-## 查视频模型能力
-
-查询当前项目的视频能力，无需传参数。
-
-```text
-mcp__arcreel__get_model_capabilities({"media_type": "video"})
-```
-
-- **分镜图生视频**：`supported_durations` 是模型公布的全部档位。选档、固定时长和尾帧限制见 `.claude/references/generation-modes.md` 的「视频规格」。
-- **旁白/解说和剧情演绎的参考生视频**：规划新单元时按是否有参考图选择 `reference_unit_durations.with_references` 或 `.without_references`。已有单元以 `units[unit_id].allowed_durations` 为准，`problems` / `unavailable_references` 说明引用与执行时可用图片不符。无图档位为 null 时按同对象的 `problem` 修复，不借用带图档位。端点固定时长时，空档位合法，查看对应 `*_endpoint_fixed` 与原因。
-- **广告/短片的参考生视频**：使用剧本模型允许的正整数编排时长，由生成预检投影为申请档位。该模式不返回 `reference_unit_durations`。
-
-`max_reference_audio_count` 为当前视频模型的参考音频段数上限（null 为未收录，0 为不接受参考音频）。`voice_consistency` 为 `native`、`requested_generate_audio` 为 true 且上限大于 0 时，参考生视频规划中的每个视频单元按角色本体去重后的说话人数不得超过该值；超出时拆分镜头。其余情况不加此约束。
-
-先满足模式的硬约束，再按 `episode_target_duration`（单集软目标）与 `default_duration`（单个分镜的默认偏好）安排节奏。内容装不下时重新拆分。项目未找到或能力无法解析时，按工具返回的结构化问题处理。
+- **图像（`image`）**：查 `t2i` / `i2i` 参考图上限 `max_reference_images`。
+- **视频（`video`）**：查 `supported_durations`、`duration_constraints`、`end_frame_unit_durations`、`reference_unit_durations` 与 `max_reference_audio_count`（当 `voice_consistency == "native"`、`requested_generate_audio == true` 且上限 `> 0` 时，参考生视频每单元按角色本体去重的说话人数不得超过该上限）。具体选档与固定时长规则见[内容与生成模式参考](../video-workflow/references/generation-modes.md#规格与时长约束)。
+- **宫格（`grid`）**：查 `large_grid_allowed`、`max_cell_count`（传 `episode` + `script` 同步返回各分组 `reference_inputs`）。
+- **音频（`audio`）**：查 `configured`、`provider_id`、`model`、`capabilities`、`voices` 及项目当前旁白 TTS 设置。

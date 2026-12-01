@@ -1,132 +1,47 @@
 ---
 name: generate-video
-description: 为分镜或自包含视频单元生成视频。当用户要求生成或重做视频时使用；支持整集、单项与批量自选。
+description: 为分镜或自包含视频单元生成、预检报价、重做、版本回滚、接续失败下载或排障视频任务。当用户要求生成/重做视频、预览视频提示词、查看视频费用或处理中断的视频批次时使用。
 ---
 
 # 生成视频
 
-## 路由
+按项目 `generation_mode` × `content_mode` 自动分派视频生成并校验剧本骨架（骨架失配时停止入队，按当前生成模式重做剧本）：
 
-让 MCP 工具读取 `project.json`，按 `generation_mode` × `content_mode` 分派，并校验剧本骨架：
+| 生成模式 × 创作类型 | 剧本骨架 | 输出目录 |
+| --- | --- | --- |
+| `reference_video` × 全部 | `video_units[]` | `reference_videos/{unit_id}.mp4` |
+| `storyboard` × narration / drama / ad | `segments[]` / `scenes[]` / `shots[]` | `videos/scene_{id}.mp4` |
 
-| 生成模式×创作类型 | 应有骨架 | 分派 | 输出目录 |
-|---|---|---|---|
-| `reference_video` × narration / drama / ad | `video_units[]` | `task_type="reference_video"` → `execute_reference_video_task` | `reference_videos/{unit_id}.mp4` |
-| `storyboard` × narration | `segments[]` | `task_type="video"` → `execute_video_task` | `videos/scene_{segment_id}.mp4` |
-| `storyboard` × drama | `scenes[]` | 同上 | `videos/scene_{scene_id}.mp4` |
-| `storyboard` × ad | `shots[]` | 同上 | `videos/scene_{shot_id}.mp4` |
-
-骨架失配时停止入队，按项目生成模式重生成剧本。参考生视频直接消费自包含 `video_units[]`，跳过分镜图。
-
-### 参考生视频
-
-把每个 `video_units[]` 条目视为一次独立生成调用：
-
-- 从视频单元正文（`text`）构造统一引用语法 prompt。
-- 参考图执行期从正文的 `@[名称]` 按首次提及顺序解析，无特殊排序；有资产图用资产图，否则用该资产的全部原图。
-- 让生成预检把视频单元编排时长投影到供应商申请档位。
-- 遇到 `needs_replan` 或发声归属问题时停止该视频单元，先修复规划内容。
-- 整集生成只复用 `generated_assets.video_clip` 明确指向的现行成片；同名孤儿文件不代表该视频单元已完成。
-
-让项目配置、剧本模型与视频能力决定比例、时长和参考图上限，不在调用参数中另写一套数值。
+比例、时长与参考图上限由项目配置、剧本与 `mcp__arcreel__get_model_capabilities({"media_type": "video"})` 决定，不在调用参数中硬编码。
 
 ## 工具调用
 
-使用 MCP 工具入队；本 skill 不提供 Python 或 Shell 生成脚本。
-
 | 操作 | 工具 |
-|------|------|
-| 整集生成（默认操作） | `mcp__arcreel__generate_videos({"script": "episode_1.json", "target": {"scope": "episode", "episode_id": 1}})` |
-| 单分镜 | `mcp__arcreel__generate_videos({"script": "episode_1.json", "target": {"scope": "scene", "ids": ["E1S01"]}})` |
-| 批量自选 | `mcp__arcreel__generate_videos({"script": "episode_1.json", "target": {"scope": "selected", "ids": ["E1S01", "E1S05", "E1S10"]}})` |
+| --- | --- |
+| 整集补缺（默认，复用已有成片） | `mcp__arcreel__generate_videos({"script": "episode_1.json", "target": {"scope": "episode", "episode_id": 1}})` |
+| 单项 / 批量自选补缺 | `mcp__arcreel__generate_videos({"script": "episode_1.json", "target": {"scope": "selected", "ids": ["E1S01", "E1S05"]}})`（单项 `scope: "scene"`） |
 | 全部待处理 | `mcp__arcreel__generate_videos({"script": "episode_1.json", "target": {"scope": "all"}})` |
+| 预检报价与档位变化（不入队） | 同上加 `"preview": true` |
+| 点名强制重做（必然计费） | `scope` 取 `scene` / `selected` 并加 `"force": true` |
+| 预览单镜/单元最终提示词 | `mcp__arcreel__get_prompt_preview({"target_type": "script_item", "target_id": "E1S01", "script": "episode_1.json"})` |
+| 切换 / 查看历史版本 | `mcp__arcreel__list_resource_versions`、`mcp__arcreel__restore_resource_version`（`resource_type: "video"`，立即生效不收费） |
+| 接续失败下载（严禁重建生成） | `mcp__arcreel__retry_task_download({"task_id": "<task_id>"})` |
+| 活跃任务、取消排队与项目费用 | `mcp__arcreel__list_active_tasks`、`mcp__arcreel__cancel_task`、`mcp__arcreel__cancel_generation_batch`、`mcp__arcreel__get_project_cost` |
 
-把 `target.ids` 在分镜图生视频解释为分镜 ID，在参考生视频解释为 `unit_id`。整集生成的 `target.episode_id` 是剧本所属那一集的集 ID（与文件名 `episode_{集 ID}.json` 中的数字相同，取计划 `target.episode`），不是第几集。
+- `target.episode_id` 取集 ID（与 `episode_{集 ID}.json` 一致，取自计划 `target.episode`），不是播出序号。
+- 远程 MCP 宿主返回 `generation_batch` 后按 `poll_after_seconds` 调用 `mcp__arcreel__get_generation_batch` 至 `done: true`；内嵌宿主自动等到终态。
+- 已有在途任务时不自动 `force` 重做；等待并读取其 batch 结果，避免对刚完成的目标再次付费提交。
+- 批次中断后先查 durable batch：只把 `problem.action == "retry"` 的 ID 用 `scope: "selected"`、`force: false` 重发；`retry_artifact_download` 走 `retry_task_download`；`wait_for_task` 继续等待；`fix_input` 先改剧本。
 
-### 点名重新生成视频单元
+## 整批准入判定与档位确认
 
-在参考生视频传 `video_units[].unit_id`：
+- 视频整批请求**全有或全无**：`admitted` 时整批入队，`blocked` 或 `confirmation_required` 时一个任务都不入队（参考生视频参考图超限 `video_reference_images_exceeded` 单独标 `blocked`，其余目标仍按全有或全无判定）。
+- 参考生视频编排时长投影到与申请档位不同时返回 `reference_duration_confirmation_required`：逐档位告知用户涉及单元、编排时长、申请时长与费用，获确认后把 `confirmed_request_durations`（如 `{"E1U1": 8}`）带回原目标集合整批重发。使用 `preview: true` 预检并获用户同意后，正式提交原样带上预检返回的 `confirmed_request_durations`。
+- 被连带挡下的单元带 `generation_batch_admission_withheld` 与 `blocked_unit_ids`——如实说明因果，修完被拒单元后整批重来，**不要拆批先跑通过的那一半**。
+- 视频请求与旁白交付方式无关，不依赖 TTS 配置，参数中不传 `narration_delivery`。
 
-| 操作 | 工具 |
-|------|------|
-| 重新生成单个视频单元 | `mcp__arcreel__generate_videos({"script": "episode_1.json", "target": {"scope": "scene", "ids": ["E1U2"]}, "force": true})` |
-| 重新生成多个视频单元 | `mcp__arcreel__generate_videos({"script": "episode_1.json", "target": {"scope": "selected", "ids": ["E1U2", "E1U3"]}, "force": true})` |
+## 生成前检查与结果汇报
 
-一次调用完成入队并返回 durable batch；按返回的 `poll_after_seconds` 调用 `get_generation_batch`，直到 `done: true` 后再处理结果：
-
-- 点名并传 `force: true` 才会重新生成已有成片。历史版本保留。
-- 已有在途任务时不自动 force 重做；等待并读取其 batch 结果，避免对刚完成的目标再次付费提交。
-- 只生成剧本中点名的自包含视频单元；未命中的 ID 记为 `blocked`，带 `generation_unit_not_found`。
-- 调用中断后查询 durable batch；只把未成功的 ID 用 `selected`、`force: false` 重发，已完成项归 `skipped`。
-- 结果按 `requested / succeeded / failed / blocked` 逐 ID 返回，
-  结构与问题码见 `.claude/references/generation-results.md`。
-
-### 切换 current 版本
-
-视频单元的 current 版本决定预览、剪辑与导出用哪一版。挑更好的版本时调用
-`mcp__arcreel__restore_resource_version({"resource_type": "video", "resource_id": "E1S01", "version": 2})`，立即生效，无需用户确认、不收费：
-
-- 首轮审阅后，某单元的另一候选版本更好，改用它。
-- 重新生成后验收，新版本不如旧版，改回旧版本。
-- 版本号不存在时，按返回的 `params.available_versions` 重选。
-
-### 视频与旁白
-
-视频请求只看剧本：一律按视频单元的编排时长申请档位，准入、报价与恢复都与项目的旁白交付方式无关，
-未配置 TTS 的项目照常生成与恢复视频。旁白配音在剪辑阶段单独生成（`generate-narration-audio`）。
-`generate_videos` 没有 `narration_delivery` 参数，带上会被拒绝。
-
-### 整批准入判定与档位确认
-
-视频整批请求是**全有或全无**：准入 `admitted` 时整批入队，`blocked` 或 `confirmation_required` 时
-**一个任务都不入队**。Web 与 Agent 走同一套准入与同一套请求选择语义，没有 Agent 专属的宽松通道。
-唯一例外是参考生视频单元的参考图超限（`video_reference_images_exceeded`）：该单元单独列为 `blocked`
-并附调整原因，不连带其余目标；剩下的目标仍按全有或全无判定。
-
-参考生视频按视频单元的引用状态选择生效档位，把编排时长投影到模型支持的申请档位。申请档位不同于编排时长时
-预检返回 `reference_duration_confirmation_required`，逐档位向用户说明涉及的视频单元、编排秒数、申请秒数
-与变长/变短；确认后经 `confirmed_request_durations`（按 unit_id 记档位）让**原目标集合仍作为一批重发**（参考图超限的单元会再次被单独剔除）：
-
-```text
-mcp__arcreel__generate_videos({"script": "episode_1.json", "target": {"scope": "episode", "episode_id": 1},
-                               "confirmed_request_durations": {"E1U1": 8}})
-```
-
-要在提交前先把费用交给用户确认时（如 `edit-video` 的勾选清单），带 `"preview": true` 预检：
-同一份准入，不入队，返回逐视频单元的预计费用与档位变化。用户确认后正式提交时原样带上预检给出的
-`confirmed_request_durations`，不会再收到档位确认。
-
-被拒时逐视频单元报告 `unit_id`、`problem.code`、原因与 `problem.action`；通过的视频单元带
-`generation_batch_admission_withheld`，其 `blocked_unit_ids` 指出是被谁挡住的，如实说明这层因果。
-**不要把整批拆小去先跑通过的那一半**——那既绕开全有或全无，也会重复提交已经付过费的视频单元。
-能力无法解析时把工具错误作为 blocker，先修复模型能力声明。
-
-### 结果与历史版本
-
-读取 `.claude/references/generation-results.md`，按逐 ID 结果与四条状态轴报告。stale 产物仍可用，付费重做由用户明确决定。
-
-## 工作流程
-
-1. 加载项目和剧本，确认骨架与生成模式一致。
-2. 在分镜图生视频确认分镜图可用；在参考生视频确认视频单元正文非空、编排时长合法。
-3. 调用 MCP 工具入队，处理准入拒绝与档位确认。
-4. 展示结果，按用户选择点名重做不满意的分镜或视频单元。
-5. 以工具写回的 `generated_assets.video_clip` 作为成片归属。
-
-## Prompt 构建
-
-让 MCP 工具按生成模式构建 Prompt：
-
-- 分镜图生视频读取 `image_prompt`、`video_prompt` 与分镜图。
-- 参考生视频读取视频单元正文（`text`）与编排时长。
-- 旁白/解说的分镜图生视频不把 `novel_text` 放入视频 Prompt；旁白由独立音频流程处理。
-- 自动应用音频开关、角色发声归属与负面 Prompt 规则。
-
-## 生成前检查
-
-按项目生成模式检查：
-
-- storyboard：每个目标分镜都有可用分镜图，动作与发声内容可执行。
-- 参考生视频：每个目标视频单元有非空正文、合法编排时长、单一发声归属，且未标记 `needs_replan`。
-- reference：参考图由服务端在执行期从正文 `@[名称]` 的首次提及顺序解析；未登记的提及只产生警告、不阻断入队，已装配参考图超过 `get_model_capabilities(media_type="video")` 返回的 `video.max_reference_images` 时会在付费前拒绝。请减少 @ 引用、拆分视频单元或换模型后再提交。
-- reference：输出路径为 `reference_videos/{unit_id}.mp4`。
+- **分镜图生视频**：目标分镜已有可用分镜图（含尾帧时长合规）。
+- **参考生视频**：正文非空、编排时长合法、单一发声归属、未标 `needs_replan`；正文 `@[名称]` 按首次出现顺序解析参考图（有资产图用资产图，无图回退原图），参考图数不得超过 `video.max_reference_images`。
+- 按[生成结果契约](../video-workflow/references/generation-results.md)汇报逐 ID 结果（`succeeded` / `failed` / `blocked` / `skipped`）与四条独立状态轴；`stale` 成片仍可用，付费重做由用户明确决定。
