@@ -6,7 +6,8 @@
     uv run python scripts/gate.py backend frontend     # 点名的域总是完整运行
     uv run python scripts/gate.py --list               # 触发路径与完整步骤
 
-全量 pytest / Vitest 步骤跨 worktree 排队。ARCREEL_GATE_LOCK 可覆盖机器锁路径。
+全量 pytest / Vitest 步骤跨 worktree 排队。ARCREEL_GATE_LOCK 可覆盖机器锁路径，
+ARCREEL_TESTMON_SEED_DIR 可覆盖增量测试种子缓存目录。
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import contextlib
 import fnmatch
 import hashlib
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -31,6 +33,10 @@ import portalocker
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCK_PATH = Path(os.environ.get("ARCREEL_GATE_LOCK") or Path.home() / ".cache" / "arcreel" / "gate.lock")
+TESTMON_SEED_DIR = Path(
+    os.environ.get("ARCREEL_TESTMON_SEED_DIR") or Path.home() / ".cache" / "arcreel" / "testmon-seeds"
+)
+TESTMON_SEED_KEEP = 2
 _PYTEST_NO_TESTS_COLLECTED = 5
 
 
@@ -41,6 +47,7 @@ class Step:
     heavy: bool = False
     junit_runner: Literal["pytest", "vitest"] | None = None
     testmon_sources: tuple[str, ...] = ()
+    publish_testmon_seed: bool = False
 
     def describe(self) -> str:
         command = " ".join(self.argv)
@@ -184,7 +191,15 @@ def _vcs(root: Path, *args: str) -> str:
         errors="surrogateescape",
         check=True,
     )
-    return completed.stdout
+    return completed.stdout or ""
+
+
+def resolve_merge_base(base: str, root: Path = ROOT) -> str | None:
+    try:
+        sha = _vcs(root, "merge-base", base, "HEAD").strip()
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    return sha or None
 
 
 def changed_paths(base: str, root: Path = ROOT) -> list[str]:
@@ -237,22 +252,22 @@ def _acquire_gate_lock() -> portalocker.Lock:
         return lock
 
 
-def _run(step: Step) -> int:
+def _run(step: Step, root: Path = ROOT) -> int:
     started = time.monotonic()
     print(f"\n$ {step.describe()}", flush=True)
-    env = {**os.environ, "TESTMON_DATAFILE": str(ROOT / ".testmondata")} if "--testmon" in step.argv else None
+    env = {**os.environ, "TESTMON_DATAFILE": str(root / ".testmondata")} if "--testmon" in step.argv else None
     code = subprocess.run(step.argv, cwd=step.cwd, env=env, check=False).returncode
     print(f"[gate] {'ok' if code == 0 else f'exit {code}'} in {time.monotonic() - started:.0f}s", flush=True)
     return code
 
 
-def _execute(step: Step) -> int:
+def _execute(step: Step, root: Path = ROOT) -> int:
     if not step.heavy:
-        return _run(step)
+        return _run(step, root)
     lock = _acquire_gate_lock()
     try:
-        _write_holder(lock.fh, f"pid {os.getpid()} · {ROOT} · {step.describe()}")
-        return _run(step)
+        _write_holder(lock.fh, f"pid {os.getpid()} · {root} · {step.describe()}")
+        return _run(step, root)
     finally:
         _write_holder(lock.fh, "")
         lock.release()
@@ -314,6 +329,7 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
                 replace(
                     suite,
                     argv=(*suite.argv, "--testmon", "--testmon-noselect", "--blocking-guard-expect-all-exemptions"),
+                    publish_testmon_seed=True,
                 )
             ]
         if sources:
@@ -373,7 +389,103 @@ def _testmon_covers_current_sources(sources: Iterable[str], root: Path = ROOT) -
     return True
 
 
-def _run_selected(step: Step) -> tuple[int, bool]:
+def _seed_path(seed_dir: Path, merge_base: str) -> Path | None:
+    if not merge_base or any(ch not in "0123456789abcdefABCDEF" for ch in merge_base):
+        return None
+    return seed_dir / f"{merge_base}.testmondata"
+
+
+def _snapshot_sqlite(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent)
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with (
+            contextlib.closing(sqlite3.connect(source)) as src_con,
+            contextlib.closing(sqlite3.connect(tmp_path)) as dst_con,
+        ):
+            src_con.backup(dst_con)
+        os.replace(tmp_path, destination)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
+
+
+def _copy_atomic(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent)
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        shutil.copyfile(source, tmp_path)
+        os.replace(tmp_path, destination)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
+
+
+def _prune_testmon_seeds(seed_dir: Path, *, keep: int = TESTMON_SEED_KEEP, preserve: Path | None = None) -> None:
+    if keep < 1 or not seed_dir.is_dir():
+        return
+    candidates: list[tuple[int, str, Path]] = []
+    for entry in seed_dir.glob("*.testmondata"):
+        if preserve is not None and entry == preserve:
+            continue
+        try:
+            mtime_ns = entry.stat().st_mtime_ns
+        except OSError:
+            continue
+        candidates.append((mtime_ns, entry.name, entry))
+    candidates.sort(reverse=True)
+    allowed_others = keep - 1 if preserve is not None else keep
+    for _, _, stale in candidates[allowed_others:]:
+        with contextlib.suppress(OSError):
+            stale.unlink()
+
+
+def _restore_testmon_seed(root: Path, merge_base: str | None, seed_dir: Path) -> bool:
+    if not merge_base:
+        return False
+    seed = _seed_path(seed_dir, merge_base)
+    if seed is None or not seed.is_file():
+        return False
+    target = root / ".testmondata"
+    try:
+        _copy_atomic(seed, target)
+    except OSError as error:
+        print(f"[gate] 继承增量测试种子失败，回退冷启动：{error}", flush=True)
+        return False
+    print(f"[gate] 已从共享缓存继承 {merge_base[:12]} 增量测试种子", flush=True)
+    return True
+
+
+def _publish_testmon_seed(
+    root: Path,
+    merge_base: str | None,
+    seed_dir: Path,
+    *,
+    keep: int = TESTMON_SEED_KEEP,
+) -> Path | None:
+    if not merge_base:
+        return None
+    source = root / ".testmondata"
+    seed = _seed_path(seed_dir, merge_base)
+    if seed is None or not source.is_file():
+        return None
+    try:
+        _snapshot_sqlite(source, seed)
+        _prune_testmon_seeds(seed_dir, keep=keep, preserve=seed)
+    except (sqlite3.Error, OSError) as error:
+        print(f"[gate] 发布增量测试种子失败：{error}", flush=True)
+        return None
+    print(f"[gate] 已发布 {merge_base[:12]} 增量测试种子到 {seed}", flush=True)
+    return seed
+
+
+def _run_selected(step: Step, root: Path = ROOT) -> tuple[int, bool]:
     """运行定向测试并返回 (退出码, 是否实际执行了至少一条用例)。"""
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory) / "selected.xml"
@@ -382,18 +494,36 @@ def _run_selected(step: Step) -> tuple[int, bool]:
             if step.junit_runner == "vitest"
             else (f"--junitxml={report}",)
         )
-        code = _execute(replace(step, argv=(*step.argv, *options)))
+        code = _execute(replace(step, argv=(*step.argv, *options)), root)
         if code:
             return code, False
         ran_tests = report.is_file() and ET.parse(report).find(".//testcase") is not None
         return 0, ran_tests
 
 
-def _run_quick_tests(name: str, paths: list[str], root: Path = ROOT) -> int:
-    for step in select_tests(name, paths, root):
+def _run_quick_tests(
+    name: str,
+    paths: list[str],
+    root: Path = ROOT,
+    *,
+    merge_base: str | None = None,
+    seed_dir: Path | None = None,
+) -> int:
+    effective_seed_dir = TESTMON_SEED_DIR if seed_dir is None else seed_dir
+    steps = select_tests(name, paths, root)
+    if (
+        name == "backend"
+        and any(step.publish_testmon_seed for step in steps)
+        and _restore_testmon_seed(root, merge_base, effective_seed_dir)
+    ):
+        steps = select_tests(name, paths, root)
+    for step in steps:
         if step.heavy:
-            return _execute(step)
-        code, ran_tests = _run_selected(step)
+            code = _execute(step, root)
+            if code == 0 and step.publish_testmon_seed:
+                _publish_testmon_seed(root, merge_base, effective_seed_dir)
+            return code
+        code, ran_tests = _run_selected(step, root)
         if code == 0 and ran_tests:
             continue
         if code == 0 and step.testmon_sources and _testmon_covers_current_sources(step.testmon_sources, root):
@@ -401,20 +531,28 @@ def _run_quick_tests(name: str, paths: list[str], root: Path = ROOT) -> int:
             continue
         if code in {0, _PYTEST_NO_TESTS_COLLECTED}:
             print(f"[gate] {name} 零命中，运行完整测试", flush=True)
-            return _execute(FULL_SUITES[name])
+            return _execute(FULL_SUITES[name], root)
         return code
     return 0
 
 
-def run_domains(domains: list[str], paths: list[str], complete: set[str], root: Path = ROOT) -> int:
+def run_domains(
+    domains: list[str],
+    paths: list[str],
+    complete: set[str],
+    root: Path = ROOT,
+    *,
+    merge_base: str | None = None,
+    seed_dir: Path | None = None,
+) -> int:
     started = time.monotonic()
     for name in domains:
         steps = DOMAINS[name]
         quick = name in FULL_SUITES and name not in complete
         for step in (step for step in steps if not (quick and step.heavy)):
-            if code := _execute(step):
+            if code := _execute(step, root):
                 return code
-        if quick and (code := _run_quick_tests(name, paths, root)):
+        if quick and (code := _run_quick_tests(name, paths, root, merge_base=merge_base, seed_dir=seed_dir)):
             return code
     print(f"[gate] {' '.join(domains)} 全部通过，用时 {time.monotonic() - started:.0f}s", flush=True)
     return 0
@@ -445,6 +583,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"未知的域：{', '.join(unknown)}；可选 {', '.join(DOMAINS)}")
     selected: set[str] = set(args.domains)
     paths: list[str] = []
+    merge_base: str | None = None
     if args.changed is None and not args.domains:
         args.changed = "origin/main"
     if args.changed is not None:
@@ -452,11 +591,12 @@ def main(argv: list[str] | None = None) -> int:
             paths = changed_paths(args.changed)
         except subprocess.CalledProcessError as error:
             parser.error(f"读取相对 {args.changed} 的改动失败：{error.stderr.strip()}")
+        merge_base = resolve_merge_base(args.changed)
         picked = select_domains(paths)
         print(f"[gate] 相对 {args.changed} 改动 {len(paths)} 个文件，命中域：{' '.join(picked)}", flush=True)
         selected.update(picked)
     domains = [name for name in DOMAINS if name in selected]
-    return run_domains(domains, paths, selected if args.full else set(args.domains))
+    return run_domains(domains, paths, selected if args.full else set(args.domains), merge_base=merge_base)
 
 
 if __name__ == "__main__":
