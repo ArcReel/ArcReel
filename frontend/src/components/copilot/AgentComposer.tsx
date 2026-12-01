@@ -26,6 +26,7 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import type { AgentSessionConfigPatch, ContentBlock, QueuedMessageWithdrawal } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentSessionConfigBar } from "./AgentSessionConfigBar";
+import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { turnImageAttachments, turnPlainText } from "./chat/utils";
 import { QueuedMessageTray } from "./QueuedMessageTray";
 import { SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
@@ -115,6 +116,7 @@ export function AgentComposer({
   const hasQueuedMessages = useAssistantStore((s) => s.queuedMessages.length > 0);
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
   const sessionConfig = useAssistantStore((s) => s.sessionConfig);
+  const contextUsage = useAssistantStore((s) => s.contextUsage);
   const switchingConfig = useAssistantStore((s) => s.switchingConfig);
   const credentialMissing = Boolean(sessionConfig?.credential_missing);
   const switchDisabled = disabled || running || hasQueuedMessages || switchingConfig;
@@ -363,6 +365,7 @@ export function AgentComposer({
                 onPickerOpenChange={setPickerOpen}
                 onSwitchConfig={onSwitchConfig}
               />
+              <ContextUsageIndicator contextUsage={contextUsage} />
               {sending ? (
                 <Button size="icon-sm" className="ml-auto shrink-0" disabled aria-label={t("send_message_pending")}>
                   <Loader2 aria-hidden className="animate-spin" />

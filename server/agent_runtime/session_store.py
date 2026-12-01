@@ -6,18 +6,33 @@ Wraps SessionRepository with a convenience class.
 
 from __future__ import annotations
 
+import logging
 from typing import cast
+
+from pydantic import ValidationError
 
 from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort
 from lib.db import safe_session_factory
 from lib.db.repositories.session_repo import SessionRepository
-from server.agent_runtime.models import SessionMeta, SessionStatus
+from server.agent_runtime.models import ContextUsageSnapshot, SessionMeta, SessionStatus
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_reasoning_effort(raw: object) -> ReasoningEffort | None:
     if isinstance(raw, str) and raw in REASONING_EFFORTS:
         return cast(ReasoningEffort, raw)
     return None
+
+
+def _parse_context_usage(raw: object) -> ContextUsageSnapshot | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        return ContextUsageSnapshot.model_validate_json(raw)
+    except (ValidationError, ValueError):
+        logger.warning("忽略无法解析的会话 context_usage_json 快照", exc_info=True)
+        return None
 
 
 def _dict_to_session(d: dict) -> SessionMeta:
@@ -33,6 +48,7 @@ def _dict_to_session(d: dict) -> SessionMeta:
         credential_id=d.get("credential_id"),
         model=d.get("model"),
         reasoning_effort=_parse_reasoning_effort(d.get("reasoning_effort")),
+        context_usage=_parse_context_usage(d.get("context_usage_json")),
         created_at=d["created_at"],
         updated_at=d["updated_at"],
     )
@@ -110,6 +126,7 @@ class SessionMetaStore:
         model: str | None,
         reasoning_effort: ReasoningEffort | None,
         only_if_uninitialized: bool = False,
+        clear_context_usage: bool = False,
     ) -> bool:
 
         async with self._session_factory() as session:
@@ -120,7 +137,18 @@ class SessionMetaStore:
                 model=model,
                 reasoning_effort=reasoning_effort,
                 only_if_uninitialized=only_if_uninitialized,
+                clear_context_usage=clear_context_usage,
             )
+
+    async def update_context_usage(
+        self,
+        session_id: str,
+        snapshot: ContextUsageSnapshot | None,
+    ) -> bool:
+        payload = snapshot.model_dump_json() if snapshot is not None else None
+        async with self._session_factory() as session:
+            repo = SessionRepository(session)
+            return await repo.update_context_usage(session_id, payload)
 
     async def mark_superseded(self, session_id: str, superseded_by: str) -> bool:
 

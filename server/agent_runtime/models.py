@@ -9,6 +9,24 @@ from pydantic import BaseModel, Field
 from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort
 
 SessionStatus = Literal["idle", "running", "completed", "error", "interrupted", "closed"]
+ContextUsageSource = Literal["sdk_context_usage", "main_turn_fallback"]
+
+
+class ContextUsageSnapshot(BaseModel):
+    """单一原子口径采集的会话上下文窗口用量快照。
+
+    - ``sdk_context_usage``：会话空闲时整组取自 SDK ``get_context_usage()``。
+    - ``main_turn_fallback``：运行中或 SDK 无返回时整组取自最近一次主对话 API 调用输入
+      与同一模型上下文窗口（SDK ``contextWindow`` 优先，兜底目录条目 ``context_length``）。
+      上限未知时 ``max_tokens`` 与 ``percentage`` 均为 ``None``，绝不伪造默认窗口。
+    """
+
+    source: ContextUsageSource
+    model: str | None = None
+    used_tokens: int = Field(ge=0)
+    max_tokens: int | None = Field(default=None, gt=0)
+    percentage: float | None = Field(default=None, ge=0.0, le=100.0)
+    updated_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,5 +134,7 @@ class SessionMeta(BaseModel):
     """当前模型允许选择的显式推理强度档位；未知模型返回全部 6 档，明确不支持时为空。"""
     hide_reasoning_effort: bool = False
     """已知模型明确不支持显式推理强度（空集合）时为真，对话栏隐藏选择器。"""
+    context_usage: ContextUsageSnapshot | None = None
+    """会话最近一次采集并持久化的上下文窗口用量快照；未采集或切换/重置/分叉后为空。"""
     created_at: datetime
     updated_at: datetime

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type {
   AgentSessionConfig,
   ContentBlock,
+  ContextUsageSnapshot,
   DraftDeltaPayload,
   DraftState,
   FailureObservation,
@@ -54,6 +55,7 @@ interface AssistantState {
   sessionStatus: SessionStatus | null;
   sessionStatusDetail: string | null;
   sessionConfig: AgentSessionConfig | null;
+  contextUsage: ContextUsageSnapshot | null;
   switchingConfig: boolean;
 
   pendingQuestion: PendingQuestion | null;
@@ -96,6 +98,7 @@ interface AssistantState {
   setSessionStatus: (status: SessionStatus | null) => void;
   setSessionStatusDetail: (detail: string | null) => void;
   setSessionConfig: (config: AgentSessionConfig | null) => void;
+  setContextUsage: (usage: ContextUsageSnapshot | null) => void;
   setSwitchingConfig: (switching: boolean) => void;
   updateSessionMeta: (session: SessionMeta) => void;
   setPendingQuestion: (question: PendingQuestion | null) => void;
@@ -161,6 +164,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     sessionStatus: null,
     sessionStatusDetail: null,
     sessionConfig: null,
+    contextUsage: null,
     switchingConfig: false,
     pendingQuestion: null,
     answeringQuestion: false,
@@ -250,6 +254,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
         startupFailureOrigin: null,
         interrupting: false,
         editingTurnUuid: null,
+        contextUsage: null,
       });
     },
 
@@ -291,6 +296,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     setSessionStatus: (status) => set({ sessionStatus: status }),
     setSessionStatusDetail: (detail) => set({ sessionStatusDetail: detail }),
     setSessionConfig: (config) => set({ sessionConfig: config }),
+    setContextUsage: (usage) => set({ contextUsage: usage }),
     setSwitchingConfig: (switching) => set({ switchingConfig: switching }),
     updateSessionMeta: (session) =>
       set((s) => ({
