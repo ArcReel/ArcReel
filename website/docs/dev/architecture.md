@@ -70,16 +70,17 @@ flowchart TB
 
 ## Agent Runtime {#agent-runtime}
 
-内嵌 Agent 由 `server/agent_runtime/` 封装 Claude Agent SDK。主 Agent 负责和创作者交互，并通过工作流 Skill、子智能体和工具推进项目。
+内嵌 Agent 由 `server/agent_runtime/` 封装 Claude Agent SDK，并与远程 MCP 共同遵循四层 Harness 分工（[ADR 0134](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md)）：
 
 | 职责 | 入口 |
 | --- | --- |
-| 选择下一步、协调操作、等待确认 | `agent_runtime_profile/.claude/skills/` 中的工作流 Skill 根据当前项目状态推进流程。 |
-| 审阅图片与视频素材（只读隔离） | `agent_runtime_profile/.claude/agents/` 中的只读视觉评审子智能体（`review-images`、`review-footage`）受代码级工具白名单保护，接收审阅任务并返回文字报告。 |
-| 读写项目、提交任务与导出 | `server/agent_toolset/` 统一声明工具契约，内嵌 Agent 与远程 MCP 均从同一份声明注册工具。 [ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md) |
+| 读写项目、提交任务、版本恢复与导出 | `server/agent_toolset/` 统一声明工具契约与自解释错误，内嵌 Agent 与远程 MCP 从同一份声明注册工具。 [ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md) |
+| 权威项目状态、准入与宿主无关下一步 | `get_workflow_plan`（`lib/workflow/`）产出结构化步骤、准入与 `next_action`，不硬编码宿主专属子智能体。 |
+| 创作方法、编排配方与视觉审阅 rubric | `agent_runtime_profile/.claude/skills/` 统一维护单源共享技能（含统一 `video-workflow/SKILL.md` 及各专项技能与审阅参考），并经工作流镜像至公开 `ArcReel/skills` 供外部 Agent 复用。 |
+| 审阅图片与视频素材（只读隔离） | `agent_runtime_profile/.claude/agents/` 仅保留 `review-images` 与 `review-footage` 两个极薄只读视觉评审子智能体，受代码级工具白名单保护并将图像/联系表隔离在子上下文内。 |
 | 串行处理会话操作 | `server/agent_runtime/session_actor.py` 独占会话的 SDK client，通过命令队列串行处理对话、打断与断开操作。 [ADR 0028](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0028-session-actor-single-task-serialization.md) |
 
-`agent_runtime_profile/` 统一管理创作 Agent 的 Skill、子智能体以及各创作类型的 `CLAUDE.*.md`。`lib/agent/profile_manifest.py` 负责将这些配置物化到具体项目中，并识别项目侧的自定义修改。若要调整随版本交付的默认创作行为，请直接从配置源修改。
+`agent_runtime_profile/` 统一管理共享 Skill、只读评审子智能体以及极薄的内嵌宿主壳 `CLAUDE.*.md`（涵盖本地路径/沙箱约定与主 Agent 上下文管理分工）。`lib/agent/profile_manifest.py` 按 [ADR 0128](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0128-project-agent-profile-three-way-sync.md) 将配置三方同步到具体项目中并保留项目侧定制。若要调整随版本交付的默认创作行为，请直接从配置源修改。
 
 ## 项目数据与素材 {#project-and-asset-model}
 

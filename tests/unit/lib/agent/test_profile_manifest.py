@@ -433,7 +433,7 @@ def test_repo_profile_resolves_for_every_content_mode() -> None:
     for mode in sorted(VALID_CONTENT_MODES):
         mapping = resolve_profile_files_for_mode(repo_profile, mode)
         assert mapping["CLAUDE.md"] == f"CLAUDE.{mode}.md"
-        assert mapping[".claude/skills/video-workflow/SKILL.md"] == f".claude/skills/video-workflow/SKILL.{mode}.md"
+        assert mapping[".claude/skills/video-workflow/SKILL.md"] == ".claude/skills/video-workflow/SKILL.md"
 
 
 def test_sync_ad_project_writes_ad_variant(tmp_path: Path) -> None:

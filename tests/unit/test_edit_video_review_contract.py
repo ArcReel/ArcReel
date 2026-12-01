@@ -19,7 +19,7 @@ from server.media_tools.videos import GenerateVideosRequest
 REPO = Path(__file__).resolve().parents[2]
 SKILL = REPO / "agent_runtime_profile/.claude/skills/edit-video/SKILL.md"
 REVIEWER = REPO / "agent_runtime_profile/.claude/agents/review-footage.md"
-FOOTAGE_REVIEW_REFERENCE = REPO / "agent_runtime_profile/.claude/references/footage-review.md"
+FOOTAGE_REVIEW_REFERENCE = REPO / "agent_runtime_profile/.claude/skills/edit-video/references/footage-review.md"
 APP_LINK = REPO / "frontend/src/utils/app-link.ts"
 
 _LINK_TEMPLATE = re.compile(r"`(/app/projects/\{项目名\}/episodes/[^`]+)`")
@@ -47,7 +47,7 @@ def test_review_footage_definition_grants_exactly_the_tools_the_access_policy_al
 
     assert meta["name"] in AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS
     assert tools == AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS[str(meta["name"])]
-    assert ".claude/references/footage-review.md" in REVIEWER.read_text(encoding="utf-8")
+    assert ".claude/skills/edit-video/references/footage-review.md" in REVIEWER.read_text(encoding="utf-8")
     assert FOOTAGE_REVIEW_REFERENCE.is_file()
 
 

@@ -29,8 +29,8 @@ RESTORE_RESOURCE_VERSION = ToolDeclaration(
     name="restore_resource_version",
     description=(
         "将版本化资源的 current 切换到指定历史版本号（与 Web 版本还原同一服务，同步维护产物清单与派生状态，"
-        "不收费、不重生成；缺少完整还原依据或有在途冲突时返回对应错误码）。"
-        "支持 video、character / scene / prop / product、character_derivative、storyboard、grid 与 narration_audio。"
+        "不收费、不重生成；缺少完整还原依据的生成版本返回 request_invalid，有在途冲突时返回对应错误码）。"
+        "支持 video（含支持切回手动上传的视频版本）、character / scene / prop / product、character_derivative、storyboard、grid 与 narration_audio。"
     ),
     request_model=RestoreResourceVersionRequest,
     migration=BLOCKED,

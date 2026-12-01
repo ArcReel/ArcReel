@@ -28,14 +28,11 @@ from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 REPO = Path(__file__).resolve().parents[4]
 PROFILE = REPO / "agent_runtime_profile"
 SKILL_DIR = PROFILE / ".claude" / "skills" / "video-workflow"
-REFERENCES = PROFILE / ".claude" / "references"
+WORKFLOW_SKILL = SKILL_DIR / "SKILL.md"
+REFERENCES = SKILL_DIR / "references"
 WORKFLOW_PLAN_REFERENCE = REFERENCES / "workflow-plan.md"
 GENERATION_RESULTS_REFERENCE = REFERENCES / "generation-results.md"
 VIDEO_SKILL = PROFILE / ".claude" / "skills" / "generate-video" / "SKILL.md"
-DISTRIBUTED_VIDEO_WORKFLOW = REPO / "skills" / "video-workflow" / "SKILL.md"
-
-WORKFLOW_VARIANTS = ("SKILL.narration.md", "SKILL.drama.md", "SKILL.ad.md")
-EPISODIC_VARIANTS = ("SKILL.narration.md", "SKILL.drama.md")
 
 CONTROLLED_ACTIONS = tuple(action.value for action in WorkflowActionType)
 
@@ -54,17 +51,16 @@ RETIRED_NARRATED_VIDEO_CODES = (
 )
 
 
-def _skill(filename: str) -> str:
-    return (SKILL_DIR / filename).read_text(encoding="utf-8")
+def _workflow_skill() -> str:
+    return WORKFLOW_SKILL.read_text(encoding="utf-8")
 
 
 def _reference(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
-def test_variants_route_through_the_registered_plan_tool(filename: str) -> None:
-    content = _skill(filename)
+def test_workflow_skill_routes_through_the_registered_plan_tool() -> None:
+    content = _workflow_skill()
 
     assert "get_workflow_plan" in ARCREEL_MCP_TOOL_IDS
     assert "mcp__arcreel__get_workflow_plan" in content
@@ -118,7 +114,13 @@ def test_plan_reference_names_only_registered_mcp_tools() -> None:
     content = _reference(WORKFLOW_PLAN_REFERENCE)
 
     assert "mcp__arcreel__get_workflow_plan" in content
-    for tool_id in ("plan_episodes", "reset_episode_planning", "patch_episode_script"):
+    for tool_id in (
+        "plan_episodes",
+        "reset_episode_planning",
+        "patch_episode_script",
+        "manage_episode",
+        "retry_task_download",
+    ):
         assert tool_id in ARCREEL_MCP_TOOL_IDS
         assert f"mcp__arcreel__{tool_id}" in content
 
@@ -164,7 +166,7 @@ def test_generate_video_waits_on_the_durable_batch_without_forcing_completed_tar
 
 
 def test_preexisting_tasks_use_bounded_plan_polling() -> None:
-    content = _reference(DISTRIBUTED_VIDEO_WORKFLOW)
+    content = _workflow_skill()
 
     assert "wait_for_task" in content
     assert "max_poll_attempts" in content
@@ -190,9 +192,8 @@ def test_plan_reference_covers_every_admission_decision() -> None:
     assert GenerationProblemCode.BATCH_ADMISSION_WITHHELD.value in content
 
 
-@pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
-def test_variants_name_the_admitted_decision(filename: str) -> None:
-    assert BatchAdmissionDecision.ADMITTED.value in _skill(filename)
+def test_workflow_skill_names_the_admitted_decision() -> None:
+    assert BatchAdmissionDecision.ADMITTED.value in _workflow_skill()
 
 
 def test_video_skill_names_the_duration_confirmation_code() -> None:
@@ -206,17 +207,15 @@ def test_generation_results_reference_covers_every_item_state() -> None:
         assert state.value in content
 
 
-@pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
-def test_variants_name_the_per_id_outcome_states(filename: str) -> None:
-    content = _skill(filename)
+def test_workflow_skill_names_the_per_id_outcome_states() -> None:
+    content = _workflow_skill()
 
     for state in (GenerationItemState.SUCCEEDED, GenerationItemState.FAILED, GenerationItemState.BLOCKED):
         assert state.value in content
 
 
-@pytest.mark.parametrize("filename", EPISODIC_VARIANTS)
-def test_episodic_variants_name_the_registered_recovery_tools(filename: str) -> None:
-    content = _skill(filename)
+def test_workflow_skill_names_the_registered_recovery_tools() -> None:
+    content = _workflow_skill()
 
     for tool_id in (
         "generate_videos",
@@ -229,17 +228,8 @@ def test_episodic_variants_name_the_registered_recovery_tools(filename: str) -> 
         assert f"mcp__arcreel__{tool_id}" in content
 
 
-def test_ad_variant_names_the_registered_video_tools() -> None:
-    content = _skill("SKILL.ad.md")
-
-    for tool_id in ("generate_videos",):
-        assert tool_id in ARCREEL_MCP_TOOL_IDS
-        assert f"mcp__arcreel__{tool_id}" in content
-
-
-@pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
-def test_workflow_variants_force_explicit_video_targets(filename: str) -> None:
-    content = _skill(filename)
+def test_workflow_skill_forces_explicit_video_targets() -> None:
+    content = _workflow_skill()
     selected = content.index('"scope": "selected", "ids": requested_ids')
 
     assert '"force": true' in content[selected : selected + 180]
@@ -262,23 +252,25 @@ def test_profile_has_no_retired_video_tools_or_batch_resume_guidance() -> None:
 
 
 @pytest.mark.parametrize("mode", sorted(VALID_CONTENT_MODES))
-def test_every_content_mode_materializes_the_video_workflow_skill(mode: str) -> None:
+def test_every_content_mode_materializes_the_unified_video_workflow_skill(mode: str) -> None:
     mapping = resolve_profile_files_for_mode(PROFILE, mode)
 
-    assert mapping[".claude/skills/video-workflow/SKILL.md"] == f".claude/skills/video-workflow/SKILL.{mode}.md"
-    assert mapping[".claude/references/workflow-plan.md"] == ".claude/references/workflow-plan.md"
+    assert mapping[".claude/skills/video-workflow/SKILL.md"] == ".claude/skills/video-workflow/SKILL.md"
+    assert (
+        mapping[".claude/skills/video-workflow/references/workflow-plan.md"]
+        == ".claude/skills/video-workflow/references/workflow-plan.md"
+    )
     assert mapping["CLAUDE.md"] == f"CLAUDE.{mode}.md"
     assert not any(logical.startswith(".claude/skills/manga-workflow/") for logical in mapping)
 
 
-@pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
-def test_asset_sheet_step_generates_by_episode_id(filename: str) -> None:
+def test_asset_sheet_step_generates_by_episode_id() -> None:
     """「本集引用的资产」由服务端按集算：工作流只按 episode_id 调一次，不在提示词里拼名单。"""
 
-    content = _skill(filename)
+    content = _workflow_skill()
     calls = re.findall(r"mcp__arcreel__generate_assets\((\{[^}]*\})\)", content)
 
-    assert calls, f"{filename} 没有 generate_assets 调用模板，断言失去意义"
+    assert calls, "video-workflow SKILL.md 没有 generate_assets 调用模板，断言失去意义"
     for call in calls:
         assert '"episode_id"' in call
         assert '"names"' not in call
