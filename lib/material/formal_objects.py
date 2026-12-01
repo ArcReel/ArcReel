@@ -39,7 +39,7 @@ from collections.abc import AsyncGenerator, Callable, Collection, Generator, Ite
 from contextlib import AbstractContextManager, ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from sqlalchemy import exists, func, or_, select
@@ -51,6 +51,7 @@ from lib.db.models.object_storage import FormalObject, FormalObjectRef, ObjectSt
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.infra.api_errors import BadGatewayError, ConflictError
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async, run_sync_transaction
+from lib.infra.content_digest import sha256_file
 from lib.material.storage import (
     CONTENT_VERSION_ID,
     STORAGE,
@@ -58,6 +59,7 @@ from lib.material.storage import (
     LocalMaterialStorage,
     ObjectLocator,
     PersistedContent,
+    normalize_media_extension,
     use_new_content_storage,
 )
 from lib.object_storage.client import IMAGE_CONTENT_TYPES, ObjectStorageClient, ObjectStorageError
@@ -91,7 +93,6 @@ def is_external_fetch_holder_expr(column: Any) -> Any:
 
 _RETRY_BASE = timedelta(minutes=5)
 _RETRY_CAP = timedelta(hours=6)
-_IMAGE_EXTENSION = ".png"
 
 
 class RemoteSaveFailedError(BadGatewayError):
@@ -135,14 +136,23 @@ def project_is_retiring(project_path: Path) -> bool:
 
 
 def formal_object_key(digest: str, suffix: str) -> str:
-    """正式素材对象的 key：按内容摘要命名，不带项目或资源名。"""
-    return f"{FORMAL_PREFIX}sha256/{digest[:2]}/{digest}{suffix.lower()}"
+    """正式素材对象的 key：按内容摘要与规范化扩展名命名，不带项目或资源名。"""
+    normalized_ext = normalize_media_extension(suffix)
+    return f"{FORMAL_PREFIX}sha256/{digest[:2]}/{digest}{normalized_ext}"
+
+
+def stores_extension_remotely(extension: str) -> bool:
+    """该扩展名对应的媒体是否随全局设置保存到对象存储（仅图片格式）。"""
+    try:
+        return normalize_media_extension(extension) in IMAGE_CONTENT_TYPES
+    except ValueError:
+        return False
 
 
 def stores_remotely(resource_type: str) -> bool:
     """该资源类型的新内容版本是否随全局设置保存到对象存储（只有图片）。"""
     try:
-        return resource_extension(resource_type) == _IMAGE_EXTENSION
+        return stores_extension_remotely(resource_extension(resource_type))
     except ValueError:
         return False
 
@@ -269,28 +279,45 @@ class ObjectContentStorage:
         self.track(project_path)
         return PersistedContent(digest, self.store(Path(project_path) / slot.path, digest))
 
+    def persist_unversioned(
+        self,
+        project_path: Path,
+        source: Path,
+        target_rel: str,
+        *,
+        extension: str | None = None,
+    ) -> PersistedContent:
+        normalized_ext = normalize_media_extension(extension or PurePosixPath(target_rel).suffix)
+        if stores_extension_remotely(normalized_ext) and project_is_retiring(project_path):
+            raise ProjectRetiringError()
+        digest = sha256_file(source)
+        if not stores_extension_remotely(normalized_ext):
+            return PersistedContent(digest)
+        self.track(project_path)
+        return PersistedContent(digest, self.store(source, digest, extension=normalized_ext))
+
     def track(self, project_path: Path) -> None:
-        """结算时按 ``project_path`` 的版本历史判断这次提交的对象是否被引用；路径届时不存在时跳过。"""
+        """结算时按 ``project_path`` 的版本历史与媒体存储定位表判断这次提交的对象是否被引用；路径届时不存在时跳过。"""
         self._project_paths.add(Path(project_path))
 
-    def store(self, work_file: Path, digest: str) -> ObjectLocator:
+    def store(self, work_file: Path, digest: str, *, extension: str | None = None) -> ObjectLocator:
         """把本地已有、摘要为 ``digest`` 的图片保存为正式对象，确认后返回持久定位。
 
-        不登记项目：调用方写好引用它的版本记录后，经 :meth:`track` 指明结算读取的项目。
+        不登记项目：调用方写好引用它的版本记录或媒体定位记录后，经 :meth:`track` 指明结算读取的项目。
         归档导入用它把暂存目录里的图片保存到目标实例，再安装到项目目录。
         """
         data = work_file.read_bytes()
         if hashlib.sha256(data).hexdigest() != digest:
             raise RemoteSaveFailedError("content_changed")
-        suffix = work_file.suffix
-        key = formal_object_key(digest, suffix)
+        normalized_ext = normalize_media_extension(extension or work_file.suffix)
+        key = formal_object_key(digest, normalized_ext)
         needs_upload = self.bridge.run(self._begin(key, digest, len(data)))
         client = self.connection.client
         try:
             if not needs_upload and not _present(client, key, len(data)):
                 needs_upload = True
             if needs_upload:
-                client.put_bytes_sync(key, data, content_type=IMAGE_CONTENT_TYPES.get(suffix.lower()))
+                client.put_bytes_sync(key, data, content_type=IMAGE_CONTENT_TYPES.get(normalized_ext))
                 if not _present(client, key, len(data)):
                     raise RemoteSaveFailedError("not_confirmed")
         except ObjectStorageError as exc:
@@ -428,6 +455,7 @@ async def _settle_attempt(
                 if data is None:
                     continue
                 _add_active_rows(uses, data)
+                _add_media_locator_uses(project_path, uses)
                 _trash_uses(project_path, uses)
             return bridge.run(_resolve_pending(session_factory, attempt_id, uses))
 
@@ -667,6 +695,19 @@ def _add_active_rows(uses: _Uses, rows) -> None:
         _add_use(uses, record, REF_ACTIVE)
 
 
+def _add_media_locator_uses(project_path: Path, uses: _Uses) -> None:
+    from lib.artifacts.sqlite_history import SQLiteHistory
+
+    store = SQLiteHistory(project_path)
+    if not store.is_enabled():
+        return
+    for locator in store.list_media_locators(remote_only=True):
+        if locator.stored is not None:
+            uses.setdefault((locator.stored.connection_id, locator.stored.bucket, locator.stored.key), set()).add(
+                (locator.content_id, REF_ACTIVE)
+            )
+
+
 def _add_uses(uses: _Uses, data: object, state: str) -> None:
     for _resource_type, _resource_id, record in iter_version_records(data):
         _add_use(uses, record, state)
@@ -687,9 +728,17 @@ def _trash_uses(project_path: Path, uses: _Uses) -> None:
     结构快照收的是删除前整份版本历史，其中也有删除后仍留在项目里的版本；多算只会让对象多保留到记录清除，
     不会少算。快照读不出时抛错，调用方放弃这次重算，不据此撤下引用。
     """
+    from lib.material.storage import MediaLocator
     from lib.project import project_trash
 
     for record in project_trash.list_records(project_path):
+        for raw_locator in record.media_locators:
+            media_locator = MediaLocator.from_record(raw_locator)
+            if media_locator is not None and media_locator.stored is not None:
+                uses.setdefault(
+                    (media_locator.stored.connection_id, media_locator.stored.bucket, media_locator.stored.key),
+                    set(),
+                ).add((media_locator.content_id, REF_TRASHED))
         if record.object.get("kind") == project_trash.SCRIPT_OVERWRITE_KIND and _VERSIONS_FILE in record.files:
             with project_trash.open_record_file(project_path, record.id, _VERSIONS_FILE)[0] as handle:
                 _add_uses(uses, json.load(handle), REF_TRASHED)
@@ -779,6 +828,7 @@ async def reconcile_project_references(
         with project_metadata_lock(project_path), VersionManager(project_path).locked_rows(remote_only=True) as data:
             uses: _Uses = {}
             _add_active_rows(uses, data)
+            _add_media_locator_uses(project_path, uses)
             _trash_uses(project_path, uses)
             return bridge.run(_replace_holder_uses(session_factory, project_name, uses, _HELD_STATES))
 
@@ -809,6 +859,7 @@ async def retiring_project_references(
                 return
             uses: _Uses = {}
             _add_active_rows(uses, data)
+            _add_media_locator_uses(project_path, uses)
             try:
                 _trash_uses(project_path, uses)
             except Exception:
@@ -1161,6 +1212,7 @@ __all__ = [
     "same_connection",
     "set_new_content_target",
     "stored_object_keys",
+    "stores_extension_remotely",
     "stores_remotely",
     "sweep_formal_objects",
 ]

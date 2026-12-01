@@ -1311,13 +1311,14 @@ def _resolve_frozen_source_sync(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> FrozenImageSource:
     from lib.backends.input_limits import reference_image_source_path
+    from lib.material.storage import normalize_media_extension
     from lib.material.work_files import find_remote_work_file
 
     direct = find_remote_work_file(path)
     if direct is not None:
         _project_path, work_file = direct
-        ext = Path(work_file.path).suffix.lower()
-        file_ext = ext if ext in IMAGE_CONTENT_TYPES else ".png"
+        ext = work_file.extension or Path(work_file.path).suffix.lower()
+        file_ext = normalize_media_extension(ext) if ext in IMAGE_CONTENT_TYPES else ".png"
         return FrozenImageSource(
             content_digest=work_file.digest,
             file_ext=file_ext,
@@ -1334,8 +1335,8 @@ def _resolve_frozen_source_sync(
         if remote is not None:
             _project_path, work_file = remote
             if hmac.compare_digest(work_file.digest, frozen_digest):
-                ext = Path(work_file.path).suffix.lower()
-                file_ext = ext if ext in IMAGE_CONTENT_TYPES else ".png"
+                ext = work_file.extension or Path(work_file.path).suffix.lower()
+                file_ext = normalize_media_extension(ext) if ext in IMAGE_CONTENT_TYPES else ".png"
                 return FrozenImageSource(
                     content_digest=frozen_digest,
                     file_ext=file_ext,

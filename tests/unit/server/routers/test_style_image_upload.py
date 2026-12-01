@@ -52,6 +52,7 @@ async def test_superseded_style_analysis_cannot_replace_newer_upload(monkeypatch
             resume[0].set()
             await asyncio.gather(first, return_exceptions=True)
             assert "style_image" not in manager.load_project("demo")
+            assert not (directory / "versions" / "history.sqlite3").exists()
         else:
             resume[1].set()
             await second

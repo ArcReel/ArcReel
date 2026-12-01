@@ -177,6 +177,11 @@ class ProjectJournal:
             db.execute("DELETE FROM undo_file")
             db.execute("DELETE FROM undo_resource")
             db.execute("DELETE FROM undo_version")
+            if (
+                db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='undo_media_locator'").fetchone()
+                is not None
+            ):
+                db.execute("DELETE FROM undo_media_locator")
         if self.stage.is_dir():
             for candidate in self.stage.iterdir():
                 candidate.unlink()  # hard-delete: temp -- retired before-image
@@ -213,10 +218,16 @@ def project_operation(root: Path) -> Generator[None]:
         raise ValueError("unexpected history journal symlink")
     if journal.stage.is_dir():
         with journal.connection() as db:
-            pending = db.execute(
+            has_media_undo = (
+                db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='undo_media_locator'").fetchone()
+                is not None
+            )
+            pending_sql = (
                 "SELECT EXISTS(SELECT 1 FROM undo_file) OR EXISTS(SELECT 1 FROM undo_resource) "
                 "OR EXISTS(SELECT 1 FROM undo_version)"
-            ).fetchone()[0]
+                + (" OR EXISTS(SELECT 1 FROM undo_media_locator)" if has_media_undo else "")
+            )
+            pending = db.execute(pending_sql).fetchone()[0]
         journal.settle(bool(pending))
     projects[journal.root] = journal
     try:

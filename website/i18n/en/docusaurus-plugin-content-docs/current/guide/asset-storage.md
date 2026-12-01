@@ -110,10 +110,10 @@ The connection's Access Key needs bucket-level list/probe permission (such as `s
 
 **What the setting affects**
 
-- The setting applies only to image versions saved from now on: generated and inpainted images, grid images and the storyboard images split from them, manually uploaded asset images, storyboard images, derivatives and grid images, images selected from an asset library, imported project ZIPs, and images saved to the global asset library or applied to a project.
+- The setting applies only to images saved from now on: versioned images (generated and inpainted images, grid images and the storyboard images split from them, manually uploaded asset images, storyboard images, derivatives and grid images, and images selected from an asset library), unversioned project images (storyboard end frames, character original images, multi-format product original images, and the project's style reference image), imported project ZIPs, and images saved to the global asset library or applied to a project.
 - Existing images and earlier versions are not moved and are still read from where they are. Switching back to an earlier version or restoring from the trash keeps that version's original location and does not count as saving a new image.
 - Switching back to **Local** affects only images saved afterwards; images already in the bucket are still read as usual. A project can contain local and remote images at the same time.
-- The following images have no version history and are always saved locally: storyboard end frames, character and product original images, and the project's style reference image. Video and audio are also always saved locally.
+- All newly saved project images follow this setting (scenes and props do not have original image fields, though their asset images follow this setting). Video, audio, rendered outputs, project structure data, and databases are still always saved locally.
 
 **Relay copies and image objects**
 
@@ -122,7 +122,7 @@ Each prefix in the bucket identifies a different kind of object with its own cle
 | Prefix | Content | Cleanup |
 | --- | --- | --- |
 | `arcreel-relay/` | Relay copies for asset library uploads and model image URL inputs | Deleted in the background once the task reaches a definite outcome or the download URL expires; see [Upload Images to an Asset Library](#upload-to-asset-library) |
-| `arcreel-materials/` | Images saved to object storage, named by content, so identical images are stored once | Kept as long as version history, the trash, a deleted project, the global asset library, another project, or an upload in progress still uses them; deleted by ArcReel once nothing uses them (for example, after permanently deleting from the trash) |
+| `arcreel-materials/` | Images saved to object storage, named by content, so identical images are stored once | Kept as long as version history, unversioned image locators, the trash, a deleted project, the global asset library, another project, or an external image lease still uses them; deleted by ArcReel once nothing uses them (for example, after permanently deleting from the trash or clearing an original/style reference image) |
 
 Do not delete or overwrite objects under `arcreel-materials/` in the object storage console; otherwise the corresponding images can no longer be previewed, generated from, or exported. Relay cleanup never touches these objects. Dedicate `arcreel-materials/` and `arcreel-relay/` to a single ArcReel instance and do not share the same bucket and managed prefixes across multiple instances.
 
@@ -136,8 +136,8 @@ Each remote image has a local cache copy that preview, generation, and image pro
 
 **Backup and migration**
 
-- The content of remote images lives only in the bucket, so a backup of the ArcReel data directory does not include it. Keep the bucket as well once you enable remote storage. ArcReel deletes image objects that are no longer used; to be able to restore an older backup, also back up the objects under `arcreel-materials/` in the bucket, or enable versioning on the bucket. See [Backup and Restore](../ops/deployment.md#backup-and-restore).
-- To move to another ArcReel instance, export a project ZIP. Before exporting, ArcReel fetches remote images whose cache has been cleaned up, so the ZIP contains the actual image content and no bucket name or access keys. The other instance saves these images again according to its own **Save new images to** setting.
+- The content of remote images lives only in the bucket, so a backup of the ArcReel data directory does not include it; meanwhile, video, audio, project structure data, and databases remain on local disk. A complete backup must therefore include both the ArcReel data directory and the objects under `arcreel-materials/` in the bucket (or enable versioning on the bucket). See [Backup and Restore](../ops/deployment.md#backup-and-restore).
+- To move to another ArcReel instance, export a project ZIP. Before exporting, ArcReel fetches remote images whose cache has been cleaned up (including versioned images as well as storyboard end frames, character/product original images, and style reference images), so the ZIP contains the actual image content and no bucket name or access keys. The other instance saves these images again according to its own **Save new images to** setting.
 
 **Changing or deleting the connection**
 

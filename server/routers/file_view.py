@@ -74,14 +74,14 @@ async def read_file_view_content(project_name: str, path: str = Query(...), down
     project_dir = await asyncio.to_thread(_project_dir, project_name)
 
     def _sync() -> tuple[BinaryIO, int, str]:
-        try:
-            handle, info = open_project_file(project_dir, path)
-        except (FileNotFoundError, NotADirectoryError) as exc:
-            raise NotFoundError("file_not_found", path=path) from exc
+        handle, info = open_project_file(project_dir, path)
         return handle, info.st_size, content_media_type(name)
 
-    async with local_file(project_dir, path):
-        handle, size, media_type = await asyncio.to_thread(_sync)
+    try:
+        async with local_file(project_dir, path):
+            handle, size, media_type = await asyncio.to_thread(_sync)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise NotFoundError("file_not_found", path=path) from exc
     return stream_file(handle, size, name, media_type, download=download)
 
 

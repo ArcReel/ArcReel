@@ -11,8 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from lib.artifacts.formal_write import formal_write_transaction
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
 from lib.infra.path_safety import try_safe_join
+from lib.material.project_media import get_unversioned_media_locator
+from lib.material.storage import MediaLocator
 from lib.project import project_trash
 from lib.project.project_trash import SCRIPT_ENTRY_KIND, SCRIPT_OVERWRITE_KIND
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE, resource_relative_path
@@ -58,6 +61,18 @@ def _existing_project_files(project_dir: Path, candidates: Iterable[str]) -> lis
     ]
 
 
+def entry_media_locators(project_dir: Path, entry_id: str) -> list[MediaLocator]:
+    """``project_dir`` 中属于这个条目的无版本媒体存储定位（如分镜尾帧）。"""
+    found: list[MediaLocator] = []
+    for rel in entry_media_paths(entry_id):
+        if try_safe_join(project_dir, rel) is None:
+            continue
+        locator = get_unversioned_media_locator(project_dir, rel)
+        if locator is not None:
+            found.append(locator)
+    return found
+
+
 def entry_files(project_dir: Path, episode: int, entry_id: str) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """``project_dir`` 里属于这个条目的普通文件与版本记录；删除时取当前项目，恢复时取迁移后的临时项目。
 
@@ -85,6 +100,7 @@ def archive_script_overwrite(
     resources = [(kind, uid) for uid in removed_ids for kind in ENTRY_MEDIA_RESOURCE_TYPES]
     with formal_write_transaction(versions.versions_file):
         history = versions.resource_records(resources)
+        media_locators = [locator for uid in removed_ids for locator in entry_media_locators(project_dir, uid)]
         candidates = [
             path for uid in removed_ids for path in (*entry_media_paths(uid), *entry_derived_paths(episode, uid))
         ]
@@ -103,11 +119,16 @@ def archive_script_overwrite(
             files,
             archived_bytes=archived,
             remote_files=tuple(rel for rel in remote if rel in candidates),
+            media_locators=media_locators,
             download_only=True,
         )
         try:
             if history:
                 versions.detach_resources(_resources(history))
+            if media_locators:
+                sqlite_store = SQLiteHistory(project_dir)
+                for locator in media_locators:
+                    sqlite_store.delete_media_locator(locator.path)
             if then is not None:
                 then()
         except BaseException:
@@ -132,6 +153,7 @@ def trash_entries(
     的改前内容。``removed`` 是其中被结构移除的条目，没有文件也建记录。任一步失败时撤回已建的记录、版本历史回到调用前，异常照常抛出，由调用方的写事务回滚剧本。
     """
     versions = VersionManager(project_dir)
+    sqlite_store = SQLiteHistory(project_dir)
     records: list[project_trash.TrashRecord] = []
     script_before = _script_before(before, script_file)
     detached = []
@@ -140,7 +162,8 @@ def trash_entries(
         try:
             for entry_id, item_kind in entries.items():
                 files, history = entry_files(project_dir, episode, entry_id)
-                if not files and entry_id not in removed:
+                media_locators = entry_media_locators(project_dir, entry_id)
+                if not files and not media_locators and entry_id not in removed:
                     continue
                 obj = {
                     "kind": SCRIPT_ENTRY_KIND,
@@ -158,9 +181,12 @@ def trash_entries(
                         snapshot=True,
                         before=before,
                         histories=history,
+                        media_locators=media_locators,
                         shared_snapshot=shared_snapshot,
                     )
                 )
+                for locator in media_locators:
+                    sqlite_store.delete_media_locator(locator.path)
                 if shared_snapshot is not None:
                     detached.extend(_resources(history))
                 else:
