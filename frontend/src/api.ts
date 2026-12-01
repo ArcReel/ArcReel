@@ -20,6 +20,10 @@ import type {
   TaskItem,
   TaskStats,
   SessionMeta,
+  AgentSessionConfigPatch,
+  AgentSessionConfigSwitchResponse,
+  AgentSessionDefaultsResponse,
+  AgentModelCapabilitiesResponse,
   ImagePayload,
   EntriesResponse,
   AcceptedMessageResponse,
@@ -2757,17 +2761,38 @@ class API {
     content: string,
     sessionId?: string | null,
     images?: ImagePayload[],
-    clientKey?: string
+    clientKey?: string,
+    sessionConfig?: AgentSessionConfigPatch
   ): Promise<AcceptedMessageResponse> {
+    const body: Record<string, unknown> = {
+      content,
+      session_id: sessionId || undefined,
+      images: images || [],
+      client_key: clientKey || undefined,
+    };
+    if (!sessionId && sessionConfig) {
+      if (sessionConfig.credential_id !== undefined) body.credential_id = sessionConfig.credential_id;
+      if (sessionConfig.model !== undefined) body.model = sessionConfig.model;
+      if (sessionConfig.reasoning_effort !== undefined) body.reasoning_effort = sessionConfig.reasoning_effort;
+    }
     return this.request(`${this.assistantBase(projectName)}/sessions/send`, {
       method: "POST",
-      body: JSON.stringify({
-        content,
-        session_id: sessionId || undefined,
-        images: images || [],
-        client_key: clientKey || undefined,
-      }),
+      body: JSON.stringify(body),
     });
+  }
+
+  static async updateAssistantSessionConfig(
+    projectName: string,
+    sessionId: string,
+    patch: AgentSessionConfigPatch
+  ): Promise<AgentSessionConfigSwitchResponse> {
+    return this.request(
+      `${this.assistantBase(projectName)}/sessions/${encodeURIComponent(sessionId)}/config`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }
+    );
   }
 
   static async rewriteAssistantMessage(
@@ -3367,6 +3392,36 @@ class API {
 
   static async listAgentCredentials(options: { signal?: AbortSignal } = {}): Promise<{ credentials: AgentCredential[] }> {
     return this.request("/agent/credentials", { signal: options.signal });
+  }
+
+  static async getAgentSessionDefaults(
+    options: { signal?: AbortSignal } = {}
+  ): Promise<AgentSessionDefaultsResponse> {
+    return this.request("/agent/session-defaults", { signal: options.signal });
+  }
+
+  static async updateAgentSessionDefaults(
+    patch: AgentSessionConfigPatch
+  ): Promise<AgentSessionDefaultsResponse> {
+    return this.request("/agent/session-defaults", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    });
+  }
+
+  static async getAgentModelCapabilities(
+    params: { credential_id?: number | null; model?: string | null },
+    options: { signal?: AbortSignal } = {}
+  ): Promise<AgentModelCapabilitiesResponse> {
+    const query = new URLSearchParams();
+    if (params.credential_id !== undefined && params.credential_id !== null) {
+      query.set("credential_id", String(params.credential_id));
+    }
+    if (params.model !== undefined && params.model !== null && params.model.trim()) {
+      query.set("model", params.model.trim());
+    }
+    const qs = query.toString();
+    return this.request(`/agent/model-capabilities${qs ? `?${qs}` : ""}`, { signal: options.signal });
   }
 
   static async createAgentCredential(

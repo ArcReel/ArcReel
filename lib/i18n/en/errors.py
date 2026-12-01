@@ -919,4 +919,9 @@ MESSAGES = {
     "reasoning_effort_unsupported_with_allowed": "{target} ({endpoint}) does not support reasoning effort {effort}. Choose an available level: {allowed}.",
     "reasoning_effort_unsupported_none": "{target} ({endpoint}) does not support explicit reasoning effort {effort}. Choose Default (unset).",
     "reasoning_effort_invalid": "Invalid reasoning effort “{value}”. Choose a listed level.",
+    "agent_session_credential_deleted": "The Agent provider bound to this session was deleted. Re-select a provider in the composer bar before sending.",
+    "agent_session_busy_switch_blocked": "Cannot switch session configuration while a turn is running or messages are queued. Wait until the session is idle.",
+    "agent_reasoning_effort_unsupported_with_allowed": "Model {model} does not support reasoning effort {effort}. Choose an available level: {allowed}.",
+    "agent_reasoning_effort_unsupported_none": "Model {model} does not support explicit reasoning effort {effort}. Choose Default (unset).",
+    "agent_session_config_switch_failed": "Could not apply the session configuration switch. Previous settings were kept.",
 }

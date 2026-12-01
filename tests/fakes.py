@@ -428,17 +428,20 @@ class FakeSDKClient:
         interrupt_frame: dict[str, Any] | None = None,
         control_responses: Mapping[str, _ControlResponse] | None = None,
         connect_error: Exception | None = None,
+        set_model_error: Exception | None = None,
     ):
         self._initial_frames = list(frames) if frames else []
         self._interrupt_frame = interrupt_frame
         self._control_responses: dict[str, _ControlResponse] = dict(control_responses or {})
         self._connect_error = connect_error
+        self._set_model_error = set_model_error
         self._frames: asyncio.Queue[Any] = asyncio.Queue()
         self._query = _FakeQuery(self)
         self.method_tasks: dict[str, list[asyncio.Task]] = {}
         self.sent_queries: list = []
         self.sent_messages: list[dict[str, Any]] = []
         self.control_requests: list[dict[str, Any]] = []
+        self.set_model_calls: list[str | None] = []
         self.interrupted = False
         self.disconnected = False
         self._stream_closed = False
@@ -474,6 +477,12 @@ class FakeSDKClient:
         self.interrupted = True
         if self._interrupt_frame is not None:
             await self._frames.put(self._interrupt_frame)
+
+    async def set_model(self, model: str | None = None) -> None:
+        self._record("set_model")
+        self.set_model_calls.append(model)
+        if self._set_model_error is not None:
+            raise self._set_model_error
 
     def push_frame(self, frame: ScriptedFrame) -> None:
         """测试辅助：运行中让 CLI 发出一条原始帧。"""

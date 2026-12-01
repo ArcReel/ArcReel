@@ -12,6 +12,7 @@ import {
   AttachmentTitle,
   AttachmentTrigger,
 } from "@/components/ui/attachment";
+import { InlineWarning } from "@/components/shared/InlineWarning";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
@@ -22,8 +23,9 @@ import {
   type AttachedImage,
 } from "@/hooks/useImageAttachments";
 import { useAssistantStore } from "@/stores/assistant-store";
-import type { ContentBlock, QueuedMessageWithdrawal } from "@/types";
+import type { AgentSessionConfigPatch, ContentBlock, QueuedMessageWithdrawal } from "@/types";
 import { voidCall } from "@/utils/async";
+import { AgentSessionConfigBar } from "./AgentSessionConfigBar";
 import { turnImageAttachments, turnPlainText } from "./chat/utils";
 import { QueuedMessageTray } from "./QueuedMessageTray";
 import { SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
@@ -44,6 +46,7 @@ interface AgentComposerProps {
   onWithdrawQueued: (id: string, intent: QueuedMessageWithdrawal) => Promise<void>;
   onResendQueued: (id: string) => Promise<void>;
   onSendQueuedNow: (id: string) => Promise<void>;
+  onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
 }
 
 function findSlashToken(value: string, cursor: number): { pos: number; filter: string } | null {
@@ -76,6 +79,7 @@ export function AgentComposer({
   onWithdrawQueued,
   onResendQueued,
   onSendQueuedNow,
+  onSwitchConfig,
 }: AgentComposerProps) {
   const { t } = useTranslation("dashboard");
   const groupRef = useRef<HTMLDivElement>(null);
@@ -85,6 +89,7 @@ export function AgentComposer({
   const [text, setText] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const [slash, setSlash] = useState<{ pos: number; filter: string } | null>(null);
   const [slashActive, setSlashActive] = useState<string | undefined>();
@@ -108,10 +113,15 @@ export function AgentComposer({
     invalidatePendingTranscodes,
   } = useImageAttachments();
   const hasQueuedMessages = useAssistantStore((s) => s.queuedMessages.length > 0);
+  const currentSessionId = useAssistantStore((s) => s.currentSessionId);
+  const sessionConfig = useAssistantStore((s) => s.sessionConfig);
+  const switchingConfig = useAssistantStore((s) => s.switchingConfig);
+  const credentialMissing = Boolean(sessionConfig?.credential_missing);
+  const switchDisabled = disabled || running || hasQueuedMessages || switchingConfig;
   const attachDisabled = disabled || isReading || images.length >= MAX_ATTACHED_IMAGES;
   const hasContent = text.trim().length > 0 || images.length > 0;
   const tooManyImages = images.length > MAX_ATTACHED_IMAGES;
-  const canSend = !disabled && !isReading && hasContent && !tooManyImages;
+  const canSend = !disabled && !switchingConfig && !credentialMissing && !isReading && hasContent && !tooManyImages;
   const previewImage = previewIndex === null ? undefined : images[previewIndex];
 
   const send = useCallback(() => {
@@ -251,6 +261,21 @@ export function AgentComposer({
         editDisabled={sending}
       />
       <div hidden={hidden}>
+        {credentialMissing && (
+          <div className="mb-2" data-testid="agent-credential-missing-banner">
+            <InlineWarning
+              message={t("agent_credential_missing_banner")}
+              action={
+                switchDisabled
+                  ? undefined
+                  : {
+                      label: t("agent_credential_missing_action"),
+                      onClick: () => setPickerOpen(true),
+                    }
+              }
+            />
+          </div>
+        )}
         {(attachError || tooManyImages) && (
           <p role="alert" className="mb-2 text-xs text-destructive">
             {tooManyImages ? t("composer_too_many_images_hint", { count: MAX_ATTACHED_IMAGES }) : attachError}
@@ -318,6 +343,7 @@ export function AgentComposer({
             <InputGroupAddon align="block-end">
               <InputGroupButton
                 size="icon-sm"
+                className="shrink-0"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={attachDisabled}
                 aria-label={
@@ -328,16 +354,25 @@ export function AgentComposer({
               >
                 <Paperclip aria-hidden />
               </InputGroupButton>
+              <AgentSessionConfigBar
+                sessionConfig={sessionConfig}
+                hasExistingSession={currentSessionId !== null}
+                disabled={switchDisabled}
+                switching={switchingConfig}
+                pickerOpen={pickerOpen}
+                onPickerOpenChange={setPickerOpen}
+                onSwitchConfig={onSwitchConfig}
+              />
               {sending ? (
-                <Button size="icon-sm" className="ml-auto" disabled aria-label={t("send_message_pending")}>
+                <Button size="icon-sm" className="ml-auto shrink-0" disabled aria-label={t("send_message_pending")}>
                   <Loader2 aria-hidden className="animate-spin" />
                 </Button>
               ) : running && !hasContent ? (
-                <Button variant="outline" size="icon-sm" className="ml-auto" onClick={onInterrupt} aria-label={t("stop_session")}>
+                <Button variant="outline" size="icon-sm" className="ml-auto shrink-0" onClick={onInterrupt} aria-label={t("stop_session")}>
                   <Square aria-hidden />
                 </Button>
               ) : (
-                <Button size="icon-sm" className="ml-auto" onClick={send} disabled={!canSend} aria-label={t("send_message")}>
+                <Button size="icon-sm" className="ml-auto shrink-0" onClick={send} disabled={!canSend} aria-label={t("send_message")}>
                   <ArrowUp aria-hidden />
                 </Button>
               )}

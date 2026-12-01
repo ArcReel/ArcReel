@@ -31,9 +31,10 @@ async def _single_message(message: dict[str, Any]) -> AsyncIterator[dict[str, An
 
 @dataclass
 class SessionCommand:
-    type: Literal["query", "interrupt", "cancel", "disconnect"]
+    type: Literal["query", "interrupt", "cancel", "set_model", "disconnect"]
     message: dict[str, Any] | None = None
     message_uuid: str | None = None
+    model: str | None = None
     cancelled: bool | None = None
     session_id: str = "default"
     interrupt_first: bool = False
@@ -219,6 +220,8 @@ class SessionActor:
                 await client.query(_single_message(cmd.message), session_id=cmd.session_id)
             elif cmd.type == "cancel":
                 await self._cancel_message(client, cmd)
+            elif cmd.type == "set_model":
+                await self._set_model(client, cmd)
             else:
                 assert_never(cmd.type)
         except BaseException as exc:
@@ -228,6 +231,14 @@ class SessionActor:
         if not cmd.done.is_set():
             cmd.complete()
         return cmd.type == "disconnect"
+
+    @staticmethod
+    async def _set_model(client: Any, cmd: SessionCommand) -> None:
+        """热切主对话模型失败只回报给调用方：消息流仍在，旧状态保持不变。"""
+        try:
+            await client.set_model(cmd.model)
+        except Exception as exc:
+            cmd.complete(exc)
 
     @staticmethod
     async def _cancel_message(client: Any, cmd: SessionCommand) -> None:

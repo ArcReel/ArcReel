@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Index, String
+from sqlalchemy import Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lib.db.base import Base, TimestampMixin, UserOwnedMixin
@@ -19,6 +19,9 @@ class AgentSession(TimestampMixin, UserOwnedMixin, Base):
     superseded_by: Mapped[str | None] = mapped_column(String, nullable=True)
     fork_parent_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     fork_anchor_uuid: Mapped[str | None] = mapped_column(String, nullable=True)
+    credential_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    reasoning_effort: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     __table_args__ = (
         Index("idx_agent_sessions_project", "project_name", "updated_at"),

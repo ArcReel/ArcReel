@@ -921,4 +921,9 @@ MESSAGES = {
     "reasoning_effort_unsupported_with_allowed": "{target} ({endpoint}) không hỗ trợ mức suy luận {effort}. Hãy chọn một mức có sẵn: {allowed}.",
     "reasoning_effort_unsupported_none": "{target} ({endpoint}) không hỗ trợ chỉ định mức suy luận {effort}. Hãy chọn Mặc định (không đặt).",
     "reasoning_effort_invalid": "Mức suy luận “{value}” không hợp lệ. Hãy chọn một mức trong danh sách.",
+    "agent_session_credential_deleted": "Nhà cung cấp Agent gắn với phiên này đã bị xóa. Hãy chọn lại nhà cung cấp trên thanh nhập trước khi gửi.",
+    "agent_session_busy_switch_blocked": "Không thể đổi cấu hình phiên khi đang chạy hoặc còn tin nhắn trong hàng đợi. Hãy đợi phiên rảnh rồi thử lại.",
+    "agent_reasoning_effort_unsupported_with_allowed": "Mô hình {model} không hỗ trợ mức suy luận {effort}. Hãy chọn một mức có sẵn: {allowed}.",
+    "agent_reasoning_effort_unsupported_none": "Mô hình {model} không hỗ trợ chỉ định mức suy luận {effort}. Hãy chọn Mặc định (không đặt).",
+    "agent_session_config_switch_failed": "Không thể áp dụng thay đổi cấu hình phiên. Cấu hình trước đó đã được giữ nguyên.",
 }

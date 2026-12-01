@@ -916,4 +916,9 @@ MESSAGES = {
     "reasoning_effort_unsupported_with_allowed": "{target} ({endpoint}) не поддерживает уровень рассуждения {effort}. Выберите доступный уровень: {allowed}.",
     "reasoning_effort_unsupported_none": "{target} ({endpoint}) не поддерживает явное задание уровня рассуждения {effort}. Выберите значение по умолчанию.",
     "reasoning_effort_invalid": "Недопустимый уровень рассуждения «{value}». Выберите уровень из списка.",
+    "agent_session_credential_deleted": "Поставщик Agent, привязанный к этой сессии, был удалён. Выберите поставщика в панели ввода перед отправкой.",
+    "agent_session_busy_switch_blocked": "Невозможно изменить настройки сессии во время выполнения или при наличии сообщений в очереди. Дождитесь завершения.",
+    "agent_reasoning_effort_unsupported_with_allowed": "Модель {model} не поддерживает уровень рассуждения {effort}. Выберите доступный уровень: {allowed}.",
+    "agent_reasoning_effort_unsupported_none": "Модель {model} не поддерживает явное задание уровня рассуждения {effort}. Выберите значение по умолчанию.",
+    "agent_session_config_switch_failed": "Не удалось применить новые настройки сессии. Прежние настройки сохранены.",
 }

@@ -111,6 +111,7 @@ describe("AgentCopilot", () => {
   const withdrawQueuedMessage = vi.fn().mockResolvedValue(undefined);
   const resendQueuedMessage = vi.fn().mockResolvedValue(undefined);
   const sendQueuedMessageNow = vi.fn().mockResolvedValue(undefined);
+  const updateSessionConfig = vi.fn().mockResolvedValue(true);
 
   beforeEach(() => {
     useAssistantStore.setState(useAssistantStore.getInitialState(), true);
@@ -130,6 +131,7 @@ describe("AgentCopilot", () => {
       withdrawQueuedMessage,
       resendQueuedMessage,
       sendQueuedMessageNow,
+      updateSessionConfig,
     });
   });
 

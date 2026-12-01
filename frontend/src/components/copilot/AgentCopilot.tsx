@@ -45,6 +45,7 @@ export function AgentCopilot() {
     withdrawQueuedMessage,
     resendQueuedMessage,
     sendQueuedMessageNow,
+    updateSessionConfig,
   } = useAssistantSession(currentProjectName);
 
   const flowRef = useRef<MessageFlowHandle>(null);
@@ -182,6 +183,7 @@ export function AgentCopilot() {
         onWithdrawQueued={withdrawQueuedMessage}
         onResendQueued={handleResendQueued}
         onSendQueuedNow={handleSendQueuedNow}
+        onSwitchConfig={updateSessionConfig}
       />
     </div>
   );

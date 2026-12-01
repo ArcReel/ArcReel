@@ -863,4 +863,9 @@ MESSAGES = {
     "reasoning_effort_unsupported_with_allowed": "{target}（端点 {endpoint}）不支持推理强度 {effort}。请选择可用档位：{allowed}。",
     "reasoning_effort_unsupported_none": "{target}（端点 {endpoint}）不支持显式推理强度 {effort}。请选择默认（不传参）。",
     "reasoning_effort_invalid": "推理强度「{value}」无效。请选择列表中的档位。",
+    "agent_session_credential_deleted": "当前会话使用的 Agent 供应商已被删除，请先在对话栏重新选择供应商后再发送。",
+    "agent_session_busy_switch_blocked": "会话正在运行或存在排队消息，请等待当前轮次结束并清空排队后再切换配置。",
+    "agent_reasoning_effort_unsupported_with_allowed": "模型 {model} 不支持推理强度 {effort}。请选择可用档位：{allowed}。",
+    "agent_reasoning_effort_unsupported_none": "模型 {model} 不支持显式推理强度 {effort}。请选择默认（不传参）。",
+    "agent_session_config_switch_failed": "无法应用会话配置切换，已保留原配置。",
 }
