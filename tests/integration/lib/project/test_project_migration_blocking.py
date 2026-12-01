@@ -57,6 +57,8 @@ from server.tool_runtime import (
 from tests.fakes import use_project_manager
 from tests.integration.lib.project.project_migrations.test_project_migration_v7_v8 import _project
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _ORIGINAL_SCRIPTS: dict[Path, bytes] = {}
 
 

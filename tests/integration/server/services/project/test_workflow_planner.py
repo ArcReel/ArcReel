@@ -31,6 +31,8 @@ from server.services.project import workflow_planner
 from tests.factories import make_video_request_facts
 from tests.fakes import use_active_tasks_lookup
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _status(*, action: str = "generate_videos") -> WorkflowStatus:
     return WorkflowStatus.model_validate(

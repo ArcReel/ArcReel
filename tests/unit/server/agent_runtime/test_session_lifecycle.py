@@ -521,6 +521,7 @@ async def _feed(mgr: SessionManager, managed: ManagedSession, *frames: dict) -> 
     await mgr._process_inbox(managed)
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 class TestNotIdleSessionProtection:
     @pytest.mark.parametrize("state", ["running", "requires_action"])
     async def test_idle_cleanup_spares_session_after_result_until_cli_reports_idle(self, tmp_path, state):

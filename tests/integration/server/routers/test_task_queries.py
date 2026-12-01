@@ -28,7 +28,8 @@ BASE_TIME = datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=UTC)
 
 
 @pytest.fixture
-def task_app(db_factory, generation_queue) -> FastAPI:
+def task_app(db_factory, generation_queue, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+    bind_session_factory(monkeypatch, db_factory)
     projects = get_project_manager()
     for project in ("demo", "other"):
         projects.create_project(project)

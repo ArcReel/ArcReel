@@ -187,6 +187,7 @@ class TestRestartRecovery:
         await worker._recovery.wait_dispatchers()
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("worker_db")
     async def test_reference_orphan_with_checkpoint_and_job_routes_by_checkpoint_provider(
         self, monkeypatch, staged_project
     ):
@@ -427,6 +428,7 @@ class TestRestartRecovery:
         assert "[resume_unsupported_provider]" in queue.failed[0][1]
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("worker_db")
     async def test_handle_orphan_resumable_dispatches_resume_runner(self, monkeypatch, staged_project):
         """video resumable provider + 有 job_id → 后台 dispatcher 派发 VideoResumeRunner.run。
 
@@ -460,6 +462,7 @@ class TestRestartRecovery:
         assert dispatched[0]["task_id"] == "ark-orphan"
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("worker_db")
     async def test_handle_orphan_fast_path_returns_immediately(self, monkeypatch, staged_project):
         """fast path 不阻塞——5 个可 resume orphan + video_max=2，
         resume 入口永不返回，`handle_orphans` 仍须返回，
@@ -486,6 +489,7 @@ class TestRestartRecovery:
         assert len(queue.succeeded) == 5
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("worker_db")
     async def test_handle_orphan_dispatcher_respects_pool_capacity(self, monkeypatch, staged_project):
         """后台 dispatcher 受 video 容量约束分批 promote 进 INFLIGHT，
         任一时刻 inflight 占用 ≤ cap（pending 不消耗 sem，不计入此上限）。"""
@@ -526,6 +530,7 @@ class TestRestartRecovery:
         assert len(queue.succeeded) == 4
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("worker_db")
     async def test_handle_orphan_dispatcher_exits_on_stop_event(self, monkeypatch, staged_project):
         """`_stop_event` 触发时 dispatcher 干净退出，不再 dispatch 剩余 orphan。"""
         queue = FakeWorkerQueue()

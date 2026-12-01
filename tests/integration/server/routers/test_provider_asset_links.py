@@ -163,8 +163,10 @@ class ControlPlane:
 
 
 @pytest.fixture
-def sessions(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(db_engine, expire_on_commit=False)
+def sessions(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> async_sessionmaker[AsyncSession]:
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    bind_session_factory(monkeypatch, factory)
+    return factory
 
 
 @pytest.fixture

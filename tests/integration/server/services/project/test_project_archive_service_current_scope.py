@@ -24,6 +24,8 @@ from server.services.project.project_archive import CURRENT_EXPORT_VERSION_RETEN
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.legacy_project_shapes import read_version_history, use_legacy_history
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _DERIVATIVE_ID = "Hero/Armor"
 _PRODUCT_ID = "Cup"
 _RESOURCE_IDS = {

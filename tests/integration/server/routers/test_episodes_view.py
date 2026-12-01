@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -13,6 +14,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import episodes_view
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import fail_project_json_write
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 def _client(monkeypatch, tmp_path: Path, **fields) -> tuple[TestClient, ProjectManager, Path]:

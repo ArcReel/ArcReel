@@ -26,6 +26,8 @@ from server.services.grid.grid_submission import (
     plan_grid_submission,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _segment(index: int, *, segment_break: bool = False) -> dict[str, Any]:
     return {

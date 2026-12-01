@@ -41,7 +41,10 @@ async def _timeline(timeline_project: ProjectManager) -> str:
 
 
 @pytest.fixture
-async def render_queue(file_db_factory, timeline_project: ProjectManager) -> GenerationQueue:
+async def render_queue(file_db_factory, timeline_project: ProjectManager, monkeypatch) -> GenerationQueue:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     return GenerationQueue(session_factory=file_db_factory, project_manager=timeline_project)
 
 

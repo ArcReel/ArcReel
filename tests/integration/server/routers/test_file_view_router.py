@@ -17,6 +17,8 @@ from server.routers import file_view
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 BASE = "/api/v1/projects/demo/file-view"
 
 

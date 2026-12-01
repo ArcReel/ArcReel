@@ -6,6 +6,7 @@ import os
 import threading
 from datetime import UTC, datetime
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -25,6 +26,8 @@ from tests.integration.server.routers.projects_router_support import (
     build_projects_client,
     override,
 )
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class TestProjectsRouter:

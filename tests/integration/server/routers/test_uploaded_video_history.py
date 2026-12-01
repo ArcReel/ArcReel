@@ -28,6 +28,8 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import add_typed_video_version
 from tests.fakes import use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 @pytest.fixture(params=["videos", "reference_videos"])
 def uploaded_video_history(tmp_path, monkeypatch, request):

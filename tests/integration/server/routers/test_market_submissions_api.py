@@ -22,6 +22,7 @@ from lib.market.official_service import OfficialServiceGateway, get_official_ser
 from server.error_handlers import register_error_handlers
 from server.routers import custom_endpoints, market_submissions
 from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition
+from tests.fakes import bind_session_factory
 
 OFFICIAL_SERVICE = "https://official.test"
 SUBMISSIONS_URL = f"{OFFICIAL_SERVICE}/api/v1/market/submissions"
@@ -57,13 +58,19 @@ def _client_factory(session_factory: async_sessionmaker[AsyncSession]) -> Client
 
 
 @pytest.fixture
-async def client_factory(session_factory: async_sessionmaker[AsyncSession]) -> ClientFactory:
+async def client_factory(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> ClientFactory:
+    bind_session_factory(monkeypatch, session_factory)
     return _client_factory(session_factory)
 
 
 @pytest.fixture
-async def concurrent_client_factory(concurrent_session_factory: async_sessionmaker[AsyncSession]) -> ClientFactory:
+async def concurrent_client_factory(
+    concurrent_session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> ClientFactory:
     """请求各用独立连接，用于并发写入。"""
+    bind_session_factory(monkeypatch, concurrent_session_factory)
     return _client_factory(concurrent_session_factory)
 
 

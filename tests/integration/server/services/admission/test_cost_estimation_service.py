@@ -30,6 +30,8 @@ from tests.catalog_support import install_catalog, with_entry_changes
 from tests.factories import activate_reference_project, make_video_request_facts
 from tests.fakes import fake_reference_request_facts
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 async def _seed_call(
     db_factory,

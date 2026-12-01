@@ -12,6 +12,8 @@ from lib.project import project_trash
 from lib.project.project_manager import EmptySourceError, ProjectManager
 from tests.fakes import use_text_generator
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _write(path: Path, text: str):
     path.parent.mkdir(parents=True, exist_ok=True)

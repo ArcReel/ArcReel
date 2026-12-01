@@ -1,5 +1,6 @@
 from io import BytesIO
 
+import pytest
 from PIL import Image
 
 import server.routers.versions as versions_router
@@ -7,6 +8,8 @@ from lib.artifacts.version_manager import VersionManager
 from lib.infra.image_utils import convert_image_bytes_to_png
 from lib.project.project_manager import ProjectManager
 from tests.fakes import use_project_manager
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class TestUploadRestorePng:

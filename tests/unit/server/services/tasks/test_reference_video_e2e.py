@@ -35,6 +35,8 @@ from tests.fakes import (
     write_backend_output,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x04\x00\x00\x00\x04"
     b"\x08\x02\x00\x00\x00&\x93\t)\x00\x00\x00\x13IDATx\x9cc<\x91b\xc4\x00"

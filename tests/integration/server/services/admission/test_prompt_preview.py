@@ -27,6 +27,8 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     skip_artifact_registration,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 ITEM_ID = "E1S02"
 
 STRUCTURED_IMAGE_PROMPT = {

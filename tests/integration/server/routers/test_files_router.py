@@ -1805,6 +1805,8 @@ import io
 
 from tests.auth_deps import AUTH_DEPENDENCIES
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _upload_source(client, project_name: str, filename: str, content: bytes, on_conflict: str | None = None):
     url = f"/api/v1/projects/{project_name}/upload/source"

@@ -24,6 +24,8 @@ from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
 from server.tool_runtime import ScriptPatchResult, ToolMessage, ToolOutcome
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _segment(segment_id: str, duration: int = 4) -> dict[str, Any]:
     return {

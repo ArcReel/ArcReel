@@ -1,5 +1,7 @@
 """Tests for projects_prompt_preview."""
 
+import pytest
+
 from server.routers import projects
 from server.services.admission.prompt_preview import (
     UNAVAILABLE_MISSING,
@@ -8,6 +10,8 @@ from server.services.admission.prompt_preview import (
     ScriptItemNotFound,
 )
 from tests.integration.server.routers.projects_router_support import _FakePM, build_projects_client
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class TestPromptPreviewEndpoint:

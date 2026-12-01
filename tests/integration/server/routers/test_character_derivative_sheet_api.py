@@ -35,6 +35,8 @@ from tests.integration.server.derivative_sheet_support import (
     write_two_tone_png,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _SHEET_PATH = derivative_sheet_relative_path("阿岚", "战斗装")
 _ARTIFACT_KEY = derivative_artifact_key("阿岚", "战斗装")
 _VERSION_DIR = derivative_version_dir("阿岚")

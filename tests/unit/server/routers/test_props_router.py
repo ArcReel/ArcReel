@@ -1,3 +1,4 @@
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -6,6 +7,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import props
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import FakeProjectAssetMutationMixin
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class _FakePM(FakeProjectAssetMutationMixin):

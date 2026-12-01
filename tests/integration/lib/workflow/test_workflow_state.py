@@ -46,6 +46,8 @@ from server.services.admission.asset_sheet_batch import AssetSheetScope, plan_as
 from server.services.project.workflow_planner import WorkflowPlanner
 from tests.factories import register_project_sources
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _make_project(
     tmp_path: Path,

@@ -9,9 +9,12 @@ import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx
 import pytest
-from sqlalchemy import text
+from fastapi import FastAPI
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from lib.db import (
@@ -28,7 +31,10 @@ from lib.db import (
     safe_session_factory,
     set_default_database_access_guard,
 )
+from lib.db.engine import register_sqlite_functions
+from lib.infra.api_errors import NotFoundError
 from lib.infra.app_data_dir import reset_for_tests
+from server.error_handlers import register_error_handlers
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -36,7 +42,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 def _clean_subprocess_env(data_dir: Path) -> dict[str, str]:
     env = os.environ.copy()
     env.pop("DATABASE_URL", None)
-    env.pop("ARCREEL_TEST_OWNED_DB", None)
     env["ARCREEL_DATA_DIR"] = str(data_dir)
     env["PYTHON_DOTENV_DISABLED"] = "1"
     return env
@@ -209,6 +214,7 @@ async def test_init_db_adopts_legacy_sqlite_and_warms_default_engine_without_blo
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
     reset_for_tests()
 
+    previous_guard = set_default_database_access_guard(None)
     await close_db()
     try:
         await init_db()
@@ -221,3 +227,129 @@ async def test_init_db_adopts_legacy_sqlite_and_warms_default_engine_without_blo
             assert revision
     finally:
         await close_db()
+        set_default_database_access_guard(previous_guard)
+
+
+async def test_session_unbound_guard_penetrates_real_error_handler_and_never_touches_pg_env(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """测试会话默认未绑定守卫经真实异常处理器路径穿透 except Exception，且不连向环境中的 PG 地址。"""
+    pg_url = "postgresql+asyncpg://127.0.0.1:1/arcreel"
+    monkeypatch.setenv("DATABASE_URL", pg_url)
+    assert get_database_url() == pg_url
+    assert is_sqlite_backend() is False
+
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.get("/missing-segment")
+    async def _missing_segment() -> None:
+        raise NotFoundError("segment_not_found", id="E1S01")
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        with pytest.raises(pytest.fail.Exception, match="Unbound default database access"):
+            await client.get("/missing-segment")
+
+
+@pytest.mark.usefixtures("app_lifespan_stubs")
+async def test_real_lifespan_startup_request_shutdown_share_single_isolated_db_without_blocking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """真实 lifespan 启动迁移、HTTP 读写请求与关停操作同一独占库，不触发事件循环阻塞。"""
+    import server.app as app_module
+
+    db_path = tmp_path / "lifespan.db"
+    url = f"sqlite+aiosqlite:///{db_path}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    monkeypatch.setattr(app_module.app, "state", SimpleNamespace())
+
+    engine = create_async_engine(url)
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _configure_sqlite(dbapi_conn, _record):
+        register_sqlite_functions(dbapi_conn)
+        cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    try:
+        with bind_runtime_database(engine=engine):
+            async with app_module.lifespan(app_module.app):
+                assert db_path.is_file()
+                async with async_session_factory() as session:
+                    revision = (await session.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
+                    assert revision
+                    seeded_sources = (await session.execute(text("SELECT COUNT(*) FROM market_source"))).scalar_one()
+                    assert seeded_sources >= 1
+
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app_module.app), base_url="http://test"
+                ) as client:
+                    sources_resp = await client.get("/api/v1/market/sources")
+                    assert sources_resp.status_code == 200, sources_resp.text
+                    assert len(sources_resp.json()["sources"]) == seeded_sources
+
+                    patch_resp = await client.patch(
+                        "/api/v1/system/config",
+                        json={"video_generate_audio": False},
+                    )
+                    assert patch_resp.status_code == 200, patch_resp.text
+
+                async with async_session_factory() as session:
+                    persisted = (
+                        await session.execute(
+                            text("SELECT value FROM system_setting WHERE key = 'video_generate_audio'")
+                        )
+                    ).scalar_one()
+                    assert persisted == "false"
+
+            async with async_session_factory() as session:
+                after_shutdown = (
+                    await session.execute(text("SELECT value FROM system_setting WHERE key = 'video_generate_audio'"))
+                ).scalar_one()
+                assert after_shutdown == "false"
+
+        assert not (Path(os.environ["ARCREEL_DATA_DIR"]) / "arcreel.db").exists()
+    finally:
+        await engine.dispose()
+
+
+def test_pure_unit_test_runs_without_creating_temp_db_or_running_premigration(tmp_path: Path):
+    """未触库单元测试启动不再伪造临时数据库目录，也不触发全局 Alembic 预迁移。"""
+    clean_tmp = tmp_path / "clean-tmp"
+    basetemp = tmp_path / "basetemp"
+    clean_tmp.mkdir()
+    env = os.environ.copy()
+    env.pop("DATABASE_URL", None)
+    env.pop("ARCREEL_DATA_DIR", None)
+    env["TMPDIR"] = str(clean_tmp)
+    env["TEMP"] = str(clean_tmp)
+    env["TMP"] = str(clean_tmp)
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            f"--basetemp={basetemp}",
+            "tests/unit/lib/infra/test_app_data_dir.py",
+        ],
+        cwd=_REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert not list(clean_tmp.glob("arcreel-test-db-*"))
+    assert not list(clean_tmp.rglob("*.db"))
+    assert not list(clean_tmp.rglob("*.sqlite*"))
+    assert not list(basetemp.rglob("*.db"))
+    assert not list(basetemp.rglob("*.sqlite*"))

@@ -203,7 +203,8 @@ async def test_asset_admission_contention(asset_project, file_db_factory, monkey
         assert [row["name"] for row in exported] == (["Harbor"] if first == "export" else [])
 
 
-async def test_agent_asset_generation_reports_conflicting_edit(asset_project, file_db_factory):
+async def test_agent_asset_generation_reports_conflicting_edit(asset_project, file_db_factory, monkeypatch):
+    bind_session_factory(monkeypatch, file_db_factory)
     queue = GenerationQueue(session_factory=file_db_factory, project_manager=asset_project)
     await queue.acquire_or_renew_worker_lease(name="default", owner_id="test", ttl_seconds=60)
     await queue.enqueue_task(
@@ -424,6 +425,7 @@ async def test_apply_conflict_policies_during_voice_sample(
 async def test_same_batch_derivative_queues_with_parent_while_independent_derivative_returns_409(
     asset_project, file_db_factory, monkeypatch
 ):
+    bind_session_factory(monkeypatch, file_db_factory)
     use_project_manager(monkeypatch, asset_project)
     queue = GenerationQueue(session_factory=file_db_factory, project_manager=asset_project)
     await queue.acquire_or_renew_worker_lease(name="default", owner_id="test", ttl_seconds=60)
@@ -476,6 +478,7 @@ async def test_same_batch_derivative_queues_with_parent_while_independent_deriva
 async def test_web_asset_batch_reports_busy_target_and_enqueues_idle_assets(
     asset_project, file_db_factory, monkeypatch
 ):
+    bind_session_factory(monkeypatch, file_db_factory)
     asset_project.update_project(
         "demo",
         lambda project: project.update(
@@ -512,7 +515,8 @@ async def test_web_asset_batch_reports_busy_target_and_enqueues_idle_assets(
     assert members["character/Héro"]["problem_code"] == "asset_resource_busy"
 
 
-async def test_embedded_asset_batch_keeps_busy_reason_when_read_again(asset_project, file_db_factory):
+async def test_embedded_asset_batch_keeps_busy_reason_when_read_again(asset_project, file_db_factory, monkeypatch):
+    bind_session_factory(monkeypatch, file_db_factory)
     asset_project.add_project_character("demo", "Idle", "idle", "")
     queue = GenerationQueue(session_factory=file_db_factory, project_manager=asset_project)
     assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test", ttl_seconds=60)

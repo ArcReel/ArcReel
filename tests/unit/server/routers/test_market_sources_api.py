@@ -19,6 +19,7 @@ from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import market
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http
 
 NOW = datetime(2026, 9, 17, 12, 0, tzinfo=UTC)
@@ -54,7 +55,8 @@ def factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
 
 
 @pytest.fixture
-def market_client(factory: async_sessionmaker[AsyncSession]) -> Generator[TestClient]:
+def market_client(factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
+    bind_session_factory(monkeypatch, factory)
     http_client = httpx.AsyncClient()
     service = MarketSourceService(factory, http_client=lambda: http_client, clock=lambda: NOW)
     app = FastAPI()

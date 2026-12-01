@@ -11,6 +11,8 @@ from lib.project.project_manager import get_project_manager
 from server.routers.files import upload_style_image
 from tests.fakes import use_text_generator
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _png(color: str) -> bytes:
     buffer = BytesIO()

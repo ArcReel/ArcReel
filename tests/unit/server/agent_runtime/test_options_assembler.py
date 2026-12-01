@@ -71,6 +71,7 @@ def _make_assembler(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_load_provider_env_overrides_injects_anthropic_and_empties() -> None:
     """凭证注入：ANTHROPIC_* 取真值，其他 provider env 全部空值覆盖。"""
     fake_dict = {

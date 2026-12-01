@@ -19,6 +19,8 @@ from server.services.project import end_frame as end_frame_service
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import fail_project_json_write, use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 TRASH = "/api/v1/projects/demo/trash"
 END_FRAME = "end_frames/scene_E1S01.png"
 AUDIO = "characters/refs_audio/Alice.wav"

@@ -17,6 +17,8 @@ from tests.integration.server.agent_tool_support import (
     run_declared_tool,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 async def test_list_pending_assets_happy(fake_ctx: ToolHarness) -> None:
     fake_ctx.pm.mirror_to_disk()

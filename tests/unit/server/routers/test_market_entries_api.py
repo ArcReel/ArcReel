@@ -22,6 +22,7 @@ from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import market, system_config
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http
 
 TEAM_DIR = "https://raw.githubusercontent.com/someone/market/HEAD/"
@@ -70,7 +71,10 @@ def entries_sessions(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]
 
 
 @pytest.fixture
-def entries_client(entries_sessions: async_sessionmaker[AsyncSession]) -> Generator[TestClient]:
+def entries_client(
+    entries_sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> Generator[TestClient]:
+    bind_session_factory(monkeypatch, entries_sessions)
     http_client = httpx.AsyncClient()
     service = MarketEntryService(entries_sessions, http_client=lambda: http_client)
     app = FastAPI()

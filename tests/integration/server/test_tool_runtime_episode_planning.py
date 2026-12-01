@@ -113,6 +113,7 @@ class _PlanningQueue(GenerationQueue):
 
 @pytest.fixture
 async def planning(tmp_path: Path, file_db_factory, monkeypatch: pytest.MonkeyPatch):
+    bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(tmp_path / "projects")
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
     reset_for_tests()

@@ -27,6 +27,8 @@ from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.factories import make_display_names
 from tests.fakes import bind_session_factory, use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 VEO = "gemini-vertex/veo-3.1-generate-001"
 
 

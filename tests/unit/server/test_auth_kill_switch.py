@@ -142,17 +142,15 @@ class TestGetCurrentUserKillSwitch:
 
 
 class TestLoginRouteKillSwitch:
-    @pytest.mark.asyncio
-    @pytest.mark.usefixtures("app_lifespan_stubs")
-    async def test_disabled_login_succeeds_with_any_password(self):
+    def test_disabled_login_succeeds_with_any_password(self):
         """端到端：AUTH_ENABLED=false 时 /auth/token 接受任意凭据。"""
         from fastapi.testclient import TestClient
 
         from server.app import app
 
         env = {"AUTH_ENABLED": "false"}
-        with patch.dict(os.environ, env), TestClient(app) as client:
-            response = client.post(
+        with patch.dict(os.environ, env):
+            response = TestClient(app).post(
                 "/api/v1/auth/token",
                 data={"username": "anyone", "password": "wrong"},
             )

@@ -17,6 +17,8 @@ from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import use_project_manager
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 @pytest.mark.parametrize("entry", ["file_view", "agent"])
 @pytest.mark.parametrize("resource_type", ["videos", "reference_videos"])
