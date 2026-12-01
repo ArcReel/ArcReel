@@ -112,6 +112,8 @@ async function loadSettings(projectName: string, signal: AbortSignal): Promise<L
     textDefault: settings?.default_text_backend ?? "",
     textSimple: settings?.text_backend_simple ?? "",
     textComplex: settings?.text_backend_complex ?? "",
+    textReasoningSimple: settings?.text_reasoning_effort_simple ?? "",
+    textReasoningComplex: settings?.text_reasoning_effort_complex ?? "",
     auto,
   };
   const project = projectRes.project as unknown as Record<string, unknown>;

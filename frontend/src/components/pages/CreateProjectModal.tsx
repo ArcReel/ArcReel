@@ -37,6 +37,8 @@ const EMPTY_MODELS: ModelConfigValue = {
   textBackendDefault: "",
   textBackendSimple: "",
   textBackendComplex: "",
+  textReasoningEffortSimple: "",
+  textReasoningEffortComplex: "",
   defaultDuration: null,
   videoResolution: null,
   imageResolution: null,
@@ -75,6 +77,8 @@ async function loadGenerationData(signal: AbortSignal) {
       textDefault: sysConfig.settings.default_text_backend ?? "",
       textSimple: sysConfig.settings.text_backend_simple ?? "",
       textComplex: sysConfig.settings.text_backend_complex ?? "",
+      textReasoningSimple: sysConfig.settings.text_reasoning_effort_simple ?? "",
+      textReasoningComplex: sysConfig.settings.text_reasoning_effort_complex ?? "",
       auto,
     },
   };
@@ -244,6 +248,8 @@ export function CreateProjectModal() {
         default_text_backend: models.textBackendDefault || null,
         text_backend_simple: models.textBackendSimple || null,
         text_backend_complex: models.textBackendComplex || null,
+        text_reasoning_effort_simple: models.textReasoningEffortSimple || null,
+        text_reasoning_effort_complex: models.textReasoningEffortComplex || null,
         ...(Object.keys(modelSettings).length > 0 ? { model_settings: modelSettings } : {}),
         narration_delivery: narration.delivery,
         ...(narration.override

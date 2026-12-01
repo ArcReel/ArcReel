@@ -1,16 +1,29 @@
 import { useTranslation } from "react-i18next";
 import { LayeredModelFields, type LayeredSubField } from "./LayeredModelFields";
 import type { ModelLifecycleNotices } from "./ModelLifecycleNotice";
+import { TextReasoningEffortControl } from "./TextReasoningEffortControl";
 
 export interface TextTierValue {
   default: string;
   simple: string;
   complex: string;
+  simpleReasoningEffort?: string;
+  complexReasoningEffort?: string;
 }
 
 const SUB_TIERS = [
-  { key: "simple", labelKey: "text_tier_simple_label", captionKey: "text_tier_simple_caption" },
-  { key: "complex", labelKey: "text_tier_complex_label", captionKey: "text_tier_complex_caption" },
+  {
+    key: "simple",
+    reasoningKey: "simpleReasoningEffort",
+    labelKey: "text_tier_simple_label",
+    captionKey: "text_tier_simple_caption",
+  },
+  {
+    key: "complex",
+    reasoningKey: "complexReasoningEffort",
+    labelKey: "text_tier_complex_label",
+    captionKey: "text_tier_complex_caption",
+  },
 ] as const;
 
 export interface TextTierFieldsProps {
@@ -25,6 +38,11 @@ export interface TextTierFieldsProps {
   auto?: string | null;
   showTiers?: boolean;
   lifecycle?: ModelLifecycleNotices;
+  reasoningMode?: "global" | "project";
+  inheritedReasoning?: {
+    simple?: string;
+    complex?: string;
+  };
 }
 
 export function TextTierFields({
@@ -39,19 +57,38 @@ export function TextTierFields({
   auto,
   showTiers = true,
   lifecycle,
+  reasoningMode,
+  inheritedReasoning,
 }: TextTierFieldsProps) {
   const { t } = useTranslation("templates");
 
-  const subFields: LayeredSubField[] = SUB_TIERS.map(({ key, labelKey, captionKey }) => ({
-    key,
-    label: t(labelKey),
-    caption: t(captionKey),
-    value: value[key],
-    options,
-    effective: fallbacks?.[key] || undefined,
-    auto,
-    onChange: (next: string) => onChange({ ...value, [key]: next }),
-  }));
+  const subFields: LayeredSubField[] = SUB_TIERS.map(({ key, reasoningKey, labelKey, captionKey }) => {
+    const effortValue = value[reasoningKey] ?? "";
+    const effectiveBackend = value[key] || fallbacks?.[key] || auto || "";
+    const label = t(labelKey);
+    return {
+      key,
+      label,
+      caption: t(captionKey),
+      value: value[key],
+      options,
+      effective: fallbacks?.[key] || undefined,
+      auto,
+      configured: Boolean(effortValue),
+      extra: reasoningMode ? (
+        <TextReasoningEffortControl
+          mode={reasoningMode}
+          tierKey={key}
+          tierLabel={label}
+          effectiveBackend={effectiveBackend}
+          value={effortValue}
+          inheritedValue={inheritedReasoning?.[key] ?? ""}
+          onChange={(nextEffort) => onChange({ ...value, [reasoningKey]: nextEffort })}
+        />
+      ) : undefined,
+      onChange: (next: string) => onChange({ ...value, [key]: next }),
+    };
+  });
 
   return (
     <LayeredModelFields

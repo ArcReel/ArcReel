@@ -201,6 +201,8 @@ export interface CreateProjectPayload {
   text_backend_simple?: string | null;
   text_backend_complex?: string | null;
   default_text_backend?: string | null;
+  text_reasoning_effort_simple?: string | null;
+  text_reasoning_effort_complex?: string | null;
   model_settings?: Record<string, ModelSettingEntry>;
   narration_delivery?: NarrationDelivery;
   audio_backend?: string;
