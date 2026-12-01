@@ -26,7 +26,14 @@ from lib.backends.text_backends.base import (
     resolve_schema,
 )
 from lib.backends.text_backends.openai import DEFAULT_MODEL
-from lib.backends.text_backends.streaming import CONNECT_TIMEOUT, NativeSchemaRejected, TextDelta, execute_stream
+from lib.backends.text_backends.reasoning import encode_openai_responses_reasoning, validate_reasoning_effort
+from lib.backends.text_backends.streaming import (
+    CONNECT_TIMEOUT,
+    NativeSchemaRejected,
+    TextDelta,
+    execute_stream,
+    is_native_schema_rejection,
+)
 from lib.backends.transport_layer import TransportLayer
 
 
@@ -75,6 +82,13 @@ class OpenAIResponsesTextBackend:
         )
 
     async def _stream(self, request: TextGenerationRequest) -> AsyncGenerator[TextDelta | TextGenerationResult]:
+        effort = validate_reasoning_effort(
+            request.reasoning_effort,
+            endpoint="openai-responses",
+            snapshot=request.snapshot,
+            provider=self.name,
+            model=self.model,
+        )
         input_items = await asyncio.to_thread(_build_input, request)
         kwargs: dict = {"model": self._model, "input": input_items, "store": False}
         if request.system_prompt:
@@ -89,14 +103,14 @@ class OpenAIResponsesTextBackend:
                     "schema": resolve_schema(request.response_schema),
                 }
             }
+        if effort is not None:
+            kwargs["reasoning"] = encode_openai_responses_reasoning(effort)
 
         try:
             stream = await self._client.responses.create(**kwargs, stream=True)
         except (BadRequestError, UnprocessableEntityError) as exc:
-            if request.response_schema is not None and (
-                exc.code == "invalid_json_schema"
-                or (exc.param or "").startswith(("text.format", "response_format"))
-                or (not exc.code and not exc.param)
+            if request.response_schema is not None and is_native_schema_rejection(
+                exc, has_reasoning_effort=effort is not None
             ):
                 raise NativeSchemaRejected() from exc
             raise

@@ -28,6 +28,7 @@ class TestOverrideFieldSchema:
             "image_input",
             "structured_output",
             "max_output_tokens",
+            "reasoning_efforts",
             "text_to_image",
             "image_to_image",
             "durations",

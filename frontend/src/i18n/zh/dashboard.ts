@@ -1745,6 +1745,7 @@ export default {
   'endpoint_video_group': '视频',
   'endpoint_audio_group': '语音',
   'endpoint_openai_chat_display': 'OpenAI 文本',
+  'endpoint_dashscope_chat_display': '阿里百炼文本',
   'endpoint_openai_responses_display': 'OpenAI Responses 文本',
   'endpoint_gemini_generate_display': 'Gemini 文本',
   'endpoint_anthropic_messages_display': 'Anthropic 文本',

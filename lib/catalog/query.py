@@ -93,6 +93,7 @@ class CatalogModel:
     api_model_name: str | None = None
     max_output_tokens: int | None = None
     max_reference_images: int | None = None
+    reasoning_efforts: list[str] | None = None
 
 
 @functools.cache
@@ -192,6 +193,7 @@ def _to_catalog_model(
     resolutions: list[str] = []
     max_output_tokens: int | None = None
     max_reference_images: int | None = None
+    reasoning_efforts: list[str] | None = None
     facts = entry.facts
     match facts:
         case TextFacts():
@@ -201,6 +203,7 @@ def _to_catalog_model(
             if facts.image_input:
                 capabilities.append("vision")
             max_output_tokens = facts.max_output_tokens
+            reasoning_efforts = None if facts.reasoning_efforts is None else list(facts.reasoning_efforts)
         case ImageFacts():
             if facts.text_to_image:
                 capabilities.append("text_to_image")
@@ -238,6 +241,7 @@ def _to_catalog_model(
         api_model_name=None if key == api_model_name else api_model_name,
         max_output_tokens=max_output_tokens,
         max_reference_images=max_reference_images,
+        reasoning_efforts=reasoning_efforts,
     )
 
 
@@ -376,6 +380,7 @@ def _with_model_fact_overrides(model: CatalogModel, overrides: Mapping[str, obje
     capabilities = _toggle(capabilities, "text_to_image", overrides.get("text_to_image"))
     capabilities = _toggle(capabilities, "image_to_image", overrides.get("image_to_image"))
     max_output_tokens = overrides.get("max_output_tokens")
+    reasoning_efforts = overrides.get("reasoning_efforts")
     durations = overrides.get("durations")
     resolutions = overrides.get("resolutions")
     constraints = overrides.get("duration_constraints")
@@ -397,6 +402,11 @@ def _with_model_fact_overrides(model: CatalogModel, overrides: Mapping[str, obje
         model,
         capabilities=capabilities,
         max_output_tokens=max_output_tokens if isinstance(max_output_tokens, int) else model.max_output_tokens,
+        reasoning_efforts=(
+            [str(level) for level in reasoning_efforts]
+            if isinstance(reasoning_efforts, (list, tuple))
+            else model.reasoning_efforts
+        ),
         supported_durations=(
             sorted({int(d) for d in durations}) if isinstance(durations, list) else model.supported_durations
         ),

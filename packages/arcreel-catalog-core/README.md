@@ -46,7 +46,7 @@ ArcReel 模型目录数据的格式定义与校验器。ArcReel 应用加载出�
     所以引用两栖模型时不另写媒体类型。只记直接后继。
   - 生命周期表示模型厂商层面的退役，对所有供应商（包括自定义供应商）都适用。
 - `facts` 是模型事实，按媒体类型取不同字段：
-  - `text`：`image_input`、`structured_output`、`max_output_tokens`；
+  - `text`：`image_input`、`structured_output`、`max_output_tokens`，以及可选的 `reasoning_efforts`（模型支持的显式推理强度档位列表，取值来自 `off`、`low`、`medium`、`high`、`xhigh`、`max`；严格区分三态：缺失或 `null` 表示未收录/未知，写出时省略；空数组 `[]` 表示明确不支持显式档位，写出时保留 `[]`；非空数组表示已知支持的档位）；
   - `image`：`text_to_image`、`image_to_image`、`resolutions`（可选分辨率档位），以及可选的 `max_reference_images`、`output_token_bases`、`output_token_scaled_bases`、`qualities`；
   - `video`：`durations`（可选时长，必填）、`resolutions`、`duration_constraints`（`by_resolution` 按分辨率收窄，`with_reference_images` 在使用参考图时收窄，`with_end_frame` 在带尾帧时收窄，同时触发多项约束时取交集），以及可选的 `max_reference_images`、`text_to_video`、`first_frame`、`last_frame`、`reference_audio`、`max_reference_audio_count`、`max_reference_audio_total_seconds`；
   - `audio`：无。

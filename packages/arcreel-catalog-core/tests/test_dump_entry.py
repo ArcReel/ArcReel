@@ -102,3 +102,33 @@ def test_dump_omits_empty_optional_fields():
         "display_name": "Plain",
         "facts": {"image_input": False, "structured_output": False},
     }
+
+
+@pytest.mark.parametrize(
+    ("raw_efforts", "expected_present", "expected_dumped"),
+    [
+        (None, False, None),
+        ([], True, []),
+        (["low", "high"], True, ["low", "high"]),
+    ],
+)
+def test_dump_preserves_text_reasoning_efforts_three_states(
+    raw_efforts: list[str] | None, expected_present: bool, expected_dumped: list[str] | None
+):
+    raw = {
+        "maker": "acme",
+        "name": "reasoner",
+        "media_type": "text",
+        "display_name": "Reasoner",
+        "facts": {"image_input": False, "structured_output": True},
+    }
+    if raw_efforts is not None:
+        raw["facts"]["reasoning_efforts"] = raw_efforts
+
+    entry = parse_entry(raw)
+    dumped = json.loads(json.dumps(dump_entry(entry)))
+    assert ("reasoning_efforts" in dumped["facts"]) is expected_present
+    if expected_present:
+        assert dumped["facts"]["reasoning_efforts"] == expected_dumped
+    assert parse_entry(dumped) == entry
+    assert check_entry(dumped) == []

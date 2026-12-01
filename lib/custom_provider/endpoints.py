@@ -57,6 +57,7 @@ from lib.backends.text_backends.anthropic import AnthropicTextBackend
 from lib.backends.text_backends.gemini import GeminiTextBackend
 from lib.backends.text_backends.openai import OpenAITextBackend
 from lib.backends.text_backends.openai_responses import OpenAIResponsesTextBackend
+from lib.backends.text_backends.reasoning import text_endpoint
 from lib.backends.video_backends.ark import SEEDANCE_BACKENDS
 from lib.backends.video_backends.dashscope import DASHSCOPE_VIDEO_BACKENDS
 from lib.backends.video_backends.gemini import GeminiVideoBackend
@@ -170,12 +171,20 @@ class EndpointSpec:
     build_backend: BackendBuilder
     source: Literal["builtin", "custom"] = "builtin"
     image_capabilities: frozenset[ImageCapability] | None = None
+    describe_text: Endpoint | None = None
     describe_image: Endpoint | None = None
     video_max_reference_images: int | None = None
     describe_video: Callable[[str, CatalogEntry | None], Endpoint] | None = None
     definition: Mapping[str, Any] | None = None
     requests: tuple[EndpointRequest, ...] = ()
     metering_backend: type | None = None
+
+    def text_description(self) -> Endpoint:
+        if self.media_type != "text":
+            raise ValueError(f"endpoint {self.key!r} is {self.media_type}, not text")
+        if self.describe_text is not None:
+            return self.describe_text
+        return text_endpoint(self.key)
 
     def image_description(self) -> Endpoint:
         if self.media_type != "image":
@@ -333,6 +342,24 @@ def _build_openai_chat(provider, model_id: str, path_overrides: PathOverrides = 
     base_url = ensure_openai_base_url(provider.base_url)
     delegate = OpenAITextBackend(
         provider_name=provider.provider_id,
+        endpoint="openai-chat",
+        api_key=provider.api_key,
+        base_url=base_url,
+        model=model_id,
+        transport_layer=path_override_layer(
+            _OPENAI_CHAT_REQUESTS, path_overrides, provider.base_url, base_url, model_id
+        ),
+    )
+    return CustomTextBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
+
+
+def _build_dashscope_chat(
+    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
+) -> CustomTextBackend:
+    base_url = ensure_openai_base_url(provider.base_url)
+    delegate = OpenAITextBackend(
+        provider_name=provider.provider_id,
+        endpoint="dashscope-chat",
         api_key=provider.api_key,
         base_url=base_url,
         model=model_id,
@@ -921,6 +948,16 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         request_method="POST",
         request_path_template="/v1/chat/completions",
         build_backend=_build_openai_chat,
+        requests=_OPENAI_CHAT_REQUESTS,
+    ),
+    "dashscope-chat": EndpointSpec(
+        key="dashscope-chat",
+        media_type="text",
+        family="dashscope",
+        display_name_key="endpoint_dashscope_chat_display",
+        request_method="POST",
+        request_path_template="/v1/chat/completions",
+        build_backend=_build_dashscope_chat,
         requests=_OPENAI_CHAT_REQUESTS,
     ),
     "openai-responses": EndpointSpec(
@@ -1573,6 +1610,8 @@ def _validate_registry() -> None:
         if is_custom_endpoint(key):
             raise ValueError(f"builtin endpoint key {key!r} must not use the custom endpoint prefix")
         validate_video_caps_declaration(spec)
+        if spec.media_type == "text":
+            spec.text_description()
         if spec.media_type == "image":
             spec.image_description()
 
@@ -1637,7 +1676,7 @@ def list_endpoints_by_media_type(media_type: str) -> list[EndpointSpec]:
 
 
 _ENDPOINT_SPEC_EXCLUDED_FIELDS = frozenset(
-    {"build_backend", "describe_image", "describe_video", "metering_backend", "definition"}
+    {"build_backend", "describe_text", "describe_image", "describe_video", "metering_backend", "definition"}
 )
 
 

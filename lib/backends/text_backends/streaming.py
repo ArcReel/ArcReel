@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import aclosing, contextmanager, suppress
 from contextvars import ContextVar
@@ -59,6 +60,123 @@ def bind_text_task(context: TextTaskContext) -> Generator[None]:
 
 class NativeSchemaRejected(Exception):
     pass
+
+
+_REASONING_PARAM_PREFIXES = (
+    "reasoning",
+    "reasoning_effort",
+    "thinking",
+    "enable_thinking",
+    "thinking_config",
+    "thinkingconfig",
+    "output_config.effort",
+)
+
+_SCHEMA_PARAM_PREFIXES = (
+    "response_format",
+    "text.format",
+    "output_config.format",
+    "response_schema",
+    "responseschema",
+    "generation_config.response_schema",
+    "generationconfig.responseschema",
+)
+
+_STRONG_REASONING_ERROR_RE = re.compile(
+    r"reasoning_effort|reasoning\.effort|reasoning\s+effort|enable_thinking"
+    r"|thinking_config|thinkingconfig|thinking_level|thinkinglevel"
+    r"|output_config\.effort|\beffort\s+(?:parameter|level|value|option)"
+    r"|\bthinking\s+(?:mode|type|budget|level|config)"
+    r"|\b(?:adaptive|extended)\s+thinking\b"
+)
+
+_WEAK_REASONING_ERROR_RE = re.compile(r"\b(?:reasoning|thinking|effort)\b")
+
+_SCHEMA_ERROR_RE = re.compile(
+    r"response_format|json_schema|text\.format|output_config\.format|output_format"
+    r"|response_schema|responseschema|structured_output|structured\s+output"
+    r"|\bschema\b|\bgrammar\b"
+)
+
+
+def extract_protocol_error_info(exc: Exception) -> tuple[str, str, str]:
+    """从各家 SDK 协议异常提取归一化的 (param, code, text)。"""
+    raw_param = getattr(exc, "param", None)
+    param = raw_param.strip().lower() if isinstance(raw_param, str) else ""
+
+    raw_code = getattr(exc, "code", None)
+    code = raw_code.strip().lower() if isinstance(raw_code, str) else ""
+
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        error_obj = body.get("error")
+        if isinstance(error_obj, dict):
+            if not param and isinstance(error_obj.get("param"), str):
+                param = error_obj["param"].strip().lower()
+            if not code and isinstance(error_obj.get("code"), str):
+                code = error_obj["code"].strip().lower()
+        if not param and isinstance(body.get("detail"), list):
+            for item in body["detail"]:
+                if isinstance(item, dict) and isinstance(item.get("loc"), list):
+                    parts = [str(part).strip().lower() for part in item["loc"] if isinstance(part, str)]
+                    if parts and parts[0] == "body":
+                        parts = parts[1:]
+                    if parts:
+                        param = ".".join(parts)
+                        break
+
+    text_parts: list[str] = []
+    if isinstance(exc, AioRpcError):
+        details = exc.details()
+        if isinstance(details, str) and details:
+            text_parts.append(details)
+    else:
+        message = getattr(exc, "message", None)
+        if isinstance(message, str) and message:
+            text_parts.append(message)
+        if isinstance(body, (dict, list)):
+            text_parts.append(json.dumps(body, ensure_ascii=False))
+    if not text_parts:
+        text_parts.append(str(exc))
+    return param, code, " ".join(text_parts).lower()
+
+
+def is_reasoning_param_rejection(exc: Exception) -> bool:
+    """判断协议错误是否由上游拒绝推理强度/思考参数触发。"""
+    param, _, text = extract_protocol_error_info(exc)
+    if param.startswith(_REASONING_PARAM_PREFIXES):
+        return True
+    if param.startswith(_SCHEMA_PARAM_PREFIXES):
+        return False
+    if _STRONG_REASONING_ERROR_RE.search(text):
+        return True
+    return bool(_WEAK_REASONING_ERROR_RE.search(text) and not _SCHEMA_ERROR_RE.search(text))
+
+
+def is_native_schema_rejection(exc: Exception, *, has_reasoning_effort: bool) -> bool:
+    """判断 400/422 或 INVALID_ARGUMENT 是否属于原生结构化 schema 不兼容（可安全降级到 prompt JSON）。
+
+    当本次请求显式下发了推理强度时，对无明确字段指向的错误必须看到 schema/format 证据才降级，
+    避免把上游拒绝 ``effort`` / ``thinking`` 误判为 schema 不兼容并静默掩盖。
+    """
+    param, code, text = extract_protocol_error_info(exc)
+    if code == "invalid_json_schema":
+        return True
+    if param:
+        if param.startswith(_SCHEMA_PARAM_PREFIXES):
+            return True
+        if param.startswith(_REASONING_PARAM_PREFIXES):
+            return False
+        if param == "output_config":
+            return not has_reasoning_effort
+        return False
+    if is_reasoning_param_rejection(exc):
+        return False
+    if has_reasoning_effort:
+        if "output_config" in text and not _SCHEMA_ERROR_RE.search(text):
+            return False
+        return bool(_SCHEMA_ERROR_RE.search(text))
+    return not code or bool(_SCHEMA_ERROR_RE.search(text))
 
 
 @dataclass(frozen=True)

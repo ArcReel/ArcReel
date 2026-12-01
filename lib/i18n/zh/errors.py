@@ -422,6 +422,9 @@ MESSAGES = {
     "capability_override_reference_audio_unsupported": (
         "模型 {model_id} 的 endpoint {endpoint} 不会下发参考音频，无法把 reference_audio_mode 覆盖为 direct"
     ),
+    "capability_override_reasoning_effort_unsupported": (
+        "模型 {model_id} 的 endpoint {endpoint} 无法表达 reasoning_efforts 中包含的部分推理强度档位"
+    ),
     "capability_override_audio_pair_incoherent": (
         "模型 {model_id} 支持参考音频时 max_reference_audio_count 必须大于 0；"
         "如需关闭音色参考，请把 reference_audio_mode 覆盖为 none"

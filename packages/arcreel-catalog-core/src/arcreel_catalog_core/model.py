@@ -19,6 +19,7 @@ class TextFacts:
     image_input: bool = False
     structured_output: bool = False
     max_output_tokens: int | None = None
+    reasoning_efforts: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)

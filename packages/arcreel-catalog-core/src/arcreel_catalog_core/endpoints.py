@@ -116,6 +116,7 @@ BUILTIN_ENDPOINTS: Final[Mapping[str, BuiltinEndpoint]] = MappingProxyType(
         "vidu-video-q3-ad": BuiltinEndpoint("video", since="0.37.1"),
         "minimax-h3-image": BuiltinEndpoint("image", since="0.37.1"),
         "kling-image-model-path": BuiltinEndpoint("image", since="0.38.1"),
+        "dashscope-chat": BuiltinEndpoint("text", since="0.38.1"),
     }
 )
 
@@ -137,7 +138,7 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
             "audio": _single("ark-agent-plan-tts"),
         },
         "dashscope": {
-            "text": _single("openai-chat"),
+            "text": ProviderEndpointOptions(("dashscope-chat", "openai-chat"), "dashscope-chat"),
             "image": ProviderEndpointOptions(
                 ("dashscope-qwen-image", "dashscope-wan-image", "dashscope-qwen-image-edit"), "dashscope-qwen-image"
             ),

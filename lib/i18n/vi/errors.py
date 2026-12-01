@@ -441,6 +441,9 @@ MESSAGES = {
         "Endpoint {endpoint} của mô hình {model_id} không gửi âm thanh tham chiếu; "
         "không thể ghi đè reference_audio_mode thành direct"
     ),
+    "capability_override_reasoning_effort_unsupported": (
+        "Endpoint {endpoint} của mô hình {model_id} không thể biểu đạt một hoặc nhiều mức reasoning_efforts"
+    ),
     "capability_override_audio_pair_incoherent": (
         "Mô hình {model_id} phải có max_reference_audio_count lớn hơn 0 khi hỗ trợ âm thanh tham chiếu; "
         "hãy ghi đè reference_audio_mode thành none để tắt tham chiếu giọng nói"

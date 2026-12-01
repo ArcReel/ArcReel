@@ -446,6 +446,9 @@ MESSAGES = {
         "Endpoint {endpoint} of model {model_id} does not send reference audio; "
         "reference_audio_mode cannot be overridden to direct"
     ),
+    "capability_override_reasoning_effort_unsupported": (
+        "Endpoint {endpoint} of model {model_id} cannot express one or more reasoning_efforts levels"
+    ),
     "capability_override_audio_pair_incoherent": (
         "Model {model_id} must have max_reference_audio_count greater than 0 when reference audio is supported; "
         "override reference_audio_mode to none to turn voice reference off"
