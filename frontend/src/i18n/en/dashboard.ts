@@ -1536,7 +1536,7 @@ export default {
   pm_cap_reasoning_effort_xhigh: "Extra high",
   pm_cap_reasoning_effort_max: "Max",
   pm_cap_reasoning_efforts_hint: "An empty selection means the model does not support explicit reasoning effort.",
-  agent_switch_model_provider: "Switch Agent provider and model",
+  agent_switch_model_provider: "Switch Agent provider and model: {{current}}",
   agent_switch_provider_label: "Agent provider",
   agent_switch_model_label: "Main model",
   agent_switch_model_placeholder: "Leave blank to use provider default",

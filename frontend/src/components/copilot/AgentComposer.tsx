@@ -119,7 +119,8 @@ export function AgentComposer({
   const contextUsage = useAssistantStore((s) => s.contextUsage);
   const switchingConfig = useAssistantStore((s) => s.switchingConfig);
   const credentialMissing = Boolean(sessionConfig?.credential_missing);
-  const switchDisabled = disabled || running || hasQueuedMessages || switchingConfig;
+  const switchBlocked = disabled || running || hasQueuedMessages;
+  const switchDisabled = switchBlocked || switchingConfig;
   const attachDisabled = disabled || isReading || images.length >= MAX_ATTACHED_IMAGES;
   const hasContent = text.trim().length > 0 || images.length > 0;
   const tooManyImages = images.length > MAX_ATTACHED_IMAGES;
@@ -359,7 +360,7 @@ export function AgentComposer({
               <AgentSessionConfigBar
                 sessionConfig={sessionConfig}
                 hasExistingSession={currentSessionId !== null}
-                disabled={switchDisabled}
+                disabled={switchBlocked}
                 switching={switchingConfig}
                 pickerOpen={pickerOpen}
                 onPickerOpenChange={setPickerOpen}

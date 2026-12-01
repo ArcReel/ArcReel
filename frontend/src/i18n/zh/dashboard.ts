@@ -1536,7 +1536,7 @@ export default {
   pm_cap_reasoning_effort_xhigh: "超高",
   pm_cap_reasoning_effort_max: "最高",
   pm_cap_reasoning_efforts_hint: "清空选择表示模型不支持显式推理强度。",
-  agent_switch_model_provider: "切换 Agent 供应商与模型",
+  agent_switch_model_provider: "切换 Agent 供应商与模型：{{current}}",
   agent_switch_provider_label: "Agent 供应商",
   agent_switch_model_label: "主对话模型",
   agent_switch_model_placeholder: "留空使用供应商默认模型",

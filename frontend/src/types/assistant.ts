@@ -49,6 +49,8 @@ export interface AgentSessionConfigPatch {
 
 export interface AgentSessionConfigSwitchResponse {
   session: SessionMeta;
+  config_epoch?: string;
+  config_revision: number;
   switch_mode: "hot" | "reconnect" | "noop";
   reasoning_efforts_known: boolean;
   allowed_reasoning_efforts: ReasoningEffort[];

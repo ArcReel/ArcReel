@@ -1527,7 +1527,7 @@ export default {
   pm_cap_reasoning_effort_xhigh: "Rất cao",
   pm_cap_reasoning_effort_max: "Tối đa",
   pm_cap_reasoning_efforts_hint: "Bỏ chọn tất cả nghĩa là mô hình không hỗ trợ chỉ định mức suy luận.",
-  agent_switch_model_provider: "Đổi nhà cung cấp Agent và mô hình",
+  agent_switch_model_provider: "Đổi nhà cung cấp Agent và mô hình: {{current}}",
   agent_switch_provider_label: "Nhà cung cấp Agent",
   agent_switch_model_label: "Mô hình chính",
   agent_switch_model_placeholder: "Để trống để dùng mô hình mặc định của nhà cung cấp",

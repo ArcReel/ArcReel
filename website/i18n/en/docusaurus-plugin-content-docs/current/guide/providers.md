@@ -14,7 +14,7 @@ ArcReel treats the Agent, text generation, image generation, video generation, a
 
 Under Settings → ArcReel Agent, add and activate an Agent provider credential for project chat, content analysis, script planning, and task orchestration. The Agent uses the Claude Agent SDK and can connect to Anthropic or a compatible gateway.
 
-Each Agent provider is an Anthropic-compatible gateway, and only one is active at a time. The provider is bound per connection: a connection reads the credential that is active when it is established, so sessions started after a switch use the new provider. A running session keeps its original connection, and reconnecting a resident session after a network drop does not change its provider; but a session resumed after its actor process exited — for example after a service restart — opens a new connection and uses whichever provider is active at resume time.
+Each Agent provider is an Anthropic-compatible gateway; only one credential is active at a time in Settings and serves as the default for new sessions when no per-session override has been saved. Credential, main chat model, and reasoning effort are persisted per session: you can switch the saved Agent credential, main model, and reasoning effort directly from the chat composer, while subagents and other routing tiers continue to follow the credential bound to that session. A successful switch updates the default for subsequent new sessions without changing the instance-level active credential or other existing sessions; historical sessions resumed after their actor process exits or after a service restart still use their bound credential, and if that credential has been deleted, sending is blocked until you select another credential. Activating a different Agent credential in Settings resets the new-session default to follow it without altering any existing session's binding.
 
 #### Models, Providers, and API Protocols {#agent-protocol}
 
@@ -367,7 +367,7 @@ ArcReel obtains unit prices from the Model Catalog and applies available usage a
 
 - **Generation costs** apply the provider multiplier to the catalog price. A model on a custom provider or one you added to a built-in provider can also have a model multiplier. The two multipliers are multiplied together. If the model has no catalog match, [bind a model or enter model information](#model-settings).
 - **Multiplier changes** apply at settlement for generation calls. Costs already recorded are kept. The usual default is 1. Ark Agent Plan and ComfyUI default to 0, so ArcReel does not estimate their costs by default. Ark may separately bill over-quota calls. See [Ark Agent Plan](#capability-matrix).
-- **Agent costs** use actual token usage, including subagent calls, and appear as one record per model per turn. A session uses the active Agent provider, multiplier, and model binding at its start or resume. For an unpriced tier, select an entry from the Model Catalog in the Agent provider details. Clearing the binding restores matching by the actual model name.
+- **Agent costs** use actual token usage, including subagent calls, and appear as one record per model per turn. When connecting, a session reads the multiplier and model bindings from its bound credential. For an unpriced tier, select an entry from the Model Catalog in the Agent provider details. Clearing the binding restores matching by the actual model name.
 
 ## 13. Troubleshooting {#troubleshooting}
 

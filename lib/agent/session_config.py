@@ -36,6 +36,10 @@ class MissingAgentCredentialError(RuntimeError):
         super().__init__(f"agent credential {credential_id} not found")
 
 
+class InvalidAgentCredentialSelectionError(ValueError):
+    """在已存在 Agent 凭证时试图解除会话凭证绑定。"""
+
+
 class InvalidAgentReasoningEffortError(ValueError):
     """推理强度取值不在规范档位集合内。"""
 
@@ -235,20 +239,20 @@ async def resolve_agent_session_defaults(
 async def save_agent_session_defaults(session: AsyncSession, config: AgentSessionConfig) -> None:
     """保存后续新会话默认配置；绝不修改实例级活跃凭证（is_active）。"""
     repo = SystemSettingRepository(session)
-    await repo.set(
+    await repo.upsert(
         DEFAULT_CREDENTIAL_SETTING_KEY,
         str(config.credential_id) if config.credential_id is not None else "",
     )
-    await repo.set(DEFAULT_MODEL_SETTING_KEY, (config.model or "").strip())
-    await repo.set(DEFAULT_REASONING_EFFORT_SETTING_KEY, config.reasoning_effort or "")
+    await repo.upsert(DEFAULT_MODEL_SETTING_KEY, (config.model or "").strip())
+    await repo.upsert(DEFAULT_REASONING_EFFORT_SETTING_KEY, config.reasoning_effort or "")
 
 
 async def clear_agent_session_defaults(session: AsyncSession) -> None:
     """清除显式保存的新会话默认覆盖，使后续新会话跟随当前活跃凭证。"""
     repo = SystemSettingRepository(session)
-    await repo.set(DEFAULT_CREDENTIAL_SETTING_KEY, "")
-    await repo.set(DEFAULT_MODEL_SETTING_KEY, "")
-    await repo.set(DEFAULT_REASONING_EFFORT_SETTING_KEY, "")
+    await repo.upsert(DEFAULT_CREDENTIAL_SETTING_KEY, "")
+    await repo.upsert(DEFAULT_MODEL_SETTING_KEY, "")
+    await repo.upsert(DEFAULT_REASONING_EFFORT_SETTING_KEY, "")
 
 
 async def resolve_switch_target(
@@ -266,7 +270,19 @@ async def resolve_switch_target(
     settings = await SystemSettingRepository(session).get_all()
     cred_repo = AgentCredentialRepository(session)
 
-    target_cred_id = credential_id if credential_id_provided else current.credential_id
+    if credential_id_provided:
+        if credential_id is None:
+            if current.credential_id is not None or await cred_repo.get_active() is not None:
+                raise InvalidAgentCredentialSelectionError("credential_id cannot be null when agent credentials exist")
+            target_cred_id = None
+        else:
+            target_cred_id = credential_id
+    else:
+        target_cred_id = current.credential_id
+        if target_cred_id is None:
+            active = await cred_repo.get_active()
+            if active is not None:
+                target_cred_id = active.id
     cred: AgentAnthropicCredential | None = None
     if target_cred_id is not None:
         cred = await cred_repo.get(target_cred_id)
@@ -281,7 +297,7 @@ async def resolve_switch_target(
             target_model = tier_models(cred, settings)["model"] or None
         else:
             target_model = cleaned_model
-    elif cred_changed:
+    elif cred_changed and (credential_id_provided or current.model is None):
         target_model = (tier_models(cred, settings)["model"] or None) if cred is not None else None
     else:
         target_model = current.model

@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import Literal, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -16,6 +16,7 @@ from arcreel_catalog_core import ReasoningEffort
 from lib.agent.agent_provider_catalog import CUSTOM_SENTINEL_ID, get_preset, list_presets
 from lib.agent.credential_tiers import Tier, tier_statuses
 from lib.agent.session_config import (
+    InvalidAgentCredentialSelectionError,
     InvalidAgentReasoningEffortError,
     MissingAgentCredentialError,
     UnsupportedAgentReasoningEffortError,
@@ -36,7 +37,7 @@ from lib.db.base import dt_to_iso
 from lib.db.models.agent_credential import AgentAnthropicCredential
 from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from lib.infra.api_errors import UnprocessableError
+from lib.infra.api_errors import BadRequestError, UnprocessableError
 from server.i18n import Translator
 
 logger = logging.getLogger(__name__)
@@ -374,6 +375,22 @@ class ActivateResponse(BaseModel):
     active_id: int
 
 
+def raise_unsupported_agent_effort(exc: UnsupportedAgentReasoningEffortError) -> NoReturn:
+    """将已知模型不支持指定推理强度的领域异常统一转为 422 翻译错误。"""
+    if exc.allowed:
+        raise UnprocessableError(
+            "agent_reasoning_effort_unsupported_with_allowed",
+            model=exc.model,
+            effort=exc.effort,
+            allowed=", ".join(exc.allowed),
+        ) from exc
+    raise UnprocessableError(
+        "agent_reasoning_effort_unsupported_none",
+        model=exc.model,
+        effort=exc.effort,
+    ) from exc
+
+
 @router.post("/credentials/{cred_id}/activate", response_model=ActivateResponse)
 async def activate_credential(
     cred_id: int,
@@ -381,11 +398,13 @@ async def activate_credential(
     session: AsyncSession = Depends(get_async_session),
 ) -> ActivateResponse:
     repo = AgentCredentialRepository(session)
+    prev_active = await repo.get_active()
     try:
         await repo.set_active(cred_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=_t("agent_credential_not_found")) from exc
-    await clear_agent_session_defaults(session)
+    if prev_active is None or prev_active.id != cred_id:
+        await clear_agent_session_defaults(session)
     await session.commit()
     return ActivateResponse(active_id=cred_id)
 
@@ -452,21 +471,12 @@ async def update_agent_session_defaults(
         )
     except MissingAgentCredentialError as exc:
         raise HTTPException(status_code=404, detail=_t("agent_credential_not_found")) from exc
+    except InvalidAgentCredentialSelectionError as exc:
+        raise BadRequestError("request_invalid") from exc
     except InvalidAgentReasoningEffortError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
     except UnsupportedAgentReasoningEffortError as exc:
-        if exc.allowed:
-            raise UnprocessableError(
-                "agent_reasoning_effort_unsupported_with_allowed",
-                model=exc.model,
-                effort=exc.effort,
-                allowed=", ".join(exc.allowed),
-            ) from exc
-        raise UnprocessableError(
-            "agent_reasoning_effort_unsupported_none",
-            model=exc.model,
-            effort=exc.effort,
-        ) from exc
+        raise_unsupported_agent_effort(exc)
 
     await save_agent_session_defaults(session, resolved.config)
     await session.commit()

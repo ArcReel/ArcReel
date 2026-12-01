@@ -111,6 +111,7 @@ class SessionRepository(BaseRepository):
         reasoning_effort: str | None,
         only_if_uninitialized: bool = False,
         clear_context_usage: bool = False,
+        commit: bool = True,
     ) -> bool:
         """持久化会话的凭证、主对话模型与推理强度。
 
@@ -127,6 +128,7 @@ class SessionRepository(BaseRepository):
         if clear_context_usage:
             values["context_usage_json"] = None
         if only_if_uninitialized:
+            values["updated_at"] = AgentSession.updated_at
             stmt = stmt.where(
                 AgentSession.credential_id.is_(None),
                 AgentSession.model.is_(None),
@@ -135,7 +137,8 @@ class SessionRepository(BaseRepository):
         else:
             values["updated_at"] = utc_now()
         result = await self.session.execute(stmt.values(**values))
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
         return rowcount(result) > 0
 
     async def update_context_usage(self, session_id: str, context_usage_json: str | None) -> bool:
@@ -143,7 +146,7 @@ class SessionRepository(BaseRepository):
         result = await self.session.execute(
             update(AgentSession)
             .where(AgentSession.sdk_session_id == session_id)
-            .values(context_usage_json=context_usage_json)
+            .values(context_usage_json=context_usage_json, updated_at=AgentSession.updated_at)
         )
         await self.session.commit()
         return rowcount(result) > 0

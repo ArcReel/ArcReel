@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { errMsg, voidCall } from "@/utils/async";
-import { AgentFailureError, API } from "@/api";
+import { AgentFailureError, ApiRequestError, API } from "@/api";
 import { uid } from "@/utils/id";
 import type { AttachedImage } from "@/hooks/useImageAttachments";
 import { useAppStore } from "@/stores/app-store";
@@ -24,6 +24,18 @@ import type {
 
 
 const TERMINAL = new Set(["completed", "error", "interrupted"]);
+
+function configErrorDetail(error: unknown): string | null {
+  if (!(error instanceof ApiRequestError)) return null;
+  const detail = error.detail;
+  const candidates = detail && typeof detail === "object"
+    ? ["raw_detail" in detail && detail.raw_detail, "diagnostic" in detail && detail.diagnostic, error.diagnostic]
+    : [error.diagnostic];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+  }
+  return null;
+}
 
 function parseAllowedEfforts(raw: unknown): ReasoningEffort[] {
   if (!Array.isArray(raw)) return [...ALL_REASONING_EFFORTS];
@@ -121,6 +133,7 @@ export function useAssistantSession(projectName: string | null) {
   const statusRef = useRef<string>("idle");
   const streamStatusCursorRef = useRef<{ sessionId: string; seq: number } | null>(null);
   const deferredResumeRef = useRef<{ projectName: string; sessionId: string } | null>(null);
+  const appliedConfigRevisionRef = useRef<{ epoch: string | null; revision: number }>({ epoch: null, revision: 0 });
   const sessionGeneration = useRef(0);
   const sessionAbort = useRef<AbortController | null>(null);
   const failedSendRef = useRef<{ clientKey: string; signature: string } | null>(null);
@@ -137,13 +150,30 @@ export function useAssistantSession(projectName: string | null) {
   }, [syncPendingQuestion]);
 
   const loadAbortRef = useRef<AbortController | null>(null);
+  const defaultsAbortRef = useRef<AbortController | null>(null);
+  const defaultsVersionRef = useRef(0);
   const projectAbortRef = useRef<AbortController | null>(null);
   const projectAbortOwnerRef = useRef<string | null>(null);
 
+  const acceptConfigRevision = useCallback((epoch: string | null, revision: number): boolean => {
+    const current = appliedConfigRevisionRef.current;
+    if (epoch !== null && current.epoch !== null && epoch !== current.epoch) {
+      appliedConfigRevisionRef.current = { epoch, revision };
+      return true;
+    }
+    if (revision < current.revision) return false;
+    appliedConfigRevisionRef.current = { epoch: epoch ?? current.epoch, revision };
+    return true;
+  }, []);
+
   const invalidateSession = useCallback(() => {
+    appliedConfigRevisionRef.current = { epoch: null, revision: 0 };
     sessionGeneration.current += 1;
     sessionAbort.current?.abort();
     sessionAbort.current = null;
+    defaultsVersionRef.current += 1;
+    defaultsAbortRef.current?.abort();
+    defaultsAbortRef.current = null;
     deferredResumeRef.current = null;
     streamStatusCursorRef.current = null;
     clearPendingQuestion();
@@ -293,6 +323,9 @@ export function useAssistantSession(projectName: string | null) {
           }
         },
         session_config(payload) {
+          const epoch = typeof payload.config_epoch === "string" ? payload.config_epoch : null;
+          const revision = typeof payload.config_revision === "number" ? payload.config_revision : 0;
+          if (!acceptConfigRevision(epoch, revision)) return;
           const next = sessionMetaToConfig(payload);
           store.getState().setSessionConfig(next);
           const hasContextUsageField = Object.hasOwn(payload, "context_usage");
@@ -344,7 +377,7 @@ export function useAssistantSession(projectName: string | null) {
       });
       streamRef.current = stream;
     },
-    [clearPendingQuestion, projectName, closeStream, refreshSessions, store, syncPendingQuestion],
+    [acceptConfigRevision, clearPendingQuestion, projectName, closeStream, refreshSessions, store, syncPendingQuestion],
   );
 
   const pendingResumeSignals = useAssistantStore((s) => s.sessionResumeSignals);
@@ -366,9 +399,16 @@ export function useAssistantSession(projectName: string | null) {
 
   const loadSessionDefaults = useCallback(
     (signal?: AbortSignal) => {
-      API.getAgentSessionDefaults({ signal })
+      defaultsVersionRef.current += 1;
+      const version = defaultsVersionRef.current;
+      defaultsAbortRef.current?.abort();
+      const controller = new AbortController();
+      defaultsAbortRef.current = controller;
+      const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+      API.getAgentSessionDefaults({ signal: combinedSignal })
         .then((res) => {
-          if (signal?.aborted) return;
+          if (combinedSignal.aborted) return;
+          if (defaultsVersionRef.current !== version) return;
           if (projectAbortOwnerRef.current !== projectName) return;
           if (store.getState().currentSessionId !== null) return;
           store.getState().setSessionConfig({
@@ -534,7 +574,7 @@ export function useAssistantSession(projectName: string | null) {
         draftConfig &&
         (draftConfig.credential_id !== null || draftConfig.model !== null || draftConfig.reasoning_effort !== null)
           ? {
-              credential_id: draftConfig.credential_id,
+              ...(draftConfig.credential_id !== null ? { credential_id: draftConfig.credential_id } : {}),
               model: draftConfig.model,
               reasoning_effort: draftConfig.reasoning_effort,
             }
@@ -767,6 +807,9 @@ export function useAssistantSession(projectName: string | null) {
         if (sessionId) {
           const res = await API.updateAssistantSessionConfig(projectName, sessionId, patch);
           if (!operation.isCurrent(sessionId)) return false;
+          const epoch = typeof res.config_epoch === "string" ? res.config_epoch : null;
+          const revision = res.config_revision ?? 0;
+          if (!acceptConfigRevision(epoch, revision)) return true;
           store.getState().setSessionConfig(sessionMetaToConfig(res.session as unknown as Record<string, unknown>));
           store.getState().setContextUsage(parseContextUsage(res.session.context_usage));
           store.getState().updateSessionMeta(res.session);
@@ -780,6 +823,9 @@ export function useAssistantSession(projectName: string | null) {
           }
           return true;
         }
+        defaultsVersionRef.current += 1;
+        defaultsAbortRef.current?.abort();
+        defaultsAbortRef.current = null;
         const res = await API.updateAgentSessionDefaults(patch);
         if (!operation.isCurrent(null)) return false;
         store.getState().setSessionConfig({
@@ -802,7 +848,14 @@ export function useAssistantSession(projectName: string | null) {
         return true;
       } catch (err) {
         if (!operation.isCurrent(sessionId)) return false;
-        store.getState().setError(errMsg(err, t("agent_config_switch_failed")));
+        if (sessionId === null && store.getState().sessionConfig === null) {
+          loadSessionDefaults(projectAbortRef.current?.signal);
+        }
+        if (err instanceof AgentFailureError) {
+          store.getState().setStartupFailure(err.failure);
+        } else {
+          store.getState().setError(errMsg(err, t("agent_config_switch_failed")), configErrorDetail(err));
+        }
         return false;
       } finally {
         if (operation.isCurrent(sessionId)) {
@@ -810,7 +863,7 @@ export function useAssistantSession(projectName: string | null) {
         }
       }
     },
-    [projectName, sessionOperation, store, t],
+    [acceptConfigRevision, loadSessionDefaults, projectName, sessionOperation, store, t],
   );
 
   const switchSession = useCallback(async (sessionId: string) => {

@@ -103,6 +103,9 @@ class _FakeSessionManager:
             raise self.close_error
         self.sessions.pop(session_id, None)
 
+    def forget_config_revision(self, session_id):
+        return None
+
     async def shutdown_gracefully(self):
         return None
 

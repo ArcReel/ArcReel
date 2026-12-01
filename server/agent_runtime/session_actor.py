@@ -37,6 +37,7 @@ class SessionCommand:
     model: str | None = None
     cancelled: bool | None = None
     context_usage: dict[str, Any] | None = None
+    max_wait_seconds: float | None = None
     session_id: str = "default"
     interrupt_first: bool = False
     done: asyncio.Event = field(default_factory=asyncio.Event)
@@ -245,13 +246,19 @@ class SessionActor:
 
     @staticmethod
     async def _get_context_usage(client: Any, cmd: SessionCommand) -> None:
-        """查询 SDK 上下文窗口用量失败只回报给调用方：不影响消息流与会话存活。"""
+        """查询 SDK 上下文窗口用量失败或超时只回报给调用方：不影响消息流与会话存活。"""
+        if cmd.done.is_set():
+            return
         getter: Any = getattr(client, "get_context_usage", None)
         if getter is None:
             cmd.context_usage = None
             return
         try:
-            raw = await getter()
+            if cmd.max_wait_seconds is not None:
+                async with asyncio.timeout(cmd.max_wait_seconds):
+                    raw = await getter()
+            else:
+                raw = await getter()
             cmd.context_usage = dict(raw) if isinstance(raw, Mapping) else None
         except Exception as exc:
             cmd.complete(exc)
