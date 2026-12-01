@@ -23,12 +23,15 @@ import asyncio
 import atexit
 import functools
 import ipaddress
+import itertools
 import json
 import os
 import shutil
 import socket
+import sqlite3
 import sys
 import tempfile
+import threading
 import uuid as _uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -39,7 +42,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from _pytest.main import resolve_collection_argument
-from sqlalchemy import create_mock_engine, event, pool, text
+from sqlalchemy import create_mock_engine, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from tests.memory_db_guard import install_shared_connection_write_guard
@@ -248,9 +251,25 @@ def discard_pooled_connections_after_fork() -> None:
     _fork_hook_registered = True
 
 
+_TEST_FAILED_KEY = pytest.StashKey[bool]()
+_DATA_ROOT_COUNTER = itertools.count()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[object]):
+    report = yield
+    if report.failed:
+        item.stash[_TEST_FAILED_KEY] = True
+    return report
+
+
 @pytest.fixture(autouse=True)
-def isolated_data_root(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
-    """每个用例默认使用一个空的临时数据根。
+def isolated_data_root(
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """每个用例默认使用一个逻辑独占的临时数据根，按需由生产代码创建并在通过时回收。
 
     ``app_data_dir()`` 与 ``get_project_manager()`` 在进程内缓存，用例前后都清掉，
     用例自己 setenv ``ARCREEL_DATA_DIR`` 后首次调用即按新值解析。会 import 应用模块的
@@ -259,12 +278,17 @@ def isolated_data_root(tmp_path_factory: pytest.TempPathFactory, monkeypatch: py
     from lib.infra.app_data_dir import reset_for_tests
     from lib.project.project_manager import reset_project_manager_for_tests
 
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path_factory.mktemp("data-root")))
+    data_root = tmp_path_factory.getbasetemp() / f"data-root-{next(_DATA_ROOT_COUNTER)}"
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
     reset_for_tests()
     reset_project_manager_for_tests()
-    yield
-    reset_for_tests()
-    reset_project_manager_for_tests()
+    try:
+        yield
+    finally:
+        reset_for_tests()
+        reset_project_manager_for_tests()
+        if not request.node.stash.get(_TEST_FAILED_KEY, False) and data_root.exists():
+            shutil.rmtree(data_root, ignore_errors=True)
 
 
 _TEST_CATALOG_FILE = Path(__file__).parent / "fixtures" / "catalog.json"
@@ -589,28 +613,41 @@ def _sqlite_schema_ddl() -> str:
     return ";\n".join(statements) + ";"
 
 
+_SQLITE_TEMPLATE_LOCK = threading.Lock()
+_SQLITE_TEMPLATE_PATH: Path | None = None
+
+
+def _worker_sqlite_template() -> Path:
+    """为当前 pytest worker 预建一份空表结构 SQLite 模板库，关闭后仅作只读复制源。"""
+    global _SQLITE_TEMPLATE_PATH
+    with _SQLITE_TEMPLATE_LOCK:
+        if _SQLITE_TEMPLATE_PATH is None:
+            template_path = Path(_OWNED_TEST_HOME_DIR) / "sqlite-schema-template.sqlite3"
+            conn = sqlite3.connect(template_path)
+            try:
+                conn.executescript("BEGIN;\n" + _sqlite_schema_ddl() + "\nCOMMIT;")
+            finally:
+                conn.close()
+            _SQLITE_TEMPLATE_PATH = template_path
+        return _SQLITE_TEMPLATE_PATH
+
+
 @asynccontextmanager
-async def make_test_engine(
-    *, dialect_aware: bool = True, file_path: Path | None = None, sqlite_template: Path | None = None
-) -> AsyncGenerator[AsyncEngine]:
+async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None = None) -> AsyncGenerator[AsyncEngine]:
     """DB fixture 的 engine 构造点，唯一例外是 `async_session` 的 PostgreSQL 分支。
 
     那条分支绑定 CI job 已 `alembic upgrade head` 建好的 public schema，隔离原语是外层
     事务 + SAVEPOINT，与这里的 per-test schema + `create_all` 不同，故自建 engine。
 
-    ``dialect_aware`` 且 ``DATABASE_URL`` 指向 PG 时建 per-test schema 并按 search_path
-    建表、播种 FK 依赖的 user 行，退出时 ``DROP SCHEMA CASCADE``——方言相关代码路径
-    （partial unique index + ON CONFLICT、SELECT ... FOR UPDATE）由此被真实覆盖。
+    ``dialect_aware`` 且 ``DATABASE_URL`` 指向 PG 时先完成方言分流：建 per-test schema
+    并按 search_path 建表、播种 FK 依赖的 user 行，退出时 ``DROP SCHEMA CASCADE``——
+    方言相关代码路径（partial unique index + ON CONFLICT、SELECT ... FOR UPDATE）由此被真实覆盖。
 
-    其余情况建 SQLite：``file_path`` 为 None 时用内存库；给了路径则用 NullPool 文件库，
-    供必须绕开 StaticPool 串行化的并发用例。内存库挂 ``tests.memory_db_guard`` 的并发写检查：
-    多个任务同时写库时用例失败，提示改用对应的文件库夹具。``dialect_aware=False`` 固定走 SQLite，
-    postgres-compat job 里也不改道——unit 档用例不该被拉去跑 PG。
+    其余情况建 SQLite：``file_path`` 为 None 时用内存库并挂 ``tests.memory_db_guard``
+    的并发写检查；给了路径则从 worker 级只读空库模板复制起步，使用对齐生产的标准异步队列连接池
+    （用例结束统一 dispose）与 ``PRAGMA synchronous=OFF``，供必须绕开 StaticPool 串行化的并发用例。
+    ``dialect_aware=False`` 固定走 SQLite，postgres-compat job 里也不改道——unit 档用例不该被拉去跑 PG。
     """
-    if sqlite_template is not None:
-        if dialect_aware or file_path is None:
-            raise ValueError("a SQLite template requires an isolated SQLite file")
-        await asyncio.to_thread(shutil.copyfile, sqlite_template, file_path)
     pg_url = _pg_url_from_env() if dialect_aware else None
     if pg_url:
         schema = f"test_{_uuid.uuid4().hex[:12]}"
@@ -637,7 +674,9 @@ async def make_test_engine(
             engine, file_fixture="concurrent_session_factory" if dialect_aware else "file_db_factory"
         )
     else:
-        engine = create_async_engine(f"sqlite+aiosqlite:///{file_path}", poolclass=pool.NullPool)
+        template = await asyncio.to_thread(_worker_sqlite_template)
+        await asyncio.to_thread(shutil.copyfile, template, file_path)
+        engine = create_async_engine(f"sqlite+aiosqlite:///{file_path}")
 
     @event.listens_for(engine.sync_engine, "connect")
     def _set_sqlite_pragma(dbapi_conn, _record):
@@ -645,13 +684,14 @@ async def make_test_engine(
         if file_path is None:
             return
         cursor = dbapi_conn.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=OFF")
         cursor.execute("PRAGMA foreign_keys=OFF")
         cursor.close()
 
     try:
-        if sqlite_template is None:
+        if file_path is None:
             async with engine.connect() as conn:
                 raw = await conn.get_raw_connection()
                 await raw.driver_connection.executescript("BEGIN;\n" + _sqlite_schema_ddl() + "\nCOMMIT;")
@@ -663,15 +703,12 @@ async def make_test_engine(
 
 
 @pytest.fixture(scope="module")
-async def example_database(tmp_path_factory: pytest.TempPathFactory):
-    """每个生成样例复制一份空库，避免每次重新建表。"""
-    template = tmp_path_factory.mktemp("example-schema") / "schema.sqlite3"
-    async with make_test_engine(dialect_aware=False, file_path=template):
-        pass
+async def example_database():
+    """每个生成样例从 worker 级空库模板复制起步，避免每次重新建表。"""
 
     @asynccontextmanager
     async def open_database(path: Path):
-        async with make_test_engine(dialect_aware=False, file_path=path, sqlite_template=template) as engine:
+        async with make_test_engine(dialect_aware=False, file_path=path) as engine:
             yield async_sessionmaker(engine, expire_on_commit=False)
 
     return open_database
@@ -694,7 +731,7 @@ async def db_session(db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
 
 @pytest.fixture
 async def file_db_factory(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """文件 SQLite + NullPool 的 factory —— 需要独立连接的并发用例用它。
+    """文件 SQLite（标准异步队列连接池）的 factory —— 需要独立连接的并发用例用它。
 
     与 ``file_session_factory`` 的差别只在不带 `uses_db`：unit 档的并发用例
     不该被拉进 postgres-compat 选集。
@@ -760,7 +797,7 @@ async def concurrent_session_factory(tmp_path: Path) -> AsyncIterator[async_sess
 
 @pytest.fixture
 async def file_session_factory(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """File-backed SQLite with NullPool — each connection is independent.
+    """File-backed SQLite with the standard async queue pool — each concurrent session gets an independent connection.
 
     Required for concurrency tests that must NOT serialize via StaticPool
     (which is the default for ``sqlite+aiosqlite:///:memory:``).
