@@ -95,7 +95,7 @@ description: 将小说转换为短视频的端到端工作流编排器。当用�
 按计划返回的 `next_action.args.episode_id`、`script_plan_kind` 与 `required_artifact` 直接调用 `mcp__arcreel__generate_script_plan({"episode_id": N, "instructions": ...})`（长源文或大批量准备工作也可按需派发通用子智能体），产出 `required_artifact` 对应的 script_plan 中间文件。**不要自己按 `generation_mode` × `content_mode` 反推规划类型或产物路径**：服务端在同一张规则表上得出 `script_plan_kind` 与 `required_artifact`。各 script_plan 文件与 schema 的对应关系见 `.claude/references/generation-modes.md`。
 
 - 首次生成或整集重做：调 `mcp__arcreel__generate_script_plan`，传入 `episode_id` 与可选 `instructions`（原文透传用户对本次生成的要求），服务端自行读取项目配置、分集原文与模型能力（含 `episode_target_duration` 等偏好），按回执处理确认阻断项。
-- 局部修改：先用 `mcp__arcreel__get_script_plan_content` 读取正文、`revision` 与确认阻断项，再用 `mcp__arcreel__patch_script_plan` 按条目 ID 提交增量修改（涉及调时长时先调 `mcp__arcreel__get_video_capabilities` 查询生效档位）。
+- 局部修改：先用 `mcp__arcreel__get_script_plan_content` 读取正文、`revision` 与确认阻断项，再用 `mcp__arcreel__patch_script_plan` 按条目 ID 提交增量修改（涉及调时长时先调 `mcp__arcreel__get_model_capabilities({"media_type": "video"})` 查询生效档位）。
 - 若 `next_action.args` 含 `expected_stale_script_plan_revision`，成功产出正式 script_plan 后必须调用 `mcp__arcreel__complete_script_plan_rebuild({"episode_id": N, "expected_stale_script_plan_revision": next_action.args.expected_stale_script_plan_revision})`。该完成事实不可用“文件内容是否变化”推断：确定性重建可能产出完全相同的 JSON。工具报冲突时刷新计划，不得用旧参数重试。
 
 **本集新增资产随规划产出**：资产识别在逐集脚本规划里完成。以已登记资产的名字、别名与描述认人，本集未登记的角色 / 场景 / 道具写进 script_plan 顶层的 `new_assets`，每项带处理决定（`register` 登记为新资产 / `merge` 归到已有资产 / `derivative` 登记为角色衍生 / `skip` 不登记）与一句依据。资产表为空时照常执行脚本规划。
@@ -202,7 +202,7 @@ TTS 配音项目（`plan.status.artifacts.audio.missing_ids` 非空）先补齐�
 skill 调 `mcp__arcreel__generate_narration_audio({"script": target.script_filename})`，不带 `segment_ids`。项目选择
 TTS 即已授权，无需另行确认。剪辑时间线一建好这一步就完成，之后工作流不会再回到这里补配音。
 
-再调 `mcp__arcreel__create_timeline({"from": "script", "episode": target.episode, "name": "完整版"})` 按脚本
+再调 `mcp__arcreel__manage_timeline({"action": "create", "from": "script", "episode": target.episode, "name": "完整版"})` 按脚本
 机械新建一条剪辑时间线，至少有一条剪辑时间线，这一步即完成。之后按 `edit-video` skill 在它上面剪辑，
 只在用户要求时出成片或导出剪映草稿。
 

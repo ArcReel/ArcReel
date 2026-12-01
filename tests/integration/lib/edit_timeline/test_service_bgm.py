@@ -151,7 +151,8 @@ async def test_unknown_bgm_is_rejected_with_where_to_find_valid_ids(service: Edi
 
     assert raised.value.code == "operation_invalid"
     assert raised.value.params["field"] == "bgm_id"
-    assert "list_bgm" in raised.value.params["allowed"]
+    assert "get_timeline" in raised.value.params["allowed"]
+    assert "bgm" in raised.value.params["allowed"]
 
 
 @pytest.mark.usefixtures("three_clips")

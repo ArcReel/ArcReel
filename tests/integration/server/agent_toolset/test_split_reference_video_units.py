@@ -700,9 +700,9 @@ async def test_planning_reference_audio_limit_from_catalog(
     )
     fake_ctx.pm.mirror_to_disk()
     fake_ctx.config_resolver = ConfigResolver(db_factory)
-    capabilities = await run_declared_tool("get_video_capabilities", fake_ctx, {})
+    capabilities = await run_declared_tool("get_model_capabilities", fake_ctx, {"media_type": "video"})
     assert capabilities.problem is None, capabilities
-    assert capabilities.value["max_reference_audio_count"] == (limit if accepts_audio else 0)
+    assert capabilities.value["video"]["max_reference_audio_count"] == (limit if accepts_audio else 0)
 
     dry = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1, "dry_run": True})
     assert dry.problem is None, dry

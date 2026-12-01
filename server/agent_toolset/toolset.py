@@ -17,10 +17,10 @@ from server.agent_toolset.orientation import ORIENTATION_TOOLS
 from server.agent_toolset.project_entry import PROJECT_ENTRY_TOOLS
 from server.agent_toolset.project_trash import PROJECT_TRASH_TOOLS
 from server.agent_toolset.repair_channel import REPAIR_CHANNEL_TOOLS
+from server.agent_toolset.resource_versions import RESOURCE_VERSION_TOOLS
 from server.agent_toolset.script_authoring import SCRIPT_AUTHORING_TOOLS
 from server.agent_toolset.script_editing import SCRIPT_EDITING_TOOLS
 from server.agent_toolset.video_review import VIDEO_REVIEW_TOOLS
-from server.agent_toolset.video_versions import VIDEO_VERSION_TOOLS
 from server.agent_toolset.workflow_completion import WORKFLOW_COMPLETION_TOOLS
 
 AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
@@ -32,7 +32,7 @@ AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *GRID_STORYBOARD_TOOLS,
     *IMAGE_REVIEW_TOOLS,
     *ASSET_LIBRARY_TOOLS,
-    *VIDEO_VERSION_TOOLS,
+    *RESOURCE_VERSION_TOOLS,
     *VIDEO_REVIEW_TOOLS,
     *EDIT_TIMELINE_TOOLS,
     *FINAL_CUT_TOOLS,

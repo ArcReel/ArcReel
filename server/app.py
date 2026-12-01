@@ -523,6 +523,9 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     logger.info("启动 GenerationWorker...")
     worker = create_generation_worker()
     app.state.generation_worker = worker
+    from server.services.tasks.worker_runtime import register_active_generation_worker
+
+    register_active_generation_worker(worker)
     shutdown.on_shutdown(worker.stop_admission)
     shutdown.on_shutdown(session_manager.stop_streams)
     await worker.start()
@@ -569,6 +572,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
             worker.stop(),
             return_exceptions=True,
         )
+        register_active_generation_worker(None)
 
         from lib.custom_provider.endpoint_test import shutdown_trial_runs
 

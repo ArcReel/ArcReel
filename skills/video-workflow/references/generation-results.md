@@ -19,4 +19,4 @@
 
 任务成功不代表产物与当前输入一致；产物缺失不代表付费任务失败；已提交供应商的任务可能已经计费；不得把 blocked 产物当作 missing 后重新生成。
 
-供应商审核拒绝输入图片（`provider_input_image_rejected`、`provider_input_image_rejected_at`）时，转述原因并说明可选的入库处理。只有用户明确要求上传指定图片时才调用 `upload_to_provider_asset_library`，传入 `user_requested=true`。上传立即返回入库任务，用户问进度时用 `get_provider_asset_links` 查询。状态为 `active` 后按用户意愿重新生成。`provider_asset_link_processing` 与 `provider_asset_link_failed` 分别表示入库尚未完成或失败，报告原因，由用户决定是否解除关联或重传。
+供应商审核拒绝输入图片（`provider_input_image_rejected`、`provider_input_image_rejected_at`）时，转述原因并说明可选的入库处理。只有用户明确要求上传指定图片时才调用 `upload_to_provider_asset_library`，传入 `user_requested=true`。上传立即返回入库任务，用户问进度时用 `query_provider_assets(view="links")` 查询。状态为 `active` 后按用户意愿重新生成。`provider_asset_link_processing` 与 `provider_asset_link_failed` 分别表示入库尚未完成或失败，报告原因，由用户决定是否解除关联或重传。

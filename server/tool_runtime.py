@@ -129,6 +129,8 @@ from lib.generation.generation_result import (
     migration_problem,
     problem_from_task_failure,
 )
+from lib.generation.generation_worker import WorkerStoppingError
+from lib.generation.task_failure import parse_failure
 from lib.generation.task_failure_encoding import is_database_failure, is_provider_refusal
 from lib.generation.video_request_facts import VideoRequestFactsError, VideoRequestFactsFailure
 from lib.i18n import _ as i18n_message
@@ -220,7 +222,12 @@ from lib.workflow.workflow_plan import (
 from lib.workflow.workflow_state import WorkflowRequestError, planning_docs
 from server.episode_params import EPISODE_ID_DESCRIPTION, PositiveEpisode
 from server.services.admission.image_references import project_image_lane
-from server.services.admission.prompt_preview import ItemPromptPreview, ScriptItemNotFound, preview_item_prompts
+from server.services.admission.prompt_preview import (
+    ItemPromptPreview,
+    RenderedPrompt,
+    ScriptItemNotFound,
+    preview_item_prompts,
+)
 from server.services.admission.video_batch_admission import generation_action_for
 from server.services.project.asset_identity import merge_project_asset, rename_project_asset
 from server.services.project.episode_id_records import recorded_episode_ids_on
@@ -233,6 +240,7 @@ from server.services.project.script_review import ScriptPlanContent, ScriptRevie
 from server.services.project.workflow_planner import DEFAULT_WORKFLOW_CONFIG, WorkflowPlanner
 from server.services.tasks.episode_activity import episode_has_active_tasks
 from server.services.tasks.video_caps import resolve_agent_video_capabilities
+from server.services.tasks.worker_runtime import ArtifactDownloadRetrier, get_active_generation_worker
 from server.text_generation import (
     MAX_INSTRUCTIONS_LEN,
     SCOPE_REMOVED_MESSAGE,
@@ -302,6 +310,7 @@ class Services:
     capabilities: ConfigResolver
     queue: GenerationQueue = field(default_factory=get_generation_queue)
     sessions: AsyncSessionFactory = field(default_factory=lambda: async_session_factory)
+    generation_worker: Callable[[], ArtifactDownloadRetrier | None] = field(default=get_active_generation_worker)
 
     @classmethod
     def defaults(cls, projects: ProjectManager) -> Services:
@@ -482,6 +491,128 @@ async def cancel_generation_batch(
     except Exception as exc:
         return ToolOutcome(problem=ToolProblem("internal_error", f"cancel_generation_batch 失败: {exc}"))
     return ToolOutcome(value=result)
+
+
+class RetryTaskDownloadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    task_id: str = Field(
+        min_length=1, description="下载中断的任务 ID（须属于当前项目且失败码为 artifact_download_failed）"
+    )
+
+
+class RetryTaskDownloadResult(BaseModel):
+    task_id: str
+    project_name: str
+    status: str
+    task_type: str | None = None
+    resource_type: str | None = None
+    resource_id: str | None = None
+    provider_id: str | None = None
+    provider_job_id: str | None = None
+    batch_id: str | None = None
+
+
+def _retry_download_ineligible_problem(task: Mapping[str, Any], task_id: str) -> ToolProblem:
+    status = str(task.get("status") or "")
+    if status == "completed":
+        return ToolProblem(
+            "task_retry_download_unavailable",
+            f"任务「{task_id}」已完成，无需接续下载；请调用 get_workflow_plan 刷新最新产物状态",
+            action="refresh_workflow_plan",
+            params={"task_id": task_id, "status": status},
+        )
+    if status in {"queued", "running"}:
+        return ToolProblem(
+            "task_retry_download_unavailable",
+            f"任务「{task_id}」当前为 {status}，正在排队或执行中；请等待完成后刷新状态，勿重复触发",
+            action="wait_for_task",
+            params={"task_id": task_id, "status": status},
+        )
+    parsed = parse_failure(str(task.get("error_message") or ""))
+    failure_code = parsed[0] if parsed is not None else None
+    return ToolProblem(
+        "task_retry_download_unavailable",
+        (
+            f"任务「{task_id}」不满足接续下载条件（当前 status={status}、failure_code={failure_code or '无'}；"
+            "仅支持 failed 且失败码为 artifact_download_failed 并保留供应商远端句柄的任务）。"
+            "本工具严禁新建付费生成，请先核对失败原因再决定是否重新发起生成"
+        ),
+        action="inspect_task_failure",
+        params={"task_id": task_id, "status": status, "failure_code": failure_code},
+    )
+
+
+async def retry_task_download(
+    request: ToolRequest[RetryTaskDownloadRequest],
+    scope: ProjectScope,
+    _caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[RetryTaskDownloadResult]:
+    """接续下载供应商侧已完成但未落盘的任务产物；严禁新建付费生成，严格校验任务归属当前项目。"""
+    task_id = request.value.task_id
+    try:
+        task = await services.queue.get_task(task_id)
+        if task is None or task.get("project_name") != scope.project_name:
+            return ToolOutcome(
+                problem=ToolProblem(
+                    "task_not_found",
+                    f"任务「{task_id}」不存在或不属于当前项目「{scope.project_name}」；"
+                    "请先从 get_workflow_plan 或 get_generation_batch 核对 task_id",
+                    action="check_task_id",
+                    params={"task_id": task_id},
+                )
+            )
+        worker = services.generation_worker()
+        if worker is None:
+            return ToolOutcome(
+                problem=ToolProblem(
+                    "task_retry_download_unavailable",
+                    "后台下载服务未运行，当前无法接续下载；请确认服务端生成 worker 已启动后重试",
+                    action="check_worker_status",
+                    params={"task_id": task_id},
+                )
+            )
+        try:
+            retried = await worker.retry_artifact_download(task_id)
+        except WorkerStoppingError:
+            return ToolOutcome(
+                problem=ToolProblem(
+                    "task_retry_download_server_stopping",
+                    "服务端正在关停，暂不可接续下载；服务重启后可重试本工具",
+                    action="retry_after_restart",
+                    params={"task_id": task_id},
+                )
+            )
+        except ValueError:
+            latest = await services.queue.get_task(task_id)
+            return ToolOutcome(problem=_retry_download_ineligible_problem(latest or task, task_id))
+        return ToolOutcome(
+            value=RetryTaskDownloadResult(
+                task_id=str(retried["task_id"]),
+                project_name=str(retried["project_name"]),
+                status=str(retried["status"]),
+                task_type=retried.get("task_type"),
+                resource_type=retried.get("resource_type"),
+                resource_id=retried.get("resource_id"),
+                provider_id=retried.get("provider_id"),
+                provider_job_id=retried.get("provider_job_id"),
+                batch_id=retried.get("batch_id"),
+            )
+        )
+    except Exception as exc:
+        return ToolOutcome(problem=ToolProblem("internal_error", f"retry_task_download 失败: {exc}"))
+
+
+def retry_task_download_summary(result: RetryTaskDownloadResult) -> str:
+    target = (
+        f"{result.resource_type}/{result.resource_id}"
+        if result.resource_type and result.resource_id
+        else result.task_id
+    )
+    return (
+        f"✅ 已提交任务 {result.task_id}（{target}）接续下载（未新建付费生成）；请稍后刷新 get_workflow_plan 确认落盘"
+    )
 
 
 PatchEpisodeScriptOperation = Annotated[
@@ -1068,11 +1199,12 @@ class NoArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class SourceTextRequest(BaseModel):
+class ListProjectFilesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    path: str = Field(
-        description="源文的项目相对路径，须位于 source/ 下，如 source/episode_1.txt；取自 list_source_files"
+    scope: Literal["all", "source"] = Field(
+        default="all",
+        description="列出范围：all 列出全部业务文本文件（project.json、source/、scripts/、drafts/），source 仅列出 source/ 源文",
     )
 
 
@@ -1092,7 +1224,7 @@ class ProjectFileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     path: str = Field(
-        description="业务文件的项目相对路径，如 project.json、scripts/episode_1.json；取自 list_project_files"
+        description="业务文件的项目相对路径（如 project.json、source/episode_1.txt、scripts/episode_1.json）；取自 list_project_files"
     )
 
 
@@ -1113,19 +1245,8 @@ class ProjectFileEntry(BaseModel):
     etag: str
 
 
-class SourceFilesContent(BaseModel):
-    revision: str
-    files: list[ProjectFileEntry]
-
-
-class SourceTextContent(BaseModel):
-    revision: str
-    etag: str
-    path: str
-    text: str
-
-
 class ProjectFilesContent(BaseModel):
+    scope: Literal["all", "source"] = "all"
     revision: str
     files: list[ProjectFileEntry]
 
@@ -1270,13 +1391,21 @@ def _business_file_entries(
 
 def _file_problem(name: str, exc: BaseException) -> ToolProblem:
     if isinstance(exc, FileNotFoundError):
-        return ToolProblem("file_not_found", f"{name} 文件不存在")
+        return ToolProblem(
+            "file_not_found",
+            f"{name} 目标文件不存在；请先调用 list_project_files 确认当前项目内的可用路径",
+            action="list_project_files",
+        )
     if isinstance(exc, (json.JSONDecodeError, UnicodeError)):
-        return ToolProblem("invalid_content", f"{name} 文件不是有效的 UTF-8 JSON/文本")
+        return ToolProblem("invalid_content", f"{name} 文件不是有效的 UTF-8 JSON/文本", action="check_file_encoding")
     if isinstance(exc, _BusinessFileTooLargeError):
-        return ToolProblem("file_too_large", str(exc))
+        return ToolProblem("file_too_large", str(exc), action="split_or_reduce_file")
     if isinstance(exc, (TypeError, ValueError)):
-        return ToolProblem("unsafe_path", str(exc))
+        return ToolProblem(
+            "unsafe_path",
+            f"{exc}；仅允许读取 list_project_files 范围内的项目业务文本文件（project.json、source/、scripts/、drafts/episode_N/script_plan*.json）",
+            action="list_project_files",
+        )
     return ToolProblem("internal_error", f"{name} 失败: {exc}")
 
 
@@ -1326,11 +1455,108 @@ async def get_episode_script(
     )
 
 
+PromptPreviewTargetType = Literal["script_item"]
+"""统一提示词预览目标类型。
+
+当前接入 ``script_item``（分镜条目与参考生视频单元）；下游 #4254 在此联合与
+:data:`PROMPT_PREVIEW_HANDLERS` 中扩展 ``character`` / ``scene`` / ``prop`` /
+``product`` / ``character_derivative``，无需改变工具名或返回外框。
+"""
+
+
 class PromptPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    script: str = Field(min_length=1, description="剧本纯文件名（不含目录），如 episode_1.json")
-    item_id: str = Field(min_length=1, description="条目 id（segment_id / scene_id / shot_id / unit_id），如 E1S01")
+    target_type: PromptPreviewTargetType = Field(
+        default="script_item",
+        description="预览目标类型；当前支持 script_item（分镜条目或参考生视频单元）",
+    )
+    target_id: str = Field(
+        min_length=1,
+        description="目标 ID：script_item 为分镜/单元 ID（如 E1S01、E1U1）",
+    )
+    script: str | SkipJsonSchema[None] = Field(
+        default=None,
+        description="剧本纯文件名（不含目录，如 episode_1.json）；target_type=script_item 时必填",
+    )
+
+    @model_validator(mode="after")
+    def _validate_target_fields(self) -> Self:
+        if self.target_type == "script_item":
+            if not self.script:
+                raise ValueError("target_type='script_item' 时必须提供 script（纯文件名，如 episode_1.json）")
+            if "/" in self.script or "\\" in self.script or self.script in {".", ".."}:
+                raise ValueError("script 必须是纯文件名（不含路径分隔符），如 episode_1.json")
+        return self
+
+
+@dataclass(frozen=True)
+class PromptPreviewResult:
+    """统一多态提示词预览返回契约。
+
+    ``prompts`` 按生成侧键控（如 ``script_item`` 含 ``storyboard_image`` 与 ``video``，
+    下游资产/衍生图可放 ``asset_sheet``），每个值均为统一的 :class:`RenderedPrompt`。
+    """
+
+    target_type: str
+    target_id: str
+    prompts: dict[str, RenderedPrompt]
+    script: str | None = None
+    content_mode: str | None = None
+
+
+type PromptPreviewHandler = Callable[
+    [PromptPreviewRequest, ProjectScope, Services], Awaitable[ToolOutcome[PromptPreviewResult]]
+]
+
+
+async def _preview_script_item_prompts(
+    value: PromptPreviewRequest,
+    scope: ProjectScope,
+    services: Services,
+) -> ToolOutcome[PromptPreviewResult]:
+    assert value.script is not None
+    try:
+        preview: ItemPromptPreview = await preview_item_prompts(
+            scope.project_name, value.script, value.target_id, projects=services.projects
+        )
+    except ScriptItemNotFound:
+        return ToolOutcome(
+            problem=ToolProblem(
+                "item_not_found",
+                f"剧本 {value.script} 中不存在条目 {value.target_id}；请先调用 get_episode_script 核对条目 ID",
+                action="check_episode_script",
+                params={"script": value.script, "target_id": value.target_id},
+            )
+        )
+    except FileNotFoundError as exc:
+        return ToolOutcome(
+            problem=ToolProblem(
+                "file_not_found",
+                f"{exc}；请先调用 list_project_files 确认 scripts/ 下的剧本文件名",
+                action="list_project_files",
+                params={"script": value.script},
+            )
+        )
+    except (TypeError, ValueError) as exc:
+        return ToolOutcome(problem=ToolProblem("invalid_request", str(exc)))
+    return ToolOutcome(
+        value=PromptPreviewResult(
+            target_type="script_item",
+            target_id=preview.item_id,
+            script=value.script,
+            content_mode=preview.content_mode,
+            prompts={
+                "storyboard_image": preview.storyboard_image,
+                "video": preview.video,
+            },
+        )
+    )
+
+
+PROMPT_PREVIEW_HANDLERS: dict[str, PromptPreviewHandler] = {
+    "script_item": _preview_script_item_prompts,
+}
 
 
 async def get_prompt_preview(
@@ -1338,66 +1564,23 @@ async def get_prompt_preview(
     scope: ProjectScope,
     _caller: CallerContext,
     services: Services,
-) -> ToolOutcome[ItemPromptPreview]:
-    """渲染一个条目当前会送进图像 / 视频模型的最终提示词文本。
-
-    与执行路径共用同一渲染出口，结果逐字等于本次生成实际发出的提示词。只读：不向供应商
-    发请求、不产生费用、不写产物清单。``unavailable`` 是稳定的机器可读原因码，两个 host
-    原样透传，UI 侧的成品文案由 REST 路由按请求语言渲染。
-    """
-    filename = request.value.script
-    if "/" in filename or "\\" in filename or filename in {".", ".."}:
-        return ToolOutcome(problem=ToolProblem("invalid_request", "script 必须是纯文件名"))
+) -> ToolOutcome[PromptPreviewResult]:
+    """统一多态提示词预览入口：只读，与真实生成路径共享渲染出口，不产生费用。"""
     try:
         if problem := await migration_gate(scope, services):
             return ToolOutcome(problem=problem)
-        preview = await preview_item_prompts(
-            scope.project_name, filename, request.value.item_id, projects=services.projects
-        )
-    except ScriptItemNotFound:
-        return ToolOutcome(problem=ToolProblem("item_not_found", f"剧本中不存在条目 {request.value.item_id}"))
-    except FileNotFoundError as exc:
-        return ToolOutcome(problem=ToolProblem("file_not_found", str(exc)))
-    except (TypeError, ValueError) as exc:
-        return ToolOutcome(problem=ToolProblem("invalid_request", str(exc)))
+        handler = PROMPT_PREVIEW_HANDLERS.get(request.value.target_type)
+        if handler is None:
+            return ToolOutcome(
+                problem=ToolProblem(
+                    "unsupported_target_type",
+                    f"不支持的提示词预览目标类型: {request.value.target_type}",
+                    params={"supported_target_types": sorted(PROMPT_PREVIEW_HANDLERS)},
+                )
+            )
+        return await handler(request.value, scope, services)
     except Exception as exc:
         return ToolOutcome(problem=ToolProblem("internal_error", f"get_prompt_preview 失败: {exc}"))
-    return ToolOutcome(value=preview)
-
-
-async def list_source_files(
-    _request: ToolRequest[NoArguments],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[SourceFilesContent]:
-    try:
-        files = await asyncio.to_thread(
-            lambda: _business_file_entries(services.projects.get_project_path(scope.project_name), source_only=True)
-        )
-        revision = prefixed_canonical_json_digest([entry.model_dump() for entry in files])
-        return ToolOutcome(value=SourceFilesContent(revision=revision, files=files))
-    except Exception as exc:
-        return ToolOutcome(problem=_file_problem("list_source_files", exc))
-
-
-async def get_source_text(
-    request: ToolRequest[SourceTextRequest],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[SourceTextContent]:
-    path = request.value.path
-    try:
-        project_dir = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
-        if not path.startswith("source/"):
-            raise ValueError("path 必须指向 source/ 下的文本文件")
-        content, revision, etag, _size = await asyncio.to_thread(_decode_business_file, project_dir, path)
-        if not isinstance(content, str):
-            raise ValueError("source 文件必须是文本")
-        return ToolOutcome(value=SourceTextContent(revision=revision, etag=etag, path=path, text=content))
-    except Exception as exc:
-        return ToolOutcome(problem=_file_problem("get_source_text", exc))
 
 
 def _get_script_plan_content_sync(project_dir: Path, project: dict[str, Any], episode: int) -> ScriptPlanContent:
@@ -1443,17 +1626,21 @@ async def get_script_plan_content(
 
 
 async def list_project_files(
-    _request: ToolRequest[NoArguments],
+    request: ToolRequest[ListProjectFilesRequest],
     scope: ProjectScope,
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[ProjectFilesContent]:
+    scope_kind = request.value.scope
     try:
         files = await asyncio.to_thread(
-            lambda: _business_file_entries(services.projects.get_project_path(scope.project_name))
+            lambda: _business_file_entries(
+                services.projects.get_project_path(scope.project_name),
+                source_only=scope_kind == "source",
+            )
         )
         revision = prefixed_canonical_json_digest([entry.model_dump() for entry in files])
-        return ToolOutcome(value=ProjectFilesContent(revision=revision, files=files))
+        return ToolOutcome(value=ProjectFilesContent(scope=scope_kind, revision=revision, files=files))
     except Exception as exc:
         return ToolOutcome(problem=_file_problem("list_project_files", exc))
 
@@ -1970,21 +2157,28 @@ async def get_workflow_plan(
     return ToolOutcome(value=plan)
 
 
-async def get_image_capabilities(
-    _request: ToolRequest[NoArguments],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[dict[str, Any]]:
-    try:
-        project = await asyncio.to_thread(services.projects.load_project, scope.project_name)
-        path = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
-    except FileNotFoundError as exc:
-        return ToolOutcome(problem=ToolProblem("project_not_found", str(exc)))
+ModelCapabilitiesMediaType = Literal["image", "video"]
+"""模型能力查询的媒体类型；下游 #4254 / #4253 可按需在此扩展 ``audio`` / ``grid``。"""
+
+
+class ModelCapabilitiesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    media_type: ModelCapabilitiesMediaType | SkipJsonSchema[None] = Field(
+        default=None,
+        description="媒体类型：image（文生图/图生图参考上限）或 video（视频模型与时长/尾帧档位）；省略时同时返回全部",
+    )
+
+
+async def _resolve_image_capabilities(
+    project_name: str,
+    project: dict[str, Any],
+    path: Path,
+) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for bucket in ("t2i", "i2i"):
         try:
-            lane = await project_image_lane(scope.project_name, project, path, bucket)
+            lane = await project_image_lane(project_name, project, path, bucket)
         except ImageBucketCapabilityError as exc:
             result[bucket] = {
                 "provider": exc.provider_id,
@@ -2004,42 +2198,71 @@ async def get_image_capabilities(
                 "model": lane.backend_model,
                 "max_reference_images": lane.max_reference_images,
             }
-    return ToolOutcome(value=result)
+    return result
 
 
-async def get_video_capabilities(
-    _request: ToolRequest[NoArguments],
-    scope: ProjectScope,
-    _caller: CallerContext,
+async def _resolve_video_capabilities(
+    project_name: str,
+    project: dict[str, Any],
     services: Services,
-) -> ToolOutcome[dict[str, Any]]:
+) -> tuple[dict[str, Any] | None, ToolProblem | None]:
     try:
-        project = await asyncio.to_thread(services.projects.load_project, scope.project_name)
         payload = await resolve_agent_video_capabilities(
             project,
             config_resolver=services.capabilities,
             projects=services.projects,
-            project_name=scope.project_name,
+            project_name=project_name,
         )
-    except FileNotFoundError as exc:
-        return ToolOutcome(problem=ToolProblem("project_not_found", f"项目未找到或缺 project.json: {exc}"))
     except VideoRequestFactsError as exc:
         failure = exc.failure
-        return ToolOutcome(
-            problem=ToolProblem(
-                failure.code,
-                f"无法解析视频模型能力: {failure.summary()}",
-                action=failure.action,
-                params=failure.parameters(),
-            )
+        return None, ToolProblem(
+            failure.code,
+            f"无法解析视频模型能力: {failure.summary()}",
+            action=failure.action,
+            params=failure.parameters(),
         )
     except ModelNotInCatalogError as exc:
-        return ToolOutcome(problem=model_not_in_catalog_problem(exc))
+        return None, model_not_in_catalog_problem(exc)
     except ValueError as exc:
-        return ToolOutcome(problem=ToolProblem("capabilities_unresolved", f"无法解析视频模型能力: {exc}"))
+        return None, ToolProblem("capabilities_unresolved", f"无法解析视频模型能力: {exc}")
     except Exception as exc:
-        return ToolOutcome(problem=ToolProblem("internal_error", f"get_video_capabilities 失败: {exc}"))
-    return ToolOutcome(value=payload)
+        return None, ToolProblem("internal_error", f"get_model_capabilities(video) 失败: {exc}")
+    return payload, None
+
+
+async def get_model_capabilities(
+    request: ToolRequest[ModelCapabilitiesRequest],
+    scope: ProjectScope,
+    _caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[dict[str, Any]]:
+    """统一查询项目图像/视频模型能力（只读，不调用供应商）。"""
+    media_type = request.value.media_type
+    try:
+        project = await asyncio.to_thread(services.projects.load_project, scope.project_name)
+        path = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
+    except FileNotFoundError as exc:
+        return ToolOutcome(problem=ToolProblem("project_not_found", f"项目未找到或缺 project.json: {exc}"))
+
+    if media_type == "image":
+        return ToolOutcome(
+            value={"media_type": "image", "image": await _resolve_image_capabilities(scope.project_name, project, path)}
+        )
+    if media_type == "video":
+        video, problem = await _resolve_video_capabilities(scope.project_name, project, services)
+        if problem is not None:
+            return ToolOutcome(problem=problem)
+        return ToolOutcome(value={"media_type": "video", "video": video})
+
+    image = await _resolve_image_capabilities(scope.project_name, project, path)
+    video, video_problem = await _resolve_video_capabilities(scope.project_name, project, services)
+    return ToolOutcome(
+        value={
+            "media_type": "all",
+            "image": image,
+            "video": video if video is not None else {"problem": video_problem.model_dump() if video_problem else None},
+        }
+    )
 
 
 def _script_edit_failure(
@@ -3775,6 +3998,7 @@ __all__ = [
     "MERGEABLE_ASSET_TABLES",
     "PROJECT_OVERVIEW_FIELDS",
     "PROJECT_SETTINGS",
+    "PROMPT_PREVIEW_HANDLERS",
     "CallerContext",
     "CompleteScriptPlanRebuildRequest",
     "ConfirmScriptReviewRequest",
@@ -3785,7 +4009,10 @@ __all__ = [
     "GenerateEpisodeScriptRequest",
     "GenerateScriptPlanRequest",
     "GenerationBatchToolRequest",
+    "ListProjectFilesRequest",
     "MergeAssetRequest",
+    "ModelCapabilitiesMediaType",
+    "ModelCapabilitiesRequest",
     "NoArguments",
     "PatchEpisodeMetaRequest",
     "PatchEpisodeScriptRequest",
@@ -3798,9 +4025,14 @@ __all__ = [
     "ProjectFileRequest",
     "ProjectFilesContent",
     "ProjectScope",
+    "PromptPreviewHandler",
     "PromptPreviewRequest",
+    "PromptPreviewResult",
+    "PromptPreviewTargetType",
     "RenameAssetRequest",
     "ResetEpisodePlanningRequest",
+    "RetryTaskDownloadRequest",
+    "RetryTaskDownloadResult",
     "ScriptPatchResult",
     "ScriptPlanContent",
     "ScriptPlanContentRequest",
@@ -3809,10 +4041,7 @@ __all__ = [
     "ScriptSpeechProblem",
     "Services",
     "SourceChangeResult",
-    "SourceFilesContent",
     "SourceReplacement",
-    "SourceTextContent",
-    "SourceTextRequest",
     "TextGenerationError",
     "TextGenerationRequest",
     "TextGenerationResult",
@@ -3829,16 +4058,13 @@ __all__ = [
     "generate_script_plan",
     "get_episode_script",
     "get_generation_batch",
-    "get_image_capabilities",
+    "get_model_capabilities",
     "get_project_content",
     "get_prompt_preview",
     "get_script_plan_content",
-    "get_source_text",
-    "get_video_capabilities",
     "get_workflow_plan",
     "list_project_files",
     "list_projects",
-    "list_source_files",
     "merge_asset",
     "patch_episode_meta",
     "patch_episode_script",
@@ -3849,5 +4075,7 @@ __all__ = [
     "rename_asset",
     "reset_episode_planning",
     "retry_project_migration",
+    "retry_task_download",
+    "retry_task_download_summary",
     "upload_source",
 ]

@@ -61,7 +61,9 @@ describe("toolLabel", () => {
   });
 
   it("keeps opaque ids such as timeline ids out of the summary", () => {
-    expect(label("mcp__arcreel__read_timeline", { timeline: "tl-3f9a0c21" }).summary).toBe("");
+    expect(label("mcp__arcreel__get_timeline", { view: "detail", timeline: "tl-3f9a0c21" }).summary).not.toContain(
+      "tl-3f9a0c21",
+    );
     expect(label("mcp__arcreel__edit_timeline", { timeline: "tl-3f9a0c21", summary: "把推门镜头提前" }).summary).toBe(
       "把推门镜头提前",
     );

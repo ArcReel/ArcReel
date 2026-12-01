@@ -1,4 +1,4 @@
-"""select_video_version 的 handler 行为：经声明入口调用，断言 ``ToolOutcome`` 与落盘的 current。"""
+"""统一资源版本工具（list_resource_versions / restore_resource_version）的 handler 契约测试。"""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ def _harness(tmp_path: Path, *, reference: bool) -> ToolHarness:
     ],
 )
 @pytest.mark.parametrize("source", ["generated", MANUAL_UPLOAD_VERSION_SOURCE])
-async def test_selecting_an_older_version_makes_it_current(
+async def test_list_and_restore_video_versions_updates_current(
     tmp_path: Path, reference: bool, resource_type: str, unit_id: str, media: Path, source: str
 ) -> None:
     ctx = _harness(tmp_path, reference=reference)
@@ -62,7 +62,21 @@ async def test_selecting_an_older_version_makes_it_current(
     add_typed_video_version(ctx.project_path, resource_type, unit_id, content=b"second")
     assert versions.get_current_version(resource_type, unit_id) == 2
 
-    assert (await run_declared_tool("select_video_version", ctx, {"unit_id": unit_id, "version": 2})).problem is None
+    listed = await run_declared_tool("list_resource_versions", ctx, {"resource_type": "video", "resource_id": unit_id})
+    assert listed.problem is None
+    assert listed.value.resource_type == "video"
+    assert listed.value.resource_id == unit_id
+    assert listed.value.current_version == 2
+    assert [(v.version, v.is_current, v.restorable) for v in listed.value.versions] == [
+        (1, False, True),
+        (2, True, True),
+    ]
+
+    assert (
+        await run_declared_tool(
+            "restore_resource_version", ctx, {"resource_type": "video", "resource_id": unit_id, "version": 2}
+        )
+    ).problem is None
     thumbnail = (
         Path(f"reference_videos/thumbnails/{unit_id}.jpg") if reference else Path(f"thumbnails/scene_{unit_id}.jpg")
     )
@@ -73,7 +87,9 @@ async def test_selecting_an_older_version_makes_it_current(
     try:
         async with events.stream_events(ctx.project_name, idle_timeout=10) as stream:
             assert (await anext(stream))[0] == "snapshot"
-            outcome = await run_declared_tool("select_video_version", ctx, {"unit_id": unit_id, "version": 1})
+            outcome = await run_declared_tool(
+                "restore_resource_version", ctx, {"resource_type": "video", "resource_id": unit_id, "version": 1}
+            )
             assert outcome.problem is None, outcome.problem
             async with asyncio.timeout(5):
                 event_name, payload = await anext(stream)
@@ -91,30 +107,48 @@ async def test_selecting_an_older_version_makes_it_current(
         await events.shutdown()
 
     assert not (ctx.project_path / thumbnail).exists()
-    assert outcome.value["current_version"] == 1
-    assert outcome.value["file_path"] == media.as_posix()
+    assert outcome.value.resource_type == "video"
+    assert outcome.value.resource_id == unit_id
+    assert outcome.value.current_version == 1
+    assert outcome.value.restored_version == 1
+    assert outcome.value.file_path == media.as_posix()
     assert versions.get_current_version(resource_type, unit_id) == 1
     assert (ctx.project_path / media).read_bytes() == b"first"
 
 
-async def test_unknown_version_reports_available_versions(tmp_path: Path) -> None:
+async def test_unknown_version_reports_available_versions_and_next_action(tmp_path: Path) -> None:
     ctx = _harness(tmp_path, reference=False)
     add_typed_video_version(ctx.project_path, "videos", "E1S01")
 
-    problem = problem_of(await run_declared_tool("select_video_version", ctx, {"unit_id": "E1S01", "version": 7}))
+    problem = problem_of(
+        await run_declared_tool(
+            "restore_resource_version", ctx, {"resource_type": "video", "resource_id": "E1S01", "version": 7}
+        )
+    )
 
     assert problem.code == "version_not_found"
-    assert problem.params == {"available_versions": [1]}
+    assert problem.action == "list_resource_versions"
+    assert problem.params == {"resource_type": "video", "resource_id": "E1S01", "available_versions": [1]}
     assert VersionManager(ctx.project_path).get_current_version("videos", "E1S01") == 1
 
 
-async def test_unknown_unit_is_reported_as_missing_unit(tmp_path: Path) -> None:
+async def test_unknown_unit_is_reported_with_self_explanatory_problem(tmp_path: Path) -> None:
     ctx = _harness(tmp_path, reference=False)
     add_typed_video_version(ctx.project_path, "videos", "E1S01")
 
-    problem = problem_of(await run_declared_tool("select_video_version", ctx, {"unit_id": "E1S99", "version": 1}))
+    list_problem = problem_of(
+        await run_declared_tool("list_resource_versions", ctx, {"resource_type": "video", "resource_id": "E1S99"})
+    )
+    restore_problem = problem_of(
+        await run_declared_tool(
+            "restore_resource_version", ctx, {"resource_type": "video", "resource_id": "E1S99", "version": 1}
+        )
+    )
 
-    assert problem.code == "video_unit_not_found"
+    assert list_problem.code == "resource_not_found"
+    assert list_problem.action == "check_episode_script"
+    assert restore_problem.code == "resource_not_found"
+    assert restore_problem.action == "check_episode_script"
 
 
 async def test_generated_version_without_restore_descriptor_is_rejected(tmp_path: Path) -> None:
@@ -124,7 +158,11 @@ async def test_generated_version_without_restore_descriptor_is_rejected(tmp_path
     media.write_bytes(b"legacy generated video")
     VersionManager(ctx.project_path).add_version("videos", "E1S01", "legacy prompt", source_file=media)
 
-    problem = problem_of(await run_declared_tool("select_video_version", ctx, {"unit_id": "E1S01", "version": 1}))
+    problem = problem_of(
+        await run_declared_tool(
+            "restore_resource_version", ctx, {"resource_type": "video", "resource_id": "E1S01", "version": 1}
+        )
+    )
 
     assert problem.code == "request_invalid"
 
@@ -133,6 +171,10 @@ async def test_generated_version_without_restore_descriptor_is_rejected(tmp_path
 async def test_version_must_be_a_positive_integer(tmp_path: Path, version: object) -> None:
     ctx = _harness(tmp_path, reference=False)
 
-    problem = problem_of(await run_declared_tool("select_video_version", ctx, {"unit_id": "E1S01", "version": version}))
+    problem = problem_of(
+        await run_declared_tool(
+            "restore_resource_version", ctx, {"resource_type": "video", "resource_id": "E1S01", "version": version}
+        )
+    )
 
     assert problem.code == "invalid_request"

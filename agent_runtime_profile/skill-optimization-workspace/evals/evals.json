@@ -131,7 +131,7 @@
       "assertions": [
         {
           "name": "reads_before_edit",
-          "text": "修改前先调 mcp__arcreel__read_timeline 取得 revision，并把它作为 mcp__arcreel__edit_timeline 的 base_revision",
+          "text": "修改前先调 mcp__arcreel__get_timeline(view=detail) 取得 revision，并把它作为 mcp__arcreel__edit_timeline 的 base_revision",
           "type": "behavior"
         },
         {

@@ -141,8 +141,8 @@ def test_profile_no_longer_routes_a_per_request_delivery_choice() -> None:
 def test_edit_step_names_the_registered_timeline_tool() -> None:
     content = _reference(WORKFLOW_PLAN_REFERENCE)
 
-    assert "create_timeline" in ARCREEL_MCP_TOOL_IDS
-    assert "mcp__arcreel__create_timeline" in content
+    assert "manage_timeline" in ARCREEL_MCP_TOOL_IDS
+    assert "mcp__arcreel__manage_timeline" in content
 
 
 def _forbids_force(line: str) -> bool:

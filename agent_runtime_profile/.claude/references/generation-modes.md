@@ -32,9 +32,9 @@
 ## 视频规格
 
 - **分辨率**：取生效的模型设置与能力。
-- **单分镜时长**（含宫格）：从 `get_video_capabilities.duration_constraints.allowed` 选档，优先用可用的 `default_duration`。若 `duration_endpoint_fixed` 为 true，档位可以为空，由服务端决定规划时长。新分镜按无尾帧档位规划。挂尾帧后按 `end_frame_unit_durations.with_end_frame` 核对，越界时按用户意图改时长或移除尾帧。
+- **单分镜时长**（含宫格）：从 `get_model_capabilities(media_type="video")` 返回的 `video.duration_constraints.allowed` 选档，优先用可用的 `default_duration`。若 `duration_endpoint_fixed` 为 true，档位可以为空，由服务端决定规划时长。新分镜按无尾帧档位规划。挂尾帧后按 `end_frame_unit_durations.with_end_frame` 核对，越界时按用户意图改时长或移除尾帧。
 - **单集目标时长**（非 ad 项目）：项目 `episode_target_duration` 非 null 时，脚本规划据它决定本集拆多少个分镜 / 视频单元；未显式设 `episode_target_units` 时，分集规划也按它经口播语速折算出每集塞多少原文。两处均为软目标：内容不足时宁可少拆，内容确实需要时可以超出，超出仅提示而不阻断。
-- **单个视频单元时长**（旁白/解说、剧情演绎的参考生视频）：视频单元是一次生成调用的单元，一个视频单元一个时长——取值必须在该视频单元**引用状态对应**的生效档位内（`get_video_capabilities` 返回的 `reference_unit_durations.with_references` / `.without_references`；部分型号对带参考图的生成另有时长限制）；内容装不下所选档位时重拆视频单元，不违约时长。具体数值在执行时通过 `mcp__arcreel__get_video_capabilities` 工具查得，**不在本文档固化**。已有正式视频单元实际落的桶与档位以同一返回里 `reference_unit_durations.units[unit_id]` 的服务端判定为准：它按此刻可用的参考图定桶，登记了资产却没有资产图的引用不算带图，并在 `problems` / `unavailable_references` 中明确指出。
+- **单个视频单元时长**（旁白/解说、剧情演绎的参考生视频）：视频单元是一次生成调用的单元，一个视频单元一个时长——取值必须在该视频单元**引用状态对应**的生效档位内（`get_model_capabilities(media_type="video")` 返回的 `video.reference_unit_durations.with_references` / `.without_references`；部分型号对带参考图的生成另有时长限制）；内容装不下所选档位时重拆视频单元，不违约时长。具体数值在执行时通过 `mcp__arcreel__get_model_capabilities` 工具查得，**不在本文档固化**。已有正式视频单元实际落的桶与档位以同一返回里 `reference_unit_durations.units[unit_id]` 的服务端判定为准：它按此刻可用的参考图定桶，登记了资产却没有资产图的引用不算带图，并在 `problems` / `unavailable_references` 中明确指出。
 - **广告/短片时长**：分镜图生视频按生效的分镜时长档位规划。参考生视频用剧本模型允许的正整数，生成预检再投影到供应商申请档位。
 
 ## 提示词
