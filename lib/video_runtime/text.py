@@ -115,10 +115,10 @@ async def _builtin_text_spec(
 ) -> BuiltinTextSpec:
     provider, model = selected.provider_id, selected.model_id
     view, endpoint = catalog.callable_model_view(provider, model, "text", submitted=False)
-    snapshot = builtin_text_snapshot_from_view(provider, model, view)
+    builtin = get_provider_spec(provider, "text", endpoint)
+    snapshot = builtin_text_snapshot_from_view(provider, model, view, endpoint=builtin.endpoint)
     if task_type in VISION_REQUIRED_TASKS and snapshot.effective.get("image_input") is False:
         raise VisionCapabilityError(task_type=task_type, provider_id=provider, model_id=model)
-    builtin = get_provider_spec(provider, "text", endpoint)
     config = await load_builtin_config(resolver, provider, None)
     return BuiltinTextSpec(snapshot, builtin.endpoint, builtin.registry_backend, config)
 
@@ -141,6 +141,7 @@ async def _row_text_spec(session: AsyncSession, provider_id: str, row: CustomPro
     snapshot = text_capability_snapshot(
         row.model_id,
         row.capability_overrides,
+        endpoint=endpoint.text_description(),
         entry=entry,
         provider_id=provider_id,
     )
@@ -219,7 +220,9 @@ def _build_text(spec: TextAssemblySpec) -> TextBackend:
         if not isinstance(backend, CustomTextBackend):
             raise ValueError(f"expected text endpoint: {spec.endpoint}")
     else:
-        backend = build_builtin_text(spec.config, model, spec.snapshot.provider_id, spec.registry_backend)
+        backend = build_builtin_text(
+            spec.config, model, spec.snapshot.provider_id, spec.registry_backend, endpoint=spec.endpoint
+        )
     return AssembledTextBackend(backend, spec.snapshot)
 
 

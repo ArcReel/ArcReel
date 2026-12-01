@@ -16,6 +16,7 @@ from google.genai import types
 from google.genai.errors import ClientError
 from PIL import Image
 
+from arcreel_catalog_core import ReasoningEffort
 from lib.config.url_utils import normalize_base_url
 from lib.infra.async_thread import run_sync_transaction
 
@@ -30,7 +31,8 @@ from .base import (
     check_truncation,
     resolve_schema,
 )
-from .streaming import CONNECT_TIMEOUT, NativeSchemaRejected, TextDelta, execute_stream
+from .reasoning import encode_gemini_thinking_config, validate_reasoning_effort
+from .streaming import CONNECT_TIMEOUT, NativeSchemaRejected, TextDelta, execute_stream, is_native_schema_rejection
 
 DEFAULT_MODEL = "gemini-3.8-flash"
 
@@ -174,6 +176,7 @@ class GeminiTextBackend:
         response_schema: dict | type | None,
         system_prompt: str | None,
         max_output_tokens: int | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> genai.types.GenerateContentConfigDict:
         """构建 generate_content 的 config 字典。"""
         config: genai.types.GenerateContentConfigDict = {}
@@ -184,6 +187,11 @@ class GeminiTextBackend:
             config["system_instruction"] = system_prompt
         if max_output_tokens is not None:
             config["max_output_tokens"] = max_output_tokens
+        if reasoning_effort is not None:
+            thinking = encode_gemini_thinking_config(reasoning_effort)
+            config["thinking_config"] = types.ThinkingConfigDict(
+                thinking_level=types.ThinkingLevel(thinking["thinking_level"])
+            )
         return config
 
     def _build_contents(self, request: TextGenerationRequest) -> types.UserContent:
@@ -240,7 +248,14 @@ class GeminiTextBackend:
             yield await stack.enter_async_context(client.aio)
 
     async def _stream(self, request: TextGenerationRequest) -> AsyncGenerator[TextDelta | TextGenerationResult]:
-        config = self._build_config(request.response_schema, request.system_prompt, request.max_output_tokens)
+        effort = validate_reasoning_effort(
+            request.reasoning_effort,
+            endpoint="gemini-generate",
+            snapshot=request.snapshot,
+            provider=self.name,
+            model=self.model,
+        )
+        config = self._build_config(request.response_schema, request.system_prompt, request.max_output_tokens, effort)
         contents = await asyncio.to_thread(self._build_contents, request)
         async with self._session() as aio:
             try:
@@ -249,7 +264,11 @@ class GeminiTextBackend:
                     await aio.models._generate_content_stream(model=self.model, contents=contents, config=config),
                 )
             except ClientError as exc:
-                if request.response_schema is not None and exc.code in (400, 422):
+                if (
+                    request.response_schema is not None
+                    and exc.code in (400, 422)
+                    and is_native_schema_rejection(exc, has_reasoning_effort=effort is not None)
+                ):
                     raise NativeSchemaRejected() from exc
                 raise
             yield TextDelta("")

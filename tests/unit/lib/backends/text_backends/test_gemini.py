@@ -393,3 +393,45 @@ async def test_image_and_prompt_are_sent_together(backend, tmp_path):
     parts = request_json(route.calls.last.request)["contents"][0]["parts"]
     assert parts[0]["inlineData"]["mime_type"] == "image/png"
     assert parts[1] == {"text": "describe"}
+
+
+@pytest.mark.parametrize(("effort", "wire_level"), [("low", "LOW"), ("medium", "MEDIUM"), ("high", "HIGH")])
+async def test_reasoning_effort_encodes_thinking_level(backend, effort, wire_level):
+    with capture_http() as router:
+        route = router.post(path__regex=":streamGenerateContent$").mock(return_value=_sse(_frame("ok", "STOP")))
+        result = await backend.generate(TextGenerationRequest(prompt="hi", reasoning_effort=effort))
+    assert result.text == "ok"
+    body = request_json(route.calls.last.request)
+    assert body["generationConfig"]["thinkingConfig"] == {"thinking_level": wire_level}
+
+
+async def test_default_reasoning_effort_omits_thinking_config(backend):
+    with capture_http() as router:
+        route = router.post(path__regex=":streamGenerateContent$").mock(return_value=_sse(_frame("ok", "STOP")))
+        await backend.generate(TextGenerationRequest(prompt="hi"))
+    body = request_json(route.calls.last.request)
+    assert "thinkingConfig" not in body.get("generationConfig", {})
+
+
+@pytest.mark.parametrize("unsupported", ["off", "xhigh", "max"])
+async def test_inexpressible_reasoning_effort_rejected_before_http(backend, unsupported):
+    from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
+
+    with capture_http() as router:
+        route = router.post(path__regex=":streamGenerateContent$").mock(return_value=_sse(_frame("ok", "STOP")))
+        with pytest.raises(UnsupportedReasoningEffortError):
+            await backend.generate(TextGenerationRequest(prompt="hi", reasoning_effort=unsupported))
+    assert route.call_count == 0
+
+
+async def test_rejected_thinking_config_with_schema_does_not_fall_back(backend):
+    with capture_http() as router:
+        route = router.post(path__regex=":streamGenerateContent$").mock(
+            return_value=httpx.Response(
+                400,
+                json={"error": {"code": 400, "message": "Thinking level is not supported for this model"}},
+            )
+        )
+        with pytest.raises(ClientError):
+            await backend.generate(TextGenerationRequest(prompt="hi", response_schema=Answer, reasoning_effort="high"))
+    assert route.call_count == 1

@@ -33,7 +33,14 @@ from lib.backends.text_backends.base import (
     check_truncation,
     resolve_schema,
 )
-from lib.backends.text_backends.streaming import CONNECT_TIMEOUT, NativeSchemaRejected, TextDelta, execute_stream
+from lib.backends.text_backends.reasoning import encode_anthropic_reasoning, validate_reasoning_effort
+from lib.backends.text_backends.streaming import (
+    CONNECT_TIMEOUT,
+    NativeSchemaRejected,
+    TextDelta,
+    execute_stream,
+    is_native_schema_rejection,
+)
 from lib.backends.transport_layer import TransportLayer, layer_async_client
 from lib.config.url_utils import OFFICIAL_ANTHROPIC_BASE_URL
 
@@ -80,6 +87,13 @@ class AnthropicTextBackend:
         )
 
     async def _stream(self, request: TextGenerationRequest) -> AsyncGenerator[TextDelta | TextGenerationResult]:
+        effort = validate_reasoning_effort(
+            request.reasoning_effort,
+            endpoint="anthropic-messages",
+            snapshot=request.snapshot,
+            provider=self.name,
+            model=self.model,
+        )
         content = await asyncio.to_thread(_build_user_content, request)
         kwargs: dict = {
             "model": self._model,
@@ -88,18 +102,29 @@ class AnthropicTextBackend:
         }
         if request.system_prompt:
             kwargs["system"] = request.system_prompt
+        output_config: dict[str, Any] = {}
         if request.response_schema is not None:
             schema = resolve_schema(request.response_schema)
             try:
                 native_schema = transform_schema(schema)
             except ValueError as exc:
                 raise NativeSchemaRejected() from exc
-            kwargs["output_config"] = {"format": {"type": "json_schema", "schema": native_schema}}
+            output_config["format"] = {"type": "json_schema", "schema": native_schema}
+        if effort is not None:
+            thinking_param, output_effort = encode_anthropic_reasoning(effort)
+            if thinking_param is not None:
+                kwargs["thinking"] = thinking_param
+            if output_effort is not None:
+                output_config["effort"] = output_effort
+        if output_config:
+            kwargs["output_config"] = output_config
 
         try:
             stream = await self._client.messages.create(**kwargs, stream=True)
         except (BadRequestError, UnprocessableEntityError) as exc:
-            if request.response_schema is not None:
+            if request.response_schema is not None and is_native_schema_rejection(
+                exc, has_reasoning_effort=effort is not None
+            ):
                 raise NativeSchemaRejected() from exc
             raise
 

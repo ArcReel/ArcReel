@@ -190,6 +190,7 @@ class TestEndpointCatalog:
         keys = {e["key"] for e in body["endpoints"]}
         assert keys == {
             "openai-chat",
+            "dashscope-chat",
             "openai-responses",
             "gemini-generate",
             "anthropic-messages",

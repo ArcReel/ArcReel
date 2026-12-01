@@ -21,7 +21,9 @@ if TYPE_CHECKING:
     from lib.billing.metering import Usage
 
 
-def build_builtin_text(config: LoadedConfig, model: str | None, provider_id: str, registry: str) -> TextBackend:
+def build_builtin_text(
+    config: LoadedConfig, model: str | None, provider_id: str, registry: str, *, endpoint: str | None = None
+) -> TextBackend:
     from lib.backends.dashscope_shared import dashscope_text_base_url
     from lib.backends.minimax_shared import minimax_text_base_url
     from lib.backends.text_backends import registry as text_backends
@@ -50,6 +52,7 @@ def build_builtin_text(config: LoadedConfig, model: str | None, provider_id: str
             registry,
             model=model or "doubao-seed-2-1-lite-260915",
             provider_name=provider_id,
+            endpoint=endpoint or "ark-chat",
             api_key=resolve_ark_api_key(credentials.get("api_key")),
             base_url=ark_base_url(credentials.get("base_url") or default_base_url),
             strict=False,
@@ -62,6 +65,7 @@ def build_builtin_text(config: LoadedConfig, model: str | None, provider_id: str
             registry,
             model=model or "agnes-3.0-flash",
             provider_name=provider_id,
+            endpoint=endpoint or "agnes-chat",
             api_key=resolve_agnes_api_key(credentials.get("api_key")),
             base_url=agnes_base_url(credentials.get("base_url") or default_base_url),
             vision=False,
@@ -85,6 +89,8 @@ def build_builtin_text(config: LoadedConfig, model: str | None, provider_id: str
         }
         if provider_name:
             kwargs["provider_name"] = provider_name
+        if registry == "openai":
+            kwargs["endpoint"] = endpoint or ("dashscope-chat" if provider_id == "dashscope" else "openai-chat")
         return text_backends.create_backend(registry, **kwargs)
     kwargs = {"model": model, "api_key": credentials.get("api_key")}
     base_url = credentials.get("base_url") or default_base_url
@@ -235,7 +241,7 @@ def declarative_definition(spec: ProviderSpec) -> Mapping[str, Any] | None:
 def build_builtin_backend(spec: ProviderSpec, config: LoadedConfig, model: str | None) -> Any:
     """按内置端点规格与已装载凭证构造对应媒体的内置调用通道。"""
     if spec.media_type == "text":
-        return build_builtin_text(config, model, spec.provider_id, spec.registry_backend)
+        return build_builtin_text(config, model, spec.provider_id, spec.registry_backend, endpoint=spec.endpoint)
     if spec.media_type == "audio":
         return build_builtin_audio(config, model, spec.provider_id, spec.registry_backend)
     if spec.media_type == "image":

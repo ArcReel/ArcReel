@@ -113,9 +113,27 @@ class TestEndpointDispatch:
             "backend": "OpenAITextBackend",
             "kwargs": {
                 "provider_name": "custom-42",
+                "endpoint": "openai-chat",
                 "api_key": "sk-test",
                 "base_url": "https://api.example.com/v1",
                 "model": "gpt-4o",
+                "transport_layer": None,
+            },
+        }
+
+    def test_dashscope_chat(self):
+        provider = _make_provider(base_url="https://dashscope.aliyuncs.com/compatible-mode")
+        result, built = _built(provider, "qwen3.5-plus", "dashscope-chat")
+        assert isinstance(result, CustomTextBackend)
+        assert result.model == "qwen3.5-plus"
+        assert built == {
+            "backend": "OpenAITextBackend",
+            "kwargs": {
+                "provider_name": "custom-42",
+                "endpoint": "dashscope-chat",
+                "api_key": "sk-test",
+                "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                "model": "qwen3.5-plus",
                 "transport_layer": None,
             },
         }

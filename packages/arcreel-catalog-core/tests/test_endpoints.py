@@ -111,3 +111,10 @@ def test_kling_image_model_path_endpoint_carries_0_38_1_start_version_floor():
         endpoint_version_floor("kling", "image", "kling-image-model-path", include_declaration_version=False)
         == "0.38.1"
     )
+
+
+def test_dashscope_chat_endpoint_carries_0_38_1_start_version_floor():
+    assert endpoint_version_floor("dashscope", "text", "dashscope-chat") == "0.38.1"
+    assert endpoint_version_floor("dashscope", "text", "dashscope-chat", include_declaration_version=False) == "0.38.1"
+    assert endpoint_version_floor("dashscope", "text", "openai-chat") == "0.35.1"
+    assert endpoint_version_floor("dashscope", "text", "openai-chat", include_declaration_version=False) is None

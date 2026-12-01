@@ -446,6 +446,9 @@ MESSAGES = {
         "Эндпоинт {endpoint} модели {model_id} не отправляет образец голоса, "
         "поэтому reference_audio_mode нельзя переопределить на direct"
     ),
+    "capability_override_reasoning_effort_unsupported": (
+        "Эндпоинт {endpoint} модели {model_id} не поддерживает один или несколько уровней reasoning_efforts"
+    ),
     "capability_override_audio_pair_incoherent": (
         "Если модель {model_id} поддерживает образец голоса, max_reference_audio_count должен быть больше 0; "
         "чтобы отключить образец голоса, переопределите reference_audio_mode на none"

@@ -380,3 +380,102 @@ async def test_model_capability_and_schema_rejection_select_prompt_fallback(nati
         )
     assert _Verdict.model_validate_json(result.text).score == 1
     assert ["output_config" in request_json(c.request) for c in route.calls] == ([True, False] if native else [False])
+
+
+async def test_reasoning_effort_merges_output_config_and_preserves_max_tokens():
+    backend = create_custom_backend(provider=_provider(), model_id="claude-sonnet-4-6", endpoint="anthropic-messages")
+    with capture_http() as router:
+        route = router.post(_MESSAGES_URL).mock(
+            side_effect=[
+                _sse('{"score":1,"label":"ok"}', usage={"input_tokens": 10}, output_tokens=2),
+                _sse('{"score":2,"label":"bad"}', usage={"input_tokens": 10}, output_tokens=2),
+                _sse("plain", usage={"input_tokens": 10}, output_tokens=2),
+            ]
+        )
+        await backend.generate(
+            TextGenerationRequest(prompt="q", response_schema=_Verdict, reasoning_effort="max", max_output_tokens=4096)
+        )
+        await backend.generate(TextGenerationRequest(prompt="q", response_schema=_Verdict, reasoning_effort="off"))
+        await backend.generate(TextGenerationRequest(prompt="q", reasoning_effort=None))
+
+    with_effort, with_off, with_none = [request_json(c.request) for c in route.calls]
+    assert with_effort["output_config"]["effort"] == "max"
+    assert with_effort["output_config"]["format"]["type"] == "json_schema"
+    assert "thinking" not in with_effort
+    assert with_effort["max_tokens"] == 4096
+
+    assert with_off["thinking"] == {"type": "disabled"}
+    assert with_off["output_config"]["format"]["type"] == "json_schema"
+    assert "effort" not in with_off["output_config"]
+    assert with_off["max_tokens"] == 16384
+
+    assert "output_config" not in with_none
+    assert "thinking" not in with_none
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (
+            400,
+            {"type": "error", "error": {"type": "invalid_request_error", "message": "output_config.effort: invalid"}},
+        ),
+        (
+            422,
+            {
+                "detail": [
+                    {
+                        "loc": ["body", "output_config", "effort"],
+                        "msg": "Extra inputs are not permitted",
+                        "type": "extra_forbidden",
+                    }
+                ]
+            },
+        ),
+        (
+            400,
+            {
+                "type": "error",
+                "error": {"type": "invalid_request_error", "message": "output_config: Extra inputs are not permitted"},
+            },
+        ),
+    ],
+)
+async def test_valid_schema_and_rejected_effort_sends_single_request_without_fallback(status, body):
+    from anthropic import APIStatusError
+
+    backend = create_custom_backend(provider=_provider(), model_id="claude-sonnet-4-6", endpoint="anthropic-messages")
+    with capture_http() as router:
+        route = router.post(_MESSAGES_URL).mock(return_value=httpx.Response(status, json=body))
+        with pytest.raises(APIStatusError) as exc_info:
+            await backend.generate(TextGenerationRequest(prompt="q", response_schema=_Verdict, reasoning_effort="max"))
+    assert route.call_count == 1
+    assert exc_info.value.status_code == status
+
+
+async def test_genuine_schema_incompatibility_with_effort_still_falls_back_preserving_effort():
+    backend = create_custom_backend(provider=_provider(), model_id="claude-sonnet-4-6", endpoint="anthropic-messages")
+    with capture_http() as router:
+        route = router.post(_MESSAGES_URL).mock(
+            side_effect=[
+                httpx.Response(
+                    400,
+                    json={
+                        "type": "error",
+                        "error": {
+                            "type": "invalid_request_error",
+                            "message": "output_config.format: json_schema is not supported",
+                        },
+                    },
+                ),
+                _sse('{"score":1,"label":"ok"}', usage={"input_tokens": 10}, output_tokens=2),
+            ]
+        )
+        result = await backend.generate(
+            TextGenerationRequest(prompt="q", response_schema=_Verdict, reasoning_effort="high")
+        )
+    assert _Verdict.model_validate_json(result.text).score == 1
+    native, fallback = [request_json(c.request) for c in route.calls]
+    assert native["output_config"]["effort"] == "high"
+    assert "format" in native["output_config"]
+    assert fallback["output_config"] == {"effort": "high"}

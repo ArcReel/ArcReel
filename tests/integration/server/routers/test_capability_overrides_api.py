@@ -564,7 +564,12 @@ class TestModelFactOverrides:
             "max_reference_images": 1,
             "has_audio_track": False,
         }
-        text = {"image_input": False, "structured_output": True, "max_output_tokens": 4096}
+        text = {
+            "image_input": False,
+            "structured_output": True,
+            "max_output_tokens": 4096,
+            "reasoning_efforts": ["off", "low", "high"],
+        }
         image = {"text_to_image": False}
         pid = _create_provider(
             capability_client,
@@ -628,6 +633,59 @@ class TestModelFactOverrides:
 
         resp = _post_provider(capability_client, [{**model, "capability_overrides": {"text_to_image": False}}])
         assert resp.status_code == 201
+
+    def test_text_reasoning_efforts_respects_endpoint_protocol_boundary(self, capability_client: TestClient):
+        """文本推理强度覆盖须落在端点协议硬边界内，支持显式空集，且跨端点切换时自动丢弃原端点的不兼容遗留覆盖。"""
+        base_model = {
+            "model_id": "gemini-custom",
+            "display_name": "G",
+            "endpoint": "gemini-generate",
+            "is_enabled": True,
+        }
+        rejected = _post_provider(
+            capability_client, [{**base_model, "capability_overrides": {"reasoning_efforts": ["off", "low"]}}]
+        )
+        assert rejected.status_code == 422
+        assert "reasoning_efforts" in rejected.json()["detail"]
+
+        pid = _create_provider(
+            capability_client,
+            [
+                {
+                    "model_id": "switchable-llm",
+                    "display_name": "LLM",
+                    "endpoint": "openai-chat",
+                    "is_enabled": True,
+                    "capability_overrides": {"reasoning_efforts": ["off", "max"], "image_input": False},
+                },
+                {**base_model, "capability_overrides": {"reasoning_efforts": []}},
+            ],
+        )
+        models = {m["model_id"]: m for m in capability_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]}
+        assert models["gemini-custom"]["capability_overrides"] == {"reasoning_efforts": []}
+        assert models["switchable-llm"]["capability_overrides"] == {
+            "reasoning_efforts": ["off", "max"],
+            "image_input": False,
+        }
+
+        switched = capability_client.put(
+            f"/api/v1/custom-providers/{pid}",
+            json={
+                "display_name": "Relay",
+                "base_url": "https://relay.test/v1",
+                "models": [
+                    {
+                        "model_id": "switchable-llm",
+                        "display_name": "LLM",
+                        "endpoint": "gemini-generate",
+                        "is_enabled": True,
+                        "capability_overrides": {"reasoning_efforts": ["off", "max"], "image_input": False},
+                    }
+                ],
+            },
+        )
+        assert switched.status_code == 200
+        assert switched.json()["models"][0]["capability_overrides"] == {"image_input": False}
 
 
 class TestFullUpdateOverrideSemantics:

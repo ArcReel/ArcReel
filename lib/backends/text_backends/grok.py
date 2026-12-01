@@ -26,7 +26,14 @@ from lib.backends.text_backends.base import (
     check_truncation,
     resolve_schema,
 )
-from lib.backends.text_backends.streaming import CONNECT_TIMEOUT, NativeSchemaRejected, TextDelta, execute_stream
+from lib.backends.text_backends.reasoning import encode_grok_reasoning_effort, validate_reasoning_effort
+from lib.backends.text_backends.streaming import (
+    CONNECT_TIMEOUT,
+    NativeSchemaRejected,
+    TextDelta,
+    execute_stream,
+    is_native_schema_rejection,
+)
 
 _TRUNCATION_REASONS = ("length", "REASON_MAX_LEN", "REASON_MAX_CONTEXT")
 
@@ -64,6 +71,13 @@ class GrokTextBackend:
         return await execute_stream(request, self._stream, provider=self.name, protocol="grok", model=self.model)
 
     async def _stream(self, request: TextGenerationRequest) -> AsyncGenerator[TextDelta | TextGenerationResult]:
+        effort = validate_reasoning_effort(
+            request.reasoning_effort,
+            endpoint="grok-chat",
+            snapshot=request.snapshot,
+            provider=self.name,
+            model=self.model,
+        )
         chat_kwargs: dict = {"model": self._model}
         if request.max_output_tokens is not None:
             chat_kwargs["max_tokens"] = request.max_output_tokens
@@ -72,6 +86,8 @@ class GrokTextBackend:
                 format_type=chat_pb2.FORMAT_TYPE_JSON_SCHEMA,
                 schema=json.dumps(resolve_schema(request.response_schema)),
             )
+        if effort is not None:
+            chat_kwargs["reasoning_effort"] = encode_grok_reasoning_effort(effort)
         chat = self._client.chat.create(**chat_kwargs)
 
         if request.system_prompt:
@@ -139,7 +155,12 @@ class GrokTextBackend:
             pending = RequestTokens()
             yield result
         except AioRpcError as exc:
-            if response is None and request.response_schema is not None and exc.code() == StatusCode.INVALID_ARGUMENT:
+            if (
+                response is None
+                and request.response_schema is not None
+                and exc.code() == StatusCode.INVALID_ARGUMENT
+                and is_native_schema_rejection(exc, has_reasoning_effort=effort is not None)
+            ):
                 raise NativeSchemaRejected() from exc
             raise
         finally:

@@ -1745,6 +1745,7 @@ export default {
   'endpoint_video_group': 'Video',
   'endpoint_audio_group': 'Speech',
   'endpoint_openai_chat_display': 'OpenAI Chat Completions',
+  'endpoint_dashscope_chat_display': 'DashScope Chat',
   'endpoint_openai_responses_display': 'OpenAI Responses',
   'endpoint_gemini_generate_display': 'Google Gemini',
   'endpoint_anthropic_messages_display': 'Anthropic Messages',
