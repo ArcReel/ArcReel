@@ -6,7 +6,6 @@ from server.agent_toolset.declaration import Exempt, ToolDeclaration
 from server.tool_runtime import (
     EPISODE_META_FIELDS,
     PROJECT_OVERVIEW_FIELDS,
-    PROJECT_SETTINGS,
     MergeAssetRequest,
     NoArguments,
     PatchEpisodeMetaRequest,
@@ -28,7 +27,10 @@ PATCH_PROJECT = ToolDeclaration(
     name="patch_project",
     description=(
         "修改 project.json（三选一）：(1) 资产 upsert（table + entries）；"
-        f"(2) settings 白名单 {list(PROJECT_SETTINGS)}（audio_backend=null 恢复全局）；"
+        "(2) settings 创作与模型配置（title / style / style_template_id / clear_style_image / aspect_ratio / "
+        "default_duration / target_duration / episode_target_duration / episode_target_units / grid_storyboard / "
+        "video_generate_audio / speech_rate_units_per_second / source_language / brief / 配音与音色 / "
+        "各媒体 *_backend、*_provider_*、text_reasoning_effort_* 与 model_settings，与 Web 共享校验；null 恢复全局）；"
         f"(3) overview 白名单 {list(PROJECT_OVERVIEW_FIELDS)}。"
         "资产改名请用 rename_asset；数据升级失败时仍可用。"
     ),

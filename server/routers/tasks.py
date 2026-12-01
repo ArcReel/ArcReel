@@ -67,7 +67,7 @@ def _render_warnings(warnings: Any, translate: Callable[..., str], names: Displa
     return texts
 
 
-def _localize_task(task: dict[str, Any], translate: Callable[..., str], names: DisplayNames) -> dict[str, Any]:
+def localize_task(task: dict[str, Any], translate: Callable[..., str], names: DisplayNames) -> dict[str, Any]:
     """Return ``task`` with its stored failure reason and warnings rendered for the request locale.
 
     Known structured codes become localized text while their machine ``error_code`` and
@@ -172,7 +172,7 @@ async def list_tasks(
         page_size=page_size,
     )
     result["items"] = await _with_resource_refs(
-        [_localize_task(task, _t, names) for task in result.get("items", [])], _t
+        [localize_task(task, _t, names) for task in result.get("items", [])], _t
     )
     return result
 
@@ -200,7 +200,7 @@ async def list_project_tasks(
         page_size=page_size,
     )
     result["items"] = await _with_resource_refs(
-        [_localize_task(task, _t, names) for task in result.get("items", [])], _t
+        [localize_task(task, _t, names) for task in result.get("items", [])], _t
     )
     return result
 
@@ -217,7 +217,7 @@ async def get_active_tasks(
             if row["status"] == "running" and (progress := worker.text_progress.get(row["task_id"])):
                 row["progress"] = progress
     return {
-        "items": await _with_resource_refs([_localize_task(item, _t, names) for item in items], _t),
+        "items": await _with_resource_refs([localize_task(item, _t, names) for item in items], _t),
         "truncated": truncated,
     }
 
@@ -233,7 +233,7 @@ async def lookup_tasks(body: TaskLookupRequest, _t: Translator, names: DisplayNa
     if len(task_ids) > TASK_LOOKUP_LIMIT:
         raise BadRequestError("task_lookup_too_many_ids", limit=TASK_LOOKUP_LIMIT)
     tasks_by_id = await get_task_queue().get_tasks_by_id(task_ids, project_name=body.project_name)
-    items = [_localize_task(tasks_by_id[task_id], _t, names) for task_id in task_ids if task_id in tasks_by_id]
+    items = [localize_task(tasks_by_id[task_id], _t, names) for task_id in task_ids if task_id in tasks_by_id]
     return {
         "items": await _with_resource_refs(items, _t),
         "missing_ids": [task_id for task_id in task_ids if task_id not in tasks_by_id],
@@ -250,7 +250,7 @@ async def cancel_preview(task_id: str, _t: Translator, names: DisplayNamesCatalo
     except ValueError as e:
         raise BadRequestError("task_not_found", id=task_id) from e
     [task, *cascaded] = await _with_resource_refs(
-        [_localize_task(task, _t, names) for task in [preview["task"], *preview["cascaded"]]], _t
+        [localize_task(task, _t, names) for task in [preview["task"], *preview["cascaded"]]], _t
     )
     return {**preview, "task": task, "cascaded": cascaded}
 
@@ -265,7 +265,7 @@ async def cancel_task(task_id: str, _t: Translator, names: DisplayNamesCatalog):
     except ValueError as e:
         raise BadRequestError("task_not_found", id=task_id) from e
     for key in ("cancelled", "skipped_terminal"):
-        result[key] = await _with_resource_refs([_localize_task(task, _t, names) for task in result.get(key, [])], _t)
+        result[key] = await _with_resource_refs([localize_task(task, _t, names) for task in result.get(key, [])], _t)
     return result
 
 
@@ -280,7 +280,7 @@ async def retry_artifact_download(task_id: str, request: Request, _t: Translator
         raise ServiceUnavailableError("task_retry_download_server_stopping") from exc
     except ValueError as exc:
         raise BadRequestError("task_retry_download_unavailable", id=task_id) from exc
-    [task] = await _with_resource_refs([_localize_task(task, _t, names)], _t)
+    [task] = await _with_resource_refs([localize_task(task, _t, names)], _t)
     return {"task": task}
 
 
@@ -307,5 +307,5 @@ async def get_task(
     task = await queue.get_task(task_id)
     if not task:
         raise NotFoundError("task_not_found", id=task_id)
-    [localized] = await _with_resource_refs([_localize_task(task, _t, names)], _t)
+    [localized] = await _with_resource_refs([localize_task(task, _t, names)], _t)
     return {"task": localized}

@@ -9,7 +9,6 @@ import functools
 import hashlib
 import json
 import logging
-import math
 import os
 import re
 import stat
@@ -76,13 +75,6 @@ from lib.episode.episode_source_commands import (
     set_episode_source_text,
 )
 from lib.episode.episode_sources import first_cut_episode_id, whole_source_files
-from lib.episode.episode_target_duration import (
-    EPISODE_TARGET_DURATION_FIELD,
-    MAX_EPISODE_TARGET_DURATION,
-    MIN_EPISODE_TARGET_DURATION,
-    is_valid_episode_target_duration,
-)
-from lib.episode.episode_target_volume import EPISODE_TARGET_UNITS_FIELD
 from lib.episode.source_file_changes import (
     SourceFileChangeError,
     SourceFileChangeOutcome,
@@ -134,7 +126,7 @@ from lib.generation.task_failure import parse_failure
 from lib.generation.task_failure_encoding import is_database_failure, is_provider_refusal
 from lib.generation.video_request_facts import VideoRequestFactsError, VideoRequestFactsFailure
 from lib.i18n import _ as i18n_message
-from lib.infra.api_errors import UnprocessableError
+from lib.infra.api_errors import ApiError, UnprocessableError
 from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
 from lib.infra.async_thread import run_sync_transaction as _run_sync_transaction
 from lib.infra.content_digest import (
@@ -203,10 +195,8 @@ from lib.script.source_loader import (
     SourceLoader,
     UnsupportedFormatError,
 )
-from lib.speech.character_voice import VALID_CHARACTER_VOICE_BINDINGS
 from lib.speech.narration_config import (
     POST_PRODUCTION,
-    TTS_GROUP_FIELDS,
     NarrationConfigError,
     NarrationDelivery,
 )
@@ -233,7 +223,6 @@ from server.services.project.asset_identity import merge_project_asset, rename_p
 from server.services.project.episode_id_records import recorded_episode_ids_on
 from server.services.project.narration_settings import (
     NarrationSettingsInput,
-    apply_project_tts_patch,
     new_project_narration_fields,
 )
 from server.services.project.script_review import ScriptPlanContent, ScriptReviewError, ScriptReviewService
@@ -628,6 +617,315 @@ def retry_task_download_summary(result: RetryTaskDownloadResult) -> str:
     return (
         f"✅ 已提交任务 {result.task_id}（{target}）接续下载（未新建付费生成）；请稍后刷新 get_workflow_plan 确认落盘"
     )
+
+
+class ActiveTasksResult(BaseModel):
+    items: list[dict[str, Any]]
+    truncated: bool = False
+
+
+class CancelTaskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    task_id: str = Field(min_length=1, description="要取消的单个排队任务 ID（必须归属当前项目）")
+
+    @field_validator("task_id")
+    @classmethod
+    def _strip_task_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("task_id 不能为空")
+        return cleaned
+
+
+class CancelTaskResult(BaseModel):
+    task_id: str
+    cancelled: list[dict[str, Any]]
+    skipped_terminal: list[dict[str, Any]]
+
+
+ProjectCostView = Literal["estimate", "usage"]
+
+
+class ProjectCostRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    view: ProjectCostView = Field(
+        default="estimate",
+        description="查询视图：estimate 项目费用估算与实际汇总（默认）；usage 项目调用与计费明细分页",
+    )
+    usage_view: Literal["generation", "agent"] | SkipJsonSchema[None] = Field(
+        default=None,
+        description="仅 view=usage 可选：generation（生成调用，默认）或 agent（Agent 会话调用）",
+    )
+    provider: str | SkipJsonSchema[None] = Field(default=None, description="仅 view=usage 可选：供应商 ID，逗号分隔")
+    model: str | SkipJsonSchema[None] = Field(default=None, description="仅 view=usage 可选：模型 ID，逗号分隔")
+    media_type: str | SkipJsonSchema[None] = Field(
+        default=None, description="仅 view=usage 可选：媒体类型（image/video/text/audio），逗号分隔"
+    )
+    status: str | SkipJsonSchema[None] = Field(default=None, description="仅 view=usage 可选：调用状态，逗号分隔")
+    segment_id: str | SkipJsonSchema[None] = Field(default=None, description="仅 view=usage 可选：分镜 ID，逗号分隔")
+    since: str | SkipJsonSchema[None] = Field(
+        default=None, description="仅 view=usage 可选：起始时间（含，ISO 8601，无时区按 UTC）"
+    )
+    until: str | SkipJsonSchema[None] = Field(
+        default=None, description="仅 view=usage 可选：结束时间（不含，ISO 8601，无时区按 UTC）"
+    )
+    limit: int | SkipJsonSchema[None] = Field(
+        default=None, ge=1, le=200, description="仅 view=usage 可选：每页条数（1-200，默认 20）"
+    )
+    cursor: str | SkipJsonSchema[None] = Field(default=None, description="仅 view=usage 可选：上一页返回的 next_cursor")
+
+    @model_validator(mode="after")
+    def _validate_view_fields(self) -> Self:
+        if self.view == "estimate" and any(
+            field is not None
+            for field in (
+                self.usage_view,
+                self.provider,
+                self.model,
+                self.media_type,
+                self.status,
+                self.segment_id,
+                self.since,
+                self.until,
+                self.limit,
+                self.cursor,
+            )
+        ):
+            raise ValueError("view='estimate' 不接受 usage 筛选参数")
+        return self
+
+
+class ProjectCostResult(BaseModel):
+    view: ProjectCostView
+    estimate: dict[str, Any] | None = None
+    usage: dict[str, Any] | None = None
+
+
+async def _localize_project_tasks(tasks: list[dict[str, Any]], services: Services) -> list[dict[str, Any]]:
+    from lib.i18n.display_names import DisplayNames
+    from server.routers.tasks import localize_task
+    from server.services.project.episode_item_refs import with_episode_item_refs
+
+    names = DisplayNames({}, {}, _zh("deleted_provider"))
+    localized = [localize_task(task, _zh, names) for task in tasks]
+    return await asyncio.to_thread(
+        with_episode_item_refs,
+        localized,
+        id_field="resource_id",
+        ref_field="resource_ref",
+        projects=services.projects,
+        translate=_zh,
+    )
+
+
+async def list_active_tasks(
+    _request: ToolRequest[NoArguments],
+    scope: ProjectScope,
+    _caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[ActiveTasksResult]:
+    """查询当前项目排队与执行中的活跃任务。"""
+    try:
+        worker = services.generation_worker()
+        worker_queue = getattr(worker, "queue", None) if worker is not None else None
+        queue = worker_queue if worker_queue is not None else services.queue
+        items, truncated = await queue.get_active_snapshot(project_name=scope.project_name)
+        text_progress = getattr(worker, "text_progress", None) if worker is not None else None
+        if isinstance(text_progress, dict):
+            for row in items:
+                if row.get("status") == "running" and (progress := text_progress.get(row["task_id"])):
+                    row["progress"] = progress
+        localized = await _localize_project_tasks(items, services)
+        return ToolOutcome(value=ActiveTasksResult(items=localized, truncated=truncated))
+    except Exception as exc:
+        return ToolOutcome(problem=ToolProblem("internal_error", f"list_active_tasks 失败: {exc}"))
+
+
+def list_active_tasks_summary(result: ActiveTasksResult) -> str:
+    if not result.items:
+        return "当前项目没有活跃任务。"
+    running = sum(1 for item in result.items if item.get("status") == "running")
+    queued = sum(1 for item in result.items if item.get("status") == "queued")
+    suffix = "（列表已截断）" if result.truncated else ""
+    return f"当前项目共 {len(result.items)} 条活跃任务（执行中 {running}、排队中 {queued}）{suffix}。"
+
+
+async def cancel_task(
+    request: ToolRequest[CancelTaskRequest],
+    scope: ProjectScope,
+    _caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[CancelTaskResult]:
+    """取消归属当前项目的单个排队任务；拒绝跨项目任务 ID 与运行中任务。"""
+    from lib.db.repositories.task_repo import TaskNotCancellableError
+
+    task_id = request.value.task_id
+    try:
+        task = await services.queue.get_task(task_id)
+        if task is None or task.get("project_name") != scope.project_name:
+            return ToolOutcome(
+                problem=ToolProblem(
+                    "task_not_found",
+                    f"任务「{task_id}」不存在或不属于当前项目「{scope.project_name}」；"
+                    "请先用 list_active_tasks 或 get_generation_batch 核对 task_id",
+                    action="check_task_id",
+                    params={"task_id": task_id},
+                )
+            )
+        try:
+            result = await services.queue.cancel_task(task_id)
+        except TaskNotCancellableError:
+            return ToolOutcome(
+                problem=ToolProblem(
+                    "task_running_not_cancellable",
+                    _zh("task_running_not_cancellable", id=task_id),
+                    action="wait_for_running_task",
+                    params={"task_id": task_id},
+                )
+            )
+        except ValueError:
+            return ToolOutcome(
+                problem=ToolProblem(
+                    "task_not_found",
+                    f"任务「{task_id}」不存在或已不可取消",
+                    action="check_task_id",
+                    params={"task_id": task_id},
+                )
+            )
+        cancelled = await _localize_project_tasks(result.get("cancelled", []), services)
+        skipped_terminal = await _localize_project_tasks(result.get("skipped_terminal", []), services)
+        return ToolOutcome(
+            value=CancelTaskResult(
+                task_id=task_id,
+                cancelled=cancelled,
+                skipped_terminal=skipped_terminal,
+            )
+        )
+    except Exception as exc:
+        return ToolOutcome(problem=ToolProblem("internal_error", f"cancel_task 失败: {exc}"))
+
+
+def cancel_task_summary(result: CancelTaskResult) -> str:
+    return f"已取消 {len(result.cancelled)} 条排队任务，跳过已终结 {len(result.skipped_terminal)} 条。"
+
+
+def _parse_iso_datetime(value: str | None) -> Any:
+    from datetime import datetime
+
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if cleaned.endswith("Z"):
+        cleaned = f"{cleaned[:-1]}+00:00"
+    try:
+        return datetime.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise ValueError(f"时间格式无效（需 ISO 8601）：{value!r}") from exc
+
+
+async def get_project_cost(
+    request: ToolRequest[ProjectCostRequest],
+    scope: ProjectScope,
+    _caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[ProjectCostResult]:
+    """查询当前项目费用估算与使用记录（只读，严格限定在当前项目内）。"""
+    from lib.db import async_session_factory
+    from lib.db.repositories.usage_repo import UsageCursor, UsageCursorError, UsageFilters, UsageRepository
+    from server.routers.usage import multi, utc_instant
+    from server.services.admission.cost_estimation import CostEstimationService
+    from server.services.project.episode_item_refs import with_episode_item_refs
+
+    value = request.value
+    try:
+        if value.view == "estimate":
+
+            def _load() -> tuple[dict[str, Any], dict[str, dict[str, Any]], Path]:
+                if not services.projects.project_exists(scope.project_name):
+                    raise FileNotFoundError(scope.project_name)
+                project_data = services.projects.load_project(scope.project_name)
+                scripts: dict[str, dict[str, Any]] = {}
+                for ep in project_data.get("episodes", []):
+                    script_file = ep.get("script_file", "")
+                    if script_file:
+                        try:
+                            scripts[script_file] = services.projects.load_script(scope.project_name, script_file)
+                        except FileNotFoundError:
+                            continue
+                return project_data, scripts, services.projects.get_project_path(scope.project_name)
+
+            project_data, scripts, project_path = await _run_sync_transaction(_load)
+            service = CostEstimationService(
+                services.capabilities,
+                async_session_factory,
+                project_path=project_path,
+            )
+            estimate = await service.compute(project_data, scripts, project_name=scope.project_name)
+            return ToolOutcome(value=ProjectCostResult(view="estimate", estimate=dict(estimate)))
+
+        try:
+            decoded_cursor = UsageCursor.decode(value.cursor) if value.cursor else None
+        except UsageCursorError:
+            return ToolOutcome(problem=ToolProblem("invalid_request", _zh("usage_cursor_invalid")))
+
+        since_dt = utc_instant(_parse_iso_datetime(value.since))
+        until_dt = utc_instant(_parse_iso_datetime(value.until))
+        usage_view = value.usage_view or "generation"
+
+        async with async_session_factory() as session:
+            page = await UsageRepository(session).list_records(
+                filters=UsageFilters(
+                    project_name=scope.project_name,
+                    providers=multi(value.provider),
+                    models=multi(value.model),
+                    media_types=multi(value.media_type),
+                    since=since_dt,
+                    until=until_dt,
+                    agent=(usage_view == "agent"),
+                ),
+                statuses=multi(value.status),
+                segment_ids=multi(value.segment_id),
+                limit=value.limit or 20,
+                cursor=decoded_cursor,
+            )
+        items = await asyncio.to_thread(
+            with_episode_item_refs,
+            page["items"],
+            id_field="segment_id",
+            ref_field="segment_ref",
+            projects=services.projects,
+            translate=_zh,
+        )
+        return ToolOutcome(
+            value=ProjectCostResult(
+                view="usage",
+                usage={
+                    "items": items,
+                    "next_cursor": page.get("next_cursor"),
+                    "total": page.get("total", len(items)),
+                },
+            )
+        )
+    except FileNotFoundError as exc:
+        return ToolOutcome(problem=ToolProblem("project_not_found", f"项目未找到: {exc}"))
+    except (ValueError, ApiError) as exc:
+        detail = _zh(exc.key, **exc.params) if isinstance(exc, ApiError) else str(exc)
+        return ToolOutcome(problem=ToolProblem("invalid_request", detail))
+    except Exception as exc:
+        return ToolOutcome(problem=ToolProblem("internal_error", f"get_project_cost 失败: {exc}"))
+
+
+def get_project_cost_summary(result: ProjectCostResult) -> str:
+    if result.view == "estimate":
+        return "已获取当前项目费用估算与实际消费汇总。"
+    usage = result.usage or {}
+    items = usage.get("items", [])
+    total = usage.get("total", len(items))
+    return f"已查询项目使用记录：本页 {len(items)} 条（共 {total} 条）。"
 
 
 PatchEpisodeScriptOperation = Annotated[
@@ -2172,8 +2470,8 @@ async def get_workflow_plan(
     return ToolOutcome(value=plan)
 
 
-ModelCapabilitiesMediaType = Literal["image", "video"]
-"""模型能力查询的媒体类型；下游 #4254 / #4253 可按需在此扩展 ``audio`` / ``grid``。"""
+ModelCapabilitiesMediaType = Literal["image", "video", "grid"]
+"""模型能力查询的媒体类型；下游 #4254 可按需在此扩展 ``audio``。"""
 
 
 class ModelCapabilitiesRequest(BaseModel):
@@ -2181,8 +2479,25 @@ class ModelCapabilitiesRequest(BaseModel):
 
     media_type: ModelCapabilitiesMediaType | SkipJsonSchema[None] = Field(
         default=None,
-        description="媒体类型：image（文生图/图生图参考上限）或 video（视频模型与时长/尾帧档位）；省略时同时返回全部",
+        description="媒体类型：image（文生图/图生图参考上限）、video（视频模型与时长/尾帧档位）或 grid（宫格档位上限与可选分组参考图统计）；省略时同时返回全部",
     )
+    episode: PositiveEpisode | SkipJsonSchema[None] = Field(
+        default=None,
+        description="可选，仅查询 grid 能力时与 script 搭配，返回该集各宫格分组的 reference_inputs 统计",
+    )
+    script: str | SkipJsonSchema[None] = Field(
+        default=None,
+        min_length=1,
+        description="可选，仅查询 grid 能力时与 episode 搭配的目标剧本文件名（如 episode_1.json）",
+    )
+
+    @model_validator(mode="after")
+    def _validate_grid_scope(self) -> Self:
+        if (self.episode is None) != (self.script is None):
+            raise ValueError("episode 与 script 必须同时提供或同时省略")
+        if self.episode is not None and self.media_type not in (None, "grid"):
+            raise ValueError("episode 与 script 仅在 media_type='grid' 或省略时可用")
+        return self
 
 
 async def _resolve_image_capabilities(
@@ -2245,13 +2560,75 @@ async def _resolve_video_capabilities(
     return payload, None
 
 
+async def _resolve_grid_capabilities(
+    project_name: str,
+    project: dict[str, Any],
+    path: Path,
+    services: Services,
+    *,
+    episode: int | None = None,
+    script_file: str | None = None,
+) -> tuple[dict[str, Any] | None, ToolProblem | None]:
+    from lib.artifacts.artifact_activation import resolve_artifact_episode
+    from lib.backends.image_errors import ImageCapabilityError
+    from lib.script.grid.grid_resolution import resolve_large_grid_allowed
+    from lib.script.grid.layout import max_cell_count, plan_grid_chunks, video_aspect_ratio_of
+    from lib.script.storyboard_sequence import get_storyboard_items, group_scenes_by_segment_break
+    from server.services.admission.image_references import check_grid_image_limit, reference_image_limit
+
+    try:
+        allowed = await resolve_large_grid_allowed(project)
+        payload: dict[str, Any] = {
+            "large_grid_allowed": allowed,
+            "max_cell_count": max_cell_count(allow_large_grid=allowed),
+        }
+        if episode is not None and script_file:
+            limit = await reference_image_limit(project_name, project, path)
+
+            def _assemble() -> list[dict[str, Any]]:
+                script = services.projects.load_script(project_name, script_file)
+                script_episode = resolve_artifact_episode(project=project, script=script, script_filename=script_file)
+                if script_episode != episode:
+                    raise ValueError(f"剧本 {script_file} 属于集 {script_episode}，与请求的集 {episode} 不一致")
+                items, field, *_ = get_storyboard_items(script)
+                inputs: list[dict[str, Any]] = []
+                for group in group_scenes_by_segment_break(items, field):
+                    for chunk, _layout in plan_grid_chunks(
+                        group, video_aspect_ratio_of(project), allow_large_grid=allowed
+                    ):
+                        ids = [str(item[field]) for item in chunk]
+                        try:
+                            count = check_grid_image_limit(project, script, path, ids, limit)
+                        except ImageCapabilityError as exc:
+                            inputs.append(
+                                {
+                                    "scene_ids": ids,
+                                    "count": exc.params["count"],
+                                    "limit": limit[0],
+                                    "message": _zh(exc.code, **exc.params),
+                                }
+                            )
+                        else:
+                            inputs.append({"scene_ids": ids, "count": count, "limit": limit[0]})
+                return inputs
+
+            payload["reference_inputs"] = await _run_sync_transaction(_assemble)
+        return payload, None
+    except FileNotFoundError as exc:
+        return None, ToolProblem("script_not_found", f"剧本未找到: {exc}")
+    except ValueError as exc:
+        return None, ToolProblem("invalid_request", str(exc))
+    except Exception as exc:
+        return None, ToolProblem("internal_error", f"get_model_capabilities(grid) 失败: {exc}")
+
+
 async def get_model_capabilities(
     request: ToolRequest[ModelCapabilitiesRequest],
     scope: ProjectScope,
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[dict[str, Any]]:
-    """统一查询项目图像/视频模型能力（只读，不调用供应商）。"""
+    """统一查询项目图像/视频/宫格模型能力（只读，不调用供应商）。"""
     media_type = request.value.media_type
     try:
         project = await asyncio.to_thread(services.projects.load_project, scope.project_name)
@@ -2268,14 +2645,35 @@ async def get_model_capabilities(
         if problem is not None:
             return ToolOutcome(problem=problem)
         return ToolOutcome(value={"media_type": "video", "video": video})
+    if media_type == "grid":
+        grid, problem = await _resolve_grid_capabilities(
+            scope.project_name,
+            project,
+            path,
+            services,
+            episode=request.value.episode,
+            script_file=request.value.script,
+        )
+        if problem is not None:
+            return ToolOutcome(problem=problem)
+        return ToolOutcome(value={"media_type": "grid", "grid": grid})
 
     image = await _resolve_image_capabilities(scope.project_name, project, path)
     video, video_problem = await _resolve_video_capabilities(scope.project_name, project, services)
+    grid, grid_problem = await _resolve_grid_capabilities(
+        scope.project_name,
+        project,
+        path,
+        services,
+        episode=request.value.episode,
+        script_file=request.value.script,
+    )
     return ToolOutcome(
         value={
             "media_type": "all",
             "image": image,
             "video": video if video is not None else {"problem": video_problem.model_dump() if video_problem else None},
+            "grid": grid if grid is not None else {"problem": grid_problem.model_dump() if grid_problem else None},
         }
     )
 
@@ -2557,22 +2955,16 @@ async def patch_script_plan(
 
 ASSET_TABLES = tuple(spec.bucket_key for spec in ASSET_SPECS.values())
 MERGEABLE_ASSET_TABLES = tuple(ASSET_SPECS[asset_type].bucket_key for asset_type in MERGEABLE_ASSET_TYPES)
-PROJECT_SETTINGS = (
-    EPISODE_TARGET_UNITS_FIELD,
-    EPISODE_TARGET_DURATION_FIELD,
-    "source_language",
-    "brief",
-    "audio_backend",
-    "narration_delivery",
-    "narration_voice",
-    "narration_speed",
-    "character_voice_binding",
+from server.services.project.project_settings_patch import (
+    AGENT_PROJECT_SETTINGS as PROJECT_SETTINGS,
 )
+from server.services.project.project_settings_patch import (
+    apply_project_settings_patch_sync,
+    coerce_project_setting_value,
+)
+
 PROJECT_OVERVIEW_FIELDS = ("synopsis", "genre", "theme", "world_setting")
 EPISODE_META_FIELDS = ("title",)
-
-_SOURCE_LANGUAGE_VALUES = ("zh", "en", "vi", "ru")
-_POSITIVE_INT_SETTINGS = (EPISODE_TARGET_UNITS_FIELD,)
 
 
 class ToolMessage(BaseModel):
@@ -3553,74 +3945,255 @@ async def reset_episode_planning(
     )
 
 
-def _coerce_numeric_string(value: str, parser: Callable[[str], int | float], message: str) -> int | float:
-    try:
-        return parser(value.strip())
-    except ValueError:
-        raise ValueError(message) from None
+EpisodeManageAction = Literal["create", "delete", "move", "start_blank_script"]
 
 
-def _coerce_setting_value(key: str, value: Any) -> Any:
-    if key in _POSITIVE_INT_SETTINGS:
-        if value is None:
-            return None
-        if isinstance(value, str):
-            value = _coerce_numeric_string(value, int, f"{key} 必须是正整数或 null,收到 {value!r}")
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise ValueError(f"{key} 必须是正整数或 null,收到 {value!r}")
-        return value
-    if key == EPISODE_TARGET_DURATION_FIELD:
-        if value is None:
-            return None
-        message = (
-            f"{EPISODE_TARGET_DURATION_FIELD} 必须是 {MIN_EPISODE_TARGET_DURATION}-"
-            f"{MAX_EPISODE_TARGET_DURATION} 秒的整数或 null,收到 {value!r}"
+class ManageEpisodeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    action: EpisodeManageAction = Field(
+        description=(
+            "操作类型：create 新建集、delete 删除集（两步确认，移入回收站）、"
+            "move 调整播出顺序、start_blank_script 为无正式脚本的集建空白正式脚本"
         )
-        if isinstance(value, str):
-            value = _coerce_numeric_string(value, int, message)
-        if not is_valid_episode_target_duration(value):
-            raise ValueError(message)
-        return value
-    if key == "source_language":
-        if value is not None and (not isinstance(value, str) or value not in _SOURCE_LANGUAGE_VALUES):
-            raise ValueError(f"source_language 必须是 {list(_SOURCE_LANGUAGE_VALUES)} 之一或 null,收到 {value!r}")
-        return value
-    if key == "brief":
-        if value is not None and not isinstance(value, str):
-            raise ValueError(f"brief 必须是字符串或 null,收到 {value!r}")
-        return value
-    if key == "character_voice_binding":
-        if value is not None and (not isinstance(value, str) or value not in VALID_CHARACTER_VOICE_BINDINGS):
-            raise ValueError(
-                f"character_voice_binding 必须是 {sorted(VALID_CHARACTER_VOICE_BINDINGS)} 之一或 null,收到 {value!r}"
+    )
+    episode_id: PositiveEpisode | SkipJsonSchema[None] = Field(
+        default=None,
+        description="目标集 ID；action=delete / move / start_blank_script 时必填",
+    )
+    after: PositiveEpisode | SkipJsonSchema[None] = Field(
+        default=None,
+        description="播出顺序锚点（集 ID）：action=create 省略时追加末尾；action=move 省略或 null 时移到最前",
+    )
+    title: Annotated[str, Field(max_length=200)] | SkipJsonSchema[None] = Field(
+        default=None,
+        description="仅 action=create 可选：集显示标题",
+    )
+    hook: Annotated[str, Field(max_length=2000)] | SkipJsonSchema[None] = Field(
+        default=None,
+        description="仅 action=create 可选：集摘要/看点",
+    )
+    source_text: str | SkipJsonSchema[None] = Field(
+        default=None,
+        description="仅 action=create 可选：自带集原文（留空或省略则为无原文集）",
+    )
+    source_kind: SourceKind | SkipJsonSchema[None] = Field(
+        default=None,
+        description="仅 action=create 且带 source_text 时可选：剧情演绎集原文类型",
+    )
+    revision: str | SkipJsonSchema[None] = Field(
+        default=None,
+        description="仅 action=delete 确认删除时必填：上一步返回的 impact.revision",
+    )
+
+    @model_validator(mode="after")
+    def _validate_action_fields(self) -> Self:
+        if self.action == "create":
+            if self.episode_id is not None or self.revision is not None:
+                raise ValueError("action='create' 不接受 episode_id 或 revision")
+        elif self.action == "delete":
+            if self.episode_id is None:
+                raise ValueError("action='delete' 时必须提供 episode_id")
+            if any(
+                field is not None for field in (self.after, self.title, self.hook, self.source_text, self.source_kind)
+            ):
+                raise ValueError("action='delete' 仅接受 episode_id 与可选 revision")
+        elif self.action == "move":
+            if self.episode_id is None:
+                raise ValueError("action='move' 时必须提供 episode_id")
+            if any(
+                field is not None
+                for field in (self.title, self.hook, self.source_text, self.source_kind, self.revision)
+            ):
+                raise ValueError("action='move' 仅接受 episode_id 与可选 after")
+        elif self.action == "start_blank_script":
+            if self.episode_id is None:
+                raise ValueError("action='start_blank_script' 时必须提供 episode_id")
+            if any(
+                field is not None
+                for field in (self.after, self.title, self.hook, self.source_text, self.source_kind, self.revision)
+            ):
+                raise ValueError("action='start_blank_script' 仅接受 episode_id")
+        return self
+
+
+class ManageEpisodeResult(ToolMessage):
+    action: EpisodeManageAction
+    episode_id: int
+    status: str
+    script_file: str | None = None
+    impact: dict[str, Any] | None = None
+    order: list[int] | None = None
+
+
+async def manage_episode(
+    request: ToolRequest[ManageEpisodeRequest],
+    scope: ProjectScope,
+    _caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[ManageEpisodeResult]:
+    """集生命周期操作：新建集、删除集（两步确认移入回收站）、调序与建空白正式脚本。"""
+    from lib.episode.episode_deletion import (
+        EpisodeDeletionResult,
+        render_episode_deletion_text,
+    )
+    from lib.episode.episode_deletion import (
+        delete_episode as delete_episode_entry,
+    )
+    from lib.episode.episode_management import (
+        EpisodeManagementError,
+    )
+    from lib.episode.episode_management import (
+        create_episode as create_episode_entry,
+    )
+    from lib.episode.episode_management import (
+        move_episode as move_episode_entry,
+    )
+    from lib.script.blank_script import BlankScriptError, start_blank_script
+    from server.services.tasks.episode_activity import episode_has_active_tasks
+
+    if problem := await migration_gate(scope, services):
+        return ToolOutcome(problem=problem)
+
+    value = request.value
+    try:
+        if value.action == "create":
+            episode = await _run_sync_transaction(
+                lambda: create_episode_entry(
+                    services.projects,
+                    scope.project_name,
+                    after=value.after,
+                    title=value.title or "",
+                    hook=value.hook or "",
+                    source_text=value.source_text,
+                    source_kind=value.source_kind,
+                )
             )
-        return value
-    if key == "narration_delivery":
-        if value not in ("post_production", "use_tts"):
-            raise ValueError("narration_delivery 必须是 post_production 或 use_tts")
-        return value
-    if key == "audio_backend":
-        if value is not None and not isinstance(value, str):
-            raise ValueError("audio_backend 必须是 provider/model 或 null")
-        return value
-    if key == "narration_voice":
-        if value is not None and not isinstance(value, str):
-            raise ValueError(f"narration_voice 必须是非空字符串或 null,收到 {value!r}")
-        return value
-    if key == "narration_speed":
-        if value is None:
-            return None
-        if isinstance(value, str):
-            value = _coerce_numeric_string(value, float, f"narration_speed 必须是正的有限数值或 null,收到 {value!r}")
-        is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
-        try:
-            is_valid = is_number and math.isfinite(value) and value > 0
-        except OverflowError:
-            is_valid = False
-        if not is_valid:
-            raise ValueError(f"narration_speed 必须是正的有限数值或 null,收到 {value!r}")
-        return value
-    raise ValueError(f"settings 字段 {key!r} 缺类型校验")
+            script_file = f"episode_{episode}.json"
+            return ToolOutcome(
+                value=ManageEpisodeResult(
+                    message=f"✅ 已新建集（id={episode}）",
+                    action="create",
+                    episode_id=episode,
+                    status="created",
+                    script_file=script_file,
+                )
+            )
+
+        if value.action == "move":
+            assert value.episode_id is not None
+            episode_id = value.episode_id
+
+            def _move() -> list[int]:
+                move_episode_entry(services.projects, scope.project_name, episode_id, after=value.after)
+                project = services.projects.load_project(scope.project_name)
+                return [
+                    int(entry["episode"])
+                    for entry in project.get("episodes", [])
+                    if isinstance(entry, dict) and isinstance(entry.get("episode"), int)
+                ]
+
+            order = await _run_sync_transaction(_move)
+            pos = "最前" if value.after is None else f"集 id={value.after} 之后"
+            return ToolOutcome(
+                value=ManageEpisodeResult(
+                    message=f"✅ 已将集（id={episode_id}）移到{pos}；当前播出顺序：{order}",
+                    action="move",
+                    episode_id=episode_id,
+                    status="moved",
+                    order=order,
+                )
+            )
+
+        if value.action == "start_blank_script":
+            assert value.episode_id is not None
+            episode_id = value.episode_id
+            script_file = await _run_sync_transaction(
+                lambda: start_blank_script(services.projects, scope.project_name, episode_id)
+            )
+            return ToolOutcome(
+                value=ManageEpisodeResult(
+                    message=(
+                        f"✅ 已为集（id={episode_id}）创建空白正式脚本 scripts/{script_file}；"
+                        "可先调 get_episode_script 获取 base_revision，再用 patch_episode_script 逐条添加内容"
+                    ),
+                    action="start_blank_script",
+                    episode_id=episode_id,
+                    status="created_blank_script",
+                    script_file=script_file,
+                )
+            )
+
+        assert value.episode_id is not None
+        episode_id = value.episode_id
+        if value.revision is not None and await episode_has_active_tasks(
+            services.queue, scope.project_name, episode_id
+        ):
+            return ToolOutcome(
+                problem=ToolProblem(
+                    "episode_tasks_active",
+                    _zh("episode_manage_tasks_active"),
+                    action="wait_or_cancel_tasks",
+                    params={"episode_id": episode_id},
+                )
+            )
+
+        def _delete() -> tuple[str, dict[str, Any]]:
+            outcome = delete_episode_entry(
+                services.projects,
+                scope.project_name,
+                episode_id,
+                revision=value.revision,
+            )
+            impact = outcome.impact.to_dict()
+            if isinstance(outcome, EpisodeDeletionResult):
+                return "deleted", impact
+            text = render_episode_deletion_text(impact, services.projects.load_project(scope.project_name), _zh)
+            return "confirmation_required", {**impact, "text": text}
+
+        status, impact = await _run_sync_transaction(_delete)
+        if status == "deleted":
+            return ToolOutcome(
+                value=ManageEpisodeResult(
+                    message=f"✅ 已删除集（id={value.episode_id}）并移入项目回收站",
+                    action="delete",
+                    episode_id=value.episode_id,
+                    status="deleted",
+                    impact=impact,
+                )
+            )
+        return ToolOutcome(
+            value=ManageEpisodeResult(
+                message=(
+                    f"⚠️ 删除集（id={value.episode_id}）需要确认，尚未执行。\n"
+                    f"{impact.get('text', '')}\n"
+                    f"请如实告知用户以上影响；用户确认后带 revision={impact.get('revision')} 重新调用。"
+                ),
+                action="delete",
+                episode_id=value.episode_id,
+                status="confirmation_required",
+                impact=impact,
+            )
+        )
+    except EpisodeManagementError as exc:
+        return ToolOutcome(problem=ToolProblem(exc.code, _zh(f"episode_manage_{exc.code}")))
+    except EpisodeSourceError as exc:
+        return ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
+    except BlankScriptError as exc:
+        if exc.code == "formal_script_exists":
+            return ToolOutcome(
+                problem=ToolProblem(
+                    "blank_script_formal_exists",
+                    _zh("blank_script_formal_exists"),
+                    action="edit_existing_script",
+                    params={"episode_id": value.episode_id},
+                )
+            )
+        return ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
+    except FileNotFoundError as exc:
+        return ToolOutcome(problem=_file_problem("manage_episode", exc))
+    except Exception as exc:
+        return ToolOutcome(problem=_unexpected("manage_episode", exc))
 
 
 def _format_settings(changes: dict[str, tuple[str, Any]]) -> str:
@@ -3683,7 +4256,7 @@ def _patch_project_sync(
     scope: ProjectScope,
     services: Services,
     bridge: EventLoopBridge,
-) -> ToolOutcome[PatchProjectResult]:
+) -> tuple[ToolOutcome[PatchProjectResult], bool, Path | None]:
     value = request.value
     try:
         if value.overview is not None:
@@ -3705,66 +4278,63 @@ def _patch_project_sync(
                     overview[key] = field_value
 
             services.projects.update_project(scope.project_name, mutate_overview)
-            return ToolOutcome(
-                value=PatchProjectResult(message=_format_overview(changes), operation="overview", changes=changes)
+            return (
+                ToolOutcome(
+                    value=PatchProjectResult(message=_format_overview(changes), operation="overview", changes=changes)
+                ),
+                False,
+                None,
             )
         if value.settings is not None:
             coerced = {}
             for key, field_value in value.settings.items():
                 if key not in PROJECT_SETTINGS:
                     raise ValueError(f"settings 字段 {key!r} 不在白名单 {list(PROJECT_SETTINGS)} 内")
-                coerced[key] = _coerce_setting_value(key, field_value)
-            diagnostics: dict[str, tuple[str, Any]] = {}
-
-            def mutate_settings(project_data: dict[str, Any]) -> None:
-                if "brief" in coerced and project_data.get("content_mode") != "ad":
-                    raise ValueError("brief 仅广告/短片项目（content_mode=ad）可用")
-                if EPISODE_TARGET_DURATION_FIELD in coerced and project_data.get("content_mode") == "ad":
-                    raise ValueError(
-                        f"{EPISODE_TARGET_DURATION_FIELD} 不适用广告/短片项目（整集体量按 target_duration 预算规划）"
+                coerced[key] = coerce_project_setting_value(key, field_value)
+            patch_result = apply_project_settings_patch_sync(
+                manager=services.projects,
+                project_name=scope.project_name,
+                patch=coerced,
+                bridge=bridge,
+                capabilities=services.capabilities,
+            )
+            return (
+                ToolOutcome(
+                    value=PatchProjectResult(
+                        message=_format_settings(patch_result.diagnostics),
+                        operation="settings",
+                        changes=patch_result.diagnostics,
                     )
-                previous = {key: project_data[key] for key in coerced if key in project_data}
-                apply_project_tts_patch(
-                    project_data,
-                    coerced,
-                    lambda provider, model: bridge.run(services.capabilities.audio_model_profile(provider, model)),
-                )
-                for key, field_value in coerced.items():
-                    if key not in TTS_GROUP_FIELDS:
-                        if field_value is None:
-                            project_data.pop(key, None)
-                        else:
-                            project_data[key] = field_value
-                    saved = project_data.get(key)
-                    if key in previous and key not in project_data:
-                        diagnostics[key] = ("clear", None)
-                    elif saved != previous.get(key):
-                        diagnostics[key] = ("set", saved)
-                    else:
-                        diagnostics[key] = ("noop", saved)
-
-            services.projects.update_project(scope.project_name, mutate_settings)
-            return ToolOutcome(
-                value=PatchProjectResult(
-                    message=_format_settings(diagnostics), operation="settings", changes=diagnostics
-                )
+                ),
+                patch_result.removed_remote_style,
+                patch_result.project_dir,
             )
         assert value.table is not None
         assert value.entries is not None
         changes = services.projects.upsert_assets(scope.project_name, value.table, value.entries)
-        return ToolOutcome(
-            value=PatchProjectResult(message=_format_upsert(value.table, changes), operation="assets", changes=changes)
+        return (
+            ToolOutcome(
+                value=PatchProjectResult(
+                    message=_format_upsert(value.table, changes), operation="assets", changes=changes
+                )
+            ),
+            False,
+            None,
         )
     except NarrationConfigError as exc:
-        return ToolOutcome(
-            problem=ToolProblem("invalid_request", _NARRATION_CONFIG_PROBLEMS.get(exc.code, i18n_message(exc.code)))
+        return (
+            ToolOutcome(
+                problem=ToolProblem("invalid_request", _NARRATION_CONFIG_PROBLEMS.get(exc.code, i18n_message(exc.code)))
+            ),
+            False,
+            None,
         )
     except ModelNotInCatalogError as exc:
-        return ToolOutcome(problem=model_not_in_catalog_problem(exc))
-    except UnprocessableError as exc:
-        return ToolOutcome(problem=ToolProblem("invalid_request", _zh(exc.key, **exc.params)))
+        return ToolOutcome(problem=model_not_in_catalog_problem(exc)), False, None
+    except ApiError as exc:
+        return ToolOutcome(problem=ToolProblem("invalid_request", _zh(exc.key, **exc.params))), False, None
     except Exception as exc:
-        return ToolOutcome(problem=_unexpected("patch_project", exc))
+        return ToolOutcome(problem=_unexpected("patch_project", exc)), False, None
 
 
 async def patch_project(
@@ -3773,7 +4343,19 @@ async def patch_project(
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[PatchProjectResult]:
-    return await _run_sync_transaction(_patch_project_sync, request, scope, services, EventLoopBridge.capture())
+    outcome, removed_remote_style, project_dir = await _run_sync_transaction(
+        _patch_project_sync, request, scope, services, EventLoopBridge.capture()
+    )
+    if removed_remote_style and project_dir is not None:
+        from lib.material.formal_objects import reconcile_and_collect
+
+        try:
+            await reconcile_and_collect(scope.project_name, project_dir)
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "清除风格参考图后回收正式对象失败 project=%s", scope.project_name, exc_info=True
+            )
+    return outcome
 
 
 def _patch_episode_meta_sync(
@@ -4014,17 +4596,23 @@ __all__ = [
     "PROJECT_OVERVIEW_FIELDS",
     "PROJECT_SETTINGS",
     "PROMPT_PREVIEW_HANDLERS",
+    "ActiveTasksResult",
     "CallerContext",
+    "CancelTaskRequest",
+    "CancelTaskResult",
     "CompleteScriptPlanRebuildRequest",
     "ConfirmScriptReviewRequest",
     "CreateProjectToolRequest",
     "EditSourceTextRequest",
+    "EpisodeManageAction",
     "EpisodeScriptContent",
     "EpisodeScriptRequest",
     "GenerateEpisodeScriptRequest",
     "GenerateScriptPlanRequest",
     "GenerationBatchToolRequest",
     "ListProjectFilesRequest",
+    "ManageEpisodeRequest",
+    "ManageEpisodeResult",
     "MergeAssetRequest",
     "ModelCapabilitiesMediaType",
     "ModelCapabilitiesRequest",
@@ -4035,6 +4623,9 @@ __all__ = [
     "PatchScriptPlanRequest",
     "PlanEpisodesRequest",
     "ProjectContent",
+    "ProjectCostRequest",
+    "ProjectCostResult",
+    "ProjectCostView",
     "ProjectFileContent",
     "ProjectFileEntry",
     "ProjectFileRequest",
@@ -4065,6 +4656,8 @@ __all__ = [
     "ToolRequest",
     "UploadSourceRequest",
     "cancel_generation_batch",
+    "cancel_task",
+    "cancel_task_summary",
     "complete_script_plan_rebuild",
     "confirm_script_review",
     "create_project",
@@ -4075,11 +4668,16 @@ __all__ = [
     "get_generation_batch",
     "get_model_capabilities",
     "get_project_content",
+    "get_project_cost",
+    "get_project_cost_summary",
     "get_prompt_preview",
     "get_script_plan_content",
     "get_workflow_plan",
+    "list_active_tasks",
+    "list_active_tasks_summary",
     "list_project_files",
     "list_projects",
+    "manage_episode",
     "merge_asset",
     "patch_episode_meta",
     "patch_episode_script",

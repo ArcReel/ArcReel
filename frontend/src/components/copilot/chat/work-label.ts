@@ -82,6 +82,7 @@ const SUMMARY_ENUM_KEYS = {
   media_type: {
     image: "tool_summary_media_type_image",
     video: "tool_summary_media_type_video",
+    grid: "tool_summary_media_type_grid",
   },
   file_scope: {
     all: "tool_summary_file_scope_all",
@@ -101,6 +102,21 @@ const SUMMARY_ENUM_KEYS = {
     create: "tool_summary_timeline_action_create",
     rename: "tool_summary_timeline_action_rename",
     restore_revision: "tool_summary_timeline_action_restore_revision",
+    delete: "tool_summary_timeline_action_delete",
+  },
+  episode_action: {
+    create: "tool_summary_episode_action_create",
+    delete: "tool_summary_episode_action_delete",
+    move: "tool_summary_episode_action_move",
+    start_blank_script: "tool_summary_episode_action_start_blank_script",
+  },
+  cost_view: {
+    estimate: "tool_summary_cost_view_estimate",
+    usage: "tool_summary_cost_view_usage",
+  },
+  end_frame_action: {
+    select: "tool_summary_end_frame_action_select",
+    remove: "tool_summary_end_frame_action_remove",
   },
 } as const;
 

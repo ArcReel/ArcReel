@@ -36,8 +36,9 @@ GET_WORKFLOW_PLAN = ToolDeclaration(
 GET_MODEL_CAPABILITIES = ToolDeclaration(
     name="get_model_capabilities",
     description=(
-        "查询项目当前图像（t2i/i2i 参考图上限）与/或视频模型能力（支持时长、参考生视频与尾帧档位及项目偏好）。"
-        "media_type 可选 image / video，省略时同时返回全部。只读，不向供应商发请求。"
+        "查询项目当前图像（t2i/i2i 参考图上限）、视频模型能力（支持时长、参考生视频与尾帧档位及项目偏好）"
+        "与/或宫格能力（large_grid_allowed、max_cell_count 及可选单集 reference_inputs）。"
+        "media_type 可选 image / video / grid，省略时同时返回全部。只读，不向供应商发请求。"
     ),
     request_model=ModelCapabilitiesRequest,
     migration=Exempt("只读：查询模型能力与项目偏好，不读写产物清单、不签发写入凭据；迁移失败时仍须可用。"),
