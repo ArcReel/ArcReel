@@ -17,6 +17,7 @@ from server.media_tools.image_review import MAX_IMAGES_PER_CALL
 REPO = Path(__file__).resolve().parents[2]
 PROFILE = REPO / "agent_runtime_profile"
 REVIEWER = PROFILE / ".claude/agents/review-images.md"
+IMAGE_REVIEW_REFERENCE = PROFILE / ".claude/references/image-review.md"
 CHECKPOINT = "审核检查点：审图"
 
 
@@ -48,7 +49,8 @@ def test_review_images_definition_grants_exactly_the_tools_the_access_policy_all
 
 
 def test_reviewer_batches_by_the_per_call_image_limit() -> None:
-    assert f"一次最多 {MAX_IMAGES_PER_CALL} 张" in REVIEWER.read_text(encoding="utf-8")
+    assert ".claude/references/image-review.md" in REVIEWER.read_text(encoding="utf-8")
+    assert f"一次最多 {MAX_IMAGES_PER_CALL} 张" in IMAGE_REVIEW_REFERENCE.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("skill", ["generate-assets", "generate-storyboard"])

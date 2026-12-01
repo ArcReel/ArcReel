@@ -22,6 +22,7 @@ from lib.generation.generation_result import (
 )
 from lib.workflow.workflow_rules import WORKFLOW_RULES
 from lib.workflow.workflow_state import WorkflowActionType, WorkflowTarget
+from server.agent_runtime.agent_access_policy import AgentAccessPolicy
 from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 
 REPO = Path(__file__).resolve().parents[4]
@@ -70,17 +71,40 @@ def test_variants_route_through_the_registered_plan_tool(filename: str) -> None:
     assert "mcp__arcreel__get_workflow_status" not in content
 
 
-@pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
-def test_variants_do_not_name_the_preprocessor_subagents_themselves(filename: str) -> None:
-    """脚本规划子智能体由计划的 ``next_action.args.preprocessor`` 指名，档案侧不得再推一遍。"""
+RETIRED_ORCHESTRATION_SUBAGENTS = (
+    "normalize-drama-script",
+    "split-narration-segments",
+    "split-reference-video-units",
+    "create-episode-script",
+    "generate-assets",
+)
 
-    content = _skill(filename)
+
+def test_retired_orchestration_subagents_and_preprocessor_are_absent_from_profile() -> None:
+    """5 个编排型专用子智能体已彻底撤除，仅保留只读视觉评审壳；档案与规则不得残留旧名或 preprocessor。"""
+
+    agent_files = sorted(path.stem for path in (PROFILE / ".claude" / "agents").glob("*.md"))
+    assert set(agent_files) == set(AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS)
+    for retired in RETIRED_ORCHESTRATION_SUBAGENTS:
+        assert not (PROFILE / ".claude" / "agents" / f"{retired}.md").exists()
 
     for rule in WORKFLOW_RULES.values():
-        if rule.preprocessor is not None:
-            assert rule.preprocessor not in content, (
-                f"{filename} 硬编码了脚本规划子智能体 {rule.preprocessor}；应改读 next_action.args.preprocessor"
-            )
+        assert not hasattr(rule, "preprocessor")
+
+    content = "\n".join(
+        path.read_text(encoding="utf-8") for path in PROFILE.rglob("*") if path.suffix in {".json", ".md", ".py"}
+    )
+    for forbidden in (
+        "normalize-drama-script",
+        "split-narration-segments",
+        "split-reference-video-units",
+        "create-episode-script",
+        "preprocessor",
+        "dispatch `generate-assets`",
+        "generate-assets 子智能体",
+        ".claude/agents/generate-assets.md",
+    ):
+        assert forbidden not in content, f"档案仍残留已撤除子智能体或 preprocessor 引用: {forbidden}"
 
 
 def test_plan_reference_covers_every_controlled_action() -> None:

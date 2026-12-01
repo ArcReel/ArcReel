@@ -351,7 +351,12 @@ def test_drama_target_comes_from_ledger_not_derived_filenames(tmp_path: Path) ->
     assert status.target.script == "scripts/custom-name.json"
     assert status.target.script_filename == "custom-name.json"
     assert status.next_action.type == "prepare_script_plan"
-    assert status.next_action.args["preprocessor"] == "normalize-drama-script"
+    assert status.next_action.args == {
+        "episode_id": 2,
+        "script_plan_kind": "drama",
+        "required_artifact": "drafts/episode_2/script_plan_normalized_script.json",
+    }
+    assert "preprocessor" not in status.next_action.args
 
 
 def test_own_source_episodes_route_to_script_plan_without_episode_planning(tmp_path: Path) -> None:
