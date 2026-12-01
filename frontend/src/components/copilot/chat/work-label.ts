@@ -83,6 +83,7 @@ const SUMMARY_ENUM_KEYS = {
     image: "tool_summary_media_type_image",
     video: "tool_summary_media_type_video",
     grid: "tool_summary_media_type_grid",
+    audio: "tool_summary_media_type_audio",
   },
   file_scope: {
     all: "tool_summary_file_scope_all",

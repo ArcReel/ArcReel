@@ -126,7 +126,7 @@ from lib.generation.task_failure import parse_failure
 from lib.generation.task_failure_encoding import is_database_failure, is_provider_refusal
 from lib.generation.video_request_facts import VideoRequestFactsError, VideoRequestFactsFailure
 from lib.i18n import _ as i18n_message
-from lib.infra.api_errors import ApiError, UnprocessableError
+from lib.infra.api_errors import ApiError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
 from lib.infra.async_thread import run_sync_transaction as _run_sync_transaction
 from lib.infra.content_digest import (
@@ -138,6 +138,12 @@ from lib.infra.content_digest import (
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.path_safety import safe_join
 from lib.infra.schema_guards import is_str
+from lib.project.asset_derivatives import (
+    derivative_artifact_id,
+    derivative_table,
+    resolve_derivative_target,
+    split_derivative_artifact_id,
+)
 from lib.project.asset_merge import (
     MERGEABLE_ASSET_TYPES,
     AssetMergeEpisodeImpact,
@@ -145,7 +151,7 @@ from lib.project.asset_merge import (
     AssetMergeRejectedError,
     AssetMergeReport,
 )
-from lib.project.asset_types import ASSET_SPECS
+from lib.project.asset_types import ASSET_SPECS, resolve_asset_key
 from lib.project.project_manager import ProjectManager, get_project_manager, is_reference_video_project
 from lib.project.project_migration_failure import (
     MigrationFailureRecord,
@@ -211,6 +217,7 @@ from lib.workflow.workflow_plan import (
 )
 from lib.workflow.workflow_state import WorkflowRequestError, planning_docs
 from server.episode_params import EPISODE_ID_DESCRIPTION, PositiveEpisode
+from server.services.admission.asset_prompt_preview import render_asset_prompt
 from server.services.admission.image_references import project_image_lane
 from server.services.admission.prompt_preview import (
     ItemPromptPreview,
@@ -1768,13 +1775,15 @@ async def get_episode_script(
     )
 
 
-PromptPreviewTargetType = Literal["script_item"]
-"""统一提示词预览目标类型。
-
-当前接入 ``script_item``（分镜条目与参考生视频单元）；下游 #4254 在此联合与
-:data:`PROMPT_PREVIEW_HANDLERS` 中扩展 ``character`` / ``scene`` / ``prop`` /
-``product`` / ``character_derivative``，无需改变工具名或返回外框。
-"""
+PromptPreviewTargetType = Literal[
+    "script_item",
+    "character",
+    "scene",
+    "prop",
+    "product",
+    "character_derivative",
+]
+"""统一提示词预览目标类型：分镜/参考视频单元、四类资产图与角色衍生图。"""
 
 
 class PromptPreviewRequest(BaseModel):
@@ -1782,15 +1791,25 @@ class PromptPreviewRequest(BaseModel):
 
     target_type: PromptPreviewTargetType = Field(
         default="script_item",
-        description="预览目标类型；当前支持 script_item（分镜条目或参考生视频单元）",
+        description=(
+            "预览目标类型：script_item（分镜条目或参考生视频单元）、"
+            "character / scene / prop / product（资产图）或 character_derivative（角色衍生图）"
+        ),
     )
     target_id: str = Field(
         min_length=1,
-        description="目标 ID：script_item 为分镜/单元 ID（如 E1S01、E1U1）",
+        description=(
+            "目标 ID：script_item 为分镜/单元 ID（如 E1S01、E1U1）；"
+            "资产图为资产名；character_derivative 为「角色名/衍生名」"
+        ),
     )
     script: str | SkipJsonSchema[None] = Field(
         default=None,
-        description="剧本纯文件名（不含目录，如 episode_1.json）；target_type=script_item 时必填",
+        description="剧本纯文件名（不含目录，如 episode_1.json）；仅 target_type=script_item 时必填",
+    )
+    description: str | SkipJsonSchema[None] = Field(
+        default=None,
+        description="可选草稿描述（仅资产/衍生图生效）；省略时使用项目内已保存的描述",
     )
 
     @model_validator(mode="after")
@@ -1800,6 +1819,10 @@ class PromptPreviewRequest(BaseModel):
                 raise ValueError("target_type='script_item' 时必须提供 script（纯文件名，如 episode_1.json）")
             if "/" in self.script or "\\" in self.script or self.script in {".", ".."}:
                 raise ValueError("script 必须是纯文件名（不含路径分隔符），如 episode_1.json")
+            if self.description is not None:
+                raise ValueError("target_type='script_item' 不支持 description 参数")
+        elif self.script is not None:
+            raise ValueError("仅 target_type='script_item' 使用 script 参数")
         return self
 
 
@@ -1867,8 +1890,100 @@ async def _preview_script_item_prompts(
     )
 
 
+async def _preview_asset_prompt(
+    value: PromptPreviewRequest,
+    scope: ProjectScope,
+    services: Services,
+) -> ToolOutcome[PromptPreviewResult]:
+    def _load() -> tuple[dict[str, Any], Path, str, str, str | None, str, str]:
+        project = services.projects.load_project(scope.project_name)
+        project_path = services.projects.get_project_path(scope.project_name)
+        if value.target_type == "character_derivative":
+            owner_name, derivative_name = split_derivative_artifact_id(value.target_id)
+            target = resolve_derivative_target(project, owner_name, derivative_name)
+            entry = project[ASSET_SPECS["character"].bucket_key][target.owner_key]
+            derivative = derivative_table(entry)[target.derivative_key]
+            saved_description = derivative.get("description") if isinstance(derivative, dict) else ""
+            description = value.description if value.description is not None else str(saved_description or "")
+            canonical_id = derivative_artifact_id(target.owner_key, target.derivative_key)
+            return (
+                project,
+                project_path,
+                "character",
+                target.owner_key,
+                target.derivative_key,
+                description,
+                canonical_id,
+            )
+
+        spec = ASSET_SPECS[value.target_type]
+        bucket = project.get(spec.bucket_key)
+        asset_key = resolve_asset_key(bucket, value.target_id)
+        if asset_key is None or not isinstance(bucket, dict) or not isinstance(bucket.get(asset_key), dict):
+            raise KeyError(value.target_id)
+        entry = bucket[asset_key]
+        saved_description = entry.get("description")
+        description = value.description if value.description is not None else str(saved_description or "")
+        return project, project_path, spec.asset_type, asset_key, None, description, asset_key
+
+    try:
+        (
+            project,
+            project_path,
+            asset_type,
+            asset_key,
+            derivative_key,
+            description,
+            canonical_id,
+        ) = await asyncio.to_thread(_load)
+    except ValueError as exc:
+        return ToolOutcome(
+            problem=ToolProblem(
+                "invalid_request",
+                f"{value.target_type} 的 target_id 格式非法: {exc}",
+                params={"target_type": value.target_type, "target_id": value.target_id},
+            )
+        )
+    except (KeyError, NotFoundError):
+        hint = "list_character_derivatives" if value.target_type == "character_derivative" else "get_project_content"
+        return ToolOutcome(
+            problem=ToolProblem(
+                "asset_not_found",
+                f"资产 {value.target_type}/{value.target_id} 不存在；请先调用 {hint} 核对名称",
+                action=hint,
+                params={"target_type": value.target_type, "target_id": value.target_id},
+            )
+        )
+    except FileNotFoundError as exc:
+        return ToolOutcome(problem=ToolProblem("project_not_found", f"项目未找到或缺 project.json: {exc}"))
+
+    rendered = await render_asset_prompt(
+        scope.project_name,
+        project,
+        project_path,
+        asset_type=asset_type,
+        asset_key=asset_key,
+        derivative_key=derivative_key,
+        description=description,
+    )
+    raw_content_mode = project.get("content_mode")
+    return ToolOutcome(
+        value=PromptPreviewResult(
+            target_type=value.target_type,
+            target_id=canonical_id,
+            content_mode=raw_content_mode if isinstance(raw_content_mode, str) else None,
+            prompts={"asset_sheet": rendered},
+        )
+    )
+
+
 PROMPT_PREVIEW_HANDLERS: dict[str, PromptPreviewHandler] = {
     "script_item": _preview_script_item_prompts,
+    "character": _preview_asset_prompt,
+    "scene": _preview_asset_prompt,
+    "prop": _preview_asset_prompt,
+    "product": _preview_asset_prompt,
+    "character_derivative": _preview_asset_prompt,
 }
 
 
@@ -2470,8 +2585,8 @@ async def get_workflow_plan(
     return ToolOutcome(value=plan)
 
 
-ModelCapabilitiesMediaType = Literal["image", "video", "grid"]
-"""模型能力查询的媒体类型；下游 #4254 可按需在此扩展 ``audio``。"""
+ModelCapabilitiesMediaType = Literal["image", "video", "grid", "audio"]
+"""模型能力查询的媒体类型：图像、视频、宫格与音频。"""
 
 
 class ModelCapabilitiesRequest(BaseModel):
@@ -2479,7 +2594,10 @@ class ModelCapabilitiesRequest(BaseModel):
 
     media_type: ModelCapabilitiesMediaType | SkipJsonSchema[None] = Field(
         default=None,
-        description="媒体类型：image（文生图/图生图参考上限）、video（视频模型与时长/尾帧档位）或 grid（宫格档位上限与可选分组参考图统计）；省略时同时返回全部",
+        description=(
+            "媒体类型：image（文生图/图生图参考上限）、video（视频模型与时长/尾帧档位）、"
+            "grid（宫格档位上限与可选分组参考图统计）或 audio（TTS 能力与可用音色列表）；省略时同时返回全部"
+        ),
     )
     episode: PositiveEpisode | SkipJsonSchema[None] = Field(
         default=None,
@@ -2622,13 +2740,67 @@ async def _resolve_grid_capabilities(
         return None, ToolProblem("internal_error", f"get_model_capabilities(grid) 失败: {exc}")
 
 
+async def _resolve_audio_capabilities(
+    project: dict[str, Any],
+    services: Services,
+) -> dict[str, Any]:
+    from lib.video_runtime.audio import AudioRuntime, assemble_audio
+
+    base: dict[str, Any] = {
+        "narration_delivery": project.get("narration_delivery"),
+        "tts_voice": project.get("tts_voice"),
+        "tts_speed": project.get("tts_speed"),
+        "audio_backend": project.get("audio_backend"),
+    }
+    try:
+        target = await AudioRuntime(services.capabilities).resolve(project)
+        backend = await assemble_audio(target.spec)
+    except ModelNotInCatalogError as exc:
+        return {
+            "configured": False,
+            "provider_id": None,
+            "model": None,
+            "capabilities": [],
+            "voices": [],
+            "problem": model_not_in_catalog_problem(exc).model_dump(),
+            **base,
+        }
+    except (NoAvailableProviderError, ValueError):
+        return {
+            "configured": False,
+            "provider_id": None,
+            "model": None,
+            "capabilities": [],
+            "voices": [],
+            **base,
+        }
+    except Exception as exc:
+        return {
+            "configured": False,
+            "provider_id": None,
+            "model": None,
+            "capabilities": [],
+            "voices": [],
+            "problem": {"code": "capabilities_unresolved", "detail": str(exc)},
+            **base,
+        }
+    return {
+        "configured": True,
+        "provider_id": target.provider_id,
+        "model": backend.model,
+        "capabilities": sorted(cap.value for cap in backend.capabilities),
+        "voices": [{"id": v.id, "label": i18n_message(v.label)} for v in backend.list_voices()],
+        **base,
+    }
+
+
 async def get_model_capabilities(
     request: ToolRequest[ModelCapabilitiesRequest],
     scope: ProjectScope,
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[dict[str, Any]]:
-    """统一查询项目图像/视频/宫格模型能力（只读，不调用供应商）。"""
+    """统一查询项目图像/视频/宫格/音频模型能力与可用音色（只读，不调用供应商）。"""
     media_type = request.value.media_type
     try:
         project = await asyncio.to_thread(services.projects.load_project, scope.project_name)
@@ -2657,6 +2829,8 @@ async def get_model_capabilities(
         if problem is not None:
             return ToolOutcome(problem=problem)
         return ToolOutcome(value={"media_type": "grid", "grid": grid})
+    if media_type == "audio":
+        return ToolOutcome(value={"media_type": "audio", "audio": await _resolve_audio_capabilities(project, services)})
 
     image = await _resolve_image_capabilities(scope.project_name, project, path)
     video, video_problem = await _resolve_video_capabilities(scope.project_name, project, services)
@@ -2668,12 +2842,14 @@ async def get_model_capabilities(
         episode=request.value.episode,
         script_file=request.value.script,
     )
+    audio = await _resolve_audio_capabilities(project, services)
     return ToolOutcome(
         value={
             "media_type": "all",
             "image": image,
             "video": video if video is not None else {"problem": video_problem.model_dump() if video_problem else None},
             "grid": grid if grid is not None else {"problem": grid_problem.model_dump() if grid_problem else None},
+            "audio": audio,
         }
     )
 
