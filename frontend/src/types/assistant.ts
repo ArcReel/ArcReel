@@ -3,6 +3,17 @@ import type { ReasoningEffort } from "./system";
 
 export type SessionStatus = "idle" | "running" | "completed" | "error" | "interrupted";
 
+export type ContextUsageSource = "sdk_context_usage" | "main_turn_fallback";
+
+export interface ContextUsageSnapshot {
+  source: ContextUsageSource;
+  model: string | null;
+  used_tokens: number;
+  max_tokens: number | null;
+  percentage: number | null;
+  updated_at?: string | null;
+}
+
 export interface SessionMeta {
   id: string;
   project_name: string;
@@ -15,6 +26,7 @@ export interface SessionMeta {
   reasoning_efforts_known?: boolean;
   allowed_reasoning_efforts?: ReasoningEffort[];
   hide_reasoning_effort?: boolean;
+  context_usage?: ContextUsageSnapshot | null;
   created_at: string;
   updated_at: string;
 }

@@ -11,6 +11,7 @@ import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system";
 import type {
   AgentSessionConfig,
   AgentSessionConfigPatch,
+  ContextUsageSnapshot,
   DraftDeltaPayload,
   DraftState,
   ImagePayload,
@@ -36,6 +37,31 @@ function parseReasoningEffort(raw: unknown): ReasoningEffort | null {
     return raw as ReasoningEffort;
   }
   return null;
+}
+
+function parseContextUsage(raw: unknown): ContextUsageSnapshot | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const source = obj.source;
+  if (source !== "sdk_context_usage" && source !== "main_turn_fallback") return null;
+  const used = obj.used_tokens;
+  if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return null;
+  const maxRaw = obj.max_tokens;
+  const maxTokens =
+    typeof maxRaw === "number" && Number.isFinite(maxRaw) && maxRaw > 0 ? Math.round(maxRaw) : null;
+  const pctRaw = obj.percentage;
+  const percentage =
+    maxTokens !== null && typeof pctRaw === "number" && Number.isFinite(pctRaw) && pctRaw >= 0
+      ? Math.min(100, pctRaw)
+      : null;
+  return {
+    source,
+    model: typeof obj.model === "string" && obj.model.trim() ? obj.model.trim() : null,
+    used_tokens: Math.round(used),
+    max_tokens: maxTokens,
+    percentage,
+    updated_at: typeof obj.updated_at === "string" ? obj.updated_at : null,
+  };
 }
 
 function sessionMetaToConfig(meta: Record<string, unknown>): AgentSessionConfig {
@@ -269,6 +295,11 @@ export function useAssistantSession(projectName: string | null) {
         session_config(payload) {
           const next = sessionMetaToConfig(payload);
           store.getState().setSessionConfig(next);
+          const hasContextUsageField = Object.hasOwn(payload, "context_usage");
+          const nextContextUsage = hasContextUsageField ? parseContextUsage(payload.context_usage) : undefined;
+          if (hasContextUsageField) {
+            store.getState().setContextUsage(nextContextUsage ?? null);
+          }
           const existing = store.getState().sessions.find((s) => s.id === sessionId);
           if (existing) {
             store.getState().updateSessionMeta({
@@ -280,6 +311,18 @@ export function useAssistantSession(projectName: string | null) {
               reasoning_efforts_known: next.reasoning_efforts_known,
               allowed_reasoning_efforts: next.allowed_reasoning_efforts,
               hide_reasoning_effort: next.hide_reasoning_effort,
+              ...(hasContextUsageField ? { context_usage: nextContextUsage ?? null } : {}),
+            });
+          }
+        },
+        context_usage(payload) {
+          const snapshot = parseContextUsage(payload.context_usage);
+          store.getState().setContextUsage(snapshot);
+          const existing = store.getState().sessions.find((s) => s.id === sessionId);
+          if (existing) {
+            store.getState().updateSessionMeta({
+              ...existing,
+              context_usage: snapshot,
             });
           }
         },
@@ -357,6 +400,7 @@ export function useAssistantSession(projectName: string | null) {
       statusRef.current = status;
       store.getState().setSessionStatus(status as "idle");
       store.getState().setSessionConfig(sessionMetaToConfig(sessionObj));
+      store.getState().setContextUsage(parseContextUsage(sessionObj.context_usage));
       if (typeof sessionObj.id === "string") {
         store.getState().updateSessionMeta(sessionObj as unknown as SessionMeta);
       }
@@ -724,6 +768,7 @@ export function useAssistantSession(projectName: string | null) {
           const res = await API.updateAssistantSessionConfig(projectName, sessionId, patch);
           if (!operation.isCurrent(sessionId)) return false;
           store.getState().setSessionConfig(sessionMetaToConfig(res.session as unknown as Record<string, unknown>));
+          store.getState().setContextUsage(parseContextUsage(res.session.context_usage));
           store.getState().updateSessionMeta(res.session);
           if (res.reasoning_effort_reset && res.reasoning_effort_reset_from) {
             useAppStore.getState().pushToast(

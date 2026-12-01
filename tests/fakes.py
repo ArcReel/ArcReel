@@ -429,12 +429,14 @@ class FakeSDKClient:
         control_responses: Mapping[str, _ControlResponse] | None = None,
         connect_error: Exception | None = None,
         set_model_error: Exception | None = None,
+        context_usage: dict[str, Any] | Exception | Callable[[], dict[str, Any] | None] | None = None,
     ):
         self._initial_frames = list(frames) if frames else []
         self._interrupt_frame = interrupt_frame
         self._control_responses: dict[str, _ControlResponse] = dict(control_responses or {})
         self._connect_error = connect_error
         self._set_model_error = set_model_error
+        self._context_usage = context_usage
         self._frames: asyncio.Queue[Any] = asyncio.Queue()
         self._query = _FakeQuery(self)
         self.method_tasks: dict[str, list[asyncio.Task]] = {}
@@ -442,6 +444,7 @@ class FakeSDKClient:
         self.sent_messages: list[dict[str, Any]] = []
         self.control_requests: list[dict[str, Any]] = []
         self.set_model_calls: list[str | None] = []
+        self.context_usage_calls: int = 0
         self.interrupted = False
         self.disconnected = False
         self._stream_closed = False
@@ -483,6 +486,16 @@ class FakeSDKClient:
         self.set_model_calls.append(model)
         if self._set_model_error is not None:
             raise self._set_model_error
+
+    async def get_context_usage(self) -> dict[str, Any] | None:
+        self._record("get_context_usage")
+        self.context_usage_calls += 1
+        source = self._context_usage
+        if isinstance(source, Exception):
+            raise source
+        if callable(source):
+            return source()
+        return source
 
     def push_frame(self, frame: ScriptedFrame) -> None:
         """测试辅助：运行中让 CLI 发出一条原始帧。"""
