@@ -75,7 +75,8 @@ def test_upgrade_preserves_already_set_new_keys(alembic_at):
 
 def test_upgrade_no_op_when_no_legacy(alembic_at):
     """前置：未写入旧 default_image_backend；迁移应无副作用。"""
-    _cfg, db_path = alembic_at(_SPLIT_REVISION)
+    cfg, db_path = alembic_at("eedf0aa985e6")
+    command.upgrade(cfg, _SPLIT_REVISION)
 
     engine = _sync_engine(db_path)
     with engine.connect() as conn:

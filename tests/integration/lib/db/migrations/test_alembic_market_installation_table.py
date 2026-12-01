@@ -15,7 +15,8 @@ def test_installation_migration_round_trip(
     alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
     revision, parent = migration_revisions("*_create_market_installation_table.py")
-    cfg, path = alembic_at(revision)
+    cfg, path = alembic_at(parent)
+    command.upgrade(cfg, revision)
     engine = sa.create_engine(f"sqlite:///{path}")
     try:
         metadata = sa.MetaData()
