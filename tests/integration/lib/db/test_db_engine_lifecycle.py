@@ -98,6 +98,12 @@ async def test_runtime_binding_propagates_across_entries_and_bare_threads_with_c
     engine_b = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'b.db'}")
     factory_a = async_sessionmaker(engine_a, expire_on_commit=False)
     factory_b = async_sessionmaker(engine_b, expire_on_commit=False)
+    disposed_a: list[object] = []
+
+    @event.listens_for(engine_a.sync_engine, "engine_disposed")
+    def _record_dispose(sync_engine) -> None:
+        disposed_a.append(sync_engine)
+
     try:
         async with engine_a.begin() as conn:
             await conn.execute(text("CREATE TABLE marker (val TEXT)"))
@@ -147,10 +153,12 @@ async def test_runtime_binding_propagates_across_entries_and_bare_threads_with_c
 
             dispose_pool()
             await close_db()
+            assert disposed_a == []
             assert await _read_via_async_factory() == "from-a"
     finally:
         await engine_a.dispose()
         await engine_b.dispose()
+    assert len(disposed_a) == 1
 
 
 async def test_default_access_guard_blocks_unbound_access_without_blocking_url_resolution(
@@ -317,17 +325,86 @@ async def test_real_lifespan_startup_request_shutdown_share_single_isolated_db_w
         await engine.dispose()
 
 
+async def test_init_db_migrates_bound_engine_without_touching_env_database_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """绑定运行时引擎 A 而 DATABASE_URL 指向 B 时，init_db 探测与迁移均只作用于 A，不触碰 B。"""
+    bound_db = tmp_path / "bound.db"
+    env_db = tmp_path / "env-other.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{env_db}")
+
+    bound_engine = create_async_engine(f"sqlite+aiosqlite:///{bound_db}")
+    try:
+        with bind_runtime_database(engine=bound_engine):
+            await init_db()
+            async with async_session_factory() as session:
+                revision = (await session.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
+                assert revision
+        assert bound_db.is_file()
+        assert not env_db.exists()
+    finally:
+        await bound_engine.dispose()
+
+
+async def test_init_db_rejects_session_factory_only_binding_without_touching_default_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """仅绑定 session_factory（未绑定 engine）时，init_db 立即报错，不回退迁移默认库。"""
+    env_db = tmp_path / "should-not-exist.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{env_db}")
+
+    bound_engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    bound_factory = async_sessionmaker(bound_engine, expire_on_commit=False)
+    previous_guard = set_default_database_access_guard(None)
+    await close_db()
+    try:
+        with bind_runtime_database(session_factory=bound_factory), pytest.raises(ValueError, match="bound AsyncEngine"):
+            await init_db()
+        assert not env_db.exists()
+    finally:
+        await close_db()
+        set_default_database_access_guard(previous_guard)
+        await bound_engine.dispose()
+
+
 def test_pure_unit_test_runs_without_creating_temp_db_or_running_premigration(tmp_path: Path):
-    """未触库单元测试启动不再伪造临时数据库目录，也不触发全局 Alembic 预迁移。"""
+    """未触库单元测试在存活期间不伪造临时数据库目录、不设 DATABASE_URL，也不触发全局 Alembic 预迁移。"""
     clean_tmp = tmp_path / "clean-tmp"
     basetemp = tmp_path / "basetemp"
+    plugin_dir = tmp_path / "probe-plugins"
+    probe_marker = tmp_path / "probe-ran.txt"
     clean_tmp.mkdir()
+    plugin_dir.mkdir()
+    (plugin_dir / "probe_no_db.py").write_text(
+        f"""
+import os
+import sys
+from pathlib import Path
+
+def pytest_runtest_call(item):
+    del item
+    tmp_root = Path({str(clean_tmp)!r})
+    base_root = Path({str(basetemp)!r})
+    assert "DATABASE_URL" not in os.environ, f"unexpected DATABASE_URL={{os.environ.get('DATABASE_URL')!r}}"
+    assert "alembic.command" not in sys.modules, "unexpected alembic premigration during pure unit test"
+    assert not list(tmp_root.glob("arcreel-test-db-*")), list(tmp_root.glob("arcreel-test-db-*"))
+    assert not list(tmp_root.rglob("*.db")), list(tmp_root.rglob("*.db"))
+    assert not list(tmp_root.rglob("*.sqlite*")), list(tmp_root.rglob("*.sqlite*"))
+    assert not list(base_root.rglob("*.db")), list(base_root.rglob("*.db"))
+    assert not list(base_root.rglob("*.sqlite*")), list(base_root.rglob("*.sqlite*"))
+    Path({str(probe_marker)!r}).write_text("ok", encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
+
     env = os.environ.copy()
     env.pop("DATABASE_URL", None)
     env.pop("ARCREEL_DATA_DIR", None)
     env["TMPDIR"] = str(clean_tmp)
     env["TEMP"] = str(clean_tmp)
     env["TMP"] = str(clean_tmp)
+    existing_pythonpath = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{plugin_dir}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else str(plugin_dir)
 
     completed = subprocess.run(
         [
@@ -337,6 +414,8 @@ def test_pure_unit_test_runs_without_creating_temp_db_or_running_premigration(tm
             "-q",
             "-p",
             "no:cacheprovider",
+            "-p",
+            "probe_no_db",
             f"--basetemp={basetemp}",
             "tests/unit/lib/infra/test_app_data_dir.py",
         ],
@@ -348,6 +427,7 @@ def test_pure_unit_test_runs_without_creating_temp_db_or_running_premigration(tm
     )
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert probe_marker.read_text(encoding="utf-8") == "ok"
     assert not list(clean_tmp.glob("arcreel-test-db-*"))
     assert not list(clean_tmp.rglob("*.db"))
     assert not list(clean_tmp.rglob("*.sqlite*"))

@@ -29,7 +29,6 @@ import os
 import shutil
 import socket
 import sqlite3
-import sys
 import tempfile
 import threading
 import uuid as _uuid
@@ -202,32 +201,6 @@ def set_error_handler_sessions(monkeypatch: pytest.MonkeyPatch) -> Callable[[asy
         bind_session_factory(monkeypatch, sessions)
 
     return configure
-
-
-def _discard_pooled_connections_in_forked_child() -> None:
-    """fork 出的子进程丢弃已创建 engine 池里从父进程继承的连接。
-
-    aiosqlite 每个连接由一条专属工作线程驱动，fork 只复制调用线程，子进程里池中
-    连接的工作线程不存在，经它发出的任何查询都永远等不到结果。``close=False``
-    只丢引用不关连接，父进程可继续使用原连接；未创建引擎时不做惰性初始化。
-    """
-    engine_module = sys.modules.get("lib.db.engine")
-    if engine_module is None:
-        return
-    engine_module.dispose_pool(close=False)
-
-
-_fork_hook_registered = False
-
-
-@pytest.fixture(scope="session", autouse=True)
-def discard_pooled_connections_after_fork() -> None:
-    """fork 钩子不可注销，同一进程内的多个 pytest 会话共用一次注册。"""
-    global _fork_hook_registered
-    if _fork_hook_registered or not hasattr(os, "register_at_fork"):
-        return
-    os.register_at_fork(after_in_child=_discard_pooled_connections_in_forked_child)
-    _fork_hook_registered = True
 
 
 _TEST_FAILED_KEY = pytest.StashKey[bool]()

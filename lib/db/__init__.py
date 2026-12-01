@@ -44,7 +44,17 @@ async def init_db() -> None:
     from sqlalchemy import inspect as sa_inspect
     from sqlalchemy import text
 
+    binding = get_runtime_database_binding()
+    if binding is not None and binding.engine is None:
+        raise ValueError(
+            "init_db() requires a bound AsyncEngine when a runtime database binding is active; "
+            "pass engine=... to bind_runtime_database()"
+        )
+
     engine = await asyncio.to_thread(get_async_engine)
+    if engine.url.drivername.startswith("sqlite") and engine.url.database in (None, "", ":memory:"):
+        raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
+    migration_url = engine.url.render_as_string(hide_password=False)
     async with engine.connect() as conn:
         tables = await conn.run_sync(lambda c: sa_inspect(c).get_table_names())
         has_app_tables = any(t in tables for t in ("tasks", "agent_sessions", "api_calls"))
@@ -63,6 +73,7 @@ async def init_db() -> None:
         project_root = Path(__file__).parent.parent.parent
         cfg = Config()
         cfg.set_main_option("script_location", str(project_root / "alembic"))
+        cfg.attributes["database_url"] = migration_url
         if need_stamp:
             from alembic.script import ScriptDirectory
 
