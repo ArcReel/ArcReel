@@ -20,7 +20,7 @@ from lib.script.grid.models import GridGeneration
 from server.services.admission.cost_estimation import estimate_image_batch_cost
 from server.services.tasks import generation_context, generation_tasks
 from tests.catalog_support import install_catalog, with_dataset_version, with_entry_changes, with_entry_facts
-from tests.fakes import bind_safe_session_factory, bind_session_factory, use_image_assembler, use_project_manager
+from tests.fakes import bind_session_factory, use_image_assembler, use_project_manager
 from tests.http_capture import capture_http, only_request, request_json
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.official_sync_support import (
@@ -239,7 +239,7 @@ async def test_official_sync_refreshes_worker_lanes_only_when_applied(file_db_fa
     with_audio = replace(snapshot, builtin_providers={"grok": audio_listing})
     initial = with_audio if outcome == "removed" else without_audio
     install_catalog(monkeypatch, initial)
-    bind_safe_session_factory(monkeypatch, file_db_factory)
+    bind_session_factory(monkeypatch, file_db_factory)
     async with file_db_factory() as session:
         await ConfigService(session).set_provider_config("grok", "audio_max_workers", "2")
         await session.commit()

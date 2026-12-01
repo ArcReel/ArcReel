@@ -752,10 +752,10 @@ async def test_accepted_retry_survives_disconnect_and_shutdown_with_another_disp
     from lib.generation.generation_queue import GenerationQueue
     from lib.generation.generation_worker import WorkerStoppingError
     from lib.generation.task_failure import encode_failure
-    from tests.fakes import bind_safe_session_factory
+    from tests.fakes import bind_session_factory
 
     worker_db = concurrent_session_factory
-    bind_safe_session_factory(monkeypatch, worker_db)
+    bind_session_factory(monkeypatch, worker_db)
     committed = asyncio.Event()
     handoff_joined = asyncio.Event()
     return_from_commit = asyncio.Event()

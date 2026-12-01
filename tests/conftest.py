@@ -215,27 +215,27 @@ def set_error_handler_sessions(monkeypatch: pytest.MonkeyPatch) -> Callable[[asy
     """让 app 级错误处理器加载显示名目录时用测试给定的会话工厂。
 
     错误处理器拿不到依赖注入，自开会话（见 ``server.i18n.request_display_names``），
-    ``dependency_overrides[get_async_session]`` 管不到它。
+    ``dependency_overrides[get_async_session]`` 管不到它；经运行期单点绑定接缝统一切换。
     """
-    from server import i18n
+    from tests.fakes import bind_session_factory
 
     def configure(sessions: async_sessionmaker[AsyncSession]) -> None:
-        monkeypatch.setattr(i18n, "async_session_factory", sessions)
+        bind_session_factory(monkeypatch, sessions)
 
     return configure
 
 
 def _discard_pooled_connections_in_forked_child() -> None:
-    """fork 出的子进程丢弃模块级 engine 池里从父进程继承的连接。
+    """fork 出的子进程丢弃已创建 engine 池里从父进程继承的连接。
 
     aiosqlite 每个连接由一条专属工作线程驱动，fork 只复制调用线程，子进程里池中
     连接的工作线程不存在，经它发出的任何查询都永远等不到结果。``close=False``
-    只丢引用不关连接，父进程可继续使用原连接。
+    只丢引用不关连接，父进程可继续使用原连接；未创建引擎时不做惰性初始化。
     """
     engine_module = sys.modules.get("lib.db.engine")
     if engine_module is None:
         return
-    engine_module.async_engine.sync_engine.dispose(close=False)
+    engine_module.dispose_pool(close=False)
 
 
 _fork_hook_registered = False

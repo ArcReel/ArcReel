@@ -20,7 +20,7 @@ from lib.infra.data_root_layout import DataRootLayout
 from server.routers import tasks
 from server.routers.project_events import stream_project_events
 from server.services.project.project_events import ProjectEventService
-from tests.fakes import bind_safe_session_factory, bind_session_factory, bounded_poll_clock, refuse_resume_execution
+from tests.fakes import bind_session_factory, bounded_poll_clock, refuse_resume_execution
 from tests.http_capture import capture_http, request_json
 
 
@@ -42,7 +42,6 @@ def _response(content):
 
 
 async def test_worker_stream_snapshot_and_partial_settlement(file_db_factory, monkeypatch, caplog):
-    bind_safe_session_factory(monkeypatch, file_db_factory)
     bind_session_factory(monkeypatch, file_db_factory)
     queue = GenerationQueue(session_factory=file_db_factory)
     service = ProjectEventService(data_root=DataRootLayout.current().root)

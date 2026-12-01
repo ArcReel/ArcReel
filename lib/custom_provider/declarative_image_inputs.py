@@ -22,8 +22,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from arcreel_market_core.endpoint_definition import (
     IMAGE_INPUT_SOURCES,
     AssetData,
@@ -64,6 +62,7 @@ from lib.backends.external_image_inputs import (
     require_external_image_supply_adapter as _require_supply_adapter,
 )
 from lib.backends.image_errors import ImageCapabilityError
+from lib.db.engine import AsyncSessionFactory
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +73,7 @@ class PreparedDeclarativeInputs:
 
     encoded: dict[str, str | list[str] | None]
     lease_ids: tuple[str, ...] = ()
-    session_factory: async_sessionmaker[AsyncSession] | None = None
+    session_factory: AsyncSessionFactory | None = None
 
 
 def definition_image_slot_uses_url(
@@ -178,7 +177,7 @@ async def prepare_declarative_inputs(
     reference_image_asset_uris: Sequence[str | None] | None = None,
     require_declared_inputs: bool = False,
     task_id: str | None = None,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
     data_root: Path | None = None,
 ) -> PreparedDeclarativeInputs:
     """判定各槽位实际传输方式，按需签发外部图片 URL 或读取内联字节，并交给 ``encode_inputs`` 渲染。"""
@@ -220,7 +219,7 @@ async def prepare_declarative_inputs(
 
     issued_urls_by_slot: dict[tuple[str, int | None], str] = {}
     issued_lease_ids: list[str] = []
-    resolved_factory: async_sessionmaker[AsyncSession] | None = None
+    resolved_factory: AsyncSessionFactory | None = None
 
     if url_targets:
         adapter = _require_supply_adapter()

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fakes import bind_safe_session_factory
+from tests.fakes import bind_session_factory
 
 
 @pytest.fixture
@@ -12,10 +12,10 @@ async def worker_db(db_factory, monkeypatch):
     """把 worker 直接触达的全局 session factory 换成内存库。
 
     ``_requeue_single_task`` 与 ``CapacityTable.from_db`` 绕开注入的 queue 协作者、
-    直接经 worker 模块级导入的 ``safe_session_factory`` 落库；绑到内存库后这两条路径真的执行，
+    直接经运行期 ``safe_session_factory`` 落库；绑到内存库后这两条路径真的执行，
     断言因而能落在行状态上。
     """
-    bind_safe_session_factory(monkeypatch, db_factory)
+    bind_session_factory(monkeypatch, db_factory)
     return db_factory
 
 

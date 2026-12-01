@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from arcreel_market_core.video_backend_contract import ProviderJobStatus
 from lib.backends.artifact_download_guard import IMAGE_ARTIFACT_MAX_BYTES, artifact_http_client
@@ -39,6 +38,7 @@ from lib.custom_provider.declarative_backend import (
 )
 from lib.custom_provider.declarative_image_inputs import finalize_declarative_leases
 from lib.custom_provider.path_overrides import NO_PATH_OVERRIDES, PathOverrides
+from lib.db.engine import AsyncSessionFactory
 from lib.infra.async_thread import run_noninterruptible_sync
 
 _HTTP_TIMEOUT_SECONDS = 60
@@ -139,7 +139,7 @@ class DeclarativeImageBackend:
         provider: str,
         path_overrides: PathOverrides = NO_PATH_OVERRIDES,
         prefer_image_url: bool = False,
-        external_image_session_factory: async_sessionmaker[AsyncSession] | None = None,
+        external_image_session_factory: AsyncSessionFactory | None = None,
         external_image_data_root: Path | None = None,
     ) -> None:
         self._api_key = api_key
@@ -166,7 +166,7 @@ class DeclarativeImageBackend:
         self._provider = provider
 
     @property
-    def external_image_session_factory(self) -> async_sessionmaker[AsyncSession] | None:
+    def external_image_session_factory(self) -> AsyncSessionFactory | None:
         return self._external_image_session_factory
 
     def with_prefer_image_url(self, prefer_image_url: bool) -> DeclarativeImageBackend:

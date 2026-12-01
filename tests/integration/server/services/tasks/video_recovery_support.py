@@ -19,17 +19,15 @@ from lib.script.reference_video.execution_checkpoint import (
     StoryboardSubmissionCheckpoint,
 )
 from tests.factories import custom_endpoint_definition
-from tests.fakes import bind_safe_session_factory, bind_session_factory, use_video_thumbnail_extractor
+from tests.fakes import bind_session_factory, use_video_thumbnail_extractor
 
 
 def configure_chain_project(session_factory, tmp_path: Path, monkeypatch) -> Path:
     """整链共用环境：全局 session 工厂指向方言敏感测试库 + tmp 真 ProjectManager。
 
     环境阻碍逐项处理，业务链路不打桩：
-    - resume 链路上两个全局 session 工厂（``resolve_generation_context`` 函数内
-      导入的 ``lib.db.async_session_factory``、worker 自开 session 用的
-      ``safe_session_factory``）都指到测试库；``safe_session_factory``
-      单例内部经 ``lib.db.engine.async_session_factory`` 开 session，一并指过去。
+    - 经单点运行期绑定让 resume 链路上的全局会话入口（``async_session_factory`` 与
+      ``safe_session_factory``）统一指向测试库。
     - 准入文件锁落 ``app_data_dir()``，隔离到 tmp。
     - ``get_project_manager`` 在链路各消费模块（resolver / generation_context /
       resume_executor / finalize helpers / worker 清理）逐点换成 tmp 下的真
@@ -37,8 +35,6 @@ def configure_chain_project(session_factory, tmp_path: Path, monkeypatch) -> Pat
     - 缩略图抽取走 ffmpeg 子进程，替换为 no-op 保持测试封闭。
     """
     bind_session_factory(monkeypatch, session_factory)
-    bind_safe_session_factory(monkeypatch, session_factory)
-    monkeypatch.setattr("lib.db.engine.async_session_factory", session_factory)
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "appdata"))
 
     pm = ProjectManager(tmp_path)

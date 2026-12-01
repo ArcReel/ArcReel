@@ -1,16 +1,26 @@
 """Database package — ORM models, engine, and session factory."""
 
-import contextlib
 import logging
 
 from lib.db.base import Base
 from lib.db.engine import (
-    async_engine,
+    AsyncSessionFactory,
+    DefaultDatabaseAccessGuard,
+    RuntimeDatabaseBinding,
     async_session_factory,
+    bind_runtime_database,
+    close_db,
+    dispose_pool,
+    get_async_engine,
     get_async_session,
+    get_async_session_factory,
     get_database_url,
+    get_runtime_database_binding,
     is_sqlite_backend,
+    runtime_session_identity,
     safe_session_factory,
+    set_default_database_access_guard,
+    set_runtime_database,
 )
 
 _log = logging.getLogger(__name__)
@@ -34,7 +44,8 @@ async def init_db() -> None:
     from sqlalchemy import inspect as sa_inspect
     from sqlalchemy import text
 
-    async with async_engine.connect() as conn:
+    engine = await asyncio.to_thread(get_async_engine)
+    async with engine.connect() as conn:
         tables = await conn.run_sync(lambda c: sa_inspect(c).get_table_names())
         has_app_tables = any(t in tables for t in ("tasks", "agent_sessions", "api_calls"))
         has_version = False
@@ -62,28 +73,28 @@ async def init_db() -> None:
             command.stamp(cfg, base)
         command.upgrade(cfg, "head")
 
-    await asyncio.get_event_loop().run_in_executor(None, _run_alembic)
+    await asyncio.to_thread(_run_alembic)
     _log.info("Database schema is up to date")
 
 
-async def close_db() -> None:
-    """Dispose engine connections on shutdown.
-
-    aiosqlite connections may already be dead when SSE tasks were cancelled,
-    so we tolerate errors during pool cleanup.
-    """
-    with contextlib.suppress(Exception):
-        await async_engine.dispose()
-
-
 __all__ = [
+    "AsyncSessionFactory",
     "Base",
-    "async_engine",
+    "DefaultDatabaseAccessGuard",
+    "RuntimeDatabaseBinding",
     "async_session_factory",
+    "bind_runtime_database",
     "close_db",
+    "dispose_pool",
+    "get_async_engine",
     "get_async_session",
+    "get_async_session_factory",
     "get_database_url",
+    "get_runtime_database_binding",
     "init_db",
     "is_sqlite_backend",
+    "runtime_session_identity",
     "safe_session_factory",
+    "set_default_database_access_guard",
+    "set_runtime_database",
 ]

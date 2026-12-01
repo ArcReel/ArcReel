@@ -69,7 +69,7 @@ from server.tool_runtime import (
     plan_episodes,
 )
 from tests.factories import register_project_sources
-from tests.fakes import FakeTextGenerator, refuse_resume_execution, use_text_backend_sessions, use_text_generator
+from tests.fakes import FakeTextGenerator, bind_session_factory, refuse_resume_execution, use_text_generator
 
 
 def _admit_text_operations(projects: ProjectManager, project_name: str) -> None:
@@ -1039,7 +1039,7 @@ async def test_missing_text_default_survives_submission_execution_and_persistenc
     projects.create_project_metadata(project_name, project_name, "", content_mode)
     projects.update_project(project_name, lambda project: project.update(generation_mode=generation_mode))
     _admit_text_operations(projects, project_name)
-    use_text_backend_sessions(monkeypatch, file_db_factory)
+    bind_session_factory(monkeypatch, file_db_factory)
     queue = GenerationQueue(session_factory=file_db_factory, project_manager=projects)
 
     async def execute(task: dict[str, Any], *, claimed_provider_id: str | None = None) -> dict[str, Any]:

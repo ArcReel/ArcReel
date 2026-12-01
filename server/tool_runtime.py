@@ -21,7 +21,6 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.agent.profile_manifest import ContentMode
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, active_artifact_currency_resolver
@@ -36,6 +35,7 @@ from lib.config.resolver import (
 )
 from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
+from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.task_repo import TaskNotCancellableError
 from lib.episode.episode_ids import describe_episode_for_agent, episode_position, episode_resource_id
 from lib.episode.episode_ledger import is_derived_episode_name, normalize_source_text
@@ -301,7 +301,7 @@ class Services:
     workflow_planner: WorkflowPlanner
     capabilities: ConfigResolver
     queue: GenerationQueue = field(default_factory=get_generation_queue)
-    sessions: async_sessionmaker[AsyncSession] = field(default_factory=lambda: async_session_factory)
+    sessions: AsyncSessionFactory = field(default_factory=lambda: async_session_factory)
 
     @classmethod
     def defaults(cls, projects: ProjectManager) -> Services:

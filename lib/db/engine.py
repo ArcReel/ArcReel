@@ -1,4 +1,4 @@
-"""Async engine and session factory configuration."""
+"""Async engine, lazy lifecycle, and single-point runtime database binding."""
 
 from __future__ import annotations
 
@@ -6,12 +6,16 @@ import asyncio
 import contextlib
 import logging
 import os
-from collections.abc import AsyncGenerator
+import threading
+from collections.abc import AsyncGenerator, Callable, Generator
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
@@ -19,11 +23,44 @@ from sqlalchemy.ext.asyncio import (
 
 logging.getLogger("sqlalchemy.pool.impl").setLevel(logging.CRITICAL)
 
-
 logger = logging.getLogger(__name__)
 
 _SQLITE_SIDECAR_SUFFIXES = ("-wal", "-shm")
 _LEGACY_SQLITE_DB_NAME = ".arcreel.db"
+
+type AsyncSessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+type DefaultDatabaseAccessGuard = Callable[[str], None]
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeDatabaseBinding:
+    """Explicit runtime database binding (engine and/or session factory).
+
+    A bound engine is caller-owned: :func:`close_db` and normal :func:`dispose_pool`
+    never close or dispose it. When ``engine`` is supplied without ``session_factory``,
+    a sessionmaker bound to ``engine`` (``expire_on_commit=False``) is derived automatically.
+    """
+
+    engine: AsyncEngine | None = None
+    session_factory: AsyncSessionFactory | None = None
+
+    def __post_init__(self) -> None:
+        if self.engine is None and self.session_factory is None:
+            raise ValueError("RuntimeDatabaseBinding requires at least one of engine or session_factory")
+        if self.session_factory is None and self.engine is not None:
+            object.__setattr__(
+                self,
+                "session_factory",
+                async_sessionmaker(self.engine, expire_on_commit=False),
+            )
+
+
+_state_lock = threading.RLock()
+_owned_engine: AsyncEngine | None = None
+_owned_session_factory: async_sessionmaker[AsyncSession] | None = None
+_binding: RuntimeDatabaseBinding | None = None
+_default_access_guard: DefaultDatabaseAccessGuard | None = None
+_fork_hook_registered = False
 
 
 def _adopt_legacy_sqlite_db(db_path: Path, legacy: Path) -> None:
@@ -77,7 +114,7 @@ def register_sqlite_functions(dbapi_conn) -> None:
     )
 
 
-def _create_engine():
+def _create_engine() -> AsyncEngine:
     url = get_database_url()
     _is_sqlite = url.startswith("sqlite")
 
@@ -110,12 +147,133 @@ def _create_engine():
     return engine
 
 
-async_engine = _create_engine()
+def _discard_pooled_connections_in_child() -> None:
+    dispose_pool(close=False)
 
-async_session_factory = async_sessionmaker(
-    async_engine,
-    expire_on_commit=False,
-)
+
+def _ensure_fork_hook() -> None:
+    global _fork_hook_registered
+    if _fork_hook_registered or not hasattr(os, "register_at_fork"):
+        return
+    os.register_at_fork(after_in_child=_discard_pooled_connections_in_child)
+    _fork_hook_registered = True
+
+
+def _ensure_owned_database() -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
+    global _owned_engine, _owned_session_factory
+    with _state_lock:
+        if _owned_engine is None or _owned_session_factory is None:
+            _ensure_fork_hook()
+            engine = _create_engine()
+            _owned_engine = engine
+            _owned_session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        return _owned_engine, _owned_session_factory
+
+
+def get_async_engine() -> AsyncEngine:
+    """Return the active async engine (bound runtime engine, or lazily created default)."""
+    with _state_lock:
+        if _binding is not None and _binding.engine is not None:
+            return _binding.engine
+        guard = _default_access_guard
+    if guard is not None:
+        guard("get_async_engine")
+    engine, _ = _ensure_owned_database()
+    return engine
+
+
+def get_async_session_factory() -> AsyncSessionFactory:
+    """Return the active session factory (bound runtime factory, or lazily created default)."""
+    with _state_lock:
+        if _binding is not None and _binding.session_factory is not None:
+            return _binding.session_factory
+        guard = _default_access_guard
+    if guard is not None:
+        guard("async_session_factory")
+    _, factory = _ensure_owned_database()
+    return factory
+
+
+def set_runtime_database(binding: RuntimeDatabaseBinding | None) -> RuntimeDatabaseBinding | None:
+    """Install *binding* as the active runtime database target and return the previous one."""
+    global _binding
+    with _state_lock:
+        previous = _binding
+        _binding = binding
+        return previous
+
+
+def get_runtime_database_binding() -> RuntimeDatabaseBinding | None:
+    """Return the active runtime binding without triggering lazy engine creation."""
+    with _state_lock:
+        return _binding
+
+
+@contextlib.contextmanager
+def bind_runtime_database(
+    *,
+    engine: AsyncEngine | None = None,
+    session_factory: AsyncSessionFactory | None = None,
+) -> Generator[RuntimeDatabaseBinding]:
+    """Bind the process-wide runtime database target for the duration of the block.
+
+    Supports nesting and restores the previous binding on exit. Stored at module
+    level (not ``ContextVar``) so bare ``ThreadPoolExecutor.submit()`` calls and
+    synchronous wrappers observe the same binding.
+    """
+    binding = RuntimeDatabaseBinding(engine=engine, session_factory=session_factory)
+    previous = set_runtime_database(binding)
+    try:
+        yield binding
+    finally:
+        set_runtime_database(previous)
+
+
+def set_default_database_access_guard(
+    guard: DefaultDatabaseAccessGuard | None,
+) -> DefaultDatabaseAccessGuard | None:
+    """Install a guard invoked before accessing the unbound default engine or session factory.
+
+    Returns the previous guard. Does not intercept direct :func:`get_database_url`
+    or :func:`is_sqlite_backend` calls.
+    """
+    global _default_access_guard
+    with _state_lock:
+        previous = _default_access_guard
+        _default_access_guard = guard
+        return previous
+
+
+def runtime_session_identity() -> int:
+    """Return an identity token for the currently active session target without initializing the DB."""
+    with _state_lock:
+        if _binding is not None and _binding.session_factory is not None:
+            return id(_binding.session_factory)
+        if _owned_session_factory is not None:
+            return id(_owned_session_factory)
+        return id(async_session_factory)
+
+
+class _RuntimeSessionFactory:
+    """Module-level delegating entry point for opening an AsyncSession."""
+
+    def __call__(self) -> AbstractAsyncContextManager[AsyncSession]:
+        return get_async_session_factory()()
+
+
+class _SafeSessionContext:
+    """Async context manager wrapping an async session context with safe close."""
+
+    def __init__(self, session_ctx: AbstractAsyncContextManager[AsyncSession]):
+        self._session_ctx = session_ctx
+
+    async def __aenter__(self) -> AsyncSession:
+        return await self._session_ctx.__aenter__()
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        with contextlib.suppress(OperationalError, asyncio.CancelledError):
+            return await self._session_ctx.__aexit__(exc_type, exc_val, exc_tb)
+        return False
 
 
 class _SafeSessionFactory:
@@ -134,39 +292,80 @@ class _SafeSessionFactory:
     """
 
     def __call__(self) -> _SafeSessionContext:
-        return _SafeSessionContext(async_session_factory())
+        return _SafeSessionContext(get_async_session_factory()())
 
 
-class _SafeSessionContext:
-    """Async context manager wrapping AsyncSession with safe close."""
-
-    def __init__(self, session: AsyncSession):
-        self._session = session
-
-    async def __aenter__(self) -> AsyncSession:
-        return self._session
-
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        with contextlib.suppress(OperationalError, asyncio.CancelledError):
-            await self._session.close()
-        return False
+async_session_factory: AsyncSessionFactory = _RuntimeSessionFactory()
+safe_session_factory: AsyncSessionFactory = _SafeSessionFactory()
 
 
-safe_session_factory = _SafeSessionFactory()
+def dispose_pool(*, close: bool = True) -> None:
+    """Dispose the connection pool of an already-created engine.
 
-
-def dispose_pool() -> None:
-    """Dispose the connection pool so a fresh event loop gets fresh connections.
-
-    ``asyncio.run()`` creates a new event loop each time, but the module-level
-    ``async_engine`` persists.  Stale pool connections may hold Futures bound
-    to a now-closed loop, causing "Future attached to a different loop".
+    ``asyncio.run()`` creates a new event loop each time, while the lazily created
+    default engine persists across runs. Stale pool connections may hold Futures
+    bound to a now-closed loop, causing "Future attached to a different loop".
     Call this before ``asyncio.run()`` in sync wrappers.
+
+    Never triggers lazy engine creation when uninitialized. Normal ``close=True``
+    disposes only the module-owned default engine, preserving caller ownership of
+    any engine bound via :func:`bind_runtime_database`. Post-fork child cleanup
+    (``close=False``) drops inherited pooled references on any existing owned or
+    bound engine without closing the parent's connections.
     """
-    async_engine.sync_engine.dispose()
+    with _state_lock:
+        owned = _owned_engine
+        bound = _binding.engine if _binding is not None else None
+    if owned is not None:
+        owned.sync_engine.dispose(close=close)
+    if not close and bound is not None and bound is not owned:
+        bound.sync_engine.dispose(close=False)
+
+
+async def close_db() -> None:
+    """Dispose the lazily created default engine on shutdown.
+
+    Only disposes an already-created default engine; never triggers lazy engine
+    creation when uninitialized, and never disposes a caller-owned engine bound
+    via :func:`bind_runtime_database`.
+
+    aiosqlite connections may already be dead when SSE tasks were cancelled,
+    so we tolerate errors during pool cleanup.
+    """
+    global _owned_engine, _owned_session_factory
+    with _state_lock:
+        engine = _owned_engine
+        _owned_engine = None
+        _owned_session_factory = None
+    if engine is None:
+        return
+    with contextlib.suppress(Exception):
+        await engine.dispose()
 
 
 async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
     """FastAPI Depends generator for per-request AsyncSession."""
     async with async_session_factory() as session:
         yield session
+
+
+__all__ = [
+    "AsyncSessionFactory",
+    "DefaultDatabaseAccessGuard",
+    "RuntimeDatabaseBinding",
+    "async_session_factory",
+    "bind_runtime_database",
+    "close_db",
+    "dispose_pool",
+    "get_async_engine",
+    "get_async_session",
+    "get_async_session_factory",
+    "get_database_url",
+    "get_runtime_database_binding",
+    "is_sqlite_backend",
+    "register_sqlite_functions",
+    "runtime_session_identity",
+    "safe_session_factory",
+    "set_default_database_access_guard",
+    "set_runtime_database",
+]

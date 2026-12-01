@@ -22,7 +22,7 @@ from lib.video_runtime.assembly import assemble_video
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import use_project_manager, use_projects_session_factory
+from tests.fakes import bind_session_factory, use_project_manager
 
 VIDEO_ENDPOINT = "openai-video"
 VIDEO_MODEL = "relay-sora"
@@ -1025,7 +1025,7 @@ class TestVideoCapabilitiesEndpoint:
             def load_project(self, name: str) -> dict:
                 return {"name": name, "video_backend": f"{provider_id}/{model_id}"}
 
-        use_projects_session_factory(monkeypatch, custom_providers_app_session_factory)
+        bind_session_factory(monkeypatch, custom_providers_app_session_factory)
         use_project_manager(monkeypatch, _FakePM())
 
         app = FastAPI()

@@ -8,6 +8,7 @@ import uvicorn
 import server.app as app_module
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
+from tests.fakes import bind_session_factory
 from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
 
 
@@ -141,7 +142,7 @@ class TestAppModule:
                 await repo.set(key, value)
             await session.commit()
         stub_lifespan_dependencies(monkeypatch)
-        monkeypatch.setattr(app_module, "async_session_factory", file_db_factory)
+        bind_session_factory(monkeypatch, file_db_factory)
 
         app = app_module.app
         app.state = SimpleNamespace()

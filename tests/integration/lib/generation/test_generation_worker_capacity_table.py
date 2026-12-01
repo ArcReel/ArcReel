@@ -8,7 +8,7 @@ import pytest
 
 from lib.catalog import query as catalog
 from lib.generation.generation_worker import CapacityTable
-from tests.fakes import bind_safe_session_factory
+from tests.fakes import bind_session_factory
 
 
 class TestCapacityTable:
@@ -96,7 +96,7 @@ class TestCapacityTable:
             async def __aexit__(self, *exc_info):
                 return False
 
-        bind_safe_session_factory(monkeypatch, lambda: _FakeSessionCtx())
+        bind_session_factory(monkeypatch, lambda: _FakeSessionCtx())
         monkeypatch.setattr(
             "lib.config.service.ConfigService.get_all_provider_configs",
             AsyncMock(return_value=configs),
@@ -217,7 +217,7 @@ class TestCapacityTable:
                 image_max_workers=6,
             )
             await session.commit()
-        bind_safe_session_factory(monkeypatch, file_db_factory)
+        bind_session_factory(monkeypatch, file_db_factory)
 
         table = await CapacityTable.from_db()
 
@@ -483,7 +483,7 @@ async def test_worker_start_loads_stored_builtin_and_custom_concurrency(monkeypa
         )
         provider_id = provider.provider_id
         await session.commit()
-    bind_safe_session_factory(monkeypatch, file_db_factory)
+    bind_session_factory(monkeypatch, file_db_factory)
     worker = GenerationWorker(executor=stub_executors.execute, resume_executor=stub_executors.execute_resume)
     await worker.start()
     try:
@@ -501,7 +501,7 @@ async def test_worker_start_keeps_env_capacity_and_warns_when_db_unavailable(mon
     def unavailable():
         raise RuntimeError("database unavailable")
 
-    bind_safe_session_factory(monkeypatch, unavailable)
+    bind_session_factory(monkeypatch, unavailable)
     monkeypatch.setenv("IMAGE_MAX_WORKERS", "7")
     worker = GenerationWorker(executor=stub_executors.execute, resume_executor=stub_executors.execute_resume)
     expected = dict(worker._capacity._limits)
@@ -550,7 +550,7 @@ async def test_concurrent_reload_limits_keeps_latest_db_value(monkeypatch, file_
                 await release_first.wait()
             return result
 
-    bind_safe_session_factory(monkeypatch, lambda: _GatedSessionCtx(next(call_counter)))
+    bind_session_factory(monkeypatch, lambda: _GatedSessionCtx(next(call_counter)))
     capacity = CapacityTable.from_env()
     worker = GenerationWorker(
         capacity=capacity,
@@ -605,7 +605,7 @@ async def test_reload_limits_failure_keeps_capacity_and_allows_next_reload(monke
             raise RuntimeError("database unavailable")
         return file_db_factory()
 
-    bind_safe_session_factory(monkeypatch, flaky_session_factory)
+    bind_session_factory(monkeypatch, flaky_session_factory)
 
     with caplog.at_level(logging.WARNING, logger="lib.generation.generation_worker"):
         await worker.reload_limits()

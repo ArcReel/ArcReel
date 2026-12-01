@@ -27,11 +27,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal, Protocol
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset import Asset, AssetDerivative
 from lib.db.models.object_storage import FormalObject, FormalObjectRef
 from lib.infra.api_errors import ConflictError
@@ -130,14 +130,14 @@ class RemoteContentHolder(Protocol):
         self,
         holder_key: str,
         items: Sequence[RemoteContentItem],
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
     ) -> None:
         """持有方转正后同步撤下其已不再使用的正式对象引用（不主动触发远端删除）。"""
         ...
 
 
 type RemoteHolderFactory = Callable[
-    [DataRootLayout, async_sessionmaker[AsyncSession]],
+    [DataRootLayout, AsyncSessionFactory],
     RemoteContentHolder,
 ]
 
@@ -1136,7 +1136,7 @@ class _BaseProjectDirectoryHolder:
         self,
         holder_key: str,
         items: Sequence[RemoteContentItem],
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
     ) -> None:
         if not items:
             return
@@ -1162,7 +1162,7 @@ class DeletedProjectsHolder(_BaseProjectDirectoryHolder):
 class GlobalAssetLibraryHolder:
     """全局资产库（主图 + 角色衍生图）。"""
 
-    def __init__(self, layout: DataRootLayout, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(self, layout: DataRootLayout, session_factory: AsyncSessionFactory) -> None:
         self._data_root = layout.root
         self._session_factory = session_factory
 
@@ -1319,7 +1319,7 @@ class GlobalAssetLibraryHolder:
         self,
         holder_key: str,
         items: Sequence[RemoteContentItem],
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
     ) -> None:
         if not items:
             return
@@ -1352,7 +1352,7 @@ class GlobalAssetLibraryHolder:
 
 def default_remote_holders(
     layout: DataRootLayout,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     extra_holders: Sequence[RemoteContentHolder] = (),
 ) -> list[RemoteContentHolder]:

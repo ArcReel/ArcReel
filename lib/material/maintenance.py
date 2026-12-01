@@ -10,8 +10,7 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
+from lib.db.engine import AsyncSessionFactory
 from lib.material.external_image_supply import sweep_external_image_leases
 from lib.material.formal_objects import recover_formal_commits, retain_formal_objects, sweep_formal_objects
 from lib.material.global_library import cleanup_global_work_files
@@ -26,7 +25,7 @@ CACHE_CLEANUP_INTERVAL = timedelta(hours=1)
 class MaterialMaintenance:
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         projects_dir: Path,
         deleted_projects_dir: Path | None = None,
         data_root: Path | None = None,
@@ -85,7 +84,7 @@ class MaterialMaintenance:
 
 
 def start_material_maintenance(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     projects_dir: Path,
     deleted_projects_dir: Path | None = None,
     data_root: Path | None = None,

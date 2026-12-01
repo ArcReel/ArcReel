@@ -1,7 +1,6 @@
 """Guard the project asset identity transactions shared by Web and Agent."""
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
+from lib.db.engine import AsyncSessionFactory
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.asset_merge import AssetMergeReport
@@ -18,7 +17,7 @@ async def rename_project_asset(
     new_name: str,
     *,
     dry_run: bool = False,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> AssetRenameReport:
     asset_type = resolve_asset_type(table)
     targets = (
@@ -44,7 +43,7 @@ async def merge_project_asset(
     *,
     as_derivative: bool = False,
     dry_run: bool = False,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> AssetMergeReport:
     asset_type = resolve_asset_type(table)
     targets = (

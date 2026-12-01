@@ -36,7 +36,7 @@ from server.tool_runtime import (
     stop_episode_planning,
 )
 from tests.factories import register_project_sources
-from tests.fakes import refuse_resume_execution, use_text_backend_sessions
+from tests.fakes import bind_session_factory, refuse_resume_execution
 
 _CHAPTERS = (
     "第一章。少年得到古玉，玉中藏着剑诀。",
@@ -591,7 +591,7 @@ async def test_missing_text_default_in_replan_window_keeps_the_existing_plan(pla
         await start_episode_planning(ToolRequest(PlanEpisodesRequest()), _scope(projects), _WEB, services)
         await _wait_until_idle(session_factory)
     ledger = projects.load_project("planning")["episodes"]
-    use_text_backend_sessions(monkeypatch, session_factory)
+    bind_session_factory(monkeypatch, session_factory)
     submitted = await start_episode_replan(
         ToolRequest(PlanEpisodesRequest()), _scope(projects), _WEB, services, episode=ledger[1]["episode"]
     )

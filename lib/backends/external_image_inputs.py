@@ -19,13 +19,13 @@ from pathlib import Path
 from typing import ClassVar, Literal, Protocol, Self
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.backends.http_status_errors import (
     AmbiguousGatewaySubmitError,
     AmbiguousSubmitError,
     ProviderRejectedError,
 )
+from lib.db.engine import AsyncSessionFactory
 from lib.infra.async_thread import run_noninterruptible_async
 
 logger = logging.getLogger(__name__)
@@ -53,11 +53,11 @@ _DEFINITE_GRPC_REJECTION_CODES: frozenset[str] = frozenset(
 class ExternalImageSupplyAdapter(Protocol):
     """外部图片 URL 供给边界适配器，由 ``lib.material.external_image_supply`` 登记实现。"""
 
-    async def ensure_ready(self, session_factory: async_sessionmaker[AsyncSession]) -> None: ...
+    async def ensure_ready(self, session_factory: AsyncSessionFactory) -> None: ...
 
     async def issue_url_for_path(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         *,
         path: Path,
         holder_kind: ExternalImageHolderKind,
@@ -69,7 +69,7 @@ class ExternalImageSupplyAdapter(Protocol):
 
     async def mark_outcome(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         *,
         lease_ids: Sequence[str],
         outcome: ExternalImageLeaseOutcome,
@@ -103,7 +103,7 @@ class ExternalImageLeaseContext:
 
     holder_kind: ExternalImageHolderKind
     holder_id: str
-    session_factory: async_sessionmaker[AsyncSession] | None = None
+    session_factory: AsyncSessionFactory | None = None
     data_root: Path | None = None
 
 
@@ -118,7 +118,7 @@ def external_image_lease_context(
     *,
     holder_kind: ExternalImageHolderKind,
     holder_id: str,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
     data_root: Path | None = None,
 ) -> Generator[None]:
     """在当前异步上下文绑定外部图片 URL 租约持有方（如试跑 ``trial_run:<run_id>``）。"""
@@ -140,15 +140,15 @@ def active_external_image_lease_context() -> ExternalImageLeaseContext | None:
     return _EXTERNAL_IMAGE_LEASE_CONTEXT.get()
 
 
-def default_external_image_session_factory() -> async_sessionmaker[AsyncSession]:
+def default_external_image_session_factory() -> AsyncSessionFactory:
     from lib.db import async_session_factory
 
     return async_session_factory
 
 
 def resolve_external_image_session_factory(
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
-) -> async_sessionmaker[AsyncSession]:
+    session_factory: AsyncSessionFactory | None = None,
+) -> AsyncSessionFactory:
     active_ctx = active_external_image_lease_context()
     return (
         session_factory
@@ -158,7 +158,7 @@ def resolve_external_image_session_factory(
 
 
 async def ensure_external_image_supply_ready_for_context(
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> None:
     """校验当前实例外部图片 URL 供给是否已就绪（仅读状态，不签发租约或上传字节）。"""
     adapter = require_external_image_supply_adapter()
@@ -168,7 +168,7 @@ async def ensure_external_image_supply_ready_for_context(
 async def finalize_external_image_leases(
     lease_ids: Sequence[str],
     *,
-    session_factory: async_sessionmaker[AsyncSession] | None,
+    session_factory: AsyncSessionFactory | None,
     outcome: ExternalImageLeaseOutcome,
 ) -> None:
     """推进已签发的外部取图租约终态；清理记录失败不掩盖主流程结果。"""
@@ -273,13 +273,13 @@ class ExternalImageUrlSession:
         self,
         *,
         task_id: str | None = None,
-        session_factory: async_sessionmaker[AsyncSession] | None = None,
+        session_factory: AsyncSessionFactory | None = None,
         data_root: Path | None = None,
     ) -> None:
         self._task_id = task_id
         self._session_factory_override = session_factory
         self._data_root_override = data_root
-        self._resolved_factory: async_sessionmaker[AsyncSession] | None = None
+        self._resolved_factory: AsyncSessionFactory | None = None
         self._resolved_data_root: Path | None = None
         self._holder_kind: ExternalImageHolderKind = "task"
         self._holder_id: str | None = None
@@ -363,7 +363,7 @@ class ExternalImageUrlSession:
 async def external_image_url_session(
     *,
     task_id: str | None = None,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
     data_root: Path | None = None,
 ) -> AsyncGenerator[ExternalImageUrlSession]:
     """为单次内置调用通道提交建立外部图片 URL 租约会话。"""

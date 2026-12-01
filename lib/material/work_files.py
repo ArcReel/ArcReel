@@ -35,9 +35,8 @@ from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from lib.artifacts.legacy_history_index import LegacyHistoryIndex
+from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository, relocation_state_epoch
 from lib.infra.api_errors import BadGatewayError, ConflictError
 from lib.infra.async_thread import run_sync_transaction
@@ -497,13 +496,13 @@ def _fetch_lock(path: Path) -> asyncio.Lock:
     return lock
 
 
-def _default_session_factory() -> async_sessionmaker[AsyncSession]:
+def _default_session_factory() -> AsyncSessionFactory:
     from lib.db import async_session_factory
 
     return async_session_factory
 
 
-async def _download(stored: ObjectLocator, session_factory: async_sessionmaker[AsyncSession]) -> bytes:
+async def _download(stored: ObjectLocator, session_factory: AsyncSessionFactory) -> bytes:
     async with session_factory() as session:
         connection = await ObjectStorageConnectionRepository(session).get()
     if connection is None or connection.id != stored.connection_id or connection.bucket != stored.bucket:
@@ -514,9 +513,7 @@ async def _download(stored: ObjectLocator, session_factory: async_sessionmaker[A
         raise MaterialFetchFailedError(exc.kind) from exc
 
 
-async def fetch_object_content(
-    stored: ObjectLocator, *, session_factory: async_sessionmaker[AsyncSession] | None = None
-) -> bytes:
+async def fetch_object_content(stored: ObjectLocator, *, session_factory: AsyncSessionFactory | None = None) -> bytes:
     """按记下的连接与桶取回正式对象的内容，不校验摘要；供项目之外的持有方（全局资产库）安装自己的工作文件。
 
     Raises:
@@ -591,7 +588,7 @@ async def _fetch(
     project_path: Path,
     project_stat: os.stat_result,
     work_file: _WorkFile,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
 ) -> None:
     target = project_path / work_file.path
     async with _fetch_lock(target):
@@ -620,7 +617,7 @@ async def ensure_work_file(
     project_path: Path,
     relative_path: str,
     *,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
     follow_replacement: bool = False,
 ) -> bool:
     """``relative_path`` 是远端内容版本的工作文件且不在本地时，从对象存储取回。
@@ -662,7 +659,7 @@ async def ensure_content_version_file(
     project_path: Path,
     content_version: ContentVersion,
     *,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> Path:
     """返回内容版本校验过的本地文件（版本快照位置）；远端内容版本的工作文件不在时先取回。
 
@@ -684,7 +681,7 @@ async def held_work_files(
     project_path: Path,
     relative_paths: Iterable[str],
     *,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> AsyncGenerator[None]:
     """成批确保工作文件在场，并在这段上下文里登记使用，清理不会删除它们。
 
@@ -736,7 +733,7 @@ async def local_work_files(
     project_path: Path,
     paths: Iterable[Path | str],
     *,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> AsyncGenerator[None]:
     """要实际读取字节的一批项目文件：期间登记使用，缓存已清理的远端内容版本工作文件先取回并校验摘要。
 
@@ -801,7 +798,7 @@ async def cleanup_work_cache(
     projects_dir: Path,
     *,
     min_idle: timedelta = DEFAULT_MIN_IDLE,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> CacheCleanupResult:
     """删除各项目中闲置超过 ``min_idle`` 的远端内容版本工作文件。
 

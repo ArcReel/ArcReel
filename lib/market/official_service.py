@@ -21,9 +21,9 @@ from typing import Any
 
 import httpx
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.config.repository import SystemSettingRepository
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.config import SystemSetting
 from lib.i18n import DEFAULT_LOCALE, MESSAGES
 from lib.infra.api_errors import ApiError, BadGatewayError, ConflictError
@@ -242,7 +242,7 @@ class OfficialServiceGateway:
 
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         *,
         base_url: str | None = None,
         http_client: Callable[[], httpx.AsyncClient] = get_http_client,

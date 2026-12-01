@@ -22,10 +22,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.version_manager import VersionManager
+from lib.db.engine import AsyncSessionFactory
 from lib.infra.api_errors import ConflictError
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.material.formal_objects import formal_object_sizes
@@ -281,7 +280,7 @@ def list_directory(
 
 
 async def list_file_view(
-    project_dir: Path, rel: str = "", *, session_factory: async_sessionmaker[AsyncSession] | None = None
+    project_dir: Path, rel: str = "", *, session_factory: AsyncSessionFactory | None = None
 ) -> list[FileViewEntry]:
     """:func:`list_directory` 加上缓存已清理的远端内容版本工作文件；大小查对象登记，不访问对象存储。"""
     remote = await asyncio.to_thread(absent_remote_files, project_dir, rel)
@@ -324,7 +323,7 @@ async def local_file(
     rel: str,
     *,
     deleting: bool = False,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> AsyncGenerator[None]:
     """要读字节（``deleting`` 为假）或移进回收站（``deleting`` 为真）的单个文件，期间登记使用、清理不会删除它。
 

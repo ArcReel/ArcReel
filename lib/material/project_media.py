@@ -23,11 +23,10 @@ from contextvars import ContextVar
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
+from lib.db.engine import AsyncSessionFactory
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.content_digest import sha256_file
 from lib.infra.json_io import atomic_write_bytes
@@ -360,7 +359,7 @@ async def save_unversioned_media(
     content_id: str | None = None,
     retain_stored: ObjectLocator | None = None,
     retain_digest: str | None = None,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
     target: NewContentTarget | None = None,
 ) -> MediaLocator:
     """异步高层正式提交入口：按实例设置提交无版本媒体并自动完成正式提交结算。"""

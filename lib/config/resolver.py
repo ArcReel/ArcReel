@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from lib.db.engine import AsyncSessionFactory
 
 from collections.abc import AsyncGenerator, Mapping
 
@@ -694,7 +694,7 @@ class ConfigResolver:
 
     def __init__(
         self,
-        session_factory: async_sessionmaker,
+        session_factory: AsyncSessionFactory,
         *,
         _bound_session: AsyncSession | None = None,
         _snapshot_settings: bool = False,
