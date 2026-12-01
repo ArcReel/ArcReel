@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -10,6 +11,7 @@ from dataclasses import dataclass, field, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from arcreel_catalog_core import ReasoningEffort
 from lib.backends.backend_assembly.assembler import load_builtin_config
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import get_provider_spec
@@ -22,6 +24,7 @@ from lib.backends.text_backends.base import (
     TextGenerationResult,
     TextTaskType,
 )
+from lib.backends.text_backends.reasoning import text_endpoint_protocol, validate_reasoning_effort
 from lib.capabilities.kernel import CapabilitySnapshot
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelDiscontinuedError
@@ -63,6 +66,7 @@ type TextAssemblySpec = BuiltinTextSpec | CustomTextSpec
 class TextTarget:
     snapshot: CapabilitySnapshot
     spec: TextAssemblySpec = field(repr=False)
+    reasoning_effort: ReasoningEffort | None = None
 
     @property
     def provider_id(self) -> str:
@@ -82,6 +86,31 @@ class TextTarget:
         return isinstance(self.spec, CustomTextSpec)
 
 
+@dataclass(frozen=True)
+class TextModelCapabilities:
+    """文本模型生效能力视图，供设置页、保存校验与试跑共用。"""
+
+    provider_id: str
+    model_id: str
+    endpoint: str
+    snapshot: CapabilitySnapshot
+    expressible_efforts: tuple[ReasoningEffort, ...]
+    reasoning_efforts_known: bool
+    allowed_reasoning_efforts: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class TextModelTestOutcome:
+    """文本模型试跑结果。"""
+
+    provider_id: str
+    model_id: str
+    endpoint: str
+    reasoning_effort: ReasoningEffort | None
+    latency_ms: int
+    response_preview: str
+
+
 class TextRuntime:
     def __init__(self, resolver: ConfigResolver):
         self.resolver = resolver
@@ -93,31 +122,115 @@ class TextRuntime:
         tier = TEXT_TASK_TIERS[task_type].value
         async with self.resolver.session() as resolver:
             selected = await resolver.configured_text_identity(tier, project)
+            effort = await resolver.configured_text_reasoning_effort(tier, project)
             if selected is None:
                 async with resolver._open_session() as (session, _):
                     spec: TextAssemblySpec = await _automatic_text_spec(session)
-            elif is_custom_provider(selected.provider_id):
-                async with resolver._open_session() as (session, _):
-                    spec = await _custom_text_spec(session, selected)
             else:
-                spec = await _builtin_text_spec(resolver, selected, task_type=task_type)
+                spec = await resolve_text_spec_for_model(resolver, selected, task_type=task_type)
         if task_type in VISION_REQUIRED_TASKS and spec.snapshot.effective.get("image_input") is False:
             raise VisionCapabilityError(
                 task_type=task_type,
                 provider_id=spec.snapshot.provider_id,
                 model_id=spec.snapshot.model_id,
             )
-        return TextTarget(spec.snapshot, spec)
+        validated_effort = validate_reasoning_effort(
+            effort,
+            endpoint=spec.endpoint,
+            snapshot=spec.snapshot,
+            provider=spec.snapshot.provider_id,
+            model=spec.snapshot.model_id,
+        )
+        return TextTarget(spec.snapshot, spec, reasoning_effort=validated_effort)
+
+
+async def resolve_text_spec_for_model(
+    resolver: ConfigResolver,
+    selected: ProviderModel,
+    *,
+    task_type: TextTaskType | None = None,
+) -> TextAssemblySpec:
+    """按选定 ``provider/model`` 解析文本装配规格（正式生成与文本试跑共用）。"""
+    async with resolver.session() as bound:
+        if is_custom_provider(selected.provider_id):
+            async with bound._open_session() as (session, _):
+                return await _custom_text_spec(session, selected)
+        return await _builtin_text_spec(bound, selected, task_type=task_type)
+
+
+async def inspect_text_model_capabilities(
+    resolver: ConfigResolver,
+    selected: ProviderModel,
+) -> TextModelCapabilities:
+    """求值文本模型的端点协议与生效推理强度能力（不加载凭据，设置页、保存校验与试跑同源）。"""
+    provider, model = selected.provider_id, selected.model_id
+    if is_custom_provider(provider):
+        async with resolver.session() as bound, bound._open_session() as (session, _):
+            spec = await _custom_text_spec(session, selected)
+        snapshot = spec.snapshot
+        endpoint = spec.endpoint
+    else:
+        view, endpoint_key = catalog.callable_model_view(provider, model, "text", submitted=False)
+        builtin = get_provider_spec(provider, "text", endpoint_key)
+        snapshot = builtin_text_snapshot_from_view(provider, model, view, endpoint=builtin.endpoint)
+        endpoint = builtin.endpoint
+    protocol = text_endpoint_protocol(endpoint)
+    return TextModelCapabilities(
+        provider_id=snapshot.provider_id,
+        model_id=snapshot.model_id,
+        endpoint=endpoint,
+        snapshot=snapshot,
+        expressible_efforts=protocol.expressible_efforts,
+        reasoning_efforts_known=snapshot.reasoning_efforts_known,
+        allowed_reasoning_efforts=snapshot.allowed_reasoning_efforts,
+    )
+
+
+async def run_text_model_test(
+    resolver: ConfigResolver,
+    selected: ProviderModel,
+    *,
+    reasoning_effort: str | None = None,
+) -> TextModelTestOutcome:
+    """使用正式文本请求路径与能力求值对所选模型和推理强度执行一次短文本试跑（绝不修改已保存配置）。"""
+    spec = await resolve_text_spec_for_model(resolver, selected, task_type=None)
+    validated_effort = validate_reasoning_effort(
+        reasoning_effort,
+        endpoint=spec.endpoint,
+        snapshot=spec.snapshot,
+        provider=spec.snapshot.provider_id,
+        model=spec.snapshot.model_id,
+    )
+    backend = await assemble_text(spec)
+    started = time.monotonic()
+    result = await backend.generate(
+        TextGenerationRequest(
+            prompt="Reply with OK.",
+            max_output_tokens=16,
+            reasoning_effort=validated_effort,
+            task_type="text_connection_test",
+        )
+    )
+    latency_ms = max(1, int((time.monotonic() - started) * 1000))
+    preview = (result.text or "").strip()[:120]
+    return TextModelTestOutcome(
+        provider_id=spec.snapshot.provider_id,
+        model_id=spec.snapshot.model_id,
+        endpoint=spec.endpoint,
+        reasoning_effort=validated_effort,
+        latency_ms=latency_ms,
+        response_preview=preview,
+    )
 
 
 async def _builtin_text_spec(
-    resolver: ConfigResolver, selected: ProviderModel, *, task_type: TextTaskType
+    resolver: ConfigResolver, selected: ProviderModel, *, task_type: TextTaskType | None
 ) -> BuiltinTextSpec:
     provider, model = selected.provider_id, selected.model_id
     view, endpoint = catalog.callable_model_view(provider, model, "text", submitted=False)
     builtin = get_provider_spec(provider, "text", endpoint)
     snapshot = builtin_text_snapshot_from_view(provider, model, view, endpoint=builtin.endpoint)
-    if task_type in VISION_REQUIRED_TASKS and snapshot.effective.get("image_input") is False:
+    if task_type is not None and task_type in VISION_REQUIRED_TASKS and snapshot.effective.get("image_input") is False:
         raise VisionCapabilityError(task_type=task_type, provider_id=provider, model_id=model)
     config = await load_builtin_config(resolver, provider, None)
     return BuiltinTextSpec(snapshot, builtin.endpoint, builtin.registry_backend, config)

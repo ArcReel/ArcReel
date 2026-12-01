@@ -10,7 +10,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -19,7 +19,7 @@ from collections.abc import AsyncGenerator, Mapping
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from arcreel_catalog_core import DurationConstraints
+from arcreel_catalog_core import REASONING_EFFORTS, DurationConstraints, ReasoningEffort
 from lib.backends.audio_profiles import AudioProfile
 from lib.backends.input_limits import InputLimit
 from lib.backends.providers import is_custom_provider
@@ -317,6 +317,59 @@ _TEXT_TIER_SETTING_KEYS: dict[TextTierKey, str] = {
     "simple": "text_backend_simple",
     "complex": "text_backend_complex",
 }
+
+TEXT_REASONING_EFFORT_SETTING_KEYS: dict[TextTierKey, str] = {
+    "simple": "text_reasoning_effort_simple",
+    "complex": "text_reasoning_effort_complex",
+}
+
+PROJECT_TEXT_REASONING_EFFORT_DEFAULT = "default"
+_VALID_REASONING_EFFORTS: frozenset[str] = frozenset(REASONING_EFFORTS)
+
+
+def normalize_global_text_reasoning_effort(raw: object) -> str:
+    """规范化全局文本推理强度配置：空串/None/default 归一为 ``""``（默认不传参），其余须为规范档位。"""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError(f"invalid reasoning effort: {raw!r}")
+    cleaned = raw.strip().lower()
+    if not cleaned or cleaned == PROJECT_TEXT_REASONING_EFFORT_DEFAULT:
+        return ""
+    if cleaned not in _VALID_REASONING_EFFORTS:
+        raise ValueError(f"invalid reasoning effort: {raw!r}")
+    return cleaned
+
+
+def normalize_project_text_reasoning_effort(raw: object) -> str | None:
+    """规范化项目文本推理强度配置：空串/None 为 ``None``（继承全局），``"default"`` 为显式不传参，其余须为规范档位。"""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f"invalid reasoning effort: {raw!r}")
+    cleaned = raw.strip().lower()
+    if not cleaned:
+        return None
+    if cleaned == PROJECT_TEXT_REASONING_EFFORT_DEFAULT or cleaned in _VALID_REASONING_EFFORTS:
+        return cleaned
+    raise ValueError(f"invalid reasoning effort: {raw!r}")
+
+
+def resolve_text_reasoning_effort_value(
+    project: Mapping[str, object] | None,
+    settings: Mapping[str, str],
+    tier: TextTierKey,
+) -> ReasoningEffort | None:
+    """按项目档位 > 全局档位解析文本推理强度；项目显式 ``"default"`` 取消全局设置并返回 ``None``。"""
+    key = TEXT_REASONING_EFFORT_SETTING_KEYS[tier]
+    if project is not None and key in project:
+        project_val = normalize_project_text_reasoning_effort(project.get(key))
+        if project_val == PROJECT_TEXT_REASONING_EFFORT_DEFAULT:
+            return None
+        if project_val is not None:
+            return cast(ReasoningEffort, project_val)
+    global_val = normalize_global_text_reasoning_effort(settings.get(key))
+    return cast(ReasoningEffort, global_val) if global_val else None
 
 
 _TEXT_LAYERED_KEYS: dict[TextTierKey, _LayeredBackendKeys] = {
@@ -792,6 +845,13 @@ class ConfigResolver:
         async with self._open_session() as (_, svc):
             pair = await self._configured_backend_pair(svc, project, keys, require_fallback_allowed=True)
             return ProviderModel(*pair) if pair else None
+
+    async def configured_text_reasoning_effort(
+        self, tier: TextTierKey, project: dict | None = None
+    ) -> ReasoningEffort | None:
+        async with self._open_session() as (_, svc):
+            settings = await svc.get_all_settings()
+            return resolve_text_reasoning_effort_value(project, settings, tier)
 
     async def configured_audio_identity(self, project: dict | None, payload: dict | None) -> ProviderModel | None:
         if payload:

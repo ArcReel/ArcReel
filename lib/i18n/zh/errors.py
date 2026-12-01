@@ -857,4 +857,7 @@ MESSAGES = {
     "provider_input_asset_rejected_at": "供应商拒绝了以素材库素材发出的图片{index}（{name}）（{error_code}）。在供应商控制台检查该素材，或解除关联后改用其他图片",
     "image_input_mode_url_unsupported": "当前调用端点不支持通过外部图片 URL 传入图片，无法切换为 URL 传图",
     "image_input_mode_invalid": "图片传入方式取值无效（{value}），仅支持 default 或 url",
+    "text_model_test_accepted": "该端点接受了本次请求",
+    "text_model_test_timeout": "试跑请求超时，请检查网络连通性、端点地址或上游响应速度后重试",
+    "text_model_test_failed": "试跑失败：{detail}",
 }

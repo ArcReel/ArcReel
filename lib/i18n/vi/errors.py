@@ -915,4 +915,7 @@ MESSAGES = {
     "provider_input_asset_rejected_at": "Nhà cung cấp từ chối ảnh {index} ({name}) được gửi dưới dạng tư liệu trong thư viện ({error_code}). Kiểm tra tư liệu trong bảng điều khiển của nhà cung cấp, hoặc gỡ liên kết và dùng ảnh khác",
     "image_input_mode_url_unsupported": "Điểm cuối hiện tại không hỗ trợ truyền ảnh đầu vào bằng URL ảnh bên ngoài",
     "image_input_mode_invalid": "Giá trị phương thức truyền ảnh không hợp lệ ({value}); chỉ hỗ trợ default hoặc url",
+    "text_model_test_accepted": "Điểm cuối này đã chấp nhận yêu cầu",
+    "text_model_test_timeout": "Yêu cầu thử nghiệm đã hết thời gian chờ. Hãy kiểm tra kết nối mạng, địa chỉ điểm cuối hoặc độ trễ máy chủ rồi thử lại",
+    "text_model_test_failed": "Thử nghiệm thất bại: {detail}",
 }

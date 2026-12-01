@@ -913,4 +913,7 @@ MESSAGES = {
     "provider_input_asset_rejected_at": "The provider rejected image {index} ({name}), which was sent as an asset library asset ({error_code}). Check the asset in the provider console, or unlink it and use another image",
     "image_input_mode_url_unsupported": "This endpoint does not support passing input images via external image URLs",
     "image_input_mode_invalid": "Invalid image input mode ({value}); expected default or url",
+    "text_model_test_accepted": "This endpoint accepted the request",
+    "text_model_test_timeout": "The test request timed out. Check network connectivity, endpoint URL, or upstream latency and try again",
+    "text_model_test_failed": "Test request failed: {detail}",
 }

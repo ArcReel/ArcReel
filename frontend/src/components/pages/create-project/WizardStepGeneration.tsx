@@ -33,6 +33,8 @@ export interface WizardGenerationData {
     textDefault: string;
     textSimple: string;
     textComplex: string;
+    textReasoningSimple?: string;
+    textReasoningComplex?: string;
     auto?: AutoBackendsResponse | null;
   };
 }

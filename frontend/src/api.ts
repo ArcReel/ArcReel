@@ -40,6 +40,9 @@ import type {
   GetSystemConfigResponse,
   GetSystemVersionResponse,
   NarrationDefaultsResponse,
+  TextModelCapabilitiesResponse,
+  TextModelTestRequest,
+  TextModelTestResponse,
   TtsModelCapabilitiesResponse,
   PromptTemplateDetail,
   PromptTemplateListResponse,
@@ -459,6 +462,26 @@ class API {
     options: { signal?: AbortSignal } = {},
   ): Promise<TtsModelCapabilitiesResponse> {
     return this.request(`/system/tts-model-capabilities?backend=${encodeURIComponent(backend)}`, {
+      signal: options.signal,
+    });
+  }
+
+  static async getTextModelCapabilities(
+    backend: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<TextModelCapabilitiesResponse> {
+    return this.request(`/system/text-model-capabilities?backend=${encodeURIComponent(backend)}`, {
+      signal: options.signal,
+    });
+  }
+
+  static async testTextModel(
+    req: TextModelTestRequest,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<TextModelTestResponse> {
+    return this.request("/system/text-model-test", {
+      method: "POST",
+      body: JSON.stringify(req),
       signal: options.signal,
     });
   }
