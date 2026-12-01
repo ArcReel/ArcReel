@@ -35,6 +35,7 @@ from lib.agent.agent_session_store import default_sdk_config_dir
 from lib.agent.profile_manifest import ContentMode
 from lib.backends.http_status_errors import TextWaitTimeout
 from lib.backends.text_backends.base import TextOutputTruncatedError
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import (
     ConfigResolver,
@@ -657,7 +658,7 @@ async def create_project(
                 try:
                     normalized = normalize_project_text_reasoning_effort(getattr(req, field_name))
                 except ValueError as exc:
-                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                    raise UnprocessableError("reasoning_effort_invalid", value=getattr(req, field_name)) from exc
                 if normalized is not None:
                     normalized_reasoning[field_name] = normalized
 
@@ -1187,7 +1188,7 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
                         try:
                             normalized = normalize_project_text_reasoning_effort(getattr(req, field))
                         except ValueError as exc:
-                            raise HTTPException(status_code=422, detail=str(exc)) from exc
+                            raise UnprocessableError("reasoning_effort_invalid", value=getattr(req, field)) from exc
                         if normalized is None:
                             project.pop(field, None)
                         else:
@@ -2199,6 +2200,10 @@ async def set_project_source(
             except TextWaitTimeout as exc:
                 result["overview"] = None
                 result["overview_error"] = _t(exc.code)
+            except UnsupportedReasoningEffortError as ov_err:
+                logger.warning("上传后概览生成失败：推理强度不受支持 (%s)", ov_err)
+                result["overview"] = None
+                result["overview_error"] = _t(ov_err.code, **ov_err.params)
             except ModelNotInCatalogError as ov_err:
                 logger.warning("上传后概览生成失败：模型不在清单中 (%s)", ov_err)
                 result["overview"] = None
@@ -2254,6 +2259,7 @@ async def generate_overview(name: str, _t: Translator):
                     PydanticValidationError,
                     ModelNotInCatalogError,
                     NoAvailableProviderError,
+                    UnsupportedReasoningEffortError,
                 ),
             ),
         ):
@@ -2280,7 +2286,7 @@ async def generate_overview(name: str, _t: Translator):
     except json.JSONDecodeError as exc:
         logger.exception("生成概述失败：项目数据损坏 name=%s", name)
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
-    except (HTTPException, ApiError, ModelNotInCatalogError):
+    except (HTTPException, ApiError, ModelNotInCatalogError, UnsupportedReasoningEffortError):
         raise
     except Exception as exc:
         logger.exception("请求处理失败")

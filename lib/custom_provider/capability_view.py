@@ -110,6 +110,7 @@ class CapabilityView:
     base: dict[str, object] = field(default_factory=dict)
     overrides: dict[str, object] = field(default_factory=dict)
     effective_values: dict[str, object] | None = None
+    expressible_reasoning_efforts: tuple[str, ...] = ()
 
     @property
     def effective(self) -> dict[str, object]:
@@ -141,6 +142,7 @@ def _text_view(snapshot: CapabilitySnapshot) -> CapabilityView:
 
     return CapabilityView(
         "text",
+        expressible_reasoning_efforts=snapshot.endpoint.reasoning_efforts,
         editable=_ordered(snapshot.editable),
         base=values(snapshot.base),
         effective_values=values(snapshot.effective),

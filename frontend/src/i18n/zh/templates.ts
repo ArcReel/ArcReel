@@ -140,6 +140,7 @@ export default {
   reasoning_effort_reset_default: "切为默认（不传参）",
   text_model_test_button: "测试连接",
   text_model_testing: "试跑中…",
+  reasoning_effort_capabilities_load_failed: "无法加载模型的推理强度选项。",
   text_model_test_confirm_title: "测试文本模型连接",
   text_model_test_confirm_desc: "将向 {{model}}（推理强度：{{effort}}）发送一次短文本试跑请求，可能产生少量费用，且不会修改已保存配置。确定继续？",
   text_model_test_confirm_action: "继续试跑",

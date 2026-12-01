@@ -643,7 +643,7 @@ class TestModelFactOverrides:
             "is_enabled": True,
         }
         rejected = _post_provider(
-            capability_client, [{**base_model, "capability_overrides": {"reasoning_efforts": ["off", "low"]}}]
+            capability_client, [{**base_model, "capability_overrides": {"reasoning_efforts": ["xhigh", "low"]}}]
         )
         assert rejected.status_code == 422
         assert "reasoning_efforts" in rejected.json()["detail"]

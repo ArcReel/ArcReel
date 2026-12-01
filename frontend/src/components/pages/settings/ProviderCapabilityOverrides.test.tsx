@@ -51,6 +51,42 @@ function rowOf(label: string) {
 }
 
 describe("ProviderCapabilityOverrides", () => {
+  const textCapabilities: ProviderModelCapabilities = {
+    media_type: "text",
+    displayed: ["reasoning_efforts"],
+    editable: ["reasoning_efforts"],
+    base: {},
+    effective: {},
+    overrides: {},
+    expressible_reasoning_efforts: ["off", "low", "medium", "high"],
+  };
+
+  it.each([
+    [null, "未收录"],
+    [[], "不支持"],
+    [["low", "high"], "低、高"],
+  ] as const)("shows reasoning effort facts %j", (levels, label) => {
+    render(<Harness capabilities={{ ...textCapabilities, base: { reasoning_efforts: levels } }} />);
+    expect(within(rowOf("推理强度")).getByText(label)).toBeInTheDocument();
+  });
+
+  it("limits overrides to endpoint levels and distinguishes clearing from restoring", () => {
+    render(<Harness capabilities={textCapabilities} />);
+    fireEvent.click(screen.getByRole("button", { name: "修改「推理强度」" }));
+    expect(current()).toEqual({ reasoning_efforts: [] });
+    const group = within(screen.getByRole("group", { name: "「推理强度」的值" }));
+    expect(group.queryByText("超高")).not.toBeInTheDocument();
+    expect(group.queryByText("最高")).not.toBeInTheDocument();
+    fireEvent.click(group.getByText("高"));
+    fireEvent.click(group.getByText("低"));
+    expect(current()).toEqual({ reasoning_efforts: ["low", "high"] });
+    fireEvent.click(group.getByText("高"));
+    fireEvent.click(group.getByText("低"));
+    expect(current()).toEqual({ reasoning_efforts: [] });
+    fireEvent.click(screen.getByRole("button", { name: "恢复「推理强度」" }));
+    expect(current()).toEqual({});
+  });
+
   it("shows the original value of each dimension, not recorded when neither side declares it", () => {
     render(<Harness />);
 

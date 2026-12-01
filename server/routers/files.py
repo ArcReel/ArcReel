@@ -24,6 +24,7 @@ from fastapi.responses import PlainTextResponse
 
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.backends.http_status_errors import TextWaitTimeout
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.bgm.library import BGM_DIR, BGM_EXTENSIONS, BGM_MAX_BYTES, BgmTrack
 from lib.bgm.service import BgmError, BgmLibraryService
 from lib.catalog.errors import ModelNotInCatalogError
@@ -1387,7 +1388,7 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
         raise BadRequestError(
             "vision_model_required", provider=e.provider_id, model=e.model_id, task=e.task_type.value
         ) from e
-    except ModelNotInCatalogError:
+    except (ModelNotInCatalogError, UnsupportedReasoningEffortError):
         raise
     except Exception as exc:
         logger.exception("请求处理失败")

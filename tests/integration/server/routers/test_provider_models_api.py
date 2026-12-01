@@ -572,6 +572,9 @@ async def test_modify_official_entry_then_restore_official_data(
             "image_input": official.facts.image_input,
             "structured_output": official.facts.structured_output,
             "max_output_tokens": official.facts.max_output_tokens,
+            "reasoning_efforts": (
+                None if official.facts.reasoning_efforts is None else list(official.facts.reasoning_efforts)
+            ),
         },
         "price": entry["price"],
     }

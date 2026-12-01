@@ -9,20 +9,22 @@ import httpx
 import pytest
 import respx
 from fastapi import FastAPI
+from sqlalchemy import event
 
 from lib.backends.text_backends.base import TextGenerationRequest, TextTaskType
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.backends.text_generator import TextGenerator
-from lib.config.resolver import ConfigResolver
+from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.config.service import ConfigService
 from lib.custom_provider import make_provider_id
 from lib.db import get_async_session
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.project.project_manager import ProjectManager
-from lib.video_runtime.text import TextRuntime
+from lib.video_runtime.text import TextRuntime, inspect_text_model_capabilities, run_text_model_test
+from server.error_handlers import register_error_handlers
 from server.routers import projects as projects_router
 from server.routers import system_config as system_config_router
-from tests.fakes import bind_session_factory, use_project_manager
+from tests.fakes import bind_session_factory, use_project_manager, use_projects_session_factory
 
 
 def _openai_sse(text: str = "OK") -> str:
@@ -37,7 +39,9 @@ def _openai_sse(text: str = "OK") -> str:
     return f"data: {chunk}\n\ndata: [DONE]\n\n"
 
 
-async def _seed_custom_text_provider(db_factory, *, models: list[dict], base_url: str = "https://relay-4248.test/v1") -> str:
+async def _seed_custom_text_provider(
+    db_factory, *, models: list[dict], base_url: str = "https://relay-4248.test/v1"
+) -> str:
     async with db_factory() as session:
         provider = await CustomProviderRepository(session).create_provider(
             display_name="Relay 4248",
@@ -53,7 +57,9 @@ async def _seed_custom_text_provider(db_factory, *, models: list[dict], base_url
 @pytest.fixture
 async def api_client(db_factory, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx.AsyncClient]:
     bind_session_factory(monkeypatch, db_factory)
+    use_projects_session_factory(monkeypatch, db_factory)
     test_app = FastAPI()
+    register_error_handlers(test_app)
     test_app.include_router(system_config_router.router, prefix="/api/v1")
     test_app.include_router(projects_router.router, prefix="/api/v1")
 
@@ -110,6 +116,7 @@ class TestTextReasoningTierResolution:
 
         captured_bodies: list[dict] = []
         with respx.mock(assert_all_called=False) as router:
+
             def _handle(request: httpx.Request) -> httpx.Response:
                 captured_bodies.append(json.loads(request.content.decode()))
                 return httpx.Response(
@@ -135,6 +142,29 @@ class TestTextReasoningTierResolution:
         assert captured_bodies[1].get("reasoning_effort") == "high"
         assert "reasoning_effort" not in captured_bodies[2]
         assert captured_bodies[3].get("reasoning_effort") == "low"
+
+    async def test_for_task_reads_one_settings_snapshot(self, db_factory, db_engine):
+        pid = await _seed_custom_text_provider(
+            db_factory, models=[{"model_id": "relay", "display_name": "Relay", "endpoint": "openai-chat"}]
+        )
+        async with db_factory.begin() as session:
+            svc = ConfigService(session)
+            await svc.set_setting("default_text_backend", f"{pid}/ relay")
+            await svc.set_setting("text_reasoning_effort_simple", "low")
+
+        reads = []
+
+        def record_read(conn, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("SELECT") and "FROM system_setting" in statement:
+                reads.append(statement)
+
+        event.listen(db_engine.sync_engine, "before_cursor_execute", record_read)
+        try:
+            target = await TextRuntime(ConfigResolver(db_factory)).for_task(TextTaskType.OVERVIEW)
+        finally:
+            event.remove(db_engine.sync_engine, "before_cursor_execute", record_read)
+        assert (target.snapshot.model_id, target.reasoning_effort) == ("relay", "low")
+        assert len(reads) == 1
 
     async def test_unsupported_effort_rejected_before_outbound_call(self, db_factory, monkeypatch: pytest.MonkeyPatch):
         bind_session_factory(monkeypatch, db_factory)
@@ -167,7 +197,7 @@ class TestTextReasoningTierResolution:
 
 class TestTextModelConfigAndTestApi:
     async def test_capabilities_save_validation_and_connection_test_never_mutates_saved_config(
-        self, db_factory, api_client: httpx.AsyncClient
+        self, db_factory, api_client: httpx.AsyncClient, caplog
     ):
         pid = await _seed_custom_text_provider(
             db_factory,
@@ -197,13 +227,15 @@ class TestTextModelConfigAndTestApi:
         unknown_gemini_id = f"{pid}/relay-unknown-gemini"
         limited_id = f"{pid}/relay-limited"
 
-        caps_unknown = await api_client.get("/api/v1/system/text-model-capabilities", params={"backend": unknown_gemini_id})
+        caps_unknown = await api_client.get(
+            "/api/v1/system/text-model-capabilities", params={"backend": unknown_gemini_id}
+        )
         assert caps_unknown.status_code == 200, caps_unknown.text
         body_u = caps_unknown.json()
         assert body_u["endpoint"] == "gemini-generate"
         assert body_u["reasoning_efforts_known"] is False
-        assert body_u["expressible_efforts"] == ["low", "medium", "high"]
-        assert body_u["allowed_reasoning_efforts"] == ["low", "medium", "high"]
+        assert body_u["expressible_efforts"] == ["off", "low", "medium", "high"]
+        assert body_u["allowed_reasoning_efforts"] == ["off", "low", "medium", "high"]
 
         caps_limited = await api_client.get("/api/v1/system/text-model-capabilities", params={"backend": limited_id})
         assert caps_limited.status_code == 200
@@ -226,8 +258,18 @@ class TestTextModelConfigAndTestApi:
         saved_bad = await api_client.patch(
             "/api/v1/system/config",
             json={"text_reasoning_effort_complex": "max"},
+            headers={"Accept-Language": "en"},
         )
         assert saved_bad.status_code == 422
+        assert "Choose an available level: low, medium" in saved_bad.json()["detail"]
+
+        spaced = await api_client.patch(
+            "/api/v1/system/config",
+            json={"default_text_backend": f"{pid}/ relay-limited", "text_reasoning_effort_complex": "max"},
+            headers={"Accept-Language": "en"},
+        )
+        assert spaced.status_code == 422, spaced.text
+        assert "Choose an available level: low, medium" in spaced.json()["detail"]
 
         sent_payloads: list[dict] = []
         with respx.mock(assert_all_called=False) as router:
@@ -264,7 +306,12 @@ class TestTextModelConfigAndTestApi:
             route = router.post("https://relay-4248.test/v1/chat/completions").mock(
                 return_value=httpx.Response(
                     400,
-                    json={"error": {"message": "Unknown parameter: reasoning_effort", "param": "reasoning_effort"}},
+                    json={
+                        "error": {
+                            "message": "Unknown reasoning_effort api_key=sk-upstream-secret-123 https://signed.example/a?X-Amz-Signature=hidden-signature",
+                            "param": "reasoning_effort",
+                        }
+                    },
                 )
             )
             test_fail = await api_client.post(
@@ -276,4 +323,101 @@ class TestTextModelConfigAndTestApi:
 
         assert test_fail.status_code == 200
         assert test_fail.json()["success"] is False
-        assert "reasoning_effort" in test_fail.json()["message"]
+        assert "reasoning_effort" not in test_fail.json()["message"]
+        assert "Unknown reasoning_effort" in test_fail.json()["error_detail"]
+        assert "Unknown reasoning_effort" in caplog.text
+        for secret in ("sk-upstream-secret-123", "hidden-signature"):
+            assert secret not in test_fail.text
+            assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("model", ["disabled", "missing", "image-only"])
+async def test_explicit_custom_model_never_substitutes_default(db_factory, model):
+    pid = await _seed_custom_text_provider(
+        db_factory,
+        models=[
+            {"model_id": "default", "display_name": "Default", "endpoint": "openai-chat", "is_default": True},
+            {"model_id": "disabled", "display_name": "Disabled", "endpoint": "openai-chat", "is_enabled": False},
+            {"model_id": "image-only", "display_name": "Image", "endpoint": "openai-image"},
+        ],
+    )
+    resolver = ConfigResolver(db_factory)
+    selected = ProviderModel(pid, model)
+    with respx.mock() as router:
+        for operation in (inspect_text_model_capabilities, run_text_model_test):
+            with pytest.raises(ValueError, match="custom text model not found or disabled"):
+                await operation(resolver, selected)
+        assert not router.calls
+
+
+@pytest.mark.parametrize("model", ["disabled", "missing"])
+async def test_save_validates_custom_fallback_but_explicit_lookups_stay_strict(db_factory, api_client, model):
+    pid = await _seed_custom_text_provider(
+        db_factory,
+        models=[
+            {
+                "model_id": "default",
+                "display_name": "Default",
+                "endpoint": "openai-chat",
+                "is_default": True,
+                "capability_overrides": {"reasoning_efforts": []},
+            },
+            {"model_id": "disabled", "display_name": "Disabled", "endpoint": "openai-chat", "is_enabled": False},
+        ],
+    )
+    backend = f"{pid}/{model}"
+    saved = await api_client.patch(
+        "/api/v1/system/config",
+        json={"default_text_backend": backend, "text_reasoning_effort_simple": "high"},
+        headers={"Accept-Language": "en"},
+    )
+    assert saved.status_code == 422
+    assert f"{pid}/default (openai-chat) does not support explicit reasoning effort high" in saved.json()["detail"]
+
+    caps = await api_client.get("/api/v1/system/text-model-capabilities", params={"backend": backend})
+    assert caps.status_code == 422
+    assert backend in caps.json()["detail"]
+    probe = await api_client.post("/api/v1/system/text-model-test", json={"backend": backend})
+    assert probe.status_code == 200
+    assert probe.json()["success"] is False
+    assert f"custom text model not found or disabled: {backend}" in probe.json()["error_detail"]
+
+
+async def test_auto_selected_model_validates_global_and_project_save(db_factory, api_client, tmp_path, monkeypatch):
+    pm = ProjectManager(tmp_path)
+    use_project_manager(monkeypatch, pm)
+    with pm.creating_project("auto", content_mode="narration", publish=False):
+        pm.create_project_metadata("auto", "Auto", "", "narration")
+    await _seed_custom_text_provider(
+        db_factory,
+        models=[
+            {
+                "model_id": "auto-text",
+                "display_name": "Auto",
+                "endpoint": "openai-chat",
+                "is_enabled": True,
+                "is_default": True,
+                "capability_overrides": {"reasoning_efforts": []},
+            },
+        ],
+    )
+    for path in ("/api/v1/system/config", "/api/v1/projects/auto"):
+        response = await api_client.patch(
+            path, json={"text_reasoning_effort_complex": "high"}, headers={"Accept-Language": "en"}
+        )
+        assert response.status_code == 422, response.text
+        assert "does not support explicit reasoning effort high" in response.json()["detail"]
+
+
+async def test_missing_catalog_model_returns_guidance_on_test_and_save(api_client):
+    backend = "gemini-aistudio/missing-catalog-text-model"
+    headers = {"Accept-Language": "en"}
+    test = await api_client.post("/api/v1/system/text-model-test", json={"backend": backend}, headers=headers)
+    saved = await api_client.patch(
+        "/api/v1/system/config",
+        json={"default_text_backend": backend, "text_reasoning_effort_simple": "low"},
+        headers=headers,
+    )
+    assert test.status_code == saved.status_code == 400
+    assert test.json()["detail"] == saved.json()["detail"]
+    assert "missing-catalog-text-model" in test.json()["detail"]

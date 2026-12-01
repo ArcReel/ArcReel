@@ -140,6 +140,7 @@ export default {
   reasoning_effort_reset_default: "Выбрать по умолчанию",
   text_model_test_button: "Проверить подключение",
   text_model_testing: "Проверка…",
+  reasoning_effort_capabilities_load_failed: "Не удалось загрузить доступные уровни рассуждения для этой модели.",
   text_model_test_confirm_title: "Проверка подключения текстовой модели",
   text_model_test_confirm_desc: "Будет отправлен короткий текстовый запрос к {{model}} (глубина рассуждения: {{effort}}). Провайдер может списать небольшую плату; сохранённые настройки не изменятся. Продолжить?",
   text_model_test_confirm_action: "Запустить проверку",

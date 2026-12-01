@@ -1,5 +1,6 @@
 """projects 路由的未预期异常不泄漏内部细节。"""
 
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.i18n.zh import errors as zh_errors
 from server.routers import projects
@@ -218,6 +219,27 @@ class TestUnexpectedErrorsDoNotLeak:
             detail = resp.json()["detail"]
             assert "doubao-seed-1-8-251228" in detail
             assert "re-select a model" in detail
+
+    def test_unsupported_reasoning_guidance_on_overview_and_source_upload(self, tmp_path, monkeypatch):
+        pm = _FakePM(tmp_path)
+
+        async def reject_model(name):
+            raise UnsupportedReasoningEffortError(effort="high", endpoint="openai-chat", supported=("low", "medium"))
+
+        monkeypatch.setattr(pm, "generate_overview", reject_model)
+        with build_projects_client(monkeypatch, pm) as client:
+            response = client.post("/api/v1/projects/ready/generate-overview", headers={"Accept-Language": "en"})
+            uploaded = client.post(
+                "/api/v1/projects/ready/source",
+                data={"content": "正文", "generate_overview": "true"},
+                headers={"Accept-Language": "en"},
+            )
+        assert response.status_code == 422
+        detail = response.json()["detail"]
+        assert "Choose an available level: low, medium" in detail
+        assert uploaded.status_code == 200
+        assert uploaded.json()["overview"] is None
+        assert uploaded.json()["overview_error"] == detail
 
     def test_generate_overview_schema_failure_maps_to_ai_response_invalid(self, tmp_path, monkeypatch):
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))

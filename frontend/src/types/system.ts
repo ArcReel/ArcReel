@@ -1,13 +1,5 @@
-export type ReasoningEffort = "off" | "low" | "medium" | "high" | "xhigh" | "max";
-
-export const ALL_REASONING_EFFORTS: readonly ReasoningEffort[] = [
-  "off",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const;
+export const ALL_REASONING_EFFORTS = ["off", "low", "medium", "high", "xhigh", "max"] as const;
+export type ReasoningEffort = (typeof ALL_REASONING_EFFORTS)[number];
 
 export interface TextModelCapabilitiesResponse {
   provider_id: string;

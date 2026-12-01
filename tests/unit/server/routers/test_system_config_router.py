@@ -158,6 +158,8 @@ class TestGetSystemConfig:
             "agent_max_concurrent_sessions",
             "text_backend_simple",
             "text_backend_complex",
+            "text_reasoning_effort_simple",
+            "text_reasoning_effort_complex",
             "default_audio_backend",
             "narration_voice",
             "narration_speed",

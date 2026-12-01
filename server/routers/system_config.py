@@ -52,6 +52,7 @@ from lib.db import async_session_factory, get_async_session
 from lib.i18n import DEFAULT_LOCALE, translate_or
 from lib.infra.api_errors import ConflictError, UnprocessableError
 from lib.infra.httpx_shared import get_http_client
+from lib.infra.logging_utils import redact_diagnostic_text
 from lib.market.sources import PROXY_PREFIX_SETTING
 from lib.speech.narration_config import parse_tts_backend
 from lib.video_runtime.audio import default_narration_tts
@@ -805,7 +806,7 @@ async def run_text_model_connection_test(
     try:
         normalized = normalize_global_text_reasoning_effort(body.reasoning_effort)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise UnprocessableError("reasoning_effort_invalid", value=body.reasoning_effort) from exc
     effort = normalized or None
     resolver = ConfigResolver(async_session_factory, _bound_session=session)
     try:
@@ -816,11 +817,12 @@ async def run_text_model_connection_test(
     except UnsupportedReasoningEffortError as exc:
         return TextModelTestResponse(
             success=False,
-            message=str(exc),
+            message=_t(exc.code, **exc.params),
             endpoint=exc.endpoint,
             reasoning_effort=effort,
-            error_detail=str(exc),
         )
+    except ModelNotInCatalogError:
+        raise
     except TimeoutError:
         return TextModelTestResponse(
             success=False,
@@ -828,13 +830,13 @@ async def run_text_model_connection_test(
             reasoning_effort=effort,
         )
     except Exception as exc:
-        detail = str(exc).strip()
+        detail = redact_diagnostic_text(str(exc)).strip()
         if len(detail) > 300:
             detail = detail[:300] + "..."
         logger.warning("文本模型试跑失败 [%s/%s effort=%s]: %s", provider_id, model_id, effort, detail)
         return TextModelTestResponse(
             success=False,
-            message=_t("text_model_test_failed", detail=detail or type(exc).__name__),
+            message=_t("text_model_test_failed"),
             reasoning_effort=effort,
             error_detail=detail or type(exc).__name__,
         )
@@ -937,7 +939,7 @@ async def patch_system_config(
             try:
                 normalized_effort = normalize_global_text_reasoning_effort(patch[effort_key])
             except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
+                raise UnprocessableError("reasoning_effort_invalid", value=patch[effort_key]) from exc
             await svc.set_setting(effort_key, normalized_effort)
 
     if any(
