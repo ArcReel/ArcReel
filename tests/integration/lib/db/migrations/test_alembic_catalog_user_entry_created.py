@@ -20,12 +20,11 @@ def _columns(db_path: Path) -> list[str]:
 
 
 def test_user_created_column_defaults_to_false_for_existing_copies(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_catalog_user_entry_created.py")
 
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:

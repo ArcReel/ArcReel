@@ -21,13 +21,12 @@ def _column_map(db_path: Path, table: str) -> dict[str, dict[str, object]]:
 
 
 def test_provider_model_image_input_mode_migration_upgrade_and_downgrade(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_provider_model_image_input_mode.py")
 
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     assert "image_input_mode" not in _column_map(db_path, "custom_provider_model")
     assert "image_input_mode" not in _column_map(db_path, "builtin_provider_model")
 

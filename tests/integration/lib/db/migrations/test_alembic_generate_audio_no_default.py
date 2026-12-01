@@ -27,10 +27,9 @@ def _generate_audio_by_call_type(engine: sa.Engine) -> dict[str, object]:
     return {row.call_type: row.generate_audio for row in rows}
 
 
-def test_upgrade_clears_non_video_rows_and_stops_defaulting_new_ones(alembic_cfg):
+def test_upgrade_clears_non_video_rows_and_stops_defaulting_new_ones(alembic_at):
     """前置：旧默认把未声明的图像行填成 1；迁移后历史图像行清空、视频行原样、新插入未声明即 NULL。"""
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, _PREVIOUS_REVISION)
+    cfg, db_path = alembic_at(_PREVIOUS_REVISION)
 
     engine = _sync_engine(db_path)
     with engine.begin() as conn:
@@ -46,9 +45,8 @@ def test_upgrade_clears_non_video_rows_and_stops_defaulting_new_ones(alembic_cfg
     assert _generate_audio_by_call_type(engine)["text"] is None
 
 
-def test_downgrade_restores_the_default_without_touching_rows(alembic_cfg):
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, _REVISION)
+def test_downgrade_restores_the_default_without_touching_rows(alembic_at):
+    cfg, db_path = alembic_at(_REVISION)
 
     engine = _sync_engine(db_path)
     with engine.begin() as conn:

@@ -17,10 +17,9 @@ def _sync_engine(db_path: Path) -> sa.Engine:
     return sa.create_engine(f"sqlite:///{db_path}")
 
 
-def test_upgrade_copies_legacy_setting_to_two_new_keys(alembic_cfg):
+def test_upgrade_copies_legacy_setting_to_two_new_keys(alembic_at):
     """前置：写入旧 default_image_backend；执行迁移；验证两条新 key 同值。"""
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, "eedf0aa985e6")
+    cfg, db_path = alembic_at("eedf0aa985e6")
 
     engine = _sync_engine(db_path)
     with engine.begin() as conn:
@@ -46,10 +45,9 @@ def test_upgrade_copies_legacy_setting_to_two_new_keys(alembic_cfg):
     assert settings.get("default_image_backend") == "openai/gpt-image-1"
 
 
-def test_upgrade_preserves_already_set_new_keys(alembic_cfg):
+def test_upgrade_preserves_already_set_new_keys(alembic_at):
     """前置：旧 default_image_backend + _t2i 都已有；迁移不应覆盖 _t2i。"""
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, "eedf0aa985e6")
+    cfg, db_path = alembic_at("eedf0aa985e6")
 
     engine = _sync_engine(db_path)
     with engine.begin() as conn:
@@ -75,10 +73,9 @@ def test_upgrade_preserves_already_set_new_keys(alembic_cfg):
     assert settings.get("default_image_backend_i2i") == "openai/legacy"
 
 
-def test_upgrade_no_op_when_no_legacy(alembic_cfg):
+def test_upgrade_no_op_when_no_legacy(alembic_at):
     """前置：未写入旧 default_image_backend；迁移应无副作用。"""
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, _SPLIT_REVISION)
+    _cfg, db_path = alembic_at(_SPLIT_REVISION)
 
     engine = _sync_engine(db_path)
     with engine.connect() as conn:
@@ -91,9 +88,8 @@ def test_upgrade_no_op_when_no_legacy(alembic_cfg):
     assert rows == []
 
 
-def test_downgrade_drops_only_new_keys(alembic_cfg):
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, _SPLIT_REVISION)
+def test_downgrade_drops_only_new_keys(alembic_at):
+    cfg, db_path = alembic_at(_SPLIT_REVISION)
 
     engine = _sync_engine(db_path)
     with engine.begin() as conn:

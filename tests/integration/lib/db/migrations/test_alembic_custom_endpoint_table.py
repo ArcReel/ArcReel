@@ -31,10 +31,11 @@ def _columns(engine: sa.Engine) -> set[str]:
     return {row[1] for row in rows}
 
 
-def test_upgrade_creates_table(alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]):
+def test_upgrade_creates_table(
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
+):
     revision_id, parent_id = migration_revisions(_MIGRATION)
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent_id)
+    cfg, db_path = alembic_at(parent_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
@@ -58,10 +59,11 @@ def test_upgrade_creates_table(alembic_cfg: tuple[Config, Path], migration_revis
         engine.dispose()
 
 
-def test_downgrade_drops_table(alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]):
+def test_downgrade_drops_table(
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
+):
     revision_id, parent_id = migration_revisions(_MIGRATION)
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, revision_id)
+    cfg, db_path = alembic_at(revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

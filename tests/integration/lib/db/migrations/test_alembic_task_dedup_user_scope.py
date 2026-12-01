@@ -22,8 +22,8 @@ def _dedup_sql(db_path: Path) -> str:
     return str(sql)
 
 
-def test_upgrade_and_downgrade_task_dedup_user_scope(alembic_cfg) -> None:
-    cfg, db_path = alembic_cfg
+def test_upgrade_and_downgrade_task_dedup_user_scope(alembic_at) -> None:
+    cfg, db_path = alembic_at(DOWN_REVISION)
     command.upgrade(cfg, REVISION)
     assert "user_id" in _dedup_sql(db_path)
 

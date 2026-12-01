@@ -39,11 +39,10 @@ def _durations(engine: sa.Engine) -> dict[str, int | None]:
 
 
 def test_upgrade_widens_column_and_keeps_rows_and_indexes(
-    alembic_cfg, migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at, migration_revisions: Callable[[str], tuple[str, str]]
 ):
     revision, parent = migration_revisions(_MIGRATION_GLOB)
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
 
     engine = _sync_engine(db_path)
     assert _duration_type(engine) == "INTEGER"
@@ -63,11 +62,10 @@ def test_upgrade_widens_column_and_keeps_rows_and_indexes(
 
 
 def test_downgrade_narrows_column_and_nulls_values_outside_int32(
-    alembic_cfg, migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at, migration_revisions: Callable[[str], tuple[str, str]]
 ):
     revision, parent = migration_revisions(_MIGRATION_GLOB)
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, revision)
+    cfg, db_path = alembic_at(revision)
 
     engine = _sync_engine(db_path)
     with engine.begin() as conn:

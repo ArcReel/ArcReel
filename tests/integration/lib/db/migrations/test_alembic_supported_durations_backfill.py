@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -32,12 +33,11 @@ def backfill_revisions() -> tuple[str, str]:
 
 
 def test_backfill_video_endpoints_with_null_durations(
-    alembic_cfg: tuple[Config, Path], backfill_revisions: tuple[str, str]
+    alembic_at: Callable[[str], tuple[Config, Path]], backfill_revisions: tuple[str, str]
 ):
     """先回退到 backfill 之前一格，插入若干 NULL 行，再升级到 backfill，断言被填充。"""
     backfill_revision_id, parent_revision_id = backfill_revisions
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent_revision_id)
+    cfg, db_path = alembic_at(parent_revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

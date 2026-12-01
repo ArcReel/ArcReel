@@ -25,12 +25,11 @@ def _insert_credential(conn: sa.Connection, cred_id: int, base_url: str) -> None
 
 
 def test_upgrade_normalizes_legacy_base_urls(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ) -> None:
     """升到父版本 → 写入旧格式 base_url → 升到本版本：带端点后缀 / 尾斜杠的行被归一，规范值原样。"""
     revision, parent = migration_revisions("*_normalize_agent_credential_base_url.py")
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
