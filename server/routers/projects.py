@@ -329,13 +329,22 @@ class EpisodePatch(BaseModel):
     script_file: str | None = None
 
 
+def _reject_invalid_duration_type(value: object) -> object:
+    if isinstance(value, (bool, float)):
+        raise ValueError("duration must be an integer")
+    return value
+
+
+PatchDuration = Annotated[int | None, BeforeValidator(_reject_invalid_duration_type)]
+
+
 class UpdateProjectRequest(BaseModel):
     title: str | None = None
     style: str | None = None
     aspect_ratio: str | None = None
-    default_duration: int | None = None
-    episode_target_duration: int | None = None
-    target_duration: int | None = Field(default=None, gt=0)
+    default_duration: PatchDuration = Field(default=None, gt=0)
+    episode_target_duration: PatchDuration = None
+    target_duration: PatchDuration = Field(default=None, gt=0)
     brief: str | None = None
     grid_storyboard: bool | None = None
     video_backend: str | None = None
@@ -349,7 +358,7 @@ class UpdateProjectRequest(BaseModel):
     narration_delivery: NarrationDelivery | None = None
     audio_backend: str | None = None
     narration_voice: str | None = None
-    narration_speed: float | None = None
+    narration_speed: SpeechRateOverride = None
     speech_rate_units_per_second: SpeechRateOverride = None
     text_backend_simple: str | None = None
     text_backend_complex: str | None = None
@@ -1144,6 +1153,8 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
     except (BadRequestError, UnprocessableError) as exc:
+        if exc.diagnostic is not None:
+            raise
         raise HTTPException(status_code=exc.status_code, detail=_t(exc.key, **exc.params)) from exc
     except (HTTPException, ApiError, ModelNotInCatalogError):
         raise

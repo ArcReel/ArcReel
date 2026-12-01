@@ -51,6 +51,15 @@ class GridManager:
             atomic_write_json(path, grid.to_dict())
         record_project_activity(self._project_dir)
 
+    def restore_if_unchanged(self, *, expected: GridGeneration, prior: GridGeneration) -> None:
+        """Restore the prior snapshot only while the record still matches the attempted write."""
+        path = self._path(expected.id)
+        with self._record_lock(path):
+            if self._get_unlocked(path) != expected:
+                return
+            atomic_write_json(path, prior.to_dict())
+        record_project_activity(self._project_dir)
+
     def get(self, grid_id: str) -> GridGeneration | None:
         """Read and return a GridGeneration by id, or None if not found."""
         path = self._path(grid_id)

@@ -711,11 +711,18 @@ class ProjectCostResult(BaseModel):
 
 
 async def _localize_project_tasks(tasks: list[dict[str, Any]], services: Services) -> list[dict[str, Any]]:
-    from lib.i18n.display_names import DisplayNames
+    from lib.db.repositories.display_names import build_display_names
+    from lib.i18n import DEFAULT_LOCALE
+    from server.i18n import load_display_names_or_builtin
     from server.routers.tasks import localize_task
     from server.services.project.episode_item_refs import with_episode_item_refs
 
-    names = DisplayNames({}, {}, _zh("deleted_provider"))
+    try:
+        async with services.sessions() as session:
+            names = await load_display_names_or_builtin(session, DEFAULT_LOCALE)
+    except Exception:
+        logging.getLogger(__name__).warning("加载任务显示名目录失败，回退至内置名称", exc_info=True)
+        names = build_display_names(DEFAULT_LOCALE, custom_providers={}, custom_models={})
     localized = [localize_task(task, _zh, names) for task in tasks]
     return await asyncio.to_thread(
         with_episode_item_refs,
@@ -841,7 +848,6 @@ async def get_project_cost(
     services: Services,
 ) -> ToolOutcome[ProjectCostResult]:
     """查询当前项目费用估算与使用记录（只读，严格限定在当前项目内）。"""
-    from lib.db import async_session_factory
     from lib.db.repositories.usage_repo import UsageCursor, UsageCursorError, UsageFilters, UsageRepository
     from server.routers.usage import multi, utc_instant
     from server.services.admission.cost_estimation import CostEstimationService
@@ -868,7 +874,7 @@ async def get_project_cost(
             project_data, scripts, project_path = await _run_sync_transaction(_load)
             service = CostEstimationService(
                 services.capabilities,
-                async_session_factory,
+                services.sessions,
                 project_path=project_path,
             )
             estimate = await service.compute(project_data, scripts, project_name=scope.project_name)
@@ -883,7 +889,7 @@ async def get_project_cost(
         until_dt = utc_instant(_parse_iso_datetime(value.until))
         usage_view = value.usage_view or "generation"
 
-        async with async_session_factory() as session:
+        async with services.sessions() as session:
             page = await UsageRepository(session).list_records(
                 filters=UsageFilters(
                     project_name=scope.project_name,
@@ -2744,13 +2750,19 @@ async def _resolve_audio_capabilities(
     project: dict[str, Any],
     services: Services,
 ) -> dict[str, Any]:
+    from lib.speech.narration_config import (
+        NARRATION_DELIVERY_FIELD,
+        TTS_BACKEND_FIELD,
+        TTS_SPEED_FIELD,
+        TTS_VOICE_FIELD,
+    )
     from lib.video_runtime.audio import AudioRuntime, assemble_audio
 
     base: dict[str, Any] = {
-        "narration_delivery": project.get("narration_delivery"),
-        "tts_voice": project.get("tts_voice"),
-        "tts_speed": project.get("tts_speed"),
-        "audio_backend": project.get("audio_backend"),
+        NARRATION_DELIVERY_FIELD: project.get(NARRATION_DELIVERY_FIELD),
+        TTS_VOICE_FIELD: project.get(TTS_VOICE_FIELD),
+        TTS_SPEED_FIELD: project.get(TTS_SPEED_FIELD),
+        TTS_BACKEND_FIELD: project.get(TTS_BACKEND_FIELD),
     }
     try:
         target = await AudioRuntime(services.capabilities).resolve(project)
@@ -4463,10 +4475,13 @@ def _patch_project_sync(
             )
         if value.settings is not None:
             coerced = {}
-            for key, field_value in value.settings.items():
-                if key not in PROJECT_SETTINGS:
-                    raise ValueError(f"settings 字段 {key!r} 不在白名单 {list(PROJECT_SETTINGS)} 内")
-                coerced[key] = coerce_project_setting_value(key, field_value)
+            try:
+                for key, field_value in value.settings.items():
+                    if key not in PROJECT_SETTINGS:
+                        raise ValueError(f"settings 字段 {key!r} 不在白名单 {list(PROJECT_SETTINGS)} 内")
+                    coerced[key] = coerce_project_setting_value(key, field_value)
+            except ValueError as exc:
+                return ToolOutcome(problem=ToolProblem("invalid_request", str(exc))), False, None
             patch_result = apply_project_settings_patch_sync(
                 manager=services.projects,
                 project_name=scope.project_name,

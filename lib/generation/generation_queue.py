@@ -75,6 +75,14 @@ def _render_request_facts(task_type: str, payload: dict[str, Any] | None) -> dic
     return dict(payload or {}) if is_render_task_type(task_type) else None
 
 
+def _voice_sample_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    """声音样例按音色与台词区分候选请求；不同参数不静默去重到在途旧候选。"""
+    if task_type != "voice_sample":
+        return None
+    data = payload or {}
+    return {"voice": data.get("voice"), "prompt": data.get("prompt")}
+
+
 class ActiveTaskRequestConflict(RuntimeError):
     """An active video task owns the resource with different request facts."""
 
@@ -440,6 +448,7 @@ class GenerationQueue:
         requested_facts = _reference_request_facts(task_type, payload)
         text_request_facts = _text_request_facts(task_type, payload)
         render_request_facts = _render_request_facts(task_type, payload)
+        voice_sample_request_facts = _voice_sample_request_facts(task_type, payload)
 
         def _guard_deduped(existing_payload: dict[str, Any], existing_task_id: str) -> None:
             if requested_facts is not None and _reference_request_facts(task_type, existing_payload) != requested_facts:
@@ -452,6 +461,11 @@ class GenerationQueue:
             if (
                 render_request_facts is not None
                 and _render_request_facts(task_type, existing_payload) != render_request_facts
+            ):
+                raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
+            if (
+                voice_sample_request_facts is not None
+                and _voice_sample_request_facts(task_type, existing_payload) != voice_sample_request_facts
             ):
                 raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
 

@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,9 @@ from lib.config.resolver import ConfigResolver
 from lib.db.base import DEFAULT_USER_ID, utc_now
 from lib.db.models.api_call import ApiCall
 from lib.db.models.task import Task
+from lib.generation.generation_batch import GenerationBatchReadModel
 from lib.generation.generation_queue import GenerationQueue
+from lib.generation.task_failure import encode_failure
 from lib.project import project_trash
 from lib.project.project_manager import ProjectManager
 from lib.script.grid.grid_manager import GridManager
@@ -56,6 +59,7 @@ def _services(tmp_path: Path, session_factory: Any) -> tuple[ProjectManager, Gen
         projects=manager,
         queue=queue,
         capabilities=caps,
+        sessions=session_factory,
         workflow_planner=WorkflowPlanner(manager, queue),
     )
     return manager, queue, services
@@ -132,6 +136,62 @@ async def test_patch_project_shared_validation_and_creative_settings(tmp_path: P
         services,
     )
     assert bad_ad_grid.problem is not None
+
+    project_file = manager.get_project_path("drama-p") / "project.json"
+    before = project_file.read_bytes()
+    for settings in ({"default_duration": 0}, {"title": 123}, {"speech_rate_units_per_second": 10**400}):
+        invalid = await invoke_declaration(
+            PATCH_PROJECT, {"settings": settings}, _scope(manager, "drama-p"), _caller(), services
+        )
+        assert invalid.problem is not None
+        assert invalid.problem.code == "invalid_request"
+        assert project_file.read_bytes() == before
+
+    from pydantic import ValidationError
+
+    from lib.infra.api_errors import UnprocessableError
+    from server.routers.projects import UpdateProjectRequest
+    from server.services.project.project_settings_patch import patch_project_settings
+
+    with pytest.raises(ValidationError):
+        UpdateProjectRequest(default_duration=0)
+    with pytest.raises(UnprocessableError):
+        await patch_project_settings(
+            manager=manager,
+            project_name="drama-p",
+            patch={"default_duration": 0},
+            change_source="webui",
+        )
+    assert manager.load_project("drama-p")["default_duration"] == 8
+
+
+@pytest.mark.parametrize(
+    ("has_template", "explicit_style", "saved_style", "template_action"),
+    [(True, "手绘", "手绘", "clear"), (True, None, "", "clear"), (False, None, "原风格", "noop")],
+)
+async def test_clear_template_diagnostics(
+    tmp_path, bound_db_factory, has_template, explicit_style, saved_style, template_action
+):
+    manager, _, services = _services(tmp_path, bound_db_factory)
+    manager.create_project("style-p")
+    manager.create_project_metadata("style-p", "风格", "", "drama")
+    initial = {"style": "原风格"}
+    if has_template:
+        initial["style_template_id"] = "live_premium_drama"
+    manager.update_project("style-p", lambda project: project.update(initial))
+    settings = {"style_template_id": None}
+    if explicit_style is not None:
+        settings["style"] = explicit_style
+    result = await invoke_declaration(
+        PATCH_PROJECT, {"settings": settings}, _scope(manager, "style-p"), _caller(), services
+    )
+    assert result.value is not None
+    assert result.value.changes["style_template_id"] == (template_action, None)
+    if explicit_style is not None:
+        assert result.value.changes["style"] == ("set", explicit_style)
+    project = manager.load_project("style-p")
+    assert project["style"] == saved_style
+    assert "style_template_id" not in project
 
 
 async def test_manage_episode_lifecycle_and_trash_guard(tmp_path: Path, bound_db_factory: Any) -> None:
@@ -276,6 +336,7 @@ async def test_tasks_cross_project_cancel_refused_and_project_cost(tmp_path: Pat
         row = await session.get(Task, running_a["task_id"])
         assert row is not None
         row.status = "running"
+        row.error_message = encode_failure("provider_unsupported_media", provider_id="grok", media_type="image")
         now = utc_now()
         session.add(
             ApiCall(
@@ -310,6 +371,9 @@ async def test_tasks_cross_project_cancel_refused_and_project_cost(tmp_path: Pat
     assert active_a.value is not None
     active_ids = {item["task_id"] for item in active_a.value.items}
     assert active_ids == {queued_a["task_id"], running_a["task_id"]}
+    running = next(item for item in active_a.value.items if item["task_id"] == running_a["task_id"])
+    assert "Grok" in running["error_message"]
+    assert running["error_params"]["provider_id"] == "grok"
 
     cross_cancel = await invoke_declaration(CANCEL_TASK, {"task_id": queued_b["task_id"]}, scope_a, _caller(), services)
     assert cross_cancel.problem is not None
@@ -344,8 +408,9 @@ async def test_tasks_cross_project_cancel_refused_and_project_cost(tmp_path: Pat
     assert usage_items[0]["project_name"] == "proj-a"
 
 
-async def test_end_frame_grid_and_timeline_delete_contracts(tmp_path: Path, bound_db_factory: Any) -> None:
-    manager, queue, services = _services(tmp_path, bound_db_factory)
+@pytest.fixture
+def media_grid(tmp_path: Path, bound_db_factory: Any) -> tuple[Services, GridManager, GridGeneration]:
+    manager, _queue, services = _services(tmp_path, bound_db_factory)
     manager.create_project("media-p", content_mode="drama")
     manager.create_project_metadata("media-p", "Media", "", "drama")
     manager.update_project("media-p", lambda p: p.__setitem__("grid_storyboard", True))
@@ -365,6 +430,109 @@ async def test_end_frame_grid_and_timeline_delete_contracts(tmp_path: Path, boun
         },
         "episode_1.json",
     )
+    gm = GridManager(project_path)
+    grid = GridGeneration.create(
+        episode=1,
+        script_file="episode_1.json",
+        scene_ids=["E1S01"],
+        grid_size="2x2",
+        rows=2,
+        cols=2,
+        prompt="grid prompt",
+        provider="doubao",
+        model="seedream",
+        video_aspect_ratio="9:16",
+    )
+    grid.status = "completed"
+    gm.save(grid)
+
+    return services, gm, grid
+
+
+@pytest.mark.parametrize("worker_completed", [False, True], ids=["queued", "completed"])
+async def test_regenerate_grid_cancelled_during_batch_read(
+    media_grid: tuple[Services, GridManager, GridGeneration], monkeypatch: pytest.MonkeyPatch, worker_completed: bool
+) -> None:
+    services, gm, grid = media_grid
+    queue = services.queue
+
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
+
+    async def cancel_batch_read(**_kwargs: Any) -> None:
+        if worker_completed:
+            task = await queue.claim_next_task("image")
+            assert task is not None
+            assert task["resource_id"] == grid.id
+
+            def finish(current: GridGeneration) -> None:
+                current.status = "completed"
+                current.provider = "new-provider"
+                current.model = "new-model"
+
+            await asyncio.to_thread(gm.update, grid.id, finish)
+            assert await queue.mark_task_succeeded(task["task_id"], {}) == 1
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(queue, "get_generation_batch", cancel_batch_read)
+    with pytest.raises(asyncio.CancelledError):
+        await invoke_declaration(
+            REGENERATE_GRID, {"grid_id": grid.id}, _scope(services.projects, "media-p"), _caller(), services
+        )
+
+    saved = gm.get(grid.id)
+    assert saved is not None
+    if worker_completed:
+        assert (saved.status, saved.provider, saved.model) == ("completed", "new-provider", "new-model")
+    else:
+        task = await queue.claim_next_task("image")
+        assert task is not None
+        assert task["resource_id"] == grid.id
+        assert saved.status == "pending"
+
+
+async def test_regenerate_grid_restores_prior_record_when_worker_offline(
+    media_grid: tuple[Services, GridManager, GridGeneration],
+) -> None:
+    services, gm, grid = media_grid
+    outcome = await invoke_declaration(
+        REGENERATE_GRID, {"grid_id": grid.id}, _scope(services.projects, "media-p"), _caller(), services
+    )
+    assert isinstance(outcome.value, GenerationBatchReadModel)
+    assert outcome.value.members
+    assert all(not member.task_id for member in outcome.value.members)
+    assert gm.get(grid.id) == grid
+
+
+async def test_regenerate_grid_cancelled_during_pending_write(
+    media_grid: tuple[Services, GridManager, GridGeneration], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services, gm, grid = media_grid
+    loop = asyncio.get_running_loop()
+    save = GridManager.save
+
+    def cancel_during_save(manager: GridManager, current: GridGeneration) -> None:
+        if current.status == "pending":
+            loop.call_soon_threadsafe(request.cancel)
+        save(manager, current)
+
+    monkeypatch.setattr(GridManager, "save", cancel_during_save)
+    request = asyncio.create_task(
+        invoke_declaration(
+            REGENERATE_GRID, {"grid_id": grid.id}, _scope(services.projects, "media-p"), _caller(), services
+        )
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await request
+    assert gm.get(grid.id) == grid
+    assert await services.queue.claim_next_task("image") is None
+
+
+async def test_end_frame_grid_and_timeline_delete_contracts(
+    media_grid: tuple[Services, GridManager, GridGeneration],
+) -> None:
+    services, gm, grid = media_grid
+    manager, queue = services.projects, services.queue
+    project_path = manager.get_project_path("media-p")
     (project_path / "storyboards").mkdir(parents=True, exist_ok=True)
     (project_path / "storyboards" / "scene_E1S01.png").write_bytes(_png_bytes())
     scope = _scope(manager, "media-p")
@@ -402,21 +570,6 @@ async def test_end_frame_grid_and_timeline_delete_contracts(tmp_path: Path, boun
     assert grid_cap.value is not None
     assert "max_cell_count" in grid_cap.value["grid"]
 
-    gm = GridManager(project_path)
-    grid = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["E1S01"],
-        grid_size="2x2",
-        rows=2,
-        cols=2,
-        prompt="grid prompt",
-        provider="doubao",
-        model="seedream",
-        video_aspect_ratio="9:16",
-    )
-    gm.save(grid)
-
     listed = await invoke_declaration(LIST_GRIDS, {"episode": 1}, scope, _caller(), services)
     assert listed.problem is None
     assert listed.value is not None
@@ -427,6 +580,22 @@ async def test_end_frame_grid_and_timeline_delete_contracts(tmp_path: Path, boun
     assert missing_grid.problem is not None
     assert missing_grid.problem.code == "grid_not_found"
 
+    failed_regen = await invoke_declaration(
+        REGENERATE_GRID,
+        {"grid_id": grid.id},
+        scope,
+        CallerContext(source="embedded", user_id=DEFAULT_USER_ID, batch_waiter=None),
+        services,
+    )
+    assert failed_regen.problem is not None
+    restored_grid = gm.get(grid.id)
+    assert restored_grid is not None
+    assert restored_grid.status == "completed"
+    assert restored_grid.provider == "doubao"
+    assert restored_grid.model == "seedream"
+
+    grid.status = "pending"
+    gm.save(grid)
     await queue.enqueue_task(
         project_name="media-p",
         task_type="grid",
@@ -486,16 +655,59 @@ async def test_end_frame_grid_and_timeline_delete_contracts(tmp_path: Path, boun
 
 
 def test_read_only_subagent_whitelist_stays_isolated() -> None:
-    write_or_control_tools = {
-        "patch_project",
-        "manage_episode",
-        "cancel_task",
-        "manage_end_frame",
-        "regenerate_grid",
-        "manage_timeline",
-    }
-    for agent_name, allowed in AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS.items():
-        bare_names = {tool.removeprefix("mcp__arcreel__") for tool in allowed}
-        assert bare_names.isdisjoint(write_or_control_tools), (
-            f"只读子智能体 {agent_name} 白名单不应包含写/控制工具: {bare_names & write_or_control_tools}"
-        )
+    from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
+
+    review_tools = {"inspect_images", "inspect_video_units"}
+    registered = set(ARCREEL_MCP_TOOL_IDS)
+    assert review_tools <= registered
+    for allowed in AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS.values():
+        names = {tool.removeprefix("mcp__arcreel__") for tool in allowed} - {"Read", "Glob", "Grep"}
+        assert names
+        assert names <= registered
+        assert names.isdisjoint(registered - review_tools)
+
+
+@pytest.mark.parametrize("filters", [{"episode": 2}, {"script": "episode_2.json"}])
+async def test_grid_id_respects_filters(media_grid, filters):
+    services, _, grid = media_grid
+    result = await invoke_declaration(
+        LIST_GRIDS, {"grid_id": grid.id, **filters}, _scope(services.projects, "media-p"), _caller(), services
+    )
+    assert result.value is not None
+    assert result.value.grids == []
+    assert result.value.total == 0
+
+
+@pytest.mark.parametrize("task_id", ["queued-task", ""], ids=["failed", "not_queued"])
+async def test_failed_grid_regeneration_reports_grid_identity(media_grid, task_id):
+    from unittest.mock import AsyncMock
+
+    from lib.generation.generation_queue_client import BatchTaskResult
+    from lib.generation.generation_result import GenerationAction, GenerationProblem, encode_generation_problem
+    from server.services.grid.grid_submission import grid_artifact_key
+
+    services, _, grid = media_grid
+    problem = GenerationProblem(code="provider_error", detail="请稍后重试", action=GenerationAction.RETRY)
+    raw_error = encode_generation_problem(problem) if task_id else "RAW_ENQUEUE_ERROR"
+    failure = BatchTaskResult(grid.id, task_id, "failed", error=raw_error, enqueue_problem=None if task_id else problem)
+    waiter = AsyncMock(return_value=([], [failure]))
+    result = await invoke_declaration(
+        REGENERATE_GRID,
+        {"grid_id": grid.id},
+        _scope(services.projects, "media-p"),
+        CallerContext(user_id=DEFAULT_USER_ID, source="embedded", batch_waiter=waiter),
+        services,
+    )
+    waiter.assert_awaited_once()
+    assert isinstance(result.value, dict)
+    items = result.value["generation_result"].items
+    key = grid_artifact_key(grid.episode, grid.id)
+    assert [(item.unit_id, item.artifact_key, item.artifact_path) for item in items] == [
+        (scene_id, key.encode(), f"grids/{grid.id}.png") for scene_id in grid.scene_ids
+    ]
+    for item in items:
+        assert item.task_state == ("failed" if task_id else "not_queued")
+        assert item.problem == problem
+    assert problem.detail in result.value["summary"]
+    assert raw_error not in result.value["summary"]
+    assert problem.code not in result.value["summary"]

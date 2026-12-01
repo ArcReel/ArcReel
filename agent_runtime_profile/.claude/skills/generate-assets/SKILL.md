@@ -35,7 +35,7 @@ description: 为项目的角色、场景、道具、商品及角色衍生生成�
 | 查看与回滚历史版本 | `mcp__arcreel__list_resource_versions`、`mcp__arcreel__restore_resource_version`（支持 `character` / `scene` / `prop` / `product` / `character_derivative`） |
 | 本地全局资产库跨项目复用 | `mcp__arcreel__list_global_assets`、`mcp__arcreel__apply_global_assets`（`skip` / `overwrite` / `rename`）、`mcp__arcreel__save_asset_to_global_library` |
 
-**本地全局资产库与供应商素材库严格隔离**：`list_global_assets` / `apply_global_assets` / `save_asset_to_global_library` 仅做本地跨项目复用，绝不触发任何供应商素材库上传。需要操作第三方供应商素材库时，按[项目数据与运营操作](../video-workflow/references/project-operations.md#供应商素材库)走独立工具并须用户明确要求上传。
+**本地全局资产库与供应商素材库严格隔离**：`list_global_assets` / `apply_global_assets` / `save_asset_to_global_library` 仅做本地跨项目复用，绝不触发任何供应商素材库上传。需要操作第三方供应商素材库时，按[项目数据与运营操作](../video-workflow/references/project-operations.md#供应商素材库第三方远端托管须用户明确授权)走独立工具并须用户明确要求上传。
 
 生成结果按 `requested / succeeded / failed / blocked / skipped` 逐 ID 返回（如 `character/张三`、`character/张三/战损`），按每项 `problem.code` 与 `problem.action` 处理，详见[生成结果契约](../video-workflow/references/generation-results.md)。
 

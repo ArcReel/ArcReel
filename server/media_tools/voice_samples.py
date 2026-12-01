@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import NoAvailableProviderError
 from lib.generation.asset_admission import AssetResourceBusy, AssetTarget, idle_asset_write
+from lib.generation.generation_queue import ActiveTaskRequestConflict
 from lib.generation.generation_queue_client import TaskSpec
 from lib.i18n import _ as i18n_message
 from lib.infra.async_thread import run_sync_transaction
@@ -162,6 +163,13 @@ async def generate_character_voice_sample(
             source="agent",
             user_id=caller.user_id,
             provider_id=provider_id,
+        )
+    except ActiveTaskRequestConflict as exc:
+        return tool_problem(
+            f"角色「{char_name}」已有不同音色或台词的声音样例任务（{exc.existing_task_id}）在途，请等待其完成或取消后再试",
+            code="active_task_request_conflict",
+            action="wait_for_task",
+            params={"character_name": char_name, "existing_task_id": exc.existing_task_id},
         )
     except Exception as exc:
         return tool_error("generate_character_voice_sample", exc)

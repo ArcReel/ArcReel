@@ -11,7 +11,6 @@ from pydantic.json_schema import SkipJsonSchema
 from lib.generation.asset_admission import AssetResourceBusy
 from lib.i18n import _ as i18n_message
 from lib.infra.api_errors import NotFoundError
-from lib.project.asset_derivatives import resolve_derivative_target
 from lib.project.asset_rename import (
     AssetRenameConflictError,
     AssetRenameFileCollisionError,
@@ -122,14 +121,14 @@ async def delete_asset(
     try:
         if value.derivative_name is not None:
             if value.dry_run:
-
-                def _preview_derivative() -> tuple[str, str]:
-                    project = services.projects.load_project(scope.project_name)
-                    target = resolve_derivative_target(project, value.name, value.derivative_name or "")
-                    return target.owner_key, target.derivative_key
-
                 try:
-                    owner_key, derivative_key = await asyncio.to_thread(_preview_derivative)
+                    preview = await asyncio.to_thread(
+                        services.projects.preview_asset_derivative_deletion,
+                        scope.project_name,
+                        "character",
+                        value.name,
+                        value.derivative_name,
+                    )
                 except (KeyError, NotFoundError):
                     return tool_problem(
                         f"角色衍生「{value.name}/{value.derivative_name}」不存在；请先调用 list_character_derivatives 核对名称",
@@ -137,6 +136,7 @@ async def delete_asset(
                         action="list_character_derivatives",
                         params={"character_name": value.name, "derivative_name": value.derivative_name},
                     )
+                owner_key, derivative_key = preview.name.split("/", 1)
                 return ToolOutcome(
                     value=DeleteAssetResult(
                         asset_type="character",
@@ -144,6 +144,11 @@ async def delete_asset(
                         derivative_name=derivative_key,
                         dry_run=True,
                         moved_to_trash=False,
+                        references=preview.references,
+                        episodes=[
+                            DeleteAssetEpisodeRef(episode=item.episode, references=item.references)
+                            for item in preview.episodes
+                        ],
                     )
                 )
 
@@ -312,7 +317,7 @@ async def rename_character_derivative(
 ) -> ToolOutcome[RenameCharacterDerivativeResult]:
     value = request.value
     try:
-        await rename_character_derivative_service(
+        character_name, old_name, new_name = await rename_character_derivative_service(
             services.projects,
             scope.project_name,
             value.character_name,
@@ -364,9 +369,9 @@ async def rename_character_derivative(
 
     return ToolOutcome(
         value=RenameCharacterDerivativeResult(
-            character_name=value.character_name,
-            old_name=value.old_name,
-            new_name=value.new_name,
+            character_name=character_name,
+            old_name=old_name,
+            new_name=new_name,
         )
     )
 

@@ -15,7 +15,7 @@ mcp__arcreel__get_workflow_plan({
 
 两个字段仅对本次查询生效，服务端不持久化；重查时必须原样带上仍然有效的选择。旁白交付方式由服务端从项目设置读取，不在查询入参中传递。
 
-调用时机：进入工作流、用户询问进度或要求继续、以及**每次工具或子智能体完成后**。不得用本地目录探测或对话记忆覆盖服务端计划结论。
+调用时机：进入工作流、用户询问进度或要求继续、以及**每次推进或变更状态的工具或子智能体完成后（不含 `get_workflow_plan` 查询本身）**。不得用本地目录探测或对话记忆覆盖服务端计划结论。
 
 ## 点名操作与推进下一步
 
@@ -41,7 +41,7 @@ mcp__arcreel__get_workflow_plan({
 | `next_action` | 建议下一步（`type`、`args`、`requested_ids`）；`requested_ids` 为 `[]` 时省略工具 ID 参数，绝不原样传空数组 |
 | `next_alternatives[]` | 分岔备选动作 |
 
-`blockers` 非空时说明阻断原因并暂停制作（仅计划指定的 `retry_project_migration` 可继续）。`next_action.type == "none"` 且 `edit` 步骤为 `completed` 表示查询范围内每集均至少有一条剪辑时间线，工作流已完成；其余无阻断的 `none` 情况如实报告 `status.issues` 与 `status.content`。
+`blockers` 非空时说明阻断原因并暂停制作（升级失败时可按「数据升级失败：修复后重试」先用受控修复通道工具修好违约项，再调用 `retry_project_migration`）。`next_action.type == "none"` 且 `edit` 步骤为 `completed` 表示查询范围内每集均至少有一条剪辑时间线，工作流已完成；其余无阻断的 `none` 情况如实报告 `status.issues` 与 `status.content`。
 
 ## 数据升级失败：修复后重试
 

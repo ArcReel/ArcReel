@@ -34,7 +34,7 @@ class ListGlobalAssetsRequest(BaseModel):
     )
     query: str | SkipJsonSchema[None] = Field(
         default=None,
-        description="可选搜索关键词（匹配名称或描述）",
+        description="可选搜索关键词（按资产名称匹配）",
     )
     limit: StrictInt = Field(default=50, ge=1, le=200, description="单页最大条数（1-200，默认 50）")
     offset: StrictInt = Field(default=0, ge=0, description="分页偏移量（默认 0）")

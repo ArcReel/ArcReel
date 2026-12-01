@@ -17,12 +17,14 @@ from lib.project.asset_derivatives import (
     derivative_artifact_key,
     derivative_table,
     ensure_derivative_table,
+    find_derivative_name,
 )
 from lib.project.asset_merge import AssetMergeReport
-from lib.project.asset_rename import AssetRenameReport
+from lib.project.asset_rename import AssetRenameNotFoundError, AssetRenameReport
 from lib.project.asset_types import (
     ASSET_SPECS,
     asset_name_comparison_key,
+    find_project_asset_name,
     resolve_asset_key,
     resolve_asset_type,
     validate_asset_name,
@@ -157,16 +159,26 @@ async def rename_character_derivative_service(
     *,
     change_source: ProjectChangeSource = "worker",
     session_factory: AsyncSessionFactory | None = None,
-) -> dict[str, Any]:
+) -> tuple[str, str, str]:
     validated_new = validate_asset_name(new_name)
-    target = AssetTarget("character", character_name, "derivative_image", old_name)
+    project = await asyncio.to_thread(manager.load_project, project_name)
+    characters = project.get("characters") or {}
+    match = find_project_asset_name({"characters": characters}, character_name)
+    if match is None:
+        raise KeyError(character_name)
+    old_key = find_derivative_name(derivative_table(characters[match.name]), asset_name_comparison_key(old_name))
+    if old_key is None:
+        raise AssetRenameNotFoundError(old_name)
+    owner = match.name
+    target = AssetTarget("character", owner, "derivative_image", old_key)
 
-    def _sync() -> dict[str, Any]:
+    def _sync() -> None:
         with project_change_source(change_source):
-            return manager.rename_asset_derivative("character", project_name, character_name, old_name, validated_new)
+            manager.rename_asset_derivative("character", project_name, owner, old_key, validated_new)
 
     async with idle_asset_write(project_name, target, session_factory=session_factory):
-        return await run_sync_transaction(_sync)
+        await run_sync_transaction(_sync)
+    return owner, old_key, validated_new
 
 
 async def delete_character_derivative_service(

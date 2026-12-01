@@ -74,7 +74,7 @@ def _scope(pm: ProjectManager, name: str) -> ProjectScope:
 
 
 def _caller() -> CallerContext:
-    return CallerContext(source="agent", user_id=DEFAULT_USER_ID)
+    return CallerContext(source="mcp", user_id=DEFAULT_USER_ID)
 
 
 def _make_services(pm: ProjectManager) -> Services:
@@ -311,7 +311,7 @@ async def test_resource_versions_list_and_restore_all_eight_non_video_types(tmp_
         cols=2,
         cell_count=4,
         frame_chain=[],
-        status="completed",
+        status="generating",
         prompt="grid-v2",
         provider="openai",
         model="gpt-image-1",
@@ -325,11 +325,29 @@ async def test_resource_versions_list_and_restore_all_eight_non_video_types(tmp_
     grid_file.write_bytes(v2_bytes)
     vm.add_version("grids", grid_id, "grid-v2", source_file=grid_file)
 
+    grid_caller = CallerContext(source="mcp", user_id="grid-owner")
+    task = await services.queue.enqueue_task(
+        project_name=scope.project_name,
+        task_type="grid",
+        media_type="image",
+        resource_id=grid_id,
+        script_file=grid.script_file,
+        payload={},
+        user_id=grid_caller.user_id,
+    )
+    restore_grid = {"resource_type": "grid", "resource_id": grid_id, "version": 1}
+    busy = await invoke_declaration(RESTORE_RESOURCE_VERSION, restore_grid, scope, grid_caller, services)
+    assert busy.problem is not None
+    assert busy.problem.code == "grid_generation_in_progress"
+    assert grid_file.read_bytes() == v2_bytes
+    assert vm.get_versions("grids", grid_id)["current_version"] == 2
+
+    await services.queue.cancel_task(task["task_id"])
     grid_restored = await invoke_declaration(
         RESTORE_RESOURCE_VERSION,
-        {"resource_type": "grid", "resource_id": grid_id, "version": 1},
+        restore_grid,
         scope,
-        caller,
+        grid_caller,
         services,
     )
     assert grid_restored.problem is None, f"restore grid failed: {grid_restored.problem}"
@@ -437,19 +455,36 @@ async def test_asset_and_character_derivative_list_rename_and_trash_delete(tmp_p
 
     renamed = await invoke_declaration(
         RENAME_CHARACTER_DERIVATIVE,
-        {"character_name": "林墨", "old_name": "战损版", "new_name": "雨夜战损"},
+        {"character_name": " 林墨 ", "old_name": " 战损版 ", "new_name": " 雨夜战损 "},
         scope,
         caller,
         services,
     )
     assert renamed.problem is None, f"rename derivative failed: {renamed.problem}"
     assert renamed.value is not None
+    assert renamed.value.character_name == "林墨"
+    assert renamed.value.old_name == "战损版"
     assert renamed.value.new_name == "雨夜战损"
     project_after_rename = pm.load_project("demo")
     assert "雨夜战损" in project_after_rename["characters"]["林墨"]["derivatives"]
     assert "战损版" not in project_after_rename["characters"]["林墨"]["derivatives"]
     script_after_rename = pm.load_script_readonly("demo", "episode_1.json")
     assert "林墨/雨夜战损" in script_after_rename["segments"][0]["characters_in_segment"]
+
+    dry_deriv = await invoke_declaration(
+        DELETE_ASSET,
+        {"asset_type": "character", "name": "林墨", "derivative_name": "雨夜战损", "dry_run": True},
+        scope,
+        caller,
+        services,
+    )
+    assert dry_deriv.problem is None, f"dry-run delete derivative failed: {dry_deriv.problem}"
+    assert dry_deriv.value is not None
+    assert dry_deriv.value.dry_run is True
+    assert dry_deriv.value.moved_to_trash is False
+    assert (dry_deriv.value.references or 0) >= 1
+    assert [ep.episode for ep in dry_deriv.value.episodes] == [1]
+    assert "雨夜战损" in pm.load_project("demo")["characters"]["林墨"]["derivatives"]
 
     del_deriv = await invoke_declaration(
         DELETE_ASSET,
@@ -499,7 +534,34 @@ async def test_asset_and_character_derivative_list_rename_and_trash_delete(tmp_p
     trash = await invoke_declaration(LIST_TRASH_RECORDS, {}, scope, caller, services)
     assert trash.problem is None
     assert trash.value is not None
-    assert len(trash.value["records"]) >= 1
+    files_by_object = {
+        (obj["kind"], obj["asset_type"], obj.get("owner"), obj["name"]): record["files"]
+        for record in trash.value["records"]
+        for obj in [record["object"]]
+    }
+    assert (
+        derivative_sheet_relative_path("林墨", "雨夜战损")
+        in files_by_object[("asset_derivative", "character", "林墨", "雨夜战损")]
+    )
+    assert "props/玄铁剑.png" in files_by_object[("asset", "prop", None, "玄铁剑")]
+
+
+async def test_rename_derivative_resolves_case_variants(tmp_path):
+    pm = ProjectManager(tmp_path / "data")
+    _seed_project(pm)
+    project = pm.load_project("demo")
+    project["characters"]["Alice"] = {"derivatives": {"Rain": {"description": "rain"}}}
+    pm.save_project("demo", project)
+    result = await invoke_declaration(
+        RENAME_CHARACTER_DERIVATIVE,
+        {"character_name": "alice", "old_name": "rain", "new_name": " Snow "},
+        _scope(pm, "demo"),
+        _caller(),
+        _make_services(pm),
+    )
+    assert result.value is not None
+    assert (result.value.character_name, result.value.old_name, result.value.new_name) == ("Alice", "Rain", "Snow")
+    assert set(pm.load_project("demo")["characters"]["Alice"]["derivatives"]) == {"Snow"}
 
 
 @pytest.mark.asyncio
@@ -520,6 +582,16 @@ async def test_local_global_asset_library_roundtrip_never_triggers_provider_uplo
     project["characters"]["林墨"]["character_sheet"] = "characters/林墨.png"
     project["characters"]["林墨"]["reference_audio"] = "characters/refs_audio/林墨.wav"
     pm.save_project("source-proj", project)
+
+    invalid = await invoke_declaration(
+        SAVE_ASSET_TO_GLOBAL_LIBRARY,
+        {"asset_type": "character", "name": "林墨", "override_name": ""},
+        _scope(pm, "source-proj"),
+        caller,
+        services,
+    )
+    assert invalid.problem is not None
+    assert invalid.problem.code == "asset_invalid_name"
 
     saved = await invoke_declaration(
         SAVE_ASSET_TO_GLOBAL_LIBRARY,
@@ -586,6 +658,128 @@ async def test_local_global_asset_library_roundtrip_never_triggers_provider_uplo
     assert link_count_after == 0
     assert task_count_after == 0
 
+    from server.services.project.global_asset_library import _copy_into_global_pool
+
+    written: list[str] = []
+    copied_rel = await _copy_into_global_pool(pm, audio_path, "character", ".wav", written=written)
+    assert written == [copied_rel]
+    assert (pm.data_root / copied_rel).is_file()
+    (pm.data_root / copied_rel).unlink()
+
+    failed_written: list[str] = []
+    with pytest.raises(FileNotFoundError):
+        await _copy_into_global_pool(pm, src_dir / "missing.wav", "character", ".wav", written=failed_written)
+    assert len(failed_written) == 1
+
+
+@pytest.fixture
+def library_projects(tmp_path):
+    pm = ProjectManager(tmp_path / "data")
+    relative = derivative_sheet_relative_path("林墨", "战损版")
+    for name, color in [("source", (30, 40, 50)), ("target", (80, 100, 120))]:
+        directory = _seed_project(pm, name)
+        path = directory / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(_png_bytes(color))
+        project = pm.load_project(name)
+        project["characters"]["林墨"]["derivatives"]["战损版"]["character_sheet"] = relative
+        pm.save_project(name, project)
+    return pm
+
+
+async def _save_character(pm, project, *, overwrite=False):
+    from server.services.project.global_asset_library import save_project_asset_to_global_library_service
+
+    result = await save_project_asset_to_global_library_service(
+        pm,
+        async_session_factory,
+        project_name=project,
+        resource_type="character",
+        resource_id="林墨",
+        overwrite=overwrite,
+    )
+    return result["asset"]
+
+
+async def test_missing_library_derivative_preserves_project_image(library_projects):
+    pm = library_projects
+    asset = await _save_character(pm, "source")
+    (pm.data_root / asset["derivatives"][0]["image_path"]).unlink()
+    target = pm.get_project_path("target")
+    relative = derivative_sheet_relative_path("林墨", "战损版")
+    before = (target / relative).read_bytes()
+    applied = await invoke_declaration(
+        APPLY_GLOBAL_ASSETS,
+        {"asset_ids": [asset["id"]], "conflict_policy": "overwrite"},
+        _scope(pm, "target"),
+        _caller(),
+        _make_services(pm),
+    )
+    assert applied.value is not None
+    assert applied.value["failed"] == [{"id": asset["id"], "reason": "image_missing"}]
+    assert applied.value["succeeded"] == []
+    derivative = pm.load_project("target")["characters"]["林墨"]["derivatives"]["战损版"]
+    assert derivative["character_sheet"] == relative
+    assert (target / relative).read_bytes() == before
+
+
+async def test_library_overwrite_cleans_old_image_on_response_failure(library_projects, monkeypatch):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from lib.db.repositories.asset_repo import AssetRepository
+
+    pm = library_projects
+    asset = await _save_character(pm, "source")
+    old_file = pm.data_root / asset["derivatives"][0]["image_path"]
+    assert old_file.is_file()
+
+    async def failed_refresh(*args, **kwargs):
+        raise RuntimeError("refresh failed")
+
+    monkeypatch.setattr(AsyncSession, "refresh", failed_refresh)
+    with pytest.raises(RuntimeError, match="refresh failed"):
+        await _save_character(pm, "target", overwrite=True)
+    async with async_session_factory() as session:
+        (current,) = await AssetRepository(session).list_derivatives(asset["id"])
+    assert not old_file.exists()
+    assert current.image_path
+    assert (pm.data_root / current.image_path).read_bytes() == _png_bytes((80, 100, 120))
+
+
+async def test_concurrent_library_create_and_overwrite_locks_actual_entry(library_projects, monkeypatch):
+    import asyncio
+
+    from lib.db.repositories.asset_repo import AssetRepository
+    from lib.material.global_library import library_entry_lock
+
+    pm = library_projects
+    read_empty, created = asyncio.Event(), asyncio.Event()
+    lookup = AssetRepository.get_by_type_name
+    update = AssetRepository.update
+
+    async def pause_first_lookup(repo, asset_type, name):
+        row = await lookup(repo, asset_type, name)
+        if row is None and not read_empty.is_set():
+            read_empty.set()
+            await created.wait()
+        return row
+
+    async def update_under_lock(repo, asset_id, **fields):
+        assert library_entry_lock(asset_id).locked()
+        return await update(repo, asset_id, **fields)
+
+    monkeypatch.setattr(AssetRepository, "get_by_type_name", pause_first_lookup)
+    monkeypatch.setattr(AssetRepository, "update", update_under_lock)
+    async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+        overwrite = group.create_task(_save_character(pm, "target", overwrite=True))
+        await read_empty.wait()
+        first = await _save_character(pm, "source")
+        created.set()
+    saved = overwrite.result()
+    assert saved["id"] == first["id"]
+    assert not (pm.data_root / first["derivatives"][0]["image_path"]).exists()
+    assert (pm.data_root / saved["derivatives"][0]["image_path"]).read_bytes() == _png_bytes((80, 100, 120))
+
 
 @pytest.mark.asyncio
 async def test_audio_capabilities_and_two_step_character_voice_sample(tmp_path: Path) -> None:
@@ -633,6 +827,9 @@ async def test_audio_capabilities_and_two_step_character_voice_sample(tmp_path: 
 
     project = pm.load_project("voice-proj")
     project["audio_backend"] = f"{audio_provider_id}/tts-1"
+    project["narration_delivery"] = "use_tts"
+    project["narration_voice"] = "alloy"
+    project["narration_speed"] = 1.25
     pm.save_project("voice-proj", project)
 
     configured = await invoke_declaration(
@@ -648,6 +845,9 @@ async def test_audio_capabilities_and_two_step_character_voice_sample(tmp_path: 
     assert audio_caps["configured"] is True, f"audio_caps={audio_caps}"
     assert audio_caps["model"] == "tts-1"
     assert "text_to_speech" in audio_caps["capabilities"]
+    assert audio_caps["narration_delivery"] == "use_tts"
+    assert audio_caps["narration_voice"] == "alloy"
+    assert audio_caps["narration_speed"] == 1.25
 
     gen = await invoke_declaration(
         GENERATE_CHARACTER_VOICE_SAMPLE,
@@ -662,6 +862,29 @@ async def test_audio_capabilities_and_two_step_character_voice_sample(tmp_path: 
     assert gen.value.confirmed is False
     assert not pm.load_project("voice-proj")["characters"]["林墨"].get("reference_audio")
     assert not (project_dir / "characters" / "refs_audio" / "林墨.wav").exists()
+
+    same_dedup = await invoke_declaration(
+        GENERATE_CHARACTER_VOICE_SAMPLE,
+        {"character_name": "林墨", "voice": "alloy", "text": "山雨欲来风满楼。"},
+        scope,
+        caller,
+        services,
+    )
+    assert same_dedup.problem is None
+    assert same_dedup.value is not None
+    assert same_dedup.value.task_id == task_id
+    assert same_dedup.value.deduped is True
+
+    different_candidate = await invoke_declaration(
+        GENERATE_CHARACTER_VOICE_SAMPLE,
+        {"character_name": "林墨", "voice": "nova", "text": "另一段试听台词。"},
+        scope,
+        caller,
+        services,
+    )
+    assert different_candidate.problem is not None
+    assert different_candidate.problem.code == "active_task_request_conflict"
+    assert different_candidate.problem.params["existing_task_id"] == task_id
 
     not_ready = await invoke_declaration(
         CONFIRM_CHARACTER_VOICE_SAMPLE,

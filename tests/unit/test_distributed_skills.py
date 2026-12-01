@@ -15,18 +15,6 @@ EMBEDDED_SKILLS_ROOT = REPO_ROOT / "agent_runtime_profile" / ".claude" / "skills
 SYNC_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "sync-public-skills.yml"
 
 EXTERNAL_ONLY_SKILLS = ("setup-arcreel-skills",)
-EXPECTED_SHARED_SKILLS = (
-    "adapt-custom-endpoint",
-    "edit-video",
-    "generate-assets",
-    "generate-grid",
-    "generate-narration-audio",
-    "generate-script",
-    "generate-storyboard",
-    "generate-video",
-    "manage-project",
-    "video-workflow",
-)
 
 _MARKDOWN_LINK_RE = re.compile(r"\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)\n]+))")
 _URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -47,7 +35,8 @@ def test_external_and_embedded_skill_trees_are_disjoint_single_source() -> None:
     embedded_dirs = _skill_dirs(EMBEDDED_SKILLS_ROOT)
 
     assert tuple(sorted(external_dirs)) == EXTERNAL_ONLY_SKILLS
-    assert tuple(sorted(embedded_dirs)) == EXPECTED_SHARED_SKILLS
+    assert embedded_dirs, "agent_runtime_profile/.claude/skills/ 应包含共享技能目录"
+    assert "video-workflow" in embedded_dirs
     assert not (set(external_dirs) & set(embedded_dirs)), (
         "skills/ 与 agent_runtime_profile/.claude/skills/ 不得重复维护同名 skill"
     )

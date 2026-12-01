@@ -11,6 +11,26 @@ pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class TestProjectsRouter:
+    @pytest.mark.parametrize("field", ["default_duration", "episode_target_duration", "target_duration"])
+    @pytest.mark.parametrize("value", [True, False, 120.0])
+    def test_patch_rejects_non_integer_durations(self, tmp_path, monkeypatch, field, value):
+        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
+        with client:
+            response = client.patch("/api/v1/projects/ready", json={field: value})
+            assert response.status_code == 422
+            (error,) = response.json()["detail"]
+            assert error["loc"] == ["body", field]
+            assert "duration must be an integer" in error["msg"]
+
+    def test_patch_rejects_boolean_narration_speed(self, tmp_path, monkeypatch):
+        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
+        with client:
+            response = client.patch("/api/v1/projects/ready", json={"narration_speed": True})
+            assert response.status_code == 422
+            (error,) = response.json()["detail"]
+            assert error["loc"] == ["body", "narration_speed"]
+            assert "must be a number" in error["msg"]
+
     def test_update_project_with_style_template_id_expands_and_clears_image(self, tmp_path, monkeypatch):
         """PATCH style_template_id：写入 id + 展开 prompt 到 style，并清掉 style_image/description。"""
         fake_pm = _FakePM(tmp_path)
