@@ -1,4 +1,6 @@
 
+import type { ReasoningEffort } from "./system";
+
 export type SessionStatus = "idle" | "running" | "completed" | "error" | "interrupted";
 
 export interface SessionMeta {
@@ -6,8 +8,62 @@ export interface SessionMeta {
   project_name: string;
   title: string;
   status: SessionStatus;
+  credential_id?: number | null;
+  model?: string | null;
+  reasoning_effort?: ReasoningEffort | null;
+  credential_missing?: boolean;
+  reasoning_efforts_known?: boolean;
+  allowed_reasoning_efforts?: ReasoningEffort[];
+  hide_reasoning_effort?: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface AgentSessionConfig {
+  credential_id: number | null;
+  model: string | null;
+  reasoning_effort: ReasoningEffort | null;
+  credential_missing: boolean;
+  reasoning_efforts_known: boolean;
+  allowed_reasoning_efforts: ReasoningEffort[];
+  hide_reasoning_effort: boolean;
+}
+
+export interface AgentSessionConfigPatch {
+  credential_id?: number | null;
+  model?: string | null;
+  reasoning_effort?: ReasoningEffort | null;
+}
+
+export interface AgentSessionConfigSwitchResponse {
+  session: SessionMeta;
+  switch_mode: "hot" | "reconnect" | "noop";
+  reasoning_efforts_known: boolean;
+  allowed_reasoning_efforts: ReasoningEffort[];
+  hide_reasoning_effort: boolean;
+  reasoning_effort_reset: boolean;
+  reasoning_effort_reset_from: ReasoningEffort | null;
+}
+
+export interface AgentSessionDefaultsResponse {
+  credential_id: number | null;
+  model: string | null;
+  reasoning_effort: ReasoningEffort | null;
+  reasoning_efforts_known: boolean;
+  allowed_reasoning_efforts: ReasoningEffort[];
+  hide_reasoning_effort: boolean;
+  reasoning_effort_reset?: boolean;
+  reasoning_effort_reset_from?: ReasoningEffort | null;
+}
+
+export interface AgentModelCapabilitiesResponse {
+  credential_id: number | null;
+  model: string | null;
+  effective_model: string | null;
+  entry_display_name: string | null;
+  reasoning_efforts_known: boolean;
+  allowed_reasoning_efforts: ReasoningEffort[];
+  hide_reasoning_effort: boolean;
 }
 
 export interface ImagePayload {

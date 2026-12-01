@@ -6,9 +6,18 @@ Wraps SessionRepository with a convenience class.
 
 from __future__ import annotations
 
+from typing import cast
+
+from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort
 from lib.db import safe_session_factory
 from lib.db.repositories.session_repo import SessionRepository
 from server.agent_runtime.models import SessionMeta, SessionStatus
+
+
+def _parse_reasoning_effort(raw: object) -> ReasoningEffort | None:
+    if isinstance(raw, str) and raw in REASONING_EFFORTS:
+        return cast(ReasoningEffort, raw)
+    return None
 
 
 def _dict_to_session(d: dict) -> SessionMeta:
@@ -21,6 +30,9 @@ def _dict_to_session(d: dict) -> SessionMeta:
         superseded_by=d.get("superseded_by"),
         fork_parent_session_id=d.get("fork_parent_session_id"),
         fork_anchor_uuid=d.get("fork_anchor_uuid"),
+        credential_id=d.get("credential_id"),
+        model=d.get("model"),
+        reasoning_effort=_parse_reasoning_effort(d.get("reasoning_effort")),
         created_at=d["created_at"],
         updated_at=d["updated_at"],
     )
@@ -39,6 +51,9 @@ class SessionMetaStore:
         *,
         fork_parent_session_id: str | None = None,
         fork_anchor_uuid: str | None = None,
+        credential_id: int | None = None,
+        model: str | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> SessionMeta:
 
         async with self._session_factory() as session:
@@ -48,6 +63,9 @@ class SessionMetaStore:
                 sdk_session_id=sdk_session_id,
                 fork_parent_session_id=fork_parent_session_id,
                 fork_anchor_uuid=fork_anchor_uuid,
+                credential_id=credential_id,
+                model=model,
+                reasoning_effort=reasoning_effort,
             )
         return _dict_to_session(d)
 
@@ -83,6 +101,26 @@ class SessionMetaStore:
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             return await repo.update_status(session_id, status)
+
+    async def update_config(
+        self,
+        session_id: str,
+        *,
+        credential_id: int | None,
+        model: str | None,
+        reasoning_effort: ReasoningEffort | None,
+        only_if_uninitialized: bool = False,
+    ) -> bool:
+
+        async with self._session_factory() as session:
+            repo = SessionRepository(session)
+            return await repo.update_config(
+                session_id,
+                credential_id=credential_id,
+                model=model,
+                reasoning_effort=reasoning_effort,
+                only_if_uninitialized=only_if_uninitialized,
+            )
 
     async def mark_superseded(self, session_id: str, superseded_by: str) -> bool:
 

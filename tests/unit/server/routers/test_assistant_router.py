@@ -2,8 +2,18 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from lib.agent.session_config import (
+    InvalidAgentReasoningEffortError,
+    MissingAgentCredentialError,
+    UnsupportedAgentReasoningEffortError,
+)
 from server.agent_runtime.service import SessionSupersededError
-from server.agent_runtime.session_manager import SessionCapacityError, UnrecordedMessageError
+from server.agent_runtime.session_manager import (
+    SessionBusyError,
+    SessionCapacityError,
+    SessionConfigSwitchError,
+    UnrecordedMessageError,
+)
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.i18n import get_translator
@@ -24,7 +34,18 @@ class _FakeService:
             "bad": make_session_meta(id="bad", project_name=PROJECT),
         }
 
-    async def send_or_create(self, project_name, content, session_id=None, images=None, locale=None, client_key=None):
+    async def send_or_create(
+        self,
+        project_name,
+        content,
+        session_id=None,
+        images=None,
+        locale=None,
+        client_key=None,
+        credential_id=None,
+        model=None,
+        reasoning_effort=None,
+    ):
         if project_name == "missing":
             raise FileNotFoundError(project_name)
         if project_name == "at-capacity":
@@ -33,10 +54,50 @@ class _FakeService:
             raise SessionSupersededError(session_id)
         if session_id == "unrecorded":
             raise UnrecordedMessageError(session_id)
+        if session_id == "missing-cred":
+            raise MissingAgentCredentialError(99)
         if not content.strip() and not images:
             raise ValueError("空消息")
         returned_id = session_id or "sdk-new-session"
         return {"status": "accepted", "session_id": returned_id}
+
+    async def update_session_config(
+        self,
+        project_name,
+        session_id,
+        *,
+        credential_id_provided=False,
+        credential_id=None,
+        model_provided=False,
+        model=None,
+        reasoning_effort_provided=False,
+        reasoning_effort=None,
+        locale=None,
+    ):
+        if project_name != PROJECT or session_id not in self.sessions:
+            raise FileNotFoundError(session_id)
+        if session_id == "busy":
+            raise SessionBusyError(session_id)
+        if credential_id == 999:
+            raise MissingAgentCredentialError(999)
+        if reasoning_effort == "ultra":
+            raise InvalidAgentReasoningEffortError("ultra")
+        if reasoning_effort == "max":
+            raise UnsupportedAgentReasoningEffortError(effort="max", model="known-model", allowed=("low", "medium"))
+        if model == "boom":
+            raise SessionConfigSwitchError("switch failed: sk-secret")
+        return {
+            "session": make_session_meta(
+                id=session_id,
+                project_name=PROJECT,
+                credential_id=credential_id or 1,
+                model=model or "claude-sonnet-4-6",
+                reasoning_effort=reasoning_effort,
+            ),
+            "switch_mode": "hot",
+            "reasoning_effort_reset": False,
+            "previous_reasoning_effort": None,
+        }
 
     async def list_sessions(self, **kwargs):
         return [make_session_meta(id="session-1", project_name=kwargs.get("project_name") or "demo")]
@@ -229,3 +290,40 @@ class TestAssistantRouter:
                 json={"answers": {"Q": "A"}},
             )
             assert answer_wrong.status_code == 404
+
+            patch_wrong = client.patch(
+                "/api/v1/projects/other/assistant/sessions/session-1/config",
+                json={"model": "m1"},
+            )
+            assert patch_wrong.status_code == 404
+
+    def test_patch_session_config_and_error_mapping(self, monkeypatch):
+        with _client(monkeypatch) as client:
+            ok = client.patch(
+                f"{PREFIX}/sessions/session-1/config",
+                json={"credential_id": 2, "model": "claude-opus-4-6", "reasoning_effort": "high"},
+            )
+            assert ok.status_code == 200
+            body = ok.json()
+            assert body["switch_mode"] == "hot"
+            assert body["session"]["model"] == "claude-opus-4-6"
+            assert body["session"]["reasoning_effort"] == "high"
+
+            busy_fake = _FakeService()
+            busy_fake.sessions["busy"] = make_session_meta(id="busy", project_name=PROJECT)
+            monkeypatch.setattr(assistant, "get_assistant_service", lambda: busy_fake)
+
+            assert client.patch(f"{PREFIX}/sessions/busy/config", json={"model": "m1"}).status_code == 409
+            assert client.patch(f"{PREFIX}/sessions/session-1/config", json={"credential_id": 999}).status_code == 404
+            assert (
+                client.patch(f"{PREFIX}/sessions/session-1/config", json={"reasoning_effort": "ultra"}).status_code
+                == 422
+            )
+            assert (
+                client.patch(f"{PREFIX}/sessions/session-1/config", json={"reasoning_effort": "max"}).status_code == 422
+            )
+            assert client.patch(f"{PREFIX}/sessions/session-1/config", json={"model": "boom"}).status_code == 502
+            assert (
+                client.post(f"{PREFIX}/sessions/send", json={"content": "hi", "session_id": "missing-cred"}).status_code
+                == 409
+            )

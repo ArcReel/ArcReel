@@ -14,7 +14,18 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from lib import PROJECT_ROOT
-from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError
+from lib.agent.session_config import (
+    InvalidAgentReasoningEffortError,
+    MissingAgentCredentialError,
+    UnsupportedAgentReasoningEffortError,
+)
+from lib.infra.api_errors import (
+    BadRequestError,
+    ConflictError,
+    NotFoundError,
+    ServiceUnavailableError,
+    UnprocessableError,
+)
 from server.agent_runtime.failure_observation import build_startup_failure_observation
 from server.agent_runtime.models import SessionMeta, WithdrawalIntent
 from server.agent_runtime.service import (
@@ -31,7 +42,9 @@ from server.agent_runtime.session_manager import (
     AgentStartupError,
     QueuedMessageNotFoundError,
     QueuedMessageWithdrawalPendingError,
+    SessionBusyError,
     SessionCapacityError,
+    SessionConfigSwitchError,
     UnrecordedMessageError,
 )
 from server.i18n import Translator, get_locale
@@ -130,6 +143,15 @@ class SendRequest(ImageRequest):
     content: str = ""
     session_id: str | None = None
     client_key: str | None = Field(default=None, max_length=128)
+    credential_id: int | None = None
+    model: str | None = Field(default=None, max_length=128)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+
+
+class UpdateSessionConfigRequest(BaseModel):
+    credential_id: int | None = None
+    model: str | None = Field(default=None, max_length=128)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
 
 
 class RewriteRequest(ImageRequest):
@@ -142,6 +164,21 @@ class AnswerQuestionRequest(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
 
 
+def _raise_unsupported_agent_effort(exc: UnsupportedAgentReasoningEffortError) -> None:
+    if exc.allowed:
+        raise UnprocessableError(
+            "agent_reasoning_effort_unsupported_with_allowed",
+            model=exc.model,
+            effort=exc.effort,
+            allowed=", ".join(exc.allowed),
+        ) from exc
+    raise UnprocessableError(
+        "agent_reasoning_effort_unsupported_none",
+        model=exc.model,
+        effort=exc.effort,
+    ) from exc
+
+
 @router.post("/sessions/send")
 async def send_message(
     project_name: str,
@@ -151,14 +188,28 @@ async def send_message(
 ):
     try:
         service = get_assistant_service()
-        return await service.send_or_create(
-            project_name,
-            req.content,
-            session_id=req.session_id,
-            images=req.images,
-            locale=get_locale(request),
-            client_key=req.client_key,
-        )
+        kwargs: dict = {
+            "session_id": req.session_id,
+            "images": req.images,
+            "locale": get_locale(request),
+            "client_key": req.client_key,
+        }
+        if "credential_id" in req.model_fields_set:
+            kwargs["credential_id_provided"] = True
+            kwargs["credential_id"] = req.credential_id
+        if "model" in req.model_fields_set:
+            kwargs["model_provided"] = True
+            kwargs["model"] = req.model
+        if "reasoning_effort" in req.model_fields_set:
+            kwargs["reasoning_effort_provided"] = True
+            kwargs["reasoning_effort"] = req.reasoning_effort
+        return await service.send_or_create(project_name, req.content, **kwargs)
+    except MissingAgentCredentialError as exc:
+        raise ConflictError("agent_session_credential_deleted") from exc
+    except InvalidAgentReasoningEffortError as exc:
+        raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
+    except UnsupportedAgentReasoningEffortError as exc:
+        _raise_unsupported_agent_effort(exc)
     except SessionSupersededError as exc:
         raise ConflictError("session_already_superseded") from exc
     except UnrecordedMessageError as exc:
@@ -179,6 +230,62 @@ async def send_message(
                 exc,
                 project_name=project_name,
                 session_id=req.session_id,
+                title=_t("agent_startup_failed_title"),
+            ),
+        ) from exc
+    except Exception as exc:
+        logger.exception("请求处理失败")
+        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
+
+
+@router.patch("/sessions/{session_id}/config")
+async def update_session_config(
+    project_name: str,
+    session_id: str,
+    req: UpdateSessionConfigRequest,
+    request: Request,
+    _t: Translator,
+):
+    """空闲串行切换会话的凭证、主对话模型或推理强度，并同步更新新会话默认配置。"""
+    try:
+        service = get_assistant_service()
+        return await service.update_session_config(
+            project_name,
+            session_id,
+            credential_id_provided="credential_id" in req.model_fields_set,
+            credential_id=req.credential_id,
+            model_provided="model" in req.model_fields_set,
+            model=req.model,
+            reasoning_effort_provided="reasoning_effort" in req.model_fields_set,
+            reasoning_effort=req.reasoning_effort,
+            locale=get_locale(request),
+        )
+    except SessionBusyError as exc:
+        raise ConflictError("agent_session_busy_switch_blocked") from exc
+    except MissingAgentCredentialError as exc:
+        raise NotFoundError("agent_credential_not_found") from exc
+    except InvalidAgentReasoningEffortError as exc:
+        raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
+    except UnsupportedAgentReasoningEffortError as exc:
+        _raise_unsupported_agent_effort(exc)
+    except SessionSupersededError as exc:
+        raise ConflictError("session_already_superseded") from exc
+    except SessionCapacityError as exc:
+        raise ServiceUnavailableError("session_capacity_exceeded") from exc
+    except FileNotFoundError as exc:
+        raise NotFoundError("session_not_found", session_id=session_id) from exc
+    except SessionConfigSwitchError as exc:
+        detail = _t("agent_session_config_switch_failed")
+        if str(exc):
+            detail = f"{detail} ({exc})"
+        raise HTTPException(status_code=502, detail=detail) from exc
+    except AgentStartupError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=agent_startup_failure_detail(
+                exc,
+                project_name=project_name,
+                session_id=session_id,
                 title=_t("agent_startup_failed_title"),
             ),
         ) from exc
@@ -211,6 +318,8 @@ async def rewrite_message(
             locale=get_locale(request),
             client_key=req.client_key,
         )
+    except MissingAgentCredentialError as exc:
+        raise ConflictError("agent_session_credential_deleted") from exc
     except RewriteAnchorError as exc:
         raise BadRequestError("rewrite_anchor_invalid") from exc
     except PendingQuestionError as exc:
@@ -404,6 +513,8 @@ async def _act_on_queued_message(
     """
     try:
         return await action(get_assistant_service())
+    except MissingAgentCredentialError as exc:
+        raise ConflictError("agent_session_credential_deleted") from exc
     except QueuedMessageNotFoundError as exc:
         raise NotFoundError("queued_message_not_found") from exc
     except QueuedMessageWithdrawalPendingError as exc:

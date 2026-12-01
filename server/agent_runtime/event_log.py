@@ -61,6 +61,8 @@ _SUBAGENT_DESCRIPTION_MAX_CHARS = 200
 
 _TASK_NOTIFICATION_RE = re.compile(r"<task-notification>\s*.*?</task-notification>", re.DOTALL)
 
+_LOCAL_COMMAND_STDOUT_RE = re.compile(r"^\s*<local-command-stdout>.*</local-command-stdout>\s*$", re.DOTALL)
+
 _ASK_USER_QUESTION_TOOL = "askuserquestion"
 
 _MAX_APPEND_RETRY = 16
@@ -134,6 +136,13 @@ def _is_interrupt_echo(blocks: list[dict[str, Any]]) -> bool:
     if len(blocks) != 1 or blocks[0].get("type") != "text":
         return False
     return str(blocks[0].get("text") or "").strip().startswith(_INTERRUPT_ECHO_PREFIX)
+
+
+def _is_local_command_stdout(blocks: list[dict[str, Any]]) -> bool:
+    """整条内容仅包含 CLI 本地控制命令回显（如 set_model 产出的 local-command-stdout）时跳过入日志。"""
+    if len(blocks) != 1 or blocks[0].get("type") != "text":
+        return False
+    return bool(_LOCAL_COMMAND_STDOUT_RE.match(str(blocks[0].get("text") or "")))
 
 
 def _is_compact_summary(message: dict[str, Any], blocks: list[dict[str, Any]]) -> bool:
@@ -358,6 +367,8 @@ class SdkMessageNormalizer:
                         timestamp=message.get("timestamp"),
                     )
                 ]
+            if _is_local_command_stdout(blocks):
+                return []
             task_infos = _extract_task_notifications(blocks)
             if task_infos:
                 multiple = len(task_infos) > 1

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  AgentSessionConfig,
   ContentBlock,
   DraftDeltaPayload,
   DraftState,
@@ -52,6 +53,8 @@ interface AssistantState {
 
   sessionStatus: SessionStatus | null;
   sessionStatusDetail: string | null;
+  sessionConfig: AgentSessionConfig | null;
+  switchingConfig: boolean;
 
   pendingQuestion: PendingQuestion | null;
   answeringQuestion: boolean;
@@ -92,6 +95,9 @@ interface AssistantState {
   setStartupFailure: (failure: FailureObservation | null, origin?: StartupFailureOrigin) => void;
   setSessionStatus: (status: SessionStatus | null) => void;
   setSessionStatusDetail: (detail: string | null) => void;
+  setSessionConfig: (config: AgentSessionConfig | null) => void;
+  setSwitchingConfig: (switching: boolean) => void;
+  updateSessionMeta: (session: SessionMeta) => void;
   setPendingQuestion: (question: PendingQuestion | null) => void;
   setAnsweringQuestion: (answering: boolean) => void;
   setSkills: (skills: SkillInfo[]) => void;
@@ -154,6 +160,8 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     startupFailureOrigin: null,
     sessionStatus: null,
     sessionStatusDetail: null,
+    sessionConfig: null,
+    switchingConfig: false,
     pendingQuestion: null,
     answeringQuestion: false,
     skills: [],
@@ -282,6 +290,14 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       set({ startupFailure: failure, startupFailureOrigin: failure ? origin : null }),
     setSessionStatus: (status) => set({ sessionStatus: status }),
     setSessionStatusDetail: (detail) => set({ sessionStatusDetail: detail }),
+    setSessionConfig: (config) => set({ sessionConfig: config }),
+    setSwitchingConfig: (switching) => set({ switchingConfig: switching }),
+    updateSessionMeta: (session) =>
+      set((s) => ({
+        sessions: s.sessions.some((item) => item.id === session.id)
+          ? s.sessions.map((item) => (item.id === session.id ? { ...item, ...session } : item))
+          : s.sessions,
+      })),
     setPendingQuestion: (question) => set({ pendingQuestion: question }),
     setAnsweringQuestion: (answering) => set({ answeringQuestion: answering }),
     setSkills: (skills) => set({ skills }),
