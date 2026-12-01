@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, CheckCircle2, Loader2, PlugZap } from "lucide-react";
 
@@ -12,12 +13,13 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
+  AlertDialogBody,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useTextModelCapabilities } from "@/hooks/useTextModelCapabilities";
-import { ALL_REASONING_EFFORTS, type ReasoningEffort, type TextModelTestResponse } from "@/types/system";
+import { ALL_REASONING_EFFORTS, type ReasoningEffort, type TextModelCapabilitiesResponse, type TextModelTestResponse } from "@/types/system";
 import { errMsg } from "@/utils/async";
 
 export interface TextReasoningEffortControlProps {
@@ -37,88 +39,30 @@ function isReasoningEffort(value: string): value is ReasoningEffort {
   return (ALL_REASONING_EFFORTS as readonly string[]).includes(value);
 }
 
-export function TextReasoningEffortControl({
-  mode,
-  tierKey,
-  tierLabel,
-  effectiveBackend,
-  value,
-  inheritedValue = "",
-  onChange,
-}: TextReasoningEffortControlProps) {
-  const { t } = useTranslation(["templates", "common"]);
-  const { capabilities } = useTextModelCapabilities(effectiveBackend);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{
-    key: string;
-    result: TextModelTestResponse;
-  } | null>(null);
+type Mode = TextReasoningEffortControlProps["mode"];
+type Capabilities = TextModelCapabilitiesResponse | null;
+type Translate = TFunction<["templates", "common"]>;
 
-  if (!effectiveBackend) return null;
+function resolveEffectiveEffort(mode: Mode, value: string, inheritedValue: string) {
+  if (isReasoningEffort(value)) return value;
+  if (mode === "project" && value !== "default" && isReasoningEffort(inheritedValue)) return inheritedValue;
+  return null;
+}
 
-  const effectiveEffort: ReasoningEffort | null = (() => {
-    if (mode === "project") {
-      if (value === "default") return null;
-      if (isReasoningEffort(value)) return value;
-      return isReasoningEffort(inheritedValue) ? inheritedValue : null;
-    }
-    return isReasoningEffort(value) ? value : null;
-  })();
+function resolveSelectValue(mode: Mode, value: string) {
+  if (mode === "project" && !value) return INHERIT_SENTINEL;
+  if (!value || (mode === "project" && value === "default")) return DEFAULT_SENTINEL;
+  return value;
+}
 
-  const resultKey = `${effectiveBackend}::${effectiveEffort ?? ""}`;
-  const currentResult = testResult?.key === resultKey ? testResult.result : null;
-
+function buildReasoningEffortItems(mode: Mode, value: string, inheritedValue: string, capabilities: Capabilities, t: Translate) {
   const effortLabel = (effort: ReasoningEffort) => t(`reasoning_effort_level_${effort}`);
-  const inheritedLabel = isReasoningEffort(inheritedValue)
-    ? effortLabel(inheritedValue)
-    : t("reasoning_effort_default");
-
-  const supportedForEffort = (effort: ReasoningEffort): boolean => {
-    if (!capabilities) return true;
-    if (capabilities.reasoning_efforts_known) {
-      return capabilities.allowed_reasoning_efforts.includes(effort);
-    }
-    return capabilities.expressible_efforts.includes(effort);
-  };
-
-  const incompatible = effectiveEffort !== null && capabilities !== null && !supportedForEffort(effectiveEffort);
-
-  const explicitlyUnsupported =
-    capabilities !== null &&
-    capabilities.reasoning_efforts_known &&
-    capabilities.allowed_reasoning_efforts.length === 0;
-
-  const hideSelector = explicitlyUnsupported && !incompatible && value === "";
-
-  const selectValue =
-    mode === "project"
-      ? value === ""
-        ? INHERIT_SENTINEL
-        : value === "default"
-          ? DEFAULT_SENTINEL
-          : value
-      : value === ""
-        ? DEFAULT_SENTINEL
-        : value;
-
   const items: { value: string; label: string; disabled?: boolean }[] = [];
   if (mode === "project") {
-    items.push({
-      value: INHERIT_SENTINEL,
-      label: t("reasoning_effort_inherit", { value: inheritedLabel }),
-    });
-    items.push({
-      value: DEFAULT_SENTINEL,
-      label: t("reasoning_effort_default"),
-    });
-  } else {
-    items.push({
-      value: DEFAULT_SENTINEL,
-      label: t("reasoning_effort_default"),
-    });
+    const inherited = isReasoningEffort(inheritedValue) ? effortLabel(inheritedValue) : t("reasoning_effort_default");
+    items.push({ value: INHERIT_SENTINEL, label: t("reasoning_effort_inherit", { value: inherited }) });
   }
-
+  items.push({ value: DEFAULT_SENTINEL, label: t("reasoning_effort_default") });
   if (capabilities?.reasoning_efforts_known) {
     for (const effort of capabilities.allowed_reasoning_efforts) {
       items.push({ value: effort, label: effortLabel(effort) });
@@ -144,6 +88,141 @@ export function TextReasoningEffortControl({
     }
   }
 
+  return items;
+}
+
+function selectorState(effort: ReasoningEffort | null, capabilities: Capabilities, value: string) {
+  if (!capabilities) return { incompatible: false, hideSelector: false };
+  const supported = capabilities.reasoning_efforts_known
+    ? capabilities.allowed_reasoning_efforts
+    : capabilities.expressible_efforts;
+  const incompatible = effort !== null && !supported.includes(effort);
+  const hideSelector = capabilities.reasoning_efforts_known && supported.length === 0 && !incompatible && value === "";
+  return { incompatible, hideSelector };
+}
+
+function TestResult({ currentResult, tierKey }: { currentResult: TextModelTestResponse; tierKey: string }) {
+  const { t } = useTranslation("common");
+  return (
+    <div
+      role="status"
+      data-testid={`text-model-test-result-${tierKey}`}
+      className={`flex items-start gap-1.5 rounded-md border px-2.5 py-1.5 text-xs ${
+        currentResult.success
+          ? "border-good/30 bg-good/5 text-good"
+          : "border-destructive/30 bg-destructive/5 text-destructive"
+      }`}
+    >
+      {currentResult.success ? (
+        <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      ) : (
+        <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      )}
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="wrap-break-word">{currentResult.message}</span>
+        {!currentResult.success && currentResult.error_detail && currentResult.error_detail !== currentResult.message && (
+          <details className="text-xs">
+            <summary>{t("common:error_details")}</summary>
+            <p className="whitespace-pre-wrap wrap-break-word">{currentResult.error_detail}</p>
+          </details>
+        )}
+        {currentResult.success && (currentResult.endpoint || currentResult.latency_ms) && (
+          <span className="text-xs opacity-80">
+            {[
+              currentResult.endpoint,
+              currentResult.latency_ms ? `${currentResult.latency_ms}ms` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ConfirmModelTest({
+  confirmOpen, setConfirmOpen, effectiveBackend, effectiveEffort, tierKey, onConfirm,
+}: Pick<TextReasoningEffortControlProps, "effectiveBackend" | "tierKey"> & {
+  confirmOpen: boolean;
+  setConfirmOpen: (open: boolean) => void;
+  effectiveEffort: ReasoningEffort | null;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation(["templates", "common"]);
+  return (
+    <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t("text_model_test_confirm_title")}</AlertDialogTitle>
+        </AlertDialogHeader>
+        <AlertDialogBody tabIndex={0} role="region" aria-label={t("text_model_test_confirm_title")}>
+          <AlertDialogDescription className="wrap-break-word">
+            {t("text_model_test_confirm_desc", {
+              model: effectiveBackend,
+              effort: effectiveEffort ? t(`reasoning_effort_level_${effectiveEffort}`) : t("reasoning_effort_default"),
+            })}
+          </AlertDialogDescription>
+        </AlertDialogBody>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
+          <AlertDialogAction onClick={onConfirm} data-testid={`text-model-test-confirm-${tierKey}`}>
+            {t("text_model_test_confirm_action")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function useModelTest(effectiveBackend: string, effectiveEffort: ReasoningEffort | null, t: Translate) {
+  const resultKey = `${effectiveBackend}::${effectiveEffort ?? ""}`;
+  const [pending, setPending] = useState<Record<string, number>>({});
+  const [results, setResults] = useState<Record<string, TextModelTestResponse>>({});
+  const runTest = async () => {
+    const requestKey = resultKey;
+    setPending((counts) => ({ ...counts, [requestKey]: (counts[requestKey] ?? 0) + 1 }));
+    try {
+      const res = await API.testTextModel({
+        backend: effectiveBackend,
+        reasoning_effort: effectiveEffort,
+      });
+      setResults((previous) => ({ ...previous, [requestKey]: res }));
+    } catch (err) {
+      setResults((previous) => ({
+        ...previous,
+        [requestKey]: {
+          success: false,
+          message: errMsg(err, t("text_model_test_failed_generic")),
+        },
+      }));
+    } finally {
+      setPending((counts) => ({ ...counts, [requestKey]: counts[requestKey] - 1 }));
+    }
+  };
+
+  return { runTest, testing: pending[resultKey] > 0, currentResult: results[resultKey] };
+}
+
+export function TextReasoningEffortControl({
+  mode,
+  tierKey,
+  tierLabel,
+  effectiveBackend,
+  value,
+  inheritedValue = "",
+  onChange,
+}: TextReasoningEffortControlProps) {
+  const { t } = useTranslation(["templates", "common"]);
+  const { capabilities, error, retry } = useTextModelCapabilities(effectiveBackend);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const effectiveEffort = resolveEffectiveEffort(mode, value, inheritedValue);
+  const { runTest, testing, currentResult } = useModelTest(effectiveBackend, effectiveEffort, t);
+  if (!effectiveBackend) return null;
+
+  const selectValue = resolveSelectValue(mode, value);
+  const items = buildReasoningEffortItems(mode, value, inheritedValue, capabilities, t);
+  const { incompatible, hideSelector } = selectorState(effectiveEffort, capabilities, value);
   const handleSelectChange = (next: string | null) => {
     if (!next) return;
     if (mode === "project") {
@@ -159,35 +238,13 @@ export function TextReasoningEffortControl({
     onChange(mode === "project" ? "default" : "");
   };
 
-  const runTest = async () => {
-    setConfirmOpen(false);
-    setTesting(true);
-    try {
-      const res = await API.testTextModel({
-        backend: effectiveBackend,
-        reasoning_effort: effectiveEffort,
-      });
-      setTestResult({ key: resultKey, result: res });
-    } catch (err) {
-      setTestResult({
-        key: resultKey,
-        result: {
-          success: false,
-          message: errMsg(err, t("text_model_test_failed_generic")),
-        },
-      });
-    } finally {
-      setTesting(false);
-    }
-  };
-
   return (
     <div className="flex flex-col gap-2 pt-0.5" data-testid={`text-reasoning-control-${tierKey}`}>
       <div className="flex flex-wrap items-center gap-2">
         {!hideSelector && (
           <div className="flex items-center gap-2">
             <span className="text-xs text-muted-foreground">{t("reasoning_effort_label")}</span>
-            <Select items={items} value={selectValue} onValueChange={handleSelectChange}>
+            <Select disabled={capabilities === null} items={items} value={selectValue} onValueChange={handleSelectChange}>
               <SelectTrigger
                 aria-label={t("reasoning_effort_aria_label", { tier: tierLabel })}
                 className="min-w-44"
@@ -219,10 +276,15 @@ export function TextReasoningEffortControl({
         </Button>
       </div>
 
+      {error && (
+        <InlineWarning message={t("reasoning_effort_capabilities_load_failed")}
+          action={{ label: t("common:retry"), onClick: retry }} />
+      )}
+
       {incompatible && effectiveEffort && (
         <InlineWarning
           message={t("reasoning_effort_incompatible_notice", {
-            effort: effortLabel(effectiveEffort),
+            effort: t(`reasoning_effort_level_${effectiveEffort}`),
           })}
           action={{
             label: t("reasoning_effort_reset_default"),
@@ -231,56 +293,14 @@ export function TextReasoningEffortControl({
         />
       )}
 
-      {currentResult && (
-        <div
-          role="status"
-          data-testid={`text-model-test-result-${tierKey}`}
-          className={`flex items-start gap-1.5 rounded-md border px-2.5 py-1.5 text-xs ${
-            currentResult.success
-              ? "border-good/30 bg-good/5 text-good"
-              : "border-destructive/30 bg-destructive/5 text-destructive"
-          }`}
-        >
-          {currentResult.success ? (
-            <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          ) : (
-            <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          )}
-          <div className="flex flex-col gap-0.5">
-            <span>{currentResult.message}</span>
-            {currentResult.success && (currentResult.endpoint || currentResult.latency_ms) && (
-              <span className="text-xs opacity-80">
-                {[
-                  currentResult.endpoint,
-                  currentResult.latency_ms ? `${currentResult.latency_ms}ms` : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("text_model_test_confirm_title")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("text_model_test_confirm_desc", {
-                model: effectiveBackend,
-                effort: effectiveEffort ? effortLabel(effectiveEffort) : t("reasoning_effort_default"),
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void runTest()} data-testid={`text-model-test-confirm-${tierKey}`}>
-              {t("text_model_test_confirm_action")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {currentResult && <TestResult currentResult={currentResult} tierKey={tierKey} />}
+      <ConfirmModelTest confirmOpen={confirmOpen} setConfirmOpen={setConfirmOpen}
+        effectiveBackend={effectiveBackend} effectiveEffort={effectiveEffort} tierKey={tierKey}
+        onConfirm={() => {
+          setConfirmOpen(false);
+          void runTest();
+        }}
+      />
     </div>
   );
 }

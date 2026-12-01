@@ -220,6 +220,7 @@ class CapabilityViewResponse(BaseModel):
     按界面顺序，不在 ``editable`` 里的只读。"""
 
     media_type: str
+    expressible_reasoning_efforts: list[str] = Field(default_factory=list)
     editable: list[str]
     displayed: list[str]
     base: dict[str, Any]
@@ -755,6 +756,7 @@ def _capabilities_response(view: CapabilityView | None, media_type: str) -> Capa
     return CapabilityViewResponse(
         media_type=view.media_type,
         editable=list(view.editable),
+        expressible_reasoning_efforts=list(view.expressible_reasoning_efforts),
         displayed=list(view.displayed),
         base=view.base,
         overrides=view.overrides,

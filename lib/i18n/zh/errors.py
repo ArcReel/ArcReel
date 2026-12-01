@@ -859,5 +859,8 @@ MESSAGES = {
     "image_input_mode_invalid": "图片传入方式取值无效（{value}），仅支持 default 或 url",
     "text_model_test_accepted": "该端点接受了本次请求",
     "text_model_test_timeout": "试跑请求超时，请检查网络连通性、端点地址或上游响应速度后重试",
-    "text_model_test_failed": "试跑失败：{detail}",
+    "text_model_test_failed": "文本请求失败。请检查供应商连接和所选模型后重试。",
+    "reasoning_effort_unsupported_with_allowed": "{target}（端点 {endpoint}）不支持推理强度 {effort}。请选择可用档位：{allowed}。",
+    "reasoning_effort_unsupported_none": "{target}（端点 {endpoint}）不支持显式推理强度 {effort}。请选择默认（不传参）。",
+    "reasoning_effort_invalid": "推理强度「{value}」无效。请选择列表中的档位。",
 }

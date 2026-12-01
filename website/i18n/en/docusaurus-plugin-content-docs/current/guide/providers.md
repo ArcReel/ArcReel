@@ -220,6 +220,8 @@ Do not assume that every video model supports the same parameters. ArcReel provi
 
 ## 7. Text Provider Configuration {#text-providers}
 
+In global default model settings, choose a reasoning effort separately for simple and complex tasks. A project can inherit each global level or select **Default (unset)** to leave the choice to the provider. Available levels depend on model capabilities, including provider model overrides, and the levels the endpoint can express. When model capabilities are unknown, you can try any level the endpoint can express. Confirm **Test connection** to send a short, potentially billable request with the selected model and effort. The test leaves saved settings intact, and an unsupported level fails without an automatic downgrade.
+
 Text capabilities are used for:
 
 - Structured screenplays;

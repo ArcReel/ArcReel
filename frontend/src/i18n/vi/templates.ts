@@ -140,6 +140,7 @@ export default {
   reasoning_effort_reset_default: "Đặt về Mặc định",
   text_model_test_button: "Kiểm tra kết nối",
   text_model_testing: "Đang thử nghiệm…",
+  reasoning_effort_capabilities_load_failed: "Không thể tải các mức suy luận cho mô hình này.",
   text_model_test_confirm_title: "Kiểm tra kết nối mô hình văn bản",
   text_model_test_confirm_desc: "Hệ thống sẽ gửi một yêu cầu văn bản ngắn tới {{model}} (mức độ suy luận: {{effort}}). Thao tác này có thể phát sinh một khoản phí nhỏ và không thay đổi cấu hình đã lưu. Tiếp tục?",
   text_model_test_confirm_action: "Chạy thử nghiệm",

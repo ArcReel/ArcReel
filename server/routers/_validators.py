@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,8 +20,9 @@ from lib.config.resolver import (
     VideoBucketCapabilityError,
     VideoGenerationType,
     resolve_text_reasoning_effort_value,
+    split_provider_model_pair,
 )
-from lib.infra.api_errors import BadRequestError
+from lib.infra.api_errors import BadRequestError, UnprocessableError
 
 
 def split_video_backend_query(video_backend: str) -> tuple[str, str]:
@@ -140,10 +141,9 @@ def _effective_text_pair(
         candidates.extend([project.get(tier_key), project.get("default_text_backend")])
     candidates.extend([settings.get(tier_key), settings.get("default_text_backend")])
     for raw in candidates:
-        if isinstance(raw, str) and "/" in raw.strip():
-            provider_id, model_id = raw.strip().split("/", 1)
-            if provider_id and model_id:
-                return ProviderModel(provider_id, model_id)
+        pair = split_provider_model_pair(raw)
+        if pair is not None:
+            return ProviderModel(*pair)
     return None
 
 
@@ -163,22 +163,24 @@ async def validate_text_tier_reasoning_efforts(
         try:
             effort = resolve_text_reasoning_effort_value(project, settings, tier)
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            key = f"text_reasoning_effort_{tier}"
+            value = (project or {}).get(key) or settings.get(key)
+            raise UnprocessableError("reasoning_effort_invalid", value=value) from exc
         if effort is None:
             continue
         selected = _effective_text_pair(settings, project, tier)
-        if selected is None:
-            continue
         try:
-            caps = await inspect_text_model_capabilities(resolver, selected)
+            caps = await inspect_text_model_capabilities(resolver, selected, allow_default_fallback=True)
             validate_reasoning_effort(
                 effort,
                 endpoint=caps.endpoint,
                 snapshot=caps.snapshot,
-                provider=selected.provider_id,
-                model=selected.model_id,
+                provider=caps.provider_id,
+                model=caps.model_id,
             )
         except UnsupportedReasoningEffortError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except (ValueError, ModelNotInCatalogError):
+            raise UnprocessableError(exc.code, **exc.params) from exc
+        except ModelNotInCatalogError:
+            raise
+        except ValueError:
             continue

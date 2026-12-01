@@ -418,7 +418,14 @@ async def test_reasoning_effort_merges_output_config_and_preserves_max_tokens():
     [
         (
             400,
-            {"type": "error", "error": {"type": "invalid_request_error", "message": "output_config.effort: invalid"}},
+            {
+                "type": "error",
+                "error": {
+                    "type": "invalid_request_error",
+                    "param": "output_config",
+                    "message": "output_config.effort: invalid",
+                },
+            },
         ),
         (
             422,
@@ -464,6 +471,7 @@ async def test_genuine_schema_incompatibility_with_effort_still_falls_back_prese
                         "type": "error",
                         "error": {
                             "type": "invalid_request_error",
+                            "param": "output_config",
                             "message": "output_config.format: json_schema is not supported",
                         },
                     },

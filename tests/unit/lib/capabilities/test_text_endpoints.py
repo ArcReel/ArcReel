@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from arcreel_catalog_core import BUILTIN_ENDPOINTS, REASONING_EFFORTS, CatalogEntry, TextFacts
 from lib.backends.text_backends.reasoning import (
@@ -54,7 +56,7 @@ def test_text_snapshot_preserves_three_state_reasoning_efforts_and_intersects_en
     snap_unknown = text_capability_snapshot("m-unknown", endpoint="gemini-generate", entry=entry_unknown)
     assert snap_unknown.effective["reasoning_efforts"] is None
     assert snap_unknown.reasoning_efforts_known is False
-    assert snap_unknown.allowed_reasoning_efforts == ("low", "medium", "high")
+    assert snap_unknown.allowed_reasoning_efforts == ("off", "low", "medium", "high")
 
     snap_empty = text_capability_snapshot("m-none", endpoint="openai-chat", entry=entry_none)
     assert snap_empty.effective["reasoning_efforts"] == ()
@@ -62,22 +64,22 @@ def test_text_snapshot_preserves_three_state_reasoning_efforts_and_intersects_en
     assert snap_empty.allowed_reasoning_efforts == ()
 
     snap_narrowed = text_capability_snapshot("m-wide", endpoint="gemini-generate", entry=entry_wide)
-    assert snap_narrowed.effective["reasoning_efforts"] == ("low", "medium", "high")
+    assert snap_narrowed.effective["reasoning_efforts"] == ("off", "low", "medium", "high")
     assert snap_narrowed.reasoning_efforts_known is True
-    assert snap_narrowed.allowed_reasoning_efforts == ("low", "medium", "high")
+    assert snap_narrowed.allowed_reasoning_efforts == ("off", "low", "medium", "high")
 
 
 def test_validate_reasoning_effort_checks_endpoint_and_model_facts():
     assert validate_reasoning_effort(None, endpoint="gemini-generate") is None
     assert validate_reasoning_effort("high", endpoint="gemini-generate") == "high"
 
-    for unsupported in ("off", "xhigh", "max"):
+    for unsupported in ("xhigh", "max"):
         with pytest.raises(UnsupportedReasoningEffortError) as exc_info:
             validate_reasoning_effort(
                 unsupported, endpoint="gemini-generate", provider="gemini", model="gemini-3-flash"
             )
         assert exc_info.value.reason == "endpoint"
-        assert exc_info.value.supported == ("low", "medium", "high")
+        assert exc_info.value.supported == ("off", "low", "medium", "high")
 
     empty_entry = CatalogEntry(
         maker="acme", name="plain", media_type="text", display_name="Plain", facts=TextFacts(reasoning_efforts=())
@@ -105,7 +107,7 @@ def test_text_overrides_enforce_endpoint_protocol_boundary_and_carried_drop():
     with pytest.raises(OverrideRejected) as exc_info:
         validate_text_overrides(
             gemini_snap,
-            {"reasoning_efforts": ["off", "low"]},
+            {"reasoning_efforts": ["xhigh", "low"]},
             model_id="my-gemini",
             endpoint="gemini-generate",
         )
@@ -127,3 +129,32 @@ def test_text_overrides_enforce_endpoint_protocol_boundary_and_carried_drop():
     with pytest.raises(InvalidOverrides) as official_exc:
         official_snap.validate_overrides({"reasoning_efforts": ["low"]})
     assert official_exc.value.reasons == {"reasoning_efforts": "official"}
+
+
+_efforts = st.lists(st.sampled_from(REASONING_EFFORTS), unique=True)
+
+
+@pytest.mark.invariant
+@pytest.mark.parametrize("endpoint", sorted(TEXT_ENDPOINT_PROTOCOLS))
+@given(facts=st.one_of(st.none(), _efforts), override=st.one_of(st.none(), _efforts, st.just(["invalid"])))
+def test_snapshot_and_request_validation_agree(endpoint, facts, override):
+    protocol = text_endpoint(endpoint)
+    values = {"reasoning_efforts": None if facts is None else tuple(facts)}
+    base = resolve(protocol, facts=values)
+    if override is not None and not set(override) <= set(protocol.reasoning_efforts):
+        with pytest.raises(InvalidOverrides):
+            base.validate_overrides({"reasoning_efforts": override})
+        return
+    overrides = {} if override is None else base.validate_overrides({"reasoning_efforts": override})
+    snapshot = resolve(protocol, facts=values, overrides=overrides)
+    declared = facts if override is None else override
+    expected = tuple(level for level in protocol.reasoning_efforts if declared is None or level in declared)
+    assert snapshot.reasoning_efforts_known == (declared is not None)
+    assert snapshot.allowed_reasoning_efforts == expected
+    assert validate_reasoning_effort(None, endpoint=endpoint, snapshot=snapshot) is None
+    for effort in REASONING_EFFORTS:
+        if effort in expected:
+            assert validate_reasoning_effort(effort, endpoint=endpoint, snapshot=snapshot) == effort
+        else:
+            with pytest.raises(UnsupportedReasoningEffortError):
+                validate_reasoning_effort(effort, endpoint=endpoint, snapshot=snapshot)

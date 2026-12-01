@@ -405,6 +405,14 @@ async def test_reasoning_effort_encodes_thinking_level(backend, effort, wire_lev
     assert body["generationConfig"]["thinkingConfig"] == {"thinking_level": wire_level}
 
 
+async def test_off_sends_zero_thinking_budget(backend):
+    with capture_http() as router:
+        route = router.post(path__regex=":streamGenerateContent$").mock(return_value=_sse(_frame("ok", "STOP")))
+        await backend.generate(TextGenerationRequest(prompt="hi", reasoning_effort="off"))
+    thinking = request_json(route.calls.last.request)["generationConfig"]["thinkingConfig"]
+    assert thinking in ({"thinkingBudget": 0}, {"thinking_budget": 0})
+
+
 async def test_default_reasoning_effort_omits_thinking_config(backend):
     with capture_http() as router:
         route = router.post(path__regex=":streamGenerateContent$").mock(return_value=_sse(_frame("ok", "STOP")))
@@ -413,7 +421,7 @@ async def test_default_reasoning_effort_omits_thinking_config(backend):
     assert "thinkingConfig" not in body.get("generationConfig", {})
 
 
-@pytest.mark.parametrize("unsupported", ["off", "xhigh", "max"])
+@pytest.mark.parametrize("unsupported", ["xhigh", "max"])
 async def test_inexpressible_reasoning_effort_rejected_before_http(backend, unsupported):
     from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 

@@ -137,6 +137,7 @@ export default {
   reasoning_effort_reset_default: "Use Default (unset)",
   text_model_test_button: "Test connection",
   text_model_testing: "Testing...",
+  reasoning_effort_capabilities_load_failed: "Could not load reasoning effort options for this model.",
   text_model_test_confirm_title: "Test text model connection",
   text_model_test_confirm_desc: "This sends a short text request to {{model}} (reasoning effort: {{effort}}). It may incur a small provider fee and will not modify saved settings. Continue?",
   text_model_test_confirm_action: "Run test",

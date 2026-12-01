@@ -203,6 +203,25 @@ async def test_status_retries_use_only_runtime_budget():
     assert route.call_count == 3
 
 
+@pytest.mark.parametrize("status", [400, 422])
+async def test_coded_generic_rejection_without_effort_falls_back(status):
+    def handle(request):
+        if "response_format" in request_json(request):
+            return httpx.Response(
+                status, json={"error": {"code": "invalid_request_error", "message": "Invalid request"}}
+            )
+        return sse(frame({"content": "{}"}, "stop"))
+
+    with capture_http() as router:
+        route = router.post(URL).mock(side_effect=handle)
+        result = await OpenAITextBackend(api_key="k").generate(
+            TextGenerationRequest("q", response_schema={"type": "object"}, reasoning_effort=None)
+        )
+    assert "response_format" in request_json(route.calls[0].request)
+    assert "JSON Schema" in request_json(route.calls[-1].request)["messages"][-1]["content"]
+    assert result.text == "{}"
+
+
 async def test_gateway_wraps_schema_rejection_in_rate_limit():
     with capture_http() as router, bounded_poll_clock(step=0.1):
         route = router.post(URL).mock(

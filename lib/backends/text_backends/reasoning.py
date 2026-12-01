@@ -32,11 +32,14 @@ class UnsupportedReasoningEffortError(NonRetryableError):
         self.provider = provider
         self.reason = reason
         target = f"{provider}/{model}" if provider and model else (model or endpoint)
+        self.params = {"target": target, "endpoint": endpoint, "effort": effort}
         if supported:
-            allowed = ", ".join(supported)
-            message = f"{target}（端点 {endpoint}）不支持推理强度 {effort!r}，可用档位：{allowed}。"
+            self.code = "reasoning_effort_unsupported_with_allowed"
+            self.params["allowed"] = ", ".join(supported)
+            message = f"{target} ({endpoint}) does not support reasoning effort {effort!r}. Available levels: {self.params['allowed']}."
         else:
-            message = f"{target}（端点 {endpoint}）不支持显式推理强度 {effort!r}。"
+            self.code = "reasoning_effort_unsupported_none"
+            message = f"{target} ({endpoint}) does not support explicit reasoning effort {effort!r}."
         super().__init__(message)
 
 
@@ -46,7 +49,6 @@ class TextEndpointProtocol:
 
     endpoint: str
     expressible_efforts: tuple[ReasoningEffort, ...]
-    wire_format: str
 
 
 TEXT_ENDPOINT_PROTOCOLS: Final[Mapping[str, TextEndpointProtocol]] = MappingProxyType(
@@ -54,42 +56,34 @@ TEXT_ENDPOINT_PROTOCOLS: Final[Mapping[str, TextEndpointProtocol]] = MappingProx
         "openai-responses": TextEndpointProtocol(
             endpoint="openai-responses",
             expressible_efforts=("off", "low", "medium", "high", "xhigh", "max"),
-            wire_format="openai_responses",
         ),
         "openai-chat": TextEndpointProtocol(
             endpoint="openai-chat",
             expressible_efforts=("off", "low", "medium", "high", "xhigh", "max"),
-            wire_format="openai_chat",
         ),
         "dashscope-chat": TextEndpointProtocol(
             endpoint="dashscope-chat",
             expressible_efforts=("off", "low", "medium", "high", "xhigh", "max"),
-            wire_format="dashscope_chat",
         ),
         "ark-chat": TextEndpointProtocol(
             endpoint="ark-chat",
             expressible_efforts=("off", "low", "medium", "high"),
-            wire_format="ark_chat",
         ),
         "agnes-chat": TextEndpointProtocol(
             endpoint="agnes-chat",
             expressible_efforts=("off", "low", "medium", "high", "xhigh"),
-            wire_format="agnes_chat",
         ),
         "gemini-generate": TextEndpointProtocol(
             endpoint="gemini-generate",
-            expressible_efforts=("low", "medium", "high"),
-            wire_format="gemini_thinking_level",
+            expressible_efforts=("off", "low", "medium", "high"),
         ),
         "anthropic-messages": TextEndpointProtocol(
             endpoint="anthropic-messages",
             expressible_efforts=("off", "low", "medium", "high", "xhigh", "max"),
-            wire_format="anthropic_messages",
         ),
         "grok-chat": TextEndpointProtocol(
             endpoint="grok-chat",
             expressible_efforts=("off", "low", "medium", "high", "xhigh"),
-            wire_format="grok_grpc",
         ),
     }
 )
@@ -184,8 +178,10 @@ _GEMINI_LEVELS: Final[Mapping[str, str]] = MappingProxyType(
 )
 
 
-def encode_gemini_thinking_config(effort: ReasoningEffort) -> dict[str, str]:
-    """编码 Gemini ``generationConfig.thinkingConfig``（仅真实 ``thinkingLevel`` 档位，不伪装 off 或 max）。"""
+def encode_gemini_thinking_config(effort: ReasoningEffort) -> dict[str, str | int]:
+    """编码 Gemini ``generationConfig.thinkingConfig``。"""
+    if effort == "off":
+        return {"thinking_budget": 0}
     level = _GEMINI_LEVELS.get(effort)
     if level is None:
         protocol = text_endpoint_protocol("gemini-generate")

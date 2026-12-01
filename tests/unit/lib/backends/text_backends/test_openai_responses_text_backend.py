@@ -165,11 +165,16 @@ async def test_rejected_text_format_falls_back_to_prompt_injection(error):
     assert json.loads(result.text) == {"title": "雪夜", "episode_count": 3}
 
 
-async def test_non_schema_rejection_propagates_even_when_message_mentions_schema():
+@pytest.mark.parametrize(
+    "error",
+    [
+        {"param": "input", "message": "Invalid input with json_schema"},
+        {"code": "invalid_request_error", "message": "Invalid request"},
+    ],
+)
+async def test_non_schema_rejection_propagates(error):
     with capture_http() as router:
-        route = router.post(_RESPONSES_URL).respond(
-            400, json={"error": {"param": "input", "message": "Invalid input with json_schema"}}
-        )
+        route = router.post(_RESPONSES_URL).respond(400, json={"error": error})
         with pytest.raises(BadRequestError):
             await _backend().generate(TextGenerationRequest(prompt="概括", response_schema=_Overview))
     assert route.call_count == 1

@@ -189,8 +189,10 @@ class GeminiTextBackend:
             config["max_output_tokens"] = max_output_tokens
         if reasoning_effort is not None:
             thinking = encode_gemini_thinking_config(reasoning_effort)
-            config["thinking_config"] = types.ThinkingConfigDict(
-                thinking_level=types.ThinkingLevel(thinking["thinking_level"])
+            config["thinking_config"] = (
+                types.ThinkingConfigDict(thinking_budget=0)
+                if "thinking_budget" in thinking
+                else types.ThinkingConfigDict(thinking_level=types.ThinkingLevel(thinking["thinking_level"]))
             )
         return config
 

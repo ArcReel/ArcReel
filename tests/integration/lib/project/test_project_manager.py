@@ -112,7 +112,7 @@ class TestProjectManager:
 
         async def fake_backend(*args, **kwargs):
             return _FakeTextBackend(), SimpleNamespace(
-                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False
+                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False, reasoning_effort=None
             )
 
         use_text_generator(monkeypatch, capture_create)
@@ -837,7 +837,7 @@ class TestProjectManager:
 
         async def _fake_create_backend(*args, **kwargs):
             return _FakeTextBackend(), SimpleNamespace(
-                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False
+                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False, reasoning_effort=None
             )
 
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _fake_create_backend)
@@ -869,7 +869,7 @@ class TestProjectManager:
 
         async def _fake_create_backend(*args, **kwargs):
             return _FakeTextBackend(language=lang), SimpleNamespace(
-                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False
+                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False, reasoning_effort=None
             )
 
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _fake_create_backend)
@@ -889,7 +889,7 @@ class TestProjectManager:
 
         async def _fake_create_backend(*args, **kwargs):
             return _FakeTextBackend(language="chinese"), SimpleNamespace(
-                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False
+                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False, reasoning_effort=None
             )
 
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _fake_create_backend)
@@ -927,7 +927,9 @@ class TestProjectManager:
         backend = _FakeTextBackend()
 
         async def _fake_create_backend(*args, **kwargs):
-            return backend, SimpleNamespace(provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False)
+            return backend, SimpleNamespace(
+                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False, reasoning_effort=None
+            )
 
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _fake_create_backend)
         await pm.generate_overview("demo")
@@ -954,7 +956,9 @@ class TestProjectManager:
         backend = _FakeTextBackend()
 
         async def _fake_create_backend(*args, **kwargs):
-            return backend, SimpleNamespace(provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False)
+            return backend, SimpleNamespace(
+                provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False, reasoning_effort=None
+            )
 
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _fake_create_backend)
         await pm.generate_overview("demo")

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import get_args
 
 import pytest
 from catalog_factories import amphibious_image_entry, catalog
 
 from arcreel_catalog_core import (
+    REASONING_EFFORTS,
     CatalogFormatError,
     DurationConstraints,
     ImageFacts,
+    ReasoningEffort,
     ScaledOutputTokenBase,
     VideoFacts,
     parse_catalog,
@@ -360,6 +363,10 @@ def test_provider_model_resolutions_rejects_non_list():
 
     with pytest.raises(CatalogFormatError):
         parse_catalog(data)
+
+
+def test_reasoning_effort_levels_match_literal():
+    assert get_args(ReasoningEffort) == REASONING_EFFORTS
 
 
 def test_text_reasoning_efforts_preserves_three_states_and_instance_leniency():

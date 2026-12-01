@@ -110,7 +110,7 @@ class OpenAIResponsesTextBackend:
             stream = await self._client.responses.create(**kwargs, stream=True)
         except (BadRequestError, UnprocessableEntityError) as exc:
             if request.response_schema is not None and is_native_schema_rejection(
-                exc, has_reasoning_effort=effort is not None
+                exc, has_reasoning_effort=effort is not None, allow_coded_generic=False
             ):
                 raise NativeSchemaRejected() from exc
             raise

@@ -153,7 +153,7 @@ def is_reasoning_param_rejection(exc: Exception) -> bool:
     return bool(_WEAK_REASONING_ERROR_RE.search(text) and not _SCHEMA_ERROR_RE.search(text))
 
 
-def is_native_schema_rejection(exc: Exception, *, has_reasoning_effort: bool) -> bool:
+def is_native_schema_rejection(exc: Exception, *, has_reasoning_effort: bool, allow_coded_generic: bool = True) -> bool:
     """判断 400/422 或 INVALID_ARGUMENT 是否属于原生结构化 schema 不兼容（可安全降级到 prompt JSON）。
 
     当本次请求显式下发了推理强度时，对无明确字段指向的错误必须看到 schema/format 证据才降级，
@@ -168,7 +168,9 @@ def is_native_schema_rejection(exc: Exception, *, has_reasoning_effort: bool) ->
         if param.startswith(_REASONING_PARAM_PREFIXES):
             return False
         if param == "output_config":
-            return not has_reasoning_effort
+            return not has_reasoning_effort or (
+                not is_reasoning_param_rejection(exc) and bool(_SCHEMA_ERROR_RE.search(text))
+            )
         return False
     if is_reasoning_param_rejection(exc):
         return False
@@ -176,7 +178,7 @@ def is_native_schema_rejection(exc: Exception, *, has_reasoning_effort: bool) ->
         if "output_config" in text and not _SCHEMA_ERROR_RE.search(text):
             return False
         return bool(_SCHEMA_ERROR_RE.search(text))
-    return not code or bool(_SCHEMA_ERROR_RE.search(text))
+    return allow_coded_generic or not code or bool(_SCHEMA_ERROR_RE.search(text))
 
 
 @dataclass(frozen=True)

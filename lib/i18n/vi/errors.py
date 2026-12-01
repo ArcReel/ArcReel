@@ -917,5 +917,8 @@ MESSAGES = {
     "image_input_mode_invalid": "Giá trị phương thức truyền ảnh không hợp lệ ({value}); chỉ hỗ trợ default hoặc url",
     "text_model_test_accepted": "Điểm cuối này đã chấp nhận yêu cầu",
     "text_model_test_timeout": "Yêu cầu thử nghiệm đã hết thời gian chờ. Hãy kiểm tra kết nối mạng, địa chỉ điểm cuối hoặc độ trễ máy chủ rồi thử lại",
-    "text_model_test_failed": "Thử nghiệm thất bại: {detail}",
+    "text_model_test_failed": "Yêu cầu văn bản thất bại. Hãy kiểm tra kết nối với nhà cung cấp và mô hình đã chọn rồi thử lại.",
+    "reasoning_effort_unsupported_with_allowed": "{target} ({endpoint}) không hỗ trợ mức suy luận {effort}. Hãy chọn một mức có sẵn: {allowed}.",
+    "reasoning_effort_unsupported_none": "{target} ({endpoint}) không hỗ trợ chỉ định mức suy luận {effort}. Hãy chọn Mặc định (không đặt).",
+    "reasoning_effort_invalid": "Mức suy luận “{value}” không hợp lệ. Hãy chọn một mức trong danh sách.",
 }

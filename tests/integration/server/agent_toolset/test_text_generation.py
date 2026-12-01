@@ -14,6 +14,7 @@ from lib.artifacts.artifact_activation import register_current_artifact
 from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
 from lib.backends.providers import CallPurpose
 from lib.backends.text_backends.base import TextOutputTruncatedError
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.generation.generation_result import GenerationAction
 from lib.generation.video_request_facts import VideoRequestFactsFailure
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
@@ -1566,6 +1567,25 @@ async def test_generate_script_plan_truncation_offers_the_way_out(
         _TRUNCATION_PARAMS,
     )
     assert "my-llm" in problem.detail
+
+
+@pytest.mark.parametrize("prepare", [nr_source, rv_source, _drama_source], ids=["narration", "reference", "drama"])
+async def test_script_plan_unsupported_reasoning_guides_reconfiguration(
+    fake_ctx: ToolHarness, monkeypatch, video_request_facts, prepare
+) -> None:
+    prepare(fake_ctx)
+    exc = UnsupportedReasoningEffortError(effort="high", endpoint="openai-chat", supported=("low",))
+
+    async def reject_model(*args, **kwargs):
+        raise exc
+
+    use_text_generator(monkeypatch, reject_model)
+    problem = problem_of(await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1}))
+    assert (problem.code, problem.action, problem.params) == (
+        exc.code,
+        GenerationAction.CONFIGURE_DEFAULT_MODEL,
+        exc.params,
+    )
 
 
 async def test_generate_episode_script_truncation_offers_the_way_out(fake_ctx: ToolHarness, monkeypatch) -> None:
