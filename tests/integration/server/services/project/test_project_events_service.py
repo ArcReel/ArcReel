@@ -21,7 +21,7 @@ from lib.project.project_change_hints import (
 from lib.project.project_manager import ProjectManager
 from lib.workflow.workflow_plan import WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowStateService, workflow_finished
-from server.agent_toolset.edit_timelines import CREATE_TIMELINE
+from server.agent_toolset.edit_timelines import MANAGE_TIMELINE
 from server.dependencies import require_project_migration_ok
 from server.routers import edit_timelines
 from server.services.project.project_events import (
@@ -143,9 +143,9 @@ async def test_timeline_creation_refreshes_project_events_and_completes_workflow
             with project_change_source("worker") if entry == "agent" else contextlib.nullcontext():
                 if entry == "agent":
                     created = await run_declared_tool(
-                        CREATE_TIMELINE,
+                        MANAGE_TIMELINE,
                         ToolHarness("demo", tmp_path / "projects", pm, queue=queue),
-                        {"from": "script", "episode": 1, "name": "完整版"},
+                        {"action": "create", "from": "script", "episode": 1, "name": "完整版"},
                     )
                     assert created.problem is None
                 else:

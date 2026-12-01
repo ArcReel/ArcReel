@@ -198,3 +198,68 @@ async def test_an_unknown_episode_is_reported_as_such(tmp_path: Path) -> None:
 
     assert out.problem is not None
     assert out.problem.code == "episode_not_found"
+
+
+@pytest.mark.usefixtures("bound_db_factory")
+async def test_get_asset_sheet_status_reports_blocked_when_manifest_unreadable(tmp_path: Path) -> None:
+    """产物清单不可读时与 HTTP /asset-sheets/status 同口径逐项报 blocked，而不是抛工具错误。"""
+    from lib.artifacts.artifact_manifest import MANIFEST_FILENAME
+
+    projects_root = tmp_path / "projects"
+    pm = ProjectManager(projects_root)
+    project_dir = pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo")
+    pm.add_character("demo", "Alice", "勇敢的少女")
+    (project_dir / MANIFEST_FILENAME).write_text("{broken json", encoding="utf-8")
+    ctx = ToolHarness(project_name="demo", data_root=projects_root, pm=pm)
+
+    out = await run_declared_tool("get_asset_sheet_status", ctx, {})
+
+    assert out.problem is None
+    assert isinstance(out.value, AssetSheetStatusResult)
+    assert out.value.summary.blocked == 1
+    assert [row["status"] for row in out.value.assets] == ["blocked"]
+
+
+@pytest.mark.usefixtures("bound_db_factory")
+async def test_get_asset_sheet_status_tracks_generating_for_existing_current_sheet(tmp_path: Path) -> None:
+    """已有 current 资产图正在显式重生成时，generating=True 且被 only_pending=True 包含。"""
+    from lib.generation.generation_queue import GenerationQueue
+    from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
+    from tests.factories import image_bytes
+
+    projects_root = tmp_path / "projects"
+    pm = ProjectManager(projects_root)
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo")
+    pm.add_character("demo", "Alice", "勇敢的少女")
+    install_manual_asset_sheet_upload(
+        project_manager=pm,
+        project_name="demo",
+        asset_type="character",
+        name="Alice",
+        sheet_path="characters/Alice.png",
+        content=image_bytes(),
+        original_filename="Alice.png",
+    )
+
+    queue = GenerationQueue(project_manager=pm)
+    ctx = ToolHarness(project_name="demo", data_root=projects_root, pm=pm, queue=queue)
+    await ctx.queue.enqueue_task(
+        project_name="demo",
+        task_type="character",
+        media_type="image",
+        resource_id="Alice",
+        user_id=DEFAULT_USER_ID,
+    )
+
+    out = await run_declared_tool("get_asset_sheet_status", ctx, {"only_pending": True})
+
+    assert out.problem is None
+    assert isinstance(out.value, AssetSheetStatusResult)
+    assert out.value.summary.current == 1
+    assert out.value.summary.generating == 1
+    assert len(out.value.assets) == 1
+    assert out.value.assets[0]["unit_id"] == "character/Alice"
+    assert out.value.assets[0]["status"] == "current"
+    assert out.value.assets[0]["generating"] is True

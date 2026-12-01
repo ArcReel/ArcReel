@@ -12,22 +12,18 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import Any, Literal, Self, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
-from lib.artifacts.artifact_manifest import ArtifactManifestError
 from lib.generation.generation_result import (
     GenerationResultBuilder,
     normalize_requested_ids,
     record_batch_outcomes,
 )
-from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key
-from lib.references.reference_catalog import derivative_reference
-from lib.script.script_references import payload_reference_names
+from lib.project.asset_types import ASSET_SPECS
 from server.episode_params import PositiveEpisode
 from server.media_tools.context import (
     GenerationToolValue,
@@ -41,7 +37,8 @@ from server.services.admission.asset_sheet_batch import (
     ASSET_BATCH_OPERATION,
     AssetBatchEpisodeNotFound,
     AssetSheetScope,
-    asset_sheet_statuses,
+    active_asset_unit_ids,
+    collect_asset_sheet_statuses,
     load_asset_sheet_batch_plan,
 )
 from server.tool_runtime import (
@@ -53,8 +50,6 @@ from server.tool_runtime import (
     migration_gate,
     submit_media_generation,
 )
-
-logger = logging.getLogger(__name__)
 
 ALL_TYPES: tuple[str, ...] = tuple(ASSET_SPECS.keys())
 
@@ -105,20 +100,6 @@ class AssetSheetStatusResult(BaseModel):
     assets: list[dict[str, Any]]
 
 
-def _collect_derivative_references(
-    services: Services, project_name: str, project: dict[str, Any]
-) -> tuple[set[str], bool]:
-    names: set[str] = set()
-    complete = True
-    for entry in project.get("episodes", []):
-        if filename := entry.get("script_file"):
-            try:
-                names.update(payload_reference_names(services.projects.load_script_readonly(project_name, filename)))
-            except (OSError, ValueError):
-                complete = False
-    return names, complete
-
-
 async def get_asset_sheet_status(
     request: ToolRequest[AssetSheetStatusRequest],
     scope: ProjectScope,
@@ -132,48 +113,23 @@ async def get_asset_sheet_status(
             return ToolOutcome(problem=problem)
 
         value = request.value
-        plan_scope = (
-            AssetSheetScope(episode_id=value.episode_id)
-            if value.episode_id is not None
-            else AssetSheetScope(asset_type=value.type)
-        )
-        project, plan = await load_asset_sheet_batch_plan(
+        scoped_units, scoped_rows = await asyncio.to_thread(
+            collect_asset_sheet_statuses,
             services.projects,
+            scope.project_name,
+            asset_type=value.type,
+            episode_id=value.episode_id,
+            include_derivative_references=value.include_derivative_references,
+        )
+        generating = await active_asset_unit_ids(
             services.queue,
             project_name=scope.project_name,
-            scope=plan_scope,
+            units=scoped_units,
             user_id=caller.user_id,
         )
+        for row in scoped_rows:
+            row["generating"] = row["unit_id"] in generating
 
-        def _build_rows() -> list[dict[str, Any]]:
-            project_path = services.projects.get_project_path(scope.project_name)
-            try:
-                resolver = active_artifact_currency_resolver(project_path, project)
-            except ArtifactManifestError:
-                logger.exception("asset sheet status: artifact manifest unreadable for project %s", scope.project_name)
-                resolver = None
-            rows = asset_sheet_statuses(project, resolver)
-            if value.episode_id is not None:
-                allowed_ids = set(plan.units)
-                rows = [row for row in rows if row["unit_id"] in allowed_ids]
-            if value.type is not None:
-                rows = [row for row in rows if row["asset_type"] == value.type]
-
-            ref_names: set[str] = set()
-            ref_complete = True
-            if value.include_derivative_references:
-                ref_names, ref_complete = _collect_derivative_references(services, scope.project_name, project)
-
-            for row in rows:
-                row["generating"] = row["unit_id"] in plan.generating
-                if value.include_derivative_references and (derivative := row["derivative"]):
-                    ref = derivative_reference(
-                        asset_name_comparison_key(row["name"]), asset_name_comparison_key(derivative)
-                    )
-                    row["referenced"] = True if ref in ref_names else False if ref_complete else None
-            return rows
-
-        scoped_rows = await asyncio.to_thread(_build_rows)
         summary = AssetSheetStatusSummary(
             total=len(scoped_rows),
             current=sum(1 for r in scoped_rows if r["status"] == "current"),

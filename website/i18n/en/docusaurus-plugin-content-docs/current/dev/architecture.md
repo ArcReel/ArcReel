@@ -75,7 +75,7 @@ Forms place the save bar at the bottom of the page shell or detail pane. Canvas 
 | Responsibility | Entry point |
 | --- | --- |
 | Select the next step, coordinate actions, and wait for confirmation | Workflow skills in `agent_runtime_profile/.claude/skills/` advance the workflow from project state. |
-| Analyze long inputs, split units, or review material | Subagents in `agent_runtime_profile/.claude/agents/` receive focused tasks and return summaries and result references. |
+| Review images and video footage (read-only isolation) | Read-only visual review subagents (`review-images`, `review-footage`) in `agent_runtime_profile/.claude/agents/` run under a code-enforced read-only tool allowlist and return text reports. |
 | Read and write projects, submit tasks, and export | `server/agent_toolset/` declares the tool contracts. The embedded Agent and remote MCP register tools from the same declarations. [ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md) |
 | Serialize session operations | `server/agent_runtime/session_actor.py` owns the session SDK client and queues turns, interrupts, and disconnects. [ADR 0028](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0028-session-actor-single-task-serialization.md) |
 

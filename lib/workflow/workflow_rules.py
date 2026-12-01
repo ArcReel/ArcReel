@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from lib.episode.episode_paths import REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME, SCRIPT_PLAN_FILENAMES
 from lib.script.script_plan_entries import ScriptPlanKind
+from lib.script.script_review import script_plan_spec_for_modes
 from lib.script.script_skeleton import resolve_declared_kind
 
 
@@ -74,20 +74,11 @@ _CONTENT_STEPS: dict[str, frozenset[str]] = {
 }
 
 
-def _resolve_script_plan_spec(content_mode: str, generation_mode: str) -> tuple[ScriptPlanKind | None, str | None]:
-    if content_mode not in SCRIPT_PLAN_FILENAMES:
-        return None, None
-    if generation_mode == "reference_video":
-        return "reference_video", REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME
-    kind: ScriptPlanKind = "drama" if content_mode == "drama" else "narration"
-    return kind, SCRIPT_PLAN_FILENAMES[kind]
-
-
 def _build_rule(content_mode: str, generation_mode: str) -> WorkflowRule:
     applicable = set(_CONTENT_STEPS[content_mode])
     if generation_mode == "storyboard":
         applicable.add("storyboard")
-    script_plan_kind, script_plan_artifact = _resolve_script_plan_spec(content_mode, generation_mode)
+    script_plan_kind, script_plan_artifact = script_plan_spec_for_modes(content_mode, generation_mode)
     return WorkflowRule(
         content_mode=content_mode,
         generation_mode=generation_mode,

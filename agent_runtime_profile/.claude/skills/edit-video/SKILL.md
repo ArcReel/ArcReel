@@ -11,9 +11,9 @@ description: 在剪辑时间线上剪辑一集，并按要求出成片或导出�
 
 用户每提出一次剪辑要求，就走一轮。每一轮都以一次交付结束。
 
-1. **确定剪辑时间线**：用 `mcp__arcreel__get_timeline({"view": "list"})` 列出本集的剪辑时间线。
-   - 本集还没有剪辑时间线：用 `mcp__arcreel__manage_timeline({"action": "create", "from": "script", ...})` 按脚本机械新建一条，显示名用「完整版」。
-   - 用户点名了某一条，就用那一条；没有点名时，用 `get_timeline(view=list)` 中最近修改时间最新的那一条。用户的说法对得上多条、分不清指的是哪条时，先问用户。
+1. **确定剪辑时间线**：用 `mcp__arcreel__get_timeline({"view": "list", "episode": <集 ID>})` 列出本集的剪辑时间线（务必传入目标集 ID，避免多集项目混入其他集）。
+   - 本集还没有剪辑时间线：用 `mcp__arcreel__manage_timeline({"action": "create", "from": "script", "episode": <集 ID>, "name": "完整版"})` 按脚本机械新建一条，显示名用「完整版」。
+   - 用户点名了某一条，就用那一条；没有点名时，用 `get_timeline({"view": "list", "episode": <集 ID>})` 中最近修改时间最新的那一条。用户的说法对得上多条、分不清指的是哪条时，先问用户。
 
    完成标准：拿到唯一一个剪辑时间线 ID。
 2. **读取**：用 `mcp__arcreel__get_timeline({"view": "detail", "timeline": ...})` 读取选中的剪辑时间线，把用户的要求对应到片段编号（如 c3）。找不到用户说的片段时，先问清楚再改。仅要求出片时，读完直接进入「出片」。首轮剪辑（刚新建的时间线，或用户让你剪一版）读完后，`issues` 里有 `narration_missing` 时先按 `generate-narration-audio` 补齐缺失的旁白配音并重读时间线（旁白越界与相撞要有配音实测时长才算得出），再按「首轮全量审阅」一节看完全部素材，然后进入第 3 步。

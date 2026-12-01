@@ -103,7 +103,7 @@ ID 参数时，前者传入，后者必须**省略该参数**，不得把 `[]` �
 | `draft_selling_points` | 用户要求时起草卖点，经 `mcp__arcreel__patch_project` 写回（ad） |
 | `reset_episode_planning` | `mcp__arcreel__reset_episode_planning`，按 `next_action.args` 原样传参（无 `episode_id` 即全量重置） |
 | `plan_episodes` | `mcp__arcreel__plan_episodes` |
-| `prepare_script_plan` | 按 `next_action.args.episode_id`、`script_plan_kind` 与 `required_artifact` 调用 `mcp__arcreel__generate_script_plan`（局部修改用 `get_script_plan_content` + `patch_script_plan`），由宿主决定直接调用或按需派发通用子智能体 |
+| `prepare_script_plan` | 按 `next_action.args.episode_id` 调用 `mcp__arcreel__generate_script_plan`（只传 `episode_id` 及可选 `instructions`；`script_plan_kind` 与 `required_artifact` 从 `next_action.args` 读取，不作为工具参数传入；局部修改用 `get_script_plan_content` + `patch_script_plan`），由宿主决定直接调用或按需派发通用子智能体 |
 | `start_blank_script` | 引导用户在 Web 集页点「从空白开始」，在时间线上逐条手写这一集的正式脚本 |
 | `provide_episode_source` | 引导用户为这一集补上集原文（`source/episode_{集 ID}.txt`），之后即可 AI 规划脚本 |
 | `confirm_script_plan` | `mcp__arcreel__confirm_script_review` |
