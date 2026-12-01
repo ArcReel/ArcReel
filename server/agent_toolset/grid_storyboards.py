@@ -1,4 +1,4 @@
-"""宫格分镜工具的声明：生成宫格联合图，经用户同意后切分落格。"""
+"""宫格分镜工具的声明：查询明细列表、生成与单张重绘宫格联合图，经用户同意后切分落格。"""
 
 from __future__ import annotations
 
@@ -6,12 +6,30 @@ from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
 from server.agent_toolset.media_generation import generation_tool
 from server.media_tools.grid import (
     GenerateGridRequest,
+    ListGridsRequest,
+    RegenerateGridRequest,
     SplitGridsRequest,
     generate_grid,
     grid_is_error,
     grid_structured,
     grid_summary,
+    list_grids,
+    list_grids_summary,
+    regenerate_grid,
     split_grids,
+)
+
+LIST_GRIDS = ToolDeclaration(
+    name="list_grids",
+    description=(
+        "只读查询项目宫格联合图明细列表（含 grid_id、episode、scene_ids、布局、状态、联合图路径与 split_at）；"
+        "支持按 episode / script / grid_id 筛选。"
+    ),
+    request_model=ListGridsRequest,
+    migration=BLOCKED,
+    domain_key="grids",
+    handler=list_grids,
+    summary=list_grids_summary,
 )
 
 GENERATE_GRID = generation_tool(
@@ -28,11 +46,21 @@ GENERATE_GRID = generation_tool(
     is_error=grid_is_error,
 )
 
+REGENERATE_GRID = generation_tool(
+    name="regenerate_grid",
+    description=(
+        "重绘单张已存在的宫格联合图（付费；不直接落格分镜图）。"
+        "在途生成时拒绝；完成后须经用户在宫格面板确认，再调 split_grids 切分落格。"
+    ),
+    request_model=RegenerateGridRequest,
+    handler=regenerate_grid,
+)
+
 SPLIT_GRIDS = ToolDeclaration(
     name="split_grids",
     description=(
         "将已就绪的宫格联合图切分落格为对应分镜图（旧分镜图保留在版本历史）。"
-        "仅在用户审阅联合图并明确同意切分后调用；grid_id 取自 generate_grid 结果。"
+        "仅在用户审阅联合图并明确同意切分后调用；grid_id 取自 generate_grid 或 list_grids 结果。"
     ),
     request_model=SplitGridsRequest,
     migration=BLOCKED,
@@ -40,6 +68,12 @@ SPLIT_GRIDS = ToolDeclaration(
     handler=split_grids,
 )
 
-GRID_STORYBOARD_TOOLS = (GENERATE_GRID, SPLIT_GRIDS)
+GRID_STORYBOARD_TOOLS = (LIST_GRIDS, GENERATE_GRID, REGENERATE_GRID, SPLIT_GRIDS)
 
-__all__ = ["GENERATE_GRID", "GRID_STORYBOARD_TOOLS", "SPLIT_GRIDS"]
+__all__ = [
+    "GENERATE_GRID",
+    "GRID_STORYBOARD_TOOLS",
+    "LIST_GRIDS",
+    "REGENERATE_GRID",
+    "SPLIT_GRIDS",
+]

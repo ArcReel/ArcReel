@@ -65,15 +65,14 @@ class GetTimelineRequest(BaseModel):
         return self
 
 
-TimelineManageAction = Literal["create", "rename", "restore_revision"]
-"""时间线生命周期操作；下游 #4253 在此扩展 ``delete``。"""
+TimelineManageAction = Literal["create", "rename", "restore_revision", "delete"]
 
 
 class ManageTimelineRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     action: TimelineManageAction = Field(
-        description="操作类型：create 新建/复制时间线、rename 改名、restore_revision 回滚到历史修订"
+        description="操作类型：create 新建/复制时间线、rename 改名、restore_revision 回滚到历史修订、delete 删除时间线（移入回收站）"
     )
     source: Literal["script", "timeline"] | SkipJsonSchema[None] = Field(
         default=None,
@@ -92,7 +91,7 @@ class ManageTimelineRequest(BaseModel):
     timeline: str | SkipJsonSchema[None] = Field(
         default=None,
         min_length=1,
-        description=f"目标时间线 ID；action=rename / restore_revision 或 create+from=timeline 时必填。{_TIMELINE_ID_DESCRIPTION}",
+        description=f"目标时间线 ID；action=rename / restore_revision / delete 或 create+from=timeline 时必填。{_TIMELINE_ID_DESCRIPTION}",
     )
     revision: int | SkipJsonSchema[None] = Field(
         default=None,
@@ -127,6 +126,16 @@ class ManageTimelineRequest(BaseModel):
                 raise ValueError("action='restore_revision' 时必须提供 timeline 与 revision")
             if self.source is not None or self.episode is not None or self.name is not None:
                 raise ValueError("action='restore_revision' 仅接受 timeline 与 revision")
+        elif self.action == "delete":
+            if self.timeline is None:
+                raise ValueError("action='delete' 时必须提供 timeline")
+            if (
+                self.source is not None
+                or self.episode is not None
+                or self.name is not None
+                or self.revision is not None
+            ):
+                raise ValueError("action='delete' 仅接受 timeline")
         return self
 
 
@@ -150,9 +159,15 @@ class TimelineQueryResult:
 
 
 @dataclass(frozen=True, slots=True)
+class TimelineDeleteResult:
+    timeline_id: str
+    status: Literal["deleted"] = "deleted"
+
+
+@dataclass(frozen=True, slots=True)
 class TimelineManageResult:
     action: TimelineManageAction
-    payload: EditTimelineReadout | TimelineSummary | EditTimelineWriteResult
+    payload: EditTimelineReadout | TimelineSummary | EditTimelineWriteResult | TimelineDeleteResult
 
 
 def _author(caller: CallerContext) -> RevisionAuthor:
@@ -230,6 +245,30 @@ async def manage_timeline(
             assert value.name is not None
             summary = await service.rename(scope.project_name, value.timeline, name=value.name)
             return ToolOutcome(value=TimelineManageResult(action="rename", payload=summary))
+        if value.action == "delete":
+            from lib.i18n import DEFAULT_LOCALE
+            from lib.i18n import _ as translate
+            from server.services.tasks.render_tasks import timeline_render_resource_ids
+
+            assert value.timeline is not None
+            for task_type, resource_ids in timeline_render_resource_ids(value.timeline).items():
+                active = await services.queue.get_active_tasks_for_resources(
+                    project_name=scope.project_name,
+                    task_type=task_type,
+                    resource_ids=resource_ids,
+                    user_id=caller.user_id,
+                )
+                if active:
+                    return tool_problem(
+                        translate("edit_timeline_render_in_progress", DEFAULT_LOCALE),
+                        code="edit_timeline_render_in_progress",
+                        action="wait_or_cancel_render",
+                        params={"timeline": value.timeline, "task_id": active[0]["task_id"]},
+                    )
+            await service.delete(scope.project_name, value.timeline)
+            return ToolOutcome(
+                value=TimelineManageResult(action="delete", payload=TimelineDeleteResult(timeline_id=value.timeline))
+            )
         assert value.timeline is not None
         assert value.revision is not None
         restored = await service.restore(
@@ -357,6 +396,7 @@ def timeline_manage_projection(result: TimelineManageResult) -> dict[str, Any]:
         "create": "edit_timeline",
         "rename": "edit_timeline_summary",
         "restore_revision": "timeline_edit",
+        "delete": "edit_timeline_delete",
     }
     return {"action": result.action, key_by_action[result.action]: json_value(result.payload)}
 
@@ -368,6 +408,9 @@ def timeline_manage_summary(result: TimelineManageResult) -> str:
     if result.action == "rename":
         assert isinstance(result.payload, TimelineSummary)
         return timeline_renamed_summary(result.payload)
+    if result.action == "delete":
+        assert isinstance(result.payload, TimelineDeleteResult)
+        return f"✅ 已删除剪辑时间线 {result.payload.timeline_id} 及其渲染产物并移入项目回收站"
     assert isinstance(result.payload, EditTimelineWriteResult)
     return timeline_write_summary(result.payload)
 

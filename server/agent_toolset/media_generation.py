@@ -23,7 +23,13 @@ from server.media_tools.context import (
 )
 from server.media_tools.image_edits import EditImagesRequest, edit_images
 from server.media_tools.narration_audio import GenerateNarrationAudioRequest, generate_narration_audio
-from server.media_tools.storyboards import GenerateStoryboardsRequest, generate_storyboards
+from server.media_tools.storyboards import (
+    GenerateStoryboardsRequest,
+    ManageEndFrameRequest,
+    generate_storyboards,
+    manage_end_frame,
+    manage_end_frame_summary,
+)
 from server.media_tools.videos import GenerateVideosRequest, generate_videos
 
 
@@ -139,13 +145,27 @@ GENERATE_VIDEOS = generation_tool(
     handler=generate_videos,
 )
 
+MANAGE_END_FRAME = ToolDeclaration(
+    name="manage_end_frame",
+    description=(
+        "为分镜选择或移除尾帧：action=select 将项目内已有图片快照复制为尾帧（不建立源图引用，参考生视频项目不支持）；"
+        "action=remove 清除尾帧并将快照移入回收站。"
+    ),
+    request_model=ManageEndFrameRequest,
+    migration=BLOCKED,
+    domain_key="end_frame",
+    handler=manage_end_frame,
+    summary=manage_end_frame_summary,
+)
+
 MEDIA_GENERATION_TOOLS = (
     GET_ASSET_SHEET_STATUS,
     GENERATE_ASSETS,
     GENERATE_STORYBOARDS,
+    MANAGE_END_FRAME,
     EDIT_IMAGES,
     GENERATE_NARRATION_AUDIO,
     GENERATE_VIDEOS,
 )
 
-__all__ = ["GET_ASSET_SHEET_STATUS", "MEDIA_GENERATION_TOOLS", "generation_tool"]
+__all__ = ["GET_ASSET_SHEET_STATUS", "MANAGE_END_FRAME", "MEDIA_GENERATION_TOOLS", "generation_tool"]

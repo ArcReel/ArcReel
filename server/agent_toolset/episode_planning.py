@@ -1,4 +1,4 @@
-"""分集规划工具的声明：规划下一源文窗口的分集，以及把账本退回未规划状态。"""
+"""分集规划与集生命周期工具的声明：分集规划、重置账本与集增删调序/空白脚本。"""
 
 from __future__ import annotations
 
@@ -8,9 +8,11 @@ from lib.generation.generation_batch import GenerationBatchReadModel
 from server.agent_toolset.declaration import BLOCKED, TEXT_OUTPUT_TRUNCATED_NOTE, ToolDeclaration
 from server.agent_toolset.envelope import json_value
 from server.tool_runtime import (
+    ManageEpisodeRequest,
     PlanEpisodesRequest,
     PlanEpisodesResult,
     ResetEpisodePlanningRequest,
+    manage_episode,
     plan_episodes,
     reset_episode_planning,
 )
@@ -50,6 +52,20 @@ RESET_EPISODE_PLANNING = ToolDeclaration(
     handler=reset_episode_planning,
 )
 
-EPISODE_PLANNING_TOOLS = (PLAN_EPISODES, RESET_EPISODE_PLANNING)
+MANAGE_EPISODE = ToolDeclaration(
+    name="manage_episode",
+    description=(
+        "管理集生命周期：action=create 新建集（可带 title / hook / source_text / after）、"
+        "action=delete 删除集（先不带 revision 预览影响清单，用户确认后带 impact.revision 重调；移入回收站，在途任务时拒绝）、"
+        "action=move 调整播出顺序（after=null 移到最前；切出集间保持源文顺序）、"
+        "action=start_blank_script 为无正式脚本的集建空白正式脚本。"
+    ),
+    request_model=ManageEpisodeRequest,
+    migration=BLOCKED,
+    domain_key="episode",
+    handler=manage_episode,
+)
 
-__all__ = ["EPISODE_PLANNING_TOOLS", "PLAN_EPISODES", "RESET_EPISODE_PLANNING"]
+EPISODE_PLANNING_TOOLS = (PLAN_EPISODES, RESET_EPISODE_PLANNING, MANAGE_EPISODE)
+
+__all__ = ["EPISODE_PLANNING_TOOLS", "MANAGE_EPISODE", "PLAN_EPISODES", "RESET_EPISODE_PLANNING"]

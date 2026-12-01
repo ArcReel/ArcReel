@@ -35,7 +35,8 @@ MANAGE_TIMELINE = ToolDeclaration(
     name="manage_timeline",
     description=(
         "管理剪辑时间线生命周期：action=create 按脚本（from=script）或复制既有时间线（from=timeline）新建、"
-        "action=rename 改显示名（不产生新修订）、action=restore_revision 以历史修订内容追加新修订回滚。"
+        "action=rename 改显示名（不产生新修订）、action=restore_revision 以历史修订内容追加新修订回滚、"
+        "action=delete 删除时间线及其渲染产物并移入回收站（存在在途渲染任务时拒绝）。"
     ),
     request_model=ManageTimelineRequest,
     migration=BLOCKED,
