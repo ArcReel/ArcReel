@@ -382,7 +382,7 @@ def _make_profile(tmp_path: Path) -> Path:
     profile = tmp_path / "profile"
     (profile / ".claude" / "skills" / "video-workflow").mkdir(parents=True)
     (profile / ".claude" / "agents").mkdir(parents=True)
-    (profile / ".claude" / "agents" / "generate-assets.md").write_text("common")
+    (profile / ".claude" / "agents" / "review-images.md").write_text("common")
     (profile / "CLAUDE.narration.md").write_text("narration top")
     (profile / "CLAUDE.drama.md").write_text("drama top")
     (profile / "CLAUDE.ad.md").write_text("ad top")
@@ -400,7 +400,7 @@ def test_resolve_for_narration_picks_narration_variants(tmp_path: Path) -> None:
 
     assert mapping == {
         "CLAUDE.md": "CLAUDE.narration.md",
-        ".claude/agents/generate-assets.md": ".claude/agents/generate-assets.md",
+        ".claude/agents/review-images.md": ".claude/agents/review-images.md",
         ".claude/skills/video-workflow/SKILL.md": ".claude/skills/video-workflow/SKILL.narration.md",
     }
 
@@ -671,7 +671,7 @@ def test_variants_to_common_upgrade_preserves_modified_legacy_files_and_reports_
     profile = _make_profile(tmp_path)
     project = _fresh_project(tmp_path / "proj_root")
     sync_profile_to_project(profile, project, content_mode=mode)
-    old_agent = project / ".claude" / "agents" / "generate-assets.md"
+    old_agent = project / ".claude" / "agents" / "review-images.md"
     old_agent.write_text("user customized legacy agent", encoding="utf-8")
 
     for path in profile.glob("CLAUDE.*.md"):
@@ -681,7 +681,7 @@ def test_variants_to_common_upgrade_preserves_modified_legacy_files_and_reports_
         path.unlink()
     (profile / "CLAUDE.md").write_text("common top", encoding="utf-8")
     (workflow / "SKILL.md").write_text("common skill", encoding="utf-8")
-    (profile / ".claude" / "agents" / "generate-assets.md").unlink()
+    (profile / ".claude" / "agents" / "review-images.md").unlink()
     references = profile / ".claude" / "references"
     references.mkdir()
     for variant in ("narration", "drama", "ad"):
@@ -697,7 +697,7 @@ def test_variants_to_common_upgrade_preserves_modified_legacy_files_and_reports_
     assert old_agent.read_text(encoding="utf-8") == "user customized legacy agent"
     assert get_profile_status(profile, project, content_mode=mode) == {
         "customized": True,
-        "customized_files": [".claude/agents/generate-assets.md"],
+        "customized_files": [".claude/agents/review-images.md"],
     }
 
 
@@ -789,7 +789,7 @@ def test_profile_status_reports_missing_builtins_without_trusted_manifest(
     assert get_profile_status(profile, project, content_mode="narration") == {
         "customized": True,
         "customized_files": [
-            ".claude/agents/generate-assets.md",
+            ".claude/agents/review-images.md",
             ".claude/skills/video-workflow/SKILL.md",
             "CLAUDE.md",
         ],

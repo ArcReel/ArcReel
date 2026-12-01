@@ -103,16 +103,16 @@ ID 参数时，前者传入，后者必须**省略该参数**，不得把 `[]` �
 | `draft_selling_points` | 用户要求时起草卖点，经 `mcp__arcreel__patch_project` 写回（ad） |
 | `reset_episode_planning` | `mcp__arcreel__reset_episode_planning`，按 `next_action.args` 原样传参（无 `episode_id` 即全量重置） |
 | `plan_episodes` | `mcp__arcreel__plan_episodes` |
-| `prepare_script_plan` | dispatch `next_action.args.preprocessor` 指名的子智能体 |
+| `prepare_script_plan` | 按 `next_action.args.episode_id`、`script_plan_kind` 与 `required_artifact` 调用 `mcp__arcreel__generate_script_plan`（局部修改用 `get_script_plan_content` + `patch_script_plan`），由宿主决定直接调用或按需派发通用子智能体 |
 | `start_blank_script` | 引导用户在 Web 集页点「从空白开始」，在时间线上逐条手写这一集的正式脚本 |
 | `provide_episode_source` | 引导用户为这一集补上集原文（`source/episode_{集 ID}.txt`），之后即可 AI 规划脚本 |
 | `confirm_script_plan` | `mcp__arcreel__confirm_script_review` |
-| `generate_script` | dispatch `create-episode-script` 子智能体（ad 直接调 `mcp__arcreel__generate_episode_script`） |
+| `generate_script` | 调用 `mcp__arcreel__generate_episode_script`（见 `generate-script` skill） |
 | `add_script_items` | 正式脚本为空：引导用户在 Web 端添加条目，或经 `mcp__arcreel__patch_episode_script` 插入 |
 | `author_prompts` | 正式剧本里有待编写条目，`requested_ids` 列出这些条目：调 `mcp__arcreel__generate_episode_script`，不传 `entry_ids`，即编写全部待编写条目（见 generate-script skill） |
-| `generate_asset_sheets` | dispatch `generate-assets` 子智能体，调用 `mcp__arcreel__generate_assets({"episode_id": <args.episode_id>})` 一次生成本集引用、仍缺资产图的资产。因缺少 description 记为 `blocked` 的资产（`fix_input`）：依据原文写好描述，经 `mcp__arcreel__patch_project` 补上后重跑同一调用；原文没有依据时向用户确认描述，或请用户在 Web 端上传资产图。衍生报 `generation_dependency_failed` / `derivative_owner_sheet_missing` 时先解决本体资产图 |
-| `generate_storyboards` | dispatch `generate-assets` 子智能体，调用 `mcp__arcreel__generate_storyboards` 并传 `segment_ids` |
-| `generate_grid` | dispatch `generate-assets` 子智能体，调用 `mcp__arcreel__generate_grid`，不传 `scene_ids`（缺失即生成）；联合图就绪后经用户审阅同意，再调 `mcp__arcreel__split_grids` |
+| `generate_asset_sheets` | 调用 `mcp__arcreel__generate_assets({"episode_id": <args.episode_id>})` 一次生成本集引用、仍缺资产图的资产。因缺少 description 记为 `blocked` 的资产（`fix_input`）：依据原文写好描述，经 `mcp__arcreel__patch_project` 补上后重跑同一调用；原文没有依据时向用户确认描述，或请用户在 Web 端上传资产图。衍生报 `generation_dependency_failed` / `derivative_owner_sheet_missing` 时先解决本体资产图 |
+| `generate_storyboards` | 调用 `mcp__arcreel__generate_storyboards` 并传 `segment_ids` |
+| `generate_grid` | 调用 `mcp__arcreel__generate_grid`，不传 `scene_ids`（缺失即生成）；联合图就绪后经用户审阅同意，再调 `mcp__arcreel__split_grids` |
 | `repair_video_units` | `mcp__arcreel__get_episode_script` + `mcp__arcreel__patch_episode_script` 一次改完，再点名重做 |
 | `patch_episode_script` | 计划注入：`next_action.args` 已给 `base_revision` 与逐条 `problems`，一次批量改完 |
 | `confirm_request_duration` | 计划注入：见「整批准入判定」 |
@@ -122,8 +122,8 @@ ID 参数时，前者传入，后者必须**省略该参数**，不得把 `[]` �
 | `retry_project_migration` | 项目数据升级未完成：按明细修复后 `mcp__arcreel__retry_project_migration`（见「数据升级失败」） |
 | `none` | `blockers` 非空时展示并停止变更；`steps` 中 `edit` 为 `completed` 时工作流已走完；其余情况讲 `status.issues` 与 `status.content` |
 
-`next_action.args.preprocessor` 是权威的脚本规划子智能体名，**不要自己按创作类型×
-`generation_mode` 反推**：服务端在同一张规则表上得出它，profile 侧再推一遍只会造出第二个真相源。
+`next_action.args.script_plan_kind` 与 `next_action.args.required_artifact` 是权威的脚本规划类型与所需产物路径，**不要自己按创作类型×
+`generation_mode` 反推**：服务端在同一张规则表上得出它们，宿主据此直接调用工具或按需派发通用子智能体。
 
 ### 整批被拒时交回的逐问题动作
 

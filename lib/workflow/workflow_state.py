@@ -2047,13 +2047,18 @@ class WorkflowStateService:
                 )
             if script_plan_state == ArtifactStatus.MISSING.value:
                 if episode_source:
-                    preprocessor = workflow_rule(str(mode), str(generation_mode)).preprocessor
+                    rule = workflow_rule(str(mode), str(generation_mode))
+                    prepare_args: dict[str, Any] = {**episode_args}
+                    if rule.script_plan_kind is not None:
+                        prepare_args["script_plan_kind"] = rule.script_plan_kind
+                    if rule.script_plan_artifact is not None:
+                        prepare_args["required_artifact"] = f"drafts/episode_{number}/{rule.script_plan_artifact}"
                     return respond(
                         target,
                         _action(
                             WorkflowActionType.PREPARE_SCRIPT_PLAN,
                             "the episode has neither a script plan nor a formal script",
-                            args={**episode_args, "preprocessor": preprocessor},
+                            args=prepare_args,
                         ),
                         [blank],
                     )

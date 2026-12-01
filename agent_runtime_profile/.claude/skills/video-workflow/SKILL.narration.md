@@ -94,29 +94,18 @@ description: 将小说转换为短视频的端到端工作流编排器。当用�
 
 **触发**：`next_action.type == "prepare_script_plan"`
 
-dispatch `next_action.args.preprocessor` 指名的子智能体，产出 `drafts/episode_{N}/` 下对应的 script_plan
-中间文件。**不要自己按 `generation_mode` × `content_mode` 反推该选谁**：服务端在同一张规则表上得出
-`preprocessor`，profile 侧再推一遍只会造出第二个真相源。各 script_plan 文件与 schema 的对应关系见
-`.claude/references/generation-modes.md`。
+按计划返回的 `next_action.args.episode_id`、`script_plan_kind` 与 `required_artifact` 直接调用 `mcp__arcreel__generate_script_plan({"episode_id": N, "instructions": ...})`（长源文或大批量准备工作也可按需派发通用子智能体），产出 `required_artifact` 对应的 script_plan 中间文件。**不要自己按 `generation_mode` × `content_mode` 反推规划类型或产物路径**：服务端在同一张规则表上得出 `script_plan_kind` 与 `required_artifact`。各 script_plan 文件与 schema 的对应关系见 `.claude/references/generation-modes.md`。
 
-dispatch prompt 通用参数：项目名称、项目路径、目标集的集 ID（`target.episode`）及其标题与播出位置、本集小说文件路径（`target.source`）；可选附加指令（用户对本次生成的要求等任何需带给子智能体的临时上下文，原文透传）。
+- 首次生成或整集重做：调 `mcp__arcreel__generate_script_plan`，传入 `episode_id` 与可选 `instructions`（原文透传用户对本次生成的要求），服务端自行读取项目配置、分集原文与模型能力（含 `episode_target_duration` 等偏好），按回执处理确认阻断项。
+- 局部修改：先用 `mcp__arcreel__get_script_plan_content` 读取正文、`revision` 与确认阻断项，再用 `mcp__arcreel__patch_script_plan` 按条目 ID 提交增量修改（涉及调时长时先调 `mcp__arcreel__get_video_capabilities` 查询生效档位）。
+- 若 `next_action.args` 含 `expected_stale_script_plan_revision`，成功产出正式 script_plan 后必须调用 `mcp__arcreel__complete_script_plan_rebuild({"episode_id": N, "expected_stale_script_plan_revision": next_action.args.expected_stale_script_plan_revision})`。该完成事实不可用“文件内容是否变化”推断：确定性重建可能产出完全相同的 JSON。工具报冲突时刷新计划，不得用旧参数重试。
 
-若 `next_action.args` 含 `expected_stale_script_plan_revision`，子智能体成功产出正式 script_plan 后必须调用
-`mcp__arcreel__complete_script_plan_rebuild({"episode_id": N, "expected_stale_script_plan_revision": next_action.args.expected_stale_script_plan_revision})`。
-该完成事实不可用“文件内容是否变化”推断：确定性重建可能产出完全相同的 JSON。工具报冲突时刷新计划，
-不得用旧参数重试。
-
-（两个脚本规划子智能体会自行读 project.json + 调用
-`mcp__arcreel__get_video_capabilities({})`
-拿到模型能力与用户偏好；主 Agent 不需要预先注入角色/场景/道具列表或
-`supported_durations` / `max_duration` / `max_reference_images` / `default_duration` / `episode_target_duration` 等数据。）
-
-**本集新增资产随规划产出**：资产识别在逐集脚本规划里完成。子智能体以已登记资产的名字、别名与描述认人，本集未登记的角色 / 场景 / 道具写进 script_plan 顶层的 `new_assets`，每项带处理决定（`register` 登记为新资产 / `merge` 归到已有资产 / `derivative` 登记为角色衍生 / `skip` 不登记）与一句依据。资产表为空时照常 dispatch 脚本规划。
+**本集新增资产随规划产出**：资产识别在逐集脚本规划里完成。以已登记资产的名字、别名与描述认人，本集未登记的角色 / 场景 / 道具写进 script_plan 顶层的 `new_assets`，每项带处理决定（`register` 登记为新资产 / `merge` 归到已有资产 / `derivative` 登记为角色衍生 / `skip` 不登记）与一句依据。资产表为空时照常执行脚本规划。
 
 **内容确认后的内容修改在正式脚本上做**：内容确认把脚本规划整集转为正式脚本 `scripts/episode_{N}.json`，此后正式脚本是该集内容的唯一真相源，脚本规划只读（Web 保存与 Agent 调用 `patch_script_plan` 均返回 `script_plan_confirmed`）。
 
 - **修改内容**：用户要改分镜旁白正文 `novel_text`，或参考生视频单元正文 `text` 与对应原文 `source_text` 时，先 `mcp__arcreel__get_episode_script` 取正文与 revision，再用一次 `mcp__arcreel__patch_episode_script` 的 `update` 写回，不改脚本规划、不重跑编写。写入的非空对应原文须是本集源文 `source/episode_{N}.txt` 的逐字子串（空白归一后比对，可截取首尾、中间不得删改；本集源文缺失时比对项目源文），项目有源文时服务端校验，不符以 `source_text_not_verbatim` 拒绝；清空对应原文不校验。分镜改了旁白正文后若要让提示词跟上，由用户决定是否用 `generate_episode_script` 带 `entry_ids` 与 `rewrite: true` 显式重写这几条；参考生视频的编写会改写单元正文，对刚改过正文的单元显式重写会覆盖这次修改，须先向用户说明
-- **整集重做**：只有用户要推倒整集时，才重新 dispatch 脚本规划子智能体（操作类型写「整集重做」）重跑脚本规划。新的脚本规划写出后本集内容确认回到待确认（计划的 `gates.script_plan_review.state` 为 `pending`），但旧正式脚本仍在用，计划不会停在 `confirm_script_plan`，`next_action` 照常指向旧正式脚本的下游动作；整集重做时不要跟随它，也不要调 `generate_episode_script`——它会去编写即将被覆盖的旧正式脚本，按下述流程直接调 `confirm_script_review`。该集已有正式脚本时确认就是覆盖：`confirm_script_review` 返回 `script_overwrite_required`，回执正文是服务端生成的丢失清单（与 Web 确认框同一份文本，含配音、尾帧、宫格归属）。先把清单原文转述给用户，得到明确同意后，才以 `overwrite_revision=params.script_overwrite.revision` 重新确认；覆盖后全部条目待编写
+- **整集重做**：只有用户要推倒整集时，才重新调用 `mcp__arcreel__generate_script_plan` 重跑脚本规划。新的脚本规划写出后本集内容确认回到待确认（计划的 `gates.script_plan_review.state` 为 `pending`），但旧正式脚本仍在用，计划不会停在 `confirm_script_plan`，`next_action` 照常指向旧正式脚本的下游动作；整集重做时不要跟随它，也不要调 `generate_episode_script`——它会去编写即将被覆盖的旧正式脚本，按下述流程直接调 `confirm_script_review`。该集已有正式脚本时确认就是覆盖：`confirm_script_review` 返回 `script_overwrite_required`，回执正文是服务端生成的丢失清单（与 Web 确认框同一份文本，含配音、尾帧、宫格归属）。先把清单原文转述给用户，得到明确同意后，才以 `overwrite_revision=params.script_overwrite.revision` 重新确认；覆盖后全部条目待编写
 - **提示词编写**：`generate_episode_script` 默认补缺，已有的图片 / 视频提示词（包括用户手写的）原样保留；`entry_ids` 只划定范围，只在用户明确要求覆盖某几条时再加 `rewrite: true`，并按回执的丢失清单取得同意后传回令牌
 
 ---
@@ -126,13 +115,13 @@ dispatch prompt 通用参数：项目名称、项目路径、目标集的集 ID�
 **触发**：
 
 - `next_action.type == "confirm_script_plan"` → 先完成下述内容确认，刷新计划后再路由
-- `next_action.type == "generate_script"` → dispatch 剧本生成
+- `next_action.type == "generate_script"` → 按 [generate-script](../generate-script/SKILL.md) 直接调用 `mcp__arcreel__generate_episode_script`
 
 **script_plan→prompt_authoring 内容确认（阻塞）**：`prepare_script_plan` 产出的脚本规划须经**显式确认**才放行提示词编写（三种结构化 script_plan 变体——drama / narration / reference_video——一律适用；`reference_video` 的 `script_plan_reference_units.json` 同样须确认，不要跳过。ad 无 script_plan，不要求内容确认）。两条等价确认路径——用户在 Web 端审阅 / 编辑后确认，或在对话中明确同意进入视觉生成后由你调用 `mcp__arcreel__confirm_script_review({"episode_id": N})`（全自主模式下按用户总体授权确认）。该集尚无正式脚本时，未确认的计划停在 `confirm_script_plan`、不会路由到提示词编写（已有正式脚本时不挡下游，见上方「整集重做」）；尚无正式脚本时 `generate_episode_script` 直接报「尚无正式脚本」。确认即把脚本规划整集转为正式脚本、全部条目待编写；该集已有正式脚本时确认会覆盖它，须按上方「整集重做」先取得用户同意。
 
 确认时 `new_assets` 随正式脚本一并登记：按处理决定新建资产、给已有资产记别名或登记衍生，引用随之改写；与已登记同类资产同名的新增项自动归入该资产。在对话中确认前，把新增资产与各自的处理逐项告诉用户；用户要改处理时，请其在 Web 端内容确认页的「本集新增资产」区修改，或通过 `mcp__arcreel__patch_script_plan` 的 `set_new_assets` 修改。处理解析不出（归入的资产或衍生的本体不存在）时确认返回 `invalid_new_assets`，按回执修正后重新确认。
 
-**dispatch `create-episode-script` 子智能体**：传入项目名称、项目路径、目标集的集 ID（`target.episode`）及其标题与播出位置；可选附加指令（用户对本次生成的要求等任何需带给子智能体的临时上下文，原文透传）。
+**直接调用剧本生成工具**：按 [generate-script](../generate-script/SKILL.md) 调用 `mcp__arcreel__generate_episode_script({"episode_id": target.episode, "instructions": ...})`（无附加指令时省略 `instructions`），汇报本集的完成状态、条目数量、总时长与待处理问题；返回 `outcome=partial` 时按 `written_ids` 与 `failed_units` 汇报并处理失败单元。
 
 ---
 
@@ -141,19 +130,9 @@ dispatch prompt 通用参数：项目名称、项目路径、目标集的集 ID�
 **触发**：`next_action.type == "generate_asset_sheets"`，`next_action.args.episode_id` 是目标集的集 ID。
 资产随内容确认登记，空资产 bucket 是合法状态，不得据此回退。
 
-「本集引用了哪些资产」由服务端算：按集 ID 调一次 `generate_assets`，服务端生成本集引用、仍缺资产图的全部资产
-（角色 / 场景 / 道具 / 商品及衍生），与 Web 集层「生成待生成的资产」同一份名单；衍生与本体同批，本体图生成成功后才提交衍生。
+「本集引用了哪些资产」由服务端算：按集 ID 直接调一次 `mcp__arcreel__generate_assets({"episode_id": <next_action.args.episode_id>})`，服务端生成本集引用、仍缺资产图的全部资产（角色 / 场景 / 道具 / 商品及衍生），与 Web 集层「生成待生成的资产」同一份名单；衍生与本体同批，本体图生成成功后才提交衍生。按返回的 `requested` / `succeeded` / `failed` / `blocked` 逐 ID 汇报。
 
-```text
-dispatch `generate-assets` 子智能体：
-  任务类型：asset_sheets
-  项目名称：{project_name}
-  工具调用：
-    mcp__arcreel__generate_assets({"episode_id": <next_action.args.episode_id>})
-  验证方式：按返回的 requested / succeeded / failed / blocked 逐 ID 汇报
-```
-
-子智能体返回后，按 [generate-assets](../generate-assets/SKILL.md) 的「审核检查点：审图」为生成成功的资产派发
+生成完成后，按 [generate-assets](../generate-assets/SKILL.md) 的「审核检查点：审图」为生成成功的资产派发
 `review-images` 审图，把生成摘要与审图报告一起展示给用户，再进入动作间确认；用户要处理的资产按该节执行。
 `blocked` 项的处理见 [workflow-plan](../../references/workflow-plan.md) 的 `generate_asset_sheets` 行。
 
@@ -164,18 +143,16 @@ dispatch `generate-assets` 子智能体：
 **触发**：`next_action.type` 为 `"generate_storyboards"` 或 `"generate_grid"`；服务端不会在
 参考生视频返回这两个动作。
 
-按动作直接选择工具，不二次检查 `generation_mode` 或 `grid_storyboard`：
+按动作直接调用工具，不二次检查 `generation_mode` 或 `grid_storyboard`：
 
-- `next_action.type == "generate_storyboards"` → dispatch `generate-assets`，调
+- `next_action.type == "generate_storyboards"` → 调用
   `mcp__arcreel__generate_storyboards({"script": target.script_filename, "segment_ids": requested_ids})`
-- `next_action.type == "generate_grid"` → dispatch `generate-assets`，调
+- `next_action.type == "generate_grid"` → 调用
   `mcp__arcreel__generate_grid({"script": target.script_filename})`——**不传 `scene_ids`**：
   缺失即生成选中的正是 `requested_ids` 所在的分组，同时跳过联合图已就绪而未切分的宫格、沿用在途宫格；
   点名 `scene_ids` 会把它们当作重做请求再付一次费
 
-`generate_storyboards` 把 `next_action.args` 与 `requested_ids` 原样传给子智能体；`generate_grid` 只传剧本文件名。
-
-子智能体返回后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」为写入了分镜图的分镜派发
+生成完成后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」为写入了分镜图的分镜派发
 `review-images` 审图（宫格在切分落格之后），把生成摘要与审图报告一起展示给用户，再进入动作间确认。
 
 > **宫格是两段式**：`generate_grid` 只产出联合图，分镜图要经切分落格才会写入，所以在切分之前计划会继续
@@ -201,24 +178,19 @@ dispatch `generate-assets` 子智能体：
 `blocked_unit_ids` 连累而非自身有问题。修掉被拒视频单元后**整批重来**，不拆批先跑通过的那一半，
 否则会重复提交已经付过费的视频单元。
 
-**dispatch `generate-assets` 子智能体**：请求选择语义与 Web 完全一致。计划里的 `requested_ids` 总是数组：
+**直接调用视频生成工具**：请求选择语义与 Web 完全一致。计划里的 `requested_ids` 总是数组：
 非空表示**点名强制重做（必然计费）**；`[]` 表示计划未点名，应在工具调用中**省略 ID 参数**以只补缺。
 工具入参显式空数组非法，绝不能把计划的 `[]` 原样传给工具。按这两种计划值二选一，不要两个工具都试：
 
 ```text
-dispatch `generate-assets` 子智能体：
-  任务类型：video
-  项目名称：{project_name}
-  工具调用：
-    requested_ids 非空 →
-      mcp__arcreel__generate_videos({"script": target.script_filename, "target": {"scope": "selected", "ids": requested_ids},
-                                             "force": true})
-    requested_ids == []（计划未点名；工具调用不传 scene_ids）→
-      mcp__arcreel__generate_videos({"script": target.script_filename, "target": {"scope": "episode", "episode_id": target.episode}})
-  验证方式：重新读取 target.script，检查各分镜的 video_clip 字段
+requested_ids 非空 →
+  mcp__arcreel__generate_videos({"script": target.script_filename, "target": {"scope": "selected", "ids": requested_ids},
+                                 "force": true})
+requested_ids == []（计划未点名）→
+  mcp__arcreel__generate_videos({"script": target.script_filename, "target": {"scope": "episode", "episode_id": target.episode}})
 ```
 
-返回后按逐 ID 分账陈述结果（`succeeded` / `failed` / `blocked` / `skipped`），并把 workflow 步骤状态、
+返回 `generation_batch` 时按 `poll_after_seconds` 用 `mcp__arcreel__get_generation_batch` 轮询至 `done: true`，再按逐 ID 分账陈述结果（`succeeded` / `failed` / `blocked` / `skipped`），并把 workflow 步骤状态、
 队列任务、供应商 checkpoint、产物时效四轴**分开说**——「任务成功」不等于「当前产物有效」。
 stale 产物照常可预览、可导出、可参与成片，是否重做由用户明确决定；不自动删除、覆盖或重生已付费产物。
 
@@ -246,18 +218,14 @@ TTS 配音项目（`plan.status.artifacts.audio.missing_ids` 非空）先按「�
 
 旁白配音只依赖剧本。分镜图生视频合成 `novel_text`，参考生视频合成视频单元的无归属旁白。两条路径使用同一批量工具，点名时传当前剧本结构的条目 ID。
 
-**dispatch `generate-assets` 子智能体**：
+**直接调用旁白配音工具**：
 
 ```text
-  任务类型：narration_audio
-  项目名称：{project_name}
-  工具调用：
-    全集补齐：
-      mcp__arcreel__generate_narration_audio({"script": target.script_filename})
-    用户点名重合成的条目（换音色/语速后）：
-      mcp__arcreel__generate_narration_audio({"script": target.script_filename,
-                                              "segment_ids": [点名的条目 ID]})
-  验证方式：重新读取 target.script，检查各条目的 generated_assets.narration_audio 字段
+全集补齐：
+  mcp__arcreel__generate_narration_audio({"script": target.script_filename})
+用户点名重合成的条目（换音色/语速后）：
+  mcp__arcreel__generate_narration_audio({"script": target.script_filename,
+                                          "segment_ids": [点名的条目 ID]})
 ```
 
 **重合成必须带 `segment_ids`。** 省略该参数是「只补缺失」，而 stale 音频算可复用、会被
