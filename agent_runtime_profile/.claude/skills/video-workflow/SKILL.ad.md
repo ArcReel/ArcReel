@@ -43,7 +43,7 @@ description: 广告/短片项目的工作流入口。当用户提到做视频、
 
 用 `mcp__arcreel__get_episode_script({"script": target.script_filename})` 读取正文与 revision。对 `requested_ids` 对应单元编写有序的 `update`，再用 `mcp__arcreel__patch_episode_script` 一次提交。每个单元只容纳角色发声、无归属旁白或无人声中的一种。工具根据正文和编排时长重算 `needs_replan`。向用户确认重做意愿后点名重新生成。
 
-分镜图生视频用 `mcp__arcreel__get_video_capabilities` 读取生效分镜时长。参考生视频使用剧本模型允许的正整数编排时长，申请档位由预检决定。具体字段见 `.claude/references/generation-modes.md`。
+分镜图生视频用 `mcp__arcreel__get_model_capabilities({"media_type": "video"})` 读取生效分镜时长。参考生视频使用剧本模型允许的正整数编排时长，申请档位由预检决定。具体字段见 `.claude/references/generation-modes.md`。
 
 ## `confirm_request_duration` / `generate_videos`：视频生成
 
@@ -58,4 +58,4 @@ description: 广告/短片项目的工作流入口。当用户提到做视频、
 
 ## `create_edit_timeline`：剪辑
 
-TTS 项目在首轮自动剪辑前，按 `generate-narration-audio` 补齐缺失旁白。调用 `mcp__arcreel__create_timeline({"from": "script", "episode": target.episode, "name": "完整版"})` 新建首条剪辑时间线，随后按 `edit-video` 剪辑，按用户要求出成片或导出剪映草稿。以服务端返回的声音归属和字幕时序为准。
+TTS 项目在首轮自动剪辑前，按 `generate-narration-audio` 补齐缺失旁白。调用 `mcp__arcreel__manage_timeline({"action": "create", "from": "script", "episode": target.episode, "name": "完整版"})` 新建首条剪辑时间线，随后按 `edit-video` 剪辑，按用户要求出成片或导出剪映草稿。以服务端返回的声音归属和字幕时序为准。

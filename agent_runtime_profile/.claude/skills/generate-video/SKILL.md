@@ -64,7 +64,7 @@ description: 为分镜或自包含视频单元生成视频。当用户要求生�
 ### 切换 current 版本
 
 视频单元的 current 版本决定预览、剪辑与导出用哪一版。挑更好的版本时调用
-`mcp__arcreel__select_video_version({"unit_id": "E1S01", "version": 2})`，立即生效，无需用户确认、不收费：
+`mcp__arcreel__restore_resource_version({"resource_type": "video", "resource_id": "E1S01", "version": 2})`，立即生效，无需用户确认、不收费：
 
 - 首轮审阅后，某单元的另一候选版本更好，改用它。
 - 重新生成后验收，新版本不如旧版，改回旧版本。
@@ -128,5 +128,5 @@ mcp__arcreel__generate_videos({"script": "episode_1.json", "target": {"scope": "
 
 - storyboard：每个目标分镜都有可用分镜图，动作与发声内容可执行。
 - 参考生视频：每个目标视频单元有非空正文、合法编排时长、单一发声归属，且未标记 `needs_replan`。
-- reference：参考图由服务端在执行期从正文 `@[名称]` 的首次提及顺序解析；未登记的提及只产生警告、不阻断入队，已装配参考图超过 `get_video_capabilities.max_reference_images` 时会在付费前拒绝。请减少 @ 引用、拆分视频单元或换模型后再提交。
+- reference：参考图由服务端在执行期从正文 `@[名称]` 的首次提及顺序解析；未登记的提及只产生警告、不阻断入队，已装配参考图超过 `get_model_capabilities(media_type="video")` 返回的 `video.max_reference_images` 时会在付费前拒绝。请减少 @ 引用、拆分视频单元或换模型后再提交。
 - reference：输出路径为 `reference_videos/{unit_id}.mp4`。

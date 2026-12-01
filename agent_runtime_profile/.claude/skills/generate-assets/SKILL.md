@@ -91,8 +91,8 @@ description: >-
 
 | 操作 | 工具 |
 |------|------|
-| 列出所有/某类 pending | `mcp__arcreel__list_pending_assets({"type": "character"})`（type 可省略） |
-| 列出本集引用的 pending | `mcp__arcreel__list_pending_assets({"episode_id": 3})` |
+| 列出所有/某类 pending | `mcp__arcreel__get_asset_sheet_status({"type": "character", "only_pending": true})`（type 可省略；去掉 only_pending 查全项目完整状态） |
+| 列出本集引用的 pending | `mcp__arcreel__get_asset_sheet_status({"episode_id": 3, "only_pending": true})` |
 | 生成本集引用的全部 pending（含商品与衍生） | `mcp__arcreel__generate_assets({"episode_id": 3})` |
 | 生成所有 pending（四类各一轮） | `mcp__arcreel__generate_assets({})` |
 | 生成某类全部 pending | `mcp__arcreel__generate_assets({"type": "character"})` |

@@ -28,7 +28,7 @@ _OPERATION = "export_jianying_draft"
 class ExportJianyingDraftRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    timeline: str = Field(min_length=1, description="剪辑时间线 ID（如 tl-3f9a0c21），取自 list_timelines 的结果")
+    timeline: str = Field(min_length=1, description="剪辑时间线 ID（如 tl-3f9a0c21），取自 get_timeline(view=list)")
     revision: int | SkipJsonSchema[None] = Field(
         default=None,
         ge=1,

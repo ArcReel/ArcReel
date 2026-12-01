@@ -165,7 +165,11 @@ async def test_timeline_revision_records_the_agent_author(
         config = servers["arcreel"]
         assert "type" in config
         assert config["type"] == "sdk"
-        created = await _call(config["instance"], "create_timeline", {"from": "script", "episode": 1, "name": "完整版"})
+        created = await _call(
+            config["instance"],
+            "manage_timeline",
+            {"action": "create", "from": "script", "episode": 1, "name": "完整版"},
+        )
         assert created.isError is False
         [summary] = await EditTimelineService(projects).list_timelines("demo", episode=1)
         assert summary.updated_by.kind == "arcreel_agent"

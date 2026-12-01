@@ -19,7 +19,7 @@ from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD_TS = "frontend/src/i18n/{locale}/dashboard.ts"
-LOCALES = ("zh", "en", "vi")
+LOCALES = ("zh", "en", "ru", "vi")
 
 _KEY_RE = re.compile(r"""['"](tool_name_[a-z0-9_]+)['"]\s*:""")
 
