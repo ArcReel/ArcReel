@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import sqlite3
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from scripts import gate
 from scripts.gate import changed_paths, resolve_merge_base, run_domains
 
 
@@ -25,11 +25,13 @@ def _init_repo(root: Path) -> None:
     (root / "lib" / "db" / "session.py").write_text("DB = 1\n", encoding="utf-8")
     (root / "tests" / "fixtures").mkdir(parents=True)
     (root / "tests" / "fixtures" / "data.json").write_text('{"v": 1}\n', encoding="utf-8")
+    (root / "frontend").mkdir()
+    (root / "frontend" / "package.json").write_text('{"name": "arcreel"}\n', encoding="utf-8")
     _vcs(root, "add", ".")
     _vcs(root, "commit", "-q", "-m", "base")
 
 
-def _write_wal_testmondata(db_path: Path, marker: str) -> None:
+def _write_wal_testmondata(db_path: Path, marker: str, *, hold_open: bool = False) -> sqlite3.Connection | None:
     con = sqlite3.connect(db_path)
     try:
         con.execute("PRAGMA journal_mode=WAL")
@@ -42,17 +44,26 @@ def _write_wal_testmondata(db_path: Path, marker: str) -> None:
             """
         )
         con.execute("INSERT OR REPLACE INTO test_execution VALUES (1, 0)")
-        con.execute("INSERT OR REPLACE INTO file_fp VALUES (1, 'server/ordinary.py', ?)", (marker,))
+        con.execute("INSERT OR REPLACE INTO file_fp VALUES (1, 'server/ordinary.py', 'base-checkpointed')")
         con.execute("INSERT OR REPLACE INTO test_execution_file_fp VALUES (1, 1)")
         con.commit()
-    finally:
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        con.execute("INSERT OR REPLACE INTO file_fp VALUES (2, 'server/ordinary.py', ?)", (marker,))
+        con.execute("INSERT OR REPLACE INTO test_execution_file_fp VALUES (1, 2)")
+        con.commit()
+    except BaseException:
         con.close()
+        raise
+    if hold_open:
+        return con
+    con.close()
+    return None
 
 
 def _read_markers(db_path: Path) -> list[tuple[str, str]]:
     with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as con:
         assert con.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-        return list(con.execute("SELECT filename, fsha FROM file_fp").fetchall())
+        return list(con.execute("SELECT filename, fsha FROM file_fp ORDER BY id").fetchall())
 
 
 def test_changed_paths_lists_moves_untracked_files_and_non_ascii_names_verbatim(tmp_path: Path) -> None:
@@ -93,44 +104,86 @@ def test_cold_start_collection_publishes_consistent_seed_only_on_success(
     assert merge_base is not None
     paths = changed_paths("main", root=repo)
     seed_dir = tmp_path / "seeds"
-    monkeypatch.setattr(gate, "LOCK_PATH", tmp_path / "gate.lock")
+    lock_path = tmp_path / "gate.lock"
 
     exit_code = 1
+    with contextlib.ExitStack() as stack:
 
-    def fake_run(argv: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        if "--testmon-noselect" in argv:
-            env = kwargs.get("env")
-            assert isinstance(env, dict)
-            _write_wal_testmondata(Path(env["TESTMON_DATAFILE"]), "wal-snapshot-sha")
-            return subprocess.CompletedProcess(argv, exit_code)
-        return subprocess.CompletedProcess(argv, 0)
+        def fake_run(argv: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            if "--testmon-noselect" in argv:
+                env = kwargs.get("env")
+                assert isinstance(env, dict)
+                db_path = Path(env["TESTMON_DATAFILE"])
+                con = _write_wal_testmondata(db_path, "wal-only-marker", hold_open=True)
+                assert con is not None
+                stack.callback(con.close)
+                return subprocess.CompletedProcess(argv, exit_code)
+            return subprocess.CompletedProcess(argv, 0)
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+        monkeypatch.setattr(subprocess, "run", fake_run)
 
-    assert run_domains(["backend"], paths, set(), root=repo, merge_base=merge_base, seed_dir=seed_dir) == 1
-    assert not seed_dir.exists() or list(seed_dir.glob("*.testmondata")) == []
+        assert (
+            run_domains(
+                ["backend"], paths, set(), root=repo, merge_base=merge_base, seed_dir=seed_dir, lock_path=lock_path
+            )
+            == 1
+        )
+        assert not seed_dir.exists() or list(seed_dir.glob("*.testmondata")) == []
 
-    (repo / ".testmondata").unlink()
+    for suffix in ("", "-wal", "-shm"):
+        Path(f"{repo / '.testmondata'}{suffix}").unlink(missing_ok=True)
+
     exit_code = 0
-    assert run_domains(["backend"], paths, set(), root=repo, merge_base=merge_base, seed_dir=seed_dir) == 0
+    with contextlib.ExitStack() as stack:
+
+        def fake_run_success(argv: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            if "--testmon-noselect" in argv:
+                env = kwargs.get("env")
+                assert isinstance(env, dict)
+                db_path = Path(env["TESTMON_DATAFILE"])
+                con = _write_wal_testmondata(db_path, "wal-only-marker", hold_open=True)
+                assert con is not None
+                stack.callback(con.close)
+                wal_path = Path(f"{db_path}-wal")
+                assert wal_path.is_file()
+                assert wal_path.stat().st_size > 0
+                raw_copy = tmp_path / "raw-copy-without-wal.sqlite3"
+                shutil.copyfile(db_path, raw_copy)
+                assert ("server/ordinary.py", "wal-only-marker") not in _read_markers(raw_copy)
+                return subprocess.CompletedProcess(argv, exit_code)
+            return subprocess.CompletedProcess(argv, 0)
+
+        monkeypatch.setattr(subprocess, "run", fake_run_success)
+
+        assert (
+            run_domains(
+                ["backend"], paths, set(), root=repo, merge_base=merge_base, seed_dir=seed_dir, lock_path=lock_path
+            )
+            == 0
+        )
 
     seed = seed_dir / f"{merge_base}.testmondata"
     assert seed.is_file()
     assert sorted(p.name for p in seed_dir.iterdir()) == [seed.name]
-    assert _read_markers(seed) == [("server/ordinary.py", "wal-snapshot-sha")]
+    assert _read_markers(seed) == [
+        ("server/ordinary.py", "base-checkpointed"),
+        ("server/ordinary.py", "wal-only-marker"),
+    ]
 
 
 @pytest.mark.parametrize(
-    ("changed_file", "complete"),
+    ("changed_files", "complete", "preseed_local"),
     [
-        ("server/ordinary.py", {"backend"}),
-        ("lib/db/session.py", set()),
-        ("tests/fixtures/data.json", set()),
+        (("server/ordinary.py",), {"backend"}, True),
+        (("lib/db/session.py",), set(), True),
+        (("tests/fixtures/data.json",), set(), True),
+        (("server/ordinary.py", "frontend/package.json"), set(), False),
     ],
 )
 def test_non_collection_shared_and_non_python_changes_do_not_publish_seed(
-    changed_file: str,
+    changed_files: tuple[str, ...],
     complete: set[str],
+    preseed_local: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -138,17 +191,32 @@ def test_non_collection_shared_and_non_python_changes_do_not_publish_seed(
     repo.mkdir()
     _init_repo(repo)
     _vcs(repo, "checkout", "-q", "-b", "topic")
-    (repo / changed_file).write_text("changed\n", encoding="utf-8")
-    _write_wal_testmondata(repo / ".testmondata", "pre-existing-stale")
+    for changed_file in changed_files:
+        (repo / changed_file).write_text("changed\n", encoding="utf-8")
+    if preseed_local:
+        _write_wal_testmondata(repo / ".testmondata", "pre-existing-stale")
 
     merge_base = resolve_merge_base("main", root=repo)
     assert merge_base is not None
     paths = changed_paths("main", root=repo)
     seed_dir = tmp_path / "seeds"
-    monkeypatch.setattr(gate, "LOCK_PATH", tmp_path / "gate.lock")
-    monkeypatch.setattr(subprocess, "run", lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0))
+    lock_path = tmp_path / "gate.lock"
 
-    assert run_domains(["backend"], paths, complete, root=repo, merge_base=merge_base, seed_dir=seed_dir) == 0
+    def fake_run(argv: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "--testmon-noselect" in argv:
+            env = kwargs.get("env")
+            assert isinstance(env, dict)
+            _write_wal_testmondata(Path(env["TESTMON_DATAFILE"]), "mixed-change-snapshot")
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert (
+        run_domains(
+            ["backend"], paths, complete, root=repo, merge_base=merge_base, seed_dir=seed_dir, lock_path=lock_path
+        )
+        == 0
+    )
     assert not seed_dir.exists() or list(seed_dir.glob("*.testmondata")) == []
 
 
@@ -184,10 +252,12 @@ def test_new_worktree_inherits_matching_merge_base_seed_and_skips_cold_start(
     paths3 = changed_paths("main", root=wt3)
 
     seed_dir = tmp_path / "seeds"
-    calls: list[tuple[str, ...]] = []
+    calls: list[tuple[tuple[str, ...], Path]] = []
 
     def fake_run(argv: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        calls.append(argv)
+        cwd = kwargs.get("cwd")
+        assert isinstance(cwd, Path)
+        calls.append((argv, cwd))
         if "--testmon-noselect" in argv:
             env = kwargs.get("env")
             assert isinstance(env, dict)
@@ -203,24 +273,32 @@ def test_new_worktree_inherits_matching_merge_base_seed_and_skips_cold_start(
 
     monkeypatch.setattr(subprocess, "run", fake_run)
 
-    monkeypatch.setattr(gate, "LOCK_PATH", tmp_path / "lock1")
-    assert run_domains(["backend"], paths1, set(), root=wt1, merge_base=mb1, seed_dir=seed_dir) == 0
-    assert any("--testmon-noselect" in argv for argv in calls)
+    assert (
+        run_domains(
+            ["backend"], paths1, set(), root=wt1, merge_base=mb1, seed_dir=seed_dir, lock_path=tmp_path / "lock1"
+        )
+        == 0
+    )
+    assert any("--testmon-noselect" in argv for argv, _ in calls)
+    assert all(cwd == wt1 for _, cwd in calls)
 
     calls.clear()
     lock2 = tmp_path / "lock2"
-    monkeypatch.setattr(gate, "LOCK_PATH", lock2)
-    assert run_domains(["backend"], paths2, set(), root=wt2, merge_base=mb2, seed_dir=seed_dir) == 0
-    assert not any("--testmon-noselect" in argv for argv in calls)
-    assert any("--testmon" in argv for argv in calls)
+    assert run_domains(["backend"], paths2, set(), root=wt2, merge_base=mb2, seed_dir=seed_dir, lock_path=lock2) == 0
+    assert not any("--testmon-noselect" in argv for argv, _ in calls)
+    assert any("--testmon" in argv for argv, _ in calls)
+    assert all(cwd == wt2 for _, cwd in calls)
     assert not lock2.exists()
-    assert _read_markers(wt2 / ".testmondata") == [("server/ordinary.py", "seed-from-wt1")]
+    assert _read_markers(wt2 / ".testmondata") == [
+        ("server/ordinary.py", "base-checkpointed"),
+        ("server/ordinary.py", "seed-from-wt1"),
+    ]
 
     calls.clear()
     lock3 = tmp_path / "lock3"
-    monkeypatch.setattr(gate, "LOCK_PATH", lock3)
-    assert run_domains(["backend"], paths3, set(), root=wt3, merge_base=mb3, seed_dir=seed_dir) == 0
-    assert any("--testmon-noselect" in argv for argv in calls)
+    assert run_domains(["backend"], paths3, set(), root=wt3, merge_base=mb3, seed_dir=seed_dir, lock_path=lock3) == 0
+    assert any("--testmon-noselect" in argv for argv, _ in calls)
+    assert all(cwd == wt3 for _, cwd in calls)
     assert lock3.exists()
 
 
@@ -241,10 +319,13 @@ def test_publishing_seed_prunes_expired_baselines_keeping_most_recent_two(
     seed_dir.mkdir()
     oldest = seed_dir / f"{'a' * 40}.testmondata"
     recent = seed_dir / f"{'b' * 40}.testmondata"
+    unrelated = seed_dir / "manual-backup.testmondata"
     oldest.write_bytes(b"old")
     recent.write_bytes(b"recent")
+    unrelated.write_bytes(b"keep-me")
     os.utime(oldest, (1_000_000, 1_000_000))
     os.utime(recent, (2_000_000, 2_000_000))
+    os.utime(unrelated, (500_000, 500_000))
 
     def fake_run(argv: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if "--testmon-noselect" in argv:
@@ -253,10 +334,20 @@ def test_publishing_seed_prunes_expired_baselines_keeping_most_recent_two(
             _write_wal_testmondata(Path(env["TESTMON_DATAFILE"]), "newest-sha")
         return subprocess.CompletedProcess(argv, 0)
 
-    monkeypatch.setattr(gate, "LOCK_PATH", tmp_path / "gate.lock")
     monkeypatch.setattr(subprocess, "run", fake_run)
 
-    assert run_domains(["backend"], paths, set(), root=repo, merge_base=merge_base, seed_dir=seed_dir) == 0
+    assert (
+        run_domains(
+            ["backend"],
+            paths,
+            set(),
+            root=repo,
+            merge_base=merge_base,
+            seed_dir=seed_dir,
+            lock_path=tmp_path / "gate.lock",
+        )
+        == 0
+    )
     remaining = {p.name for p in seed_dir.glob("*.testmondata")}
-    assert remaining == {f"{merge_base}.testmondata", recent.name}
+    assert remaining == {f"{merge_base}.testmondata", recent.name, unrelated.name}
     assert not oldest.exists()

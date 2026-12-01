@@ -83,8 +83,9 @@ def test_upgraded_column_round_trips_sparse_dict(
     alembic_at: Callable[[str], tuple[Config, Path]], revisions: tuple[str, str]
 ):
     """稀疏覆盖字典可写入并原样读回（JSON 列，键集不受 schema 约束）。"""
-    revision_id, _ = revisions
-    _cfg, db_path = alembic_at(revision_id)
+    revision_id, parent_id = revisions
+    cfg, db_path = alembic_at(parent_id)
+    command.upgrade(cfg, revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

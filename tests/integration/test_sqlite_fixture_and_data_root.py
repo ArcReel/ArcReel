@@ -111,6 +111,68 @@ async def test_concurrent_session_factory_respects_dialect_and_independent_conne
     await _assert_independent_concurrent_connections(concurrent_session_factory)
 
 
+def test_isolated_data_root_cleans_up_on_pass_and_preserves_on_teardown_failure(tmp_path: Path) -> None:
+    basetemp = tmp_path / "data-root-retention-basetemp"
+    probe_file = tmp_path / "test_data_root_retention_probe.py"
+    probe_file.write_text(
+        """from __future__ import annotations
+
+import pytest
+
+from lib.infra.app_data_dir import app_data_dir
+
+
+@pytest.fixture
+def failing_teardown():
+    yield
+    raise RuntimeError("teardown boom")
+
+
+@pytest.mark.integration
+def test_passing_case_removes_data_root() -> None:
+    root = app_data_dir()
+    (root / "passed.txt").write_text("ok", encoding="utf-8")
+
+
+@pytest.mark.integration
+def test_teardown_failure_keeps_data_root(failing_teardown: None) -> None:
+    root = app_data_dir()
+    (root / "teardown-failed.txt").write_text("keep", encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
+    env = {k: v for k, v in os.environ.items() if k != "ARCREEL_DATA_DIR"}
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-c",
+            str(_REPO_ROOT / "pyproject.toml"),
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "tests.conftest",
+            f"--basetemp={basetemp}",
+            str(probe_file),
+        ],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+    assert completed.returncode != 0, completed.stdout + completed.stderr
+    assert "ERROR at teardown of test_teardown_failure_keeps_data_root" in completed.stdout, (
+        completed.stdout + completed.stderr
+    )
+    assert not list(basetemp.rglob("passed.txt"))
+    preserved = list(basetemp.rglob("teardown-failed.txt"))
+    assert len(preserved) == 1, completed.stdout + completed.stderr
+
+
 def test_concurrent_session_factory_routes_postgresql_before_copying_sqlite_template(tmp_path: Path) -> None:
     basetemp = tmp_path / "pg-route-basetemp"
     env = {k: v for k, v in os.environ.items() if k != "ARCREEL_TEST_OWNED_DB"}
@@ -134,6 +196,11 @@ def test_concurrent_session_factory_routes_postgresql_before_copying_sqlite_temp
     )
 
     assert completed.returncode != 0, completed.stdout + completed.stderr
+    assert (
+        "ERROR at setup of test_concurrent_session_factory_respects_dialect_and_independent_connections"
+        in completed.stdout
+    ), completed.stdout + completed.stderr
     assert not list(basetemp.rglob("concurrency-aware.db"))
     combined = (completed.stdout + completed.stderr).lower()
-    assert "asyncpg" in combined or "postgresql" in combined or "connectionrefused" in combined
+    assert "asyncpg" in combined, completed.stdout + completed.stderr
+    assert "connectionrefusederror" in combined or "connection refused" in combined, completed.stdout + completed.stderr

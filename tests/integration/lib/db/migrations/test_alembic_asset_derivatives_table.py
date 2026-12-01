@@ -78,8 +78,9 @@ def test_derivative_name_is_unique_within_one_asset(
     migration_revisions: Callable[[str], tuple[str, str]],
 ):
     """同一条资产下衍生名唯一；不同资产下的同名衍生互不冲突。"""
-    revision_id, _parent_id = migration_revisions(_MIGRATION)
-    _cfg, db_path = alembic_at(revision_id)
+    revision_id, parent_id = migration_revisions(_MIGRATION)
+    cfg, db_path = alembic_at(parent_id)
+    command.upgrade(cfg, revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
@@ -101,8 +102,9 @@ def test_deleting_an_asset_cascades_to_its_derivatives(
     migration_revisions: Callable[[str], tuple[str, str]],
 ):
     """衍生行随本体资产被外键级联删除，不需要应用层逐条清理。"""
-    revision_id, _parent_id = migration_revisions(_MIGRATION)
-    _cfg, db_path = alembic_at(revision_id)
+    revision_id, parent_id = migration_revisions(_MIGRATION)
+    cfg, db_path = alembic_at(parent_id)
+    command.upgrade(cfg, revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

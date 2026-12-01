@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 import sqlalchemy as sa
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -65,14 +66,20 @@ def test_snapshot_cache_builds_incrementally_without_rerunning_prefix(tmp_path: 
     assert _version_num(copy_4_again) == chain[4]
 
 
-def test_alembic_at_isolates_copies_from_each_other_and_cache(
-    alembic_at: Callable[[str], tuple[Config, Path]],
+def test_snapshot_cache_isolates_copies_from_each_other_and_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """不同副本的写操作与降级互不污染，也不污染底层只读快照。"""
     parent, target = _early_chain(2)
+    cache = MigrationSnapshotCache(tmp_path / "cache")
 
-    cfg_a, db_a = alembic_at(target)
-    command.downgrade(cfg_a, parent)
+    db_a = cache.copy_to(target, tmp_path / "copy_a.db")
+    db_b = cache.copy_to(target, tmp_path / "copy_b.db")
+    snapshot = cache.ensure_snapshot(target)
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_a}")
+    command.downgrade(make_alembic_config(), parent)
     engine = sa.create_engine(f"sqlite:///{db_a}")
     try:
         with engine.begin() as conn:
@@ -80,9 +87,23 @@ def test_alembic_at_isolates_copies_from_each_other_and_cache(
     finally:
         engine.dispose()
 
-    _cfg_b, db_b = alembic_at(target)
-    assert db_b != db_a
+    db_c = cache.copy_to(target, tmp_path / "copy_c.db")
     assert _version_num(db_a) == parent
     assert "_isolation_probe" in _table_names(db_a)
-    assert _version_num(db_b) == target
-    assert "_isolation_probe" not in _table_names(db_b)
+    for untouched in (db_b, db_c, snapshot):
+        assert _version_num(untouched) == target
+        assert "_isolation_probe" not in _table_names(untouched)
+
+
+def test_alembic_at_rejects_second_checkout_in_same_test(
+    alembic_at: Callable[[str], tuple[Config, Path]],
+) -> None:
+    """同一用例禁止二次签出，防止进程级 DATABASE_URL 覆写导致旧 Config 误改新副本。"""
+    parent, target = _early_chain(2)
+
+    cfg, db_path = alembic_at(target)
+    command.downgrade(cfg, parent)
+    assert _version_num(db_path) == parent
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        alembic_at(target)

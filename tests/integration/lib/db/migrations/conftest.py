@@ -53,15 +53,20 @@ def alembic_at(
     """按目标 revision 返回独占临时 SQLite 库副本与指向它的 Alembic Config。
 
     从 worker 级只读祖先快照复制后即可直接执行本用例的数据准备、目标升级或降级断言，
-    无需每条用例从空库重跑完整历史迁移链。
+    无需每条用例从空库重跑完整历史迁移链。由于 ``alembic/env.py`` 通过进程级
+    ``DATABASE_URL`` 定位目标库，同一用例仅允许调用一次，防止旧 Config 静默操作新副本。
     """
-    counter = 0
+    checked_out = False
 
     def _checkout(target_revision: str) -> tuple[Config, Path]:
-        nonlocal counter
-        db_name = "test.db" if counter == 0 else f"test_{counter}.db"
-        counter += 1
-        db_path = tmp_path / db_name
+        nonlocal checked_out
+        if checked_out:
+            raise RuntimeError(
+                "alembic_at 只能在同一用例中调用一次（alembic/env.py 经进程级 DATABASE_URL 定位库）；"
+                "需要多份副本时请直接使用 MigrationSnapshotCache。"
+            )
+        checked_out = True
+        db_path = tmp_path / "test.db"
         _migration_snapshot_cache.copy_to(target_revision, db_path)
         monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
         return make_alembic_config(), db_path

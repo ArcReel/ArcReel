@@ -252,6 +252,7 @@ def discard_pooled_connections_after_fork() -> None:
 
 
 _TEST_FAILED_KEY = pytest.StashKey[bool]()
+_DATA_ROOT_KEY = pytest.StashKey[Path]()
 _DATA_ROOT_COUNTER = itertools.count()
 
 
@@ -260,6 +261,10 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[object]):
     report = yield
     if report.failed:
         item.stash[_TEST_FAILED_KEY] = True
+    if report.when == "teardown":
+        data_root = item.stash.get(_DATA_ROOT_KEY, None)
+        if data_root is not None and not item.stash.get(_TEST_FAILED_KEY, False) and data_root.exists():
+            shutil.rmtree(data_root, ignore_errors=True)
     return report
 
 
@@ -279,6 +284,7 @@ def isolated_data_root(
     from lib.project.project_manager import reset_project_manager_for_tests
 
     data_root = tmp_path_factory.getbasetemp() / f"data-root-{next(_DATA_ROOT_COUNTER)}"
+    request.node.stash[_DATA_ROOT_KEY] = data_root
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
     reset_for_tests()
     reset_project_manager_for_tests()
@@ -287,8 +293,6 @@ def isolated_data_root(
     finally:
         reset_for_tests()
         reset_project_manager_for_tests()
-        if not request.node.stash.get(_TEST_FAILED_KEY, False) and data_root.exists():
-            shutil.rmtree(data_root, ignore_errors=True)
 
 
 _TEST_CATALOG_FILE = Path(__file__).parent / "fixtures" / "catalog.json"

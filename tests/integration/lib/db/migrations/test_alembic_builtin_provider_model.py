@@ -32,8 +32,9 @@ async def _disabled(db_path: Path) -> dict[str, frozenset[str]]:
 def test_hidden_agnes_models_disabled_and_others_enabled(
     alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    revision, _parent = migration_revisions("*_builtin_provider_model.py")
-    cfg, db_path = alembic_at(revision)
+    revision, parent = migration_revisions("*_builtin_provider_model.py")
+    cfg, db_path = alembic_at(parent)
+    command.upgrade(cfg, revision)
     command.upgrade(cfg, "head")
 
     disabled = asyncio.run(_disabled(db_path))
@@ -56,8 +57,9 @@ def test_hidden_models_stay_disabled_when_entry_no_longer_discontinued(
     migration_revisions: Callable[[str], tuple[str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ):
-    revision, _parent = migration_revisions("*_builtin_provider_model.py")
-    cfg, db_path = alembic_at(revision)
+    revision, parent = migration_revisions("*_builtin_provider_model.py")
+    cfg, db_path = alembic_at(parent)
+    command.upgrade(cfg, revision)
     command.upgrade(cfg, "head")
     data = catalog.factory_snapshot()
     for model_id in _HIDDEN:

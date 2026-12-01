@@ -81,8 +81,9 @@ def test_upgrade_rejects_non_positive_workers(
     alembic_at: Callable[[str], tuple[Config, Path]], revisions: tuple[str, str], col: str, bad_value: int
 ):
     """升级后三列各带正整数 CHECK 约束，写入 0 与负值被 DB 拒绝；NULL 与 ≥1 仍合法。"""
-    revision_id, _ = revisions
-    _cfg, db_path = alembic_at(revision_id)
+    revision_id, parent_id = revisions
+    cfg, db_path = alembic_at(parent_id)
+    command.upgrade(cfg, revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
