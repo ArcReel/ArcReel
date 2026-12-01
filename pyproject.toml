@@ -97,6 +97,8 @@ timeout = 120
 # signal 法对 async 与 sync 用例均生效，超时表现为普通 failure（会话继续、teardown
 # 正常、可归因）；thread 法以 os._exit 硬杀进程，xdist 下等价于 worker crash。
 timeout_method = "signal"
+tmp_path_retention_count = 1
+tmp_path_retention_policy = "failed"
 markers = [
     "released_archive: 真实旧发行版导出包的升级回归",
     "invariant: 高危域的属性、状态机与反例重放",
