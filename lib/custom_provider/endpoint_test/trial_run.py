@@ -31,8 +31,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from arcreel_market_core.endpoint_definition import definition_media_type
 from arcreel_market_core.video_backend_contract import (
     ProviderResponseStage,
@@ -64,6 +62,7 @@ from lib.custom_provider.declarative_backend import DeclarativeRuntimeError, Dec
 from lib.custom_provider.declarative_image_backend import DeclarativeImageBackend
 from lib.custom_provider.declarative_image_inputs import external_image_lease_context
 from lib.db.base import DEFAULT_USER_ID
+from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.usage_repo import bound_provider_response
 from lib.generation.task_failure import encode_failure
 from lib.infra.api_errors import ApiError
@@ -260,7 +259,7 @@ class TrialRunManager:
         root: Path | None = None,
         ledger: Ledger | None = None,
         read_poll_timeout: Callable[[], Awaitable[int]] | None = None,
-        session_factory: async_sessionmaker[AsyncSession] | None = None,
+        session_factory: AsyncSessionFactory | None = None,
         data_root: Path | None = None,
     ) -> None:
         self._root = root

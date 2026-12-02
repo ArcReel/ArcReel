@@ -47,6 +47,8 @@ export interface ModelConfigValue {
   textBackendDefault: string;
   textBackendSimple: string;
   textBackendComplex: string;
+  textReasoningEffortSimple?: string;
+  textReasoningEffortComplex?: string;
   defaultDuration: number | null;
   videoResolution: string | null;
   videoResolutions?: Record<string, string | null>;
@@ -81,6 +83,8 @@ export interface ModelConfigSectionProps {
     textDefault: string;
     textSimple: string;
     textComplex: string;
+    textReasoningSimple?: string;
+    textReasoningComplex?: string;
     auto?: AutoBackendsResponse | null;
   };
   videoGenerateAudio?: boolean | null;
@@ -699,6 +703,8 @@ export function ModelConfigSection({
               default: value.textBackendDefault,
               simple: value.textBackendSimple,
               complex: value.textBackendComplex,
+              simpleReasoningEffort: value.textReasoningEffortSimple ?? "",
+              complexReasoningEffort: value.textReasoningEffortComplex ?? "",
             }}
             onChange={(next) =>
               onChange({
@@ -706,6 +712,8 @@ export function ModelConfigSection({
                 textBackendDefault: next.default,
                 textBackendSimple: next.simple,
                 textBackendComplex: next.complex,
+                textReasoningEffortSimple: next.simpleReasoningEffort ?? "",
+                textReasoningEffortComplex: next.complexReasoningEffort ?? "",
               })
             }
             options={options.textBackends}
@@ -728,6 +736,11 @@ export function ModelConfigSection({
             auto={globalDefaults.auto?.text}
             showTiers={showSubFields}
             lifecycle={candidates?.lifecycle}
+            reasoningMode="project"
+            inheritedReasoning={{
+              simple: globalDefaults.textReasoningSimple ?? "",
+              complex: globalDefaults.textReasoningComplex ?? "",
+            }}
           />
         </ChannelCard>
       )}

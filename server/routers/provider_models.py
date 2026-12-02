@@ -220,6 +220,7 @@ class CapabilityViewResponse(BaseModel):
     按界面顺序，不在 ``editable`` 里的只读。"""
 
     media_type: str
+    expressible_reasoning_efforts: list[str] = Field(default_factory=list)
     editable: list[str]
     displayed: list[str]
     base: dict[str, Any]
@@ -378,7 +379,11 @@ async def reload_user_added_models(session: AsyncSession) -> None:
                 entry_binding=row.entry_binding,
                 fallback_durations=tuple(infer_supported_durations(row.model_id)) if row.media_type == "video" else (),
                 capability_overrides=user_added_runtime_overrides(
-                    row.media_type, row.capability_overrides, model_id=row.model_id
+                    row.media_type,
+                    row.capability_overrides,
+                    model_id=row.model_id,
+                    provider_id=row.provider_id,
+                    endpoint=row.endpoint,
                 ),
                 endpoint=row.endpoint,
             )
@@ -751,6 +756,7 @@ def _capabilities_response(view: CapabilityView | None, media_type: str) -> Capa
     return CapabilityViewResponse(
         media_type=view.media_type,
         editable=list(view.editable),
+        expressible_reasoning_efforts=list(view.expressible_reasoning_efforts),
         displayed=list(view.displayed),
         base=view.base,
         overrides=view.overrides,
@@ -766,6 +772,7 @@ def _facts_json(entry: CatalogEntry) -> dict[str, Any]:
                 "image_input": facts.image_input,
                 "structured_output": facts.structured_output,
                 "max_output_tokens": facts.max_output_tokens,
+                "reasoning_efforts": None if facts.reasoning_efforts is None else list(facts.reasoning_efforts),
             }
         case ImageFacts():
             return {

@@ -1,13 +1,83 @@
 
+import type { ReasoningEffort } from "./system";
+
 export type SessionStatus = "idle" | "running" | "completed" | "error" | "interrupted";
+
+export type ContextUsageSource = "sdk_context_usage" | "main_turn_fallback";
+
+export interface ContextUsageSnapshot {
+  source: ContextUsageSource;
+  model: string | null;
+  used_tokens: number;
+  max_tokens: number | null;
+  percentage: number | null;
+  updated_at?: string | null;
+}
 
 export interface SessionMeta {
   id: string;
   project_name: string;
   title: string;
   status: SessionStatus;
+  credential_id?: number | null;
+  model?: string | null;
+  reasoning_effort?: ReasoningEffort | null;
+  credential_missing?: boolean;
+  reasoning_efforts_known?: boolean;
+  allowed_reasoning_efforts?: ReasoningEffort[];
+  hide_reasoning_effort?: boolean;
+  context_usage?: ContextUsageSnapshot | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface AgentSessionConfig {
+  credential_id: number | null;
+  model: string | null;
+  reasoning_effort: ReasoningEffort | null;
+  credential_missing: boolean;
+  reasoning_efforts_known: boolean;
+  allowed_reasoning_efforts: ReasoningEffort[];
+  hide_reasoning_effort: boolean;
+}
+
+export interface AgentSessionConfigPatch {
+  credential_id?: number | null;
+  model?: string | null;
+  reasoning_effort?: ReasoningEffort | null;
+}
+
+export interface AgentSessionConfigSwitchResponse {
+  session: SessionMeta;
+  config_epoch?: string;
+  config_revision: number;
+  switch_mode: "hot" | "reconnect" | "noop";
+  reasoning_efforts_known: boolean;
+  allowed_reasoning_efforts: ReasoningEffort[];
+  hide_reasoning_effort: boolean;
+  reasoning_effort_reset: boolean;
+  reasoning_effort_reset_from: ReasoningEffort | null;
+}
+
+export interface AgentSessionDefaultsResponse {
+  credential_id: number | null;
+  model: string | null;
+  reasoning_effort: ReasoningEffort | null;
+  reasoning_efforts_known: boolean;
+  allowed_reasoning_efforts: ReasoningEffort[];
+  hide_reasoning_effort: boolean;
+  reasoning_effort_reset?: boolean;
+  reasoning_effort_reset_from?: ReasoningEffort | null;
+}
+
+export interface AgentModelCapabilitiesResponse {
+  credential_id: number | null;
+  model: string | null;
+  effective_model: string | null;
+  entry_display_name: string | null;
+  reasoning_efforts_known: boolean;
+  allowed_reasoning_efforts: ReasoningEffort[];
+  hide_reasoning_effort: boolean;
 }
 
 export interface ImagePayload {

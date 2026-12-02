@@ -26,7 +26,6 @@ async def asset_writes(tmp_path, monkeypatch, file_db_factory):
     )
     use_project_manager(monkeypatch, manager)
     bind_session_factory(monkeypatch, file_db_factory)
-    monkeypatch.setattr("server.tool_runtime.async_session_factory", file_db_factory)
     queue = GenerationQueue(session_factory=file_db_factory, project_manager=manager)
     use_generation_queue(monkeypatch, queue)
     app = FastAPI()

@@ -46,6 +46,11 @@ export function capabilityValueText(t: TFunction, key: CapabilityKey, value: unk
   if (value === null || value === undefined) return t("pm_cap_value_unrecorded");
   if (key === "has_audio_track" || key === "reference_route_has_audio_track") return t(value ? "pm_cap_audible" : "pm_cap_silent");
   if (BOOL_KEYS.has(key)) return t(value ? "pm_cap_value_supported" : "pm_cap_value_unsupported");
+  if (key === "reasoning_efforts" && Array.isArray(value)) {
+    return value.length
+      ? value.map((effort) => t(`pm_cap_reasoning_effort_${effort}`)).join(t("pm_cap_value_list_separator"))
+      : t("pm_cap_value_unsupported");
+  }
   if (key === "durations") {
     const list = value as number[];
     return list.length ? t("pm_cap_value_seconds", { list: compactRangeFormat(list) }) : t("pm_cap_value_none");

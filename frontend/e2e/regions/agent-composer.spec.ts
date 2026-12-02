@@ -364,4 +364,39 @@ defineRegionScenarios("Agent 输入区", [
       await expect(page.getByRole("button", { name: "附加图片" })).toHaveCount(0);
     },
   },
+  {
+    name: "上下文窗口进度圆环在对话栏展示，悬浮显示已用与剩余比例及 token 数（320px 响应式）",
+    a11y: true,
+    path: EPISODE_PATH,
+    api: {
+      ...HISTORY_API,
+      [`GET ${SESSIONS_PATH}/${IDLE_SESSION_ID}`]: {
+        status: 200,
+        body: {
+          session: {
+            ...HISTORY_SESSIONS[0],
+            model: "claude-sonnet-4-6",
+            context_usage: {
+              source: "sdk_context_usage",
+              model: "claude-sonnet-4-6",
+              used_tokens: 180_000,
+              max_tokens: 475_000,
+              percentage: 37.89,
+            },
+          },
+        },
+      },
+    },
+    ready: historyReady,
+    act: async (page) => {
+      await withPanelWidth(page, 320, historyReady);
+      const trigger = page.getByTestId("agent-context-usage-trigger");
+      await expect(trigger).toBeInViewport();
+      await trigger.hover();
+      const tooltip = page.getByTestId("agent-context-usage-tooltip");
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText("38% 已用（剩余 62%）");
+      await expect(tooltip).toContainText("已用 180k / 共 475k");
+    },
+  },
 ]);

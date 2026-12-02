@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { errMsg, voidCall } from "@/utils/async";
-import { AgentFailureError, API } from "@/api";
+import { AgentFailureError, ApiRequestError, API } from "@/api";
 import { uid } from "@/utils/id";
 import type { AttachedImage } from "@/hooks/useImageAttachments";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { SseStreamHandle } from "@/utils/sse-stream";
+import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system";
 import type {
+  AgentSessionConfig,
+  AgentSessionConfigPatch,
+  ContextUsageSnapshot,
   DraftDeltaPayload,
   DraftState,
   ImagePayload,
@@ -20,6 +24,75 @@ import type {
 
 
 const TERMINAL = new Set(["completed", "error", "interrupted"]);
+
+function configErrorDetail(error: unknown): string | null {
+  if (!(error instanceof ApiRequestError)) return null;
+  const detail = error.detail;
+  const candidates = detail && typeof detail === "object"
+    ? ["raw_detail" in detail && detail.raw_detail, "diagnostic" in detail && detail.diagnostic, error.diagnostic]
+    : [error.diagnostic];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+  }
+  return null;
+}
+
+function parseAllowedEfforts(raw: unknown): ReasoningEffort[] {
+  if (!Array.isArray(raw)) return [...ALL_REASONING_EFFORTS];
+  return raw.filter((v): v is ReasoningEffort =>
+    typeof v === "string" && (ALL_REASONING_EFFORTS as readonly string[]).includes(v),
+  );
+}
+
+function parseReasoningEffort(raw: unknown): ReasoningEffort | null {
+  if (typeof raw === "string" && (ALL_REASONING_EFFORTS as readonly string[]).includes(raw)) {
+    return raw as ReasoningEffort;
+  }
+  return null;
+}
+
+function parseContextUsage(raw: unknown): ContextUsageSnapshot | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const source = obj.source;
+  if (source !== "sdk_context_usage" && source !== "main_turn_fallback") return null;
+  const used = obj.used_tokens;
+  if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return null;
+  const maxRaw = obj.max_tokens;
+  const maxTokens =
+    typeof maxRaw === "number" && Number.isFinite(maxRaw) && maxRaw > 0 ? Math.round(maxRaw) : null;
+  const pctRaw = obj.percentage;
+  const percentage =
+    maxTokens !== null && typeof pctRaw === "number" && Number.isFinite(pctRaw) && pctRaw >= 0
+      ? Math.min(100, pctRaw)
+      : null;
+  return {
+    source,
+    model: typeof obj.model === "string" && obj.model.trim() ? obj.model.trim() : null,
+    used_tokens: Math.round(used),
+    max_tokens: maxTokens,
+    percentage,
+    updated_at: typeof obj.updated_at === "string" ? obj.updated_at : null,
+  };
+}
+
+function sessionMetaToConfig(meta: Record<string, unknown>): AgentSessionConfig {
+  const known = Boolean(meta.reasoning_efforts_known);
+  const allowed = Array.isArray(meta.allowed_reasoning_efforts)
+    ? parseAllowedEfforts(meta.allowed_reasoning_efforts)
+    : [...ALL_REASONING_EFFORTS];
+  return {
+    credential_id: typeof meta.credential_id === "number" ? meta.credential_id : null,
+    model: typeof meta.model === "string" && meta.model.trim() ? meta.model : null,
+    reasoning_effort: parseReasoningEffort(meta.reasoning_effort),
+    credential_missing: Boolean(meta.credential_missing),
+    reasoning_efforts_known: known,
+    allowed_reasoning_efforts: allowed,
+    hide_reasoning_effort: typeof meta.hide_reasoning_effort === "boolean"
+      ? meta.hide_reasoning_effort
+      : (known && allowed.length === 0),
+  };
+}
 
 function lastEntrySeq(entries: TimelineEntry[]): number {
   return entries.length > 0 ? entries[entries.length - 1].seq : -1;
@@ -60,6 +133,7 @@ export function useAssistantSession(projectName: string | null) {
   const statusRef = useRef<string>("idle");
   const streamStatusCursorRef = useRef<{ sessionId: string; seq: number } | null>(null);
   const deferredResumeRef = useRef<{ projectName: string; sessionId: string } | null>(null);
+  const appliedConfigRevisionRef = useRef<{ epoch: string | null; revision: number }>({ epoch: null, revision: 0 });
   const sessionGeneration = useRef(0);
   const sessionAbort = useRef<AbortController | null>(null);
   const failedSendRef = useRef<{ clientKey: string; signature: string } | null>(null);
@@ -76,17 +150,35 @@ export function useAssistantSession(projectName: string | null) {
   }, [syncPendingQuestion]);
 
   const loadAbortRef = useRef<AbortController | null>(null);
+  const defaultsAbortRef = useRef<AbortController | null>(null);
+  const defaultsVersionRef = useRef(0);
   const projectAbortRef = useRef<AbortController | null>(null);
   const projectAbortOwnerRef = useRef<string | null>(null);
 
+  const acceptConfigRevision = useCallback((epoch: string | null, revision: number): boolean => {
+    const current = appliedConfigRevisionRef.current;
+    if (epoch !== null && current.epoch !== null && epoch !== current.epoch) {
+      appliedConfigRevisionRef.current = { epoch, revision };
+      return true;
+    }
+    if (revision < current.revision) return false;
+    appliedConfigRevisionRef.current = { epoch: epoch ?? current.epoch, revision };
+    return true;
+  }, []);
+
   const invalidateSession = useCallback(() => {
+    appliedConfigRevisionRef.current = { epoch: null, revision: 0 };
     sessionGeneration.current += 1;
     sessionAbort.current?.abort();
     sessionAbort.current = null;
+    defaultsVersionRef.current += 1;
+    defaultsAbortRef.current?.abort();
+    defaultsAbortRef.current = null;
     deferredResumeRef.current = null;
     streamStatusCursorRef.current = null;
     clearPendingQuestion();
     store.getState().setSending(false);
+    store.getState().setSwitchingConfig(false);
   }, [clearPendingQuestion, store]);
 
   const sessionOperation = useCallback(() => {
@@ -230,6 +322,43 @@ export function useAssistantSession(projectName: string | null) {
             syncPendingQuestion(pendingQuestion);
           }
         },
+        session_config(payload) {
+          const epoch = typeof payload.config_epoch === "string" ? payload.config_epoch : null;
+          const revision = typeof payload.config_revision === "number" ? payload.config_revision : 0;
+          if (!acceptConfigRevision(epoch, revision)) return;
+          const next = sessionMetaToConfig(payload);
+          store.getState().setSessionConfig(next);
+          const hasContextUsageField = Object.hasOwn(payload, "context_usage");
+          const nextContextUsage = hasContextUsageField ? parseContextUsage(payload.context_usage) : undefined;
+          if (hasContextUsageField) {
+            store.getState().setContextUsage(nextContextUsage ?? null);
+          }
+          const existing = store.getState().sessions.find((s) => s.id === sessionId);
+          if (existing) {
+            store.getState().updateSessionMeta({
+              ...existing,
+              credential_id: next.credential_id,
+              model: next.model,
+              reasoning_effort: next.reasoning_effort,
+              credential_missing: next.credential_missing,
+              reasoning_efforts_known: next.reasoning_efforts_known,
+              allowed_reasoning_efforts: next.allowed_reasoning_efforts,
+              hide_reasoning_effort: next.hide_reasoning_effort,
+              ...(hasContextUsageField ? { context_usage: nextContextUsage ?? null } : {}),
+            });
+          }
+        },
+        context_usage(payload) {
+          const snapshot = parseContextUsage(payload.context_usage);
+          store.getState().setContextUsage(snapshot);
+          const existing = store.getState().sessions.find((s) => s.id === sessionId);
+          if (existing) {
+            store.getState().updateSessionMeta({
+              ...existing,
+              context_usage: snapshot,
+            });
+          }
+        },
       };
 
       const after = lastEntrySeq(store.getState().entries);
@@ -248,7 +377,7 @@ export function useAssistantSession(projectName: string | null) {
       });
       streamRef.current = stream;
     },
-    [clearPendingQuestion, projectName, closeStream, refreshSessions, store, syncPendingQuestion],
+    [acceptConfigRevision, clearPendingQuestion, projectName, closeStream, refreshSessions, store, syncPendingQuestion],
   );
 
   const pendingResumeSignals = useAssistantStore((s) => s.sessionResumeSignals);
@@ -268,6 +397,35 @@ export function useAssistantSession(projectName: string | null) {
     connectStream(sessionId);
   }, [projectName, pendingResumeSignals, connectStream, store]);
 
+  const loadSessionDefaults = useCallback(
+    (signal?: AbortSignal) => {
+      defaultsVersionRef.current += 1;
+      const version = defaultsVersionRef.current;
+      defaultsAbortRef.current?.abort();
+      const controller = new AbortController();
+      defaultsAbortRef.current = controller;
+      const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+      API.getAgentSessionDefaults({ signal: combinedSignal })
+        .then((res) => {
+          if (combinedSignal.aborted) return;
+          if (defaultsVersionRef.current !== version) return;
+          if (projectAbortOwnerRef.current !== projectName) return;
+          if (store.getState().currentSessionId !== null) return;
+          store.getState().setSessionConfig({
+            credential_id: res.credential_id,
+            model: res.model,
+            reasoning_effort: res.reasoning_effort,
+            credential_missing: false,
+            reasoning_efforts_known: res.reasoning_efforts_known,
+            allowed_reasoning_efforts: res.allowed_reasoning_efforts,
+            hide_reasoning_effort: res.hide_reasoning_effort,
+          });
+        })
+        .catch(() => {});
+    },
+    [projectName, store],
+  );
+
   const loadSession = useCallback(async (sessionId: string, options: { signal: AbortSignal }) => {
     const { signal } = options;
     store.getState().beginHistory();
@@ -281,6 +439,11 @@ export function useAssistantSession(projectName: string | null) {
       const status = (sessionObj.status as string) ?? "idle";
       statusRef.current = status;
       store.getState().setSessionStatus(status as "idle");
+      store.getState().setSessionConfig(sessionMetaToConfig(sessionObj));
+      store.getState().setContextUsage(parseContextUsage(sessionObj.context_usage));
+      if (typeof sessionObj.id === "string") {
+        store.getState().updateSessionMeta(sessionObj as unknown as SessionMeta);
+      }
       clearPendingQuestion();
 
       if (status !== "running") {
@@ -335,6 +498,7 @@ export function useAssistantSession(projectName: string | null) {
         if (!sessionId) {
           store.getState().setCurrentSessionId(null);
           clearPendingQuestion();
+          loadSessionDefaults(projectAbort.signal);
           store.getState().setMessagesLoading(false);
           return;
         }
@@ -377,6 +541,7 @@ export function useAssistantSession(projectName: string | null) {
     closeStream,
     invalidateSession,
     loadSession,
+    loadSessionDefaults,
     store,
   ]);
 
@@ -404,14 +569,34 @@ export function useAssistantSession(projectName: string | null) {
           ? failedSendRef.current.clientKey
           : uid();
 
+      const draftConfig = !sessionId ? store.getState().sessionConfig : null;
+      const sessionConfigArg =
+        draftConfig &&
+        (draftConfig.credential_id !== null || draftConfig.model !== null || draftConfig.reasoning_effort !== null)
+          ? {
+              ...(draftConfig.credential_id !== null ? { credential_id: draftConfig.credential_id } : {}),
+              model: draftConfig.model,
+              reasoning_effort: draftConfig.reasoning_effort,
+            }
+          : undefined;
+
       try {
-        const result = await API.sendAssistantMessage(
-          projectName,
-          content,
-          sessionId,
-          imagePayload,
-          clientKey,
-        );
+        const result = sessionConfigArg
+          ? await API.sendAssistantMessage(
+              projectName,
+              content,
+              sessionId,
+              imagePayload,
+              clientKey,
+              sessionConfigArg,
+            )
+          : await API.sendAssistantMessage(
+              projectName,
+              content,
+              sessionId,
+              imagePayload,
+              clientKey,
+            );
 
         if (!operation.isCurrent(sessionId)) return false;
         failedSendRef.current = null;
@@ -426,6 +611,10 @@ export function useAssistantSession(projectName: string | null) {
             project_name: projectName,
             title: content.trim().slice(0, 30) || "图片消息",
             status: "running",
+            credential_id: draftConfig?.credential_id ?? null,
+            model: draftConfig?.model ?? null,
+            reasoning_effort: draftConfig?.reasoning_effort ?? null,
+            credential_missing: false,
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
           };
@@ -589,7 +778,93 @@ export function useAssistantSession(projectName: string | null) {
     store.getState().setIsDraftSession(true);
     store.getState().setMessagesLoading(false);
     statusRef.current = "idle";
-  }, [projectName, abortSessionLoad, clearPendingQuestion, closeStream, invalidateSession, store]);
+    loadSessionDefaults(projectAbortRef.current?.signal);
+  }, [projectName, abortSessionLoad, clearPendingQuestion, closeStream, invalidateSession, loadSessionDefaults, store]);
+
+  const updateSessionConfig = useCallback(
+    async (patch: AgentSessionConfigPatch): Promise<boolean> => {
+      if (!projectName) return false;
+      const state = store.getState();
+      if (
+        state.switchingConfig ||
+        state.sending ||
+        state.sessionStatus === "running" ||
+        state.queuedMessages.length > 0 ||
+        state.pendingQuestion !== null
+      ) {
+        return false;
+      }
+
+      const operation = sessionOperation();
+      const { sessionId } = operation;
+      if (!operation.isCurrent(sessionId)) return false;
+
+      store.getState().setSwitchingConfig(true);
+      store.getState().setError(null);
+      store.getState().setStartupFailure(null);
+
+      try {
+        if (sessionId) {
+          const res = await API.updateAssistantSessionConfig(projectName, sessionId, patch);
+          if (!operation.isCurrent(sessionId)) return false;
+          const epoch = typeof res.config_epoch === "string" ? res.config_epoch : null;
+          const revision = res.config_revision ?? 0;
+          if (!acceptConfigRevision(epoch, revision)) return true;
+          store.getState().setSessionConfig(sessionMetaToConfig(res.session as unknown as Record<string, unknown>));
+          store.getState().setContextUsage(parseContextUsage(res.session.context_usage));
+          store.getState().updateSessionMeta(res.session);
+          if (res.reasoning_effort_reset && res.reasoning_effort_reset_from) {
+            useAppStore.getState().pushToast(
+              t("agent_reasoning_effort_reset_toast", {
+                effort: t(`pm_cap_reasoning_effort_${res.reasoning_effort_reset_from}`),
+              }),
+              "info",
+            );
+          }
+          return true;
+        }
+        defaultsVersionRef.current += 1;
+        defaultsAbortRef.current?.abort();
+        defaultsAbortRef.current = null;
+        const res = await API.updateAgentSessionDefaults(patch);
+        if (!operation.isCurrent(null)) return false;
+        store.getState().setSessionConfig({
+          credential_id: res.credential_id,
+          model: res.model,
+          reasoning_effort: res.reasoning_effort,
+          credential_missing: false,
+          reasoning_efforts_known: res.reasoning_efforts_known,
+          allowed_reasoning_efforts: res.allowed_reasoning_efforts,
+          hide_reasoning_effort: res.hide_reasoning_effort,
+        });
+        if (res.reasoning_effort_reset && res.reasoning_effort_reset_from) {
+          useAppStore.getState().pushToast(
+            t("agent_reasoning_effort_reset_toast", {
+              effort: t(`pm_cap_reasoning_effort_${res.reasoning_effort_reset_from}`),
+            }),
+            "info",
+          );
+        }
+        return true;
+      } catch (err) {
+        if (!operation.isCurrent(sessionId)) return false;
+        if (sessionId === null && store.getState().sessionConfig === null) {
+          loadSessionDefaults(projectAbortRef.current?.signal);
+        }
+        if (err instanceof AgentFailureError) {
+          store.getState().setStartupFailure(err.failure);
+        } else {
+          store.getState().setError(errMsg(err, t("agent_config_switch_failed")), configErrorDetail(err));
+        }
+        return false;
+      } finally {
+        if (operation.isCurrent(sessionId)) {
+          store.getState().setSwitchingConfig(false);
+        }
+      }
+    },
+    [acceptConfigRevision, loadSessionDefaults, projectName, sessionOperation, store, t],
+  );
 
   const switchSession = useCallback(async (sessionId: string) => {
     if (!projectName) return;
@@ -669,6 +944,9 @@ export function useAssistantSession(projectName: string | null) {
           project_name: projectName,
           title: origin?.title ?? "",
           status: "running",
+          credential_id: origin?.credential_id ?? store.getState().sessionConfig?.credential_id ?? null,
+          model: origin?.model ?? store.getState().sessionConfig?.model ?? null,
+          reasoning_effort: origin?.reasoning_effort ?? store.getState().sessionConfig?.reasoning_effort ?? null,
           created_at: origin?.created_at ?? new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
@@ -727,6 +1005,7 @@ export function useAssistantSession(projectName: string | null) {
           clearPendingQuestion();
           store.getState().setMessagesLoading(false);
           statusRef.current = "idle";
+          loadSessionDefaults(projectAbortRef.current?.signal);
         }
       }
       return true;
@@ -750,6 +1029,7 @@ export function useAssistantSession(projectName: string | null) {
     clearPendingQuestion,
     closeStream,
     invalidateSession,
+    loadSessionDefaults,
     refreshSessions,
     sessionOperation,
     switchSession,
@@ -768,6 +1048,7 @@ export function useAssistantSession(projectName: string | null) {
     withdrawQueuedMessage,
     resendQueuedMessage,
     sendQueuedMessageNow,
+    updateSessionConfig,
   };
 }
 

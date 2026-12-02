@@ -21,6 +21,7 @@ from lib.backends.http_status_errors import TextWaitTimeout
 from lib.backends.providers import CallPurpose
 from lib.backends.text_backends.base import TextGenerationRequest as BackendTextGenerationRequest
 from lib.backends.text_backends.base import TextOutputTruncatedError, TextTaskType
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.backends.text_generator import TextGenerator
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import ConfigResolver, NoAvailableProviderError
@@ -896,6 +897,7 @@ async def generate_drama_script_plan(
         TextOutputTruncatedError,
         ModelNotInCatalogError,
         NoAvailableProviderError,
+        UnsupportedReasoningEffortError,
     ):
         raise
     except VideoRequestFactsError as exc:
@@ -1149,6 +1151,7 @@ async def generate_reference_script_plan(
         TextOutputTruncatedError,
         ModelNotInCatalogError,
         NoAvailableProviderError,
+        UnsupportedReasoningEffortError,
     ):
         raise
     except VideoRequestFactsError as exc:
@@ -1255,6 +1258,7 @@ async def generate_narration_script_plan(
         TextOutputTruncatedError,
         ModelNotInCatalogError,
         NoAvailableProviderError,
+        UnsupportedReasoningEffortError,
     ):
         raise
     except VideoRequestFactsError as exc:

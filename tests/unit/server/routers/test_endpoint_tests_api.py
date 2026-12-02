@@ -35,7 +35,7 @@ from server.routers import custom_endpoints
 from server.routers.endpoint_tests import get_config_resolver, get_trial_run_manager
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition, image_bytes
-from tests.fakes import MP4_BYTES, PNG_BYTES, bounded_poll_clock
+from tests.fakes import MP4_BYTES, PNG_BYTES, bind_session_factory, bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
 
 PARAMETERS = {"model": "video-x", "prompt": "纸船顺流而下", "duration_seconds": 5}
@@ -64,8 +64,9 @@ def trial_runs(tmp_path, file_db_engine) -> TrialRunManager:
 
 
 @pytest.fixture
-def endpoint_tests_app(file_db_engine, trial_runs: TrialRunManager) -> FastAPI:
+def endpoint_tests_app(file_db_engine, trial_runs: TrialRunManager, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     session_factory = async_sessionmaker(file_db_engine, expire_on_commit=False)
+    bind_session_factory(monkeypatch, session_factory)
     app = FastAPI()
 
     async def _override_session():

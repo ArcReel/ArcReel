@@ -456,6 +456,7 @@ class TestWorkerAudioLane:
 
 
 class TestExtractProviderAudio:
+    @pytest.mark.usefixtures("bound_db_factory")
     async def test_audio_payload_provider_routes_to_audio_resolver(self):
         from lib.generation.generation_worker import _extract_provider
 

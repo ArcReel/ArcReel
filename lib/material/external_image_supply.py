@@ -35,10 +35,11 @@ from urllib.parse import unquote, urlsplit
 
 import httpx
 from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.config.repository import SystemSettingRepository
 from lib.db.base import utc_now
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset_library import ProviderAssetLink
 from lib.db.models.external_image_lease import ExternalImageLease
 from lib.db.models.object_storage import FormalObject, FormalObjectRef, ObjectStorageConnection, RelayObject
@@ -466,7 +467,7 @@ def _formal_ref_version_id(holder_kind: HolderKind, content_version_id: str | No
 
 
 async def _try_issue_formal_object(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     expected_conn: ObjectStorageConnection,
     source: FrozenImageSource,
@@ -592,7 +593,7 @@ async def _try_issue_formal_object(
 
 
 async def _issue_s3_relay(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     expected_conn: ObjectStorageConnection,
     source: FrozenImageSource,
@@ -699,7 +700,7 @@ async def _issue_s3_relay(
 
 
 async def _issue_public_relay(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     source: FrozenImageSource,
     holder_kind: HolderKind,
@@ -817,7 +818,7 @@ async def _issue_public_relay(
 
 
 async def issue_external_image_url(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     source: FrozenImageSource,
     holder_kind: HolderKind,
@@ -978,7 +979,7 @@ async def verify_and_read_public_relay(
 
 
 async def mark_lease_outcome(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     outcome: LeaseOutcome,
     holder_key: str | None = None,
@@ -1018,7 +1019,7 @@ async def _load_ingest_link(session: AsyncSession, lease: ExternalImageLease) ->
 
 
 async def _sweep_public_relay_leases(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     relay_dir: Path,
     now: datetime,
@@ -1091,7 +1092,7 @@ async def _sweep_public_relay_leases(
 
 
 async def _sweep_formal_object_leases(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     now: datetime,
 ) -> tuple[int, int]:
@@ -1209,7 +1210,7 @@ async def _sweep_formal_object_leases(
 
 
 async def _sweep_orphan_s3_relay_leases(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     now: datetime,
 ) -> None:
@@ -1238,7 +1239,7 @@ async def _sweep_orphan_s3_relay_leases(
 
 
 async def sweep_external_image_leases(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     data_root: Path | None = None,
     now: datetime | None = None,
@@ -1297,7 +1298,7 @@ def _build_local_frozen_source(path: Path) -> FrozenImageSource:
 async def _load_remote_or_local_bytes(
     locator: ObjectLocator,
     path: Path,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
 ) -> bytes:
     from lib.material.work_files import fetch_object_content
 
@@ -1308,16 +1309,17 @@ async def _load_remote_or_local_bytes(
 
 def _resolve_frozen_source_sync(
     path: Path,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
 ) -> FrozenImageSource:
     from lib.backends.input_limits import reference_image_source_path
+    from lib.material.storage import normalize_media_extension
     from lib.material.work_files import find_remote_work_file
 
     direct = find_remote_work_file(path)
     if direct is not None:
         _project_path, work_file = direct
-        ext = Path(work_file.path).suffix.lower()
-        file_ext = ext if ext in IMAGE_CONTENT_TYPES else ".png"
+        ext = work_file.extension or Path(work_file.path).suffix.lower()
+        file_ext = normalize_media_extension(ext) if ext in IMAGE_CONTENT_TYPES else ".png"
         return FrozenImageSource(
             content_digest=work_file.digest,
             file_ext=file_ext,
@@ -1334,8 +1336,8 @@ def _resolve_frozen_source_sync(
         if remote is not None:
             _project_path, work_file = remote
             if hmac.compare_digest(work_file.digest, frozen_digest):
-                ext = Path(work_file.path).suffix.lower()
-                file_ext = ext if ext in IMAGE_CONTENT_TYPES else ".png"
+                ext = work_file.extension or Path(work_file.path).suffix.lower()
+                file_ext = normalize_media_extension(ext) if ext in IMAGE_CONTENT_TYPES else ".png"
                 return FrozenImageSource(
                     content_digest=frozen_digest,
                     file_ext=file_ext,
@@ -1351,20 +1353,20 @@ def _resolve_frozen_source_sync(
 async def resolve_frozen_image_source_for_path(
     path: Path,
     *,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
 ) -> FrozenImageSource:
     """将图片路径解析为 :class:`FrozenImageSource`；远端正式对象不读本地字节，直签满足 ``GET=0, PUT=0``。"""
     return await asyncio.to_thread(_resolve_frozen_source_sync, path, session_factory)
 
 
 class _DeclarativeExternalImageSupplyAdapter:
-    async def ensure_ready(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    async def ensure_ready(self, session_factory: AsyncSessionFactory) -> None:
         async with session_factory() as session:
             await ensure_external_image_supply_ready(session)
 
     async def issue_url_for_path(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         *,
         path: Path,
         holder_kind: HolderKind,
@@ -1383,7 +1385,7 @@ class _DeclarativeExternalImageSupplyAdapter:
 
     async def mark_outcome(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         *,
         lease_ids: Sequence[str],
         outcome: LeaseOutcome,

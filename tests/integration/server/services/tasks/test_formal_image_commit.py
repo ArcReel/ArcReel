@@ -28,6 +28,8 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     skip_artifact_registration,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class TestGenerationTasks:
     async def test_storyboard_skips_manifest_registration_when_version_lookup_fails(self, tmp_path, monkeypatch):

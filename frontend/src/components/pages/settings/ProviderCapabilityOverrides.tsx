@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types";
 import type { CapabilityKey, CapabilityOverrides, ProviderModelCapabilities } from "@/types";
 import { DurationParseError, compactRangeFormat, parseDurationInput } from "@/utils/duration_format";
 import {
@@ -21,7 +22,8 @@ import {
 } from "./capabilityValues";
 import { DURATION_ERROR_KEY } from "./durationErrors";
 
-const NUMBER_KEYS: Partial<Record<CapabilityKey, { min: number; nullable: boolean; float?: boolean }>> = {
+type NumericCapability = { min: number; nullable: boolean; float?: boolean };
+const NUMBER_KEYS: Partial<Record<CapabilityKey, NumericCapability>> = {
   max_output_tokens: { min: 1, nullable: false },
   max_reference_images: { min: 0, nullable: false },
   max_reference_audio_count: { min: 0, nullable: false },
@@ -126,6 +128,7 @@ export function ProviderCapabilityOverrides({ capabilities, value, onChange, onV
                 dimension={key}
                 label={label}
                 value={value[key]}
+                expressibleReasoningEfforts={capabilities.expressible_reasoning_efforts}
                 resolutions={effectiveResolutions}
                 hint={
                   capabilities.media_type === "image" && key === "max_reference_images"
@@ -146,7 +149,7 @@ export function ProviderCapabilityOverrides({ capabilities, value, onChange, onV
 function initialOverride(key: CapabilityKey, base: unknown): unknown {
   if (base !== null && base !== undefined) return structuredClone(base);
   if (BOOL_KEYS.has(key)) return true;
-  if (key === "resolutions") return [];
+  if (key === "resolutions" || key === "reasoning_efforts") return [];
   if (key === "duration_constraints") return { by_resolution: {}, with_reference_images: [] };
   const numeric = NUMBER_KEYS[key];
   if (numeric) return numeric.nullable ? null : numeric.min;
@@ -155,6 +158,7 @@ function initialOverride(key: CapabilityKey, base: unknown): unknown {
 
 interface EditorProps {
   dimension: CapabilityKey;
+  expressibleReasoningEfforts?: readonly ReasoningEffort[];
   label: string;
   value: unknown;
   resolutions: string[];
@@ -163,10 +167,33 @@ interface EditorProps {
   onValidityChange: (valid: boolean) => void;
 }
 
-export function CapabilityValueEditor({ dimension, label, value, resolutions, hint, onChange, onValidityChange }: EditorProps) {
+function ReasoningEffortsEditor({
+  label, value, onChange, expressibleReasoningEfforts = ALL_REASONING_EFFORTS,
+}: Pick<EditorProps, "label" | "value" | "onChange" | "expressibleReasoningEfforts">) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <div className="flex flex-col gap-1">
+      <ToggleGroup multiple aria-label={label} variant="outline" size="sm" className="flex-wrap"
+        value={Array.isArray(value) ? value : []}
+        onValueChange={(next) => onChange(ALL_REASONING_EFFORTS.filter((effort) => next.includes(effort)))}
+      >
+        {expressibleReasoningEfforts.map((effort) => (
+          <ToggleGroupItem key={effort} value={effort}>{t(`pm_cap_reasoning_effort_${effort}`)}</ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <p className="text-xs text-muted-foreground">{t("pm_cap_reasoning_efforts_hint")}</p>
+    </div>
+  );
+}
+
+export function CapabilityValueEditor({ dimension, label, value, resolutions, expressibleReasoningEfforts, hint, onChange, onValidityChange }: EditorProps) {
   const { t } = useTranslation("dashboard");
   const editLabel = t("pm_cap_edit_named", { name: label });
 
+  if (dimension === "reasoning_efforts") {
+    return <ReasoningEffortsEditor label={editLabel} value={value} onChange={onChange}
+      expressibleReasoningEfforts={expressibleReasoningEfforts} />;
+  }
   if (BOOL_KEYS.has(dimension)) {
     return (
       <ToggleGroup
@@ -244,8 +271,20 @@ export function CapabilityValueEditor({ dimension, label, value, resolutions, hi
   const numeric = NUMBER_KEYS[dimension];
   if (!numeric) return null;
   return (
+    <NumericCapabilityEditor
+      label={editLabel} value={value} numeric={numeric} hint={hint}
+      onChange={onChange} onValidityChange={onValidityChange}
+    />
+  );
+}
+
+function NumericCapabilityEditor({
+  label, value, numeric, hint, onChange, onValidityChange,
+}: Pick<EditorProps, "label" | "value" | "hint" | "onChange" | "onValidityChange"> & { numeric: NumericCapability }) {
+  const { t } = useTranslation("dashboard");
+  return (
     <ParsedInput
-      label={editLabel}
+      label={label}
       initial={value === null || value === undefined ? "" : scalarText(value)}
       inputMode={numeric.float ? "decimal" : "numeric"}
       hint={hint ?? (numeric.nullable ? t("pm_cap_empty_unrecorded_hint") : undefined)}

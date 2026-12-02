@@ -21,6 +21,7 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from server.error_handlers import register_error_handlers
 from server.routers import asset_library
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
+from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http, only_request, request_json
 
 AK = "TEST-CONTROL-PLANE-AK-0001"
@@ -34,7 +35,8 @@ def asset_library_sessions(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSe
 
 
 @pytest.fixture
-def asset_api(asset_library_sessions) -> Generator[TestClient]:
+def asset_api(asset_library_sessions, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
+    bind_session_factory(monkeypatch, asset_library_sessions)
     app = FastAPI()
 
     async def _session():

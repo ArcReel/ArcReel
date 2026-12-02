@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import get_args
 
 import pytest
 from catalog_factories import amphibious_image_entry, catalog
 
 from arcreel_catalog_core import (
+    REASONING_EFFORTS,
     CatalogFormatError,
     DurationConstraints,
     ImageFacts,
+    ReasoningEffort,
     ScaledOutputTokenBase,
     VideoFacts,
     parse_catalog,
@@ -357,6 +360,40 @@ def test_provider_model_resolutions_parsed_as_tuple_or_none():
 def test_provider_model_resolutions_rejects_non_list():
     data = catalog()
     data["builtin_providers"]["kling"]["models"][0]["resolutions"] = "720p"
+
+    with pytest.raises(CatalogFormatError):
+        parse_catalog(data)
+
+
+def test_reasoning_effort_levels_match_literal():
+    assert get_args(ReasoningEffort) == REASONING_EFFORTS
+
+
+def test_text_reasoning_efforts_preserves_three_states_and_instance_leniency():
+    from arcreel_catalog_core import TextFacts
+
+    unrecorded = catalog()
+    facts_none = parse_catalog(unrecorded).entries[0].facts
+    assert isinstance(facts_none, TextFacts)
+    assert facts_none.reasoning_efforts is None
+
+    unsupported = catalog()
+    unsupported["entries"][0]["facts"]["reasoning_efforts"] = []
+    facts_empty = parse_catalog(unsupported).entries[0].facts
+    assert isinstance(facts_empty, TextFacts)
+    assert facts_empty.reasoning_efforts == ()
+
+    supported = catalog()
+    supported["entries"][0]["facts"]["reasoning_efforts"] = ["off", "low", "high", "future_level"]
+    facts_known = parse_catalog(supported).entries[0].facts
+    assert isinstance(facts_known, TextFacts)
+    assert facts_known.reasoning_efforts == ("off", "low", "high", "future_level")
+
+
+@pytest.mark.parametrize("bad_value", ["high", [1], [True]])
+def test_text_reasoning_efforts_rejects_invalid_shape(bad_value: object):
+    data = catalog()
+    data["entries"][0]["facts"]["reasoning_efforts"] = bad_value
 
     with pytest.raises(CatalogFormatError):
         parse_catalog(data)

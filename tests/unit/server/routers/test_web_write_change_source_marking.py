@@ -85,6 +85,7 @@ _EXEMPT: dict[str, str] = {
     "assistant:rewrite_message": _NOT_PROJECT_CHANGE,
     "assistant:send_message": _NOT_PROJECT_CHANGE,
     "assistant:send_queued_message_now": _NOT_PROJECT_CHANGE,
+    "assistant:update_session_config": _NOT_PROJECT_CHANGE,
     "projects:delete_project": _NOT_PROJECT_CHANGE,
     "projects:reset_agent_profile": _NOT_PROJECT_CHANGE,
     "provider_asset_links:refresh": _ASSET_LINK,
@@ -98,6 +99,7 @@ _EXEMPT: dict[str, str] = {
         "server.services.project.episode_instructions"
     ),
     "script_plan:save_script_plan_instructions": _SERVICE.format("server.services.project.episode_instructions"),
+    "projects:update_project": _SERVICE.format("server.services.project.project_settings_patch"),
 }
 
 

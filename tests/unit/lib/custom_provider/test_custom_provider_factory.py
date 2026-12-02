@@ -11,12 +11,14 @@ from contextlib import ExitStack, contextmanager
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 from lib.backends.image_backends.ark import SEEDREAM_BACKENDS
 from lib.backends.image_backends.dashscope import DASHSCOPE_IMAGE_BACKENDS
 from lib.backends.image_backends.kling import KLING_IMAGE_BACKENDS
 from lib.backends.provider_assets import InferenceCredentialRef
+from lib.backends.text_backends.base import TextGenerationRequest
 from lib.backends.video_backends.ark import SEEDANCE_BACKENDS
 from lib.backends.video_backends.dashscope import DASHSCOPE_VIDEO_BACKENDS
 from lib.custom_provider.backends import (
@@ -26,6 +28,7 @@ from lib.custom_provider.backends import (
     CustomVideoBackend,
 )
 from tests.custom_backend_support import create_custom_backend
+from tests.http_capture import capture_http, only_request, request_json
 
 _ENDPOINT_BACKEND_CLASSES = (
     "AnthropicTextBackend",
@@ -113,12 +116,32 @@ class TestEndpointDispatch:
             "backend": "OpenAITextBackend",
             "kwargs": {
                 "provider_name": "custom-42",
+                "endpoint": "openai-chat",
                 "api_key": "sk-test",
                 "base_url": "https://api.example.com/v1",
                 "model": "gpt-4o",
                 "transport_layer": None,
             },
         }
+
+    async def test_dashscope_chat(self):
+        provider = _make_provider(base_url="https://dashscope.aliyuncs.com/compatible-mode")
+        backend = create_custom_backend(provider=provider, model_id="qwen3.5-plus", endpoint="dashscope-chat")
+        assert isinstance(backend, CustomTextBackend)
+        with capture_http() as router:
+            route = router.post("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions").mock(
+                return_value=httpx.Response(
+                    200,
+                    headers={"content-type": "text/event-stream"},
+                    text='data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+                )
+            )
+            result = await backend.generate(TextGenerationRequest("q", reasoning_effort="off"))
+        assert result.text == "ok"
+        body = request_json(only_request(route))
+        assert body["model"] == "qwen3.5-plus"
+        assert body["enable_thinking"] is False
+        assert "reasoning_effort" not in body
 
     def test_gemini_generate(self):
         provider = _make_provider(base_url="https://generativelanguage.googleapis.com")

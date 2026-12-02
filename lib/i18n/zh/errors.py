@@ -422,6 +422,9 @@ MESSAGES = {
     "capability_override_reference_audio_unsupported": (
         "模型 {model_id} 的 endpoint {endpoint} 不会下发参考音频，无法把 reference_audio_mode 覆盖为 direct"
     ),
+    "capability_override_reasoning_effort_unsupported": (
+        "模型 {model_id} 的 endpoint {endpoint} 无法表达 reasoning_efforts 中包含的部分推理强度档位"
+    ),
     "capability_override_audio_pair_incoherent": (
         "模型 {model_id} 支持参考音频时 max_reference_audio_count 必须大于 0；"
         "如需关闭音色参考，请把 reference_audio_mode 覆盖为 none"
@@ -854,4 +857,15 @@ MESSAGES = {
     "provider_input_asset_rejected_at": "供应商拒绝了以素材库素材发出的图片{index}（{name}）（{error_code}）。在供应商控制台检查该素材，或解除关联后改用其他图片",
     "image_input_mode_url_unsupported": "当前调用端点不支持通过外部图片 URL 传入图片，无法切换为 URL 传图",
     "image_input_mode_invalid": "图片传入方式取值无效（{value}），仅支持 default 或 url",
+    "text_model_test_accepted": "该端点接受了本次请求",
+    "text_model_test_timeout": "试跑请求超时，请检查网络连通性、端点地址或上游响应速度后重试",
+    "text_model_test_failed": "文本请求失败。请检查供应商连接和所选模型后重试。",
+    "reasoning_effort_unsupported_with_allowed": "{target}（端点 {endpoint}）不支持推理强度 {effort}。请选择可用档位：{allowed}。",
+    "reasoning_effort_unsupported_none": "{target}（端点 {endpoint}）不支持显式推理强度 {effort}。请选择默认（不传参）。",
+    "reasoning_effort_invalid": "推理强度「{value}」无效。请选择列表中的档位。",
+    "agent_session_credential_deleted": "当前会话使用的 Agent 供应商已被删除，请先在对话栏重新选择供应商后再发送。",
+    "agent_session_busy_switch_blocked": "会话正在运行或存在排队消息，请等待当前轮次结束并清空排队后再切换配置。",
+    "agent_reasoning_effort_unsupported_with_allowed": "模型 {model} 不支持推理强度 {effort}。请选择可用档位：{allowed}。",
+    "agent_reasoning_effort_unsupported_none": "模型 {model} 不支持显式推理强度 {effort}。请选择默认（不传参）。",
+    "agent_session_config_switch_failed": "无法应用会话配置切换，已保留原配置。",
 }

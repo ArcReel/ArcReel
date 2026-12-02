@@ -350,7 +350,7 @@ def build_narration_split_prompt(
 
     ``default_duration`` 为单分镜默认秒数偏好；与 ``build_normalize_prompt`` 不同，此处对漂移到
     ``supported_durations`` 之外的 default 按 None 处理（软偏好、可被内容需要覆盖），不 fail-loud——
-    与 split-narration-segments 子智能体的「default 非成员按 null」口径一致。
+    与旁白脚本规划的「default 非成员按 null」口径一致。
 
     ``episode_target_duration`` 是项目级「单集目标时长」偏好（秒），驱动模型决定本集拆多少个分镜；
     ``None`` 即未设目标、不注入该段。与 ``default_duration`` 是两个尺度，同为软偏好。

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
+import pytest
 
 from lib.custom_provider.endpoints import declarative_endpoint_spec
 from server.services.tasks.image_edit_tasks import execute_image_edit_task
@@ -27,6 +28,8 @@ from tests.integration.server.derivative_sheet_support import (
     solid_png_bytes,
 )
 from tests.integration.server.services.tasks.generation_tasks_support import fake_resolve_ctx
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 _RESULT_URL = "https://cdn.test/img/edited.png"
 

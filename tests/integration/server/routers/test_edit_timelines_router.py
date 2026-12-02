@@ -20,6 +20,8 @@ from server.routers import edit_timelines
 from tests.auth_deps import override_auth
 from tests.factories import install_uploaded_video
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class _FailingService:
     def __init__(self, error: EditTimelineError) -> None:

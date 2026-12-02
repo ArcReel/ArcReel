@@ -72,12 +72,11 @@ def _seed(engine: sa.Engine) -> None:
 
 
 def test_upgrade_adds_columns_and_backfills_video_task_id(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ) -> None:
     revision, parent = migration_revisions(_MIGRATION_GLOB)
-    config, database = alembic_cfg
-    command.upgrade(config, parent)
+    config, database = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{database}")
     try:
         assert not _NEW_COLUMNS & _columns(engine)
@@ -105,12 +104,11 @@ def test_upgrade_adds_columns_and_backfills_video_task_id(
 
 
 def test_downgrade_drops_usage_record_columns(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ) -> None:
     revision, parent = migration_revisions(_MIGRATION_GLOB)
-    config, database = alembic_cfg
-    command.upgrade(config, revision)
+    config, database = alembic_at(revision)
     engine = sa.create_engine(f"sqlite:///{database}")
     try:
         command.downgrade(config, parent)

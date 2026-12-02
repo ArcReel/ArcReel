@@ -21,6 +21,8 @@ def _facts(facts: ModelFacts) -> dict[str, object]:
             raw: dict[str, object] = {"image_input": facts.image_input, "structured_output": facts.structured_output}
             if facts.max_output_tokens is not None:
                 raw["max_output_tokens"] = facts.max_output_tokens
+            if facts.reasoning_efforts is not None:
+                raw["reasoning_efforts"] = list(facts.reasoning_efforts)
             return raw
         case ImageFacts():
             raw = {

@@ -61,13 +61,12 @@ def _insert_custom(
 
 
 def test_legacy_official_mix_upgrade_uses_the_existing_mix_request_contract(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
     tmp_path: Path,
 ) -> None:
-    cfg, db_path = alembic_cfg
     split_revision, split_parent = migration_revisions("*_split_video_request_profiles.py")
-    command.upgrade(cfg, split_parent)
+    cfg, db_path = alembic_at(split_parent)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:
@@ -134,12 +133,11 @@ def test_legacy_official_mix_upgrade_uses_the_existing_mix_request_contract(
 
 
 def test_mix_upgrade_changes_only_standard_official_bindings_and_is_idempotent(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ) -> None:
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_converge_vidu_q3_mix.py")
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:
@@ -208,15 +206,14 @@ def test_mix_upgrade_changes_only_standard_official_bindings_and_is_idempotent(
     ids=["default", "active-relay", "active-official", "missing-mount", "double-slash", "provider-config"],
 )
 def test_builtin_mix_upgrade_resolves_the_effective_base_url(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
     config_url: str | None,
     active_url: str | None,
     expected: str,
 ) -> None:
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_converge_vidu_q3_mix.py")
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:

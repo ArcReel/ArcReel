@@ -8,6 +8,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Literal
 
+from arcreel_catalog_core import REASONING_EFFORTS
 from lib.capabilities.limits import InputLimit, LimitState
 from lib.capabilities.override_schema import (
     INPUT_SLOT,
@@ -112,6 +113,7 @@ type OverrideRejectionReason = Literal[
     "last_frame_unsupported",
     "reference_audio_unsupported",
     "audio_pair_incoherent",
+    "reasoning_effort_unsupported",
 ]
 
 
@@ -182,6 +184,7 @@ class Endpoint:
     paths: tuple[PathRestriction, ...] = ()
     context_free_disabled_slots: frozenset[str] = frozenset()
     binding_owned: bool = False
+    reasoning_efforts: tuple[str, ...] = ()
 
     def __post_init__(self):
         if set(self.defaults) - (OVERRIDE_KEYS[self.media] | {"qualities"} | VIDEO_CHANNEL_FLAG_KEYS):
@@ -191,6 +194,17 @@ class Endpoint:
             for k, v in self.limits.items()
         ):
             raise ValueError("invalid endpoint limit")
+        if self.reasoning_efforts:
+            if self.media != "text":
+                raise ValueError("reasoning_efforts only applies to text endpoints")
+            if any(level not in REASONING_EFFORTS for level in self.reasoning_efforts):
+                raise ValueError("unknown reasoning effort in endpoint declaration")
+            allowed = set(self.reasoning_efforts)
+            object.__setattr__(
+                self, "reasoning_efforts", tuple(level for level in REASONING_EFFORTS if level in allowed)
+            )
+        else:
+            object.__setattr__(self, "reasoning_efforts", ())
         object.__setattr__(self, "context_free_disabled_slots", frozenset(self.context_free_disabled_slots))
         slots = frozenset(self.slots)
         if self.media == "image":
@@ -214,6 +228,8 @@ class Endpoint:
         return frozenset(k for k in keys if self._supported(k))
 
     def _supported(self, key: str) -> bool:
+        if key == "reasoning_efforts":
+            return self.media == "text" and bool(self.reasoning_efforts)
         if key in LEGACY_AUDIO_KEYS.values():
             route = "i2v" if key == "has_audio_track" else "r2v"
             return self.protocol(route) != AudioProtocol.SILENT
@@ -276,6 +292,13 @@ class Endpoint:
             ):
                 reject(key, "not_applicable")
                 continue
+            if (
+                key == "reasoning_efforts"
+                and isinstance(value, (list, tuple))
+                and any(level not in self.reasoning_efforts for level in value)
+            ):
+                reject(key, "reasoning_effort_unsupported")
+                continue
             result[key] = normalized_value(key, value)
         for key in invalid:
             result.pop(key, None)
@@ -294,9 +317,6 @@ class Endpoint:
         if strict and invalid:
             raise InvalidOverrides(invalid, reasons)
         return result
-
-
-TEXT_ENDPOINT = Endpoint("text")
 
 
 def _compose(endpoint: Endpoint, facts: Values, overrides: Values, slots: frozenset[str]) -> dict[str, Any]:
@@ -396,6 +416,17 @@ class CapabilitySnapshot:
     @property
     def duration(self) -> DurationMode:
         return self.endpoint.duration
+
+    @property
+    def reasoning_efforts_known(self) -> bool:
+        return self.effective.get("reasoning_efforts") is not None
+
+    @property
+    def allowed_reasoning_efforts(self) -> tuple[str, ...]:
+        efforts = self.effective.get("reasoning_efforts")
+        if efforts is None:
+            return self.endpoint.reasoning_efforts
+        return tuple(efforts)
 
     def audio_track(self, route: Route, *, base: bool = False) -> Literal["controllable", "always_on", "always_off"]:
         decision = self.audio(route, requested=True, base=base)
@@ -527,6 +558,15 @@ def resolve(
                 projection["max_reference_images"] = 0
             projection["resolutions"] = facts.get("resolutions", ())
             projection["qualities"] = facts.get("qualities", ()) if "explicit_quality" in slots else ()
+        elif endpoint.media == "text":
+            raw_efforts = projection.get("reasoning_efforts")
+            if raw_efforts is None:
+                projection["reasoning_efforts"] = None
+            else:
+                declared = set(raw_efforts)
+                projection["reasoning_efforts"] = tuple(
+                    level for level in endpoint.reasoning_efforts if level in declared
+                )
     supports_images = "reference_images" in slots and values.get("image_to_image", True)
     limit = InputLimit.from_json(values.get("max_reference_images")) if supports_images else InputLimit.unsupported()
     if endpoint.media == "image":

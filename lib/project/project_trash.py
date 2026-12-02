@@ -31,6 +31,7 @@ from lib.episode.episode_ledger import SOURCE_TEXT_SUFFIXES
 from lib.infra.api_errors import ConflictError, NotFoundError
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json
 from lib.infra.project_write_journal import active_journal, track_write
+from lib.material.storage import MediaLocator
 from lib.project.project_change_hints import (
     emit_project_change_batch,
     emit_project_change_hint,
@@ -99,9 +100,10 @@ class TrashRecord:
     size: int
     has_snapshot: bool = False
     download_only: bool = False
+    media_locators: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "id": self.id,
             "object": dict(self.object),
             "files": list(self.files),
@@ -112,6 +114,9 @@ class TrashRecord:
             "has_snapshot": self.has_snapshot,
             "download_only": self.download_only,
         }
+        if self.media_locators:
+            payload["media_locators"] = [dict(item) for item in self.media_locators]
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +239,7 @@ def record_deletion(
     histories: Mapping | None = None,
     archived_bytes: Mapping[str, bytes] | None = None,
     remote_files: Sequence[str] = (),
+    media_locators: Sequence[MediaLocator] = (),
     download_only: bool = False,
     shared_snapshot: dict[str, Path] | None = None,
 ) -> TrashRecord:
@@ -246,7 +252,8 @@ def record_deletion(
     结构删除的对象可以没有被删文件（它只存在于结构文件里）。
     任一文件移动失败时已移走的文件搬回原处，不留下半条记录；记录建立后提交失败时用 :func:`withdraw` 撤回。
     """
-    if "kind" not in obj or not (files or snapshot or archived_bytes):
+    unique_locators = list({locator.path: locator for locator in media_locators}.values())
+    if "kind" not in obj or not (files or snapshot or archived_bytes or unique_locators):
         raise ValueError("删除记录需要对象类型与至少一个被删文件")
     record_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{secrets.token_hex(4)}"
     record_dir = trash_dir(project_dir) / record_id
@@ -281,16 +288,22 @@ def record_deletion(
             target.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_bytes(target, data)
             size += len(data)
+        remote_media_paths = tuple(
+            locator.path
+            for locator in unique_locators
+            if locator.stored is not None and locator.path not in files and locator.path not in (archived_bytes or {})
+        )
         record = TrashRecord(
             id=record_id,
             object=dict(obj),
-            files=tuple(dict.fromkeys([*files, *(archived_bytes or {}), *remote_files])),
+            files=tuple(dict.fromkeys([*files, *(archived_bytes or {}), *remote_files, *remote_media_paths])),
             download_only=download_only,
             schema_version=CURRENT_PROJECT_SCHEMA_VERSION,
             deleted_at=datetime.now(UTC),
             origin=origin or ("user" if get_project_change_source() == "webui" else "agent"),
             size=size,
             has_snapshot=snapshot,
+            media_locators=tuple(locator.to_record() for locator in unique_locators),
         )
         atomic_write_json(record_dir / _RECORD_FILE, {"format": RECORD_FORMAT, **record.to_dict()})
     except BaseException:
@@ -316,8 +329,15 @@ def withdraw(project_dir: Path, record_id: str, *, moved_files: Sequence[str] | 
     """撤回同一临界区里刚建立的删除记录：被删文件搬回原处，记录消失。删除提交失败时补偿用；调用方持有项目锁。"""
     record = require_record(project_dir, record_id)
     record_dir = trash_dir(project_dir) / record.id
+    remote_locator_paths = {
+        parsed.path
+        for raw in record.media_locators
+        if (parsed := MediaLocator.from_record(raw)) is not None and parsed.stored is not None
+    }
     for rel in record.files if moved_files is None else moved_files:
         source = record_dir / FILES_DIRNAME / rel
+        if moved_files is None and not source.exists() and rel in remote_locator_paths:
+            continue
         target = project_dir / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         track_write(source, target)
@@ -365,21 +385,61 @@ def restore(project_dir: Path, record_id: str) -> RestoreResult:
 
 
 def land_files(
-    project_dir: Path, files: Sequence[tuple[Path, str]], obj: Mapping[str, Any], *, then: Callable[[], None]
+    project_dir: Path,
+    files: Sequence[tuple[Path, str]],
+    obj: Mapping[str, Any],
+    *,
+    then: Callable[[], None],
+    media_locators: Mapping[str, MediaLocator] | None = None,
 ) -> list[RestoredFile]:
     """把 ``(待加回的文件, 项目内相对路径)`` 逐个加回项目，全部成功后执行 ``then``；调用方持有项目锁。
 
     原路径空闲则回原路径；原路径已有文件时，它是某个资源的当前文件就作为该资源的历史版本加回，否则换一个新文件名。
     从不覆盖现有文件。任一步失败时已落回的文件搬回原处，项目回到加回之前。
     """
+    from lib.artifacts.sqlite_history import SQLiteHistory
+    from lib.material.project_media import project_media_path_occupied, restore_unversioned_media_locator
+
+    locators = dict(media_locators or {})
+    disk_rels = {rel for _source, rel in files}
     for _source, rel in files:
         check_restore_target(project_dir, rel)
+    for rel, loc in locators.items():
+        if rel not in disk_rels and loc.stored is not None:
+            check_restore_target(project_dir, rel)
     moved: list[tuple[Path, Path]] = []
+    written_locators: list[str] = []
     with VersionManager(project_dir).history_transaction():
         try:
             restored = [_land_file(project_dir, source, rel, obj, moved) for source, rel in files]
+            for item in restored:
+                loc = locators.get(item.original)
+                if loc is not None and not item.as_history:
+                    restore_unversioned_media_locator(project_dir, item.path, loc, local_file=project_dir / item.path)
+                    written_locators.append(item.path)
+            for rel, loc in sorted(locators.items()):
+                if rel in disk_rels or loc.stored is None:
+                    continue
+                target_rel = rel
+                if project_media_path_occupied(project_dir, target_rel):
+                    path = PurePosixPath(rel)
+                    for n in range(1, 1000):
+                        candidate = path.with_name(f"{path.stem} ({n}){path.suffix}").as_posix()
+                        if not project_media_path_occupied(project_dir, candidate):
+                            target_rel = candidate
+                            break
+                    else:
+                        raise FileExistsError(rel)
+                restore_unversioned_media_locator(project_dir, target_rel, loc)
+                written_locators.append(target_rel)
+                restored.append(RestoredFile(rel, target_rel))
             then()
         except BaseException:
+            if written_locators:
+                store = SQLiteHistory(project_dir)
+                if store.is_enabled():
+                    for rel in reversed(written_locators):
+                        store.delete_media_locator(rel)
             for source, target in reversed(moved):
                 os.replace(target, source)
             raise
@@ -391,12 +451,14 @@ def keep_for_download(project_dir: Path, record_id: str, files: Sequence[str]) -
     record = require_record(project_dir, record_id)
     record_dir = trash_dir(project_dir) / record.id
     stored = record_dir / FILES_DIRNAME
+    kept_set = set(files)
     kept = replace(
         record,
         files=tuple(files),
         size=sum((stored / rel).stat().st_size for rel in files),
         has_snapshot=False,
         download_only=True,
+        media_locators=tuple(item for item in record.media_locators if item.get("path") in kept_set),
     )
     atomic_write_json(record_dir / _RECORD_FILE, {"format": RECORD_FORMAT, **kept.to_dict()})
     snapshot_dir = record_dir / SNAPSHOT_DIRNAME
@@ -423,9 +485,17 @@ def open_record_file(project_dir: Path, record_id: str, rel: str) -> tuple[Binar
 
 
 def archived_remote_file(project_dir: Path, record_id: str, rel: str):
-    """覆盖剧本记录里的远端素材在本地缓存已逐出时，返回其归档版本记录里的远端定位。"""
+    """删除记录里的远端素材在本地缓存已逐出时，返回其媒体定位或归档版本记录里的远端定位。"""
     record = require_record(project_dir, record_id)
-    if record.object.get("kind") != SCRIPT_OVERWRITE_KIND or rel not in record.files:
+    if rel not in record.files:
+        return None
+    for raw in record.media_locators:
+        locator = MediaLocator.from_record(raw)
+        if locator is not None and locator.path == rel and locator.stored is not None:
+            from lib.material.work_files import work_file_from_media_locator
+
+            return work_file_from_media_locator(locator)
+    if record.object.get("kind") != SCRIPT_OVERWRITE_KIND:
         return None
     with open_record_file(project_dir, record_id, "versions/versions.json")[0] as history:
         from lib.material.work_files import archived_remote_files
@@ -494,6 +564,16 @@ def _load(record_dir: Path) -> TrashRecord | None:
         return None
     try:
         data = json.loads((record_dir / _RECORD_FILE).read_text(encoding="utf-8"))
+        raw_locators = data.get("media_locators")
+        parsed_locators: list[dict[str, Any]] = []
+        if raw_locators is not None:
+            if not isinstance(raw_locators, list):
+                return None
+            for item in raw_locators:
+                parsed = MediaLocator.from_record(item)
+                if parsed is None:
+                    return None
+                parsed_locators.append(parsed.to_record())
         return TrashRecord(
             id=record_dir.name,
             object=data["object"],
@@ -504,6 +584,7 @@ def _load(record_dir: Path) -> TrashRecord | None:
             size=int(data["size"]),
             has_snapshot=bool(data.get("has_snapshot", False)),
             download_only=bool(data.get("download_only", False)),
+            media_locators=tuple(parsed_locators),
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -544,7 +625,9 @@ def _land_file(
             metadata=obj["metadata"] if isinstance(obj.get("metadata"), dict) else None,
         )
         return RestoredFile(rel, path, as_history=True)
-    if not (target.exists() or target.is_symlink()):
+    from lib.material.project_media import project_media_path_occupied
+
+    if not project_media_path_occupied(project_dir, rel):
         target.parent.mkdir(parents=True, exist_ok=True)
         track_write(stored, target)
         os.replace(stored, target)
@@ -563,7 +646,7 @@ def _land_file(
 
             stem = stem[: FILENAME_MAX_LENGTH - len(suffix)]
         candidate = path.with_name(f"{stem}{suffix}").as_posix()
-        if not ((project_dir / candidate).exists() or (project_dir / candidate).is_symlink()):
+        if not project_media_path_occupied(project_dir, candidate):
             track_write(stored, project_dir / candidate)
             os.replace(stored, project_dir / candidate)
             moved.append((stored, project_dir / candidate))

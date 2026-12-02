@@ -17,6 +17,8 @@ from server.error_handlers import register_error_handlers
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_generation_queue, use_project_manager, use_reference_projection
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 @pytest.fixture
 def ad_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:

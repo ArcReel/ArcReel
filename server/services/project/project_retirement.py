@@ -12,10 +12,11 @@ from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from pathlib import Path
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.agent.agent_session_store import make_project_key
 from lib.agent.agent_session_store.rekey import SessionRekey
+from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.project_records import (
     parse_deleted_project_name,
     restore_project_records,
@@ -28,7 +29,7 @@ from lib.project.task_project_claim import restore_task_project_claims, revoke_t
 
 
 @asynccontextmanager
-async def retiring_project(session_factory: async_sessionmaker[AsyncSession], project_dir: Path) -> AsyncGenerator[str]:
+async def retiring_project(session_factory: AsyncSessionFactory, project_dir: Path) -> AsyncGenerator[str]:
     """收尾目录 ``project_dir`` 里的现有项目，``async with`` 块拿到墓碑名，在块里把项目目录移成同名的已删除项目。
 
     进入时在一个事务里先补齐项目此刻实际持有的正式对象引用（已发布、尚未结算的提交只有占用），再取消排队中的
@@ -50,7 +51,7 @@ async def retiring_project(session_factory: async_sessionmaker[AsyncSession], pr
 
 
 async def restore_retired_project(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     tombstone: str,
     project_dir: Path,
     *,
@@ -87,7 +88,7 @@ type RetireProject = Callable[[Path], AbstractContextManager[str]]
 """在工作线程里收尾目录里的现有项目，``with`` 块里替换项目目录，语义同 :func:`retiring_project`。"""
 
 
-def retire_project_on(bridge: EventLoopBridge, session_factory: async_sessionmaker[AsyncSession]) -> RetireProject:
+def retire_project_on(bridge: EventLoopBridge, session_factory: AsyncSessionFactory) -> RetireProject:
     """给同步的导入流程用的收尾：进出 ``with`` 块时投回 ``bridge`` 的事件循环执行，块本身留在调用线程。
 
     只能在工作线程里使用。

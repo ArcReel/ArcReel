@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -23,6 +24,8 @@ from server.dependencies import get_config_service
 from server.error_handlers import register_error_handlers
 from server.routers import system_config as system_config_router
 from tests.auth_deps import AUTH_DEPENDENCIES
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 def _make_app_with_mock(mock_svc: ConfigService) -> FastAPI:
@@ -158,6 +161,8 @@ class TestGetSystemConfig:
             "agent_max_concurrent_sessions",
             "text_backend_simple",
             "text_backend_complex",
+            "text_reasoning_effort_simple",
+            "text_reasoning_effort_complex",
             "default_audio_backend",
             "narration_voice",
             "narration_speed",
@@ -625,9 +630,9 @@ class TestNarrationDefaults:
                 await session.commit()
 
         asyncio.run(_seed())
-        from tests.fakes import use_system_config_router_sessions
+        from tests.fakes import bind_session_factory
 
-        use_system_config_router_sessions(monkeypatch, db_factory)
+        bind_session_factory(monkeypatch, db_factory)
         with TestClient(_make_app_with_mock(_make_mock_svc())) as client:
             resp = client.get("/api/v1/system/global-narration-settings")
         assert resp.status_code == 200

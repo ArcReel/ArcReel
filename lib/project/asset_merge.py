@@ -26,8 +26,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactKind, ArtifactManifestError, ArtifactStatus
+from lib.material.work_files import material_file_present
 from lib.project.asset_derivatives import derivative_sheet_relative_path, derivative_table, find_derivative_name
-from lib.project.asset_rename import asset_files_named
+from lib.project.asset_rename import asset_files_named, asset_media_locators_named
 from lib.project.asset_types import ALIASES_FIELD, ASSET_SPECS, asset_name_comparison_key, resolve_asset_key
 from lib.prompts.reference_image_numbering import reference_image_label
 from lib.references.reference_catalog import build_reference_catalog, derivative_reference, split_derivative_reference
@@ -401,6 +402,9 @@ def grid_merge_references(
         unicodedata.normalize("NFC", path.relative_to(project_dir).as_posix())
         for path in removed
         if path.is_file() and not path.is_symlink()
+    } | {
+        unicodedata.normalize("NFC", locator.path)
+        for locator in asset_media_locators_named(project_dir, ASSET_SPECS[asset_type], source)
     }
     try:
         grids = TargetStatePlanner(project_dir).load_grid_records()
@@ -415,7 +419,9 @@ def grid_merge_references(
     }
     names = {
         grid.id: tuple(
-            reference.name for reference in grid.reference_images or [] if (project_dir / reference.path).is_file()
+            reference.name
+            for reference in grid.reference_images or []
+            if material_file_present(project_dir / reference.path)
         )
         for grid in grids
     }

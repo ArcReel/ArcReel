@@ -17,22 +17,51 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import uuid
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Protocol
+from pathlib import Path, PurePosixPath
+from typing import Any, Literal, Protocol
 
 from lib.infra.api_errors import ConflictError
-from lib.infra.content_digest import sha256_file
+from lib.infra.content_digest import CONTENT_DIGEST_RE, sha256_file
 
 CONTENT_VERSION_ID = "content_version_id"
 CONTENT_DIGEST = "content_digest"
 STORAGE = "storage"
 _OBJECT_STORAGE_KIND = "object_storage"
+_MEDIA_EXT_PATTERN = re.compile(r"^\.[a-z0-9]+$")
+
+
+def normalize_media_extension(extension: str) -> str:
+    """将媒体扩展名规范化为带点小写形式，并把 ``.jpeg`` 统一为 ``.jpg`` 以免对象 key 分裂。"""
+    raw = extension.strip().lower()
+    if not raw:
+        raise ValueError("media extension must not be empty")
+    if not raw.startswith("."):
+        raw = f".{raw}"
+    if raw == ".jpeg":
+        raw = ".jpg"
+    if not _MEDIA_EXT_PATTERN.fullmatch(raw):
+        raise ValueError(f"invalid media extension: {extension!r}")
+    return raw
+
+
+def normalize_project_media_path(relative_path: str) -> str:
+    """校验并返回项目内规范相对 POSIX 路径。"""
+    if not relative_path or "\\" in relative_path or "\x00" in relative_path:
+        raise ValueError(f"invalid project media path: {relative_path!r}")
+    posix = PurePosixPath(relative_path)
+    if posix.is_absolute() or any(part in {"", ".", ".."} for part in relative_path.split("/")):
+        raise ValueError(f"invalid project media path: {relative_path!r}")
+    normalized = posix.as_posix()
+    if normalized != relative_path:
+        raise ValueError(f"non-canonical project media path: {relative_path!r}")
+    return normalized
 
 
 class VersionSnapshotCorruptedError(ConflictError):
@@ -113,6 +142,108 @@ class ContentVersion:
 
 
 @dataclass(frozen=True, slots=True)
+class MediaLocator:
+    """项目内无版本媒体文件的存储定位记录（见 ``docs/adr/0132``）。
+
+    ``path`` 为项目内规范相对路径，``content_id`` 为内容身份（同路径替换时分配独立身份），
+    ``digest`` 为裸 SHA-256 hexdigest，``extension`` 为规范化扩展名（``.jpeg`` 统一为 ``.jpg``）。
+    ``stored`` 为空时持久定位在本地 ``path``，不为空时持久定位在对象存储，本地 ``path`` 为可清理工作文件。
+    """
+
+    path: str
+    content_id: str
+    digest: str
+    extension: str
+    stored: ObjectLocator | None = None
+    updated_at: str | None = None
+
+    @property
+    def persistent_locator(self) -> LocalLocator | ObjectLocator:
+        return self.stored or LocalLocator(self.path)
+
+    def to_record(self) -> dict[str, Any]:
+        record: dict[str, Any] = {
+            "path": self.path,
+            CONTENT_VERSION_ID: self.content_id,
+            CONTENT_DIGEST: self.digest,
+            "extension": self.extension,
+        }
+        if self.stored is not None:
+            record[STORAGE] = self.stored.to_record()
+        if self.updated_at is not None:
+            record["updated_at"] = self.updated_at
+        return record
+
+    @classmethod
+    def from_record(cls, value: object) -> MediaLocator | None:
+        if not isinstance(value, Mapping):
+            return None
+        raw_path = value.get("path")
+        content_id = value.get(CONTENT_VERSION_ID)
+        digest = value.get(CONTENT_DIGEST)
+        raw_ext = value.get("extension")
+        if (
+            not isinstance(raw_path, str)
+            or not isinstance(content_id, str)
+            or not content_id.strip()
+            or not isinstance(digest, str)
+            or not isinstance(raw_ext, str)
+        ):
+            return None
+        normalized_digest = digest.strip().lower()
+        if not CONTENT_DIGEST_RE.fullmatch(normalized_digest):
+            return None
+        try:
+            path = normalize_project_media_path(raw_path)
+            extension = normalize_media_extension(raw_ext)
+        except ValueError:
+            return None
+        raw_storage = value.get(STORAGE)
+        if raw_storage is None:
+            stored = None
+        else:
+            stored = ObjectLocator.from_record(raw_storage)
+            if stored is None:
+                return None
+        updated_at = value.get("updated_at")
+        if updated_at is not None and not isinstance(updated_at, str):
+            return None
+        return cls(
+            path=path,
+            content_id=content_id,
+            digest=normalized_digest,
+            extension=extension,
+            stored=stored,
+            updated_at=updated_at,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectMediaEntry:
+    """素材存储层对外统一的项目媒体定位视图。
+
+    ``source`` 标明唯一权威来源：``"version_history"`` 来自版本历史表，``"media_locator"`` 来自项目媒体存储定位表；
+    两者按路径互不重叠。
+    """
+
+    path: str
+    source: Literal["version_history", "media_locator"]
+    content_id: str | None
+    digest: str | None
+    extension: str
+    stored: ObjectLocator | None = None
+    resource_type: str | None = None
+    resource_id: str | None = None
+    version: int | None = None
+    formal: bool = True
+    updated_at: object = None
+
+    @property
+    def persistent_locator(self) -> LocalLocator | ObjectLocator:
+        return self.stored or LocalLocator(self.path)
+
+
+@dataclass(frozen=True, slots=True)
 class PersistedContent:
     """一次内容版本保存的结果：保存后内容的摘要，以及远端保存时的持久定位。"""
 
@@ -121,13 +252,22 @@ class PersistedContent:
 
 
 class NewContentStorage(Protocol):
-    """新内容版本的保存方式。版本管理器写每条新版本记录前调用 :meth:`persist`。
+    """新内容版本的保存方式。版本管理器写每条新版本记录前调用 :meth:`persist`；
+    无版本项目媒体正式提交时调用 :meth:`persist_unversioned`。
 
-    实现必须在返回前完成持久保存（远端须已确认）；抛错时版本管理器回滚这次提交，``slot`` 上的半截快照
-    由版本管理器删除。``slot`` 是这条记录的版本快照路径：本地保存时就是持久定位，远端保存时是工作文件。
+    实现必须在返回前完成持久保存（远端须已确认）；抛错时调用方回滚这次提交。
     """
 
     def persist(self, project_path: Path, resource_type: str, source: Path, slot: LocalLocator) -> PersistedContent: ...
+
+    def persist_unversioned(
+        self,
+        project_path: Path,
+        source: Path,
+        target_rel: str,
+        *,
+        extension: str | None = None,
+    ) -> PersistedContent: ...
 
 
 def new_content_version_id() -> str:
@@ -214,12 +354,16 @@ __all__ = [
     "LocalLocator",
     "LocalMaterialStorage",
     "MaterialRef",
+    "MediaLocator",
     "NewContentStorage",
     "ObjectLocator",
     "PersistedContent",
+    "ProjectMediaEntry",
     "VersionSnapshotCorruptedError",
     "active_new_content_storage",
     "new_content_version_id",
+    "normalize_media_extension",
+    "normalize_project_media_path",
     "use_new_content_storage",
     "verify_content",
 ]

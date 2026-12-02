@@ -20,9 +20,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.agent.agent_session_store import AgentSessionEntry, AgentSessionSummary, make_project_key
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.api_call import ApiCall
 from lib.db.models.asset import Asset, AssetDerivative
 from lib.db.models.credential import ProviderCredential
@@ -37,7 +37,7 @@ class DataRootMigrationContext:
     """布局迁移各步骤的共同输入。"""
 
     layout: DataRootLayout
-    session_factory: async_sessionmaker[AsyncSession]
+    session_factory: AsyncSessionFactory
     sdk_config_dir: Path
 
 
@@ -502,7 +502,7 @@ _STEPS: tuple[MigrationStep, ...] = (
 async def migrate_data_root_layout(
     data_root: Path,
     *,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     sdk_config_dir: Path,
 ) -> None:
     """把 ``data_root`` 迁到当前布局；完成标记已在时什么都不做。"""

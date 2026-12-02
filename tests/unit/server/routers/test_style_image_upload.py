@@ -11,6 +11,8 @@ from lib.project.project_manager import get_project_manager
 from server.routers.files import upload_style_image
 from tests.fakes import use_text_generator
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _png(color: str) -> bytes:
     buffer = BytesIO()
@@ -52,6 +54,7 @@ async def test_superseded_style_analysis_cannot_replace_newer_upload(monkeypatch
             resume[0].set()
             await asyncio.gather(first, return_exceptions=True)
             assert "style_image" not in manager.load_project("demo")
+            assert not (directory / "versions" / "history.sqlite3").exists()
         else:
             resume[1].set()
             await second

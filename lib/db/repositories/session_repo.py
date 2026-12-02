@@ -23,6 +23,10 @@ def _row_to_dict(row: AgentSession) -> dict[str, Any]:
         "superseded_by": row.superseded_by,
         "fork_parent_session_id": row.fork_parent_session_id,
         "fork_anchor_uuid": row.fork_anchor_uuid,
+        "credential_id": row.credential_id,
+        "model": row.model,
+        "reasoning_effort": row.reasoning_effort,
+        "context_usage_json": row.context_usage_json,
         "created_at": dt_to_iso(row.created_at),
         "updated_at": dt_to_iso(row.updated_at),
     }
@@ -38,6 +42,9 @@ class SessionRepository(BaseRepository):
         *,
         fork_parent_session_id: str | None = None,
         fork_anchor_uuid: str | None = None,
+        credential_id: int | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> dict[str, Any]:
         now = utc_now()
         row = AgentSession(
@@ -48,6 +55,9 @@ class SessionRepository(BaseRepository):
             status="idle",
             fork_parent_session_id=fork_parent_session_id,
             fork_anchor_uuid=fork_anchor_uuid,
+            credential_id=credential_id,
+            model=model,
+            reasoning_effort=reasoning_effort,
             created_at=now,
             updated_at=now,
             user_id=user_id,
@@ -88,6 +98,55 @@ class SessionRepository(BaseRepository):
         now = utc_now()
         result = await self.session.execute(
             update(AgentSession).where(AgentSession.sdk_session_id == session_id).values(status=status, updated_at=now)
+        )
+        await self.session.commit()
+        return rowcount(result) > 0
+
+    async def update_config(
+        self,
+        session_id: str,
+        *,
+        credential_id: int | None,
+        model: str | None,
+        reasoning_effort: str | None,
+        only_if_uninitialized: bool = False,
+        clear_context_usage: bool = False,
+        commit: bool = True,
+    ) -> bool:
+        """持久化会话的凭证、主对话模型与推理强度。
+
+        ``only_if_uninitialized=True`` 仅在三列均为 ``NULL`` 时一次性写入（历史老会话首次恢复初始化），
+        且不改动 ``updated_at`` 以免打乱历史排序。``clear_context_usage=True`` 在模型或凭证切换时
+        原子清空旧上下文快照，避免旧分子与新窗口错配。
+        """
+        stmt = update(AgentSession).where(AgentSession.sdk_session_id == session_id)
+        values: dict[str, Any] = {
+            "credential_id": credential_id,
+            "model": model,
+            "reasoning_effort": reasoning_effort,
+        }
+        if clear_context_usage:
+            values["context_usage_json"] = None
+        if only_if_uninitialized:
+            values["updated_at"] = AgentSession.updated_at
+            stmt = stmt.where(
+                AgentSession.credential_id.is_(None),
+                AgentSession.model.is_(None),
+                AgentSession.reasoning_effort.is_(None),
+            )
+        else:
+            values["updated_at"] = utc_now()
+        result = await self.session.execute(stmt.values(**values))
+        if commit:
+            await self.session.commit()
+        return rowcount(result) > 0
+
+    async def update_context_usage(self, session_id: str, context_usage_json: str | None) -> bool:
+        """原子写入或清空会话的上下文窗口快照 JSON（不刷新 ``updated_at`` 以保持会话列表顺序）。"""
+        result = await self.session.execute(
+            update(AgentSession)
+            .where(AgentSession.sdk_session_id == session_id)
+            .values(context_usage_json=context_usage_json, updated_at=AgentSession.updated_at)
         )
         await self.session.commit()
         return rowcount(result) > 0

@@ -34,7 +34,6 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.datastructures import Headers
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.datastructures import MutableHeaders
 from starlette.middleware.gzip import GZipResponder, IdentityResponder
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -48,6 +47,7 @@ from lib.asset_library.ingest import start_asset_ingest, stop_asset_ingest
 from lib.catalog.official_sync import start_official_sync, stop_official_sync
 from lib.config.env_keys import PROVIDER_SECRET_KEYS
 from lib.db import async_session_factory, close_db, init_db
+from lib.db.engine import AsyncSessionFactory
 from lib.generation.generation_worker import GenerationWorker
 from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
 from lib.infra.data_root_layout_migration import migrate_data_root_layout
@@ -523,6 +523,9 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     logger.info("启动 GenerationWorker...")
     worker = create_generation_worker()
     app.state.generation_worker = worker
+    from server.services.tasks.worker_runtime import register_active_generation_worker
+
+    register_active_generation_worker(worker)
     shutdown.on_shutdown(worker.stop_admission)
     shutdown.on_shutdown(session_manager.stop_streams)
     await worker.start()
@@ -569,6 +572,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
             worker.stop(),
             return_exceptions=True,
         )
+        register_active_generation_worker(None)
 
         from lib.custom_provider.endpoint_test import shutdown_trial_runs
 
@@ -850,7 +854,7 @@ def create_generation_worker() -> GenerationWorker:
 
 
 def start_catalog_sync(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     http_client: Callable[[], httpx.AsyncClient] = get_http_client,
 ) -> asyncio.Task[None] | None:
     """启动模型目录的官方同步；装入新数据后清 backend 实例缓存并重载 worker 容量。

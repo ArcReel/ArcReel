@@ -18,6 +18,8 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     register_asset_sheet_claims,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 ITEM_ID = "E1S02"
 ARTIFACT_PATH = f"storyboards/scene_{ITEM_ID}.png"
 

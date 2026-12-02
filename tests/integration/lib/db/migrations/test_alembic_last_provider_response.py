@@ -15,12 +15,11 @@ def _columns(engine: sa.Engine) -> set[str]:
 
 
 def test_last_provider_response_upgrade_and_downgrade(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ):
     revision, parent = migration_revisions("*_add_last_provider_response.py")
-    config, database = alembic_cfg
-    command.upgrade(config, parent)
+    config, database = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{database}")
     try:
         assert "last_provider_response" not in _columns(engine)

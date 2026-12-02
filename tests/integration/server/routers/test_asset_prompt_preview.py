@@ -20,6 +20,8 @@ from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import use_image_admission_context
 from tests.integration.server.services.tasks.generation_tasks_support import FakeGenerator, fake_resolve_ctx
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _OWNER_SHEET = "characters/阿岚.png"
 _ORIGINALS = ("characters/refs/阿岚.png", "products/refs/茶杯_1.png", "products/refs/茶杯_2.png")
 

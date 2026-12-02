@@ -203,6 +203,25 @@ async def test_status_retries_use_only_runtime_budget():
     assert route.call_count == 3
 
 
+@pytest.mark.parametrize("status", [400, 422])
+async def test_coded_generic_rejection_without_effort_falls_back(status):
+    def handle(request):
+        if "response_format" in request_json(request):
+            return httpx.Response(
+                status, json={"error": {"code": "invalid_request_error", "message": "Invalid request"}}
+            )
+        return sse(frame({"content": "{}"}, "stop"))
+
+    with capture_http() as router:
+        route = router.post(URL).mock(side_effect=handle)
+        result = await OpenAITextBackend(api_key="k").generate(
+            TextGenerationRequest("q", response_schema={"type": "object"}, reasoning_effort=None)
+        )
+    assert "response_format" in request_json(route.calls[0].request)
+    assert "JSON Schema" in request_json(route.calls[-1].request)["messages"][-1]["content"]
+    assert result.text == "{}"
+
+
 async def test_gateway_wraps_schema_rejection_in_rate_limit():
     with capture_http() as router, bounded_poll_clock(step=0.1):
         route = router.post(URL).mock(
@@ -218,3 +237,76 @@ async def test_gateway_wraps_schema_rejection_in_rate_limit():
     assert "response_format" in native
     assert "response_format" not in fallback
     assert result.text == "{}"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "effort", "expected_present", "expected_absent"),
+    [
+        ("openai-chat", None, {}, ("reasoning_effort", "enable_thinking", "thinking")),
+        ("openai-chat", "off", {"reasoning_effort": "none"}, ("enable_thinking", "thinking")),
+        ("openai-chat", "max", {"reasoning_effort": "max"}, ("enable_thinking", "thinking")),
+        ("dashscope-chat", None, {}, ("reasoning_effort", "enable_thinking", "thinking")),
+        ("dashscope-chat", "off", {"enable_thinking": False}, ("reasoning_effort", "thinking")),
+        ("dashscope-chat", "high", {"enable_thinking": True, "reasoning_effort": "high"}, ("thinking",)),
+        ("dashscope-chat", "max", {"enable_thinking": True, "reasoning_effort": "max"}, ("thinking",)),
+        ("ark-chat", None, {}, ("reasoning_effort", "enable_thinking", "thinking")),
+        ("ark-chat", "off", {"thinking": {"type": "disabled"}}, ("reasoning_effort", "enable_thinking")),
+        ("ark-chat", "medium", {"thinking": {"type": "enabled"}, "reasoning_effort": "medium"}, ("enable_thinking",)),
+        ("agnes-chat", None, {}, ("reasoning_effort", "enable_thinking", "thinking")),
+        ("agnes-chat", "off", {"enable_thinking": False}, ("reasoning_effort", "thinking")),
+        ("agnes-chat", "xhigh", {"enable_thinking": True, "reasoning_effort": "xhigh"}, ("thinking",)),
+    ],
+)
+async def test_openai_chat_dialects_encode_reasoning_effort_wire_format(
+    endpoint, effort, expected_present, expected_absent
+):
+    backend = OpenAITextBackend(api_key="k", endpoint=endpoint)
+    with capture_http() as router:
+        route = router.post(URL).mock(return_value=sse(frame({"content": "ok"}, "stop")))
+        result = await backend.generate(TextGenerationRequest("q", reasoning_effort=effort))
+    assert result.text == "ok"
+    body = request_json(only_request(route))
+    for key, expected in expected_present.items():
+        assert body[key] == expected
+    for key in expected_absent:
+        assert key not in body
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "unsupported"),
+    [
+        ("ark-chat", "xhigh"),
+        ("ark-chat", "max"),
+        ("agnes-chat", "max"),
+    ],
+)
+async def test_openai_chat_dialects_reject_inexpressible_effort_locally(endpoint, unsupported):
+    from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
+
+    backend = OpenAITextBackend(api_key="k", endpoint=endpoint)
+    with capture_http() as router:
+        route = router.post(URL).mock(return_value=sse(frame({"content": "ok"}, "stop")))
+        with pytest.raises(UnsupportedReasoningEffortError):
+            await backend.generate(TextGenerationRequest("q", reasoning_effort=unsupported))
+    assert route.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("status", "error_body"),
+    [
+        (400, {"error": {"param": "reasoning_effort", "message": "Unsupported value: 'max'"}}),
+        (422, {"error": {"message": "This model does not support reasoning_effort"}}),
+    ],
+)
+async def test_rejected_reasoning_effort_with_schema_never_falls_back(status, error_body):
+    from openai import APIStatusError
+
+    backend = OpenAITextBackend(api_key="k", endpoint="openai-chat")
+    with capture_http() as router:
+        route = router.post(URL).mock(return_value=httpx.Response(status, json=error_body))
+        with pytest.raises(APIStatusError) as exc_info:
+            await backend.generate(
+                TextGenerationRequest("q", response_schema={"type": "object"}, reasoning_effort="max")
+            )
+    assert route.call_count == 1
+    assert exc_info.value.status_code == status

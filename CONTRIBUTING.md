@@ -44,6 +44,8 @@ cd frontend && pnpm dev
 # 访问 http://localhost:5173
 ```
 
+使用独立 git worktree 并行开发时，新建 worktree 不会整拷 `projects/` 数据目录。自动化测试默认使用独立临时目录；若需在独立 worktree 中手工调试真实项目，请先停止正在写入原目录的后端实例，复制一份独占的数据目录副本并通过 `ARCREEL_DATA_DIR` 指定，不可让多个实例共用主检出的默认数据根，以免共享 SQLite 文件并引发启动迁移冲突。
+
 ### 文档站
 
 文档站位于 `website/`，使用独立的 `pnpm` lockfile，Node.js 版本见 `website/.node-version`。
@@ -60,7 +62,7 @@ pnpm build                 # 构建中英文版本并检查链接和锚点
 
 ## 测试
 
-开发时运行 `uv run python scripts/gate.py --changed`，push 前追加 `--full` 以完整验证受影响域。选域与测试说明见 [`AGENTS.md`](https://github.com/ArcReel/ArcReel/blob/main/AGENTS.md) 的「工具链与校验」一节以及 [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md)。
+开发时运行 `uv run python scripts/gate.py --changed`，push 前追加 `--full` 以完整验证受影响域。后端增量快检按当前 `merge-base` 在共享缓存目录（默认 `~/.cache/arcreel/testmon-seeds/`，可通过 `ARCREEL_TESTMON_SEED_DIR` 覆盖）复用 `.testmondata` 种子：仅在冷启动全量采集全部通过后原子发布单文件快照并保留最近 2 份基线，新 worktree 命中同 `merge-base` 种子时自动继承并跳过冷启动。选域与测试说明见 [`AGENTS.md`](https://github.com/ArcReel/ArcReel/blob/main/AGENTS.md) 的「工具链与校验」一节以及 [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md)。
 
 PR 和 `main` 推送按改动选择 CI 检查。前端或后端域变更时，`e2e-live` 必须通过，跳过该作业会导致 `ci-required` 失败。Nightly 每次运行全部实机用例并汇总深度检查结果。每周巡检和发布候选运行全部域，包括容器健康检查与数据库兼容矩阵。共享配置变更后，可在 GitHub Actions 中手动运行 **Weekly and release verification** 提前验证。
 

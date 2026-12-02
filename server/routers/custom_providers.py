@@ -386,7 +386,12 @@ def _effective_overrides_for_response(
     if endpoint_spec.kind == COMFYUI_KIND:
         return None
     if media_type == "text":
-        return text_capability_snapshot(model_id, overrides, entry_binding=entry_binding).override_dict() or None
+        return (
+            text_capability_snapshot(
+                model_id, overrides, endpoint=endpoint_spec.text_description(), entry_binding=entry_binding
+            ).override_dict()
+            or None
+        )
     return dict(model_fact_overrides(overrides, media_type, model_id=model_id)) or None
 
 
@@ -694,7 +699,12 @@ def _check_capability_overrides(
             ) from exc
     if media_type == "text" and resolved_spec.kind != COMFYUI_KIND:
         try:
-            snapshot = text_capability_snapshot(model_id, entry_binding=entry_binding, pending=pending)
+            snapshot = text_capability_snapshot(
+                model_id,
+                endpoint=resolved_spec.text_description(),
+                entry_binding=entry_binding,
+                pending=pending,
+            )
             return validate_text_overrides(
                 snapshot,
                 overrides,

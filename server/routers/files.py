@@ -10,10 +10,11 @@ import os
 import shutil
 import stat
 import tempfile
-from collections.abc import AsyncIterator, Callable
+import uuid
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack, ExitStack, suppress
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal
 
 logger = logging.getLogger(__name__)
@@ -21,8 +22,9 @@ logger = logging.getLogger(__name__)
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse
 
-from lib.artifacts.formal_write import project_metadata_lock
+from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.backends.http_status_errors import TextWaitTimeout
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.bgm.library import BGM_DIR, BGM_EXTENSIONS, BGM_MAX_BYTES, BgmTrack
 from lib.bgm.service import BgmError, BgmLibraryService
 from lib.catalog.errors import ModelNotInCatalogError
@@ -58,9 +60,31 @@ from lib.infra.json_io import atomic_write_bytes
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.material.formal_objects import formal_commit
 from lib.material.global_library import ensure_global_image
+from lib.material.project_media import (
+    collect_displaced_media,
+    commit_unversioned_media_bytes,
+    commit_unversioned_media_file,
+    ensure_project_media_store,
+    list_unversioned_media_locators,
+    project_media_path_occupied,
+    remove_unversioned_media,
+)
+from lib.material.storage import normalize_media_extension
 from lib.material.work_files import ensure_work_file, hold_work_file
-from lib.project.asset_types import ASSET_SPECS, GLOBAL_LIBRARY_ASSET_TYPES, resolve_asset_key, validate_asset_name
+from lib.project.asset_rename import (
+    bind_original_image_paths,
+    owns_named_file,
+    product_ref_sequence,
+    removed_owned_original_images,
+)
+from lib.project.asset_types import (
+    ASSET_SPECS,
+    GLOBAL_LIBRARY_ASSET_TYPES,
+    resolve_asset_key,
+    validate_asset_name,
+)
 from lib.project.project_change_hints import (
+    emit_project_change_hint,
     project_change_source,
 )
 from lib.project.project_manager import ProjectManager, get_project_manager
@@ -120,8 +144,76 @@ PUBLIC_MEDIA_DIRS: frozenset[str] = frozenset(
 )
 PUBLIC_VERSIONS_DIR = "versions"
 PUBLIC_ROOT_MEDIA_STEM = "style_reference"
+STYLE_UPLOAD_MARKER = ".style-upload"
 PUBLIC_MEDIA_EXTENSIONS: frozenset[str] = frozenset({*_IMAGE_EXTS, ".mp4", ".wav", ".mp3", ".m4a"})
 _PUBLIC_FILE_HEADERS: dict[str, str] = {"X-Content-Type-Options": "nosniff"}
+
+
+def is_style_reference_path(rel: object) -> bool:
+    """判断项目内相对路径是否是根目录的风格参考图。"""
+    if not isinstance(rel, str) or not rel or "/" in rel or "\\" in rel:
+        return False
+    name = PurePosixPath(rel)
+    return name.stem == PUBLIC_ROOT_MEDIA_STEM and name.suffix.lower() in _IMAGE_EXTS
+
+
+def invalidate_pending_style_upload(project_dir: Path) -> None:
+    """清除在途风格图上传标记（调用方持项目锁），使较早的慢分析请求在提交时判为已过时。"""
+    marker = project_dir / STYLE_UPLOAD_MARKER
+    marker.unlink(missing_ok=True)  # hard-delete: temp -- 风格配置更新时作废在途上传标记
+
+
+def _style_state_snapshot(project: Mapping[str, object]) -> tuple[object, object, object, object]:
+    return (
+        project.get("style_image"),
+        project.get("style_template_id"),
+        project.get("style"),
+        project.get("style_description"),
+    )
+
+
+def _extract_product_ref_seq(stem: str, product_name: str) -> int | None:
+    suffix = product_ref_sequence(stem, product_name)
+    if suffix is None:
+        return None
+    try:
+        return int(suffix.lstrip("0") or "0")
+    except ValueError:
+        return None
+
+
+def _allocate_product_ref_path(
+    project_dir: Path,
+    product_name: str,
+    normalized_ext: str,
+    existing_refs: Sequence[object],
+) -> str:
+    """在项目锁内同时核对磁盘文件、``media_locator`` 与已有引用列表分配商品原图序号，防清缓存后撞号。"""
+    spec = ASSET_SPECS["product"]
+    occupied_seqs: set[int] = set()
+    refs_dir = project_dir / "products" / "refs"
+    if refs_dir.is_dir() and not refs_dir.is_symlink():
+        for file in refs_dir.iterdir():
+            if file.is_file():
+                seq = _extract_product_ref_seq(file.stem, product_name)
+                if seq is not None:
+                    occupied_seqs.add(seq)
+    for locator in list_unversioned_media_locators(project_dir, prefix="products/refs/"):
+        if owns_named_file(spec, product_name, locator.path):
+            seq = _extract_product_ref_seq(PurePosixPath(locator.path).stem, product_name)
+            if seq is not None:
+                occupied_seqs.add(seq)
+    for raw_ref in existing_refs:
+        if isinstance(raw_ref, str) and owns_named_file(spec, product_name, raw_ref):
+            seq = _extract_product_ref_seq(PurePosixPath(raw_ref.replace("\\", "/")).stem, product_name)
+            if seq is not None:
+                occupied_seqs.add(seq)
+    seq = 1
+    while True:
+        candidate_rel = f"products/refs/{product_name}_{seq}{normalized_ext}"
+        if seq not in occupied_seqs and not project_media_path_occupied(project_dir, candidate_rel):
+            return candidate_rel
+        seq += 1
 
 
 def _regular_file_stat(path: Path) -> os.stat_result | None:
@@ -264,6 +356,7 @@ UPLOAD_SPECS: dict[str, UploadSpec] = {
 }
 
 _FORMAL_SHEET_UPLOAD_TYPES = frozenset(ASSET_SPECS)
+_UNVERSIONED_IMAGE_UPLOAD_TYPES = frozenset({"character_ref", "product_ref"})
 
 ALLOWED_EXTENSIONS = {upload_type: list(spec.allowed_exts) for upload_type, spec in UPLOAD_SPECS.items()}
 
@@ -327,7 +420,7 @@ async def serve_project_file(
         holds.enter_context(hold_work_file(resolved_path))
         holds.enter_context(hold_work_file(project_dir.joinpath(*relative_parts)))
         if is_public_media_path(relative_parts):
-            await ensure_work_file(project_dir, "/".join(relative_parts))
+            await ensure_work_file(project_dir, "/".join(relative_parts), follow_replacement=True)
         file_path, stat_result, media_type = await asyncio.to_thread(
             _sync, project_manager, project_dir, resolved_path, relative_parts
         )
@@ -436,8 +529,10 @@ async def upload_file(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=_t("asset_invalid_name", name=name)) from exc
 
-    if upload_type == "source":
+    if upload_type == "source" or upload_type in _UNVERSIONED_IMAGE_UPLOAD_TYPES:
         await asyncio.to_thread(assert_project_migration_ok, project_name)
+
+    if upload_type == "source":
         if role == "episode":
             return await _handle_episode_source_upload(
                 project_name=project_name, file=file, source_kind=source_kind, _t=_t
@@ -481,7 +576,7 @@ async def upload_file(
 
         stem = name or Path(original_filename).stem
 
-        def _sync():
+        def _sync() -> dict[str, object]:
             manager = get_project_manager()
             project_dir = manager.get_project_path(project_name)
 
@@ -493,32 +588,107 @@ async def upload_file(
             target_dir = project_dir.joinpath(*spec.subdir)
             filename = f"{stem}.png" if spec.naming == "stable_png" else f"{stem}{ext}"
 
-            target_dir.mkdir(parents=True, exist_ok=True)
-
             nonlocal content
+            normalized_ext = ext
             if spec.content_check == "normalize_image":
                 try:
-                    content, normalized_ext = normalize_uploaded_image(content, ext)
+                    content, raw_ext = normalize_uploaded_image(content, ext)
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=_t("invalid_image_file")) from exc
+                normalized_ext = normalize_media_extension(raw_ext)
                 filename = Path(filename).with_suffix(normalized_ext).name
             elif spec.content_check == "validate_image":
                 try:
                     validate_image_bytes(content)
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=_t("invalid_image_file")) from exc
+                normalized_ext = normalize_media_extension(ext or ".png")
 
-            if spec.naming == "sequenced":
-                seq = 1
-                while True:
-                    candidate = target_dir / f"{stem}_{seq}{ext or '.png'}"
-                    try:
-                        candidate.touch(exist_ok=False)
-                        break
-                    except FileExistsError:
-                        seq += 1
-                filename = candidate.name
+            if upload_type in _UNVERSIONED_IMAGE_UPLOAD_TYPES:
+                ensure_project_media_store(project_dir)
+                with project_metadata_lock(project_dir):
+                    project = manager.load_project(project_name)
+                    if upload_type == "product_ref":
+                        products_bucket = project.get("products")
+                        key = resolve_asset_key(products_bucket, name) if name else None
+                        if not isinstance(products_bucket, dict) or key is None:
+                            raise HTTPException(status_code=404, detail=_t(spec.host_not_found_key, name=name or ""))
+                        existing_refs = products_bucket[key].get("reference_images")
+                        if existing_refs is not None and not isinstance(existing_refs, list):
+                            raise ValueError(
+                                f"products['{key}'].reference_images 必须是列表，当前为 {type(existing_refs).__name__}"
+                            )
+                        relative_path = _allocate_product_ref_path(
+                            project_dir, stem, normalized_ext, existing_refs or ()
+                        )
+                        filename = PurePosixPath(relative_path).name
 
+                        def _append_product_ref(project_data: dict) -> None:
+                            bucket = project_data.get("products")
+                            resolved_key = resolve_asset_key(bucket, name) if name else None
+                            if not isinstance(bucket, dict) or resolved_key is None:
+                                raise KeyError(name or "")
+                            refs = bucket[resolved_key].setdefault("reference_images", [])
+                            if not isinstance(refs, list):
+                                raise ValueError(
+                                    f"products['{resolved_key}'].reference_images 必须是列表，当前为 {type(refs).__name__}"
+                                )
+                            if relative_path not in refs:
+                                refs.append(relative_path)
+
+                        with (
+                            project_change_source("webui"),
+                            formal_write_transaction(
+                                project_dir / ProjectManager.PROJECT_FILE, project_dir / relative_path
+                            ),
+                        ):
+                            commit_unversioned_media_bytes(
+                                project_dir, relative_path, content, extension=normalized_ext
+                            )
+                            manager.update_project_locked(project_name, _append_product_ref)
+                    else:
+                        relative_path = "/".join((*spec.subdir, filename))
+                        characters_bucket = project.get("characters")
+                        key = resolve_asset_key(characters_bucket, name) if name else None
+                        char_spec = ASSET_SPECS["character"]
+                        entry = (
+                            characters_bucket[key] if isinstance(characters_bucket, dict) and key is not None else {}
+                        )
+                        updated = {**entry, "reference_image": relative_path}
+                        bind_original_image_paths(project_dir, char_spec, key or stem, updated)
+                        relative_path = updated["reference_image"]
+                        filename = PurePosixPath(relative_path).name
+                        removed_refs = removed_owned_original_images(
+                            project_dir, char_spec, key or stem, entry, updated
+                        )
+                        tx_paths = [project_dir / ProjectManager.PROJECT_FILE, project_dir / relative_path]
+                        tx_paths.extend(project_dir / rel for rel in removed_refs)
+                        with project_change_source("webui"), formal_write_transaction(*tx_paths):
+                            commit_unversioned_media_bytes(
+                                project_dir, relative_path, content, extension=normalized_ext
+                            )
+                            for old_ref_to_remove in removed_refs:
+                                remove_unversioned_media(project_dir, old_ref_to_remove, remove_local_file=True)
+                            if key is not None:
+
+                                def _set_char_ref(project_data: dict) -> None:
+                                    bucket = project_data.get("characters")
+                                    resolved_key = resolve_asset_key(bucket, name) if name else None
+                                    if isinstance(bucket, dict) and resolved_key is not None:
+                                        bucket[resolved_key].update(updated)
+
+                                manager.update_project_locked(project_name, _set_char_ref)
+                if key is not None:
+                    emit_project_change_hint(project_name, source="webui", changed_paths=[ProjectManager.PROJECT_FILE])
+
+                return {
+                    "success": True,
+                    "filename": filename,
+                    "path": relative_path,
+                    "url": f"/api/v1/files/{project_name}/{relative_path}",
+                }
+
+            target_dir.mkdir(parents=True, exist_ok=True)
             target_path = target_dir / filename
             relative_path = "/".join((*spec.subdir, filename))
 
@@ -571,8 +741,12 @@ async def upload_file(
         elif spec.tracks_stale_audio and name:
             targets.append(AssetTarget("character", name, "voice"))
 
-        async with AsyncExitStack() as storage_settlement, idle_asset_write(project_name, *targets):
-            if upload_type in _FORMAL_SHEET_UPLOAD_TYPES and name:
+        async with (
+            collect_displaced_media(),
+            AsyncExitStack() as storage_settlement,
+            idle_asset_write(project_name, *targets),
+        ):
+            if (upload_type in _FORMAL_SHEET_UPLOAD_TYPES and name) or upload_type in _UNVERSIONED_IMAGE_UPLOAD_TYPES:
                 await storage_settlement.enter_async_context(formal_commit(project_name))
             return await run_sync_transaction(_sync)
 
@@ -1083,7 +1257,7 @@ async def delete_source_file(project_name: str, filename: str, _t: Translator, r
 
 @router.post("/projects/{project_name}/style-image")
 async def upload_style_image(project_name: str, _t: Translator, file: UploadFile = File(...)):
-    """分析独立的风格参考图，只提交当前上传的图片与描述。被后续上传取代时返回 409。"""
+    """先对独立临时副本执行风格分析，再在项目锁内复核当前状态并经正式提交落定新风格图与描述。被更新选择取代时返回 409。"""
     original_filename = _require_filename(file, _t)
 
     ext = Path(original_filename).suffix.lower()
@@ -1098,17 +1272,20 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
         content = await file.read()
 
         def _sync_prepare():
-            project_dir = get_project_manager().get_project_path(project_name)
-            marker = project_dir / ".style-upload"
+            manager = get_project_manager()
+            project_dir = manager.get_project_path(project_name)
+            marker = project_dir / STYLE_UPLOAD_MARKER
             with project_metadata_lock(project_dir, journal=False):
                 try:
-                    content_norm, new_ext = normalize_uploaded_image(content, ext)
+                    content_norm, raw_ext = normalize_uploaded_image(content, ext)
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=_t("invalid_image_file")) from exc
-                staging = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=project_dir, prefix=".style-")))
+                new_ext = normalize_media_extension(raw_ext)
+                project_snapshot = _style_state_snapshot(manager.load_project(project_name))
+                staging = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="arcreel-style-")))
                 staged = staging / f"style_reference{new_ext}"
                 staged.write_bytes(content_norm)
-                token = staging.name.encode()
+                token = uuid.uuid4().hex.encode()
                 atomic_write_bytes(marker, token, journal=False)
 
             def release_marker():
@@ -1117,9 +1294,11 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
                         marker.unlink()  # hard-delete: temp -- 本次上传的临时版本标记
 
             cleanup.callback(release_marker)
-            return staged, project_dir / staged.name, marker, token
+            return project_dir, staged, new_ext, project_dir / staged.name, marker, token, project_snapshot
 
-        staged, output_path, marker, token = await run_sync_transaction(_sync_prepare)
+        project_dir, staged, new_ext, output_path, marker, token, style_snapshot = await run_sync_transaction(
+            _sync_prepare
+        )
         style_filename = output_path.name
 
         from lib.backends.providers import CallPurpose
@@ -1138,28 +1317,56 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
         )
         style_description = result.text
 
-        def _sync_save():
-            def current_paths():
-                if not marker.exists() or marker.read_bytes() != token:
+        def _sync_save() -> None:
+            manager = get_project_manager()
+            project_file = project_dir / ProjectManager.PROJECT_FILE
+
+            def current_style_project() -> dict:
+                project = manager.load_project(project_name)
+                if (
+                    not marker.exists()
+                    or marker.read_bytes() != token
+                    or _style_state_snapshot(project) != style_snapshot
+                ):
                     raise HTTPException(status_code=409, detail=_t("style_upload_superseded"))
-                return (output_path,)
+                return project
 
-            def _mutate(project_data: dict) -> None:
-                project_data["style_image"] = style_filename
-                project_data["style_description"] = style_description
-                project_data.pop("style_template_id", None)
-                project_data["style"] = ""
-
-            with project_change_source("webui"):
-                get_project_manager().update_project(
-                    project_name,
-                    _mutate,
-                    formal_paths=current_paths,
-                    on_commit=lambda _: os.replace(staged, output_path),
+            with project_metadata_lock(project_dir, journal=False):
+                current_style_project()
+                ensure_project_media_store(project_dir)
+            with project_metadata_lock(project_dir):
+                current_project = current_style_project()
+                old_style_image = current_project.get("style_image")
+                old_to_remove = (
+                    old_style_image
+                    if isinstance(old_style_image, str)
+                    and old_style_image
+                    and old_style_image != style_filename
+                    and is_style_reference_path(old_style_image)
+                    else None
                 )
+                tx_paths = [project_file, output_path]
+                if old_to_remove is not None:
+                    tx_paths.append(project_dir / old_to_remove)
 
-        await run_sync_transaction(_sync_save)
+                def _mutate(project_data: dict) -> None:
+                    project_data["style_image"] = style_filename
+                    project_data["style_description"] = style_description
+                    project_data.pop("style_template_id", None)
+                    project_data["style"] = ""
 
+                with project_change_source("webui"), formal_write_transaction(*tx_paths):
+                    if old_to_remove is not None:
+                        remove_unversioned_media(project_dir, old_to_remove, remove_local_file=True)
+                    commit_unversioned_media_file(project_dir, style_filename, staged, extension=new_ext)
+                    manager.update_project_locked(project_name, _mutate)
+                with suppress(OSError):
+                    if marker.read_bytes() == token:
+                        marker.unlink()  # hard-delete: temp -- 本次上传提交后的临时版本标记
+            emit_project_change_hint(project_name, source="webui", changed_paths=[ProjectManager.PROJECT_FILE])
+
+        async with collect_displaced_media(), formal_commit(project_name):
+            await run_sync_transaction(_sync_save)
         return {
             "success": True,
             "style_image": style_filename,
@@ -1169,7 +1376,7 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
 
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except HTTPException:
+    except (HTTPException, ApiError):
         raise
     except NoAvailableProviderError as exc:
         raise BadRequestError("text_default_model_not_set").with_diagnostic(
@@ -1181,7 +1388,7 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
         raise BadRequestError(
             "vision_model_required", provider=e.provider_id, model=e.model_id, task=e.task_type.value
         ) from e
-    except ModelNotInCatalogError:
+    except (ModelNotInCatalogError, UnsupportedReasoningEffortError):
         raise
     except Exception as exc:
         logger.exception("请求处理失败")

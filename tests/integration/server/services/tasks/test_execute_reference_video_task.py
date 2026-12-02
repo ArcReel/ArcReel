@@ -29,6 +29,8 @@ from tests.integration.server.services.tasks.reference_video_tasks_support impor
     write_project,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _wire_locked_script(fake_pm: MagicMock) -> None:
     """让 fake_pm.locked_script 产出磁盘上的真实剧本 dict。

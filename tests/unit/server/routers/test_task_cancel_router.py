@@ -18,6 +18,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import tasks as tasks_router
 from tests.auth_deps import AUTH_DEPENDENCIES
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class _FakeQueue:
     """仅实现取消相关方法的最小 Fake。"""

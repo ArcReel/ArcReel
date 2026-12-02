@@ -26,9 +26,13 @@ def tool_error(name: str, exc: BaseException, log: list[str] | None = None) -> T
 
 
 def tool_problem(
-    detail: str, *, code: str = "invalid_request", params: dict[str, Any] | None = None
+    detail: str,
+    *,
+    code: str = "invalid_request",
+    action: str | None = None,
+    params: dict[str, Any] | None = None,
 ) -> ToolOutcome[Any]:
-    return ToolOutcome(problem=ToolProblem(code, detail, params=params))
+    return ToolOutcome(problem=ToolProblem(code, detail, action=action, params=params))
 
 
 def generation_result_outcome(

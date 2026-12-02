@@ -17,6 +17,7 @@ from server.media_tools.image_review import MAX_IMAGES_PER_CALL
 REPO = Path(__file__).resolve().parents[2]
 PROFILE = REPO / "agent_runtime_profile"
 REVIEWER = PROFILE / ".claude/agents/review-images.md"
+IMAGE_REVIEW_REFERENCE = PROFILE / ".claude/skills/generate-assets/references/image-review.md"
 CHECKPOINT = "审核检查点：审图"
 
 
@@ -48,7 +49,8 @@ def test_review_images_definition_grants_exactly_the_tools_the_access_policy_all
 
 
 def test_reviewer_batches_by_the_per_call_image_limit() -> None:
-    assert f"一次最多 {MAX_IMAGES_PER_CALL} 张" in REVIEWER.read_text(encoding="utf-8")
+    assert ".claude/skills/generate-assets/references/image-review.md" in REVIEWER.read_text(encoding="utf-8")
+    assert f"一次最多 {MAX_IMAGES_PER_CALL} 张" in IMAGE_REVIEW_REFERENCE.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("skill", ["generate-assets", "generate-storyboard"])
@@ -63,25 +65,14 @@ def test_generation_checkpoint_dispatches_the_reviewer_and_leaves_regeneration_t
         assert part in checkpoint, part
 
 
-@pytest.mark.parametrize(
-    ("variant", "stages"),
-    [
-        (
-            "SKILL.drama.md",
-            ["`generate_asset_sheets`：本集资产图", "`generate_storyboards` / `generate_grid`：分镜图生成"],
-        ),
-        (
-            "SKILL.narration.md",
-            ["`generate_asset_sheets`：本集资产图", "`generate_storyboards` / `generate_grid`：分镜图生成"],
-        ),
-        ("SKILL.ad.md", ["`generate_asset_sheets`：生成本集资产图", "`generate_storyboards`：生成分镜图"]),
-    ],
-)
-def test_workflow_image_stages_route_to_the_generation_checkpoint(variant: str, stages: list[str]) -> None:
+def test_workflow_image_stages_route_to_the_generation_checkpoint() -> None:
     """编排流程里资产图与分镜图生成完，也走同一个审核检查点，而不是只把生成摘要交给用户。"""
 
-    text = (PROFILE / ".claude/skills/video-workflow" / variant).read_text(encoding="utf-8")
-    for stage in stages:
+    text = (PROFILE / ".claude/skills/video-workflow/SKILL.md").read_text(encoding="utf-8")
+    for stage in (
+        "4. `generate_asset_sheets`：本集资产图",
+        "5. `generate_storyboards` / `generate_grid`：分镜图与多宫格",
+    ):
         section = _section(text, stage)
         assert f"`{_reviewer_name()}`" in section, stage
         assert f"「{CHECKPOINT}」" in section, stage

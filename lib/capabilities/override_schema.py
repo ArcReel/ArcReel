@@ -2,6 +2,8 @@ from collections.abc import Mapping
 from math import isfinite
 from typing import Any
 
+from arcreel_catalog_core import REASONING_EFFORTS
+
 LEGACY_AUDIO_KEYS = {"audio_track": "has_audio_track", "reference_route_audio_track": "reference_route_has_audio_track"}
 LEGACY_AUDIO_MODES = frozenset({"always_on", "always_off", "controllable"})
 
@@ -19,6 +21,7 @@ _EXPECTED_TYPE_NAMES: Mapping[str, str] = {
     "max_reference_audio_total_seconds": "float | None",
     "max_prompt_chars": "int | None",
     "max_output_tokens": "int > 0",
+    "reasoning_efforts": "list[off | low | medium | high | xhigh | max]",
     "max_reference_images": "int",
     "max_reference_audio_count": "int",
 }
@@ -33,7 +36,7 @@ def expected_type_name(key: str) -> str:
 
 
 OVERRIDE_KEYS = {
-    "text": frozenset({"image_input", "structured_output", "max_output_tokens"}),
+    "text": frozenset({"image_input", "structured_output", "max_output_tokens", "reasoning_efforts"}),
     "image": frozenset({"text_to_image", "image_to_image", "max_reference_images"}),
     "video": frozenset(
         {
@@ -83,6 +86,10 @@ def valid_value(key: str, value: Any) -> bool:
         return _durations(value) and bool(value)
     if key == "resolutions":
         return isinstance(value, (tuple, list)) and bool(value) and all(isinstance(r, str) and r.strip() for r in value)
+    if key == "reasoning_efforts":
+        return isinstance(value, (tuple, list)) and all(
+            isinstance(level, str) and level in REASONING_EFFORTS for level in value
+        )
     if key == "reference_audio_mode":
         return value in ("none", "direct")
     if key == "max_reference_audio_total_seconds":
@@ -101,6 +108,9 @@ def valid_value(key: str, value: Any) -> bool:
 def normalized_value(key: str, value: Any) -> Any:
     if key == "resolutions":
         return [resolution.strip() for resolution in value]
+    if key == "reasoning_efforts":
+        allowed = set(value)
+        return [level for level in REASONING_EFFORTS if level in allowed]
     if key == "durations":
         return sorted(set(value))
     if key == "duration_constraints":

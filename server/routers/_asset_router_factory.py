@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict
 from lib.generation.asset_admission import AssetTarget, asset_admission_locks, check_asset_write
 from lib.infra.api_errors import ApiError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
+from lib.material.project_media import collect_displaced_media
 from lib.project import asset_trash
 from lib.project.asset_merge import (
     MERGEABLE_ASSET_TYPES,
@@ -286,7 +287,7 @@ def build_asset_router(
         bridge = EventLoopBridge.capture()
         try:
 
-            def _sync():
+            def _sync() -> dict[str, Any]:
                 manager = pm_getter()
 
                 def _mutate(entry: dict) -> None:
@@ -318,10 +319,11 @@ def build_asset_router(
                     result = manager.update_asset_entry(asset_type, project_name, entry_name, _mutate)
                 return {"success": True, result_key: result}
 
-            if any(req.get(field) is not None for field in (*image_fields, *voice_fields)):
-                async with asset_admission_locks(project_name, AssetTarget(asset_type, entry_name, "whole_asset")):
-                    return await run_sync_transaction(_sync)
-            return await run_sync_transaction(_sync)
+            async with collect_displaced_media():
+                if any(req.get(field) is not None for field in (*image_fields, *voice_fields)):
+                    async with asset_admission_locks(project_name, AssetTarget(asset_type, entry_name, "whole_asset")):
+                        return await run_sync_transaction(_sync)
+                return await run_sync_transaction(_sync)
         except ProjectAssetNameConflictError as exc:
             raise HTTPException(status_code=409, detail=localize_project_asset_name_conflict(exc, _t)) from exc
         except KeyError as exc:

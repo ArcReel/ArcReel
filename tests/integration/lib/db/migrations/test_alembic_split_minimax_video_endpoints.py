@@ -102,9 +102,8 @@ def _read(engine: sa.Engine, table: str, field: str) -> dict[str, str]:
         return {row[0]: row[1] for row in rows}
 
 
-def test_upgrade_and_downgrade_rewrite_models_and_resumable_checkpoints(alembic_cfg) -> None:
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, DOWN_REVISION)
+def test_upgrade_and_downgrade_rewrite_models_and_resumable_checkpoints(alembic_at) -> None:
+    cfg, db_path = alembic_at(DOWN_REVISION)
     engine = sa.create_engine(f"sqlite:///{Path(db_path)}")
     _seed(engine)
     with engine.begin() as connection:

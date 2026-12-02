@@ -27,6 +27,8 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import image_bytes
 from tests.fakes import use_image_admission_context, use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _narration_script(count: int = 4):
     """``count`` 个无 segment_break 的分段，凑成单组（默认 4 个，即 grid_4 恰好填满）。"""

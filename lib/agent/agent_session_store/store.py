@@ -21,10 +21,11 @@ from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from lib.agent.agent_session_store.models import AgentSessionEntry, AgentSessionSummary
 from lib.db.base import DEFAULT_USER_ID, utc_now
+from lib.db.engine import AsyncSessionFactory
+from lib.db.repositories.base import rowcount
 
 logger = logging.getLogger("arcreel.session_store")
 
@@ -55,7 +56,7 @@ class DbSessionStore:
 
     def __init__(
         self,
-        session_factory: async_sessionmaker,
+        session_factory: AsyncSessionFactory,
         *,
         user_id: str = DEFAULT_USER_ID,
     ) -> None:
@@ -292,14 +293,14 @@ class DbSessionStore:
                         AgentSessionSummary.session_id == session_id,
                     )
                 )
-                sum_rows = sum_result.rowcount or 0
+                sum_rows = rowcount(sum_result)
 
             await session.commit()
         logger.info(
             "delete: session=%s subpath=%s entries=%d summaries=%d",
             session_id,
             subpath or "<main>",
-            entry_result.rowcount or 0,
+            rowcount(entry_result),
             sum_rows,
         )
 

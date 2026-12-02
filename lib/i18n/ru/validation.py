@@ -27,6 +27,7 @@ MESSAGES = {
     "val_path_outside_dir": "{field}: путь ссылки должен находиться в {dir}/: {path}",
     "val_path_missing": "{field}: файл по ссылке не существует: {path}",
     "val_path_must_be_relative": "{field} должно быть относительным путём внутри проекта: {path}",
+    "val_image_extension_unsupported": "{field}: неподдерживаемое расширение изображения: {path} (поддерживаются только png/jpg/jpeg/webp)",
     "val_content_mode_invalid": "Недопустимое значение content_mode: «{value}», должно быть одним из {allowed}",
     "val_source_kind_invalid": "{prefix}: недопустимое значение source_kind «{value}», должно быть одним из {allowed}",
     "val_generation_mode_invalid": "Недопустимое значение generation_mode: «{value}», должно быть одним из {allowed}",

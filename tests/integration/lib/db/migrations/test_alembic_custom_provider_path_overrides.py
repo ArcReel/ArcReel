@@ -34,11 +34,10 @@ def _columns(engine: sa.Engine) -> set[str]:
 
 
 def test_upgrade_leaves_existing_models_without_overrides(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
     revision, parent = migration_revisions(_GLOB)
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:
@@ -55,11 +54,10 @@ def test_upgrade_leaves_existing_models_without_overrides(
 
 
 def test_downgrade_drops_the_column_and_keeps_rows(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
     revision, parent = migration_revisions(_GLOB)
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, revision)
+    cfg, db_path = alembic_at(revision)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:

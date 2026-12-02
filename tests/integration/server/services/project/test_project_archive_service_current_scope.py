@@ -24,6 +24,8 @@ from server.services.project.project_archive import CURRENT_EXPORT_VERSION_RETEN
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.legacy_project_shapes import read_version_history, use_legacy_history
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _DERIVATIVE_ID = "Hero/Armor"
 _PRODUCT_ID = "Cup"
 _RESOURCE_IDS = {
@@ -37,14 +39,15 @@ def _resource_id(resource_type: str) -> str:
     return _RESOURCE_IDS.get(resource_type, "E1S01")
 
 
-def _project(pm: ProjectManager) -> Path:
+def _project(pm: ProjectManager, *, with_product_sheet: bool = False) -> Path:
     """启用宫格、带商品与角色衍生登记的项目；各资源的正式文件由用例自行写入。"""
 
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     pm.update_project("demo", lambda project: project.update(generation_mode="storyboard", grid_storyboard=True))
     pm.add_product("demo", _PRODUCT_ID, "白色马克杯")
-    pm.update_product_sheet("demo", _PRODUCT_ID, resource_relative_path("products", _PRODUCT_ID))
+    if with_product_sheet:
+        pm.update_product_sheet("demo", _PRODUCT_ID, resource_relative_path("products", _PRODUCT_ID))
     pm.add_character("demo", "Hero", "少年")
 
     def _register(entry: dict) -> None:
@@ -98,7 +101,7 @@ def test_every_resource_type_has_a_current_export_retention():
 @pytest.mark.parametrize("resource_type", RESOURCE_TYPES)
 def test_current_package_packs_exactly_the_snapshots_its_version_records_name(tmp_path, resource_type):
     pm = ProjectManager(tmp_path / "projects")
-    project_dir = _project(pm)
+    project_dir = _project(pm, with_product_sheet=resource_type == "products")
     resource_id = _resource_id(resource_type)
     exported_content = _generate_versions(project_dir, resource_type, resource_id, 3)[-1]
     service = ProjectArchiveService(pm)
@@ -207,7 +210,7 @@ def test_current_package_keeps_selected_storyboard_upload_but_drops_generated_hi
 @pytest.mark.parametrize("resource_type", ["products", "grids", CHARACTER_DERIVATIVE_RESOURCE_TYPE])
 async def test_imported_current_package_can_regenerate_and_restore_the_exported_content(resource_type):
     pm = get_project_manager()
-    project_dir = _project(pm)
+    project_dir = _project(pm, with_product_sheet=resource_type == "products")
     resource_id = _resource_id(resource_type)
     exported_content = _generate_versions(project_dir, resource_type, resource_id, 2)[-1]
     service = ProjectArchiveService(pm)

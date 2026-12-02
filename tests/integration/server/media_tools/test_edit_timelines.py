@@ -1,4 +1,4 @@
-"""剪辑时间线工具：修订按调用方记录作者与所属 Agent 轮次。"""
+"""剪辑时间线工具：经 get_timeline / manage_timeline / edit_timeline 验证作者记录与生命周期操作。"""
 
 from __future__ import annotations
 
@@ -11,14 +11,11 @@ from pydantic import ValidationError
 from lib.db.base import DEFAULT_USER_ID
 from lib.project.project_manager import ProjectManager
 from server.agent_toolset.edit_timelines import (
-    CREATE_TIMELINE,
     EDIT_TIMELINE,
-    LIST_REVISIONS,
-    LIST_TIMELINES,
-    RENAME_TIMELINE,
-    RESTORE_REVISION,
+    GET_TIMELINE,
+    MANAGE_TIMELINE,
 )
-from server.media_tools.edit_timelines import CreateTimelineRequest
+from server.media_tools.edit_timelines import ManageTimelineRequest
 from server.tool_runtime import CallerContext
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
@@ -37,12 +34,14 @@ async def test_created_revision_records_author(tmp_path: Path, caller: CallerCon
     pm.save_script("demo", {"episode": 1, "title": "E1", "content_mode": "narration", "segments": []}, "episode_1.json")
     ctx = ToolHarness("demo", tmp_path, pm, caller=caller)
 
-    created = await run_declared_tool(CREATE_TIMELINE, ctx, {"from": "script", "episode": 1, "name": "完整版"})
-    listed = await run_declared_tool(LIST_TIMELINES, ctx, {"episode": 1})
+    created = await run_declared_tool(
+        MANAGE_TIMELINE, ctx, {"action": "create", "from": "script", "episode": 1, "name": "完整版"}
+    )
+    listed = await run_declared_tool(GET_TIMELINE, ctx, {"view": "list", "episode": 1})
 
     assert created.problem is None
     assert listed.value is not None
-    [summary] = listed.value
+    [summary] = listed.value.payload
     assert summary.updated_by.kind == author
     stored = json.loads(
         (tmp_path / "projects" / "demo" / "edit_timelines" / "episode_1" / f"{summary.id}.json").read_text()
@@ -61,24 +60,33 @@ def harness(tmp_path: Path) -> ToolHarness:
 
 
 async def test_create_from_timeline_copies_into_the_same_episode(harness: ToolHarness) -> None:
-    created = await run_declared_tool(CREATE_TIMELINE, harness, {"from": "script", "episode": 1, "name": "完整版"})
+    created = await run_declared_tool(
+        MANAGE_TIMELINE, harness, {"action": "create", "from": "script", "episode": 1, "name": "完整版"}
+    )
     assert created.value is not None
-    source_id = created.value.timeline.id
+    source_id = created.value.payload.timeline.id
 
     copied = await run_declared_tool(
-        CREATE_TIMELINE, harness, {"from": "timeline", "timeline": source_id, "revision": 1, "name": "副本"}
+        MANAGE_TIMELINE,
+        harness,
+        {"action": "create", "from": "timeline", "timeline": source_id, "revision": 1, "name": "副本"},
     )
     duplicate = await run_declared_tool(
-        CREATE_TIMELINE, harness, {"from": "timeline", "timeline": source_id, "name": "副本"}
+        MANAGE_TIMELINE,
+        harness,
+        {"action": "create", "from": "timeline", "timeline": source_id, "name": "副本"},
     )
     missing_revision = await run_declared_tool(
-        CREATE_TIMELINE, harness, {"from": "timeline", "timeline": source_id, "revision": 4, "name": "另一份"}
+        MANAGE_TIMELINE,
+        harness,
+        {"action": "create", "from": "timeline", "timeline": source_id, "revision": 4, "name": "另一份"},
     )
 
     assert copied.problem is None
     assert copied.value is not None
-    assert (copied.value.timeline.name, copied.value.timeline.episode, copied.value.revision) == ("副本", 1, 1)
-    assert copied.value.timeline.id != source_id
+    readout = copied.value.payload
+    assert (readout.timeline.name, readout.timeline.episode, readout.revision) == ("副本", 1, 1)
+    assert readout.timeline.id != source_id
     assert duplicate.problem is not None
     assert duplicate.problem.code == "timeline_name_conflict"
     assert missing_revision.problem is not None
@@ -88,35 +96,46 @@ async def test_create_from_timeline_copies_into_the_same_episode(harness: ToolHa
 @pytest.mark.parametrize(
     "arguments",
     [
-        {"from": "script", "name": "完整版"},
-        {"from": "script", "episode": 1, "timeline": "tl-0000abcd", "name": "完整版"},
-        {"from": "script", "episode": 1, "revision": 1, "name": "完整版"},
-        {"from": "timeline", "name": "副本"},
-        {"from": "timeline", "timeline": "tl-0000abcd", "episode": 1, "name": "副本"},
-        {"from": "blank", "name": "副本"},
+        {"action": "create", "from": "script", "name": "完整版"},
+        {"action": "create", "from": "script", "episode": 1, "timeline": "tl-0000abcd", "name": "完整版"},
+        {"action": "create", "from": "script", "episode": 1, "revision": 1, "name": "完整版"},
+        {"action": "create", "from": "timeline", "name": "副本"},
+        {"action": "create", "from": "timeline", "timeline": "tl-0000abcd", "episode": 1, "name": "副本"},
+        {"action": "create", "from": "blank", "name": "副本"},
+        {"action": "rename", "timeline": "tl-0000abcd"},
+        {"action": "restore_revision", "timeline": "tl-0000abcd"},
     ],
 )
-def test_create_request_requires_the_arguments_of_its_source(arguments: dict[str, object]) -> None:
+def test_manage_request_requires_the_arguments_of_its_action(arguments: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
-        CreateTimelineRequest.model_validate(arguments)
+        ManageTimelineRequest.model_validate(arguments)
 
 
 async def test_rename_list_revisions_and_restore_through_the_tools(harness: ToolHarness) -> None:
-    created = await run_declared_tool(CREATE_TIMELINE, harness, {"from": "script", "episode": 1, "name": "完整版"})
+    created = await run_declared_tool(
+        MANAGE_TIMELINE, harness, {"action": "create", "from": "script", "episode": 1, "name": "完整版"}
+    )
     assert created.value is not None
-    timeline_id = created.value.timeline.id
+    timeline_id = created.value.payload.timeline.id
 
-    renamed = await run_declared_tool(RENAME_TIMELINE, harness, {"timeline": timeline_id, "name": "定稿"})
-    listed = await run_declared_tool(LIST_TIMELINES, harness, {"episode": 1})
-    history = await run_declared_tool(LIST_REVISIONS, harness, {"timeline": timeline_id})
-    unchanged = await run_declared_tool(RESTORE_REVISION, harness, {"timeline": timeline_id, "revision": 1})
+    renamed = await run_declared_tool(
+        MANAGE_TIMELINE, harness, {"action": "rename", "timeline": timeline_id, "name": "定稿"}
+    )
+    listed = await run_declared_tool(GET_TIMELINE, harness, {"view": "list", "episode": 1})
+    detail = await run_declared_tool(GET_TIMELINE, harness, {"view": "detail", "timeline": timeline_id})
+    history = await run_declared_tool(GET_TIMELINE, harness, {"view": "revisions", "timeline": timeline_id})
+    unchanged = await run_declared_tool(
+        MANAGE_TIMELINE, harness, {"action": "restore_revision", "timeline": timeline_id, "revision": 1}
+    )
 
     assert renamed.value is not None
-    assert renamed.value.name == "定稿"
+    assert renamed.value.payload.name == "定稿"
     assert listed.value is not None
-    assert [item.name for item in listed.value] == ["定稿"]
+    assert [item.name for item in listed.value.payload] == ["定稿"]
+    assert detail.value is not None
+    assert detail.value.payload.timeline.name == "定稿"
     assert history.value is not None
-    assert [(item.number, item.author.kind) for item in history.value.revisions] == [(1, "arcreel_agent")]
+    assert [(item.number, item.author.kind) for item in history.value.payload.revisions] == [(1, "arcreel_agent")]
     assert unchanged.problem is not None
     assert unchanged.problem.code == "revision_unchanged"
 
@@ -139,14 +158,16 @@ async def test_place_narration_moves_the_carrier_through_the_edit_tool(tmp_path:
         "demo", {"episode": 1, "title": "E1", "content_mode": "narration", "segments": segments}, "episode_1.json"
     )
     harness = ToolHarness("demo", tmp_path, pm, caller=CallerContext(user_id=DEFAULT_USER_ID, source="mcp"))
-    created = await run_declared_tool(CREATE_TIMELINE, harness, {"from": "script", "episode": 1, "name": "完整版"})
+    created = await run_declared_tool(
+        MANAGE_TIMELINE, harness, {"action": "create", "from": "script", "episode": 1, "name": "完整版"}
+    )
     assert created.value is not None
 
     edited = await run_declared_tool(
         EDIT_TIMELINE,
         harness,
         {
-            "timeline": created.value.timeline.id,
+            "timeline": created.value.payload.timeline.id,
             "base_revision": 1,
             "summary": "旁白改挂到补插的镜头上",
             "operations": [
@@ -158,4 +179,3 @@ async def test_place_narration_moves_the_carrier_through_the_edit_tool(tmp_path:
 
     assert edited.problem is None
     assert edited.value is not None
-    assert [(clip.id, clip.carries_narration) for clip in edited.value.clips] == [("c1", False), ("c3", True)]

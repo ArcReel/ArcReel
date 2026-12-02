@@ -18,6 +18,8 @@ from server.routers import custom_endpoints
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import comfyui_api_workflow, comfyui_endpoint_definition, custom_endpoint_definition
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 INFER_PATH = "/api/v1/custom-endpoints/comfyui/infer"
 
 

@@ -121,7 +121,7 @@ _EARLIEST_INSTANT = datetime(1, 1, 2, tzinfo=UTC)
 _LATEST_INSTANT = datetime(9999, 12, 30, tzinfo=UTC)
 
 
-def _utc_instant(value: datetime | None) -> datetime | None:
+def utc_instant(value: datetime | None) -> datetime | None:
     """时间参数换算到 UTC；落在可表示区间之外的时刻 422，而不是在换算或折日时溢出成 500。"""
     if value is None:
         return None
@@ -131,7 +131,7 @@ def _utc_instant(value: datetime | None) -> datetime | None:
     return as_utc(value)
 
 
-def _multi(value: str | None) -> tuple[str, ...]:
+def multi(value: str | None) -> tuple[str, ...]:
     """逗号分隔的多选参数；空串与纯空白项丢弃，整体为空表示该维度不筛。"""
     if not value:
         return ()
@@ -162,15 +162,15 @@ async def list_usage_records(
         page = await UsageRepository(session).list_records(
             filters=UsageFilters(
                 project_name=project_name,
-                providers=_multi(provider),
-                models=_multi(model),
-                media_types=_multi(media_type),
-                since=_utc_instant(since),
-                until=_utc_instant(until),
+                providers=multi(provider),
+                models=multi(model),
+                media_types=multi(media_type),
+                since=utc_instant(since),
+                until=utc_instant(until),
                 agent=_view_filter(view),
             ),
-            statuses=_multi(status),
-            segment_ids=_multi(segment_id),
+            statuses=multi(status),
+            segment_ids=multi(segment_id),
             limit=limit,
             cursor=decoded,
         )
@@ -309,10 +309,10 @@ async def list_usage_sessions(
         page = await UsageRepository(session).list_agent_sessions(
             filters=UsageFilters(
                 project_name=project_name,
-                providers=_multi(provider),
-                models=_multi(model),
-                since=_utc_instant(since),
-                until=_utc_instant(until),
+                providers=multi(provider),
+                models=multi(model),
+                since=utc_instant(since),
+                until=utc_instant(until),
             ),
             limit=limit,
             cursor=decoded,
@@ -478,8 +478,8 @@ async def get_usage_summary(
         zone = await asyncio.to_thread(ZoneInfo, tz)
     except (KeyError, ValueError, OSError) as exc:
         raise UnprocessableError("usage_timezone_invalid") from exc
-    since_utc = _utc_instant(since)
-    until_utc = _utc_instant(until)
+    since_utc = utc_instant(since)
+    until_utc = utc_instant(until)
     filters = UsageFilters(
         project_name=project_name,
         providers=(provider,) if provider else (),

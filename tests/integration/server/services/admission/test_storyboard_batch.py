@@ -30,6 +30,7 @@ from server.services.admission.storyboard_batch import (
     submit_storyboard_video_batch,
 )
 from tests.factories import make_video_request_facts
+from tests.fakes import bind_session_factory
 
 PROJECT = "demo"
 
@@ -50,7 +51,10 @@ async def zero_reference_model(board_projects, session_factory, configure_storyb
 
 
 @pytest.fixture
-async def board_queue(session_factory, board_projects: ProjectManager) -> GenerationQueue:
+async def board_queue(
+    session_factory, board_projects: ProjectManager, monkeypatch: pytest.MonkeyPatch
+) -> GenerationQueue:
+    bind_session_factory(monkeypatch, session_factory)
     generation_queue = GenerationQueue(session_factory=session_factory, project_manager=board_projects)
     await generation_queue.acquire_or_renew_worker_lease(name="default", owner_id="worker-a", ttl_seconds=60)
     return generation_queue

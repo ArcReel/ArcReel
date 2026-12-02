@@ -22,6 +22,7 @@ from lib.artifacts.formal_write import formal_write_transaction
 from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_trash import require_live_episode
 from lib.infra.api_errors import ConflictError
+from lib.material.storage import MediaLocator
 from lib.project.project_change_hints import emit_project_change_hint
 from lib.project.project_manager import ProjectManager
 from lib.project.script_entry_cleanup import (
@@ -29,6 +30,7 @@ from lib.project.script_entry_cleanup import (
     SCRIPT_ENTRY_KIND,
     entry_derived_paths,
     entry_files,
+    entry_media_locators,
     entry_media_paths,
 )
 from lib.project.trash_restore import Landing, Restoration
@@ -53,6 +55,7 @@ def take_script_entry(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -
     entry: dict[str, Any] = items[index]
     previous = items[index - 1].get(id_field) if index > 0 and isinstance(items[index - 1], dict) else None
     files, _history = entry_files(staged, episode, entry_id)
+    media_locators = {locator.path: locator for locator in entry_media_locators(staged, entry_id)}
     media_keys = ArtifactKey.episode_resource_artifacts(episode, entry_id)[:_MEDIA_ARTIFACT_COUNT]
     staged_claims = ProjectArtifactManifestAdapter(staged).snapshot_entries()
     claims = {key: staged_claims[key] for key in media_keys if key in staged_claims}
@@ -85,10 +88,17 @@ def take_script_entry(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -
 
             floor = projects.item_id_floor(projects.load_project(project_dir.name), script, episode)
             new_id = _new_id(script, kind, id_field, free, floor)
-            placed, relink = _rename(staged, episode, entry_id, new_id, files)
+            placed, relink = _rename(staged, episode, entry_id, new_id, files, media_locators)
             landed_paths.update(relink)
             for source, rel in placed.items():
-                landing.place(staged / source, rel, original=source)
+                staged_file = (
+                    staged / source if (staged / source).is_file() and not (staged / source).is_symlink() else None
+                )
+                locator = media_locators.get(source)
+                if locator is not None:
+                    landing.place_media(staged_file, rel, original=source, locator=locator)
+                elif staged_file is not None:
+                    landing.place(staged_file, rel, original=source)
             history = VersionManager(staged).resource_records((t, new_id) for t in ENTRY_MEDIA_RESOURCE_TYPES)
             versions.attach_resources(history)
             restored = _relinked(entry, relink) | {id_field: new_id}
@@ -134,7 +144,12 @@ def _new_id(script: dict, kind: str, id_field: str, free: Callable[[str], bool],
 
 
 def _rename(
-    staged: Path, episode: int, old_id: str, new_id: str, files: list[str]
+    staged: Path,
+    episode: int,
+    old_id: str,
+    new_id: str,
+    files: list[str],
+    media_locators: Mapping[str, MediaLocator],
 ) -> tuple[dict[str, str], dict[str, str]]:
     """返回 ``(要加回的文件：临时项目内路径 → 落点, 条目字段里要改指的路径)``。
 
@@ -148,7 +163,8 @@ def _rename(
     renamed = dict(zip(entry_media_paths(old_id), entry_media_paths(new_id), strict=True))
     new_files, _history = entry_files(staged, episode, new_id)
     snapshots = {rel: rel for rel in new_files if rel.startswith("versions/")}
-    return {rel: renamed[rel] for rel in files if rel in renamed} | snapshots, renamed
+    media_sources = list(dict.fromkeys([*files, *media_locators]))
+    return {rel: renamed[rel] for rel in media_sources if rel in renamed} | snapshots, renamed
 
 
 def _relinked(entry: Mapping[str, Any], relink: Mapping[str, str]) -> dict[str, Any]:

@@ -1,3 +1,29 @@
+export const ALL_REASONING_EFFORTS = ["off", "low", "medium", "high", "xhigh", "max"] as const;
+export type ReasoningEffort = (typeof ALL_REASONING_EFFORTS)[number];
+
+export interface TextModelCapabilitiesResponse {
+  provider_id: string;
+  model_id: string;
+  endpoint: string;
+  expressible_efforts: ReasoningEffort[];
+  reasoning_efforts_known: boolean;
+  allowed_reasoning_efforts: ReasoningEffort[];
+}
+
+export interface TextModelTestRequest {
+  backend: string;
+  reasoning_effort?: string | null;
+}
+
+export interface TextModelTestResponse {
+  success: boolean;
+  message: string;
+  endpoint?: string | null;
+  reasoning_effort?: string | null;
+  latency_ms?: number | null;
+  error_detail?: string | null;
+}
+
 export interface SystemConfigSettings {
   default_video_backend: string;
   default_video_backend_i2v?: string;
@@ -11,6 +37,8 @@ export interface SystemConfigSettings {
   narration_speed?: number | null;
   text_backend_simple: string;
   text_backend_complex: string;
+  text_reasoning_effort_simple?: string;
+  text_reasoning_effort_complex?: string;
   video_generate_audio: boolean;
   video_poll_timeout_seconds: number;
   anthropic_api_key: { is_set: boolean; masked: string | null };
@@ -135,6 +163,8 @@ export interface SystemConfigPatch {
   narration_speed?: number | null;
   text_backend_simple?: string;
   text_backend_complex?: string;
+  text_reasoning_effort_simple?: string;
+  text_reasoning_effort_complex?: string;
   video_generate_audio?: boolean;
   video_poll_timeout_seconds?: number;
   anthropic_api_key?: string;

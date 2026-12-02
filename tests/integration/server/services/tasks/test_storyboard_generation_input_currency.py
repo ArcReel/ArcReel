@@ -25,6 +25,8 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     seed_current_storyboard,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 ITEM_ID = "E1S02"
 DERIVATIVE_SHEET = "characters/derivatives/Alice/劲装.png"
 

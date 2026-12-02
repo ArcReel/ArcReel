@@ -36,7 +36,7 @@ from server.services.tasks.generation_context import reset_backend_cache_for_tes
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import bind_safe_session_factory, bind_session_factory, use_assets_router_sessions
+from tests.fakes import bind_session_factory
 from tests.integration.server.agent_tool_support import CLAIMED_BASIS_DIGEST, ToolHarness, fake_caps_resolver
 
 
@@ -247,7 +247,7 @@ def assets_env(db_factory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> d
     """全局资产库路由的测试客户端（``client``）与指向 ``tmp_path/projects`` 的 ``ProjectManager``（``pm``）。"""
 
     pm = ProjectManager(tmp_path / "projects")
-    use_assets_router_sessions(monkeypatch, db_factory)
+    bind_session_factory(monkeypatch, db_factory)
     monkeypatch.setattr(assets, "get_project_manager", lambda: pm)
     app = FastAPI()
     register_error_handlers(app)
@@ -261,7 +261,7 @@ def usage_app(monkeypatch: pytest.MonkeyPatch) -> Callable[[async_sessionmaker[A
     """使用记录路由的应用工厂：路由按传入的 session factory 读库，以管理员身份免鉴权。"""
 
     def build(session_factory: async_sessionmaker[AsyncSession]) -> FastAPI:
-        monkeypatch.setattr(usage, "async_session_factory", session_factory)
+        bind_session_factory(monkeypatch, session_factory)
         app = FastAPI()
         register_error_handlers(app)
         app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
@@ -273,9 +273,6 @@ def usage_app(monkeypatch: pytest.MonkeyPatch) -> Callable[[async_sessionmaker[A
 
 def _build_fake_ctx(tmp_path: Path, session_factory, monkeypatch: pytest.MonkeyPatch) -> ToolHarness:
     bind_session_factory(monkeypatch, session_factory)
-    monkeypatch.setattr("server.services.admission.video_batch_admission.async_session_factory", session_factory)
-    monkeypatch.setattr("server.services.tasks.video_caps.async_session_factory", session_factory)
-    monkeypatch.setattr("server.services.admission.video_quote.async_session_factory", session_factory)
     project_dir = tmp_path / "projects" / "demo"
     project_dir.mkdir(parents=True)
     (project_dir / "storyboards").mkdir()
@@ -306,7 +303,6 @@ async def fake_ctx(
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncIterator[ToolHarness]:
     ctx = _build_fake_ctx(tmp_path, concurrent_session_factory, monkeypatch)
-    bind_safe_session_factory(monkeypatch, concurrent_session_factory)
     queue = ctx.queue
 
     worker = GenerationWorker(
