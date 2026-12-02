@@ -25,7 +25,9 @@ from server.error_handlers import register_error_handlers
 from server.routers import projects, providers
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.factories import make_display_names
-from tests.fakes import use_project_manager
+from tests.fakes import bind_session_factory, use_project_manager
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 VEO = "gemini-vertex/veo-3.1-generate-001"
 
@@ -47,7 +49,7 @@ def _client(monkeypatch, *, side_effect=None) -> TestClient:
 @pytest.fixture
 def real_resolver_client(db_engine, monkeypatch) -> TestClient:
     """真实 ConfigResolver + 内存 DB：成功路径不替换仓库内协作者。"""
-    monkeypatch.setattr(providers, "async_session_factory", async_sessionmaker(db_engine, expire_on_commit=False))
+    bind_session_factory(monkeypatch, async_sessionmaker(db_engine, expire_on_commit=False))
     return TestClient(_app())
 
 
@@ -213,7 +215,7 @@ async def test_duration_constraints_equal_facts_of_the_saved_candidate(
 ):
     """创建向导预览的收窄结果，等于把候选模型与分辨率存进项目后该桶视频请求事实的结果。"""
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
-    monkeypatch.setattr(providers, "async_session_factory", factory)
+    bind_session_factory(monkeypatch, factory)
     params = {"video_backend": VEO, "uses_reference_images": str(uses_reference_images).lower()}
     if resolution is not None:
         params["resolution"] = resolution

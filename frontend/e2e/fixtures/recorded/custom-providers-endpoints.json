@@ -35,6 +35,36 @@
         ]
       },
       {
+        "key": "dashscope-chat",
+        "media_type": "text",
+        "family": "dashscope",
+        "kind": "python",
+        "source": "builtin",
+        "display_name_key": "endpoint_dashscope_chat_display",
+        "display_name": null,
+        "request_method": "POST",
+        "request_path_template": "/v1/chat/completions",
+        "image_capabilities": null,
+        "end_image_capable": false,
+        "image_url_input_supported": false,
+        "size_fixed": false,
+        "duration_fixed": false,
+        "duration_frame_rate_missing": false,
+        "duration_tier_empty": false,
+        "native_resolution": null,
+        "requests": [
+          {
+            "name": "generate",
+            "display_name_key": "cp_request_generate",
+            "default_path": "/chat/completions",
+            "placeholders": [
+              "model"
+            ],
+            "base_url_rule": "append_v1"
+          }
+        ]
+      },
+      {
         "key": "openai-responses",
         "media_type": "text",
         "family": "openai",

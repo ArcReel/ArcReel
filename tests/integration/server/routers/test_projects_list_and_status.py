@@ -16,6 +16,8 @@ from tests.integration.server.routers.projects_router_support import (
     override,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class _ArrivalSpy(RequestCoalescer):
     """登记每个已挂上合流的请求，测试据此确认请求已到达，再放行计算。"""

@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -19,6 +20,8 @@ from server.routers import generate
 from server.services.tasks.generation_context import AudioLaneResult, GenerationContext
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_generation_queue, use_project_manager
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class _FakeQueue:

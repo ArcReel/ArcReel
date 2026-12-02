@@ -11,27 +11,19 @@ REPO = Path(__file__).resolve().parents[5]
 
 
 EPISODE_TARGET_DURATION_READERS = (
-    "agent_runtime_profile/.claude/agents/normalize-drama-script.md",
-    "agent_runtime_profile/.claude/agents/split-narration-segments.md",
-    "agent_runtime_profile/.claude/agents/split-reference-video-units.md",
     "agent_runtime_profile/.claude/skills/manage-project/SKILL.md",
-    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.narration.md",
-    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.drama.md",
+    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.md",
 )
 
 EPISODE_TARGET_UNITS_READERS = (
     "agent_runtime_profile/.claude/skills/manage-project/SKILL.md",
-    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.narration.md",
-    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.drama.md",
+    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.md",
 )
 
 EPISODE_TARGET_FALLBACK_READERS = (
-    "agent_runtime_profile/.claude/references/generation-modes.md",
+    "agent_runtime_profile/.claude/skills/video-workflow/references/generation-modes.md",
     "agent_runtime_profile/.claude/skills/manage-project/SKILL.md",
-    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.narration.md",
-    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.drama.md",
-    "agent_runtime_profile/CLAUDE.narration.md",
-    "agent_runtime_profile/CLAUDE.drama.md",
+    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.md",
 )
 
 

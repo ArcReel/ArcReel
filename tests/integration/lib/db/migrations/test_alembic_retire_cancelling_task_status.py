@@ -46,10 +46,9 @@ def _rows(db_path: Path) -> dict[str, tuple[str, str | None, bool]]:
     return rows
 
 
-def test_upgrade_converges_cancelling_rows_and_narrows_dedup_index(alembic_cfg, migration_revisions) -> None:
-    cfg, db_path = alembic_cfg
+def test_upgrade_converges_cancelling_rows_and_narrows_dedup_index(alembic_at, migration_revisions) -> None:
     revision, down_revision = migration_revisions(MIGRATION_GLOB)
-    command.upgrade(cfg, down_revision)
+    cfg, db_path = alembic_at(down_revision)
     assert "'cancelling'" in _dedup_sql(db_path)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
@@ -74,11 +73,10 @@ def test_upgrade_converges_cancelling_rows_and_narrows_dedup_index(alembic_cfg, 
     assert "user_id" in dedup
 
 
-def test_upgrade_cascades_cancelling_rows_to_queued_descendants(alembic_cfg, migration_revisions) -> None:
+def test_upgrade_cascades_cancelling_rows_to_queued_descendants(alembic_at, migration_revisions) -> None:
     """存量 cancelling 父行收敛时，排队中的下游（含孙辈）同步级联取消，不留永远认领不到的 queued。"""
-    cfg, db_path = alembic_cfg
     revision, down_revision = migration_revisions(MIGRATION_GLOB)
-    command.upgrade(cfg, down_revision)
+    cfg, db_path = alembic_at(down_revision)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     with engine.begin() as conn:
@@ -100,10 +98,9 @@ def test_upgrade_cascades_cancelling_rows_to_queued_descendants(alembic_cfg, mig
     }
 
 
-def test_downgrade_restores_three_status_dedup_index(alembic_cfg, migration_revisions) -> None:
-    cfg, db_path = alembic_cfg
+def test_downgrade_restores_three_status_dedup_index(alembic_at, migration_revisions) -> None:
     revision, down_revision = migration_revisions(MIGRATION_GLOB)
-    command.upgrade(cfg, revision)
+    cfg, db_path = alembic_at(revision)
 
     command.downgrade(cfg, down_revision)
 

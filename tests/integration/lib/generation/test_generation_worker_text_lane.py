@@ -8,7 +8,13 @@ from lib.generation.generation_worker import CapacityTable, GenerationWorker
 from tests.fakes import refuse_resume_execution
 
 
-async def test_backlog_keeps_queued_tasks_cancellable_and_drains_all_admitted_tasks(file_db_factory) -> None:
+async def test_backlog_keeps_queued_tasks_cancellable_and_drains_all_admitted_tasks(
+    file_db_factory, monkeypatch
+) -> None:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
+
     class ObservedQueue(GenerationQueue):
         async def acquire_or_renew_worker_lease(self, **kwargs):
             renewed = await super().acquire_or_renew_worker_lease(**kwargs)

@@ -17,6 +17,8 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_translator
 from tests.fakes import FakeProjectAssetMutationMixin, use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _INTERNAL_ERROR_DETAIL = make_translator()("internal_server_error")
 
 _NAME_NFC = unicodedata.normalize("NFC", "Hiếu")

@@ -119,7 +119,11 @@ def remote_server(remote_projects: ProjectManager):
 
 
 @pytest.fixture
-def remote_batch_server(remote_projects: ProjectManager, db_factory):
+def remote_batch_server(remote_projects: ProjectManager, db_factory, monkeypatch: pytest.MonkeyPatch):
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, db_factory)
+
     async def verify_api_key(token: str):
         subjects = {
             "arc-valid": "apikey:test",
@@ -338,7 +342,7 @@ async def test_remote_mcp_describes_selecting_uploaded_video_versions(remote_ser
         await session.initialize()
         tools = await session.list_tools()
 
-    description = next(tool.description for tool in tools.tools if tool.name == "select_video_version")
+    description = next(tool.description for tool in tools.tools if tool.name == "restore_resource_version")
     assert description is not None
     assert "支持切回手动上传的视频版本" in description
     assert "缺少完整还原依据的生成版本返回 request_invalid" in description
@@ -395,11 +399,11 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
         await session.initialize()
         tools = await session.list_tools()
         result = await session.call_tool("get_workflow_plan", {"project": " demo ", "episode_id": 1})
-        capabilities = await session.call_tool("get_video_capabilities", {"project": "demo"})
+        capabilities = await session.call_tool("get_model_capabilities", {"project": "demo", "media_type": "video"})
         patched = await session.call_tool("patch_project", {"project": "demo", "overview": {"synopsis": "远程更新"}})
         project_content = await session.call_tool("get_project_content", {"project": "demo"})
-        source_files = await session.call_tool("list_source_files", {"project": "demo"})
-        source_text = await session.call_tool("get_source_text", {"project": "demo", "path": "source/episode_1.txt"})
+        source_files = await session.call_tool("list_project_files", {"project": "demo", "scope": "source"})
+        source_text = await session.call_tool("read_project_file", {"project": "demo", "path": "source/episode_1.txt"})
         script = await session.call_tool("get_episode_script", {"project": "demo", "script": "episode_1.json"})
         script_plan = await session.call_tool("get_script_plan_content", {"project": "demo", "episode_id": 1})
         project_files = await session.call_tool("list_project_files", {"project": "demo"})
@@ -409,9 +413,9 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
         nonexistent = await session.call_tool("get_workflow_plan", {"project": "absent", "episode_id": 1})
         empty = await session.call_tool("get_workflow_plan", {"project": "empty", "episode_id": 1})
         escape = await session.call_tool("get_workflow_plan", {"project": "escape", "episode_id": 1})
-        declared_missing = await session.call_tool("get_source_text", {"path": "source/episode_1.txt"})
+        declared_missing = await session.call_tool("read_project_file", {"path": "source/episode_1.txt"})
         declared_escape = await session.call_tool(
-            "get_source_text", {"project": "escape", "path": "source/episode_1.txt"}
+            "read_project_file", {"project": "escape", "path": "source/episode_1.txt"}
         )
 
     assert not result.isError
@@ -428,12 +432,12 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
     readers = {
         "get_project_content",
         "get_prompt_preview",
-        "list_source_files",
-        "get_source_text",
         "get_episode_script",
         "get_script_plan_content",
         "list_project_files",
         "read_project_file",
+        "get_asset_sheet_status",
+        "get_model_capabilities",
     }
     text_and_script = {
         "generate_episode_script",
@@ -441,7 +445,7 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
         "confirm_script_review",
         "patch_episode_script",
     }
-    batches = {"get_generation_batch", "cancel_generation_batch"}
+    batches = {"get_generation_batch", "cancel_generation_batch", "retry_task_download"}
     retired = {
         "convert_script_plan",
         "normalize_drama_script",
@@ -461,6 +465,21 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
         "generate_video_scene",
         "generate_video_all",
         "generate_video_selected",
+        "select_video_version",
+        "list_pending_assets",
+        "list_source_files",
+        "get_source_text",
+        "get_image_capabilities",
+        "get_video_capabilities",
+        "get_provider_asset_links",
+        "list_provider_library_assets",
+        "create_timeline",
+        "list_timelines",
+        "read_timeline",
+        "rename_timeline",
+        "list_revisions",
+        "restore_revision",
+        "list_bgm",
     }
     listed = {tool.name: tool for tool in tools.tools}
     assert set(listed) == set(ARCREEL_MCP_TOOL_IDS)
@@ -493,21 +512,24 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
     assert plan["schema_version"] == plan["status"]["schema_version"] == 3
     assert plan["status"]["target"]["episode"] == 1
     assert capabilities.structuredContent == {
-        "video_capabilities": {
-            "provider_id": "fake",
-            "model": "video-1",
-            "supported_durations": [4, 6],
-            "end_frame_unit_durations": {
-                "without_end_frame": [4, 6],
-                "with_end_frame": [4, 6],
-                "excluded": {},
-                "problem": None,
-            },
-            "duration_constraints": {
-                "resolution": None,
-                "uses_reference_images": False,
-                "allowed": [4, 6],
-                "excluded": {},
+        "model_capabilities": {
+            "media_type": "video",
+            "video": {
+                "provider_id": "fake",
+                "model": "video-1",
+                "supported_durations": [4, 6],
+                "end_frame_unit_durations": {
+                    "without_end_frame": [4, 6],
+                    "with_end_frame": [4, 6],
+                    "excluded": {},
+                    "problem": None,
+                },
+                "duration_constraints": {
+                    "resolution": None,
+                    "uses_reference_images": False,
+                    "allowed": [4, 6],
+                    "excluded": {},
+                },
             },
         }
     }
@@ -571,6 +593,7 @@ async def test_remote_inspect_video_units_returns_contact_sheets_as_image_conten
     assert base64.b64decode(images[0].data).startswith(b"\xff\xd8")
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_remote_grid_list_only_returns_preview_without_a_batch(
     remote_server, remote_projects: ProjectManager
 ) -> None:
@@ -995,8 +1018,12 @@ async def test_remote_mcp_text_generation_and_script_patch_return_structured_con
 
 
 async def test_text_task_is_shared_by_remote_and_embedded_hosts_and_running_member_is_not_cancellable(
-    tmp_path: Path, file_db_factory
+    tmp_path: Path, file_db_factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
+
     class RecordingQueue(GenerationQueue):
         def __init__(self, projects: ProjectManager) -> None:
             super().__init__(session_factory=file_db_factory, project_manager=projects)

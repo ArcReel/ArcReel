@@ -94,7 +94,7 @@ def test_collect_lists_data_root_entry_locations(monkeypatch: pytest.MonkeyPatch
 
 def test_collect_reports_default_sqlite_url_under_data_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.delenv("DATABASE_URL")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     reset_for_tests()
 
     text = diag_mod.collect_diagnostics()

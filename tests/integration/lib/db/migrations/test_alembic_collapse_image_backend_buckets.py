@@ -139,9 +139,8 @@ _CASES = [
 
 
 @pytest.mark.parametrize(("name", "before", "after"), _CASES, ids=[case[0] for case in _CASES])
-def test_upgrade_exhausts_legacy_key_combinations(alembic_cfg, name, before, after):
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, _PREV_REVISION)
+def test_upgrade_exhausts_legacy_key_combinations(alembic_at, name, before, after):
+    cfg, db_path = alembic_at(_PREV_REVISION)
     engine = _sync_engine(db_path)
     _seed(engine, before)
 
@@ -187,10 +186,9 @@ async def test_resolution_after_upgrade(name, before, after):
         assert resolved == tuple(expected.split("/", 1))
 
 
-def test_downgrade_restores_buckets_from_default(alembic_cfg):
+def test_downgrade_restores_buckets_from_default(alembic_at):
     """降级把默认层复制回两桶，还原「桶即权威」形态。"""
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, "head")
+    cfg, db_path = alembic_at("head")
     engine = _sync_engine(db_path)
     _seed(engine, {"default_image_backend": "grok/grok-2-image"})
 
@@ -203,13 +201,12 @@ def test_downgrade_restores_buckets_from_default(alembic_cfg):
     }
 
 
-def test_downgrade_restores_default_over_emptied_bucket(alembic_cfg):
+def test_downgrade_restores_default_over_emptied_bucket(alembic_at):
     """升级后经配置面清空的桶（留下空串行）在降级时不算有效覆盖，仍还原默认层。
 
     否则旧语义会把这个空桶当权威、跳过默认层，该能力静默落到自动推断。
     """
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, "head")
+    cfg, db_path = alembic_at("head")
     engine = _sync_engine(db_path)
     _seed(
         engine,
@@ -228,10 +225,9 @@ def test_downgrade_restores_default_over_emptied_bucket(alembic_cfg):
     }
 
 
-def test_downgrade_keeps_existing_buckets(alembic_cfg):
+def test_downgrade_keeps_existing_buckets(alembic_at):
     """已有桶配置时降级不覆盖。"""
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, "head")
+    cfg, db_path = alembic_at("head")
     engine = _sync_engine(db_path)
     _seed(
         engine,

@@ -85,11 +85,10 @@ def _new_id_after_deleting_max(engine: sa.Engine) -> tuple[int, int]:
 
 
 def test_upgrade_keeps_data_and_stops_reusing_deleted_max_id(
-    alembic_cfg: tuple[Config, Path], autoincrement_revisions: tuple[str, str]
+    alembic_at: Callable[[str], tuple[Config, Path]], autoincrement_revisions: tuple[str, str]
 ):
     revision_id, parent_id = autoincrement_revisions
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent_id)
+    cfg, db_path = alembic_at(parent_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
@@ -144,12 +143,15 @@ def _insert_reference(conn: sa.Connection, table: str, column: str, value: str) 
     ],
 )
 def test_upgrade_skips_ids_deleted_before_upgrade_that_records_still_reference(
-    alembic_cfg: tuple[Config, Path], autoincrement_revisions: tuple[str, str], table: str, column: str, value: str
+    alembic_at: Callable[[str], tuple[Config, Path]],
+    autoincrement_revisions: tuple[str, str],
+    table: str,
+    column: str,
+    value: str,
 ):
     """升级前删掉的最大 ID 仍被失败记录或用量引用：新供应商不能拿到它，否则旧记录会错归。"""
     revision_id, parent_id = autoincrement_revisions
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent_id)
+    cfg, db_path = alembic_at(parent_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
@@ -168,10 +170,11 @@ def test_upgrade_skips_ids_deleted_before_upgrade_that_records_still_reference(
         engine.dispose()
 
 
-def test_downgrade_keeps_data_and_schema(alembic_cfg: tuple[Config, Path], autoincrement_revisions: tuple[str, str]):
+def test_downgrade_keeps_data_and_schema(
+    alembic_at: Callable[[str], tuple[Config, Path]], autoincrement_revisions: tuple[str, str]
+):
     revision_id, parent_id = autoincrement_revisions
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, revision_id)
+    cfg, db_path = alembic_at(revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

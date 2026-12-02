@@ -124,6 +124,9 @@ def test_retired_tool_names_are_not_registered() -> None:
 async def test_timeline_revision_records_the_agent_author(
     tmp_path: Path, file_db_factory, resume: bool, monkeypatch
 ) -> None:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(tmp_path / "data")
     projects.create_project("demo")
     projects.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -162,7 +165,11 @@ async def test_timeline_revision_records_the_agent_author(
         config = servers["arcreel"]
         assert "type" in config
         assert config["type"] == "sdk"
-        created = await _call(config["instance"], "create_timeline", {"from": "script", "episode": 1, "name": "完整版"})
+        created = await _call(
+            config["instance"],
+            "manage_timeline",
+            {"action": "create", "from": "script", "episode": 1, "name": "完整版"},
+        )
         assert created.isError is False
         [summary] = await EditTimelineService(projects).list_timelines("demo", episode=1)
         assert summary.updated_by.kind == "arcreel_agent"

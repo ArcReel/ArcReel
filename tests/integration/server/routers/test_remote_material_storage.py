@@ -92,7 +92,6 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (
     bind_session_factory,
     s3_client_error,
-    use_assets_router_sessions,
     use_generation_context,
     use_object_storage_sdk,
     use_project_manager,
@@ -191,8 +190,7 @@ def project(tmp_path: Path, monkeypatch) -> ProjectManager:
 
 
 @pytest.fixture
-def api(sessions, project, monkeypatch) -> Generator[TestClient]:
-    use_assets_router_sessions(monkeypatch, sessions)
+def api(sessions, project) -> Generator[TestClient]:
     app = FastAPI()
 
     async def _session():

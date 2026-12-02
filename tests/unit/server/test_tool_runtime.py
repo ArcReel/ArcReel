@@ -24,6 +24,8 @@ from server.tool_runtime import (
     CallerContext,
     EpisodeScriptRequest,
     GenerationBatchToolRequest,
+    ListProjectFilesRequest,
+    ModelCapabilitiesRequest,
     NoArguments,
     PatchEpisodeMetaRequest,
     PatchEpisodeScriptRequest,
@@ -31,17 +33,14 @@ from server.tool_runtime import (
     ProjectScope,
     ScriptPlanContentRequest,
     Services,
-    SourceTextRequest,
     ToolRequest,
     get_episode_script,
     get_generation_batch,
+    get_model_capabilities,
     get_project_content,
     get_script_plan_content,
-    get_source_text,
-    get_video_capabilities,
     get_workflow_plan,
     list_project_files,
-    list_source_files,
     patch_episode_meta,
     patch_episode_script,
     read_project_file,
@@ -53,6 +52,10 @@ class _Projects:
         self.project = project
         self.load_script_threads: list[int] = []
         self.project_loads = 0
+
+    def get_project_path(self, name: str) -> Path:
+        assert name == "demo"
+        return Path("/projects/demo")
 
     def load_project(self, name: str) -> dict:
         assert name == "demo"
@@ -171,15 +174,15 @@ async def test_video_capabilities_returns_typed_domain_outcome(monkeypatch: pyte
     monkeypatch.setattr(tool_runtime, "resolve_agent_video_capabilities", AsyncMock(return_value=dict(expected)))
     project = {"generation_mode": "storyboard", "content_mode": "drama"}
     projects = _Projects(project)
-    outcome = await get_video_capabilities(
-        ToolRequest(None),
+    outcome = await get_model_capabilities(
+        ToolRequest(ModelCapabilitiesRequest(media_type="video")),
         ProjectScope("demo", Path("/projects")),
         CallerContext(user_id="u1", source="embedded"),
         Services(projects=projects, workflow_planner=_Planner(_status()), capabilities=_Capabilities()),
     )
 
     assert outcome.problem is None
-    assert outcome.value == expected
+    assert outcome.value == {"media_type": "video", "video": expected}
     assert projects.project_loads == 1
 
 
@@ -194,8 +197,8 @@ async def test_video_capabilities_model_not_in_catalog_guides_reselect(monkeypat
         AsyncMock(side_effect=ModelNotInCatalogError(provider_id="ark", model_id="old-video", media_type="video")),
     )
 
-    outcome = await get_video_capabilities(
-        ToolRequest(None),
+    outcome = await get_model_capabilities(
+        ToolRequest(ModelCapabilitiesRequest(media_type="video")),
         ProjectScope("demo", Path("/projects")),
         CallerContext(user_id="u1", source="embedded"),
         Services(
@@ -562,12 +565,14 @@ async def test_file_readers_share_a_business_file_allowlist_and_reject_symlinks(
     services = Services(projects=projects, workflow_planner=_Planner(_status()), capabilities=_Capabilities())
     scope = ProjectScope("demo", tmp_path)
     caller = CallerContext(user_id="u1", source="mcp")
-    sources = await list_source_files(ToolRequest(NoArguments()), scope, caller, services)
-    source = await get_source_text(ToolRequest(SourceTextRequest(path="source/episode_1.txt")), scope, caller, services)
+    sources = await list_project_files(ToolRequest(ListProjectFilesRequest(scope="source")), scope, caller, services)
+    source = await read_project_file(
+        ToolRequest(ProjectFileRequest(path="source/episode_1.txt")), scope, caller, services
+    )
     script_plan = await get_script_plan_content(
         ToolRequest(ScriptPlanContentRequest(episode_id=1)), scope, caller, services
     )
-    files = await list_project_files(ToolRequest(NoArguments()), scope, caller, services)
+    files = await list_project_files(ToolRequest(ListProjectFilesRequest()), scope, caller, services)
     script = await read_project_file(
         ToolRequest(ProjectFileRequest(path="scripts/episode_1.json")), scope, caller, services
     )
@@ -584,7 +589,7 @@ async def test_file_readers_share_a_business_file_allowlist_and_reject_symlinks(
     assert sources.value is not None
     assert [entry.path for entry in sources.value.files] == ["source/episode_1.txt", "source/novel.txt"]
     assert source.value is not None
-    assert source.value.text == "第一集原文"
+    assert source.value.content == "第一集原文"
     assert script_plan.value is not None
     assert script_plan.value.content["title"] == "第一集"
     assert files.value is not None
@@ -676,9 +681,12 @@ def test_text_generation_request_rejects_non_string_entry_ids(entry_ids: tuple[o
 
 def test_source_language_accepts_russian() -> None:
     """source_language 白名单包含 ru，俄语项目可保存；未登记语言仍被拒。"""
-    from server.tool_runtime import _SOURCE_LANGUAGE_VALUES, _coerce_setting_value
+    from server.services.project.project_settings_patch import (
+        SOURCE_LANGUAGE_VALUES,
+        coerce_project_setting_value,
+    )
 
-    assert "ru" in _SOURCE_LANGUAGE_VALUES
-    assert _coerce_setting_value("source_language", "ru") == "ru"
+    assert "ru" in SOURCE_LANGUAGE_VALUES
+    assert coerce_project_setting_value("source_language", "ru") == "ru"
     with pytest.raises(ValueError, match="source_language"):
-        _coerce_setting_value("source_language", "klingon")
+        coerce_project_setting_value("source_language", "klingon")

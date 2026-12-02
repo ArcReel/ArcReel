@@ -171,6 +171,7 @@ _specs += [
     _text_spec("gemini-aistudio", "gemini-generate", _GEMINI_REGISTRY_BACKEND),
     _text_spec("gemini-vertex", "gemini-generate", _GEMINI_REGISTRY_BACKEND),
     _text_spec("openai", "openai-responses", "openai-responses"),
+    _text_spec("dashscope", "dashscope-chat", "openai"),
     _text_spec("dashscope", "openai-chat", "openai"),
     _text_spec("minimax", "openai-chat", "openai"),
 ]

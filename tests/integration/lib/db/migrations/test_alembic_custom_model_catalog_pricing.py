@@ -109,11 +109,10 @@ def _columns(conn: sa.Connection) -> set[str]:
 
 
 def test_values_equal_to_entry_or_preset_are_dropped_and_the_rest_become_overrides(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
     revision, parent = migration_revisions("c7e2a9d4b6f1_*.py")
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

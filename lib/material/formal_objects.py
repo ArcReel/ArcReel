@@ -43,10 +43,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from sqlalchemy import exists, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.config.repository import SystemSettingRepository
 from lib.db.base import utc_now
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.object_storage import FormalObject, FormalObjectRef, ObjectStorageConnection
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.infra.api_errors import BadGatewayError, ConflictError
@@ -167,7 +168,7 @@ async def set_new_content_target(session: AsyncSession, target: NewContentTarget
     await SystemSettingRepository(session).set(MATERIAL_STORAGE_TARGET_SETTING, target)
 
 
-def _default_session_factory() -> async_sessionmaker[AsyncSession]:
+def _default_session_factory() -> AsyncSessionFactory:
     from lib.db import async_session_factory
 
     return async_session_factory
@@ -258,7 +259,7 @@ class ObjectContentStorage:
         *,
         project_name: str,
         connection: _ConnectionSnapshot,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         bridge: EventLoopBridge,
     ) -> None:
         self.project_name = project_name
@@ -432,7 +433,7 @@ async def _ref_count(session: AsyncSession, object_id: int) -> int:
 
 
 async def _settle_attempt(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     attempt_id: str,
     project_paths: Iterable[Path],
     *,
@@ -480,9 +481,7 @@ def _enter_project(stack: ExitStack, project_path: Path):
     return stack.enter_context(VersionManager(project_path).locked_rows(remote_only=True))
 
 
-async def _resolve_pending(
-    session_factory: async_sessionmaker[AsyncSession], attempt_id: str, uses: _Uses
-) -> list[int]:
+async def _resolve_pending(session_factory: AsyncSessionFactory, attempt_id: str, uses: _Uses) -> list[int]:
     """把本次提交的占用改成 ``uses`` 里对应的持有引用（记在占用的引用方名下），撤下占用；返回需要补偿复核的对象 ID。"""
     async with session_factory() as session:
         pending = list(
@@ -528,7 +527,7 @@ async def _ensure_ref(
 
 
 async def _collect_unreferenced(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     object_ids: Iterable[int],
     states: frozenset[str],
     client: ObjectStorageClient | None,
@@ -593,7 +592,7 @@ async def _delete_orphan(
 
 
 async def sweep_formal_objects(
-    session_factory: async_sessionmaker[AsyncSession] | None = None, *, now: datetime | None = None
+    session_factory: AsyncSessionFactory | None = None, *, now: datetime | None = None
 ) -> int:
     """重试删除到期的待删除对象，返回本轮删除的数量。删除前再次确认没有任何引用，有引用时恢复为已保存。"""
     session_factory = session_factory or _default_session_factory()
@@ -628,7 +627,7 @@ def _aware(value: datetime) -> datetime:
 
 
 async def recover_formal_commits(
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
     *,
     project_path_of: Callable[[str], Path] | None = None,
     running: Collection[str] | None = None,
@@ -755,7 +754,7 @@ def _trash_uses(project_path: Path, uses: _Uses) -> None:
 
 
 async def _replace_holder_uses(
-    session_factory: async_sessionmaker[AsyncSession], holder: str, uses: _Uses, states: frozenset[str]
+    session_factory: AsyncSessionFactory, holder: str, uses: _Uses, states: frozenset[str]
 ) -> set[int]:
     """把引用方 ``holder`` 在 ``states`` 里的引用改成恰好是 ``uses``，返回被撤下引用的对象 ID。不删除对象。
 
@@ -806,7 +805,7 @@ async def _replace_holder_uses(
 async def reconcile_project_references(
     project_name: str,
     project_path: Path,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> set[int]:
     """按项目此刻的版本历史与项目回收站重算它持有的引用，返回被撤下引用的对象 ID。不删除对象。
 
@@ -898,7 +897,7 @@ async def _add_holder_uses(session: AsyncSession, holder: str, uses: _Uses) -> N
 
 
 async def collect_unreferenced_objects(
-    object_ids: Iterable[int], session_factory: async_sessionmaker[AsyncSession] | None = None
+    object_ids: Iterable[int], session_factory: AsyncSessionFactory | None = None
 ) -> int:
     """统一回收规则：``object_ids`` 中已没有任何引用的已保存对象转为待删除并立即尝试删除，返回删除的数量。
 
@@ -912,7 +911,7 @@ async def collect_unreferenced_objects(
 async def reconcile_and_collect(
     project_name: str,
     project_path: Path,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> int:
     """重算项目持有的引用（:func:`reconcile_project_references`），再回收因此失去全部引用的对象；返回删除的数量。
 
@@ -926,7 +925,7 @@ async def add_reference(
     locator: ObjectLocator,
     project_name: str,
     content_version_id: str,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> bool:
     """为引用方 ``project_name`` 的内容版本登记它使用 ``locator`` 指向的对象，返回对象是否已登记且未删除。
 
@@ -955,7 +954,7 @@ async def remove_reference(
     locator: ObjectLocator,
     holder: str,
     content_version_id: str,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> int:
     """撤下引用方 ``holder`` 的内容版本对 ``locator`` 的 ``active`` 引用，并回收因此失去全部引用的对象；返回删除的数量。"""
     session_factory = session_factory or _default_session_factory()
@@ -980,7 +979,7 @@ async def remove_reference(
     return await collect_unreferenced_objects([object_id], session_factory)
 
 
-async def release_holder(holder: str, session_factory: async_sessionmaker[AsyncSession] | None = None) -> int:
+async def release_holder(holder: str, session_factory: AsyncSessionFactory | None = None) -> int:
     """引用方 ``holder`` 不复存在（如已删除项目被彻底删除）：撤下它的全部引用并回收失去全部引用的对象；返回删除的数量。
 
     进行中提交的占用不撤，由该提交结算。
@@ -996,7 +995,7 @@ _TOMBSTONE_GRACE = timedelta(days=1)
 async def retain_formal_objects(
     projects_dir: Path,
     deleted_projects_dir: Path | None = None,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
     *,
     now: datetime | None = None,
 ) -> int:
@@ -1081,7 +1080,7 @@ async def stored_object_keys(session: AsyncSession, locators: Iterable[ObjectLoc
 
 
 async def formal_object_sizes(
-    locators: Iterable[ObjectLocator], *, session_factory: async_sessionmaker[AsyncSession] | None = None
+    locators: Iterable[ObjectLocator], *, session_factory: AsyncSessionFactory | None = None
 ) -> dict[ObjectLocator, int]:
     """``locators`` 中已登记对象的字节数（不论状态，不访问对象存储）；没有登记的定位不出现。"""
     wanted = set(locators)
@@ -1099,7 +1098,7 @@ async def formal_object_sizes(
 async def _open_formal_commit(
     project_name: str,
     *,
-    session_factory: async_sessionmaker[AsyncSession] | None,
+    session_factory: AsyncSessionFactory | None,
     target: NewContentTarget | None,
 ) -> ObjectContentStorage | None:
     session_factory = session_factory or _default_session_factory()
@@ -1124,7 +1123,7 @@ async def _open_formal_commit(
 async def formal_commit(
     project_name: str,
     *,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
     target: NewContentTarget | None = None,
 ) -> AsyncGenerator[ObjectContentStorage | None]:
     """正式提交入口：这段上下文里写入的新图片内容版本按 ``target``（缺省取全局设置）保存。
@@ -1148,7 +1147,7 @@ async def formal_commit(
 
 
 def formal_commit_on(
-    bridge: EventLoopBridge, session_factory: async_sessionmaker[AsyncSession] | None = None
+    bridge: EventLoopBridge, session_factory: AsyncSessionFactory | None = None
 ) -> Callable[[str], AbstractContextManager[ObjectContentStorage | None]]:
     """给工作线程里的同步流程用的正式提交：进出 ``with`` 块时投回 ``bridge`` 的事件循环，块本身留在调用线程。
 

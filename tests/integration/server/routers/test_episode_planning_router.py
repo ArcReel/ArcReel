@@ -14,6 +14,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import episode_planning
 from tests.auth_deps import AUTH_DEPENDENCIES
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 @pytest.fixture
 def planning_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:

@@ -38,9 +38,8 @@ def _seed_pre_endpoint_state(engine: sa.Engine, combos: list[tuple[str, str]]) -
             )
 
 
-def test_upgrade_maps_all_nine_combos(alembic_cfg):
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, "a89021f43d52")
+def test_upgrade_maps_all_nine_combos(alembic_at):
+    cfg, db_path = alembic_at("a89021f43d52")
     engine = _sync_engine(db_path)
 
     combos = [
@@ -94,9 +93,8 @@ def test_upgrade_maps_all_nine_combos(alembic_cfg):
             assert row.discovery_format == df
 
 
-def test_downgrade_restores_columns(alembic_cfg):
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, "0426endpointrefactor")
+def test_downgrade_restores_columns(alembic_at):
+    cfg, db_path = alembic_at("0426endpointrefactor")
     engine = _sync_engine(db_path)
 
     with engine.begin() as conn:

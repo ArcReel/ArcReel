@@ -4,6 +4,7 @@ import asyncio
 import contextvars
 
 import httpx
+import pytest
 
 from lib.artifacts.version_manager import VersionManager
 from lib.backends.image_backends.dashscope import DashScopeImageBackend
@@ -24,6 +25,8 @@ from tests.integration.server.derivative_sheet_support import (
     solid_png_bytes,
 )
 from tests.integration.server.services.tasks.generation_tasks_support import fake_resolve_ctx
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 async def test_asset_deleted_while_generating_lands_the_result_in_project_trash(monkeypatch, db_factory):

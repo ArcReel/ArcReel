@@ -57,7 +57,6 @@ from tests.fakes import (
     bind_session_factory,
     failing_manifest_replace,
     s3_client_error,
-    use_assets_router_sessions,
     use_object_storage_sdk,
     use_project_manager,
 )
@@ -142,8 +141,7 @@ def library_projects(tmp_path: Path, monkeypatch) -> ProjectManager:
 
 
 @pytest.fixture
-def library_api(library_sessions, library_projects, monkeypatch) -> Generator[TestClient]:
-    use_assets_router_sessions(monkeypatch, library_sessions)
+def library_api(library_sessions, library_projects) -> Generator[TestClient]:
     app = FastAPI()
 
     async def _session():

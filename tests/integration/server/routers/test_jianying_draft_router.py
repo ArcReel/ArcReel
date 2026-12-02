@@ -35,7 +35,12 @@ async def _timeline(timeline_project: ProjectManager) -> str:
 
 
 @pytest.fixture
-async def draft_client(file_db_factory, timeline_project: ProjectManager) -> AsyncIterator[AsyncClient]:
+async def draft_client(
+    file_db_factory, timeline_project: ProjectManager, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[AsyncClient]:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     app = FastAPI()
     register_error_handlers(app)
     override_auth(app)

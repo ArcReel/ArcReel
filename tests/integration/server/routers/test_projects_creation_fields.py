@@ -10,6 +10,8 @@ from tests.integration.server.routers.projects_router_support import (
     build_projects_client,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class TestProjectsRouter:
     def test_create_project_with_style_template_id_expands_prompt(self, tmp_path, monkeypatch):

@@ -31,6 +31,8 @@ from server.tool_runtime import (
     plan_episodes,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _CALLER = CallerContext(user_id="u1", source="mcp")
 
 

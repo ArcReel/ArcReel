@@ -25,6 +25,8 @@ from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import use_project_manager
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 CHARACTERS = "/api/v1/projects/demo/characters"
 TRASH = "/api/v1/projects/demo/trash"
 

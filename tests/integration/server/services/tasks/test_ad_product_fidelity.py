@@ -1,5 +1,7 @@
 """Tests for ad_product_fidelity."""
 
+import pytest
+
 from server.services.tasks import generation_tasks
 from tests.fakes import use_generation_context, use_project_manager, use_video_thumbnail_extractor
 from tests.integration.server.services.tasks.generation_tasks_support import (
@@ -11,6 +13,8 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     seed_current_storyboard,
     skip_artifact_registration,
 )
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 def _ref_paths(refs: list) -> list:

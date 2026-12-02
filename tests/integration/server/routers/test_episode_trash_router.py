@@ -27,6 +27,8 @@ from tests.auth_deps import override_auth
 from tests.factories import install_uploaded_video
 from tests.fakes import use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 @pytest.fixture
 async def episode_client(

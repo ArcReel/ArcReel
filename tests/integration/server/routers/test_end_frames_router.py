@@ -33,6 +33,8 @@ from server.services.project import end_frame as end_frame_service
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 END_FRAME_REL = "end_frames/scene_E1S01.png"
 
 

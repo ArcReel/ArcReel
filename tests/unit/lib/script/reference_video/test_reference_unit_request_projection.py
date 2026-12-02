@@ -498,6 +498,7 @@ def _activated_project_with_unclaimed_sheet(tmp_path: Path) -> dict:
     return project
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_production_entry_treats_an_unclaimed_sheet_as_unavailable_like_the_read_side(tmp_path: Path) -> None:
     """生产投影入口按产物清单认领判可用：图在盘上但清单未认领的引用落 i2v，与读侧逐单元结论同桶。"""
     project = _activated_project_with_unclaimed_sheet(tmp_path)

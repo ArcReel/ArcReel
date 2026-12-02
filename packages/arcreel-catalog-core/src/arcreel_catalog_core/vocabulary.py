@@ -72,6 +72,9 @@ CJK_DOUBLE_METER: Final = "characters"
 ServiceTier = Literal["standard", "flex", "fast"]
 SERVICE_TIERS: Final[tuple[ServiceTier, ...]] = ("standard", "flex", "fast")
 
+ReasoningEffort = Literal["off", "low", "medium", "high", "xhigh", "max"]
+REASONING_EFFORTS: Final[tuple[ReasoningEffort, ...]] = ("off", "low", "medium", "high", "xhigh", "max")
+
 DimensionKind = Literal["tier", "label", "flag", "seconds", "service_tier"]
 
 DIMENSIONS: Final[Mapping[str, DimensionKind]] = MappingProxyType(

@@ -19,13 +19,14 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.generation.asset_admission import AssetResourceBusy
 from lib.generation.generation_queue import ActiveTaskRequestConflict
 from lib.generation.generation_queue_client import TaskSpecValidationError
 from lib.generation.task_failure import failure_message_key
 from lib.i18n import render_generation_input_error, render_message
-from lib.infra.api_errors import ApiError
+from lib.infra.api_errors import ApiError, UnprocessableError
 from lib.script.script_editor import ScriptEditError
 from server.i18n import get_translator, request_display_names
 from server.services.project.episode_display import item_location, present_request_diagnostics, with_problem_locations
@@ -124,6 +125,12 @@ def register_error_handlers(
         names = await request_display_names(request)
         detail = await present_request_diagnostics(render_message(exc.code, exc.params, _t, names), request, _t)
         return JSONResponse(status_code=400, content={"detail": detail})
+
+    @app.exception_handler(UnsupportedReasoningEffortError)
+    async def _handle_unsupported_reasoning_effort(
+        request: Request, exc: UnsupportedReasoningEffortError
+    ) -> JSONResponse:
+        return await _handle_api_error(request, UnprocessableError(exc.code, **exc.params))
 
     @app.exception_handler(ModelNotInCatalogError)
     async def _handle_model_not_in_catalog(request: Request, exc: ModelNotInCatalogError) -> JSONResponse:

@@ -18,8 +18,6 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, NoReturn, Protocol
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from arcreel_market_core.validation_messages import MessageRef, ValidationMessage
 from lib.artifacts.artifact_activation import (
     ensure_imported_artifact_target_state,
@@ -50,6 +48,7 @@ from lib.asset_library.links import (
 from lib.catalog import query as catalog
 from lib.config import pre_upgrade_recommendations
 from lib.config.resolver import VideoGenerationType, project_video_backend_ids
+from lib.db.engine import AsyncSessionFactory
 from lib.episode.episode_ledger import parse_positive_episode_num
 from lib.infra.api_errors import BadGatewayError
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async
@@ -145,7 +144,7 @@ class ProviderAssetLinkArchive(Protocol):
 @dataclass(frozen=True)
 class _LinkArchiveOnLoop:
     bridge: EventLoopBridge
-    session_factory: async_sessionmaker[AsyncSession]
+    session_factory: AsyncSessionFactory
 
     def export(self, project_name: str, content_digests: dict[str, str]) -> list[ArchivedLink]:
         return self.bridge.run(self._export(project_name, content_digests))
@@ -165,7 +164,7 @@ class _LinkArchiveOnLoop:
 
 
 def provider_asset_link_archive_on(
-    bridge: EventLoopBridge, session_factory: async_sessionmaker[AsyncSession]
+    bridge: EventLoopBridge, session_factory: AsyncSessionFactory
 ) -> ProviderAssetLinkArchive:
     """给工作线程里的导出与导入用的关联读写：投回 ``bridge`` 的事件循环执行，只能在工作线程里使用。"""
     return _LinkArchiveOnLoop(bridge, session_factory)
@@ -178,9 +177,7 @@ def _no_bare_provider_models(provider_id: str, media_type: str) -> str | None:
     return None
 
 
-def import_recommendations_on(
-    bridge: EventLoopBridge, session_factory: async_sessionmaker[AsyncSession]
-) -> ImportRecommendations:
+def import_recommendations_on(bridge: EventLoopBridge, session_factory: AsyncSessionFactory) -> ImportRecommendations:
     """导入这一刻的推荐模型（当前目录、当前版本、去掉停用的），补全归档里只写了内置供应商的模型字段。
 
     投回 ``bridge`` 的事件循环查停用状态，只能在工作线程里使用。

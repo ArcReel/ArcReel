@@ -21,9 +21,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db.base import utc_now
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset_library import ProviderAssetLink
 from lib.db.models.external_image_lease import ExternalImageLease
 from lib.db.models.object_storage import ObjectStorageConnection, RelayObject
@@ -86,7 +87,7 @@ def signed_content_retained_until(
 
 
 async def record_relay_object(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     connection: ObjectStorageConnection,
     object_key: str,
     *,
@@ -108,9 +109,7 @@ async def record_relay_object(
         return relay.id
 
 
-async def mark_relay_signed(
-    session_factory: async_sessionmaker[AsyncSession], relay_id: int, expires_at: datetime
-) -> None:
+async def mark_relay_signed(session_factory: AsyncSessionFactory, relay_id: int, expires_at: datetime) -> None:
     async with session_factory() as session:
         relay = await session.get(RelayObject, relay_id)
         if relay is not None:
@@ -188,7 +187,7 @@ async def _has_other_active_s3_lease(session: AsyncSession, relay: RelayObject) 
     return int((await session.execute(stmt)).scalar_one()) > 0
 
 
-async def sweep_relay_objects(session_factory: async_sessionmaker[AsyncSession], *, now: datetime | None = None) -> int:
+async def sweep_relay_objects(session_factory: AsyncSessionFactory, *, now: datetime | None = None) -> int:
     """删除保留期已过的中转副本，返回本轮删除的数量。失败的记下原因，按退避时间重试。
 
     连接锁按对象持有，与连接处置和入库上传串行，慢桶不会让等待连接锁的一方排到整轮结束。
@@ -231,7 +230,7 @@ async def sweep_relay_objects(session_factory: async_sessionmaker[AsyncSession],
     return deleted
 
 
-async def _due_relay_ids(session_factory: async_sessionmaker[AsyncSession], now: datetime) -> list[int]:
+async def _due_relay_ids(session_factory: AsyncSessionFactory, now: datetime) -> list[int]:
     async with connection_change_lock(), session_factory() as session:
         stmt = select(RelayObject).where(RelayObject.state == "retained").order_by(RelayObject.id)
         due: list[int] = []

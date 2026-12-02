@@ -11,7 +11,10 @@ from lib.generation.generation_worker import CapacityTable, GenerationWorker
 from tests.fakes import refuse_resume_execution
 
 
-async def test_render_lane_runs_one_task_at_a_time_without_blocking_text(file_db_factory) -> None:
+async def test_render_lane_runs_one_task_at_a_time_without_blocking_text(file_db_factory, monkeypatch) -> None:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     queue = GenerationQueue(session_factory=file_db_factory)
     project_name = "render-lane-test-missing-project"
     first_render_started = asyncio.Event()

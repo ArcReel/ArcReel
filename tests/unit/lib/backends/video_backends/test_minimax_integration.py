@@ -48,6 +48,7 @@ class TestFactoryWiring:
         resolver = MagicMock()
         session_cm = MagicMock()
         session_cm.configured_text_identity = AsyncMock(return_value=ProviderModel(PROVIDER_MINIMAX, "MiniMax-M2.7"))
+        session_cm.configured_text_reasoning_effort = AsyncMock(return_value=None)
         session_cm.provider_config_with_credential = AsyncMock(
             return_value=({"api_key": "sk-mm", "base_url": None}, None)
         )

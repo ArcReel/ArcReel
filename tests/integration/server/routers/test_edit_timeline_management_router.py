@@ -35,6 +35,9 @@ AGENT = RevisionAuthor(kind="arcreel_agent")
 async def timeline_client(
     file_db_factory, timeline_project: ProjectManager, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[AsyncClient]:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     install_uploaded_video(timeline_project.get_project_path("demo"), "reference_videos", "E1U1", seconds=0.5)
     use_project_manager(monkeypatch, timeline_project)
     app = FastAPI()

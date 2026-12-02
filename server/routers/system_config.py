@@ -33,6 +33,7 @@ from lib.backends.generation_type_buckets import (
     custom_model_bucket_fit,
 )
 from lib.backends.http_status_errors import raise_for_status_redacted
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.catalog.lifecycle import Lifecycle, entry_lifecycle
@@ -40,19 +41,25 @@ from lib.config import recommended_models
 from lib.config.model_setting_keys import GLOBAL_MODEL_SETTING_KEYS, MODEL_SETTING_MEDIA_TYPES
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.repository import mask_secret
-from lib.config.resolver import ConfigResolver
+from lib.config.resolver import (
+    ConfigResolver,
+    ProviderModel,
+    normalize_global_text_reasoning_effort,
+)
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS, ConfigService
 from lib.config.tts import model_profile, patch_global_tts
 from lib.db import async_session_factory, get_async_session
 from lib.i18n import DEFAULT_LOCALE, translate_or
 from lib.infra.api_errors import ConflictError, UnprocessableError
 from lib.infra.httpx_shared import get_http_client
+from lib.infra.logging_utils import redact_diagnostic_text
 from lib.market.sources import PROXY_PREFIX_SETTING
 from lib.speech.narration_config import parse_tts_backend
 from lib.video_runtime.audio import default_narration_tts
+from lib.video_runtime.text import inspect_text_model_capabilities, run_text_model_test
 from server.dependencies import get_config_service
 from server.i18n import Locale, Translator
-from server.routers._validators import validate_backend_value
+from server.routers._validators import validate_backend_value, validate_text_tier_reasoning_efforts
 from server.services.project.model_references import project_model_references
 
 logger = logging.getLogger(__name__)
@@ -479,6 +486,8 @@ class SystemConfigPatchRequest(BaseModel):
     agent_max_concurrent_sessions: int | None = None
     text_backend_simple: str | None = None
     text_backend_complex: str | None = None
+    text_reasoning_effort_simple: str | None = None
+    text_reasoning_effort_complex: str | None = None
 
 
 _STRING_SETTINGS = (
@@ -543,6 +552,8 @@ async def get_system_config(
         "agent_max_concurrent_sessions": int(all_s.get("agent_max_concurrent_sessions") or "5"),
         "text_backend_simple": all_s.get("text_backend_simple") or "",
         "text_backend_complex": all_s.get("text_backend_complex") or "",
+        "text_reasoning_effort_simple": all_s.get("text_reasoning_effort_simple") or "",
+        "text_reasoning_effort_complex": all_s.get("text_reasoning_effort_complex") or "",
         "market_github_proxy_prefix": all_s.get(PROXY_PREFIX_SETTING) or "",
     }
 
@@ -730,6 +741,114 @@ async def get_tts_model_capabilities(
     )
 
 
+class TextModelCapabilitiesResponse(BaseModel):
+    provider_id: str
+    model_id: str
+    endpoint: str
+    expressible_efforts: list[str]
+    reasoning_efforts_known: bool
+    allowed_reasoning_efforts: list[str]
+
+
+@router.get("/system/text-model-capabilities", response_model=TextModelCapabilitiesResponse)
+async def get_text_model_capabilities(
+    backend: str,
+    session: AsyncSession = Depends(get_async_session),
+) -> TextModelCapabilitiesResponse:
+    """所选文本模型（``provider/model``）的调用端点协议边界与生效推理强度能力快照。"""
+    cleaned = backend.strip()
+    validate_backend_value(cleaned, "default_text_backend")
+    provider_id, model_id = cleaned.split("/", 1)
+    resolver = ConfigResolver(async_session_factory, _bound_session=session)
+    try:
+        caps = await inspect_text_model_capabilities(resolver, ProviderModel(provider_id, model_id))
+    except ModelNotInCatalogError:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return TextModelCapabilitiesResponse(
+        provider_id=caps.provider_id,
+        model_id=caps.model_id,
+        endpoint=caps.endpoint,
+        expressible_efforts=list(caps.expressible_efforts),
+        reasoning_efforts_known=caps.reasoning_efforts_known,
+        allowed_reasoning_efforts=list(caps.allowed_reasoning_efforts),
+    )
+
+
+class TextModelTestRequest(BaseModel):
+    backend: str
+    reasoning_effort: str | None = None
+
+
+class TextModelTestResponse(BaseModel):
+    success: bool
+    message: str
+    endpoint: str | None = None
+    reasoning_effort: str | None = None
+    latency_ms: int | None = None
+    error_detail: str | None = None
+
+
+_TEXT_MODEL_TEST_TIMEOUT_SECONDS = 30.0
+
+
+@router.post("/system/text-model-test", response_model=TextModelTestResponse)
+async def run_text_model_connection_test(
+    body: TextModelTestRequest,
+    _t: Translator,
+    session: AsyncSession = Depends(get_async_session),
+) -> TextModelTestResponse:
+    """以所选文本模型、调用端点与推理强度发起一次真实短文本试跑（绝不修改已保存配置）。"""
+    cleaned = body.backend.strip()
+    validate_backend_value(cleaned, "default_text_backend")
+    provider_id, model_id = cleaned.split("/", 1)
+    try:
+        normalized = normalize_global_text_reasoning_effort(body.reasoning_effort)
+    except ValueError as exc:
+        raise UnprocessableError("reasoning_effort_invalid", value=body.reasoning_effort) from exc
+    effort = normalized or None
+    resolver = ConfigResolver(async_session_factory, _bound_session=session)
+    try:
+        outcome = await asyncio.wait_for(
+            run_text_model_test(resolver, ProviderModel(provider_id, model_id), reasoning_effort=effort),
+            timeout=_TEXT_MODEL_TEST_TIMEOUT_SECONDS,
+        )
+    except UnsupportedReasoningEffortError as exc:
+        return TextModelTestResponse(
+            success=False,
+            message=_t(exc.code, **exc.params),
+            endpoint=exc.endpoint,
+            reasoning_effort=effort,
+        )
+    except ModelNotInCatalogError:
+        raise
+    except TimeoutError:
+        return TextModelTestResponse(
+            success=False,
+            message=_t("text_model_test_timeout"),
+            reasoning_effort=effort,
+        )
+    except Exception as exc:
+        detail = redact_diagnostic_text(str(exc)).strip()
+        if len(detail) > 300:
+            detail = detail[:300] + "..."
+        logger.warning("文本模型试跑失败 [%s/%s effort=%s]: %s", provider_id, model_id, effort, detail)
+        return TextModelTestResponse(
+            success=False,
+            message=_t("text_model_test_failed"),
+            reasoning_effort=effort,
+            error_detail=detail or type(exc).__name__,
+        )
+    return TextModelTestResponse(
+        success=True,
+        message=_t("text_model_test_accepted"),
+        endpoint=outcome.endpoint,
+        reasoning_effort=outcome.reasoning_effort,
+        latency_ms=outcome.latency_ms,
+    )
+
+
 @router.get("/system/version")
 async def get_system_version(
     _t: Translator,
@@ -814,6 +933,27 @@ async def patch_system_config(
             if value:
                 validate_backend_value(value, backend_key)
             await svc.set_setting(backend_key, value)
+
+    for effort_key in ("text_reasoning_effort_simple", "text_reasoning_effort_complex"):
+        if effort_key in patch:
+            try:
+                normalized_effort = normalize_global_text_reasoning_effort(patch[effort_key])
+            except ValueError as exc:
+                raise UnprocessableError("reasoning_effort_invalid", value=patch[effort_key]) from exc
+            await svc.set_setting(effort_key, normalized_effort)
+
+    if any(
+        key in patch
+        for key in (
+            "default_text_backend",
+            "text_backend_simple",
+            "text_backend_complex",
+            "text_reasoning_effort_simple",
+            "text_reasoning_effort_complex",
+        )
+    ):
+        merged_settings = await svc.get_all_settings()
+        await validate_text_tier_reasoning_efforts(session, settings=merged_settings)
 
     if "market_github_proxy_prefix" in patch:
         prefix = str(patch["market_github_proxy_prefix"] or "").strip()

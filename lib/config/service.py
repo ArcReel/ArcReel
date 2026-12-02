@@ -74,19 +74,36 @@ class AnthropicEnv:
     pricing: AgentPricing
 
 
-async def build_anthropic_env(session: AsyncSession) -> AnthropicEnv:
-    """从 DB 读 active credential，返回 {ENV_KEY: value} 与计价依据快照，**不写 os.environ**。
+async def build_anthropic_env(
+    session: AsyncSession,
+    *,
+    credential_id: int | None = None,
+    main_model: str | None = None,
+    allow_active_fallback: bool = True,
+) -> AnthropicEnv:
+    """从 DB 读指定凭证（或回退 active credential），返回 {ENV_KEY: value} 与计价依据快照，**不写 os.environ**。
 
     返回值由 OptionsAssembler 的凭证注入（load_provider_env_overrides）注入到 ClaudeAgentOptions.env。凭证只读一次，
-    环境变量与计价依据（凭证 id、倍率、档位绑定）取自同一行：会话按连接时注入的凭证计价（docs/adr/0102）。
+    环境变量与计价依据（凭证 id、倍率、档位绑定）取自同一行：会话按其绑定的凭证计价（docs/adr/0102）。
 
-    双轨期 fallback：active credential 字段为空时从 system_settings 兜底。档位模型名的规则见
-    :func:`lib.agent.credential_tiers.tier_models`。
+    指定 ``credential_id`` 时绝不回退到实例级活跃凭证：若该凭证已被删除，抛出 ``MissingAgentCredentialError``。
+    指定 ``main_model`` 时只覆盖主对话模型 ``ANTHROPIC_MODEL``，子智能体等其余路由档位继续遵循该凭证配置。
     """
+    from lib.agent.session_config import MissingAgentCredentialError
     from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
 
-    cred = await AgentCredentialRepository(session).get_active()
+    repo = AgentCredentialRepository(session)
+    if credential_id is not None:
+        cred = await repo.get(credential_id)
+        if cred is None:
+            raise MissingAgentCredentialError(credential_id)
+    elif allow_active_fallback:
+        cred = await repo.get_active()
+    else:
+        cred = None
+
     settings = await SystemSettingRepository(session).get_all()
+    explicit_main = (main_model or "").strip()
 
     if cred is not None:
         models = tier_models(cred, settings)
@@ -95,12 +112,14 @@ async def build_anthropic_env(session: AsyncSession) -> AnthropicEnv:
             "ANTHROPIC_BASE_URL": cred.base_url or "",
             **{_TIER_ENV_KEYS[tier]: models[tier] for tier in TIERS},
         }
+        if explicit_main:
+            env["ANTHROPIC_MODEL"] = explicit_main
         return AnthropicEnv(env=env, pricing=agent_pricing(cred, settings))
 
-    return AnthropicEnv(
-        env={env_key: settings.get(db_key, "").strip() for db_key, env_key in _ANTHROPIC_ENV_MAP.items()},
-        pricing=AgentPricing(),
-    )
+    env = {env_key: settings.get(db_key, "").strip() for db_key, env_key in _ANTHROPIC_ENV_MAP.items()}
+    if explicit_main:
+        env["ANTHROPIC_MODEL"] = explicit_main
+    return AnthropicEnv(env=env, pricing=AgentPricing())
 
 
 @dataclass

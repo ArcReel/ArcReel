@@ -27,8 +27,9 @@ from typing import IO, Literal
 from weakref import WeakValueDictionary
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset import Asset, AssetDerivative
 from lib.db.models.object_storage import (
     MAX_BUCKET_LENGTH,
@@ -301,7 +302,7 @@ def _build_unrecoverable(
 
 async def inspect_relocation_plan(
     layout: DataRootLayout,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     extra_holders: Sequence[RemoteContentHolder] = (),
 ) -> RelocationPlan:
@@ -361,7 +362,7 @@ async def inspect_relocation_plan(
 
 async def _reconcile_remaining_db_refs(
     layout: DataRootLayout,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     connection_id: int,
     acknowledged: set[tuple[str, str, str | None]] | None = None,
 ) -> None:
@@ -439,7 +440,7 @@ async def _reconcile_remaining_db_refs(
 
 async def run_relocation(
     layout: DataRootLayout,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     mode: RelocationMode,
     delete_remote_objects: bool | None = None,
@@ -776,9 +777,7 @@ async def run_relocation(
             progress.running = False
 
 
-async def cancel_relocation(
-    session_factory: async_sessionmaker[AsyncSession], expected_connection_id: int | None = None
-) -> bool:
+async def cancel_relocation(session_factory: AsyncSessionFactory, expected_connection_id: int | None = None) -> bool:
     """取消未完成的收敛回本地流程：保留已转正的本地文件与旧连接，恢复旧连接正常使用。"""
     lock = _run_lock()
     if lock.locked():
@@ -806,7 +805,7 @@ async def cancel_relocation(
 
 async def force_disconnect_connection(
     layout: DataRootLayout,
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     expected_connection_id: int | None = None,
     acknowledged_unrecoverable_keys: Sequence[str],

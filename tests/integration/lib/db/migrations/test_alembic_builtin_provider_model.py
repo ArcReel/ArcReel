@@ -30,10 +30,10 @@ async def _disabled(db_path: Path) -> dict[str, frozenset[str]]:
 
 
 def test_hidden_agnes_models_disabled_and_others_enabled(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    cfg, db_path = alembic_cfg
-    revision, _parent = migration_revisions("*_builtin_provider_model.py")
+    revision, parent = migration_revisions("*_builtin_provider_model.py")
+    cfg, db_path = alembic_at(parent)
     command.upgrade(cfg, revision)
     command.upgrade(cfg, "head")
 
@@ -53,12 +53,12 @@ def test_hidden_agnes_models_disabled_and_others_enabled(
 
 
 def test_hidden_models_stay_disabled_when_entry_no_longer_discontinued(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ):
-    cfg, db_path = alembic_cfg
-    revision, _parent = migration_revisions("*_builtin_provider_model.py")
+    revision, parent = migration_revisions("*_builtin_provider_model.py")
+    cfg, db_path = alembic_at(parent)
     command.upgrade(cfg, revision)
     command.upgrade(cfg, "head")
     data = catalog.factory_snapshot()
@@ -69,10 +69,11 @@ def test_hidden_models_stay_disabled_when_entry_no_longer_discontinued(
     assert asyncio.run(_disabled(db_path))["agnes"] == _HIDDEN
 
 
-def test_downgrade_drops_table(alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]):
-    cfg, db_path = alembic_cfg
+def test_downgrade_drops_table(
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
+):
     revision, parent = migration_revisions("*_builtin_provider_model.py")
-    command.upgrade(cfg, revision)
+    cfg, db_path = alembic_at(revision)
     command.downgrade(cfg, parent)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")

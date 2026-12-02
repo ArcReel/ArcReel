@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import type {
+  AgentSessionConfig,
   ContentBlock,
+  ContextUsageSnapshot,
   DraftDeltaPayload,
   DraftState,
   FailureObservation,
@@ -47,11 +49,15 @@ interface AssistantState {
   sending: boolean;
   interrupting: boolean;
   error: string | null;
+  errorDetail: string | null;
   startupFailure: FailureObservation | null;
   startupFailureOrigin: StartupFailureOrigin | null;
 
   sessionStatus: SessionStatus | null;
   sessionStatusDetail: string | null;
+  sessionConfig: AgentSessionConfig | null;
+  contextUsage: ContextUsageSnapshot | null;
+  switchingConfig: boolean;
 
   pendingQuestion: PendingQuestion | null;
   answeringQuestion: boolean;
@@ -88,10 +94,14 @@ interface AssistantState {
   takeComposerAppends: () => ContentBlock[][];
   setSending: (sending: boolean) => void;
   setInterrupting: (interrupting: boolean) => void;
-  setError: (error: string | null) => void;
+  setError: (error: string | null, detail?: string | null) => void;
   setStartupFailure: (failure: FailureObservation | null, origin?: StartupFailureOrigin) => void;
   setSessionStatus: (status: SessionStatus | null) => void;
   setSessionStatusDetail: (detail: string | null) => void;
+  setSessionConfig: (config: AgentSessionConfig | null) => void;
+  setContextUsage: (usage: ContextUsageSnapshot | null) => void;
+  setSwitchingConfig: (switching: boolean) => void;
+  updateSessionMeta: (session: SessionMeta) => void;
   setPendingQuestion: (question: PendingQuestion | null) => void;
   setAnsweringQuestion: (answering: boolean) => void;
   setSkills: (skills: SkillInfo[]) => void;
@@ -150,10 +160,14 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     sending: false,
     interrupting: false,
     error: null,
+    errorDetail: null,
     startupFailure: null,
     startupFailureOrigin: null,
     sessionStatus: null,
     sessionStatusDetail: null,
+    sessionConfig: null,
+    contextUsage: null,
+    switchingConfig: false,
     pendingQuestion: null,
     answeringQuestion: false,
     skills: [],
@@ -242,6 +256,8 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
         startupFailureOrigin: null,
         interrupting: false,
         editingTurnUuid: null,
+        sessionConfig: null,
+        contextUsage: null,
       });
     },
 
@@ -277,11 +293,20 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     },
     setSending: (sending) => set({ sending }),
     setInterrupting: (interrupting) => set({ interrupting }),
-    setError: (error) => set({ error }),
+    setError: (error, errorDetail = null) => set({ error, errorDetail }),
     setStartupFailure: (failure, origin = "send") =>
       set({ startupFailure: failure, startupFailureOrigin: failure ? origin : null }),
     setSessionStatus: (status) => set({ sessionStatus: status }),
     setSessionStatusDetail: (detail) => set({ sessionStatusDetail: detail }),
+    setSessionConfig: (config) => set({ sessionConfig: config }),
+    setContextUsage: (usage) => set({ contextUsage: usage }),
+    setSwitchingConfig: (switching) => set({ switchingConfig: switching }),
+    updateSessionMeta: (session) =>
+      set((s) => ({
+        sessions: s.sessions.some((item) => item.id === session.id)
+          ? s.sessions.map((item) => (item.id === session.id ? { ...item, ...session } : item))
+          : s.sessions,
+      })),
     setPendingQuestion: (question) => set({ pendingQuestion: question }),
     setAnsweringQuestion: (answering) => set({ answeringQuestion: answering }),
     setSkills: (skills) => set({ skills }),

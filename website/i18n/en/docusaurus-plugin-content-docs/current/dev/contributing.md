@@ -51,6 +51,8 @@ cd frontend && pnpm dev
 # Open http://localhost:5173
 ```
 
+When developing in parallel with separate git worktrees, new worktrees do not copy the `projects/` data directory. Automated tests use isolated temporary directories by default. If you need to manually debug a real project in a separate worktree, stop any backend instance writing to the original directory, copy an exclusive data directory clone, and point `ARCREEL_DATA_DIR` to that copy—do not let multiple instances share the main checkout's default data root, as sharing the SQLite database causes lock and startup migration conflicts.
+
 ### Documentation Site {#docs-site}
 
 The documentation site in `website/` has its own `pnpm` lockfile. See `website/.node-version` for the Node.js version.
@@ -67,7 +69,7 @@ Site search is available in the built site. Run `pnpm serve` after building to p
 
 ## Testing {#testing}
 
-Run `uv run python scripts/gate.py --changed` during development. Add `--full` before pushing to run the complete checks for each affected domain. For domain and test selection, see "工具链与校验" (Toolchain and checks) in [`AGENTS.md`](https://github.com/ArcReel/ArcReel/blob/main/AGENTS.md) and [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md).
+Run `uv run python scripts/gate.py --changed` during development. Add `--full` before pushing to run the complete checks for each affected domain. Incremental backend quick checks share `.testmondata` seeds across worktrees by current `merge-base` in a shared cache directory (defaults to `~/.cache/arcreel/testmon-seeds/`, overridable via `ARCREEL_TESTMON_SEED_DIR`): a single-file snapshot is published atomically only after a cold-start full collection passes (retaining the 2 most recent baselines), and new worktrees matching the same `merge-base` inherit it automatically to skip cold start. For domain and test selection, see "工具链与校验" (Toolchain and checks) in [`AGENTS.md`](https://github.com/ArcReel/ArcReel/blob/main/AGENTS.md) and [`docs/agents/testing.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/testing.md).
 
 Pull requests and pushes to `main` run CI checks for the affected domains. Frontend or backend changes require `e2e-live` to pass. Skipping this job fails `ci-required`. Nightly runs the full live E2E suite and reports the results of deep checks. Weekly and release-candidate runs cover all domains, including container health and database compatibility. After changing shared configuration, run **Weekly and release verification** manually in GitHub Actions to check it before the next scheduled run.
 

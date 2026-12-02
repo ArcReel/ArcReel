@@ -52,7 +52,6 @@ from tests.fakes import (
     s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
-    use_projects_session_factory,
 )
 from tests.http_capture import capture_http, only_request, request_json
 
@@ -157,8 +156,6 @@ def cross_spec_env(
     with monkeypatch.context() as patch:
         use_project_manager(patch, pm)
         bind_session_factory(patch, sessions)
-        patch.setattr("lib.db.engine.async_session_factory", sessions)
-        use_projects_session_factory(patch, sessions)
         use_object_storage_sdk(patch, lambda _cfg: s3)
 
         app = FastAPI()

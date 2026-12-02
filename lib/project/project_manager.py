@@ -2882,6 +2882,37 @@ class ProjectManager:
             ),
         )
 
+    def preview_asset_derivative_deletion(
+        self, project_name: str, asset_type: str, entry_name: str, derivative_name: str
+    ) -> AssetDeletionPreview:
+        """删除角色衍生前的引用预览（只读）：统计剧本与草稿中指向 ``本体名/衍生名`` 的引用数与受影响集。"""
+        from lib.project.asset_derivatives import resolve_derivative_target
+
+        spec = ASSET_SPECS[asset_type]
+        if not self.project_exists(project_name):
+            raise FileNotFoundError(f"项目不存在: {project_name}")
+        with self._asset_cascade_locks(project_name) as (script_files, draft_files):
+            project = self._read_project_raw_unlocked(project_name)
+            target = resolve_derivative_target(project, entry_name, derivative_name)
+            ref = derivative_reference(target.owner_key, target.derivative_key)
+            scan = self._scan_asset_references(
+                project_name, script_files, draft_files, asset_type, ref, _DELETION_SCAN_TARGET
+            )
+        by_episode: Counter[int] = Counter()
+        for episode_dir, count in scan.episode_references.items():
+            episode = self.filename_episode(episode_dir)
+            if episode is not None:
+                by_episode[episode] += count
+        return AssetDeletionPreview(
+            table=spec.bucket_key,
+            name=ref,
+            references=scan.references,
+            episodes=tuple(
+                AssetEpisodeReferences(episode=episode, references=count)
+                for episode, count in sorted(by_episode.items())
+            ),
+        )
+
     @classmethod
     def _resolve_asset_type(cls, table: str) -> str:
         """bucket_key → 资产类型；未知表名抛 ValueError（message 列出合法取值）。"""

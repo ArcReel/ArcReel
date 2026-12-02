@@ -15,12 +15,11 @@ _NOW = "2026-11-28 00:00:00"
 
 
 def test_upgrade_adds_relocation_columns_preserving_existing_rows_and_autoincrement(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions(_REVISION_PATTERN)
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

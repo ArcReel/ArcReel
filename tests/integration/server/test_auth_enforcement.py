@@ -16,6 +16,8 @@ from fastapi.testclient import TestClient
 
 import server.auth as auth_module
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 PUBLIC_OPERATIONS = frozenset(
     {
         "GET /health",

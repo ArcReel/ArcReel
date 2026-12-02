@@ -496,3 +496,29 @@ async def test_new_session_event_log_is_rebuilt_from_the_copied_transcript(branc
 
     entries = await event_log.list_entries(branched.session_id, tmp_path)
     assert [entry["type"] for entry in entries] == ["user", "assistant"]
+
+
+async def test_model_commands_stay_out_of_history_and_branched_entries(branching):
+    service, _, store, log_store, session_id, cwd = branching
+    key = {"project_key": make_project_key(cwd), "session_id": session_id}
+    main = await store.load(key)
+    parent = main[-1]["uuid"]
+    command = (
+        "<command-name>/model</command-name>\n            <command-message>model</command-message>"
+        "\n            <command-args>unlisted-probe-b</command-args>"
+    )
+    await store.append(
+        key,
+        [
+            make_sdk_transcript_entry("switch", parent, "user", session_id, command),
+            make_sdk_transcript_entry("quoted", "switch", "user", session_id, f"请解释 {command}"),
+            make_sdk_transcript_entry("edit", "quoted", "user", session_id, "从这里改写"),
+        ],
+    )
+    event_log = EventLogService(log_store, SdkTranscriptAdapter(store=store))
+    original = await event_log.list_entries(session_id, cwd)
+    branched = await service.branch(session_id, "edit")
+    inherited = await event_log.list_entries(branched.session_id, cwd)
+    prefix = [entry["uuid"] for entry in main] + ["quoted"]
+    assert [entry["uuid"] for entry in inherited] == prefix
+    assert [entry["uuid"] for entry in original] == [*prefix, "edit"]

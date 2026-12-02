@@ -10,6 +10,7 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from arcreel_catalog_core import ReasoningEffort
 from lib.backends.providers import CallPurpose, require_provider_pair
 from lib.backends.text_backends.base import (
     DEFAULT_MAX_OUTPUT_TOKENS,
@@ -54,6 +55,7 @@ class TextGenerator:
         user_id: str = DEFAULT_USER_ID,
         registered_max_output_tokens: int | None = None,
         custom_model: bool = False,
+        reasoning_effort: ReasoningEffort | None = None,
     ):
         require_provider_pair("text", backend, provider_id)
         self.backend = backend
@@ -63,6 +65,7 @@ class TextGenerator:
         self._user_id = user_id
         self._max_output_tokens = effective_max_output_tokens(registered_max_output_tokens)
         self._custom_model = custom_model
+        self._reasoning_effort = reasoning_effort
 
     @property
     def model(self) -> str:
@@ -101,6 +104,7 @@ class TextGenerator:
             user_id=user_id,
             registered_max_output_tokens=target.max_output_tokens,
             custom_model=target.is_custom,
+            reasoning_effort=target.reasoning_effort,
         )
 
     async def generate(
@@ -119,7 +123,8 @@ class TextGenerator:
         ceiling = self._max_output_tokens
         if request.max_output_tokens:
             ceiling = min(request.max_output_tokens, ceiling or DEFAULT_MAX_OUTPUT_TOKENS)
-        request = replace(request, max_output_tokens=ceiling)
+        effective_effort = request.reasoning_effort if request.reasoning_effort is not None else self._reasoning_effort
+        request = replace(request, max_output_tokens=ceiling, reasoning_effort=effective_effort)
         task = current_text_task()
         async with self.ledger.record(
             task_id=task.task_id if task else None,

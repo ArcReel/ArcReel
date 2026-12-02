@@ -36,6 +36,8 @@ from tests.legacy_project_shapes import (
     write_legacy_timeline_agent_turn_project,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 TIMELINE = "tl-0000abcd"
 DOCUMENT = f"edit_timelines/episode_1/{TIMELINE}.json"
 RENDER = f"renders/episode_1/{TIMELINE}/final.mp4"

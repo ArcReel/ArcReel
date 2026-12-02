@@ -14,12 +14,13 @@ from lib.artifacts.artifact_activation import register_current_artifact
 from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
 from lib.backends.providers import CallPurpose
 from lib.backends.text_backends.base import TextOutputTruncatedError
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.generation.generation_result import GenerationAction
 from lib.generation.video_request_facts import VideoRequestFactsFailure
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.script import script_review
 from server.agent_toolset.envelope import json_value
-from server.agent_toolset.orientation import GET_VIDEO_CAPABILITIES
+from server.agent_toolset.orientation import GET_MODEL_CAPABILITIES
 from server.text_generation import TextGenerationRequest, _parse_normalized_content
 from server.tool_runtime import (
     GenerateScriptPlanRequest,
@@ -57,11 +58,14 @@ async def test_get_image_capabilities_reports_each_selected_lane(fake_ctx, monke
         )
 
     monkeypatch.setattr("server.tool_runtime.project_image_lane", lane)
-    outcome = await run_declared_tool("get_image_capabilities", fake_ctx, {})
+    outcome = await run_declared_tool("get_model_capabilities", fake_ctx, {"media_type": "image"})
     assert outcome.problem is None
     assert outcome.value == {
-        "t2i": {"provider": "local", "model": "t2i-model", "max_reference_images": 0},
-        "i2i": {"provider": "local", "model": "i2i-model", "max_reference_images": None},
+        "media_type": "image",
+        "image": {
+            "t2i": {"provider": "local", "model": "t2i-model", "max_reference_images": 0},
+            "i2i": {"provider": "local", "model": "i2i-model", "max_reference_images": None},
+        },
     }
 
 
@@ -79,10 +83,10 @@ async def test_get_image_capabilities_reports_model_missing_from_catalog_with_pr
         )
 
     monkeypatch.setattr("server.tool_runtime.project_image_lane", lane)
-    outcome = await run_declared_tool("get_image_capabilities", fake_ctx, {})
+    outcome = await run_declared_tool("get_model_capabilities", fake_ctx, {"media_type": "image"})
     assert outcome.problem is None
-    assert outcome.value["t2i"] == {"provider": "local", "model": "t2i-model", "max_reference_images": None}
-    problem = outcome.value["i2i"]["problem"]
+    assert outcome.value["image"]["t2i"] == {"provider": "local", "model": "t2i-model", "max_reference_images": None}
+    problem = outcome.value["image"]["i2i"]["problem"]
     assert problem["code"] == "model_not_in_provider_catalog"
     assert problem["action"] == GenerationAction.CONFIGURE_PROVIDER
     assert problem["params"] == {"provider": "gemini-aistudio", "model": "retired-image"}
@@ -91,17 +95,17 @@ async def test_get_image_capabilities_reports_model_missing_from_catalog_with_pr
 async def test_get_video_capabilities_happy(fake_ctx: ToolHarness, set_video_request_facts) -> None:
     set_video_request_facts(make_video_request_facts(provider_id="fake", model_id="fake-video"))
     use_fake_caps(fake_ctx, provider_id="fake", supported_durations=[4, 6, 8])
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is None
     assert out.value is not None
-    assert out.value["provider_id"] == "fake"
+    assert out.value["video"]["provider_id"] == "fake"
 
 
 async def test_get_video_capabilities_resolves_by_project(fake_ctx: ToolHarness, video_request_facts) -> None:
     """能力按项目生成模式解析：工具不收集号，集号入参作为多余参数被拒、不触发解析。"""
     resolver = use_fake_caps(fake_ctx, provider_id="fake", supported_durations=[4, 6, 8])
-    assert (await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})).problem is None
-    rejected = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {"episode_id": 3})
+    assert (await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})).problem is None
+    rejected = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"episode_id": 3})
     assert rejected.problem is not None
     assert rejected.problem.code == "invalid_request"
     assert resolver.generation_type_calls == ["i2v"]
@@ -127,9 +131,9 @@ async def test_get_video_capabilities_annotates_reference_unit_tiers(
         supported_durations=[4, 6, 8],
         generation_mode="reference_video",
     )
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is None, out
-    payload = _as_json(out.value)
+    payload = _as_json(out.value)["video"]
     assert payload["reference_unit_durations"] == {
         "with_references": [8],
         "with_references_endpoint_fixed": False,
@@ -171,8 +175,8 @@ async def test_get_video_capabilities_reports_both_successful_buckets(
         generation_mode="reference_video",
     )
 
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
-    payload = _as_json(out.value)
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
+    payload = _as_json(out.value)["video"]
 
     assert payload["reference_unit_durations"] == {
         "with_references": [8],
@@ -203,9 +207,9 @@ async def test_get_video_capabilities_reports_endpoint_fixed_per_bucket(
         }
     )
     fake_ctx.config_resolver = ConfigResolver(db_factory)
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is None, out
-    payload = _as_json(out.value)
+    payload = _as_json(out.value)["video"]
     tiers = payload["reference_unit_durations"]
     assert tiers["with_references_endpoint_fixed"] is (fixed_bucket == "r2v")
     assert tiers["without_references_endpoint_fixed"] is (fixed_bucket == "i2v")
@@ -231,8 +235,8 @@ async def test_get_video_capabilities_skips_tiers_off_episode_reference_path(
         generation_mode=generation_mode,
         content_mode=content_mode,
     )
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
-    payload = _as_json(out.value)
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
+    payload = _as_json(out.value)["video"]
     assert "reference_unit_durations" not in payload
 
 
@@ -246,9 +250,9 @@ async def test_get_video_capabilities_shares_rest_resolution_entry(
         )
     )
     resolver = use_fake_caps(fake_ctx, provider_id="kling", model="kling-v3-omni", supported_durations=[5])
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is None, out
-    assert _as_json(out.value)["model"] == "kling-v3-omni"
+    assert _as_json(out.value)["video"]["model"] == "kling-v3-omni"
     assert resolver.project_payloads == [fake_ctx.pm.project_payload]
 
 
@@ -264,9 +268,9 @@ async def test_get_video_capabilities_duration_constraints_come_from_request_fac
     use_fake_caps(
         fake_ctx, provider_id="gemini-aistudio", model="veo-3.1-generate-preview", supported_durations=[4, 6, 8]
     )
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is None, out
-    payload = _as_json(out.value)
+    payload = _as_json(out.value)["video"]
     assert payload["duration_constraints"] == {
         "resolution": "1080p",
         "uses_reference_images": False,
@@ -287,8 +291,7 @@ async def test_get_video_capabilities_reports_request_facts_failure(
     use_fake_caps(
         fake_ctx, provider_id="gemini-aistudio", model="veo-3.1-generate-preview", supported_durations=[4, 6, 8]
     )
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
-    assert out.problem is not None
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is not None
     problem = out.problem.model_dump()
     assert problem["code"] == "video_supported_durations_incompatible"
@@ -299,7 +302,7 @@ async def test_get_video_capabilities_reports_request_facts_failure(
 
 async def test_get_video_capabilities_error(fake_ctx: ToolHarness) -> None:
     use_fake_caps(fake_ctx, error=FileNotFoundError("missing project.json"))
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is not None
 
 
@@ -1510,10 +1513,10 @@ async def test_get_video_capabilities_annotates_each_formal_unit(
     )
     fake_ctx.pm.mirror_to_disk()
 
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
 
     assert out.problem is None, out
-    units = _as_json(out.value)["reference_unit_durations"]["units"]
+    units = _as_json(out.value)["video"]["reference_unit_durations"]["units"]
     assert set(units) == {"E1U1", "E1U2"}
     assert (units["E1U1"]["declared_capability"], units["E1U1"]["hydrated_capability"]) == ("r2v", "i2v")
     assert units["E1U1"]["unavailable_references"] == [{"type": "character", "name": "张三"}]
@@ -1568,6 +1571,25 @@ async def test_generate_script_plan_truncation_offers_the_way_out(
     assert "my-llm" in problem.detail
 
 
+@pytest.mark.parametrize("prepare", [nr_source, rv_source, _drama_source], ids=["narration", "reference", "drama"])
+async def test_script_plan_unsupported_reasoning_guides_reconfiguration(
+    fake_ctx: ToolHarness, monkeypatch, video_request_facts, prepare
+) -> None:
+    prepare(fake_ctx)
+    exc = UnsupportedReasoningEffortError(effort="high", endpoint="openai-chat", supported=("low",))
+
+    async def reject_model(*args, **kwargs):
+        raise exc
+
+    use_text_generator(monkeypatch, reject_model)
+    problem = problem_of(await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1}))
+    assert (problem.code, problem.action, problem.params) == (
+        exc.code,
+        GenerationAction.CONFIGURE_DEFAULT_MODEL,
+        exc.params,
+    )
+
+
 async def test_generate_episode_script_truncation_offers_the_way_out(fake_ctx: ToolHarness, monkeypatch) -> None:
 
     project_path = fake_ctx.project_path
@@ -1605,9 +1627,9 @@ async def test_agent_capability_query_returns_both_end_frame_tiers(fake_ctx, db_
     )
     fake_ctx.pm.project_payload["video_provider_i2v"] = "gemini-vertex/veo-3.1-generate-001"
     fake_ctx.config_resolver = ConfigResolver(db_factory)
-    outcome = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    outcome = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert outcome.problem is None, outcome.problem
-    payload = _as_json(outcome.value)
+    payload = _as_json(outcome.value)["video"]
     assert payload["end_frame_unit_durations"] == {
         "without_end_frame": [4, 6, 8],
         "with_end_frame": [4, 6],

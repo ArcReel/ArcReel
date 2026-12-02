@@ -80,7 +80,10 @@ def _billed_assistant_frame(message_id: str) -> dict[str, Any]:
 
 
 @pytest.fixture
-async def manager(tmp_path, file_db_factory):
+async def manager(tmp_path, file_db_factory, monkeypatch):
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     return SessionManager(
         project_root=tmp_path,
         meta_store=SessionMetaStore(session_factory=file_db_factory),

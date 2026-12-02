@@ -23,7 +23,10 @@ NEXT_IMAGE = "doubao-seedream-4-5-251128"
 
 
 @pytest.fixture
-def recommendation_client(db_factory) -> Iterator[TestClient]:
+def recommendation_client(db_factory, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, db_factory)
     app = FastAPI()
     override_auth(app)
     register_error_handlers(app)

@@ -22,6 +22,8 @@ from server.services.tasks.video_caps import reference_request_facts_lookup
 from tests.factories import activate_reference_project, make_video_request_facts
 from tests.fakes import use_active_tasks_lookup, use_reference_projection
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _stub_state(
     monkeypatch: pytest.MonkeyPatch,

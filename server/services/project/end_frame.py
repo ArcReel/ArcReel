@@ -29,7 +29,7 @@ from lib.material.project_media import (
 )
 from lib.material.work_files import local_work_files
 from lib.project.media_trash import trash_end_frame
-from lib.project.project_change_hints import project_change_source
+from lib.project.project_change_hints import ProjectChangeSource, project_change_source
 from lib.project.project_manager import ProjectManager, get_project_manager, is_reference_video_project
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE, resource_relative_path
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
@@ -48,7 +48,13 @@ class EndFrameError(Exception):
         self.params = params
 
 
-def _locate_shot(project_name: str, script_file: str, shot_id: str) -> Path:
+def _locate_shot(
+    project_name: str,
+    script_file: str,
+    shot_id: str,
+    *,
+    projects: ProjectManager | None = None,
+) -> Path:
     """校验该分镜可设尾帧，返回项目绝对路径；不可设时抛领域错误。
 
     参考生视频路径无首尾帧概念，一律拒绝。该判定按 project.json 的生成模式
@@ -56,7 +62,7 @@ def _locate_shot(project_name: str, script_file: str, shot_id: str) -> Path:
     剧本骨架不携带该戳（见 ``script_generator``），只看剧本会放过「ad + 参考生视频」组合，让用户
     设下一个生成时永不被消费的尾帧。各创作类型共用这一口径。
     """
-    manager = get_project_manager()
+    manager = projects or get_project_manager()
     try:
         project_path = manager.get_project_path(project_name)
     except FileNotFoundError as exc:
@@ -107,12 +113,15 @@ def _write_snapshot_and_field(
     shot_id: str,
     png_bytes: bytes,
     relative: str,
+    *,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
 ) -> bool:
     """在剧本锁与项目锁临界区内完成「写字段 + 正式提交尾帧媒体」，与清除操作互斥。
 
     返回本次覆盖是否替换了原有的远端尾帧定位（供调用方在正式提交结算后回收零引用旧对象）。
     """
-    manager = get_project_manager()
+    manager = projects or get_project_manager()
     project_path = manager.get_project_path(project_name)
     replaced_remote = False
 
@@ -128,20 +137,28 @@ def _write_snapshot_and_field(
 
     ensure_project_media_store(project_path)
     with (
-        project_change_source("webui"),
+        project_change_source(change_source),
         manager.locked_script(project_name, script_file, prepare_on_commit=prepare_commit) as script,
     ):
         _set_field(script, shot_id, relative)
     return replaced_remote
 
 
-def _clear_snapshot_and_field(project_name: str, script_file: str, shot_id: str, target: Path) -> bool:
+def _clear_snapshot_and_field(
+    project_name: str,
+    script_file: str,
+    shot_id: str,
+    target: Path,
+    *,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
+) -> bool:
     """在剧本锁临界区内完成「置空字段 + 把尾帧移进项目回收站」，与设置操作互斥。
 
     同时核对磁盘文件与 ``media_locator``：即便远端尾帧的本地工作缓存已清理，清除时仍正常移入
     项目回收站并携带远端定位元数据。返回本次是否移除了远端尾帧定位。
     """
-    manager = get_project_manager()
+    manager = projects or get_project_manager()
     project_path = manager.get_project_path(project_name)
     relative = resource_relative_path(END_FRAME_RESOURCE_TYPE, shot_id)
     had_remote = False
@@ -159,7 +176,7 @@ def _clear_snapshot_and_field(project_name: str, script_file: str, shot_id: str,
         return record
 
     with (
-        project_change_source("webui"),
+        project_change_source(change_source),
         manager.locked_script(project_name, script_file, prepare_on_commit=prepare_trash) as script,
     ):
         _set_field(script, shot_id, None)
@@ -200,6 +217,8 @@ async def _apply_snapshot(
     script_file: str,
     shot_id: str,
     content: bytes,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
 ) -> str:
     """两条设置通道的共同落点：归一为 PNG → 写固定路径 → 写回字段，返回相对路径。
 
@@ -214,7 +233,15 @@ async def _apply_snapshot(
 
     async with formal_commit(project_name):
         replaced_remote = await run_sync_transaction(
-            _write_snapshot_and_field, project_name, script_file, shot_id, png_bytes, relative
+            lambda: _write_snapshot_and_field(
+                project_name,
+                script_file,
+                shot_id,
+                png_bytes,
+                relative,
+                projects=projects,
+                change_source=change_source,
+            )
         )
     if replaced_remote:
         try:
@@ -230,15 +257,21 @@ async def set_end_frame_from_bytes(
     script_file: str,
     shot_id: str,
     content: bytes,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
 ) -> str:
     """上传通道：把上传的图片字节落成该分镜的尾帧快照。"""
-    project_path = await run_sync_transaction(_locate_shot, project_name, script_file, shot_id)
+    project_path = await run_sync_transaction(
+        lambda: _locate_shot(project_name, script_file, shot_id, projects=projects)
+    )
     return await _apply_snapshot(
         project_path=project_path,
         project_name=project_name,
         script_file=script_file,
         shot_id=shot_id,
         content=content,
+        projects=projects,
+        change_source=change_source,
     )
 
 
@@ -248,13 +281,17 @@ async def set_end_frame_from_project_image(
     script_file: str,
     shot_id: str,
     source_path: str,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
 ) -> str:
     """项目内选图通道：读源图字节后走与上传完全相同的归一 + 正式提交落点。
 
     源图是缓存已清理的远端内容版本或无版本图片时，读取前先从对象存储取回并校验摘要；
     新尾帧按实例「新增图片保存位置」经正式提交保存到本地或对象存储。
     """
-    project_path = await run_sync_transaction(_locate_shot, project_name, script_file, shot_id)
+    project_path = await run_sync_transaction(
+        lambda: _locate_shot(project_name, script_file, shot_id, projects=projects)
+    )
     async with local_work_files(project_path, [source_path.strip().replace("\\", "/")]):
         content = await asyncio.to_thread(read_project_image, project_path, source_path)
     return await _apply_snapshot(
@@ -263,14 +300,34 @@ async def set_end_frame_from_project_image(
         script_file=script_file,
         shot_id=shot_id,
         content=content,
+        projects=projects,
+        change_source=change_source,
     )
 
 
-async def clear_end_frame(*, project_name: str, script_file: str, shot_id: str) -> None:
+async def clear_end_frame(
+    *,
+    project_name: str,
+    script_file: str,
+    shot_id: str,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
+) -> None:
     """清除分镜尾帧：在同一剧本锁临界区内把字段置空并把快照文件与定位移进项目回收站，与设置操作互斥。"""
-    project_path = await run_sync_transaction(_locate_shot, project_name, script_file, shot_id)
+    project_path = await run_sync_transaction(
+        lambda: _locate_shot(project_name, script_file, shot_id, projects=projects)
+    )
     target, _ = _snapshot_target(project_path, shot_id)
-    had_remote = await run_sync_transaction(_clear_snapshot_and_field, project_name, script_file, shot_id, target)
+    had_remote = await run_sync_transaction(
+        lambda: _clear_snapshot_and_field(
+            project_name,
+            script_file,
+            shot_id,
+            target,
+            projects=projects,
+            change_source=change_source,
+        )
+    )
     if had_remote:
         try:
             await reconcile_project_references(project_name, project_path)

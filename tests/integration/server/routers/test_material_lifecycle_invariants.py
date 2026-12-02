@@ -31,7 +31,7 @@ from lib.material.global_library import library_holder
 from lib.project import project_trash
 from lib.project.project_manager import ProjectManager
 from server.routers import assets
-from tests.fakes import bind_session_factory, use_assets_router_sessions, use_object_storage_sdk
+from tests.fakes import bind_session_factory, use_object_storage_sdk
 from tests.integration.server.routers.test_remote_material_storage import BUCKET, MemoryBucket, _remote
 from tests.invariant_profiles import is_nightly_profile, state_machine_settings
 
@@ -72,8 +72,10 @@ class MaterialLifecycle(RuleBasedStateMachine):
             self.bucket = MemoryBucket()
             use_object_storage_sdk(patch, lambda config: self.bucket)
             bind_session_factory(patch, self.sessions)
-            use_assets_router_sessions(
-                patch, async_sessionmaker(self.sessions.kw["bind"], class_=FailAssetRefresh, expire_on_commit=False)
+            patch.setattr(
+                assets,
+                "async_session_factory",
+                async_sessionmaker(self.sessions.kw["bind"], class_=FailAssetRefresh, expire_on_commit=False),
             )
             pm = ProjectManager(directory / "projects")
             patch.setattr(assets, "get_project_manager", lambda: pm)

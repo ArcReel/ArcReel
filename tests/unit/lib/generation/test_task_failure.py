@@ -5,6 +5,7 @@ import json
 import pytest
 from sqlalchemy.exc import StatementError
 
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.generation.task_failure import FAILURE_CODE_KEYS, bound_reason, encode_failure, parse_failure, render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import MESSAGES
@@ -38,6 +39,16 @@ class TestEncodeFailure:
             rendered = render_failure(encoded, translate, make_display_names("en"))
             assert rendered
             assert not rendered.startswith("["), f"{code} rendered to raw code: {rendered}"
+
+    @pytest.mark.parametrize("locale", ["en", "zh", "vi", "ru"])
+    @pytest.mark.parametrize("supported", [(), ("low", "medium")])
+    def test_unsupported_reasoning_effort_round_trip(self, locale, supported):
+        exc = UnsupportedReasoningEffortError(effort="high", endpoint="openai-chat", supported=supported)
+        encoded = encode_task_failure_message(exc)
+        assert parse_failure(encoded) == (exc.code, exc.params)
+        assert render_failure(encoded, _translator(locale), make_display_names(locale)) == translate_message(
+            exc.code, locale=locale, **exc.params
+        )
 
     def test_parse_known_code_preserves_params(self):
         encoded = encode_failure("provider_unsupported_media", provider_id="grok", media_type="image")

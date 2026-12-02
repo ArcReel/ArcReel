@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -20,10 +21,9 @@ _FK_NAME = "fk_task_events_task_id"
 _BELOW_FK_MIGRATION = "ecbb53758daa"
 
 
-def test_downgrade_rebuilds_task_events_with_named_fk(alembic_cfg: tuple[Config, Path]):
+def test_downgrade_rebuilds_task_events_with_named_fk(alembic_at: Callable[[str], tuple[Config, Path]]):
     """降级重建的 task_events 带具名 FK，且能继续下行跨过按名 drop 约束的迁移。"""
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, "head")
+    cfg, db_path = alembic_at("head")
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

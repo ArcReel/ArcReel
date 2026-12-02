@@ -10,6 +10,7 @@ import ast
 import asyncio
 import functools
 import importlib
+import inspect
 import itertools
 import json
 import os
@@ -428,17 +429,23 @@ class FakeSDKClient:
         interrupt_frame: dict[str, Any] | None = None,
         control_responses: Mapping[str, _ControlResponse] | None = None,
         connect_error: Exception | None = None,
+        set_model_error: Exception | None = None,
+        context_usage: dict[str, Any] | Exception | Callable[[], dict[str, Any] | None] | None = None,
     ):
         self._initial_frames = list(frames) if frames else []
         self._interrupt_frame = interrupt_frame
         self._control_responses: dict[str, _ControlResponse] = dict(control_responses or {})
         self._connect_error = connect_error
+        self._set_model_error = set_model_error
+        self._context_usage = context_usage
         self._frames: asyncio.Queue[Any] = asyncio.Queue()
         self._query = _FakeQuery(self)
         self.method_tasks: dict[str, list[asyncio.Task]] = {}
         self.sent_queries: list = []
         self.sent_messages: list[dict[str, Any]] = []
         self.control_requests: list[dict[str, Any]] = []
+        self.set_model_calls: list[str | None] = []
+        self.context_usage_calls: int = 0
         self.interrupted = False
         self.disconnected = False
         self._stream_closed = False
@@ -474,6 +481,25 @@ class FakeSDKClient:
         self.interrupted = True
         if self._interrupt_frame is not None:
             await self._frames.put(self._interrupt_frame)
+
+    async def set_model(self, model: str | None = None) -> None:
+        self._record("set_model")
+        self.set_model_calls.append(model)
+        if self._set_model_error is not None:
+            raise self._set_model_error
+
+    async def get_context_usage(self) -> dict[str, Any] | None:
+        self._record("get_context_usage")
+        self.context_usage_calls += 1
+        source = self._context_usage
+        if isinstance(source, Exception):
+            raise source
+        if callable(source):
+            result = source()
+            if inspect.isawaitable(result):
+                return await result
+            return result
+        return source
 
     def push_frame(self, frame: ScriptedFrame) -> None:
         """测试辅助：运行中让 CLI 发出一条原始帧。"""
@@ -1042,18 +1068,6 @@ async def refuse_resume_execution(task: dict[str, Any], *, job_id: str) -> dict[
     raise AssertionError(f"unexpected resume execution: {task.get('task_id')}")
 
 
-def bind_safe_session_factory(monkeypatch, factory) -> None:
-    """把生成 worker 自开 session 用的 ``safe_session_factory`` 指向给定的 session 工厂。
-
-    worker 的 ``_requeue_single_task`` 与 ``CapacityTable.from_db`` 经模块级导入的这个名字绕开注入的
-    队列自己开 session，派发时读全局轮询超时的 ``lib.config.service.read_video_poll_timeout_seconds``
-    则在函数内晚导入 ``lib.db`` 上的全局名字，两处一起换。工厂由调用方给，可以是真库的
-    ``async_sessionmaker``，也可以是只出一个假 session 的上下文管理器。
-    """
-    monkeypatch.setattr("lib.db.safe_session_factory", factory)
-    monkeypatch.setattr("lib.generation.generation_worker.safe_session_factory", factory)
-
-
 class HangingProcess:
     """永不自行退出的子进程替身（asyncio Process 形状）；可配置是否响应 terminate。"""
 
@@ -1202,42 +1216,36 @@ def use_text_generator(monkeypatch, create: Callable[..., Any]) -> None:
     monkeypatch.setattr("lib.backends.text_generator.TextGenerator.create", create)
 
 
-def use_text_backend_sessions(monkeypatch, factory) -> None:
-    """文本运行时经 *factory* 解析真实模型配置，不替换模型解析器。"""
-    monkeypatch.setattr("lib.db.async_session_factory", factory)
+class _MonkeypatchFinalizer:
+    """Run *callback* in LIFO order when ``pytest.MonkeyPatch.undo()`` tears down."""
+
+    def __init__(self, callback: Callable[[], None]) -> None:
+        self._callback = callback
+        self._armed = False
+
+    @property
+    def armed(self) -> bool:
+        return self._armed
+
+    @armed.setter
+    def armed(self, value: bool) -> None:
+        if self._armed and not value:
+            self._callback()
+        self._armed = value
 
 
-def bind_session_factory(monkeypatch, factory) -> None:
-    """把 ``lib.db.async_session_factory`` 指向给定的 session 工厂（通常是 conftest 的 ``db_factory``）。
+def bind_session_factory(monkeypatch: pytest.MonkeyPatch, factory: Any, *, engine: Any = None) -> None:
+    """把运行期数据库单点绑定到 *factory*（及可选 *engine*），测试结束时自动还原。
 
-    只对在函数内晚导入 ``from lib.db import async_session_factory`` 的生产代码生效；模块顶部绑定了
-    这个名字的模块要另外替换。
+    经 ``lib.db.engine.set_runtime_database`` 切换模块级运行期绑定，所有顶层导入与晚导入的
+    ``async_session_factory`` / ``safe_session_factory`` / ``get_async_session``
+    （含裸线程池提交与同步包装器）统一指向该测试库。
     """
-    monkeypatch.setattr("lib.db.async_session_factory", factory)
+    from lib.db.engine import RuntimeDatabaseBinding, set_runtime_database
 
-
-def use_projects_session_factory(monkeypatch, factory) -> None:
-    """项目路由开数据库会话改用 *factory*。
-
-    ``server.routers.projects`` 在模块顶部绑定了 ``async_session_factory``（归档导入的收尾与正式提交、配置解析都经它），
-    :func:`bind_session_factory` 替换不到。
-    """
-    monkeypatch.setattr("server.routers.projects.async_session_factory", factory)
-
-
-def use_assets_router_sessions(monkeypatch, factory) -> None:
-    """全局资产库路由经 *factory* 开数据库会话：它在模块顶部绑定了 ``async_session_factory``。"""
-    monkeypatch.setattr("server.routers.assets.async_session_factory", factory)
-
-
-def use_system_config_router_sessions(monkeypatch, factory) -> None:
-    """系统配置路由经 *factory* 开数据库会话：它在模块顶部绑定了 ``async_session_factory``。"""
-    monkeypatch.setattr("server.routers.system_config.async_session_factory", factory)
-
-
-def use_generation_worker_sessions(monkeypatch, factory) -> None:
-    """生成 worker 经 *factory* 开数据库会话：它在模块顶部绑定了 ``async_session_factory``。"""
-    monkeypatch.setattr("lib.generation.generation_worker.async_session_factory", factory)
+    previous = set_runtime_database(RuntimeDatabaseBinding(engine=engine, session_factory=factory))
+    finalizer = _MonkeypatchFinalizer(lambda: set_runtime_database(previous))
+    monkeypatch.setattr(finalizer, "armed", True)
 
 
 def use_object_storage_sdk(monkeypatch, factory: Callable[..., Any]) -> None:

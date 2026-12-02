@@ -40,6 +40,8 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import add_typed_video_version
 from tests.fakes import use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _MINIMAL_PROJECT = {
     "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
     "title": "Demo",

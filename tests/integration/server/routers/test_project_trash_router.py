@@ -25,6 +25,8 @@ from server.routers import project_trash as trash_router
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import use_project_manager
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 FILES = "/api/v1/projects/demo/file-view"
 TRASH = "/api/v1/projects/demo/trash"
 

@@ -27,13 +27,12 @@ def _inspect_schema(db_path: Path) -> tuple[set[str], set[str]]:
 
 
 def test_external_image_lease_migration_upgrade_and_downgrade(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_external_image_leases.py")
 
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     tables, _ = _inspect_schema(db_path)
     assert "external_image_lease" not in tables
 

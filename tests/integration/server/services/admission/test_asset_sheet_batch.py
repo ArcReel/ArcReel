@@ -23,6 +23,7 @@ from server.services.admission.asset_sheet_batch import (
     load_asset_sheet_batch_plan,
     submit_asset_sheet_batch,
 )
+from tests.fakes import bind_session_factory
 
 PROJECT = "demo"
 
@@ -36,7 +37,10 @@ def sheet_projects(tmp_path: Path) -> ProjectManager:
 
 
 @pytest.fixture
-async def sheet_queue(session_factory, sheet_projects: ProjectManager) -> GenerationQueue:
+async def sheet_queue(
+    session_factory, sheet_projects: ProjectManager, monkeypatch: pytest.MonkeyPatch
+) -> GenerationQueue:
+    bind_session_factory(monkeypatch, session_factory)
     generation_queue = GenerationQueue(session_factory=session_factory, project_manager=sheet_projects)
     await generation_queue.acquire_or_renew_worker_lease(name="default", owner_id="worker-a", ttl_seconds=60)
     return generation_queue
@@ -190,8 +194,9 @@ async def test_a_failed_owner_leaves_its_derivative_unsubmitted(
 
 
 async def test_an_owner_that_cannot_enqueue_reports_its_derivative_as_dependency_failed(
-    sheet_projects: ProjectManager, session_factory
+    sheet_projects: ProjectManager, session_factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    bind_session_factory(monkeypatch, session_factory)
     sheet_projects.add_character(PROJECT, "Alice", "勇敢的少女")
     _add_derivative(sheet_projects, "Alice", "战损", "衣服破损")
     queue = GenerationQueue(session_factory=session_factory, project_manager=sheet_projects)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
@@ -18,6 +19,8 @@ from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import project_migration
 from tests.fakes import use_project_manager
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 def _client(monkeypatch, pm: ProjectManager) -> TestClient:

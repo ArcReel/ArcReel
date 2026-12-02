@@ -178,3 +178,50 @@ async def test_connection_deadline_recovers_on_retry(replay, channel):
     assert attempts == 2
     assert rpc.call_count == 1
     assert result.text == "ok"
+
+
+@pytest.mark.parametrize(
+    ("effort", "expected_proto"),
+    [
+        (None, None),
+        ("off", chat_pb2.EFFORT_NONE),
+        ("low", chat_pb2.EFFORT_LOW),
+        ("medium", chat_pb2.EFFORT_MEDIUM),
+        ("high", chat_pb2.EFFORT_HIGH),
+        ("xhigh", chat_pb2.EFFORT_XHIGH),
+    ],
+)
+async def test_reasoning_effort_wire_encoding(replay, effort, expected_proto):
+    backend, rpc = replay([_frame("ok", finish="REASON_STOP", usage=_USAGE)])
+    result = await backend.generate(TextGenerationRequest(prompt="hi", reasoning_effort=effort))
+    assert result.text == "ok"
+    req = rpc.call_args.args[0]
+    if expected_proto is None:
+        assert not req.HasField("reasoning_effort")
+    else:
+        assert req.HasField("reasoning_effort")
+        assert req.reasoning_effort == expected_proto
+
+
+async def test_grok_rejects_max_effort_locally_without_rpc(replay):
+    from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
+
+    backend, rpc = replay([_frame("ok", finish="REASON_STOP")])
+    with pytest.raises(UnsupportedReasoningEffortError):
+        await backend.generate(TextGenerationRequest(prompt="hi", reasoning_effort="max"))
+    rpc.assert_not_called()
+
+
+async def test_grok_rejected_reasoning_effort_with_schema_does_not_fall_back(replay):
+    invalid = grpc.aio.AioRpcError(
+        grpc.StatusCode.INVALID_ARGUMENT,
+        grpc.aio.Metadata(),
+        grpc.aio.Metadata(),
+        "reasoning_effort is not supported for this model",
+    )
+    backend, rpc = replay([invalid])
+    with pytest.raises(grpc.aio.AioRpcError):
+        await backend.generate(
+            TextGenerationRequest(prompt="hi", response_schema={"type": "object"}, reasoning_effort="high")
+        )
+    assert rpc.call_count == 1

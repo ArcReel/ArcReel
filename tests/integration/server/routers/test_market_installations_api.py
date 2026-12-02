@@ -21,6 +21,7 @@ from lib.market.installations import definition_digest
 from server.error_handlers import register_error_handlers
 from server.routers import custom_endpoints, market, system_config
 from tests.factories import custom_endpoint_definition
+from tests.fakes import bind_session_factory
 
 BASE = "/market/sources/1/entries/example"
 URL = "https://example.com/endpoints/example/definition.json"
@@ -35,7 +36,10 @@ def _install_body(definition: dict[str, Any], overwrite_endpoint_id: int | None 
 
 
 @pytest.fixture
-async def install_client(session_factory: async_sessionmaker[AsyncSession]) -> AsyncIterator[httpx.AsyncClient]:
+async def install_client(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[httpx.AsyncClient]:
+    bind_session_factory(monkeypatch, session_factory)
     definition = custom_endpoint_definition()
     async with session_factory() as session:
         for source_id in (1, 2):
