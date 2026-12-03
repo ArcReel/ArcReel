@@ -7,7 +7,7 @@ description: PR AI review 收敛。用户或 team-lead 要求启动或继续审�
 
 以可合并的代码质量为目标。完成意味着每条发现都有处置，而不是所有 bot 都停止提建议。
 
-委派方指发起循环的用户或 team-lead。进入前确认已有非 draft PR，checkout 对应其最新 HEAD，并理解 PR 的验收边界；创建 PR、转为 ready 和合并由委派方或上层流程负责。修复怎样进入分支也由委派方约定：追加 commit，或并入已有 commit 后 `git push --force-with-lease`。没有约定时追加 commit。
+委派方指发起循环的用户或 team-lead；同时收敛多个 PR 时，按 PR 逐个委派独立子代理执行本流程。进入前确认已有非 draft PR，checkout 对应其最新 HEAD，并理解 PR 的验收边界；创建 PR、转为 ready 和合并由委派方或上层流程负责。修复怎样进入分支也由委派方约定：追加 commit，或并入已有 commit 后 `git push --force-with-lease`。没有约定时追加 commit。
 
 ## 工程判断
 

@@ -587,32 +587,10 @@ jobs:
           tags: arcreel-ci:verify
           cache-from: type=gha
 
-      - name: Allow unprivileged user namespaces on runner host
-        # Ubuntu 24.04 默认 kernel.apparmor_restrict_unprivileged_userns=1 全局
-        # 禁用非特权 userns，容器内 bwrap 起不来且 apparmor:unconfined 绕不过，
-        # 只能在宿主（runner VM）侧放开
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
-      - name: Smoke test container health
-        run: |
-          docker run -d --name arcreel-ci \
-            --security-opt seccomp=unconfined \
-            --security-opt apparmor=unconfined \
-            --cap-add NET_ADMIN \
-            -e AUTH_USERNAME=ci \
-            -e AUTH_PASSWORD=ci-password \
-            -e AUTH_TOKEN_SECRET=ci-token-secret \
-            -p 1241:1241 arcreel-ci:verify
-          for _ in $(seq 1 30); do
-            if curl -fsS http://localhost:1241/health >/dev/null 2>&1; then
-              echo "health check passed"
-              exit 0
-            fi
-            sleep 3
-          done
-          echo "container failed to become healthy"
-          docker logs arcreel-ci
-          exit 1
+      - name: Smoke test container offline
+        uses: ./.github/actions/docker-smoke
+        with:
+          image: arcreel-ci:verify
 
       - name: Trivy vulnerability scan (report only)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
