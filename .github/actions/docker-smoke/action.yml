@@ -1,0 +1,116 @@
+name: docker-smoke
+description: >-
+  离线启动已构建的容器镜像，验证健康检查、登录以及新建并回读项目的核心写盘链路，
+  确保交付镜像不依赖运行期联网且能在挂载目录正常落盘。
+
+inputs:
+  image:
+    description: 本地 Docker daemon 中已加载的待测镜像引用
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Allow unprivileged user namespaces on runner host
+      shell: bash
+      run: |
+        if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] \
+          && [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" == "1" ]]; then
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
+
+    - name: Smoke test container offline
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        set -euo pipefail
+
+        DATA_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/arcreel-docker-smoke.XXXXXX")"
+        CONTAINER="arcreel-smoke-${GITHUB_RUN_ID:-local}-$$"
+
+        cleanup() {
+          local status=$?
+          if [[ "$status" -ne 0 ]]; then
+            echo "docker smoke failed; container logs:" >&2
+            docker logs "$CONTAINER" >&2 || true
+          fi
+          docker exec "$CONTAINER" sh -c 'rm -rf /app/projects/* /app/projects/.[!.]* /app/projects/..?*' >/dev/null 2>&1 || true
+          docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+          rm -rf "$DATA_DIR" 2>/dev/null || sudo -n rm -rf "$DATA_DIR" 2>/dev/null || true
+          exit "$status"
+        }
+        trap cleanup EXIT
+
+        docker run -d --name "$CONTAINER" \
+          --network none \
+          --security-opt seccomp=unconfined \
+          --security-opt apparmor=unconfined \
+          --cap-add NET_ADMIN \
+          -v "$DATA_DIR:/app/projects" \
+          -e AUTH_USERNAME=ci \
+          -e AUTH_PASSWORD=ci-password \
+          -e AUTH_TOKEN_SECRET=ci-token-secret-0123456789abcdef \
+          "$IMAGE" >/dev/null
+
+        ready=0
+        for _ in $(seq 1 30); do
+          if docker exec "$CONTAINER" curl -fsS --max-time 5 http://127.0.0.1:1241/health >/dev/null 2>&1; then
+            ready=1
+            break
+          fi
+          if [[ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" != "true" ]]; then
+            echo "container exited before becoming healthy" >&2
+            exit 1
+          fi
+          sleep 2
+        done
+        if [[ "$ready" -ne 1 ]]; then
+          echo "container failed to become healthy" >&2
+          exit 1
+        fi
+        echo "health check passed (offline)"
+
+        PROJECT_NAME="$(docker exec -i "$CONTAINER" python - <<'PY'
+        import json
+        import os
+        import urllib.parse
+        import urllib.request
+
+        base = "http://127.0.0.1:1241/api/v1"
+
+        token_req = urllib.request.Request(
+            f"{base}/auth/token",
+            data=urllib.parse.urlencode(
+                {"username": os.environ["AUTH_USERNAME"], "password": os.environ["AUTH_PASSWORD"]}
+            ).encode(),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        with urllib.request.urlopen(token_req, timeout=15) as resp:
+            token = json.loads(resp.read())["access_token"]
+
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        create_req = urllib.request.Request(
+            f"{base}/projects",
+            data=json.dumps({"title": "Docker Smoke", "generation_mode": "storyboard"}).encode(),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(create_req, timeout=15) as resp:
+            created = json.loads(resp.read())
+        assert created.get("success") is True, created
+        name = created["name"]
+
+        read_req = urllib.request.Request(f"{base}/projects/{urllib.parse.quote(name)}", headers=headers)
+        with urllib.request.urlopen(read_req, timeout=15) as resp:
+            detail = json.loads(resp.read())
+        assert detail["project"]["title"] == "Docker Smoke", detail
+        print(name)
+        PY
+        )"
+
+        test -n "$PROJECT_NAME"
+        test -f "$DATA_DIR/projects/$PROJECT_NAME/project.json"
+        test -f "$DATA_DIR/projects/$PROJECT_NAME/versions/history.sqlite3"
+        echo "project write/read smoke passed: $PROJECT_NAME"
