@@ -165,11 +165,16 @@ async def test_rejected_text_format_falls_back_to_prompt_injection(error):
     assert json.loads(result.text) == {"title": "雪夜", "episode_count": 3}
 
 
-async def test_non_schema_rejection_propagates_even_when_message_mentions_schema():
+@pytest.mark.parametrize(
+    "error",
+    [
+        {"param": "input", "message": "Invalid input with json_schema"},
+        {"code": "invalid_request_error", "message": "Invalid request"},
+    ],
+)
+async def test_non_schema_rejection_propagates(error):
     with capture_http() as router:
-        route = router.post(_RESPONSES_URL).respond(
-            400, json={"error": {"param": "input", "message": "Invalid input with json_schema"}}
-        )
+        route = router.post(_RESPONSES_URL).respond(400, json={"error": error})
         with pytest.raises(BadRequestError):
             await _backend().generate(TextGenerationRequest(prompt="概括", response_schema=_Overview))
     assert route.call_count == 1
@@ -284,3 +289,72 @@ async def test_unsuccessful_generation_never_enters_schema_fallback(status, deta
     assert route.call_count == 1
     assert len(billed) == 1
     assert billed[0].input_tokens == 10
+
+
+@pytest.mark.parametrize(
+    ("effort", "expected_reasoning"),
+    [
+        (None, None),
+        ("off", {"effort": "none"}),
+        ("low", {"effort": "low"}),
+        ("xhigh", {"effort": "xhigh"}),
+        ("max", {"effort": "max"}),
+    ],
+)
+async def test_reasoning_effort_wire_encoding(effort, expected_reasoning):
+    with capture_http() as router:
+        route = router.post(_RESPONSES_URL).mock(
+            return_value=_sse(
+                {"type": "response.output_text.delta", "delta": "ok"},
+                {"type": "response.completed", "response": {"status": "completed", "output": [], "usage": None}},
+            )
+        )
+        result = await _backend().generate(TextGenerationRequest(prompt="hi", reasoning_effort=effort))
+    assert result.text == "ok"
+    body = request_json(only_request(route))
+    if expected_reasoning is None:
+        assert "reasoning" not in body
+    else:
+        assert body["reasoning"] == expected_reasoning
+
+
+@pytest.mark.parametrize(
+    ("status", "error_body"),
+    [
+        (400, {"error": {"param": "reasoning.effort", "message": "Unsupported reasoning.effort 'max'"}}),
+        (422, {"error": {"message": "Model does not support reasoning effort"}}),
+    ],
+)
+async def test_rejected_reasoning_effort_with_schema_propagates_without_fallback(status, error_body):
+    from openai import APIStatusError
+
+    with capture_http() as router:
+        route = router.post(_RESPONSES_URL).mock(return_value=httpx.Response(status, json=error_body))
+        with pytest.raises(APIStatusError) as exc_info:
+            await _backend().generate(
+                TextGenerationRequest(prompt="hi", response_schema={"type": "object"}, reasoning_effort="max")
+            )
+    assert route.call_count == 1
+    assert exc_info.value.status_code == status
+
+
+async def test_genuine_schema_rejection_with_reasoning_effort_still_falls_back():
+    with capture_http() as router:
+        route = router.post(_RESPONSES_URL).mock(
+            side_effect=[
+                httpx.Response(400, json={"error": {"param": "text.format", "message": "json_schema unsupported"}}),
+                _sse(
+                    {"type": "response.output_text.delta", "delta": '{"ok": true}'},
+                    {"type": "response.completed", "response": {"status": "completed", "output": [], "usage": None}},
+                ),
+            ]
+        )
+        result = await _backend().generate(
+            TextGenerationRequest(prompt="hi", response_schema={"type": "object"}, reasoning_effort="high")
+        )
+    assert result.text == '{"ok": true}'
+    native, fallback = [request_json(c.request) for c in route.calls]
+    assert native["reasoning"] == {"effort": "high"}
+    assert "text" in native
+    assert fallback["reasoning"] == {"effort": "high"}
+    assert "text" not in fallback

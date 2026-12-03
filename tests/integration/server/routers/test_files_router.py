@@ -34,9 +34,9 @@ from server.error_handlers import register_error_handlers
 from server.routers import files
 from tests.factories import wav_bytes
 from tests.fakes import (
+    bind_session_factory,
     fail_project_json_write,
     use_project_manager,
-    use_text_backend_sessions,
     use_text_generator,
     use_upload_claim_registration,
 )
@@ -65,7 +65,9 @@ class _FakeTextBackend:
 
 
 async def _fake_create_backend(*args, **kwargs):
-    return _FakeTextBackend(), SimpleNamespace(provider_id="fake", max_output_tokens=None, is_custom=False)
+    return _FakeTextBackend(), SimpleNamespace(
+        provider_id="fake", max_output_tokens=None, is_custom=False, reasoning_effort=None
+    )
 
 
 def _img_bytes(fmt="JPEG", color=(255, 0, 0)):
@@ -1095,7 +1097,7 @@ class TestFilesRouter:
 
         client, pm = _client(monkeypatch, tmp_path)
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", resolve_and_assemble_text)
-        use_text_backend_sessions(monkeypatch, file_db_factory)
+        bind_session_factory(monkeypatch, file_db_factory)
         project_dir = pm.get_project_path("demo")
         original_image = _img_bytes("PNG", color=(0, 0, 255))
         (project_dir / "style_reference.png").write_bytes(original_image)
@@ -1803,6 +1805,8 @@ import io
 
 from tests.auth_deps import AUTH_DEPENDENCIES
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _upload_source(client, project_name: str, filename: str, content: bytes, on_conflict: str | None = None):
     url = f"/api/v1/projects/{project_name}/upload/source"
@@ -2081,6 +2085,23 @@ class TestFilesUnexpectedErrorsMapTo500:
         assert "AI Studio/Gemini 3.1 Flash Lite" in detail
         assert "vision" in detail
         assert "不支持图像输入" in detail
+
+    def test_upload_style_image_unsupported_reasoning_lists_available_levels(self, tmp_path, monkeypatch):
+        from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
+
+        async def reject_model(*args, **kwargs):
+            raise UnsupportedReasoningEffortError(effort="high", endpoint="openai-chat", supported=("low", "medium"))
+
+        client, _ = _client(monkeypatch, tmp_path)
+        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", reject_model)
+        with client:
+            response = client.post(
+                "/api/v1/projects/demo/style-image",
+                files={"file": ("style.jpg", _img_bytes("JPEG"), "image/jpeg")},
+                headers={"Accept-Language": "zh"},
+            )
+        assert response.status_code == 422
+        assert "不支持推理强度 high。请选择可用档位：low, medium" in response.json()["detail"]
 
     def test_upload_style_image_backend_value_error_maps_to_500_not_leaked(self, tmp_path, monkeypatch):
         """非 vision 校验的后端构造 ValueError（如凭证文件路径缺失 project_id）不得原样透出为 400。"""

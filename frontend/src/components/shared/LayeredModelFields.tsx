@@ -34,6 +34,8 @@ export interface LayeredSubField {
   auto?: string | null;
   bucket?: GenerationTypeBucket;
   filtered?: FilteredCandidate[];
+  configured?: boolean;
+  extra?: React.ReactNode;
   onChange: (next: string) => void;
 }
 
@@ -83,10 +85,10 @@ export function LayeredModelFields({
     unmet.length > 0
       ? unmet.map((dimension) => t(`model_bucket_unmet_${dimension}`)).join(t("model_bucket_unmet_separator"))
       : t("model_bucket_unmet_unknown");
-  const configuredCount = fields.filter((f) => !!f.value).length;
+  const configuredCount = fields.filter((f) => !!f.value || !!f.configured).length;
   const hasError = !!subFieldsError;
 
-  const [open, setOpen] = useState(() => fields.some((f) => !!f.value) || hasError);
+  const [open, setOpen] = useState(() => fields.some((f) => !!f.value || !!f.configured) || hasError);
 
   const [prevHasError, setPrevHasError] = useState(hasError);
   if (hasError !== prevHasError) {
@@ -177,6 +179,7 @@ export function LayeredModelFields({
                       modelNames={modelNames}
                       onSwitch={field.onChange}
                     />
+                    {field.extra}
                     {field.caption && <p className="text-xs text-muted-foreground">{field.caption}</p>}
                   </div>
                 ))}

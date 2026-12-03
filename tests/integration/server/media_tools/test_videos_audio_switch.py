@@ -35,6 +35,8 @@ from tests.integration.server.agent_tool_support import (
     run_generate_videos,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _ALWAYS_AUDIBLE = "dashscope/wan2.7-i2v"
 _CONTROLLABLE = "ark/doubao-seedance-2-0-260128"
 

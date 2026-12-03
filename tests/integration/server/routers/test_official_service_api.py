@@ -17,6 +17,7 @@ from lib.market.official_service import OfficialServiceGateway, get_official_ser
 from server.error_handlers import register_error_handlers
 from server.routers import market, official_service
 from tests.factories import custom_endpoint_definition
+from tests.fakes import bind_session_factory
 
 OFFICIAL_SERVICE = "https://official.test"
 AGGREGATES = f"{OFFICIAL_SERVICE}/api/v1/market/aggregates"
@@ -25,7 +26,10 @@ ClientFactory = Callable[..., AbstractAsyncContextManager[httpx.AsyncClient]]
 
 
 @pytest.fixture
-async def settings_client_factory(session_factory: async_sessionmaker[AsyncSession]) -> ClientFactory:
+async def settings_client_factory(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> ClientFactory:
+    bind_session_factory(monkeypatch, session_factory)
     async with session_factory() as session:
         session.add(
             MarketSource(

@@ -30,7 +30,13 @@ jobs:
       # Docker Hub 命名空间与 GitHub 组织同名，两个 registry 共用这一份小写仓库名；
       # fork 因此自动指向自己的命名空间，不会继承上游的推送目标
       - name: Compute lowercase image name
-        run: echo "IMAGE_NAME_LC=${REPO,,}" >> "$GITHUB_ENV"
+        run: |
+          image_lc="${REPO,,}"
+          {
+            echo "IMAGE_NAME_LC=${image_lc}"
+            echo "SCAN_IMAGE_AMD64=${REGISTRY}/${image_lc}:scan-amd64-${GITHUB_SHA}"
+            echo "SCAN_IMAGE_ARM64=${REGISTRY}/${image_lc}:scan-arm64-${GITHUB_SHA}"
+          } >> "$GITHUB_ENV"
         env:
           REPO: ${{ github.repository }}
 
@@ -67,9 +73,14 @@ jobs:
             BUILD_COMMIT=${{ github.sha }}
           platforms: linux/amd64
           load: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:scan-amd64-${{ github.sha }}
+          tags: ${{ env.SCAN_IMAGE_AMD64 }}
           cache-from: type=gha,scope=release-amd64
           cache-to: type=gha,scope=release-amd64,mode=max,ignore-error=true
+
+      - name: Smoke test amd64 image offline
+        uses: ./.github/actions/docker-smoke
+        with:
+          image: ${{ env.SCAN_IMAGE_AMD64 }}
 
       - name: Build arm64 image for release gate scan
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -80,7 +91,7 @@ jobs:
             BUILD_COMMIT=${{ github.sha }}
           platforms: linux/arm64
           load: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:scan-arm64-${{ github.sha }}
+          tags: ${{ env.SCAN_IMAGE_ARM64 }}
           cache-from: type=gha,scope=release-arm64
           cache-to: type=gha,scope=release-arm64,mode=max,ignore-error=true
 
@@ -89,7 +100,7 @@ jobs:
         env:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
         with:
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:scan-amd64-${{ github.sha }}
+          image-ref: ${{ env.SCAN_IMAGE_AMD64 }}
           format: table
           severity: CRITICAL
           ignore-unfixed: true
@@ -101,7 +112,7 @@ jobs:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
         with:
           skip-setup-trivy: true
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:scan-arm64-${{ github.sha }}
+          image-ref: ${{ env.SCAN_IMAGE_ARM64 }}
           format: table
           severity: CRITICAL
           ignore-unfixed: true
@@ -113,7 +124,7 @@ jobs:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
         with:
           skip-setup-trivy: true
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:scan-amd64-${{ github.sha }}
+          image-ref: ${{ env.SCAN_IMAGE_AMD64 }}
           format: table
           severity: HIGH
           ignore-unfixed: true
@@ -125,7 +136,7 @@ jobs:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
         with:
           skip-setup-trivy: true
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:scan-arm64-${{ github.sha }}
+          image-ref: ${{ env.SCAN_IMAGE_ARM64 }}
           format: table
           severity: HIGH
           ignore-unfixed: true

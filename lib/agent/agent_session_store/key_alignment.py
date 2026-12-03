@@ -24,11 +24,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.agent.agent_session_store import make_project_key
 from lib.agent.agent_session_store.models import AgentSessionSummary
 from lib.agent.agent_session_store.rekey import SessionRekey
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.session import AgentSession
 from lib.db.repositories.project_records import parse_deleted_project_name
 from lib.infra.data_root_layout import PROJECT_NAME_PATTERN
@@ -45,7 +45,7 @@ class KeyAlignment:
 
 
 async def align_session_keys(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     projects_dir: Path,
     sdk_config_dir: Path,
@@ -87,7 +87,7 @@ def _home_keys(projects_dir: Path, project_names: Iterable[str]) -> dict[str, st
 
 
 async def _align_store_records(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     target_by_session: dict[str, str],
     sdk_config_dir: Path,
 ) -> KeyAlignment:

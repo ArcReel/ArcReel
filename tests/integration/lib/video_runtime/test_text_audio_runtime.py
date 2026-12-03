@@ -77,7 +77,12 @@ class TestTextCapabilityKernel:
             applied_overrides=None,
             entry_binding=None,
         )
-        assert matched_custom.editable == ("image_input", "structured_output", "max_output_tokens")
+        assert matched_custom.editable == (
+            "image_input",
+            "structured_output",
+            "max_output_tokens",
+            "reasoning_efforts",
+        )
         assert matched_custom.base["image_input"] is True
         assert matched_custom.overrides == {"image_input": False, "max_output_tokens": 4096}
         assert matched_custom.effective["image_input"] is False
@@ -91,7 +96,12 @@ class TestTextCapabilityKernel:
             applied_overrides=None,
             entry_binding=None,
         )
-        assert unmatched_custom.base == {"image_input": None, "structured_output": None, "max_output_tokens": None}
+        assert unmatched_custom.base == {
+            "image_input": None,
+            "structured_output": None,
+            "max_output_tokens": None,
+            "reasoning_efforts": None,
+        }
         assert unmatched_custom.effective == unmatched_custom.base
 
     def test_user_added_builtin_text_override_validation_rejects_invalid_and_official(self):

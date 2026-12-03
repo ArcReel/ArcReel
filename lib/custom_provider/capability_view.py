@@ -24,21 +24,22 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from arcreel_catalog_core import DurationConstraints, VideoFacts
+from arcreel_catalog_core import REASONING_EFFORTS, DurationConstraints, VideoFacts
 from arcreel_market_core.endpoint_definition import COMFYUI_KIND
 from arcreel_market_core.video_backend_contract import VideoCapabilities
 from lib.backends.backend_assembly.specs import (
     builtin_video_snapshot,
     builtin_video_snapshot_from_view,
 )
+from lib.backends.builtin_endpoints import select_provider_endpoint
 from lib.backends.image_capabilities import (
     builtin_image_snapshot,
     builtin_image_snapshot_from_view,
     resolve_image_model,
 )
+from lib.backends.text_backends.reasoning import text_endpoint
 from lib.backends.video_capabilities import resolve_video_model, video_endpoint
 from lib.capabilities.kernel import (
-    TEXT_ENDPOINT,
     AudioProtocol,
     CapabilitySnapshot,
     Endpoint,
@@ -72,6 +73,7 @@ OVERRIDE_KEY_ORDER: tuple[str, ...] = (
     "image_input",
     "structured_output",
     "max_output_tokens",
+    "reasoning_efforts",
     "text_to_image",
     "image_to_image",
     "durations",
@@ -108,6 +110,7 @@ class CapabilityView:
     base: dict[str, object] = field(default_factory=dict)
     overrides: dict[str, object] = field(default_factory=dict)
     effective_values: dict[str, object] | None = None
+    expressible_reasoning_efforts: tuple[str, ...] = ()
 
     @property
     def effective(self) -> dict[str, object]:
@@ -129,14 +132,17 @@ def _ordered(keys: frozenset[str] | set[str]) -> tuple[str, ...]:
 
 def _text_view(snapshot: CapabilitySnapshot) -> CapabilityView:
     def values(data: Mapping[str, object]) -> dict[str, object]:
+        efforts = data.get("reasoning_efforts")
         return {
             "image_input": data.get("image_input"),
             "structured_output": data.get("structured_output"),
             "max_output_tokens": data.get("max_output_tokens"),
+            "reasoning_efforts": list(efforts) if isinstance(efforts, (list, tuple)) else None,
         }
 
     return CapabilityView(
         "text",
+        expressible_reasoning_efforts=snapshot.endpoint.reasoning_efforts,
         editable=_ordered(snapshot.editable),
         base=values(snapshot.base),
         effective_values=values(snapshot.effective),
@@ -260,6 +266,7 @@ def custom_capability_view(
             snapshot = text_capability_snapshot(
                 model_id,
                 raw_overrides if raw_overrides is not None else applied_overrides,
+                endpoint=spec.text_description(),
                 entry_binding=entry_binding,
             )
             return _text_view(snapshot)
@@ -279,6 +286,7 @@ def _catalog_model_facts(model: CatalogModel) -> dict[str, object]:
                 "image_input": "vision" in caps,
                 "structured_output": "structured_output" in caps,
                 "max_output_tokens": model.max_output_tokens,
+                "reasoning_efforts": None if model.reasoning_efforts is None else list(model.reasoning_efforts),
             }
         case _:
             return {}
@@ -311,13 +319,24 @@ def builtin_capability_view(
             )
         return _video_view(snapshot)
     if media_type == "text":
-        snapshot = builtin_text_snapshot(
-            provider_id,
-            model_id,
-            base_model=base_model,
-            official=official,
-            overrides={} if official else overrides,
-        )
+        try:
+            snapshot = builtin_text_snapshot(
+                provider_id,
+                model_id,
+                base_model=base_model,
+                official=official,
+                overrides={} if official else overrides,
+            )
+        except ValueError:
+            logger.warning("无法读取内置文本能力: provider=%r model_id=%r", provider_id, model_id)
+            snapshot = text_capability_snapshot(
+                model_id,
+                {} if official else overrides,
+                endpoint=Endpoint("text", reasoning_efforts=REASONING_EFFORTS),
+                official=official,
+                provider_id=provider_id,
+                base_facts=_catalog_model_facts(base_model),
+            )
         return _text_view(snapshot)
     if media_type == "image":
         try:
@@ -347,7 +366,14 @@ def builtin_capability_view(
     return CapabilityView(media_type, editable=_ordered(editable), base=base, overrides=dict(overrides))
 
 
-def user_added_runtime_overrides(media_type: str, raw: object | None, *, model_id: str = "") -> dict[str, object]:
+def user_added_runtime_overrides(
+    media_type: str,
+    raw: object | None,
+    *,
+    model_id: str = "",
+    provider_id: str | None = None,
+    endpoint: str | None = None,
+) -> dict[str, object]:
     """用户添加的模型装入目录查询时采用的能力覆盖：该媒体类型的维度里值合法的那些，其余丢弃并告警。"""
     if not isinstance(raw, Mapping):
         return {}
@@ -363,7 +389,15 @@ def user_added_runtime_overrides(media_type: str, raw: object | None, *, model_i
                 logger.warning("忽略 %s 的能力覆盖 %s=%r：值不合法或维度不适用", model_id, key, value)
         return applied
     if media_type == "text":
-        applied_text = TEXT_ENDPOINT.filter_overrides(raw, {})
+        text_ep = Endpoint("text", reasoning_efforts=REASONING_EFFORTS)
+        try:
+            if provider_id is not None:
+                text_ep = text_endpoint(select_provider_endpoint(provider_id, "text", endpoint))
+            elif endpoint is not None:
+                text_ep = text_endpoint(endpoint)
+        except ValueError:
+            pass
+        applied_text = text_ep.filter_overrides(raw, {})
         for key, value in raw.items():
             if key not in applied_text:
                 logger.warning("忽略 %s 的能力覆盖 %s=%r：值不合法或维度不适用", model_id, key, value)
@@ -458,6 +492,10 @@ def _override_rejected_from_invalid(
         return OverrideRejected("capability_override_last_frame_unsupported", model_id=model_id, endpoint=endpoint)
     if "reference_audio_unsupported" in by_reason:
         return OverrideRejected("capability_override_reference_audio_unsupported", model_id=model_id, endpoint=endpoint)
+    if "reasoning_effort_unsupported" in by_reason:
+        return OverrideRejected(
+            "capability_override_reasoning_effort_unsupported", model_id=model_id, endpoint=endpoint
+        )
     if (invalid_key := by_reason.get("invalid_value")) is not None:
         return OverrideRejected(
             "capability_override_invalid_value",
@@ -521,7 +559,16 @@ def check_user_added_overrides(
             explicit=explicit,
         )
     if media_type == "text":
-        snapshot = builtin_text_snapshot_from_view(provider_id, model_id, view, overrides={})
+        try:
+            snapshot = builtin_text_snapshot_from_view(provider_id, model_id, view, endpoint=endpoint, overrides={})
+        except ValueError as exc:
+            raise OverrideRejected(
+                "capability_override_not_applicable",
+                model_id=model_id,
+                endpoint=endpoint or provider_id,
+                media_type=media_type,
+                capability=str(exc),
+            ) from exc
         return validate_text_overrides(
             snapshot,
             overrides,

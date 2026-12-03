@@ -8,12 +8,15 @@ from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from server.error_handlers import register_error_handlers
 from server.routers import system_config
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
-from tests.fakes import use_system_config_router_sessions
+from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http
 
 
 @pytest.fixture
-async def tts_config_client(db_factory):
+async def tts_config_client(db_factory, monkeypatch: pytest.MonkeyPatch):
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, db_factory)
     app = FastAPI()
     register_error_handlers(app)
 
@@ -115,7 +118,7 @@ async def test_discovered_model_requires_voice_before_pinning_the_group(db_facto
     from lib.config.recommended_models import FROZEN_SETTING_KEY
     from lib.config.service import ConfigService
 
-    use_system_config_router_sessions(monkeypatch, db_factory)
+    bind_session_factory(monkeypatch, db_factory)
     async with db_factory() as session:
         provider = CustomProvider(
             display_name="Relay", discovery_format="openai", base_url="https://relay.test", api_key=""

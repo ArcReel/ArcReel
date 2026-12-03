@@ -35,6 +35,8 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     prepare_files,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 ITEM_ID = "E1S02"
 STORYBOARD_PAYLOAD = {"script_file": "episode_1.json", "prompt": "queued prompt"}
 FAKE_BACKEND_MODEL = "gpt-image-2"

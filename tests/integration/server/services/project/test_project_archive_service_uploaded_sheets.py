@@ -35,6 +35,8 @@ from tests.integration.server.derivative_sheet_support import (
 )
 from tests.legacy_project_shapes import read_version_history, use_legacy_history
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _EXPECTED = {"Alice": "current", "Bob": "current", "Carol": "current", "Dave": "current", "Eve": "missing"}
 
 _ADD_ASSET = {

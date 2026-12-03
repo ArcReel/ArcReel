@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import { AgentFailureError, API } from "@/api";
+import { AgentFailureError, ApiRequestError, API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type {
@@ -2807,5 +2807,145 @@ describe("useAssistantSession", () => {
     await waitFor(() => {
       expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-2", "session-3"]);
     });
+  });
+
+  it("clears previous sessionConfig on createNewSession so immediate sendMessage does not leak old credential", async () => {
+    const histSession = {
+      ...makeSession("session-hist", "idle"),
+      credential_id: 99,
+      model: "old-model",
+      reasoning_effort: "high" as const,
+      credential_missing: false,
+      reasoning_efforts_known: true,
+      allowed_reasoning_efforts: ["low" as const, "high" as const],
+      hide_reasoning_effort: false,
+    };
+    vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions: [histSession] });
+    vi.spyOn(API, "getAssistantSession").mockResolvedValue({ session: histSession });
+    vi.spyOn(API, "listAssistantEntries").mockResolvedValue(
+      makeEntriesResponse({ session_id: "session-hist", entries: [userEntry(0, "hi")] }),
+    );
+    const defaultsDeferred = createDeferred<Awaited<ReturnType<typeof API.getAgentSessionDefaults>>>();
+    vi.spyOn(API, "getAgentSessionDefaults").mockReturnValue(defaultsDeferred.promise);
+    const sendSpy = vi.spyOn(API, "sendAssistantMessage").mockResolvedValue({
+      status: "accepted",
+      session_id: "session-fresh",
+      entry: userEntry(0, "brand new"),
+      queued_message: null,
+    });
+
+    const { result } = renderHook(() => useAssistantSession("demo"));
+    await waitFor(() => {
+      expect(useAssistantStore.getState().sessionConfig?.credential_id).toBe(99);
+    });
+
+    act(() => {
+      result.current.createNewSession();
+    });
+    expect(useAssistantStore.getState().sessionConfig).toBeNull();
+
+    await act(async () => {
+      await result.current.sendMessage("brand new");
+    });
+
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(sendSpy.mock.calls[0]?.[5]).toBeUndefined();
+  });
+
+  it("keeps the newer SSE configuration when a previous PATCH finishes", async () => {
+    mockIdleSession();
+    const response = createDeferred<Awaited<ReturnType<typeof API.updateAssistantSessionConfig>>>();
+    vi.spyOn(API, "updateAssistantSessionConfig").mockReturnValue(response.promise);
+    const { result } = renderHook(() => useAssistantSession("demo"));
+    await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
+    act(() => { void result.current.updateSessionConfig({ model: "first" }); });
+    act(() => FakeSseStream.instances[0].emit("session_config", {
+      session_id: "session-1", model: "second", config_epoch: "epoch-a", config_revision: 2,
+    }));
+    await act(async () => {
+      response.resolve({
+        session: { ...makeSession("session-1", "idle"), model: "first" },
+        config_epoch: "epoch-a", config_revision: 1, switch_mode: "hot", reasoning_efforts_known: false,
+        allowed_reasoning_efforts: [], hide_reasoning_effort: false,
+        reasoning_effort_reset: false, reasoning_effort_reset_from: null,
+      });
+      await response.promise;
+    });
+    expect(useAssistantStore.getState().sessionConfig?.model).toBe("second");
+
+    act(() => FakeSseStream.instances[0].emit("session_config", {
+      session_id: "session-1", model: "after-restart", config_epoch: "epoch-b", config_revision: 1,
+    }));
+    expect(useAssistantStore.getState().sessionConfig?.model).toBe("after-restart");
+  });
+
+  it("reloads draft defaults after a failed update interrupts the first load", async () => {
+    vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions: [] });
+    const pending = createDeferred<Awaited<ReturnType<typeof API.getAgentSessionDefaults>>>();
+    const load = vi.spyOn(API, "getAgentSessionDefaults").mockReturnValueOnce(pending.promise)
+      .mockResolvedValue({
+        credential_id: 3, model: "original", reasoning_effort: null, reasoning_efforts_known: false,
+        allowed_reasoning_efforts: [], hide_reasoning_effort: false, reasoning_effort_reset: false,
+        reasoning_effort_reset_from: null,
+      });
+    vi.spyOn(API, "updateAgentSessionDefaults").mockRejectedValue(new ApiRequestError(
+      "Configuration update failed", undefined, 502, { raw_detail: "SDK error" },
+    ));
+    const { result } = renderHook(() => useAssistantSession("demo"));
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    await act(async () => { expect(await result.current.updateSessionConfig({ model: "other" })).toBe(false); });
+    await waitFor(() => expect(useAssistantStore.getState().sessionConfig?.model).toBe("original"));
+    expect(useAssistantStore.getState().error).toBe("Configuration update failed");
+    expect(useAssistantStore.getState().errorDetail).toBe("SDK error");
+  });
+
+  it("ignores stale getAgentSessionDefaults response after user updates draft session config", async () => {
+    vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions: [] });
+    const defaultsDeferred = createDeferred<Awaited<ReturnType<typeof API.getAgentSessionDefaults>>>();
+    vi.spyOn(API, "getAgentSessionDefaults").mockReturnValue(defaultsDeferred.promise);
+    vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValue({
+      credential_id: 2,
+      model: "new-draft-model",
+      reasoning_effort: "low",
+      reasoning_efforts_known: true,
+      allowed_reasoning_efforts: ["low", "high"],
+      hide_reasoning_effort: false,
+      reasoning_effort_reset: false,
+      reasoning_effort_reset_from: null,
+    });
+
+    const { result } = renderHook(() => useAssistantSession("demo"));
+    await waitFor(() => {
+      expect(useAssistantStore.getState().currentSessionId).toBeNull();
+      expect(API.getAgentSessionDefaults).toHaveBeenCalled();
+    });
+
+    await act(async () => {
+      await result.current.updateSessionConfig({
+        credential_id: 2,
+        model: "new-draft-model",
+        reasoning_effort: "low",
+      });
+    });
+    expect(useAssistantStore.getState().sessionConfig?.credential_id).toBe(2);
+    expect(useAssistantStore.getState().sessionConfig?.model).toBe("new-draft-model");
+
+    await act(async () => {
+      defaultsDeferred.resolve({
+        credential_id: 1,
+        model: "stale-default-model",
+        reasoning_effort: "max",
+        reasoning_efforts_known: false,
+        allowed_reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
+        hide_reasoning_effort: false,
+        reasoning_effort_reset: false,
+        reasoning_effort_reset_from: null,
+      });
+      await defaultsDeferred.promise;
+    });
+
+    expect(useAssistantStore.getState().sessionConfig?.credential_id).toBe(2);
+    expect(useAssistantStore.getState().sessionConfig?.model).toBe("new-draft-model");
+    expect(useAssistantStore.getState().sessionConfig?.reasoning_effort).toBe("low");
   });
 });

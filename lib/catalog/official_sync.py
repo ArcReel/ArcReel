@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import (
     CATALOG_FILENAME,
@@ -40,6 +40,7 @@ from lib.catalog import query as catalog
 from lib.catalog.composition import retain_entries
 from lib.config.repository import SystemSettingRepository
 from lib.db.base import utc_now
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.catalog_official_sync import CatalogOfficialSync
 from lib.infra.httpx_shared import get_http_client
 from lib.infra.task_cancel import raise_if_cancel_absorbed
@@ -126,7 +127,7 @@ async def _fetch(client: httpx.AsyncClient, url: str, max_bytes: int, proxy_pref
 
 
 async def _record(
-    session_factory: async_sessionmaker[AsyncSession], *, error: str | None, applied: tuple[str, bytes] | None = None
+    session_factory: AsyncSessionFactory, *, error: str | None, applied: tuple[str, bytes] | None = None
 ) -> None:
     async with session_factory() as session:
         row = await session.get(CatalogOfficialSync, _ROW_ID)
@@ -143,7 +144,7 @@ async def _record(
 
 
 async def sync_once(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     http_client: Callable[[], httpx.AsyncClient] = get_http_client,
     on_applied: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
@@ -171,7 +172,7 @@ async def sync_once(
 
 
 async def _sync_loop(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     http_client: Callable[[], httpx.AsyncClient],
     on_applied: Callable[[], Awaitable[None]] | None,
 ) -> None:
@@ -187,7 +188,7 @@ async def _sync_loop(
 
 
 def start_official_sync(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     http_client: Callable[[], httpx.AsyncClient] = get_http_client,
     on_applied: Callable[[], Awaitable[None]] | None = None,
 ) -> asyncio.Task[None] | None:

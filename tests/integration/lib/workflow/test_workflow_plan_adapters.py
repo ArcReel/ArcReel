@@ -28,6 +28,8 @@ from server.tool_runtime import ToolOutcome
 from tests.fakes import use_project_manager
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _project(tmp_path: Path) -> ProjectManager:
     pm = ProjectManager(tmp_path / "projects")

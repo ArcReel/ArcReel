@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from lib.script.script_plan_entries import ScriptPlanKind
+from lib.script.script_review import script_plan_spec_for_modes
 from lib.script.script_skeleton import resolve_declared_kind
 
 
@@ -22,7 +24,8 @@ class WorkflowRule:
     content_mode: str
     generation_mode: str
     skeleton_kind: str
-    preprocessor: str | None
+    script_plan_kind: ScriptPlanKind | None
+    script_plan_artifact: str | None
     steps: tuple[WorkflowStepRule, ...]
 
 
@@ -70,25 +73,18 @@ _CONTENT_STEPS: dict[str, frozenset[str]] = {
     ),
 }
 
-_PREPROCESSORS: dict[tuple[str, str], str | None] = {
-    ("narration", "storyboard"): "split-narration-segments",
-    ("narration", "reference_video"): "split-reference-video-units",
-    ("drama", "storyboard"): "normalize-drama-script",
-    ("drama", "reference_video"): "split-reference-video-units",
-    ("ad", "storyboard"): None,
-    ("ad", "reference_video"): None,
-}
-
 
 def _build_rule(content_mode: str, generation_mode: str) -> WorkflowRule:
     applicable = set(_CONTENT_STEPS[content_mode])
     if generation_mode == "storyboard":
         applicable.add("storyboard")
+    script_plan_kind, script_plan_artifact = script_plan_spec_for_modes(content_mode, generation_mode)
     return WorkflowRule(
         content_mode=content_mode,
         generation_mode=generation_mode,
         skeleton_kind=resolve_declared_kind(content_mode, generation_mode),
-        preprocessor=_PREPROCESSORS[(content_mode, generation_mode)],
+        script_plan_kind=script_plan_kind,
+        script_plan_artifact=script_plan_artifact,
         steps=tuple(WorkflowStepRule(id=step_id, applicable=step_id in applicable) for step_id in _STEP_IDS),
     )
 

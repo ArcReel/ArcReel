@@ -48,12 +48,11 @@ def _insert_task(
 
 
 def test_downgrade_collapses_conflicting_active_tasks(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
     """升级后允许并存的跨 resource_type 同名活动任务，降级前应被软取消到唯一一条。"""
     revision_id, parent_revision_id = migration_revisions(_MIGRATION)
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, revision_id)
+    cfg, db_path = alembic_at(revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
@@ -103,12 +102,11 @@ def test_downgrade_collapses_conflicting_active_tasks(
 
 
 def test_downgrade_without_conflict_is_noop_for_active_tasks(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
     """无跨 resource_type 撞键时，降级不应改动任何活动任务的状态。"""
     revision_id, parent_revision_id = migration_revisions(_MIGRATION)
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, revision_id)
+    cfg, db_path = alembic_at(revision_id)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

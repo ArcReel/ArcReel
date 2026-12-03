@@ -21,18 +21,19 @@ from server.agent_toolset.project_entry import UPLOAD_SOURCE
 from server.tool_runtime import (
     CallerContext,
     CreateProjectToolRequest,
+    ListProjectFilesRequest,
     NoArguments,
+    ProjectFileRequest,
     ProjectScope,
     RenameAssetRequest,
     ResetEpisodePlanningRequest,
     Services,
-    SourceTextRequest,
     ToolRequest,
     UploadSourceRequest,
     create_project,
-    get_source_text,
+    list_project_files,
     list_projects,
-    list_source_files,
+    read_project_file,
     rename_asset,
     reset_episode_planning,
     retry_project_migration,
@@ -76,9 +77,11 @@ async def test_entry_handlers_create_list_and_upload_a_readable_source(tmp_path:
         caller,
         services,
     )
-    source_files = await list_source_files(ToolRequest(NoArguments()), scope, caller, services)
-    source_text = await get_source_text(
-        ToolRequest(SourceTextRequest(path="source/novel.txt")), scope, caller, services
+    source_files = await list_project_files(
+        ToolRequest(ListProjectFilesRequest(scope="source")), scope, caller, services
+    )
+    source_text = await read_project_file(
+        ToolRequest(ProjectFileRequest(path="source/novel.txt")), scope, caller, services
     )
 
     assert created.problem is None
@@ -105,7 +108,7 @@ async def test_entry_handlers_create_list_and_upload_a_readable_source(tmp_path:
     assert [entry.path for entry in source_files.value.files] == ["source/novel.txt"]
     assert source_text.value is not None
     assert source_text.value.path == "source/novel.txt"
-    assert source_text.value.text == "第一章\n你好"
+    assert source_text.value.content == "第一章\n你好"
 
 
 async def test_create_project_rolls_back_when_metadata_initialization_fails(tmp_path: Path) -> None:

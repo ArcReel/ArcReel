@@ -8,6 +8,7 @@ import uvicorn
 import server.app as app_module
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
+from tests.fakes import bind_session_factory
 from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
 
 
@@ -38,7 +39,7 @@ class TestAppModule:
         assert received == {"executor": execute_generation_task, "resume_executor": execute_resume_video_task}
 
     @pytest.mark.asyncio
-    @pytest.mark.usefixtures("app_lifespan_stubs")
+    @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
     async def test_lifespan_starts_and_stops_worker(self, monkeypatch):
         worker = stub_lifespan_dependencies(monkeypatch)
 
@@ -53,7 +54,7 @@ class TestAppModule:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("failing_service", ["assistant", "worker"])
-    @pytest.mark.usefixtures("app_lifespan_stubs")
+    @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
     async def test_lifespan_drains_both_services_before_closing_shared_resources(self, monkeypatch, failing_service):
         worker = stub_lifespan_dependencies(monkeypatch)
         assistant_started = asyncio.Event()
@@ -105,7 +106,7 @@ class TestAppModule:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(("auth_enabled", "expect_warning"), [("false", True), ("true", False)])
-    @pytest.mark.usefixtures("app_lifespan_stubs")
+    @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
     async def test_lifespan_warns_when_auth_disabled(self, monkeypatch, caplog, auth_enabled, expect_warning):
         monkeypatch.setenv("AUTH_ENABLED", auth_enabled)
         stub_lifespan_dependencies(monkeypatch)
@@ -141,7 +142,7 @@ class TestAppModule:
                 await repo.set(key, value)
             await session.commit()
         stub_lifespan_dependencies(monkeypatch)
-        monkeypatch.setattr(app_module, "async_session_factory", file_db_factory)
+        bind_session_factory(monkeypatch, file_db_factory)
 
         app = app_module.app
         app.state = SimpleNamespace()
@@ -164,8 +165,7 @@ class TestAppModule:
         auth_module.reset_token_secret_for_tests()
 
     @pytest.mark.asyncio
-    @pytest.mark.usefixtures("startup_state_reset")
-    @pytest.mark.usefixtures("app_lifespan_stubs")
+    @pytest.mark.usefixtures("startup_state_reset", "app_lifespan_stubs", "bound_db_factory")
     async def test_lifespan_persists_token_secret_and_reports_env_divergence(self, monkeypatch, caplog, tmp_path):
         """启动时签名密钥落到数据目录；挂载的 .env 与进程环境不一致时只告警键名。"""
         import server.auth as auth_module

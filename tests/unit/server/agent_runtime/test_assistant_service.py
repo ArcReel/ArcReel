@@ -103,6 +103,9 @@ class _FakeSessionManager:
             raise self.close_error
         self.sessions.pop(session_id, None)
 
+    def forget_config_revision(self, session_id):
+        return None
+
     async def shutdown_gracefully(self):
         return None
 
@@ -612,6 +615,7 @@ class TestAssistantService:
         assert service._new_session_client_keys["ck-b"] == "sdk-fresh"
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("bound_db_factory")
     async def test_delete_session_closes_active_session_before_delete(self, tmp_path):
         service = AssistantService(project_root=tmp_path)
         meta = make_session_meta(id="s1")

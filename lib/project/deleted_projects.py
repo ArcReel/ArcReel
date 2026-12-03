@@ -14,10 +14,14 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+import portalocker
 
 from lib.db.repositories.project_records import parse_deleted_project_name
 from lib.infra.api_errors import NotFoundError
@@ -65,13 +69,23 @@ class DeletedProject:
         }
 
 
+@contextmanager
+def project_directory_move_lock(layout: DataRootLayout) -> Generator[None]:
+    """在活动目录之外同步目录改名和工作文件发布。"""
+    path = layout.project_directory_move_lock_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with portalocker.Lock(path, flags=portalocker.LOCK_EX):
+        yield
+
+
 def move_in(layout: DataRootLayout, project_dir: Path, tombstone: str) -> Path:
     """把 ``project_dir`` 整体移成已删除项目 ``tombstone``，返回它的新位置；同名的已删除项目已存在时报错。"""
     target = layout.deleted_projects_dir / tombstone
     layout.deleted_projects_dir.mkdir(parents=True, exist_ok=True)
-    if target.exists():
-        raise FileExistsError(target)
-    project_dir.rename(target)
+    with project_directory_move_lock(layout):
+        if target.exists():
+            raise FileExistsError(target)
+        project_dir.rename(target)
     return target
 
 

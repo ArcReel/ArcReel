@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -32,9 +33,8 @@ def _columns(engine: sa.Engine) -> set[str]:
     return {r[1] for r in rows}
 
 
-def test_upgrade_leaves_existing_models_unregistered(alembic_cfg: tuple[Config, Path]):
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, _PARENT)
+def test_upgrade_leaves_existing_models_unregistered(alembic_at: Callable[[str], tuple[Config, Path]]):
+    cfg, db_path = alembic_at(_PARENT)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:
@@ -50,9 +50,8 @@ def test_upgrade_leaves_existing_models_unregistered(alembic_cfg: tuple[Config, 
         engine.dispose()
 
 
-def test_downgrade_drops_the_column(alembic_cfg: tuple[Config, Path]):
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, _REVISION)
+def test_downgrade_drops_the_column(alembic_at: Callable[[str], tuple[Config, Path]]):
+    cfg, db_path = alembic_at(_REVISION)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         assert _COL in _columns(engine)

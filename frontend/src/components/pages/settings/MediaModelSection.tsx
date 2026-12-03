@@ -60,6 +60,8 @@ const MEDIA_MODEL_KEYS = [
   "default_text_backend",
   "text_backend_simple",
   "text_backend_complex",
+  "text_reasoning_effort_simple",
+  "text_reasoning_effort_complex",
   "default_audio_backend",
   "narration_voice",
   "narration_speed",
@@ -372,6 +374,8 @@ export function MediaModelSection() {
     default: currentTextDefault,
     simple: fields.text_backend_simple ?? "",
     complex: fields.text_backend_complex ?? "",
+    simpleReasoningEffort: fields.text_reasoning_effort_simple ?? "",
+    complexReasoningEffort: fields.text_reasoning_effort_complex ?? "",
   };
 
   const lifecycle = candidates?.lifecycle;
@@ -521,6 +525,8 @@ export function MediaModelSection() {
                 default_text_backend: next.default,
                 text_backend_simple: next.simple,
                 text_backend_complex: next.complex,
+                text_reasoning_effort_simple: next.simpleReasoningEffort ?? "",
+                text_reasoning_effort_complex: next.complexReasoningEffort ?? "",
               }))
             }
             options={textBackends}
@@ -534,6 +540,7 @@ export function MediaModelSection() {
             }}
             auto={auto?.text}
             lifecycle={lifecycle}
+            reasoningMode="global"
           />
         ) : (
           <NoProviders message={t("no_text_providers_hint")} />

@@ -14,6 +14,8 @@ from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
 from server.services.grid.grid_split import GridImageNotReadyError, apply_grid_split
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 @pytest.fixture
 def project_with_script(tmp_path):

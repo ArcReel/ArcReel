@@ -1,21 +1,77 @@
 import os
+import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from threading import Event
 
 import pytest
 
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
 from lib.infra.project_write_journal import track_write
 from lib.project import project_trash
 from lib.project.project_manager import ProjectManager
+from tests.fakes import intercept_sqlite_connect
 from tests.version_history_contract_cases import VersionHistoryContractCases
 
 
 class TestSqliteHistory(VersionHistoryContractCases):
     sqlite = True
+
+
+@pytest.fixture
+def disable_build_close_checkpoint(monkeypatch):
+    connect = sqlite3.connect
+
+    def open_database(database, *args, **kwargs):
+        db = connect(database, *args, **kwargs)
+        if Path(database).name.startswith(".history-build-"):
+            db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        return db
+
+    intercept_sqlite_connect(monkeypatch, open_database)
+
+
+def test_published_main_file_contains_complete_history(tmp_path, disable_build_close_checkpoint):
+    history = SQLiteHistory(tmp_path / "source")
+    records = {
+        "videos": {"clip": {"current_version": 2, "versions": [{"version": 1}, {"version": 2, "prompt": "next"}]}},
+        "audio": {},
+    }
+    history.create(records)
+
+    copied = SQLiteHistory(tmp_path / "copy")
+    copied.path.parent.mkdir(parents=True)
+    copied.path.write_bytes(history.path.read_bytes())
+    with closing(sqlite3.connect(copied.path)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        tables = {name for (name,) in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        assert {
+            "history_bucket",
+            "history_state",
+            "resource",
+            "version_record",
+            "media_locator",
+            "staged_file",
+            "undo_file",
+            "undo_resource",
+            "undo_version",
+            "undo_media_locator",
+        } <= tables
+    assert len(copied.revision()) == 16
+    assert copied.snapshot() == records
+    assert list(history.path.parent.iterdir()) == [history.path]
+
+
+def test_create_project_can_journal_first_save(tmp_path, disable_build_close_checkpoint):
+    projects = ProjectManager(tmp_path)
+    with projects.creating_project("demo", publish=False):
+        projects.create_project_metadata("demo", title="First save")
+
+    assert projects.load_project("demo")["title"] == "First save"
 
 
 def test_compensation_after_another_writer_selected(tmp_path):

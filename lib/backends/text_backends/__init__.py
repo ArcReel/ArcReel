@@ -11,6 +11,7 @@ from lib.backends.text_backends.base import (
     TextTaskTier,
     TextTaskType,
 )
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.backends.text_backends.registry import create_backend, get_registered_backends, register_backend
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "TextGenerationResult",
     "TextTaskTier",
     "TextTaskType",
+    "UnsupportedReasoningEffortError",
     "create_backend",
     "get_registered_backends",
     "register_backend",

@@ -82,6 +82,7 @@ const RECORDINGS: Recording[] = [
   { file: "api-keys", method: "GET", path: "/api/v1/api-keys" },
   { file: "agent-credentials", method: "GET", path: "/api/v1/agent/credentials" },
   { file: "agent-preset-providers", method: "GET", path: "/api/v1/agent/preset-providers" },
+  { file: "agent-session-defaults", method: "GET", path: "/api/v1/agent/session-defaults" },
   { file: "agent-memory", method: "GET", path: "/api/v1/agent/memory" },
   // 全局设置「使用记录」：默认最近 30 天（起点由固定时间与 Asia/Shanghai 推出）与进行中的调用。
   { file: "usage-summary-30d", method: "GET", path: "/api/v1/usage/summary?since=2025-12-02T16:00:00.000Z&tz=Asia/Shanghai" },

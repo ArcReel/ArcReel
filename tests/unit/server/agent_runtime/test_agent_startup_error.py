@@ -56,10 +56,10 @@ def test_agent_startup_error_without_stderr_keeps_message() -> None:
 
 
 @pytest.fixture
-def seeded_session_manager(tmp_path: Path) -> SessionManager:
+def seeded_session_manager(tmp_path: Path, bound_db_factory: Any) -> SessionManager:
     project_root = tmp_path / "repo"
     project_root.mkdir()
-    manager = SessionManager(project_root, SessionMetaStore())
+    manager = SessionManager(project_root, SessionMetaStore(session_factory=bound_db_factory))
     proj_dir = manager.layout.projects_dir / "demo"
     proj_dir.mkdir(parents=True)
     (proj_dir / "project.json").write_text('{"title": "t"}', encoding="utf-8")
@@ -222,6 +222,9 @@ async def test_get_or_connect_wraps_actor_failure_with_stderr(
             cb = captured_stderr_cb[0]
             cb("resume-failed: cannot rehydrate transcript")
             raise RuntimeError("Command failed with exit code 1")
+
+        async def cancel_and_wait(self):
+            pass
 
         def add_done_callback(self, _cb):
             pass

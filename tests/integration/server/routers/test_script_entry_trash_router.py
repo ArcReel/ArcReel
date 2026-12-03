@@ -28,6 +28,8 @@ from server.routers import projects
 from tests.integration.server.routers.projects_router_support import build_projects_client, override
 from tests.legacy_project_shapes import use_legacy_history
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _SHOT = {
     "duration_seconds": 6,
     "novel_text": "风吹过旷野。",

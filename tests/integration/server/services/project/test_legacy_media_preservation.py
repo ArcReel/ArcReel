@@ -232,21 +232,34 @@ def test_legacy_media_fields_preserve_readable_bytes_and_unreadable_state(
         _write_enveloped_archive(source_dir, archive_path)
         target = ProjectManager(tmp_path / "imported")
         service = ProjectArchiveService(target)
-        if shape in {"missing-character-original", "dangling-alias-reference"}:
+        if shape in {
+            "missing-character-original",
+            "dangling-alias-reference",
+            "unregistrable-asset-sheet",
+            "missing-reference-copy-collision",
+        }:
             if shape == "missing-character-original":
-                key, field, reference = (
-                    "val_path_missing",
-                    "characters[张三].reference_image",
-                    "characters/refs/张三.png",
-                )
-            else:
-                key, field = "val_path_traversal", "characters[Bob].reference_image"
+                expected_errors = [
+                    (
+                        "val_path_missing",
+                        {"field": "characters[张三].reference_image", "path": "characters/refs/张三.png"},
+                    )
+                ]
+            elif shape == "dangling-alias-reference":
                 reference = _read_json(source_dir / "project.json")["characters"]["Bob"]["reference_image"]
+                expected_errors = [
+                    ("val_path_traversal", {"field": "characters[Bob].reference_image", "path": reference})
+                ]
+            else:
+                expected_errors = [
+                    (
+                        "val_path_missing",
+                        {"field": "products[茶].reference_images[0]", "path": "products/refs/茶_1.png"},
+                    )
+                ]
             with pytest.raises(ProjectArchiveValidationError) as rejected:
                 service.import_project_archive(archive_path, confirm_report=True)
-            assert [(error.key, error.params) for error in rejected.value.errors] == [
-                (key, {"field": field, "path": reference})
-            ]
+            assert [(error.key, error.params) for error in rejected.value.errors] == expected_errors
             return
         try:
             result = service.import_project_archive(archive_path, confirm_report=True)

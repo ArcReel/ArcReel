@@ -161,6 +161,7 @@ def test_externally_replaced_uploaded_video_is_not_claimed_by_the_upload(tmp_pat
     assert _status(project_dir, _VIDEO_KEY, _VIDEO) is not ArtifactStatus.CURRENT
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 def test_storyboard_uploaded_without_prompt_keeps_its_entry(tmp_path, monkeypatch):
     client, pm, project_dir = _client(monkeypatch, tmp_path, image_prompt="")
     with client:
@@ -175,6 +176,7 @@ def test_storyboard_uploaded_without_prompt_keeps_its_entry(tmp_path, monkeypatc
     assert _status(project_dir, _STORYBOARD_KEY, _STORYBOARD) is ArtifactStatus.CURRENT
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 def test_storyboard_uploaded_while_a_referenced_asset_lacks_its_sheet_keeps_its_entry(tmp_path, monkeypatch):
     client, _pm, project_dir = _client(monkeypatch, tmp_path, characters=["Alice"])
     with client:
@@ -249,6 +251,7 @@ async def test_episode_asset_batch_keeps_uploaded_storyboard_while_generating_it
     assert _status(project_dir, _STORYBOARD_KEY, _STORYBOARD) is ArtifactStatus.CURRENT
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 def test_externally_replaced_uploaded_storyboard_returns_to_its_generation_basis(tmp_path, monkeypatch):
     client, _pm, project_dir = _client(monkeypatch, tmp_path)
     with client:
@@ -259,6 +262,7 @@ def test_externally_replaced_uploaded_storyboard_returns_to_its_generation_basis
     assert _status(project_dir, _STORYBOARD_KEY, _STORYBOARD) is ArtifactStatus.STALE
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 def test_restoring_an_uploaded_storyboard_claims_it_by_the_upload_again(tmp_path, monkeypatch):
     client, pm, project_dir = _client(monkeypatch, tmp_path, image_prompt="")
     first = _png((200, 200, 10))

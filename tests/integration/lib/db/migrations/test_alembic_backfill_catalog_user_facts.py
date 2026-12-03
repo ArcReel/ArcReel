@@ -30,14 +30,13 @@ _GPT_IMAGE_2 = {
 
 
 def _upgrade_with(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
     rows: list[tuple[dict[str, object], bool]],
 ) -> list[tuple[dict[str, object], int, str]]:
     """在父版本写入 ``(条目, 是否用户新建)``，升到本迁移，按写入顺序读回 ``(条目, user_created, updated_at)``。"""
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_backfill_catalog_user_facts.py")
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:
@@ -67,9 +66,9 @@ def _upgrade_with(
 
 
 def test_seedance_2_copy_keeps_last_frame_and_reference_audio(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    [(entry, user_created, updated_at)] = _upgrade_with(alembic_cfg, migration_revisions, [(_SEEDANCE_2, False)])
+    [(entry, user_created, updated_at)] = _upgrade_with(alembic_at, migration_revisions, [(_SEEDANCE_2, False)])
 
     facts = parse_entry(entry).facts
     assert isinstance(facts, VideoFacts)
@@ -85,9 +84,9 @@ def test_seedance_2_copy_keeps_last_frame_and_reference_audio(
 
 
 def test_gpt_image_2_copy_keeps_output_token_estimate(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    [(entry, _, _)] = _upgrade_with(alembic_cfg, migration_revisions, [(_GPT_IMAGE_2, False)])
+    [(entry, _, _)] = _upgrade_with(alembic_at, migration_revisions, [(_GPT_IMAGE_2, False)])
 
     facts = parse_entry(entry).facts
     assert isinstance(facts, ImageFacts)
@@ -95,12 +94,12 @@ def test_gpt_image_2_copy_keeps_output_token_estimate(
 
 
 def test_fields_the_user_filled_are_kept(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
     filled = {**_SEEDANCE_2, "facts": {**_SEEDANCE_2["facts"], "last_frame": False, "max_reference_audio_count": 1}}
     unknown = {**_SEEDANCE_2, "name": "my-own-video", "aliases": [], "display_name": "自建"}
     [(kept, _, _), (created, user_created, _)] = _upgrade_with(
-        alembic_cfg, migration_revisions, [(filled, False), (unknown, True)]
+        alembic_at, migration_revisions, [(filled, False), (unknown, True)]
     )
 
     facts = parse_entry(kept).facts

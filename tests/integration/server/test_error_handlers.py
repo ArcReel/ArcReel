@@ -16,6 +16,8 @@ from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError, Unpro
 from lib.script.script_editor import ScriptEditError
 from server.error_handlers import register_error_handlers
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _SERVER_PATH = str(Path(tempfile.gettempdir()) / "projects" / "demo" / "episode_1.json")
 
 

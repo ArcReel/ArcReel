@@ -27,6 +27,8 @@ from tests.fakes import (
 )
 from tests.speech_contract_cases import SPEECH_CONTRACT_CASES, SpeechContractCase
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _ADD_UNIT_CONTRACT = (
     Path(__file__).resolve().parents[4] / "frontend" / "src" / "test" / "contracts" / "reference-unit-add-requests.json"
 )

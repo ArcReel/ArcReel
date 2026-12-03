@@ -215,6 +215,10 @@ _Avoid_: BackendSelection。
 文本生成用途按复杂程度分出的简单档与复杂档。
 _Avoid_: Agent 模型档位。
 
+**推理强度（reasoning_effort）**：
+控制文本模型或 ArcReel Agent 在作答前投入思考深度的单一档位，覆盖默认不传参、关闭及各显式强度档。
+_Avoid_: 思考开关、思考等级。
+
 **模型能力（capabilities）**：
 模型支持的生成输入、输出和控制方式。
 

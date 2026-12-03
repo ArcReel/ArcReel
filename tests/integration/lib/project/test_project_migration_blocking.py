@@ -40,7 +40,7 @@ from lib.workflow.workflow_plan import WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowStateService
 from server.dependencies import require_project_migration_ok
 from server.error_handlers import register_error_handlers
-from server.media_tools.assets import ListPendingAssetsRequest, list_pending_assets
+from server.media_tools.assets import AssetSheetStatusRequest, AssetSheetStatusResult, get_asset_sheet_status
 from server.services.project.workflow_planner import WorkflowPlanner
 from server.tool_runtime import (
     CallerContext,
@@ -56,6 +56,8 @@ from server.tool_runtime import (
 )
 from tests.fakes import use_project_manager
 from tests.integration.lib.project.project_migrations.test_project_migration_v7_v8 import _project
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 _ORIGINAL_SCRIPTS: dict[Path, bytes] = {}
 
@@ -330,9 +332,9 @@ async def test_pending_asset_listing_reports_the_migration_problem_until_repaire
     services = Services(projects=projects, workflow_planner=WorkflowPlanner(projects), capabilities=object())
     scope = ProjectScope(project_name="demo", data_root=tmp_path)
     caller = CallerContext(user_id="u1", source="mcp")
-    request = ToolRequest(ListPendingAssetsRequest())
+    request = ToolRequest(AssetSheetStatusRequest())
 
-    blocked = await list_pending_assets(request, scope, caller, services)
+    blocked = await get_asset_sheet_status(request, scope, caller, services)
 
     assert blocked.value is None
     assert blocked.problem is not None
@@ -342,11 +344,11 @@ async def test_pending_asset_listing_reports_the_migration_problem_until_repaire
 
     _repair_episode_script(project_dir)
     assert migrate_project_with_verdict(project_dir) is None
-    unblocked = await list_pending_assets(request, scope, caller, services)
+    unblocked = await get_asset_sheet_status(request, scope, caller, services)
 
     assert unblocked.problem is None
-    assert isinstance(unblocked.value, str)
-    assert "demo" in unblocked.value
+    assert isinstance(unblocked.value, AssetSheetStatusResult)
+    assert unblocked.value.scope == "project"
 
 
 async def test_episode_script_reader_withholds_the_revision_until_the_migration_is_repaired(tmp_path: Path) -> None:
@@ -396,7 +398,7 @@ async def test_prompt_preview_reports_the_full_migration_problem(tmp_path: Path)
     services = Services(projects=projects, workflow_planner=WorkflowPlanner(projects), capabilities=object())
 
     blocked = await get_prompt_preview(
-        ToolRequest(PromptPreviewRequest(script="episode_1.json", item_id="E1S01")),
+        ToolRequest(PromptPreviewRequest(target_type="script_item", script="episode_1.json", target_id="E1S01")),
         ProjectScope(project_name="demo", data_root=tmp_path),
         CallerContext(user_id="u1", source="mcp"),
         services,

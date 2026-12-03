@@ -50,7 +50,7 @@ def test_frontend_union_matches_the_backend_enum() -> None:
 
 
 PROFILE_ACTION_READERS = (
-    "agent_runtime_profile/.claude/references/workflow-plan.md",
+    "agent_runtime_profile/.claude/skills/video-workflow/references/workflow-plan.md",
     "agent_runtime_profile/.claude/skills/generate-script/SKILL.md",
 )
 

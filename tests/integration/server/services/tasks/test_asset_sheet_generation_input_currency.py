@@ -19,6 +19,8 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     prepare_files,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _DERIVATIVE_SHEET = "characters/derivatives/Alice/劲装.png"
 
 

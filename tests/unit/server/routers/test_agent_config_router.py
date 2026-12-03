@@ -11,8 +11,10 @@ from lib.db import get_async_session
 from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from server.auth import CurrentUserInfo, get_current_user
+from server.error_handlers import register_error_handlers
 from server.routers import agent_config
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.fakes import bind_session_factory
 
 
 def _make_app(session_factory) -> FastAPI:
@@ -25,11 +27,13 @@ def _make_app(session_factory) -> FastAPI:
 
     app.dependency_overrides[get_async_session] = override_session
     app.include_router(agent_config.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    register_error_handlers(app)
     return app
 
 
 @pytest_asyncio.fixture
-async def agent_config_client(db_factory):
+async def agent_config_client(db_factory, monkeypatch):
+    bind_session_factory(monkeypatch, db_factory)
     app = _make_app(db_factory)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     transport = ASGITransport(app=app)
@@ -40,6 +44,7 @@ async def agent_config_client(db_factory):
 @pytest_asyncio.fixture
 async def unauth_client(db_factory, monkeypatch):
     """No dependency override → real auth applies → expects 401/403."""
+    bind_session_factory(monkeypatch, db_factory)
     monkeypatch.setenv("AUTH_ENABLED", "true")
     app = _make_app(db_factory)
     transport = ASGITransport(app=app)
@@ -664,3 +669,77 @@ async def test_test_credential_uses_stored(agent_config_client, monkeypatch) -> 
     kwargs = fake.await_args.kwargs
     assert kwargs["api_key"] == "sk-stored"
     assert kwargs["preset_id"] == "deepseek"
+
+
+@pytest.mark.asyncio
+async def test_session_defaults_and_model_capabilities_endpoints(agent_config_client) -> None:
+    cred_a = (
+        await agent_config_client.post(
+            "/api/v1/agent/credentials",
+            json={"preset_id": "deepseek", "api_key": "sk-a", "model": "deepseek-v4-pro"},
+        )
+    ).json()
+    cred_b = (
+        await agent_config_client.post(
+            "/api/v1/agent/credentials",
+            json={"preset_id": "anthropic-official", "api_key": "sk-b", "model": "claude-sonnet-4-6"},
+        )
+    ).json()
+
+    initial = await agent_config_client.get("/api/v1/agent/session-defaults")
+    assert initial.status_code == 200
+    assert initial.json()["credential_id"] == cred_a["id"]
+    assert initial.json()["model"] == "deepseek-v4-pro"
+    assert initial.json()["reasoning_effort"] is None
+
+    updated = await agent_config_client.put(
+        "/api/v1/agent/session-defaults",
+        json={"credential_id": cred_b["id"], "model": "custom-unlisted", "reasoning_effort": "xhigh"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["credential_id"] == cred_b["id"]
+    assert updated.json()["model"] == "custom-unlisted"
+    assert updated.json()["reasoning_effort"] == "xhigh"
+
+    creds = (await agent_config_client.get("/api/v1/agent/credentials")).json()["credentials"]
+    active_ids = [c["id"] for c in creds if c["is_active"]]
+    assert active_ids == [cred_a["id"]]
+
+    cap = await agent_config_client.get(
+        "/api/v1/agent/model-capabilities",
+        params={"credential_id": cred_b["id"], "model": "custom-unlisted"},
+    )
+    assert cap.status_code == 200
+    cap_body = cap.json()
+    assert cap_body["effective_model"] == "custom-unlisted"
+    assert cap_body["reasoning_efforts_known"] is False
+    assert cap_body["allowed_reasoning_efforts"] == ["off", "low", "medium", "high", "xhigh", "max"]
+    assert cap_body["hide_reasoning_effort"] is False
+
+    bad_effort = await agent_config_client.put(
+        "/api/v1/agent/session-defaults",
+        json={"credential_id": cred_b["id"], "model": "custom-unlisted", "reasoning_effort": "ultra"},
+    )
+    assert bad_effort.status_code == 422
+
+    null_cred = await agent_config_client.put(
+        "/api/v1/agent/session-defaults",
+        json={"credential_id": None, "model": "custom-unlisted"},
+    )
+    assert null_cred.status_code == 400
+
+    reactivate_same = await agent_config_client.post(f"/api/v1/agent/credentials/{cred_a['id']}/activate")
+    assert reactivate_same.status_code == 200
+    after_same_activate = await agent_config_client.get("/api/v1/agent/session-defaults")
+    assert after_same_activate.status_code == 200
+    assert after_same_activate.json()["credential_id"] == cred_b["id"]
+    assert after_same_activate.json()["model"] == "custom-unlisted"
+    assert after_same_activate.json()["reasoning_effort"] == "xhigh"
+
+    act = await agent_config_client.post(f"/api/v1/agent/credentials/{cred_b['id']}/activate")
+    assert act.status_code == 200
+    after_activate = await agent_config_client.get("/api/v1/agent/session-defaults")
+    assert after_activate.status_code == 200
+    assert after_activate.json()["credential_id"] == cred_b["id"]
+    assert after_activate.json()["model"] == "claude-sonnet-4-6"
+    assert after_activate.json()["reasoning_effort"] is None

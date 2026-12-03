@@ -70,16 +70,17 @@ Forms place the save bar at the bottom of the page shell or detail pane. Canvas 
 
 ## Agent Runtime {#agent-runtime}
 
-`server/agent_runtime/` wraps the Claude Agent SDK for the embedded Agent. The main Agent interacts with creators and advances the project through workflow skills, subagents, and tools.
+`server/agent_runtime/` wraps the Claude Agent SDK for the embedded Agent and shares a four-layer Harness architecture with remote MCP ([ADR 0134](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md)):
 
 | Responsibility | Entry point |
 | --- | --- |
-| Select the next step, coordinate actions, and wait for confirmation | Workflow skills in `agent_runtime_profile/.claude/skills/` advance the workflow from project state. |
-| Analyze long inputs, split units, or review material | Subagents in `agent_runtime_profile/.claude/agents/` receive focused tasks and return summaries and result references. |
-| Read and write projects, submit tasks, and export | `server/agent_toolset/` declares the tool contracts. The embedded Agent and remote MCP register tools from the same declarations. [ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md) |
+| Read and write projects, submit tasks, restore versions, and export | `server/agent_toolset/` declares tool contracts and self-explaining errors once. The embedded Agent and remote MCP register tools from the same declarations. [ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md) |
+| Authoritative project state, admission, and host-agnostic next steps | `get_workflow_plan` (`lib/workflow/`) emits structured steps, admission status, and `next_action` without hardcoding host-specific subagents. |
+| Creative methodology, recipes, and visual review rubrics | `agent_runtime_profile/.claude/skills/` is the single source of truth for shared skills (including the unified `video-workflow/SKILL.md`, stage skills, and review references), mirrored to public `ArcReel/skills` for external MCP agents. |
+| Review images and video footage (read-only isolation) | `agent_runtime_profile/.claude/agents/` keeps only two thin read-only visual review subagents (`review-images`, `review-footage`) enforced by a code-level read-only tool allowlist to isolate bulky image/contact-sheet context. |
 | Serialize session operations | `server/agent_runtime/session_actor.py` owns the session SDK client and queues turns, interrupts, and disconnects. [ADR 0028](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0028-session-actor-single-task-serialization.md) |
 
-`agent_runtime_profile/` owns the creative Agent's skills, subagents, and per-content-mode `CLAUDE.*.md` files. `lib/agent/profile_manifest.py` materializes them in projects and identifies project-local edits. To change the creative behavior shipped with a release, start with the configuration source.
+`agent_runtime_profile/` owns the shared skills, read-only review subagents, and thin embedded host shells (`CLAUDE.*.md`, covering local path/sandbox conventions and main-Agent context management). `lib/agent/profile_manifest.py` performs three-way sync ([ADR 0128](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0128-project-agent-profile-three-way-sync.md)) into projects while preserving local customizations. To change the creative behavior shipped with a release, edit the configuration source directly.
 
 ## Project data and materials {#project-and-asset-model}
 

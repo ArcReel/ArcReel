@@ -71,6 +71,7 @@ def _make_assembler(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_load_provider_env_overrides_injects_anthropic_and_empties() -> None:
     """凭证注入：ANTHROPIC_* 取真值，其他 provider env 全部空值覆盖。"""
     fake_dict = {
@@ -445,6 +446,6 @@ async def test_read_only_subagents_cannot_call_any_tool_beyond_reading(tmp_path:
     assert allowed == _READ_ONLY_SUBAGENT_TOOLS[agent_type]
     for writer in ("Write", "Edit", "Bash", "mcp__arcreel__edit_timeline", "mcp__arcreel__generate_assets"):
         assert not await _denied_by_pre_tool_use(options, writer), f"主对话的 {writer} 不受只读名单约束"
-        assert not await _denied_by_pre_tool_use(options, writer, agent_type="generate-assets", agent_id="agent-2"), (
+        assert not await _denied_by_pre_tool_use(options, writer, agent_type="general-purpose", agent_id="agent-2"), (
             f"其他子智能体的 {writer} 不受只读名单约束"
         )

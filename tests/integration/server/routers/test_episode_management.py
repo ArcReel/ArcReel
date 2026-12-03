@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -13,6 +14,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import episode_management
 from server.routers import project_trash as trash_router
 from tests.auth_deps import AUTH_DEPENDENCIES
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 NOVEL = "少年下山。城里起火。夜雨。"
 

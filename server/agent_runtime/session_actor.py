@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Any, Literal, assert_never
@@ -31,10 +31,13 @@ async def _single_message(message: dict[str, Any]) -> AsyncIterator[dict[str, An
 
 @dataclass
 class SessionCommand:
-    type: Literal["query", "interrupt", "cancel", "disconnect"]
+    type: Literal["query", "interrupt", "cancel", "set_model", "get_context_usage", "disconnect"]
     message: dict[str, Any] | None = None
     message_uuid: str | None = None
+    model: str | None = None
     cancelled: bool | None = None
+    context_usage: dict[str, Any] | None = None
+    max_wait_seconds: float | None = None
     session_id: str = "default"
     interrupt_first: bool = False
     done: asyncio.Event = field(default_factory=asyncio.Event)
@@ -219,6 +222,10 @@ class SessionActor:
                 await client.query(_single_message(cmd.message), session_id=cmd.session_id)
             elif cmd.type == "cancel":
                 await self._cancel_message(client, cmd)
+            elif cmd.type == "set_model":
+                await self._set_model(client, cmd)
+            elif cmd.type == "get_context_usage":
+                await self._get_context_usage(client, cmd)
             else:
                 assert_never(cmd.type)
         except BaseException as exc:
@@ -228,6 +235,33 @@ class SessionActor:
         if not cmd.done.is_set():
             cmd.complete()
         return cmd.type == "disconnect"
+
+    @staticmethod
+    async def _set_model(client: Any, cmd: SessionCommand) -> None:
+        """热切主对话模型失败只回报给调用方：消息流仍在，旧状态保持不变。"""
+        try:
+            await client.set_model(cmd.model)
+        except Exception as exc:
+            cmd.complete(exc)
+
+    @staticmethod
+    async def _get_context_usage(client: Any, cmd: SessionCommand) -> None:
+        """查询 SDK 上下文窗口用量失败或超时只回报给调用方：不影响消息流与会话存活。"""
+        if cmd.done.is_set():
+            return
+        getter: Any = getattr(client, "get_context_usage", None)
+        if getter is None:
+            cmd.context_usage = None
+            return
+        try:
+            if cmd.max_wait_seconds is not None:
+                async with asyncio.timeout(cmd.max_wait_seconds):
+                    raw = await getter()
+            else:
+                raw = await getter()
+            cmd.context_usage = dict(raw) if isinstance(raw, Mapping) else None
+        except Exception as exc:
+            cmd.complete(exc)
 
     @staticmethod
     async def _cancel_message(client: Any, cmd: SessionCommand) -> None:

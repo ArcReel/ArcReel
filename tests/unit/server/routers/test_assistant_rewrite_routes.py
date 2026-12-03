@@ -23,6 +23,8 @@ from server.routers import assistant
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_translator
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 PROJECT = "demo"
 PREFIX = f"/api/v1/projects/{PROJECT}/assistant"
 ORIGIN = "origin-session"

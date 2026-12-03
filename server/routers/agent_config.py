@@ -6,14 +6,26 @@
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import Literal, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from arcreel_catalog_core import ReasoningEffort
 from lib.agent.agent_provider_catalog import CUSTOM_SENTINEL_ID, get_preset, list_presets
 from lib.agent.credential_tiers import Tier, tier_statuses
+from lib.agent.session_config import (
+    InvalidAgentCredentialSelectionError,
+    InvalidAgentReasoningEffortError,
+    MissingAgentCredentialError,
+    UnsupportedAgentReasoningEffortError,
+    clear_agent_session_defaults,
+    evaluate_agent_model_capability,
+    resolve_agent_session_defaults,
+    resolve_switch_target,
+    save_agent_session_defaults,
+)
 from lib.catalog import query as catalog
 from lib.config.anthropic_probe import DiagnosisCode, run_test
 from lib.config.anthropic_probe import ProbeResult as ProbeResultDC
@@ -25,7 +37,7 @@ from lib.db.base import dt_to_iso
 from lib.db.models.agent_credential import AgentAnthropicCredential
 from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from lib.infra.api_errors import UnprocessableError
+from lib.infra.api_errors import BadRequestError, UnprocessableError
 from server.i18n import Translator
 
 logger = logging.getLogger(__name__)
@@ -363,6 +375,22 @@ class ActivateResponse(BaseModel):
     active_id: int
 
 
+def raise_unsupported_agent_effort(exc: UnsupportedAgentReasoningEffortError) -> NoReturn:
+    """将已知模型不支持指定推理强度的领域异常统一转为 422 翻译错误。"""
+    if exc.allowed:
+        raise UnprocessableError(
+            "agent_reasoning_effort_unsupported_with_allowed",
+            model=exc.model,
+            effort=exc.effort,
+            allowed=", ".join(exc.allowed),
+        ) from exc
+    raise UnprocessableError(
+        "agent_reasoning_effort_unsupported_none",
+        model=exc.model,
+        effort=exc.effort,
+    ) from exc
+
+
 @router.post("/credentials/{cred_id}/activate", response_model=ActivateResponse)
 async def activate_credential(
     cred_id: int,
@@ -370,12 +398,123 @@ async def activate_credential(
     session: AsyncSession = Depends(get_async_session),
 ) -> ActivateResponse:
     repo = AgentCredentialRepository(session)
+    prev_active = await repo.get_active()
     try:
         await repo.set_active(cred_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=_t("agent_credential_not_found")) from exc
+    if prev_active is None or prev_active.id != cred_id:
+        await clear_agent_session_defaults(session)
     await session.commit()
     return ActivateResponse(active_id=cred_id)
+
+
+class AgentSessionDefaultsResponse(BaseModel):
+    credential_id: int | None
+    model: str | None
+    reasoning_effort: ReasoningEffort | None
+    reasoning_efforts_known: bool
+    allowed_reasoning_efforts: list[ReasoningEffort]
+    hide_reasoning_effort: bool
+    reasoning_effort_reset: bool = False
+    reasoning_effort_reset_from: ReasoningEffort | None = None
+
+
+class UpdateAgentSessionDefaultsRequest(BaseModel):
+    credential_id: int | None = None
+    model: str | None = Field(default=None, max_length=128)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+
+
+class AgentModelCapabilitiesResponse(BaseModel):
+    credential_id: int | None
+    model: str | None
+    effective_model: str | None
+    entry_display_name: str | None
+    reasoning_efforts_known: bool
+    allowed_reasoning_efforts: list[ReasoningEffort]
+    hide_reasoning_effort: bool
+
+
+@router.get("/session-defaults", response_model=AgentSessionDefaultsResponse)
+async def get_agent_session_defaults(
+    session: AsyncSession = Depends(get_async_session),
+) -> AgentSessionDefaultsResponse:
+    config, cap, _cred = await resolve_agent_session_defaults(session)
+    return AgentSessionDefaultsResponse(
+        credential_id=config.credential_id,
+        model=config.model,
+        reasoning_effort=config.reasoning_effort,
+        reasoning_efforts_known=cap.reasoning_efforts_known,
+        allowed_reasoning_efforts=list(cap.allowed_reasoning_efforts),
+        hide_reasoning_effort=cap.hide_reasoning_effort,
+    )
+
+
+@router.put("/session-defaults", response_model=AgentSessionDefaultsResponse)
+async def update_agent_session_defaults(
+    body: UpdateAgentSessionDefaultsRequest,
+    _t: Translator,
+    session: AsyncSession = Depends(get_async_session),
+) -> AgentSessionDefaultsResponse:
+    current, _cap, _cred = await resolve_agent_session_defaults(session)
+    try:
+        resolved = await resolve_switch_target(
+            session,
+            current,
+            credential_id_provided="credential_id" in body.model_fields_set,
+            credential_id=body.credential_id,
+            model_provided="model" in body.model_fields_set,
+            model=body.model,
+            reasoning_effort_provided="reasoning_effort" in body.model_fields_set,
+            reasoning_effort=body.reasoning_effort,
+        )
+    except MissingAgentCredentialError as exc:
+        raise HTTPException(status_code=404, detail=_t("agent_credential_not_found")) from exc
+    except InvalidAgentCredentialSelectionError as exc:
+        raise BadRequestError("request_invalid") from exc
+    except InvalidAgentReasoningEffortError as exc:
+        raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
+    except UnsupportedAgentReasoningEffortError as exc:
+        raise_unsupported_agent_effort(exc)
+
+    await save_agent_session_defaults(session, resolved.config)
+    await session.commit()
+    return AgentSessionDefaultsResponse(
+        credential_id=resolved.config.credential_id,
+        model=resolved.config.model,
+        reasoning_effort=resolved.config.reasoning_effort,
+        reasoning_efforts_known=resolved.capability.reasoning_efforts_known,
+        allowed_reasoning_efforts=list(resolved.capability.allowed_reasoning_efforts),
+        hide_reasoning_effort=resolved.capability.hide_reasoning_effort,
+        reasoning_effort_reset=resolved.reasoning_effort_reset,
+        reasoning_effort_reset_from=resolved.reasoning_effort_reset_from,
+    )
+
+
+@router.get("/model-capabilities", response_model=AgentModelCapabilitiesResponse)
+async def get_agent_model_capabilities(
+    _t: Translator,
+    credential_id: int | None = None,
+    model: str | None = None,
+    session: AsyncSession = Depends(get_async_session),
+) -> AgentModelCapabilitiesResponse:
+    cred = None
+    if credential_id is not None:
+        cred = await AgentCredentialRepository(session).get(credential_id)
+        if cred is None:
+            raise HTTPException(status_code=404, detail=_t("agent_credential_not_found"))
+    settings = await SystemSettingRepository(session).get_all()
+    cap = evaluate_agent_model_capability(cred, model, settings)
+    return AgentModelCapabilitiesResponse(
+        credential_id=credential_id,
+        model=(model or "").strip() or None,
+        effective_model=cap.effective_model,
+        entry_display_name=cap.entry_display_name,
+        reasoning_efforts_known=cap.reasoning_efforts_known,
+        allowed_reasoning_efforts=list(cap.allowed_reasoning_efforts),
+        hide_reasoning_effort=cap.hide_reasoning_effort,
+    )
 
 
 class ProbeResultModel(BaseModel):

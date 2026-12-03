@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
 from lib.episode.episode_management import create_episode
 from lib.i18n.zh import errors as zh_errors
@@ -11,6 +13,8 @@ from tests.integration.server.routers.projects_router_support import (
     _FakePM,
     build_projects_client,
 )
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class TestProjectsRouter:

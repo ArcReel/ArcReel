@@ -61,13 +61,20 @@ def take_episode(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Res
         project["episodes"] = [*(project.get("episodes") or []), restored]
 
     def land(landing: Landing) -> Mapping[str, Any]:
-        blocked = next((rel for rel in content.files if not landing.free(rel)), None)
+        locators_by_path = {locator.path: locator for locator in content.media_locators}
+        all_paths = list(dict.fromkeys([*content.files, *locators_by_path]))
+        blocked = next((rel for rel in all_paths if not landing.free(rel)), None)
         if blocked is not None:
             raise ConflictError("trash_restore_failed", id=str(number))
         versions = VersionManager(project_dir)
         with formal_write_transaction(project_dir / "project.json", versions.versions_file):
-            for rel in content.files:
-                landing.place(staged / rel, rel, original=rel)
+            for rel in all_paths:
+                staged_file = staged / rel if (staged / rel).is_file() and not (staged / rel).is_symlink() else None
+                locator = locators_by_path.get(rel)
+                if locator is not None:
+                    landing.place_media(staged_file, rel, original=rel, locator=locator)
+                elif staged_file is not None:
+                    landing.place(staged_file, rel, original=rel)
             versions.attach_resources(content.versions)
             projects.update_project_locked(project_dir.name, append)
             if claims:
