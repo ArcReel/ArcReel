@@ -46,11 +46,11 @@ ENV TZ=Asia/Shanghai
 # 先复制依赖和包元数据文件，利用缓存；workspace 子包作为依赖随这一步安装，源码须先就位
 COPY pyproject.toml uv.lock README.md ./
 COPY packages/ packages/
-RUN uv sync --frozen --no-dev --no-install-project
+RUN uv sync --locked --no-dev --no-install-project
 
 COPY lib/ lib/
 COPY server/ server/
-RUN uv sync --frozen --no-dev
+RUN uv sync --locked --no-dev
 COPY alembic/ alembic/
 COPY alembic.ini ./
 COPY scripts/ scripts/
