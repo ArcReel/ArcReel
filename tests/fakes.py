@@ -14,6 +14,7 @@ import inspect
 import itertools
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 from collections.abc import AsyncIterator, Callable, Generator, Mapping, Sequence
@@ -38,6 +39,10 @@ _STREAM_EOF = object()
 #: ``lib.custom_provider.comfyui.artifacts.container_matches``），裸占位字节会被判容器不符。
 MP4_BYTES = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00mp4-bytes"
 PNG_BYTES = b"\x89PNG\r\n\x1a\npng-bytes"
+
+
+def intercept_sqlite_connect(monkeypatch: pytest.MonkeyPatch, replacement: Callable[..., sqlite3.Connection]) -> None:
+    monkeypatch.setattr(sqlite3, "connect", replacement)
 
 
 def intercept_file_replace(monkeypatch: pytest.MonkeyPatch, replacement: Callable[..., None]) -> None:
