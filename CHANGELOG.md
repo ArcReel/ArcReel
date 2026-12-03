@@ -1,5 +1,82 @@
 # Changelog
 
+## [0.39.0](https://github.com/ArcReel/ArcReel/compare/v0.38.0...v0.39.0) (2026-12-03)
+
+
+### ✨ 新功能
+
+* **agent-toolset:** add asset/derivative preview & management, full-media version restore, local global asset library, and audio voices/two-step voice samples ([362212c](https://github.com/ArcReel/ArcReel/commit/362212cabc6741d8860a725a5641226814a903f2)), closes [#4254](https://github.com/ArcReel/ArcReel/issues/4254)
+* **agent-toolset:** add project settings, episode lifecycle, task/cost, end-frame, grid, and timeline delete tools ([4b31b4e](https://github.com/ArcReel/ArcReel/commit/4b31b4e0e5f7d745edeecb77b3252b6c50349269)), closes [#4253](https://github.com/ArcReel/ArcReel/issues/4253)
+* **agent:** support per-session model, credential, and reasoning effort switching ([00655de](https://github.com/ArcReel/ArcReel/commit/00655dedd6d75379a982147b617ef44896f47b9c)), closes [#4249](https://github.com/ArcReel/ArcReel/issues/4249)
+* **agent:** track atomic context window usage and show ring indicator ([41f9f4e](https://github.com/ArcReel/ArcReel/commit/41f9f4e30e34ce3b9b0bb3cfbfe4dcc1c05ff745)), closes [#4250](https://github.com/ArcReel/ArcReel/issues/4250)
+* **archive:** support unversioned remote images in project ZIP archives ([2fdc8ba](https://github.com/ArcReel/ArcReel/commit/2fdc8ba0b65927abf90a277862f21901ff3e5f8e)), closes [#4217](https://github.com/ArcReel/ArcReel/issues/4217)
+* **ark:** 接入官方方舟 Seedance 2.5 普通版 4K 能力与计量 ([842f2c3](https://github.com/ArcReel/ArcReel/commit/842f2c37f13dc5ddbcad29959cc11fd23c4154a0)), closes [#4142](https://github.com/ArcReel/ArcReel/issues/4142)
+* **custom-endpoints:** support url image encoding, trial run leases, and market version gating ([4d6aaf6](https://github.com/ArcReel/ArcReel/commit/4d6aaf62e4334fd6cce19ece0f9cfb847892b55e)), closes [#4214](https://github.com/ArcReel/ArcReel/issues/4214)
+* **episode:** 迁移归一化分集源文文件名并收口运行时别名兼容 ([e1a2781](https://github.com/ArcReel/ArcReel/commit/e1a2781af2c714bdb4de5702505c16d5cdfcebb4)), closes [#4088](https://github.com/ArcReel/ArcReel/issues/4088)
+* **kling:** 支持 Kling Image 4.0 新版普通单图调用端点 ([9e8bd3d](https://github.com/ArcReel/ArcReel/commit/9e8bd3d8205ad38772303695505eff9271ac89cc)), closes [#4067](https://github.com/ArcReel/ArcReel/issues/4067)
+* **material:** add decoupled SQLite project media locator table and storage lifecycle integration ([df19b4b](https://github.com/ArcReel/ArcReel/commit/df19b4b3698b8b14f9fea308c606069ec048187d)), closes [#4209](https://github.com/ArcReel/ArcReel/issues/4209)
+* **material:** store unversioned project images in object storage ([d53a87c](https://github.com/ArcReel/ArcReel/commit/d53a87c9d0895b6bae962707d352462f84478a1f)), closes [#4216](https://github.com/ArcReel/ArcReel/issues/4216)
+* **media-storage:** add unified external image URL supply, public single-file relay, and generalized fetch leases ([a405bcd](https://github.com/ArcReel/ArcReel/commit/a405bcde03e156612fc5e8102cd350ddcbf2e71b)), closes [#4213](https://github.com/ArcReel/ArcReel/issues/4213)
+* **object-storage:** add local convergence workflow and force disconnect with SHA-256 salvage ([21ba75c](https://github.com/ArcReel/ArcReel/commit/21ba75cb4b467f43d4b4f2662892d04e4ccbd2ab)), closes [#4211](https://github.com/ArcReel/ArcReel/issues/4211)
+* **object-storage:** add staged connection probes, 7 provider presets, and split media storage settings ([3bcfdb1](https://github.com/ArcReel/ArcReel/commit/3bcfdb176a31235244e16329bbfb849b59044f27)), closes [#4210](https://github.com/ArcReel/ArcReel/issues/4210)
+* **object-storage:** unify S3 client, remove legacy TOS SDK, and migrate existing connections ([94dde10](https://github.com/ArcReel/ArcReel/commit/94dde10bf1e5fb03cbec444c81e71e631dbc3ac6)), closes [#4208](https://github.com/ArcReel/ArcReel/issues/4208)
+* **providers:** add model-level external image URL input mode and built-in channel support ([4b7cab5](https://github.com/ArcReel/ArcReel/commit/4b7cab50e6be2da16eafdab1c6fe2b8439a739f3)), closes [#4215](https://github.com/ArcReel/ArcReel/issues/4215)
+* **text:** add per-tier reasoning effort settings and text model test ([b912570](https://github.com/ArcReel/ArcReel/commit/b91257039da4bfe23146d22fa1226b8fd63187a1)), closes [#4248](https://github.com/ArcReel/ArcReel/issues/4248)
+* **text:** establish reasoning_effort capabilities and 8-endpoint wire protocols ([2135cc2](https://github.com/ArcReel/ArcReel/commit/2135cc28c6683263246f9dc1eabbbf5a9b01c3c5)), closes [#4247](https://github.com/ArcReel/ArcReel/issues/4247)
+
+
+### 🐛 Bug 修复
+
+* **agent-toolset:** resolve Stage 1 integration review findings for asset status, script plan, and skills ([f7a13f2](https://github.com/ArcReel/ArcReel/commit/f7a13f24ac71cd56823edf26947825bf843477e7))
+* **agent-toolset:** resolve Stage 2 integration and PR review defects ([4c2018e](https://github.com/ArcReel/ArcReel/commit/4c2018e546f7ff96e10cce96df7aefc5167290d0))
+* **agent:** harden session config switching, SSE sync, and context usage isolation ([605eaa0](https://github.com/ArcReel/ArcReel/commit/605eaa063c8d9a4361433b6fb8804ff02766cfd0)), closes [#4249](https://github.com/ArcReel/ArcReel/issues/4249) [#4250](https://github.com/ArcReel/ArcReel/issues/4250)
+* **backends:** 补齐网关提交失败的重试边界与核对提示 ([fc2e85b](https://github.com/ArcReel/ArcReel/commit/fc2e85bdff7c03127e4526a4c895a0c34b997f9b))
+* **backends:** 非幂等媒体提交收到 502/504 时停止自动重试 ([ff65e22](https://github.com/ArcReel/ArcReel/commit/ff65e221b8895916a75f0a6b88dc623db18ecb8d)), closes [#4223](https://github.com/ArcReel/ArcReel/issues/4223)
+* **catalog:** 供应商模型列表价格摘要与 unpriced 标记随渠道分辨率收窄同步裁剪 ([3ca5d5b](https://github.com/ArcReel/ArcReel/commit/3ca5d5bb8b6f3004c3fee481f93df51a08db18bc)), closes [#4221](https://github.com/ArcReel/ArcReel/issues/4221)
+* **db:** 收口 Stage 2 集成与 PR 审查发现并加固迁移目标与 fork 锁安全 ([abeb207](https://github.com/ArcReel/ArcReel/commit/abeb207b8358bfb8556b7bbd71db5f90fb054ea5))
+* **diagnostics:** preserve four-slash sqlite url when no credentials or query ([cd1c450](https://github.com/ArcReel/ArcReel/commit/cd1c4503387d1de411a1f6f9cfccca65ac8ddb5c)), closes [#4108](https://github.com/ArcReel/ArcReel/issues/4108)
+* **docker:** prevent runtime uv sync of dev dependencies ([79e000a](https://github.com/ArcReel/ArcReel/commit/79e000a5a3a05780fa433b841e449867cfbaf55c))
+* **docker:** use --locked for uv sync during image build ([575d5e5](https://github.com/ArcReel/ArcReel/commit/575d5e5622a244903cc78926ae4b457e56ae4f13))
+* **external-image-url:** harden lease lifecycle, redaction, probe, endpoint mode, and UI sync ([5493453](https://github.com/ArcReel/ArcReel/commit/5493453a44ea81a2a9791499a092b59eb162c169))
+* **frontend:** 从空白开始丢弃规划前补接离开拦截与资源占用守卫 ([8e1a69e](https://github.com/ArcReel/ArcReel/commit/8e1a69e08d1694c4f97b53ec29a1a8bb77dea388)), closes [#4098](https://github.com/ArcReel/ArcReel/issues/4098)
+* **generation:** recover submitted videos after the last model is disabled ([c38f3f5](https://github.com/ArcReel/ArcReel/commit/c38f3f5935212800db32e7de0252e537dffaa503)), closes [#4101](https://github.com/ArcReel/ArcReel/issues/4101)
+* **history:** commit SQLite history before enabling WAL ([c895f68](https://github.com/ArcReel/ArcReel/commit/c895f689d7949b9191f4fb2410c7aeab786fb146))
+* **image:** validate catalog and i2i capability before image edit enqueue ([c6edf47](https://github.com/ArcReel/ArcReel/commit/c6edf475d78fbfeaaca0796bf95759e062fb51b3)), closes [#4103](https://github.com/ArcReel/ArcReel/issues/4103)
+* **market-core:** require keyword arguments for VideoGenerationRequest ([c91cc1c](https://github.com/ArcReel/ArcReel/commit/c91cc1c3b6813385c9f36f737704cb631a31ff8b)), closes [#4192](https://github.com/ArcReel/ArcReel/issues/4192)
+* **material:** harden media cleanup, recovery, and concurrent cache access ([0e67c57](https://github.com/ArcReel/ArcReel/commit/0e67c57fb3b1735925fc7bb058beaa13442b226b))
+* **migrations:** 收口 v22 迁移边界、诊断 URL 脱敏与测试基线 ([505787e](https://github.com/ArcReel/ArcReel/commit/505787e621fb46e32b53e43dc0a10d3cf867fe67))
+* **object-storage:** harden relocation, CodeQL URL matching, QA-04, and review fixes ([48ff9d2](https://github.com/ArcReel/ArcReel/commit/48ff9d25d5a5a025c3ca56322b1f520b84285773))
+* **project:** preserve newer style uploads and language edits ([b02e26e](https://github.com/ArcReel/ArcReel/commit/b02e26e6b196ee92c60cedfff61444d862ece6e8)), closes [#4111](https://github.com/ArcReel/ArcReel/issues/4111)
+* **script-plan:** 脚本规划成功后同步刷新分集状态以自动进入内容确认 ([7dca7f7](https://github.com/ArcReel/ArcReel/commit/7dca7f7f5e59fd028f72e0043728c744e94648fa)), closes [#4184](https://github.com/ArcReel/ArcReel/issues/4184)
+* **skills:** eliminate shell rm cleanup in AFK and review-loop scripts ([0d0e99f](https://github.com/ArcReel/ArcReel/commit/0d0e99ff3e1efbb4ad01b918a349329357c421ee)), closes [#4078](https://github.com/ArcReel/ArcReel/issues/4078)
+* **skills:** surface cleanup errors and keep round show python-free ([83b73b1](https://github.com/ArcReel/ArcReel/commit/83b73b14f244d58421cf8d87834f938b4a837768))
+* **stage-4:** 收口审查发现的兄弟控件占用同步、资源 ID 编解码与测试规范 ([d052c7d](https://github.com/ArcReel/ArcReel/commit/d052c7d781408808fda1611b1f6f20434a7d6d74))
+* **stage-5:** 收口渠道分辨率计价收窄、鉴权错误结构化与测试契约边界 ([2014225](https://github.com/ArcReel/ArcReel/commit/201422505ce8cac6d02e79b35369df8a69c0058d))
+* **stage-6:** 补齐排队初载草稿保护、价格与 unpriced 单一派生、时间线索引兜底及回归测试 ([083258d](https://github.com/ArcReel/ArcReel/commit/083258d481878ffbe02a6b455235c25b9c0fbd38))
+* **system-config:** skip custom models with unresolvable endpoints ([d057dd3](https://github.com/ArcReel/ArcReel/commit/d057dd3c70bfc7c8b1c4288a86cffb1f96efbd24)), closes [#4100](https://github.com/ArcReel/ArcReel/issues/4100)
+* **text:** harden reasoning effort validation, overrides UI, and error redaction ([58043b2](https://github.com/ArcReel/ArcReel/commit/58043b22f78af3bbe04e35e2a5decfd5fbae940a))
+* **video:** block pending_authoring entries across video admission ([8e88150](https://github.com/ArcReel/ArcReel/commit/8e8815028447201a828c22f08074963855423537)), closes [#4069](https://github.com/ArcReel/ArcReel/issues/4069)
+* **video:** enforce pending_authoring at execution and restore candidate fallback ([9a4dc08](https://github.com/ArcReel/ArcReel/commit/9a4dc0843dfd727b090d38fee09f66c9ec1db094))
+* **video:** 可灵新版视频端点 JWT 鉴权拒绝改为结构化能力错误与四语文案 ([93bf113](https://github.com/ArcReel/ArcReel/commit/93bf1139c432a77c90ecc41ee8d7d4aaf1260b92)), closes [#4222](https://github.com/ArcReel/ArcReel/issues/4222)
+
+
+### ⚡ 性能优化
+
+* **workspace:** 减少打开工作台首页时的全项目读取 ([c044c66](https://github.com/ArcReel/ArcReel/commit/c044c6698ff9bb2471f4693d583485ed70b40142)), closes [#4195](https://github.com/ArcReel/ArcReel/issues/4195)
+
+
+### ♻️ 重构
+
+* **agent-toolset:** consolidate MCP tool skeleton and eliminate bare HTTP bypasses ([5d79898](https://github.com/ArcReel/ArcReel/commit/5d798983decd10c6326e3970b2c6d1a12b3a8c5b)), closes [#4252](https://github.com/ArcReel/ArcReel/issues/4252)
+* **agent:** retire orchestration subagents and make script plan workflow host-agnostic ([537ddfb](https://github.com/ArcReel/ArcReel/commit/537ddfbb355dfddfaf338a6d4af755ad0b3a95d9)), closes [#4251](https://github.com/ArcReel/ArcReel/issues/4251)
+* **agent:** unify four-layer harness and single-source shared skills ([7a76673](https://github.com/ArcReel/ArcReel/commit/7a766739a8dc3c477650fe0fd41607faec2d34c2)), closes [#4255](https://github.com/ArcReel/ArcReel/issues/4255)
+* **db:** make async engine lazy with single-point runtime binding ([9d0b2f5](https://github.com/ArcReel/ArcReel/commit/9d0b2f5ae12b1662bed156c9c2155293a0979378)), closes [#4258](https://github.com/ArcReel/ArcReel/issues/4258)
+
+
+### 📚 文档
+
+* **adr:** 记录对象存储 S3 统一、外部图片 URL 供给与媒体定位解耦决策 ([ed07a45](https://github.com/ArcReel/ArcReel/commit/ed07a454d97d0c7874d75885e6cca08c41fb8f91)), closes [#4204](https://github.com/ArcReel/ArcReel/issues/4204) [#4205](https://github.com/ArcReel/ArcReel/issues/4205) [#4206](https://github.com/ArcReel/ArcReel/issues/4206)
+
 ## [0.38.0](https://github.com/ArcReel/ArcReel/compare/v0.37.0...v0.38.0) (2026-11-27)
 
 
