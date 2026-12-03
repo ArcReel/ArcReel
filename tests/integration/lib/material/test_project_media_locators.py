@@ -94,6 +94,7 @@ from server.services.project.project_retirement import restore_retired_project, 
 from tests.fakes import (
     bind_session_factory,
     intercept_file_replace,
+    intercept_sqlite_connect,
     s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
@@ -695,7 +696,7 @@ async def test_work_file_appearing_during_digest_lookup(media_locator_sessions, 
             path.write_bytes(b"now local")
         return connection
 
-    monkeypatch.setattr(sqlite3, "connect", publish_during_lookup)
+    intercept_sqlite_connect(monkeypatch, publish_during_lookup)
     if query == "present":
         assert material_file_present(path)
     else:

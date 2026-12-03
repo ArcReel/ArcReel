@@ -87,6 +87,7 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (
     bind_session_factory,
     intercept_file_replace,
+    intercept_sqlite_connect,
     s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
@@ -521,7 +522,7 @@ def test_image_preview_during_project_deletion(
                 resume.wait()
             return connect(database, *args, **kwargs)
 
-        monkeypatch.setattr(sqlite3, "connect", paused_connect)
+        intercept_sqlite_connect(monkeypatch, paused_connect)
 
     def recreate():
         response = client.post(
@@ -654,7 +655,7 @@ def test_preview_propagates_database_failure_in_existing_project(media_env: _Env
             raise sqlite3.OperationalError("injected database failure")
         return connect(database, *args, **kwargs)
 
-    monkeypatch.setattr(sqlite3, "connect", fail_connect)
+    intercept_sqlite_connect(monkeypatch, fail_connect)
     with pytest.raises(sqlite3.OperationalError, match="injected database failure"):
         media_env.client.get("/api/v1/files/demo/characters/refs/Alice.png")
 
