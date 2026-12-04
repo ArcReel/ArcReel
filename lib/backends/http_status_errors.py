@@ -46,9 +46,58 @@ class ProviderRejectedError(httpx.HTTPStatusError):
 class AmbiguousGatewaySubmitError(httpx.HTTPStatusError):
     code = "submit_gateway_ambiguous"
 
-    def __init__(self, exc: httpx.HTTPStatusError) -> None:
+    def __init__(self, exc: httpx.HTTPStatusError, *, message: str | None = None) -> None:
         self.params = {"status": exc.response.status_code}
-        super().__init__(_redacted_message(exc), request=exc.request, response=exc.response)
+        super().__init__(
+            message if message is not None else _redacted_message(exc),
+            request=exc.request,
+            response=exc.response,
+        )
+
+    @classmethod
+    def from_status(
+        cls,
+        status_code: int,
+        *,
+        provider: str,
+        exc: BaseException | None = None,
+    ) -> AmbiguousGatewaySubmitError:
+        """把直接 HTTP 或第三方 SDK 的 502/504 异常归一化为脱敏后的网关歧义提交异常。"""
+        if isinstance(exc, cls):
+            return exc
+        if isinstance(exc, httpx.HTTPStatusError):
+            return cls(exc)
+        raw_response = getattr(exc, "response", None) if exc is not None else None
+        if isinstance(raw_response, httpx.Response):
+            try:
+                req = raw_response.request
+            except RuntimeError:
+                req = getattr(exc, "request", None)
+            if isinstance(req, httpx.Request):
+                return cls(httpx.HTTPStatusError("", request=req, response=raw_response))
+        url = _redacted_response_url(raw_response)
+        method = _response_method(raw_response)
+        request = httpx.Request(method, url or "https://unknown.invalid")
+        response = httpx.Response(status_code, request=request)
+        message = f"{status_code} response for {url}" if url else f"{provider} HTTP {status_code}"
+        return cls(httpx.HTTPStatusError(message, request=request, response=response), message=message)
+
+
+def _redacted_response_url(raw_response: object) -> str | None:
+    inner = getattr(raw_response, "_response", raw_response)
+    raw_url = getattr(inner, "url", None)
+    if raw_url is None:
+        return None
+    try:
+        return str(httpx.URL(str(raw_url)).copy_with(query=None, userinfo=b""))
+    except (httpx.InvalidURL, ValueError, UnicodeError):
+        return None
+
+
+def _response_method(raw_response: object) -> str:
+    inner = getattr(raw_response, "_response", raw_response)
+    method = getattr(inner, "method", None)
+    return method if isinstance(method, str) and method.strip() else "POST"
 
 
 class ArtifactDownloadError(RuntimeError):

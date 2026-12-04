@@ -20,7 +20,7 @@ import logging
 import threading
 import time
 from collections import deque
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 
@@ -50,6 +50,7 @@ VERTEX_SCOPES = [
 ]
 
 RETRYABLE_ERRORS: tuple[type[Exception], ...] = BASE_RETRYABLE_ERRORS
+GEMINI_TRANSPORT_ERRORS: tuple[type[Exception], ...] = ()
 
 try:
     from google import genai
@@ -61,6 +62,13 @@ try:
     )
 except ImportError:
     logger.debug("google.genai 未安装，跳过对应可重试错误，沿用基础集合")
+
+try:
+    from google.auth import exceptions as _google_auth_exceptions
+
+    GEMINI_TRANSPORT_ERRORS = (_google_auth_exceptions.TransportError,)
+except ImportError:
+    logger.debug("google.auth 未安装，跳过对应传输异常类型")
 
 
 class RateLimiter:
@@ -173,19 +181,30 @@ def resolve_gemini_api_key(api_key: str | None = None) -> str:
 
 
 def gemini_http_options(
-    base_url: str | None, transport_layer: TransportLayer | None
+    base_url: str | None,
+    transport_layer: TransportLayer | None,
+    *,
+    disable_retries: bool = False,
 ) -> HttpOptions | HttpOptionsDict | None:
-    """AI Studio 客户端的 http_options；未注入时只带非空的 ``base_url``。
+    """AI Studio 客户端的 http_options；未注入时只带非空的 ``base_url`` 与可选的重试收口配置。
 
     注入的 ``transport_layer`` 叠在同步与异步两条 httpx 通道上。异步通道必须显式交给 SDK：未传
     ``httpx_async_client`` 时，装有 aiohttp 的环境里异步请求走 aiohttp，注入层看不到。SDK 不关闭外部传入的客户端。
+    ``disable_retries=True`` 时显式传入 ``retry_options={"attempts": 1}``，同时关闭 SDK 的 tenacity 重试与
+    aiohttp 通道在 ``ServerDisconnectedError`` / ``ClientOSError`` 上的隐式二次重试。
     """
     if transport_layer is None:
-        return {"base_url": base_url} if base_url else None
-    from google.genai.types import HttpOptions
+        options: dict[str, Any] = {}
+        if base_url:
+            options["base_url"] = base_url
+        if disable_retries:
+            options["retry_options"] = {"attempts": 1}
+        return cast("HttpOptionsDict", options) if options else None
+    from google.genai.types import HttpOptions, HttpRetryOptions
 
     return HttpOptions(
         base_url=base_url or None,
+        retry_options=HttpRetryOptions(attempts=1) if disable_retries else None,
         httpx_client=layer_sync_client(httpx.Client(follow_redirects=True), transport_layer),
         httpx_async_client=layer_async_client(httpx.AsyncClient(follow_redirects=True), transport_layer),
     )

@@ -24,6 +24,7 @@ from lib.config.url_utils import OFFICIAL_OPENAI_BASE_URL
 logger = logging.getLogger(__name__)
 
 OPENAI_RETRYABLE_ERRORS: tuple[type[Exception], ...] = ()
+OPENAI_TRANSPORT_ERRORS: tuple[type[Exception], ...] = ()
 
 OPENAI_IMAGE_QUALITY_MAP: dict[str, str] = {
     "512px": "low",
@@ -46,6 +47,7 @@ try:
         InternalServerError,
         RateLimitError,
     )
+    OPENAI_TRANSPORT_ERRORS = (APIConnectionError,)
 except ImportError:
     pass
 

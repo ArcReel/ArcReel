@@ -27,15 +27,17 @@ from lib.backends.backend_runtime import (
     ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS,
     ProviderJobIdPersistenceMixin,
     faststart_video_artifact,
-    is_retryable_http_status,
     poll_with_retry,
     read_video_images,
     should_retry_poll,
+    should_retry_submit,
+    submit_sdk,
     with_artifact_retry,
 )
 from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.gemini_shared import (
     GEMINI_DEFAULT_VIDEO_MODEL,
+    GEMINI_TRANSPORT_ERRORS,
     VERTEX_SCOPES,
     RateLimiter,
     gemini_http_options,
@@ -53,7 +55,7 @@ from lib.config.system_config import resolve_vertex_credentials_path
 from lib.config.url_utils import normalize_base_url
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
+from lib.infra.retry import retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -115,16 +117,18 @@ class GeminiVideoBackend(
                 str(credentials_file), scopes=VERTEX_SCOPES
             )
 
+            self._http_options = gemini_http_options(None, None, disable_retries=True)
             self._client = _genai.Client(
                 vertexai=True,
                 project=self._project_id,
                 location="global",
                 credentials=self._credentials,
+                http_options=self._http_options,
             )
         else:
             self._api_key = resolve_gemini_api_key(api_key)
             self._base_url = normalize_base_url(base_url)
-            self._http_options = gemini_http_options(self._base_url, transport_layer)
+            self._http_options = gemini_http_options(self._base_url, transport_layer, disable_retries=True)
             self._client = _genai.Client(api_key=self._api_key, http_options=self._http_options)
 
     async def _close_injected_http_clients(self) -> None:
@@ -255,12 +259,8 @@ class GeminiVideoBackend(
             raise
         return await self._collect_video(done_operation, request)
 
-    @with_retry_async()
     async def _create_task(self, request: VideoGenerationRequest) -> Any:
-        """创建 Gemini 视频生成任务（带重试保护）。"""
-        if self._rate_limiter:
-            await self._rate_limiter.acquire_async(self._video_model)
-
+        """创建 Gemini 视频生成任务（按共享提交语义重试，SDK 内建/隐式重试已关闭）。"""
         duration_str = str(request.duration_seconds)
 
         config_params: dict = {
@@ -310,7 +310,17 @@ class GeminiVideoBackend(
                 }
             ),
         )
-        operation = await self._client.aio.models.generate_videos(model=self._video_model, source=source, config=config)
+
+        async def _submit_once() -> Any:
+            if self._rate_limiter:
+                await self._rate_limiter.acquire_async(self._video_model)
+            return await submit_sdk(
+                lambda: self._client.aio.models.generate_videos(model=self._video_model, source=source, config=config),
+                provider=PROVIDER_GEMINI,
+                transport_errors=GEMINI_TRANSPORT_ERRORS,
+            )
+
+        operation = await retry_async(_submit_once, retry_if=should_retry_submit)
         op_name = getattr(operation, "name", "unknown")
         logger.info("视频生成已提交, operation=%s", op_name)
         return operation
@@ -485,16 +495,8 @@ def write_atomically(output_path: Path, write: Callable[[Path], object]) -> None
 
 
 def _should_retry_gemini_poll(exc: Exception) -> bool:
-    """Gemini 轮询重试谓词：SDK ``APIError`` 按 HTTP 状态码判定，其余异常按幂等轮询口径。
-
-    ``str(APIError)`` 带整份响应体，operation 名里的数字串可能含 "500" / "429"，按子串兜底会把
-    404 当成瞬态错误重试到预算耗尽，续跑便认不出 operation 已被回收。
-    """
-    from google.genai import errors as genai_errors
-
-    if isinstance(exc, genai_errors.APIError):
-        return is_retryable_http_status(exc.code)
-    return should_retry_poll(exc)
+    """Gemini 轮询重试谓词：复用共享轮询谓词，404 视为 operation 已过期不重试。"""
+    return should_retry_poll(exc, retry_not_found=False, transport_errors=GEMINI_TRANSPORT_ERRORS)
 
 
 def _is_gemini_not_found(exc: BaseException) -> bool:

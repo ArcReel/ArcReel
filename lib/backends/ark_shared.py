@@ -20,6 +20,14 @@ from lib.backends.transport_layer import TransportLayer, layer_sync_client
 
 ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
 
+ARK_TRANSPORT_ERRORS: tuple[type[Exception], ...] = ()
+try:
+    from volcenginesdkarkruntime._exceptions import ArkAPIConnectionError
+
+    ARK_TRANSPORT_ERRORS = (ArkAPIConnectionError,)
+except ImportError:
+    pass
+
 
 def resolve_ark_api_key(api_key: str | None = None) -> str:
     if api_key is None or not api_key.strip():
