@@ -45,3 +45,24 @@ def test_freeze_reports_every_missing_reference_before_submission(tmp_path):
 def test_empty_snapshot_has_no_provider_references():
     frozen = image_reference_snapshot.freeze_image_references(None, ())
     assert frozen.reference_images is None
+
+
+def test_idle_source_survives_eviction_until_frozen_group_is_verified(tmp_path, monkeypatch):
+    from lib.material.work_files import evict_idle_work_file
+
+    source = tmp_path / "idle.png"
+    source.write_bytes(b"cached image")
+    visual = VisualReference(path=source, role="asset_sheet", logical_type="prop", logical_id="idle")
+    copy = image_reference_snapshot.shutil.copyfile
+
+    def copy_during_cleanup(src, dst):
+        evict_idle_work_file(src, src.stat(), float("inf"))
+        return copy(src, dst)
+
+    monkeypatch.setattr(image_reference_snapshot.shutil, "copyfile", copy_during_cleanup)
+    snapshot = image_reference_snapshot.freeze_image_references([source], [visual])
+    try:
+        assert snapshot.visual_references[0].path.read_bytes() == b"cached image"
+        assert evict_idle_work_file(source, source.stat(), float("inf"))[0] == 1
+    finally:
+        snapshot.cleanup()

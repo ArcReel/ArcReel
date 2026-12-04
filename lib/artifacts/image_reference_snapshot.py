@@ -29,7 +29,9 @@ from lib.material.frozen_images import (
     freeze_observed_image_sync,
     inspect_image_source_sync,
     verify_frozen_observation_unchanged_sync,
+    warn_on_freeze_release_error,
 )
+from lib.material.work_files import hold_work_file_leases
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +66,8 @@ class FrozenImageReferences:
             if self._protection_session is not None:
                 await run_noninterruptible_async(self._protection_session.release_ref(descriptor.freeze_ref))
             else:
-                await run_noninterruptible_async(release_freeze_reference(descriptor.freeze_ref))
+                with warn_on_freeze_release_error(descriptor.freeze_ref):
+                    await run_noninterruptible_async(release_freeze_reference(descriptor.freeze_ref))
 
 
 def _paths_identify_same_file(source: Path, visual_path: Path) -> bool:
@@ -88,6 +91,13 @@ def freeze_image_references(
     if not references:
         return FrozenImageReferences(None, (), None)
 
+    with hold_work_file_leases(_reference_path(reference) for reference in references):
+        return _freeze_references(references, visuals, model)
+
+
+def _freeze_references(
+    references: Sequence[object], visuals: Sequence[VisualReference], model: str | None
+) -> FrozenImageReferences:
     session = active_freeze_protection_session()
     initial_observations: list[tuple[object, VisualReference, InitialImageObservation]] = []
     missing: list[str] = []

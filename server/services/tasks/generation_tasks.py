@@ -500,12 +500,7 @@ async def execute_storyboard_task(
         )
 
     artifact_path = f"storyboards/scene_{resource_id}.png"
-    async with frozen_generation_input(
-        _freeze,
-        project_path=project_path,
-        sources=[reference.visual.path for reference in inputs.generation_input.references],
-        task_id=task_id,
-    ) as frozen:
+    async with frozen_generation_input(_freeze, task_id=task_id) as frozen:
         formal_claims = (inputs.script_claim, *frozen.claims)
 
         async def _assert_claims_usable() -> None:
@@ -1502,12 +1497,7 @@ async def execute_asset_sheet_task(
             bind_claims=_originals_have_no_claims,
         )
 
-    async with frozen_generation_input(
-        _freeze,
-        project_path=project_path,
-        sources=[reference.visual.path for reference in generation_input.references],
-        task_id=task_id,
-    ) as frozen:
+    async with frozen_generation_input(_freeze, task_id=task_id) as frozen:
         return await run_asset_sheet_image_task(
             asset_type=kind,
             project_name=project_name,
@@ -1849,7 +1839,7 @@ async def execute_grid_task(
         raise
     finally:
         if frozen_references is not None:
-            await run_noninterruptible_sync(frozen_references.cleanup)
+            await frozen_references.acleanup()
 
     grid_result: dict[str, Any] = {
         "version": outcome.version,

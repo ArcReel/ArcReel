@@ -701,7 +701,7 @@ async def test_frozen_generation_input_cleans_snapshots_when_cancelled_during_fr
     entered: list[bool] = []
 
     class _References:
-        def cleanup(self) -> None:
+        async def acleanup(self) -> None:
             cleaned.append(True)
 
     class _Frozen:

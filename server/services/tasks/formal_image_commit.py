@@ -8,7 +8,7 @@ Manifest registration commit together, and a failed commit never leaves the new 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +25,7 @@ from lib.artifacts.generation_input import ASSET_SHEET_CANVAS_RATIO, FrozenGener
 from lib.artifacts.image_reference_snapshot import FrozenImageReferences
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.generation.generation_queue import ensure_dispatch_provider
-from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
+from lib.infra.async_thread import run_sync_transaction
 from lib.material.formal_objects import formal_commit
 from lib.material.frozen_images import freeze_protection_scope
 from lib.material.storage import ContentVersion
@@ -371,8 +371,6 @@ def storyboard_formal_image_callback(
 async def frozen_generation_input(
     freeze: Callable[[], FrozenGenerationInput],
     *,
-    project_path: Path | None = None,
-    sources: Sequence[Path] = (),
     task_id: str | None = None,
 ) -> AsyncGenerator[FrozenGenerationInput]:
     """在工作线程里冻结生成输入，退出时清理任务私有参考图快照并释放远端正式对象保护引用。
@@ -382,7 +380,6 @@ async def frozen_generation_input(
     确保取消或异常时也能完整回收本地目录与远端保护引用。
     """
 
-    del project_path, sources
     frozen: list[FrozenGenerationInput] = []
 
     def _freeze() -> None:
@@ -394,7 +391,7 @@ async def frozen_generation_input(
             yield frozen[0]
         finally:
             if frozen:
-                await run_noninterruptible_sync(frozen[0].references.cleanup)
+                await frozen[0].references.acleanup()
 
 
 @dataclass(frozen=True, slots=True)

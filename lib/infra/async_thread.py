@@ -75,7 +75,12 @@ async def run_sync_transaction[**P, T](
     **kwargs: P.kwargs,
 ) -> T:
     """Settle a started sync transaction before propagating caller cancellation."""
-    worker = asyncio.create_task(asyncio.to_thread(func, *args, **kwargs))
+    return await settle_transaction(asyncio.to_thread(func, *args, **kwargs))
+
+
+async def settle_transaction[T](awaitable: Awaitable[T], /) -> T:
+    """Let a started transaction finish before propagating caller cancellation."""
+    worker = asyncio.ensure_future(awaitable)
     try:
         return await asyncio.shield(worker)
     except asyncio.CancelledError:
@@ -84,4 +89,10 @@ async def run_sync_transaction[**P, T](
         raise
 
 
-__all__ = ["EventLoopBridge", "run_noninterruptible_async", "run_noninterruptible_sync", "run_sync_transaction"]
+__all__ = [
+    "EventLoopBridge",
+    "run_noninterruptible_async",
+    "run_noninterruptible_sync",
+    "run_sync_transaction",
+    "settle_transaction",
+]

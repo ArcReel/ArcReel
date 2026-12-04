@@ -125,6 +125,15 @@ def hold_work_file(path: Path) -> Generator[Path]:
             _LAST_USED[key] = time.time()
 
 
+@contextmanager
+def hold_work_file_leases(paths: Iterable[Path]) -> Generator[None]:
+    """在整组源文件观测期间登记使用，不取回已淘汰的缓存。"""
+    with contextlib.ExitStack() as leases:
+        for path in paths:
+            leases.enter_context(hold_work_file(path))
+        yield
+
+
 def _in_use_or_recent(path: Path, stat_result: os.stat_result, idle_before: float) -> bool:
     """调用方持有使用登记锁。"""
     key = _lease_key(path)
@@ -852,6 +861,7 @@ __all__ = [
     "formal_path",
     "held_work_files",
     "hold_work_file",
+    "hold_work_file_leases",
     "in_use_or_recent",
     "load_project_json",
     "local_work_files",

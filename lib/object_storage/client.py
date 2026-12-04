@@ -9,10 +9,23 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from contextvars import copy_context
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Literal
 from urllib.parse import urlsplit
+
+_STORAGE_IO_POOL = ThreadPoolExecutor(thread_name_prefix="storage-io")
+
+
+async def run_storage_io[**P, T](func: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
+    """持连接锁的存储 I/O 独立于可能正等锁的冻结工作线程。"""
+    call = partial(func, *args, **kwargs)
+    return await asyncio.get_running_loop().run_in_executor(_STORAGE_IO_POOL, copy_context().run, call)
+
 
 ObjectStorageKind = Literal["s3"]
 OBJECT_STORAGE_KIND_S3: ObjectStorageKind = "s3"
@@ -202,7 +215,7 @@ class ObjectStorageClient:
             raise _classify(exc) from exc
 
     async def _run(self, fn_name: str, /, **kwargs: Any) -> Any:
-        return await asyncio.to_thread(self._call, fn_name, **kwargs)
+        return await run_storage_io(self._call, fn_name, **kwargs)
 
     async def check(self) -> None:
         """确认凭证有效、桶存在且可访问。"""
@@ -228,7 +241,7 @@ class ObjectStorageClient:
             raise _classify(exc) from exc
 
     async def get_bytes(self, key: str) -> bytes:
-        return await asyncio.to_thread(self._get_bytes_sync, key)
+        return await run_storage_io(self._get_bytes_sync, key)
 
     async def head(self, key: str) -> ObjectInfo:
         return _object_info(await self._run("head_object", Key=key))
@@ -261,7 +274,7 @@ class ObjectStorageClient:
 
     async def presign_get(self, key: str, *, expires_seconds: int) -> str:
         """为对象签发有时效的下载地址。地址只交给需要取图的一方，不记录、不当作存储定位。"""
-        return await asyncio.to_thread(self._presign_get_sync, key, expires_seconds)
+        return await run_storage_io(self._presign_get_sync, key, expires_seconds)
 
 
 def _object_info(output: Any) -> ObjectInfo:

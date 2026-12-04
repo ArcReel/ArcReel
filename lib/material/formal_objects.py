@@ -1060,32 +1060,29 @@ async def release_task_freeze_references(
     """释放 ``holder_key`` 名下全部执行冻结保护引用（``freeze:`` 前缀），保留已签发的外部取图租约引用。"""
     if not holder_key.startswith(TASK_HOLDER_PREFIX):
         raise ValueError(f"freeze protection holder must start with {TASK_HOLDER_PREFIX!r}: {holder_key!r}")
-    session_factory = session_factory or _default_session_factory()
-    released_objects: set[int] = set()
-    released_keys: list[tuple[str, str]] = []
-    async with session_factory() as session:
-        refs = list(
-            (
-                await session.execute(
-                    select(FormalObjectRef).where(
-                        FormalObjectRef.project_name == holder_key,
-                        FormalObjectRef.state == REF_ACTIVE,
-                        FormalObjectRef.content_version_id.startswith(FREEZE_REF_PREFIX),
+    try:
+        session_factory = session_factory or _default_session_factory()
+        released_objects: set[int] = set()
+        async with session_factory() as session:
+            refs = list(
+                (
+                    await session.execute(
+                        select(FormalObjectRef).where(
+                            FormalObjectRef.project_name == holder_key,
+                            FormalObjectRef.state == REF_ACTIVE,
+                            FormalObjectRef.content_version_id.startswith(FREEZE_REF_PREFIX),
+                        )
                     )
-                )
-            ).scalars()
-        )
-        for ref in refs:
-            released_objects.add(ref.object_id)
-            if ref.content_version_id is not None:
-                released_keys.append((ref.project_name, ref.content_version_id))
-            await session.delete(ref)
-        if refs:
-            await session.commit()
-    for key in released_keys:
-        _LIVE_FREEZE_REFS.discard(key)
-    for key in [entry for entry in _LIVE_FREEZE_REFS if entry[0] == holder_key]:
-        _LIVE_FREEZE_REFS.discard(key)
+                ).scalars()
+            )
+            for ref in refs:
+                released_objects.add(ref.object_id)
+                await session.delete(ref)
+            if refs:
+                await session.commit()
+    finally:
+        for key in [entry for entry in _LIVE_FREEZE_REFS if entry[0] == holder_key]:
+            _LIVE_FREEZE_REFS.discard(key)
     if not released_objects:
         return 0
     return await collect_unreferenced_objects(released_objects, session_factory)
@@ -1098,7 +1095,6 @@ async def recover_stale_freeze_references(
 ) -> int:
     """回收不属于当前存活进程的遗留执行冻结保护引用（单进程部署，与 ``recover_formal_commits`` 同口径）。"""
     session_factory = session_factory or _default_session_factory()
-    live = set(_LIVE_FREEZE_REFS if active is None else active)
     released_objects: set[int] = set()
     async with session_factory() as session:
         refs = list(
@@ -1113,6 +1109,7 @@ async def recover_stale_freeze_references(
             ).scalars()
         )
         changed = False
+        live = _LIVE_FREEZE_REFS if active is None else active
         for ref in refs:
             if ref.content_version_id is not None and (ref.project_name, ref.content_version_id) in live:
                 continue
@@ -1161,6 +1158,7 @@ async def retain_formal_objects(
             deleted += await reconcile_and_collect(project_dir.name, project_dir, session_factory)
         except Exception:
             logger.warning("重算项目的正式对象引用失败 project=%s", project_dir.name, exc_info=True)
+    deleted += await recover_stale_freeze_references(session_factory)
     if deleted_projects_dir is None:
         return deleted
     cutoff = (now or utc_now()) - RETENTION - _TOMBSTONE_GRACE
@@ -1178,7 +1176,6 @@ async def retain_formal_objects(
     for holder in expired:
         if not await asyncio.to_thread((Path(deleted_projects_dir) / holder).exists):
             deleted += await release_holder(holder, session_factory)
-    deleted += await recover_stale_freeze_references(session_factory)
     return deleted
 
 

@@ -355,7 +355,7 @@ class TestExecuteGridTask:
         cleaned: list[bool] = []
 
         class _Frozen:
-            def cleanup(self) -> None:
+            async def acleanup(self) -> None:
                 cleaned.append(True)
 
         def _blocking_freeze(*_args, **_kwargs):

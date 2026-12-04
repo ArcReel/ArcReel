@@ -835,3 +835,8 @@ def test_v7_checkpoint_round_trips_remote_media_descriptor_and_authenticates_loc
     )
     with pytest.raises(ValueError, match="request_digest"):
         ReferenceSubmissionCheckpoint.from_json(json.dumps(tampered))
+
+    extra_field = json.loads(checkpoint.to_json())
+    extra_field["media"][0]["storage"]["path"] = "unexpected"
+    with pytest.raises(ValueError, match="storage locator"):
+        ReferenceSubmissionCheckpoint.from_json(json.dumps(extra_field))

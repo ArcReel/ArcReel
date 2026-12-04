@@ -681,7 +681,11 @@ class MediaGenerator:
         if not any(not (spec.provider_asset or spec.external_url) for spec in effective_specs):
             return await _call_once([CompressedRef(path=spec.source, role=spec.role) for spec in effective_specs])
 
-        materialized_dir: Path | None = None
+        materialized_dirs: list[Path] = []
+
+        def _create_materialized_dir() -> None:
+            materialized_dirs.append(Path(tempfile.mkdtemp(prefix="arcreel-inline-ref-")))
+
         try:
             for idx, spec in enumerate(effective_specs):
                 if spec.provider_asset or spec.external_url:
@@ -689,11 +693,11 @@ class MediaGenerator:
                 descriptor = effective_descriptors.get(spec.source) or lookup_frozen_image_descriptor(spec.source)
                 if descriptor is None or not descriptor.is_remote_backed:
                     continue
-                if materialized_dir is None:
-                    materialized_dir = Path(await run_sync_transaction(tempfile.mkdtemp, prefix="arcreel-inline-ref-"))
+                if not materialized_dirs:
+                    await run_sync_transaction(_create_materialized_dir)
                 materialized_path = await materialize_frozen_image(
                     descriptor,
-                    materialized_dir,
+                    materialized_dirs[0],
                     index=idx,
                     session_factory=session_factory,
                 )
@@ -735,7 +739,7 @@ class MediaGenerator:
                     if entered:
                         await run_noninterruptible_sync(cm.__exit__, None, None, None)
         finally:
-            if materialized_dir is not None:
+            for materialized_dir in materialized_dirs:
                 await run_noninterruptible_sync(
                     shutil.rmtree, materialized_dir, ignore_errors=True
                 )  # hard-delete: temp -- 按需物化远端参考图的临时目录
