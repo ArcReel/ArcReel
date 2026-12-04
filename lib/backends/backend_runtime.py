@@ -17,7 +17,7 @@ import subprocess
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -211,42 +211,125 @@ _NON_RETRYABLE_LOCAL_ERRORS: tuple[type[Exception], ...] = (
 
 _AMBIGUOUS_SUBMIT_HTTP_STATUS_CODES: frozenset[int] = frozenset({502, 504})
 
+_AIOHTTP_NOT_SENT_NAMES: frozenset[str] = frozenset({"ClientConnectorError", "ConnectionTimeoutError"})
+_AIOHTTP_LOCAL_ERROR_NAMES: frozenset[str] = frozenset({"InvalidURL", "NonHttpUrlClientError"})
+_AIOHTTP_CLIENT_ERROR_NAMES: frozenset[str] = frozenset({"ClientError"})
+
+_SubmitTransportKind = Literal["not_sent", "local", "ambiguous"]
+
+
+def _has_aiohttp_mro(exc: BaseException, names: frozenset[str]) -> bool:
+    return any(cls.__module__.startswith("aiohttp") and cls.__name__ in names for cls in type(exc).__mro__)
+
+
+def _http_status_code(exc: BaseException) -> int | None:
+    """提取 HTTP / SDK 状态异常携带的 HTTP 状态码（100～599）；非状态异常返回 None。"""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code
+    response = getattr(exc, "response", None)
+    if response is not None:
+        inner = getattr(response, "_response", response)
+        for attr in ("status_code", "status"):
+            value = getattr(inner, attr, None)
+            if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+                return value
+    for attr in ("status_code", "code"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+            return value
+    return None
+
+
+def _classify_submit_transport_error(
+    exc: BaseException,
+    *,
+    transport_errors: tuple[type[Exception], ...] = (),
+    _seen: set[int] | None = None,
+) -> _SubmitTransportKind | None:
+    """把传输层异常按「是否确定未送达」分为 not_sent / local / ambiguous；非传输异常返回 None。"""
+    if isinstance(exc, _NOT_SENT_TRANSPORT_ERRORS):
+        return "not_sent"
+    if isinstance(exc, _NON_RETRYABLE_LOCAL_ERRORS):
+        return "local"
+    if isinstance(exc, httpx.RequestError):
+        return "ambiguous"
+    if _has_aiohttp_mro(exc, _AIOHTTP_NOT_SENT_NAMES):
+        return "not_sent"
+    if _has_aiohttp_mro(exc, _AIOHTTP_LOCAL_ERROR_NAMES):
+        return "local"
+    if _has_aiohttp_mro(exc, _AIOHTTP_CLIENT_ERROR_NAMES):
+        return "ambiguous"
+    if isinstance(exc, BASE_RETRYABLE_ERRORS):
+        return "ambiguous"
+    if transport_errors and isinstance(exc, transport_errors):
+        cause = exc.__cause__
+        if cause is not None:
+            seen = _seen if _seen is not None else {id(exc)}
+            if id(cause) not in seen:
+                seen.add(id(cause))
+                cause_kind = _classify_submit_transport_error(cause, transport_errors=transport_errors, _seen=seen)
+                if cause_kind in ("not_sent", "local"):
+                    return cause_kind
+        return "ambiguous"
+    return None
+
+
+def _is_not_sent_transport_error(exc: BaseException) -> bool:
+    if _classify_submit_transport_error(exc) == "not_sent":
+        return True
+    seen: set[int] = {id(exc)}
+    current = exc.__cause__
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if _classify_submit_transport_error(current) == "not_sent":
+            return True
+        current = current.__cause__
+    return False
+
 
 def should_retry_submit(exc: Exception, *, idempotent: bool = False) -> bool:
-    """创建/提交阶段（非幂等「创建 + 计费」POST）重试谓词。
+    """创建/提交阶段（非幂等「创建 + 计费」POST，直连 HTTP 与 SDK 共用）重试谓词。
 
     与 ``should_retry_poll`` 的关键区别：传输错误只重试「请求确定未送达」的子集
-    （``_NOT_SENT_TRANSPORT_ERRORS``：连接建立失败 / 从未取得连接 / 代理握手失败），重试不会重复建
-    任务、不会重复计费。歧义态（ReadTimeout 等「请求可能已被服务端处理」）由
-    ``submit_post`` 包成 ``AmbiguousSubmitError`` 终态失败，本谓词对其（及一切业务异常）
-    返回 False。HTTPStatusError 按 status_code 显式闸门：408/425/429 与 500/503 等瞬态码重试，
+    （``_NOT_SENT_TRANSPORT_ERRORS`` 及 aiohttp 建连前异常：连接建立失败 / 从未取得连接 / 代理握手失败），
+    重试不会重复建任务、不会重复计费。歧义态（ReadTimeout 等「请求可能已被服务端处理」）由
+    ``submit_post`` / ``submit_sdk`` 包成 ``AmbiguousSubmitError`` 终态失败，本谓词对其（及一切业务异常）
+    返回 False。HTTP 与 SDK 状态异常按 HTTP 状态码显式闸门：408/425/429 与 500/503 等瞬态码重试，
     404 与确定性 4xx 快速失败；非幂等提交收到网关歧义码 502/504 时同样不自动重试（与 ReadTimeout
     同源，上游业务服务可能已受理并计费，由用户确认后手动重试）。未来支持幂等键的提交端点可显式传
     ``idempotent=True`` 放开 502/504 的自动重试。
     """
-    if isinstance(exc, httpx.HTTPStatusError):
-        status_code = exc.response.status_code
+    if isinstance(exc, (AmbiguousSubmitError, NonRetryableError)):
+        return False
+    status_code = _http_status_code(exc)
+    if status_code is not None:
         if not idempotent and status_code in _AMBIGUOUS_SUBMIT_HTTP_STATUS_CODES:
             return False
         return is_retryable_http_status(status_code, retry_not_found=False)
-    return isinstance(exc, _NOT_SENT_TRANSPORT_ERRORS)
+    return _is_not_sent_transport_error(exc)
 
 
-def should_retry_poll(exc: Exception) -> bool:
-    """轮询/下载阶段（幂等 GET）重试谓词。
+def should_retry_poll(
+    exc: Exception,
+    *,
+    retry_not_found: bool = True,
+    transport_errors: tuple[type[Exception], ...] = (),
+) -> bool:
+    """轮询/查询阶段（幂等 GET，直连 HTTP 与 SDK 共用）重试谓词。
 
-    幂等查询重试无副作用，故传输/网络错误（RequestError）与基础瞬态错误一律重试；唯本地/
-    协议错误（``_NON_RETRYABLE_LOCAL_ERRORS``：UnsupportedProtocol / LocalProtocolError）在
-    请求发出前就确定失败，重试到 max_wait 也不会变好，快速失败。HTTPStatusError 按
-    status_code 闸门，404 视为"任务提交后短暂未就绪 / 资源未传播"重试。HTTPStatusError 消息
-    含 URL/task_id，其中 "500"/"503" 子串会被字符串兜底误判，故走显式 status_code 判定绕开；
+    幂等查询重试无副作用，故传输/网络错误（httpx / aiohttp / SDK 传输封装 / 基础瞬态错误）一律重试；
+    唯本地/协议错误（``_NON_RETRYABLE_LOCAL_ERRORS`` / aiohttp InvalidURL）在请求发出前就确定失败，
+    重试到 max_wait 也不会变好，快速失败。HTTP 与 SDK 状态异常按状态码显式闸门，绕开字符串子串误判；
+    404 默认视为"任务提交后短暂未就绪 / 资源未传播"重试，以 404 表达任务过期的通道传 ``retry_not_found=False``。
     ResumeExpiredError 等业务异常一律快速失败。
     """
-    if isinstance(exc, httpx.HTTPStatusError):
-        return is_retryable_http_status(exc.response.status_code, retry_not_found=True)
-    if isinstance(exc, _NON_RETRYABLE_LOCAL_ERRORS):
+    if isinstance(exc, (AmbiguousSubmitError, NonRetryableError)):
         return False
-    return isinstance(exc, (httpx.RequestError, *BASE_RETRYABLE_ERRORS))
+    status_code = _http_status_code(exc)
+    if status_code is not None:
+        return is_retryable_http_status(status_code, retry_not_found=retry_not_found)
+    kind = _classify_submit_transport_error(exc, transport_errors=transport_errors)
+    return kind in ("not_sent", "ambiguous")
 
 
 def should_retry_signed_download(exc: Exception) -> bool:
@@ -283,6 +366,7 @@ async def submit_post(
     request: VideoGenerationRequest | None = None,
     include_provider_reason: bool = True,
     log_response_body: bool = True,
+    idempotent: bool = False,
 ) -> httpx.Response:
     """create/提交阶段（非幂等 POST）统一包装：按「请求是否确定送达」给失败分流。
 
@@ -318,12 +402,45 @@ async def submit_post(
         try:
             resp.raise_for_status()
         except httpx.HTTPStatusError as exc:
-            if resp.status_code in _AMBIGUOUS_SUBMIT_HTTP_STATUS_CODES:
+            if not idempotent and resp.status_code in _AMBIGUOUS_SUBMIT_HTTP_STATUS_CODES:
                 raise AmbiguousGatewaySubmitError(exc) from None
             if include_provider_reason and is_provider_rejection(resp.status_code):
                 raise provider_rejected_error(exc, provider_reason=provider_reason_summary(resp)) from None
             raise redacted_status_error(exc) from None
     return resp
+
+
+async def submit_sdk[T](
+    call_fn: Callable[[], Awaitable[T]],
+    *,
+    provider: str,
+    idempotent: bool = False,
+    transport_errors: tuple[type[Exception], ...] = (),
+) -> T:
+    """第三方 SDK 提交入口的统一包装：与 :func:`submit_post` 共享同一套提交失败分流语义。
+
+    调用方须先关闭 SDK 自身的内建/隐式重试，仅由外层 ``retry_async(..., retry_if=should_retry_submit)``
+    承担唯一一层重试预算与退避：
+    - 建连前确定未送达错误（含 SDK 封装在其 ``__cause__`` 中的建连错误）：原样抛出，交 ``should_retry_submit`` 重试。
+    - 本地协议/URL 错误：原样抛出，快速失败且不套歧义提示。
+    - 其余传输错误（读超时、写中断、对端断连、无确定未送达根因的 SDK 传输异常）：转
+      :class:`AmbiguousSubmitError` 终态失败，不自动重试。
+    - HTTP/SDK 状态异常：非幂等提交收到 502/504 时转 :class:`AmbiguousGatewaySubmitError` 终态失败，
+      其余瞬态码与确定性 4xx 原样抛出，交 ``should_retry_submit`` 按状态码分流。
+    """
+    try:
+        return await call_fn()
+    except (AmbiguousSubmitError, AmbiguousGatewaySubmitError):
+        raise
+    except Exception as exc:
+        status_code = _http_status_code(exc)
+        if status_code is not None and status_code >= 400:
+            if not idempotent and status_code in _AMBIGUOUS_SUBMIT_HTTP_STATUS_CODES:
+                raise AmbiguousGatewaySubmitError.from_status(status_code, provider=provider, exc=exc) from None
+            raise
+        if _classify_submit_transport_error(exc, transport_errors=transport_errors) == "ambiguous":
+            raise AmbiguousSubmitError(provider=provider) from exc
+        raise
 
 
 def _dig(payload: object, path: tuple[str | int, ...]) -> object | None:

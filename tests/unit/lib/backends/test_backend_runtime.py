@@ -43,10 +43,11 @@ from lib.backends.backend_runtime import (
     should_retry_submit,
     stream_to_file,
     submit_post,
+    submit_sdk,
     url_origin,
     with_artifact_retry,
 )
-from lib.backends.http_status_errors import AmbiguousSubmitError, ProviderRejectedError
+from lib.backends.http_status_errors import AmbiguousGatewaySubmitError, AmbiguousSubmitError, ProviderRejectedError
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.infra.retry import with_retry_async
@@ -763,7 +764,7 @@ class TestSubmitPost:
         attempts = 0
         request = httpx.Request("POST", "https://x/v2")
 
-        @with_retry_async(max_attempts=3, backoff_seconds=(0, 0), retry_if=should_retry_submit)
+        @with_retry_async(max_attempts=3, backoff_seconds=(0, 0), retry_if=should_retry_submit, clock=_FakeClock())
         async def _submit() -> httpx.Response:
             nonlocal attempts
             attempts += 1
@@ -788,7 +789,7 @@ class TestSubmitPost:
         attempts = 0
         request = httpx.Request("POST", "https://x/v2")
 
-        @with_retry_async(max_attempts=3, backoff_seconds=(0, 0), retry_if=should_retry_submit)
+        @with_retry_async(max_attempts=3, backoff_seconds=(0, 0), retry_if=should_retry_submit, clock=_FakeClock())
         async def _submit() -> httpx.Response:
             nonlocal attempts
             attempts += 1
@@ -1389,3 +1390,191 @@ class TestResumeExpiryGate:
             await gated()
 
         assert should_retry_poll(ei.value) is True
+
+
+class _FakeSdkTransportError(Exception):
+    pass
+
+
+class _FakeSdkStatusError(Exception):
+    def __init__(self, status_code: int, *, response: object = None) -> None:
+        super().__init__(f"status {status_code}")
+        self.status_code = status_code
+        self.response = response
+
+
+class TestSubmitSdk:
+    """submit_sdk：第三方 SDK 提交与直连 HTTP 共享同一套提交分流语义。"""
+
+    @pytest.mark.parametrize("status", [502, 504])
+    async def test_ambiguous_gateway_status_stops_immediately_with_billing_hint(self, status: int):
+        attempts = 0
+        request = httpx.Request("POST", "https://user:SECRETPW@sdk.test/v1/videos?api_key=SECRETKEY")
+        response = httpx.Response(status, request=request, text="bad gateway")
+
+        @with_retry_async(max_attempts=3, backoff_seconds=(0, 0), retry_if=should_retry_submit, clock=_FakeClock())
+        async def _submit() -> str:
+            nonlocal attempts
+
+            async def _call() -> str:
+                nonlocal attempts
+                attempts += 1
+                raise _FakeSdkStatusError(status, response=response)
+
+            return await submit_sdk(_call, provider="sdk-provider")
+
+        with pytest.raises(AmbiguousGatewaySubmitError) as ei:
+            await _submit()
+
+        assert attempts == 1
+        assert ei.value.response.status_code == status
+        assert "SECRETKEY" not in str(ei.value)
+        assert "SECRETPW" not in str(ei.value)
+        assert encode_task_failure_message(ei.value) == f'[submit_gateway_ambiguous] {{"status": {status}}}'
+        if status == 504:
+            assert classify_call_failure(ei.value).error_code == CallErrorCode.TIMEOUT
+
+    async def test_gateway_status_redacts_non_httpx_response_url_and_handles_missing_response(self):
+        class _AioResponse:
+            method = "POST"
+            url = "https://user:PASS@sdk.test/v1beta/models/veo:predict?key=SECRET"
+
+        err_with_url = AmbiguousGatewaySubmitError.from_status(
+            502, provider="gemini", exc=_FakeSdkStatusError(502, response=_AioResponse())
+        )
+        assert str(err_with_url) == "502 response for https://sdk.test/v1beta/models/veo:predict"
+        assert "SECRET" not in str(err_with_url)
+        assert "PASS" not in str(err_with_url)
+
+        err_no_response = AmbiguousGatewaySubmitError.from_status(504, provider="gemini", exc=_FakeSdkStatusError(504))
+        assert str(err_no_response) == "gemini HTTP 504"
+        assert err_no_response.response.status_code == 504
+        assert encode_task_failure_message(err_no_response) == '[submit_gateway_ambiguous] {"status": 504}'
+
+    @pytest.mark.parametrize("status", [502, 504])
+    async def test_idempotent_sdk_submit_retries_gateway_statuses(self, status: int):
+        attempts = 0
+
+        @with_retry_async(
+            max_attempts=3,
+            backoff_seconds=(0, 0),
+            retry_if=lambda exc: should_retry_submit(exc, idempotent=True),
+            clock=_FakeClock(),
+        )
+        async def _submit() -> str:
+            nonlocal attempts
+
+            async def _call() -> str:
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise _FakeSdkStatusError(status)
+                return "job-ok"
+
+            return await submit_sdk(_call, provider="sdk-provider", idempotent=True)
+
+        assert await _submit() == "job-ok"
+        assert attempts == 2
+
+    @pytest.mark.parametrize(
+        "cause",
+        [
+            httpx.ConnectError("refused"),
+            httpx.ConnectTimeout("connect timed out"),
+            httpx.PoolTimeout("pool exhausted"),
+            httpx.ProxyError("proxy failed"),
+        ],
+    )
+    async def test_not_sent_wrapped_transport_error_retries(self, cause: Exception):
+        attempts = 0
+
+        @with_retry_async(max_attempts=3, backoff_seconds=(0, 0), retry_if=should_retry_submit, clock=_FakeClock())
+        async def _submit() -> str:
+            nonlocal attempts
+
+            async def _call() -> str:
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise _FakeSdkTransportError("connect failed") from cause
+                return "job-ok"
+
+            return await submit_sdk(_call, provider="sdk-provider", transport_errors=(_FakeSdkTransportError,))
+
+        assert await _submit() == "job-ok"
+        assert attempts == 2
+
+    @pytest.mark.parametrize(
+        "cause",
+        [
+            httpx.ReadTimeout("read timed out"),
+            httpx.WriteTimeout("write timed out"),
+            httpx.RemoteProtocolError("server disconnected"),
+            None,
+        ],
+    )
+    async def test_ambiguous_wrapped_transport_error_stops_without_retry(self, cause: Exception | None):
+        attempts = 0
+
+        @with_retry_async(max_attempts=3, backoff_seconds=(0, 0), retry_if=should_retry_submit, clock=_FakeClock())
+        async def _submit() -> str:
+            nonlocal attempts
+
+            async def _call() -> str:
+                nonlocal attempts
+                attempts += 1
+                if cause is not None:
+                    raise _FakeSdkTransportError("transport failed") from cause
+                raise _FakeSdkTransportError("transport failed")
+
+            return await submit_sdk(_call, provider="sdk-provider", transport_errors=(_FakeSdkTransportError,))
+
+        with pytest.raises(AmbiguousSubmitError) as ei:
+            await _submit()
+
+        assert attempts == 1
+        assert "[create_ambiguous]" in str(ei.value)
+        assert isinstance(ei.value.__cause__, _FakeSdkTransportError)
+
+    async def test_local_wrapped_protocol_error_fails_fast_without_ambiguous_wrapper(self):
+        attempts = 0
+
+        @with_retry_async(max_attempts=3, backoff_seconds=(0, 0), retry_if=should_retry_submit, clock=_FakeClock())
+        async def _submit() -> str:
+            nonlocal attempts
+
+            async def _call() -> str:
+                nonlocal attempts
+                attempts += 1
+                raise _FakeSdkTransportError("bad scheme") from httpx.UnsupportedProtocol("ftp://")
+
+            return await submit_sdk(_call, provider="sdk-provider", transport_errors=(_FakeSdkTransportError,))
+
+        with pytest.raises(_FakeSdkTransportError):
+            await _submit()
+        assert attempts == 1
+
+    def test_should_retry_poll_supports_sdk_status_and_transport_errors(self):
+        assert should_retry_poll(_FakeSdkStatusError(502), retry_not_found=False) is True
+        assert should_retry_poll(_FakeSdkStatusError(504), retry_not_found=False) is True
+        assert should_retry_poll(_FakeSdkStatusError(404), retry_not_found=False) is False
+        assert should_retry_poll(_FakeSdkStatusError(404), retry_not_found=True) is True
+        assert should_retry_poll(_FakeSdkStatusError(400), retry_not_found=False) is False
+        assert (
+            should_retry_poll(
+                _FakeSdkTransportError("reset"),
+                retry_not_found=False,
+                transport_errors=(_FakeSdkTransportError,),
+            )
+            is True
+        )
+        local_err = _FakeSdkTransportError("bad")
+        local_err.__cause__ = httpx.LocalProtocolError("bad")
+        assert (
+            should_retry_poll(
+                local_err,
+                retry_not_found=False,
+                transport_errors=(_FakeSdkTransportError,),
+            )
+            is False
+        )

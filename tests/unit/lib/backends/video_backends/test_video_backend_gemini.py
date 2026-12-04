@@ -97,7 +97,9 @@ def gemini_backend(mock_rate_limiter):
 class TestGeminiVideoBackendProperties:
     def test_name(self, gemini_backend):
         assert gemini_backend.name == "gemini-aistudio"
-        gemini_backend._test_genai.Client.assert_called_once_with(api_key="test-key", http_options=None)
+        gemini_backend._test_genai.Client.assert_called_once_with(
+            api_key="test-key", http_options={"retry_options": {"attempts": 1}}
+        )
 
     def test_video_capabilities_aistudio(self, gemini_backend):
         caps = gemini_backend.video_capabilities
@@ -131,6 +133,7 @@ class TestGeminiVideoBackendProperties:
                 project="test-project",
                 location="global",
                 credentials=from_service_account_file.return_value,
+                http_options={"retry_options": {"attempts": 1}},
             )
 
 
@@ -368,12 +371,14 @@ class TestGeminiRetryBehavior:
         assert gemini_backend._client.aio.operations.get.await_count == 2
 
     async def test_create_retries_on_transient_error(self, gemini_backend, tmp_path):
-        """任务创建阶段的瞬态错误应由 @with_retry_async 重试。"""
+        """任务创建阶段确定未送达的建连错误应由共享提交重试机制重试。"""
+        import httpx
+
         output = tmp_path / "out.mp4"
 
         done_op = _make_done_operation()
         gemini_backend._client.aio.models.generate_videos = AsyncMock(
-            side_effect=[ConnectionError("connection reset"), done_op]
+            side_effect=[httpx.ConnectError("connection refused"), done_op]
         )
 
         request = VideoGenerationRequest(prompt="test", output_path=output)
@@ -774,7 +779,8 @@ class TestGeminiSubmittedBaseUrlReplay:
             await gemini_backend.resume_video("op-a", request)
 
         genai_mock.Client.assert_called_once_with(
-            api_key="test-key", http_options={"base_url": "https://relay-a.example.com/"}
+            api_key="test-key",
+            http_options={"base_url": "https://relay-a.example.com/", "retry_options": {"attempts": 1}},
         )
         assert request.output_path.read_bytes() == b"from-relay-a"
         gemini_backend._client.files.download.assert_not_called()
@@ -1028,3 +1034,207 @@ class TestVertexVeo31Fast4KContract:
         assert captured["config_passed"] == captured["config"]
         assert result.generate_audio is generate_audio
         assert result.video_path.read_bytes() == b"fake-video-bytes"
+
+
+class TestGeminiSubmitRetryBoundary:
+    """Gemini SDK 视频创建提交边界：真实 google-genai Client 验证实际出站 POST 次数。"""
+
+    @staticmethod
+    def _real_backend(rate_limiter: _RecordingRateLimiter):
+        from lib.backends.video_backends.gemini import GeminiVideoBackend
+
+        return GeminiVideoBackend(
+            api_key="test-key",
+            base_url="https://relay-a.example.com",
+            rate_limiter=rate_limiter,
+            transport_layer=PathPrefixRewrite("/", "/"),
+        )
+
+    @staticmethod
+    def _done_operation_json(op_name: str = "models/veo-3.1-fast-generate-001/operations/op-1") -> dict:
+        return {
+            "name": op_name,
+            "done": True,
+            "response": {
+                "generateVideoResponse": {
+                    "generatedSamples": [
+                        {"video": {"uri": "https://relay-a.example.com/v1beta/files/vid1:download?alt=media"}}
+                    ]
+                }
+            },
+        }
+
+    @pytest.mark.parametrize("status", [502, 504])
+    async def test_ambiguous_gateway_status_sends_single_post_with_billing_hint(
+        self, mock_rate_limiter, tmp_path, status: int
+    ):
+        import httpx
+
+        from lib.backends.http_status_errors import AmbiguousGatewaySubmitError
+        from lib.generation.generation_result import GenerationAction, problem_from_task_failure
+        from lib.generation.task_failure_encoding import encode_task_failure_message
+
+        backend = self._real_backend(mock_rate_limiter)
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(
+                "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+            ).mock(return_value=httpx.Response(status, json={"error": {"code": status, "message": "gateway"}}))
+
+            with pytest.raises(AmbiguousGatewaySubmitError) as ei:
+                await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert create.call_count == 1
+        stored = encode_task_failure_message(ei.value)
+        assert stored == f'[submit_gateway_ambiguous] {{"status": {status}}}'
+        assert problem_from_task_failure(stored).action is GenerationAction.NONE
+
+    @pytest.mark.parametrize(
+        "transport_exc_factory",
+        [
+            lambda: __import__("httpx").ReadTimeout("read timed out"),
+            lambda: __import__("httpx").RemoteProtocolError("server disconnected"),
+        ],
+        ids=["read-timeout", "remote-disconnect"],
+    )
+    async def test_ambiguous_transport_error_sends_single_post(
+        self, mock_rate_limiter, tmp_path, transport_exc_factory
+    ):
+        from lib.backends.http_status_errors import AmbiguousSubmitError
+        from lib.billing.call_failure import CallErrorCode, classify_call_failure
+
+        transport_exc = transport_exc_factory()
+        backend = self._real_backend(mock_rate_limiter)
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(
+                "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+            ).mock(side_effect=transport_exc)
+
+            with pytest.raises(AmbiguousSubmitError) as ei:
+                await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert create.call_count == 1
+        assert "[create_ambiguous]" in str(ei.value)
+        if type(transport_exc).__name__ == "ReadTimeout":
+            assert classify_call_failure(ei.value).error_code == CallErrorCode.TIMEOUT
+
+    @pytest.mark.parametrize(
+        "first_failure_factory",
+        [
+            lambda: __import__("httpx").ConnectError("refused"),
+            lambda: __import__("httpx").ConnectTimeout("connect timed out"),
+            lambda: __import__("httpx").Response(408, json={"error": {"code": 408, "message": "timeout"}}),
+            lambda: __import__("httpx").Response(429, json={"error": {"code": 429, "message": "quota"}}),
+            lambda: __import__("httpx").Response(500, json={"error": {"code": 500, "message": "internal"}}),
+            lambda: __import__("httpx").Response(503, json={"error": {"code": 503, "message": "unavailable"}}),
+        ],
+        ids=["connect-error", "connect-timeout", "408", "429", "500", "503"],
+    )
+    async def test_not_sent_and_allowed_transient_errors_retry_and_succeed(
+        self, mock_rate_limiter, tmp_path, first_failure_factory
+    ):
+        import httpx
+
+        backend = self._real_backend(mock_rate_limiter)
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(
+                "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+            ).mock(side_effect=[first_failure_factory(), httpx.Response(200, json=self._done_operation_json())])
+            router.get("https://relay-a.example.com/v1beta/files/vid1:download?alt=media").mock(
+                return_value=httpx.Response(200, content=b"veo-bytes")
+            )
+
+            result = await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert create.call_count == 2
+        assert result.video_path.read_bytes() == b"veo-bytes"
+
+    async def test_retryable_submit_exhausts_single_layer_budget_without_sdk_stacking(
+        self, mock_rate_limiter, tmp_path
+    ):
+        import httpx
+
+        backend = self._real_backend(mock_rate_limiter)
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(
+                "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+            ).mock(return_value=httpx.Response(503, json={"error": {"code": 503, "message": "unavailable"}}))
+
+            with pytest.raises(genai_errors.ServerError):
+                await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert create.call_count == 3
+
+    @pytest.mark.parametrize("status", [400, 404])
+    async def test_deterministic_4xx_sends_single_post(self, mock_rate_limiter, tmp_path, status: int):
+        import httpx
+
+        backend = self._real_backend(mock_rate_limiter)
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(
+                "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+            ).mock(return_value=httpx.Response(status, json={"error": {"code": status, "message": "rejected"}}))
+
+            with pytest.raises(genai_errors.ClientError) as ei:
+                await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert create.call_count == 1
+        assert ei.value.code == status
+
+    async def test_poll_still_retries_gateway_and_read_timeout_without_recreating(self, mock_rate_limiter, tmp_path):
+        import httpx
+
+        backend = self._real_backend(mock_rate_limiter)
+        op_name = "models/veo-3.1-fast-generate-001/operations/op-poll"
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(
+                "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+            ).mock(return_value=httpx.Response(200, json={"name": op_name, "done": False}))
+            poll = router.get(f"https://relay-a.example.com/v1beta/{op_name}").mock(
+                side_effect=[
+                    httpx.Response(502, json={"error": {"code": 502, "message": "bad gateway"}}),
+                    httpx.ReadTimeout("poll timeout"),
+                    httpx.Response(200, json=self._done_operation_json(op_name)),
+                ]
+            )
+            router.get("https://relay-a.example.com/v1beta/files/vid1:download?alt=media").mock(
+                return_value=httpx.Response(200, content=b"veo-bytes")
+            )
+
+            result = await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert create.call_count == 1
+        assert poll.call_count == 3
+        assert result.video_path.read_bytes() == b"veo-bytes"
+
+    async def test_default_aiohttp_transport_disables_sdk_implicit_retry_on_server_disconnect(
+        self, mock_rate_limiter, tmp_path
+    ):
+        """未注入 transport_layer 时 google-genai 走 aiohttp；必须关闭 SDK 隐式二次重试，断连只发 1 次 POST。"""
+        import importlib
+
+        from lib.backends.http_status_errors import AmbiguousSubmitError
+        from lib.backends.video_backends.gemini import GeminiVideoBackend
+
+        aiohttp_mod = importlib.import_module("aiohttp")
+        calls = 0
+
+        class _FakeAiohttpSession:
+            async def request(self, *args, **kwargs):
+                nonlocal calls
+                calls += 1
+                raise aiohttp_mod.ServerDisconnectedError("server closed connection")
+
+        backend = GeminiVideoBackend(
+            api_key="test-key",
+            base_url="https://relay-a.example.com",
+            rate_limiter=mock_rate_limiter,
+        )
+        backend._client._api_client._http_options.aiohttp_client = _FakeAiohttpSession()
+        try:
+            with bounded_poll_clock(), pytest.raises(AmbiguousSubmitError) as ei:
+                await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+        finally:
+            backend._client.close()
+
+        assert calls == 1
+        assert "[create_ambiguous]" in str(ei.value)

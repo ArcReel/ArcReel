@@ -27,11 +27,14 @@ from lib.backends.backend_runtime import (
     faststart_video_artifact,
     poll_with_retry,
     read_video_images,
+    should_retry_poll,
+    should_retry_submit,
+    submit_sdk,
     with_artifact_retry,
 )
 from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.input_limits import excess_image_names
-from lib.backends.openai_shared import OPENAI_RETRYABLE_ERRORS, create_openai_client
+from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS, create_openai_client
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.metering import video_usage
@@ -150,7 +153,9 @@ class OpenAIVideoBackend(
         base_url: str | None = None,
         transport_layer: TransportLayer | None = None,
     ):
-        self._client = create_openai_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
+        self._client = create_openai_client(
+            api_key=api_key, base_url=base_url, max_retries=0, transport_layer=transport_layer
+        )
         if not model:
             raise ValueError("OpenAIVideoBackend 需要指定模型")
         self._model = model
@@ -319,10 +324,14 @@ class OpenAIVideoBackend(
             task_id=final.id,
         )
 
-    @with_retry_async(retryable_errors=OPENAI_RETRYABLE_ERRORS)
+    @with_retry_async(retry_if=should_retry_submit)
     async def _create_video(self, **kwargs):
-        """仅创建视频任务（带重试）；轮询交由 _poll_until_complete 自管。"""
-        return await self._client.videos.create(**kwargs)
+        """仅创建视频任务（按共享提交语义重试）；SDK 内建重试已关闭，轮询交由 _poll_until_complete 自管。"""
+        return await submit_sdk(
+            lambda: self._client.videos.create(**kwargs),
+            provider=PROVIDER_OPENAI,
+            transport_errors=OPENAI_TRANSPORT_ERRORS,
+        )
 
     async def _poll_until_complete(self, client: AsyncOpenAI, video_id: str, poll_timeout_seconds: int):
         """轮询任务直到状态归一到终态。
@@ -339,7 +348,7 @@ class OpenAIVideoBackend(
                 else None
             ),
             max_wait=poll_timeout_seconds,
-            retryable_errors=OPENAI_RETRYABLE_ERRORS,
+            retry_if=_should_retry_openai_poll,
             label="OpenAI",
             on_progress=lambda v, elapsed: logger.info(
                 "OpenAI 视频生成中... 状态: %s, 已等待 %d 秒", v.status, int(elapsed)
@@ -349,15 +358,17 @@ class OpenAIVideoBackend(
     async def _download_content_with_retry(self, client: AsyncOpenAI, video_id: str):
         """单独重试内容下载，避免因下载失败重新触发视频生成。
 
-        SDK 取件抛的不是 ``HTTPStatusError``，故退到按 ``OPENAI_RETRYABLE_ERRORS`` 判定，
-        终止条件仍是共用的产物下载预算。
+        SDK 内建重试已关闭，由共用的产物下载预算按状态码与传输错误统一重试。
         """
         return await with_artifact_retry(
             lambda: client.videos.download_content(video_id),
             label="OpenAI",
-            retry_if=None,
-            retryable_errors=OPENAI_RETRYABLE_ERRORS,
+            retry_if=_should_retry_openai_poll,
         )
+
+
+def _should_retry_openai_poll(exc: Exception) -> bool:
+    return should_retry_poll(exc, retry_not_found=False, transport_errors=OPENAI_TRANSPORT_ERRORS)
 
 
 def _encode_input_references(request: VideoGenerationRequest, model: str) -> list[tuple[str, bytes, str]]:
