@@ -8,7 +8,7 @@ from lib.config.service import ConfigService
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from server.routers import system_config
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
-from tests.fakes import use_system_config_router_sessions
+from tests.fakes import bind_session_factory
 
 
 async def test_auto_backends_returns_bucket_models_and_null_for_unavailable(db_factory, monkeypatch):
@@ -32,7 +32,7 @@ async def test_auto_backends_returns_bucket_models_and_null_for_unavailable(db_f
         await session.commit()
         provider_id = provider.provider_id
 
-    use_system_config_router_sessions(monkeypatch, db_factory)
+    bind_session_factory(monkeypatch, db_factory)
     app = FastAPI()
     override_auth(app)
     app.include_router(system_config.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)

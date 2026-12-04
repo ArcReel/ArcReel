@@ -18,8 +18,6 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, NoReturn, Protocol
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from arcreel_market_core.validation_messages import MessageRef, ValidationMessage
 from lib.artifacts.artifact_activation import (
     ensure_imported_artifact_target_state,
@@ -50,6 +48,7 @@ from lib.asset_library.links import (
 from lib.catalog import query as catalog
 from lib.config import pre_upgrade_recommendations
 from lib.config.resolver import VideoGenerationType, project_video_backend_ids
+from lib.db.engine import AsyncSessionFactory
 from lib.episode.episode_ledger import parse_positive_episode_num
 from lib.infra.api_errors import BadGatewayError
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async
@@ -62,9 +61,19 @@ from lib.material.formal_objects import (
     ObjectContentStorage,
     RemoteSaveFailedError,
     iter_version_records,
+    stores_extension_remotely,
     stores_remotely,
 )
-from lib.material.storage import CONTENT_DIGEST, CONTENT_VERSION_ID, STORAGE, ObjectLocator, new_content_version_id
+from lib.material.project_media import commit_unversioned_media_file
+from lib.material.storage import (
+    CONTENT_DIGEST,
+    CONTENT_VERSION_ID,
+    STORAGE,
+    ObjectLocator,
+    new_content_version_id,
+    normalize_media_extension,
+    normalize_project_media_path,
+)
 from lib.material.work_files import (
     MaterialFetchFailedError,
     RemoteWorkFile,
@@ -135,7 +144,7 @@ class ProviderAssetLinkArchive(Protocol):
 @dataclass(frozen=True)
 class _LinkArchiveOnLoop:
     bridge: EventLoopBridge
-    session_factory: async_sessionmaker[AsyncSession]
+    session_factory: AsyncSessionFactory
 
     def export(self, project_name: str, content_digests: dict[str, str]) -> list[ArchivedLink]:
         return self.bridge.run(self._export(project_name, content_digests))
@@ -155,7 +164,7 @@ class _LinkArchiveOnLoop:
 
 
 def provider_asset_link_archive_on(
-    bridge: EventLoopBridge, session_factory: async_sessionmaker[AsyncSession]
+    bridge: EventLoopBridge, session_factory: AsyncSessionFactory
 ) -> ProviderAssetLinkArchive:
     """给工作线程里的导出与导入用的关联读写：投回 ``bridge`` 的事件循环执行，只能在工作线程里使用。"""
     return _LinkArchiveOnLoop(bridge, session_factory)
@@ -168,9 +177,7 @@ def _no_bare_provider_models(provider_id: str, media_type: str) -> str | None:
     return None
 
 
-def import_recommendations_on(
-    bridge: EventLoopBridge, session_factory: async_sessionmaker[AsyncSession]
-) -> ImportRecommendations:
+def import_recommendations_on(bridge: EventLoopBridge, session_factory: AsyncSessionFactory) -> ImportRecommendations:
     """导入这一刻的推荐模型（当前目录、当前版本、去掉停用的），补全归档里只写了内置供应商的模型字段。
 
     投回 ``bridge`` 的事件循环查停用状态，只能在工作线程里使用。
@@ -491,18 +498,18 @@ class ProjectArchiveService:
         if scope == "full" or not work_files:
             return work_files
         history = SQLiteHistory(project_dir)
-        keys = {(item.resource_type, item.resource_id) for item in work_files}
+        keys = {(item.resource_type, item.resource_id) for item in work_files if item.source != "media_locator"}
         versions = history.resources(keys) if history.is_enabled() else self._load_versions_payload(project_dir)
         _, retained = self._current_export_versions(versions)
         return [item for item in work_files if item.formal or item.path in retained]
 
     def _verify_remote_content(self, snapshot_dir: Path, scope: str) -> None:
-        """校验快照中远端版本的内容摘要，并确认正式文件在场。"""
+        """校验快照中远端版本与无版本远端图片的内容摘要，并确认正式文件在场。"""
         for work_file in self._exported_work_files(snapshot_dir, scope):
             path = snapshot_dir / work_file.path
             if not path.is_file():
                 raise MaterialFetchFailedError("work_file_missing")
-            if not work_file.formal and sha256_file(path) != work_file.digest:
+            if (not work_file.formal or work_file.source == "media_locator") and sha256_file(path) != work_file.digest:
                 raise MaterialFetchFailedError("content_mismatch")
 
     @staticmethod
@@ -1372,6 +1379,53 @@ class ProjectArchiveService:
         project_scenes = {name for name, payload in (scenes or {}).items() if isinstance(payload, dict)}
         project_props = {name for name, payload in (props or {}).items() if isinstance(payload, dict)}
         products = project.get("products")
+        if isinstance(products, dict):
+            for product_name, product_data in products.items():
+                if not isinstance(product_data, dict):
+                    continue
+                if self._repair_path_to_canonical(
+                    project_dir,
+                    product_data,
+                    field_name="product_sheet",
+                    canonical_rel=f"products/{product_name}.png",
+                    location=f"products[{product_name}].product_sheet",
+                    diagnostics=diagnostics,
+                    resource_type="products",
+                    resource_id=product_name,
+                    versions_payload=versions_payload,
+                ):
+                    project_changed = True
+                ref_images = product_data.get("reference_images")
+                if isinstance(ref_images, list):
+                    for idx, raw_ref in enumerate(ref_images):
+                        if not isinstance(raw_ref, str) or not raw_ref.strip():
+                            continue
+                        normalized_ref = raw_ref.strip().replace("\\", "/")
+                        if "/" not in normalized_ref:
+                            candidate = f"products/refs/{normalized_ref}"
+                            resolved_candidate = try_safe_join(project_dir, candidate)
+                            if (
+                                resolved_candidate is not None
+                                and resolved_candidate.is_file()
+                                and not resolved_candidate.is_symlink()
+                            ):
+                                ref_images[idx] = candidate
+                                project_changed = True
+                                diagnostics.add(
+                                    "auto_fixed",
+                                    "canonical_path_normalized",
+                                    ValidationMessage(
+                                        "arch_canonical_path_normalized",
+                                        {
+                                            "location": f"products[{product_name}].reference_images[{idx}]",
+                                            "path": candidate,
+                                        },
+                                    ),
+                                    location=f"products[{product_name}].reference_images[{idx}]",
+                                )
+                        elif normalized_ref != raw_ref:
+                            ref_images[idx] = normalized_ref
+                            project_changed = True
         project_products = {name for name, payload in (products or {}).items() if isinstance(payload, dict)}
 
         episodes = project.get("episodes")
@@ -2201,7 +2255,95 @@ class ProjectArchiveService:
         return payload, records
 
     def _has_importable_images(self, project_dir: Path) -> bool:
-        return bool(self._importable_image_records(project_dir)[1] or self._untracked_current_images(project_dir))
+        return bool(
+            self._importable_image_records(project_dir)[1]
+            or self._untracked_current_images(project_dir)
+            or self._importable_unversioned_images(project_dir)
+        )
+
+    def _importable_unversioned_images(self, project_dir: Path) -> list[tuple[str, Path]]:
+        """暂存目录里 4 类在用无版本图片：风格参考图、角色原图、商品原图列表与分镜尾帧。"""
+        project = self._load_json_file(project_dir / self.project_manager.PROJECT_FILE)
+        if not isinstance(project, dict):
+            return []
+
+        store = SQLiteHistory(project_dir)
+        versioned_keys = store.resource_keys() if store.is_enabled() else set()
+        seen: set[str] = set()
+        result: list[tuple[str, Path]] = []
+
+        def _collect(raw_value: object, *, default_dir: str | None = None) -> None:
+            if not isinstance(raw_value, str) or not raw_value.strip():
+                return
+            resolved_rel = self._resolve_existing_relative(project_dir, raw_value, default_dir=default_dir)
+            if resolved_rel is None:
+                return
+            try:
+                normalized_rel = normalize_project_media_path(resolved_rel)
+            except ValueError:
+                return
+            if normalized_rel in seen:
+                return
+            path = try_safe_join(project_dir, normalized_rel)
+            if path is None or not path.is_file() or path.is_symlink():
+                return
+            if not stores_extension_remotely(path.suffix):
+                return
+            resource = resource_of_path(normalized_rel)
+            if resource is not None and (resource[0] != END_FRAME_RESOURCE_TYPE or resource in versioned_keys):
+                return
+            seen.add(normalized_rel)
+            result.append((normalized_rel, path))
+
+        _collect(project.get("style_image"))
+
+        characters = project.get("characters")
+        if isinstance(characters, dict):
+            for _char_name, char_data in sorted(characters.items()):
+                if isinstance(char_data, dict):
+                    _collect(char_data.get("reference_image"), default_dir="characters/refs")
+
+        products = project.get("products")
+        if isinstance(products, dict):
+            for _prod_name, prod_data in sorted(products.items()):
+                if not isinstance(prod_data, dict):
+                    continue
+                ref_images = prod_data.get("reference_images")
+                if isinstance(ref_images, list):
+                    for ref_img in ref_images:
+                        _collect(ref_img, default_dir="products/refs")
+
+        episodes = project.get("episodes")
+        if isinstance(episodes, list):
+            for episode_meta in episodes:
+                if not isinstance(episode_meta, dict):
+                    continue
+                script_file = episode_meta.get("script_file")
+                if not isinstance(script_file, str) or not script_file.strip():
+                    continue
+                script_path = try_safe_join(project_dir, script_file)
+                if script_path is None or not script_path.is_file():
+                    continue
+                script_payload = self._load_json_file(script_path)
+                if not isinstance(script_payload, dict):
+                    continue
+                raw_content_mode = script_payload.get("content_mode") or project.get("content_mode")
+                if not isinstance(raw_content_mode, str):
+                    continue
+                try:
+                    kind = resolve_declared_kind(raw_content_mode, project.get("generation_mode"))
+                except ValueError:
+                    continue
+                if kind == "video_units":
+                    continue
+                raw_items, _id_field, _kind = resolve_kind_items(script_payload, kind=kind)
+                if not isinstance(raw_items, list):
+                    continue
+                for item in raw_items:
+                    if isinstance(item, dict):
+                        _collect(item.get("end_frame_image"), default_dir="end_frames")
+
+        return result
 
     def _untracked_current_images(self, project_dir: Path) -> list[tuple[str, str, Path]]:
         """暂存目录里没有版本记录的当前正式图片：``(资源类型, 资源 ID, 文件)``。
@@ -2253,10 +2395,10 @@ class ProjectArchiveService:
             versions.ensure_current_tracked(resource_type, resource_id, path, prompt="")
 
     def _store_imported_images(self, project_dir: Path, storage: ObjectContentStorage) -> None:
-        """把暂存目录里的图片版本保存为目标实例的正式对象，并在版本记录上写下定位。
+        """把暂存目录里的版本化与无版本图片保存为目标实例的正式对象，并写入对应定位表。
 
         早于内容版本身份的记录先补写身份与摘要（同 ``VersionManager.ensure_content_version``）。快照内容与记录的
-        摘要不符时这条版本照旧本地保存，与导入到本地的结果一致。同字节的版本共用一个对象，只保存一次。
+        摘要不符时这条版本照旧本地保存，与导入到本地的结果一致。同字节同规范扩展名的图片共用一个对象，只保存一次。
         """
         payload, records = self._importable_image_records(project_dir)
         stored: dict[tuple[str, str], ObjectLocator] = {}
@@ -2268,15 +2410,31 @@ class ProjectArchiveService:
                 record[CONTENT_DIGEST] = digest
             if record[CONTENT_DIGEST] != digest:
                 continue
-            key = (digest, snapshot.suffix.lower())
+            normalized_ext = normalize_media_extension(snapshot.suffix)
+            key = (digest, normalized_ext)
             if key not in stored:
-                stored[key] = storage.store(snapshot, digest)
+                stored[key] = storage.store(snapshot, digest, extension=normalized_ext)
             record[STORAGE] = stored[key].to_record()
         if records:
             if isinstance(payload, ResourceBatch):
                 SQLiteHistory(project_dir).save(payload)
             else:
                 self._write_json_file(project_dir / "versions" / "versions.json", payload)
+
+        for rel_path, source_path in self._importable_unversioned_images(project_dir):
+            digest = sha256_file(source_path)
+            normalized_ext = normalize_media_extension(source_path.suffix)
+            key = (digest, normalized_ext)
+            if key not in stored:
+                stored[key] = storage.store(source_path, digest, extension=normalized_ext)
+            commit_unversioned_media_file(
+                project_dir,
+                rel_path,
+                source_path,
+                extension=normalized_ext,
+                retain_stored=stored[key],
+                retain_digest=digest,
+            )
 
     @staticmethod
     def _iter_version_histories(bucket: object) -> Iterator[tuple[str, list[Any]]]:

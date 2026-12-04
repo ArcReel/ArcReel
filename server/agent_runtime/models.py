@@ -4,9 +4,29 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort
 
 SessionStatus = Literal["idle", "running", "completed", "error", "interrupted", "closed"]
+ContextUsageSource = Literal["sdk_context_usage", "main_turn_fallback"]
+
+
+class ContextUsageSnapshot(BaseModel):
+    """单一原子口径采集的会话上下文窗口用量快照。
+
+    - ``sdk_context_usage``：会话空闲时整组取自 SDK ``get_context_usage()``。
+    - ``main_turn_fallback``：运行中或 SDK 无返回时整组取自最近一次主对话 API 调用输入
+      与同一模型上下文窗口（SDK ``contextWindow`` 优先，兜底目录条目 ``context_length``）。
+      上限未知时 ``max_tokens`` 与 ``percentage`` 均为 ``None``，绝不伪造默认窗口。
+    """
+
+    source: ContextUsageSource
+    model: str | None = None
+    used_tokens: int = Field(ge=0)
+    max_tokens: int | None = Field(default=None, gt=0)
+    percentage: float | None = Field(default=None, ge=0.0, le=100.0)
+    updated_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,5 +120,21 @@ class SessionMeta(BaseModel):
     """非空表示本会话由分叉产生，值为被分叉会话的 sdk_session_id。"""
     fork_anchor_uuid: str | None = None
     """分叉锚点在 transcript 域的 entry uuid，与 fork_parent_session_id 同时写入。"""
+    credential_id: int | None = None
+    """会话绑定的 Agent 凭证 ID；为空表示尚未初始化的旧会话或无保存凭证回退。"""
+    model: str | None = None
+    """会话当前主对话模型；为空表示沿用所绑凭证默认模型（或 CLI 默认）。"""
+    reasoning_effort: ReasoningEffort | None = None
+    """会话当前推理强度；为空表示默认（不传参）。"""
+    credential_missing: bool = False
+    """所引 ``credential_id`` 已从凭证表删除时为真，界面据此阻止发送并引导重选。"""
+    reasoning_efforts_known: bool = False
+    """当前会话主对话模型的推理强度支持集合在目录中是否已知。"""
+    allowed_reasoning_efforts: list[ReasoningEffort] = Field(default_factory=lambda: list(REASONING_EFFORTS))
+    """当前模型允许选择的显式推理强度档位；未知模型返回全部 6 档，明确不支持时为空。"""
+    hide_reasoning_effort: bool = False
+    """已知模型明确不支持显式推理强度（空集合）时为真，对话栏隐藏选择器。"""
+    context_usage: ContextUsageSnapshot | None = None
+    """会话最近一次采集并持久化的上下文窗口用量快照；未采集或切换/重置/分叉后为空。"""
     created_at: datetime
     updated_at: datetime

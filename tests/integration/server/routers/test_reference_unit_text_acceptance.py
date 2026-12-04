@@ -28,6 +28,8 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import fake_reference_request_projector, use_project_manager, use_reference_projection
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x04\x00\x00\x00\x04"
     b"\x08\x02\x00\x00\x00&\x93\t)\x00\x00\x00\x13IDATx\x9cc<\x91b\xc4\x00"

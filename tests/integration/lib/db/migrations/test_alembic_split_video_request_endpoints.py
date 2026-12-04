@@ -107,11 +107,10 @@ def _endpoints(conn: sa.Connection) -> dict[tuple[str, str], str | None]:
 
 
 def test_existing_video_models_keep_their_request_contract_and_downgrade_restores_the_endpoint(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_split_video_request_endpoints.py")
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:

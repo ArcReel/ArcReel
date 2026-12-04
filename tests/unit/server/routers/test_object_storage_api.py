@@ -26,7 +26,7 @@ from lib.object_storage.probe import PROBE_PREFIX
 from server.error_handlers import register_error_handlers
 from server.routers import object_storage
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
-from tests.fakes import s3_client_error, use_object_storage_sdk
+from tests.fakes import bind_session_factory, s3_client_error, use_object_storage_sdk
 
 AK = "TEST-S3-AK-0001"
 SK = "TEST-S3-SECRET-0001"
@@ -134,7 +134,8 @@ def storage_sessions(db_engine: AsyncEngine) -> async_sessionmaker:
 
 
 @pytest.fixture
-def storage_api(storage_sessions: async_sessionmaker) -> Generator[TestClient]:
+def storage_api(storage_sessions: async_sessionmaker, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
+    bind_session_factory(monkeypatch, storage_sessions)
     app = FastAPI()
 
     async def _session():

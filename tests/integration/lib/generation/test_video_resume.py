@@ -16,6 +16,8 @@ from tests.integration.lib.generation.worker_support import (
     stub_executors,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 async def _stored_calls(session) -> list[ApiCall]:
     """按 started_at 倒序读回 api_calls 行。"""

@@ -16,6 +16,8 @@ from server.routers import cost_estimation
 from server.services.project.coalesce import RequestCoalescer
 from tests.auth_deps import AUTH_DEPENDENCIES
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _make_app():
     app = FastAPI()

@@ -12,10 +12,10 @@ from alembic import command
 
 
 def test_installation_migration_round_trip(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
     revision, parent = migration_revisions("*_create_market_installation_table.py")
-    cfg, path = alembic_cfg
+    cfg, path = alembic_at(parent)
     command.upgrade(cfg, revision)
     engine = sa.create_engine(f"sqlite:///{path}")
     try:

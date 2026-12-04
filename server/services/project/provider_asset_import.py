@@ -37,6 +37,7 @@ from lib.infra.api_errors import BadRequestError, NotFoundError, UnprocessableEr
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async, run_sync_transaction
 from lib.infra.image_utils import normalize_storyboard_upload
 from lib.material.formal_objects import formal_commit
+from lib.material.project_media import collect_displaced_media
 from lib.material.storage import ContentVersion
 from lib.project.asset_derivatives import split_derivative_artifact_id
 from lib.project.asset_types import ASSET_SPECS, resolve_asset_key, validate_asset_name
@@ -121,7 +122,7 @@ async def _asset_sheet_install(
                     require_asset=True,
                 )
 
-        async with formal_commit(project_name):
+        async with collect_displaced_media(), formal_commit(project_name):
             installed = await run_sync_transaction(_install)
         if installed is None:
             raise NotFoundError(_NOT_FOUND_KEYS[asset_type], name=name)

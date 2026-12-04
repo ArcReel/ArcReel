@@ -1280,7 +1280,12 @@ async def execute_video_task(
     warnings: list[dict[str, Any]] = []
     try:
         await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_input_claims)
-        async with local_work_files(project_path, [provider_start_image] if task_id is None else []):
+        async with local_work_files(
+            project_path,
+            [path for path in (provider_start_image, provider_end_image) if path is not None]
+            if task_id is None
+            else [],
+        ):
             _output_path, version, _, video_uri = await generator.generate_video_async(
                 prompt=prompt_text,
                 resource_type="videos",

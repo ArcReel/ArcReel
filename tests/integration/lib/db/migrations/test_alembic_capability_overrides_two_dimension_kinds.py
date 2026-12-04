@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -59,9 +60,8 @@ def _overrides(conn: sa.Connection) -> dict[int, object]:
     return {row_id: None if raw is None else json.loads(raw) for row_id, raw in rows}
 
 
-def test_existing_overrides_kept_by_dimension_and_cleared_on_comfyui(alembic_cfg: tuple[Config, Path]):
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, _PARENT)
+def test_existing_overrides_kept_by_dimension_and_cleared_on_comfyui(alembic_at: Callable[[str], tuple[Config, Path]]):
+    cfg, db_path = alembic_at(_PARENT)
 
     channel_overrides = {"last_frame": True, "reference_audio_mode": "direct", "max_reference_audio_count": 2}
     engine = sa.create_engine(f"sqlite:///{db_path}")

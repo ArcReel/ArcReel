@@ -20,7 +20,7 @@ from lib.project.project_manager import get_project_manager
 from server.error_handlers import register_error_handlers
 from server.routers import tasks
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
-from tests.fakes import bind_safe_session_factory
+from tests.fakes import bind_session_factory
 from tests.integration.lib.generation.worker_support import capacity_table, reference_checkpoint_json, stub_executors
 
 TASKS = "/api/v1/tasks"
@@ -28,7 +28,8 @@ BASE_TIME = datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=UTC)
 
 
 @pytest.fixture
-def task_app(db_factory, generation_queue) -> FastAPI:
+def task_app(db_factory, generation_queue, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+    bind_session_factory(monkeypatch, db_factory)
     projects = get_project_manager()
     for project in ("demo", "other"):
         projects.create_project(project)
@@ -231,7 +232,7 @@ async def test_retry_download_advances_updated_at_when_clock_equals_failure(
             terminal.set()
 
     queue = tasks.get_task_queue()
-    bind_safe_session_factory(monkeypatch, db_factory)
+    bind_session_factory(monkeypatch, db_factory)
     task_app.state.generation_worker = GenerationWorker(
         queue=queue,
         executor=stub_executors.execute,

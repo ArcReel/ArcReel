@@ -79,7 +79,6 @@ from tests.fakes import (
     bind_session_factory,
     intercept_file_replace,
     s3_client_error,
-    use_assets_router_sessions,
     use_object_storage_sdk,
     use_project_manager,
 )
@@ -185,8 +184,7 @@ def convergence_pm(tmp_path: Path, monkeypatch) -> ProjectManager:
 
 
 @pytest.fixture
-def convergence_api(convergence_sessions, convergence_pm, monkeypatch) -> Generator[TestClient]:
-    use_assets_router_sessions(monkeypatch, convergence_sessions)
+def convergence_api(convergence_sessions, convergence_pm) -> Generator[TestClient]:
     app = FastAPI()
 
     async def _session():

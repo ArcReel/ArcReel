@@ -14,7 +14,8 @@ from lib.db.models.asset import Asset
 from lib.db.models.object_storage import FormalObject, FormalObjectRef
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.material.formal_objects import MATERIAL_STORAGE_TARGET_SETTING
-from tests.fakes import bind_session_factory, use_assets_router_sessions, use_object_storage_sdk
+from server.routers import assets
+from tests.fakes import bind_session_factory, use_object_storage_sdk
 
 
 @pytest.mark.parametrize(
@@ -79,8 +80,10 @@ async def test_asset_image_compensation_stops_at_commit(assets_env, db_engine, d
             response = await api.post("/api/v1/assets", data={"type": "character", "name": "Alice"})
             assert response.status_code == 200, response.text
             asset_id = response.json()["asset"]["id"]
-        use_assets_router_sessions(
-            monkeypatch, async_sessionmaker(db_engine, class_=FailingAssetSession, expire_on_commit=False)
+        monkeypatch.setattr(
+            assets,
+            "async_session_factory",
+            async_sessionmaker(db_engine, class_=FailingAssetSession, expire_on_commit=False),
         )
         if entry == "from-project":
             request = api.post(

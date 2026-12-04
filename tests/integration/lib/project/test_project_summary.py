@@ -1070,9 +1070,9 @@ def test_workspace_summary_falls_back_when_timeline_index_scandir_raises(tmp_pat
     real_scandir = os.scandir
     fail_once = True
 
-    def _flaky_scandir(path="."):
+    def _flaky_scandir(path: str | bytes | os.PathLike[str] | os.PathLike[bytes] | int = "."):
         nonlocal fail_once
-        if Path(path) == timelines_root and fail_once:
+        if isinstance(path, (str, os.PathLike)) and Path(os.fsdecode(path)) == timelines_root and fail_once:
             fail_once = False
             raise FileNotFoundError(str(path))
         return real_scandir(path)
@@ -1081,8 +1081,8 @@ def test_workspace_summary_falls_back_when_timeline_index_scandir_raises(tmp_pat
     summary = service.get_project_summary("demo", currency="registered", workspace=True)
     assert summary.episodes[0].status == "completed"
 
-    def _always_fail_scandir(path="."):
-        if Path(path) == timelines_root:
+    def _always_fail_scandir(path: str | bytes | os.PathLike[str] | os.PathLike[bytes] | int = "."):
+        if isinstance(path, (str, os.PathLike)) and Path(os.fsdecode(path)) == timelines_root:
             raise FileNotFoundError(str(path))
         return real_scandir(path)
 

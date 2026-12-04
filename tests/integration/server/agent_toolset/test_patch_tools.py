@@ -24,6 +24,8 @@ from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
 from server.tool_runtime import ScriptPatchResult, ToolMessage, ToolOutcome
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def _segment(segment_id: str, duration: int = 4) -> dict[str, Any]:
     return {
@@ -1341,9 +1343,9 @@ class TestPatchProjectSettings:
         assert out.problem is not None
         assert "arbitrary_field" not in ctx.pm.load_project("demo")
 
-    @pytest.mark.parametrize(("field", "value"), [("generation_mode", "reference_video"), ("grid_storyboard", True)])
+    @pytest.mark.parametrize(("field", "value"), [("generation_mode", "reference_video")])
     async def test_route_fields_not_patchable_via_settings(self, ctx: ToolHarness, field: str, value: Any) -> None:
-        """generation_mode 创建后不可变、grid_storyboard 只能在设置页操作：两者均不入 settings 白名单。"""
+        """generation_mode 创建后不可变，不入 settings 白名单。"""
         before = ctx.pm.load_project("demo").get(field)
         out = await run_declared_tool(PATCH_PROJECT, ctx, {"settings": {field: value}})
         assert out.problem is not None

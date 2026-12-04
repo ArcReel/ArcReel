@@ -23,12 +23,14 @@ import asyncio
 import atexit
 import functools
 import ipaddress
+import itertools
 import json
 import os
 import shutil
 import socket
-import sys
+import sqlite3
 import tempfile
+import threading
 import uuid as _uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -39,46 +41,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 from _pytest.main import resolve_collection_argument
-from sqlalchemy import create_mock_engine, event, pool, text
+from sqlalchemy import create_mock_engine, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from tests.memory_db_guard import install_shared_connection_write_guard
 
-# `lib.db.engine` 的模块级 engine 在 import 期就按 `DATABASE_URL` 绑定，进程内不再重建，
-# 所以覆写必须发生在下方任何会传染到该模块的 import 之前。未显式指定时它落在仓库根的
-# `projects/arcreel.db`：一份文件被 xdist 的多个 worker 共用，且 schema 只由某个先跑到
-# 的用例顺带建出——用例间因此存在隐式顺序依赖。钉到本进程独占的临时库上，schema 由
-# `shared_db_schema` 显式建立。DATABASE_URL 已由外部给定（postgres-compat job、
-# 逐个用例 monkeypatch 的 alembic 用例）时不介入。
-#
-# xdist 的 worker 从 controller 继承 environ，会连这里写下的 URL 一起带过去；
-# `_OWNED_DB_MARKER` 让 worker 认出「这是测试自己铸的、不是外部给的」，各自另铸一份，
-# 从而每个进程都独占一个库。
-_OWNED_DB_MARKER = "ARCREEL_TEST_OWNED_DB"
-_OWNED_TEST_DB_DIR: str | None = None
-_OWNED_TEST_DB_OWNER_PID = os.getpid()
-
-
-def _remove_owned_test_db_dir() -> None:
-    """fork 子进程继承 atexit 回调，只有创建者可回收临时库。"""
-    if _OWNED_TEST_DB_DIR is None or os.getpid() != _OWNED_TEST_DB_OWNER_PID:
-        return
-    shutil.rmtree(_OWNED_TEST_DB_DIR, ignore_errors=True)
-
-
-if not os.environ.get("DATABASE_URL", "").strip() or os.environ.get(_OWNED_DB_MARKER) == "1":
-    _OWNED_TEST_DB_DIR = tempfile.mkdtemp(prefix="arcreel-test-db-")
-    os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_OWNED_TEST_DB_DIR}/arcreel.db"
-    os.environ[_OWNED_DB_MARKER] = "1"
-    # 回收挂在 atexit 而非 fixture teardown 上：`--collect-only`（CI 的分类 marker 闸门）
-    # 与收集期中断都只 import conftest、不跑 fixture。
-    atexit.register(_remove_owned_test_db_dir)
-
-# 数据根与 Claude SDK 配置目录同理：默认值是仓库根下的 `projects/` 与用户的 `~/.claude`，
-# 布局迁移会在其上挪目录、改会话目录。收集期 import `server.app` 就会建出 Assistant 服务
-# 单例并按当时的数据根固定下来，所以须在任何 import 之前钉到本进程独占的临时目录；
-# 每个用例再由 `isolated_data_root` 换成各自的空数据根。
 _OWNED_TEST_HOME_DIR = tempfile.mkdtemp(prefix="arcreel-test-home-")
+_OWNED_TEST_HOME_OWNER_PID = os.getpid()
 os.environ["ARCREEL_DATA_DIR"] = str(Path(_OWNED_TEST_HOME_DIR) / "data")
 os.environ["HYPOTHESIS_STORAGE_DIRECTORY"] = str(Path(_OWNED_TEST_HOME_DIR) / "hypothesis")
 os.environ["CLAUDE_CONFIG_DIR"] = str(Path(_OWNED_TEST_HOME_DIR) / "claude-config")
@@ -104,15 +73,27 @@ if not os.environ.get("AUTH_PASSWORD"):
 
 
 def _remove_owned_test_home_dir() -> None:
-    """只在创建临时目录的进程里回收（pid 守卫的理由同 ``_remove_owned_test_db_dir``）。"""
-    if os.getpid() == _OWNED_TEST_DB_OWNER_PID:
+    """fork 子进程继承 atexit 回调，只有创建者进程可回收临时主目录。"""
+    if os.getpid() == _OWNED_TEST_HOME_OWNER_PID:
         shutil.rmtree(_OWNED_TEST_HOME_DIR, ignore_errors=True)
 
 
 atexit.register(_remove_owned_test_home_dir)
 
 from lib.db.base import Base
-from lib.db.engine import register_sqlite_functions
+from lib.db.engine import register_sqlite_functions, set_default_database_access_guard
+
+
+def _fail_on_unbound_default_database(caller: str) -> None:
+    """未显式绑定测试库却触达默认引擎/会话工厂时直接 fail-fast（BaseException 穿透 except Exception）。"""
+    pytest.fail(
+        f"Unbound default database access via {caller}() during tests. "
+        "Bind an explicit test database via bind_session_factory(...) / bind_runtime_database(...) "
+        "or isolate the database dependency."
+    )
+
+
+set_default_database_access_guard(_fail_on_unbound_default_database)
 
 if TYPE_CHECKING:
     from lib.generation.video_request_facts import VideoRequestFacts, VideoRequestFactsFailure
@@ -212,45 +193,40 @@ def set_error_handler_sessions(monkeypatch: pytest.MonkeyPatch) -> Callable[[asy
     """让 app 级错误处理器加载显示名目录时用测试给定的会话工厂。
 
     错误处理器拿不到依赖注入，自开会话（见 ``server.i18n.request_display_names``），
-    ``dependency_overrides[get_async_session]`` 管不到它。
+    ``dependency_overrides[get_async_session]`` 管不到它；经运行期单点绑定接缝统一切换。
     """
-    from server import i18n
+    from tests.fakes import bind_session_factory
 
     def configure(sessions: async_sessionmaker[AsyncSession]) -> None:
-        monkeypatch.setattr(i18n, "async_session_factory", sessions)
+        bind_session_factory(monkeypatch, sessions)
 
     return configure
 
 
-def _discard_pooled_connections_in_forked_child() -> None:
-    """fork 出的子进程丢弃模块级 engine 池里从父进程继承的连接。
-
-    aiosqlite 每个连接由一条专属工作线程驱动，fork 只复制调用线程，子进程里池中
-    连接的工作线程不存在，经它发出的任何查询都永远等不到结果。``close=False``
-    只丢引用不关连接，父进程可继续使用原连接。
-    """
-    engine_module = sys.modules.get("lib.db.engine")
-    if engine_module is None:
-        return
-    engine_module.async_engine.sync_engine.dispose(close=False)
+_TEST_FAILED_KEY = pytest.StashKey[bool]()
+_DATA_ROOT_KEY = pytest.StashKey[Path]()
+_DATA_ROOT_COUNTER = itertools.count()
 
 
-_fork_hook_registered = False
-
-
-@pytest.fixture(scope="session", autouse=True)
-def discard_pooled_connections_after_fork() -> None:
-    """fork 钩子不可注销，同一进程内的多个 pytest 会话共用一次注册。"""
-    global _fork_hook_registered
-    if _fork_hook_registered or not hasattr(os, "register_at_fork"):
-        return
-    os.register_at_fork(after_in_child=_discard_pooled_connections_in_forked_child)
-    _fork_hook_registered = True
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[object]):
+    report = yield
+    if report.failed:
+        item.stash[_TEST_FAILED_KEY] = True
+    if report.when == "teardown":
+        data_root = item.stash.get(_DATA_ROOT_KEY, None)
+        if data_root is not None and not item.stash.get(_TEST_FAILED_KEY, False) and data_root.exists():
+            shutil.rmtree(data_root, ignore_errors=True)
+    return report
 
 
 @pytest.fixture(autouse=True)
-def isolated_data_root(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
-    """每个用例默认使用一个空的临时数据根。
+def isolated_data_root(
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """每个用例默认使用一个逻辑独占的临时数据根，按需由生产代码创建并在通过时回收。
 
     ``app_data_dir()`` 与 ``get_project_manager()`` 在进程内缓存，用例前后都清掉，
     用例自己 setenv ``ARCREEL_DATA_DIR`` 后首次调用即按新值解析。会 import 应用模块的
@@ -259,12 +235,16 @@ def isolated_data_root(tmp_path_factory: pytest.TempPathFactory, monkeypatch: py
     from lib.infra.app_data_dir import reset_for_tests
     from lib.project.project_manager import reset_project_manager_for_tests
 
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path_factory.mktemp("data-root")))
+    data_root = tmp_path_factory.getbasetemp() / f"data-root-{next(_DATA_ROOT_COUNTER)}"
+    request.node.stash[_DATA_ROOT_KEY] = data_root
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
     reset_for_tests()
     reset_project_manager_for_tests()
-    yield
-    reset_for_tests()
-    reset_project_manager_for_tests()
+    try:
+        yield
+    finally:
+        reset_for_tests()
+        reset_project_manager_for_tests()
 
 
 _TEST_CATALOG_FILE = Path(__file__).parent / "fixtures" / "catalog.json"
@@ -514,27 +494,6 @@ def fd_count():
     return _count
 
 
-@pytest.fixture(scope="session", autouse=True)
-def shared_db_schema():
-    """把模块级 engine 所指的库迁到 head，使任何用例都能直接用它。
-
-    只对本 conftest 自建的临时库执行：外部给定 DATABASE_URL 时（postgres-compat job）
-    schema 由该 job 的 alembic 步骤负责。走 alembic 而非 ``create_all``，因为
-    ``lib.db.init_db()`` 对「有表无 alembic_version」的库会先 stamp base 再 upgrade，
-    预置的 create_all schema 会让它重复建表。
-    """
-    if _OWNED_TEST_DB_DIR is None:
-        return
-
-    from alembic.config import Config
-
-    from alembic import command
-
-    cfg = Config()
-    cfg.set_main_option("script_location", str(Path(__file__).parent.parent / "alembic"))
-    command.upgrade(cfg, "head")
-
-
 def _pg_url_from_env() -> str | None:
     """Return DATABASE_URL iff it's a PostgreSQL+asyncpg URL, else None."""
     url = os.environ.get("DATABASE_URL")
@@ -589,28 +548,41 @@ def _sqlite_schema_ddl() -> str:
     return ";\n".join(statements) + ";"
 
 
+_SQLITE_TEMPLATE_LOCK = threading.Lock()
+_SQLITE_TEMPLATE_PATH: Path | None = None
+
+
+def _worker_sqlite_template() -> Path:
+    """为当前 pytest worker 预建一份空表结构 SQLite 模板库，关闭后仅作只读复制源。"""
+    global _SQLITE_TEMPLATE_PATH
+    with _SQLITE_TEMPLATE_LOCK:
+        if _SQLITE_TEMPLATE_PATH is None:
+            template_path = Path(_OWNED_TEST_HOME_DIR) / "sqlite-schema-template.sqlite3"
+            conn = sqlite3.connect(template_path)
+            try:
+                conn.executescript("BEGIN;\n" + _sqlite_schema_ddl() + "\nCOMMIT;")
+            finally:
+                conn.close()
+            _SQLITE_TEMPLATE_PATH = template_path
+        return _SQLITE_TEMPLATE_PATH
+
+
 @asynccontextmanager
-async def make_test_engine(
-    *, dialect_aware: bool = True, file_path: Path | None = None, sqlite_template: Path | None = None
-) -> AsyncGenerator[AsyncEngine]:
+async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None = None) -> AsyncGenerator[AsyncEngine]:
     """DB fixture 的 engine 构造点，唯一例外是 `async_session` 的 PostgreSQL 分支。
 
     那条分支绑定 CI job 已 `alembic upgrade head` 建好的 public schema，隔离原语是外层
     事务 + SAVEPOINT，与这里的 per-test schema + `create_all` 不同，故自建 engine。
 
-    ``dialect_aware`` 且 ``DATABASE_URL`` 指向 PG 时建 per-test schema 并按 search_path
-    建表、播种 FK 依赖的 user 行，退出时 ``DROP SCHEMA CASCADE``——方言相关代码路径
-    （partial unique index + ON CONFLICT、SELECT ... FOR UPDATE）由此被真实覆盖。
+    ``dialect_aware`` 且 ``DATABASE_URL`` 指向 PG 时先完成方言分流：建 per-test schema
+    并按 search_path 建表、播种 FK 依赖的 user 行，退出时 ``DROP SCHEMA CASCADE``——
+    方言相关代码路径（partial unique index + ON CONFLICT、SELECT ... FOR UPDATE）由此被真实覆盖。
 
-    其余情况建 SQLite：``file_path`` 为 None 时用内存库；给了路径则用 NullPool 文件库，
-    供必须绕开 StaticPool 串行化的并发用例。内存库挂 ``tests.memory_db_guard`` 的并发写检查：
-    多个任务同时写库时用例失败，提示改用对应的文件库夹具。``dialect_aware=False`` 固定走 SQLite，
-    postgres-compat job 里也不改道——unit 档用例不该被拉去跑 PG。
+    其余情况建 SQLite：``file_path`` 为 None 时用内存库并挂 ``tests.memory_db_guard``
+    的并发写检查；给了路径则从 worker 级只读空库模板复制起步，使用对齐生产的标准异步队列连接池
+    （用例结束统一 dispose）与 ``PRAGMA synchronous=OFF``，供必须绕开 StaticPool 串行化的并发用例。
+    ``dialect_aware=False`` 固定走 SQLite，postgres-compat job 里也不改道——unit 档用例不该被拉去跑 PG。
     """
-    if sqlite_template is not None:
-        if dialect_aware or file_path is None:
-            raise ValueError("a SQLite template requires an isolated SQLite file")
-        await asyncio.to_thread(shutil.copyfile, sqlite_template, file_path)
     pg_url = _pg_url_from_env() if dialect_aware else None
     if pg_url:
         schema = f"test_{_uuid.uuid4().hex[:12]}"
@@ -637,7 +609,9 @@ async def make_test_engine(
             engine, file_fixture="concurrent_session_factory" if dialect_aware else "file_db_factory"
         )
     else:
-        engine = create_async_engine(f"sqlite+aiosqlite:///{file_path}", poolclass=pool.NullPool)
+        template = await asyncio.to_thread(_worker_sqlite_template)
+        await asyncio.to_thread(shutil.copyfile, template, file_path)
+        engine = create_async_engine(f"sqlite+aiosqlite:///{file_path}")
 
     @event.listens_for(engine.sync_engine, "connect")
     def _set_sqlite_pragma(dbapi_conn, _record):
@@ -645,13 +619,14 @@ async def make_test_engine(
         if file_path is None:
             return
         cursor = dbapi_conn.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=OFF")
         cursor.execute("PRAGMA foreign_keys=OFF")
         cursor.close()
 
     try:
-        if sqlite_template is None:
+        if file_path is None:
             async with engine.connect() as conn:
                 raw = await conn.get_raw_connection()
                 await raw.driver_connection.executescript("BEGIN;\n" + _sqlite_schema_ddl() + "\nCOMMIT;")
@@ -663,15 +638,12 @@ async def make_test_engine(
 
 
 @pytest.fixture(scope="module")
-async def example_database(tmp_path_factory: pytest.TempPathFactory):
-    """每个生成样例复制一份空库，避免每次重新建表。"""
-    template = tmp_path_factory.mktemp("example-schema") / "schema.sqlite3"
-    async with make_test_engine(dialect_aware=False, file_path=template):
-        pass
+async def example_database():
+    """每个生成样例从 worker 级空库模板复制起步，避免每次重新建表。"""
 
     @asynccontextmanager
     async def open_database(path: Path):
-        async with make_test_engine(dialect_aware=False, file_path=path, sqlite_template=template) as engine:
+        async with make_test_engine(dialect_aware=False, file_path=path) as engine:
             yield async_sessionmaker(engine, expire_on_commit=False)
 
     return open_database
@@ -694,7 +666,7 @@ async def db_session(db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
 
 @pytest.fixture
 async def file_db_factory(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """文件 SQLite + NullPool 的 factory —— 需要独立连接的并发用例用它。
+    """文件 SQLite（标准异步队列连接池）的 factory —— 需要独立连接的并发用例用它。
 
     与 ``file_session_factory`` 的差别只在不带 `uses_db`：unit 档的并发用例
     不该被拉进 postgres-compat 选集。
@@ -710,13 +682,25 @@ async def db_factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]
 
 
 @pytest.fixture
+def bound_db_factory(
+    db_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> async_sessionmaker[AsyncSession]:
+    """将内存 SQLite ``db_factory`` 单点绑定到运行期默认会话工厂（不注入 ``uses_db``）。"""
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, db_factory)
+    return db_factory
+
+
+@pytest.fixture
 async def custom_providers_app_session_factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     """``custom_providers_app`` 绑定的 session factory；用例也直接用它预置端点与模型行。"""
     return async_sessionmaker(db_engine, expire_on_commit=False)
 
 
 @pytest.fixture
-def custom_providers_app(custom_providers_app_session_factory):
+def custom_providers_app(custom_providers_app_session_factory, monkeypatch: pytest.MonkeyPatch):
     """只挂自定义供应商路由、绑内存库、以管理员身份免鉴权的 FastAPI 应用。
 
     三个测试文件（协议无关的 CRUD、能力覆盖、ComfyUI 协议）按行为域分文件，共用的是同一个
@@ -730,7 +714,9 @@ def custom_providers_app(custom_providers_app_session_factory):
     from server.error_handlers import register_error_handlers
     from server.routers import custom_providers
     from tests.auth_deps import AUTH_DEPENDENCIES
+    from tests.fakes import bind_session_factory
 
+    bind_session_factory(monkeypatch, custom_providers_app_session_factory)
     app = FastAPI()
 
     async def _override_session():
@@ -760,7 +746,7 @@ async def concurrent_session_factory(tmp_path: Path) -> AsyncIterator[async_sess
 
 @pytest.fixture
 async def file_session_factory(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """File-backed SQLite with NullPool — each connection is independent.
+    """File-backed SQLite with the standard async queue pool — each concurrent session gets an independent connection.
 
     Required for concurrency tests that must NOT serialize via StaticPool
     (which is the default for ``sqlite+aiosqlite:///:memory:``).
@@ -773,18 +759,25 @@ async def file_session_factory(tmp_path: Path) -> AsyncIterator[async_sessionmak
 
 
 @pytest.fixture
-async def meta_store(db_factory: async_sessionmaker[AsyncSession]) -> SessionMetaStore:
-    """Create an async SessionMetaStore backed by in-memory SQLite."""
+async def meta_store(file_db_factory: async_sessionmaker[AsyncSession]) -> SessionMetaStore:
+    """Create an async SessionMetaStore backed by an isolated file SQLite pool."""
     from server.agent_runtime.session_store import SessionMetaStore
 
-    return SessionMetaStore(session_factory=db_factory)
+    return SessionMetaStore(session_factory=file_db_factory)
 
 
 @pytest.fixture
-async def session_manager(tmp_path: Path, meta_store: SessionMetaStore) -> SessionManager:
+async def session_manager(
+    tmp_path: Path,
+    meta_store: SessionMetaStore,
+    file_db_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> SessionManager:
     """Create a SessionManager wired to *tmp_path* and *meta_store*."""
     from server.agent_runtime.session_manager import SessionManager
+    from tests.fakes import bind_session_factory
 
+    bind_session_factory(monkeypatch, file_db_factory)
     return SessionManager(
         project_root=tmp_path,
         meta_store=meta_store,

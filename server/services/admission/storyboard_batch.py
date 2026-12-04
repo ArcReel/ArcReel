@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.artifacts.artifact_activation import (
     ArtifactCurrencyResolver,
@@ -34,6 +33,7 @@ from lib.artifacts.generation_input import project_input_observation
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.backends.image_errors import ImageCapabilityError
 from lib.config.resolver import ConfigResolver
+from lib.db.engine import AsyncSessionFactory
 from lib.generation.batch_admission import BatchAdmission, UnitAdmissionTicket
 from lib.generation.generation_batch import GenerationBatchReadModel, build_generation_batch_admission
 from lib.generation.generation_queue import GenerationQueue
@@ -633,7 +633,7 @@ async def load_storyboard_video_batch_plan(
 
 
 async def estimate_storyboard_video_batch_cost(
-    plan: StoryboardVideoBatchPlan, session_factory: async_sessionmaker[AsyncSession]
+    plan: StoryboardVideoBatchPlan, session_factory: AsyncSessionFactory
 ) -> BatchCostEstimate:
     """这一批视频按剧本计划秒数的预估费用：合计已定价的部分，并数出未定价的目标数。
 

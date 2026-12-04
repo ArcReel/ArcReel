@@ -23,6 +23,8 @@ from tests.fakes import use_generation_context, use_project_manager
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.services.tasks.generation_tasks_support import SheetGenerator, fake_resolve_ctx
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _KEY = ArtifactKey.asset_sheet("character", "Alice")
 
 

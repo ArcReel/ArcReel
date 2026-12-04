@@ -1,0 +1,22 @@
+{
+  "method": "GET",
+  "path": "/api/v1/agent/session-defaults",
+  "status": 200,
+  "body": {
+    "credential_id": null,
+    "model": null,
+    "reasoning_effort": null,
+    "reasoning_efforts_known": false,
+    "allowed_reasoning_efforts": [
+      "off",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "hide_reasoning_effort": false,
+    "reasoning_effort_reset": false,
+    "reasoning_effort_reset_from": null
+  }
+}

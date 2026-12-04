@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "./system";
 import type { CapabilityOverrides, EndpointRequest, MatchedCatalogEntry, PathOverrides } from "./custom-provider";
 
 export type VoiceConsistencyTier = "native" | "soft" | "none";
@@ -156,6 +157,7 @@ export type CapabilityKey = keyof CapabilityOverrides;
 type DisplayedCapability = CapabilityKey | "audio_switch_controllable" | "reference_route_audio_switch_controllable";
 
 export interface ProviderModelCapabilities {
+  expressible_reasoning_efforts?: ReasoningEffort[];
   media_type: ProviderModelItem["media_type"];
   editable: CapabilityKey[];
   displayed: DisplayedCapability[];

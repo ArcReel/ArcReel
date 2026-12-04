@@ -24,7 +24,6 @@ from sqlalchemy import Engine, event, make_url, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-import lib.db
 from alembic import command
 from lib.config import pre_upgrade_recommendations
 from lib.config.recommended_models import freeze_effective_defaults
@@ -32,6 +31,7 @@ from lib.config.repository import SystemSettingRepository
 from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.db import init_db, upgrade_source
 from lib.db.repositories.credential_repository import CredentialRepository
+from tests.fakes import bind_session_factory
 
 pytestmark = pytest.mark.uses_db
 
@@ -63,8 +63,9 @@ async def database(tmp_path, monkeypatch):
         url = f"sqlite+aiosqlite:///{tmp_path / 'upgrade.db'}"
     monkeypatch.setenv("DATABASE_URL", url)
     engine = create_async_engine(url, poolclass=NullPool)
-    monkeypatch.setattr(lib.db, "async_engine", engine)
-    yield _Database(async_sessionmaker(engine, expire_on_commit=False), postgres=admin is not None)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    bind_session_factory(monkeypatch, sessions, engine=engine)
+    yield _Database(sessions, postgres=admin is not None)
     await engine.dispose()
     if admin is not None:
         async with admin.connect() as conn:

@@ -23,6 +23,8 @@ export interface GlobalModelDefaults {
   textDefault: string;
   textSimple: string;
   textComplex: string;
+  textReasoningSimple?: string;
+  textReasoningComplex?: string;
   auto?: AutoBackendsResponse | null;
 }
 
@@ -145,6 +147,8 @@ export function deriveForm(
     textBackendDefault: str(project.default_text_backend),
     textBackendSimple: str(project.text_backend_simple),
     textBackendComplex: str(project.text_backend_complex),
+    textReasoningEffortSimple: str(project.text_reasoning_effort_simple),
+    textReasoningEffortComplex: str(project.text_reasoning_effort_complex),
   };
 
   const executingVb = executingVideoModel(models, globals, route === "reference_video");
@@ -264,6 +268,8 @@ function fullProjectPatch(
     default_text_backend: models.textBackendDefault || null,
     text_backend_simple: models.textBackendSimple || null,
     text_backend_complex: models.textBackendComplex || null,
+    text_reasoning_effort_simple: models.textReasoningEffortSimple || null,
+    text_reasoning_effort_complex: models.textReasoningEffortComplex || null,
     aspect_ratio: value.aspectRatio || undefined,
     ...(gridToggleVisible(facts) ? { grid_storyboard: value.gridStoryboard } : {}),
     ...(facts.contentMode === "ad"

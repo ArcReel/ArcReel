@@ -30,6 +30,8 @@
       "agent_max_concurrent_sessions": 5,
       "text_backend_simple": "",
       "text_backend_complex": "",
+      "text_reasoning_effort_simple": "",
+      "text_reasoning_effort_complex": "",
       "market_github_proxy_prefix": ""
     },
     "options": {

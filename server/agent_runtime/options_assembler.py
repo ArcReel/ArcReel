@@ -11,6 +11,7 @@ policy，装配天职是开会话时现场读 DB / 扫盘则允许 I/O 归本类
 """
 
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from arcreel_catalog_core import ReasoningEffort
 from lib.agent.agent_memory_index import INDEX_FILENAME, truncate_memory_index
 from lib.agent.agent_memory_paths import is_valid_memory_user_id, project_memory_dir
 from lib.agent.agent_session_store import (
@@ -27,6 +29,7 @@ from lib.agent.agent_session_store import (
 )
 from lib.agent.agent_session_store.store import DbSessionStore
 from lib.agent.credential_tiers import AgentPricing
+from lib.agent.session_config import sdk_reasoning_options
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.engine import async_session_factory as default_async_session_factory
 from lib.i18n import DEFAULT_LOCALE, LOCALE_LANGUAGE_MAP
@@ -70,10 +73,14 @@ def agent_pricing_of(options: object) -> AgentPricing:
     return env.agent_pricing if isinstance(env, AgentEnv) else AgentPricing()
 
 
-async def load_provider_env_overrides() -> dict[str, str]:
+async def load_provider_env_overrides(
+    *,
+    credential_id: int | None = None,
+    main_model: str | None = None,
+) -> dict[str, str]:
     """构造 options.env 注入字典，返回 :class:`AgentEnv`。
 
-    - ANTHROPIC_* 从 DB active credential 取真值
+    - ANTHROPIC_* 从指定凭证（或默认 active credential）取真值，``main_model`` 仅覆盖主对话模型
     - 其他 provider env 全部空值覆盖（防御性兜底）
 
     环境变量名单以 ``env_keys`` 为单一真相源；SDK 子进程只认 env 认证，父进程环境
@@ -84,7 +91,10 @@ async def load_provider_env_overrides() -> dict[str, str]:
     from lib.db import async_session_factory
 
     async with async_session_factory() as session:
-        anthropic = await build_anthropic_env(session)
+        if credential_id is None and main_model is None:
+            anthropic = await build_anthropic_env(session)
+        else:
+            anthropic = await build_anthropic_env(session, credential_id=credential_id, main_model=main_model)
 
     result = AgentEnv(anthropic.env, agent_pricing=anthropic.pricing)
     for key in OTHER_PROVIDER_ENV_KEYS:
@@ -140,11 +150,27 @@ class OptionsAssembler:
         self._cached_session_store: DbSessionStore | None = None
         self._session_store_resolved = False
 
-    async def build_provider_env_overrides(self) -> dict[str, str]:
+    async def build_provider_env_overrides(
+        self,
+        *,
+        credential_id: int | None = None,
+        main_model: str | None = None,
+    ) -> dict[str, str]:
         """DB 凭证注入入口。默认走模块级 ``load_provider_env_overrides``（现取 module
         global 以便测试 patch）；构造时注入 ``provider_env_loader`` 则改用注入源。"""
-        loader = self._provider_env_loader or load_provider_env_overrides
-        return await loader()
+        loader: Any = self._provider_env_loader or load_provider_env_overrides
+        params = inspect.signature(loader).parameters
+        kwargs: dict[str, Any] = {}
+        accepts_varkw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if credential_id is not None and ("credential_id" in params or accepts_varkw):
+            kwargs["credential_id"] = credential_id
+        if main_model is not None and ("main_model" in params or accepts_varkw):
+            kwargs["main_model"] = main_model
+        result = await loader(**kwargs)
+        explicit_main = (main_model or "").strip()
+        if explicit_main and isinstance(result, dict):
+            result["ANTHROPIC_MODEL"] = explicit_main
+        return result
 
     async def _build_append_prompt(self, project_name: str, locale: str = DEFAULT_LOCALE) -> str:
         """Build the append portion for SystemPromptPreset.
@@ -278,6 +304,9 @@ class OptionsAssembler:
         locale: str = DEFAULT_LOCALE,
         stderr: Callable[[str], None] | None = None,
         session_id: str | None = None,
+        credential_id: int | None = None,
+        model: str | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> Any:
         """Build ClaudeAgentOptions for a session.
 
@@ -334,7 +363,7 @@ class OptionsAssembler:
             ],
         }
 
-        provider_env = await self.build_provider_env_overrides()
+        provider_env = await self.build_provider_env_overrides(credential_id=credential_id, main_model=model)
         provider_env.update(
             {
                 "ARCREEL_EMBEDDED_AGENT": "1",
@@ -359,12 +388,18 @@ class OptionsAssembler:
         allowed_tools = policy.filter_allowed_tools(self._allowed_tools)
         allowed_tools.append("mcp__arcreel__*")
 
+        cli_model = (model or "").strip() or None
+        thinking_opt, effort_opt = sdk_reasoning_options(reasoning_effort)
+
         return ClaudeAgentOptions(
             cwd=str(project_cwd),
             setting_sources=self._setting_sources,
             settings=json.dumps({"autoMemoryDirectory": str(project_memory_dir(project_cwd))}),
             allowed_tools=allowed_tools,
             max_turns=self._max_turns_provider(),
+            model=cli_model,
+            thinking=thinking_opt,  # type: ignore[arg-type]  # ThinkingConfigDisabled 字面量 dict 符合 SDK 类型契约
+            effort=effort_opt,
             system_prompt=SystemPromptPreset(
                 type="preset",
                 preset="claude_code",

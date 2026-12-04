@@ -11,6 +11,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import prompt_templates as prompt_templates_router
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 def write_template(directory: Path, name: str, body: str, **metadata: object) -> None:
     path = directory / f"{name}.md"

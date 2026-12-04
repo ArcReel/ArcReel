@@ -21,38 +21,45 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
+import stat
 import tempfile
 import threading
 import time
 from collections import Counter
-from collections.abc import AsyncGenerator, Generator, Iterable, Mapping
+from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import chain
 from pathlib import Path, PurePosixPath
-from typing import Any
-
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from typing import TYPE_CHECKING, Any, Literal
 
 from lib.artifacts.legacy_history_index import LegacyHistoryIndex
+from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository, relocation_state_epoch
 from lib.infra.api_errors import BadGatewayError, ConflictError
+from lib.infra.async_thread import run_sync_transaction
 from lib.infra.content_digest import sha256_file
-from lib.infra.data_root_layout import list_project_dirs
-from lib.material.formal_objects import stored_object_keys
+from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
+from lib.material.formal_objects import stored_object_keys, stores_extension_remotely
 from lib.material.storage import (
     CONTENT_DIGEST,
     CONTENT_VERSION_ID,
     STORAGE,
     ContentVersion,
     LocalMaterialStorage,
+    MediaLocator,
     ObjectLocator,
+    normalize_project_media_path,
 )
 from lib.object_storage.client import ObjectStorageClient, ObjectStorageError
 from lib.object_storage.connection import config_from_connection
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.resource_paths import resource_relative_path
+
+if TYPE_CHECKING:
+    from lib.artifacts.version_manager import VersionManager
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +144,24 @@ class _WorkFile:
     stored: ObjectLocator
     formal: bool
     created_at: object = field(default=None, compare=False)
+    source: Literal["version_history", "media_locator"] = "version_history"
+    extension: str | None = None
+
+
+def work_file_from_media_locator(locator: MediaLocator) -> _WorkFile:
+    assert locator.stored is not None
+    return _WorkFile(
+        path=locator.path,
+        resource_type="media_locator",
+        resource_id=locator.path,
+        content_version_id=locator.content_id,
+        digest=locator.digest,
+        stored=locator.stored,
+        formal=True,
+        created_at=locator.updated_at,
+        source="media_locator",
+        extension=locator.extension,
+    )
 
 
 def load_project_json(project_path: Path) -> dict[str, Any]:
@@ -150,18 +175,31 @@ def load_project_json(project_path: Path) -> dict[str, Any]:
 _ASSET_SHEET_FIELDS = {spec.bucket_key: spec.sheet_field for spec in ASSET_SPECS.values()}
 
 
-def formal_path(project: dict[str, Any], resource_type: str, resource_id: str) -> str | None:
+def formal_path(
+    project: Mapping[str, Any] | None,
+    resource_type: str,
+    resource_id: str,
+    *,
+    lookup_locator: Callable[[str], MediaLocator | bool | None] | None = None,
+) -> str | None:
     """资源正式文件的项目内路径：资产以 project.json 的资产图字段为准（可能是 .jpg），其余取规范路径。"""
     sheet_field = _ASSET_SHEET_FIELDS.get(resource_type)
-    if sheet_field is not None:
+    if project is not None and sheet_field is not None:
         bucket = project.get(resource_type)
         entry = bucket.get(resource_id) if isinstance(bucket, dict) else None
         value = entry.get(sheet_field) if isinstance(entry, dict) else None
-        return value if isinstance(value, str) and value else None
-    try:
-        return resource_relative_path(resource_type, resource_id)
-    except ValueError:
-        return None
+        if not isinstance(value, str) or not value:
+            return None
+        try:
+            path = normalize_project_media_path(value)
+        except ValueError:
+            return None
+    else:
+        try:
+            path = resource_relative_path(resource_type, resource_id)
+        except ValueError:
+            return None
+    return None if lookup_locator and lookup_locator(path) else path
 
 
 def _work_files(data: object, project: dict[str, Any]) -> list[_WorkFile]:
@@ -182,7 +220,7 @@ async def fetch_archived_file(item: _WorkFile) -> bytes:
     return data
 
 
-def _work_files_from_rows(rows, project):
+def _work_files_from_rows(rows, project, lookup_locator=None):
     result: list[_WorkFile] = []
     for resource_type, resource_id, current, record in rows:
         stored = ObjectLocator.from_record(record.get(STORAGE))
@@ -207,7 +245,7 @@ def _work_files_from_rows(rows, project):
                 )
             )
         if current == record.get("version"):
-            formal = formal_path(project, resource_type, resource_id)
+            formal = formal_path(project, resource_type, resource_id, lookup_locator=lookup_locator)
             if formal is not None:
                 result.append(
                     _WorkFile(
@@ -242,13 +280,24 @@ def remote_work_file_digests(project_path: Path, *, history: LegacyHistoryIndex 
     缓存随 SQLite 历史修订号或版本 JSON 文件标识更新。替换 project.json 也会使缓存失效。
     """
     project_path = Path(project_path)
+    from lib.artifacts.formal_write import project_metadata_lock
     from lib.artifacts.sqlite_history import SQLiteHistory
 
     store = SQLiteHistory(project_path)
-    sqlite = store.path.is_file()
+    if store.path.is_file():
+        with project_metadata_lock(project_path, journal=False):
+            return _cached_work_file_digests(project_path, store.revision(), sqlite=True)
+    return _cached_work_file_digests(
+        project_path, _file_version(project_path / "versions/versions.json"), history=history
+    )
+
+
+def _cached_work_file_digests(
+    project_path: Path, revision: object, *, sqlite: bool = False, history: LegacyHistoryIndex | None = None
+) -> Mapping[str, str]:
     versions_file = project_path / "versions" / "versions.json"
     version = (
-        store.revision() if sqlite else _file_version(versions_file),
+        revision,
         _file_version(project_path / "project.json"),
     )
     if version[0] is None:
@@ -259,8 +308,7 @@ def remote_work_file_digests(project_path: Path, *, history: LegacyHistoryIndex 
     if cached is not None and cached[0] == version:
         return cached[1]
     if sqlite:
-        files = _work_files_from_rows(store.rows(remote_only=True), load_project_json(project_path))
-        index = {item.path: item.digest for item in files}
+        index = {item.path: item.digest for item in _locked_work_files(project_path)}
     else:
         try:
             rows = (history or LegacyHistoryIndex()).remote_rows(versions_file)
@@ -286,10 +334,21 @@ def absent_work_file_digest(
 
     文件在本地（应照常读取并校验内容）或它不是远端内容版本的工作文件时返回 ``None``。
     """
-    digest = remote_work_file_digests(project_path, history=history).get(PurePosixPath(relative_path).as_posix())
-    if digest is None or (Path(project_path) / relative_path).exists():
-        return None
-    return digest
+    digest = _recorded_work_file_digest(project_path, relative_path, history=history)
+    return digest if digest is not None and not (Path(project_path) / relative_path).exists() else None
+
+
+def _recorded_work_file_digest(
+    project_path: Path, relative_path: str, *, history: LegacyHistoryIndex | None = None
+) -> str | None:
+    path = PurePosixPath(relative_path)
+    if not stores_extension_remotely(path.suffix):
+        from lib.artifacts.sqlite_history import SQLiteHistory
+
+        locator = SQLiteHistory(project_path).get_media_locator(path.as_posix())
+        if locator is None or locator.stored is None:
+            return None
+    return remote_work_file_digests(project_path, history=history).get(path.as_posix())
 
 
 def _owning_project(path: Path) -> Path | None:
@@ -299,12 +358,12 @@ def _owning_project(path: Path) -> Path | None:
     return None
 
 
-def _absent_digest_at(path: Path) -> str | None:
+def _recorded_digest_at(path: Path) -> str | None:
     absolute = Path(os.path.abspath(path))
     project_path = _owning_project(absolute)
     if project_path is None:
         return None
-    return absent_work_file_digest(project_path, absolute.relative_to(project_path).as_posix())
+    return _recorded_work_file_digest(project_path, absolute.relative_to(project_path).as_posix())
 
 
 def material_file_present(path: Path) -> bool:
@@ -312,7 +371,13 @@ def material_file_present(path: Path) -> bool:
 
     只回答在场；要读字节的调用方先经 :func:`local_work_files` 取回。
     """
-    return path.is_file() or _absent_digest_at(path) is not None
+    if path.is_file():
+        return True
+    digest = _recorded_digest_at(path)
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return digest is not None
 
 
 def material_file_digest(path: Path) -> str:
@@ -325,21 +390,44 @@ def material_file_digest(path: Path) -> str:
     try:
         return sha256_file(path)
     except FileNotFoundError:
-        digest = _absent_digest_at(path)
-        if digest is None:
+        digest = _recorded_digest_at(path)
+    try:
+        return sha256_file(path)
+    except FileNotFoundError:
+        if digest is None or (path.exists() and not path.is_file()):
             raise
         return digest
 
 
 def _locked_work_files(project_path: Path) -> list[_WorkFile]:
+    from lib.artifacts.formal_write import project_metadata_lock
     from lib.artifacts.version_manager import VersionManager
 
-    project = load_project_json(project_path)
     manager = VersionManager(project_path)
     if manager.sqlite.is_enabled():
-        return _work_files_from_rows(manager.sqlite.rows(remote_only=True), project)
+        with project_metadata_lock(project_path, journal=False):
+            return _sqlite_work_files(manager)
     with manager.locked_rows(remote_only=True) as data:
-        return _work_files_from_rows(data, project)
+        return _work_files_from_rows(data, load_project_json(project_path))
+
+
+def _sqlite_work_files(manager: VersionManager) -> list[_WorkFile]:
+    locators = manager.sqlite.list_media_locators()
+    locator_paths = {locator.path for locator in locators}
+    versioned = _work_files_from_rows(
+        manager.sqlite.rows(remote_only=True), load_project_json(manager.project_path), locator_paths.__contains__
+    )
+    return [*versioned, *(work_file_from_media_locator(locator) for locator in locators if locator.stored is not None)]
+
+
+def _cleanup_candidates(project_path: Path) -> list[_WorkFile]:
+    """SQLite 清理先枚举候选，让使用中的文件直接跳过；每次删除前由 _evict 持锁复核。"""
+    from lib.artifacts.version_manager import VersionManager
+
+    manager = VersionManager(project_path)
+    if manager.sqlite.is_enabled():
+        return _sqlite_work_files(manager)
+    return _locked_work_files(project_path)
 
 
 RemoteWorkFile = _WorkFile
@@ -377,7 +465,24 @@ def find_remote_work_file(path: Path) -> tuple[Path, RemoteWorkFile] | None:
 
 def _same_work_file(project_path: Path, work_file: _WorkFile, data: object) -> bool:
     """``data`` 是版本锁内读取的版本历史：工作文件仍对应同一个内容版本（正式文件仍是它被选中时的位置）。"""
+    from lib.artifacts.sqlite_history import SQLiteHistory
+
+    if work_file.formal and SQLiteHistory(project_path).get_media_locator(work_file.path) is not None:
+        return False
     return work_file in _work_files_from_rows(data, load_project_json(project_path))
+
+
+def _same_media_locator(project_path: Path, work_file: _WorkFile) -> bool:
+    """在项目锁内复核无版本媒体定位表仍指向同一内容身份、摘要与远端对象。"""
+    from lib.artifacts.sqlite_history import SQLiteHistory
+
+    current = SQLiteHistory(project_path).get_media_locator(work_file.path)
+    return (
+        current is not None
+        and current.stored == work_file.stored
+        and current.content_id == work_file.content_version_id
+        and current.digest == work_file.digest
+    )
 
 
 _FETCH_LOCKS: dict[tuple[int, str], asyncio.Lock] = {}
@@ -391,13 +496,13 @@ def _fetch_lock(path: Path) -> asyncio.Lock:
     return lock
 
 
-def _default_session_factory() -> async_sessionmaker[AsyncSession]:
+def _default_session_factory() -> AsyncSessionFactory:
     from lib.db import async_session_factory
 
     return async_session_factory
 
 
-async def _download(stored: ObjectLocator, session_factory: async_sessionmaker[AsyncSession]) -> bytes:
+async def _download(stored: ObjectLocator, session_factory: AsyncSessionFactory) -> bytes:
     async with session_factory() as session:
         connection = await ObjectStorageConnectionRepository(session).get()
     if connection is None or connection.id != stored.connection_id or connection.bucket != stored.bucket:
@@ -408,9 +513,7 @@ async def _download(stored: ObjectLocator, session_factory: async_sessionmaker[A
         raise MaterialFetchFailedError(exc.kind) from exc
 
 
-async def fetch_object_content(
-    stored: ObjectLocator, *, session_factory: async_sessionmaker[AsyncSession] | None = None
-) -> bytes:
+async def fetch_object_content(stored: ObjectLocator, *, session_factory: AsyncSessionFactory | None = None) -> bytes:
     """按记下的连接与桶取回正式对象的内容，不校验摘要；供项目之外的持有方（全局资产库）安装自己的工作文件。
 
     Raises:
@@ -439,57 +542,116 @@ def evict_idle_work_file(
     return 1, stat_result.st_size, 0
 
 
-def _install(project_path: Path, work_file: _WorkFile, data: bytes) -> None:
-    """校验内容后在版本锁内安装工作文件；记录已变或文件已在时放弃，不覆盖。"""
+def _install(project_path: Path, project_stat: os.stat_result, work_file: _WorkFile, data: bytes) -> None:
+    """校验内容后在锁内安装工作文件；记录已变或文件已在时放弃，不覆盖。"""
+    from lib.artifacts.formal_write import project_metadata_lock
     from lib.artifacts.version_manager import VersionManager
+    from lib.project.deleted_projects import project_directory_move_lock
 
     if hashlib.sha256(data).hexdigest() != work_file.digest:
         raise MaterialFetchFailedError("content_mismatch")
     target = project_path / work_file.path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.stem}.", suffix=f"{target.suffix}.fetch", dir=target.parent)
+    fd, tmp_name = tempfile.mkstemp(prefix=".material-", suffix=".fetch", dir=project_path.parent)
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        with VersionManager(project_path).locked_rows(remote_only=True) as history:
-            if not target.exists() and _same_work_file(project_path, work_file, history):
+        with contextlib.ExitStack() as locks:
+            try:
+                if not os.path.samestat(project_stat, project_path.stat()):
+                    return
+                locks.enter_context(project_metadata_lock(project_path, journal=False))
+            except FileNotFoundError:
+                return
+            locks.enter_context(project_directory_move_lock(DataRootLayout.for_project_dir(project_path)))
+            try:
+                if not os.path.samestat(project_stat, project_path.stat()):
+                    return
+            except FileNotFoundError:
+                return
+            if work_file.source == "media_locator":
+                current = _same_media_locator(project_path, work_file)
+            else:
+                history = locks.enter_context(VersionManager(project_path).locked_rows(remote_only=True))
+                current = _same_work_file(project_path, work_file, history)
+            if current and not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(tmp, target)
     finally:
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)  # hard-delete: temp -- 取回工作文件的临时文件
 
 
-async def _fetch(project_path: Path, work_file: _WorkFile, session_factory: async_sessionmaker[AsyncSession]) -> None:
+async def _fetch(
+    project_path: Path,
+    project_stat: os.stat_result,
+    work_file: _WorkFile,
+    session_factory: AsyncSessionFactory,
+) -> None:
     target = project_path / work_file.path
     async with _fetch_lock(target):
         if await asyncio.to_thread(target.is_file):
             return
         data = await _download(work_file.stored, session_factory)
-        await asyncio.to_thread(_install, project_path, work_file, data)
+        await run_sync_transaction(_install, project_path, project_stat, work_file, data)
+
+
+def _require_same_project(project_path: Path, project_stat: os.stat_result) -> None:
+    if not os.path.samestat(project_stat, project_path.stat()):
+        raise FileNotFoundError(project_path)
+
+
+def _fetch_candidate(project_path: Path, project_stat: os.stat_result, relative: str) -> _WorkFile | None:
+    try:
+        candidates = _locked_work_files(project_path)
+    except sqlite3.Error:
+        _require_same_project(project_path, project_stat)
+        raise
+    _require_same_project(project_path, project_stat)
+    return next((item for item in candidates if item.path == relative), None)
 
 
 async def ensure_work_file(
-    project_path: Path, relative_path: str, *, session_factory: async_sessionmaker[AsyncSession] | None = None
+    project_path: Path,
+    relative_path: str,
+    *,
+    session_factory: AsyncSessionFactory | None = None,
+    follow_replacement: bool = False,
 ) -> bool:
     """``relative_path`` 是远端内容版本的工作文件且不在本地时，从对象存储取回。
 
     返回是否做了取回（文件已在、或不是远端内容版本的工作文件时返回 ``False``，调用方照原有逻辑处理）。
+    按当前路径预览时，follow_replacement 允许在旧对象缺失后按同项目的新定位再取一次。
 
     Raises:
         MaterialConnectionUnavailableError: 记录的连接已不存在或已换桶。
         MaterialFetchFailedError: 下载失败或内容与摘要不符。
     """
     project_path = Path(project_path)
-    if await asyncio.to_thread((project_path / relative_path).is_file):
+    normalized_rel = PurePosixPath(relative_path).as_posix()
+    if await asyncio.to_thread((project_path / normalized_rel).is_file):
         return False
-    candidates = await asyncio.to_thread(_locked_work_files, project_path)
-    work_file = next((item for item in candidates if item.path == relative_path), None)
+    try:
+        project_stat = await asyncio.to_thread(project_path.stat)
+    except FileNotFoundError:
+        return False
+    work_file = await asyncio.to_thread(_fetch_candidate, project_path, project_stat, normalized_rel)
     if work_file is None:
         return False
-    await _fetch(project_path, work_file, session_factory or _default_session_factory())
+    session_factory = session_factory or _default_session_factory()
+    try:
+        await _fetch(project_path, project_stat, work_file, session_factory)
+    except MaterialFetchFailedError as exc:
+        if not follow_replacement or work_file.source != "media_locator" or exc.params["reason"] != "not_found":
+            raise
+        current = await asyncio.to_thread(_fetch_candidate, project_path, project_stat, normalized_rel)
+        if current == work_file:
+            raise
+        if current is not None:
+            await _fetch(project_path, project_stat, current, session_factory)
+    await asyncio.to_thread(_require_same_project, project_path, project_stat)
     return True
 
 
@@ -497,7 +659,7 @@ async def ensure_content_version_file(
     project_path: Path,
     content_version: ContentVersion,
     *,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> Path:
     """返回内容版本校验过的本地文件（版本快照位置）；远端内容版本的工作文件不在时先取回。
 
@@ -519,7 +681,7 @@ async def held_work_files(
     project_path: Path,
     relative_paths: Iterable[str],
     *,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> AsyncGenerator[None]:
     """成批确保工作文件在场，并在这段上下文里登记使用，清理不会删除它们。
 
@@ -571,7 +733,7 @@ async def local_work_files(
     project_path: Path,
     paths: Iterable[Path | str],
     *,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> AsyncGenerator[None]:
     """要实际读取字节的一批项目文件：期间登记使用，缓存已清理的远端内容版本工作文件先取回并校验摘要。
 
@@ -596,6 +758,7 @@ class CacheCleanupResult:
 
 def _evict(project_path: Path, work_file: _WorkFile, idle_before: float) -> tuple[int, int, int]:
     """删除一个可清理的工作文件，返回 (删除数, 释放字节, 因使用中保留数)。"""
+    from lib.artifacts.formal_write import project_metadata_lock
     from lib.artifacts.version_manager import VersionManager
 
     target = project_path / work_file.path
@@ -604,6 +767,19 @@ def _evict(project_path: Path, work_file: _WorkFile, idle_before: float) -> tupl
             return 0, 0, 1
     except FileNotFoundError:
         return 0, 0, 0
+    if work_file.source == "media_locator":
+        with project_metadata_lock(project_path):
+            if is_connection_relocating_in_process(work_file.stored.connection_id):
+                return 0, 0, 0
+            try:
+                stat_result = target.stat()
+            except OSError:
+                return 0, 0, 0
+            if in_use_or_recent(target, stat_result, idle_before):
+                return 0, 0, 1
+            if not _same_media_locator(project_path, work_file) or sha256_file(target) != work_file.digest:
+                return 0, 0, 0
+            return evict_idle_work_file(target, stat_result, idle_before, work_file.stored.connection_id)
     with VersionManager(project_path).locked_rows(remote_only=True) as data:
         if is_connection_relocating_in_process(work_file.stored.connection_id):
             return 0, 0, 0
@@ -622,7 +798,7 @@ async def cleanup_work_cache(
     projects_dir: Path,
     *,
     min_idle: timedelta = DEFAULT_MIN_IDLE,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> CacheCleanupResult:
     """删除各项目中闲置超过 ``min_idle`` 的远端内容版本工作文件。
 
@@ -633,7 +809,7 @@ async def cleanup_work_cache(
     idle_before = time.time() - min_idle.total_seconds()
     removed = freed = kept = 0
     for project_path in await asyncio.to_thread(list_project_dirs, Path(projects_dir)):
-        work_files = await asyncio.to_thread(_locked_work_files, project_path)
+        work_files = await asyncio.to_thread(_cleanup_candidates, project_path)
         if not work_files:
             continue
         epoch = relocation_state_epoch()
@@ -684,4 +860,5 @@ __all__ = [
     "material_file_present",
     "remote_work_file_digests",
     "remote_work_files",
+    "work_file_from_media_locator",
 ]

@@ -21,7 +21,6 @@ from typing import Any, Protocol
 from urllib.parse import quote
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.endpoint_definition import (
@@ -80,6 +79,7 @@ from lib.custom_provider.declarative_image_inputs import (
     prepare_declarative_inputs,
 )
 from lib.custom_provider.path_overrides import NO_PATH_OVERRIDES, PathOverrides, raw_base_url
+from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 from lib.infra.logging_utils import format_kwargs_for_log
 from lib.infra.retry import NonRetryableError, retry_async
@@ -398,7 +398,7 @@ class DeclarativeJobEngine[StateT: JobState]:
         log_label: str,
         path_overrides: PathOverrides = NO_PATH_OVERRIDES,
         prefer_image_url: bool = False,
-        external_image_session_factory: async_sessionmaker[AsyncSession] | None = None,
+        external_image_session_factory: AsyncSessionFactory | None = None,
         external_image_data_root: Path | None = None,
     ) -> None:
         self._api_key = api_key
@@ -415,7 +415,7 @@ class DeclarativeJobEngine[StateT: JobState]:
         self._external_image_data_root = external_image_data_root
 
     @property
-    def external_image_session_factory(self) -> async_sessionmaker[AsyncSession] | None:
+    def external_image_session_factory(self) -> AsyncSessionFactory | None:
         return self._external_image_session_factory
 
     @property
@@ -851,7 +851,7 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
         provider: str,
         path_overrides: PathOverrides = NO_PATH_OVERRIDES,
         prefer_image_url: bool = False,
-        external_image_session_factory: async_sessionmaker[AsyncSession] | None = None,
+        external_image_session_factory: AsyncSessionFactory | None = None,
         external_image_data_root: Path | None = None,
     ) -> None:
         self._api_key = api_key
@@ -878,7 +878,7 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
         self._provider = provider
 
     @property
-    def external_image_session_factory(self) -> async_sessionmaker[AsyncSession] | None:
+    def external_image_session_factory(self) -> AsyncSessionFactory | None:
         return self._external_image_session_factory
 
     def with_prefer_image_url(self, prefer_image_url: bool) -> DeclarativeVideoBackend:

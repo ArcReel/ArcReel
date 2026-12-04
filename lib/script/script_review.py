@@ -10,7 +10,7 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from arcreel_market_core.validation_messages import ValidationMessage
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
@@ -50,6 +50,22 @@ STALE_SCRIPT_PLAN_REVISION_FIELD = "stale_script_plan_revision"
 STALE_SCRIPT_PLAN_REBUILT_REVISION_FIELD = "stale_script_plan_rebuilt_revision"
 
 
+def script_plan_spec_for_modes(
+    content_mode: str | None,
+    generation_mode: str | None,
+) -> tuple[ScriptPlanKind | None, str | None]:
+    """按创作类型与生成模式两轴解析 script_plan 变体与正式文件名；无结构化 script_plan（如 ad）时返回 (None, None)。
+
+    工作流规则（``workflow_rules``）与内容确认闸门（``script_review``）共用本函数，保证规划器输出的
+    ``script_plan_kind`` / ``required_artifact`` 与闸门校验路径始终同源。
+    """
+    if content_mode not in SCRIPT_PLAN_FILENAMES:
+        return None, None
+    if generation_mode == "reference_video":
+        return "reference_video", REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME
+    return cast(ScriptPlanKind, content_mode), SCRIPT_PLAN_FILENAMES[content_mode]
+
+
 def script_plan_kind(project: dict[str, Any]) -> ScriptPlanKind | None:
     """项目的 script_plan 变体；无结构化 script_plan 中间态（如 ad）时返回 None。
 
@@ -59,11 +75,12 @@ def script_plan_kind(project: dict[str, Any]) -> ScriptPlanKind | None:
     不随集号变化。
     """
     content_mode = project.get("content_mode")
-    if content_mode not in SCRIPT_PLAN_FILENAMES:
-        return None
-    if is_reference_video_project(project):
-        return "reference_video"
-    return content_mode
+    generation_mode = "reference_video" if is_reference_video_project(project) else "storyboard"
+    kind, _filename = script_plan_spec_for_modes(
+        content_mode if isinstance(content_mode, str) else None,
+        generation_mode,
+    )
+    return kind
 
 
 def is_applicable(project: dict[str, Any]) -> bool:
@@ -73,10 +90,14 @@ def is_applicable(project: dict[str, Any]) -> bool:
 
 def script_plan_path(project_path: Path, project: dict[str, Any], episode: int) -> Path | None:
     """该集结构化 script_plan 中间态文件路径；不适用 gate 时返回 None。"""
-    kind = script_plan_kind(project)
-    if kind is None:
+    content_mode = project.get("content_mode")
+    generation_mode = "reference_video" if is_reference_video_project(project) else "storyboard"
+    _kind, filename = script_plan_spec_for_modes(
+        content_mode if isinstance(content_mode, str) else None,
+        generation_mode,
+    )
+    if filename is None:
         return None
-    filename = REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME if kind == "reference_video" else SCRIPT_PLAN_FILENAMES[kind]
     return episode_drafts_dir(project_path, episode) / filename
 
 

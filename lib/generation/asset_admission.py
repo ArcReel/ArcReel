@@ -7,8 +7,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 from sqlalchemy import case, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.task import BatchTask, Task
 from lib.db.repositories.task_repo import ACTIVE_TASK_STATUSES
 from lib.generation.generation_admission import admission_file_lock
@@ -124,7 +125,7 @@ async def require_asset_idle(
 
 
 async def check_asset_write(
-    project_name: str, *targets: AssetTarget, session_factory: async_sessionmaker[AsyncSession] | None = None
+    project_name: str, *targets: AssetTarget, session_factory: AsyncSessionFactory | None = None
 ) -> None:
     """Check occupancy while the caller holds the admission locks for all targets."""
     from lib.db import async_session_factory
@@ -136,7 +137,7 @@ async def check_asset_write(
 
 @asynccontextmanager
 async def idle_asset_write(
-    project_name: str, *targets: AssetTarget, session_factory: async_sessionmaker[AsyncSession] | None = None
+    project_name: str, *targets: AssetTarget, session_factory: AsyncSessionFactory | None = None
 ) -> AsyncGenerator[None]:
     if not targets:
         yield

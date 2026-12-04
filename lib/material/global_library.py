@@ -37,8 +37,9 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset import Asset, AssetDerivative
 from lib.infra.async_thread import run_noninterruptible_async
 from lib.infra.content_digest import sha256_file
@@ -141,7 +142,7 @@ class GlobalImageWriter:
     data_root: Path
     holder: str
     storage: ObjectContentStorage | None
-    session_factory: async_sessionmaker[AsyncSession] | None = None
+    session_factory: AsyncSessionFactory | None = None
     saved: list[GlobalImage] = field(default_factory=list)
     written: list[str] = field(default_factory=list)
     _committed: bool = field(default=False, init=False)
@@ -207,7 +208,7 @@ async def global_image_commit(
     holder: str,
     *,
     saves_images: bool = True,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> AsyncGenerator[GlobalImageWriter]:
     """库条目 ``holder`` 写入新图片的正式提交入口：图片按全局设置保存在本地或对象存储。
 
@@ -228,7 +229,7 @@ async def forget_global_images(
     holder: str,
     images: Iterable[GlobalImage | None],
     *,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> None:
     """条目 ``holder`` 不再使用这些图片（换图或覆盖）：逐张撤下引用，失去全部引用的对象按保留契约统一回收。"""
     for image in images:
@@ -236,9 +237,7 @@ async def forget_global_images(
             await remove_reference(image.stored, holder, image.content_id, session_factory=session_factory)
 
 
-async def release_library_entry(
-    holder: str, *, session_factory: async_sessionmaker[AsyncSession] | None = None
-) -> None:
+async def release_library_entry(holder: str, *, session_factory: AsyncSessionFactory | None = None) -> None:
     """库条目已删除：撤下它名下的全部引用，失去全部引用的对象按保留契约统一回收。"""
     await release_holder(holder, session_factory=session_factory)
 
@@ -264,13 +263,13 @@ def _fetch_lock(path: Path) -> asyncio.Lock:
     return lock
 
 
-def _default_session_factory() -> async_sessionmaker[AsyncSession]:
+def _default_session_factory() -> AsyncSessionFactory:
     from lib.db import async_session_factory
 
     return async_session_factory
 
 
-async def _remote_image(session_factory: async_sessionmaker[AsyncSession], rel_path: str) -> GlobalImage | None:
+async def _remote_image(session_factory: AsyncSessionFactory, rel_path: str) -> GlobalImage | None:
     async with session_factory() as session:
         for model in (Asset, AssetDerivative):
             stmt = select(model).where(model.image_path == rel_path, model.image_storage.is_not(None)).limit(1)
@@ -299,7 +298,7 @@ def _install(target: Path, digest: str | None, data: bytes) -> None:
 
 
 async def ensure_global_image(
-    data_root: Path, rel_path: str, *, session_factory: async_sessionmaker[AsyncSession] | None = None
+    data_root: Path, rel_path: str, *, session_factory: AsyncSessionFactory | None = None
 ) -> bool:
     """``rel_path`` 是库里远端图片的工作文件且不在本地时，从对象存储取回并按摘要校验。返回是否做了取回。
 
@@ -340,7 +339,7 @@ async def cleanup_global_work_files(
     data_root: Path,
     *,
     min_idle: timedelta = DEFAULT_MIN_IDLE,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> CacheCleanupResult:
     """删除库里远端图片闲置超过 ``min_idle`` 的本地工作文件，口径同 ``cleanup_work_cache``。
 

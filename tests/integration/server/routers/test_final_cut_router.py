@@ -49,7 +49,12 @@ def _app(service: Any, queue: Any) -> FastAPI:
 
 
 @pytest.fixture
-async def final_cut_client(file_db_factory, timeline_project: ProjectManager) -> AsyncIterator[AsyncClient]:
+async def final_cut_client(
+    file_db_factory, timeline_project: ProjectManager, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[AsyncClient]:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     app = _app(
         FinalCutService(timeline_project),
         GenerationQueue(session_factory=file_db_factory, project_manager=timeline_project),
@@ -186,6 +191,7 @@ async def test_timelines_with_missing_bgm_or_no_clips_are_refused(
     assert response.json()["detail"]
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_unavailable_ffmpeg_answers_503() -> None:
     app = _app(_RefusingService(FinalCutError("final_cut_ffmpeg_unavailable", "")), queue=None)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
@@ -195,7 +201,7 @@ async def test_unavailable_ffmpeg_answers_503() -> None:
     assert response.json()["detail"]
 
 
-@pytest.mark.usefixtures("timeline_project")
+@pytest.mark.usefixtures("timeline_project", "bound_db_factory")
 async def test_a_corrupted_version_answers_409_naming_the_unit_and_version() -> None:
     error = FinalCutError(
         "final_cut_video_version_corrupted", "诊断原文", unit_id="E1U2", resource_type="reference_videos", version=3

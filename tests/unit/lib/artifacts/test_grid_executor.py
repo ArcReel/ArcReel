@@ -91,7 +91,8 @@ def _committing_to(image_path: Path):
 
 
 @pytest.fixture
-def project_with_script(tmp_path):
+def project_with_script(tmp_path, bound_db_factory):
+    del bound_db_factory
     p = tmp_path / "projects" / "test-project"
     for d in ("storyboards", "grids", "scripts", "characters", "clues", "source", "drafts/episode_1"):
         (p / d).mkdir(parents=True)

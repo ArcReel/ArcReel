@@ -19,7 +19,20 @@ from lib.backends.text_backends.base import (
     check_truncation,
     resolve_schema,
 )
-from lib.backends.text_backends.streaming import CONNECT_TIMEOUT, NativeSchemaRejected, TextDelta, execute_stream
+from lib.backends.text_backends.reasoning import (
+    encode_openai_chat_reasoning,
+    text_endpoint_protocol,
+    validate_reasoning_effort,
+)
+from lib.backends.text_backends.streaming import (
+    CONNECT_TIMEOUT,
+    NativeSchemaRejected,
+    TextDelta,
+    execute_stream,
+    extract_protocol_error_info,
+    is_native_schema_rejection,
+    is_reasoning_param_rejection,
+)
 from lib.backends.transport_layer import TransportLayer
 from lib.config.url_utils import is_official_openai_base_url
 
@@ -35,10 +48,12 @@ class OpenAITextBackend:
         base_url: str | None = None,
         transport_layer: TransportLayer | None = None,
         provider_name: str = PROVIDER_OPENAI,
+        endpoint: str = "openai-chat",
         strict: bool = True,
         vision: bool = True,
         token_param: TokenParam | None = None,
     ):
+        text_endpoint_protocol(endpoint)
         self._client = create_openai_client(
             api_key=api_key,
             base_url=base_url,
@@ -47,6 +62,7 @@ class OpenAITextBackend:
             timeout=httpx.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT),
         )
         self._provider_name = provider_name
+        self._endpoint = endpoint
         self._model = model or DEFAULT_MODEL
         self._strict = strict
         self._vision = vision
@@ -75,6 +91,13 @@ class OpenAITextBackend:
         )
 
     async def _stream(self, request: TextGenerationRequest) -> AsyncGenerator[TextDelta | TextGenerationResult]:
+        effort = validate_reasoning_effort(
+            request.reasoning_effort,
+            endpoint=self._endpoint,
+            snapshot=request.snapshot,
+            provider=self.name,
+            model=self.model,
+        )
         kwargs: dict = {
             "model": self.model,
             "messages": await asyncio.to_thread(_build_messages, request),
@@ -87,6 +110,12 @@ class OpenAITextBackend:
             if self._strict:
                 schema["strict"] = True
             kwargs["response_format"] = {"type": "json_schema", "json_schema": schema}
+        if effort is not None:
+            reasoning_effort, extra_body = encode_openai_chat_reasoning(self._endpoint, effort)
+            if reasoning_effort is not None:
+                kwargs["reasoning_effort"] = reasoning_effort
+            if extra_body:
+                kwargs["extra_body"] = extra_body
 
         while True:
             try:
@@ -94,15 +123,27 @@ class OpenAITextBackend:
                 break
             except APIStatusError as exc:
                 param = (exc.param or "").partition(".")[0]
+                _, _, error_text = extract_protocol_error_info(exc)
                 if (
                     exc.status_code in {400, 422}
                     and "stream_options" in kwargs
-                    and (param == "stream_options" or (param == "" and exc.code != "invalid_json_schema"))
+                    and not is_reasoning_param_rejection(exc)
+                    and (
+                        param == "stream_options"
+                        or (
+                            param == ""
+                            and exc.code != "invalid_json_schema"
+                            and (effort is None or "stream_options" in error_text)
+                        )
+                    )
                 ):
                     del kwargs["stream_options"]
                     continue
                 if request.response_schema is not None and (
-                    (exc.status_code in {400, 422} and param in {"", "response_format"})
+                    (
+                        exc.status_code in {400, 422}
+                        and is_native_schema_rejection(exc, has_reasoning_effort=effort is not None)
+                    )
                     or (exc.status_code == 429 and param == "response_format")
                 ):
                     raise NativeSchemaRejected() from None

@@ -75,21 +75,27 @@ from server.tool_runtime import (
 )
 from tests.factories import install_current_video, make_test_clip
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _TOOLS_BY_POLICY = {
     UnscopedToolDeclaration: {
         "create_project",
+        "list_global_assets",
         "list_projects",
     },
     Blocked: {
+        "apply_global_assets",
         "complete_script_plan_rebuild",
+        "confirm_character_voice_sample",
         "confirm_script_review",
-        "create_timeline",
+        "delete_asset",
         "delete_project_file",
         "edit_images",
         "edit_source_text",
         "edit_timeline",
         "export_jianying_draft",
         "generate_assets",
+        "generate_character_voice_sample",
         "generate_episode_script",
         "generate_grid",
         "generate_narration_audio",
@@ -97,47 +103,51 @@ _TOOLS_BY_POLICY = {
         "generate_storyboards",
         "generate_videos",
         "get_script_plan_content",
+        "get_timeline",
         "inspect_images",
         "inspect_video_units",
-        "list_bgm",
-        "list_revisions",
-        "list_timelines",
+        "list_grids",
+        "list_resource_versions",
+        "manage_end_frame",
+        "manage_episode",
+        "manage_timeline",
         "patch_episode_script",
         "patch_script_plan",
         "plan_episodes",
-        "read_timeline",
-        "rename_timeline",
+        "regenerate_grid",
+        "rename_character_derivative",
         "render_final_cut",
         "reset_episode_planning",
-        "restore_revision",
+        "restore_resource_version",
         "restore_trash_record",
+        "retry_task_download",
+        "save_asset_to_global_library",
         "select_provider_library_asset",
-        "select_video_version",
         "split_grids",
         "upload_source",
         "upload_to_provider_asset_library",
     },
     ReadCheck: {
+        "get_asset_sheet_status",
         "get_episode_script",
         "get_prompt_preview",
         "get_workflow_plan",
-        "list_pending_assets",
+        "list_character_derivatives",
     },
     Exempt: {
         "cancel_generation_batch",
+        "cancel_task",
         "get_generation_batch",
-        "get_image_capabilities",
+        "get_model_capabilities",
         "get_project_content",
-        "get_provider_asset_links",
-        "get_source_text",
-        "get_video_capabilities",
+        "get_project_cost",
+        "list_active_tasks",
         "list_project_files",
-        "list_provider_library_assets",
-        "list_source_files",
         "list_trash_records",
         "merge_asset",
         "patch_episode_meta",
         "patch_project",
+        "query_provider_assets",
         "read_project_file",
         "release_provider_asset_link",
         "rename_asset",
@@ -761,7 +771,7 @@ async def test_reference_prompt_preview_reaches_both_hosts(
         }
 
     before = await asyncio.to_thread(snapshot)
-    arguments = {"script": "episode_1.json", "item_id": unit_id}
+    arguments = {"target_type": "script_item", "script": "episode_1.json", "target_id": unit_id}
     embedded = await _call_embedded(GET_PROMPT_PREVIEW, arguments, services)
     remote = await _call_remote(GET_PROMPT_PREVIEW, {"project": "demo", **arguments}, services)
     payload = _embedded_json(embedded)
@@ -770,7 +780,9 @@ async def test_reference_prompt_preview_reaches_both_hosts(
     if unavailable == "item_not_found":
         assert payload["problem"]["code"] == unavailable
     else:
-        video = payload["prompt_preview"]["video"]
+        assert payload["prompt_preview"]["target_type"] == "script_item"
+        assert payload["prompt_preview"]["target_id"] == unit_id
+        video = payload["prompt_preview"]["prompts"]["video"]
         assert video["unavailable"] == unavailable
         if unavailable:
             if unavailable == "reference_capability_unavailable":

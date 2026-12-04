@@ -163,8 +163,10 @@ class ControlPlane:
 
 
 @pytest.fixture
-def sessions(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(db_engine, expire_on_commit=False)
+def sessions(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> async_sessionmaker[AsyncSession]:
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    bind_session_factory(monkeypatch, factory)
+    return factory
 
 
 @pytest.fixture
@@ -1433,17 +1435,17 @@ async def test_agent_uploads_only_on_explicit_request_and_shares_the_web_links(a
 
     control = ControlPlane(asset_status=[{"Status": "Active", "Name": "x", "AssetType": "Image"}])
     t0 = utc_now()
-    query = {"resource_type": "character", "resource_id": "Alice"}
+    query = {"view": "links", "resource_type": "character", "resource_id": "Alice"}
     await _run(sessions, control, t0)
-    _, processing = await _embedded(agent_services, "get_provider_asset_links", query)
-    assert [link["state"] for link in processing["provider_asset_links"]["links"]] == ["processing"]
+    _, processing = await _embedded(agent_services, "query_provider_assets", query)
+    assert [link["state"] for link in processing["provider_assets"]["links"]] == ["processing"]
     await _run(sessions, control, t0 + timedelta(minutes=10))
 
-    embedded, embedded_json = await _embedded(agent_services, "get_provider_asset_links", query)
-    remote = await _remote(agent_services, "get_provider_asset_links", query)
+    embedded, embedded_json = await _embedded(agent_services, "query_provider_assets", query)
+    remote = await _remote(agent_services, "query_provider_assets", query)
     assert embedded.isError is remote.isError is False
     assert embedded_json == remote.structuredContent
-    panel = embedded_json["provider_asset_links"]
+    panel = {k: v for k, v in embedded_json["provider_assets"].items() if k != "view"}
     assert panel == _panel(api)
     [shown] = panel["links"]
     assert (shown["id"], shown["state"], shown["usable"]) == (job["id"], "active", True)
@@ -1478,7 +1480,7 @@ async def test_agent_selects_an_existing_library_image_as_a_new_version(api, ses
         router.post(VOLC_HOST).mock(side_effect=control)
         router.get(ASSET_URL).mock(return_value=httpx.Response(200, content=image_b))
         listed, listed_json = await _embedded(
-            agent_services, "list_provider_library_assets", {"account_id": account_id}
+            agent_services, "query_provider_assets", {"view": "library", "account_id": account_id}
         )
         selected, selected_json = await _embedded(
             agent_services,
@@ -1492,7 +1494,7 @@ async def test_agent_selects_an_existing_library_image_as_a_new_version(api, ses
         )
 
     assert listed.isError is False
-    assert [item["id"] for item in listed_json["provider_library_assets"]["items"]] == ["asset-20261103-b"]
+    assert [item["id"] for item in listed_json["provider_assets"]["items"]] == ["asset-20261103-b"]
     assert selected.isError is False
     chosen = selected_json["provider_asset_selection"]
     assert chosen["content_version"]["version"] == 2

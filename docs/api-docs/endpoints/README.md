@@ -13,6 +13,7 @@
 - [ark-seedream-3](ark-seedream-3.md)
 - [ark-seedream-4](ark-seedream-4.md)
 - [dashscope-always-on-video](dashscope-always-on-video.md)
+- [dashscope-chat](dashscope-chat.md)
 - [dashscope-qwen-image](dashscope-qwen-image.md)
 - [dashscope-qwen-image-edit](dashscope-qwen-image-edit.md)
 - [dashscope-reference-video](dashscope-reference-video.md)

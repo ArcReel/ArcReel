@@ -20,9 +20,8 @@ def _table_names(db_path: Path) -> set[str]:
     return names
 
 
-def test_upgrade_adds_batches_without_changing_existing_tasks(alembic_cfg) -> None:
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, DOWN_REVISION)
+def test_upgrade_adds_batches_without_changing_existing_tasks(alembic_at) -> None:
+    cfg, db_path = alembic_at(DOWN_REVISION)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     with engine.begin() as conn:
         conn.execute(
@@ -55,9 +54,8 @@ def test_upgrade_adds_batches_without_changing_existing_tasks(alembic_cfg) -> No
     engine.dispose()
 
 
-def test_downgrade_removes_batch_schema_and_preserves_task_indexes(alembic_cfg) -> None:
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, REVISION)
+def test_downgrade_removes_batch_schema_and_preserves_task_indexes(alembic_at) -> None:
+    cfg, db_path = alembic_at(REVISION)
     command.downgrade(cfg, DOWN_REVISION)
 
     assert {"batches", "batch_tasks"}.isdisjoint(_table_names(db_path))

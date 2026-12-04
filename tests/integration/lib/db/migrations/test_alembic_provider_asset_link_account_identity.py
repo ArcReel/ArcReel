@@ -47,11 +47,10 @@ def _insert_link(conn: sa.Connection, link_id: int, *, account_id: int, project:
 
 
 def test_upgrade_backfills_identity_from_matching_accounts_only(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ) -> None:
     revision, parent = migration_revisions("*_provider_asset_link_account_identity.py")
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

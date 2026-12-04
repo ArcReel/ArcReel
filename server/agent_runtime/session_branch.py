@@ -105,6 +105,9 @@ class SessionBranchService:
                 new_session_id,
                 fork_parent_session_id=session_id,
                 fork_anchor_uuid=anchor_uuid,
+                credential_id=meta.credential_id,
+                model=meta.model,
+                reasoning_effort=meta.reasoning_effort,
             )
             if not await self._meta_store.mark_superseded(session_id, new_session_id):
                 raise SessionBranchError(f"session {session_id} has already been superseded by another branch")

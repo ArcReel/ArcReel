@@ -457,3 +457,28 @@ def test_provider_model_resolutions_rejects_unknown_empty_and_non_visual():
         "builtin_providers.gemini-aistudio.models[0].resolutions",
         "resolutions_not_applicable",
     ) in _codes(text_model)
+
+
+@pytest.mark.parametrize(
+    "efforts",
+    [
+        pytest.param(None, id="未收录"),
+        pytest.param([], id="明确不支持"),
+        pytest.param(["off", "low", "medium", "high", "xhigh", "max"], id="全部已知档位"),
+    ],
+)
+def test_text_reasoning_efforts_accepts_three_states(efforts: list[str] | None):
+    data = catalog()
+    if efforts is not None:
+        data["entries"][0]["facts"]["reasoning_efforts"] = efforts
+    assert check_catalog(data) == []
+
+
+def test_text_reasoning_efforts_rejects_unknown_and_duplicate_values():
+    unknown = catalog()
+    unknown["entries"][0]["facts"]["reasoning_efforts"] = ["low", "minimal"]
+    assert ("entries[0].facts.reasoning_efforts[1]", "unknown_reasoning_effort") in _codes(unknown)
+
+    dup = catalog()
+    dup["entries"][0]["facts"]["reasoning_efforts"] = ["low", "low"]
+    assert ("entries[0].facts.reasoning_efforts[1]", "duplicate_value") in _codes(dup)

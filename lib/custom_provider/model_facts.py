@@ -21,8 +21,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import EllipsisType
 
-from arcreel_catalog_core import CatalogEntry, DurationConstraints, ImageFacts, TextFacts, VideoFacts
-from lib.capabilities.kernel import TEXT_ENDPOINT, CapabilitySnapshot, resolve
+from arcreel_catalog_core import (
+    REASONING_EFFORTS,
+    CatalogEntry,
+    DurationConstraints,
+    ImageFacts,
+    TextFacts,
+    VideoFacts,
+)
+from lib.backends.builtin_endpoints import builtin_model_endpoint, select_provider_endpoint
+from lib.backends.text_backends.reasoning import text_endpoint
+from lib.capabilities.kernel import CapabilitySnapshot, Endpoint, resolve
 from lib.capabilities.override_schema import valid_value
 from lib.catalog import query as catalog
 from lib.custom_provider.duration_presets import infer_supported_durations
@@ -30,7 +39,7 @@ from lib.custom_provider.duration_presets import infer_supported_durations
 logger = logging.getLogger(__name__)
 
 MODEL_FACT_OVERRIDE_KEYS: Mapping[str, frozenset[str]] = {
-    "text": frozenset({"image_input", "structured_output", "max_output_tokens"}),
+    "text": frozenset({"image_input", "structured_output", "max_output_tokens", "reasoning_efforts"}),
     "image": frozenset({"text_to_image", "image_to_image", "max_reference_images"}),
     "video": frozenset({"durations", "resolutions", "duration_constraints"}),
     "audio": frozenset(),
@@ -39,6 +48,7 @@ MODEL_FACT_OVERRIDE_KEYS: Mapping[str, frozenset[str]] = {
 ALL_MODEL_FACT_OVERRIDE_KEYS: frozenset[str] = frozenset().union(*MODEL_FACT_OVERRIDE_KEYS.values())
 
 _BOOL_KEYS = frozenset({"image_input", "structured_output", "text_to_image", "image_to_image"})
+_UNCONSTRAINED_TEXT_ENDPOINT = Endpoint("text", reasoning_efforts=REASONING_EFFORTS)
 
 
 def model_fact_value_matches(key: str, value: object) -> bool:
@@ -47,6 +57,7 @@ def model_fact_value_matches(key: str, value: object) -> bool:
 
 _TYPE_NAMES: Mapping[str, str] = {
     "max_output_tokens": "int > 0",
+    "reasoning_efforts": "list[off | low | medium | high | xhigh | max]",
     "max_reference_images": "int >= 0",
     "durations": "list[int > 0]（非空）",
     "resolutions": "list[str]（非空）",
@@ -82,6 +93,7 @@ class TextModelFacts:
     image_input: bool | None = None
     structured_output: bool | None = None
     max_output_tokens: int | None = None
+    reasoning_efforts: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -123,14 +135,24 @@ def _text_entry_facts(entry: CatalogEntry | None) -> dict[str, object]:
             "image_input": entry.facts.image_input,
             "structured_output": entry.facts.structured_output,
             "max_output_tokens": entry.facts.max_output_tokens,
+            "reasoning_efforts": entry.facts.reasoning_efforts,
         }
     return {}
+
+
+def _resolve_text_endpoint(endpoint: str | Endpoint | None) -> Endpoint:
+    if isinstance(endpoint, Endpoint):
+        return endpoint
+    if isinstance(endpoint, str):
+        return text_endpoint(endpoint)
+    return _UNCONSTRAINED_TEXT_ENDPOINT
 
 
 def text_capability_snapshot(
     model_id: str,
     overrides: object | None = None,
     *,
+    endpoint: str | Endpoint | None = None,
     entry: CatalogEntry | EllipsisType | None = ...,
     entry_binding: str | None = None,
     official: bool = False,
@@ -138,14 +160,14 @@ def text_capability_snapshot(
     pending: CatalogEntry | None = None,
     base_facts: Mapping[str, object] | None = None,
 ) -> CapabilitySnapshot:
-    """经纯能力内核求值文本模型的能力快照：能力覆盖 > 模型事实 > 无约束。"""
+    """经纯能力内核求值文本模型的能力快照：端点协议边界 × 模型事实 ⊕ 能力覆盖。"""
     if base_facts is not None:
         facts: Mapping[str, object] = base_facts
     else:
         resolved_entry = model_entry(model_id, "text", entry_binding, pending=pending) if entry is ... else entry
         facts = _text_entry_facts(resolved_entry)
     return resolve(
-        TEXT_ENDPOINT,
+        _resolve_text_endpoint(endpoint),
         facts=facts,
         overrides=overrides,
         official=official,
@@ -159,11 +181,12 @@ def builtin_text_snapshot_from_view(
     model_id: str,
     view: catalog.ProviderModelView | None,
     *,
+    endpoint: str | None = None,
     overrides: object = None,
     official: bool | None = None,
     base_model: catalog.CatalogModel | None = None,
 ) -> CapabilitySnapshot:
-    """内置文本模型的能力快照：有目录条目取条目事实，否则取目录模型基线，未收录时不加约束。"""
+    """内置文本模型的能力快照：按挂接端点协议边界 × 目录条目事实 ⊕ 能力覆盖求值。"""
     entry = view.entry if view is not None else None
     fallback = (view.base_model or view.model) if view is not None else base_model
     base_facts: dict[str, object] | None = None
@@ -173,12 +196,19 @@ def builtin_text_snapshot_from_view(
             "image_input": "vision" in caps,
             "structured_output": "structured_output" in caps,
             "max_output_tokens": fallback.max_output_tokens,
+            "reasoning_efforts": (None if fallback.reasoning_efforts is None else tuple(fallback.reasoning_efforts)),
         }
     effective_overrides = view.capability_overrides if view is not None and overrides is None else overrides
     is_official = view.official if official is None and view is not None else bool(official)
+    resolved_endpoint = (
+        select_provider_endpoint(provider_id, "text", endpoint)
+        if endpoint is not None
+        else builtin_model_endpoint(provider_id, "text", model_id)
+    )
     return text_capability_snapshot(
         model_id,
         effective_overrides,
+        endpoint=resolved_endpoint,
         entry=entry,
         official=is_official,
         provider_id=provider_id,
@@ -190,6 +220,7 @@ def builtin_text_snapshot(
     provider_id: str,
     model_id: str,
     *,
+    endpoint: str | None = None,
     overrides: object = None,
     official: bool | None = None,
     base_model: catalog.CatalogModel | None = None,
@@ -199,27 +230,36 @@ def builtin_text_snapshot(
         provider_id,
         model_id,
         view,
+        endpoint=endpoint,
         overrides=overrides,
         official=official,
         base_model=base_model,
     )
 
 
-def text_model_facts(model_id: str, overrides: object | None, *, entry_binding: str | None = None) -> TextModelFacts:
-    """文本供应商模型的生效模型事实：经纯能力内核求值（能力覆盖 > 对应条目；都没有时不加约束）。"""
+def text_model_facts(
+    model_id: str,
+    overrides: object | None,
+    *,
+    endpoint: str | Endpoint | None = None,
+    entry_binding: str | None = None,
+) -> TextModelFacts:
+    """文本供应商模型的生效模型事实：经纯能力内核求值（端点协议边界 × 对应条目 ⊕ 能力覆盖）。"""
     if isinstance(overrides, Mapping):
         text_keys = MODEL_FACT_OVERRIDE_KEYS["text"]
         for key, value in overrides.items():
             if key in text_keys and not model_fact_value_matches(key, value):
                 logger.warning("忽略 %s 的能力覆盖 %s=%r：值不合法，该维度回到条目或回落值", model_id, key, value)
-    snapshot = text_capability_snapshot(model_id, overrides, entry_binding=entry_binding)
+    snapshot = text_capability_snapshot(model_id, overrides, endpoint=endpoint, entry_binding=entry_binding)
     image_input = snapshot.effective.get("image_input")
     structured_output = snapshot.effective.get("structured_output")
     max_output_tokens = snapshot.effective.get("max_output_tokens")
+    reasoning_efforts = snapshot.effective.get("reasoning_efforts")
     return TextModelFacts(
         image_input=image_input if isinstance(image_input, bool) else None,
         structured_output=structured_output if isinstance(structured_output, bool) else None,
         max_output_tokens=max_output_tokens if isinstance(max_output_tokens, int) else None,
+        reasoning_efforts=tuple(reasoning_efforts) if isinstance(reasoning_efforts, tuple) else None,
     )
 
 

@@ -38,12 +38,11 @@ def _costs(engine: sa.Engine) -> dict[int, float | None]:
 
 
 def test_upgrade_makes_cost_nullable_and_adds_columns_without_backfill(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ) -> None:
     revision, parent = migration_revisions(_MIGRATION_GLOB)
-    config, database = alembic_cfg
-    command.upgrade(config, parent)
+    config, database = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{database}")
     try:
         before = _column_info(engine)
@@ -78,12 +77,11 @@ def test_upgrade_makes_cost_nullable_and_adds_columns_without_backfill(
 
 
 def test_downgrade_restores_not_null_cost_and_drops_new_columns(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ) -> None:
     revision, parent = migration_revisions(_MIGRATION_GLOB)
-    config, database = alembic_cfg
-    command.upgrade(config, revision)
+    config, database = alembic_at(revision)
     engine = sa.create_engine(f"sqlite:///{database}")
     try:
         with engine.begin() as connection:

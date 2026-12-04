@@ -131,14 +131,13 @@ def _insert_relay_object(
     ],
 )
 def test_upgrades_active_official_tos_domains_and_updates_matching_objects_only(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
     raw_endpoint: str,
     expected_endpoint: str,
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions(_REVISION_PATTERN)
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
 
     engine = _engine(db_path)
     try:
@@ -266,11 +265,10 @@ def test_upgrades_active_official_tos_domains_and_updates_matching_objects_only(
 
 
 def test_custom_tos_domain_is_preserved_and_flagged_for_review(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions(_REVISION_PATTERN)
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
 
     custom_endpoint = "custom-tos.corp.internal"
     engine = _engine(db_path)
@@ -321,14 +319,13 @@ def test_custom_tos_domain_is_preserved_and_flagged_for_review(
 
 
 def test_upgraded_legacy_tos_connection_works_end_to_end_via_high_level_apis(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ):
     """从旧版 Alembic 数据升级后，经高层 API 跑通读、签、删、同目标轮换与换桶分新 ID。"""
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions(_REVISION_PATTERN)
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
 
     payload = b"\x89PNG\r\n\x1a\nupgraded-image-bytes"
     digest = hashlib.sha256(payload).hexdigest()

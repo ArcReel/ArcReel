@@ -62,6 +62,7 @@ from lib.material.storage import ObjectLocator
 from lib.project.project_manager import ProjectManager
 from server.routers import external_image_relay
 from tests.fakes import (
+    bind_session_factory,
     bounded_poll_clock,
     captured_ark_clients,
     captured_grok_clients,
@@ -426,8 +427,10 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
     db_factory: async_sessionmaker[AsyncSession],
     bucket_store: _MemoryBucket,
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """首批高频内置通道（Ark/DashScope/Vidu/Kling/OpenRouter/OpenAI Chat/MiniMax H3 视频）走 URL 传图；远端正式对象直签 GET=0, PUT=0 且日志脱敏。"""
+    bind_session_factory(monkeypatch, db_factory)
     conn_id = await _configure_s3(db_factory)
     _project_path, evicted_formal = await _seed_formal_project_image(
         tmp_path, db_factory, bucket_store, conn_id=conn_id, evict_local=True
@@ -1220,8 +1223,10 @@ async def test_ambiguous_submit_and_resume_strictly_one_paid_post_without_readmi
 async def test_async_polling_failure_after_submit_marks_lease_ambiguous(
     tmp_path: Path,
     db_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """异步视频后端已提交成功后，若轮询或任务号持久化阶段抛异常，租约应记为 ambiguous 而非 settled。"""
+    bind_session_factory(monkeypatch, db_factory)
     data_root = tmp_path / "data"
     async with db_factory() as session:
         await set_public_base_url(session, PUBLIC_BASE_URL)

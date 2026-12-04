@@ -30,6 +30,8 @@ from tests.integration.server.services.presentation.timeline_render_support impo
     setup_project,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _SUBTITLE = ArtifactKey.episode_subtitle(1, "E1S01", "use_tts")
 _PRESENTATION = ArtifactKey.episode_presentation(1, "E1S01", "use_tts")
 _SUBTITLE_PATH, _PRESENTATION_PATH = presentation_artifact_paths(1, "E1S01", "use_tts")

@@ -20,6 +20,8 @@ from tests.integration.server.routers.projects_router_support import (
     build_projects_client,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class TestGetVideoCapabilities:
     """GET /projects/{name}/video-capabilities"""

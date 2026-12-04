@@ -609,13 +609,17 @@ class TestTextOpenAICompatSpec:
     def test_dashscope_derives_base_url_and_passes_provider_name(self):
         spec = get_provider_spec("dashscope", "text")
         assert spec.registry_backend == "openai"
+        assert spec.endpoint == "dashscope-chat"
         config = _loaded(credentials={"api_key": "ds"}, provider_id="dashscope")
         assert _built(spec, config, "qwen-max")["kwargs"] == {
             "model": "qwen-max",
             "api_key": "ds",
             "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
             "provider_name": "dashscope",
+            "endpoint": "dashscope-chat",
         }
+        compat_spec = get_provider_spec("dashscope", "text", "openai-chat")
+        assert _built(compat_spec, config, "qwen-max")["kwargs"]["endpoint"] == "openai-chat"
 
     def test_dashscope_user_host_derives_compatible_mode_path(self):
         config = _loaded(
@@ -634,6 +638,7 @@ class TestTextOpenAICompatSpec:
             "api_key": "mm",
             "base_url": "https://api.minimaxi.com/v1",
             "provider_name": "minimax",
+            "endpoint": "openai-chat",
         }
 
 

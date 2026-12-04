@@ -1,7 +1,7 @@
 [project]
 name = "arcreel"
 # managed by release-please — do not bump manually
-version = "0.38.0"
+version = "0.39.0"
 description = "AI video generation workspace"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -97,6 +97,8 @@ timeout = 120
 # signal 法对 async 与 sync 用例均生效，超时表现为普通 failure（会话继续、teardown
 # 正常、可归因）；thread 法以 os._exit 硬杀进程，xdist 下等价于 worker crash。
 timeout_method = "signal"
+tmp_path_retention_count = 1
+tmp_path_retention_policy = "failed"
 markers = [
     "released_archive: 真实旧发行版导出包的升级回归",
     "invariant: 高危域的属性、状态机与反例重放",
@@ -249,24 +251,32 @@ source_modules = [
     "server.agent_toolset.envelope",
     "server.agent_toolset.episode_planning",
     "server.agent_toolset.generation_batches",
+    "server.agent_toolset.global_asset_library",
     "server.agent_toolset.grid_storyboards",
     "server.agent_toolset.media_generation",
     "server.agent_toolset.orientation",
+    "server.agent_toolset.project_assets",
     "server.agent_toolset.project_entry",
     "server.agent_toolset.repair_channel",
+    "server.agent_toolset.resource_versions",
     "server.agent_toolset.script_authoring",
     "server.agent_toolset.script_editing",
     "server.agent_toolset.toolset",
     "server.agent_toolset.video_review",
+    "server.agent_toolset.voice_samples",
     "server.agent_toolset.workflow_completion",
     "server.media_tools.assets",
     "server.media_tools.context",
+    "server.media_tools.global_asset_library",
     "server.media_tools.grid",
     "server.media_tools.image_edits",
     "server.media_tools.narration_audio",
+    "server.media_tools.project_assets",
+    "server.media_tools.resource_versions",
     "server.media_tools.storyboards",
     "server.media_tools.video_review",
     "server.media_tools.videos",
+    "server.media_tools.voice_samples",
     "server.tool_runtime",
 ]
 forbidden_modules = ["claude_agent_sdk", "mcp"]
