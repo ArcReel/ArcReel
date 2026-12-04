@@ -5,7 +5,9 @@ import json
 import pytest
 from sqlalchemy.exc import StatementError
 
+from lib.backends.http_status_errors import AmbiguousSubmitError
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
+from lib.generation.generation_result import GenerationAction, problem_from_task_failure
 from lib.generation.task_failure import FAILURE_CODE_KEYS, bound_reason, encode_failure, parse_failure, render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import MESSAGES
@@ -48,6 +50,18 @@ class TestEncodeFailure:
         assert parse_failure(encoded) == (exc.code, exc.params)
         assert render_failure(encoded, _translator(locale), make_display_names(locale)) == translate_message(
             exc.code, locale=locale, **exc.params
+        )
+
+    @pytest.mark.parametrize("locale", ["zh", "en", "ru", "vi"])
+    def test_ambiguous_submit_round_trip(self, locale):
+        encoded = encode_task_failure_message(AmbiguousSubmitError(provider="veo"))
+        assert parse_failure(encoded) == ("submit_ambiguous", {})
+        problem = problem_from_task_failure(encoded)
+        assert problem.code == "submit_ambiguous"
+        assert problem.action == GenerationAction.NONE
+        assert (
+            render_failure(encoded, _translator(locale), make_display_names(locale))
+            == MESSAGES[locale]["submit_ambiguous"]
         )
 
     def test_parse_known_code_preserves_params(self):

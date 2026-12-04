@@ -11,7 +11,7 @@ import asyncio
 import copy
 import logging
 import uuid
-from collections.abc import AsyncGenerator, Generator, Sequence
+from collections.abc import AsyncGenerator, Callable, Generator, Sequence, Set
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -48,6 +48,28 @@ _DEFINITE_GRPC_REJECTION_CODES: frozenset[str] = frozenset(
         "ALREADY_EXISTS",
     }
 )
+
+
+def slot_uses_image_url(
+    slot: str, *, prefer_image_url: bool, url_slots: Set[str], required_url_slots: Set[str]
+) -> bool:
+    return slot in required_url_slots or (prefer_image_url and slot in url_slots)
+
+
+_image_metadata_lookup: Callable[[Path], tuple[str, int | None] | None] | None = None
+
+
+def install_external_image_metadata_lookup(lookup: Callable[[Path], tuple[str, int | None] | None]) -> None:
+    global _image_metadata_lookup
+    _image_metadata_lookup = lookup
+
+
+def external_image_extension_and_size(path: Path) -> tuple[str, int | None]:
+    metadata = _image_metadata_lookup(path) if _image_metadata_lookup else None
+    if metadata is None:
+        return path.suffix.lower(), None
+    extension, size = metadata
+    return (extension or path.suffix).lower(), size
 
 
 class ExternalImageSupplyAdapter(Protocol):
@@ -247,9 +269,12 @@ class UrlImageInputMixin:
 
     def image_input_uses_url(self, slot: str) -> bool:
         """当前实例在指定图片槽位上是否走外部图片 URL（供编排层按槽位跳过内联压缩与准入判断）。"""
-        if slot in self.REQUIRED_URL_IMAGE_SLOTS:
-            return True
-        return self.prefer_image_url and slot in self.URL_IMAGE_SLOTS
+        return slot_uses_image_url(
+            slot,
+            prefer_image_url=self.prefer_image_url,
+            url_slots=self.URL_IMAGE_SLOTS,
+            required_url_slots=self.REQUIRED_URL_IMAGE_SLOTS,
+        )
 
     def image_input_skips_inline_compression(self, slot: str) -> bool:
         """指定槽位是否全部走外部 URL 从而可安全跳过 8 MiB 内联压缩（内置通道每槽位仅单一编码）。"""

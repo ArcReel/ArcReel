@@ -132,6 +132,7 @@ PROVIDER_ASSET_FAILURE_CODES: frozenset[str] = frozenset(
 )
 
 FAILURE_CODE_KEYS: dict[str, str] = {
+    "submit_ambiguous": "submit_ambiguous",
     "submit_gateway_ambiguous": "submit_gateway_ambiguous",
     "reasoning_effort_unsupported_with_allowed": "reasoning_effort_unsupported_with_allowed",
     "reasoning_effort_unsupported_none": "reasoning_effort_unsupported_none",

@@ -19,6 +19,8 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationResult,
 )
 from lib.backends.gemini_shared import GEMINI_DEFAULT_VIDEO_MODEL, VERTEX_SCOPES
+from lib.generation.generation_result import GenerationAction, problem_from_task_failure
+from lib.generation.task_failure_encoding import encode_task_failure_message
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
 from tests.http_capture import PathPrefixRewrite, capture_http
@@ -674,6 +676,17 @@ class TestGeminiResumeVideo:
         assert result.generate_audio is True
         assert GeminiVideoBackend.metered_usage(gemini_backend.model, request, result).dimensions["audio"] is True
 
+    async def test_initial_get_retries_transient_failure(self, gemini_backend, tmp_path):
+        get = AsyncMock(side_effect=[_sdk_error(503, "UNAVAILABLE", "busy"), _make_done_operation()])
+        gemini_backend._client.aio.operations.get = get
+        request = VideoGenerationRequest(prompt="x", output_path=tmp_path / "out.mp4")
+
+        with bounded_poll_clock():
+            result = await gemini_backend.resume_video("op-transient", request)
+
+        assert get.await_count == 2
+        assert result.video_path.read_bytes() == b"aistudio-bytes"
+
     async def test_initial_get_not_found_classified_as_resume_expired(self, gemini_backend, tmp_path):
         gemini_backend._client.aio.operations.get = AsyncMock(
             side_effect=_sdk_error(404, "NOT_FOUND", "Operation not found")
@@ -1071,8 +1084,6 @@ class TestGeminiSubmitRetryBoundary:
         import httpx
 
         from lib.backends.http_status_errors import AmbiguousGatewaySubmitError
-        from lib.generation.generation_result import GenerationAction, problem_from_task_failure
-        from lib.generation.task_failure_encoding import encode_task_failure_message
 
         backend = self._real_backend(mock_rate_limiter)
         with capture_http() as router, bounded_poll_clock():
@@ -1114,6 +1125,7 @@ class TestGeminiSubmitRetryBoundary:
 
         assert create.call_count == 1
         assert "[create_ambiguous]" in str(ei.value)
+        assert problem_from_task_failure(encode_task_failure_message(ei.value)).action == GenerationAction.NONE
         if type(transport_exc).__name__ == "ReadTimeout":
             assert classify_call_failure(ei.value).error_code == CallErrorCode.TIMEOUT
 
@@ -1238,3 +1250,4 @@ class TestGeminiSubmitRetryBoundary:
 
         assert calls == 1
         assert "[create_ambiguous]" in str(ei.value)
+        assert problem_from_task_failure(encode_task_failure_message(ei.value)).action == GenerationAction.NONE

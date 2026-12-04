@@ -25,6 +25,8 @@ from lib.backends.video_backends.gemini_interactions import (
     GeminiInteractionsVideoBackend,
     VertexInteractionsVideoBackend,
 )
+from lib.generation.generation_result import GenerationAction, problem_from_task_failure
+from lib.generation.task_failure_encoding import encode_task_failure_message
 from tests.factories import image_bytes
 from tests.fakes import MP4_BYTES, bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
 from tests.http_capture import capture_http, request_json
@@ -106,8 +108,9 @@ class TestSubmit:
             create = router.post(AISTUDIO_INTERACTIONS).mock(
                 side_effect=[failure, httpx.Response(200, json=_completed())]
             )
-            with pytest.raises(error):
+            with pytest.raises(error) as ei:
                 await _aistudio().generate(request)
+        assert problem_from_task_failure(encode_task_failure_message(ei.value)).action == GenerationAction.NONE
         assert create.call_count == 1
 
     @pytest.mark.parametrize(

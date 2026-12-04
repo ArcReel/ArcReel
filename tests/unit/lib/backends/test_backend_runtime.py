@@ -49,6 +49,7 @@ from lib.backends.backend_runtime import (
 )
 from lib.backends.http_status_errors import AmbiguousGatewaySubmitError, AmbiguousSubmitError, ProviderRejectedError
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
+from lib.generation.generation_result import GenerationAction, problem_from_task_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.infra.retry import with_retry_async
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
@@ -643,6 +644,7 @@ class TestSubmitPost:
 
         with pytest.raises(AmbiguousSubmitError) as excinfo:
             await submit_post(_post, provider="newapi")
+        assert problem_from_task_failure(encode_task_failure_message(excinfo.value)).action == GenerationAction.NONE
         msg = str(excinfo.value)
         assert "[create_ambiguous]" in msg
         assert "手动重试" in msg
@@ -1534,6 +1536,7 @@ class TestSubmitSdk:
 
         assert attempts == 1
         assert "[create_ambiguous]" in str(ei.value)
+        assert problem_from_task_failure(encode_task_failure_message(ei.value)).action == GenerationAction.NONE
         assert isinstance(ei.value.__cause__, _FakeSdkTransportError)
 
     async def test_local_wrapped_protocol_error_fails_fast_without_ambiguous_wrapper(self):

@@ -17,6 +17,7 @@ from lib.asset_library.generation_inputs import ProviderAssetLinkUnavailableErro
 from lib.backends.grok_shared import grpc_rejection
 from lib.backends.http_status_errors import (
     AmbiguousGatewaySubmitError,
+    AmbiguousSubmitError,
     ArtifactDownloadError,
     ProviderRejectedError,
     TextWaitTimeout,
@@ -75,6 +76,7 @@ def encode_task_failure_message(exc: Exception) -> str:
     if isinstance(
         exc,
         AmbiguousGatewaySubmitError
+        | AmbiguousSubmitError
         | ArtifactDownloadError
         | TextWaitTimeout
         | ImageCapabilityError

@@ -113,6 +113,7 @@ export default {
   'event_stream_interrupted': '事件流中断',
   'event_stream_ended': '事件流已结束',
   'scroll_target_not_found': '未找到可定位的内容：{{id}}',
+  "submit_ambiguous": "连接中断或等待响应超时，供应商可能已收到创建请求。手动重试前，请到供应商侧核对任务状态和计费记录。",
   "submit_gateway_ambiguous": "网关返回 HTTP {{status}}，供应商可能已受理请求。手动重试前，请到供应商侧核对任务状态和计费记录。",
   'text_wait_timeout': '本地已停止等待，但供应商仍可能继续完成请求并计费。确认结果后再重试',
 } satisfies Record<keyof typeof enErrors, string>;

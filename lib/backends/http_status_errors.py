@@ -115,12 +115,13 @@ class AmbiguousSubmitError(RuntimeError):
 
     请求可能已抵达服务端并已落库 + 已计费，但响应在途丢失（ReadTimeout、写超时、
     连接中途断开、RemoteProtocolError 等）。此时自动重试会重复建任务 + 重复计费，故
-    不重试、直接终态失败；error_message 带 ``[create_ambiguous]`` 前缀提示运维到供应商侧
-    确认任务状态后再手动重试（与 ``[restart_lost]`` / ``[resume_unsupported]``
-    「宁可手动重试、不可重复计费」先例一致，agent-facing 豁免 i18n）。
+    任务以 ``submit_ambiguous`` 终态失败。默认日志消息保留 ``[create_ambiguous]`` 前缀。
     """
 
+    code = "submit_ambiguous"
+
     def __init__(self, *, provider: str, message: str = "") -> None:
+        self.params: dict[str, str] = {}
         self.provider = provider
         super().__init__(
             message

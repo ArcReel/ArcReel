@@ -91,8 +91,18 @@ def request_profile_endpoint_for_name(provider_id: str, name: str) -> str | None
 
 
 _PIXVERSE_RESOLUTION_VIDEO_PATTERN = re.compile(r"(?<![a-z0-9])pixverse[-_]?v6[-_]?max(?![a-z0-9])")
-_VIDU_RESOLUTION_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])viduq3\.1[-_][^\s]*image")
-_VIDU_NAMESPACED_RESOLUTION_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])vidu/viduq3\.1[-_][^\s]*image")
+_VIDU_RESOLUTION_PREFIX_PATTERN = re.compile(r"(?<![a-z0-9])viduq3\.1[-_]")
+_VIDU_NAMESPACED_RESOLUTION_PREFIX_PATTERN = re.compile(r"(?<![a-z0-9])vidu/viduq3\.1[-_]")
+
+
+def _is_vidu_resolution_image_name(lowered: str, *, namespaced: bool = False) -> bool:
+    """判断单个非空白 token 内是否以 viduq3.1 图像命名形态出现；避免未锚定通配正则回溯。"""
+    pattern = _VIDU_NAMESPACED_RESOLUTION_PREFIX_PATTERN if namespaced else _VIDU_RESOLUTION_PREFIX_PATTERN
+    for token in lowered.split():
+        match = pattern.search(token)
+        if match is not None and "image" in token[match.end() :]:
+            return True
+    return False
 
 
 def image_endpoint_for_name(provider_id: str, model_id: str) -> str:
@@ -103,7 +113,7 @@ def image_endpoint_for_name(provider_id: str, model_id: str) -> str:
     if provider_id == "dashscope":
         if lowered.startswith("wan"):
             return "dashscope-wan-image"
-        if _VIDU_RESOLUTION_IMAGE_PATTERN.search(lowered):
+        if _is_vidu_resolution_image_name(lowered):
             return "dashscope-vidu-image"
         return "dashscope-qwen-image-edit" if "qwen-image-edit" in lowered else "dashscope-qwen-image"
     return "agnes-image-tier" if model_id.startswith("agnes-image-2.5") else "agnes-image-pixels"
@@ -311,7 +321,7 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str:
         return dashscope_video_endpoint_for_name(model_id)
     if _PIXVERSE_RESOLUTION_VIDEO_PATTERN.search(lowered):
         return "dashscope-pixverse-video"
-    if _VIDU_NAMESPACED_RESOLUTION_IMAGE_PATTERN.search(lowered):
+    if _is_vidu_resolution_image_name(lowered, namespaced=True):
         return "dashscope-vidu-image"
 
     canonical = re.split(r"[/:]", lowered)[-1]

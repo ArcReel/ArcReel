@@ -282,6 +282,7 @@ MESSAGES = {
     "episode_planning_refused": "Không thể gửi yêu cầu lập kế hoạch phân tập: {reason}",
     "episode_planning_no_cut_point": "Không tìm thấy điểm cắt có mạch truyện trọn vẹn trong đoạn văn bản nguồn này. Hãy cắt đoạn này thủ công rồi tiếp tục lập kế hoạch bằng AI",
     "episode_planning_failed": "Đã xảy ra lỗi. Hãy thử lại, hoặc giao cho Agent nếu vẫn thất bại",
+    "submit_ambiguous": "Kết nối bị gián đoạn hoặc đã hết thời gian chờ phản hồi. Nhà cung cấp có thể đã nhận được yêu cầu tạo tác vụ. Hãy kiểm tra trạng thái tác vụ và lịch sử tính phí của nhà cung cấp trước khi thử lại thủ công.",
     "submit_gateway_ambiguous": "Cổng kết nối trả về HTTP {status}. Nhà cung cấp có thể đã tiếp nhận yêu cầu. Hãy kiểm tra trạng thái tác vụ và lịch sử tính phí của nhà cung cấp trước khi thử lại thủ công.",
     "text_wait_timeout": "Hệ thống đã ngừng chờ, nhưng nhà cung cấp vẫn có thể hoàn tất yêu cầu và tính phí. Hãy kiểm tra kết quả trước khi thử lại",
     "text_output_truncated": "Đầu ra của mô hình văn bản {model} vượt quá độ dài đầu ra tối đa nên không đầy đủ",

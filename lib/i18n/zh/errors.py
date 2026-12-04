@@ -274,6 +274,7 @@ MESSAGES = {
     "episode_planning_refused": "分集规划未能提交：{reason}",
     "episode_planning_no_cut_point": "这一段原文里找不到剧情弧完整的切分点。可以先手工切出这一段，再继续 AI 规划",
     "episode_planning_failed": "出现错误，请重试；反复失败时，可以交给 Agent 排查",
+    "submit_ambiguous": "连接中断或等待响应超时，供应商可能已收到创建请求。手动重试前，请到供应商侧核对任务状态和计费记录。",
     "submit_gateway_ambiguous": "网关返回 HTTP {status}，供应商可能已受理请求。手动重试前，请到供应商侧核对任务状态和计费记录。",
     "text_wait_timeout": "本地已停止等待，但供应商仍可能继续完成请求并计费。确认结果后再重试",
     "text_output_truncated": "文本模型 {model} 的输出超出了最大输出长度，内容不完整",

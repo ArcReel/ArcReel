@@ -41,6 +41,8 @@ from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import _ as translate_key
 from lib.i18n.display_names import DisplayNames
+from lib.material.frozen_images import FrozenImageDescriptor, frozen_image_descriptors
+from lib.material.storage import ObjectLocator
 from lib.video_runtime.image_assembly import BuiltinImageSpec, image_spec_uses_image_url
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import capture_http
@@ -93,6 +95,17 @@ def fake_url_supply() -> Iterator[_FakeSupplyAdapter]:
     finally:
         if previous is not None:
             install_external_image_supply_adapter(previous)
+
+
+def _remote_descriptor(path: Path, size: int) -> FrozenImageDescriptor:
+    return FrozenImageDescriptor(
+        handle_path=path,
+        source_path=path,
+        content_digest="a" * 64,
+        extension=".png",
+        size_bytes=size,
+        formal_locator=ObjectLocator(connection_id=1, bucket="media", key="image.png"),
+    )
 
 
 def _make_image(path: Path, *, size: tuple[int, int] = (64, 64), fmt: str = "PNG") -> Path:
@@ -246,15 +259,15 @@ class TestViduRequestsAndUrlSupply:
     async def test_remote_formal_object_references_skip_local_disk_read(
         self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
     ):
-        remote_ref = tmp_path / "evicted-remote-ref.webp"
-        assert not remote_ref.exists()
+        remote_ref = tmp_path / "remote.handle"
+        descriptor = _remote_descriptor(remote_ref, 1024)
         backend = DashScopeViduImageBackend(
             api_key="sk-test",
             model="vidu/viduq3.1-fast_reference2image",
             wan3_base_url=MAAS_HOST,
         )
 
-        with capture_http() as router, bounded_poll_clock():
+        with frozen_image_descriptors({remote_ref: descriptor}), capture_http() as router, bounded_poll_clock():
             submit_route = router.post(SUBMIT_URL).mock(return_value=_submit_resp("vidu-remote"))
             router.get(f"{MAAS_HOST}/api/v1/tasks/vidu-remote").mock(return_value=_poll_resp(sr="1K"))
             router.get(IMAGE_DOWNLOAD_URL).mock(return_value=httpx.Response(200, content=b"ok"))
@@ -271,6 +284,67 @@ class TestViduRequestsAndUrlSupply:
         content = json.loads(submit_route.calls[0].request.content)["input"]["messages"][0]["content"]
         assert urlparse(content[1]["image"]).scheme in {"http", "https"}
         assert fake_url_supply.issued_paths == [remote_ref]
+
+    async def test_rejects_oversized_frozen_input_before_url_issue(
+        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+    ):
+        remote = tmp_path / "remote.png"
+        local = _make_image(tmp_path / "local.png")
+        descriptor = _remote_descriptor(remote, 50 * 1024 * 1024)
+        backend = DashScopeViduImageBackend(
+            api_key="sk-test", model="vidu/viduq3.1-fast_reference2image", wan3_base_url=MAAS_HOST
+        )
+        with frozen_image_descriptors({remote: descriptor}), capture_http() as router:
+            with pytest.raises(ImageCapabilityError) as error:
+                await backend.generate(
+                    ImageGenerationRequest(
+                        prompt="p",
+                        output_path=tmp_path / "out.png",
+                        reference_images=[ReferenceImage(path=str(p)) for p in [local, remote]],
+                        aspect_ratio="1:1",
+                    )
+                )
+            assert len(router.calls) == 0
+        assert error.value.code == "image_reference_images_total_size_exceeded"
+        assert fake_url_supply.issued_paths == []
+
+    @pytest.mark.parametrize(
+        ("status", "error_type", "outcome"),
+        [
+            ("FAILED", RuntimeError, "settled"),
+            ("CANCELED", RuntimeError, "settled"),
+            ("UNKNOWN", ImageTaskExpiredError, "settled"),
+            ("SUCCEEDED", httpx.HTTPStatusError, "settled"),
+            ("RUNNING", TimeoutError, "ambiguous"),
+        ],
+    )
+    async def test_poll_outcome_finalizes_input_lease(
+        self,
+        tmp_path: Path,
+        fake_url_supply: _FakeSupplyAdapter,
+        status: str,
+        error_type: type[Exception],
+        outcome: str,
+    ):
+        remote = tmp_path / "input.png"
+        backend = DashScopeViduImageBackend(
+            api_key="sk-test", model="vidu/viduq3.1-fast_reference2image", wan3_base_url=MAAS_HOST
+        )
+        with capture_http() as router, bounded_poll_clock(step=86400):
+            router.post(SUBMIT_URL).mock(return_value=_submit_resp("lease-task"))
+            router.get(f"{MAAS_HOST}/api/v1/tasks/lease-task").mock(return_value=_poll_resp(status))
+            if status == "SUCCEEDED":
+                router.get(IMAGE_DOWNLOAD_URL).respond(400)
+            with pytest.raises(error_type):
+                await backend.generate(
+                    ImageGenerationRequest(
+                        prompt="p",
+                        output_path=tmp_path / "out.png",
+                        reference_images=[ReferenceImage(path=str(remote))],
+                        aspect_ratio="1:1",
+                    )
+                )
+        assert fake_url_supply.outcomes == [(("vidu-lease-1",), outcome)]
 
     async def test_workspace_url_absent_falls_back_to_base_url_at_http_boundary(self, tmp_path: Path):
         fallback_host = "https://relay-vidu.example.invalid"

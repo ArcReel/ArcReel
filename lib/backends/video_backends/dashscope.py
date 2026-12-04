@@ -74,6 +74,7 @@ from lib.backends.data_uri import file_to_data_uri
 from lib.backends.external_image_inputs import (
     ExternalImageUrlSession,
     UrlImageInputMixin,
+    external_image_extension_and_size,
     external_image_url_session,
 )
 from lib.backends.http_status_errors import raise_for_status_redacted
@@ -287,7 +288,7 @@ class DashScopeVideoBackend(
                 await self._persist_provider_job_id(
                     request, task_id, provider=PROVIDER_DASHSCOPE, endpoint=self._request_base_url
                 )
-                return await self._poll_and_build(client, task_id, request, is_resume=False)
+                return await self._poll_and_build(client, task_id, request, is_resume=False, url_session=url_session)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
         """接续已 submit 的 DashScope task：仅 poll + 下载（ADR 0007）。"""
@@ -328,16 +329,17 @@ class DashScopeVideoBackend(
             return
         name = reference_image_name(path)
         if not path.is_file():
-            if (
-                allowed_formats is not None
-                and path.suffix
-                and path.suffix.lower() not in DASHSCOPE_URL_IMAGE_EXTENSIONS
-            ):
+            extension, size_bytes = external_image_extension_and_size(path)
+            if allowed_formats is not None and extension and extension not in DASHSCOPE_URL_IMAGE_EXTENSIONS:
                 raise VideoCapabilityError(
                     "video_start_image_format_unsupported",
                     model=self._model,
                     name=name,
                     supported=DASHSCOPE_URL_IMAGE_SUPPORTED_TEXT,
+                )
+            if max_bytes is not None and size_bytes is not None and size_bytes > max_bytes:
+                raise VideoCapabilityError(
+                    "video_start_image_too_large", model=self._model, name=name, max_mb=max_bytes // (1024 * 1024)
                 )
             return
         try:
@@ -633,11 +635,18 @@ class DashScopeVideoBackend(
         request: VideoGenerationRequest,
         *,
         is_resume: bool,
+        url_session: ExternalImageUrlSession | None = None,
     ) -> VideoGenerationResult:
         base_url = request.submitted_base_url or self._request_base_url
 
+        async def poll_once() -> dict:
+            payload = await self._poll_once(client, task_id, base_url)
+            if url_session is not None and is_dashscope_terminal(payload):
+                url_session.mark_settled()
+            return payload
+
         gated_poll = resume_expiry_gate(
-            recording_poll(lambda: self._poll_once(client, task_id, base_url), request),
+            recording_poll(poll_once, request),
             resume_job_id=task_id if is_resume else None,
             provider=PROVIDER_DASHSCOPE,
         )

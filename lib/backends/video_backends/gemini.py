@@ -251,7 +251,9 @@ class GeminiVideoBackend(
         """
         op = self._types.GenerateVideosOperation.model_validate({"name": job_id, "done": False})
         try:
-            refreshed = await self._client.aio.operations.get(op)
+            refreshed = await retry_async(
+                lambda: self._client.aio.operations.get(op), retry_if=_should_retry_gemini_poll
+            )
             done_operation = await self._poll_until_done(refreshed, request)
         except Exception as exc:
             if _is_gemini_not_found(exc):

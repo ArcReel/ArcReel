@@ -30,13 +30,15 @@ from lib.backends.external_image_inputs import (
     get_external_image_supply_adapter,
     install_external_image_supply_adapter,
 )
-from lib.backends.http_status_errors import AmbiguousGatewaySubmitError, AmbiguousSubmitError
+from lib.backends.http_status_errors import AmbiguousGatewaySubmitError, AmbiguousSubmitError, ArtifactDownloadError
 from lib.backends.providers import PROVIDER_DASHSCOPE
 from lib.backends.video_backends.dashscope import DashScopePixVerseVideoBackend
 from lib.backends.video_capabilities import entry_video_facts, projected_video_capabilities, resolve_video_model
 from lib.billing.metering import price_usage
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.custom_provider.endpoints import ENDPOINT_REGISTRY
+from lib.material.frozen_images import FrozenImageDescriptor, frozen_image_descriptors
+from lib.material.storage import ObjectLocator
 from lib.video_runtime.assembly import BuiltinVideoSpec, video_spec_uses_image_url
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
 from tests.http_capture import capture_http
@@ -90,6 +92,17 @@ def fake_url_supply() -> Iterator[_FakeSupplyAdapter]:
     finally:
         if previous is not None:
             install_external_image_supply_adapter(previous)
+
+
+def _remote_descriptor(path: Path, size: int) -> FrozenImageDescriptor:
+    return FrozenImageDescriptor(
+        handle_path=path,
+        source_path=path,
+        content_digest="a" * 64,
+        extension=".png",
+        size_bytes=size,
+        formal_locator=ObjectLocator(connection_id=1, bucket="media", key="image.png"),
+    )
 
 
 def _make_image(path: Path, *, size: tuple[int, int] = (64, 64), fmt: str = "PNG") -> Path:
@@ -250,15 +263,15 @@ class TestPixVerseRequestsAndUrlSupply:
     async def test_remote_formal_object_first_frame_skips_local_disk_read(
         self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
     ):
-        remote_handle = tmp_path / "evicted-remote-first.png"
-        assert not remote_handle.exists()
+        remote_handle = tmp_path / "remote.handle"
+        descriptor = _remote_descriptor(remote_handle, 1024)
         backend = DashScopePixVerseVideoBackend(
             api_key="sk-test",
             model="pixverse/pixverse-v6-max-it2v",
             wan3_base_url=MAAS_HOST,
         )
 
-        with capture_http() as router, bounded_poll_clock():
+        with frozen_image_descriptors({remote_handle: descriptor}), capture_http() as router, bounded_poll_clock():
             submit_route = router.post(SUBMIT_URL).mock(return_value=_submit_resp("pv-remote"))
             router.get(f"{MAAS_HOST}/api/v1/tasks/pv-remote").mock(return_value=_poll_resp(duration=5))
             router.get(VIDEO_DOWNLOAD_URL).mock(return_value=httpx.Response(200, content=b"ok"))
@@ -275,6 +288,56 @@ class TestPixVerseRequestsAndUrlSupply:
         media = json.loads(submit_route.calls[0].request.content)["input"]["media"]
         assert urlparse(media[0]["url"]).scheme in {"http", "https"}
         assert fake_url_supply.issued_paths == [remote_handle]
+
+    async def test_rejects_oversized_frozen_input_before_url_issue(
+        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+    ):
+        remote = tmp_path / "remote.png"
+        descriptor = _remote_descriptor(remote, 20 * 1024 * 1024 + 1)
+        backend = DashScopePixVerseVideoBackend(
+            api_key="sk-test", model="pixverse/pixverse-v6-max-it2v", wan3_base_url=MAAS_HOST
+        )
+        with frozen_image_descriptors({remote: descriptor}), capture_http() as router:
+            with pytest.raises(VideoCapabilityError) as error:
+                await backend.generate(
+                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", start_image=remote)
+                )
+            assert len(router.calls) == 0
+        assert error.value.code == "video_start_image_too_large"
+        assert fake_url_supply.issued_paths == []
+
+    @pytest.mark.parametrize(
+        ("status", "error_type", "outcome"),
+        [
+            ("FAILED", RuntimeError, "settled"),
+            ("CANCELED", RuntimeError, "settled"),
+            ("UNKNOWN", RuntimeError, "settled"),
+            ("SUCCEEDED", ArtifactDownloadError, "settled"),
+            ("RUNNING", TimeoutError, "ambiguous"),
+        ],
+    )
+    async def test_poll_outcome_finalizes_input_lease(
+        self,
+        tmp_path: Path,
+        fake_url_supply: _FakeSupplyAdapter,
+        status: str,
+        error_type: type[Exception],
+        outcome: str,
+    ):
+        remote = tmp_path / "input.png"
+        backend = DashScopePixVerseVideoBackend(
+            api_key="sk-test", model="pixverse/pixverse-v6-max-it2v", wan3_base_url=MAAS_HOST
+        )
+        with capture_http() as router, bounded_poll_clock(step=86400):
+            router.post(SUBMIT_URL).mock(return_value=_submit_resp("lease-task"))
+            router.get(f"{MAAS_HOST}/api/v1/tasks/lease-task").mock(return_value=_poll_resp(status))
+            if status == "SUCCEEDED":
+                router.get(VIDEO_DOWNLOAD_URL).respond(400)
+            with pytest.raises(error_type):
+                await backend.generate(
+                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", start_image=remote)
+                )
+        assert fake_url_supply.outcomes == [(("lease-1",), outcome)]
 
     async def test_workspace_url_absent_falls_back_to_base_url_at_http_boundary(self, tmp_path: Path):
         fallback_host = "https://relay-dashscope.example.invalid"
