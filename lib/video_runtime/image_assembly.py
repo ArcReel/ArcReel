@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
+from lib.backends.external_image_inputs import slot_uses_image_url
 from lib.backends.image_backends.base import ImageBackend
 from lib.capabilities.kernel import CapabilitySnapshot
 from lib.custom_provider.backends import CustomImageBackend
@@ -80,15 +81,13 @@ def image_spec_uses_image_url(spec: ImageAssemblySpec, slot: str) -> bool:
             channel_url_image_slots,
         )
 
-        if slot in channel_required_url_image_slots(spec.registry_backend):
-            return True
-        return spec.prefer_image_url and slot in channel_url_image_slots(spec.registry_backend)
-    ep = ENDPOINT_REGISTRY.get(spec.endpoint)
-    backend = ep.metering_backend if ep else None
-    required_slots = getattr(backend, "REQUIRED_URL_IMAGE_SLOTS", frozenset()) if backend else frozenset()
-    if slot in required_slots:
-        return True
-    if not spec.prefer_image_url:
-        return False
-    slots = getattr(backend, "URL_IMAGE_SLOTS", frozenset()) if backend else frozenset()
-    return slot in slots
+        required_slots = channel_required_url_image_slots(spec.registry_backend)
+        slots = channel_url_image_slots(spec.registry_backend)
+    else:
+        ep = ENDPOINT_REGISTRY.get(spec.endpoint)
+        backend = ep.metering_backend if ep else None
+        required_slots = getattr(backend, "REQUIRED_URL_IMAGE_SLOTS", frozenset())
+        slots = getattr(backend, "URL_IMAGE_SLOTS", frozenset())
+    return slot_uses_image_url(
+        slot, prefer_image_url=spec.prefer_image_url, url_slots=slots, required_url_slots=required_slots
+    )

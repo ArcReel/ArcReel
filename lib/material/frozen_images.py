@@ -528,6 +528,20 @@ async def materialize_frozen_image(
     return await run_sync_transaction(_write)
 
 
+def _frozen_image_metadata(path: Path) -> tuple[str, int | None] | None:
+    descriptor = lookup_frozen_image_descriptor(path)
+    return (descriptor.extension, descriptor.size_bytes) if descriptor else None
+
+
+def _register_external_image_metadata_lookup() -> None:
+    from lib.backends.external_image_inputs import install_external_image_metadata_lookup
+
+    install_external_image_metadata_lookup(_frozen_image_metadata)
+
+
+_register_external_image_metadata_lookup()
+
+
 __all__ = [
     "FreezeProtectionSession",
     "FrozenImageDescriptor",

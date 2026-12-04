@@ -88,7 +88,7 @@ class TestTimeout:
         assert failure.error_code == CallErrorCode.TIMEOUT
 
     def test_timeout_wrapped_by_an_ambiguous_submit_is_still_a_timeout(self) -> None:
-        """提交阶段的歧义态包装自身不可分类；根因超时在它包住的那一层，原文仍取外层。"""
+        """记账按根因归类为超时，原文仍取外层。"""
         exc = AmbiguousSubmitError(provider="veo")
         exc.__cause__ = httpx.ReadTimeout("read timed out")
 
@@ -97,11 +97,13 @@ class TestTimeout:
         assert failure.error_code == CallErrorCode.TIMEOUT
         assert failure.error_message == str(exc)
 
-    def test_unclassifiable_chain_stays_unclassified(self) -> None:
+    def test_disconnect_preserves_ambiguous_submit_code(self) -> None:
         exc = AmbiguousSubmitError(provider="veo")
         exc.__cause__ = httpx.RemoteProtocolError("peer closed connection")
 
-        assert classify_call_failure(exc).error_code is None
+        failure = classify_call_failure(exc)
+        assert failure.error_code == "submit_ambiguous"
+        assert failure.error_params == {}
 
     def test_openai_timeout_is_recognised(self) -> None:
         failure = classify_call_failure(APITimeoutError(request=_REQUEST))

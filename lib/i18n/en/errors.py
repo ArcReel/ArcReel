@@ -282,6 +282,7 @@ MESSAGES = {
     "episode_planning_refused": "Episode planning could not be submitted: {reason}",
     "episode_planning_no_cut_point": "No cut point with a complete story arc was found in this part of the source text. Cut this part manually, then continue AI planning",
     "episode_planning_failed": "An error occurred. Try again, or hand it to the Agent if it keeps failing",
+    "submit_ambiguous": "The connection was interrupted or timed out before a response arrived. The provider may have received the request to create the task. Check the task status and billing records with the provider before retrying manually.",
     "submit_gateway_ambiguous": "The gateway returned HTTP {status}. The provider may have accepted the request. Check the task status and billing records with the provider before retrying manually.",
     "text_wait_timeout": "Local waiting has ended, but the provider may still complete the request and charge for it. Check the result before retrying",
     "text_output_truncated": "The output of text model {model} exceeded its maximum output length and is incomplete",

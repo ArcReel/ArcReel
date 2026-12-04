@@ -343,7 +343,7 @@ requires-dist = [
     { name = "claude-agent-sdk", specifier = ">=0.2.177" },
     { name = "docx2txt", specifier = ">=0.9" },
     { name = "fastapi", specifier = ">=0.138.2" },
-    { name = "google-genai", specifier = ">=2.21.0" },
+    { name = "google-genai", specifier = ">=2.34.0" },
     { name = "grpcio", specifier = ">=1.83.0" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "imageio-ffmpeg", specifier = ">=0.6.0" },

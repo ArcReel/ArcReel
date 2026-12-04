@@ -10,6 +10,7 @@ from typing import Any, cast
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import VideoBackend
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
+from lib.backends.external_image_inputs import slot_uses_image_url
 from lib.backends.video_backends.name_family import EntryBoundCapabilities
 from lib.capabilities.kernel import CapabilitySnapshot
 from lib.custom_provider.backends import CustomVideoBackend
@@ -84,15 +85,13 @@ def video_spec_uses_image_url(spec: VideoAssemblySpec, slot: str) -> bool:
             channel_url_image_slots,
         )
 
-        if slot in channel_required_url_image_slots(spec.registry_backend):
-            return True
-        return spec.prefer_image_url and slot in channel_url_image_slots(spec.registry_backend)
-    ep = ENDPOINT_REGISTRY.get(spec.endpoint)
-    backend = ep.metering_backend if ep else None
-    required_slots = getattr(backend, "REQUIRED_URL_IMAGE_SLOTS", frozenset()) if backend else frozenset()
-    if slot in required_slots:
-        return True
-    if not spec.prefer_image_url:
-        return False
-    slots = getattr(backend, "URL_IMAGE_SLOTS", frozenset()) if backend else frozenset()
-    return slot in slots
+        required_slots = channel_required_url_image_slots(spec.registry_backend)
+        slots = channel_url_image_slots(spec.registry_backend)
+    else:
+        ep = ENDPOINT_REGISTRY.get(spec.endpoint)
+        backend = ep.metering_backend if ep else None
+        required_slots = getattr(backend, "REQUIRED_URL_IMAGE_SLOTS", frozenset())
+        slots = getattr(backend, "URL_IMAGE_SLOTS", frozenset())
+    return slot_uses_image_url(
+        slot, prefer_image_url=spec.prefer_image_url, url_slots=slots, required_url_slots=required_slots
+    )

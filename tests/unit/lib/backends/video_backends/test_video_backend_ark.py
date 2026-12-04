@@ -23,6 +23,8 @@ from lib.backends.video_backends.ark import (
     Seedance25VideoBackend,
 )
 from lib.backends.video_frame_slots import FIRST_FRAME_ADAPTIVE_RATIO, resolve_first_frame_aspect_ratio
+from lib.generation.generation_result import GenerationAction, problem_from_task_failure
+from lib.generation.task_failure_encoding import encode_task_failure_message
 from tests.factories import image_bytes
 from tests.fakes import (
     blocking_file_read_gate,
@@ -1040,8 +1042,6 @@ class TestArkSubmitRetryBoundary:
     @pytest.mark.parametrize("status", [502, 504])
     async def test_ambiguous_gateway_status_sends_single_post_with_billing_hint(self, tmp_path, status: int):
         from lib.backends.http_status_errors import AmbiguousGatewaySubmitError
-        from lib.generation.generation_result import GenerationAction, problem_from_task_failure
-        from lib.generation.task_failure_encoding import encode_task_failure_message
 
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
@@ -1077,6 +1077,7 @@ class TestArkSubmitRetryBoundary:
 
         assert create.call_count == 1
         assert "[create_ambiguous]" in str(ei.value)
+        assert problem_from_task_failure(encode_task_failure_message(ei.value)).action == GenerationAction.NONE
         if isinstance(transport_exc, httpx.ReadTimeout):
             assert classify_call_failure(ei.value).error_code == CallErrorCode.TIMEOUT
 

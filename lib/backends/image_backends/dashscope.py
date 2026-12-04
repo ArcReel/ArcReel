@@ -43,7 +43,11 @@ from lib.backends.dashscope_shared import (
     resolve_dashscope_api_key,
     safe_body_for_log,
 )
-from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
+from lib.backends.external_image_inputs import (
+    UrlImageInputMixin,
+    external_image_extension_and_size,
+    external_image_url_session,
+)
 from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -412,13 +416,15 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
         for path in paths:
             name = reference_image_name(path)
             if not path.is_file():
-                if path.suffix and path.suffix.lower() not in DASHSCOPE_URL_IMAGE_EXTENSIONS:
+                extension, size_bytes = external_image_extension_and_size(path)
+                if extension and extension not in DASHSCOPE_URL_IMAGE_EXTENSIONS:
                     raise ImageCapabilityError(
                         "image_reference_image_format_unsupported",
                         model=self._model,
                         name=name,
                         supported=DASHSCOPE_URL_IMAGE_SUPPORTED_TEXT,
                     )
+                total_bytes += size_bytes or 0
                 continue
             try:
                 metadata = inspect_local_image_metadata(path)
@@ -543,8 +549,14 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
                 url_session.mark_submitted()
                 logger.info("DashScope 图像任务已创建: task_id=%s model=%s", task_id, self._model)
 
+                async def poll_once() -> dict:
+                    payload = await self._poll_once(client, task_id)
+                    if is_dashscope_terminal(payload):
+                        url_session.mark_settled()
+                    return payload
+
                 final = await poll_with_retry(
-                    poll_fn=lambda: self._poll_once(client, task_id),
+                    poll_fn=poll_once,
                     is_done=is_dashscope_terminal,
                     is_failed=dashscope_failure_reason,
                     poll_interval=_VIDU_POLL_INTERVAL_SECONDS,
@@ -559,18 +571,15 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
                 )
 
             if is_dashscope_expired(final):
-                url_session.mark_settled()
                 raise ImageTaskExpiredError(model=self._model, task_id=task_id)
 
             url = extract_image_url_or_none(final)
             if url is None:
-                url_session.mark_settled()
                 reason = dashscope_failure_reason(final)
                 if reason is not None:
                     raise RuntimeError(reason)
                 raise ImageOutputMissingError(model=self._model)
 
-            url_session.mark_settled()
             await with_artifact_retry(
                 lambda: download_image_to_path(url, request.output_path),
                 label="DashScope 图像",

@@ -14,6 +14,8 @@ from openai.types.video_create_error import VideoCreateError
 
 from arcreel_market_core.video_backend_contract import VideoCapabilityError, VideoGenerationRequest
 from lib.backends.providers import PROVIDER_OPENAI
+from lib.generation.generation_result import GenerationAction, problem_from_task_failure
+from lib.generation.task_failure_encoding import encode_task_failure_message
 from tests.factories import image_bytes
 from tests.fakes import (
     blocking_file_read_gate,
@@ -922,8 +924,6 @@ class TestOpenAISubmitRetryBoundary:
     async def test_ambiguous_gateway_status_sends_single_post_with_billing_hint(self, tmp_path: Path, status: int):
         from lib.backends.http_status_errors import AmbiguousGatewaySubmitError
         from lib.backends.video_backends.openai import OpenAIVideoBackend
-        from lib.generation.generation_result import GenerationAction, problem_from_task_failure
-        from lib.generation.task_failure_encoding import encode_task_failure_message
 
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/videos").mock(return_value=httpx.Response(status, text="bad gateway"))
@@ -959,6 +959,7 @@ class TestOpenAISubmitRetryBoundary:
 
         assert create.call_count == 1
         assert "[create_ambiguous]" in str(ei.value)
+        assert problem_from_task_failure(encode_task_failure_message(ei.value)).action == GenerationAction.NONE
         assert "手动重试" in str(ei.value)
         if isinstance(transport_exc, httpx.ReadTimeout):
             assert classify_call_failure(ei.value).error_code == CallErrorCode.TIMEOUT
