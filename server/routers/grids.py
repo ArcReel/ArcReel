@@ -23,8 +23,10 @@ from lib.artifacts.artifact_activation import (
 from lib.artifacts.artifact_version_provenance import IMAGE_ARTIFACT_BASIS_FIELD
 from lib.artifacts.version_manager import VersionManager
 from lib.backends.image_errors import ImageCapabilityError
+from lib.db.repositories.display_names import build_display_names
 from lib.generation.generation_queue import get_generation_queue
 from lib.generation.generation_result import GenerationProblemCode
+from lib.generation.task_failure import render_failure
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.image_utils import MAX_UPLOAD_PIXELS, ImagePixelLimitError, normalize_storyboard_upload
@@ -41,7 +43,7 @@ from lib.script.grid.models import GridGeneration, build_grid_task_payload
 from lib.script.grid.prompt_builder import pending_grid_prompt_ids
 from lib.script.storyboard_sequence import get_storyboard_items, group_scenes_by_segment_break
 from server.auth import CurrentUser
-from server.i18n import Translator
+from server.i18n import Translator, get_locale
 from server.services.admission.image_references import (
     check_grid_image_limit,
     reference_image_limit,
@@ -55,6 +57,7 @@ from server.services.currency.upload_finalize import (
     stage_uploaded_bytes,
     validate_upload,
 )
+from server.services.grid.grid_error import sanitize_grid_error_message
 from server.services.grid.grid_split import GridImageNotReadyError, apply_grid_split
 from server.services.grid.grid_submission import (
     BlockedScene,
@@ -287,12 +290,22 @@ async def get_grid_capability(
     )
 
 
+def _present_grid_record(grid: GridGeneration, request: Request, translate: Callable[..., str]) -> dict[str, Any]:
+    item = grid.to_dict()
+    raw_error = item.get("error_message")
+    if isinstance(raw_error, str) and raw_error:
+        sanitized = sanitize_grid_error_message(raw_error)
+        names = build_display_names(get_locale(request), custom_providers={}, custom_models={})
+        item["error_message"] = render_failure(sanitized, translate, names)
+    return item
+
+
 @router.get("/grids")
 async def list_grids(project_name: str, request: Request, _t: Translator):
     """列出项目下所有宫格图记录。"""
 
     def _list() -> list[dict]:
-        return [g.to_dict() for g in GridManager(_grid_project_path(project_name)).list_all()]
+        return [_present_grid_record(g, request, _t) for g in GridManager(_grid_project_path(project_name)).list_all()]
 
     return await present_request_diagnostics(await asyncio.to_thread(_list), request, _t)
 
@@ -319,7 +332,7 @@ def _load_grid_or_404(project_path: Path, grid_id: str) -> GridGeneration:
 async def get_grid(project_name: str, grid_id: str, request: Request, _t: Translator):
     """获取单个宫格图记录。"""
     grid = await asyncio.to_thread(lambda: _load_grid_or_404(_grid_project_path(project_name), grid_id))
-    return await present_request_diagnostics(grid.to_dict(), request, _t)
+    return await present_request_diagnostics(_present_grid_record(grid, request, _t), request, _t)
 
 
 def _require_grid_prompts_written(items: list[dict], id_field: str) -> None:

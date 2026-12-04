@@ -74,6 +74,7 @@ from server.media_tools.context import (
     tool_error,
     tool_problem,
 )
+from server.services.grid.grid_error import sanitize_grid_error_message
 from server.services.grid.grid_split import GridImageNotReadyError, apply_grid_split
 from server.services.grid.grid_submission import (
     GRID_IN_FLIGHT_STATUSES,
@@ -693,7 +694,7 @@ async def list_grids(
             item = rec.to_dict()
             raw_error = item.get("error_message")
             if isinstance(raw_error, str) and raw_error:
-                item["error_message"] = problem_from_task_failure(raw_error).detail
+                item["error_message"] = sanitize_grid_error_message(raw_error)
             grids.append(item)
         return ToolOutcome(value=ListGridsResult(grids=grids, total=len(grids)))
     except FileNotFoundError as exc:
