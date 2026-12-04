@@ -711,3 +711,90 @@ async def test_failed_grid_regeneration_reports_grid_identity(media_grid, task_i
     assert problem.detail in result.value["summary"]
     assert raw_error not in result.value["summary"]
     assert problem.code not in result.value["summary"]
+
+
+async def test_list_grids_strips_persisted_traceback_host_paths_and_credentials(
+    media_grid: tuple[Services, GridManager, GridGeneration],
+) -> None:
+    import traceback
+
+    services, gm, grid = media_grid
+    host_path = "/Users/alice/secret-host/grid_runner.py"
+    api_key = "sk-test-secret-key-987654321"
+    bearer_token = "tok-secret-abc123"
+    url_password = "pass-secret-456"
+    query_secret = "query-secret-xyz"
+
+    def _failing_helper() -> None:
+        raise RuntimeError(
+            f"upstream grid generation failed at {host_path} with api_key={api_key} "
+            f"Authorization: Bearer {bearer_token} "
+            f"https://user:{url_password}@api.example.com/v1?api_key={query_secret}"
+        )
+
+    try:
+        _failing_helper()
+    except RuntimeError:
+        raw_traceback = traceback.format_exc()
+
+    assert "Traceback (most recent call last):" in raw_traceback
+    assert __file__ in raw_traceback
+
+    grid.status = "failed"
+    grid.error_message = raw_traceback
+    gm.save(grid)
+
+    listed = await invoke_declaration(
+        LIST_GRIDS,
+        {"grid_id": grid.id},
+        _scope(services.projects, "media-p"),
+        _caller(),
+        services,
+    )
+    assert listed.problem is None
+    assert listed.value is not None
+    assert listed.value.total == 1
+    error_message = listed.value.grids[0]["error_message"]
+    assert isinstance(error_message, str)
+    assert error_message
+    assert "Traceback" not in error_message
+    assert 'File "' not in error_message
+    assert "_failing_helper" not in error_message
+    assert __file__ not in error_message
+    assert host_path not in error_message
+    for secret in (api_key, bearer_token, url_password, query_secret):
+        assert secret not in error_message
+    assert "upstream grid generation failed" in error_message
+    assert "••••" in error_message
+
+
+async def test_list_grids_preserves_structured_failure_code_and_redacts_params(
+    media_grid: tuple[Services, GridManager, GridGeneration],
+) -> None:
+    from lib.generation.task_failure import encode_failure
+
+    services, gm, grid = media_grid
+    secret = "sk-structured-secret-987654"
+    grid.status = "failed"
+    grid.error_message = encode_failure(
+        "provider_rejected",
+        status=401,
+        provider_reason=f"invalid api_key={secret} from /opt/arcreel/secret.py",
+    )
+    gm.save(grid)
+
+    listed = await invoke_declaration(
+        LIST_GRIDS,
+        {"grid_id": grid.id},
+        _scope(services.projects, "media-p"),
+        _caller(),
+        services,
+    )
+    assert listed.problem is None
+    assert listed.value is not None
+    error_message = listed.value.grids[0]["error_message"]
+    assert isinstance(error_message, str)
+    assert error_message.startswith("[provider_rejected]")
+    assert secret not in error_message
+    assert "/opt/arcreel/secret.py" not in error_message
+    assert "••••" in error_message

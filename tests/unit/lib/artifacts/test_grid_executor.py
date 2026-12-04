@@ -979,6 +979,51 @@ class TestExecuteGridTask:
                     user_id="test-user",
                 )
 
+    async def test_execute_grid_task_persists_sanitized_error_without_traceback(self, project_with_script, grid_json):
+        from server.services.tasks.generation_tasks import execute_grid_task
+
+        secret = "sk-grid-exec-secret-987654321"
+        host_path = "/Users/alice/secret-host/backend.py"
+        mock_generator = MagicMock()
+        mock_generator.generate_image_async = AsyncMock(
+            side_effect=RuntimeError(f"upstream rejected api_key={secret} at {host_path}")
+        )
+
+        with (
+            patch("server.services.tasks.generation_tasks.get_project_manager") as mock_pm_fn,
+            patch(
+                "server.services.tasks.generation_tasks.resolve_generation_context",
+                new=_image_ctx(mock_generator),
+            ),
+        ):
+            mock_pm_fn.return_value.get_project_path.return_value = project_with_script
+            mock_pm_fn.return_value.load_project.return_value = json.loads(
+                (project_with_script / "project.json").read_text(encoding="utf-8")
+            )
+            mock_pm_fn.return_value.load_script.return_value = json.loads(
+                (project_with_script / "scripts" / "episode_1.json").read_text(encoding="utf-8")
+            )
+
+            with pytest.raises(RuntimeError, match="upstream rejected"):
+                await execute_grid_task(
+                    "test-project",
+                    grid_json.id,
+                    {"prompt": "test grid prompt", "script_file": "episode_1.json"},
+                    user_id="test-user",
+                )
+
+        record = json.loads((project_with_script / "grids" / f"{grid_json.id}.json").read_text(encoding="utf-8"))
+        assert record["status"] == "failed"
+        error_message = record["error_message"]
+        assert isinstance(error_message, str)
+        assert error_message
+        assert "Traceback" not in error_message
+        assert 'File "' not in error_message
+        assert secret not in error_message
+        assert host_path not in error_message
+        assert "upstream rejected" in error_message
+        assert "••••" in error_message
+
 
 class TestTaskExecutorsRegistry:
     def test_grid_registered(self):

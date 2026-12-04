@@ -926,6 +926,51 @@ def test_get_grid_success(monkeypatch, tmp_path):
         assert resp.json()["id"] == grid.id
 
 
+def test_list_and_get_grid_sanitize_persisted_traceback_error_message(monkeypatch, tmp_path):
+    import traceback
+
+    secret = "sk-router-secret-123456789"
+    host_path = "/Users/alice/secret-host/grids_worker.py"
+    try:
+        raise RuntimeError(f"upstream failed at {host_path} with api_key={secret}")
+    except RuntimeError:
+        raw_traceback = traceback.format_exc()
+
+    grid = GridGeneration.create(
+        episode=1,
+        script_file="episode_1.json",
+        scene_ids=["a", "b"],
+        rows=2,
+        cols=2,
+        grid_size="grid_4",
+        provider="",
+        model="",
+        video_aspect_ratio="9:16",
+    )
+    grid.status = "failed"
+    grid.error_message = raw_traceback
+    GridManager(tmp_path).save(grid)
+
+    client = _client(monkeypatch, get_project_manager=lambda: _FakePMPath(tmp_path))
+    with client:
+        listed = client.get("/api/v1/projects/demo/grids")
+        detail = client.get(f"/api/v1/projects/demo/grids/{grid.id}")
+
+    assert listed.status_code == 200
+    assert detail.status_code == 200
+    for payload in (listed.json()[0], detail.json()):
+        error_message = payload["error_message"]
+        assert isinstance(error_message, str)
+        assert error_message
+        assert "Traceback" not in error_message
+        assert 'File "' not in error_message
+        assert __file__ not in error_message
+        assert host_path not in error_message
+        assert secret not in error_message
+        assert "upstream failed" in error_message
+        assert "••••" in error_message
+
+
 @pytest.mark.parametrize(
     "bad_id",
     [

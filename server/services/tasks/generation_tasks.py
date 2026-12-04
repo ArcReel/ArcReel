@@ -136,6 +136,7 @@ from server.services.currency.video_artifact_currency import (
     complete_video_artifact_commit,
     freeze_video_speech_facts,
 )
+from server.services.grid.grid_error import encode_grid_task_failure
 from server.services.tasks.derivative_sheet_tasks import execute_character_derivative_task
 from server.services.tasks.formal_image_commit import (
     FormalImageCommitOutcome,
@@ -1782,10 +1783,8 @@ async def execute_grid_task(
         raise
     except GenerationTargetDeletedError:
         raise
-    except Exception:
-        import traceback
-
-        failure_text = traceback.format_exc()
+    except Exception as exc:
+        failure_text = encode_grid_task_failure(exc)
 
         def _record_failure() -> None:
             failed = grid_manager.get(resource_id) or grid
