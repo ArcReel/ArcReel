@@ -21,7 +21,7 @@ from lib.script.reference_video.execution_checkpoint import (
     ReferenceExecutionIdentityError,
     VideoSubmissionCheckpoint,
     checkpoint_version_metadata,
-    cleanup_staged_provider_media,
+    cleanup_staged_provider_media_async,
     load_task_video_checkpoint,
 )
 from server.services.currency.video_artifact_currency import (
@@ -240,4 +240,8 @@ async def execute_resume_video_task(
             if artifact_committer is not None:
                 await artifact_committer.release_admission_guard()
         finally:
-            await asyncio.to_thread(cleanup_staged_provider_media, project_path, checkpoint.task_id)
+            await cleanup_staged_provider_media_async(
+                project_path,
+                checkpoint.task_id,
+                release_remote=any(item.storage is not None for item in checkpoint.media),
+            )

@@ -17,6 +17,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import shutil
 import tempfile
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -36,6 +37,8 @@ if TYPE_CHECKING:
     from lib.backends.image_backends.base import ImageBackend
     from lib.capabilities.kernel import CapabilitySnapshot
     from lib.config.resolver import ConfigResolver
+    from lib.db.engine import AsyncSessionFactory
+    from lib.material.frozen_images import FrozenImageDescriptor
     from lib.references.reference_compression import CompressedRef, PayloadLimits, ReferenceSpec
 
 from lib.artifacts.version_manager import PaidVersionCommit, VersionManager
@@ -623,22 +626,36 @@ class MediaGenerator:
         before_submit: Callable[[], Awaitable[None]] | None = None,
         provider_resubmit_is_unsafe: Callable[[], bool] | None = None,
         reference_sources: Mapping[str, Path] | None = None,
+        frozen_images: "Mapping[Path, FrozenImageDescriptor] | None" = None,
+        session_factory: "AsyncSessionFactory | None" = None,
     ) -> Any:
         """对参考上传副本做主动压缩 + 预检降档 + 被动 413 兜底，再调用 backend。
 
         build_and_call 接收按原序合并好的 CompressedRef 列表（1:1 保数、含透传项），构造 provider
         请求并返回 backend.generate 协程。无参考图时直接单次调用、不做降档（T2I/T2V 的 413 与
         参考图无关，不应被误转成 floor 错误）。
+
+        远端正式对象的冻结描述符仅在实际需要内联字节的槽位（``not (provider_asset or external_url)``）
+        上按需物化；走 URL 或供应商素材引用的槽位跳过回源下载与内联压缩。
         """
         from lib.backends.input_limits import reference_image_sources
+        from lib.material.frozen_images import (
+            frozen_image_descriptors,
+            lookup_frozen_image_descriptor,
+            materialize_frozen_image,
+        )
         from lib.references.reference_compression import (
             LADDER_STEPS,
             CompressedRef,
             ReferencePayloadFloorError,
+            ReferenceSpec,
             compressed_reference_payload,
         )
 
         submit_boundary_crossed = False
+        effective_sources: dict[str, Path] = dict(reference_sources or {})
+        effective_descriptors: dict[Path, FrozenImageDescriptor] = dict(frozen_images or {})
+        effective_specs = list(specs)
 
         async def _call_once(compressed: "list[CompressedRef]") -> Any:
             nonlocal submit_boundary_crossed
@@ -647,42 +664,81 @@ class MediaGenerator:
                 if before_submit is not None:
                     await before_submit()
             names = {
-                item.path: (reference_sources or {}).get(str(spec.source), spec.source)
-                for spec, item in zip(specs, compressed, strict=True)
+                item.path: effective_sources.get(str(spec.source), spec.source)
+                for spec, item in zip(effective_specs, compressed, strict=True)
             }
-            with reference_image_sources(names):
+            call_descriptors: dict[Path, FrozenImageDescriptor] = dict(effective_descriptors)
+            for spec, item in zip(effective_specs, compressed, strict=True):
+                descriptor = effective_descriptors.get(spec.source) or lookup_frozen_image_descriptor(spec.source)
+                if descriptor is not None:
+                    call_descriptors[item.path] = descriptor
+            with reference_image_sources(names), frozen_image_descriptors(call_descriptors):
                 return await build_and_call(compressed)
 
-        if not specs:
+        if not effective_specs:
             return await _call_once([])
 
-        if not any(not (spec.provider_asset or spec.external_url) for spec in specs):
-            return await _call_once([CompressedRef(path=spec.source, role=spec.role) for spec in specs])
+        if not any(not (spec.provider_asset or spec.external_url) for spec in effective_specs):
+            return await _call_once([CompressedRef(path=spec.source, role=spec.role) for spec in effective_specs])
 
-        limits = await self._reference_limits(provider_id)
-        step = 0
-        while True:
-            cm = compressed_reference_payload(specs, limits=limits, start_step=step)
-            entered: list[tuple[int, list[CompressedRef]]] = []
+        materialized_dir: Path | None = None
+        try:
+            for idx, spec in enumerate(effective_specs):
+                if spec.provider_asset or spec.external_url:
+                    continue
+                descriptor = effective_descriptors.get(spec.source) or lookup_frozen_image_descriptor(spec.source)
+                if descriptor is None or not descriptor.is_remote_backed:
+                    continue
+                if materialized_dir is None:
+                    materialized_dir = Path(await run_sync_transaction(tempfile.mkdtemp, prefix="arcreel-inline-ref-"))
+                materialized_path = await materialize_frozen_image(
+                    descriptor,
+                    materialized_dir,
+                    index=idx,
+                    session_factory=session_factory,
+                )
+                effective_sources[str(materialized_path)] = effective_sources.get(
+                    str(spec.source), descriptor.source_path
+                )
+                effective_descriptors[materialized_path] = descriptor
+                effective_specs[idx] = ReferenceSpec(
+                    source=materialized_path,
+                    role=spec.role,
+                    provider_asset=spec.provider_asset,
+                    external_url=spec.external_url,
+                )
 
-            def _enter(cm=cm, entered=entered) -> None:
-                entered.append(cm.__enter__())
+            limits = await self._reference_limits(provider_id)
+            step = 0
+            while True:
+                cm = compressed_reference_payload(effective_specs, limits=limits, start_step=step)
+                entered: list[tuple[int, list[CompressedRef]]] = []
 
-            try:
-                await run_sync_transaction(_enter)
-                landed, compressed = entered[0]
+                def _enter(cm=cm, entered=entered) -> None:
+                    entered.append(cm.__enter__())
+
                 try:
-                    return await _call_once(compressed)
-                except Exception as e:
-                    if not _is_413(e) or (provider_resubmit_is_unsafe is not None and provider_resubmit_is_unsafe()):
-                        raise
-                    if landed < LADDER_STEPS:
-                        step = landed + 1
-                        continue
-                    raise ReferencePayloadFloorError() from e
-            finally:
-                if entered:
-                    await run_noninterruptible_sync(cm.__exit__, None, None, None)
+                    await run_sync_transaction(_enter)
+                    landed, compressed = entered[0]
+                    try:
+                        return await _call_once(compressed)
+                    except Exception as e:
+                        if not _is_413(e) or (
+                            provider_resubmit_is_unsafe is not None and provider_resubmit_is_unsafe()
+                        ):
+                            raise
+                        if landed < LADDER_STEPS:
+                            step = landed + 1
+                            continue
+                        raise ReferencePayloadFloorError() from e
+                finally:
+                    if entered:
+                        await run_noninterruptible_sync(cm.__exit__, None, None, None)
+        finally:
+            if materialized_dir is not None:
+                await run_noninterruptible_sync(
+                    shutil.rmtree, materialized_dir, ignore_errors=True
+                )  # hard-delete: temp -- 按需物化远端参考图的临时目录
 
     async def generate_image_async(
         self,
@@ -698,6 +754,7 @@ class MediaGenerator:
         before_submit: Callable[[], Awaitable[None]] | None = None,
         quality: str | None = None,
         reference_sources: Mapping[str, Path] | None = None,
+        frozen_images: "Mapping[Path, FrozenImageDescriptor] | None" = None,
         **version_metadata,
     ) -> tuple[Path, int]:
         """
@@ -808,12 +865,18 @@ class MediaGenerator:
                         )
                     )
 
+                from lib.backends.external_image_inputs import resolve_external_image_session_factory
+
                 result = await self._run_with_reference_compression(
                     specs=specs,
                     provider_id=self._image_provider_id,
                     build_and_call=_call_image,
                     reference_sources=reference_sources,
                     before_submit=before_submit,
+                    frozen_images=frozen_images,
+                    session_factory=resolve_external_image_session_factory(
+                        getattr(image_backend, "external_image_session_factory", None)
+                    ),
                 )
                 call.success(result)
 
@@ -994,6 +1057,7 @@ class MediaGenerator:
         commit_formal_output: Callable[[Path, Path, int, Mapping[str, Any]], PaidVersionCommit] | None = None,
         warnings: list[dict[str, Any]] | None = None,
         reference_sources: Mapping[str, Path] | None = None,
+        frozen_images: "Mapping[Path, FrozenImageDescriptor] | None" = None,
         billed_audio: bool | None = None,
         **version_metadata,
     ) -> tuple[Path, int, Any, str | None]:
@@ -1281,6 +1345,8 @@ class MediaGenerator:
                     if checkpoint_metadata is not None:
                         version_metadata.update(checkpoint_metadata)
 
+            from lib.backends.external_image_inputs import resolve_external_image_session_factory
+
             try:
                 result = await self._run_with_reference_compression(
                     specs=specs,
@@ -1289,6 +1355,10 @@ class MediaGenerator:
                     reference_sources=reference_sources,
                     before_submit=_before_first_submit if before_submit is not None else None,
                     provider_resubmit_is_unsafe=lambda: provider_resubmit_unsafe,
+                    frozen_images=frozen_images,
+                    session_factory=resolve_external_image_session_factory(
+                        getattr(video_backend, "external_image_session_factory", None)
+                    ),
                 )
             except BaseException:
                 await _discard_staged_output(staged_output_path)

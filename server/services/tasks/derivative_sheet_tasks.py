@@ -261,6 +261,7 @@ async def execute_character_derivative_task(
         _freeze,
         project_path=project_path,
         sources=[reference.visual.path for reference in inputs.generation_input.references],
+        task_id=task_id,
     ) as frozen:
 
         def _build_commit(generator: Any, outcome_box: list[FormalImageCommitOutcome]) -> StagedImageCommit:

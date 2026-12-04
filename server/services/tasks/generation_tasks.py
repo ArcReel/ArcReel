@@ -71,10 +71,10 @@ from lib.generation.video_request_facts import (
 from lib.generation.video_result import build_video_task_result
 from lib.infra.api_errors import ConflictError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
-from lib.infra.path_safety import safe_join, try_safe_join
+from lib.infra.path_safety import try_safe_join
 from lib.infra.thumbnail import extract_video_thumbnail
 from lib.material.formal_objects import formal_commit
-from lib.material.work_files import local_work_files
+from lib.material.frozen_images import freeze_direct_images_sync, freeze_protection_scope
 from lib.project.asset_derivatives import DERIVATIVE_ASSET_TYPE, DERIVATIVE_TASK_TYPE
 from lib.project.asset_types import (
     ASSET_SPECS,
@@ -98,8 +98,10 @@ from lib.script.reference_video.execution_checkpoint import (
     StagedProviderMedia,
     StoryboardSubmissionCheckpoint,
     checkpoint_version_metadata,
-    cleanup_staged_provider_media,
+    cleanup_staged_provider_media_async,
     stage_provider_media_for_task,
+    staged_frozen_images,
+    staged_media_path,
     staged_source_paths,
 )
 from lib.script.script_editor import resolve_items
@@ -502,6 +504,7 @@ async def execute_storyboard_task(
         _freeze,
         project_path=project_path,
         sources=[reference.visual.path for reference in inputs.generation_input.references],
+        task_id=task_id,
     ) as frozen:
         formal_claims = (inputs.script_claim, *frozen.claims)
 
@@ -1070,11 +1073,19 @@ async def execute_video_task(
     aspect_ratio = get_aspect_ratio(project, "videos")
     seed = payload.get("seed")
 
-    def _visual_basis_digest_for(storyboard_image: Path, end_frame_image: Path | None) -> str:
+    def _visual_basis_digest_for(
+        storyboard_image: Path,
+        end_frame_image: Path | None,
+        *,
+        storyboard_image_digest: str | None = None,
+        end_frame_image_digest: str | None = None,
+    ) -> str:
         return build_storyboard_video_visual_basis(
             prompt=requested_visual_prompt,
             storyboard_image=storyboard_image,
             end_frame_image=end_frame_image,
+            storyboard_image_digest=storyboard_image_digest,
+            end_frame_image_digest=end_frame_image_digest,
             aspect_ratio=aspect_ratio,
             provider_id=registry_provider_id,
             model_id=model_name,
@@ -1171,7 +1182,7 @@ async def execute_video_task(
         staged_media = await stage_provider_media_for_task(project_path, task_id, tuple(media_inputs))
         try:
 
-            def _bind_staged_media() -> tuple[list[ArtifactInputClaim], Path, Path | None]:
+            def _bind_staged_media() -> tuple[list[ArtifactInputClaim], Path, Path | None, str, str | None]:
                 claims = list(
                     bind_artifact_input_claims_to_content_digests(
                         resolver=currency_resolver,
@@ -1179,22 +1190,26 @@ async def execute_video_task(
                         content_digests={media.source_locator: media.sha256 for media in staged_media},
                     )
                 )
-                start = safe_join(
-                    project_path,
-                    next(media.staged_locator for media in staged_media if media.role == "start_image"),
-                    require_file=True,
-                )
+                staged_start = next(media for media in staged_media if media.role == "start_image")
+                start = staged_media_path(project_path, staged_start)
                 staged_end = next((media for media in staged_media if media.role == "end_image"), None)
-                end = (
-                    safe_join(project_path, staged_end.staged_locator, require_file=True)
-                    if staged_end is not None
-                    else None
-                )
-                return claims, start, end
+                end = staged_media_path(project_path, staged_end) if staged_end is not None else None
+                return claims, start, end, staged_start.sha256, (staged_end.sha256 if staged_end is not None else None)
 
-            formal_input_claims, provider_start_image, provider_end_image = await asyncio.to_thread(_bind_staged_media)
+            (
+                formal_input_claims,
+                provider_start_image,
+                provider_end_image,
+                staged_start_digest,
+                staged_end_digest,
+            ) = await asyncio.to_thread(_bind_staged_media)
             visual_basis_digest = await asyncio.to_thread(
-                _visual_basis_digest_for, provider_start_image, provider_end_image
+                lambda: _visual_basis_digest_for(
+                    provider_start_image,
+                    provider_end_image,
+                    storyboard_image_digest=staged_start_digest,
+                    end_frame_image_digest=staged_end_digest,
+                )
             )
             artifact_visual_basis = await asyncio.to_thread(
                 lambda: build_storyboard_video_artifact_visual_basis(
@@ -1202,6 +1217,8 @@ async def execute_video_task(
                     visual_prompt=requested_visual_prompt,
                     storyboard_image=provider_start_image,
                     end_frame_image=provider_end_image,
+                    storyboard_image_digest=staged_start_digest,
+                    end_frame_image_digest=staged_end_digest,
                     aspect_ratio=aspect_ratio,
                 )
             )
@@ -1262,7 +1279,11 @@ async def execute_video_task(
 
             checkpoint_hook = _checkpoint_before_submit
         except BaseException:
-            await asyncio.to_thread(cleanup_staged_provider_media, project_path, task_id)
+            await cleanup_staged_provider_media_async(
+                project_path,
+                task_id,
+                release_remote=any(media.storage is not None for media in staged_media),
+            )
             raise
 
     artifact_committer = (
@@ -1281,17 +1302,13 @@ async def execute_video_task(
     warnings: list[dict[str, Any]] = []
     try:
         await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_input_claims)
-        async with local_work_files(
-            project_path,
-            [path for path in (provider_start_image, provider_end_image) if path is not None]
-            if task_id is None
-            else [],
-        ):
+        if task_id is not None:
             _output_path, version, _, video_uri = await generator.generate_video_async(
                 prompt=prompt_text,
                 resource_type="videos",
                 resource_id=resource_id,
                 reference_sources=staged_source_paths(project_path, staged_media),
+                frozen_images=staged_frozen_images(project_path, staged_media),
                 start_image=provider_start_image,
                 end_image=provider_end_image,
                 aspect_ratio=aspect_ratio,
@@ -1299,7 +1316,7 @@ async def execute_video_task(
                 resolution=resolution,
                 task_id=task_id,
                 before_submit=checkpoint_hook,
-                formal_output=task_id is not None,
+                formal_output=True,
                 before_formal_commit=artifact_committer.prepare_selection if artifact_committer is not None else None,
                 commit_formal_output=artifact_committer,
                 seed=seed,
@@ -1310,6 +1327,36 @@ async def execute_video_task(
                 poll_timeout_seconds=poll_timeout_seconds,
                 warnings=warnings,
             )
+        else:
+            async with freeze_protection_scope():
+                direct_paths = [provider_start_image]
+                if provider_end_image is not None:
+                    direct_paths.append(provider_end_image)
+                direct_descriptors = await run_sync_transaction(freeze_direct_images_sync, direct_paths)
+                _output_path, version, _, video_uri = await generator.generate_video_async(
+                    prompt=prompt_text,
+                    resource_type="videos",
+                    resource_id=resource_id,
+                    reference_sources={str(path): path for path in direct_descriptors},
+                    frozen_images=direct_descriptors,
+                    start_image=provider_start_image,
+                    end_image=provider_end_image,
+                    aspect_ratio=aspect_ratio,
+                    duration_seconds=duration_seconds,
+                    resolution=resolution,
+                    task_id=None,
+                    before_submit=checkpoint_hook,
+                    formal_output=False,
+                    before_formal_commit=None,
+                    commit_formal_output=None,
+                    seed=seed,
+                    service_tier=service_tier,
+                    visual_basis_digest=visual_basis_digest,
+                    billed_audio=request_facts.generate_audio,
+                    generate_audio=requested_generate_audio,
+                    poll_timeout_seconds=poll_timeout_seconds,
+                    warnings=warnings,
+                )
 
         async def _finalize() -> dict[str, Any]:
             return await finalize_video_task(
@@ -1337,7 +1384,11 @@ async def execute_video_task(
         if artifact_committer is not None:
             await artifact_committer.release_admission_guard()
         if task_id is not None:
-            await asyncio.to_thread(cleanup_staged_provider_media, project_path, task_id)
+            await cleanup_staged_provider_media_async(
+                project_path,
+                task_id,
+                release_remote=any(media.storage is not None for media in staged_media),
+            )
 
 
 async def finalize_video_task(
@@ -1455,6 +1506,7 @@ async def execute_asset_sheet_task(
         _freeze,
         project_path=project_path,
         sources=[reference.visual.path for reference in generation_input.references],
+        task_id=task_id,
     ) as frozen:
         return await run_asset_sheet_image_task(
             asset_type=kind,
@@ -1668,108 +1720,109 @@ async def execute_grid_task(
             )
             return frozen_references
 
-        async with local_work_files(project_path, [reference.visual.path for reference in assembled]):
+        async with freeze_protection_scope(holder_id=task_id):
             frozen_references = await run_sync_transaction(_freeze_references)
-        formal_claims = list(
-            await asyncio.to_thread(
-                bind_artifact_input_claims_to_frozen_visuals,
-                project_path=project_path,
-                resolver=currency_resolver,
-                claims=[
-                    script_input.claim,
-                    *(reference.claim for reference in assembled if reference.claim is not None),
-                ],
-                source_references=visual_references,
-                frozen_references=frozen_references.visual_references,
+            formal_claims = list(
+                await asyncio.to_thread(
+                    bind_artifact_input_claims_to_frozen_visuals,
+                    project_path=project_path,
+                    resolver=currency_resolver,
+                    claims=[
+                        script_input.claim,
+                        *(reference.claim for reference in assembled if reference.claim is not None),
+                    ],
+                    source_references=visual_references,
+                    frozen_references=frozen_references.visual_references,
+                )
             )
-        )
-        reference_images = frozen_references.reference_images
-        grid.reference_images = []
-        for reference in assembled:
-            visual = reference.visual
-            if visual.logical_type is None or visual.logical_id is None:
-                raise ValueError(f"grid reference has no asset identity: {reference.artifact_path}")
-            grid.reference_images.append(
-                ReferenceImage(path=reference.artifact_path, name=visual.logical_id, ref_type=visual.logical_type)
+            reference_images = frozen_references.reference_images
+            grid.reference_images = []
+            for reference in assembled:
+                visual = reference.visual
+                if visual.logical_type is None or visual.logical_id is None:
+                    raise ValueError(f"grid reference has no asset identity: {reference.artifact_path}")
+                grid.reference_images.append(
+                    ReferenceImage(path=reference.artifact_path, name=visual.logical_id, ref_type=visual.logical_type)
+                )
+            await run_sync_transaction(grid_manager.save, grid)
+
+            members = tuple(
+                GridStoryboardVisual(
+                    resource_id=scene_id,
+                    image_prompt=item_by_id[scene_id].get("image_prompt"),
+                    video_prompt=item_by_id[scene_id].get("video_prompt"),
+                )
+                for scene_id in grid.scene_ids
             )
-        await run_sync_transaction(grid_manager.save, grid)
-
-        members = tuple(
-            GridStoryboardVisual(
-                resource_id=scene_id,
-                image_prompt=item_by_id[scene_id].get("image_prompt"),
-                video_prompt=item_by_id[scene_id].get("video_prompt"),
+            member_aspect_ratio = grid.video_aspect_ratio or get_aspect_ratio(project, "storyboards")
+            grid_aspect_ratio = grid_aspect_ratio_for(grid.rows, grid.cols, member_aspect_ratio)
+            prompt_text = build_grid_prompt(
+                scenes=[item_by_id[scene_id] for scene_id in grid.scene_ids],
+                id_field=id_field,
+                rows=grid.rows,
+                cols=grid.cols,
+                style=normalize_style_value(project.get("style")),
+                style_description=normalize_style_value(project.get("style_description")),
+                aspect_ratio=member_aspect_ratio,
+                grid_aspect_ratio=grid_aspect_ratio,
+                references=frozen_references.visual_references,
             )
-            for scene_id in grid.scene_ids
-        )
-        member_aspect_ratio = grid.video_aspect_ratio or get_aspect_ratio(project, "storyboards")
-        grid_aspect_ratio = grid_aspect_ratio_for(grid.rows, grid.cols, member_aspect_ratio)
-        prompt_text = build_grid_prompt(
-            scenes=[item_by_id[scene_id] for scene_id in grid.scene_ids],
-            id_field=id_field,
-            rows=grid.rows,
-            cols=grid.cols,
-            style=normalize_style_value(project.get("style")),
-            style_description=normalize_style_value(project.get("style_description")),
-            aspect_ratio=member_aspect_ratio,
-            grid_aspect_ratio=grid_aspect_ratio,
-            references=frozen_references.visual_references,
-        )
-        grid_basis = build_grid_composite_visual_basis(
-            group_id=grid.id,
-            members=members,
-            rows=grid.rows,
-            columns=grid.cols,
-            style=str(project.get("style") or ""),
-            style_description=project_basis_style_description(project),
-            grid_aspect_ratio=grid_aspect_ratio,
-            references=frozen_references.visual_references,
-            asset_names=project_basis_records_asset_names(project),
-        )
-        generator = ctx.generator
-        aspect_ratio = grid_aspect_ratio
+            grid_basis = build_grid_composite_visual_basis(
+                group_id=grid.id,
+                members=members,
+                rows=grid.rows,
+                columns=grid.cols,
+                style=str(project.get("style") or ""),
+                style_description=project_basis_style_description(project),
+                grid_aspect_ratio=grid_aspect_ratio,
+                references=frozen_references.visual_references,
+                asset_names=project_basis_records_asset_names(project),
+            )
+            generator = ctx.generator
+            aspect_ratio = grid_aspect_ratio
 
-        grid.provider = ctx.image.provider_model.provider_id
-        grid.model = ctx.image.backend_model
-        grid.prompt = prompt_text
-        await run_sync_transaction(grid_manager.save, grid)
-        image_size = grid_image_size(
-            ctx.image.resolution, ctx.image.provider_model.provider_id, ctx.image.backend_model
-        )
-        formal_outcomes: list[FormalImageCommitOutcome] = []
+            grid.provider = ctx.image.provider_model.provider_id
+            grid.model = ctx.image.backend_model
+            grid.prompt = prompt_text
+            await run_sync_transaction(grid_manager.save, grid)
+            image_size = grid_image_size(
+                ctx.image.resolution, ctx.image.provider_model.provider_id, ctx.image.backend_model
+            )
+            formal_outcomes: list[FormalImageCommitOutcome] = []
 
-        await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_claims)
-
-        async def _before_submit() -> None:
             await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_claims)
 
-        async with formal_commit(project_name):
-            await generator.generate_image_async(
-                prompt=prompt_text,
-                resource_type="grids",
-                resource_id=resource_id,
-                reference_images=reference_images,
-                reference_sources=frozen_references.source_paths,
-                aspect_ratio=aspect_ratio,
-                image_size=image_size,
-                quality=ctx.image.quality,
-                before_submit=_before_submit,
-                formal_output=True,
-                task_id=task_id,
-                commit_formal_output=grid_formal_image_callback(
-                    project_path=project_path,
-                    grid_manager=grid_manager,
-                    grid=grid,
-                    resource_id=resource_id,
-                    prompt=str(prompt_text),
-                    versions=generator.versions,
-                    task_id=task_id,
-                    basis=grid_basis,
-                    outcome_box=formal_outcomes,
-                ),
-            )
+            async def _before_submit() -> None:
+                await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_claims)
 
-        outcome = formal_outcomes[0]
+            async with formal_commit(project_name):
+                await generator.generate_image_async(
+                    prompt=prompt_text,
+                    resource_type="grids",
+                    resource_id=resource_id,
+                    reference_images=reference_images,
+                    reference_sources=frozen_references.source_paths,
+                    frozen_images=frozen_references.descriptors,
+                    aspect_ratio=aspect_ratio,
+                    image_size=image_size,
+                    quality=ctx.image.quality,
+                    before_submit=_before_submit,
+                    formal_output=True,
+                    task_id=task_id,
+                    commit_formal_output=grid_formal_image_callback(
+                        project_path=project_path,
+                        grid_manager=grid_manager,
+                        grid=grid,
+                        resource_id=resource_id,
+                        prompt=str(prompt_text),
+                        versions=generator.versions,
+                        task_id=task_id,
+                        basis=grid_basis,
+                        outcome_box=formal_outcomes,
+                    ),
+                )
+
+            outcome = formal_outcomes[0]
 
     except DispatchProviderChanged:
 

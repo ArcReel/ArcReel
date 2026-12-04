@@ -454,8 +454,12 @@ def test_four_unversioned_media_types_full_remote_lifecycle(
     assert content_resp.content == expected_bytes
 
     if kind.startswith("end_frame"):
+        from lib.material.frozen_images import materialize_frozen_image
+        from lib.script.reference_video.execution_checkpoint import cleanup_staged_provider_media_async
+
         assert media_env.evict_all_cache() >= 1
         assert not (media_env.project_dir / rel).exists()
+        stage_gets_before = len(media_env.bucket.get_calls())
         staged = media_env.run(
             stage_provider_media_for_task(
                 media_env.project_dir,
@@ -471,8 +475,19 @@ def test_four_unversioned_media_types_full_remote_lifecycle(
                 ),
             )
         )
+        assert len(media_env.bucket.get_calls()) == stage_gets_before
         assert staged[0].sha256 == expected_digest
-        assert (media_env.project_dir / staged[0].staged_locator).read_bytes() == expected_bytes
+        assert staged[0].staged_locator is None
+        assert staged[0].storage == locator.stored
+        assert staged[0].content_version_id == locator.content_id
+
+        mat_dir = media_env.project_dir.parent / "_mat_end_frame"
+        materialized = media_env.run(
+            materialize_frozen_image(staged[0].to_frozen_image_descriptor(media_env.project_dir), mat_dir)
+        )
+        assert len(media_env.bucket.get_calls(locator.stored.key)) == preview_gets_before + 3
+        assert materialized.read_bytes() == expected_bytes
+        media_env.run(cleanup_staged_provider_media_async(media_env.project_dir, "task-ef-1"))
 
 
 @pytest.mark.parametrize("recreate_before_install", [False, True])

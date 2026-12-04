@@ -45,7 +45,7 @@ from lib.infra.api_errors import ConflictError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.path_safety import safe_join
 from lib.infra.thumbnail import extract_video_thumbnail
-from lib.material.work_files import local_work_files
+from lib.material.frozen_images import freeze_direct_images_sync, freeze_protection_scope
 from lib.project.project_manager import get_project_manager
 from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
 from lib.script.reference_video.execution_checkpoint import (
@@ -54,9 +54,11 @@ from lib.script.reference_video.execution_checkpoint import (
     ReferenceSubmissionCheckpoint,
     StagedProviderMedia,
     checkpoint_version_metadata,
-    cleanup_staged_provider_media,
+    cleanup_staged_provider_media_async,
     stage_provider_media,
     stage_provider_media_for_task,
+    staged_frozen_images,
+    staged_media_path,
     staged_source_paths,
 )
 from lib.script.reference_video.prompt_render import (
@@ -223,6 +225,7 @@ def materialized_reference_video_visual_basis_digest(
     rendered_prompt: object,
     aspect_ratio: object,
     reference_images: Sequence[Path],
+    reference_image_digests: Sequence[str | None] | None = None,
     request_assets: Sequence[ResolvedReferenceAsset],
     reference_audio_files: Sequence[Path],
     reference_audio_speakers: Sequence[str],
@@ -235,6 +238,7 @@ def materialized_reference_video_visual_basis_digest(
         rendered_prompt=rendered_prompt,
         aspect_ratio=aspect_ratio,
         reference_images=reference_images,
+        reference_image_digests=reference_image_digests,
         reference_descriptors=[
             {
                 "type": asset.reference.type,
@@ -496,7 +500,7 @@ async def execute_reference_video_task(
                 media.source_locator: media.sha256 for media in staged_media if media.role == "reference_image"
             }
 
-            def _bind_staged_media() -> tuple[tuple[ArtifactInputClaim, ...], list[Path], list[Path]]:
+            def _bind_staged_media() -> tuple[tuple[ArtifactInputClaim, ...], list[Path], list[Path], list[str]]:
                 claims = (
                     script_input.claim,
                     *asset_availability.snapshot_selected_claims(
@@ -504,19 +508,19 @@ async def execute_reference_video_task(
                         staged_content_digests=staged_reference_digests,
                     ),
                 )
-                image_paths = [
-                    safe_join(project_path, media.staged_locator, require_file=True)
-                    for media in staged_media
-                    if media.role == "reference_image"
-                ]
+                image_media = [media for media in staged_media if media.role == "reference_image"]
+                image_paths = [staged_media_path(project_path, media) for media in image_media]
+                image_digests = [media.sha256 for media in image_media]
                 audio_paths = [
                     safe_join(project_path, media.staged_locator, require_file=True)
                     for media in staged_media
-                    if media.role == "reference_audio"
+                    if media.role == "reference_audio" and media.staged_locator is not None
                 ]
-                return claims, image_paths, audio_paths
+                return claims, image_paths, audio_paths, image_digests
 
-            formal_input_claims, provider_refs, staged_audio_paths = await asyncio.to_thread(_bind_staged_media)
+            formal_input_claims, provider_refs, staged_audio_paths, staged_image_digests = await asyncio.to_thread(
+                _bind_staged_media
+            )
             asset_choices = await generator.choose_reference_image_assets(
                 [
                     ReferenceImageSource(locator=media.source_locator, sha256=media.sha256, name=media.logical_name)
@@ -537,6 +541,7 @@ async def execute_reference_video_task(
                 rendered_prompt=rendered_prompt,
                 aspect_ratio=aspect_ratio,
                 reference_images=provider_refs,
+                reference_image_digests=staged_image_digests,
                 request_assets=constrained_entries,
                 reference_audio_files=staged_audio_paths,
                 reference_audio_speakers=audio_names,
@@ -553,6 +558,7 @@ async def execute_reference_video_task(
                     style=project.get("style"),
                     style_description=project_basis_style_description(project),
                     aspect_ratio=aspect_ratio,
+                    reference_digests=staged_image_digests,
                 )
             )
             artifact_speech = await asyncio.to_thread(
@@ -625,10 +631,10 @@ async def execute_reference_video_task(
 
             checkpoint_hook = _checkpoint_before_submit
         except BaseException:
-            await asyncio.to_thread(
-                cleanup_staged_provider_media,
+            await cleanup_staged_provider_media_async(
                 project_path,
                 task_id,
+                release_remote=any(media.storage is not None for media in staged_media),
             )
             raise
 
@@ -651,7 +657,7 @@ async def execute_reference_video_task(
             project_path,
             formal_input_claims,
         )
-        async with local_work_files(project_path, provider_refs if task_id is None else []):
+        if task_id is not None:
             output_path, version, _, video_uri = await _named_rejection(
                 constrained_entries,
                 generator.generate_video_async(
@@ -660,6 +666,7 @@ async def execute_reference_video_task(
                     resource_id=resource_id,
                     reference_images=provider_refs,
                     reference_sources=staged_source_paths(project_path, staged_media),
+                    frozen_images=staged_frozen_images(project_path, staged_media),
                     reference_image_asset_uris=_asset_uris(asset_choices),
                     reference_audio_files=provider_audio,
                     reference_audio_targets=reference_audio_targets,
@@ -668,7 +675,7 @@ async def execute_reference_video_task(
                     resolution=resolution,
                     task_id=task_id,
                     before_submit=checkpoint_hook,
-                    formal_output=task_id is not None,
+                    formal_output=True,
                     before_formal_commit=artifact_committer.prepare_selection
                     if artifact_committer is not None
                     else None,
@@ -680,6 +687,36 @@ async def execute_reference_video_task(
                     warnings=warnings,
                 ),
             )
+        else:
+            async with freeze_protection_scope():
+                direct_descriptors = await run_sync_transaction(freeze_direct_images_sync, provider_refs)
+                output_path, version, _, video_uri = await _named_rejection(
+                    constrained_entries,
+                    generator.generate_video_async(
+                        prompt=rendered_prompt,
+                        resource_type="reference_videos",
+                        resource_id=resource_id,
+                        reference_images=provider_refs,
+                        reference_sources={str(path): path for path in direct_descriptors},
+                        frozen_images=direct_descriptors,
+                        reference_image_asset_uris=_asset_uris(asset_choices),
+                        reference_audio_files=provider_audio,
+                        reference_audio_targets=reference_audio_targets,
+                        aspect_ratio=aspect_ratio,
+                        duration_seconds=effective_duration,
+                        resolution=resolution,
+                        task_id=None,
+                        before_submit=checkpoint_hook,
+                        formal_output=False,
+                        before_formal_commit=None,
+                        commit_formal_output=None,
+                        visual_basis_digest=visual_basis_digest,
+                        billed_audio=request_facts.generate_audio,
+                        generate_audio=request_facts.requested_generate_audio,
+                        poll_timeout_seconds=poll_timeout_seconds,
+                        warnings=warnings,
+                    ),
+                )
 
         async def _finalize() -> dict[str, Any]:
             return await finalize_reference_video_unit(
@@ -708,7 +745,11 @@ async def execute_reference_video_task(
         if artifact_committer is not None:
             await artifact_committer.release_admission_guard()
         if task_id is not None:
-            await asyncio.to_thread(cleanup_staged_provider_media, project_path, task_id)
+            await cleanup_staged_provider_media_async(
+                project_path,
+                task_id,
+                release_remote=any(media.storage is not None for media in staged_media),
+            )
 
 
 def apply_unit_video_assets(

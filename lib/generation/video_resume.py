@@ -17,12 +17,15 @@ from lib.generation.media_generator import cleanup_staged_video_output
 from lib.generation.task_failure import encode_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
+from lib.material.formal_objects import has_live_freeze_references
+from lib.material.frozen_images import format_freeze_holder_key
 from lib.project.project_manager import get_project_manager
 from lib.project.task_project_claim import TaskProjectClaim, claim_task_project
 from lib.script.reference_video.execution_checkpoint import (
     VideoResumeState,
     classify_video_resume_state,
-    cleanup_staged_provider_media,
+    cleanup_staged_provider_media_async,
+    load_task_video_checkpoint,
 )
 
 if TYPE_CHECKING:
@@ -40,6 +43,20 @@ class ResumeExecutor(Protocol):
     """续跑执行器：按 ``job_id`` 接续供应商任务并完成产物落盘，返回任务结果。"""
 
     def __call__(self, task: dict[str, Any], *, job_id: str) -> Awaitable[dict[str, Any]]: ...
+
+
+def _task_may_hold_remote_freeze_refs(task: dict[str, Any]) -> bool:
+    task_id = task.get("task_id")
+    if isinstance(task_id, str) and task_id and has_live_freeze_references(format_freeze_holder_key(task_id)):
+        return True
+    raw_checkpoint = task.get("execution_checkpoint_json")
+    if not isinstance(raw_checkpoint, str) or not raw_checkpoint:
+        return False
+    try:
+        checkpoint = load_task_video_checkpoint(task)
+    except Exception:
+        return False
+    return any(item.storage is not None for item in checkpoint.media)
 
 
 async def cleanup_video_staging(task: dict[str, Any]) -> None:
@@ -68,7 +85,11 @@ async def cleanup_video_staging(task: dict[str, Any]) -> None:
             logger.warning("video formal output cleanup failed task_id=%s", task.get("task_id"), exc_info=True)
 
     try:
-        await asyncio.to_thread(cleanup_staged_provider_media, project_path, task["task_id"])
+        await cleanup_staged_provider_media_async(
+            project_path,
+            task["task_id"],
+            release_remote=_task_may_hold_remote_freeze_refs(task),
+        )
     except Exception:
         logger.warning("video provider media cleanup failed task_id=%s", task.get("task_id"), exc_info=True)
 

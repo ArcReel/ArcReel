@@ -1835,8 +1835,13 @@ async def test_image_edit_of_evicted_remote_sheet_edits_the_fetched_image_and_sa
     assert await asyncio.to_thread(_alice_sheet_state, project) == edited_state
 
 
-async def test_video_reference_staging_fetches_the_evicted_remote_sheet(api, sessions, project, bucket):
-    """视频任务把参考图暂存为任务私有副本前取回缓存已清理的远端图片；供应商延迟取图只读这份副本。"""
+async def test_video_reference_staging_freezes_evicted_remote_sheet_without_fetch_and_materializes_on_demand(
+    api, sessions, project, bucket, tmp_path
+):
+    """视频任务冻结已淘汰远端参考图时不回源落盘（GET=0），只登记保护引用与不可变定位；仅在按需物化时回源。"""
+    from lib.material.frozen_images import materialize_frozen_image
+    from lib.script.reference_video.execution_checkpoint import cleanup_staged_provider_media_async
+
     record = await _remote_alice_with_evicted_cache(api, sessions, project)
     project_dir = project.get_project_path("demo")
     reference = ProviderMediaInput(
@@ -1846,11 +1851,21 @@ async def test_video_reference_staging_fetches_the_evicted_remote_sheet(api, ses
         logical_name="Alice",
         kind="sheet",
     )
+    gets_before = sum(1 for op, _ in bucket.calls if op == "get")
 
     [staged] = await stage_provider_media_for_task(project_dir, "task-1", (reference,))
 
+    assert sum(1 for op, _ in bucket.calls if op == "get") == gets_before
     assert staged.sha256 == record["content_digest"]
-    assert hashlib.sha256((project_dir / staged.staged_locator).read_bytes()).hexdigest() == record["content_digest"]
+    assert staged.staged_locator is None
+    assert staged.storage is not None
+    assert staged.content_version_id == record["content_version_id"]
+
+    materialized = await materialize_frozen_image(staged.to_frozen_image_descriptor(project_dir), tmp_path / "mat")
+    assert sum(1 for op, _ in bucket.calls if op == "get") == gets_before + 1
+    assert hashlib.sha256(materialized.read_bytes()).hexdigest() == record["content_digest"]
+
+    await cleanup_staged_provider_media_async(project_dir, "task-1")
 
 
 @dataclass(frozen=True)
