@@ -12,10 +12,9 @@ import asyncio
 import base64
 import logging
 from dataclasses import replace
+from functools import cached_property
 from pathlib import Path
 from typing import Any, ClassVar
-
-import httpx
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import (
@@ -28,10 +27,11 @@ from arcreel_market_core.video_backend_contract import (
 )
 from lib.backends.backend_runtime import (
     faststart_video_artifact,
-    is_retryable_http_status,
     poll_with_retry,
     read_video_images,
     should_retry_poll,
+    should_retry_submit,
+    submit_sdk,
 )
 from lib.backends.providers import PROVIDER_GEMINI
 from lib.backends.video_backends.gemini import GeminiVideoBackend, write_atomically
@@ -40,6 +40,7 @@ from lib.billing.metering import Usage
 from lib.capabilities.kernel import Endpoint
 from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.logging_utils import format_kwargs_for_log
+from lib.infra.retry import retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,12 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
 
     audio_track: ClassVar[VideoAudioMode] = VideoAudioMode.ALWAYS_ON
     default_model: ClassVar[str] = "gemini-omni-1.2-flash"
+
+    @cached_property
+    def _interactions(self):
+        resource = self._client.aio.interactions
+        resource.sdk_configuration.retry_config = None
+        return resource
 
     @classmethod
     def describe_video_endpoint(cls, model: str, entry: CatalogEntry | None = None) -> Endpoint:
@@ -118,7 +125,7 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
         )
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """提交 interaction 后轮询到终态并取件；提交失败的重试由 SDK 按状态码完成。"""
+        """提交 interaction 后轮询到终态并取件。"""
         self._reject_unsendable(request)
         interaction = await self._create_interaction(request)
         interaction_id = getattr(interaction, "id", None)
@@ -136,7 +143,9 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
         查询 interaction 收到 404 时归为过期（服务端按保留期删除了记录）；interaction 完成后的取件失败照原样上抛。
         """
         try:
-            interaction = await self._get_interaction(job_id)
+            interaction = await retry_async(
+                lambda: self._get_interaction(job_id), retry_if=_should_retry_interactions_poll
+            )
             done = await self._poll_interaction(interaction, request)
         except Exception as exc:
             if _interactions_status_code(exc) == 404:
@@ -161,8 +170,7 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
             raise VideoCapabilityError("video_end_image_requires_start_image", model=self._video_model)
 
     async def _create_interaction(self, request: VideoGenerationRequest) -> Any:
-        if self._rate_limiter:
-            await self._rate_limiter.acquire_async(self._video_model)
+        from google.genai._gaos.lib.compat_errors import APIConnectionError
 
         if request.reference_images:
             images, task = list(request.reference_images), "reference_to_video"
@@ -202,14 +210,24 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
                 }
             ),
         )
-        await self._refresh_vertex_token()
-        interaction = await self._client.aio.interactions.create(
-            model=self._video_model,
-            input=parts,
-            response_format=response_format,
-            generation_config={"video_config": {"task": task}},
-            background=True,
-        )
+
+        async def _submit_once() -> Any:
+            if self._rate_limiter:
+                await self._rate_limiter.acquire_async(self._video_model)
+            await self._refresh_vertex_token()
+            return await submit_sdk(
+                lambda: self._interactions.create(
+                    model=self._video_model,
+                    input=parts,
+                    response_format=response_format,
+                    generation_config={"video_config": {"task": task}},
+                    background=True,
+                ),
+                provider=PROVIDER_GEMINI,
+                transport_errors=(APIConnectionError,),
+            )
+
+        interaction = await retry_async(_submit_once, retry_if=should_retry_submit)
         logger.info("Interactions 视频已提交, interaction=%s", getattr(interaction, "id", "unknown"))
         return interaction
 
@@ -228,7 +246,7 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
 
     async def _get_interaction(self, interaction_id: str) -> Any:
         await self._refresh_vertex_token()
-        return await self._client.aio.interactions.get(interaction_id)
+        return await self._interactions.get(interaction_id)
 
     async def _poll_interaction(self, interaction: Any, request: VideoGenerationRequest) -> Any:
         """轮询到终态；``completed`` 之外的终态抛 ``RuntimeError``，瞬态错误只重试当次查询。"""
@@ -312,14 +330,6 @@ def _interactions_status_code(exc: BaseException) -> int | None:
 
 
 def _should_retry_interactions_poll(exc: Exception) -> bool:
-    """有状态码的按状态码判定（404 不重试，续跑据此认出过期），其余按幂等轮询口径。
+    from google.genai._gaos.lib.compat_errors import APIConnectionError
 
-    SDK 把 httpx 的传输错误包成自己的连接错误类、原错误放在 ``__cause__``，按原错误判定。
-    """
-    status = _interactions_status_code(exc)
-    if status is not None:
-        return is_retryable_http_status(status)
-    cause = exc.__cause__
-    if isinstance(cause, httpx.HTTPError):
-        return should_retry_poll(cause)
-    return should_retry_poll(exc)
+    return should_retry_poll(exc, retry_not_found=False, transport_errors=(APIConnectionError,))
