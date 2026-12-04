@@ -134,9 +134,25 @@ def url_image_slots_of(backend_class: object) -> frozenset[str]:
     return declared
 
 
+def required_url_image_slots_of(backend_class: object) -> frozenset[str]:
+    """视频调用通道类声明强制走外部图片 URL 的槽位集合；未声明时为空集。"""
+    declared = getattr(backend_class, "REQUIRED_URL_IMAGE_SLOTS", frozenset())
+    if not isinstance(declared, frozenset):
+        raise ValueError(f"video backend {backend_class!r} declares invalid REQUIRED_URL_IMAGE_SLOTS")
+    return declared
+
+
 def channel_url_image_slots(name: str) -> frozenset[str]:
     """读某个内置视频调用通道声明支持外部图片 URL 的槽位集合，不构造实例。"""
     factory = _BACKEND_FACTORIES.get(name)
     if factory is None:
         raise ValueError(f"Unknown video backend: {name}")
     return url_image_slots_of(factory)
+
+
+def channel_required_url_image_slots(name: str) -> frozenset[str]:
+    """读某个内置视频调用通道声明强制走外部图片 URL 的槽位集合，不构造实例。"""
+    factory = _BACKEND_FACTORIES.get(name)
+    if factory is None:
+        raise ValueError(f"Unknown video backend: {name}")
+    return required_url_image_slots_of(factory)

@@ -51,6 +51,10 @@ const FIELD_LABEL_KEY: Record<string, string> = {
   wan3_base_url: "provider_field_wan3_base_url",
 };
 
+const FIELD_HINT_KEY: Record<string, string> = {
+  wan3_base_url: "provider_field_wan3_base_url_hint",
+};
+
 function fieldLabel(t: TFunction, field: ProviderField): string {
   const key = FIELD_LABEL_KEY[field.key];
   return key ? t(key) : field.label;
@@ -389,6 +393,8 @@ export function ProviderDetail({ providerId, initialModelId, channels, onSelectC
             </div>
             {detail.fields.map((field) => {
               const id = `provider-field-${field.key}`;
+              const hintKey = FIELD_HINT_KEY[field.key];
+              const hintId = hintKey ? `${id}-hint` : undefined;
               return (
                 <div key={field.key} className="flex flex-col gap-1.5">
                   <label htmlFor={id} className="text-sm font-medium">
@@ -406,7 +412,13 @@ export function ProviderDetail({ providerId, initialModelId, channels, onSelectC
                       unit.setValue((prev) => ({ ...prev, advanced: { ...prev.advanced, [field.key]: next } }));
                     }}
                     placeholder={fieldPlaceholder(t, field)}
+                    aria-describedby={hintId}
                   />
+                  {hintKey && (
+                    <p id={hintId} className="text-sm text-muted-foreground">
+                      {t(hintKey)}
+                    </p>
+                  )}
                 </div>
               );
             })}

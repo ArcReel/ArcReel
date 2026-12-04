@@ -90,6 +90,11 @@ def request_profile_endpoint_for_name(provider_id: str, name: str) -> str | None
     return None
 
 
+_PIXVERSE_RESOLUTION_VIDEO_PATTERN = re.compile(r"(?<![a-z0-9])pixverse[-_]?v6[-_]?max(?![a-z0-9])")
+_VIDU_RESOLUTION_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])viduq3\.1[-_][^\s]*image")
+_VIDU_NAMESPACED_RESOLUTION_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])vidu/viduq3\.1[-_][^\s]*image")
+
+
 def image_endpoint_for_name(provider_id: str, model_id: str) -> str:
     """图片端点的名字规则，仅用于新增模型预填。"""
     lowered = model_id.lower()
@@ -98,6 +103,8 @@ def image_endpoint_for_name(provider_id: str, model_id: str) -> str:
     if provider_id == "dashscope":
         if lowered.startswith("wan"):
             return "dashscope-wan-image"
+        if _VIDU_RESOLUTION_IMAGE_PATTERN.search(lowered):
+            return "dashscope-vidu-image"
         return "dashscope-qwen-image-edit" if "qwen-image-edit" in lowered else "dashscope-qwen-image"
     return "agnes-image-tier" if model_id.startswith("agnes-image-2.5") else "agnes-image-pixels"
 
@@ -105,6 +112,8 @@ def image_endpoint_for_name(provider_id: str, model_id: str) -> str:
 def dashscope_video_endpoint_for_name(name: str) -> str:
     """按名字预填百炼请求契约；执行时只读取已经选定的端点。"""
     normalized = name.strip().lower()
+    if _PIXVERSE_RESOLUTION_VIDEO_PATTERN.search(normalized):
+        return "dashscope-pixverse-video"
     if re.search(r"(?<![a-z0-9])wan[-_]?3(?![a-z0-9])", normalized):
         return "dashscope-wan3-video"
     wan27 = re.search(r"(?<![a-z0-9])wan[-_]?2\.7(?![a-z0-9])", normalized)
@@ -300,6 +309,10 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str:
         return dashscope_video_endpoint_for_name(model_id)
     if is_wan_family and not wan_image_variant and not wan_unsupported_modality:
         return dashscope_video_endpoint_for_name(model_id)
+    if _PIXVERSE_RESOLUTION_VIDEO_PATTERN.search(lowered):
+        return "dashscope-pixverse-video"
+    if _VIDU_NAMESPACED_RESOLUTION_IMAGE_PATTERN.search(lowered):
+        return "dashscope-vidu-image"
 
     canonical = re.split(r"[/:]", lowered)[-1]
     if "hailuo" in lowered:

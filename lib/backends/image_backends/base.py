@@ -199,3 +199,14 @@ class ImageOutputFormatError(RuntimeError):
     def __init__(self, *, model: str, media_type: str) -> None:
         self.params = {"model": model, "media_type": media_type}
         super().__init__(f"{self.code}: model={model} media_type={media_type}")
+
+
+class ImageTaskExpiredError(RuntimeError):
+    """供应商异步图片任务在轮询期间已过期，携带稳定 code 与 params。"""
+
+    code = "image_task_expired"
+
+    def __init__(self, *, model: str, task_id: str | None = None) -> None:
+        self.params = {"model": model}
+        detail = f" task_id={task_id}" if task_id else ""
+        super().__init__(f"{self.code}: model={model}{detail}")

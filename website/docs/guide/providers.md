@@ -284,6 +284,7 @@ Grok TTS 的配音语速范围是 0.7～1.5。超出范围时合成任务在提�
 - **火山方舟**：Seedream 区分「Seedream (1K)」与「Seedream (2K)」。Seedance 按 1.x、2.0 或 2.5 选择对应端点。模型 ID 没写明代际时，例如方舟推理接入点 ID，请手动核对。
 - **Gemini 视频**：Gemini Omni 使用 Interactions API，与 Veo 调用端点分开。对兼容 Interactions API 的服务，可用「Gemini 视频 (Omni)」并分别覆盖提交与轮询路径。Vertex AI 的调用端点只用于内置供应商。
 - **可灵图片与视频**：按模型支持的 API 版本选择端点。新版 API 分别使用「Kling 图片（新版 API）」与「Kling 视频（新版 API，固定有声）」，均需要 API Key。
+- **阿里百炼 PixVerse 与 Vidu**：PixVerse V6 Max 文生/首帧图生视频使用「阿里百炼（PixVerse 视频）」，Vidu 异步图像生成使用「阿里百炼（Vidu 异步图片）」。内置阿里百炼仅配置常规 API Key 时会走通用域名，使用这两个端点须在「设置 → 供应商 → 阿里百炼 → 高级配置」的「业务空间接口地址（Wan 3.0 / PixVerse / Vidu）」（`wan3_base_url`）填写北京地域业务空间地址（如 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com`）。两类端点的首帧与参考图只接受 HTTP/HTTPS 外部图片 URL，传图前需在「设置 → 媒体存储」配置对象存储或实例公网访问地址（纯文生图与文生视频无需配置）。
 - **ComfyUI**：导入 API 格式 workflow，再为供应商模型选择该端点，见[接入 ComfyUI workflow](./comfyui.md)。可用输入取决于节点绑定。
 - **其他接口**：先到[市场](./market.md)查找已有端点。供应商使用 JSON 请求与响应时，也可以在「调用端点」中从示例模板新建图片或视频声明式定义。
 
