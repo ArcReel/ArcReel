@@ -1312,8 +1312,19 @@ def _resolve_frozen_source_sync(
     session_factory: AsyncSessionFactory,
 ) -> FrozenImageSource:
     from lib.backends.input_limits import reference_image_source_path
+    from lib.material.frozen_images import load_frozen_image_bytes, lookup_frozen_image_descriptor
     from lib.material.storage import normalize_media_extension
     from lib.material.work_files import find_remote_work_file
+
+    descriptor = lookup_frozen_image_descriptor(path)
+    if descriptor is not None:
+        return FrozenImageSource(
+            content_digest=descriptor.content_digest,
+            file_ext=descriptor.extension,
+            content_version_id=descriptor.content_version_id,
+            formal_locator=descriptor.formal_locator,
+            load_bytes=lambda d=descriptor: load_frozen_image_bytes(d, session_factory=session_factory),
+        )
 
     direct = find_remote_work_file(path)
     if direct is not None:

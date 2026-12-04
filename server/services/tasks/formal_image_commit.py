@@ -27,8 +27,8 @@ from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.generation.generation_queue import ensure_dispatch_provider
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.material.formal_objects import formal_commit
+from lib.material.frozen_images import freeze_protection_scope
 from lib.material.storage import ContentVersion
-from lib.material.work_files import local_work_files
 from lib.project.asset_types import ASSET_SPECS, AssetSpec, resolve_asset_key
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
@@ -373,28 +373,28 @@ async def frozen_generation_input(
     *,
     project_path: Path | None = None,
     sources: Sequence[Path] = (),
+    task_id: str | None = None,
 ) -> AsyncGenerator[FrozenGenerationInput]:
-    """在工作线程里冻结生成输入，退出时在工作线程里清理任务私有的参考图快照。
+    """在工作线程里冻结生成输入，退出时清理任务私有参考图快照并释放远端正式对象保护引用。
 
-    ``sources`` 是要冻结的参考图（``project_path`` 下）：缓存已清理的远端内容版本先经共用读取入口取回，
-    冻结期间登记使用。冻结结果在线程里一建好就登记：取消落在冻结那一程时返回值会丢，退出时按登记回收快照目录。
+    远端正式对象直接按不可变内容身份与 ``ObjectLocator`` 冻结并登记 ``task:`` 保护引用，不提前经
+    ``local_work_files`` 回源落盘；仅本地图片复制到任务私有目录。冻结结果在线程里一建好就登记，
+    确保取消或异常时也能完整回收本地目录与远端保护引用。
     """
 
+    del project_path, sources
     frozen: list[FrozenGenerationInput] = []
 
     def _freeze() -> None:
         frozen.append(freeze())
 
-    try:
-        if project_path is None:
+    async with freeze_protection_scope(holder_id=task_id):
+        try:
             await run_sync_transaction(_freeze)
-        else:
-            async with local_work_files(project_path, sources):
-                await run_sync_transaction(_freeze)
-        yield frozen[0]
-    finally:
-        if frozen:
-            await run_noninterruptible_sync(frozen[0].references.cleanup)
+            yield frozen[0]
+        finally:
+            if frozen:
+                await run_noninterruptible_sync(frozen[0].references.cleanup)
 
 
 @dataclass(frozen=True, slots=True)
@@ -458,6 +458,7 @@ async def run_formal_image_task(
             resource_id=plan.resource_id,
             reference_images=reference_images,
             reference_sources=frozen_references.source_paths,
+            frozen_images=frozen_references.descriptors,
             aspect_ratio=plan.aspect_ratio,
             image_size=ctx.image.resolution,
             quality=ctx.image.quality,
@@ -472,7 +473,7 @@ async def run_formal_image_task(
         async with formal_commit(project_name):
             await _submit()
     finally:
-        await run_noninterruptible_sync(frozen_references.cleanup)
+        await frozen_references.acleanup()
 
     outcome = formal_outcomes[0]
     result: dict[str, Any] = {

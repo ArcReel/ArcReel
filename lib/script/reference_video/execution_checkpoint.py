@@ -21,18 +21,36 @@ from typing import Any, ClassVar, Literal, Self, cast
 from arcreel_market_core.video_backend_contract import VideoAudioMode
 from lib.artifacts.artifact_manifest import ArtifactBasisDescriptor
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
+from lib.db.engine import AsyncSessionFactory
+from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async, run_noninterruptible_sync
 from lib.infra.content_digest import canonical_json, canonical_json_digest, sha256_file_with_size
 from lib.infra.json_io import atomic_write_json, load_json
 from lib.infra.path_safety import safe_join
 from lib.infra.schema_guards import is_bool, is_int, is_shape, is_str
-from lib.material.work_files import local_work_files
+from lib.material.formal_objects import (
+    AcquiredFreezeRef,
+    ObjectStorageRelocatingError,
+    release_task_freeze_references,
+)
+from lib.material.frozen_images import (
+    FreezeProtectionSession,
+    FrozenImageDescriptor,
+    active_freeze_protection_session,
+    bind_freeze_protection_session,
+    format_freeze_holder_key,
+    inspect_image_source_sync,
+    normalized_image_extension,
+)
+from lib.material.storage import ObjectLocator
+from lib.material.work_files import MaterialConnectionUnavailableError, MaterialFetchFailedError
 
 logger = logging.getLogger(__name__)
 
 ProviderMediaRole = Literal["reference_image", "reference_audio", "start_image", "end_image"]
 ReferenceGenerationType = Literal["i2v", "r2v"]
 
-_SCHEMA_VERSION = 6
+_SCHEMA_VERSION = 7
+_AUDIO_TRACK_SCHEMA_VERSION = 6
 _PROVIDER_ASSET_SCHEMA_VERSION = 5
 CHECKPOINT_SCHEMA_VERSION = _SCHEMA_VERSION
 _NO_NARRATION_SCHEMA_VERSION = 4
@@ -40,7 +58,13 @@ _NARRATION_CURRENCY_SCHEMA_VERSION = 3
 _VISUAL_BASIS_SCHEMA_VERSION = 2
 _LEGACY_SCHEMA_VERSION = 1
 CURRENCY_CHECKPOINT_SCHEMA_VERSIONS = frozenset(
-    {_NARRATION_CURRENCY_SCHEMA_VERSION, _NO_NARRATION_SCHEMA_VERSION, _PROVIDER_ASSET_SCHEMA_VERSION, _SCHEMA_VERSION}
+    {
+        _NARRATION_CURRENCY_SCHEMA_VERSION,
+        _NO_NARRATION_SCHEMA_VERSION,
+        _PROVIDER_ASSET_SCHEMA_VERSION,
+        _AUDIO_TRACK_SCHEMA_VERSION,
+        _SCHEMA_VERSION,
+    }
 )
 _SUPPORTED_SCHEMA_VERSIONS = frozenset(
     {
@@ -49,6 +73,7 @@ _SUPPORTED_SCHEMA_VERSIONS = frozenset(
         _NARRATION_CURRENCY_SCHEMA_VERSION,
         _NO_NARRATION_SCHEMA_VERSION,
         _PROVIDER_ASSET_SCHEMA_VERSION,
+        _AUDIO_TRACK_SCHEMA_VERSION,
         _SCHEMA_VERSION,
     }
 )
@@ -56,7 +81,8 @@ _PROVIDER_ASSET_URI_PREFIX = "asset://"
 
 _CHECKPOINT_KIND = "reference_video_submit"
 _STORYBOARD_CHECKPOINT_KIND = "storyboard_video_submit"
-_STAGING_MANIFEST_VERSION = 1
+_STAGING_MANIFEST_VERSION = 2
+_LEGACY_STAGING_MANIFEST_VERSION = 1
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _HEX_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 _BASIS_DIGEST_RE = re.compile(r"^(?:sha256-v1:)?[0-9a-f]{64}$")
@@ -167,7 +193,7 @@ class ProviderMediaInput:
 
 @dataclass(frozen=True, slots=True)
 class StagedProviderMedia:
-    """Immutable task-local copy plus the logical identity of its source."""
+    """Immutable frozen provider media: either a task-local copy or a protected remote formal object."""
 
     index: int
     role: ProviderMediaRole
@@ -175,12 +201,14 @@ class StagedProviderMedia:
     logical_name: str
     kind: str
     source_locator: str
-    staged_locator: str
+    staged_locator: str | None
     sha256: str
     size_bytes: int
     target_index: int | None = None
+    content_version_id: str | None = None
+    storage: ObjectLocator | None = None
 
-    _FIELDS = frozenset(
+    _LEGACY_FIELDS = frozenset(
         {
             "index",
             "role",
@@ -194,6 +222,7 @@ class StagedProviderMedia:
             "target_index",
         }
     )
+    _FIELDS = _LEGACY_FIELDS | {"content_version_id", "storage"}
 
     def __post_init__(self) -> None:
         if not is_int(self.index, minimum=0):
@@ -204,7 +233,8 @@ class StagedProviderMedia:
         _require_nonempty_string(self.logical_name, "logical_name")
         _require_nonempty_string(self.kind, "kind")
         _require_relative_locator(self.source_locator, "source_locator")
-        _require_relative_locator(self.staged_locator, "staged_locator")
+        if self.staged_locator is not None:
+            _require_relative_locator(self.staged_locator, "staged_locator")
         _require_digest(self.sha256, "sha256")
         if not is_int(self.size_bytes, minimum=0):
             raise ValueError("size_bytes must be a non-negative integer")
@@ -212,9 +242,21 @@ class StagedProviderMedia:
             raise ValueError("target_index must be a non-negative integer or null")
         if self.role != "reference_audio" and self.target_index is not None:
             raise ValueError(f"{self.role} cannot have target_index")
+        _require_optional_string(self.content_version_id, "content_version_id")
+        if self.storage is not None:
+            if not is_shape(self.storage, ObjectLocator):
+                raise ValueError("provider media storage must be an ObjectLocator or null")
+            if self.role == "reference_audio":
+                raise ValueError("reference_audio cannot use remote object storage locator")
+            if self.staged_locator is not None:
+                raise ValueError("remote provider media descriptor cannot also carry staged_locator")
+            if self.content_version_id is None:
+                raise ValueError("remote provider media descriptor requires content_version_id")
+        elif self.staged_locator is None:
+            raise ValueError("local provider media requires staged_locator")
 
-    def to_dict(self) -> dict[str, object]:
-        return {
+    def to_dict(self, *, include_remote_identity: bool = True) -> dict[str, object]:
+        payload: dict[str, object] = {
             "index": self.index,
             "role": self.role,
             "logical_type": self.logical_type,
@@ -226,13 +268,47 @@ class StagedProviderMedia:
             "size_bytes": self.size_bytes,
             "target_index": self.target_index,
         }
+        if include_remote_identity:
+            payload["content_version_id"] = self.content_version_id
+            payload["storage"] = self.storage.to_record() if self.storage is not None else None
+        return payload
+
+    def to_frozen_image_descriptor(self, project_path: Path) -> FrozenImageDescriptor:
+        if self.role == "reference_audio":
+            raise ValueError("reference_audio is not an image descriptor")
+        source_path = project_path / self.source_locator
+        local_path = (project_path / self.staged_locator) if self.staged_locator is not None else None
+        handle_path = local_path if local_path is not None else source_path
+        return FrozenImageDescriptor(
+            handle_path=handle_path,
+            source_path=source_path,
+            content_digest=self.sha256,
+            extension=normalized_image_extension(None, source_path),
+            size_bytes=self.size_bytes,
+            content_version_id=self.content_version_id,
+            formal_locator=self.storage,
+            local_path=local_path,
+        )
 
     @classmethod
-    def from_dict(cls, value: object) -> StagedProviderMedia:
+    def from_dict(cls, value: object, *, include_remote_identity: bool = True) -> StagedProviderMedia:
         if not isinstance(value, dict):
             raise ValueError("provider media entry must be an object")
         raw = cast(dict[str, Any], value)
-        _require_exact_keys(raw, cls._FIELDS, "provider media")
+        expected = cls._FIELDS if include_remote_identity else cls._LEGACY_FIELDS
+        _require_exact_keys(raw, expected, "provider media")
+        storage: ObjectLocator | None = None
+        if include_remote_identity and raw["storage"] is not None:
+            if not isinstance(raw["storage"], dict):
+                raise ValueError("provider media storage locator must be an object or null")
+            _require_exact_keys(
+                cast(dict[str, Any], raw["storage"]),
+                frozenset({"kind", "connection_id", "bucket", "key"}),
+                "provider media storage",
+            )
+            storage = ObjectLocator.from_record(raw["storage"])
+            if storage is None:
+                raise ValueError("provider media storage locator is invalid")
         return cls(
             index=raw["index"],
             role=raw["role"],
@@ -244,6 +320,8 @@ class StagedProviderMedia:
             sha256=raw["sha256"],
             size_bytes=raw["size_bytes"],
             target_index=raw["target_index"],
+            content_version_id=raw["content_version_id"] if include_remote_identity else None,
+            storage=storage,
         )
 
 
@@ -317,30 +395,100 @@ def _media_plan(
     project_path: Path,
     task_id: str,
     inputs: tuple[ProviderMediaInput, ...],
-) -> tuple[StagedProviderMedia, ...]:
+) -> tuple[tuple[StagedProviderMedia, ...], list[AcquiredFreezeRef]]:
     staging_prefix = PurePosixPath(".arcreel", "tasks", task_id, "provider_media")
+    active_session = active_freeze_protection_session()
     planned: list[StagedProviderMedia] = []
-    for index, item in enumerate(inputs):
-        source = safe_join(project_path, item.path, require_file=True)
-        source_locator = source.relative_to(project_path.resolve()).as_posix()
-        suffix = source.suffix.lower() or ".bin"
-        filename = f"{index:03d}-{item.role}{suffix}"
-        digest, size = sha256_file_with_size(source)
-        planned.append(
-            StagedProviderMedia(
-                index=index,
-                role=item.role,
-                logical_type=item.logical_type,
-                logical_name=item.logical_name,
-                kind=item.kind,
-                source_locator=source_locator,
-                staged_locator=(staging_prefix / filename).as_posix(),
-                sha256=digest,
-                size_bytes=size,
-                target_index=item.target_index,
+    acquired_refs: list[AcquiredFreezeRef] = []
+    project_root = project_path.resolve()
+    try:
+        for index, item in enumerate(inputs):
+            source = safe_join(project_path, item.path, require_file=(item.role == "reference_audio"))
+            source_locator = source.relative_to(project_root).as_posix()
+            suffix = source.suffix.lower() or ".bin"
+            filename = f"{index:03d}-{item.role}{suffix}"
+
+            if item.role != "reference_audio":
+                initial = inspect_image_source_sync(source)
+                if (
+                    initial.remote_locator is not None
+                    and initial.remote_content_version_id is not None
+                    and initial.remote_digest is not None
+                    and initial.expected_digest == initial.remote_digest
+                    and (not initial.is_local_file or active_session is not None)
+                ):
+                    if active_session is None:
+                        raise MaterialFetchFailedError("freeze_session_required")
+                    acquired: AcquiredFreezeRef | Literal["connection_unavailable", "object_missing"]
+                    try:
+                        acquired = active_session.acquire_sync(initial.remote_locator)
+                    except ObjectStorageRelocatingError:
+                        if initial.is_local_file:
+                            acquired = "connection_unavailable"
+                        else:
+                            raise
+                    if isinstance(acquired, AcquiredFreezeRef):
+                        acquired_refs.append(acquired)
+                        planned.append(
+                            StagedProviderMedia(
+                                index=index,
+                                role=item.role,
+                                logical_type=item.logical_type,
+                                logical_name=item.logical_name,
+                                kind=item.kind,
+                                source_locator=source_locator,
+                                staged_locator=None,
+                                sha256=initial.expected_digest,
+                                size_bytes=(
+                                    initial.local_size_bytes
+                                    if initial.local_size_bytes is not None
+                                    else acquired.size_bytes
+                                ),
+                                target_index=item.target_index,
+                                content_version_id=initial.remote_content_version_id,
+                                storage=initial.remote_locator,
+                            )
+                        )
+                        continue
+                    if not initial.is_local_file:
+                        if acquired == "connection_unavailable":
+                            raise MaterialConnectionUnavailableError()
+                        raise MaterialFetchFailedError("not_found")
+
+                source = safe_join(project_path, item.path, require_file=True)
+                digest = initial.expected_digest
+                size = initial.local_size_bytes if initial.local_size_bytes is not None else source.stat().st_size
+                content_version_id = (
+                    initial.remote_content_version_id
+                    if initial.remote_digest is not None and initial.remote_digest == digest
+                    else None
+                )
+            else:
+                digest, size = sha256_file_with_size(source)
+                content_version_id = None
+
+            planned.append(
+                StagedProviderMedia(
+                    index=index,
+                    role=item.role,
+                    logical_type=item.logical_type,
+                    logical_name=item.logical_name,
+                    kind=item.kind,
+                    source_locator=source_locator,
+                    staged_locator=(staging_prefix / filename).as_posix(),
+                    sha256=digest,
+                    size_bytes=size,
+                    target_index=item.target_index,
+                    content_version_id=content_version_id,
+                    storage=None,
+                )
             )
-        )
-    return tuple(planned)
+    except BaseException:
+        if active_session is not None:
+            for ref in acquired_refs:
+                active_session.release_sync(ref)
+        raise
+    return tuple(planned), acquired_refs
 
 
 def _load_staging_manifest(path: Path) -> tuple[StagedProviderMedia, ...]:
@@ -348,13 +496,19 @@ def _load_staging_manifest(path: Path) -> tuple[StagedProviderMedia, ...]:
     if not isinstance(raw, dict):
         raise ValueError("immutable provider media staging manifest must be an object")
     _require_exact_keys(cast(dict[str, Any], raw), frozenset({"schema_version", "media"}), "staging manifest")
-    if raw["schema_version"] != _STAGING_MANIFEST_VERSION or not isinstance(raw["media"], list):
+    version = raw["schema_version"]
+    if version not in (_LEGACY_STAGING_MANIFEST_VERSION, _STAGING_MANIFEST_VERSION) or not isinstance(
+        raw["media"], list
+    ):
         raise ValueError("immutable provider media staging manifest is invalid")
-    return tuple(StagedProviderMedia.from_dict(item) for item in raw["media"])
+    include_remote = version >= _STAGING_MANIFEST_VERSION
+    return tuple(StagedProviderMedia.from_dict(item, include_remote_identity=include_remote) for item in raw["media"])
 
 
 def _verify_staged_files(project_path: Path, records: tuple[StagedProviderMedia, ...]) -> None:
     for item in records:
+        if item.staged_locator is None:
+            continue
         staged = safe_join(project_path, item.staged_locator, require_file=True)
         digest, size = sha256_file_with_size(staged)
         if digest != item.sha256 or size != item.size_bytes:
@@ -366,24 +520,35 @@ def stage_provider_media(
     task_id: str,
     inputs: tuple[ProviderMediaInput, ...],
 ) -> tuple[StagedProviderMedia, ...]:
-    """Atomically publish task-local copies of exactly the provider-bound media."""
+    """Atomically freeze provider-bound media: local copies on disk, remote formal objects by protected locator."""
 
     _require_task_id(task_id)
     if not is_shape(inputs, tuple):
         raise TypeError("provider media inputs must be a tuple")
-    planned = _media_plan(project_path, task_id, inputs)
+    active_session = active_freeze_protection_session()
+    planned, acquired_refs = _media_plan(project_path, task_id, inputs)
     if not planned:
         return ()
 
+    has_local_copies = any(item.staged_locator is not None for item in planned)
     final_dir = _staging_root(project_path, task_id)
     if os.path.lexists(final_dir):
         if not final_dir.is_dir():
+            if active_session is not None:
+                for ref in acquired_refs:
+                    active_session.release_sync(ref)
             raise ValueError("immutable provider media staging is not a directory")
         existing = _load_staging_manifest(final_dir)
         if existing != planned:
+            if active_session is not None:
+                for ref in acquired_refs:
+                    active_session.release_sync(ref)
             raise ValueError("immutable provider media staging conflicts with current execution inputs")
         _verify_staged_files(project_path, existing)
         return existing
+
+    if not has_local_copies:
+        return planned
 
     task_dir = final_dir.parent
     task_dir.mkdir(parents=True, exist_ok=True)
@@ -391,6 +556,8 @@ def stage_provider_media(
     published = False
     try:
         for item in planned:
+            if item.staged_locator is None:
+                continue
             source = safe_join(project_path, item.source_locator, require_file=True)
             destination = temporary_dir / Path(item.staged_locator).name
             shutil.copyfile(source, destination)
@@ -413,6 +580,11 @@ def stage_provider_media(
             _verify_staged_files(project_path, existing)
             return existing
         return planned
+    except BaseException:
+        if active_session is not None:
+            for ref in acquired_refs:
+                active_session.release_sync(ref)
+        raise
     finally:
         if not published:
             shutil.rmtree(temporary_dir, ignore_errors=True)  # hard-delete: temp -- 供应商媒体暂存目录
@@ -426,14 +598,20 @@ async def stage_provider_media_for_task(
     inputs: tuple[ProviderMediaInput, ...],
     *,
     stage: Callable[[Path, str, tuple[ProviderMediaInput, ...]], tuple[StagedProviderMedia, ...]] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> tuple[StagedProviderMedia, ...]:
-    """Finish an in-flight local copy before propagating cancellation, then clean any published bytes.
+    """Freeze provider media for one task without eagerly downloading evicted remote formal objects.
 
-    Remote content versions whose local work files were evicted are fetched first and held while they are copied.
+    Local media is atomically copied to task-local staging; remote formal images acquire a short-lived
+    ``task:<task_id>`` + ``freeze:`` formal object reference so they stay protected even if deleted or replaced.
     """
-
-    async with local_work_files(project_path, [item.path for item in inputs]):
-        return await _stage_provider_media(project_path, task_id, inputs, stage=stage)
+    session = FreezeProtectionSession(
+        holder_key=format_freeze_holder_key(task_id),
+        bridge=EventLoopBridge.capture(),
+        session_factory=session_factory,
+    )
+    with bind_freeze_protection_session(session):
+        return await _stage_provider_media(project_path, task_id, inputs, stage=stage, session=session)
 
 
 async def _stage_provider_media(
@@ -442,6 +620,7 @@ async def _stage_provider_media(
     inputs: tuple[ProviderMediaInput, ...],
     *,
     stage: Callable[[Path, str, tuple[ProviderMediaInput, ...]], tuple[StagedProviderMedia, ...]] | None,
+    session: FreezeProtectionSession,
 ) -> tuple[StagedProviderMedia, ...]:
     async def _await_uninterruptibly(task: asyncio.Task[Any]) -> Any:
         while True:
@@ -467,6 +646,10 @@ async def _stage_provider_media(
                 await _await_uninterruptibly(cleanup_task)
             except Exception:
                 logger.warning("provider media cancellation cleanup failed task_id=%s", task_id, exc_info=True)
+        try:
+            await run_noninterruptible_async(session.release_all())
+        except Exception:
+            logger.warning("provider media freeze ref cleanup failed task_id=%s", task_id, exc_info=True)
         raise
 
 
@@ -496,12 +679,50 @@ def cleanup_staged_provider_media(project_path: Path, task_id: str) -> None:
         final_dir.parent.rmdir()  # hard-delete: temp -- 空的任务暂存目录
 
 
-def staged_source_paths(project_path: Path, media: Sequence[StagedProviderMedia]) -> dict[str, Path]:
-    """暂存副本路径 → 来源路径，供使用记录把任务结束即清理的暂存副本还原为来源。
+async def cleanup_staged_provider_media_async(
+    project_path: Path,
+    task_id: str,
+    *,
+    release_remote: bool = True,
+    session_factory: AsyncSessionFactory | None = None,
+) -> None:
+    """清理任务本地暂存目录，并释放该任务持有的远端正式对象执行冻结保护引用。"""
+    await run_noninterruptible_sync(cleanup_staged_provider_media, project_path, task_id)
+    if release_remote:
+        try:
+            await run_noninterruptible_async(
+                release_task_freeze_references(format_freeze_holder_key(task_id), session_factory=session_factory)
+            )
+        except Exception:
+            logger.warning("释放视频任务冻结保护引用失败 task_id=%s", task_id, exc_info=True)
 
-    键与交给生成器的暂存路径同形（项目目录下的 ``staged_locator``），经 ``str`` 比对。
-    """
-    return {str(project_path / item.staged_locator): project_path / item.source_locator for item in media}
+
+def staged_media_path(project_path: Path, item: StagedProviderMedia) -> Path:
+    """返回传给生成器的句柄路径：本地暂存件指向暂存文件，远端正式对象指向规范来源路径。"""
+    if item.staged_locator is not None:
+        return safe_join(project_path, item.staged_locator, require_file=True)
+    return safe_join(project_path, item.source_locator)
+
+
+def staged_source_paths(project_path: Path, media: Sequence[StagedProviderMedia]) -> dict[str, Path]:
+    """冻结句柄路径 → 来源路径，供使用记录与错误提示还原为作者认识的来源名。"""
+    mapping: dict[str, Path] = {}
+    for item in media:
+        source = project_path / item.source_locator
+        handle = (project_path / item.staged_locator) if item.staged_locator is not None else source
+        mapping[str(handle)] = source
+    return mapping
+
+
+def staged_frozen_images(project_path: Path, media: Sequence[StagedProviderMedia]) -> dict[Path, FrozenImageDescriptor]:
+    """将冻结媒体列表中的全部图片项投影为 ``MediaGenerator`` 消费的 ``FrozenImageDescriptor`` 映射。"""
+    descriptors: dict[Path, FrozenImageDescriptor] = {}
+    for item in media:
+        if item.role == "reference_audio":
+            continue
+        descriptor = item.to_frozen_image_descriptor(project_path)
+        descriptors[descriptor.handle_path] = descriptor
+    return descriptors
 
 
 @dataclass(frozen=True, slots=True)
@@ -637,7 +858,7 @@ class _VideoSubmissionCheckpoint:
             raise ValueError("generate_audio must be a boolean")
         if self.audio_track is not None and type(self.audio_track) is not VideoAudioMode:
             raise ValueError("audio_track must be a video audio mode or null")
-        if self.schema_version < _SCHEMA_VERSION and self.audio_track is not None:
+        if self.schema_version < _AUDIO_TRACK_SCHEMA_VERSION and self.audio_track is not None:
             raise ValueError("older checkpoint cannot carry audio_track")
         _require_nonempty_string(self.service_tier, "service_tier")
         if self.seed is not None and not is_int(self.seed):
@@ -668,8 +889,13 @@ class _VideoSubmissionCheckpoint:
         if tuple(item.index for item in self.media) != tuple(range(len(self.media))):
             raise ValueError("provider media indexes must be contiguous and ordered")
         expected_prefix = f".arcreel/tasks/{self.task_id}/provider_media/"
-        if any(not item.staged_locator.startswith(expected_prefix) for item in self.media):
-            raise ValueError("staged_locator does not belong to this task")
+        for item in self.media:
+            if item.staged_locator is not None and not item.staged_locator.startswith(expected_prefix):
+                raise ValueError("staged_locator does not belong to this task")
+            if self.schema_version < _SCHEMA_VERSION and (
+                item.staged_locator is None or item.storage is not None or item.content_version_id is not None
+            ):
+                raise ValueError("older checkpoint requires locally staged provider media")
         if self.kind == _CHECKPOINT_KIND:
             if any(item.role not in ("reference_image", "reference_audio") for item in self.media):
                 raise ValueError("reference checkpoint contains storyboard media")
@@ -732,14 +958,16 @@ class _VideoSubmissionCheckpoint:
             "service_tier": self.service_tier,
             "seed": self.seed,
             "visual_basis_digest": self.visual_basis_digest,
-            "media": [item.to_dict() for item in self.media],
+            "media": [
+                item.to_dict(include_remote_identity=self.schema_version >= _SCHEMA_VERSION) for item in self.media
+            ],
             "reference_audio_targets": (
                 list(self.reference_audio_targets) if self.reference_audio_targets is not None else None
             ),
         }
         if self.legacy_narration is not None:
             payload["narration"] = self.legacy_narration
-        if self.schema_version == _SCHEMA_VERSION:
+        if self.schema_version >= _AUDIO_TRACK_SCHEMA_VERSION:
             payload["audio_track"] = self.audio_track.value if self.audio_track is not None else None
         if self.schema_version >= _PROVIDER_ASSET_SCHEMA_VERSION:
             payload["provider_asset_references"] = [ref.to_dict() for ref in self.provider_asset_references]
@@ -926,7 +1154,10 @@ class _VideoSubmissionCheckpoint:
                 else None
             ),
             legacy_narration=raw.get("narration"),
-            media=tuple(StagedProviderMedia.from_dict(item) for item in media),
+            media=tuple(
+                StagedProviderMedia.from_dict(item, include_remote_identity=schema_version >= _SCHEMA_VERSION)
+                for item in media
+            ),
             reference_audio_targets=tuple(targets) if targets is not None else None,
             provider_asset_references=tuple(ProviderAssetReference.from_dict(item) for item in asset_refs),
             request_digest=raw["request_digest"],
@@ -973,7 +1204,10 @@ def checkpoint_version_metadata(checkpoint: VideoSubmissionCheckpoint) -> dict[s
         "execution_service_tier": checkpoint.service_tier,
         "execution_seed": checkpoint.seed,
         "execution_visual_basis_digest": checkpoint.visual_basis_digest,
-        "execution_provider_media": [item.to_dict() for item in checkpoint.media],
+        "execution_provider_media": [
+            item.to_dict(include_remote_identity=checkpoint.schema_version >= _SCHEMA_VERSION)
+            for item in checkpoint.media
+        ],
         "execution_reference_audio_targets": (
             list(checkpoint.reference_audio_targets) if checkpoint.reference_audio_targets is not None else None
         ),
@@ -1071,9 +1305,12 @@ __all__ = [
     "checkpoint_version_metadata",
     "classify_video_resume_state",
     "cleanup_staged_provider_media",
+    "cleanup_staged_provider_media_async",
     "load_task_reference_checkpoint",
     "load_task_video_checkpoint",
     "stage_provider_media",
     "stage_provider_media_for_task",
+    "staged_frozen_images",
+    "staged_media_path",
     "staged_source_paths",
 ]

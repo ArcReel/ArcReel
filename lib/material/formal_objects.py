@@ -75,6 +75,7 @@ NewContentTarget = Literal["local", "object_storage"]
 INGEST_HOLDER_PREFIX = "ingest:"
 TASK_HOLDER_PREFIX = "task:"
 TRIAL_RUN_HOLDER_PREFIX = "trial_run:"
+FREEZE_REF_PREFIX = "freeze:"
 EXTERNAL_FETCH_HOLDER_PREFIXES: tuple[str, ...] = (
     INGEST_HOLDER_PREFIX,
     TASK_HOLDER_PREFIX,
@@ -180,6 +181,7 @@ def _retry_delay(attempts: int) -> timedelta:
 
 _KEY_LOCKS: dict[tuple[int, str], asyncio.Lock] = {}
 _LIVE_ATTEMPTS: set[str] = set()
+_LIVE_FREEZE_REFS: set[tuple[str, str]] = set()
 _CONNECTION_LOCKS: dict[int, asyncio.Lock] = {}
 
 
@@ -663,6 +665,7 @@ async def recover_formal_commits(
     for attempt_id, project_name in attempts.items():
         paths = await asyncio.to_thread(_project_paths_of, project_path_of, project_name) if project_name else []
         await _settle_attempt(session_factory, attempt_id, paths, connection=None)
+    await recover_stale_freeze_references(session_factory)
     return len(attempts)
 
 
@@ -979,6 +982,150 @@ async def remove_reference(
     return await collect_unreferenced_objects([object_id], session_factory)
 
 
+@dataclass(frozen=True, slots=True)
+class AcquiredFreezeRef:
+    """一次任务执行冻结登记的短期正式对象保护引用。"""
+
+    locator: ObjectLocator
+    holder_key: str
+    ref_id: str
+    size_bytes: int
+
+
+async def acquire_freeze_reference(
+    locator: ObjectLocator,
+    holder_key: str,
+    *,
+    session_factory: AsyncSessionFactory | None = None,
+) -> AcquiredFreezeRef | Literal["connection_unavailable", "object_missing"]:
+    """为任务执行冻结登记短期正式对象保护引用（``task:`` 持有方 + ``freeze:`` 前缀）。
+
+    保护引用阻止回收删除对象，但不阻止连接收敛或删除（与 ``ExternalImageLease`` 同属 ``task:`` 持有方）；
+    连接处于收敛态时抛出 :class:`ObjectStorageRelocatingError`。
+    """
+    if not holder_key.startswith(TASK_HOLDER_PREFIX):
+        raise ValueError(f"freeze protection holder must start with {TASK_HOLDER_PREFIX!r}: {holder_key!r}")
+    session_factory = session_factory or _default_session_factory()
+    ref_id = f"{FREEZE_REF_PREFIX}{uuid.uuid4().hex}"
+    live_key = (holder_key, ref_id)
+    _LIVE_FREEZE_REFS.add(live_key)
+    try:
+        async with connection_change_lock(), object_key_lock(locator.key), session_factory() as session:
+            current = await ObjectStorageConnectionRepository(session).get()
+            if current is None or current.id != locator.connection_id or current.bucket != locator.bucket:
+                _LIVE_FREEZE_REFS.discard(live_key)
+                return "connection_unavailable"
+            if current.relocating:
+                _LIVE_FREEZE_REFS.discard(live_key)
+                raise ObjectStorageRelocatingError()
+            row = await _object_row(session, locator.connection_id, locator.bucket, locator.key)
+            if row is None or row.state not in {"stored", "orphaned"} or not same_connection(row, current):
+                _LIVE_FREEZE_REFS.discard(live_key)
+                return "object_missing"
+            row.state = "stored"
+            row.next_attempt_at = None
+            await _ensure_ref(session, row.id, holder_key, ref_id, REF_ACTIVE)
+            size_bytes = int(row.size)
+            await session.commit()
+            return AcquiredFreezeRef(locator=locator, holder_key=holder_key, ref_id=ref_id, size_bytes=size_bytes)
+    except BaseException:
+        _LIVE_FREEZE_REFS.discard(live_key)
+        raise
+
+
+async def release_freeze_reference(
+    ref: AcquiredFreezeRef,
+    *,
+    session_factory: AsyncSessionFactory | None = None,
+) -> int:
+    """释放单条任务执行冻结保护引用，并回收因此失去全部引用的正式对象。"""
+    try:
+        return await run_noninterruptible_async(
+            remove_reference(ref.locator, ref.holder_key, ref.ref_id, session_factory=session_factory)
+        )
+    finally:
+        _LIVE_FREEZE_REFS.discard((ref.holder_key, ref.ref_id))
+
+
+def has_live_freeze_references(holder_key: str) -> bool:
+    """判断本进程是否仍登记了 ``holder_key`` 名下的活动执行冻结保护引用。"""
+    return any(holder == holder_key for holder, _ in _LIVE_FREEZE_REFS)
+
+
+async def release_task_freeze_references(
+    holder_key: str,
+    *,
+    session_factory: AsyncSessionFactory | None = None,
+) -> int:
+    """释放 ``holder_key`` 名下全部执行冻结保护引用（``freeze:`` 前缀），保留已签发的外部取图租约引用。"""
+    if not holder_key.startswith(TASK_HOLDER_PREFIX):
+        raise ValueError(f"freeze protection holder must start with {TASK_HOLDER_PREFIX!r}: {holder_key!r}")
+    session_factory = session_factory or _default_session_factory()
+    released_objects: set[int] = set()
+    released_keys: list[tuple[str, str]] = []
+    async with session_factory() as session:
+        refs = list(
+            (
+                await session.execute(
+                    select(FormalObjectRef).where(
+                        FormalObjectRef.project_name == holder_key,
+                        FormalObjectRef.state == REF_ACTIVE,
+                        FormalObjectRef.content_version_id.startswith(FREEZE_REF_PREFIX),
+                    )
+                )
+            ).scalars()
+        )
+        for ref in refs:
+            released_objects.add(ref.object_id)
+            if ref.content_version_id is not None:
+                released_keys.append((ref.project_name, ref.content_version_id))
+            await session.delete(ref)
+        if refs:
+            await session.commit()
+    for key in released_keys:
+        _LIVE_FREEZE_REFS.discard(key)
+    for key in [entry for entry in _LIVE_FREEZE_REFS if entry[0] == holder_key]:
+        _LIVE_FREEZE_REFS.discard(key)
+    if not released_objects:
+        return 0
+    return await collect_unreferenced_objects(released_objects, session_factory)
+
+
+async def recover_stale_freeze_references(
+    session_factory: AsyncSessionFactory | None = None,
+    *,
+    active: Collection[tuple[str, str]] | None = None,
+) -> int:
+    """回收不属于当前存活进程的遗留执行冻结保护引用（单进程部署，与 ``recover_formal_commits`` 同口径）。"""
+    session_factory = session_factory or _default_session_factory()
+    live = set(_LIVE_FREEZE_REFS if active is None else active)
+    released_objects: set[int] = set()
+    async with session_factory() as session:
+        refs = list(
+            (
+                await session.execute(
+                    select(FormalObjectRef).where(
+                        FormalObjectRef.project_name.startswith(TASK_HOLDER_PREFIX),
+                        FormalObjectRef.state == REF_ACTIVE,
+                        FormalObjectRef.content_version_id.startswith(FREEZE_REF_PREFIX),
+                    )
+                )
+            ).scalars()
+        )
+        changed = False
+        for ref in refs:
+            if ref.content_version_id is not None and (ref.project_name, ref.content_version_id) in live:
+                continue
+            released_objects.add(ref.object_id)
+            await session.delete(ref)
+            changed = True
+        if changed:
+            await session.commit()
+    if not released_objects:
+        return 0
+    return await collect_unreferenced_objects(released_objects, session_factory)
+
+
 async def release_holder(holder: str, session_factory: AsyncSessionFactory | None = None) -> int:
     """引用方 ``holder`` 不复存在（如已删除项目被彻底删除）：撤下它的全部引用并回收失去全部引用的对象；返回删除的数量。
 
@@ -1031,6 +1178,7 @@ async def retain_formal_objects(
     for holder in expired:
         if not await asyncio.to_thread((Path(deleted_projects_dir) / holder).exists):
             deleted += await release_holder(holder, session_factory)
+    deleted += await recover_stale_freeze_references(session_factory)
     return deleted
 
 
@@ -1173,6 +1321,7 @@ def formal_commit_on(
 __all__ = [
     "EXTERNAL_FETCH_HOLDER_PREFIXES",
     "FORMAL_PREFIX",
+    "FREEZE_REF_PREFIX",
     "INGEST_HOLDER_PREFIX",
     "MATERIAL_STORAGE_TARGET_SETTING",
     "REF_ACTIVE",
@@ -1180,12 +1329,14 @@ __all__ = [
     "REF_TRASHED",
     "TASK_HOLDER_PREFIX",
     "TRIAL_RUN_HOLDER_PREFIX",
+    "AcquiredFreezeRef",
     "NewContentTarget",
     "ObjectContentStorage",
     "ObjectStorageRelocatingError",
     "ObjectStorageRequiredError",
     "ProjectRetiringError",
     "RemoteSaveFailedError",
+    "acquire_freeze_reference",
     "add_reference",
     "collect_unreferenced_objects",
     "connection_change_lock",
@@ -1193,6 +1344,7 @@ __all__ = [
     "formal_commit_on",
     "formal_object_key",
     "formal_object_sizes",
+    "has_live_freeze_references",
     "holding_object_count",
     "in_flight_upload_count",
     "is_external_fetch_holder",
@@ -1204,7 +1356,10 @@ __all__ = [
     "reconcile_and_collect",
     "reconcile_project_references",
     "recover_formal_commits",
+    "recover_stale_freeze_references",
+    "release_freeze_reference",
     "release_holder",
+    "release_task_freeze_references",
     "remove_reference",
     "retain_formal_objects",
     "retiring_project_references",

@@ -302,6 +302,15 @@ def test_cleanup_does_not_traverse_a_symlinked_task_ancestor(tmp_path: Path) -> 
     assert paid_version.read_bytes() == b"paid-history"
 
 
+def _strip_v7_media_fields(raw: dict[str, object]) -> None:
+    media = raw["media"]
+    assert isinstance(media, list)
+    for item in media:
+        assert isinstance(item, dict)
+        item.pop("content_version_id", None)
+        item.pop("storage", None)
+
+
 def test_checkpoint_round_trip_is_versioned_strict_and_self_authenticating(tmp_path: Path) -> None:
     checkpoint = _checkpoint(tmp_path / "demo")
     artifact_visual_basis = checkpoint.artifact_visual_basis
@@ -313,7 +322,7 @@ def test_checkpoint_round_trip_is_versioned_strict_and_self_authenticating(tmp_p
     assert restored.prompt_sha256 == "0a90e70b38c8a4b4675f11f2fca1da4324d41f12b15c9b6151581d41753c34b7"
     assert len(restored.request_digest) == 64
     assert restored.media[0].source_locator == "characters/Alice.png"
-    assert restored.schema_version == 6
+    assert restored.schema_version == 7
     assert restored.provider_asset_references == ()
     assert restored.legacy_narration is None
     assert "narration" not in json.loads(checkpoint.to_json())
@@ -429,6 +438,7 @@ def test_legacy_checkpoint_remains_resumable_without_inventing_artifact_basis(tm
     raw.pop("artifact_currency")
     raw.pop("provider_asset_references")
     raw.pop("audio_track")
+    _strip_v7_media_fields(raw)
     raw["narration"] = _LEGACY_NARRATION
     _redigest(raw)
 
@@ -447,6 +457,7 @@ def test_visual_only_checkpoint_remains_resumable_but_cannot_claim_complete_vide
     raw.pop("artifact_currency")
     raw.pop("provider_asset_references")
     raw.pop("audio_track")
+    _strip_v7_media_fields(raw)
     raw["artifact_visual_basis"] = {
         "kind": artifact_visual_basis["kind"],
         "kind_version": artifact_visual_basis["kind_version"],
@@ -472,6 +483,7 @@ def test_narration_recording_checkpoint_stays_resumable_with_complete_currency(t
     raw["narration"] = _LEGACY_NARRATION
     raw.pop("provider_asset_references")
     raw.pop("audio_track")
+    _strip_v7_media_fields(raw)
     _redigest(raw)
 
     restored = ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
@@ -670,6 +682,7 @@ def test_v4_checkpoint_without_provider_asset_references_stays_resumable(tmp_pat
     raw["schema_version"] = 4
     raw.pop("provider_asset_references")
     raw.pop("audio_track")
+    _strip_v7_media_fields(raw)
     _redigest(raw)
 
     restored = ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
@@ -756,7 +769,69 @@ def test_v5_checkpoint_retains_original_digest_without_audio_track(tmp_path):
     raw = json.loads(_checkpoint(tmp_path / "demo").to_json())
     raw["schema_version"] = 5
     raw.pop("audio_track")
+    _strip_v7_media_fields(raw)
     _redigest(raw)
     restored = ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
     assert restored.audio_track is None
     assert json.loads(restored.to_json()) == raw
+
+
+def test_v6_checkpoint_without_remote_media_identity_stays_resumable(tmp_path: Path) -> None:
+    """升级前落库的 v6 检查点（10 字段媒体项）照常反序列化并按原摘要校验通过。"""
+    raw = json.loads(_checkpoint(tmp_path / "demo").to_json())
+    raw["schema_version"] = 6
+    _strip_v7_media_fields(raw)
+    _redigest(raw)
+
+    restored = ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
+    assert restored.schema_version == 6
+    assert restored.media[0].content_version_id is None
+    assert restored.media[0].storage is None
+    assert json.loads(restored.to_json()) == raw
+
+
+def test_v7_checkpoint_round_trips_remote_media_descriptor_and_authenticates_locator(tmp_path: Path) -> None:
+    """v7 检查点可记录远端正式对象描述符（无 staged_locator），且对象定位参与请求摘要校验。"""
+    from lib.material.storage import ObjectLocator
+    from lib.script.reference_video.execution_checkpoint import StagedProviderMedia
+
+    base = _checkpoint(tmp_path / "demo")
+    locator = ObjectLocator(
+        connection_id=1,
+        bucket="media-bucket",
+        key=f"formal/sha256/{base.media[0].sha256}.png",
+    )
+    remote_image = StagedProviderMedia(
+        index=0,
+        role="reference_image",
+        logical_type="character",
+        logical_name="Alice",
+        kind="sheet",
+        source_locator="characters/Alice.png",
+        staged_locator=None,
+        sha256=base.media[0].sha256,
+        size_bytes=base.media[0].size_bytes,
+        content_version_id="cv-alice-remote-1",
+        storage=locator,
+    )
+    checkpoint = ReferenceSubmissionCheckpoint.create(
+        **{
+            **{name: getattr(base, name) for name in _CREATE_FIELDS if name != "media"},
+            "generation_type": base.generation_type,
+            "artifact_currency": base.artifact_currency,
+            "media": (remote_image, base.media[1]),
+        }
+    )
+
+    restored = ReferenceSubmissionCheckpoint.from_json(checkpoint.to_json())
+    assert restored == checkpoint
+    assert restored.media[0].staged_locator is None
+    assert restored.media[0].content_version_id == "cv-alice-remote-1"
+    assert restored.media[0].storage == locator
+
+    tampered = json.loads(checkpoint.to_json())
+    tampered["media"][0]["storage"]["key"] = (
+        "formal/sha256/0000000000000000000000000000000000000000000000000000000000000000.png"
+    )
+    with pytest.raises(ValueError, match="request_digest"):
+        ReferenceSubmissionCheckpoint.from_json(json.dumps(tampered))

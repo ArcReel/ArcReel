@@ -34,8 +34,8 @@ from lib.artifacts.visual_artifact_provenance import (
 )
 from lib.db.base import DEFAULT_USER_ID
 from lib.infra.api_errors import NotFoundError
-from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
-from lib.material.work_files import local_work_files
+from lib.infra.async_thread import run_sync_transaction
+from lib.material.frozen_images import freeze_protection_scope
 from lib.project.asset_derivatives import (
     DERIVATIVE_ASSET_TYPE,
     DERIVATIVE_TASK_TYPE,
@@ -374,55 +374,80 @@ async def execute_image_edit_task(
 
     async def _prepare_frozen():
         prepared_project, prepared_path, source = await run_sync_transaction(_prepare)
-        async with local_work_files(prepared_path, [source.artifact_path]):
-            return await run_sync_transaction(_freeze, prepared_project, prepared_path, source)
+        return await run_sync_transaction(_freeze, prepared_project, prepared_path, source)
 
-    try:
-        (
-            project,
-            project_path,
-            current_image,
-            resource_key,
-            aspect_ratio,
-            frozen_references,
-            edit_basis,
-            selected_source,
-        ) = await _prepare_frozen()
-    except BaseException:
-        for frozen in frozen_snapshots:
-            await run_noninterruptible_sync(frozen.cleanup)
-        raise
-    formal_claims = selected_source.formal_claims
+    async with freeze_protection_scope(holder_id=task_id):
+        try:
+            (
+                project,
+                project_path,
+                current_image,
+                resource_key,
+                aspect_ratio,
+                frozen_references,
+                edit_basis,
+                selected_source,
+            ) = await _prepare_frozen()
+        except BaseException:
+            for frozen in frozen_snapshots:
+                await frozen.acleanup()
+            raise
+        formal_claims = selected_source.formal_claims
 
-    canonical_rel = resource_relative_path(version_resource_type, resource_key)
+        canonical_rel = resource_relative_path(version_resource_type, resource_key)
 
-    async def _pre_submit(generator: Any) -> None:
-        await asyncio.to_thread(assert_artifact_input_claims_usable, project_path, project, formal_claims)
-        await run_sync_transaction(
-            generator.versions.ensure_current_tracked,
-            version_resource_type,
-            resource_key,
-            current_image,
-            "",
-        )
-        await asyncio.to_thread(assert_artifact_input_claims_usable, project_path, project, formal_claims)
+        async def _pre_submit(generator: Any) -> None:
+            await asyncio.to_thread(assert_artifact_input_claims_usable, project_path, project, formal_claims)
+            await run_sync_transaction(
+                generator.versions.ensure_current_tracked,
+                version_resource_type,
+                resource_key,
+                current_image,
+                "",
+            )
+            await asyncio.to_thread(assert_artifact_input_claims_usable, project_path, project, formal_claims)
 
-    async def _before_submit() -> None:
-        await asyncio.to_thread(
-            _assert_selected_image_edit_source_usable,
-            project_name=project_name,
-            project_path=project_path,
-            resource_type=resource_type,
-            requested_resource_id=resource_id,
-            script_file=str(script_file) if script_file is not None else None,
-            selected=selected_source,
-        )
-
-    def _build_commit(generator: Any, outcome_box: list[FormalImageCommitOutcome]) -> StagedImageCommit:
-        if resource_type == DERIVATIVE_TASK_TYPE:
-            return derivative_sheet_commit_callback(
+        async def _before_submit() -> None:
+            await asyncio.to_thread(
+                _assert_selected_image_edit_source_usable,
                 project_name=project_name,
-                target=_derivative_target(resource_key),
+                project_path=project_path,
+                resource_type=resource_type,
+                requested_resource_id=resource_id,
+                script_file=str(script_file) if script_file is not None else None,
+                selected=selected_source,
+            )
+
+        def _build_commit(generator: Any, outcome_box: list[FormalImageCommitOutcome]) -> StagedImageCommit:
+            if resource_type == DERIVATIVE_TASK_TYPE:
+                return derivative_sheet_commit_callback(
+                    project_name=project_name,
+                    target=_derivative_target(resource_key),
+                    prompt=instruction,
+                    versions=generator.versions,
+                    task_id=task_id,
+                    basis=edit_basis,
+                    outcome_box=outcome_box,
+                    project_manager=get_project_manager(),
+                )
+            if resource_type == "storyboard":
+                return storyboard_formal_image_callback(
+                    project_name=project_name,
+                    script_file=str(script_file),
+                    resource_id=resource_key,
+                    artifact_path=canonical_rel,
+                    prompt=instruction,
+                    versions=generator.versions,
+                    task_id=task_id,
+                    basis=edit_basis,
+                    outcome_box=outcome_box,
+                    project_manager=get_project_manager(),
+                )
+            return asset_sheet_formal_image_callback(
+                asset_type=resource_type,
+                project_name=project_name,
+                resource_id=resource_key,
+                sheet_path=canonical_rel,
                 prompt=instruction,
                 versions=generator.versions,
                 task_id=task_id,
@@ -430,49 +455,24 @@ async def execute_image_edit_task(
                 outcome_box=outcome_box,
                 project_manager=get_project_manager(),
             )
-        if resource_type == "storyboard":
-            return storyboard_formal_image_callback(
-                project_name=project_name,
-                script_file=str(script_file),
+
+        return await run_formal_image_task(
+            project_name=project_name,
+            payload=payload,
+            project=project,
+            user_id=user_id,
+            task_id=task_id,
+            frozen_references=frozen_references,
+            claimed_provider_id=claimed_provider_id,
+            plan=FormalImagePlan(
+                resource_type=version_resource_type,
                 resource_id=resource_key,
                 artifact_path=canonical_rel,
                 prompt=instruction,
-                versions=generator.versions,
-                task_id=task_id,
-                basis=edit_basis,
-                outcome_box=outcome_box,
-                project_manager=get_project_manager(),
-            )
-        return asset_sheet_formal_image_callback(
-            asset_type=resource_type,
-            project_name=project_name,
-            resource_id=resource_key,
-            sheet_path=canonical_rel,
-            prompt=instruction,
-            versions=generator.versions,
-            task_id=task_id,
-            basis=edit_basis,
-            outcome_box=outcome_box,
-            project_manager=get_project_manager(),
+                aspect_ratio=aspect_ratio,
+                build_commit_callback=_build_commit,
+                pre_submit=_pre_submit,
+                before_submit=_before_submit,
+                version_metadata={"source": IMAGE_EDIT_VERSION_SOURCE},
+            ),
         )
-
-    return await run_formal_image_task(
-        project_name=project_name,
-        payload=payload,
-        project=project,
-        user_id=user_id,
-        task_id=task_id,
-        frozen_references=frozen_references,
-        claimed_provider_id=claimed_provider_id,
-        plan=FormalImagePlan(
-            resource_type=version_resource_type,
-            resource_id=resource_key,
-            artifact_path=canonical_rel,
-            prompt=instruction,
-            aspect_ratio=aspect_ratio,
-            build_commit_callback=_build_commit,
-            pre_submit=_pre_submit,
-            before_submit=_before_submit,
-            version_metadata={"source": IMAGE_EDIT_VERSION_SOURCE},
-        ),
-    )

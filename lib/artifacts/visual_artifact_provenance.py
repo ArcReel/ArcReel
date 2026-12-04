@@ -398,6 +398,8 @@ def build_storyboard_video_artifact_visual_basis(
     storyboard_image: Path | None,
     end_frame_image: Path | None,
     aspect_ratio: str,
+    storyboard_image_digest: str | None = None,
+    end_frame_image_digest: str | None = None,
     absent: Sequence[InputGap] = (),
 ) -> ArtifactBasis:
     """Describe the visual component of one storyboard-driven video.
@@ -435,9 +437,27 @@ def build_storyboard_video_artifact_visual_basis(
         raise ValueError("a storyboard video basis without its storyboard image must record the gap")
     frame_evidence: list[dict[str, object]] = []
     if storyboard_image is not None:
-        frame_evidence.append({"role": "storyboard", "sha256": visual_file_digest(storyboard_image)})
+        frame_evidence.append(
+            {
+                "role": "storyboard",
+                "sha256": (
+                    _require_sha256("storyboard_image_digest", storyboard_image_digest)
+                    if storyboard_image_digest is not None
+                    else visual_file_digest(storyboard_image)
+                ),
+            }
+        )
     if end_frame_image is not None:
-        frame_evidence.append({"role": "end_frame", "sha256": visual_file_digest(end_frame_image)})
+        frame_evidence.append(
+            {
+                "role": "end_frame",
+                "sha256": (
+                    _require_sha256("end_frame_image_digest", end_frame_image_digest)
+                    if end_frame_image_digest is not None
+                    else visual_file_digest(end_frame_image)
+                ),
+            }
+        )
     inputs: dict[str, object] = {
         "resource_id": _require_non_empty("resource_id", resource_id),
         "visual_prompt": projected_prompt,
@@ -459,6 +479,7 @@ def build_reference_video_artifact_visual_basis(
     style: str | None,
     aspect_ratio: str,
     style_description: str = "",
+    reference_digests: Sequence[str | None] | None = None,
     absent: Sequence[InputGap] = (),
 ) -> ArtifactBasis:
     """Describe one canonical ``video_unit`` and the images actually sent for it.
@@ -476,6 +497,7 @@ def build_reference_video_artifact_visual_basis(
     if not isinstance(raw_text, str):
         raise ValueError("unit.text must be a string")
     visual_lines = _reference_visual_lines(raw_text)
+    digests: Sequence[str | None] = reference_digests if reference_digests is not None else [None] * len(request_assets)
     references = [
         VisualReference(
             path=asset.path,
@@ -483,8 +505,9 @@ def build_reference_video_artifact_visual_basis(
             logical_type=asset.reference.type,
             logical_id=asset.reference.name,
             kind=asset.kind,
+            content_digest=digest,
         )
-        for asset in request_assets
+        for asset, digest in zip(request_assets, digests, strict=True)
     ]
     inputs: dict[str, object] = {
         "unit_id": unit_id,
