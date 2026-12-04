@@ -74,7 +74,7 @@ from server.media_tools.context import (
     tool_error,
     tool_problem,
 )
-from server.services.grid.grid_error import sanitize_grid_error_message
+from server.services.grid.grid_error import present_grid_for_agent, sanitize_grid_error_message
 from server.services.grid.grid_split import GridImageNotReadyError, apply_grid_split
 from server.services.grid.grid_submission import (
     GRID_IN_FLIGHT_STATUSES,
@@ -445,7 +445,7 @@ def _collect_results(
                 builder,
                 report_ids,
                 problem=problem_from_task_failure(
-                    result.error,
+                    sanitize_grid_error_message(result.error),
                     cancelled=result.status == "cancelled",
                     interrupted=result.status == "interrupted",
                 ),
@@ -691,11 +691,7 @@ async def list_grids(
                 continue
             if target_script is not None and rec.script_file.removeprefix("scripts/") != target_script:
                 continue
-            item = rec.to_dict()
-            raw_error = item.get("error_message")
-            if isinstance(raw_error, str) and raw_error:
-                item["error_message"] = sanitize_grid_error_message(raw_error)
-            grids.append(item)
+            grids.append(present_grid_for_agent(rec))
         return ToolOutcome(value=ListGridsResult(grids=grids, total=len(grids)))
     except FileNotFoundError as exc:
         return tool_problem(f"项目未找到: {exc}", code="project_not_found")
@@ -761,7 +757,9 @@ def _collect_regenerate_result(
             else:
                 task_state = GenerationTaskState.FAILED
             problem = problem_from_task_failure(
-                failure.error, cancelled=failure.status == "cancelled", interrupted=failure.status == "interrupted"
+                sanitize_grid_error_message(failure.error),
+                cancelled=failure.status == "cancelled",
+                interrupted=failure.status == "interrupted",
             )
         checkpoint = provider_checkpoint_from_task(failure.task or {})
         for scene_id in grid.scene_ids:

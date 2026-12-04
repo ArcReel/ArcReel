@@ -926,16 +926,17 @@ def test_get_grid_success(monkeypatch, tmp_path):
         assert resp.json()["id"] == grid.id
 
 
-def test_list_and_get_grid_sanitize_persisted_traceback_error_message(monkeypatch, tmp_path):
-    import traceback
+@pytest.fixture
+def grid_manager(tmp_path, monkeypatch):
+    pm = ProjectManager(tmp_path / "projects")
+    project_path = pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo")
+    use_project_manager(monkeypatch, pm)
+    return GridManager(project_path)
 
-    secret = "sk-router-secret-123456789"
-    host_path = "/Users/alice/secret-host/grids_worker.py"
-    try:
-        raise RuntimeError(f"upstream failed at {host_path} with api_key={secret}")
-    except RuntimeError:
-        raw_traceback = traceback.format_exc()
 
+@pytest.fixture
+def failed_grid():
     grid = GridGeneration.create(
         episode=1,
         script_file="episode_1.json",
@@ -948,10 +949,24 @@ def test_list_and_get_grid_sanitize_persisted_traceback_error_message(monkeypatc
         video_aspect_ratio="9:16",
     )
     grid.status = "failed"
-    grid.error_message = raw_traceback
-    GridManager(tmp_path).save(grid)
+    return grid
 
-    client = _client(monkeypatch, get_project_manager=lambda: _FakePMPath(tmp_path))
+
+def test_list_and_get_grid_sanitize_persisted_traceback_error_message(monkeypatch, grid_manager, failed_grid):
+    import traceback
+
+    secret = "sk-router-secret-123456789"
+    host_path = "/Users/alice/secret-host/grids_worker.py"
+    try:
+        raise RuntimeError(f"upstream failed at {host_path} with api_key={secret}")
+    except RuntimeError:
+        raw_traceback = traceback.format_exc()
+
+    grid = failed_grid
+    grid.error_message = raw_traceback
+    grid_manager.save(grid)
+
+    client = _client(monkeypatch)
     with client:
         listed = client.get("/api/v1/projects/demo/grids")
         detail = client.get(f"/api/v1/projects/demo/grids/{grid.id}")
@@ -969,6 +984,42 @@ def test_list_and_get_grid_sanitize_persisted_traceback_error_message(monkeypatc
         assert secret not in error_message
         assert "upstream failed" in error_message
         assert "••••" in error_message
+
+
+@pytest.mark.parametrize("locale", ["zh", "en"])
+@pytest.mark.parametrize("error_kind", ["traceback", "generation_problem", "structured_failure"])
+def test_grid_reads_localize_failures(monkeypatch, grid_manager, failed_grid, locale, error_kind):
+    from lib.generation.generation_result import GenerationAction, GenerationProblem, encode_generation_problem
+    from lib.generation.task_failure import encode_failure
+    from lib.i18n.display_names import DisplayNames
+    from server.i18n import get_display_names
+
+    code = "image_capability_missing_i2i"
+    params = {"provider": "custom-42", "model": "model-1"}
+    if error_kind == "traceback":
+        failed_grid.error_message = '  File "/private/worker.py", line 10, in run'
+        expected = i18n_message("internal_server_error", locale=locale)
+    else:
+        if error_kind == "generation_problem":
+            failed_grid.error_message = encode_generation_problem(
+                GenerationProblem(code=code, detail="worker detail", action=GenerationAction.RETRY, params=params)
+            )
+        else:
+            failed_grid.error_message = encode_failure(code, **params)
+        expected = i18n_message(code, locale=locale, provider="Studio", model="Canvas")
+
+    grid_manager.save(failed_grid)
+    with _client(monkeypatch) as client:
+        assert isinstance(client.app, FastAPI)
+        client.app.dependency_overrides[get_display_names] = lambda: DisplayNames(
+            {"custom-42": "Studio"}, {("custom-42", "model-1"): "Canvas"}, "deleted provider"
+        )
+        headers = {"Accept-Language": locale}
+        listed = client.get("/api/v1/projects/demo/grids", headers=headers)
+        detail = client.get(f"/api/v1/projects/demo/grids/{failed_grid.id}", headers=headers)
+
+    assert listed.status_code == detail.status_code == 200
+    assert listed.json()[0]["error_message"] == detail.json()["error_message"] == expected
 
 
 @pytest.mark.parametrize(

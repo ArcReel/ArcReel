@@ -324,9 +324,9 @@ async def test_upload_source_settles_write_before_propagating_cancellation(tmp_p
     finally:
         release.set()
         task_results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=10)
-        assert await asyncio.to_thread(finished.wait, 10)
 
     assert isinstance(task_results[0], asyncio.CancelledError)
+    assert finished.is_set()
     assert (projects.get_project_path("demo") / "source" / "novel.txt").read_text() == "hello"
 
 

@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -17,6 +18,7 @@ from server.services.project.episode_item_refs import with_episode_item_refs
 from tests.fakes import use_project_manager
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 def test_missing_draft_and_task_failure_use_ledger_title_without_changing_ids(tmp_path, monkeypatch) -> None:
     projects = ProjectManager(tmp_path / "projects")
     projects.create_project("demo")
