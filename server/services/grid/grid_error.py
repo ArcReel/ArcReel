@@ -10,12 +10,20 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
-from lib.generation.generation_result import decode_generation_problem
-from lib.generation.task_failure import encode_failure, parse_failure
+from lib.generation.generation_result import (
+    decode_generation_problem,
+    encode_generation_problem,
+    problem_from_task_failure,
+)
+from lib.generation.task_failure import encode_failure, parse_failure, render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
+from lib.i18n import render_message
+from lib.i18n.display_names import DisplayNames
 from lib.infra.logging_utils import redact_diagnostic_text, sanitize_diagnostic_payload
+from lib.script.grid.models import GridGeneration
 
 _TRACEBACK_HEADER_RE = re.compile(
     r"(?m)^[^\S\r\n]*(?:[+|]\s*)?(?:Exception Group )?Traceback \(most recent call last\):\s*$"
@@ -25,9 +33,17 @@ _CHAIN_SEPARATOR_RE = re.compile(
     r"(?m)^(?:The above exception was the direct cause of the following exception:"
     r"|During handling of the above exception, another exception occurred:)\s*$"
 )
+_QUOTED_PATH_RE = re.compile(
+    r"""(?P<quote>["'])(?:file://|[A-Za-z]:[\\/]|\\\\[^\\/\r\n]+\\|/(?:(?!(?P=quote))[^/\r\n])+/)(?:(?!(?P=quote))[^\r\n])*(?P=quote)""",
+    re.IGNORECASE,
+)
+_FILE_OR_UNC_PATH_RE = re.compile(
+    r"""(?:\bfile://(?:[A-Za-z]:)?|\\\\[^\\/\s'"<>|,;)}\]]+\\)[^\s'"<>|,;)}\]]+""",
+    re.IGNORECASE,
+)
 _WINDOWS_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:(?:\\|/)[^\s'\"<>|,:;)}\]]+")
 _POSIX_ABS_PATH_RE = re.compile(r"(?<![A-Za-z0-9._:/-])/(?:[^\s/'\"<>|,:;)}\]]+/)+[^\s/'\"<>|,:;)}\]]*")
-_FALLBACK_SUMMARY = "task failed"
+_FALLBACK_SUMMARY = encode_failure("internal_server_error")
 
 
 def _strip_python_traceback(text: str) -> str:
@@ -53,7 +69,9 @@ def _strip_python_traceback(text: str) -> str:
 
 
 def _redact_host_paths(text: str) -> str:
-    cleaned = _WINDOWS_PATH_RE.sub("<path>", text)
+    cleaned = _QUOTED_PATH_RE.sub(r"\g<quote><path>\g<quote>", text)
+    cleaned = _FILE_OR_UNC_PATH_RE.sub("<path>", cleaned)
+    cleaned = _WINDOWS_PATH_RE.sub("<path>", cleaned)
     return _POSIX_ABS_PATH_RE.sub("<path>", cleaned)
 
 
@@ -71,7 +89,9 @@ def sanitize_grid_error_message(raw_error: str | None) -> str | None:
     if not raw_error:
         return raw_error
     if (problem := decode_generation_problem(raw_error)) is not None:
-        return _sanitize_diagnostic_fragment(problem.detail) or _FALLBACK_SUMMARY
+        detail = _sanitize_diagnostic_fragment(problem.detail) or problem.code
+        params = sanitize_diagnostic_payload(problem.params, redact_text=_sanitize_diagnostic_fragment)
+        return encode_generation_problem(problem.model_copy(update={"detail": detail, "params": params}))
     if (parsed := parse_failure(raw_error)) is not None:
         code, params = parsed
         sanitized_params: dict[str, Any] = sanitize_diagnostic_payload(
@@ -85,3 +105,24 @@ def encode_grid_task_failure(exc: Exception) -> str:
     """将宫格任务执行异常编码为不含堆栈、宿主机路径与凭据的持久化失败原因。"""
     encoded = encode_task_failure_message(exc)
     return sanitize_grid_error_message(encoded) or _FALLBACK_SUMMARY
+
+
+def present_grid_for_agent(grid: GridGeneration) -> dict[str, Any]:
+    item = grid.to_dict()
+    raw_error = item.get("error_message")
+    if isinstance(raw_error, str) and raw_error:
+        item["error_message"] = problem_from_task_failure(sanitize_grid_error_message(raw_error)).detail
+    return item
+
+
+def present_grid_for_rest(grid: GridGeneration, translate: Callable[..., str], names: DisplayNames) -> dict[str, Any]:
+    item = grid.to_dict()
+    raw_error = item.get("error_message")
+    if isinstance(raw_error, str) and raw_error:
+        sanitized = sanitize_grid_error_message(raw_error)
+        if problem := decode_generation_problem(sanitized):
+            translated = render_message(problem.code, problem.params, translate, names)
+            item["error_message"] = problem.detail if translated == problem.code else translated
+        else:
+            item["error_message"] = render_failure(sanitized, translate, names)
+    return item

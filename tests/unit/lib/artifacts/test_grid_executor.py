@@ -980,6 +980,7 @@ class TestExecuteGridTask:
                 )
 
     async def test_execute_grid_task_persists_sanitized_error_without_traceback(self, project_with_script, grid_json):
+        from lib.project.project_manager import ProjectManager
         from server.services.tasks.generation_tasks import execute_grid_task
 
         secret = "sk-grid-exec-secret-987654321"
@@ -990,27 +991,22 @@ class TestExecuteGridTask:
         )
 
         with (
-            patch("server.services.tasks.generation_tasks.get_project_manager") as mock_pm_fn,
+            patch(
+                "server.services.tasks.generation_tasks.get_project_manager",
+                return_value=ProjectManager(project_with_script.parent.parent),
+            ),
             patch(
                 "server.services.tasks.generation_tasks.resolve_generation_context",
                 new=_image_ctx(mock_generator),
             ),
+            pytest.raises(RuntimeError, match="upstream rejected"),
         ):
-            mock_pm_fn.return_value.get_project_path.return_value = project_with_script
-            mock_pm_fn.return_value.load_project.return_value = json.loads(
-                (project_with_script / "project.json").read_text(encoding="utf-8")
+            await execute_grid_task(
+                "test-project",
+                grid_json.id,
+                {"prompt": "test grid prompt", "script_file": "episode_1.json"},
+                user_id="test-user",
             )
-            mock_pm_fn.return_value.load_script.return_value = json.loads(
-                (project_with_script / "scripts" / "episode_1.json").read_text(encoding="utf-8")
-            )
-
-            with pytest.raises(RuntimeError, match="upstream rejected"):
-                await execute_grid_task(
-                    "test-project",
-                    grid_json.id,
-                    {"prompt": "test grid prompt", "script_file": "episode_1.json"},
-                    user_id="test-user",
-                )
 
         record = json.loads((project_with_script / "grids" / f"{grid_json.id}.json").read_text(encoding="utf-8"))
         assert record["status"] == "failed"

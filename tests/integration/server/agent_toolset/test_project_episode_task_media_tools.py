@@ -732,10 +732,9 @@ async def test_list_grids_strips_persisted_traceback_host_paths_and_credentials(
             f"https://user:{url_password}@api.example.com/v1?api_key={query_secret}"
         )
 
-    try:
+    with pytest.raises(RuntimeError) as exc_info:
         _failing_helper()
-    except RuntimeError:
-        raw_traceback = traceback.format_exc()
+    raw_traceback = "".join(traceback.format_exception(exc_info.value))
 
     assert "Traceback (most recent call last):" in raw_traceback
     assert __file__ in raw_traceback
@@ -798,3 +797,44 @@ async def test_list_grids_preserves_structured_failure_code_and_redacts_params(
     assert secret not in error_message
     assert "/opt/arcreel/secret.py" not in error_message
     assert "••••" in error_message
+
+
+async def test_failed_regeneration_sanitizes_worker_error_and_summary(media_grid):
+    from unittest.mock import AsyncMock
+
+    from lib.generation.generation_queue_client import BatchTaskResult
+
+    services, _, grid = media_grid
+    failure = BatchTaskResult(
+        grid.id, "queued-task", "failed", error="upstream failed api_key=sk-worker-secret-12345 at /srv/private/grid.py"
+    )
+    result = await invoke_declaration(
+        REGENERATE_GRID,
+        {"grid_id": grid.id},
+        _scope(services.projects, "media-p"),
+        CallerContext(user_id=DEFAULT_USER_ID, source="embedded", batch_waiter=AsyncMock(return_value=([], [failure]))),
+        services,
+    )
+    assert isinstance(result.value, dict)
+    [item] = result.value["generation_result"].items
+    assert item.problem.detail == "upstream failed api_key=•••• at <path>"
+    summary = result.value["summary"]
+    assert item.problem.detail in summary
+    assert "sk-worker-secret-12345" not in summary
+    assert "/srv/private/grid.py" not in summary
+
+
+async def test_list_grids_returns_generation_problem_detail(media_grid):
+    from lib.generation.generation_result import GenerationAction, GenerationProblem, encode_generation_problem
+
+    services, gm, grid = media_grid
+    grid.status = "failed"
+    grid.error_message = encode_generation_problem(
+        GenerationProblem(code="provider_error", detail="failed at /srv/private/grid.py", action=GenerationAction.RETRY)
+    )
+    gm.save(grid)
+    listed = await invoke_declaration(
+        LIST_GRIDS, {"grid_id": grid.id}, _scope(services.projects, "media-p"), _caller(), services
+    )
+    assert listed.value is not None
+    assert listed.value.grids[0]["error_message"] == "failed at <path>"
