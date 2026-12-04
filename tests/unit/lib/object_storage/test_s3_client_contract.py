@@ -263,3 +263,34 @@ async def test_network_and_config_error_classification(transport: _CapturedTrans
     with pytest.raises(ObjectStorageError) as bad_endpoint:
         normalize_endpoint_url("ftp://bad.example.com")
     assert bad_endpoint.value.kind == "invalid_config"
+
+
+async def test_storage_io_propagates_caller_context_to_sdk(transport, monkeypatch):
+    from contextvars import ContextVar
+
+    from lib.object_storage.client import create_sdk_client
+    from tests.fakes import use_object_storage_sdk
+
+    expected_bucket = ContextVar[str]("expected_bucket")
+
+    def sdk_for_request(config):
+        assert config.bucket == expected_bucket.get()
+        return create_sdk_client(config)
+
+    use_object_storage_sdk(monkeypatch, sdk_for_request)
+    config = ObjectStorageConfig(
+        kind="s3",
+        region="us-east-1",
+        endpoint="https://s3.example",
+        bucket="context-bucket",
+        access_key_id=AK,
+        secret_access_key=SK,
+    )
+    token = expected_bucket.set(config.bucket)
+    try:
+        await ObjectStorageClient(config).put_bytes("image.png", b"image bytes")
+        assert await ObjectStorageClient(config).get_bytes("image.png") == b"image bytes"
+        url = await ObjectStorageClient(config).presign_get("image.png", expires_seconds=60)
+        assert "X-Amz-Signature" in parse_qs(urlsplit(url).query)
+    finally:
+        expected_bucket.reset(token)

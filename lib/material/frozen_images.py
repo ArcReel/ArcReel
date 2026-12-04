@@ -41,6 +41,8 @@ from lib.material.work_files import (
     MaterialFetchFailedError,
     fetch_object_content,
     find_remote_work_file,
+    hold_work_file,
+    hold_work_file_leases,
 )
 from lib.object_storage.client import IMAGE_CONTENT_TYPES
 
@@ -78,6 +80,14 @@ def normalized_image_extension(recorded_ext: str | None, source: Path) -> str:
         if normalized in IMAGE_CONTENT_TYPES:
             return normalized
     return ".png"
+
+
+@contextmanager
+def warn_on_freeze_release_error(ref: AcquiredFreezeRef) -> Generator[None]:
+    try:
+        yield
+    except Exception:
+        logger.warning("释放冻结正式对象保护引用失败 holder=%s ref=%s", ref.holder_key, ref.ref_id, exc_info=True)
 
 
 class FreezeProtectionSession:
@@ -121,29 +131,24 @@ class FreezeProtectionSession:
             if ref not in self._acquired:
                 return
             self._acquired.remove(ref)
-        self.bridge.run(release_freeze_reference(ref, session_factory=self.session_factory))
+        with warn_on_freeze_release_error(ref):
+            self.bridge.run(release_freeze_reference(ref, session_factory=self.session_factory))
 
     async def release_ref(self, ref: AcquiredFreezeRef) -> None:
         with self._lock:
             if ref not in self._acquired:
                 return
             self._acquired.remove(ref)
-        await release_freeze_reference(ref, session_factory=self.session_factory)
+        with warn_on_freeze_release_error(ref):
+            await release_freeze_reference(ref, session_factory=self.session_factory)
 
     async def release_all(self) -> None:
         with self._lock:
             remaining = list(self._acquired)
             self._acquired.clear()
         for ref in remaining:
-            try:
+            with warn_on_freeze_release_error(ref):
                 await release_freeze_reference(ref, session_factory=self.session_factory)
-            except Exception:
-                logger.warning(
-                    "释放冻结正式对象保护引用失败 holder=%s ref=%s",
-                    ref.holder_key,
-                    ref.ref_id,
-                    exc_info=True,
-                )
 
 
 _ACTIVE_FREEZE_SESSION: ContextVar[FreezeProtectionSession | None] = ContextVar(
@@ -241,35 +246,65 @@ class InitialImageObservation:
 
 def inspect_image_source_sync(source: Path) -> InitialImageObservation:
     """第一阶段只读观测：记录本地字节摘要或已淘汰远端正式对象的不可变身份，不触发远端回源。"""
-    remote = find_remote_work_file(source)
-    work_file = remote[1] if remote is not None else None
-    if source.is_file():
-        resolved = source.resolve(strict=True)
-        actual_digest, actual_size = sha256_file_with_size(source)
+    with hold_work_file(source):
+        remote = find_remote_work_file(source)
+        work_file = remote[1] if remote is not None else None
+        if source.is_file():
+            resolved = source.resolve(strict=True)
+            actual_digest, actual_size = sha256_file_with_size(source)
+            return InitialImageObservation(
+                source_path=source,
+                is_local_file=True,
+                resolved_local_path=resolved,
+                expected_digest=actual_digest,
+                local_size_bytes=actual_size,
+                remote_content_version_id=work_file.content_version_id if work_file is not None else None,
+                remote_digest=work_file.digest if work_file is not None else None,
+                remote_extension=work_file.extension if work_file is not None else None,
+                remote_locator=work_file.stored if work_file is not None else None,
+            )
+        if source.is_symlink() or source.exists() or work_file is None:
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(source))
         return InitialImageObservation(
             source_path=source,
-            is_local_file=True,
-            resolved_local_path=resolved,
-            expected_digest=actual_digest,
-            local_size_bytes=actual_size,
-            remote_content_version_id=work_file.content_version_id if work_file is not None else None,
-            remote_digest=work_file.digest if work_file is not None else None,
-            remote_extension=work_file.extension if work_file is not None else None,
-            remote_locator=work_file.stored if work_file is not None else None,
+            is_local_file=False,
+            resolved_local_path=None,
+            expected_digest=work_file.digest,
+            local_size_bytes=None,
+            remote_content_version_id=work_file.content_version_id,
+            remote_digest=work_file.digest,
+            remote_extension=work_file.extension,
+            remote_locator=work_file.stored,
         )
-    if source.is_symlink() or source.exists() or work_file is None:
-        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(source))
-    return InitialImageObservation(
-        source_path=source,
-        is_local_file=False,
-        resolved_local_path=None,
-        expected_digest=work_file.digest,
-        local_size_bytes=None,
-        remote_content_version_id=work_file.content_version_id,
-        remote_digest=work_file.digest,
-        remote_extension=work_file.extension,
-        remote_locator=work_file.stored,
-    )
+
+
+def try_acquire_remote_freeze_sync(
+    initial: InitialImageObservation, *, session: FreezeProtectionSession | None
+) -> AcquiredFreezeRef | None:
+    if (
+        initial.remote_locator is None
+        or initial.remote_content_version_id is None
+        or initial.remote_digest is None
+        or not hmac.compare_digest(initial.remote_digest, initial.expected_digest)
+    ):
+        return None
+    if session is None:
+        if initial.is_local_file:
+            return None
+        raise MaterialFetchFailedError("freeze_session_required")
+    try:
+        acquired = session.acquire_sync(initial.remote_locator)
+    except ObjectStorageRelocatingError:
+        if initial.is_local_file:
+            return None
+        raise
+    if isinstance(acquired, AcquiredFreezeRef):
+        return acquired
+    if initial.is_local_file:
+        return None
+    if acquired == "connection_unavailable":
+        raise MaterialConnectionUnavailableError()
+    raise MaterialFetchFailedError("not_found")
 
 
 def freeze_observed_image_sync(
@@ -282,92 +317,53 @@ def freeze_observed_image_sync(
     active_session = session if session is not None else active_freeze_protection_session()
     source = initial.source_path
 
-    if initial.is_local_file:
-        if (
-            initial.remote_locator is not None
-            and initial.remote_digest is not None
-            and initial.remote_content_version_id is not None
-            and hmac.compare_digest(initial.remote_digest, initial.expected_digest)
-            and active_session is not None
-        ):
-            try:
-                acquired = active_session.acquire_sync(initial.remote_locator)
-            except ObjectStorageRelocatingError:
-                acquired = "connection_unavailable"
-            if isinstance(acquired, AcquiredFreezeRef):
-                descriptor = FrozenImageDescriptor(
-                    handle_path=source,
-                    source_path=source,
-                    content_digest=initial.expected_digest,
-                    extension=normalized_image_extension(initial.remote_extension, source),
-                    size_bytes=initial.local_size_bytes,
-                    content_version_id=initial.remote_content_version_id,
-                    formal_locator=initial.remote_locator,
-                    local_path=None,
-                    freeze_ref=acquired,
-                )
-                return FrozenImageObservation(
-                    descriptor=descriptor,
-                    resolved_local_path=initial.resolved_local_path,
-                    remote_identity=(
-                        initial.remote_content_version_id,
-                        initial.remote_digest,
-                        initial.remote_locator,
-                    ),
-                )
-
-        target = local_target(source)
-        shutil.copyfile(source, target)
-        copied_digest, copied_size = sha256_file_with_size(target)
-        if not hmac.compare_digest(copied_digest, initial.expected_digest):
-            raise OSError("reference images changed while they were frozen")
-        content_version_id = (
-            initial.remote_content_version_id
-            if (initial.remote_digest is not None and hmac.compare_digest(initial.remote_digest, copied_digest))
-            else None
-        )
+    acquired = try_acquire_remote_freeze_sync(initial, session=active_session)
+    if acquired is not None:
+        assert initial.remote_locator is not None
+        assert initial.remote_content_version_id is not None
+        assert initial.remote_digest is not None
         descriptor = FrozenImageDescriptor(
-            handle_path=target,
+            handle_path=source,
             source_path=source,
-            content_digest=copied_digest,
-            extension=normalized_image_extension(None, source),
-            size_bytes=copied_size,
-            content_version_id=content_version_id,
-            formal_locator=None,
-            local_path=target,
-            freeze_ref=None,
+            content_digest=initial.remote_digest,
+            extension=normalized_image_extension(initial.remote_extension, source),
+            size_bytes=initial.local_size_bytes if initial.local_size_bytes is not None else acquired.size_bytes,
+            content_version_id=initial.remote_content_version_id,
+            formal_locator=initial.remote_locator,
+            local_path=None,
+            freeze_ref=acquired,
         )
         return FrozenImageObservation(
             descriptor=descriptor,
             resolved_local_path=initial.resolved_local_path,
-            remote_identity=None,
+            remote_identity=(initial.remote_content_version_id, initial.remote_digest, initial.remote_locator),
         )
 
-    assert initial.remote_locator is not None
-    assert initial.remote_content_version_id is not None
-    assert initial.remote_digest is not None
-    if active_session is None:
-        raise MaterialFetchFailedError("freeze_session_required")
-    acquired = active_session.acquire_sync(initial.remote_locator)
-    if acquired == "connection_unavailable":
-        raise MaterialConnectionUnavailableError()
-    if acquired == "object_missing":
-        raise MaterialFetchFailedError("not_found")
+    target = local_target(source)
+    shutil.copyfile(source, target)
+    copied_digest, copied_size = sha256_file_with_size(target)
+    if not hmac.compare_digest(copied_digest, initial.expected_digest):
+        raise OSError("reference images changed while they were frozen")
+    content_version_id = (
+        initial.remote_content_version_id
+        if (initial.remote_digest is not None and hmac.compare_digest(initial.remote_digest, copied_digest))
+        else None
+    )
     descriptor = FrozenImageDescriptor(
-        handle_path=source,
+        handle_path=target,
         source_path=source,
-        content_digest=initial.remote_digest,
-        extension=normalized_image_extension(initial.remote_extension, source),
-        size_bytes=acquired.size_bytes,
-        content_version_id=initial.remote_content_version_id,
-        formal_locator=initial.remote_locator,
-        local_path=None,
-        freeze_ref=acquired,
+        content_digest=copied_digest,
+        extension=normalized_image_extension(None, source),
+        size_bytes=copied_size,
+        content_version_id=content_version_id,
+        formal_locator=None,
+        local_path=target,
+        freeze_ref=None,
     )
     return FrozenImageObservation(
         descriptor=descriptor,
-        resolved_local_path=None,
-        remote_identity=(initial.remote_content_version_id, initial.remote_digest, initial.remote_locator),
+        resolved_local_path=initial.resolved_local_path,
+        remote_identity=None,
     )
 
 
@@ -378,8 +374,9 @@ def freeze_image_entry_sync(
     session: FreezeProtectionSession | None = None,
 ) -> FrozenImageObservation:
     """在工作线程里冻结单张图片（本地文件或远端正式对象），不触发远端回源下载。"""
-    initial = inspect_image_source_sync(source)
-    return freeze_observed_image_sync(initial, local_target=local_target, session=session)
+    with hold_work_file(source):
+        initial = inspect_image_source_sync(source)
+        return freeze_observed_image_sync(initial, local_target=local_target, session=session)
 
 
 def freeze_direct_images_sync(
@@ -388,6 +385,13 @@ def freeze_direct_images_sync(
     session: FreezeProtectionSession | None = None,
 ) -> dict[Path, FrozenImageDescriptor]:
     """为无任务暂存目录的直调入口冻结图片描述符：远端正式对象登记短期保护，本地文件保持原路径不建副本。"""
+    with hold_work_file_leases(sources):
+        return _freeze_direct_images(sources, session=session)
+
+
+def _freeze_direct_images(
+    sources: Sequence[Path], *, session: FreezeProtectionSession | None
+) -> dict[Path, FrozenImageDescriptor]:
     active_session = session if session is not None else active_freeze_protection_session()
     descriptors: dict[Path, FrozenImageDescriptor] = {}
     acquired_refs: list[AcquiredFreezeRef] = []
@@ -396,42 +400,23 @@ def freeze_direct_images_sync(
             if source in descriptors:
                 continue
             initial = inspect_image_source_sync(source)
-            if (
-                initial.remote_locator is not None
-                and initial.remote_content_version_id is not None
-                and initial.remote_digest is not None
-                and hmac.compare_digest(initial.remote_digest, initial.expected_digest)
-                and (not initial.is_local_file or active_session is not None)
-            ):
-                if active_session is None:
-                    raise MaterialFetchFailedError("freeze_session_required")
-                try:
-                    acquired = active_session.acquire_sync(initial.remote_locator)
-                except ObjectStorageRelocatingError:
-                    if initial.is_local_file:
-                        acquired = "connection_unavailable"
-                    else:
-                        raise
-                if isinstance(acquired, AcquiredFreezeRef):
-                    acquired_refs.append(acquired)
-                    descriptors[source] = FrozenImageDescriptor(
-                        handle_path=source,
-                        source_path=source,
-                        content_digest=initial.expected_digest,
-                        extension=normalized_image_extension(initial.remote_extension, source),
-                        size_bytes=(
-                            initial.local_size_bytes if initial.local_size_bytes is not None else acquired.size_bytes
-                        ),
-                        content_version_id=initial.remote_content_version_id,
-                        formal_locator=initial.remote_locator,
-                        local_path=None,
-                        freeze_ref=acquired,
-                    )
-                    continue
-                if not initial.is_local_file:
-                    if acquired == "connection_unavailable":
-                        raise MaterialConnectionUnavailableError()
-                    raise MaterialFetchFailedError("not_found")
+            acquired = try_acquire_remote_freeze_sync(initial, session=active_session)
+            if acquired is not None:
+                acquired_refs.append(acquired)
+                descriptors[source] = FrozenImageDescriptor(
+                    handle_path=source,
+                    source_path=source,
+                    content_digest=initial.expected_digest,
+                    extension=normalized_image_extension(initial.remote_extension, source),
+                    size_bytes=(
+                        initial.local_size_bytes if initial.local_size_bytes is not None else acquired.size_bytes
+                    ),
+                    content_version_id=initial.remote_content_version_id,
+                    formal_locator=initial.remote_locator,
+                    local_path=None,
+                    freeze_ref=acquired,
+                )
+                continue
             descriptors[source] = FrozenImageDescriptor(
                 handle_path=source,
                 source_path=source,
@@ -561,5 +546,7 @@ __all__ = [
     "lookup_frozen_image_descriptor",
     "materialize_frozen_image",
     "normalized_image_extension",
+    "try_acquire_remote_freeze_sync",
     "verify_frozen_observation_unchanged_sync",
+    "warn_on_freeze_release_error",
 ]

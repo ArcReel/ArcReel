@@ -7,13 +7,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
+import tempfile
+import threading
 from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -38,12 +41,17 @@ from lib.material.formal_objects import (
     FREEZE_REF_PREFIX,
     REF_ACTIVE,
     TASK_HOLDER_PREFIX,
+    AcquiredFreezeRef,
+    acquire_freeze_reference,
     holding_object_count,
     recover_formal_commits,
+    recover_stale_freeze_references,
+    release_freeze_reference,
     retain_formal_objects,
     sweep_formal_objects,
 )
 from lib.material.project_media import get_unversioned_media_locator
+from lib.material.storage import ObjectLocator
 from lib.project.project_manager import ProjectManager
 from lib.script.reference_video.execution_checkpoint import (
     ProviderMediaInput,
@@ -481,7 +489,7 @@ async def test_storyboard_video_evicted_remote_start_and_end_frame_url_zero_fetc
     remote_freeze_env: _Harness,
 ) -> None:
     """AC #1 & #4：分镜视频任务（已淘汰远端首帧 + 无版本远端尾帧）经 URL 传图全程 GET=0、PUT=0，
-    checkpoint v7 记录不可变远端定位且不创建 provider_media 副本目录。
+    checkpoint v7 记录不可变远端定位，远端图片字节不落盘，任务退出时清理暂存目录。
     """
     env = remote_freeze_env
     start_bytes = _png_bytes(START_RGB)
@@ -567,29 +575,30 @@ async def test_storyboard_video_evicted_remote_start_and_end_frame_url_zero_fetc
     assert await env.active_freeze_refs() == []
 
 
-async def test_reference_video_evicted_remote_asset_uri_url_and_mixed_inline_and_unusable_link(
-    remote_freeze_env: _Harness,
-) -> None:
-    """AC #1 & #2：
-    1. URL 模式下：已就绪 asset:// 槽位直接引用（不回源、不签 URL），普通远端槽位直签 URL（GET=0, PUT=0）。
-    2. 混合输入（inline 模式下 asset:// + 远端内联槽位）：仅内联槽位按需回源（GET=1）且字节精确一致，
-       asset:// 槽位不回源（GET=0）。
-    3. 不可用（processing/failed）供应商素材关联在提交前原样报错，零回源、零提交。
-    """
-    env = remote_freeze_env
+async def _seed_ark_inputs(env: _Harness, mode: str, *, ready: bool = True) -> tuple[str, str]:
     alice_bytes = _png_bytes(ALICE_RGB)
     tavern_bytes = _png_bytes(TAVERN_RGB)
     alice_record = _upload_remote_character(env, "Alice", alice_bytes)
     tavern_record = _upload_remote_scene(env, "Tavern", tavern_bytes)
-    alice_key = alice_record["storage"]["key"]
-    tavern_key = tavern_record["storage"]["key"]
     _seed_reference_video_project(env)
 
     assert env.evict_cache() >= 2
     assert not (env.project_dir / "characters" / "Alice.png").exists()
     assert not (env.project_dir / "scenes" / "Tavern.png").exists()
 
-    await _configure_ark_with_asset_library(env, image_input_mode="url", alice_record=alice_record)
+    await _configure_ark_with_asset_library(
+        env,
+        image_input_mode=mode,
+        alice_record=alice_record,
+        alice_link_state="active" if ready else "processing",
+        alice_asset_id="asset-alice-ready-1" if ready else None,
+    )
+    return alice_record["storage"]["key"], tavern_record["storage"]["key"]
+
+
+async def test_reference_video_submits_asset_uri_and_signed_url_without_fetch(remote_freeze_env: _Harness) -> None:
+    env = remote_freeze_env
+    alice_key, tavern_key = await _seed_ark_inputs(env, "url")
 
     captured_url_kwargs: list[dict[str, Any]] = []
     ark_client = MagicMock()
@@ -645,12 +654,11 @@ async def test_reference_video_evicted_remote_asset_uri_url_and_mixed_inline_and
     assert len(checkpoint.provider_asset_references) == 1
     assert checkpoint.provider_asset_references[0].asset_uri == "asset://asset-alice-ready-1"
     assert await env.active_freeze_refs() == []
-    await env.queue.mark_task_succeeded(task_url, {})
 
-    async with env.sessions.begin() as session:
-        await BuiltinProviderModelRepository(session).set_image_input_mode(
-            "ark", "doubao-seedance-2-0-260128", "inline"
-        )
+
+async def test_reference_video_only_fetches_inline_slot(remote_freeze_env: _Harness) -> None:
+    env = remote_freeze_env
+    _, tavern_key = await _seed_ark_inputs(env, "inline")
 
     captured_inline_kwargs: list[dict[str, Any]] = []
     ark_inline_client = MagicMock()
@@ -698,12 +706,11 @@ async def test_reference_video_evicted_remote_asset_uri_url_and_mixed_inline_and
     assert inline_refs[1].startswith("data:image/")
     assert close_to(decode_data_url_image(inline_refs[1]).convert("RGB").getpixel((8, 8)), TAVERN_RGB)
     assert await env.active_freeze_refs() == []
-    await env.queue.mark_task_succeeded(task_inline, {})
 
-    async with env.sessions.begin() as session:
-        link = (await session.execute(select(ProviderAssetLink))).scalar_one()
-        link.state = "processing"
-        link.provider_asset_id = None
+
+async def test_reference_video_processing_link_blocks_submission(remote_freeze_env: _Harness) -> None:
+    env = remote_freeze_env
+    await _seed_ark_inputs(env, "url", ready=False)
 
     ark_blocked_client = MagicMock()
     ark_blocked_client.content_generation.tasks.create = MagicMock()
@@ -730,15 +737,7 @@ async def test_reference_video_evicted_remote_asset_uri_url_and_mixed_inline_and
     assert await env.active_freeze_refs() == []
 
 
-async def test_post_freeze_replace_delete_crash_recovery_and_convergence_lifecycle(
-    remote_freeze_env: _Harness,
-) -> None:
-    """AC #3：
-    1. 执行冻结后原图被替换且旧版清入回收站/清空，短期冻结保护阻止回收，按需读取仍拿到精确冻结内容；
-       保护释放后原已失引对象可被正常回收。
-    2. 模拟进程崩溃遗留的 ``task:*`` + ``freeze:*`` 保护引用，由 ``recover_formal_commits`` 清理并回收失引对象。
-    3. 冻结保护引用存在期间不阻塞对象存储向本地收敛（``holding_object_count`` 忽略 ``task:`` 持有方）。
-    """
+async def test_frozen_image_survives_source_replacement_and_trash_purge(remote_freeze_env: _Harness) -> None:
     env = remote_freeze_env
     original_bytes = _png_bytes(ALICE_RGB)
     replaced_bytes = _png_bytes(TAVERN_RGB)
@@ -793,6 +792,9 @@ async def test_post_freeze_replace_delete_crash_recovery_and_convergence_lifecyc
     await sweep_formal_objects(session_factory=env.sessions)
     assert (BUCKET, original_key) not in env.s3.objects
 
+
+async def test_crash_recovery_collects_unreferenced_frozen_object(remote_freeze_env: _Harness) -> None:
+    env = remote_freeze_env
     ef_bytes = _png_bytes(END_RGB)
     ef_resp = env.api.post(
         "/api/v1/projects/demo/shots/E1S01/end-frame/upload?script_file=episode_1.json",
@@ -860,10 +862,17 @@ async def test_post_freeze_replace_delete_crash_recovery_and_convergence_lifecyc
     assert (BUCKET, ef_key) in env.s3.objects
 
     await recover_formal_commits(session_factory=env.sessions)
+    assert await env.active_freeze_refs() == []
     await retain_formal_objects(env.pm.projects_dir, session_factory=env.sessions)
     await sweep_formal_objects(session_factory=env.sessions)
     assert (BUCKET, ef_key) not in env.s3.objects
 
+
+async def test_freeze_reference_allows_remote_to_local_convergence(remote_freeze_env: _Harness) -> None:
+    env = remote_freeze_env
+    replaced_bytes = _png_bytes(TAVERN_RGB)
+    _upload_remote_character(env, "Alice", replaced_bytes)
+    assert env.evict_cache() >= 1
     [staged_for_conv] = await stage_provider_media_for_task(
         env.project_dir,
         "task-conv-1",
@@ -898,15 +907,7 @@ async def test_post_freeze_replace_delete_crash_recovery_and_convergence_lifecyc
     assert await env.active_freeze_refs() == []
 
 
-async def test_v7_remote_checkpoint_resume_polls_without_resubmit_and_ambiguous_submit_retains_lease(
-    remote_freeze_env: _Harness,
-) -> None:
-    """AC #4：
-    1. 持久化 v7 远端描述符检查点与 provider_job_id 后，续跑只轮询和取件、不重复付费提交、不回源输入图，
-       并保留同一冻结身份元数据。
-    2. 提交结果未知（网络超时）时保留外部取图租约（ambiguous），不提前释放。
-    """
-    env = remote_freeze_env
+async def _seed_kling_start_frame(env: _Harness) -> str:
     start_bytes = _png_bytes(START_RGB)
     sb_resp = env.api.post(
         "/api/v1/projects/demo/shots/E1S01/upload/storyboard?script_file=episode_1.json",
@@ -924,6 +925,12 @@ async def test_v7_remote_checkpoint_resume_polls_without_resubmit_and_ambiguous_
         await config.set_setting("default_video_backend", "kling/kling-v2-6")
         await BuiltinProviderModelRepository(session).set_image_input_mode("kling", "kling-v2-6", "url")
 
+    return start_key
+
+
+async def test_v7_remote_checkpoint_resume_polls_without_resubmit(remote_freeze_env: _Harness) -> None:
+    env = remote_freeze_env
+    start_key = await _seed_kling_start_frame(env)
     task_id = await env.enqueue_running_video_task(task_type="video", resource_id="E1S01", provider_id="kling")
 
     with capture_http() as router, bounded_poll_clock():
@@ -986,8 +993,11 @@ async def test_v7_remote_checkpoint_resume_polls_without_resubmit_and_ambiguous_
     assert v1_record["execution_request_digest"] == saved_cp.request_digest
     assert v1_record["execution_provider_media"][0]["storage"]["key"] == start_key
     assert v1_record["execution_provider_media"][0]["staged_locator"] is None
-    await env.queue.mark_task_succeeded(task_id, resumed)
 
+
+async def test_ambiguous_remote_submit_retains_lease(remote_freeze_env: _Harness) -> None:
+    env = remote_freeze_env
+    await _seed_kling_start_frame(env)
     ambiguous_task_id = await env.enqueue_running_video_task(
         task_type="video", resource_id="E1S01", provider_id="kling"
     )
@@ -1016,3 +1026,253 @@ async def test_v7_remote_checkpoint_resume_polls_without_resubmit_and_ambiguous_
     assert leases[0].state == "active"
     assert leases[0].outcome == "ambiguous"
     assert await env.active_freeze_refs() == []
+
+
+async def test_recovery_preserves_freeze_acquired_during_query(remote_freeze_env: _Harness, db_engine: AsyncEngine):
+    env = remote_freeze_env
+    record = _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB))
+    locator = ObjectLocator.from_strict_record(record["storage"])
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    class PausedSession(AsyncSession):
+        async def execute(self, *args, **kwargs):
+            started.set()
+            await resume.wait()
+            return await super().execute(*args, **kwargs)
+
+    recovery = asyncio.create_task(recover_stale_freeze_references(async_sessionmaker(db_engine, class_=PausedSession)))
+    await asyncio.wait_for(started.wait(), timeout=5)
+    try:
+        ref = await acquire_freeze_reference(locator, "task:concurrent", session_factory=env.sessions)
+    finally:
+        resume.set()
+        await recovery
+    assert isinstance(ref, AcquiredFreezeRef)
+    try:
+        assert [row.content_version_id for row in await env.active_freeze_refs()] == [ref.ref_id]
+    finally:
+        await release_freeze_reference(ref, session_factory=env.sessions)
+
+
+async def test_retention_without_deleted_projects_recovers_stale_freeze(remote_freeze_env: _Harness):
+    env = remote_freeze_env
+    record = _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB))
+    async with env.sessions.begin() as session:
+        object_id = (
+            await session.execute(
+                select(FormalObjectRef.object_id).where(
+                    FormalObjectRef.content_version_id == record["content_version_id"]
+                )
+            )
+        ).scalar_one()
+        session.add(
+            FormalObjectRef(
+                object_id=object_id, project_name="task:dead", content_version_id="freeze:stale", state=REF_ACTIVE
+            )
+        )
+    await retain_formal_objects(env.pm.projects_dir, deleted_projects_dir=None, session_factory=env.sessions)
+    assert await env.active_freeze_refs() == []
+
+
+async def test_all_remote_restage_conflict_releases_only_new_ref(remote_freeze_env: _Harness):
+    env = remote_freeze_env
+    _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB))
+    inputs = (
+        ProviderMediaInput(
+            path=env.project_dir / "characters/Alice.png",
+            role="reference_image",
+            logical_type="character",
+            logical_name="Alice",
+            kind="sheet",
+        ),
+    )
+    task_id = "task-restage"
+    assert env.evict_cache() >= 1
+    mark = len(env.s3.calls)
+    await stage_provider_media_for_task(env.project_dir, task_id, inputs)
+    directory = env.project_dir / ".arcreel" / "tasks" / task_id / "provider_media"
+    try:
+        assert [path.name for path in directory.iterdir()] == ["manifest.json"]
+        assert env.s3.op_keys("get", since=mark) == env.s3.op_keys("put", since=mark) == []
+        [original] = await env.active_freeze_refs()
+        _upload_remote_character(env, "Alice", _png_bytes(TAVERN_RGB))
+        assert env.evict_cache() >= 1
+        with pytest.raises(ValueError, match="conflicts"):
+            await stage_provider_media_for_task(env.project_dir, task_id, inputs)
+        assert [row.content_version_id for row in await env.active_freeze_refs()] == [original.content_version_id]
+    finally:
+        await cleanup_staged_provider_media_async(env.project_dir, task_id)
+    assert not directory.exists()
+
+
+async def test_cancel_during_inline_reference_mkdtemp_cleans_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from lib.generation.media_generator import MediaGenerator
+    from lib.material.frozen_images import FrozenImageDescriptor
+    from lib.references.reference_compression import ReferenceSpec, RefRole
+
+    generator = MediaGenerator(tmp_path)
+    source = tmp_path / "input.png"
+    descriptor = FrozenImageDescriptor(
+        handle_path=source,
+        source_path=source,
+        content_digest="a" * 64,
+        extension=".png",
+        formal_locator=ObjectLocator(1, BUCKET, "input.png"),
+    )
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    resume = threading.Event()
+    mkdtemp = tempfile.mkdtemp
+    created = []
+
+    def paused_mkdtemp(*, prefix: str) -> str:
+        path = mkdtemp(prefix=prefix, dir=tmp_path)
+        created.append(Path(path))
+        loop.call_soon_threadsafe(started.set)
+        assert resume.wait(timeout=5)
+        return path
+
+    monkeypatch.setattr(tempfile, "mkdtemp", paused_mkdtemp)
+    task = asyncio.create_task(
+        generator._run_with_reference_compression(
+            specs=[ReferenceSpec(source, RefRole.ARRAY)],
+            provider_id=None,
+            build_and_call=AsyncMock(),
+            frozen_images={source: descriptor},
+        )
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task.cancel()
+    finally:
+        resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    [directory] = created
+    assert not directory.exists()
+
+
+@pytest.mark.parametrize("sync_cleanup", [False, True], ids=["async", "sync"])
+async def test_snapshot_cleanup_continues_after_one_release_fails(remote_freeze_env, db_engine, sync_cleanup):
+    from lib.artifacts.image_reference_snapshot import freeze_image_references
+    from lib.artifacts.visual_artifact_provenance import VisualReference
+    from lib.material.frozen_images import freeze_protection_scope
+
+    env = remote_freeze_env
+    records = [
+        _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB)),
+        _upload_remote_scene(env, "Tavern", _png_bytes(TAVERN_RGB)),
+    ]
+    paths = [env.project_dir / record["file"] for record in records]
+    visuals = [VisualReference(path=p, role="asset_sheet", logical_type="character", logical_id=p.stem) for p in paths]
+    fail_next = False
+
+    class FailOnceSession(AsyncSession):
+        async def commit(self):
+            nonlocal fail_next
+            if fail_next:
+                fail_next = False
+                raise OSError("release failed")
+            await super().commit()
+
+    sessions = async_sessionmaker(db_engine, class_=FailOnceSession, expire_on_commit=False)
+    async with freeze_protection_scope(session_factory=sessions):
+        snapshot = await asyncio.to_thread(freeze_image_references, paths, visuals)
+        assert len(await env.active_freeze_refs()) == 2
+        fail_next = True
+        if sync_cleanup:
+            await asyncio.to_thread(snapshot.cleanup)
+        else:
+            await snapshot.acleanup()
+        assert len(await env.active_freeze_refs()) == 1
+    await recover_stale_freeze_references(env.sessions)
+    assert await env.active_freeze_refs() == []
+
+
+async def test_failed_task_release_allows_same_process_recovery(remote_freeze_env, db_engine):
+    from lib.material.formal_objects import release_task_freeze_references
+
+    env = remote_freeze_env
+    record = _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB))
+    locator = ObjectLocator.from_strict_record(record["storage"])
+    ref = await acquire_freeze_reference(locator, "task:finished", session_factory=env.sessions)
+    assert isinstance(ref, AcquiredFreezeRef)
+
+    class FailingSession(AsyncSession):
+        async def commit(self):
+            raise OSError("commit failed")
+
+    try:
+        with pytest.raises(OSError, match="commit failed"):
+            await release_task_freeze_references(
+                ref.holder_key, session_factory=async_sessionmaker(db_engine, class_=FailingSession)
+            )
+        await recover_stale_freeze_references(env.sessions)
+        assert await env.active_freeze_refs() == []
+    finally:
+        await release_freeze_reference(ref, session_factory=env.sessions)
+
+
+async def test_local_staging_cleanup_failure_still_releases_remote(remote_freeze_env, monkeypatch):
+    import shutil
+
+    env = remote_freeze_env
+    record = _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB))
+    item = ProviderMediaInput(
+        path=env.project_dir / record["file"],
+        role="reference_image",
+        logical_type="character",
+        logical_name="Alice",
+        kind="sheet",
+    )
+    await stage_provider_media_for_task(env.project_dir, "local-failure", (item,), session_factory=env.sessions)
+    assert len(await env.active_freeze_refs()) == 1
+
+    def fail_remove(*args, **kwargs):
+        raise FileNotFoundError("staging disappeared")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", fail_remove)
+        with pytest.raises(FileNotFoundError, match="staging disappeared"):
+            await cleanup_staged_provider_media_async(env.project_dir, "local-failure", session_factory=env.sessions)
+    try:
+        assert await env.active_freeze_refs() == []
+    finally:
+        await cleanup_staged_provider_media_async(env.project_dir, "local-failure", session_factory=env.sessions)
+
+
+async def test_storage_delete_completes_while_freezes_fill_default_pool(remote_freeze_env):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from lib.infra.async_thread import EventLoopBridge
+    from lib.material.formal_objects import connection_change_lock
+    from lib.material.frozen_images import FreezeProtectionSession
+    from lib.object_storage.client import ObjectStorageClient, ObjectStorageConfig
+
+    env = remote_freeze_env
+    record = _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB))
+    locator = ObjectLocator.from_strict_record(record["storage"])
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=2))
+    session = FreezeProtectionSession(
+        holder_key="task:waiting", bridge=EventLoopBridge.capture(), session_factory=env.sessions
+    )
+    client = ObjectStorageClient(ObjectStorageConfig(**S3_CONN))
+
+    def freeze(started):
+        loop.call_soon_threadsafe(started.set)
+        return session.acquire_sync(locator)
+
+    started = [asyncio.Event(), asyncio.Event()]
+    workers = []
+    try:
+        async with connection_change_lock():
+            workers.extend(loop.run_in_executor(None, freeze, event) for event in started)
+            await asyncio.wait_for(asyncio.gather(*(event.wait() for event in started)), timeout=5)
+            await asyncio.wait_for(client.delete("unused"), timeout=3)
+        assert all(isinstance(ref, AcquiredFreezeRef) for ref in await asyncio.gather(*workers))
+        assert "unused" in env.s3.op_keys("delete")
+    finally:
+        await asyncio.gather(*workers)
+        await session.release_all()

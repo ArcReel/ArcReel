@@ -25,7 +25,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal, Protocol
+from typing import Any, ClassVar, Literal, Protocol
 
 from lib.infra.api_errors import ConflictError
 from lib.infra.content_digest import CONTENT_DIGEST_RE, sha256_file
@@ -95,6 +95,8 @@ class ObjectLocator:
     读取时只按这里记下的连接与桶取对象，连接被改成另一个桶后不重新解释，签名 URL 也不进入定位。
     """
 
+    RECORD_FIELDS: ClassVar[frozenset[str]] = frozenset({"kind", "connection_id", "bucket", "key"})
+
     connection_id: int
     bucket: str
     key: str
@@ -106,6 +108,14 @@ class ObjectLocator:
             "bucket": self.bucket,
             "key": self.key,
         }
+
+    @classmethod
+    def from_strict_record(cls, value: object) -> ObjectLocator:
+        if isinstance(value, dict) and value.keys() == cls.RECORD_FIELDS:
+            locator = cls.from_record(value)
+            if locator is not None:
+                return locator
+        raise ValueError("invalid object storage locator")
 
     @classmethod
     def from_record(cls, value: object) -> ObjectLocator | None:
