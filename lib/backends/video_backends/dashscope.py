@@ -23,6 +23,7 @@ from types import EllipsisType
 from typing import ClassVar
 
 import httpx
+from PIL import Image
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import (
@@ -39,6 +40,7 @@ from lib.backends.backend_runtime import (
     ProviderJobIdPersistenceMixin,
     download_resumable_video,
     poll_with_retry,
+    read_video_image_slots,
     read_video_images,
     recording_poll,
     resume_expiry_gate,
@@ -53,12 +55,16 @@ from lib.backends.dashscope_model_names import (
     find_known_profile_key,
 )
 from lib.backends.dashscope_shared import (
+    DASHSCOPE_URL_IMAGE_EXTENSIONS,
+    DASHSCOPE_URL_IMAGE_FORMATS,
+    DASHSCOPE_URL_IMAGE_SUPPORTED_TEXT,
     dashscope_failure_reason,
     dashscope_headers,
     dashscope_native_base_url,
     extract_billing_duration,
     extract_task_id,
     extract_video_url,
+    inspect_local_image_metadata,
     is_dashscope_expired,
     is_dashscope_terminal,
     resolve_dashscope_api_key,
@@ -71,7 +77,7 @@ from lib.backends.external_image_inputs import (
     external_image_url_session,
 )
 from lib.backends.http_status_errors import raise_for_status_redacted
-from lib.backends.input_limits import excess_image_names
+from lib.backends.input_limits import excess_image_names, reference_image_name
 from lib.backends.providers import PROVIDER_DASHSCOPE
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.metering import video_usage
@@ -117,15 +123,32 @@ _WAN27_MAX_PROMPT_CHARS = 5000
 
 _WAN3_MAX_PROMPT_CHARS = 20000
 
+_DEFAULT_PROTOCOL_SLOTS: frozenset[str] = frozenset(
+    {"text_to_video", "first_frame", "last_frame", "reference_images", "reference_audio"}
+)
+_PIXVERSE_PROTOCOL_SLOTS: frozenset[str] = frozenset({"text_to_video", "first_frame"})
+_PIXVERSE_ASPECT_RATIOS: tuple[str, ...] = ("16:9", "4:3", "1:1", "3:4", "9:16", "3:2", "2:3", "21:9")
+_PIXVERSE_MAX_PROMPT_CHARS = 5000
+_PIXVERSE_MAX_IMAGE_BYTES = 20 * 1024 * 1024
+_PIXVERSE_MAX_IMAGE_EDGE = 10000
+
 
 @dataclass(frozen=True)
 class DashScopeVideoEndpoint:
-    """同一异步 API 下不同的音轨、参考图与音色挂载契约。"""
+    """同一异步 API 下不同的音轨、参考图、首帧形态与域名契约。"""
 
     audio_switch: bool = False
     reference_required: bool = False
     reference_audio_per_image: bool = False
     wan3_host: bool = False
+    first_frame_media_type: str = "first_frame"
+    aspect_ratio_param: str = "ratio"
+    protocol_slots: frozenset[str] = _DEFAULT_PROTOCOL_SLOTS
+    allowed_aspect_ratios: tuple[str, ...] | None = None
+    default_max_prompt_chars: int | None = None
+    first_frame_allowed_formats: frozenset[str] | None = None
+    first_frame_max_bytes: int | None = None
+    first_frame_max_edge: int | None = None
 
     @property
     def audio_track(self) -> VideoAudioMode:
@@ -193,7 +216,8 @@ class DashScopeVideoBackend(
     ) -> None:
         self._api_key = resolve_dashscope_api_key(api_key)
         self._base_url = dashscope_native_base_url(base_url)
-        self._wan3_base_url = (wan3_base_url or "").strip().rstrip("/") or None
+        cleaned_maas = (wan3_base_url or "").strip()
+        self._wan3_base_url = dashscope_native_base_url(cleaned_maas) if cleaned_maas else None
         self._model = model or DEFAULT_MODEL
         self._http_timeout = http_timeout
         self._transport_layer = transport_layer
@@ -208,17 +232,21 @@ class DashScopeVideoBackend(
 
     @classmethod
     def describe_video_endpoint(cls, model: str, entry: CatalogEntry | EllipsisType | None = ...) -> Endpoint:
-        if entry is None:
-            profile = _match_profile_key(model)
+        if cls.endpoint.default_max_prompt_chars is not None:
+            max_prompt_chars: int | None = cls.endpoint.default_max_prompt_chars
         else:
-            profile = _profile_key_for_model(model, None if isinstance(entry, EllipsisType) else entry)
+            if entry is None:
+                profile = _match_profile_key(model)
+            else:
+                profile = _profile_key_for_model(model, None if isinstance(entry, EllipsisType) else entry)
+            max_prompt_chars = _MODEL_PROFILES.get(profile or "")
         return Endpoint(
             "video",
-            frozenset({"text_to_video", "first_frame", "last_frame", "reference_images", "reference_audio"}),
+            cls.endpoint.protocol_slots,
             audio=audio_protocol(cls.endpoint.audio_track),
             defaults={
                 "reference_audio_per_image": cls.endpoint.reference_audio_per_image,
-                "max_prompt_chars": _MODEL_PROFILES.get(profile or ""),
+                "max_prompt_chars": max_prompt_chars,
             },
         )
 
@@ -239,7 +267,7 @@ class DashScopeVideoBackend(
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         async with external_image_url_session(task_id=request.task_id) as url_session:
-            if self.prefer_image_url:
+            if any(self.image_input_uses_url(slot) for slot in ("start_image", "end_image", "reference_images")):
                 payload = await self._build_payload_async(request, url_session)
             else:
                 payload = await asyncio.to_thread(self._build_payload, request)
@@ -292,28 +320,161 @@ class DashScopeVideoBackend(
             reference_images=len(provided) if bound is None else min(len(provided), bound),
         )
 
-    async def _build_payload_async(self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession) -> dict:
-        """URL 传图路径：先完成能力与音频校验，再按需签发外部图片 URL 并组装请求体。"""
-        self._validate_media_and_audio_before_issue(request)
+    def _validate_first_frame_constraints(self, path: Path) -> None:
+        allowed_formats = self.endpoint.first_frame_allowed_formats
+        max_bytes = self.endpoint.first_frame_max_bytes
+        max_edge = self.endpoint.first_frame_max_edge
+        if allowed_formats is None and max_bytes is None and max_edge is None:
+            return
+        name = reference_image_name(path)
+        if not path.is_file():
+            if (
+                allowed_formats is not None
+                and path.suffix
+                and path.suffix.lower() not in DASHSCOPE_URL_IMAGE_EXTENSIONS
+            ):
+                raise VideoCapabilityError(
+                    "video_start_image_format_unsupported",
+                    model=self._model,
+                    name=name,
+                    supported=DASHSCOPE_URL_IMAGE_SUPPORTED_TEXT,
+                )
+            return
+        try:
+            metadata = inspect_local_image_metadata(path)
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+            raise VideoCapabilityError("video_start_image_unreadable", model=self._model, name=name) from exc
+        if metadata is None:
+            return
+        fmt, width, height, size_bytes = metadata
+        if allowed_formats is not None and fmt not in allowed_formats:
+            raise VideoCapabilityError(
+                "video_start_image_format_unsupported",
+                model=self._model,
+                name=name,
+                supported=DASHSCOPE_URL_IMAGE_SUPPORTED_TEXT,
+            )
+        if max_bytes is not None and size_bytes > max_bytes:
+            raise VideoCapabilityError(
+                "video_start_image_too_large",
+                model=self._model,
+                name=name,
+                max_mb=max_bytes // (1024 * 1024),
+            )
+        if max_edge is not None and (width > max_edge or height > max_edge):
+            raise VideoCapabilityError(
+                "video_start_image_dimensions_exceeded",
+                model=self._model,
+                name=name,
+                width=width,
+                height=height,
+                max_edge=max_edge,
+            )
+
+    def _validate_request_before_issue(self, request: VideoGenerationRequest) -> None:
+        caps = request.video_capabilities or self.video_capabilities
+        if request.start_image and not caps.first_frame:
+            raise VideoCapabilityError("video_first_frame_unsupported", provider=self.name, model=self._model)
+        if request.end_image and not caps.last_frame:
+            raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
+        provided = request.reference_images or []
+        if not provided and self.endpoint.reference_required:
+            raise VideoCapabilityError("video_reference_images_required", model=self._model)
+        image_limit = reference_image_limit(caps)
+        if not image_limit.accepts_input and provided:
+            raise VideoCapabilityError("video_reference_images_unsupported", model=self._model)
+        bound = image_limit.clamp_bound()
+        if bound is not None and len(provided) > bound:
+            raise VideoCapabilityError(
+                "video_reference_images_exceeded",
+                names=excess_image_names(bound, len(provided), provided),
+                model=self.model,
+                limit=bound,
+                count=len(provided),
+            )
+        has_any_media = bool(
+            request.start_image or request.end_image or provided or (request.reference_audio_files or [])
+        )
+        if not has_any_media and not caps.text_to_video:
+            raise VideoCapabilityError("video_capability_missing_t2v", provider=self.name, model=self._model)
         if not self.endpoint.audio_switch and (
             not request.generate_audio
-            and (request.video_capabilities or self.video_capabilities)
-            .audio_track_for_route("r2v" if request.reference_images else "i2v")
-            .has_audio_track
+            and caps.audio_track_for_route("r2v" if request.reference_images else "i2v").has_audio_track
         ):
             raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
+        if (
+            request.aspect_ratio
+            and request.start_image is None
+            and self.endpoint.allowed_aspect_ratios is not None
+            and request.aspect_ratio not in self.endpoint.allowed_aspect_ratios
+        ):
+            raise VideoCapabilityError(
+                "video_aspect_ratio_not_supported",
+                model=self._model,
+                aspect_ratio=request.aspect_ratio,
+                supported=", ".join(self.endpoint.allowed_aspect_ratios),
+            )
+
+    def _assemble_payload(self, request: VideoGenerationRequest, media: list[dict]) -> dict:
+        input_block: dict = {"prompt": request.prompt}
+        if media:
+            input_block["media"] = media
+        parameters: dict = {
+            "resolution": _sent_resolution(request),
+            "duration": request.duration_seconds,
+            "watermark": False,
+        }
+        has_first_frame = any(m.get("type") == self.endpoint.first_frame_media_type for m in media)
+        if request.aspect_ratio and not has_first_frame:
+            parameters[self.endpoint.aspect_ratio_param] = request.aspect_ratio
+        if request.seed is not None:
+            parameters["seed"] = request.seed
+        if self.endpoint.audio_switch:
+            parameters["audio"] = request.generate_audio
+        return {"model": self._model, "input": input_block, "parameters": parameters}
+
+    async def _build_payload_async(self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession) -> dict:
+        """URL 传图路径：先完成能力、输入规格与音频校验，再按需签发外部图片 URL 并组装请求体。"""
+        self._validate_request_before_issue(request)
+        if request.start_image is not None:
+            await asyncio.to_thread(self._validate_first_frame_constraints, Path(request.start_image))
+
+        provided = request.reference_images or []
+        start_uses_url = request.start_image is not None and self.image_input_uses_url("start_image")
+        end_uses_url = request.end_image is not None and self.image_input_uses_url("end_image")
+        refs_use_url = bool(provided) and self.image_input_uses_url("reference_images")
+
+        inline_start = None if start_uses_url else request.start_image
+        inline_end = None if end_uses_url else request.end_image
+        inline_refs = [] if refs_use_url else provided
+        inline_images = (
+            await asyncio.to_thread(read_video_image_slots, inline_start, inline_end, inline_refs, self.model)
+            if (inline_start is not None or inline_end is not None or inline_refs)
+            else {}
+        )
 
         media: list[dict] = []
         if request.start_image is not None:
-            url = await url_session.issue_url(Path(request.start_image))
-            media.append({"type": "first_frame", "url": url})
+            start_uri = (
+                await url_session.issue_url(Path(request.start_image))
+                if start_uses_url
+                else inline_images[Path(request.start_image)].data_uri()
+            )
+            media.append({"type": self.endpoint.first_frame_media_type, "url": start_uri})
         if request.end_image is not None:
-            url = await url_session.issue_url(Path(request.end_image))
-            media.append({"type": "last_frame", "url": url})
-        provided = request.reference_images or []
-        reference_items: list[dict] = [
-            {"type": "reference_image", "url": await url_session.issue_url(Path(p))} for p in provided
-        ]
+            end_uri = (
+                await url_session.issue_url(Path(request.end_image))
+                if end_uses_url
+                else inline_images[Path(request.end_image)].data_uri()
+            )
+            media.append({"type": "last_frame", "url": end_uri})
+        if refs_use_url:
+            reference_items: list[dict] = [
+                {"type": "reference_image", "url": await url_session.issue_url(Path(p))} for p in provided
+            ]
+        else:
+            reference_items = [{"type": "reference_image", "url": inline_images[Path(p)].data_uri()} for p in provided]
+
         standalone_audio_items: list[dict] = []
         if self.endpoint.reference_audio_per_image:
             await asyncio.to_thread(self._attach_reference_voices, reference_items, request)
@@ -321,103 +482,23 @@ class DashScopeVideoBackend(
             standalone_audio_items = await asyncio.to_thread(self._build_reference_audio_items, request)
         media.extend(reference_items)
         media.extend(standalone_audio_items)
-
-        input_block: dict = {"prompt": request.prompt}
-        if media:
-            input_block["media"] = media
-        parameters: dict = {
-            "resolution": _sent_resolution(request),
-            "duration": request.duration_seconds,
-            "watermark": False,
-        }
-        has_first_frame = any(m.get("type") == "first_frame" for m in media)
-        if request.aspect_ratio and not has_first_frame:
-            parameters["ratio"] = request.aspect_ratio
-        if request.seed is not None:
-            parameters["seed"] = request.seed
-        if self.endpoint.audio_switch:
-            parameters["audio"] = request.generate_audio
-        return {"model": self._model, "input": input_block, "parameters": parameters}
-
-    def _validate_media_and_audio_before_issue(self, request: VideoGenerationRequest) -> None:
-        caps = request.video_capabilities or self.video_capabilities
-        if request.start_image and not caps.first_frame:
-            raise VideoCapabilityError("video_first_frame_unsupported", provider=self.name, model=self._model)
-        if request.end_image and not caps.last_frame:
-            raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
-        provided = request.reference_images or []
-        if not provided and self.endpoint.reference_required:
-            raise VideoCapabilityError("video_reference_images_required", model=self._model)
-        image_limit = reference_image_limit(caps)
-        if not image_limit.accepts_input and provided:
-            raise VideoCapabilityError("video_reference_images_unsupported", model=self._model)
-        bound = image_limit.clamp_bound()
-        if bound is not None and len(provided) > bound:
-            raise VideoCapabilityError(
-                "video_reference_images_exceeded",
-                names=excess_image_names(bound, len(provided), provided),
-                model=self.model,
-                limit=bound,
-                count=len(provided),
-            )
+        return self._assemble_payload(request, media)
 
     def _build_payload(self, request: VideoGenerationRequest) -> dict:
+        self._validate_request_before_issue(request)
+        if request.start_image is not None:
+            self._validate_first_frame_constraints(Path(request.start_image))
         media = self._build_media(request)
-        input_block: dict = {"prompt": request.prompt}
-        if media:
-            input_block["media"] = media
-
-        parameters: dict = {
-            "resolution": _sent_resolution(request),
-            "duration": request.duration_seconds,
-            "watermark": False,
-        }
-        has_first_frame = any(m.get("type") == "first_frame" for m in media)
-        if request.aspect_ratio and not has_first_frame:
-            parameters["ratio"] = request.aspect_ratio
-        if request.seed is not None:
-            parameters["seed"] = request.seed
-        if self.endpoint.audio_switch:
-            parameters["audio"] = request.generate_audio
-        elif (
-            not request.generate_audio
-            and (request.video_capabilities or self.video_capabilities)
-            .audio_track_for_route("r2v" if request.reference_images else "i2v")
-            .has_audio_track
-        ):
-            raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
-
-        return {
-            "model": self._model,
-            "input": input_block,
-            "parameters": parameters,
-        }
+        return self._assemble_payload(request, media)
 
     def _build_media(self, request: VideoGenerationRequest) -> list[dict]:
-        caps = request.video_capabilities or self.video_capabilities
         media: list[dict] = []
-        if request.start_image and not caps.first_frame:
-            raise VideoCapabilityError("video_first_frame_unsupported", provider=self.name, model=self._model)
-        if request.end_image and not caps.last_frame:
-            raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
         provided = request.reference_images or []
-        reference_items: list[dict] = []
-        if not provided and self.endpoint.reference_required:
-            raise VideoCapabilityError("video_reference_images_required", model=self._model)
-        image_limit = reference_image_limit(caps)
-        if not image_limit.accepts_input and provided:
-            raise VideoCapabilityError("video_reference_images_unsupported", model=self._model)
-        bound = image_limit.clamp_bound()
-        if bound is not None and len(provided) > bound:
-            raise VideoCapabilityError(
-                "video_reference_images_exceeded",
-                names=excess_image_names(bound, len(provided), provided),
-                model=self.model,
-                limit=bound,
-                count=len(provided),
-            )
         images = read_video_images(request, self.model)
-        for role, path in (("first_frame", request.start_image), ("last_frame", request.end_image)):
+        for role, path in (
+            (self.endpoint.first_frame_media_type, request.start_image),
+            ("last_frame", request.end_image),
+        ):
             if path is not None:
                 media.append({"type": role, "url": images[Path(path)].data_uri()})
         reference_items = [{"type": "reference_image", "url": images[Path(p)].data_uri()} for p in provided]
@@ -632,10 +713,30 @@ class DashScopeWan3VideoBackend(DashScopeVideoBackend):
     endpoint = DashScopeVideoEndpoint(audio_switch=True, wan3_host=True)
 
 
+class DashScopePixVerseVideoBackend(DashScopeVideoBackend):
+    """百炼 PixVerse 视频（文生/首帧图生）：aspect_ratio 比例、image_url 外部 URL 首帧、可选音轨与 MaaS 域名。"""
+
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"start_image"})
+    REQUIRED_URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"start_image"})
+    endpoint = DashScopeVideoEndpoint(
+        audio_switch=True,
+        wan3_host=True,
+        first_frame_media_type="image_url",
+        aspect_ratio_param="aspect_ratio",
+        protocol_slots=_PIXVERSE_PROTOCOL_SLOTS,
+        allowed_aspect_ratios=_PIXVERSE_ASPECT_RATIOS,
+        default_max_prompt_chars=_PIXVERSE_MAX_PROMPT_CHARS,
+        first_frame_allowed_formats=DASHSCOPE_URL_IMAGE_FORMATS,
+        first_frame_max_bytes=_PIXVERSE_MAX_IMAGE_BYTES,
+        first_frame_max_edge=_PIXVERSE_MAX_IMAGE_EDGE,
+    )
+
+
 DASHSCOPE_VIDEO_BACKENDS = {
     "dashscope-video": DashScopeVideoBackend,
     "dashscope-always-on-video": DashScopeAlwaysOnVideoBackend,
     "dashscope-reference-video": DashScopeReferenceVideoBackend,
     "dashscope-reference-voice-video": DashScopeReferenceVoiceVideoBackend,
     "dashscope-wan3-video": DashScopeWan3VideoBackend,
+    "dashscope-pixverse-video": DashScopePixVerseVideoBackend,
 }

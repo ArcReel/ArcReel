@@ -63,6 +63,7 @@ def test_image_reference_limit_soft_override_vs_openrouter_hard_cap():
         ("kling-image-model-path", 10),
         ("minimax-image", 1),
         ("minimax-h3-image", 16),
+        ("dashscope-vidu-image", 14),
     ],
 )
 def test_hard_limit_image_endpoints_reject_exceeding_override(endpoint_key: str, hard_limit: int):

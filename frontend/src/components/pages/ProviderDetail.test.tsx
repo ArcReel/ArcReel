@@ -283,4 +283,28 @@ describe("ProviderDetail", () => {
     await screen.findByRole("heading", { name: "火山方舟" });
     expect(screen.queryByRole("link", { name: "查看服务条款" })).not.toBeInTheDocument();
   });
+
+  it("renders workspace base URL label and hint for DashScope wan3_base_url", async () => {
+    const dashscopeDetail: ProviderConfigDetail = {
+      ...detailFor("zh"),
+      id: "dashscope",
+      display_name: "阿里百炼",
+      fields: [
+        {
+          key: "wan3_base_url",
+          label: "Workspace Base URL (Wan 3.0 / PixVerse / Vidu)",
+          type: "url",
+          required: false,
+          is_set: false,
+          value: "",
+        },
+      ],
+    };
+    vi.spyOn(API, "getProviderConfig").mockResolvedValue(dashscopeDetail);
+
+    render(<ProviderDetail providerId="dashscope" />);
+    const input = await screen.findByRole("textbox", { name: "业务空间接口地址（Wan 3.0 / PixVerse / Vidu）" });
+    expect(input).toHaveAttribute("aria-describedby", "provider-field-wan3_base_url-hint");
+    expect(screen.getByText(/北京地域业务空间地址/)).toBeInTheDocument();
+  });
 });

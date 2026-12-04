@@ -18,6 +18,8 @@ import logging
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
+from PIL import Image
+
 from lib.backends.data_uri import image_to_data_uri as _image_to_data_uri
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 
@@ -50,6 +52,22 @@ _IMAGE_MIME_TYPES: dict[str, str] = {
     ".webp": "image/webp",
     ".bmp": "image/bmp",
 }
+
+DASHSCOPE_URL_IMAGE_FORMATS: frozenset[str] = frozenset({"JPEG", "PNG", "WEBP"})
+DASHSCOPE_URL_IMAGE_EXTENSIONS: frozenset[str] = frozenset({".jpg", ".jpeg", ".png", ".webp"})
+DASHSCOPE_URL_IMAGE_SUPPORTED_TEXT: str = "JPG, PNG, WEBP"
+
+
+def inspect_local_image_metadata(path: Path) -> tuple[str, int, int, int] | None:
+    """读取本地图片文件的格式、宽高与字节数；文件不在本地时返回 ``None``（保留远端正式对象免回源）。"""
+    if not path.is_file():
+        return None
+    size_bytes = path.stat().st_size
+    with Image.open(path) as image:
+        fmt = (image.format or "").upper()
+        width, height = image.size
+    return fmt, width, height, size_bytes
+
 
 DASHSCOPE_POLL_INTERVAL_SECONDS = 15.0
 
@@ -177,17 +195,28 @@ def extract_billing_duration(payload: dict) -> int | None:
     return value if value > 0 else None
 
 
+def extract_image_url_or_none(payload: dict) -> str | None:
+    """从图像响应 output.choices[0].message.content[*].image 提取首个 URL；缺失时返回 None。"""
+    choices = _as_dict(payload.get("output")).get("choices")
+    if not isinstance(choices, list) or not choices:
+        return None
+    content = _as_dict(_as_dict(choices[0]).get("message")).get("content")
+    if isinstance(content, list):
+        for item in content:
+            if isinstance(item, dict) and isinstance((url := item.get("image")), str) and url:
+                return url
+    return None
+
+
 def extract_image_url(payload: dict) -> str:
     """从同步图像响应 output.choices[0].message.content[*].image 提取首个 URL。"""
     choices = _as_dict(payload.get("output")).get("choices")
     if not isinstance(choices, list) or not choices:
         reason = dashscope_failure_reason(payload)
         raise RuntimeError(reason or f"DashScope 图像响应缺少 choices: {payload}")
-    content = _as_dict(_as_dict(choices[0]).get("message")).get("content")
-    if isinstance(content, list):
-        for item in content:
-            if isinstance(item, dict) and (url := item.get("image")):
-                return url
+    url = extract_image_url_or_none(payload)
+    if url is not None:
+        return url
     raise RuntimeError(f"DashScope 图像响应 content 无 image 字段: {payload}")
 
 
@@ -201,7 +230,19 @@ def extract_audio_url(payload: dict) -> str:
 
 
 _SAFE_LOG_KEYS: frozenset[str] = frozenset(
-    {"model", "size", "resolution", "ratio", "duration", "n", "watermark", "prompt_extend", "seed"}
+    {
+        "model",
+        "size",
+        "resolution",
+        "ratio",
+        "aspect_ratio",
+        "duration",
+        "audio",
+        "n",
+        "watermark",
+        "prompt_extend",
+        "seed",
+    }
 )
 
 

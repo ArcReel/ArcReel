@@ -38,7 +38,10 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "image_endpoint_mismatch_no_i2i",
         "image_endpoint_mismatch_no_t2i",
         "image_kling_api_key_required",
+        "image_reference_image_aspect_ratio_out_of_range",
+        "image_reference_image_format_unsupported",
         "image_reference_images_exceeded",
+        "image_reference_images_total_size_exceeded",
         "image_reference_images_unreadable",
         "image_resolution_not_supported",
         "image_seedream_edits_unavailable",
@@ -69,6 +72,9 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "video_aspect_ratio_not_supported",
         "video_audio_switch_not_supported",
         "video_resolution_not_supported",
+        "video_start_image_dimensions_exceeded",
+        "video_start_image_format_unsupported",
+        "video_start_image_too_large",
         "video_start_image_unreadable",
     }
 )
@@ -182,6 +188,7 @@ FAILURE_CODE_KEYS: dict[str, str] = {
     "comfyui_output_missing": "task_fail_comfyui_output_missing",
     "image_output_missing": "task_fail_image_output_missing",
     "image_output_format_unsupported": "task_fail_image_output_format_unsupported",
+    "image_task_expired": "task_fail_image_task_expired",
     "comfyui_output_type_mismatch": "task_fail_comfyui_output_type_mismatch",
     "comfyui_output_container_mismatch": "task_fail_comfyui_output_container_mismatch",
     "artifact_download_failed": "task_fail_artifact_download_failed",

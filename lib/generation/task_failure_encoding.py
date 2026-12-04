@@ -21,7 +21,12 @@ from lib.backends.http_status_errors import (
     ProviderRejectedError,
     TextWaitTimeout,
 )
-from lib.backends.image_backends.base import ImageCapabilityError, ImageOutputFormatError, ImageOutputMissingError
+from lib.backends.image_backends.base import (
+    ImageCapabilityError,
+    ImageOutputFormatError,
+    ImageOutputMissingError,
+    ImageTaskExpiredError,
+)
 from lib.backends.provider_assets import ProviderInputImageRejectedError
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
@@ -75,6 +80,7 @@ def encode_task_failure_message(exc: Exception) -> str:
         | ImageCapabilityError
         | ImageOutputMissingError
         | ImageOutputFormatError
+        | ImageTaskExpiredError
         | VideoCapabilityError
         | ReferencePayloadFloorError
         | ImageBucketCapabilityError
