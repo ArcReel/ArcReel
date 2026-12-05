@@ -1,0 +1,6 @@
+interface:
+  display_name: "分诊巡检"
+  short_description: "自动推进 issue 与外部 PR，只把需要维护者决定的事列入摘要"
+  default_prompt: "使用 $triage-sweep 巡检待分诊的 issue 与外部 PR，并输出摘要。"
+policy:
+  allow_implicit_invocation: false

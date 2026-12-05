@@ -141,7 +141,7 @@ AFK 团队流程的短期运行分支例外使用 `afk/<batch-id>/stage-<K>` 与
 
 每个 PR 压缩为 1 个 commit 合并回 `main`，commit message 遵循 conventional commits 规范（见下节）。在 GitHub 上选择 "Squash and merge"。
 
-`afk-team-workflow` 生成的 stage PR 例外：采用 "Rebase and merge" 以保留每个 issue 各自的 conventional commit；集成审查、验收及 review loop 中的修复统一合入 issue commits 之后的同一个 conventional integration-fix commit，并以 `--force-with-lease` 推送。
+`afk-team-workflow` 生成的 stage PR 例外：采用 "Rebase and merge" 以保留每个 issue 各自的 conventional commit；集成审查、验收及 review loop 中的修复直接追加 conventional commit 推送（仅在 rebase 同步主线时使用 `--force-with-lease`）。
 
 ## 提交规范
 

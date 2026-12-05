@@ -12,7 +12,7 @@ uv run python scripts/gate.py --changed --full     # push 前完整运行受影�
 uv run python scripts/gate.py backend frontend     # 或直接点名域；各域的触发路径与步骤见 --list
 ```
 
-全量后端与前端测试跨 worktree 排队，静态检查与定向测试可并行。相关测试必须实际运行并通过。提 PR 前按 `docs/agents/lessons.md`「收尾自查」检查本次是否有值得记录的教训。新增或升级依赖见 `docs/agents/dependencies.md`。开发服务器、数据库迁移、分支与提交规范见 `CONTRIBUTING.md`。
+全量后端与前端测试跨 worktree 排队，静态检查与定向测试可并行。相关测试必须实际运行并通过。提 PR 前按 `lessons` skill 检查本次是否有值得记录的教训。新增或升级依赖见 `docs/agents/dependencies.md`。开发服务器、数据库迁移、分支与提交规范见 `CONTRIBUTING.md`。
 
 ## Code Review Rules
 
@@ -28,7 +28,7 @@ uv run python scripts/gate.py backend frontend     # 或直接点名域；各域
 
 ## Agent skills
 
-- 找用户：向用户提问或请示前，以及处置超出当前范围的发现时，读 `docs/agents/escalation.md`。
+- 找用户与审查裁决：是否找用户按 `escalation` skill，审查发现裁决按 `review-adjudication` skill。
 - 议题追踪：GitHub Issues，用 `gh` CLI 操作；Spec 与 ticket 的约定见 `docs/agents/issue-tracker.md`。
 - Triage 标签状态机：`docs/agents/triage-labels.md`。
 - 项目 schema 迁移：新增或修改 `lib/project/project_migrations/` 的迁移步、改动产物补录规划器时读 `docs/agents/project-migrations.md`。

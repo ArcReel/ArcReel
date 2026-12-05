@@ -5,7 +5,9 @@ description: 委派执行或审查任务时使用，按任务性质或实现者 
 
 # 模型路由
 
-委派前先确定路径，再到 [models.md](models.md) 查模型与 effort，按模型所属系列选择 Harness：GPT 用 Codex，Claude 用 Claude Code，Gemini 用 Antigravity CLI。首选不可用时按同行 fallback 链依次重试，并在汇报中注明降级情况。
+委派前先读取路由配置：优先读项目的 `docs/agents/model-routing.json`，不存在时读用户级 `~/.config/model-routing.json`。两者都不存在时先按 [setup.md](references/setup.md) 访谈用户并生成配置（无人值守流程中未配置时按 `escalation` 暂停交用户处理）。
+
+确定路径后从配置中查 `harness`、`model` 与 `effort`；首选不可用时按同行 `fallback` 链依次重试，并在汇报中注明降级情况。
 
 ## Category
 
@@ -26,6 +28,8 @@ description: 委派执行或审查任务时使用，按任务性质或实现者 
 |---|---|
 | `architect` | 系统级架构设计与非常规方案破局；只产出方案与技术权衡，交由后续实现 |
 
+`debug-fix` 命中极难算法、底层性能或复杂并发死锁攻坚，且配置中定义了 `categories["debug-fix"].escalate` 时，改用 `escalate` 指定的模型与 effort。
+
 ## Review
 
-方案与实现的审查单独走 Review 路由：reviewer 与实现者使用不同的 Harness，映射见 [models.md](models.md) 的 Review 表。改动来自多个 Harness 的实现者时，按改动量最大的实现者查表。首选 reviewer 不可用时改用同行 fallback。
+方案与实现的审查单独走 `review` 路由：优先为实现者匹配不同 Harness 的 reviewer，按实现者 Harness 查配置的 `review` 表；改动来自多个 Harness 时按改动量最大的实现者查表。首选不可用时按同行 `fallback` 重试。

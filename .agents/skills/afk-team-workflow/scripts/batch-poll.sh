@@ -80,20 +80,8 @@ else
       exit 0
     }
   fi
-  issue_numbers=""
-  seen=" "
-  while IFS= read -r token; do
-    [[ -n "$token" ]] || continue
-    [[ "$token" =~ ^[0-9]+$ ]] || {
-      echo "BATCH_POLL_ERROR: --issues has a non-numeric token: $token" >&2
-      exit 2
-    }
-    case "$seen" in *" $token "*) continue ;; esac
-    seen="$seen$token "
-    issue_numbers="$issue_numbers$token "
-  done < <(echo "$ISSUES_CSV" | tr ',' '\n' | tr -d ' \t')
-  issue_numbers="${issue_numbers% }"
-  [[ -n "$issue_numbers" ]] || { echo "BATCH_POLL_ERROR: --issues had no numbers" >&2; exit 2; }
+  parse_issue_csv "BATCH_POLL_ERROR" "--issues" "$ISSUES_CSV" || exit $?
+  issue_numbers="$PARSED_ISSUE_NUMBERS"
 
   if [[ -n "$READY" ]]; then
     GENERATED_FOR='{"ready":true}'

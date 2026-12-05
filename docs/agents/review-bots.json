@@ -1,0 +1,32 @@
+{
+  "bots": {
+    "coderabbit": "primary",
+    "codex": "targeted",
+    "codeql": "security-gate"
+  },
+  "codex_high_risk_behaviors": [
+    {
+      "behavior": "付费生成与重试",
+      "example": "供应商已受理后客户端超时，再试会创建或计费几次？"
+    },
+    {
+      "behavior": "结构化错误跨队列传递",
+      "example": "worker 返回的可重试错误到达界面后，用户还能执行原定的恢复动作吗？"
+    },
+    {
+      "behavior": "未保存编辑触发生成",
+      "example": "改完提示词立即点生成，最终发给供应商的是哪一版？"
+    },
+    {
+      "behavior": "真实 SDK 或 E2E 替身边界",
+      "example": "替身通过的请求参数和返回事件，在真实 SDK 上也能完成同一次生成吗？"
+    }
+  ],
+  "codeql_false_positives": [
+    {
+      "rule": "py/path-injection",
+      "sink": "ProjectManager.get_project_path() 返回路径本身（之后未再拼接未校验的 filename 等污点）",
+      "invariant": "内部 safe_join 对 project_name 的路径穿越保护成立"
+    }
+  ]
+}

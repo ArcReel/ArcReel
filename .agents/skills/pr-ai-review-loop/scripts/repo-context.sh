@@ -28,6 +28,35 @@ enter_repo_root() {
   }
 }
 
+# Read enabled bots from <repo-root>/docs/agents/review-bots.json (already cd'd into repo root).
+# Missing file defaults to all three enabled so uninitialized repos and standalone tests work.
+# Malformed JSON or an invalid `bots` field fails loudly rather than silently misrouting.
+load_enabled_bots() {
+  local error_prefix="$1"
+  local cfg="docs/agents/review-bots.json"
+  BOT_CODERABBIT=true
+  BOT_CODEX=true
+  BOT_CODEQL=true
+  [[ -f "$cfg" ]] || return 0
+
+  local flags
+  flags=$(jq -er '
+    if (type == "object") and (.bots | type == "object") then
+      [ ((.bots.coderabbit // false) != false),
+        ((.bots.codex      // false) != false),
+        ((.bots.codeql     // false) != false) ]
+      | map(tostring) | join(" ")
+    else
+      error("expected JSON object with .bots object")
+    end
+  ' "$cfg" 2>&1) || {
+    echo "${error_prefix}: invalid $cfg: $flags" >&2
+    return 2
+  }
+  # shellcheck disable=SC2034 # Exported to the sourcing script.
+  read -r BOT_CODERABBIT BOT_CODEX BOT_CODEQL <<<"$flags"
+}
+
 # A pre-planted symlink (mkdir -p would follow it) or a foreign-owned dir at the path
 # aborts loudly before anything is written. Plain mkdir (no -p) never follows a symlink to
 # create elsewhere; on EEXIST re-validate, including -L for a symlink raced in after the check.

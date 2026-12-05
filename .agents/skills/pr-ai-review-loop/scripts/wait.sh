@@ -49,6 +49,8 @@ command -v python3 >/dev/null 2>&1 || {
   exit 3
 }
 
+load_enabled_bots "WAIT_ERROR" || exit $?
+
 WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/pr-ai-review-wait.XXXXXX")
 trap 'remove_paths "$WORKDIR"' EXIT
 WATCHDOG_SEQUENCE=0
@@ -302,8 +304,12 @@ probe_once() {
   fetch_json "$WORKDIR/pr.json" "$WORKDIR/pr.err" required \
     gh api --include "repos/${REPO_SLUG}/pulls/${PR}" || return 1
 
-  fetch_pages "$WORKDIR/reactions.json" "$WORKDIR/reactions.err" required \
-    "repos/${REPO_SLUG}/issues/${PR}/reactions" || return 1
+  if [[ "$BOT_CODEX" == "true" ]]; then
+    fetch_pages "$WORKDIR/reactions.json" "$WORKDIR/reactions.err" required \
+      "repos/${REPO_SLUG}/issues/${PR}/reactions" || return 1
+  else
+    printf '[]\n' > "$WORKDIR/reactions.json"
+  fi
 
   fetch_pages "$WORKDIR/inline-comments.json" "$WORKDIR/inline-comments.err" required \
     "repos/${REPO_SLUG}/pulls/${PR}/comments" || return 1
@@ -352,24 +358,30 @@ probe_once() {
     fi
   fi
 
-  if fetch_pages "$WORKDIR/security-alerts-pr.json" "$WORKDIR/security-alerts-pr.err" optional \
-    "repos/${REPO_SLUG}/code-scanning/alerts?ref=refs/pull/${PR}/merge&state=open"; then
-    :
-  elif [[ "$FAILURE_KIND" == "unavailable" ]]; then
+  if [[ "$BOT_CODEQL" == "true" ]]; then
+    if fetch_pages "$WORKDIR/security-alerts-pr.json" "$WORKDIR/security-alerts-pr.err" optional \
+      "repos/${REPO_SLUG}/code-scanning/alerts?ref=refs/pull/${PR}/merge&state=open"; then
+      :
+    elif [[ "$FAILURE_KIND" == "unavailable" ]]; then
+      security_available=false
+      printf '[]\n' > "$WORKDIR/security-alerts-pr.json"
+    else
+      return 1
+    fi
+
+    if fetch_pages "$WORKDIR/security-alerts-base.json" "$WORKDIR/security-alerts-base.err" optional \
+      "repos/${REPO_SLUG}/code-scanning/alerts?state=open"; then
+      :
+    elif [[ "$FAILURE_KIND" == "unavailable" ]]; then
+      security_available=false
+      printf '[]\n' > "$WORKDIR/security-alerts-base.json"
+    else
+      return 1
+    fi
+  else
     security_available=false
     printf '[]\n' > "$WORKDIR/security-alerts-pr.json"
-  else
-    return 1
-  fi
-
-  if fetch_pages "$WORKDIR/security-alerts-base.json" "$WORKDIR/security-alerts-base.err" optional \
-    "repos/${REPO_SLUG}/code-scanning/alerts?state=open"; then
-    :
-  elif [[ "$FAILURE_KIND" == "unavailable" ]]; then
-    security_available=false
     printf '[]\n' > "$WORKDIR/security-alerts-base.json"
-  else
-    return 1
   fi
 
   LAST_ERROR_FILE="$WORKDIR/probe.err"
@@ -387,20 +399,22 @@ probe_once() {
     --slurpfile security_alerts_base "$WORKDIR/security-alerts-base.json" \
     --argjson wait_codex "$WAIT_CODEX" \
     --argjson security_available "$security_available" \
+    --argjson bot_coderabbit "$BOT_CODERABBIT" \
+    --argjson bot_codex "$BOT_CODEX" \
+    --argjson bot_codeql "$BOT_CODEQL" \
     '
       include "signals";
       def login: (.user.login // "");
-      def is_cr: login == "coderabbitai[bot]";
-      def is_codex: login == "chatgpt-codex-connector[bot]";
+      def is_cr: $bot_coderabbit and login == "coderabbitai[bot]";
+      def is_codex: $bot_codex and login == "chatgpt-codex-connector[bot]";
+      def is_codeql: $bot_codeql and login == "github-advanced-security[bot]";
       ($pr[0].head.sha) as $head
       | ($commit[0].commit.committer.date) as $push_at
       | ($required[0]) as $required
       | [$reviews[][]?] as $all_reviews
       | [$comments[][]?] as $all_comments
       | [$reactions[][]? | select(is_codex)] as $codex_reactions
-      | [$inline_comments[][]?
-         | select(login | test("(coderabbitai|chatgpt-codex-connector|github-advanced-security)\\[bot\\]$"))]
-        as $bot_inline
+      | [$inline_comments[][]? | select(is_cr or is_codex or is_codeql)] as $bot_inline
       # Same-name reruns collapse to the latest run, as in poll.sh.
       | ([$check_runs[].check_runs[]?] | group_by(.name) | map(max_by(.started_at))) as $latest_runs
       # One slot per required name (null = no run on the head yet); every run when degraded.
@@ -421,8 +435,10 @@ probe_once() {
           ([$all_reviews[] | select(is_cr or is_codex) | select((.body // "") | test("\\S"))
             | "review:\(.id)"]
            + [$bot_inline[] | select(.in_reply_to_id == null) | "inline:\(.id)"]
-           + [$security_alerts_pr[][]? | select(.number as $n | $base_alerts | index($n) | not)
-              | "alert:\(.number)"]
+           + (if $bot_codeql then
+                [$security_alerts_pr[][]? | select(.number as $n | $base_alerts | index($n) | not)
+                 | "alert:\(.number)"]
+              else [] end)
            | unique),
         coverage_gaps:
           [$all_comments[] | select(is_cr and (.updated_at // .created_at) > $push_at)
@@ -436,12 +452,12 @@ probe_once() {
                then empty else "comment:\(.id)" end),
               (if is_codex and ($body | codex_summary_failed)
                then "codex_failed:\($body | codex_summary_commit)" else empty end),
-              (if $body | cr_paused_body then "paused:\(.id)" else empty end),
-              (if $body | cr_review_skipped_body then "skipped:\(.id)" else empty end),
+              (if is_cr and ($body | cr_paused_body) then "paused:\(.id)" else empty end),
+              (if is_cr and ($body | cr_review_skipped_body) then "skipped:\(.id)" else empty end),
               (if $body | quota_alert_body then "quota:\(.id)" else empty end)]
            | unique),
         codex_results:
-          (if $wait_codex then
+          (if $wait_codex and $bot_codex then
              [$all_reviews[] | select(is_codex and .commit_id == $head and .state == "COMMENTED")
               | "review:\(.id)"]
              + [$codex_reactions[] | select(.content == "+1" and .created_at > $push_at)
@@ -455,11 +471,16 @@ probe_once() {
         raw: {
           reviews:
             ([$all_reviews[]
+              | select((login | test("(coderabbitai|chatgpt-codex-connector|github-advanced-security)\\[bot\\]$") | not)
+                       or is_cr or is_codex or is_codeql)
               # REST reviews omit updated_at; body changes still need to wake the loop.
               | {id, submitted_at, body, state, commit_oid: .commit_id}]
              | sort_by(.id)),
           issue_comments:
-            ([$all_comments[] | {id, updated_at, reactions}] | sort_by(.id)),
+            ([$all_comments[]
+              | select((login | test("(coderabbitai|chatgpt-codex-connector|github-advanced-security)\\[bot\\]$") | not)
+                       or is_cr or is_codex or is_codeql)
+              | {id, updated_at, reactions}] | sort_by(.id)),
           codex_reactions:
             ([$codex_reactions[] | {id, content}] | sort_by(.id)),
           inline_comments:
@@ -469,25 +490,28 @@ probe_once() {
             ([$check_runs[].check_runs[]?
               | {id, name, app: .app.slug, status, conclusion, started_at, completed_at}]
              | sort_by(.id)),
-          security_alerts: {
-            available: $security_available,
-            pr_open:
-              ([$security_alerts_pr[][]?
-                | {number, state, rule_id: .rule.id, tool: .tool.name,
-                   ref: .most_recent_instance.ref,
-                   analysis_key: .most_recent_instance.analysis_key,
-                   path: .most_recent_instance.location.path,
-                   start_line: .most_recent_instance.location.start_line}]
-               | sort_by(.number)),
-            base_open:
-              ([$security_alerts_base[][]?
-                | {number, state, rule_id: .rule.id, tool: .tool.name,
-                   ref: .most_recent_instance.ref,
-                   analysis_key: .most_recent_instance.analysis_key,
-                   path: .most_recent_instance.location.path,
-                   start_line: .most_recent_instance.location.start_line}]
-               | sort_by(.number))
-          }
+          security_alerts:
+            (if $bot_codeql then
+               {
+                 available: $security_available,
+                 pr_open:
+                   ([$security_alerts_pr[][]?
+                     | {number, state, rule_id: .rule.id, tool: .tool.name,
+                        ref: .most_recent_instance.ref,
+                        analysis_key: .most_recent_instance.analysis_key,
+                        path: .most_recent_instance.location.path,
+                        start_line: .most_recent_instance.location.start_line}]
+                    | sort_by(.number)),
+                 base_open:
+                   ([$security_alerts_base[][]?
+                     | {number, state, rule_id: .rule.id, tool: .tool.name,
+                        ref: .most_recent_instance.ref,
+                        analysis_key: .most_recent_instance.analysis_key,
+                        path: .most_recent_instance.location.path,
+                        start_line: .most_recent_instance.location.start_line}]
+                    | sort_by(.number))
+               }
+             else null end)
         }
       }
     ' > "$output_file.next" 2> "$LAST_ERROR_FILE"; then
