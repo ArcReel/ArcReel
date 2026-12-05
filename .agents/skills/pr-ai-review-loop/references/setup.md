@@ -10,13 +10,14 @@
 gh pr list --state merged --limit 10 --json number --jq '.[].number'
 gh api 'repos/{owner}/{repo}/issues/<PR>/comments?per_page=100' --jq '.[].user.login'
 gh api 'repos/{owner}/{repo}/pulls/<PR>/reviews?per_page=100' --jq '.[].user.login'
+gh api 'repos/{owner}/{repo}/issues/<PR>/reactions?per_page=100' --jq '.[].user.login'
 gh pr checks <PR> --json name,workflow
 ```
 
 | 机器人 | 配置键 | 识别依据 |
 |---|---|---|
 | CodeRabbit | `coderabbit` | 评论或 review 作者 `coderabbitai[bot]` |
-| Codex | `codex` | review 或评论作者 `chatgpt-codex-connector[bot]` |
+| Codex | `codex` | review、评论或 reaction 作者 `chatgpt-codex-connector[bot]` |
 | CodeQL | `codeql` | 名为 `CodeQL` 或 `Analyze (<语言>)` 的检查 |
 
 只在少数旧 PR 出现、近期 PR 已消失的视为已停用。一个也识别不到时，向委派方报告，本 PR 只按 CI 与人工审查收敛。

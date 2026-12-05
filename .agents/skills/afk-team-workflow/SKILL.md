@@ -71,7 +71,7 @@ Spec 指追踪一组子 issue 的父 issue。两种批次只在下表各项上�
 3. review-looper 回报达标 HEAD 后逐项核对，全部成立才合并：
    - **审查收敛**：达标 HEAD 等于 PR 当前的 `headRefOid`。
    - **检查通过**：该 HEAD 的 required checks 全部通过，且 `mergeable=MERGEABLE`。
-   - **QA 覆盖**：没有未解决的失败项。若该 HEAD 相对 QA 验收时的 commit 仅有无冲突 rebase、测试或文档改动，直接沿用原 QA 结论；波及产品代码时，由你列出受影响的验收项交 qa-verifier 复验，出现失败项时回到第 2 步。
+   - **QA 覆盖**：没有未解决的失败项。若该 HEAD 相对各验收项上次通过的 commit 仅有无冲突 rebase、测试或文档改动，直接沿用原 QA 结论；波及产品代码时，由你列出受影响的验收项交 qa-verifier 复验，出现失败项时回到第 2 步。
    - **PR 记录是最终结论**：`Closes` 与 QA 结论评论都与最终结论一致。
 
    任一项不成立时处理后重新核对；HEAD 因此改变的，等 review-looper 再次回报。

@@ -15,7 +15,7 @@ disable-model-invocation: true
 1. `git fetch origin`。`git rev-parse --is-shallow-repository` 为 `true` 时 `git fetch --unshallow origin`，确认返回 `false` 后再继续：窗口收集和 `git log -S` 反查都依赖完整历史。
 2. 用 `gh pr list --state open --limit 1000 --json number,headRefName` 找 head 分支以 `lessons-sweep/` 开头的 open PR（默认只返回 30 条，含首次初始化的 `lessons-sweep/init`）。存在时接手它，本次只处理它，新窗口留给下一次巡检：窗口首尾相接，同一时间只有一份教训库改动。接手路径上的 `gh pr` 命令都显式传入它的 PR 号，在其 head 分支的工作树中改动。先读 PR 上的阻塞评论，用 `gh pr view <PR> --json isDraft,autoMergeRequest,mergeStateStatus,statusCheckRollup` 查看状态：
    - 已开启 auto-merge、没有冲突、required checks 没有失败：确认后结束。
-   - 其余：rebase 到最新远端默认分支（如 `origin/main`），运行项目约定的 push 前完整检查，`--force-with-lease` push，更新 PR 正文；draft 时 `gh pr ready`，再执行第 6 步第 4 项（初始化 PR 直接开启 auto-merge）。若仍被同一未决事项阻塞，保留 draft PR 并说明原因后结束。
+   - 其余：已开启 auto-merge 时先 `gh pr merge <PR> --disable-auto`；再 rebase 到最新远端默认分支（如 `origin/main`），运行项目约定的 push 前完整检查，`--force-with-lease` push，更新 PR 正文；draft 时 `gh pr ready`，再执行第 6 步第 4 项（初始化 PR 直接开启 auto-merge）。若仍被同一未决事项阻塞，保留 draft PR 并说明原因后结束。
 3. 读项目的 `docs/agents/lessons-sweep.md`：教训库位置、晋升去向、巡检 PR 的合并方式。文件不存在时按 [setup.md](references/setup.md) 提交初始化 PR 后结束，下一次巡检再从该标记起步。
 4. 用 `git rev-parse <远端默认分支>` 记下窗口终点。从 `git show <窗口终点>:<教训库>` 顶部的 `<!-- reviewed-through: <SHA> <日期> -->` 取窗口起点，窗口为 `<SHA>..<窗口终点>`。从窗口终点创建 `lessons-sweep/<YYYY-MM-DD>` 分支与工作树，后续改动都在这里。
 

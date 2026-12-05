@@ -34,7 +34,7 @@ disable-model-invocation: true
 | 带 `needs-triage`、维护者尚未处理，作者在最后一条巡检评论后有新提交、回复或正文修改 | 第 2 步重新初判 |
 | 没有状态标签的 issue 与外部 PR | 第 2 步 |
 | 带 `needs-info` | 第 4 步 |
-| 带 `ready-for-agent`、已发出修改意见、作者尚未完成的外部 PR | 第 4 步 |
+| 带 `ready-for-agent`、正在等待作者（必需检查或修改意见）的外部 PR | 第 4 步 |
 
 **完成**：对象清单已列出，每个对象标明对应的处理。
 

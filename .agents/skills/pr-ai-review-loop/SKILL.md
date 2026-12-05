@@ -59,10 +59,10 @@ bash scripts/round.sh --repo-root <repo-root> <PR> mark --implemented <n> --push
 必要的审查或分析结果拿不到时，附受影响的机器人与 HEAD、原始错误和建议处置，暂停交委派方决定。故障造成的未审，与已审后机器人仍有异议是两回事；后者按完成条件处理。需要交接的故障：
 
 - 必要结果超过 30 分钟未到；合法沿用的审查不算缺失。
-- `POLL_ERROR` / `QUERY_ERROR` / `WAIT_ERROR`，或认证、权限失败：保留原始错误并交接（空结果按失败处理）。
+- `POLL_ERROR` / `QUERY_ERROR` / `WAIT_ERROR`，或认证、权限失败：保留原始错误并交接，不将异常导致的空数据视为无问题。
 - 各家 reference 列出的专属故障。
 
-`wait.sh` 以 `reviewer_notice` 或 `WAIT_TIMEOUT` 返回时，先重新 poll 确认仍缺结果，再按上文交接。覆盖降级要写明原因与未审范围，不写成「该家通过」。
+`wait.sh` 以 `reviewer_notice` 或 `WAIT_TIMEOUT` 返回时，先回到第 1–2 步重新 poll 并处理可触发动作（如 `@coderabbitai resume`）；仍缺必要结果且无可用动作时再按上文交接。覆盖降级要写明原因与未审范围，不写成「该家通过」。
 
 ## 预算与交接
 
