@@ -21,7 +21,7 @@ export function AvatarStack({
   const overflow = names.length - maxShow;
 
   return (
-    <div className="flex items-center -space-x-2">
+    <div className="flex items-center gap-1">
       {visible.map((name) => (
         <RefThumbnail
           key={name}

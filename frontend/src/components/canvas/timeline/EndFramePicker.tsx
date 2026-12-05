@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Loader2, Upload } from "lucide-react";
+import { Check, Loader2, Upload, ZoomIn } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { AspectFrame } from "@/components/canvas/shared/AspectFrame";
 import { UPLOAD_IMAGE_ACCEPT } from "@/components/canvas/shared/UploadIconButton";
+import {
+  buildProjectThumbnailPreview,
+  ThumbnailHoverTrigger,
+  ThumbnailPreviewGroup,
+  useThumbnailPreviewFullscreen,
+} from "@/components/shared/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import {
@@ -139,29 +145,31 @@ export function EndFramePicker({
           {groups.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">{t("end_frame_picker_empty")}</p>
           ) : (
-            <div className="flex flex-col gap-4">
-              {groups.map((grp) => (
-                <section key={grp.title} className="flex flex-col gap-2">
-                  <h3 className="text-sm font-medium text-foreground">
-                    {grp.title}
-                    <span className="num ml-1.5 font-normal text-muted-foreground">{grp.images.length}</span>
-                  </h3>
-                  <ul className="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-2">
-                    {grp.images.map((img) => (
-                      <li key={img.path} className="flex min-w-0">
-                        <PickerCell
-                          projectName={projectName}
-                          image={img}
-                          aspectRatio={aspectRatio}
-                          selected={selected?.path === img.path}
-                          onToggle={() => setSelected((prev) => (prev?.path === img.path ? null : img))}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
-            </div>
+            <ThumbnailPreviewGroup side="top">
+              <div className="flex flex-col gap-4">
+                {groups.map((grp) => (
+                  <section key={grp.title} className="flex flex-col gap-2">
+                    <h3 className="text-sm font-medium text-foreground">
+                      {grp.title}
+                      <span className="num ml-1.5 font-normal text-muted-foreground">{grp.images.length}</span>
+                    </h3>
+                    <ul className="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-2">
+                      {grp.images.map((img) => (
+                        <li key={img.path} className="flex min-w-0">
+                          <PickerCell
+                            projectName={projectName}
+                            image={img}
+                            aspectRatio={aspectRatio}
+                            selected={selected?.path === img.path}
+                            onToggle={() => setSelected((prev) => (prev?.path === img.path ? null : img))}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            </ThumbnailPreviewGroup>
           )}
         </DialogBody>
 
@@ -191,38 +199,64 @@ interface PickerCellProps {
 }
 
 function PickerCell({ projectName, image, aspectRatio, selected, onToggle }: PickerCellProps) {
+  const { t } = useTranslation("dashboard");
   const fp = useProjectsStore((s) => s.getAssetFingerprint(image.path));
+  const openFullscreen = useThumbnailPreviewFullscreen();
+  const previewItem = buildProjectThumbnailPreview({
+    projectName,
+    path: image.path,
+    fingerprint: fp,
+    title: image.label,
+    thumbWidth: 320,
+  });
+
   return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      onClick={onToggle}
+    <div
       className={cn(
-        "focus-ring relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card text-left transition-colors duration-fast",
+        "group relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card transition-colors duration-fast",
         selected ? "border-primary" : "border-border hover:border-input",
       )}
     >
-      <AspectFrame ratio={aspectRatio}>
-        <img
-          src={API.getFileUrl(projectName, image.path, fp, { width: 320 })}
-          alt=""
-          loading="lazy"
-          className="h-full w-full object-cover"
+      <button
+        type="button"
+        aria-pressed={selected}
+        onClick={onToggle}
+        className="focus-ring flex min-w-0 flex-1 flex-col text-left"
+      >
+        <ThumbnailHoverTrigger item={previewItem} className="block w-full">
+          <AspectFrame ratio={aspectRatio}>
+            <img
+              src={previewItem.thumbSrc}
+              alt=""
+              loading="lazy"
+              className="h-full w-full object-cover"
+            />
+          </AspectFrame>
+        </ThumbnailHoverTrigger>
+        <TruncatedText
+          text={image.label}
+          focusable={false}
+          className="px-1.5 py-1 text-xs font-medium text-subtle-foreground"
         />
-      </AspectFrame>
-      <TruncatedText
-        text={image.label}
-        focusable={false}
-        className="px-1.5 py-1 text-xs font-medium text-subtle-foreground"
-      />
+      </button>
       {selected && (
         <span
           aria-hidden
-          className="absolute top-1.5 right-1.5 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground"
+          className="pointer-events-none absolute top-1.5 left-1.5 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground"
         >
           <Check className="size-3" strokeWidth={3} />
         </span>
       )}
-    </button>
+      <div className="absolute top-1.5 right-1.5 opacity-0 transition-opacity duration-fast group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
+        <Button
+          variant="secondary"
+          size="icon-xs"
+          onClick={() => openFullscreen?.(previewItem)}
+          aria-label={t("image_fullscreen_preview", { name: image.label })}
+        >
+          <ZoomIn aria-hidden />
+        </Button>
+      </div>
+    </div>
   );
 }

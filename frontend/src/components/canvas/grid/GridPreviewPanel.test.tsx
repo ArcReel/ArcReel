@@ -1,5 +1,5 @@
 import { seedTaskState } from "@/test/task-state";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
@@ -362,6 +362,23 @@ describe("GridPreviewPanel 图片地址版本", () => {
       "/api/v1/files/demo/grids/grid-1.png?v=11&w=1280",
     );
     expect(referenceSrc()).toBe("/api/v1/files/demo/characters/主角.png?v=22&w=160");
+  });
+
+  it("点击参考图缩略图打开暗底全屏原图查看器", async () => {
+    const { useProjectsStore } = await import("@/stores/projects-store");
+    useProjectsStore.setState({ assetFingerprints: { "characters/主角.png": 22 } });
+    vi.spyOn(API, "getGrid").mockResolvedValue(
+      makeGrid({ reference_images: [{ ref_type: "character", name: "主角", path: "characters/主角.png" }] }),
+    );
+
+    render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "查看「主角」的大图" }));
+    const viewer = await screen.findByRole("dialog", { name: "主角" });
+    expect(within(viewer).getByRole("img", { name: "主角" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/demo/characters/主角.png?v=22",
+    );
   });
 });
 

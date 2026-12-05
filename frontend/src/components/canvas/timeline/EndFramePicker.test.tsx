@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
@@ -117,8 +117,8 @@ describe("EndFramePicker 项目内通道", () => {
   it("宫格切图只取本集、且跳过未切出图的格子", async () => {
     const { findByRole, queryByRole } = renderPicker();
 
-    expect(await findByRole("button", { name: /grid_4 第 1 格/ })).toBeInTheDocument();
-    expect(queryByRole("button", { name: /grid_4 第 2 格/ })).not.toBeInTheDocument();
+    expect(await findByRole("button", { name: /^grid_4 第 1 格$/ })).toBeInTheDocument();
+    expect(queryByRole("button", { name: /^grid_4 第 2 格$/ })).not.toBeInTheDocument();
   });
 
   it("选中后确认，把项目内相对路径交回父级", async () => {
@@ -205,5 +205,23 @@ describe("EndFramePicker 上传通道", () => {
     await waitFor(() => {
       expect(queryByText("本集分镜切图")).not.toBeInTheDocument();
     });
+  });
+
+  it("点击卡片角落放大按钮打开原图全屏，不切换选中态且无嵌套按钮", async () => {
+    const user = userEvent.setup();
+    const { findByRole, getByRole } = renderPicker();
+
+    const cell = await findByRole("button", { name: /^分镜 1$/ });
+    const pickerDialog = getByRole("dialog", { name: "选择尾帧" });
+    expect(pickerDialog.querySelector("button button")).toBeNull();
+    expect(cell).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(within(pickerDialog).getByRole("button", { name: "查看「分镜 1」的大图" }));
+    const viewer = await screen.findByRole("dialog", { name: "分镜 1" });
+    expect(within(viewer).getByRole("img", { name: "分镜 1" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/demo/storyboards/E1S01_v1.png",
+    );
+    expect(cell).toHaveAttribute("aria-pressed", "false");
   });
 });

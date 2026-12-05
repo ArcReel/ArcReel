@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { SegmentRefsEditModal } from "./SegmentRefsEditModal";
 import type { Character, Prop, Scene } from "@/types";
@@ -176,5 +177,43 @@ describe("SegmentRefsEditModal", () => {
     render(<SegmentRefsEditModal {...baseProps} onClose={onClose} />);
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("opens fullscreen original image when clicking a row thumbnail without toggling selection or nesting buttons", async () => {
+    const user = userEvent.setup();
+    const withSheets: Record<string, Character> = {
+      Hero: { description: "main protagonist", character_sheet: "characters/Hero.png" },
+      Villain: { description: "antagonist" },
+    };
+    render(
+      <SegmentRefsEditModal
+        {...baseProps}
+        characters={withSheets}
+        initialCharacters={[]}
+      />,
+    );
+
+    const editDialog = screen.getByRole("dialog", { name: "编辑引用" });
+    expect(editDialog.querySelector("button button")).toBeNull();
+    expect(screen.queryByRole("button", { name: "查看「Villain」的大图" })).not.toBeInTheDocument();
+
+    const heroToggle = within(editDialog).getByRole("button", { name: /^Hero/ });
+    expect(heroToggle).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(within(editDialog).getByRole("button", { name: "查看「Hero」的大图" }));
+    const viewer = await screen.findByRole("dialog", { name: "Hero" });
+    expect(within(viewer).getByRole("img", { name: "Hero" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/demo/characters/Hero.png",
+    );
+    expect(heroToggle).toHaveAttribute("aria-pressed", "false");
+
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "编辑引用" })).toBeInTheDocument();
+
+    const villainToggle = within(editDialog).getByRole("button", { name: /^Villain/ });
+    expect(villainToggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(within(villainToggle).getByText("V"));
+    expect(villainToggle).toHaveAttribute("aria-pressed", "true");
   });
 });
