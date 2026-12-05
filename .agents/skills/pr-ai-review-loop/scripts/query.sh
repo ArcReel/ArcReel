@@ -86,32 +86,26 @@ case "$CMD" in
     ;;
 
   history)
-    jq '
-      def clean_head:
-        (. // "")
-        | gsub("<!--[\\s\\S]*?-->"; "")
-        | gsub("!\\[[^\\]]*\\]\\([^\\)]*\\)"; "")
-        | gsub("\\s+"; " ")
-        | sub("^ +"; "")
-        | .[0:400];
+    jq -L "$SCRIPT_DIR" '
+      include "signals";
       [ (.coderabbit.walkthrough // empty
            | {source: "coderabbit_walkthrough", author: "coderabbitai[bot]", id,
-              created_at, head: (.body | clean_head)}),
+              created_at, head: (.body | mk_preview(400))}),
         (.coderabbit.other_comments[]?
            | {source: "coderabbit_comment", author: "coderabbitai[bot]", id,
-              created_at: .createdAt, head: (.body | clean_head)}),
+              created_at: .createdAt, head: (.body | mk_preview(400))}),
         (.coderabbit.reviews[]?
            | {source: "coderabbit_review", author: "coderabbitai[bot]", id,
-              created_at: .submittedAt, head: (.body | clean_head)}),
+              created_at: .submittedAt, head: (.body | mk_preview(400))}),
         (.codex.reviews[]?
            | {source: "codex_review", author: "chatgpt-codex-connector[bot]", id,
-              created_at: .submittedAt, head: (.body | clean_head)}),
+              created_at: .submittedAt, head: (.body | mk_preview(400))}),
         (.codex.comments[]?
            | {source: "codex_comment", author: "chatgpt-codex-connector[bot]", id,
-              created_at: .createdAt, head: (.body | clean_head)}),
+              created_at: .createdAt, head: (.body | mk_preview(400))}),
         ((.inline_comments_by_user // {}) | to_entries[] | .key as $bot | .value[]
            | {source: "inline", author: $bot, id, path,
-              created_at, head: (.body | clean_head)})
+              created_at, head: (.body | mk_preview(400))})
       ] | sort_by(.created_at)
     ' "$SNAPSHOT_FILE"
     ;;

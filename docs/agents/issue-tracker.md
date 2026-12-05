@@ -17,7 +17,7 @@ Spec 和 ticket 统一使用本仓库的 GitHub Issues 管理，并通过 `gh` C
 
 ## 外部 PR 分流
 
-**PRs as a request surface: yes.** 外部 PR 与 issue 使用同一套分流标签。手动分流和无人值守巡检都按[当前范围规则](triage-sweep.md#核对当前范围)核对关闭依据。
+**PRs as a request surface: yes.** 外部 PR 与 issue 使用同一套分流标签。手动分流和无人值守巡检都按[巡检范围来源](triage-labels.md#巡检)核对关闭依据。
 
 查看外部 PR 时，读取 `gh pr view <编号> --comments` 和 `gh pr diff <编号>`。筛选候选 PR 时保留作者的 `author_association` 和 `user.type` 字段，按巡检定义识别外部投稿。
 

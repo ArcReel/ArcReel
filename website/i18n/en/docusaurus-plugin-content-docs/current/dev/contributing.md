@@ -148,7 +148,7 @@ The time from creation to merge must be ≤ 3 days. If a branch runs longer, spl
 
 Squash each PR into one commit when merging back into `main`, with a commit message that follows the conventional commits specification (see the next section). Choose "Squash and merge" on GitHub.
 
-Stage PRs created by `afk-team-workflow` are the exception: they use "Rebase and merge" to preserve each issue's conventional commit; fixes from integration review, acceptance testing, and the review loop go into a single conventional integration-fix commit after the issue commits. Push it with `--force-with-lease`.
+Stage PRs created by `afk-team-workflow` are the exception: they use "Rebase and merge" to preserve each issue's conventional commit; fixes from integration review, acceptance testing, and the review loop are appended as conventional commits (using `--force-with-lease` only when rebasing onto `main`).
 
 ## Commit Conventions {#commit-convention}
 

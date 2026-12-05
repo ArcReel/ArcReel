@@ -1,4 +1,4 @@
 interface:
   display_name: "PR AI Review Loop"
-  short_description: "Resolve review findings with engineering judgment"
-  default_prompt: "Use $pr-ai-review-loop to assess and resolve this pull request's review findings, verify the resulting changes, and report convergence or unresolved risks."
+  short_description: "等待审查机器人、裁决发现并修复到可合并"
+  default_prompt: "使用 $pr-ai-review-loop 收敛这个 PR 的 AI 审查，报告最终 HEAD、轮数与未决事项。"
