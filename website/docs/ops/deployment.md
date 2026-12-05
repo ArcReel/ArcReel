@@ -186,6 +186,7 @@ ArcReel 启动时会自动运行 Alembic 升级数据库结构；你也可以先
 | `ARCREEL_DATA_DIR` | `projects` | 数据根；项目、默认 SQLite 数据库、日志和 Vertex 凭据都在其下 |
 | `CORS_ORIGINS` | 通配 | 设为白名单时，浏览器型 MCP 客户端的 Origin 也须列入 |
 | `ARCREEL_OFFICIAL_SERVICE_URL` | 内置官方服务地址 | 市场安装量、评分与分享提交所用的官方服务；设为空即整体关闭，市场回到只读取市场源的形态 |
+| `ARCREEL_EXTERNAL_MCP_SERVERS` | 空 | 交给 Agent 使用的外部 MCP 服务器清单，见[外部 MCP 服务器](#external-mcp-servers) |
 
 注意：
 
@@ -204,6 +205,29 @@ ArcReel 启动时会自动运行 Alembic 升级数据库结构；你也可以先
 当 `CORS_ORIGINS` 保持默认通配时，浏览器型 MCP 客户端同样无需额外配置；一旦收紧为白名单，必须将该客户端的 Origin 一并列入——这份白名单同时约束应用 API 与 MCP 端点，不存在独立的 MCP 专用白名单。
 
 远程 MCP 不提供 OAuth 授权，也不发布 OAuth 受保护资源元数据（RFC 9728）；因此，仅支持 OAuth 自动发现、无法手动填写 Bearer 凭证的客户端无法接入。
+
+### 外部 MCP 服务器 {#external-mcp-servers}
+
+Agent 会话除内置的 `arcreel` MCP 服务器外，还可以接入部署方声明的外部 MCP 服务器。这些服务器运行在 ArcReel 之外，通过 MCP 的 Streamable HTTP 传输接入，由 `ARCREEL_EXTERNAL_MCP_SERVERS` 声明。适用场景是把需要重依赖或长算力的能力（音频解码体检、语音转写、提示词规范）留给外部进程，ArcReel 内核不引入对应依赖。
+
+```json
+[
+  {
+    "name": "freevideo",
+    "url": "http://host.docker.internal:8788/mcp",
+    "headers": { "Authorization": "Bearer <token>" }
+  }
+]
+```
+
+约束：
+
+- `name` 决定工具名。工具以 `mcp__<name>__<tool>` 暴露，会话同时获得 `mcp__<name>__*` 的放行，无需再改任何工具白名单。`name` 必须以小写字母开头、只含 `[a-z0-9_-]`，且 `arcreel` 为内嵌服务器保留。
+- `url` 必须是 `http://` 或 `https://` 地址。容器内请写容器可达的地址（Docker Desktop 用 `host.docker.internal`，Linux 桥接网络用网关地址）；`127.0.0.1` 指向容器自身，通常不是你要连的服务。
+- `headers` 可选，常用于携带 Bearer 令牌。
+- 配置整份生效：任一条目不合法时整份配置被忽略，并在日志中记录原因，不会只接入其中一部分。
+- 只读子智能体（`review-footage`、`review-images`）的工具集是固定名单，不含外部 MCP 工具。
+- ArcReel 只负责把端点交给 Agent，不代理其网络、不校验其返回内容；外部服务器的可达性与鉴权由部署方自行保证。
 
 ArcReel 的沙箱要求父进程环境中不得保留供应商密钥。若以下任一凭据环境变量存在非空值，服务会拒绝启动，并提示将其迁移至 WebUI 设置页：
 

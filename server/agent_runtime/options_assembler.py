@@ -38,6 +38,11 @@ from lib.infra.data_root_layout import DataRootLayout
 from lib.prompts.prompt_templates.builtin import builtin_templates
 from server.agent_runtime.agent_access_policy import AgentAccessPolicy
 from server.agent_runtime.arcreel_mcp import build_arcreel_mcp_server
+from server.agent_runtime.external_mcp import (
+    ExternalMcpServer,
+    load_external_mcp_servers,
+    merge_mcp_servers,
+)
 from server.auth import EMBEDDED_AGENT_SUB, create_token, is_auth_enabled
 
 logger = logging.getLogger(__name__)
@@ -134,6 +139,7 @@ class OptionsAssembler:
         max_turns_provider: Callable[[], int | None],
         resolve_project_cwd: Callable[[str], Path],
         provider_env_loader: Callable[[], Awaitable[dict[str, str]]] | None = None,
+        external_mcp_loader: Callable[[], Sequence[ExternalMcpServer]] | None = None,
         session_factory_provider: Callable[[], Any] | None = None,
         user_id_provider: Callable[[], str] | None = None,
     ) -> None:
@@ -145,6 +151,7 @@ class OptionsAssembler:
         self._max_turns_provider = max_turns_provider
         self._resolve_project_cwd = resolve_project_cwd
         self._provider_env_loader = provider_env_loader
+        self._external_mcp_loader = external_mcp_loader
         self._session_factory_provider = session_factory_provider or (lambda: None)
         self._user_id_provider = user_id_provider or (lambda: DEFAULT_USER_ID)
         self._cached_session_store: DbSessionStore | None = None
@@ -296,6 +303,15 @@ class OptionsAssembler:
         self._session_store_resolved = True
         return store
 
+    def _external_mcp_servers(self) -> list[ExternalMcpServer]:
+        """部署方声明的外部 MCP server（默认按进程环境读取，构造时可注入）。
+
+        与凭证 loader 同一判据：读外部配置属于装配职责，故在此现取而不在构造期
+        快照——进程环境在部署侧改动后，下一个新会话即生效。
+        """
+        loader: Callable[[], Sequence[ExternalMcpServer]] = self._external_mcp_loader or load_external_mcp_servers
+        return list(loader())
+
     async def build(
         self,
         project_name: str,
@@ -385,8 +401,10 @@ class OptionsAssembler:
 
         sandbox_typed, arcreel_server = await asyncio.to_thread(_build_sandbox_and_mcp_server)
 
+        external_servers = self._external_mcp_servers()
         allowed_tools = policy.filter_allowed_tools(self._allowed_tools)
         allowed_tools.append("mcp__arcreel__*")
+        allowed_tools.extend(server.allowed_tool_pattern for server in external_servers)
 
         cli_model = (model or "").strip() or None
         thinking_opt, effort_opt = sdk_reasoning_options(reasoning_effort)
@@ -415,7 +433,7 @@ class OptionsAssembler:
             session_id=session_id,
             can_use_tool=can_use_tool,
             hooks=hooks,
-            mcp_servers={"arcreel": arcreel_server},
+            mcp_servers=merge_mcp_servers({"arcreel": arcreel_server}, external_servers),
             session_store=self.build_session_store(),
             session_store_flush=session_store_flush_mode(),
             sandbox=sandbox_typed,  # type: ignore[arg-type]  # SDK 的 SandboxSettings TypedDict 未声明 filesystem 子结构，CLI 按 JSON 透传接受
