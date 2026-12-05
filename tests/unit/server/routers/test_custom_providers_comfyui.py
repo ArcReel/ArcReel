@@ -269,6 +269,19 @@ class TestComfyuiProbeDestination:
         assert body["error_code"] == "invalid_endpoint"
         assert stream.chunks_yielded < 32
 
+    def test_non_2xx_redirect_system_stats_response_is_rejected(self, comfyui_client: TestClient):
+        with capture_http() as router:
+            router.get(_SYSTEM_STATS).mock(
+                return_value=httpx.Response(302, headers={"Location": "https://login.example.com"}, json={})
+            )
+            body = comfyui_client.post(
+                "/api/v1/custom-providers/test",
+                json={"discovery_format": "comfyui", "base_url": _COMFY_URL, "api_key": ""},
+            ).json()
+
+        assert body["success"] is False
+        assert body["operation"] == "system_stats"
+
 
 class TestComfyuiDiscovery:
     def test_discovery_reports_not_applicable_rather_than_an_empty_list(self, comfyui_client: TestClient):

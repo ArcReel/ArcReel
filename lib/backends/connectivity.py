@@ -507,7 +507,7 @@ async def _probe_custom_comfyui(
         artifact_http_client(timeout=timeout_seconds) as client,
         client.stream("GET", url, headers=comfyui_probe_headers(api_key)) as resp,
     ):
-        if resp.is_error:
+        if not resp.is_success:
             raise_for_status_redacted(await buffered_error_response(resp))
         raw = await read_body_capped(resp, max_bytes=_COMFYUI_SYSTEM_STATS_MAX_BYTES)
     payload = json.loads(raw)

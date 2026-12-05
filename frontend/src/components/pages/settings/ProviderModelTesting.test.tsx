@@ -419,39 +419,41 @@ describe("Unified model connection testing", () => {
     const first = trialRun({ id: "run-stop-settling", status: "running", model: "first" });
     const firstDone = trialRun({ id: "run-stop-settling", status: "succeeded", model: "first" });
     const second = trialRun({ id: "run-after-stop", status: "succeeded", model: "second" });
-    let releaseReady = false;
+    const initialPollDeferred = deferred<TrialRunInfo>();
+    const releaseDeferred = deferred<TrialRunInfo>();
     const create = vi.spyOn(API, "createTrialRun").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
     const getTrial = vi
       .spyOn(API, "getTrialRun")
-      .mockImplementation(async () => (releaseReady ? firstDone : first));
+      .mockReturnValueOnce(initialPollDeferred.promise)
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(first)
+      .mockReturnValueOnce(releaseDeferred.promise);
     const cancel = vi
       .spyOn(API, "cancelTrialRun")
       .mockRejectedValue(new ApiRequestError("not found", undefined, 404));
 
-    const { result } = renderHook(() => useModelConnectionTests("acme", { pollIntervalMs: 10 }));
+    const { result } = renderHook(() => useModelConnectionTests("acme", { pollIntervalMs: 0 }));
     void act(() => {
       void result.current.runModels([item({ model_id: "first", media_type: "image" })]);
     });
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(getTrial).toHaveBeenCalledTimes(1));
 
-    getTrial.mockClear();
     await act(async () => {
       result.current.stop();
     });
     await waitFor(() => expect(cancel).toHaveBeenCalledWith("run-stop-settling"));
-    await waitFor(() => expect(getTrial).toHaveBeenCalled());
+    await waitFor(() => expect(getTrial).toHaveBeenCalledTimes(2));
     expect(result.current.rowStates.first.status).toBe("cancelled");
 
-    getTrial.mockClear();
     let nextRunPromise: Promise<void> | undefined;
     act(() => {
       nextRunPromise = result.current.runModels([item({ model_id: "second", media_type: "image" })]);
     });
-    await waitFor(() => expect(getTrial.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(getTrial).toHaveBeenCalledTimes(4));
     expect(create).toHaveBeenCalledTimes(1);
 
-    releaseReady = true;
     await act(async () => {
+      releaseDeferred.resolve(firstDone);
       await nextRunPromise;
     });
     expect(create).toHaveBeenCalledTimes(2);
