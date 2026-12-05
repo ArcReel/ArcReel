@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -36,7 +38,6 @@ from lib.billing.metering import Usage
 from lib.capabilities.kernel import AudioProtocol, Endpoint, PathRestriction
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import resolve_clock
 
 _GROK_POLL_RPC_TIMEOUT_SECONDS = 60.0
 
@@ -56,14 +57,19 @@ class GrokVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
 
     DEFAULT_MODEL = "grok-imagine-video"
 
+    _poll_rpc_timeout: Callable[[float], AbstractAsyncContextManager[Any]] = staticmethod(asyncio.timeout)
+
     def __init__(
         self,
         *,
         api_key: str | None = None,
         model: str | None = None,
+        poll_rpc_timeout: Callable[[float], AbstractAsyncContextManager[Any]] | None = None,
     ):
         self._client = create_grok_client(api_key=api_key)
         self._model = model or self.DEFAULT_MODEL
+        if poll_rpc_timeout is not None:
+            self._poll_rpc_timeout = poll_rpc_timeout
 
     @property
     def name(self) -> str:
@@ -240,14 +246,8 @@ class GrokVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
                 return f"[{getattr(err, 'code', 'UNKNOWN')}] {getattr(err, 'message', '')}"
             return "Video generation failed with no error details."
 
-        clock = resolve_clock(None)
-        deadline = clock.monotonic() + poll_timeout_seconds
-
         async def get_video() -> Any:
-            remaining = deadline - clock.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("Grok 视频轮询超时")
-            async with asyncio.timeout(min(_GROK_POLL_RPC_TIMEOUT_SECONDS, remaining)):
+            async with self._poll_rpc_timeout(_GROK_POLL_RPC_TIMEOUT_SECONDS):
                 return await self._client.video.get(request_id)
 
         final: Any = await poll_with_retry(

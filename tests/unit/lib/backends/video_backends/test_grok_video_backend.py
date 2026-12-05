@@ -571,15 +571,56 @@ async def test_mixed_inputs_follow_endpoint_after_model_rename(endpoint, tmp_pat
                 assert result.video_path.read_bytes() == b"fake-video-data"
 
 
-async def test_hung_get_is_cancelled_at_poll_deadline(tmp_path):
+async def test_hung_get_is_cancelled_by_rpc_timeout_without_resubmitting(tmp_path):
     import asyncio
+    from contextlib import asynccontextmanager, suppress
 
-    from lib.backends.video_backends.grok import GrokVideoBackend
+    from lib.backends.video_backends.grok import _GROK_POLL_RPC_TIMEOUT_SECONDS, GrokVideoBackend
+    from lib.infra.retry import bind_clock
     from tests.fakes import captured_grok_clients
 
+    entered = asyncio.Event()
     cancelled = asyncio.Event()
+    seen_timeouts: list[float] = []
+
+    class _InstantClock:
+        def __init__(self) -> None:
+            self.now = 0.0
+
+        def monotonic(self) -> float:
+            return self.now
+
+        async def sleep(self, delay: float) -> None:
+            self.now += delay
+
+    clock = _InstantClock()
+
+    @asynccontextmanager
+    async def trigger_timeout_on_enter(seconds: float):
+        seen_timeouts.append(seconds)
+        task = asyncio.current_task()
+        assert task is not None
+
+        async def _cancel_after_enter() -> None:
+            await entered.wait()
+            clock.now += seconds
+            task.cancel()
+
+        canceller = asyncio.create_task(_cancel_after_enter())
+        try:
+            yield
+        except asyncio.CancelledError as exc:
+            if not canceller.done():
+                raise
+            raise TimeoutError("simulated rpc timeout") from exc
+        finally:
+            if not canceller.done():
+                canceller.cancel()
+                with suppress(asyncio.CancelledError):
+                    await canceller
 
     async def hung_get(request_id):
+        entered.set()
         try:
             await asyncio.Event().wait()
         finally:
@@ -587,14 +628,55 @@ async def test_hung_get_is_cancelled_at_poll_deadline(tmp_path):
 
     client = _mock_video_client()
     client.video.get = AsyncMock(side_effect=hung_get)
-    with captured_grok_clients("lib.backends.video_backends.grok", client):
-        backend = GrokVideoBackend(api_key="fixture")
-        async with asyncio.timeout(5):
-            with pytest.raises(TimeoutError):
-                await backend.generate(
-                    VideoGenerationRequest(
-                        prompt="cat", output_path=tmp_path / "out.mp4", duration_seconds=5, poll_timeout_seconds=1
-                    )
+    with captured_grok_clients("lib.backends.video_backends.grok", client), bind_clock(clock):
+        backend = GrokVideoBackend(api_key="fixture", poll_rpc_timeout=trigger_timeout_on_enter)
+        with pytest.raises(TimeoutError):
+            await backend.generate(
+                VideoGenerationRequest(
+                    prompt="cat", output_path=tmp_path / "out.mp4", duration_seconds=5, poll_timeout_seconds=30
                 )
+            )
+    assert seen_timeouts == [_GROK_POLL_RPC_TIMEOUT_SECONDS]
     assert cancelled.is_set()
+    assert client.video.start.await_count == 1
+    assert client.video.get.await_count == 1
+
+
+async def test_in_flight_get_crossing_poll_deadline_accepts_done_result(tmp_path):
+    from lib.backends.video_backends.grok import GrokVideoBackend
+    from lib.infra.retry import bind_clock
+    from tests.fakes import captured_grok_clients
+
+    class _CrossingClock:
+        def __init__(self) -> None:
+            self.now = 0.0
+
+        def monotonic(self) -> float:
+            return self.now
+
+        async def sleep(self, delay: float) -> None:
+            self.now += delay
+
+    clock = _CrossingClock()
+    done_result = _done_poll_response()
+
+    async def slow_done_get(request_id):
+        clock.now += 15.0
+        return done_result
+
+    client = _mock_video_client()
+    client.video.get = AsyncMock(side_effect=slow_done_get)
+    with (
+        captured_grok_clients("lib.backends.video_backends.grok", client),
+        _video_download("https://vidgen.x.ai/test/video.mp4", b"fake-video-data"),
+        bind_clock(clock),
+    ):
+        backend = GrokVideoBackend(api_key="fixture")
+        result = await backend.generate(
+            VideoGenerationRequest(
+                prompt="cat", output_path=tmp_path / "out.mp4", duration_seconds=5, poll_timeout_seconds=10
+            )
+        )
+    assert result.video_path.read_bytes() == b"fake-video-data"
+    assert client.video.start.await_count == 1
     assert client.video.get.await_count == 1
