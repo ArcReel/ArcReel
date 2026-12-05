@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.40.0](https://github.com/ArcReel/ArcReel/compare/v0.39.0...v0.40.0) (2026-12-05)
+
+
+### ✨ 新功能
+
+* **dashscope:** 适配百炼 PixVerse 视频与 Vidu 异步图片调用端点 ([2f23076](https://github.com/ArcReel/ArcReel/commit/2f2307647a679d860a77b6680d1dccfd88fa71f4)), closes [#4199](https://github.com/ArcReel/ArcReel/issues/4199)
+* **editor:** 统一资产与参考小图大图预览并展示参考生视频当前参考图 ([#4290](https://github.com/ArcReel/ArcReel/issues/4290)) ([e465b80](https://github.com/ArcReel/ArcReel/commit/e465b808bc53bd0aab1af12bb9e1f1e298853abb))
+* **providers:** 重构供应商连通性验证、模型发现与全模态统一模型连接测试 ([#4299](https://github.com/ArcReel/ArcReel/issues/4299)) ([7e35ede](https://github.com/ArcReel/ArcReel/commit/7e35ede89aab227127d63b49e97764b1bd3668af))
+
+
+### 🐛 Bug 修复
+
+* **backends:** unify SDK video submission retry boundary with ADR 0123 ([e6314da](https://github.com/ArcReel/ArcReel/commit/e6314da7ac7683049a3721606882ee05472aa98e)), closes [#4229](https://github.com/ArcReel/ArcReel/issues/4229)
+* **backends:** 补齐续跑重试、冻结图预检、歧义提交结构化失败与预填安全修复 ([fe95cac](https://github.com/ArcReel/ArcReel/commit/fe95cac856d72837719979c4ef6cb0d3c64a15b3))
+* **backends:** 避免 Gemini Interactions 视频在提交结果不明时重复创建 ([a4927da](https://github.com/ArcReel/ArcReel/commit/a4927dab16fa2ad7e18039b7c3f30a964c7eaac4)), closes [#4282](https://github.com/ArcReel/ArcReel/issues/4282)
+* **server:** 剥离宫格失败信息中的堆栈、宿主机路径与凭据 ([f8f67e5](https://github.com/ArcReel/ArcReel/commit/f8f67e53a233c2b356181cff90d7beeef7990c9d)), closes [#4270](https://github.com/ArcReel/ArcReel/issues/4270)
+* **server:** 收口宫格错误脱敏、REST 本地化与取消结算测试断言 ([001c6c9](https://github.com/ArcReel/ArcReel/commit/001c6c97968d99224e8801bdda8e4b7a674ff7fd))
+* **tasks:** decouple execution freeze from local image materialization ([7e27628](https://github.com/ArcReel/ArcReel/commit/7e27628a399debc8714d0fea2e827a50cb1ea491)), closes [#4237](https://github.com/ArcReel/ArcReel/issues/4237)
+* **tasks:** harden freeze protection recovery and staging consistency ([f07c8ea](https://github.com/ArcReel/ArcReel/commit/f07c8eaf9f53086f74827d9b33c8c26a09af5bc2))
+* **tests:** relax cancellation settlement timeouts under parallel load ([b5a3465](https://github.com/ArcReel/ArcReel/commit/b5a3465ea302a2d9b077f24a8b0bd38f775960dd)), closes [#4268](https://github.com/ArcReel/ArcReel/issues/4268)
+
+
+### ♻️ 重构
+
+* **providers:** 收敛媒体生成提交重试为单层共享策略，取件失败不再重提 ([#4291](https://github.com/ArcReel/ArcReel/issues/4291)) ([786640a](https://github.com/ArcReel/ArcReel/commit/786640afa8a20f6059de5bdfdda21c91313cd064))
+
 ## [0.39.0](https://github.com/ArcReel/ArcReel/compare/v0.38.0...v0.39.0) (2026-12-03)
 
 
