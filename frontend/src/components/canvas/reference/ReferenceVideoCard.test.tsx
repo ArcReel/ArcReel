@@ -372,24 +372,41 @@ describe("ReferenceVideoCard final prompt preview", () => {
   it("opens fullscreen original image when clicking a reference image inside the final prompt preview", async () => {
     useProjectsStore.setState({ assetFingerprints: { "scenes/酒馆.png": 55 } });
     const user = userEvent.setup();
-    vi.spyOn(API, "previewReferenceUnitPrompt").mockResolvedValue({
+    const previewPayload = {
       text: "正文",
       unavailable: null,
       is_text_form: true,
       references: [{ type: "scene", name: "酒馆", path: "scenes/酒馆.png" }],
       warnings: [],
-    });
-
-    render(<ControlledCard unit={mkUnit({ text: "@[酒馆]" })} />);
-    await user.click(screen.getByRole("button", { name: "查看提示词" }));
-    const previewDialog = await screen.findByRole("dialog", { name: "参考生视频提示词" });
-
-    await user.click(within(previewDialog).getByRole("button", { name: "查看「酒馆」的大图" }));
-    const viewer = await screen.findByRole("dialog", { name: "酒馆" });
-    expect(within(viewer).getByRole("img", { name: "酒馆" })).toHaveAttribute(
-      "src",
-      "/api/v1/files/proj/scenes/酒馆.png?v=55",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith("/api/v1/projects/proj/reference-videos/episodes/1/units/E1U1/prompt-preview")) {
+          return new Response(JSON.stringify(previewPayload), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }),
     );
+
+    try {
+      render(<ControlledCard unit={mkUnit({ text: "@[酒馆]" })} />);
+      await user.click(screen.getByRole("button", { name: "查看提示词" }));
+      const previewDialog = await screen.findByRole("dialog", { name: "参考生视频提示词" });
+
+      await user.click(await within(previewDialog).findByRole("button", { name: "查看「酒馆」的大图" }));
+      const viewer = await screen.findByRole("dialog", { name: "酒馆" });
+      expect(within(viewer).getByRole("img", { name: "酒馆" })).toHaveAttribute(
+        "src",
+        "/api/v1/files/proj/scenes/酒馆.png?v=55",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

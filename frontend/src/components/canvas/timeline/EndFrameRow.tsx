@@ -146,13 +146,13 @@ export function EndFrameRow({
   return (
     <ThumbnailPreviewGroup side="top">
       <div className="mb-2.5 rounded-lg border border-border bg-muted/30">
-        <div className="flex w-full items-center gap-2 rounded-lg px-3 py-2">
+        <div className="flex w-full items-center gap-1 rounded-lg px-3 py-1">
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
             aria-expanded={expanded}
             aria-controls={panelId}
-            className="group/end-frame focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left"
+            className="group/end-frame focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-sm py-1 text-left"
           >
             <ChevronRight
               aria-hidden
@@ -170,15 +170,17 @@ export function EndFrameRow({
           {endFramePreview && (
             <ThumbnailPreviewButton
               item={endFramePreview}
-              className="block h-4 w-2.5 shrink-0 overflow-hidden rounded-xs border border-primary/25 hover:ring-2 hover:ring-ring"
+              className="flex size-6 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
             >
-              <img
-                src={endFramePreview.thumbSrc}
-                alt=""
-                aria-hidden
-                decoding="async"
-                className="size-full object-cover"
-              />
+              <span className="block h-4 w-2.5 overflow-hidden rounded-xs border border-primary/25">
+                <img
+                  src={endFramePreview.thumbSrc}
+                  alt=""
+                  aria-hidden
+                  decoding="async"
+                  className="size-full object-cover"
+                />
+              </span>
             </ThumbnailPreviewButton>
           )}
         </div>

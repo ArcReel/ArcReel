@@ -169,6 +169,41 @@ interface DerivedReferenceItem {
   imagePath: string | null;
 }
 
+type ReferenceItemVariant = "ready" | "missing" | "unknown";
+
+const REFERENCE_ITEM_STYLES: Record<
+  ReferenceItemVariant,
+  {
+    cardClass: string;
+    placeholderClass: string;
+    statusClass: string;
+    nameClass: string;
+    statusKey: "reference_editor_current_ref_unregistered" | "reference_editor_current_ref_no_image" | null;
+  }
+> = {
+  ready: {
+    cardClass: "border-border/60",
+    placeholderClass: "",
+    statusClass: "",
+    nameClass: "text-foreground",
+    statusKey: null,
+  },
+  missing: {
+    cardClass: "border-warn/30 bg-warn/5",
+    placeholderClass: "border-warn/40 bg-warn/10 text-warn",
+    statusClass: "text-warn",
+    nameClass: "text-foreground",
+    statusKey: "reference_editor_current_ref_no_image",
+  },
+  unknown: {
+    cardClass: "border-destructive/30 bg-destructive/5",
+    placeholderClass: "border-destructive/40 bg-destructive/10 text-destructive",
+    statusClass: "text-destructive",
+    nameClass: "text-destructive",
+    statusKey: "reference_editor_current_ref_unregistered",
+  },
+};
+
 function CurrentReferenceListItem({
   item,
   projectName,
@@ -181,12 +216,17 @@ function CurrentReferenceListItem({
   const { t } = useTranslation("dashboard");
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const palette = assetColor(item.kind);
-  const isUnknown = item.kind === "unknown";
   const currentKey = item.imagePath ? `${item.imagePath}#${fingerprint ?? ""}` : null;
-  const hasUsableImage = !isUnknown && !!item.imagePath && errorKey !== currentKey;
+  const variant: ReferenceItemVariant =
+    item.kind === "unknown"
+      ? "unknown"
+      : item.imagePath && errorKey !== currentKey
+        ? "ready"
+        : "missing";
+  const styles = REFERENCE_ITEM_STYLES[variant];
   const indexLabel = t("reference_editor_current_ref_index", { index: item.index });
   const previewItem =
-    hasUsableImage && item.imagePath
+    variant === "ready" && item.imagePath
       ? buildProjectThumbnailPreview({
           projectName,
           path: item.imagePath,
@@ -194,23 +234,9 @@ function CurrentReferenceListItem({
           title: `${indexLabel} · ${item.displayName}`,
         })
       : null;
-  const statusText = isUnknown
-    ? t("reference_editor_current_ref_unregistered")
-    : !hasUsableImage
-      ? t("reference_editor_current_ref_no_image")
-      : null;
 
   return (
-    <li
-      className={cn(
-        "flex shrink-0 items-center gap-2 rounded-md border bg-card/80 px-2 py-1",
-        isUnknown
-          ? "border-destructive/30 bg-destructive/5"
-          : !hasUsableImage
-            ? "border-warn/30 bg-warn/5"
-            : "border-border/60",
-      )}
-    >
+    <li className={cn("flex shrink-0 items-center gap-2 rounded-md border bg-card/80 px-2 py-1", styles.cardClass)}>
       {previewItem ? (
         <ThumbnailPreviewButton
           item={previewItem}
@@ -233,34 +259,22 @@ function CurrentReferenceListItem({
           aria-hidden="true"
           className={cn(
             "flex size-8 shrink-0 items-center justify-center rounded-sm border border-dashed",
-            isUnknown
-              ? "border-destructive/40 bg-destructive/10 text-destructive"
-              : "border-warn/40 bg-warn/10 text-warn",
+            styles.placeholderClass,
           )}
         >
-          {isUnknown ? <AlertTriangle className="size-3.5" /> : <ImageOff className="size-3.5" />}
+          {variant === "unknown" ? <AlertTriangle className="size-3.5" /> : <ImageOff className="size-3.5" />}
         </span>
       )}
       <div className="flex min-w-0 flex-col">
         <div className="flex items-center gap-1.5 text-xs">
           <span className="num shrink-0 font-medium text-muted-foreground">{indexLabel}</span>
-          {statusText && (
-            <span
-              className={cn(
-                "shrink-0 font-medium",
-                isUnknown ? "text-destructive" : "text-warn",
-              )}
-            >
-              {statusText}
-            </span>
+          {styles.statusKey && (
+            <span className={cn("shrink-0 font-medium", styles.statusClass)}>{t(styles.statusKey)}</span>
           )}
         </div>
         <TruncatedText
           text={item.displayName}
-          className={cn(
-            "max-w-32 text-xs font-medium",
-            isUnknown ? "text-destructive" : "text-foreground",
-          )}
+          className={cn("max-w-32 text-xs font-medium", styles.nameClass)}
         />
       </div>
     </li>
