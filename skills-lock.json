@@ -1,14 +1,14 @@
 {
   "skills": {
     "afk-retrospective": {
-      "commit": "b82c1e668e7ec72cdd4d96924d9c784e7df1308d",
+      "commit": "70ffa40d755b3f13a35ffad05c27ba19154dd6c5",
       "computedHash": "b04966c46f661b328a09bdad0786eb687893b572ec45bf29d29ef32674ad4742",
       "skillPath": "skills/afk-retrospective/SKILL.md",
       "source": "Pollo3470/skills",
       "sourceType": "github"
     },
     "afk-team-workflow": {
-      "commit": "b82c1e668e7ec72cdd4d96924d9c784e7df1308d",
+      "commit": "70ffa40d755b3f13a35ffad05c27ba19154dd6c5",
       "computedHash": "89144e29ee2e2281380aa555c66d17410ded6571c5088c589dc3ded91b3607bd",
       "skillPath": "skills/afk-team-workflow/SKILL.md",
       "source": "Pollo3470/skills",
@@ -85,7 +85,7 @@
       "sourceType": "github"
     },
     "escalation": {
-      "commit": "b82c1e668e7ec72cdd4d96924d9c784e7df1308d",
+      "commit": "70ffa40d755b3f13a35ffad05c27ba19154dd6c5",
       "computedHash": "4afd154521e43470e0c490a37a75f6df5bc8e8f40bd374b5c7e763b081f59940",
       "skillPath": "skills/escalation/SKILL.md",
       "source": "Pollo3470/skills",
@@ -162,22 +162,22 @@
       "sourceType": "github"
     },
     "lessons": {
-      "commit": "b82c1e668e7ec72cdd4d96924d9c784e7df1308d",
+      "commit": "70ffa40d755b3f13a35ffad05c27ba19154dd6c5",
       "computedHash": "60c521c059e7b716e9a88fb2b0910ac2002d0329ef3c2a49f705de05e540a86f",
       "skillPath": "skills/lessons/SKILL.md",
       "source": "Pollo3470/skills",
       "sourceType": "github"
     },
     "lessons-sweep": {
-      "commit": "b82c1e668e7ec72cdd4d96924d9c784e7df1308d",
+      "commit": "70ffa40d755b3f13a35ffad05c27ba19154dd6c5",
       "computedHash": "84c66a72b26d963798bd41ea33a647ea98eb0e1d3074a4bcc5b8fa1600700436",
       "skillPath": "skills/lessons-sweep/SKILL.md",
       "source": "Pollo3470/skills",
       "sourceType": "github"
     },
     "model-routing": {
-      "commit": "b82c1e668e7ec72cdd4d96924d9c784e7df1308d",
-      "computedHash": "b88f865f092cc271b02d767e2e51fb7fcdae5a00fd6fd237244ea3ed45bd2ed1",
+      "commit": "70ffa40d755b3f13a35ffad05c27ba19154dd6c5",
+      "computedHash": "16f8e9d0188bc9cd7dc9b695d11b060f92df4339f04291837fe7d3358f548212",
       "skillPath": "skills/model-routing/SKILL.md",
       "source": "Pollo3470/skills",
       "sourceType": "github"
@@ -190,7 +190,7 @@
       "sourceType": "github"
     },
     "pr-ai-review-loop": {
-      "commit": "b82c1e668e7ec72cdd4d96924d9c784e7df1308d",
+      "commit": "70ffa40d755b3f13a35ffad05c27ba19154dd6c5",
       "computedHash": "50b08315c658f865a9893f2f55a6d26b731c29a912de8a53fe02b5c1343af8ed",
       "skillPath": "skills/pr-ai-review-loop/SKILL.md",
       "source": "Pollo3470/skills",
@@ -225,7 +225,7 @@
       "sourceType": "github"
     },
     "review-adjudication": {
-      "commit": "b82c1e668e7ec72cdd4d96924d9c784e7df1308d",
+      "commit": "70ffa40d755b3f13a35ffad05c27ba19154dd6c5",
       "computedHash": "9d8eeebb8b714d9deeaedf9850b3780103872f67daba7c5f0afa09b073dcfdd5",
       "skillPath": "skills/review-adjudication/SKILL.md",
       "source": "Pollo3470/skills",
@@ -302,7 +302,7 @@
       "sourceType": "github"
     },
     "triage-sweep": {
-      "commit": "b82c1e668e7ec72cdd4d96924d9c784e7df1308d",
+      "commit": "70ffa40d755b3f13a35ffad05c27ba19154dd6c5",
       "computedHash": "8748bb5d74a25616da7dde363094976fb8f4f5697f328da725f2b39ae6ea56b4",
       "skillPath": "skills/triage-sweep/SKILL.md",
       "source": "Pollo3470/skills",
