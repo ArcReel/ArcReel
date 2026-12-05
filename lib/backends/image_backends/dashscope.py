@@ -20,10 +20,10 @@ from PIL import Image
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, aspect_size, resolution_to_short_edge
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.backend_runtime import (
+    SYNC_SUBMIT_TIMEOUT_SECONDS,
     poll_with_retry,
     read_reference_images,
     should_retry_poll,
-    should_retry_submit,
     submit_post,
     with_artifact_retry,
 )
@@ -66,7 +66,6 @@ from lib.backends.providers import PROVIDER_DASHSCOPE
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import DEFAULT_BACKOFF_SECONDS, DEFAULT_MAX_ATTEMPTS, with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +172,7 @@ class DashScopeImageBackend(UrlImageInputMixin):
         model: str | None = None,
         base_url: str | None = None,
         wan3_base_url: str | None = None,
-        http_timeout: float = 120.0,
+        http_timeout: float = SYNC_SUBMIT_TIMEOUT_SECONDS,
         transport_layer: TransportLayer | None = None,
     ) -> None:
         self._api_key = resolve_dashscope_api_key(api_key)
@@ -227,7 +226,6 @@ class DashScopeImageBackend(UrlImageInputMixin):
         """预估只报张数：百炼图片按张统一价，尺寸不影响费用。"""
         return per_image_usage(output_images=1, input_images=facts.reference_count)
 
-    @with_retry_async(retry_if=should_retry_submit)
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         has_refs = bool(request.reference_images)
         size = self._resolve_size(request, has_refs)
@@ -279,7 +277,10 @@ class DashScopeImageBackend(UrlImageInputMixin):
             url_session.mark_settled()
 
             url = extract_image_url(data)
-            await download_image_to_path(url, request.output_path)
+            await with_artifact_retry(
+                lambda: download_image_to_path(url, request.output_path),
+                label="DashScope 图像",
+            )
         logger.info("DashScope 图片生成完成: %s", request.output_path)
 
         return ImageGenerationResult(
@@ -487,11 +488,6 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
             "parameters": parameters,
         }
 
-    @with_retry_async(
-        max_attempts=DEFAULT_MAX_ATTEMPTS,
-        backoff_seconds=DEFAULT_BACKOFF_SECONDS,
-        retry_if=should_retry_submit,
-    )
     async def _create_task(self, client: httpx.AsyncClient, payload: dict) -> str:
         resp = await submit_post(
             lambda: client.post(

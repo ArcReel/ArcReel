@@ -30,7 +30,6 @@ from lib.backends.external_image_inputs import (
     external_image_lease_context,
     external_image_url_session,
 )
-from lib.backends.http_status_errors import AmbiguousSubmitError
 from lib.backends.image_backends.ark import ArkImageBackend
 from lib.backends.image_backends.base import (
     ImageGenerationRequest,
@@ -359,15 +358,23 @@ async def test_grok_video_sdk_url_params_and_frozen_fetch(
     ref_bytes = _solid_png((12, 45, 78))
     ref_img.write_bytes(ref_bytes)
 
-    captured_kwargs: list[dict[str, Any]] = []
-    mock_resp = MagicMock(url="https://vidgen.x.ai/out.mp4", duration=5)
+    from xai_sdk.proto import deferred_pb2, video_pb2
 
-    async def _fake_generate(**kwargs: Any):
+    captured_kwargs: list[dict[str, Any]] = []
+    done_resp = video_pb2.GetDeferredVideoResponse(
+        status=deferred_pb2.DeferredStatus.DONE,
+        response=video_pb2.VideoResponse(video=video_pb2.GeneratedVideo(url="https://vidgen.x.ai/out.mp4", duration=5)),
+    )
+
+    async def _fake_start(**kwargs: Any):
         captured_kwargs.append(kwargs)
-        return mock_resp
+        return deferred_pb2.StartDeferredResponse(request_id="req-grok-1")
 
     mock_client = MagicMock()
-    mock_client.video = MagicMock(generate=AsyncMock(side_effect=_fake_generate))
+    mock_client.video = MagicMock(
+        start=AsyncMock(side_effect=_fake_start),
+        get=AsyncMock(return_value=done_resp),
+    )
 
     with (
         captured_grok_clients("lib.backends.video_backends.grok", mock_client),
@@ -1094,11 +1101,11 @@ async def test_per_slot_8mib_compression_skip_and_413_downshift_boundary(
     assert all_url.calls[0][0] == orig_size
 
 
-async def test_ambiguous_submit_and_resume_strictly_one_paid_post_without_readmission(
+async def test_ambiguous_submit_and_resume_retains_lease_without_readmission(
     tmp_path: Path,
     db_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """AmbiguousSubmitError 全程付费 POST 严格为 1 且租约标记 ambiguous；已取任务号的 resume 删图且清空公网地址仍不重提、不重准入。"""
+    """超时耗尽单层提交重试后租约标记 ambiguous；已取任务号的 resume 删图且清空公网地址仍不重提、不重准入。"""
     data_root = tmp_path / "data_root"
     data_root.mkdir(parents=True, exist_ok=True)
     async with db_factory() as session:
@@ -1116,12 +1123,13 @@ async def test_ambiguous_submit_and_resume_strictly_one_paid_post_without_readmi
     def _ambiguous_create(**_kwargs: Any):
         nonlocal ambiguous_posts
         ambiguous_posts += 1
-        raise AmbiguousSubmitError(provider="ark")
+        raise httpx.ReadTimeout("timed out after send")
 
     mock_ark_amb = MagicMock()
     mock_ark_amb.content_generation.tasks.create = MagicMock(side_effect=_ambiguous_create)
 
     with (
+        bounded_poll_clock(),
         captured_ark_clients("lib.backends.video_backends.ark", mock_ark_amb),
         external_image_lease_context(
             holder_kind="task",
@@ -1131,7 +1139,7 @@ async def test_ambiguous_submit_and_resume_strictly_one_paid_post_without_readmi
         ),
     ):
         ark_amb = Seedance2VideoBackend(api_key="ark-key", model="doubao-seedance-2-0").with_prefer_image_url(True)
-        with pytest.raises(AmbiguousSubmitError):
+        with pytest.raises(httpx.ReadTimeout):
             await ark_amb.generate(
                 VideoGenerationRequest(
                     prompt="ambiguous",
@@ -1141,7 +1149,7 @@ async def test_ambiguous_submit_and_resume_strictly_one_paid_post_without_readmi
                 )
             )
 
-    assert ambiguous_posts == 1
+    assert ambiguous_posts == 3
     async with db_factory() as session:
         lease = (
             await session.execute(select(ExternalImageLease).where(ExternalImageLease.holder_key == "task:task-amb-1"))
@@ -1329,7 +1337,7 @@ async def test_cancelled_image_lease_uses_submit_phase(tmp_path, db_factory, pha
 
 
 @pytest.mark.parametrize("error", [TimeoutError("timed out"), httpx.ReadTimeout("read timeout")])
-async def test_ark_image_read_timeout_submits_once(tmp_path, db_factory, error):
+async def test_ark_image_read_timeout_retries_single_layer_and_keeps_lease_ambiguous(tmp_path, db_factory, error):
     async with db_factory() as session:
         await set_public_base_url(session, PUBLIC_BASE_URL)
         await session.commit()
@@ -1338,7 +1346,8 @@ async def test_ark_image_read_timeout_submits_once(tmp_path, db_factory, error):
     client = MagicMock()
     client.images.generate.side_effect = error
     with (
-        captured_ark_clients("lib.backends.image_backends.ark", client) as clients,
+        bounded_poll_clock(),
+        captured_ark_clients("lib.backends.image_backends.ark", client),
         external_image_lease_context(
             holder_kind="task", holder_id="timeout", session_factory=db_factory, data_root=tmp_path
         ),
@@ -1350,8 +1359,7 @@ async def test_ark_image_read_timeout_submits_once(tmp_path, db_factory, error):
                     prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
                 )
             )
-    assert clients[0]["max_retries"] == 0
-    assert client.images.generate.call_count == 1
+    assert client.images.generate.call_count == 3
     async with db_factory() as session:
         assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "ambiguous"
 
@@ -1388,7 +1396,7 @@ async def test_kling_download_failure_preserves_terminal_lease(tmp_path, db_fact
                 },
             )
         )
-        download = router.get("https://cdn.test/out.png").mock(return_value=httpx.Response(403))
+        download = router.get("https://cdn.test/out.png").mock(return_value=httpx.Response(400))
         with pytest.raises(httpx.HTTPStatusError):
             await backend.generate(
                 ImageGenerationRequest(

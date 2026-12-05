@@ -7,9 +7,9 @@ import logging
 from pathlib import Path
 from typing import ClassVar
 
-from lib.backends.backend_runtime import read_reference_images
+from lib.backends.backend_runtime import read_reference_images, submit_sdk, with_artifact_retry
 from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
-from lib.backends.grok_shared import create_grok_client, grok_should_retry
+from lib.backends.grok_shared import create_grok_client
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -22,7 +22,6 @@ from lib.backends.image_backends.base import (
 from lib.backends.providers import PROVIDER_GROK
 from lib.billing.metering import Usage
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +98,6 @@ class GrokImageBackend(UrlImageInputMixin):
     def estimate_usage(cls, facts: ImageRequestFacts) -> Usage:
         return cls._usage(facts.image_size, facts.reference_count)
 
-    @with_retry_async(retry_if=grok_should_retry)
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         """生成图片（T2I 或 I2I）。"""
         generate_kwargs: dict = {
@@ -130,14 +128,17 @@ class GrokImageBackend(UrlImageInputMixin):
             logger.info("Grok 图片生成开始: model=%s", self._model)
             logger.info("调用 %s 图片 SDK kwargs=%s", self.name, format_kwargs_for_log(generate_kwargs))
             url_session.mark_submitting()
-            response = await self._client.image.sample(**generate_kwargs)
+            response = await submit_sdk(lambda: self._client.image.sample(**generate_kwargs))
             url_session.mark_submitted()
             url_session.mark_settled()
 
             if not response.respect_moderation:
                 raise RuntimeError("Grok 图片生成被内容审核拒绝")
 
-            await download_image_to_path(response.url, request.output_path)
+            await with_artifact_retry(
+                lambda: download_image_to_path(response.url, request.output_path),
+                label="Grok 图像",
+            )
 
         logger.info("Grok 图片下载完成: %s", request.output_path)
 

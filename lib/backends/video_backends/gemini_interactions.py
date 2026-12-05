@@ -30,9 +30,9 @@ from lib.backends.backend_runtime import (
     poll_with_retry,
     read_video_images,
     should_retry_poll,
-    should_retry_submit,
     submit_sdk,
 )
+from lib.backends.gemini_shared import disable_gemini_interactions_retries
 from lib.backends.providers import PROVIDER_GEMINI
 from lib.backends.video_backends.gemini import GeminiVideoBackend, write_atomically
 from lib.backends.video_backends.metering import video_usage
@@ -70,9 +70,7 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
 
     @cached_property
     def _interactions(self):
-        resource = self._client.aio.interactions
-        resource.sdk_configuration.retry_config = None
-        return resource
+        return disable_gemini_interactions_retries(self._client.aio.interactions)
 
     @classmethod
     def describe_video_endpoint(cls, model: str, entry: CatalogEntry | None = None) -> Endpoint:
@@ -215,19 +213,18 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
             if self._rate_limiter:
                 await self._rate_limiter.acquire_async(self._video_model)
             await self._refresh_vertex_token()
-            return await submit_sdk(
-                lambda: self._interactions.create(
-                    model=self._video_model,
-                    input=parts,
-                    response_format=response_format,
-                    generation_config={"video_config": {"task": task}},
-                    background=True,
-                ),
-                provider=PROVIDER_GEMINI,
-                transport_errors=(APIConnectionError,),
+            return await self._interactions.create(
+                model=self._video_model,
+                input=parts,
+                response_format=response_format,
+                generation_config={"video_config": {"task": task}},
+                background=True,
             )
 
-        interaction = await retry_async(_submit_once, retry_if=should_retry_submit)
+        interaction = await submit_sdk(
+            _submit_once,
+            transport_errors=(APIConnectionError,),
+        )
         logger.info("Interactions 视频已提交, interaction=%s", getattr(interaction, "id", "unknown"))
         return interaction
 

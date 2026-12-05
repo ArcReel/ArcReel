@@ -26,7 +26,12 @@ from arcreel_market_core.aspect_size import (
     resolution_to_short_edge,
 )
 from lib.backends.artifact_download_guard import artifact_http_client
-from lib.backends.backend_runtime import read_reference_images, should_retry_submit, submit_post, with_artifact_retry
+from lib.backends.backend_runtime import (
+    SYNC_SUBMIT_TIMEOUT_SECONDS,
+    read_reference_images,
+    submit_post,
+    with_artifact_retry,
+)
 from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -54,7 +59,6 @@ from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
 from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +95,7 @@ class MiniMaxImageBackend(UrlImageInputMixin):
         api_key: str | None = None,
         model: str | None = None,
         base_url: str | None = None,
-        http_timeout: float = 120.0,
+        http_timeout: float = SYNC_SUBMIT_TIMEOUT_SECONDS,
         transport_layer: TransportLayer | None = None,
     ) -> None:
         self._api_key = resolve_minimax_api_key(api_key)
@@ -179,15 +183,8 @@ class MiniMaxImageBackend(UrlImageInputMixin):
             ),
         )
 
-    @with_retry_async(retry_if=should_retry_submit)
     async def _submit(self, payload: dict) -> httpx.Response:
-        """单步图像生成 POST（非幂等「建图 + 计费」），返回 HTTP 响应。
-
-        重试范围严格限定在本方法内、不含下载——下载失败不会触发整流程重试导致重复建图与
-        重复计费。submit_post 把歧义传输错误转 AmbiguousSubmitError 终态失败避免重复计费；
-        >=400 落 body 日志 + 抛 HTTPStatusError（保留 status_code 供咽喉层识别 413 降档），
-        交 should_retry_submit 按状态码分流。
-        """
+        """单步图像生成 POST，返回 HTTP 响应；重试由共享执行器 :func:`submit_post` 承担，不含下载。"""
         logger.info(
             "调用 %s 图片 API model=%s body=%s",
             self.name,
@@ -295,19 +292,6 @@ _H3_REFERENCE_MIME_TYPES: dict[str, str] = {
     ".heic": "image/heic",
     ".heif": "image/heif",
 }
-
-
-def _should_retry_h3_submit(exc: Exception) -> bool:
-    """H3 生成提交的重试谓词：只重试请求确定没被受理的失败。
-
-    提交不幂等：请求送达后，客户端超时或断开，服务端仍会生成并对成功的图片计费。传输错误沿用
-    ``should_retry_submit``，只重试连接建立失败这类请求确定未送达的情形，歧义态由 ``submit_post``
-    转成终态失败。HTTP 状态只重试 429（每分钟出图数或套餐额度超限，请求未被受理）；5xx、408 可能
-    来自网关在服务端仍在生成时断开，一律不重试。
-    """
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code == 429
-    return should_retry_submit(exc)
 
 
 def _h3_aspect_ratio(aspect_ratio: str, model: str) -> tuple[int, int]:
@@ -527,9 +511,8 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
             for image in read_reference_images((ref.path for ref in request.reference_images), self.model)
         ]
 
-    @with_retry_async(retry_if=_should_retry_h3_submit)
     async def _submit_generation(self, payload: dict) -> httpx.Response:
-        """文生图 POST（非幂等「出图 + 计费」），返回 HTTP 响应。"""
+        """文生图 POST，返回 HTTP 响应；重试由共享执行器 :func:`submit_post` 承担。"""
         logger.info(
             "调用 %s 图片 API (T2I) model=%s body=%s",
             self.name,
@@ -546,9 +529,8 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
                 provider=PROVIDER_MINIMAX,
             )
 
-    @with_retry_async(retry_if=_should_retry_h3_submit)
     async def _submit_edit_json(self, payload: dict) -> httpx.Response:
-        """参考图编辑 POST（JSON ``images[].image_url`` 变体，非幂等「出图 + 计费」）。"""
+        """参考图编辑 POST（JSON ``images[].image_url`` 变体），重试由共享执行器 :func:`submit_post` 承担。"""
         images = payload.get("images")
         ref_count = len(images) if isinstance(images, list) else 0
         logger.info(
@@ -567,9 +549,8 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
                 provider=PROVIDER_MINIMAX,
             )
 
-    @with_retry_async(retry_if=_should_retry_h3_submit)
     async def _submit_edit(self, fields: dict, files: list[tuple[str, tuple[str, bytes, str]]]) -> httpx.Response:
-        """参考图编辑 POST（multipart，非幂等「出图 + 计费」），返回 HTTP 响应。
+        """参考图编辑 POST（multipart），返回 HTTP 响应；重试由共享执行器 :func:`submit_post` 承担。
 
         只带鉴权头：Content-Type 由 httpx 按 multipart 边界生成，不能沿用 JSON 的固定值。
         """

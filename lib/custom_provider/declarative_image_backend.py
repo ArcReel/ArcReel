@@ -25,7 +25,6 @@ from lib.backends.artifact_download_guard import IMAGE_ARTIFACT_MAX_BYTES, artif
 from lib.backends.backend_runtime import ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
 from lib.backends.external_image_inputs import is_definite_external_submit_rejection
-from lib.backends.http_status_errors import AmbiguousGatewaySubmitError, AmbiguousSubmitError
 from lib.backends.image_backends.base import ImageCapability, ImageGenerationRequest, ImageGenerationResult
 from lib.custom_provider.declarative_backend import (
     DeclarativeJobEngine,
@@ -241,10 +240,6 @@ class DeclarativeImageBackend:
                 await finalize_declarative_leases(prepared_inputs, outcome="settled")
                 outcome_recorded = True
                 return result
-        except (AmbiguousSubmitError, AmbiguousGatewaySubmitError):
-            await finalize_declarative_leases(prepared_inputs, outcome="ambiguous")
-            outcome_recorded = True
-            raise
         except asyncio.CancelledError:
             await finalize_declarative_leases(prepared_inputs, outcome="ambiguous")
             outcome_recorded = True

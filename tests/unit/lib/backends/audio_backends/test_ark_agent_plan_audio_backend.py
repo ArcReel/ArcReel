@@ -17,11 +17,12 @@ from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import builtin_model_spec
 from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS
 from lib.backends.endpoint_prefill import infer_builtin_endpoint
-from lib.backends.http_status_errors import AmbiguousSubmitError
 from lib.billing.call_failure import classify_call_failure
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.i18n import SUPPORTED_LOCALES
 from lib.i18n import _ as translate
+from lib.infra.api_errors import BadGatewayError
+from tests.fakes import bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
 
 
@@ -74,15 +75,15 @@ def test_invalid_header_key_fails_without_echoing_credentials(key):
     assert "plan-key" not in "".join(traceback.format_exception(caught.value))
 
 
-async def test_read_timeout_retains_classification_without_upstream_text(tmp_path: Path):
+async def test_read_timeout_retries_three_times_and_retains_classification_without_upstream_text(tmp_path: Path):
     backend = _backend({"api_key": "plan-key"})
-    with capture_http() as router:
+    with capture_http() as router, bounded_poll_clock():
         route = router.post("https://openspeech.bytedance.com/api/v3/plan/tts/unidirectional").mock(
             side_effect=httpx.ReadTimeout("upstream-private-message plan-key")
         )
-        with pytest.raises(AmbiguousSubmitError) as caught:
+        with pytest.raises(BadGatewayError) as caught:
             await backend.synthesize(AudioSynthesisRequest(text="你好", output_path=tmp_path / "o.wav", voice="v"))
-    assert route.call_count == 1
+    assert route.call_count == 3
     assert classify_call_failure(caught.value).error_code == "timeout"
     diagnostics = "".join(traceback.format_exception(caught.value))
     assert "upstream-private-message" not in diagnostics

@@ -104,9 +104,7 @@ def test_generation_channels_read_reference_images_through_the_shared_boundary()
     required[root / "custom_provider/comfyui/comfyui_image_backend.py"] = {"read_reference_images"}
     # Files below also read credentials, outputs or audio. An additional path to the filesystem must be reviewed.
     non_reference_reads = {
-        "backends/image_backends/gemini.py": {"__init__: open(credentials_file, encoding='utf-8')"},
         "backends/video_backends/gemini.py": {
-            "__init__: open(credentials_file, encoding='utf-8')",
             "_download_video: open(target, 'wb')",
             "write: open(target, 'wb')",
             "_fetch_uri: open(target, 'wb')",

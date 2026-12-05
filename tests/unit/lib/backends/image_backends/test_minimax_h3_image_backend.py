@@ -25,7 +25,6 @@ from arcreel_catalog_core import (
     endpoint_version_floor,
     parse_catalog,
 )
-from lib.backends.http_status_errors import AmbiguousSubmitError
 from lib.backends.image_backends.base import (
     ImageCapability,
     ImageCapabilityError,
@@ -362,19 +361,29 @@ class TestUsage:
         )
 
 
-class TestSubmissionIsNotRepeated:
-    async def test_read_timeout_fails_without_resubmitting(self, tmp_path: Path, poll_clock):
+class TestSubmissionRetryBoundary:
+    async def test_read_timeout_retries_three_times(self, tmp_path: Path, poll_clock):
         with _routes(_image_response()) as (generations, _, download):
             generations.side_effect = httpx.ReadTimeout("read timed out")
-            with pytest.raises(AmbiguousSubmitError):
+            with pytest.raises(httpx.ReadTimeout):
                 await _backend().generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
 
-        assert generations.call_count == 1
+        assert generations.call_count == 3
         assert not download.called
 
-    @pytest.mark.parametrize("status", [500, 502, 504, 408])
-    async def test_server_or_gateway_failure_is_not_resubmitted(self, tmp_path: Path, poll_clock, status: int):
+    @pytest.mark.parametrize("status", [408, 409, 429, 500, 502, 503, 504])
+    async def test_transient_status_retries_three_times(self, tmp_path: Path, poll_clock, status: int):
         error = httpx.Response(status, json={"type": "error", "error": {"type": "server_error", "message": "x"}})
+        with _routes(error) as (_, edits, _download), pytest.raises(httpx.HTTPStatusError):
+            await _backend().generate(
+                ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", reference_images=_refs(tmp_path, 1))
+            )
+
+        assert edits.call_count == 3
+
+    @pytest.mark.parametrize("status", [400, 401, 403, 422])
+    async def test_client_error_is_not_retried(self, tmp_path: Path, poll_clock, status: int):
+        error = httpx.Response(status, json={"type": "error", "error": {"type": "invalid_request", "message": "x"}})
         with _routes(error) as (_, edits, _download), pytest.raises(httpx.HTTPStatusError):
             await _backend().generate(
                 ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", reference_images=_refs(tmp_path, 1))

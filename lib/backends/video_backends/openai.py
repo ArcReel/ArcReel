@@ -28,7 +28,6 @@ from lib.backends.backend_runtime import (
     poll_with_retry,
     read_video_images,
     should_retry_poll,
-    should_retry_submit,
     submit_sdk,
     with_artifact_retry,
 )
@@ -46,7 +45,6 @@ from lib.billing.metering import Usage
 from lib.capabilities.kernel import AudioProtocol, Endpoint
 from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -153,9 +151,7 @@ class OpenAIVideoBackend(
         base_url: str | None = None,
         transport_layer: TransportLayer | None = None,
     ):
-        self._client = create_openai_client(
-            api_key=api_key, base_url=base_url, max_retries=0, transport_layer=transport_layer
-        )
+        self._client = create_openai_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
         if not model:
             raise ValueError("OpenAIVideoBackend 需要指定模型")
         self._model = model
@@ -324,12 +320,10 @@ class OpenAIVideoBackend(
             task_id=final.id,
         )
 
-    @with_retry_async(retry_if=should_retry_submit)
     async def _create_video(self, **kwargs):
-        """仅创建视频任务（按共享提交语义重试）；SDK 内建重试已关闭，轮询交由 _poll_until_complete 自管。"""
+        """仅创建视频任务（经共享提交执行器单层重试）；SDK 内建重试已关闭，轮询交由 _poll_until_complete 自管。"""
         return await submit_sdk(
             lambda: self._client.videos.create(**kwargs),
-            provider=PROVIDER_OPENAI,
             transport_errors=OPENAI_TRANSPORT_ERRORS,
         )
 

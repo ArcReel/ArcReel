@@ -32,8 +32,8 @@ from lib.backends.audio_backends.base import (
 )
 from lib.backends.audio_profiles import endpoint_profile
 from lib.backends.backend_runtime import (
+    SYNC_SUBMIT_TIMEOUT_SECONDS,
     should_retry_signed_download,
-    should_retry_submit,
     submit_post,
     with_artifact_retry,
 )
@@ -48,7 +48,6 @@ from lib.backends.providers import PROVIDER_DASHSCOPE
 from lib.backends.transport_layer import TransportLayer
 from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
 from lib.speech.wav import normalize_wav_header
 
 logger = logging.getLogger(__name__)
@@ -77,7 +76,7 @@ class DashScopeAudioBackend:
         api_key: str | None = None,
         model: str | None = None,
         base_url: str | None = None,
-        http_timeout: float = 60.0,
+        http_timeout: float = SYNC_SUBMIT_TIMEOUT_SECONDS,
         transport_layer: TransportLayer | None = None,
     ) -> None:
         self._api_key = resolve_dashscope_api_key(api_key)
@@ -132,7 +131,6 @@ class DashScopeAudioBackend:
             audio_output_tokens=audio_output_tokens,
         )
 
-    @with_retry_async(retry_if=should_retry_submit)
     async def _request_synthesis(self, request: AudioSynthesisRequest) -> dict[str, Any]:
         """提交合成请求（计费段），返回响应体；响应缺 output.audio.url 时在此抛错。"""
         payload = {"model": self._model, "input": self._synthesis_input(request)}

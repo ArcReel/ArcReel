@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 import respx
+from xai_sdk.proto import deferred_pb2, video_pb2
 
 from arcreel_market_core.video_backend_contract import (
     ReferenceAudioMode,
@@ -21,6 +22,30 @@ from lib.backends.providers import PROVIDER_GROK
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import capture_http
+
+
+def _done_poll_response(url: str = "https://vidgen.x.ai/test/video.mp4", duration: int = 5):
+    return video_pb2.GetDeferredVideoResponse(
+        status=deferred_pb2.DeferredStatus.DONE,
+        response=video_pb2.VideoResponse(video=video_pb2.GeneratedVideo(url=url, duration=duration)),
+    )
+
+
+def _mock_video_client(
+    url: str = "https://vidgen.x.ai/test/video.mp4",
+    duration: int = 5,
+    *,
+    request_id: str = "req-1",
+    poll_response: object | None = None,
+) -> MagicMock:
+    mock_video = MagicMock()
+    mock_video.start = AsyncMock(return_value=deferred_pb2.StartDeferredResponse(request_id=request_id))
+    mock_video.get = AsyncMock(
+        return_value=poll_response if poll_response is not None else _done_poll_response(url=url, duration=duration)
+    )
+    mock_client = MagicMock()
+    mock_client.video = mock_video
+    return mock_client
 
 
 @contextmanager
@@ -67,20 +92,13 @@ class TestGrokVideoBackend:
     async def test_text_to_video(self, video_output_path: Path):
         from lib.backends.video_backends.grok import GrokVideoBackend
 
-        mock_response = MagicMock()
-        mock_response.url = "https://vidgen.x.ai/test/video.mp4"
-        mock_response.duration = 5
-
-        mock_video = MagicMock()
-        mock_video.generate = AsyncMock(return_value=mock_response)
-
-        mock_client = MagicMock()
-        mock_client.video = mock_video
+        url = "https://vidgen.x.ai/test/video.mp4"
+        mock_client = _mock_video_client(url=url, duration=5)
 
         with patch("lib.backends.video_backends.grok.create_grok_client", return_value=mock_client):
             backend = GrokVideoBackend(api_key="test-key")
 
-            with _video_download(mock_response.url, b"fake-video-data"):
+            with _video_download(url, b"fake-video-data"):
                 request = VideoGenerationRequest(
                     prompt="A cat walking",
                     output_path=video_output_path,
@@ -96,8 +114,9 @@ class TestGrokVideoBackend:
             assert result.duration_seconds == 5
             assert result.video_path == video_output_path
 
-            mock_video.generate.assert_awaited_once()
-            call_kwargs = mock_video.generate.call_args[1]
+            mock_client.video.start.assert_awaited_once()
+            mock_client.video.get.assert_awaited_once_with("req-1")
+            call_kwargs = mock_client.video.start.call_args[1]
             assert call_kwargs["prompt"] == "A cat walking"
             assert call_kwargs["model"] == "grok-imagine-video"
             assert call_kwargs["duration"] == 5
@@ -110,19 +129,13 @@ class TestGrokVideoBackend:
         """音轨开关原样下发为 SDK 的 generate_audio，结算按实际下发值记录，关闭即落无声。"""
         from lib.backends.video_backends.grok import GrokVideoBackend
 
-        mock_response = MagicMock()
-        mock_response.url = "https://vidgen.x.ai/test/video.mp4"
-        mock_response.duration = 5
-
-        mock_video = MagicMock()
-        mock_video.generate = AsyncMock(return_value=mock_response)
-        mock_client = MagicMock()
-        mock_client.video = mock_video
+        url = "https://vidgen.x.ai/test/video.mp4"
+        mock_client = _mock_video_client(url=url, duration=5)
 
         with patch("lib.backends.video_backends.grok.create_grok_client", return_value=mock_client):
             backend = GrokVideoBackend(api_key="test-key")
 
-            with _video_download(mock_response.url, b"fake-video-data"):
+            with _video_download(url, b"fake-video-data"):
                 request = VideoGenerationRequest(
                     prompt="A cat walking",
                     output_path=video_output_path,
@@ -131,41 +144,37 @@ class TestGrokVideoBackend:
                 )
                 result = await backend.generate(request)
 
-        assert mock_video.generate.call_args[1]["generate_audio"] is generate_audio
+        assert mock_client.video.start.call_args[1]["generate_audio"] is generate_audio
         assert result.generate_audio is generate_audio
 
     async def test_default_request_keeps_audio(self, video_output_path: Path):
         """请求不声明音轨意图时保持有声：下发 True，结算记录有声。"""
         from lib.backends.video_backends.grok import GrokVideoBackend
 
-        mock_response = MagicMock()
-        mock_response.url = "https://vidgen.x.ai/test/video.mp4"
-        mock_response.duration = 5
-
-        mock_video = MagicMock()
-        mock_video.generate = AsyncMock(return_value=mock_response)
-        mock_client = MagicMock()
-        mock_client.video = mock_video
+        url = "https://vidgen.x.ai/test/video.mp4"
+        mock_client = _mock_video_client(url=url, duration=5)
 
         with patch("lib.backends.video_backends.grok.create_grok_client", return_value=mock_client):
             backend = GrokVideoBackend(api_key="test-key")
 
-            with _video_download(mock_response.url, b"fake-video-data"):
+            with _video_download(url, b"fake-video-data"):
                 request = VideoGenerationRequest(
                     prompt="A cat walking", output_path=video_output_path, duration_seconds=5
                 )
                 result = await backend.generate(request)
 
-        assert mock_video.generate.call_args[1]["generate_audio"] is True
+        assert mock_client.video.start.call_args[1]["generate_audio"] is True
         assert result.generate_audio is True
 
-    async def test_marks_resubmit_unsafe_before_opaque_provider_call(self, video_output_path: Path):
+    async def test_marks_resubmit_unsafe_once_start_creates_job_and_poll_failure_never_resubmits(
+        self, video_output_path: Path
+    ):
         from lib.backends.video_backends.grok import GrokVideoBackend
 
-        mock_video = MagicMock()
-        mock_video.generate = AsyncMock(side_effect=RuntimeError("service unavailable"))
-        mock_client = MagicMock()
-        mock_client.video = mock_video
+        mock_client = _mock_video_client()
+        mock_client.video.get = AsyncMock(
+            return_value=video_pb2.GetDeferredVideoResponse(status=deferred_pb2.DeferredStatus.FAILED)
+        )
         resubmit_unsafe = MagicMock()
 
         with (
@@ -180,11 +189,11 @@ class TestGrokVideoBackend:
                 on_provider_resubmit_unsafe=resubmit_unsafe,
             )
 
-            with pytest.raises(RuntimeError, match="service unavailable"):
+            with pytest.raises(RuntimeError, match="Video generation failed"):
                 await backend.generate(request)
 
         resubmit_unsafe.assert_called_once_with()
-        assert mock_video.generate.await_count == 1
+        assert mock_client.video.start.await_count == 1
 
     async def test_image_to_video(self, video_output_path: Path, tmp_path: Path):
         from lib.backends.video_backends.grok import GrokVideoBackend
@@ -192,20 +201,13 @@ class TestGrokVideoBackend:
         image_path = tmp_path / "start.png"
         image_path.write_bytes(image_bytes())
 
-        mock_response = MagicMock()
-        mock_response.url = "https://vidgen.x.ai/test/video.mp4"
-        mock_response.duration = 8
-
-        mock_video = MagicMock()
-        mock_video.generate = AsyncMock(return_value=mock_response)
-
-        mock_client = MagicMock()
-        mock_client.video = mock_video
+        url = "https://vidgen.x.ai/test/video.mp4"
+        mock_client = _mock_video_client(url=url, duration=8)
 
         with patch("lib.backends.video_backends.grok.create_grok_client", return_value=mock_client):
             backend = GrokVideoBackend(api_key="test-key")
 
-            with _video_download(mock_response.url, b"fake-video-data"):
+            with _video_download(url, b"fake-video-data"):
                 request = VideoGenerationRequest(
                     prompt="Animate this scene",
                     output_path=video_output_path,
@@ -218,7 +220,7 @@ class TestGrokVideoBackend:
 
             assert result.duration_seconds == 8
 
-            call_kwargs = mock_video.generate.call_args[1]
+            call_kwargs = mock_client.video.start.call_args[1]
             assert "image_url" in call_kwargs
             assert call_kwargs["image_url"].startswith("data:image/png;base64,")
 
@@ -243,20 +245,17 @@ class TestGrokVideoBackend:
         """SDK 回报的 duration 未类型化：可解析数值收窄为 int 作为实际计费时长，否则回落请求时长。"""
         from lib.backends.video_backends.grok import GrokVideoBackend
 
-        mock_response = MagicMock()
-        mock_response.url = "https://vidgen.x.ai/test/video.mp4"
-        mock_response.duration = raw_duration
-
-        mock_video = MagicMock()
-        mock_video.generate = AsyncMock(return_value=mock_response)
-
-        mock_client = MagicMock()
-        mock_client.video = mock_video
+        url = "https://vidgen.x.ai/test/video.mp4"
+        poll_response = MagicMock(
+            status=deferred_pb2.DeferredStatus.DONE,
+            response=MagicMock(url=url, duration=raw_duration),
+        )
+        mock_client = _mock_video_client(url=url, poll_response=poll_response)
 
         with patch("lib.backends.video_backends.grok.create_grok_client", return_value=mock_client):
             backend = GrokVideoBackend(api_key="test-key")
 
-            with _video_download(mock_response.url, b"fake-video-data"):
+            with _video_download(url, b"fake-video-data"):
                 request = VideoGenerationRequest(
                     prompt="A cat walking",
                     output_path=video_output_path,
@@ -276,17 +275,14 @@ def _png(path: Path) -> Path:
 
 @contextmanager
 def _grok_sdk(duration: int = 5) -> Generator[AsyncMock]:
-    """替换 SDK client，产出 ``video.generate`` mock 以便断言下发参数。"""
-    mock_response = MagicMock()
-    mock_response.url = "https://vidgen.x.ai/test/video.mp4"
-    mock_response.duration = duration
-    mock_client = MagicMock()
-    mock_client.video.generate = AsyncMock(return_value=mock_response)
+    """替换 SDK client，产出 ``video.start`` mock 以便断言下发参数。"""
+    url = "https://vidgen.x.ai/test/video.mp4"
+    mock_client = _mock_video_client(url=url, duration=duration)
     with (
         patch("lib.backends.video_backends.grok.create_grok_client", return_value=mock_client),
-        _video_download(mock_response.url, b"fake-video-data"),
+        _video_download(url, b"fake-video-data"),
     ):
-        yield mock_client.video.generate
+        yield mock_client.video.start
 
 
 class TestGrokVideo15Models:

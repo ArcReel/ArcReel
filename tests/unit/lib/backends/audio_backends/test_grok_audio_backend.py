@@ -14,7 +14,6 @@ from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import builtin_model_spec
 from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS
 from lib.backends.endpoint_prefill import infer_builtin_endpoint
-from lib.backends.http_status_errors import AmbiguousSubmitError
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
@@ -152,12 +151,12 @@ def test_declares_speed_and_the_official_voice_list():
     assert {"ara", "rex", "sal", "leo", "carina", "naksh", "aurora", "liora"} <= set(voices)
 
 
-async def test_ambiguous_transport_failure_is_not_resubmitted(tmp_path: Path):
+async def test_read_timeout_is_retried_up_to_three_attempts(tmp_path: Path, poll_clock):
     with capture_http() as router:
         route = router.post(_TTS_URL).mock(side_effect=httpx.ReadTimeout("boom"))
-        with pytest.raises(AmbiguousSubmitError):
+        with pytest.raises(httpx.ReadTimeout):
             await _backend().synthesize(_request(tmp_path))
-    assert route.call_count == 1
+    assert route.call_count == 3
 
 
 async def test_explicit_server_error_is_retried(tmp_path: Path, poll_clock):

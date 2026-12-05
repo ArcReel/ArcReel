@@ -12,7 +12,7 @@ import openai
 
 from arcreel_catalog_core import ImageFacts, ScaledOutputTokenBase
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, aspect_size, resolution_to_short_edge
-from lib.backends.backend_runtime import read_reference_images
+from lib.backends.backend_runtime import read_reference_images, submit_sdk, with_artifact_retry
 from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -28,14 +28,13 @@ from lib.backends.openai_shared import (
     OPENAI_IMAGE_QUALITY_MAP as _QUALITY_MAP,
 )
 from lib.backends.openai_shared import (
-    OPENAI_RETRYABLE_ERRORS,
+    OPENAI_TRANSPORT_ERRORS,
     create_openai_client,
 )
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
 
 if TYPE_CHECKING:
     from arcreel_catalog_core import CatalogEntry
@@ -238,7 +237,6 @@ class OpenAIImageBackend(UrlImageInputMixin):
             dimensions=usage.dimensions,
         )
 
-    @with_retry_async(retryable_errors=OPENAI_RETRYABLE_ERRORS)
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         has_refs = bool(request.reference_images)
         if has_refs and ImageCapability.IMAGE_TO_IMAGE not in self._capabilities:
@@ -256,7 +254,10 @@ class OpenAIImageBackend(UrlImageInputMixin):
         params = _resolve_openai_params(request.image_size, request.aspect_ratio, request.quality)
         kwargs.update(params)
         logger.info("调用 %s 图片 SDK (T2I) kwargs=%s", self.name, format_kwargs_for_log(kwargs))
-        response = await self._client.images.generate(**kwargs)
+        response = await submit_sdk(
+            lambda: self._client.images.generate(**kwargs),
+            transport_errors=OPENAI_TRANSPORT_ERRORS,
+        )
         return await self._save_and_return(response, request, params)
 
     async def _generate_edit(self, request: ImageGenerationRequest) -> ImageGenerationResult:
@@ -277,7 +278,10 @@ class OpenAIImageBackend(UrlImageInputMixin):
             format_kwargs_for_log({**edit_kwargs, "image": f"<{len(image_files)} files>"}),
         )
         try:
-            response = await self._client.images.edit(**edit_kwargs)
+            response = await submit_sdk(
+                lambda: self._client.images.edit(**edit_kwargs),
+                transport_errors=OPENAI_TRANSPORT_ERRORS,
+            )
         except openai.NotFoundError as exc:
             if "seedream" in self._model.lower():
                 raise ImageCapabilityError("image_seedream_edits_unavailable", model=self._model) from exc
@@ -292,7 +296,10 @@ class OpenAIImageBackend(UrlImageInputMixin):
             raise RuntimeError(
                 f"OpenAI 图片生成响应 data 为空 (model={self._model})，可能触发内容安全过滤或上游服务异常"
             )
-        await save_image_from_response_item(data[0], request.output_path)
+        await with_artifact_retry(
+            lambda: save_image_from_response_item(data[0], request.output_path),
+            label="OpenAI 图像",
+        )
         logger.info("OpenAI 图片生成完成: %s", request.output_path)
 
         img_in = img_out = txt_in = txt_out = None

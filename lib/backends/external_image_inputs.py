@@ -20,11 +20,7 @@ from typing import ClassVar, Literal, Protocol, Self
 
 import httpx
 
-from lib.backends.http_status_errors import (
-    AmbiguousGatewaySubmitError,
-    AmbiguousSubmitError,
-    ProviderRejectedError,
-)
+from lib.backends.http_status_errors import ProviderRejectedError
 from lib.db.engine import AsyncSessionFactory
 from lib.infra.async_thread import run_noninterruptible_async
 
@@ -218,7 +214,7 @@ def is_definite_external_submit_rejection(exc: BaseException) -> bool:
 
     兼容 httpx、OpenAI 兼容 SDK（``status_code`` 属性）与 gRPC（如 ``xai_sdk`` 错误码），不引入第三方 SDK 依赖。
     """
-    if isinstance(exc, (AmbiguousSubmitError, AmbiguousGatewaySubmitError, asyncio.CancelledError)):
+    if isinstance(exc, asyncio.CancelledError):
         return False
     if isinstance(exc, ProviderRejectedError):
         return True
@@ -371,7 +367,7 @@ class ExternalImageUrlSession:
         outcome: ExternalImageLeaseOutcome
         if exc is None:
             outcome = "settled"
-        elif self._ambiguous or isinstance(exc, (AmbiguousSubmitError, AmbiguousGatewaySubmitError)):
+        elif self._ambiguous:
             outcome = "ambiguous"
         elif self._settled:
             outcome = "settled"
@@ -388,6 +384,24 @@ class ExternalImageUrlSession:
         )
 
 
+_active_url_session: ContextVar[ExternalImageUrlSession | None] = ContextVar(
+    "active_external_image_url_session", default=None
+)
+
+
+def note_external_submit_attempt_failure(exc: BaseException) -> None:
+    """共享提交执行器在单次尝试失败时调用：若无法排除上游已受理，锁存当前 URL 租约的歧义态。
+
+    防止“首次提交超时（上游可能已受理）→ 重试返回 400”序列被末次 400 掩盖，导致正在消费图片 URL 的
+    前序作业被提前释放租约。
+    """
+    session = _active_url_session.get()
+    if session is None or not session._submitting or session._submitted:
+        return
+    if not is_definite_external_submit_rejection(exc):
+        session.mark_ambiguous()
+
+
 @asynccontextmanager
 async def external_image_url_session(
     *,
@@ -401,6 +415,7 @@ async def external_image_url_session(
         session_factory=session_factory,
         data_root=data_root,
     )
+    token = _active_url_session.set(session)
     caught: BaseException | None = None
     try:
         yield session
@@ -408,4 +423,5 @@ async def external_image_url_session(
         caught = exc
         raise
     finally:
+        _active_url_session.reset(token)
         await session.finalize(caught)

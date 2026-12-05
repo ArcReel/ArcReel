@@ -18,7 +18,7 @@ from typing import Any, ClassVar
 from openai.types.chat import ChatCompletion, ChatCompletionContentPartImageParam, ChatCompletionContentPartParam
 
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE
-from lib.backends.backend_runtime import read_reference_images, with_artifact_retry
+from lib.backends.backend_runtime import read_reference_images, submit_sdk, with_artifact_retry
 from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -29,12 +29,11 @@ from lib.backends.image_backends.base import (
     download_image_to_path,
     per_image_usage,
 )
-from lib.backends.openai_shared import OPENAI_RETRYABLE_ERRORS, create_openai_client
+from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS, create_openai_client
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
 from lib.infra.async_thread import run_noninterruptible_sync
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -161,15 +160,17 @@ class OpenAIChatImageBackend(UrlImageInputMixin):
             image_output_tokens=usage.completion_tokens if usage is not None else None,
         )
 
-    @with_retry_async(retryable_errors=OPENAI_RETRYABLE_ERRORS)
     async def _complete(
         self, content: list[ChatCompletionContentPartParam], request: ImageGenerationRequest
     ) -> ChatCompletion:
-        return await self._client.chat.completions.create(
-            model=self._model,
-            messages=[{"role": "user", "content": content}],
-            modalities=["image", "text"],  # type: ignore[list-item]  # SDK 类型只列 text / audio
-            extra_body={"image_config": _image_config(request)},
+        return await submit_sdk(
+            lambda: self._client.chat.completions.create(
+                model=self._model,
+                messages=[{"role": "user", "content": content}],
+                modalities=["image", "text"],  # type: ignore[list-item]  # SDK 类型只列 text / audio
+                extra_body={"image_config": _image_config(request)},
+            ),
+            transport_errors=OPENAI_TRANSPORT_ERRORS,
         )
 
     def _reference_parts(self, request: ImageGenerationRequest) -> list[ChatCompletionContentPartImageParam]:

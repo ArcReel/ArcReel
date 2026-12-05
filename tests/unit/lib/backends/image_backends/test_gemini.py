@@ -59,8 +59,8 @@ def backend_vertex(fake_rate_limiter, patch_genai):
     mock_sa.Credentials.from_service_account_file.return_value = MagicMock()
     mock_open = MagicMock()
     with (
-        patch("lib.backends.image_backends.gemini.resolve_vertex_credentials_path") as mock_resolve,
-        patch("lib.backends.image_backends.gemini.json_module") as mock_json,
+        patch("lib.backends.gemini_shared.resolve_vertex_credentials_path") as mock_resolve,
+        patch("lib.backends.gemini_shared.json_module") as mock_json,
         patch("builtins.open", mock_open),
         patch.dict("sys.modules", {"google.oauth2": MagicMock(), "google.oauth2.service_account": mock_sa}),
     ):

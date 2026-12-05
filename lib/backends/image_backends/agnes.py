@@ -16,7 +16,12 @@ from typing import ClassVar
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, aspect_size, resolution_to_short_edge
 from lib.backends.agnes_shared import agnes_base_url, agnes_headers, resolve_agnes_api_key
 from lib.backends.artifact_download_guard import artifact_http_client
-from lib.backends.backend_runtime import read_reference_images, should_retry_submit, submit_post, with_artifact_retry
+from lib.backends.backend_runtime import (
+    SYNC_SUBMIT_TIMEOUT_SECONDS,
+    read_reference_images,
+    submit_post,
+    with_artifact_retry,
+)
 from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -31,7 +36,6 @@ from lib.backends.providers import PROVIDER_AGNES
 from lib.billing.metering import Usage
 from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +90,7 @@ class AgnesImageBackend(UrlImageInputMixin):
         api_key: str | None = None,
         model: str | None = None,
         base_url: str | None = None,
-        http_timeout: float = 120.0,
+        http_timeout: float = SYNC_SUBMIT_TIMEOUT_SECONDS,
     ) -> None:
         self._api_key = resolve_agnes_api_key(api_key)
         self._base_url = agnes_base_url(base_url)
@@ -164,13 +168,11 @@ class AgnesImageBackend(UrlImageInputMixin):
             ),
         )
 
-    @with_retry_async(retry_if=should_retry_submit)
     async def _submit(self, payload: dict) -> dict:
-        """单步图像生成 POST（非幂等「建图 + 计费」），返回解析后的响应体。
+        """单步图像生成 POST，返回解析后的响应体。
 
-        重试范围严格限定在本方法内、不含下载——下载失败不会触发整流程重试导致重复建图与
-        重复计费。submit_post 把歧义传输错误转 AmbiguousSubmitError 终态失败避免重复计费；
-        >=400 落 body 日志 + 抛 HTTPStatusError，交 should_retry_submit 按状态码分流。
+        重试由共享执行器 :func:`submit_post` 承担且仅包裹提交请求本身，不含下载——
+        下载失败不会重新提交生成。
         """
         logger.info(
             "调用 %s 图片 API model=%s body=%s",

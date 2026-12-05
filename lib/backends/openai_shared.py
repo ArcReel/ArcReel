@@ -56,21 +56,25 @@ def create_openai_client(
     *,
     api_key: str | None = None,
     base_url: str | None = None,
-    max_retries: int | None = None,
     timeout: httpx.Timeout | None = None,
     transport_layer: TransportLayer | None = None,
 ) -> AsyncOpenAI:
-    """创建 AsyncOpenAI 客户端，统一处理 api_key 和 base_url。
+    """创建 AsyncOpenAI 客户端，统一处理 api_key、base_url 与重试关闭。
+
+    ``openai`` SDK 默认 ``max_retries=2``（共 3 次尝试），会在 ``408``/``409``/``429``/``5xx``
+    与超时上隐式重试。本工厂一律显式设为 ``max_retries=0``，确保生成调用只在共享提交执行器
+    （``submit_sdk``）或文本流式运行时保留唯一一层重试。
 
     base_url 为空（None/空白）时显式回填官方端点：AsyncOpenAI 对空 base_url
     会回落读取 OPENAI_BASE_URL 环境变量，环境残留将静默覆盖 DB 配置。base_url
     的唯一来源是 DB，此处兜死显式值断掉该回落路径。``transport_layer`` 叠在 SDK 默认客户端之上。
     """
-    kwargs: dict = {"base_url": (base_url or "").strip() or OFFICIAL_OPENAI_BASE_URL}
+    kwargs: dict = {
+        "base_url": (base_url or "").strip() or OFFICIAL_OPENAI_BASE_URL,
+        "max_retries": 0,
+    }
     if api_key:
         kwargs["api_key"] = api_key
-    if max_retries is not None:
-        kwargs["max_retries"] = max_retries
     if timeout is not None:
         kwargs["timeout"] = timeout
     if transport_layer is not None:

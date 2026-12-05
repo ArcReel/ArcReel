@@ -188,7 +188,8 @@ async def test_successful_synthesis_becomes_a_version_and_records_billed_charact
 async def test_incomplete_stream_records_a_failed_call_and_keeps_no_version(
     tmp_path, session_factory, resource_id, target, reply, key, caplog, poll_clock
 ):
-    async with loopback_server([reply, ScriptedReply(chunks=_SUCCESS)]) as server:
+    expected_requests = 3 if reply.status == 429 else 1
+    async with loopback_server([reply] * expected_requests + [ScriptedReply(chunks=_SUCCESS)]) as server:
         generator = await _generator(tmp_path, session_factory, server)
         with pytest.raises(ApiError) as caught:
             await generator.generate_audio_async(
@@ -200,7 +201,7 @@ async def test_incomplete_stream_records_a_failed_call_and_keeps_no_version(
             )
 
     assert caught.value.key == key
-    assert len(server.requests) == 1
+    assert len(server.requests) == expected_requests
     assert await asyncio.to_thread(lambda: sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*.wav"))) == []
     assert not await asyncio.to_thread((tmp_path / "versions").exists)
     record = await _only_record(session_factory)

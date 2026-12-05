@@ -573,3 +573,90 @@ def test_reading_patched_functions_inside_test_bodies_is_allowed(repo: Path) -> 
     _write(repo, "lib/catalog/reader.py", "from lib.catalog.query import factory_snapshot\n")
 
     assert _patched_name_hits(repo) == []
+
+
+def test_media_backend_retry_decorator_and_substring_import_are_reported(repo: Path) -> None:
+    _write(
+        repo,
+        "lib/backends/image_backends/bad_retry.py",
+        "from lib.infra.retry import should_retry, with_retry_async\n"
+        "@with_retry_async()\n"
+        "async def generate():\n"
+        "    return should_retry(RuntimeError('500'), ())\n",
+    )
+    _write(
+        repo,
+        "lib/backends/video_backends/aliased_retry.py",
+        "import lib.infra.retry as r\n"
+        "@r.with_retry_async()\n"
+        "async def submit():\n"
+        "    return r.should_retry(RuntimeError('500'), ())\n",
+    )
+    _write(
+        repo,
+        "lib/backends/audio_backends/dotted_retry.py",
+        "import lib.infra.retry\n"
+        "from lib.infra import retry as retry_mod\n"
+        "def check(exc):\n"
+        "    a = lib.infra.retry.should_retry(exc, ())\n"
+        "    b = retry_mod.should_retry\n"
+        "    return a, b\n",
+    )
+    _write(
+        repo,
+        "lib/backends/backend_runtime.py",
+        "from lib.infra.retry import with_retry_async\n@with_retry_async()\nasync def _persist():\n    pass\n",
+    )
+
+    hits = [(v.path.as_posix(), v.line) for v in audit(repo) if v.rule == "MEDIA-BACKEND-RETRY-DECORATOR"]
+    assert hits == [
+        ("lib/backends/audio_backends/dotted_retry.py", 4),
+        ("lib/backends/audio_backends/dotted_retry.py", 5),
+        ("lib/backends/image_backends/bad_retry.py", 1),
+        ("lib/backends/image_backends/bad_retry.py", 2),
+        ("lib/backends/video_backends/aliased_retry.py", 2),
+        ("lib/backends/video_backends/aliased_retry.py", 4),
+    ]
+
+
+def test_direct_sdk_client_instantiation_in_media_backends_is_reported(repo: Path) -> None:
+    _write(
+        repo,
+        "lib/backends/image_backends/direct_sdk.py",
+        "from openai import AsyncOpenAI\n"
+        "from google import genai as _genai\n"
+        "from volcenginesdkarkruntime import Ark\n"
+        "import xai_sdk\n"
+        "def make():\n"
+        "    a = AsyncOpenAI(api_key='k')\n"
+        "    b = _genai.Client(api_key='k')\n"
+        "    c = Ark(api_key='k')\n"
+        "    d = xai_sdk.AsyncClient(api_key='k')\n"
+        "    return a, b, c, d\n",
+    )
+    _write(
+        repo,
+        "lib/backends/audio_backends/partial_sdk.py",
+        "from functools import partial\nfrom google.genai import Client\nfactory = partial(Client, api_key='k')\n",
+    )
+    _write(
+        repo,
+        "lib/backends/openai_shared.py",
+        "from openai import AsyncOpenAI\n"
+        "def create_openai_client():\n"
+        "    return AsyncOpenAI(api_key='k', max_retries=0)\n",
+    )
+    _write(
+        repo,
+        "lib/custom_provider/discovery.py",
+        "from openai import OpenAI\ndef discover():\n    return OpenAI(api_key='k')\n",
+    )
+
+    hits = [(v.path.as_posix(), v.line) for v in audit(repo) if v.rule == "SDK-CLIENT-FACTORY"]
+    assert hits == [
+        ("lib/backends/audio_backends/partial_sdk.py", 3),
+        ("lib/backends/image_backends/direct_sdk.py", 6),
+        ("lib/backends/image_backends/direct_sdk.py", 7),
+        ("lib/backends/image_backends/direct_sdk.py", 8),
+        ("lib/backends/image_backends/direct_sdk.py", 9),
+    ]

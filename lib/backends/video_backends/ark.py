@@ -29,7 +29,6 @@ from lib.backends.backend_runtime import (
     reference_audio_to_data_uri,
     should_retry_download,
     should_retry_poll,
-    should_retry_submit,
     submit_sdk,
 )
 from lib.backends.external_image_inputs import (
@@ -50,7 +49,6 @@ from lib.backends.video_capabilities import VideoEndpointCapabilities
 from lib.billing.metering import Usage
 from lib.capabilities.kernel import AudioProtocol, Endpoint
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -231,9 +229,7 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         transport_layer: TransportLayer | None = None,
         inference_credential: InferenceCredentialRef | None = None,
     ):
-        self._client = create_ark_client(
-            api_key=api_key, base_url=base_url, transport_layer=transport_layer, max_retries=0
-        )
+        self._client = create_ark_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
         self._transport_layer = transport_layer
         self._api_key = api_key
         self._base_url = ark_base_url(base_url)
@@ -414,16 +410,12 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         logger.info(
             "调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(_safe_create_params_for_log(create_params))
         )
-        create_result = await retry_async(
-            lambda: submit_sdk(
-                lambda: asyncio.to_thread(
-                    self._client.content_generation.tasks.create,
-                    **create_params,
-                ),
-                provider=PROVIDER_ARK,
-                transport_errors=ARK_TRANSPORT_ERRORS,
+        create_result = await submit_sdk(
+            lambda: asyncio.to_thread(
+                self._client.content_generation.tasks.create,
+                **create_params,
             ),
-            retry_if=should_retry_submit,
+            transport_errors=ARK_TRANSPORT_ERRORS,
         )
         logger.info("Ark 任务已创建: %s", create_result.id)
         return create_result.id
@@ -537,9 +529,7 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         if not submitted or ark_base_url(submitted) == self._base_url:
             yield self._client
             return
-        client = create_ark_client(
-            api_key=self._api_key, base_url=submitted, transport_layer=self._transport_layer, max_retries=0
-        )
+        client = create_ark_client(api_key=self._api_key, base_url=submitted, transport_layer=self._transport_layer)
         try:
             yield client
         finally:
