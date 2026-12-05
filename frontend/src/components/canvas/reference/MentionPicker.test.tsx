@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useProjectsStore } from "@/stores/projects-store";
 import { MentionPicker } from "./MentionPicker";
@@ -441,5 +441,52 @@ describe("MentionPicker", () => {
     render(<Host onClose={onClose} />);
     fireEvent.pointerDown(screen.getByTestId("anchor"));
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("opens fullscreen original image when clicking an option thumbnail without selecting or closing, and has no nested buttons", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    useProjectsStore.setState({ assetFingerprints: { "characters/zs.png": 9 } });
+
+    render(
+      <MentionPicker
+        open
+        query=""
+        candidates={{
+          character: [
+            { name: "张三", imagePath: "characters/zs.png" },
+            { name: "无图角色", imagePath: null },
+          ],
+          scene: [],
+          prop: [],
+        }}
+        projectName="demo"
+        onSelect={onSelect}
+        onClose={onClose}
+      />,
+    );
+
+    const listbox = screen.getByRole("listbox");
+    expect(listbox.querySelector("button button")).toBeNull();
+    expect(screen.queryByRole("button", { name: "查看「无图角色」的大图" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "查看「张三」的大图" }));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    const dialog = await screen.findByRole("dialog", { name: "张三" });
+    expect(within(dialog).getByRole("img", { name: "张三" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/demo/characters/zs.png?v=9",
+    );
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "张三" })).not.toBeInTheDocument());
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("option", { name: /张三/ }));
+    expect(onSelect).toHaveBeenCalledWith({ type: "character", name: "张三" });
+    useProjectsStore.setState({ assetFingerprints: {} });
   });
 });

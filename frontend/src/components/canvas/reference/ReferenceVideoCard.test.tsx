@@ -368,4 +368,139 @@ describe("ReferenceVideoCard final prompt preview", () => {
     expect(await within(dialog).findByText("重新渲染的文本")).toBeInTheDocument();
     expect(within(dialog).getByText("本次请求不携带参考图")).toBeInTheDocument();
   });
+
+  it("opens fullscreen original image when clicking a reference image inside the final prompt preview", async () => {
+    useProjectsStore.setState({ assetFingerprints: { "scenes/酒馆.png": 55 } });
+    const user = userEvent.setup();
+    vi.spyOn(API, "previewReferenceUnitPrompt").mockResolvedValue({
+      text: "正文",
+      unavailable: null,
+      is_text_form: true,
+      references: [{ type: "scene", name: "酒馆", path: "scenes/酒馆.png" }],
+      warnings: [],
+    });
+
+    render(<ControlledCard unit={mkUnit({ text: "@[酒馆]" })} />);
+    await user.click(screen.getByRole("button", { name: "查看提示词" }));
+    const previewDialog = await screen.findByRole("dialog", { name: "参考生视频提示词" });
+
+    await user.click(within(previewDialog).getByRole("button", { name: "查看「酒馆」的大图" }));
+    const viewer = await screen.findByRole("dialog", { name: "酒馆" });
+    expect(within(viewer).getByRole("img", { name: "酒馆" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/proj/scenes/酒馆.png?v=55",
+    );
+  });
+});
+
+describe("ReferenceVideoCard current reference images strip", () => {
+  it("hides the strip when the prompt has no visual mentions or only speaker-only dialogue", () => {
+    render(<ControlledCard unit={mkUnit({ text: "夜色渐深。@[张三]：{我来了}" })} />);
+    expect(screen.queryByRole("region", { name: "当前参考图" })).not.toBeInTheDocument();
+  });
+
+  it("derives deduplicated 图 1 / 图 2 references in first visual mention order, excluding speaker-only mentions", async () => {
+    const user = userEvent.setup();
+    useProjectsStore.setState({
+      currentProjectName: "proj",
+      currentProjectData: {
+        ...PROJECT,
+        characters: {
+          主角: { description: "黑衣侠客", character_sheet: "characters/主角.png" },
+          张三: { description: "无图角色" },
+        },
+        scenes: {
+          酒馆: { description: "昏暗酒馆", scene_sheet: "scenes/酒馆.png" },
+        },
+      },
+      assetFingerprints: { "characters/主角.png": 12, "scenes/酒馆.png": 34 },
+    });
+
+    render(
+      <ControlledCard
+        unit={mkUnit({
+          text: "@[酒馆]里，@[张三]：{来了} @[主角]拔剑，再次望向@[酒馆]，身旁是@[张三]和@[路人]。",
+        })}
+      />,
+    );
+
+    const strip = screen.getByRole("region", { name: "当前参考图" });
+    const items = within(strip).getAllByRole("listitem");
+    expect(items).toHaveLength(4);
+    expect(items[0]).toHaveTextContent("图 1");
+    expect(items[0]).toHaveTextContent("酒馆");
+    expect(items[1]).toHaveTextContent("图 2");
+    expect(items[1]).toHaveTextContent("主角");
+    expect(items[2]).toHaveTextContent("图 3");
+    expect(items[2]).toHaveTextContent("缺资产图");
+    expect(items[2]).toHaveTextContent("张三");
+    expect(items[3]).toHaveTextContent("图 4");
+    expect(items[3]).toHaveTextContent("未登记");
+    expect(items[3]).toHaveTextContent("路人");
+
+    expect(within(items[2]).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(items[3]).queryByRole("button")).not.toBeInTheDocument();
+
+    await user.click(within(items[0]).getByRole("button", { name: "查看「图 1 · 酒馆」的大图" }));
+    const viewer = await screen.findByRole("dialog", { name: "图 1 · 酒馆" });
+    expect(within(viewer).getByRole("img", { name: "图 1 · 酒馆" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/proj/scenes/酒馆.png?v=34",
+    );
+  });
+
+  it("keeps MentionPicker open and restores textarea focus after previewing a candidate thumbnail fullscreen", async () => {
+    const user = userEvent.setup();
+    useProjectsStore.setState({
+      currentProjectName: "proj",
+      currentProjectData: {
+        ...PROJECT,
+        characters: {
+          主角: { description: "黑衣侠客", character_sheet: "characters/主角.png" },
+        },
+      },
+      assetFingerprints: { "characters/主角.png": 88 },
+    });
+
+    render(<ControlledCard unit={mkUnit({ text: "" })} />);
+    const ta = screen.getByRole("combobox");
+    await user.click(ta);
+    await user.type(ta, "@");
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "查看「主角」的大图" }));
+    const viewer = await screen.findByRole("dialog", { name: "主角" });
+    expect(within(viewer).getByRole("img", { name: "主角" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/proj/characters/主角.png?v=88",
+    );
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "主角" })).not.toBeInTheDocument());
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    await waitFor(() => expect(ta).toHaveFocus());
+  });
+
+  it("degrades a broken current-reference image to the missing-sheet state without preview controls", () => {
+    useProjectsStore.setState({
+      currentProjectName: "proj",
+      currentProjectData: {
+        ...PROJECT,
+        scenes: {
+          酒馆: { description: "昏暗酒馆", scene_sheet: "scenes/missing.png" },
+        },
+      },
+      assetFingerprints: {},
+    });
+
+    render(<ControlledCard unit={mkUnit({ text: "@[酒馆]" })} />);
+    const strip = screen.getByRole("region", { name: "当前参考图" });
+    const item = within(strip).getByRole("listitem");
+    const img = within(item).getByRole("img", { name: "酒馆" });
+    expect(within(item).getByRole("button", { name: "查看「图 1 · 酒馆」的大图" })).toBeInTheDocument();
+
+    fireEvent.error(img);
+    expect(item).toHaveTextContent("缺资产图");
+    expect(within(item).queryByRole("button")).not.toBeInTheDocument();
+  });
 });

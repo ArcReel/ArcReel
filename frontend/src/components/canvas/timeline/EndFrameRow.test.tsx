@@ -1,5 +1,5 @@
 import { seedTaskState } from "@/test/task-state";
-import { act, fireEvent, render, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
@@ -423,5 +423,37 @@ describe("EndFrameRow 占用态", () => {
     fireEvent.click(getByRole("button", { name: /^尾帧/ }));
     expect(queryByRole("button", { name: "更换图片" })).not.toBeInTheDocument();
     expect(queryByRole("button", { name: "清除" })).not.toBeInTheDocument();
+  });
+
+  it("点击折叠态尾帧迷你缩略图直接全屏查看原图且不展开面板", async () => {
+    const { container, getByRole, findByText } = renderRow({ endFramePath: "end_frames/scene_E1S01.png" });
+    await findByText("已设置");
+    expect(container.querySelector("button button")).toBeNull();
+
+    const toggle = getByRole("button", { name: /^尾帧/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(getByRole("button", { name: /查看「.*尾帧.*」的大图/ }));
+    const viewer = await screen.findByRole("dialog");
+    expect(within(viewer).getByRole("img")).toHaveAttribute(
+      "src",
+      "/api/v1/files/demo/end_frames/scene_E1S01.png",
+    );
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("点击展开态尾帧缩略图可全屏查看原图", async () => {
+    const { getByRole, getAllByRole, findByText } = renderRow({ endFramePath: "end_frames/scene_E1S01.png" });
+    await findByText("已设置");
+
+    fireEvent.click(getByRole("button", { name: /^尾帧/ }));
+    const previewButtons = getAllByRole("button", { name: /查看「.*尾帧.*」的大图/ });
+    fireEvent.click(previewButtons[previewButtons.length - 1]);
+
+    const viewer = await screen.findByRole("dialog");
+    expect(within(viewer).getByRole("img")).toHaveAttribute(
+      "src",
+      "/api/v1/files/demo/end_frames/scene_E1S01.png",
+    );
   });
 });

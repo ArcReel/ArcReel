@@ -2,7 +2,6 @@ import { useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, ExternalLink, MapPin, Puzzle, SearchIcon, User } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,6 +12,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import {
+  buildProjectThumbnailPreview,
+  ThumbnailPreviewButton,
+  ThumbnailPreviewGroup,
+} from "@/components/shared/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { Character, Prop, Scene } from "@/types";
@@ -253,35 +257,37 @@ export function SegmentRefsEditModal({
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-5">
-            <Section
-              {...sectionProps}
-              title={t("segment_refs_badge_character")}
-              kind="character"
-              icon={<User aria-hidden className="size-3.5" />}
-              rows={filtered.character}
-              staleCount={staleCounts.character}
-              emptyText={t("segment_refs_empty_characters")}
-            />
-            <Section
-              {...sectionProps}
-              title={t("segment_refs_badge_scene")}
-              kind="scene"
-              icon={<MapPin aria-hidden className="size-3.5" />}
-              rows={filtered.scene}
-              staleCount={staleCounts.scene}
-              emptyText={t("segment_refs_empty_clues")}
-            />
-            <Section
-              {...sectionProps}
-              title={t("segment_refs_badge_prop")}
-              kind="prop"
-              icon={<Puzzle aria-hidden className="size-3.5" />}
-              rows={filtered.prop}
-              staleCount={staleCounts.prop}
-              emptyText={t("segment_refs_empty_clues")}
-            />
-          </div>
+          <ThumbnailPreviewGroup side="top">
+            <div className="flex flex-col gap-5">
+              <Section
+                {...sectionProps}
+                title={t("segment_refs_badge_character")}
+                kind="character"
+                icon={<User aria-hidden className="size-3.5" />}
+                rows={filtered.character}
+                staleCount={staleCounts.character}
+                emptyText={t("segment_refs_empty_characters")}
+              />
+              <Section
+                {...sectionProps}
+                title={t("segment_refs_badge_scene")}
+                kind="scene"
+                icon={<MapPin aria-hidden className="size-3.5" />}
+                rows={filtered.scene}
+                staleCount={staleCounts.scene}
+                emptyText={t("segment_refs_empty_clues")}
+              />
+              <Section
+                {...sectionProps}
+                title={t("segment_refs_badge_prop")}
+                kind="prop"
+                icon={<Puzzle aria-hidden className="size-3.5" />}
+                rows={filtered.prop}
+                staleCount={staleCounts.prop}
+                emptyText={t("segment_refs_empty_clues")}
+              />
+            </div>
+          </ThumbnailPreviewGroup>
         </DialogBody>
 
         <DialogFooter>
@@ -399,42 +405,26 @@ function Row({ row, selected, onToggle, projectName }: RowProps) {
       ? t("segment_refs_stale_hint")
       : row.description?.split("\n")[0];
 
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-pressed={selected}
-      className={cn(
-        "focus-ring flex min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
-        row.isSkipped
-          ? "border-dashed border-border"
-          : row.isStale
-            ? "border-warn/30 bg-warn/10"
-            : selected
-              ? "border-primary/40 bg-primary/12 hover:border-primary"
-              : "border-border bg-muted/30 hover:border-input hover:bg-muted/60",
-      )}
-    >
-      {showImage ? (
-        <img
-          src={API.getFileUrl(projectName, row.thumbPath!, sheetFp, { width: 160 })}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          className={cn("size-8 shrink-0 object-cover", thumbShape)}
-        />
-      ) : (
-        <span
-          aria-hidden
-          className={cn(
-            "grid size-8 shrink-0 place-items-center text-xs font-semibold",
-            thumbShape,
-            row.isStale ? "bg-warn/10 text-warn" : cn(colorForName(row.name), "text-foreground"),
-          )}
-        >
-          {referenceInitial(row.name)}
-        </span>
-      )}
+  const previewItem =
+    showImage && row.thumbPath
+      ? buildProjectThumbnailPreview({
+          projectName,
+          path: row.thumbPath,
+          fingerprint: sheetFp,
+          title: displayName,
+        })
+      : null;
+
+  const rowToneClass = row.isSkipped
+    ? "border-dashed border-border"
+    : row.isStale
+      ? "border-warn/30 bg-warn/10"
+      : selected
+        ? "border-primary/40 bg-primary/12 hover:border-primary"
+        : "border-border bg-muted/30 hover:border-input hover:bg-muted/60";
+
+  const rowBody = (
+    <>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className={cn("flex min-w-0 items-center gap-1.5 text-sm", selected ? "font-semibold" : "font-medium", row.isStale ? "text-warn" : "text-foreground")}>
           <TruncatedText text={displayName} focusable={false} className="min-w-0" />
@@ -457,6 +447,65 @@ function Row({ row, selected, onToggle, projectName }: RowProps) {
       >
         <Check className="size-3" strokeWidth={3} />
       </span>
-    </button>
+    </>
+  );
+
+  if (!previewItem) {
+    return (
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-pressed={selected}
+        className={cn(
+          "focus-ring flex min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
+          rowToneClass,
+        )}
+      >
+        <span
+          aria-hidden
+          className={cn(
+            "grid size-8 shrink-0 place-items-center text-xs font-semibold",
+            thumbShape,
+            row.isStale ? "bg-warn/10 text-warn" : cn(colorForName(row.name), "text-foreground"),
+          )}
+        >
+          {referenceInitial(row.name)}
+        </span>
+        {rowBody}
+      </button>
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "relative flex min-w-0 items-center rounded-lg border transition-colors",
+        rowToneClass,
+      )}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-pressed={selected}
+        className="focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pr-2 pl-12 text-left"
+      >
+        {rowBody}
+      </button>
+      <ThumbnailPreviewButton
+        item={previewItem}
+        className={cn(
+          "absolute left-2 size-8 shrink-0 overflow-hidden hover:ring-2 hover:ring-ring",
+          thumbShape,
+        )}
+      >
+        <img
+          src={previewItem.thumbSrc}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="size-full object-cover"
+        />
+      </ThumbnailPreviewButton>
+    </div>
   );
 }

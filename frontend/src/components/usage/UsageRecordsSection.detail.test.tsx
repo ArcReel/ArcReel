@@ -499,4 +499,33 @@ describe("UsageRecordsSection detail", () => {
       dialog.getByText("本地已停止等待，但供应商仍可能继续完成请求并计费。确认结果后再重试"),
     ).toBeInTheDocument();
   });
+
+  it("opens the fullscreen original image viewer when clicking a reference thumbnail", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "getUsageRecord").mockResolvedValue(
+      makeUsageRecordDetail({
+        id: 42,
+        project_name: "demo",
+        media_type: "image",
+        inputs: {
+          reference_images: [{ path: "characters/hero.png", label: "主角" }],
+          reference_audio: [],
+          start_image: null,
+          end_image: null,
+          voice: null,
+          parameters: {},
+        },
+      }),
+    );
+
+    renderUsageRecordsSection("section=usage&record=42");
+    const detailDialog = await screen.findByRole("dialog");
+
+    await user.click(within(detailDialog).getByRole("button", { name: "查看「主角」的大图" }));
+    const viewer = await screen.findByRole("dialog", { name: "主角" });
+    expect(within(viewer).getByRole("img", { name: "主角" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/demo/characters/hero.png",
+    );
+  });
 });
