@@ -114,6 +114,20 @@ class AudioRuntime:
         return AudioTarget(generation, spec.provider_id, spec.model_id, spec)
 
 
+async def resolve_audio_spec_for_model(
+    resolver: ConfigResolver,
+    selected: ProviderModel,
+    *,
+    allow_default_fallback: bool = False,
+) -> AudioAssemblySpec:
+    """按选定 ``provider/model`` 解析音频装配规格（正式合成与模型连接测试共用）。"""
+    async with resolver.session() as bound:
+        if is_custom_provider(selected.provider_id):
+            async with bound._open_session() as (session, _):
+                return await _custom_audio_spec(session, selected, allow_default_fallback=allow_default_fallback)
+        return await _builtin_audio_spec(bound, selected)
+
+
 async def _builtin_audio_spec(resolver: ConfigResolver, selected: ProviderModel) -> BuiltinAudioSpec:
     provider, model = selected.provider_id, selected.model_id
     _, endpoint = catalog.callable_model_view(provider, model, "audio", submitted=False)
@@ -149,14 +163,18 @@ async def _row_audio_spec(session: AsyncSession, provider_id: str, row: CustomPr
     )
 
 
-async def _custom_audio_spec(session: AsyncSession, selected: ProviderModel) -> CustomAudioSpec:
+async def _custom_audio_spec(
+    session: AsyncSession, selected: ProviderModel, *, allow_default_fallback: bool = True
+) -> CustomAudioSpec:
     provider_id = selected.provider_id
     db_id = parse_provider_id(provider_id)
     repo = CustomProviderRepository(session)
-    row = await repo.get_model_by_ids(db_id, selected.model_id)
-    spec = await _row_audio_spec(session, provider_id, row) if row is not None else None
+    row = await repo.get_model_by_ids(db_id, selected.model_id, media_type="audio")
+    spec = await _row_audio_spec(session, provider_id, row) if row is not None and row.is_enabled else None
     if spec is not None:
         return spec
+    if not allow_default_fallback:
+        raise ValueError(f"custom audio model not found or disabled: {provider_id}/{selected.model_id}")
     candidates: list[CustomAudioSpec] = []
     for default_row in await repo.list_default_models(db_id, "audio"):
         try:

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -748,23 +747,26 @@ class TestTestProviderConnection:
         svc.get_provider_config = AsyncMock(return_value={})
         return svc
 
-    def _fake_test_fn(self, config: dict, _t=None) -> providers.ConnectivityCheckResponse:
-        return providers.ConnectivityCheckResponse(
-            success=True,
-            available_models=["model-a"],
-            message="连通正常",
-        )
+    def _cred_repo_for(
+        self,
+        *,
+        active: ProviderCredential | None = None,
+        by_id: dict[int, ProviderCredential] | None = None,
+    ) -> CredentialRepository:
+        repo = MagicMock(spec=CredentialRepository)
+        repo.get_active = AsyncMock(return_value=active)
+        lookup = by_id or ({active.id: active} if active is not None else {})
+        repo.get_by_id = AsyncMock(side_effect=lambda cid: lookup.get(cid))
+        return repo
 
-    def test_returns_200(self):
-        app, _ = _make_session_app()
-        with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_configured()),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
-            patch.dict(providers._CONNECTIVITY_CHECK_DISPATCH, {"gemini-aistudio": self._fake_test_fn}),
-            TestClient(app) as client,
-        ):
-            resp = client.post("/api/v1/providers/gemini-aistudio/test")
-        assert resp.status_code == 200
+    def test_every_registered_preset_provider_has_connectivity_probe(self):
+        """注册表中的每个预置供应商（含 Agnes）都必须登记连通性探针。"""
+        from lib.backends.connectivity import BUILTIN_CONNECTIVITY_PROBES
+        from lib.config.registry import PROVIDER_REGISTRY
+
+        missing = sorted(set(PROVIDER_REGISTRY) - set(BUILTIN_CONNECTIVITY_PROBES))
+        assert missing == []
+        assert "agnes" in BUILTIN_CONNECTIVITY_PROBES
 
     def test_returns_404_for_unknown_provider(self):
         app, _ = _make_session_app()
@@ -776,19 +778,15 @@ class TestTestProviderConnection:
             resp = client.post("/api/v1/providers/nonexistent/test")
         assert resp.status_code == 404
 
-    def test_success_true_when_configured(self):
+    def test_returns_404_for_unknown_credential_id(self):
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_configured()),
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=None)),
             patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
-            patch.dict(providers._CONNECTIVITY_CHECK_DISPATCH, {"gemini-aistudio": self._fake_test_fn}),
             TestClient(app) as client,
         ):
-            resp = client.post("/api/v1/providers/gemini-aistudio/test")
-        body = resp.json()
-        assert body["success"] is True
-        assert body["available_models"] == ["model-a"]
-        assert body["message"] == "连通正常"
+            resp = client.post("/api/v1/providers/openai/test?credential_id=999")
+        assert resp.status_code == 404
 
     def test_success_false_when_no_credential(self):
         app, _ = _make_session_app()
@@ -798,406 +796,496 @@ class TestTestProviderConnection:
             TestClient(app) as client,
         ):
             resp = client.post("/api/v1/providers/gemini-aistudio/test")
+        assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is False
+        assert body["operation"] == "list_models"
+        assert body["latency_ms"] is None
+        assert body["error_code"] == "invalid_config"
+        assert "available_models" not in body
         assert "凭证" in body["message"]
-
-    def test_response_has_required_fields(self):
-        app, _ = _make_session_app()
-        with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_configured()),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
-            patch.dict(providers._CONNECTIVITY_CHECK_DISPATCH, {"gemini-aistudio": self._fake_test_fn}),
-            TestClient(app) as client,
-        ):
-            resp = client.post("/api/v1/providers/gemini-aistudio/test")
-        body = resp.json()
-        assert "success" in body
-        assert "available_models" in body
-        assert "message" in body
-
-    def test_connection_failure_returns_error(self):
-        def _failing_fn(config: dict, _t=None) -> providers.ConnectivityCheckResponse:
-            raise RuntimeError("API key invalid")
-
-        app, _ = _make_session_app()
-        with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_configured()),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
-            patch.dict(providers._CONNECTIVITY_CHECK_DISPATCH, {"gemini-aistudio": _failing_fn}),
-            TestClient(app) as client,
-        ):
-            resp = client.post("/api/v1/providers/gemini-aistudio/test")
-        body = resp.json()
-        assert body["success"] is False
-        assert "API key invalid" in body["message"]
 
     def test_unsupported_check_survives_a_failing_display_name_catalog(self):
         """没有连通性检查的供应商走 connectivity_check_unsupported；目录查询失败时仍如实回执。"""
+        from lib.backends import connectivity
+
         app, session = _make_session_app()
         session.execute.side_effect = RuntimeError("catalog unavailable")
         with (
             patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_configured()),
             patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
-            patch.dict(providers._CONNECTIVITY_CHECK_DISPATCH, clear=True),
+            patch.dict(connectivity.BUILTIN_CONNECTIVITY_PROBES, clear=True),
             TestClient(app) as client,
         ):
             resp = client.post("/api/v1/providers/gemini-aistudio/test")
         assert resp.status_code == 200
-        assert resp.json()["success"] is False
+        body = resp.json()
+        assert body["success"] is False
+        assert body["operation"] is None
+        assert body["error_code"] == "unsupported"
+        assert "available_models" not in body
         session.rollback.assert_awaited_once()
 
-    def test_dashscope_registered_in_dispatch(self):
-        assert "dashscope" in providers._CONNECTIVITY_CHECK_DISPATCH
+    @pytest.mark.parametrize(
+        ("provider_id", "expected_url", "expected_op", "response_json", "status_code"),
+        [
+            (
+                "openai",
+                "https://api.openai.com/v1/models",
+                "list_models",
+                {"object": "list", "data": [{"id": "gpt-5.4", "object": "model"}]},
+                200,
+            ),
+            (
+                "grok",
+                "https://api.x.ai/v1/models",
+                "list_models",
+                {"object": "list", "data": [{"id": "grok-4", "object": "model"}]},
+                200,
+            ),
+            (
+                "dashscope",
+                "https://dashscope.aliyuncs.com/compatible-mode/v1/models",
+                "list_models",
+                {"object": "list", "data": [{"id": "qwen-plus", "object": "model"}]},
+                200,
+            ),
+            (
+                "minimax",
+                "https://api.minimaxi.com/v1/models",
+                "list_models",
+                {"object": "list", "data": [{"id": "MiniMax-M2.7", "object": "model"}]},
+                200,
+            ),
+            (
+                "agnes",
+                "https://apihub.agnes-ai.com/v1/models",
+                "list_models",
+                {"object": "list", "data": [{"id": "agnes-pro", "object": "model"}]},
+                200,
+            ),
+            (
+                "ark",
+                "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks?page_size=1",
+                "list_tasks",
+                {"items": [], "total": 0},
+                200,
+            ),
+            (
+                "ark-agent-plan",
+                "https://ark.cn-beijing.volces.com/api/plan/v3/contents/generations/tasks?page_size=1",
+                "list_tasks",
+                {"items": [], "total": 0},
+                200,
+            ),
+            (
+                "vidu",
+                "https://api.vidu.cn/ent/v2/tasks/0/creations",
+                "query_task",
+                {"detail": "not found"},
+                404,
+            ),
+        ],
+    )
+    def test_builtin_http_providers_return_unified_diagnostics(
+        self,
+        provider_id: str,
+        expected_url: str,
+        expected_op: str,
+        response_json: dict,
+        status_code: int,
+    ):
+        cred = ProviderCredential(id=1, provider=provider_id, name="主账号", api_key="sk-route-key", is_active=True)
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
+        ):
+            route = http.get(expected_url).respond(status_code=status_code, json=response_json)
+            resp = client.post(f"/api/v1/providers/{provider_id}/test")
 
-    def test_dashscope_test_fn_uses_compatible_mode_and_filters_models(self):
-        from types import SimpleNamespace
+        assert route.call_count == 1
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is True
+        assert body["operation"] == expected_op
+        assert isinstance(body["latency_ms"], int)
+        assert body["latency_ms"] >= 0
+        assert body["error_code"] is None
+        assert body["message"] == "连通正常"
+        assert "available_models" not in body
 
-        captured: dict = {}
+    def test_gemini_aistudio_first_page_only_and_empty_page_succeeds(self):
+        """AI Studio 探针只拉第一页（带 nextPageToken 也不发第二页请求），且空页同样判定连通成功。"""
+        cred = ProviderCredential(
+            id=1, provider="gemini-aistudio", name="AI Studio", api_key="AIza-test", is_active=True
+        )
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
+        ):
+            route = http.get("https://generativelanguage.googleapis.com/v1beta/models").respond(
+                json={"models": [], "nextPageToken": "page-2-token"}
+            )
+            resp = client.post("/api/v1/providers/gemini-aistudio/test")
 
-        class _FakeModels:
-            def list(self):
-                return SimpleNamespace(
-                    data=[
-                        SimpleNamespace(id="qwen-plus"),
-                        SimpleNamespace(id="wan2.7-image"),
-                        SimpleNamespace(id="text-embedding-v3"),
-                    ]
+        assert route.call_count == 1
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is True
+        assert body["operation"] == "list_models"
+        assert body["error_code"] is None
+        assert "available_models" not in body
+
+    def test_gemini_vertex_missing_file_returns_invalid_config_without_host_path(self, tmp_path):
+        missing = str(tmp_path / "secret-dir" / "missing.json")
+        cred = ProviderCredential(id=1, provider="gemini-vertex", name="Vertex", is_active=True)
+        svc = MagicMock(spec=ConfigService)
+        svc.get_provider_config = AsyncMock(return_value={"credentials_path": missing})
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+            patch("server.routers.providers.ConfigService", return_value=svc),
+            TestClient(app) as client,
+        ):
+            resp = client.post("/api/v1/providers/gemini-vertex/test")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is False
+        assert body["operation"] == "list_models"
+        assert body["error_code"] == "invalid_config"
+        assert "secret-dir" not in body["message"]
+
+    def test_gemini_vertex_first_page_only_via_route(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("GOOGLE_VERTEX_BASE_URL", "https://override.invalid/")
+        from tests.fakes import captured_vertex_credentials
+
+        cred_file = tmp_path / "vertex.json"
+        cred_file.write_text('{"project_id": "demo-project"}', encoding="utf-8")
+
+        class _FakeCredentials:
+            token = "ya29.fake-token"
+            valid = True
+            expired = False
+            quota_project_id = None
+
+            def before_request(self, request, method, url, headers):
+                headers["authorization"] = f"Bearer {self.token}"
+
+            def refresh(self, request):
+                pass
+
+        cred = ProviderCredential(id=1, provider="gemini-vertex", name="Vertex", is_active=True)
+        svc = MagicMock(spec=ConfigService)
+        svc.get_provider_config = AsyncMock(return_value={"credentials_path": str(cred_file)})
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+            patch("server.routers.providers.ConfigService", return_value=svc),
+            captured_vertex_credentials() as load_vertex,
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
+        ):
+            load_vertex.return_value = _FakeCredentials()
+            route = http.get(url__startswith="https://aiplatform.googleapis.com/").respond(
+                json={"models": [{"name": "publishers/google/models/gemini-2.5-flash"}], "nextPageToken": "next-2"}
+            )
+            resp = client.post("/api/v1/providers/gemini-vertex/test")
+
+        assert route.call_count == 1
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is True
+        assert body["operation"] == "list_models"
+        assert "available_models" not in body
+
+    def test_openai_route_ignores_openai_base_url_env_var(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("OPENAI_BASE_URL", "https://env-override.example.invalid/v1")
+        cred = ProviderCredential(id=1, provider="openai", name="OpenAI", api_key="sk-official", is_active=True)
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
+        ):
+            route = http.get("https://api.openai.com/v1/models").respond(json={"object": "list", "data": []})
+            resp = client.post("/api/v1/providers/openai/test")
+
+        assert only_request(route).headers["authorization"] == "Bearer sk-official"
+        assert resp.status_code == 200
+        assert resp.json()["success"] is True
+
+    def test_specific_credential_id_tests_target_inactive_credential_not_active(self):
+        """存在激活密钥 A 时指定 credential_id=B，必须携带 B 的密钥与地址探测，不误测 A。"""
+        cred_a = ProviderCredential(
+            id=1,
+            provider="openai",
+            name="密钥 A",
+            api_key="sk-active-A",
+            base_url="https://a.example.invalid/v1",
+            is_active=True,
+        )
+        cred_b = ProviderCredential(
+            id=2,
+            provider="openai",
+            name="密钥 B",
+            api_key="sk-inactive-B",
+            base_url="https://b.example.invalid/v1",
+            is_active=False,
+        )
+        repo = self._cred_repo_for(active=cred_a, by_id={1: cred_a, 2: cred_b})
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=repo),
+            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
+        ):
+            route_b = http.get("https://b.example.invalid/v1/models").respond(json={"object": "list", "data": []})
+            resp = client.post("/api/v1/providers/openai/test?credential_id=2")
+
+        assert only_request(route_b).headers["authorization"] == "Bearer sk-inactive-B"
+        assert resp.status_code == 200
+        assert resp.json()["success"] is True
+
+    @pytest.mark.parametrize(
+        ("status_code", "expected_code"),
+        [
+            (401, "auth_failed"),
+            (403, "permission_denied"),
+            (429, "rate_limited"),
+        ],
+    )
+    def test_upstream_status_codes_return_localized_structured_errors(self, status_code: int, expected_code: str):
+        cred = ProviderCredential(id=1, provider="agnes", name="Agnes", api_key="sk-agnes-secret", is_active=True)
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
+        ):
+            http.get("https://apihub.agnes-ai.com/v1/models").respond(
+                status_code=status_code,
+                json={"error": {"message": "rejected sk-agnes-secret"}},
+            )
+            resp = client.post("/api/v1/providers/agnes/test")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is False
+        assert body["operation"] == "list_models"
+        assert body["error_code"] == expected_code
+        assert isinstance(body["latency_ms"], int)
+        assert "sk-agnes-secret" not in body["message"]
+        if status_code == 403:
+            assert "列出模型" in body["message"]
+
+    def test_kling_bearer_jwt_priority_and_root_path(self):
+        """可灵：api_key 优先于 JWT、仅填双密钥走 JWT、自定义 /v1 剥离后落根路径 /account/costs。"""
+        for cred, expected_host, check_auth in [
+            (
+                ProviderCredential(id=1, provider="kling", name="Bearer", api_key="sk-kling", is_active=True),
+                "api-beijing.klingai.com",
+                lambda auth: auth == "Bearer sk-kling",
+            ),
+            (
+                ProviderCredential(
+                    id=2, provider="kling", name="JWT", access_key="ak-1", secret_key="s" * 40, is_active=True
+                ),
+                "api-beijing.klingai.com",
+                lambda auth: auth.startswith("Bearer ") and auth.removeprefix("Bearer ").count(".") == 2,
+            ),
+            (
+                ProviderCredential(
+                    id=3,
+                    provider="kling",
+                    name="Both",
+                    api_key="sk-priority",
+                    access_key="ak-1",
+                    secret_key="s" * 40,
+                    base_url="https://relay.example.invalid/v1",
+                    is_active=True,
+                ),
+                "relay.example.invalid",
+                lambda auth: auth == "Bearer sk-priority",
+            ),
+        ]:
+            app, _ = _make_session_app()
+            with (
+                patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+                patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+                capture_http(assert_all_called=True) as http,
+                TestClient(app) as client,
+            ):
+                route = http.get(host=expected_host, path="/account/costs").respond(
+                    json={"code": 0, "message": "", "data": {}}
                 )
+                resp = client.post("/api/v1/providers/kling/test")
 
-        class _FakeOpenAI:
-            def __init__(self, **kwargs):
-                captured.update(kwargs)
-                self.models = _FakeModels()
-
-        with patch("openai.OpenAI", _FakeOpenAI):
-            resp = providers._check_dashscope(
-                {"api_key": "sk", "base_url": "https://dashscope.aliyuncs.com"}, lambda k, **kw: k
-            )
-        assert captured["base_url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1"
-        assert captured["api_key"] == "sk"
-        assert resp.available_models == ["qwen-plus", "wan2.7-image"]
-        assert resp.success is True
-
-    def test_minimax_registered_in_dispatch(self):
-        assert "minimax" in providers._CONNECTIVITY_CHECK_DISPATCH
-
-    def test_minimax_test_fn_uses_v1_base_and_filters_models(self):
-        from types import SimpleNamespace
-
-        captured: dict = {}
-
-        class _FakeModels:
-            def list(self):
-                return SimpleNamespace(
-                    data=[
-                        SimpleNamespace(id="MiniMax-M2.7"),
-                        SimpleNamespace(id="abab6.5s-chat"),
-                        SimpleNamespace(id="text-embedding-v1"),
-                    ]
-                )
-
-        class _FakeOpenAI:
-            def __init__(self, **kwargs):
-                captured.update(kwargs)
-                self.models = _FakeModels()
-
-        with patch("openai.OpenAI", _FakeOpenAI):
-            resp = providers._check_minimax({"api_key": "sk", "base_url": "https://api.minimax.io"}, lambda k, **kw: k)
-        assert captured["base_url"] == "https://api.minimax.io/v1"
-        assert captured["api_key"] == "sk"
-        assert resp.available_models == ["MiniMax-M2.7", "abab6.5s-chat"]
-        assert resp.success is True
-
-    def test_kling_registered_in_dispatch(self):
-        assert "kling" in providers._CONNECTIVITY_CHECK_DISPATCH
-
-    class _FakeKlingResponse:
-        def __init__(self, payload: dict, *, content_type: str = "application/json"):
-            self._payload = payload
-            self.headers = {"content-type": content_type}
-
-        def raise_for_status(self) -> None:
-            pass
-
-        def json(self) -> dict:
-            return self._payload
-
-    def test_kling_test_fn_uses_bearer_when_api_key_set(self):
-        """填了 api_key → bearer 静态头，不走 JWT（与 _build_kling 的优先级一致）。"""
-        captured: dict = {}
-
-        def _fake_get(url, params=None, headers=None, timeout=None):
-            captured.update(url=url, params=params, headers=headers, timeout=timeout)
-            return self._FakeKlingResponse({"code": 0, "message": "", "data": {}})
-
-        with patch("httpx.get", _fake_get):
-            resp = providers._check_kling({"api_key": "sk-kling"}, lambda k, **kw: k)
-        assert resp.success is True
-        assert captured["headers"]["Authorization"] == "Bearer sk-kling"
-        assert captured["url"] == "https://api-beijing.klingai.com/account/costs"
-        assert "start_time" in captured["params"]
-        assert "end_time" in captured["params"]
-
-    def test_kling_test_fn_uses_jwt_when_only_dual_secret_set(self):
-        """只填 access_key + secret_key（无 api_key）→ JWT Bearer token（三段式）。"""
-        captured: dict = {}
-
-        def _fake_get(url, params=None, headers=None, timeout=None):
-            captured.update(headers=headers)
-            return self._FakeKlingResponse({"code": 0, "message": "", "data": {}})
-
-        with patch("httpx.get", _fake_get):
-            resp = providers._check_kling({"access_key": "ak-1", "secret_key": "s" * 40}, lambda k, **kw: k)
-        assert resp.success is True
-        auth = captured["headers"]["Authorization"]
-        assert auth.startswith("Bearer ")
-        assert auth.removeprefix("Bearer ").count(".") == 2
-
-    def test_kling_test_fn_api_key_takes_priority_when_both_set(self):
-        """两者都填时 api_key 优先，与 _build_kling 分派顺序一致。"""
-        captured: dict = {}
-
-        def _fake_get(url, params=None, headers=None, timeout=None):
-            captured.update(headers=headers)
-            return self._FakeKlingResponse({"code": 0, "message": "", "data": {}})
-
-        with patch("httpx.get", _fake_get):
-            providers._check_kling(
-                {"api_key": "sk-kling", "access_key": "ak-1", "secret_key": "s" * 40}, lambda k, **kw: k
-            )
-        assert captured["headers"]["Authorization"] == "Bearer sk-kling"
-
-    def test_kling_test_fn_strips_v1_suffix_for_account_costs_root_path(self):
-        """自定义 base_url 带 /v1 后缀 → account/costs 请求剥离该后缀，落到域名根路径。"""
-        captured: dict = {}
-
-        def _fake_get(url, params=None, headers=None, timeout=None):
-            captured.update(url=url)
-            return self._FakeKlingResponse({"code": 0, "message": "", "data": {}})
-
-        with patch("httpx.get", _fake_get):
-            providers._check_kling(
-                {"api_key": "sk-kling", "base_url": "https://relay.example.com/v1"}, lambda k, **kw: k
-            )
-        assert captured["url"] == "https://relay.example.com/account/costs"
-
-    def test_kling_test_fn_raises_clear_error_when_no_credentials(self):
-        """两种凭证形态都未填 → 明确报错（不静默发出无鉴权请求）。"""
-        with pytest.raises(ValueError, match="Access Key"):
-            providers._check_kling({}, lambda k, **kw: k)
-
-    def test_kling_test_fn_raises_on_code_error(self):
-        """响应 code != 0 → RuntimeError 携带官方错误信息，经上层转 connectivity_check_failed 文案。"""
-
-        def _fake_get(url, params=None, headers=None, timeout=None):
-            return self._FakeKlingResponse({"code": 1101, "message": "auth failed", "data": {}})
-
-        with patch("httpx.get", _fake_get), pytest.raises(RuntimeError, match="auth failed"):
-            providers._check_kling({"api_key": "sk-kling"}, lambda k, **kw: k)
-
-    def test_kling_test_fn_prefers_json_body_error_over_raise_for_status(self):
-        """HTTP 状态非 2xx 但响应体带 JSON 业务错误 → 优先暴露具体原因，而非泛化的 HTTP 状态文案。"""
-
-        class _FailingResponse(self._FakeKlingResponse):
-            def raise_for_status(self) -> None:
-                raise httpx.HTTPStatusError("401 Unauthorized", request=MagicMock(), response=MagicMock())
-
-        def _fake_get(url, params=None, headers=None, timeout=None):
-            return _FailingResponse({"code": 1101, "message": "access key not found", "data": {}})
-
-        with patch("httpx.get", _fake_get), pytest.raises(RuntimeError, match="access key not found"):
-            providers._check_kling({"api_key": "sk-kling"}, lambda k, **kw: k)
-
-    def test_kling_test_fn_raises_http_status_error_when_body_not_json(self):
-        """非 JSON 响应体（如网关错误页）跳过业务错误解析，走状态码兜底暴露 HTTP 状态。"""
-        with capture_http() as http:
-            http.get(host="api-beijing.klingai.com", path="/account/costs").respond(
-                status_code=502, text="<html>bad gateway</html>", headers={"content-type": "text/html"}
-            )
-            with pytest.raises(httpx.HTTPStatusError) as exc_info:
-                providers._check_kling({"api_key": "sk-kling"}, lambda k, **kw: k)
-
-        assert exc_info.value.response.status_code == 502
-        assert "502" in str(exc_info.value)
-
-    def test_kling_test_fn_falls_back_to_raise_for_status_on_malformed_json(self):
-        """content-type 声称 JSON 但响应体非法/空（如异常网关截断）→ 解析失败不崩溃，走状态码兜底。"""
-        with capture_http() as http:
-            http.get(host="api-beijing.klingai.com", path="/account/costs").respond(
-                status_code=504, text="", headers={"content-type": "application/json"}
-            )
-            with pytest.raises(httpx.HTTPStatusError) as exc_info:
-                providers._check_kling({"api_key": "sk-kling"}, lambda k, **kw: k)
-
-        assert exc_info.value.response.status_code == 504
-        assert "504" in str(exc_info.value)
-
-    def test_kling_test_fn_keeps_credentials_out_of_status_error_message(self):
-        """状态码兜底抛的是脱敏后的 HTTPStatusError：base_url 权限段里的口令不进异常消息。
-
-        base_url 由用户自填，写成 https://user:pw@host 时 httpx 把口令留在请求 URL 的权限段，
-        裸 raise_for_status 会把整条 URL 写进消息，而这条消息经连接测试端点原样回到设置页。
-        """
-        with capture_http() as http:
-            http.get(host="relay.example.com", path="/account/costs").respond(
-                status_code=401, text="unauthorized", headers={"content-type": "text/plain"}
-            )
-            with pytest.raises(httpx.HTTPStatusError) as exc_info:
-                providers._check_kling(
-                    {"api_key": "sk-kling", "base_url": "https://kl-user:sk-leaked-kling@relay.example.com/v1"},
-                    lambda k, **kw: k,
-                )
-
-        assert "sk-leaked-kling" in str(exc_info.value.request.url)
-        assert str(exc_info.value) == "401 response for https://relay.example.com/account/costs"
-        assert exc_info.value.response.status_code == 401
+            req = only_request(route)
+            assert check_auth(req.headers["authorization"])
+            assert "start_time" in req.url.params
+            assert "end_time" in req.url.params
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["success"] is True
+            assert body["operation"] == "account_costs"
 
     def test_kling_connection_test_via_router_keeps_credentials_out_of_message(self):
         """端到端：连接测试失败时回给前端的 message 不含 base_url 权限段里的口令。"""
         cred = ProviderCredential(
+            id=1,
             provider="kling",
             name="可灵账号",
             api_key="sk-kling",
             base_url="https://kl-user:sk-leaked-kling@relay.example.com/v1",
             is_active=True,
         )
-        repo = MagicMock(spec=CredentialRepository)
-        repo.get_by_id = AsyncMock(return_value=cred)
-        repo.get_active = AsyncMock(return_value=cred)
-
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=repo),
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
             patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
-            capture_http() as http,
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
         ):
             route = http.get(host="relay.example.com", path="/account/costs").respond(
                 status_code=401, text="unauthorized", headers={"content-type": "text/plain"}
             )
-            with TestClient(app) as client:
-                resp = client.post("/api/v1/providers/kling/test")
+            resp = client.post("/api/v1/providers/kling/test")
 
         only_request(route)
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is False
+        assert body["error_code"] == "auth_failed"
         assert "sk-leaked-kling" not in body["message"]
 
-    def test_kling_test_fn_raises_on_inner_data_code_error(self):
-        """顶层 code=0 但 data 内嵌业务级 code != 0（如资源包查询失败）→ 同样 RuntimeError。"""
-
-        def _fake_get(url, params=None, headers=None, timeout=None):
-            return self._FakeKlingResponse(
-                {"code": 0, "message": "", "data": {"code": 1234, "msg": "resource pack not found"}}
-            )
-
-        with patch("httpx.get", _fake_get), pytest.raises(RuntimeError, match="resource pack not found"):
-            providers._check_kling({"api_key": "sk-kling"}, lambda k, **kw: k)
-
-    def test_kling_connection_test_via_router_with_api_key_only(self):
-        """端到端：只填 api_key 的可灵凭证通过 /test 端点即可测通（验收标准之一）。
-
-        用真实 ProviderCredential（而非 MagicMock）：路由调用 cred.overlay_config(config) 靠
-        真实方法把 api_key 合入 config dict，MagicMock 的 overlay_config 不会真的修改 config。
-        """
-        cred = ProviderCredential(provider="kling", name="可灵账号", api_key="sk-kling", is_active=True)
-        repo = MagicMock(spec=CredentialRepository)
-        repo.get_by_id = AsyncMock(return_value=cred)
-        repo.get_active = AsyncMock(return_value=cred)
-
+    def test_kling_permission_denied_takes_precedence_over_auth_business_code(self):
+        cred = ProviderCredential(id=1, provider="kling", name="Kling", api_key="test", is_active=True)
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=repo),
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
             patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
-            patch("httpx.get", return_value=self._FakeKlingResponse({"code": 0, "message": "", "data": {}})),
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
+        ):
+            http.get(host="api-beijing.klingai.com", path="/account/costs").respond(
+                403, json={"code": 1101, "message": "denied"}
+            )
+            body = client.post("/api/v1/providers/kling/test", headers={"Accept-Language": "zh-CN"}).json()
+        assert body["error_code"] == "permission_denied"
+        assert "查询账户余量" in body["message"]
+
+    def test_kling_inner_data_code_and_missing_keys(self):
+        """可灵：data 内嵌非零 code 判失败；凭证缺密钥返回 invalid_config。"""
+        cred_bad = ProviderCredential(id=1, provider="kling", name="Empty", is_active=True)
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred_bad)),
+            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
             TestClient(app) as client,
         ):
             resp = client.post("/api/v1/providers/kling/test")
         assert resp.status_code == 200
-        assert resp.json()["success"] is True
+        assert resp.json()["error_code"] == "invalid_config"
 
-    def test_specific_credential_id(self):
-        """使用 credential_id 参数测试特定凭证。"""
-        repo = MagicMock(spec=CredentialRepository)
-        cred = self._fake_cred()
-        repo.get_by_id = AsyncMock(return_value=cred)
-        repo.get_active = AsyncMock(return_value=None)
-
-        app, _ = _make_session_app()
+        cred_ok = ProviderCredential(id=2, provider="kling", name="Kling", api_key="sk-kling", is_active=True)
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=repo),
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred_ok)),
             patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
-            patch.dict(providers._CONNECTIVITY_CHECK_DISPATCH, {"gemini-aistudio": self._fake_test_fn}),
+            capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):
-            resp = client.post("/api/v1/providers/gemini-aistudio/test?credential_id=1")
-        assert resp.status_code == 200
-        assert resp.json()["success"] is True
+            http.get(host="api-beijing.klingai.com", path="/account/costs").respond(
+                json={"code": 0, "message": "", "data": {"code": 1234, "msg": "resource pack not found"}}
+            )
+            resp2 = client.post("/api/v1/providers/kling/test")
+        assert resp2.status_code == 200
+        body2 = resp2.json()
+        assert body2["success"] is False
+        assert body2["error_code"] == "unknown"
+        assert "resource pack not found" in body2["message"]
 
-
-class TestArkAgentPlanConnectionTest:
-    """ark-agent-plan 必须复用 _check_ark 并自动注入 default_base_url。"""
-
-    def _fake_cred(self):
-        cred = MagicMock()
-        cred.provider = "ark-agent-plan"
-        cred.api_key = "ark-fake"
-        cred.credentials_path = None
-        cred.base_url = None
-        return cred
-
-    def _mock_cred_repo(self):
-        repo = MagicMock(spec=CredentialRepository)
-        repo.get_active = AsyncMock(return_value=self._fake_cred())
-        return repo
-
-    def _mock_svc(self) -> ConfigService:
-        svc = MagicMock(spec=ConfigService)
-        svc.get_provider_config = AsyncMock(return_value={"api_key": "ark-fake"})
-        return svc
-
-    def test_ark_agent_plan_is_dispatched(self):
-        assert "ark-agent-plan" in providers._CONNECTIVITY_CHECK_DISPATCH
-        assert providers._CONNECTIVITY_CHECK_DISPATCH["ark-agent-plan"] is providers._check_ark
-
-    def test_default_base_url_injected_when_user_did_not_set(self):
-        captured: dict = {}
-
-        def _capture(config: dict, _t=None) -> providers.ConnectivityCheckResponse:
-            captured["base_url"] = config.get("base_url")
-            return providers.ConnectivityCheckResponse(success=True, available_models=[], message="ok")
-
-        app, _ = _make_session_app()
-        with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo()),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
-            patch.dict(providers._CONNECTIVITY_CHECK_DISPATCH, {"ark-agent-plan": _capture}),
-            TestClient(app) as client,
-        ):
-            resp = client.post("/api/v1/providers/ark-agent-plan/test")
-        assert resp.status_code == 200
-        assert captured["base_url"] == "https://ark.cn-beijing.volces.com/api/plan/v3"
-
-    def test_user_base_url_overrides_default(self):
-        captured: dict = {}
-
-        def _capture(config: dict, _t=None) -> providers.ConnectivityCheckResponse:
-            captured["base_url"] = config.get("base_url")
-            return providers.ConnectivityCheckResponse(success=True, available_models=[], message="ok")
-
-        svc = MagicMock(spec=ConfigService)
-        svc.get_provider_config = AsyncMock(
-            return_value={"api_key": "ark-fake", "base_url": "https://custom.example.com/v9"}
+    def test_ark_agent_plan_user_base_url_overrides_default(self):
+        cred = ProviderCredential(
+            id=1,
+            provider="ark-agent-plan",
+            name="Agent Plan",
+            api_key="ark-fake",
+            base_url="https://custom-ark.example.invalid/v9",
+            is_active=True,
         )
-
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo()),
-            patch("server.routers.providers.ConfigService", return_value=svc),
-            patch.dict(providers._CONNECTIVITY_CHECK_DISPATCH, {"ark-agent-plan": _capture}),
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):
+            route = http.get("https://custom-ark.example.invalid/v9/contents/generations/tasks?page_size=1").respond(
+                json={"items": [], "total": 0}
+            )
             resp = client.post("/api/v1/providers/ark-agent-plan/test")
+        assert route.call_count == 1
         assert resp.status_code == 200
-        assert captured["base_url"] == "https://custom.example.com/v9"
+        assert resp.json()["success"] is True
+        assert resp.json()["operation"] == "list_tasks"
+
+    def test_grok_probe_ignores_stray_base_url_and_isolates_openai_custom_headers(self, monkeypatch):
+        monkeypatch.setenv(
+            "OPENAI_CUSTOM_HEADERS",
+            "Authorization: Bearer sk-host-override\nauthorization: Bearer sk-host-lower",
+        )
+        cred = ProviderCredential(
+            id=1,
+            provider="grok",
+            name="Grok",
+            api_key="xai-selected-secret",
+            base_url="https://stray-proxy.example.invalid/v1",
+            is_active=True,
+        )
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
+        ):
+            route = http.get("https://api.x.ai/v1/models").respond(json={"object": "list", "data": []})
+            resp = client.post("/api/v1/providers/grok/test")
+        assert resp.status_code == 200
+        assert resp.json()["success"] is True
+        assert route.call_count == 1
+        assert route.calls[0].request.headers.get("authorization") == "Bearer xai-selected-secret"
+
+    def test_vidu_error_body_is_redacted_before_truncation(self):
+        cred = ProviderCredential(
+            id=1,
+            provider="vidu",
+            name="Vidu",
+            api_key="vidu-live-secret-token",
+            is_active=True,
+        )
+        padding = "x" * 145
+        leaking_json = f'{{"pad":"{padding}","api_key":"vidu-very-long-secret-value-crossing-boundary"}}'
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
+        ):
+            http.get(host="api.vidu.cn", path="/ent/v2/tasks/0/creations").respond(500, text=leaking_json)
+            resp = client.post("/api/v1/providers/vidu/test")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is False
+        assert "vidu-very" not in body["message"]

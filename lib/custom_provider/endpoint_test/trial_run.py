@@ -25,7 +25,7 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ from arcreel_market_core.video_backend_contract import (
     VideoCapabilityError,
     VideoGenerationRequest,
 )
+from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception, safe_error_summary
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
 from lib.backends.image_backends.base import (
     ImageCapabilityError,
@@ -57,6 +58,7 @@ from lib.backends.video_frame_slots import (
 )
 from lib.billing.ledger import Ledger
 from lib.capabilities.kernel import CapabilitySnapshot
+from lib.catalog.errors import ModelNotInCatalogError
 from lib.custom_provider.comfyui.failures import ComfyuiError
 from lib.custom_provider.declarative_backend import DeclarativeRuntimeError, DeclarativeVideoBackend
 from lib.custom_provider.declarative_image_backend import DeclarativeImageBackend
@@ -163,6 +165,7 @@ class TrialRun:
     video_url: str | None = None
     duration_seconds: int | None = None
     error: str | None = None
+    diagnostic_error_code: ConnectivityErrorCode | None = None
     has_artifact: bool = False
 
     def to_payload(self) -> dict[str, Any]:
@@ -185,6 +188,7 @@ class TrialRun:
             "video_url": self.video_url,
             "duration_seconds": self.duration_seconds,
             "error": self.error,
+            "diagnostic_error_code": self.diagnostic_error_code,
             "has_artifact": self.has_artifact,
         }
 
@@ -228,6 +232,7 @@ class TrialRun:
             video_url=_as_str(payload.get("video_url")),
             duration_seconds=_as_int(payload.get("duration_seconds")),
             error=_as_str(payload.get("error")),
+            diagnostic_error_code=payload.get("diagnostic_error_code"),
             has_artifact=bool(payload.get("has_artifact")),
         )
 
@@ -526,14 +531,22 @@ class TrialRunManager:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            if isinstance(exc, DeclarativeRuntimeError | ComfyuiError | VideoCapabilityError | ImageCapabilityError):
+            if isinstance(
+                exc,
+                DeclarativeRuntimeError
+                | ComfyuiError
+                | VideoCapabilityError
+                | ImageCapabilityError
+                | ModelNotInCatalogError,
+            ):
                 sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
                 run.error = encode_failure(exc.code, **sanitized_params)
             elif isinstance(exc, ApiError):
                 sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
                 run.error = encode_failure(exc.key, **sanitized_params)
             else:
-                run.error = redact_diagnostic_text(str(exc))
+                run.error = safe_error_summary(exc)
+            run.diagnostic_error_code = _trial_diagnostic_code(exc)
             self._settling.add(run.id)
             await run_noninterruptible_async(self._finish(run, run_dir, target, capture, TrialRunStatus.FAILED))
 
@@ -629,15 +642,22 @@ class TrialRunManager:
         status: TrialRunStatus,
     ) -> None:
         """终态标记、写盘、让出名额。调用方用 ``run_noninterruptible_async`` 把它整段收进不可中断区间：
-        取消落在中间会留下「内存里已终态、盘上没有结果」的 run。"""
-        run.status = status
-        run.finished_at = time.time()
+        取消落在中间会留下「内存里已终态、盘上没有结果」的 run。
+
+        写盘期间内存里的 ``run.status`` 保持 ``RUNNING``，等结果文件落盘并同步让出名额后，
+        外部 ``GET`` 才会从盘上读到终态，避免批量测试在名额尚未释放的窗口里收到 409。
+        """
+        finished_at = time.time()
         _merge_capture(run, capture)
         if run.provider_job_id is None:
             run.provider_job_id = _submitted_prompt_id(capture.submit)
-        run.extractions = _stage_reports(target.definition, capture)
-        payload = json.dumps(run.to_payload(), ensure_ascii=False, default=str)
+        extractions = _stage_reports(target.definition, capture)
+        settled = replace(run, status=status, finished_at=finished_at, extractions=extractions)
+        payload = json.dumps(settled.to_payload(), ensure_ascii=False, default=str)
         await run_sync_transaction(_settle_files, run_dir / _RESULT_FILE, payload, self._staging.get(run.id))
+        run.status = status
+        run.finished_at = finished_at
+        run.extractions = extractions
         self._release(run.id)
 
     async def shutdown(self) -> None:
@@ -841,6 +861,16 @@ def _stage_reports(definition: Mapping[str, Any] | None, capture: _ResponseCaptu
         except Exception:
             logger.debug("测试连接的 %s 节提取报告生成失败", stage, exc_info=True)
     return reports
+
+
+def _trial_diagnostic_code(exc: BaseException) -> ConnectivityErrorCode:
+    """将试跑异常归类为与凭证连通性一致的 ``ConnectivityErrorCode``。"""
+    if isinstance(exc, VideoCapabilityError | ImageCapabilityError | ModelNotInCatalogError):
+        return "unsupported"
+    err_code, _ = classify_probe_exception(exc, operation=None, _t=lambda key, **_kw: key)
+    if err_code == "unknown" and isinstance(exc, ComfyuiError | DeclarativeRuntimeError) and exc.__cause__:
+        err_code, _ = classify_probe_exception(exc.__cause__, operation=None, _t=lambda key, **_kw: key)
+    return err_code
 
 
 def _expired(entry: Path, now: float) -> bool:

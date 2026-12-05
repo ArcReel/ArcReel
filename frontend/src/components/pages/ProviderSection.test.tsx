@@ -154,6 +154,13 @@ describe("ProviderSection", () => {
     vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
     vi.spyOn(API, "patchProviderConfig").mockResolvedValue();
     vi.spyOn(API, "getProviderMultiplier").mockResolvedValue({ multiplier: 1, default: 1 });
+    vi.spyOn(API, "checkCustomConnectivityById").mockResolvedValue({
+      success: true,
+      operation: "list_models",
+      latency_ms: 48,
+      error_code: null,
+      message: "连通正常",
+    });
   });
 
   afterEach(async () => {
@@ -347,6 +354,34 @@ describe("ProviderSection", () => {
 
     await waitFor(() => expect(location.history.at(-1)).toBe("/app/settings?section=providers&custom=2"));
     await waitFor(() => expect(API.getCustomProvider).toHaveBeenCalledWith(2, { signal: expect.any(AbortSignal) }));
+    await waitFor(() =>
+      expect(API.checkCustomConnectivityById).toHaveBeenCalledWith(2, { signal: expect.any(AbortSignal) }),
+    );
+    expect(await screen.findByText("48 ms")).toBeInTheDocument();
+  });
+
+  it("keeps a newly created custom provider open with warning and retry when post-save auto-verify fails", async () => {
+    useEndpointCatalogStore.setState(useEndpointCatalogStore.getInitialState(), true);
+    vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: [CHAT_ENDPOINT] });
+    vi.spyOn(API, "getCustomProvider").mockResolvedValue(customProvider(2, "我的中转站"));
+    vi.spyOn(API, "createCustomProvider").mockResolvedValue(customProvider(2, "我的中转站"));
+    vi.mocked(API.checkCustomConnectivityById).mockResolvedValueOnce({
+      success: false,
+      operation: "list_models",
+      latency_ms: 120,
+      error_code: "network_error",
+      message: "无法连接上游服务，请检查网络、代理设置或接口地址",
+    });
+
+    const { location } = renderAt("/app/settings?section=providers&custom=new");
+    await screen.findByRole("button", { name: "保存" });
+    saveNewCustomProvider();
+
+    await waitFor(() => expect(location.history.at(-1)).toBe("/app/settings?section=providers&custom=2"));
+    const status = await screen.findByRole("status", { name: "测试连接" });
+    expect(status).toHaveTextContent("网络异常");
+    expect(status).toHaveTextContent("120 ms");
+    expect(within(status).getByRole("button", { name: "重试" })).toBeInTheDocument();
   });
 
   it("still selects the created provider when the catalog refresh fails", async () => {

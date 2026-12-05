@@ -6,18 +6,48 @@ agnes 用 OpenAI 兼容形态。列表接口返回的其他元信息不读取；
 
 from __future__ import annotations
 
-import json
-from collections.abc import Mapping
+import threading
+import time
+from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal
 
 from arcreel_catalog_core import CatalogEntry
+from lib.backends.probe_clients import (
+    DEFAULT_DISCOVERY_TIMEOUT_SECONDS,
+    XAI_OPENAI_BASE_URL,
+    ProbeConfigError,
+    load_vertex_probe_credentials,
+    open_google_aistudio_probe_client,
+    open_google_vertex_probe_client,
+    open_openai_probe_client,
+    resolve_builtin_openai_base_url,
+)
 from lib.catalog import query as catalog
 from lib.catalog.model_id import has_dot_segment
 from lib.custom_provider.endpoints import infer_media_type
 
+__all__ = [
+    "BUILTIN_DISCOVERY_FORMS",
+    "VERTEX_DISCOVERY_LOCATIONS",
+    "XAI_OPENAI_BASE_URL",
+    "BuiltinDiscoveryConfigError",
+    "DiscoveredBuiltinModel",
+    "DiscoveryForm",
+    "DiscoveryListResult",
+    "DiscoveryRegionFailure",
+    "classify_model_ids",
+    "discover_model_ids",
+    "is_discoverable",
+    "list_model_ids",
+    "match_by_name",
+    "name_media_type",
+]
+
 DiscoveryForm = Literal["google", "openai"]
+
+VERTEX_DISCOVERY_LOCATIONS: tuple[str, ...] = ("global", "us-central1")
 
 BUILTIN_DISCOVERY_FORMS: Mapping[str, DiscoveryForm] = {
     "gemini-aistudio": "google",
@@ -29,16 +59,25 @@ BUILTIN_DISCOVERY_FORMS: Mapping[str, DiscoveryForm] = {
     "agnes": "openai",
 }
 
-XAI_OPENAI_BASE_URL = "https://api.x.ai/v1"
 
-
-class BuiltinDiscoveryConfigError(ValueError):
+class BuiltinDiscoveryConfigError(ProbeConfigError):
     """凭证缺少获取模型需要的字段（如 Vertex 凭证文件不存在或没有 project_id）。``code`` 是错误文案的 i18n key。"""
 
-    def __init__(self, code: str, **params: object) -> None:
-        super().__init__(code)
-        self.code = code
-        self.params = params
+
+@dataclass(frozen=True)
+class DiscoveryRegionFailure:
+    """多区域模型发现中单个区域的失败信息。"""
+
+    location: str
+    error: BaseException
+
+
+@dataclass(frozen=True)
+class DiscoveryListResult:
+    """内置供应商模型 ID 发现结果，附带多区域发现时的部分失败记录。"""
+
+    model_ids: list[str]
+    region_failures: tuple[DiscoveryRegionFailure, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -100,8 +139,21 @@ def classify_model_ids(provider_id: str, model_ids: list[str]) -> list[Discovere
     return result
 
 
-def list_model_ids(provider_id: str, config: Mapping[str, str]) -> list[str]:
-    """调用内置供应商的模型列表接口，返回模型 ID；同步执行网络请求，调用方放进线程。
+_LIST_TIMEOUT_SECONDS = DEFAULT_DISCOVERY_TIMEOUT_SECONDS
+
+
+type _RegionFuture = Future[list[str]]
+type _WaitForRegions = Callable[[Iterable[_RegionFuture], float], tuple[set[_RegionFuture], set[_RegionFuture]]]
+
+
+def discover_model_ids(
+    provider_id: str,
+    config: Mapping[str, str],
+    *,
+    timeout: float = _LIST_TIMEOUT_SECONDS,
+    wait_fn: _WaitForRegions = wait,
+) -> DiscoveryListResult:
+    """调用内置供应商的模型列表接口，返回模型 ID 与多区域部分失败记录；同步执行网络请求，调用方放进线程。
 
     ``config`` 是叠加了凭证的供应商配置（``api_key``、``base_url``、``credentials_path``）。
 
@@ -109,49 +161,46 @@ def list_model_ids(provider_id: str, config: Mapping[str, str]) -> list[str]:
         BuiltinDiscoveryConfigError: 凭证缺少获取模型需要的字段。
         ValueError: ``provider_id`` 没有模型列表接口。
     """
-    match provider_id:
-        case "gemini-aistudio":
-            return _list_google_aistudio(config)
-        case "gemini-vertex":
-            return _list_google_vertex(config)
-        case "openai" | "grok" | "dashscope" | "minimax" | "agnes":
-            return _list_openai(config["api_key"], _openai_base_url(provider_id, config.get("base_url")))
-        case _:
-            raise ValueError(f"provider {provider_id!r} has no model list API")
+    try:
+        match provider_id:
+            case "gemini-aistudio":
+                return DiscoveryListResult(model_ids=_list_google_aistudio(config, timeout=timeout))
+            case "gemini-vertex":
+                return _list_google_vertex(config, timeout=timeout, wait_fn=wait_fn)
+            case "openai" | "grok" | "dashscope" | "minimax" | "agnes":
+                return DiscoveryListResult(
+                    model_ids=_list_openai(
+                        config.get("api_key"),
+                        resolve_builtin_openai_base_url(provider_id, config.get("base_url")),
+                        timeout=timeout,
+                    )
+                )
+            case _:
+                raise ValueError(f"provider {provider_id!r} has no model list API")
+    except ProbeConfigError as exc:
+        if isinstance(exc, BuiltinDiscoveryConfigError):
+            raise
+        raise BuiltinDiscoveryConfigError(exc.code, error_code=exc.error_code, **exc.params) from exc
 
 
-def _openai_base_url(provider_id: str, configured: str | None) -> str:
-    """列表接口的地址；每家都返回显式地址。传 ``None`` 时 OpenAI SDK 改读 ``OPENAI_BASE_URL`` 环境变量，会把密钥发到那里。"""
-    match provider_id:
-        case "grok":
-            return XAI_OPENAI_BASE_URL
-        case "dashscope":
-            from lib.backends.dashscope_shared import dashscope_text_base_url
-
-            return dashscope_text_base_url(configured)
-        case "minimax":
-            from lib.backends.minimax_shared import minimax_text_base_url
-
-            return minimax_text_base_url(configured)
-        case "agnes":
-            from lib.backends.agnes_shared import agnes_base_url
-
-            return agnes_base_url(configured)
-        case _:
-            from lib.config.url_utils import OFFICIAL_OPENAI_BASE_URL
-
-            return (configured or "").strip() or OFFICIAL_OPENAI_BASE_URL
+def list_model_ids(
+    provider_id: str,
+    config: Mapping[str, str],
+    *,
+    timeout: float = _LIST_TIMEOUT_SECONDS,
+) -> list[str]:
+    """调用内置供应商的模型列表接口，仅返回模型 ID 列表。"""
+    return discover_model_ids(provider_id, config, timeout=timeout).model_ids
 
 
-_LIST_TIMEOUT_SECONDS = 30
-#: 同一超时按 genai SDK ``HttpOptions.timeout`` 的单位（毫秒）；不设 ``retry_options`` 时它不重试。
-_GENAI_LIST_TIMEOUT_MS = _LIST_TIMEOUT_SECONDS * 1000
-
-
-def _list_openai(api_key: str, base_url: str) -> list[str]:
-    from openai import OpenAI
-
-    with OpenAI(api_key=api_key, base_url=base_url, timeout=_LIST_TIMEOUT_SECONDS, max_retries=0) as client:
+def _list_openai(api_key: str | None, base_url: str, *, timeout: float = _LIST_TIMEOUT_SECONDS) -> list[str]:
+    with open_openai_probe_client(
+        api_key=api_key,
+        base_url=base_url,
+        timeout=timeout,
+        normalize_v1=False,
+        require_api_key=True,
+    ) as client:
         return [m.id for m in client.models.list() if m.id]
 
 
@@ -160,37 +209,66 @@ def _short_name(name: str | None) -> str:
     return (name or "").rsplit("/", 1)[-1]
 
 
-def _list_google_aistudio(config: Mapping[str, str]) -> list[str]:
-    from google import genai
-
-    from lib.config.url_utils import ensure_google_base_url
-
-    http_options: genai.types.HttpOptionsDict = {"timeout": _GENAI_LIST_TIMEOUT_MS}
-    if base_url := config.get("base_url"):
-        http_options["base_url"] = ensure_google_base_url(base_url)
-    client = genai.Client(api_key=config["api_key"], http_options=http_options)
-    return [name for m in client.models.list() if (name := _short_name(m.name))]
+def _list_google_aistudio(config: Mapping[str, str], *, timeout: float = _LIST_TIMEOUT_SECONDS) -> list[str]:
+    with open_google_aistudio_probe_client(
+        api_key=config.get("api_key"),
+        base_url=config.get("base_url"),
+        timeout=timeout,
+    ) as client:
+        return [name for m in client.models.list() if (name := _short_name(m.name))]
 
 
-def _list_google_vertex(config: Mapping[str, str]) -> list[str]:
-    from google import genai
-    from google.oauth2 import service_account
+def _list_google_vertex(config: Mapping[str, str], *, timeout: float, wait_fn: _WaitForRegions) -> DiscoveryListResult:
+    stop_event = threading.Event()
+    deadline = time.monotonic() + timeout
+    project_id, credentials = load_vertex_probe_credentials(config.get("credentials_path"))
 
-    from lib.backends.gemini_shared import VERTEX_SCOPES
+    def _fetch_location(location: str) -> list[str]:
+        with open_google_vertex_probe_client(
+            project_id=project_id,
+            credentials=credentials,
+            location=location,
+            timeout=timeout,
+        ) as client:
+            ids: list[str] = []
+            if not stop_event.is_set() and time.monotonic() < deadline:
+                models = iter(client.models.list())
+                while not stop_event.is_set() and time.monotonic() < deadline:
+                    model = next(models, None)
+                    if model is None:
+                        return ids
+                    if name := _short_name(model.name):
+                        ids.append(name)
+            raise TimeoutError(f"Vertex AI model discovery timed out for location {location}")
 
-    credentials_path = config.get("credentials_path", "")
-    if not credentials_path or not Path(credentials_path).is_file():
-        raise BuiltinDiscoveryConfigError("file_not_found", path=credentials_path)
-    with open(credentials_path, encoding="utf-8") as f:
-        project_id = json.load(f).get("project_id")
-    if not project_id:
-        raise BuiltinDiscoveryConfigError("vertex_json_missing_project_id")
-    credentials = service_account.Credentials.from_service_account_file(credentials_path, scopes=VERTEX_SCOPES)
-    client = genai.Client(
-        vertexai=True,
-        project=project_id,
-        location="global",
-        credentials=credentials,
-        http_options={"timeout": _GENAI_LIST_TIMEOUT_MS},
-    )
-    return [name for m in client.models.list() if (name := _short_name(m.name))]
+    executor = ThreadPoolExecutor(max_workers=len(VERTEX_DISCOVERY_LOCATIONS))
+    try:
+        futures = {executor.submit(_fetch_location, loc): loc for loc in VERTEX_DISCOVERY_LOCATIONS}
+        done, not_done = wait_fn(futures.keys(), max(0.0, deadline - time.monotonic()))
+        per_location_ids: dict[str, list[str]] = {}
+        failures_by_location: dict[str, DiscoveryRegionFailure] = {}
+        for fut in done:
+            loc = futures[fut]
+            exc = fut.exception()
+            if exc is not None:
+                failures_by_location[loc] = DiscoveryRegionFailure(location=loc, error=exc)
+            else:
+                per_location_ids[loc] = fut.result()
+        for fut in not_done:
+            loc = futures[fut]
+            failures_by_location[loc] = DiscoveryRegionFailure(
+                location=loc,
+                error=TimeoutError(f"Vertex AI model discovery timed out for location {loc}"),
+            )
+    finally:
+        stop_event.set()
+        executor.shutdown(wait=False, cancel_futures=True)
+
+    failures = tuple(failures_by_location[loc] for loc in VERTEX_DISCOVERY_LOCATIONS if loc in failures_by_location)
+    if len(failures) == len(VERTEX_DISCOVERY_LOCATIONS):
+        raise failures[0].error
+
+    merged_ids: list[str] = []
+    for loc in VERTEX_DISCOVERY_LOCATIONS:
+        merged_ids.extend(per_location_ids.get(loc, ()))
+    return DiscoveryListResult(model_ids=list(dict.fromkeys(merged_ids)), region_failures=failures)

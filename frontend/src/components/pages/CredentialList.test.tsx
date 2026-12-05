@@ -267,3 +267,210 @@ describe("pages/CredentialList credential groups (api_key OR access_key+secret_k
     expect(within(dialog).getByLabelText(BASE_URL_LABEL).closest(".font-mono")).toBeNull();
   });
 });
+
+describe("pages/CredentialList connectivity diagnostics, auto-verify and race protection", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("renders structured diagnostics (status badge, operation, latency, message) without available_models", async () => {
+    vi.spyOn(API, "listCredentials").mockResolvedValue({
+      credentials: [mockCred({ id: 1, name: "主账号", is_active: true })],
+    });
+    const checkSpy = vi.spyOn(API, "checkProviderConnectivity").mockResolvedValue({
+      success: true,
+      operation: "list_models",
+      latency_ms: 84,
+      error_code: null,
+      message: "连通正常",
+    });
+
+    renderList({ providerId: "openai" });
+    fireEvent.click(await screen.findByRole("button", { name: "检查 主账号 连通性" }));
+
+    const status = await screen.findByRole("status", { name: "测试连接" });
+    expect(status).toHaveTextContent("连通正常");
+    expect(status).toHaveTextContent("只读探针：列出模型");
+    expect(status).toHaveTextContent("84 ms");
+    expect(status).not.toHaveTextContent("可用模型");
+    expect(checkSpy).toHaveBeenCalledWith("openai", 1, { signal: expect.any(AbortSignal) });
+  });
+
+  it("auto-verifies newly added inactive key B using B's credential_id and keeps B with warning & retry on failure", async () => {
+    const credA = mockCred({ id: 1, provider: "openai", name: "密钥 A", is_active: true });
+    const credB = mockCred({ id: 2, provider: "openai", name: "密钥 B", is_active: false });
+    vi.spyOn(API, "listCredentials")
+      .mockResolvedValueOnce({ credentials: [credA] })
+      .mockResolvedValue({ credentials: [credA, credB] });
+    vi.spyOn(API, "createCredential").mockResolvedValue(credB);
+
+    const autoDeferred = createDeferred<{
+      success: boolean;
+      operation: "list_models";
+      latency_ms: number;
+      error_code: "permission_denied" | null;
+      message: string;
+    }>();
+    const checkSpy = vi
+      .spyOn(API, "checkProviderConnectivity")
+      .mockReturnValueOnce(autoDeferred.promise)
+      .mockResolvedValueOnce({
+        success: true,
+        operation: "list_models",
+        latency_ms: 42,
+        error_code: null,
+        message: "连通正常",
+      });
+
+    renderList({ providerId: "openai" });
+    await screen.findByText("密钥 A");
+
+    const dialog = await openAddDialog();
+    fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "密钥 B" } });
+    fireEvent.change(within(dialog).getByLabelText("密钥"), { target: { value: "sk-b" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "添加密钥" }));
+
+    await vi.waitFor(() => {
+      expect(checkSpy).toHaveBeenCalledWith("openai", 2, { signal: expect.any(AbortSignal) });
+    });
+    expect(screen.getByText("密钥 B")).toBeInTheDocument();
+    expect(screen.getByText("自动验证中…")).toBeInTheDocument();
+
+    await act(async () => {
+      autoDeferred.resolve({
+        success: false,
+        operation: "list_models",
+        latency_ms: 210,
+        error_code: "permission_denied",
+        message: "权限不足：当前凭证无权执行「列出模型」只读操作",
+      });
+    });
+
+    const rowB = screen.getByText("密钥 B").closest("li")!;
+    const rowA = screen.getByText("密钥 A").closest("li")!;
+    expect(within(rowB).getByText("权限不足")).toBeInTheDocument();
+    expect(within(rowB).getByText(/无权执行「列出模型」/)).toBeInTheDocument();
+    expect(within(rowB).getByText("210 ms")).toBeInTheDocument();
+    expect(within(rowA).getByText("使用中")).toBeInTheDocument();
+    expect(within(rowA).queryByRole("status")).not.toBeInTheDocument();
+
+    fireEvent.click(within(rowB).getByRole("button", { name: "重试" }));
+    await vi.waitFor(() => expect(within(rowB).getByText("42 ms")).toBeInTheDocument());
+    expect(checkSpy).toHaveBeenNthCalledWith(2, "openai", 2, { signal: expect.any(AbortSignal) });
+  });
+
+  it("auto-verifies uploaded Vertex JSON credential using the returned credential_id", async () => {
+    const vertexCred = mockCred({
+      id: 9,
+      provider: "gemini-vertex",
+      name: "Vertex 凭证",
+      api_key_masked: null,
+      credentials_filename: "sa.json",
+      is_active: true,
+    });
+    vi.spyOn(API, "listCredentials")
+      .mockResolvedValueOnce({ credentials: [] })
+      .mockResolvedValue({ credentials: [vertexCred] });
+    vi.spyOn(API, "uploadVertexCredential").mockResolvedValue(vertexCred);
+    const checkSpy = vi.spyOn(API, "checkProviderConnectivity").mockResolvedValue({
+      success: true,
+      operation: "list_models",
+      latency_ms: 95,
+      error_code: null,
+      message: "连通正常",
+    });
+
+    renderList({ providerId: "gemini-vertex", secretFields: [], secretFieldGroups: [] });
+    const dialog = await openAddDialog();
+    fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "Vertex 凭证" } });
+    const fileInput = within(dialog).getByLabelText("导入 JSON 凭据文件");
+    const jsonFile = new File(['{"project_id":"demo-project"}'], "sa.json", { type: "application/json" });
+    fireEvent.change(fileInput, { target: { files: [jsonFile] } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "添加密钥" }));
+
+    await vi.waitFor(() => {
+      expect(checkSpy).toHaveBeenCalledWith("gemini-vertex", 9, { signal: expect.any(AbortSignal) });
+    });
+    expect(await screen.findByText("95 ms")).toBeInTheDocument();
+  });
+
+  it("discards stale in-flight test responses when a newer test starts or when the credential is edited or deleted", async () => {
+    const cred = mockCred({ id: 5, provider: "openai", name: "测试账号", is_active: true });
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [cred] });
+    vi.spyOn(API, "updateCredential").mockResolvedValue();
+    vi.spyOn(API, "deleteCredential").mockResolvedValue();
+
+    const first = createDeferred<{
+      success: boolean;
+      operation: "list_models";
+      latency_ms: number;
+      error_code: "auth_failed" | null;
+      message: string;
+    }>();
+    const second = createDeferred<{
+      success: boolean;
+      operation: "list_models";
+      latency_ms: number;
+      error_code: null;
+      message: string;
+    }>();
+    const third = createDeferred<{
+      success: boolean;
+      operation: "list_models";
+      latency_ms: number;
+      error_code: "timeout";
+      message: string;
+    }>();
+
+    vi.spyOn(API, "checkProviderConnectivity")
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise);
+
+    renderList({ providerId: "openai" });
+    const testBtn = await screen.findByRole("button", { name: "检查 测试账号 连通性" });
+
+    fireEvent.click(testBtn);
+    fireEvent.click(testBtn);
+
+    await act(async () => {
+      second.resolve({
+        success: true,
+        operation: "list_models",
+        latency_ms: 55,
+        error_code: null,
+        message: "最新结果成功",
+      });
+    });
+    expect(await screen.findByText("最新结果成功")).toBeInTheDocument();
+
+    await act(async () => {
+      first.resolve({
+        success: false,
+        operation: "list_models",
+        latency_ms: 999,
+        error_code: "auth_failed",
+        message: "过期失败响应",
+      });
+    });
+    expect(screen.queryByText("过期失败响应")).not.toBeInTheDocument();
+    expect(screen.getByText("最新结果成功")).toBeInTheDocument();
+
+    fireEvent.click(testBtn);
+    const editDialog = await openEditDialog("测试账号");
+    fireEvent.change(within(editDialog).getByLabelText("密钥"), { target: { value: "sk-updated" } });
+    fireEvent.click(within(editDialog).getByRole("button", { name: "保存" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await act(async () => {
+      third.resolve({
+        success: false,
+        operation: "list_models",
+        latency_ms: 500,
+        error_code: "timeout",
+        message: "编辑前的超时结果",
+      });
+    });
+    expect(screen.queryByText("编辑前的超时结果")).not.toBeInTheDocument();
+  });
+});

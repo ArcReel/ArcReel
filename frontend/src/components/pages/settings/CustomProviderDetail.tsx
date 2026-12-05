@@ -11,11 +11,20 @@ import { CustomProviderForm } from "./CustomProviderForm";
 interface CustomProviderDetailProps {
   providerId: number;
   initialModelId?: string;
+  autoVerify?: boolean;
+  onAutoVerifyConsumed?: () => void;
   onDeleted: () => void;
   onSaved: () => void;
 }
 
-export function CustomProviderDetail({ providerId, initialModelId, onDeleted, onSaved }: CustomProviderDetailProps) {
+export function CustomProviderDetail({
+  providerId,
+  initialModelId,
+  autoVerify = false,
+  onAutoVerifyConsumed,
+  onDeleted,
+  onSaved,
+}: CustomProviderDetailProps) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [provider, setProvider] = useState<CustomProviderInfo | null>(null);
   const [multiplier, setMultiplier] = useState<ProviderMultiplierInfo | null>(null);
@@ -88,6 +97,8 @@ export function CustomProviderDetail({ providerId, initialModelId, onDeleted, on
       existing={provider}
       providerMultiplier={multiplier}
       focusModelId={initialModelId}
+      autoVerify={autoVerify}
+      onAutoVerifyConsumed={onAutoVerifyConsumed}
       onSaved={handleSaved}
       onDeleted={onDeleted}
     />

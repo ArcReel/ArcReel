@@ -146,7 +146,9 @@ class ComfyuiClient:
             response.raise_for_status()
             body = response.json()
         except httpx.HTTPStatusError as exc:
-            raise ComfyuiError(UPLOAD_FAILED, detail=str(redacted_status_error(exc))) from None
+            raise ComfyuiError(
+                UPLOAD_FAILED, status_code=exc.response.status_code, detail=str(redacted_status_error(exc))
+            ) from None
         except (httpx.HTTPError, ValueError) as exc:
             raise ComfyuiError(UPLOAD_FAILED, detail=str(exc)) from exc
         if not isinstance(body, Mapping) or not body.get("name"):

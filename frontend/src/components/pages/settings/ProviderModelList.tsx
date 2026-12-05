@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ChevronRight, CloudDownload, Loader2, Plus } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, ChevronRight, CloudDownload, Loader2, Play, Plus, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAppStore } from "@/stores/app-store";
@@ -20,9 +21,12 @@ import { errMsg, voidCall } from "@/utils/async";
 import { AddModelDialog } from "./AddModelDialog";
 import { FetchModelsDialog, type FetchSelection } from "./FetchModelsDialog";
 import { ManualEntryDialog } from "./ManualEntryDialog";
+import { ModelTestConfirmDialog } from "./ModelTestConfirmDialog";
+import { ModelTestStatusBadge } from "./ModelTestStatusBadge";
 import { ProviderModelFlags } from "./ProviderModelFlags";
 import { MEDIA_LABEL_KEY, priceSummaryText } from "./providerModelDisplay";
 import { ProviderModelSheet, type CustomProviderContext, type OpenProviderModel } from "./ProviderModelSheet";
+import { needsBillingConfirmation, useModelConnectionTests } from "./useModelConnectionTests";
 
 const MEDIA_ORDER = ["text", "image", "video", "audio"] as const;
 
@@ -68,6 +72,21 @@ export function ProviderModelList({
   const [reloadKey, setReloadKey] = useState(0);
   const [filter, setFilter] = useState<Filter>("all");
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  const [trackedProviderId, setTrackedProviderId] = useState(providerId);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [confirmState, setConfirmState] = useState<{
+    targets: readonly ProviderModelItem[];
+    isBatch: boolean;
+    hasUnsavedChanges?: boolean;
+  } | null>(null);
+  if (trackedProviderId !== providerId) {
+    setTrackedProviderId(providerId);
+    setModels(null);
+    setLoadError(null);
+    setSelectedIds(new Set());
+    setConfirmState(null);
+  }
+  const testRunner = useModelConnectionTests(providerId);
   const headingId = useId();
   const sheetKeyRef = useRef(0);
   const [openModel, setOpenModel] = useState<OpenProviderModel | null>(() =>
@@ -133,17 +152,68 @@ export function ProviderModelList({
     (model: ProviderModelItem, previousModelId: string) => {
       setModels((prev) => prev?.map((m) => (m.model_id === previousModelId ? model : m)) ?? prev);
       setOpenModel((prev) => (prev && prev.modelId === previousModelId ? { ...prev, modelId: model.model_id } : prev));
+      if (previousModelId !== model.model_id) {
+        setSelectedIds((prev) => {
+          if (!prev.has(previousModelId)) return prev;
+          const next = new Set(prev);
+          next.delete(previousModelId);
+          next.add(model.model_id);
+          return next;
+        });
+      }
+      testRunner.invalidateModel(previousModelId);
+      if (model.model_id !== previousModelId) {
+        testRunner.invalidateModel(model.model_id);
+      }
       setReloadKey((k) => k + 1);
       onModelsChanged?.();
     },
-    [onModelsChanged],
+    [onModelsChanged, testRunner],
   );
+  const toggleSelected = useCallback((modelId: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(modelId);
+      else next.delete(modelId);
+      return next;
+    });
+  }, []);
+
+  const requestTest = useCallback(
+    (targets: readonly ProviderModelItem[], options: { isBatch?: boolean; hasUnsavedChanges?: boolean } = {}) => {
+      const snapshot = [...targets];
+      if (snapshot.length === 0 || testRunner.running) return;
+      if (needsBillingConfirmation(snapshot, { isBatch: options.isBatch })) {
+        setConfirmState({
+          targets: snapshot,
+          isBatch: Boolean(options.isBatch) || snapshot.length > 1,
+          hasUnsavedChanges: options.hasUnsavedChanges,
+        });
+        return;
+      }
+      voidCall(testRunner.runModels(snapshot, { isBatch: options.isBatch }));
+    },
+    [testRunner],
+  );
+
+  const selectedModels = useMemo(
+    () => (models ?? []).filter((m) => m.min_app_version_satisfied && selectedIds.has(m.model_id)),
+    [models, selectedIds],
+  );
+
   const handleSheetRemoved = useCallback(
     (modelId: string) => {
       setModels((prev) => prev?.filter((m) => m.model_id !== modelId) ?? prev);
+      setSelectedIds((prev) => {
+        if (!prev.has(modelId)) return prev;
+        const next = new Set(prev);
+        next.delete(modelId);
+        return next;
+      });
+      testRunner.invalidateModel(modelId);
       onModelsChanged?.();
     },
-    [onModelsChanged],
+    [onModelsChanged, testRunner],
   );
   const closeSheet = useCallback(() => setOpenModel(null), []);
 
@@ -252,14 +322,28 @@ export function ProviderModelList({
         protocol={custom?.protocol}
         onAdd={addFetched}
       />
+      <ModelTestConfirmDialog
+        targets={confirmState?.targets ?? null}
+        hasUnsavedChanges={confirmState?.hasUnsavedChanges}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={(targets) => {
+          const isBatch = confirmState?.isBatch ?? targets.length > 1;
+          setConfirmState(null);
+          voidCall(testRunner.runModels(targets, { isBatch }));
+        }}
+      />
       <ProviderModelSheet
-      providerId={providerId}
-      providerName={providerName}
-      open={openModel}
-      custom={custom}
-      onClose={closeSheet}
-      onSaved={handleSheetSaved}
-      onRemoved={handleSheetRemoved}
+        providerId={providerId}
+        providerName={providerName}
+        open={openModel}
+        custom={custom}
+        testStates={testRunner.rowStates}
+        testingRunning={testRunner.running}
+        onRequestModelTest={(model, options) => requestTest([model], { isBatch: false, ...options })}
+        onStopModelTest={testRunner.stop}
+        onClose={closeSheet}
+        onSaved={handleSheetSaved}
+        onRemoved={handleSheetRemoved}
       />
     </>
   );
@@ -297,10 +381,28 @@ export function ProviderModelList({
     </>
   );
 
+  const runningControls = testRunner.running ? (
+    <div className="flex flex-wrap items-center gap-2">
+      {testRunner.batchProgress && (
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {t("pm_test_batch_progress", {
+            completed: testRunner.batchProgress.completed,
+            total: testRunner.batchProgress.total,
+          })}
+        </span>
+      )}
+      <Button size="sm" variant="outline" onClick={testRunner.stop}>
+        <Square aria-hidden data-icon="inline-start" />
+        {t("pm_test_stop")}
+      </Button>
+    </div>
+  ) : null;
+
   if (loadError) {
     return withSheet(
       <section aria-labelledby={headingId} className="flex flex-col gap-3">
         {header}
+        {runningControls}
         <div role="alert" className="flex flex-col items-start gap-2">
           <p className="text-sm text-destructive">{t("pm_load_failed", { message: loadError })}</p>
           <Button
@@ -322,6 +424,7 @@ export function ProviderModelList({
     return withSheet(
       <section aria-labelledby={headingId} className="flex flex-col gap-3">
         {header}
+        {runningControls}
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
           {t("common:loading")}
@@ -332,29 +435,79 @@ export function ProviderModelList({
 
   const enabledCount = models.filter((m) => m.enabled).length;
   const visible = filter === "enabled" ? models.filter((m) => m.enabled) : models;
+  const visibleIds = new Set(visible.map((m) => m.model_id));
+  const hiddenSelectedCount = selectedModels.filter((m) => !visibleIds.has(m.model_id)).length;
 
   return withSheet(
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       {header}
+      {models.length === 0 && runningControls}
       {models.length > 0 && (
-        <ToggleGroup
-          aria-label={t("pm_filter_label")}
-          variant="outline"
-          size="sm"
-          value={[filter]}
-          onValueChange={(next: string[]) => {
-            if (next[0]) setFilter(next[0] as Filter);
-          }}
-        >
-          <ToggleGroupItem value="all">
-            {t("pm_filter_all")}
-            <span className="text-muted-foreground tabular-nums">{models.length}</span>
-          </ToggleGroupItem>
-          <ToggleGroupItem value="enabled">
-            {t("pm_filter_enabled")}
-            <span className="text-muted-foreground tabular-nums">{enabledCount}</span>
-          </ToggleGroupItem>
-        </ToggleGroup>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ToggleGroup
+            aria-label={t("pm_filter_label")}
+            variant="outline"
+            size="sm"
+            value={[filter]}
+            onValueChange={(next: string[]) => {
+              if (next[0]) setFilter(next[0] as Filter);
+            }}
+          >
+            <ToggleGroupItem value="all">
+              {t("pm_filter_all")}
+              <span className="text-muted-foreground tabular-nums">{models.length}</span>
+            </ToggleGroupItem>
+            <ToggleGroupItem value="enabled">
+              {t("pm_filter_enabled")}
+              <span className="text-muted-foreground tabular-nums">{enabledCount}</span>
+            </ToggleGroupItem>
+          </ToggleGroup>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {testRunner.running ? (
+              <>
+                {testRunner.batchProgress && (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {t("pm_test_batch_progress", {
+                      completed: testRunner.batchProgress.completed,
+                      total: testRunner.batchProgress.total,
+                    })}
+                  </span>
+                )}
+                <Button size="sm" variant="outline" onClick={testRunner.stop}>
+                  <Square aria-hidden data-icon="inline-start" />
+                  {t("pm_test_stop")}
+                </Button>
+              </>
+            ) : (
+              <>
+                {hiddenSelectedCount > 0 && (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {t("pm_test_hidden_selected", { count: hiddenSelectedCount })}
+                  </span>
+                )}
+                {selectedModels.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setSelectedIds(new Set())}
+                  >
+                    {t("pm_test_clear_selection")}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={selectedModels.length === 0}
+                  onClick={() => requestTest(selectedModels, { isBatch: true })}
+                >
+                  <Play aria-hidden data-icon="inline-start" />
+                  {t("pm_test_selected", { count: selectedModels.length })}
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {visible.length === 0 && (
@@ -406,27 +559,56 @@ export function ProviderModelList({
                     </span>
                   </span>
                 );
+                const rowTestState = testRunner.rowStates[model.model_id];
+                const rowBusy = rowTestState?.status === "running" || rowTestState?.status === "queued";
                 return (
-                  <li key={model.model_id} className="flex items-center gap-3 py-1 pr-1 pl-3">
-                    <Switch
-                      size="sm"
-                      checked={model.enabled}
-                      disabled={versionUnmet || pending.has(model.model_id)}
-                      aria-label={t("pm_enable_model", { name })}
-                      onCheckedChange={(checked) => voidCall(setEnabled(model, checked))}
-                    />
-                    {versionUnmet ? (
-                      <div className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1">{details}</div>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-haspopup="dialog"
-                        onClick={() => openSheet(model.model_id)}
-                        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left focus-ring hover:bg-muted/60"
-                      >
-                        {details}
-                        <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                      </button>
+                  <li key={model.model_id} className="flex flex-col gap-1.5 py-1 pr-2 pl-3">
+                    <div className="flex items-center gap-2.5">
+                      {!versionUnmet && (
+                        <Checkbox
+                          checked={selectedIds.has(model.model_id)}
+                          disabled={testRunner.running}
+                          aria-label={t("pm_select_model", { name })}
+                          onCheckedChange={(checked) => toggleSelected(model.model_id, checked === true)}
+                        />
+                      )}
+                      <Switch
+                        size="sm"
+                        checked={model.enabled}
+                        disabled={versionUnmet || pending.has(model.model_id)}
+                        aria-label={t("pm_enable_model", { name })}
+                        onCheckedChange={(checked) => voidCall(setEnabled(model, checked))}
+                      />
+                      {versionUnmet ? (
+                        <div className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1">{details}</div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            aria-haspopup="dialog"
+                            onClick={() => openSheet(model.model_id)}
+                            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left focus-ring hover:bg-muted/60"
+                          >
+                            {details}
+                            <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                          </button>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            className="shrink-0"
+                            disabled={testRunner.running || rowBusy}
+                            onClick={() => requestTest([model], { isBatch: false })}
+                          >
+                            {rowBusy ? (
+                              <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
+                            ) : null}
+                            {t("pm_test_row_button")}
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                    {!versionUnmet && rowTestState && rowTestState.status !== "idle" && (
+                      <ModelTestStatusBadge state={rowTestState} className="ml-6" />
                     )}
                   </li>
                 );

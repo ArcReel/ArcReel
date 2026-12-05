@@ -38,7 +38,8 @@ class ComfyuiError(RuntimeError):
     编码与渲染两侧因此不必为 ComfyUI 另写一条路径。
     """
 
-    def __init__(self, code: str, **params: Any) -> None:
+    def __init__(self, code: str, *, status_code: int | None = None, **params: Any) -> None:
+        self.status_code = status_code
         self.code = code
         self.params: dict[str, Any] = params
         super().__init__(code)

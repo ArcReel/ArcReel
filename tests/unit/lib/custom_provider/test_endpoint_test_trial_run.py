@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoGenerationRequest
 from lib.billing.ledger import Ledger
+from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
 from lib.custom_provider.declarative_backend import DeclarativeVideoBackend
 from lib.custom_provider.endpoint_test import (
     TRIAL_RUN_TTL_SECONDS,
@@ -36,6 +37,7 @@ from lib.custom_provider.endpoint_test import (
     provider_from_base_url,
 )
 from lib.db.models.api_call import ApiCall
+from lib.generation.task_failure import parse_failure
 from tests.factories import custom_endpoint_definition, image_bytes, image_endpoint_definition
 from tests.fakes import PNG_BYTES, bounded_poll_clock
 from tests.http_capture import capture_http
@@ -530,6 +532,20 @@ class TestTrialRun:
         assert run.status is TrialRunStatus.FAILED
         assert "quota exceeded" in (run.error or "")
 
+    @pytest.mark.parametrize("failure", [ModelDiscontinuedError, ModelNotInCatalogError])
+    async def test_unavailable_catalog_model_has_structured_failure(self, trial_runs: TrialRunManager, failure):
+        error = failure(provider_id="custom-9", model_id="video-x", media_type="video")
+
+        async def build():
+            raise error
+
+        target = TrialRunTarget(provider="custom-9", model="video-x", build_backend=build)
+        started = await trial_runs.start(target, PARAMETERS)
+        run = await _await_terminal(trial_runs, started.id)
+        assert run.status is TrialRunStatus.FAILED
+        assert run.diagnostic_error_code == "unsupported"
+        assert parse_failure(run.error) == (error.code, error.params)
+
     async def test_a_backend_that_cannot_be_built_is_not_billed(
         self, trial_runs: TrialRunManager, db_factory: async_sessionmaker
     ):
@@ -546,6 +562,29 @@ class TestTrialRun:
         assert run.api_call_id is None
         async with db_factory() as session:
             assert (await session.execute(select(ApiCall))).scalars().all() == []
+
+    async def test_terminal_status_is_not_exposed_until_slot_is_released(
+        self, trial_runs: TrialRunManager, monkeypatch: pytest.MonkeyPatch
+    ):
+        """写盘期间 GET 仍应看到 RUNNING；一旦读到终态，并发名额已释放，立即提交下一笔不会 409。"""
+        writing, release = _hold_result_write(monkeypatch)
+
+        with capture_http() as router, bounded_poll_clock():
+            _mock_successful_run(router)
+            first = await trial_runs.start(_target(), PARAMETERS)
+            try:
+                await asyncio.wait_for(writing.wait(), timeout=10)
+                mid = trial_runs.get(first.id)
+                assert mid is not None
+                assert mid.status is TrialRunStatus.RUNNING
+            finally:
+                release.set()
+            settled = await _await_terminal(trial_runs, first.id)
+            assert settled.status is TrialRunStatus.SUCCEEDED
+            _mock_successful_run(router)
+            second = await trial_runs.start(_target(), PARAMETERS)
+            second_settled = await _await_terminal(trial_runs, second.id)
+            assert second_settled.status is TrialRunStatus.SUCCEEDED
 
 
 class _RecordingBackend(DeclarativeVideoBackend):
