@@ -27,7 +27,8 @@ from typing import Literal, cast
 from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from arcreel_catalog_core import MEDIA_TYPES, MediaType
+from arcreel_catalog_core import MEDIA_TYPES, DurationConstraints, MediaType
+from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, VIDEO_TIER_SHORT_EDGE, resolution_to_short_edge
 from arcreel_market_core.endpoint_definition import AssetData
 from arcreel_market_core.video_backend_contract import VideoAudioMode
 from lib.backends.audio_backends.base import AudioSynthesisRequest
@@ -49,7 +50,7 @@ from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
 from lib.config.registry import PROVIDER_REGISTRY, ProviderMeta
-from lib.config.resolver import ConfigResolver, ProviderModel
+from lib.config.resolver import ConfigResolver, ProviderModel, apply_duration_constraints
 from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.custom_provider.endpoint_test.inputs import EndpointTestAssets, EndpointTestParameters
@@ -583,8 +584,14 @@ def _minimal_test_png_bytes() -> bytes:
 def _smallest_resolution(resolutions: object) -> str | None:
     if not isinstance(resolutions, (list, tuple)) or not resolutions:
         return None
-    first = resolutions[0]
-    return first if isinstance(first, str) and first.strip() else None
+
+    tiers = IMAGE_TIER_SHORT_EDGE | VIDEO_TIER_SHORT_EDGE
+
+    def short_edge(value: str) -> float:
+        label = value.strip().lower().removesuffix("p")
+        return resolution_to_short_edge(label, tier_map=tiers, default_short=0) or float("inf")
+
+    return min((r for r in resolutions if isinstance(r, str) and r.strip()), key=short_edge, default=None)
 
 
 def build_default_trial_inputs(
@@ -598,10 +605,8 @@ def build_default_trial_inputs(
     """
     snapshot = target.snapshot
     effective = snapshot.effective if snapshot is not None else {}
-    resolution = (
-        snapshot.default_resolution
-        if snapshot is not None and snapshot.default_resolution
-        else _smallest_resolution(effective.get("resolutions"))
+    resolution = _smallest_resolution(effective.get("resolutions")) or (
+        snapshot.default_resolution if snapshot else None
     )
 
     if target.media_type == "image":
@@ -670,7 +675,14 @@ def build_default_trial_inputs(
             if isinstance(raw_durations, (list, tuple))
             else []
         )
-        duration = min(supported_durations) if supported_durations else 5
+        allowed = apply_duration_constraints(
+            supported_durations,
+            DurationConstraints(**request_snapshot.effective.get("duration_constraints", {})),
+            resolution=resolution,
+            uses_reference_images=has_refs,
+            uses_end_frame=has_end,
+        )
+        duration = min(allowed or supported_durations, default=5)
         audio_track = (
             video_caps.reference_route_audio_track
             if has_refs and video_caps.reference_route_audio_track is not None

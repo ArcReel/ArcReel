@@ -34,7 +34,7 @@ from arcreel_catalog_core import (
 )
 from lib.backends.backend_assembly.specs import builtin_endpoint_supports_image_url
 from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS, builtin_model_endpoint
-from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception
+from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception, safe_error_summary
 from lib.backends.probe_clients import DEFAULT_DISCOVERY_TIMEOUT_SECONDS
 from lib.billing.ledger import Ledger
 from lib.billing.multipliers import get_provider_multiplier
@@ -75,7 +75,6 @@ from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModel
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from lib.infra.logging_utils import redact_diagnostic_text
 from lib.video_runtime.model_test import run_saved_model_test
 from server.i18n import Translator
 from server.routers.catalog import NewEntryBody, build_new_entry
@@ -734,11 +733,10 @@ async def discover_provider_models(
             timeout=_DISCOVERY_TIMEOUT_SECONDS + 2.0,
         )
     except builtin_discovery.BuiltinDiscoveryConfigError as exc:
-        raise HTTPException(status_code=422, detail=_t(exc.code, **exc.params)) from exc
+        _, detail = classify_probe_exception(exc, operation="list_models", _t=_t)
+        raise HTTPException(status_code=422, detail=detail) from exc
     except Exception as exc:
-        err_msg = redact_diagnostic_text(str(exc) or type(exc).__name__)
-        if len(err_msg) > 200:
-            err_msg = err_msg[:200] + "..."
+        err_msg = safe_error_summary(exc)
         logger.warning("获取模型失败 [%s]: %s", provider_id, err_msg)
         raise HTTPException(status_code=502, detail=_t("discovery_failed", err_msg=err_msg)) from exc
     warnings: list[DiscoveryWarning] = []

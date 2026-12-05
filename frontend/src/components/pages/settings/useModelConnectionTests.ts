@@ -267,7 +267,6 @@ export function useModelConnectionTests(
           let current = await API.createTrialRun(
             { model_ref: { provider_id: providerId, model_id: model.model_id } },
             {},
-            { signal },
           );
           if (!isActive()) {
             void API.cancelTrialRun(current.id).catch(() => undefined);
@@ -291,7 +290,22 @@ export function useModelConnectionTests(
             activeTrialRunIdRef.current = null;
           }
           if (!isActive() || isAbortError(err)) return;
-          if (err instanceof ApiRequestError && err.status === 409) {
+          if (trialRunId) await API.cancelTrialRun(trialRunId).catch(() => undefined);
+          if (!isActive()) return;
+          const diagnostic = err instanceof ApiRequestError ? err.diagnostic : null;
+          if (
+            diagnostic &&
+            typeof diagnostic === "object" &&
+            "error_code" in diagnostic &&
+            diagnostic.error_code === "unsupported"
+          ) {
+            updateRow(model.model_id, {
+              status: "unsupported",
+              latencyMs: Math.max(1, Date.now() - startedAt),
+              errorCode: "unsupported",
+              message: errMsg(err),
+            });
+          } else if (err instanceof ApiRequestError && err.status === 409) {
             updateRow(model.model_id, {
               status: "busy",
               latencyMs: null,

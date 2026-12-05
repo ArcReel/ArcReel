@@ -40,6 +40,7 @@ from lib.backends.connectivity import ConnectivityErrorCode
 from lib.backends.image_errors import ImageCapabilityError
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelNotInCatalogError
+from lib.catalog.lifecycle import entry_lifecycle
 from lib.config.registry import PROVIDER_REGISTRY, ProviderMeta
 from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.custom_provider import is_custom_provider, parse_provider_id
@@ -543,6 +544,8 @@ async def _model_ref_target(
         view = catalog.provider_model_view(identity.provider_id, identity.model_id)
         if view is None:
             raise NotFoundError("model_not_found")
+        if view.lifecycle.discontinued:
+            raise BadRequestError("model_test_model_discontinued").with_diagnostic({"error_code": "unsupported"})
         state_row = await BuiltinProviderModelRepository(session).get(identity.provider_id, identity.model_id)
         if state_row is not None and not state_row.enabled:
             raise BadRequestError("endpoint_test_model_unavailable")
@@ -595,6 +598,13 @@ async def _model_ref_target(
         endpoint_spec = None
     if not model.is_enabled or endpoint_spec is None or endpoint_spec.media_type not in _TESTABLE_MEDIA_TYPES:
         raise BadRequestError("endpoint_test_model_unavailable")
+    entry = (
+        None
+        if endpoint_spec.kind == "comfyui"
+        else model_entry(model.model_id, endpoint_spec.media_type, model.entry_binding)
+    )
+    if entry_lifecycle(entry).discontinued:
+        raise BadRequestError("model_test_model_discontinued").with_diagnostic({"error_code": "unsupported"})
     if endpoint_spec.definition is not None:
         require_base_url, require_api_key = _support(endpoint_spec.definition).credential_needs(
             endpoint_spec.definition
@@ -608,11 +618,9 @@ async def _model_ref_target(
         definition = _accepted_definition(dict(endpoint_spec.definition), _t, mode=EndpointTestMode.TRIAL_RUN)
     credentials = EndpointTestCredentials(base_url=provider.base_url, api_key=provider.api_key)
     if endpoint_spec.media_type == "video":
-        entry = None if endpoint_spec.kind == "comfyui" else model_entry(model.model_id, "video", model.entry_binding)
         spec = custom_video_spec(provider, model, endpoint_spec, entry)
         return video_target(spec, definition, spec.entry), credentials, definition, spec.paths
 
-    entry = None if endpoint_spec.kind == "comfyui" else model_entry(model.model_id, "image", model.entry_binding)
     image_spec = custom_image_spec(provider, model, endpoint_spec, entry)
 
     async def build_image():

@@ -87,6 +87,8 @@ When setting models by purpose, the dropdown only allows models that can be used
 
 The price summary shows the unit price range for each billing item; for models priced by tiers such as resolution or duration, it shows the lowest to the highest tier. Actual costs are further multiplied by the provider's multiplier, which is set higher up on the same page.
 
+**Model connection tests**: The model list offers a consistent per-row **Test** button and explicit checkboxes with **Test selected (N)** across text, image, video, and audio (all unchecked by default and independent of **Fetch models**). The model settings drawer also provides a test action and labels it **Test saved config** whenever there are unsaved edits. Before starting a batch test or testing any image, video, or audio model, ArcReel displays a billing confirmation showing the total count and per-modality breakdown; no upstream requests are sent until you confirm, and every run uses the saved configuration and is recorded in Usage Records. Text tests use a minimal protocol-adapted output budget (reasoning models that hit the token limit with no visible text still report connected with an explanation), audio tests send a minimal phrase, and image/video tests run serially through the trial runner using minimal default test parameters (reporting **Trial runner busy** if another trial is already active). Discontinued models or models without a testable backend report **Unsupported**. During a batch run, click **Stop** at any time to prevent unsent queued items from starting and cancel the active cancellable trial.
+
 ### 3.2 Model Settings {#model-settings}
 
 Select a model in the provider details to open Provider settings and Model info. Both sections use the same save bar.
@@ -146,14 +148,17 @@ After adding, the new model's settings open right away so you can adjust its cal
 
 Do not change the call endpoint of a built-in provider's video model while video tasks submitted before an upgrade are still running. Older tasks did not record an endpoint identifier, so changing the endpoint can cause resumption to fail, and ArcReel will not resubmit the generation.
 
-"Fetch models" calls the provider's model-listing interface and lists only the models not yet added; already-added models are shown as a count. The results are split into two groups:
+"Fetch models" calls the provider's model-listing interface and lists only the models not yet added; already-added models are shown as a count. Results are organized into three groups:
 
-- "Recognized": models that map to a known model in the model catalog, checked by default;
-- "Unrecognized": unchecked by default. A model whose name maps to an entry in the model catalog shows the matching model name on its row and is priced as that entry once added; a model that maps to no entry, or to an entry without a price, is flagged on its row as recorded as "Unpriced". For each row you can click "Match model" to pick one from the model catalog, and the model is then priced as the selected one.
+- "Official provider models": built-in provider models whose ID exactly matches an officially listed API model name, checked by default;
+- "Matched by catalog name": models matched by name to an official catalog entry for capability and pricing info (checked by default for custom providers, unchecked by default for built-in providers);
+- "Unlisted": unchecked by default. Models with no matching catalog entry or no price are flagged on their row as recorded as "Unpriced". For each row you can click "Match model" to pick a catalog entry so the model is priced accordingly.
+
+The dialog supports searching by API model ID or display name and filtering by effective modality (text, image, video, or audio; binding a catalog entry updates its modality immediately). Changing the search query or modality filter keeps your checked items, catalog bindings, and endpoint selections intact; if any checked models are hidden by the active filters, the dialog displays the hidden count and still includes all checked items when adding.
 
 For custom providers each row also has a call endpoint dropdown. Its default is inferred from the model name, or from the media type of the matching model once you pick one. When fetching fails, the reason is shown, and you can check the base URL and key and try again.
 
-Among built-in providers, AI Studio, Vertex AI, OpenAI, Grok, DashScope, MiniMax, and Agnes support fetching models, which requires adding a key first. A model ID returned by the provider counts as "Recognized" only when it exactly matches the API model name of an officially listed model. A provider listing a model does not mean your account or region can call it; likewise, officially listed models that are not returned stay in the list as usual.
+Among built-in providers, AI Studio, Vertex AI, OpenAI, Grok, DashScope, MiniMax, and Agnes support fetching models, which requires adding a key first. Vertex AI queries both `global` and `us-central1` under a single total timeout; if one region fails or times out while the other succeeds, the dialog shows the models from the successful region together with a partial-failure notice. A model appearing in a region's listing does not guarantee your account or runtime default region can call it directly; likewise, officially listed models that are not returned stay in the list as usual.
 
 ## 4. Choose a Model and Validate a Sample {#six-selection-dimensions}
 
@@ -326,7 +331,7 @@ Pass required assets with `--start-image`, `--end-image`, repeatable `--referenc
 
 ## 10. Multiple API Keys {#multiple-api-keys}
 
-You can configure multiple API Keys for the same provider and select the currently active Key.
+You can configure multiple API Keys for the same provider and select the currently active Key. Adding an API Key or uploading a Vertex AI service-account JSON saves immediately and triggers a non-blocking read-only connectivity check on that newly saved credential (showing the read-only operation, latency, and structured error details); a check failure does not block saving and provides an inline Retry action. Newly created custom providers also run an automatic check on the saved configuration after creation while keeping manual draft testing before save.
 
 When using multiple Keys, comply with the provider's terms. This is suitable for:
 

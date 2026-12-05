@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoGenerationRequest
 from lib.billing.ledger import Ledger
+from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
 from lib.custom_provider.declarative_backend import DeclarativeVideoBackend
 from lib.custom_provider.endpoint_test import (
     TRIAL_RUN_TTL_SECONDS,
@@ -36,6 +37,7 @@ from lib.custom_provider.endpoint_test import (
     provider_from_base_url,
 )
 from lib.db.models.api_call import ApiCall
+from lib.generation.task_failure import parse_failure
 from tests.factories import custom_endpoint_definition, image_bytes, image_endpoint_definition
 from tests.fakes import PNG_BYTES, bounded_poll_clock
 from tests.http_capture import capture_http
@@ -529,6 +531,20 @@ class TestTrialRun:
 
         assert run.status is TrialRunStatus.FAILED
         assert "quota exceeded" in (run.error or "")
+
+    @pytest.mark.parametrize("failure", [ModelDiscontinuedError, ModelNotInCatalogError])
+    async def test_unavailable_catalog_model_has_structured_failure(self, trial_runs: TrialRunManager, failure):
+        error = failure(provider_id="custom-9", model_id="video-x", media_type="video")
+
+        async def build():
+            raise error
+
+        target = TrialRunTarget(provider="custom-9", model="video-x", build_backend=build)
+        started = await trial_runs.start(target, PARAMETERS)
+        run = await _await_terminal(trial_runs, started.id)
+        assert run.status is TrialRunStatus.FAILED
+        assert run.diagnostic_error_code == "unsupported"
+        assert parse_failure(run.error) == (error.code, error.params)
 
     async def test_a_backend_that_cannot_be_built_is_not_billed(
         self, trial_runs: TrialRunManager, db_factory: async_sessionmaker

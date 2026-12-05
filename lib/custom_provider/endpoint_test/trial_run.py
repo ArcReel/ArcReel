@@ -58,6 +58,7 @@ from lib.backends.video_frame_slots import (
 )
 from lib.billing.ledger import Ledger
 from lib.capabilities.kernel import CapabilitySnapshot
+from lib.catalog.errors import ModelNotInCatalogError
 from lib.custom_provider.comfyui.failures import ComfyuiError
 from lib.custom_provider.declarative_backend import DeclarativeRuntimeError, DeclarativeVideoBackend
 from lib.custom_provider.declarative_image_backend import DeclarativeImageBackend
@@ -530,17 +531,22 @@ class TrialRunManager:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            if isinstance(exc, DeclarativeRuntimeError | ComfyuiError | VideoCapabilityError | ImageCapabilityError):
+            if isinstance(
+                exc,
+                DeclarativeRuntimeError
+                | ComfyuiError
+                | VideoCapabilityError
+                | ImageCapabilityError
+                | ModelNotInCatalogError,
+            ):
                 sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
                 run.error = encode_failure(exc.code, **sanitized_params)
-                run.diagnostic_error_code = _trial_diagnostic_code(exc)
             elif isinstance(exc, ApiError):
                 sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
                 run.error = encode_failure(exc.key, **sanitized_params)
-                run.diagnostic_error_code = _trial_diagnostic_code(exc)
             else:
                 run.error = safe_error_summary(exc)
-                run.diagnostic_error_code = _trial_diagnostic_code(exc)
+            run.diagnostic_error_code = _trial_diagnostic_code(exc)
             self._settling.add(run.id)
             await run_noninterruptible_async(self._finish(run, run_dir, target, capture, TrialRunStatus.FAILED))
 
@@ -852,22 +858,11 @@ def _stage_reports(definition: Mapping[str, Any] | None, capture: _ResponseCaptu
 
 def _trial_diagnostic_code(exc: BaseException) -> ConnectivityErrorCode:
     """将试跑异常归类为与凭证连通性一致的 ``ConnectivityErrorCode``。"""
-    if isinstance(exc, VideoCapabilityError | ImageCapabilityError):
+    if isinstance(exc, VideoCapabilityError | ImageCapabilityError | ModelNotInCatalogError):
         return "unsupported"
-    if isinstance(exc, DeclarativeRuntimeError):
-        code = exc.code
-        if "timeout" in code:
-            return "timeout"
-        if "auth" in code:
-            return "auth_failed"
-    if isinstance(exc, ComfyuiError):
-        if exc.code in ("comfyui_unreachable", "comfyui_connection_failed"):
-            return "network_error"
-        if exc.code == "comfyui_timeout":
-            return "timeout"
-        if exc.code in ("comfyui_auth_failed", "comfyui_unauthorized"):
-            return "auth_failed"
     err_code, _ = classify_probe_exception(exc, operation=None, _t=lambda key, **_kw: key)
+    if err_code == "unknown" and isinstance(exc, ComfyuiError | DeclarativeRuntimeError) and exc.__cause__:
+        err_code, _ = classify_probe_exception(exc.__cause__, operation=None, _t=lambda key, **_kw: key)
     return err_code
 
 

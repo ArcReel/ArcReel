@@ -755,7 +755,7 @@ class TestTestProviderConnection:
     ) -> CredentialRepository:
         repo = MagicMock(spec=CredentialRepository)
         repo.get_active = AsyncMock(return_value=active)
-        lookup = by_id or ({active.id: active} if active is not None and active.id is not None else {})
+        lookup = by_id or ({active.id: active} if active is not None else {})
         repo.get_by_id = AsyncMock(side_effect=lambda cid: lookup.get(cid))
         return repo
 
@@ -962,7 +962,8 @@ class TestTestProviderConnection:
         assert body["error_code"] == "invalid_config"
         assert "secret-dir" not in body["message"]
 
-    def test_gemini_vertex_first_page_only_via_route(self, tmp_path):
+    def test_gemini_vertex_first_page_only_via_route(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("GOOGLE_VERTEX_BASE_URL", "https://override.invalid/")
         from tests.fakes import captured_vertex_credentials
 
         cred_file = tmp_path / "vertex.json"
@@ -1166,6 +1167,22 @@ class TestTestProviderConnection:
         assert body["success"] is False
         assert body["error_code"] == "auth_failed"
         assert "sk-leaked-kling" not in body["message"]
+
+    def test_kling_permission_denied_takes_precedence_over_auth_business_code(self):
+        cred = ProviderCredential(id=1, provider="kling", name="Kling", api_key="test", is_active=True)
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
+        ):
+            http.get(host="api-beijing.klingai.com", path="/account/costs").respond(
+                403, json={"code": 1101, "message": "denied"}
+            )
+            body = client.post("/api/v1/providers/kling/test", headers={"Accept-Language": "zh-CN"}).json()
+        assert body["error_code"] == "permission_denied"
+        assert "查询账户余量" in body["message"]
 
     def test_kling_inner_data_code_and_missing_keys(self):
         """可灵：data 内嵌非零 code 判失败；凭证缺密钥返回 invalid_config。"""

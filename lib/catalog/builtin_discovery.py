@@ -6,8 +6,10 @@ agnes 用 OpenAI 兼容形态。列表接口返回的其他元信息不读取；
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from concurrent.futures import ThreadPoolExecutor, wait
+import threading
+import time
+from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Literal
 
@@ -140,11 +142,16 @@ def classify_model_ids(provider_id: str, model_ids: list[str]) -> list[Discovere
 _LIST_TIMEOUT_SECONDS = DEFAULT_DISCOVERY_TIMEOUT_SECONDS
 
 
+type _RegionFuture = Future[list[str]]
+type _WaitForRegions = Callable[[Iterable[_RegionFuture], float], tuple[set[_RegionFuture], set[_RegionFuture]]]
+
+
 def discover_model_ids(
     provider_id: str,
     config: Mapping[str, str],
     *,
     timeout: float = _LIST_TIMEOUT_SECONDS,
+    wait_fn: _WaitForRegions = wait,
 ) -> DiscoveryListResult:
     """调用内置供应商的模型列表接口，返回模型 ID 与多区域部分失败记录；同步执行网络请求，调用方放进线程。
 
@@ -159,7 +166,7 @@ def discover_model_ids(
             case "gemini-aistudio":
                 return DiscoveryListResult(model_ids=_list_google_aistudio(config, timeout=timeout))
             case "gemini-vertex":
-                return _list_google_vertex(config, timeout=timeout)
+                return _list_google_vertex(config, timeout=timeout, wait_fn=wait_fn)
             case "openai" | "grok" | "dashscope" | "minimax" | "agnes":
                 return DiscoveryListResult(
                     model_ids=_list_openai(
@@ -211,7 +218,9 @@ def _list_google_aistudio(config: Mapping[str, str], *, timeout: float = _LIST_T
         return [name for m in client.models.list() if (name := _short_name(m.name))]
 
 
-def _list_google_vertex(config: Mapping[str, str], *, timeout: float = _LIST_TIMEOUT_SECONDS) -> DiscoveryListResult:
+def _list_google_vertex(config: Mapping[str, str], *, timeout: float, wait_fn: _WaitForRegions) -> DiscoveryListResult:
+    stop_event = threading.Event()
+    deadline = time.monotonic() + timeout
     project_id, credentials = load_vertex_probe_credentials(config.get("credentials_path"))
 
     def _fetch_location(location: str) -> list[str]:
@@ -221,12 +230,21 @@ def _list_google_vertex(config: Mapping[str, str], *, timeout: float = _LIST_TIM
             location=location,
             timeout=timeout,
         ) as client:
-            return [name for m in client.models.list() if (name := _short_name(m.name))]
+            ids: list[str] = []
+            if not stop_event.is_set() and time.monotonic() < deadline:
+                models = iter(client.models.list())
+                while not stop_event.is_set() and time.monotonic() < deadline:
+                    model = next(models, None)
+                    if model is None:
+                        return ids
+                    if name := _short_name(model.name):
+                        ids.append(name)
+            raise TimeoutError(f"Vertex AI model discovery timed out for location {location}")
 
     executor = ThreadPoolExecutor(max_workers=len(VERTEX_DISCOVERY_LOCATIONS))
     try:
         futures = {executor.submit(_fetch_location, loc): loc for loc in VERTEX_DISCOVERY_LOCATIONS}
-        done, not_done = wait(futures.keys(), timeout=timeout)
+        done, not_done = wait_fn(futures.keys(), max(0.0, deadline - time.monotonic()))
         per_location_ids: dict[str, list[str]] = {}
         failures_by_location: dict[str, DiscoveryRegionFailure] = {}
         for fut in done:
@@ -243,6 +261,7 @@ def _list_google_vertex(config: Mapping[str, str], *, timeout: float = _LIST_TIM
                 error=TimeoutError(f"Vertex AI model discovery timed out for location {loc}"),
             )
     finally:
+        stop_event.set()
         executor.shutdown(wait=False, cancel_futures=True)
 
     failures = tuple(failures_by_location[loc] for loc in VERTEX_DISCOVERY_LOCATIONS if loc in failures_by_location)

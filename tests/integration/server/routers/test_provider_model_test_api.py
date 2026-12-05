@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Generator
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -13,22 +14,27 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from arcreel_catalog_core import DurationConstraints, VideoFacts
+from lib.backends.video_capabilities import resolve_video_model
 from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
 from lib.config.resolver import ConfigResolver
 from lib.custom_provider import make_endpoint_key, make_provider_id
-from lib.custom_provider.endpoint_test import TrialRunManager
+from lib.custom_provider.endpoint_test import TrialRunManager, TrialRunTarget
+from lib.custom_provider.endpoint_test.inputs import EndpointTestAssets
+from lib.custom_provider.endpoints import get_endpoint_spec
 from lib.db import get_async_session
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from lib.video_runtime.model_test import build_default_trial_inputs
 from server.error_handlers import register_error_handlers
 from server.routers import custom_endpoints, provider_models
 from server.routers.endpoint_tests import get_config_resolver, get_trial_run_manager
 from server.routers.provider_models import get_model_test_config_resolver, get_model_test_ledger
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
-from tests.catalog_support import install_catalog, with_min_app_version
+from tests.catalog_support import install_catalog, with_entry_changes, with_min_app_version
 from tests.factories import comfyui_endpoint_definition
 from tests.fakes import MP4_BYTES, PNG_BYTES, bind_session_factory, bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
@@ -530,6 +536,36 @@ class TestAudioAndUnsupportedModelTests:
 
 
 class TestBuiltinImageAndDefaultParamTrialRuns:
+    @pytest.mark.parametrize(
+        ("resolutions", "expected_resolution", "expected_duration"),
+        [(("4k", "1080p", "720p"), "720p", 4), (("4k", "1080p"), "1080p", 8)],
+    )
+    def test_custom_video_trial_uses_smallest_legal_inputs(self, resolutions, expected_resolution, expected_duration):
+        snapshot = resolve_video_model(
+            get_endpoint_spec("openai-video").video_description("video-x"),
+            VideoFacts(
+                resolutions=resolutions,
+                durations=(4, 6, 8),
+                duration_constraints=DurationConstraints(by_resolution={"1080p": (8,)}),
+            ),
+            provider_id="custom-1",
+            model_id="video-x",
+            default_resolution="4k",
+        )
+        target = TrialRunTarget("custom-1", "video-x", AsyncMock(), snapshot=snapshot)
+        params, _ = build_default_trial_inputs(target, EndpointTestAssets())
+        assert (params.resolution, params.duration_seconds) == (expected_resolution, expected_duration)
+
+    def test_discontinued_builtin_image_reports_unsupported(self, model_test_client, monkeypatch):
+        data = with_entry_changes(catalog.factory_snapshot(), "openai", "gpt-image-2", discontinued=True)
+        install_catalog(monkeypatch, data)
+        response = model_test_client.post(
+            "/api/v1/custom-endpoints/trial-runs",
+            json={"model_ref": {"provider_id": "openai", "model_id": "gpt-image-2"}},
+        )
+        assert response.status_code == 400
+        assert response.json()["diagnostic"] == {"error_code": "unsupported"}
+
     async def test_builtin_kling_image_model_ref_preserves_api_model_name_and_uses_defaults(
         self,
         model_test_client: TestClient,
@@ -633,12 +669,8 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
         sent = request_json(submit_route.calls[0].request)
         assert sent["duration"] == 4
 
-    async def test_custom_i2i_only_model_ref_with_omitted_parameters_supplies_default_probe_image(
-        self,
-        model_test_client: TestClient,
-        model_test_trial_runs: TrialRunManager,
-        model_test_session_factory: async_sessionmaker[AsyncSession],
-    ) -> None:
+    @pytest.fixture
+    async def comfy_i2i_provider(self, model_test_session_factory):
         defn = comfyui_endpoint_definition(media_type="image")
         defn["bindings"] = {k: v for k, v in defn["bindings"].items() if k not in ("fps", "negative_prompt")}
         defn["workflow"]["20"] = {"class_type": "LoadImage", "inputs": {"image": "draft.png"}}
@@ -663,8 +695,37 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
                 [{"model_id": "comfy-i2i", "display_name": "Comfy I2I", "endpoint": ep_key, "is_enabled": True}],
             )
             await session.commit()
-            pid = make_provider_id(provider.id)
+            return make_provider_id(provider.id)
 
+    @pytest.mark.parametrize(
+        ("upstream", "expected"), [(httpx.Response(401), "auth_failed"), (httpx.ReadTimeout("timeout"), "timeout")]
+    )
+    def test_comfy_upload_failure_diagnostic(
+        self, model_test_client, model_test_trial_runs, comfy_i2i_provider, upstream, expected
+    ):
+        with capture_http() as router:
+            route = router.post("https://comfy.test/upload/image")
+            if isinstance(upstream, httpx.Response):
+                route.mock(return_value=upstream)
+            else:
+                route.mock(side_effect=upstream)
+            response = model_test_client.post(
+                "/api/v1/custom-endpoints/trial-runs",
+                json={"model_ref": {"provider_id": comfy_i2i_provider, "model_id": "comfy-i2i"}},
+            )
+            assert response.status_code == 201
+            run_id = response.json()["id"]
+            _drain(model_test_client, model_test_trial_runs, run_id)
+        result = model_test_client.get(f"/api/v1/custom-endpoints/trial-runs/{run_id}").json()
+        assert result["status"] == "failed"
+        assert result["diagnostic_error_code"] == expected
+
+    async def test_custom_i2i_only_model_ref_with_omitted_parameters_supplies_default_probe_image(
+        self,
+        model_test_client: TestClient,
+        model_test_trial_runs: TrialRunManager,
+        comfy_i2i_provider: str,
+    ) -> None:
         with capture_http() as router, bounded_poll_clock():
             upload_route = router.post("https://comfy.test/upload/image").mock(
                 return_value=httpx.Response(200, json={"name": "probe.png", "subfolder": "arcreel"})
@@ -690,7 +751,7 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
 
             created = model_test_client.post(
                 "/api/v1/custom-endpoints/trial-runs",
-                json={"model_ref": {"provider_id": pid, "model_id": "comfy-i2i"}},
+                json={"model_ref": {"provider_id": comfy_i2i_provider, "model_id": "comfy-i2i"}},
             )
             assert created.status_code == 201, created.text
             run_id = created.json()["id"]

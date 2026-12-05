@@ -3,11 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Generator
-from contextlib import contextmanager
-from types import SimpleNamespace
-from typing import Any
-from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
@@ -15,22 +10,12 @@ import pytest
 from tests.http_capture import capture_http, only_request
 
 
-@contextmanager
-def _recorded_genai_clients(models: list[Any] | None = None) -> Generator[list[dict[str, Any]]]:
-    """genai 客户端构造的记录器：收下建客户端的参数，回一个列出给定模型的替身。
+def _openai_list(*model_ids: str) -> dict:
+    return {"object": "list", "data": [{"id": m, "object": "model", "created": 0, "owned_by": "x"} for m in model_ids]}
 
-    鉴权与 base_url 透传的契约就是构造参数本身，断言落在记录的参数上，而不是替身的调用对象。
-    """
-    created: list[dict[str, Any]] = []
-    listed = list(models or [])
-    client = SimpleNamespace(models=SimpleNamespace(list=lambda: listed))
 
-    def _create(**kwargs: Any) -> Any:
-        created.append(kwargs)
-        return client
-
-    with patch("lib.custom_provider.discovery.genai.Client", _create):
-        yield created
+def _google_list(*models: dict[str, object] | str) -> dict:
+    return {"models": [{"name": m} if isinstance(m, str) else m for m in models]}
 
 
 class TestInferEndpointSmoke:
@@ -59,97 +44,68 @@ class TestInferEndpointSmoke:
 
 
 class TestDiscoverModelsOpenAI:
-    @patch("lib.custom_provider.discovery.OpenAI")
-    async def test_basic_discovery(self, mock_openai_cls):
+    async def test_basic_discovery(self):
         """基本模型发现流程，返回 endpoint 字段。"""
-        mock_client = MagicMock()
-        mock_openai_cls.return_value = mock_client
-
-        model_a = MagicMock()
-        model_a.id = "gpt-4o"
-        model_b = MagicMock()
-        model_b.id = "dall-e-3"
-        model_c = MagicMock()
-        model_c.id = "kling-v2"
-        mock_client.models.list.return_value = [model_a, model_b, model_c]
-
         from lib.custom_provider.discovery import discover_models
 
-        result = await discover_models(
-            discovery_format="openai",
-            base_url="https://api.example.com/v1",
-            api_key="sk-test",
-        )
+        with capture_http() as http:
+            route = http.get("https://api.example.com/v1/models").respond(
+                json=_openai_list("gpt-4o", "dall-e-3", "kling-v2")
+            )
+            result = await discover_models(
+                discovery_format="openai",
+                base_url="https://api.example.com/v1",
+                api_key="sk-test",
+            )
 
-        mock_openai_cls.assert_called_once_with(
-            api_key="sk-test",
-            base_url="https://api.example.com/v1",
-        )
+        assert only_request(route).headers["authorization"] == "Bearer sk-test"
         assert len(result) == 3
         ids = [m["model_id"] for m in result]
         assert ids == ["dall-e-3", "gpt-4o", "kling-v2"]
         for m in result:
             assert "endpoint" in m
 
-    @patch("lib.custom_provider.discovery.OpenAI")
-    async def test_each_model_reports_the_entry_it_maps_to(self, mock_openai_cls):
+    async def test_each_model_reports_the_entry_it_maps_to(self):
         """发现结果带出按名字对应到的条目，对应不上时为 None：新建模型时就能看到哪些会记为未定价。"""
-        mock_client = MagicMock()
-        mock_openai_cls.return_value = mock_client
-        known = MagicMock()
-        known.id = "openai/GPT-5.4"
-        unknown = MagicMock()
-        unknown.id = "my-private-llm"
-        mock_client.models.list.return_value = [known, unknown]
-
         from lib.custom_provider.discovery import discover_models
 
-        result = await discover_models(discovery_format="openai", base_url="https://api.example.com/v1", api_key="k")
+        with capture_http() as http:
+            http.get("https://api.example.com/v1/models").respond(json=_openai_list("openai/GPT-5.4", "my-private-llm"))
+            result = await discover_models(
+                discovery_format="openai", base_url="https://api.example.com/v1", api_key="k"
+            )
 
         matched = {m["model_id"]: m["matched_entry"] for m in result}
         assert matched["my-private-llm"] is None
         assert (matched["openai/GPT-5.4"]["maker"], matched["openai/GPT-5.4"]["name"]) == ("openai", "gpt-5.4")
 
-    @patch("lib.custom_provider.discovery.OpenAI")
-    async def test_amphibious_model_maps_by_name_inferred_media_type(self, mock_openai_cls):
+    async def test_amphibious_model_maps_by_name_inferred_media_type(self):
         """两栖模型不限媒体类型时对应不上，按名字推断的媒体类型取条目，端点在条目的媒体类型内选。"""
-        mock_client = MagicMock()
-        mock_openai_cls.return_value = mock_client
-        omni = MagicMock()
-        omni.id = "kling-v3-omni"
-        mock_client.models.list.return_value = [omni]
-
         from lib.custom_provider.discovery import discover_models
 
-        [result] = await discover_models(discovery_format="openai", base_url="https://api.example.com/v1", api_key="k")
+        with capture_http() as http:
+            http.get("https://api.example.com/v1/models").respond(json=_openai_list("kling-v3-omni"))
+            [result] = await discover_models(
+                discovery_format="openai", base_url="https://api.example.com/v1", api_key="k"
+            )
 
         assert (result["recognized"], result["media_type"], result["endpoint"]) == (True, "video", "kling-video-audio")
         assert result["matched_entry"]["media_type"] == "video"
         assert result["endpoint_by_media_type"]["image"] == "kling-image"
 
-    @patch("lib.custom_provider.discovery.OpenAI")
-    async def test_default_marking(self, mock_openai_cls):
+    async def test_default_marking(self):
         """每种 media_type 的第一个模型（排序后）标为 is_default=True。"""
-        mock_client = MagicMock()
-        mock_openai_cls.return_value = mock_client
-
-        model_a = MagicMock()
-        model_a.id = "gpt-5.4"
-        model_b = MagicMock()
-        model_b.id = "gpt-5.4-mini"
-        model_c = MagicMock()
-        model_c.id = "dall-e-4"
-        model_d = MagicMock()
-        model_d.id = "gpt-image-1.5"
-        mock_client.models.list.return_value = [model_a, model_b, model_c, model_d]
-
         from lib.custom_provider.discovery import discover_models
 
-        result = await discover_models(
-            discovery_format="openai",
-            base_url="https://api.example.com/v1",
-            api_key="sk-test",
-        )
+        with capture_http() as http:
+            http.get("https://api.example.com/v1/models").respond(
+                json=_openai_list("gpt-5.4", "gpt-5.4-mini", "dall-e-4", "gpt-image-1.5")
+            )
+            result = await discover_models(
+                discovery_format="openai",
+                base_url="https://api.example.com/v1",
+                api_key="sk-test",
+            )
 
         text_models = [m for m in result if m["endpoint"] == "openai-chat"]
         image_models = [m for m in result if m["endpoint"] == "openai-images"]
@@ -159,27 +115,17 @@ class TestDiscoverModelsOpenAI:
         assert image_models[0]["is_default"] is True
         assert image_models[1]["is_default"] is False
 
-    @patch("lib.custom_provider.discovery.OpenAI")
-    async def test_tts_model_derives_audio_media_type(self, mock_openai_cls):
+    async def test_tts_model_derives_audio_media_type(self):
         """TTS 模型推到 openai-tts，audio 自成 media_type 默认组（不与 text 默认互斥）。"""
-        mock_client = MagicMock()
-        mock_openai_cls.return_value = mock_client
-
-        model_a = MagicMock()
-        model_a.id = "gpt-4o"
-        model_b = MagicMock()
-        model_b.id = "tts-1"
-        model_c = MagicMock()
-        model_c.id = "tts-1-hd"
-        mock_client.models.list.return_value = [model_a, model_b, model_c]
-
         from lib.custom_provider.discovery import discover_models
 
-        result = await discover_models(
-            discovery_format="openai",
-            base_url="https://api.example.com/v1",
-            api_key="sk-test",
-        )
+        with capture_http() as http:
+            http.get("https://api.example.com/v1/models").respond(json=_openai_list("gpt-4o", "tts-1", "tts-1-hd"))
+            result = await discover_models(
+                discovery_format="openai",
+                base_url="https://api.example.com/v1",
+                api_key="sk-test",
+            )
 
         audio_models = [m for m in result if m["endpoint"] == "openai-tts"]
         text_models = [m for m in result if m["endpoint"] == "openai-chat"]
@@ -188,176 +134,137 @@ class TestDiscoverModelsOpenAI:
         assert audio_models[1]["is_default"] is False
         assert text_models[0]["is_default"] is True
 
-    @patch("lib.custom_provider.discovery.OpenAI")
-    async def test_all_enabled(self, mock_openai_cls):
+    async def test_all_enabled(self):
         """所有发现的模型都应标记为 is_enabled=True。"""
-        mock_client = MagicMock()
-        mock_openai_cls.return_value = mock_client
-
-        model_a = MagicMock()
-        model_a.id = "gpt-4o"
-        mock_client.models.list.return_value = [model_a]
-
         from lib.custom_provider.discovery import discover_models
 
-        result = await discover_models(
-            discovery_format="openai",
-            base_url="https://api.example.com/v1",
-            api_key="sk-test",
-        )
-
-        assert all(m["is_enabled"] is True for m in result)
-
-    @patch("lib.custom_provider.discovery.OpenAI")
-    async def test_display_name_equals_model_id(self, mock_openai_cls):
-        """display_name 应等于 model_id。"""
-        mock_client = MagicMock()
-        mock_openai_cls.return_value = mock_client
-
-        model_a = MagicMock()
-        model_a.id = "gpt-4o"
-        mock_client.models.list.return_value = [model_a]
-
-        from lib.custom_provider.discovery import discover_models
-
-        result = await discover_models(
-            discovery_format="openai",
-            base_url="https://api.example.com/v1",
-            api_key="sk-test",
-        )
-
-        assert result[0]["display_name"] == "gpt-4o"
-
-    @patch("lib.custom_provider.discovery.OpenAI")
-    async def test_api_unreachable(self, mock_openai_cls):
-        """API 不可达时应抛出异常。"""
-        mock_client = MagicMock()
-        mock_openai_cls.return_value = mock_client
-        mock_client.models.list.side_effect = Exception("Connection refused")
-
-        from lib.custom_provider.discovery import discover_models
-
-        with pytest.raises(Exception, match="Connection refused"):
-            await discover_models(
+        with capture_http() as http:
+            http.get("https://api.example.com/v1/models").respond(json=_openai_list("gpt-4o"))
+            result = await discover_models(
                 discovery_format="openai",
-                base_url="https://unreachable.example.com/v1",
+                base_url="https://api.example.com/v1",
                 api_key="sk-test",
             )
 
-    @patch("lib.custom_provider.discovery.OpenAI")
-    async def test_empty_model_list(self, mock_openai_cls):
-        """返回空模型列表时结果为空。"""
-        mock_client = MagicMock()
-        mock_openai_cls.return_value = mock_client
-        mock_client.models.list.return_value = []
+        assert all(m["is_enabled"] is True for m in result)
 
+    async def test_display_name_equals_model_id(self):
+        """display_name 应等于 model_id。"""
         from lib.custom_provider.discovery import discover_models
 
-        result = await discover_models(
-            discovery_format="openai",
-            base_url="https://api.example.com/v1",
-            api_key="sk-test",
-        )
+        with capture_http() as http:
+            http.get("https://api.example.com/v1/models").respond(json=_openai_list("gpt-4o"))
+            result = await discover_models(
+                discovery_format="openai",
+                base_url="https://api.example.com/v1",
+                api_key="sk-test",
+            )
+
+        assert result[0]["display_name"] == "gpt-4o"
+
+    async def test_api_unreachable(self):
+        """API 不可达时应抛出异常。"""
+        from lib.custom_provider.discovery import discover_models
+
+        with capture_http() as http:
+            http.get("https://unreachable.example.com/v1/models").mock(
+                side_effect=httpx.ConnectError("Connection refused")
+            )
+            with pytest.raises(Exception, match="Connection"):
+                await discover_models(
+                    discovery_format="openai",
+                    base_url="https://unreachable.example.com/v1",
+                    api_key="sk-test",
+                )
+
+    async def test_empty_model_list(self):
+        """返回空模型列表时结果为空。"""
+        from lib.custom_provider.discovery import discover_models
+
+        with capture_http() as http:
+            http.get("https://api.example.com/v1/models").respond(json=_openai_list())
+            result = await discover_models(
+                discovery_format="openai",
+                base_url="https://api.example.com/v1",
+                api_key="sk-test",
+            )
 
         assert result == []
 
 
 class TestDiscoverModelsGoogle:
-    @patch("lib.custom_provider.discovery.genai")
-    async def test_basic_discovery(self, mock_genai):
+    async def test_basic_discovery(self):
         """Google 格式基本模型发现。"""
-        mock_client = MagicMock()
-        mock_genai.Client.return_value = mock_client
-
-        model_a = MagicMock()
-        model_a.name = "models/gemini-3-flash"
-        model_b = MagicMock()
-        model_b.name = "models/veo-3"
-        mock_client.models.list.return_value = [model_a, model_b]
-
         from lib.custom_provider.discovery import discover_models
 
-        result = await discover_models(
-            discovery_format="google",
-            base_url="https://generativelanguage.googleapis.com/",
-            api_key="test-key",
-        )
+        with capture_http() as http:
+            http.get(url__startswith="https://generativelanguage.googleapis.com/").respond(
+                json=_google_list("models/gemini-3-flash", "models/veo-3")
+            )
+            result = await discover_models(
+                discovery_format="google",
+                base_url="https://generativelanguage.googleapis.com/",
+                api_key="test-key",
+            )
 
         assert len(result) == 2
         for m in result:
             assert "endpoint" in m
 
-    @patch("lib.custom_provider.discovery.genai")
-    async def test_infer_from_model_id(self, mock_genai):
+    async def test_infer_from_model_id(self):
         """通过 model_id 关键字推断 endpoint。"""
-        mock_client = MagicMock()
-        mock_genai.Client.return_value = mock_client
-
-        model_text = MagicMock()
-        model_text.name = "models/gemini-3-flash"
-
-        model_image = MagicMock()
-        model_image.name = "models/gemini-3-flash-image-preview"
-
-        model_video = MagicMock()
-        model_video.name = "models/veo-3"
-
-        mock_client.models.list.return_value = [model_text, model_image, model_video]
-
         from lib.custom_provider.discovery import discover_models
 
-        result = await discover_models(
-            discovery_format="google",
-            base_url=None,
-            api_key="test-key",
-        )
+        with capture_http() as http:
+            http.get(url__startswith="https://generativelanguage.googleapis.com/").respond(
+                json=_google_list(
+                    "models/gemini-3-flash",
+                    "models/gemini-3-flash-image-preview",
+                    "models/veo-3",
+                )
+            )
+            result = await discover_models(
+                discovery_format="google",
+                base_url=None,
+                api_key="test-key",
+            )
 
         by_id = {m["model_id"]: m for m in result}
         assert by_id["gemini-3-flash"]["endpoint"] == "gemini-generate"
         assert by_id["gemini-3-flash-image-preview"]["endpoint"] == "gemini-image"
         assert by_id["veo-3"]["endpoint"] == "gemini-video"
 
-    @patch("lib.custom_provider.discovery.genai")
-    async def test_default_marking_google(self, mock_genai):
+    async def test_default_marking_google(self):
         """Google 格式的 default 标记逻辑。"""
-        mock_client = MagicMock()
-        mock_genai.Client.return_value = mock_client
-
-        model_a = MagicMock()
-        model_a.name = "models/gemini-3-flash"
-        model_b = MagicMock()
-        model_b.name = "models/gemini-3-pro"
-        mock_client.models.list.return_value = [model_a, model_b]
-
         from lib.custom_provider.discovery import discover_models
 
-        result = await discover_models(
-            discovery_format="google",
-            base_url=None,
-            api_key="test-key",
-        )
+        with capture_http() as http:
+            http.get(url__startswith="https://generativelanguage.googleapis.com/").respond(
+                json=_google_list("models/gemini-3-flash", "models/gemini-3-pro")
+            )
+            result = await discover_models(
+                discovery_format="google",
+                base_url=None,
+                api_key="test-key",
+            )
 
         text_models = [m for m in result if m["endpoint"] == "gemini-generate"]
         assert text_models[0]["is_default"] is True
         assert text_models[1]["is_default"] is False
 
-    @patch("lib.custom_provider.discovery.genai")
-    async def test_strips_models_prefix(self, mock_genai):
+    async def test_strips_models_prefix(self):
         """Google API 返回的模型名带 'models/' 前缀，应去除。"""
-        mock_client = MagicMock()
-        mock_genai.Client.return_value = mock_client
-
-        model = MagicMock()
-        model.name = "models/gemini-3-flash"
-        mock_client.models.list.return_value = [model]
-
         from lib.custom_provider.discovery import discover_models
 
-        result = await discover_models(
-            discovery_format="google",
-            base_url=None,
-            api_key="test-key",
-        )
+        with capture_http() as http:
+            http.get(url__startswith="https://generativelanguage.googleapis.com/").respond(
+                json=_google_list("models/gemini-3-flash")
+            )
+            result = await discover_models(
+                discovery_format="google",
+                base_url=None,
+                api_key="test-key",
+            )
 
         assert result[0]["model_id"] == "gemini-3-flash"
         assert result[0]["display_name"] == "gemini-3-flash"
@@ -366,12 +273,14 @@ class TestDiscoverModelsGoogle:
         """文本模型用 outputTokenLimit 预填最大输出长度；其他媒体类型与缺这一项的模型不预填。"""
         from lib.custom_provider.discovery import discover_models
 
-        models = [
-            SimpleNamespace(name="models/gemini-3-flash", output_token_limit=65536),
-            SimpleNamespace(name="models/gemini-3-pro", output_token_limit=None),
-            SimpleNamespace(name="models/gemini-3-flash-image-preview", output_token_limit=32768),
-        ]
-        with _recorded_genai_clients(models):
+        with capture_http() as http:
+            http.get(url__startswith="https://generativelanguage.googleapis.com/").respond(
+                json=_google_list(
+                    {"name": "models/gemini-3-flash", "outputTokenLimit": 65536},
+                    {"name": "models/gemini-3-pro"},
+                    {"name": "models/gemini-3-flash-image-preview", "outputTokenLimit": 32768},
+                )
+            )
             result = await discover_models(discovery_format="google", base_url=None, api_key="test-key")
 
         assert {m["model_id"]: m["max_output_tokens"] for m in result} == {
@@ -380,31 +289,34 @@ class TestDiscoverModelsGoogle:
             "gemini-3-flash-image-preview": None,
         }
 
-    async def test_no_base_url(self):
-        """base_url 为 None 时不传 http_options。"""
+    async def test_no_base_url(self, monkeypatch: pytest.MonkeyPatch):
+        """base_url 为 None 时显式请求官方地址，不被 GOOGLE_GEMINI_BASE_URL 劫持。"""
         from lib.custom_provider.discovery import discover_models
 
-        with _recorded_genai_clients() as created:
+        monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "https://hijacked-env.example.invalid/")
+        with capture_http() as http:
+            route = http.get(url__startswith="https://generativelanguage.googleapis.com/").respond(json=_google_list())
             await discover_models(
                 discovery_format="google",
                 base_url=None,
                 api_key="test-key",
             )
 
-        assert created == [{"api_key": "test-key"}]
+        assert only_request(route).headers["x-goog-api-key"] == "test-key"
 
     async def test_with_base_url(self):
-        """base_url 不为空时传 http_options。"""
+        """base_url 不为空时请求自定义地址。"""
         from lib.custom_provider.discovery import discover_models
 
-        with _recorded_genai_clients() as created:
+        with capture_http() as http:
+            route = http.get(url__startswith="https://custom-endpoint.com/").respond(json=_google_list())
             await discover_models(
                 discovery_format="google",
                 base_url="https://custom-endpoint.com/",
                 api_key="test-key",
             )
 
-        assert created == [{"api_key": "test-key", "http_options": {"base_url": "https://custom-endpoint.com/"}}]
+        assert only_request(route).headers["x-goog-api-key"] == "test-key"
 
 
 class TestUnknownFormat:
@@ -522,22 +434,19 @@ class TestDiscoverModelsAnthropic:
             await discover_models(discovery_format="bogus", base_url=None, api_key="k")
 
 
-def test_discover_openai_returns_endpoints(monkeypatch):
+def test_discover_openai_returns_endpoints():
     """discover_models(discovery_format='openai', ...) 返回项含 endpoint 字段。"""
     from lib.custom_provider import discovery
 
-    fake_models = [MagicMock(id="gpt-4o"), MagicMock(id="kling-v2"), MagicMock(id="dall-e-3")]
-    fake_client = MagicMock()
-    fake_client.models.list.return_value = fake_models
-    monkeypatch.setattr(discovery, "OpenAI", lambda **kw: fake_client)
-
-    result = asyncio.run(
-        discovery.discover_models(
-            discovery_format="openai",
-            base_url="https://x",
-            api_key="k",
+    with capture_http() as http:
+        http.get("https://x/v1/models").respond(json=_openai_list("gpt-4o", "kling-v2", "dall-e-3"))
+        result = asyncio.run(
+            discovery.discover_models(
+                discovery_format="openai",
+                base_url="https://x",
+                api_key="k",
+            )
         )
-    )
     by_id = {m["model_id"]: m for m in result}
     assert by_id["gpt-4o"]["endpoint"] == "openai-chat"
     assert by_id["kling-v2"]["endpoint"] == "kling-video-silent"

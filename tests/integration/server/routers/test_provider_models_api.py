@@ -814,6 +814,29 @@ def test_builtin_discovery_without_list_api_or_credentials(models_client: TestCl
     assert models_client.get("/api/v1/providers/ark/models").json()["discoverable"] is False
 
 
+async def test_vertex_discovery_errors_hide_host_paths_and_tracebacks(models_client, db_factory, monkeypatch, tmp_path):
+    path = str(tmp_path / "private-key.json")
+    async with db_factory() as session:
+        await CredentialRepository(session).create(provider="gemini-vertex", name="v", credentials_path=path)
+        await session.commit()
+    url = "/api/v1/providers/gemini-vertex/models/discover"
+    missing = models_client.post(url)
+    assert missing.status_code == 422
+    assert path not in missing.json()["detail"]
+
+    def fail(*args, **kwargs):
+        raise RuntimeError(
+            f'upstream rejected Authorization: Bearer secret-token\nTraceback (most recent call last):\n  File "{path}", line 1'
+        )
+
+    monkeypatch.setattr(builtin_discovery, "discover_model_ids", fail)
+    failed = models_client.post(url)
+    assert failed.status_code == 502
+    detail = failed.json()["detail"]
+    assert "upstream rejected" in detail
+    assert all(secret not in detail for secret in ("Traceback", "File ", path, "secret-token"))
+
+
 async def test_vertex_discovery_route_returns_merged_models_and_partial_failure_warning(
     models_client: TestClient,
     db_factory: async_sessionmaker[AsyncSession],

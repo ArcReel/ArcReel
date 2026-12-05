@@ -208,6 +208,12 @@ def open_google_aistudio_probe_client(
         yield client
 
 
+def resolve_google_vertex_base_url(location: str) -> str:
+    if location == "global":
+        return "https://aiplatform.googleapis.com/"
+    return f"https://{location}-aiplatform.googleapis.com/"
+
+
 @contextmanager
 def open_google_vertex_probe_client(
     *,
@@ -225,6 +231,7 @@ def open_google_vertex_probe_client(
     if resolved_credentials is None or not resolved_project:
         resolved_project, resolved_credentials = load_vertex_probe_credentials(credentials_path)
     http_options: genai.types.HttpOptionsDict = {
+        "base_url": resolve_google_vertex_base_url(location),
         "timeout": _genai_timeout_ms(timeout),
         "retry_options": {"attempts": 1},
     }

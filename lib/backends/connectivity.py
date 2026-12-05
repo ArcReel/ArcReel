@@ -268,7 +268,7 @@ def classify_probe_exception(
         return "auth_failed", _t("connectivity_error_auth_failed")
 
     if isinstance(exc, KlingProbeError):
-        if exc.status_code == 401 or exc.is_auth_code:
+        if exc.status_code == 401:
             return "auth_failed", _t("connectivity_error_auth_failed")
         if exc.status_code == 403:
             return "permission_denied", _t("connectivity_error_permission_denied", operation=op_label)
@@ -278,6 +278,8 @@ def classify_probe_exception(
             return "invalid_endpoint", _t(
                 "connectivity_error_endpoint_not_found", status_code=exc.status_code, operation=op_label
             )
+        if exc.is_auth_code:
+            return "auth_failed", _t("connectivity_error_auth_failed")
         return "unknown", _t("connectivity_check_failed", err_msg=_safe_error_summary(exc))
 
     status = _extract_status_code(exc)

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable, Iterable
+from concurrent.futures import FIRST_COMPLETED, wait
 from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
@@ -114,7 +116,7 @@ def test_classify_unlisted_amphibious_name_maps_within_inferred_media_type(monke
 
 def _fake_vertex_client_factory(
     monkeypatch: pytest.MonkeyPatch,
-    location_handlers: dict[str, object],
+    location_handlers: dict[str, list[str] | BaseException | Callable[[], Iterable[SimpleNamespace]]],
     *,
     seen_calls: list[tuple[str, float]] | None = None,
 ) -> list[str]:
@@ -223,6 +225,21 @@ def test_vertex_discovery_merges_global_and_us_central1_and_dedups_before_classi
     assert all(r.recognized and r.model_key is not None for r in amphibious_rows)
 
 
+def test_vertex_discovery_ignores_environment_base_url(monkeypatch: pytest.MonkeyPatch):
+    from google.oauth2.credentials import Credentials
+
+    monkeypatch.setenv("GOOGLE_VERTEX_BASE_URL", "https://override.invalid/")
+    monkeypatch.setattr(
+        builtin_discovery, "load_vertex_probe_credentials", lambda _: ("test-project", Credentials(token="test-token"))
+    )
+    with capture_http(assert_all_called=True) as router:
+        for host in ("aiplatform.googleapis.com", "us-central1-aiplatform.googleapis.com"):
+            router.get(host=host).respond(json={"models": [{"name": "publishers/google/models/example"}]})
+        result = builtin_discovery.discover_model_ids("gemini-vertex", {"credentials_path": "ignored"})
+    assert result.model_ids == ["example"]
+    assert result.region_failures == ()
+
+
 def test_vertex_discovery_returns_partial_results_when_one_region_fails(monkeypatch: pytest.MonkeyPatch):
     _fake_vertex_client_factory(
         monkeypatch,
@@ -243,9 +260,22 @@ def test_vertex_discovery_returns_partial_results_when_one_region_fails(monkeypa
 def test_vertex_discovery_enforces_single_total_timeout_and_preserves_fast_region(monkeypatch: pytest.MonkeyPatch):
     release = threading.Event()
 
+    entered = threading.Event()
+    advanced = threading.Event()
+    finished = threading.Event()
+
     def slow_region():
-        release.wait(timeout=2.0)
-        return [SimpleNamespace(name="publishers/google/models/veo-slow")]
+        try:
+            entered.set()
+            assert release.wait(timeout=10)
+            yield SimpleNamespace(name="publishers/google/models/veo-slow")
+            advanced.set()
+        finally:
+            finished.set()
+
+    def expire_after_fast_region(futures, timeout):
+        assert entered.wait(timeout=10)
+        return wait(futures, timeout=timeout, return_when=FIRST_COMPLETED)
 
     _fake_vertex_client_factory(
         monkeypatch,
@@ -259,10 +289,13 @@ def test_vertex_discovery_enforces_single_total_timeout_and_preserves_fast_regio
         result = builtin_discovery.discover_model_ids(
             "gemini-vertex",
             {"credentials_path": "/fake/vertex.json"},
-            timeout=0.05,
+            wait_fn=expire_after_fast_region,
         )
     finally:
         release.set()
+
+    assert finished.wait(timeout=10)
+    assert not advanced.is_set()
 
     assert result.model_ids == ["gemini-2.5-pro"]
     assert len(result.region_failures) == 1
