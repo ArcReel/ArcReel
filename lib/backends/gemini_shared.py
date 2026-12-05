@@ -9,25 +9,32 @@ providers / media_generator 等模块复用，避免循环依赖。
 - RETRYABLE_ERRORS — Gemini 专用可重试错误类型（扩展自 BASE_RETRYABLE_ERRORS）
 - RateLimiter — 多模型滑动窗口限流器
 - _rate_limiter_limits_from_env / get_shared_rate_limiter / refresh_shared_rate_limiter
-- with_retry_async — 从 lib.infra.retry re-export 的通用重试装饰器
-- gemini_http_options — AI Studio 客户端的 http_options（base_url 与 transport 注入）
+- load_vertex_credentials — Vertex 服务账号凭证加载
+- gemini_http_options — 统一关闭 SDK 内建重试的 http_options（含 base_url 与 transport 注入）
+- create_gemini_client — google-genai 客户端统一工厂（AI Studio 与 Vertex 共用）
+- disable_gemini_interactions_retries — 关闭 Interactions 内嵌客户端重试
 """
 
 from __future__ import annotations
 
 import asyncio
+import json as json_module
 import logging
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 
 from lib.backends.transport_layer import TransportLayer, layer_async_client, layer_sync_client
-from lib.infra.retry import BASE_RETRYABLE_ERRORS, with_retry_async
+from lib.config.system_config import resolve_vertex_credentials_path
+from lib.config.url_utils import normalize_base_url
+from lib.infra.retry import BASE_RETRYABLE_ERRORS
 
 if TYPE_CHECKING:
+    from google import genai
     from google.genai.types import HttpOptions, HttpOptionsDict
 
 __all__ = [
@@ -37,9 +44,12 @@ __all__ = [
     "RETRYABLE_ERRORS",
     "VERTEX_SCOPES",
     "RateLimiter",
+    "create_gemini_client",
+    "disable_gemini_interactions_retries",
+    "gemini_http_options",
     "get_shared_rate_limiter",
+    "load_vertex_credentials",
     "refresh_shared_rate_limiter",
-    "with_retry_async",
 ]
 
 logger = logging.getLogger(__name__)
@@ -180,34 +190,96 @@ def resolve_gemini_api_key(api_key: str | None = None) -> str:
     return api_key.strip()
 
 
+def load_vertex_credentials(credentials_path: str | None = None) -> tuple[str | None, Any]:
+    """加载 Vertex AI 服务账号凭证文件，返回 ``(project_id, credentials)``。"""
+    from google.oauth2 import service_account
+
+    credentials_file = Path(credentials_path) if credentials_path else resolve_vertex_credentials_path()
+    if credentials_file is None:
+        raise ValueError("未找到 Vertex AI 凭证文件")
+    with open(credentials_file, encoding="utf-8") as f:
+        creds_data = json_module.load(f)
+    project_id = creds_data.get("project_id")
+    credentials = service_account.Credentials.from_service_account_file(str(credentials_file), scopes=VERTEX_SCOPES)
+    return project_id, credentials
+
+
 def gemini_http_options(
     base_url: str | None,
     transport_layer: TransportLayer | None,
-    *,
-    disable_retries: bool = False,
-) -> HttpOptions | HttpOptionsDict | None:
-    """AI Studio 客户端的 http_options；未注入时只带非空的 ``base_url`` 与可选的重试收口配置。
+) -> HttpOptions | HttpOptionsDict:
+    """构造统一关闭 SDK 内建重试的 ``http_options``（支持可选 ``base_url`` 与 ``transport_layer``）。
 
-    注入的 ``transport_layer`` 叠在同步与异步两条 httpx 通道上。异步通道必须显式交给 SDK：未传
+    在 ``google-genai==2.34.0`` 中，``retry_options={"attempts": 1}`` 同时关闭 SDK 的 tenacity 重试与
+    aiohttp 通道在 ``ServerDisconnectedError`` / ``ClientOSError`` 上的隐式二次重试，确保生成调用只在
+    共享提交执行器（``submit_sdk``）或文本流式运行时保留唯一一层重试。
+
+    注入的 ``transport_layer`` 叠在同步与异步两条 httpx 通道上（timeout 设为 None，对齐 SDK 自身
+    httpx 客户端默认值，避免命中 httpx 5 秒默认超时）。异步通道必须显式交给 SDK：未传
     ``httpx_async_client`` 时，装有 aiohttp 的环境里异步请求走 aiohttp，注入层看不到。SDK 不关闭外部传入的客户端。
-    ``disable_retries=True`` 时显式传入 ``retry_options={"attempts": 1}``，同时关闭 SDK 的 tenacity 重试与
-    aiohttp 通道在 ``ServerDisconnectedError`` / ``ClientOSError`` 上的隐式二次重试。
     """
     if transport_layer is None:
-        options: dict[str, Any] = {}
+        options: dict[str, Any] = {"retry_options": {"attempts": 1}}
         if base_url:
             options["base_url"] = base_url
-        if disable_retries:
-            options["retry_options"] = {"attempts": 1}
-        return cast("HttpOptionsDict", options) if options else None
+        return cast("HttpOptionsDict", options)
     from google.genai.types import HttpOptions, HttpRetryOptions
 
     return HttpOptions(
         base_url=base_url or None,
-        retry_options=HttpRetryOptions(attempts=1) if disable_retries else None,
-        httpx_client=layer_sync_client(httpx.Client(follow_redirects=True), transport_layer),
-        httpx_async_client=layer_async_client(httpx.AsyncClient(follow_redirects=True), transport_layer),
+        retry_options=HttpRetryOptions(attempts=1),
+        httpx_client=layer_sync_client(httpx.Client(follow_redirects=True, timeout=None), transport_layer),
+        httpx_async_client=layer_async_client(httpx.AsyncClient(follow_redirects=True, timeout=None), transport_layer),
     )
+
+
+def create_gemini_client(
+    *,
+    backend_type: str = "aistudio",
+    api_key: str | None = None,
+    base_url: str | None = None,
+    credentials_path: str | None = None,
+    credentials: Any | None = None,
+    project_id: str | None = None,
+    transport_layer: TransportLayer | None = None,
+    http_options: HttpOptions | HttpOptionsDict | None = None,
+) -> genai.Client:
+    """创建 ``google.genai.Client`` 的统一工厂，支持 AI Studio 与 Vertex AI 并一律关闭 SDK 内建重试。
+
+    AI Studio 与 Vertex 路径均经 :func:`gemini_http_options` 注入 ``attempts=1``（除非调用方传入已
+    关闭重试的 ``http_options``）。Vertex 路径未显式提供 ``credentials`` 时自动加载服务账号文件。
+    """
+    from google import genai as _genai
+
+    mode = backend_type.strip().lower()
+    if mode == "vertex":
+        resolved_project = project_id
+        resolved_credentials = credentials
+        if resolved_credentials is None:
+            resolved_project, resolved_credentials = load_vertex_credentials(credentials_path)
+        options = http_options if http_options is not None else gemini_http_options(None, None)
+        return _genai.Client(
+            vertexai=True,
+            project=resolved_project,
+            location="global",
+            credentials=resolved_credentials,
+            http_options=options,
+        )
+    resolved_key = resolve_gemini_api_key(api_key)
+    effective_base_url = normalize_base_url(base_url)
+    options = http_options if http_options is not None else gemini_http_options(effective_base_url, transport_layer)
+    return _genai.Client(api_key=resolved_key, http_options=options)
+
+
+def disable_gemini_interactions_retries(resource: Any) -> Any:
+    """关闭 Google GenAI Interactions 内嵌客户端的重试并返回该资源对象。
+
+    在 ``google-genai==2.34.0`` 中，Interactions 的内嵌客户端把 ``attempts`` 解释为额外重试次数，
+    而父客户端初始化时又会把 ``0`` 改写成 ``1``；因此在资源初始化后直接将
+    ``sdk_configuration.retry_config`` 置为 ``None``，确保内嵌客户端不发生任何隐式重试。
+    """
+    resource.sdk_configuration.retry_config = None
+    return resource
 
 
 _shared_rate_limiter: RateLimiter | None = None

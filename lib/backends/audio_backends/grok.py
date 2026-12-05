@@ -20,11 +20,10 @@ from lib.backends.audio_backends.base import (
     VoiceOption,
 )
 from lib.backends.audio_profiles import endpoint_profile
-from lib.backends.backend_runtime import should_retry_submit, submit_post
+from lib.backends.backend_runtime import submit_post
 from lib.backends.grok_shared import resolve_grok_api_key
 from lib.backends.providers import PROVIDER_GROK
 from lib.infra.async_thread import run_noninterruptible_sync
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +104,6 @@ class GrokAudioBackend:
             output_path=request.output_path,
         )
 
-    @with_retry_async(retry_if=should_retry_submit)
     async def _request_speech(self, request: AudioSynthesisRequest) -> bytes:
         payload: dict[str, Any] = {
             "text": request.text,

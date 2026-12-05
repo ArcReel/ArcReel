@@ -39,8 +39,8 @@ from lib.backends.backend_runtime import (
     recording_poll,
     resume_expiry_gate,
     should_retry_poll,
-    should_retry_submit,
     submit_post,
+    with_artifact_retry,
 )
 from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.http_status_errors import raise_for_status_redacted
@@ -56,11 +56,6 @@ from lib.billing.metering import Usage
 from lib.capabilities.kernel import AudioProtocol, Endpoint
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import (
-    DEFAULT_BACKOFF_SECONDS,
-    DEFAULT_MAX_ATTEMPTS,
-    with_retry_async,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -456,11 +451,6 @@ class AgnesVideoBackend(
     def _valid_paths(values: list[Path] | None) -> list[Path]:
         return [Path(value or "") for value in values or []]
 
-    @with_retry_async(
-        max_attempts=DEFAULT_MAX_ATTEMPTS,
-        backoff_seconds=DEFAULT_BACKOFF_SECONDS,
-        retry_if=should_retry_submit,
-    )
     async def _create_task(
         self, client: httpx.AsyncClient, payload: dict, request: VideoGenerationRequest | None = None
     ) -> str:
@@ -497,11 +487,6 @@ class AgnesVideoBackend(
         raise_for_status_redacted(resp)
         return resp.json()
 
-    @with_retry_async(
-        max_attempts=DEFAULT_MAX_ATTEMPTS,
-        backoff_seconds=DEFAULT_BACKOFF_SECONDS,
-        retry_if=should_retry_poll,
-    )
     async def _query_video(
         self,
         client: httpx.AsyncClient,
@@ -513,15 +498,19 @@ class AgnesVideoBackend(
         """按 ``video_id`` 查询成片任务；2.5 同时携带 ``model_name``。
 
         该端点是 2.5 的主轮询接口；v2.0 只在终态无直接 URL、带 video_id 时用它二次查询。
-        幂等 GET，复用轮询同一套重试判定与留痕边界。
+        幂等 GET，走共用的产物取件重试预算（绝不回退到重新提交）。
         """
 
         async def fetch() -> dict:
             return await self._query_video_once(client, video_id)
 
-        if not record:
-            return await fetch()
-        return await recording_poll(fetch, request, stage="result")()
+        attempt = recording_poll(fetch, request, stage="result") if record else fetch
+        return await with_artifact_retry(
+            attempt,
+            label="Agnes",
+            retry_if=should_retry_poll,
+            max_wait=request.poll_timeout_seconds,
+        )
 
     async def _resolve_video_url(
         self, client: httpx.AsyncClient, final: dict, request: VideoGenerationRequest

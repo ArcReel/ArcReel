@@ -145,7 +145,7 @@ class TestViduImageCreateTaskHttpErrors:
     """_create_task 的 >=400 收口：保留状态码（咽喉层据此降档），4xx 另带脱敏拒因摘要。"""
 
     @pytest.mark.parametrize("status", [502, 504])
-    async def test_gateway_error_submits_image_only_once(self, image_output_path: Path, poll_clock, status: int):
+    async def test_gateway_error_retries_up_to_three_attempts(self, image_output_path: Path, poll_clock, status: int):
         base_url = "https://api.vidu.com/ent/v2"
         backend = ViduImageBackend(api_key="k", base_url=base_url)
         with capture_http() as router:
@@ -154,7 +154,7 @@ class TestViduImageCreateTaskHttpErrors:
                 await backend.generate(ImageGenerationRequest(prompt="x", output_path=image_output_path))
 
         assert caught.value.response.status_code == status
-        assert route.call_count == 1
+        assert route.call_count == 3
 
     async def test_create_task_413_surfaces_httpstatuserror_no_retry(self):
         from unittest.mock import AsyncMock, MagicMock

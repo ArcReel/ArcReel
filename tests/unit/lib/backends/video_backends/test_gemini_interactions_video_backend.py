@@ -20,13 +20,10 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationRequest,
     VideoGenerationResult,
 )
-from lib.backends.http_status_errors import AmbiguousGatewaySubmitError, AmbiguousSubmitError
 from lib.backends.video_backends.gemini_interactions import (
     GeminiInteractionsVideoBackend,
     VertexInteractionsVideoBackend,
 )
-from lib.generation.generation_result import GenerationAction, problem_from_task_failure
-from lib.generation.task_failure_encoding import encode_task_failure_message
 from tests.factories import image_bytes
 from tests.fakes import MP4_BYTES, bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
 from tests.http_capture import capture_http, request_json
@@ -94,24 +91,28 @@ def _b64(content: bytes) -> str:
 
 class TestSubmit:
     @pytest.mark.parametrize(
-        ("failure", "error"),
+        "failure",
         [
-            (httpx.ReadTimeout("read timed out"), AmbiguousSubmitError),
-            (httpx.Response(502, json={"error": {"message": "bad gateway"}}), AmbiguousGatewaySubmitError),
-            (httpx.Response(504, json={"error": {"message": "gateway timeout"}}), AmbiguousGatewaySubmitError),
+            httpx.ReadTimeout("read timed out"),
+            httpx.Response(408, json={"error": {"message": "timeout"}}),
+            httpx.Response(409, json={"error": {"message": "conflict"}}),
+            httpx.Response(429, json={"error": {"message": "quota"}}),
+            httpx.Response(500, json={"error": {"message": "internal"}}),
+            httpx.Response(502, json={"error": {"message": "bad gateway"}}),
+            httpx.Response(503, json={"error": {"message": "unavailable"}}),
+            httpx.Response(504, json={"error": {"message": "gateway timeout"}}),
         ],
-        ids=["read-timeout", "502", "504"],
+        ids=["read-timeout", "408", "409", "429", "500", "502", "503", "504"],
     )
-    async def test_ambiguous_submission_sends_one_post(self, tmp_path, failure, error):
+    async def test_retryable_submission_recovers_after_one_failure(self, tmp_path, failure):
         request = VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4")
         with capture_http() as router, bounded_poll_clock():
             create = router.post(AISTUDIO_INTERACTIONS).mock(
                 side_effect=[failure, httpx.Response(200, json=_completed())]
             )
-            with pytest.raises(error) as ei:
-                await _aistudio().generate(request)
-        assert problem_from_task_failure(encode_task_failure_message(ei.value)).action == GenerationAction.NONE
-        assert create.call_count == 1
+            await _aistudio().generate(request)
+        assert create.call_count == 2
+        assert request.output_path.read_bytes() == MP4_BYTES
 
     @pytest.mark.parametrize(
         "failure",

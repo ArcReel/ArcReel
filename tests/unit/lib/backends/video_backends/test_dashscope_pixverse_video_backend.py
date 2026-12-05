@@ -30,7 +30,7 @@ from lib.backends.external_image_inputs import (
     get_external_image_supply_adapter,
     install_external_image_supply_adapter,
 )
-from lib.backends.http_status_errors import AmbiguousGatewaySubmitError, AmbiguousSubmitError, ArtifactDownloadError
+from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.backends.providers import PROVIDER_DASHSCOPE
 from lib.backends.video_backends.dashscope import DashScopePixVerseVideoBackend
 from lib.backends.video_capabilities import entry_video_facts, projected_video_capabilities, resolve_video_model
@@ -477,7 +477,7 @@ class TestPixVerseValidationAndCapabilities:
 
 class TestPixVerseRetryResumeAndPricing:
     @pytest.mark.parametrize("status_code", [502, 504])
-    async def test_gateway_ambiguous_status_does_not_retry_and_marks_lease_ambiguous(
+    async def test_gateway_status_retries_three_times_and_marks_lease_ambiguous(
         self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter, status_code: int
     ):
         frame = _make_image(tmp_path / "first.png")
@@ -489,15 +489,15 @@ class TestPixVerseRetryResumeAndPricing:
 
         with capture_http() as router, bounded_poll_clock():
             submit_route = router.post(SUBMIT_URL).mock(return_value=httpx.Response(status_code, text="bad gateway"))
-            with pytest.raises(AmbiguousGatewaySubmitError):
+            with pytest.raises(httpx.HTTPStatusError):
                 await backend.generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", start_image=frame)
                 )
 
-        assert submit_route.call_count == 1
+        assert submit_route.call_count == 3
         assert fake_url_supply.outcomes == [(("lease-1",), "ambiguous")]
 
-    async def test_read_timeout_does_not_retry_and_400_marks_lease_rejected(
+    async def test_read_timeout_retries_three_times_and_400_marks_lease_rejected(
         self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
     ):
         frame = _make_image(tmp_path / "first.png")
@@ -509,11 +509,11 @@ class TestPixVerseRetryResumeAndPricing:
 
         with capture_http() as router, bounded_poll_clock():
             timeout_route = router.post(SUBMIT_URL).mock(side_effect=httpx.ReadTimeout("timed out"))
-            with pytest.raises(AmbiguousSubmitError):
+            with pytest.raises(httpx.ReadTimeout):
                 await backend.generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", start_image=frame)
                 )
-        assert timeout_route.call_count == 1
+        assert timeout_route.call_count == 3
         assert fake_url_supply.outcomes[-1] == (("lease-1",), "ambiguous")
 
         with capture_http() as router, bounded_poll_clock():

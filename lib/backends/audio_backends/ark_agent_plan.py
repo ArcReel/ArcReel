@@ -33,13 +33,11 @@ from lib.backends.audio_backends.base import (
     VoiceOption,
 )
 from lib.backends.audio_profiles import endpoint_profile
-from lib.backends.backend_runtime import should_retry_submit, submit_post
-from lib.backends.http_status_errors import AmbiguousGatewaySubmitError, AmbiguousSubmitError
+from lib.backends.backend_runtime import submit_post
 from lib.backends.providers import PROVIDER_ARK_AGENT_PLAN
 from lib.backends.transport_layer import TransportLayer
 from lib.infra.api_errors import BadGatewayError
 from lib.infra.async_thread import run_noninterruptible_sync
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -142,16 +140,18 @@ def _business_error(code: int | None) -> BadGatewayError:
     return BadGatewayError("ark_agent_plan_tts_failed", code=code)
 
 
-def _rejection(exc: httpx.HTTPStatusError) -> BadGatewayError | None:
-    """把 HTTP 错误状态换成领域错误：网关歧义提交仅在明确鉴权/额度拒因时改判，其余返回 None 保留歧义语义。"""
-    response = exc.response
+def _response_business_code(response: httpx.Response) -> int | None:
     try:
         payload: Any = response.json()
     except ValueError:
-        payload = None
-    code = _int_code(payload.get("code")) if isinstance(payload, dict) else None
-    if isinstance(exc, AmbiguousGatewaySubmitError):
-        return _business_error(code) if code == _ACCESS_DENIED_CODE else None
+        return None
+    return _int_code(payload.get("code")) if isinstance(payload, dict) else None
+
+
+def _rejection(exc: httpx.HTTPStatusError) -> BadGatewayError:
+    """把 HTTP 错误状态换成领域错误。"""
+    response = exc.response
+    code = _response_business_code(response)
     if code is not None and code not in (_CHUNK_CODE, _SUCCESS_CODE):
         return _business_error(code)
     if response.status_code in _ACCESS_DENIED_STATUSES:
@@ -164,17 +164,9 @@ def _timeout_cause(exc: BaseException | None) -> httpx.TimeoutException | None:
     return httpx.TimeoutException("语音合成请求超时") if isinstance(exc, httpx.TimeoutException) else None
 
 
-def _not_sent(exc: httpx.RequestError) -> BadGatewayError:
-    """请求没有送达时的领域错误。
-
-    ``submit_post`` 已把可能送达的传输错误换成歧义态，逃到这里的只有两类：建立连接失败（DNS、拒绝连接、TLS 握手、
-    连接或连接池超时、代理失败，重试用尽后才到这里）与发出前的本地协议错误。两类都没有发出计费请求。
-    底层原文只进日志；本地协议错误的原文可能回显请求头，日志里也只记类型。
-    """
-    if should_retry_submit(exc):
-        logger.warning("方舟 Agent Plan 语音合成无法建立连接: %s: %s", type(exc).__name__, exc)
-    else:
-        logger.warning("方舟 Agent Plan 语音合成请求未能发出: %s", type(exc).__name__)
+def _transport_failure(exc: httpx.RequestError) -> BadGatewayError:
+    """传输或超时耗尽重试后的领域错误；底层原文可能回显敏感信息，仅记异常类型。"""
+    logger.warning("方舟 Agent Plan 语音合成传输失败: %s", type(exc).__name__)
     return BadGatewayError("ark_agent_plan_tts_unreachable")
 
 
@@ -231,11 +223,9 @@ class ArkAgentPlanAudioBackend:
         try:
             artifact, billed_characters = await self._request_speech(request, upstream_format, wrap_wav)
         except httpx.HTTPStatusError as exc:
-            if (rejection := _rejection(exc)) is None:
-                raise
-            raise rejection from exc
+            raise _rejection(exc) from exc
         except httpx.RequestError as exc:
-            raise _not_sent(exc) from _timeout_cause(exc)
+            raise _transport_failure(exc) from _timeout_cause(exc)
         await run_noninterruptible_sync(request.output_path.write_bytes, artifact)
         logger.info("方舟 Agent Plan 语音合成完成: %s", request.output_path)
         return AudioSynthesisResult(
@@ -246,7 +236,6 @@ class ArkAgentPlanAudioBackend:
             billed_characters=billed_characters,
         )
 
-    @with_retry_async(retry_if=should_retry_submit)
     async def _request_speech(
         self, request: AudioSynthesisRequest, upstream_format: str, wrap_wav: bool
     ) -> tuple[bytes, int | None]:
@@ -254,12 +243,6 @@ class ArkAgentPlanAudioBackend:
         if request.speed is not None:
             audio_params["speech_rate"] = _speech_rate(request.speed)
         payload = {"req_params": {"text": request.text, "speaker": request.voice, "audio_params": audio_params}}
-        headers = {
-            "X-Api-Key": self._api_key,
-            "X-Api-Resource-Id": _RESOURCE_ID,
-            "X-Api-Request-Id": str(uuid.uuid4()),
-            "X-Control-Require-Usage-Tokens-Return": "text_words",
-        }
         logger.info(
             "调用 %s 语音合成 API model=%s voice=%s format=%s chars=%d",
             self.name,
@@ -268,22 +251,23 @@ class ArkAgentPlanAudioBackend:
             upstream_format,
             len(request.text),
         )
+
+        async def _post(client: httpx.AsyncClient) -> httpx.Response:
+            headers = {
+                "X-Api-Key": self._api_key,
+                "X-Api-Resource-Id": _RESOURCE_ID,
+                "X-Api-Request-Id": str(uuid.uuid4()),
+                "X-Control-Require-Usage-Tokens-Return": "text_words",
+            }
+            return await client.post(_TTS_URL, json=payload, headers=headers)
+
         async with artifact_http_client(timeout=_HTTP_TIMEOUT_SECONDS, transport_layer=self._transport_layer) as client:
-            try:
-                resp = await submit_post(
-                    lambda: client.post(_TTS_URL, json=payload, headers=headers),
-                    provider=self.name,
-                    include_provider_reason=False,
-                    log_response_body=False,
-                )
-            except AmbiguousSubmitError as exc:
-                raise AmbiguousSubmitError(provider=self.name) from _timeout_cause(exc.__cause__)
-            except httpx.HTTPStatusError as exc:
-                if should_retry_submit(exc):
-                    rejection = _rejection(exc)
-                    if rejection is not None and rejection.key == "ark_agent_plan_tts_access_denied":
-                        raise rejection from exc
-                raise
+            resp = await submit_post(
+                lambda: _post(client),
+                provider=self.name,
+                include_provider_reason=False,
+                log_response_body=False,
+            )
         try:
             synthesis = await run_noninterruptible_sync(lambda: _parse_stream(resp.content))
             if not synthesis.audio:

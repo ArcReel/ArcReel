@@ -7,7 +7,7 @@ import pytest
 from openai import APITimeoutError, BadRequestError, RateLimitError
 
 from arcreel_market_core.video_backend_contract import VideoCapabilityError
-from lib.backends.http_status_errors import AmbiguousSubmitError, ArtifactDownloadError
+from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
 
 _REQUEST = httpx.Request("POST", "https://provider.example/v1/videos")
@@ -86,24 +86,6 @@ class TestTimeout:
         failure = classify_call_failure(httpx.ReadTimeout("read timed out"))
 
         assert failure.error_code == CallErrorCode.TIMEOUT
-
-    def test_timeout_wrapped_by_an_ambiguous_submit_is_still_a_timeout(self) -> None:
-        """记账按根因归类为超时，原文仍取外层。"""
-        exc = AmbiguousSubmitError(provider="veo")
-        exc.__cause__ = httpx.ReadTimeout("read timed out")
-
-        failure = classify_call_failure(exc)
-
-        assert failure.error_code == CallErrorCode.TIMEOUT
-        assert failure.error_message == str(exc)
-
-    def test_disconnect_preserves_ambiguous_submit_code(self) -> None:
-        exc = AmbiguousSubmitError(provider="veo")
-        exc.__cause__ = httpx.RemoteProtocolError("peer closed connection")
-
-        failure = classify_call_failure(exc)
-        assert failure.error_code == "submit_ambiguous"
-        assert failure.error_params == {}
 
     def test_openai_timeout_is_recognised(self) -> None:
         failure = classify_call_failure(APITimeoutError(request=_REQUEST))

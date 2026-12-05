@@ -20,7 +20,7 @@ from arcreel_market_core.video_backend_contract import (
     VideoCapabilityError,
     VideoGenerationRequest,
 )
-from lib.backends.http_status_errors import AmbiguousSubmitError, ArtifactDownloadError
+from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.backends.providers import PROVIDER_AGNES
 from lib.backends.video_backends.agnes import Agnes25VideoBackend, AgnesVideoBackend
 from tests.factories import image_bytes
@@ -663,15 +663,15 @@ class TestSubmitResilience:
             assert routes.submit.call_count == 1
             assert routes.poll.call_count == 0
 
-    async def test_submit_read_timeout_wraps_ambiguous(self, tmp_path: Path):
+    async def test_submit_read_timeout_retries_three_times(self, tmp_path: Path):
         with _agnes_api() as routes, bounded_poll_clock():
             routes.submit.mock(side_effect=httpx.ReadTimeout("read timed out"))
 
             backend = AgnesVideoBackend(api_key="k", model="agnes-video-v2.0", base_url=_BASE_URL)
-            with pytest.raises(AmbiguousSubmitError):
+            with pytest.raises(httpx.ReadTimeout):
                 await backend.generate(_request(tmp_path))
 
-            assert routes.submit.call_count == 1
+            assert routes.submit.call_count == 3
             assert routes.poll.call_count == 0
 
 

@@ -52,7 +52,6 @@ class OpenAIResponsesTextBackend:
         self._client = create_openai_client(
             api_key=api_key,
             base_url=base_url,
-            max_retries=0,
             transport_layer=transport_layer,
             timeout=httpx.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT),
         )

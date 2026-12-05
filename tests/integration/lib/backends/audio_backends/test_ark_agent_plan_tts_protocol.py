@@ -20,9 +20,7 @@ import pytest
 
 from lib.backends.audio_backends import AudioSynthesisRequest
 from lib.backends.audio_backends.ark_agent_plan import ArkAgentPlanAudioBackend
-from lib.backends.http_status_errors import AmbiguousSubmitError
 from lib.billing.call_failure import classify_call_failure
-from lib.generation.generation_result import GenerationAction, problem_from_task_failure
 from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import _ as translate
@@ -259,26 +257,25 @@ async def test_incomplete_streams_are_not_recorded_as_success(tmp_path: Path, ch
     _rendered(error)
 
 
-async def test_connection_cut_mid_stream_is_ambiguous_and_not_resubmitted(tmp_path: Path):
-    replies = [
-        ScriptedReply(chunks=_lines(_audio(_PCM), _audio(_PCM)), truncate=True),
-        ScriptedReply(chunks=_lines(_END)),
-    ]
+async def test_connection_cut_mid_stream_retries_up_to_three_attempts(tmp_path: Path, poll_clock):
+    replies = [ScriptedReply(chunks=_lines(_audio(_PCM), _audio(_PCM)), truncate=True)] * 3
     server, _, error = await _synthesize(replies, _request(tmp_path))
 
-    assert isinstance(error, AmbiguousSubmitError)
-    assert len(server.requests) == 1
+    assert isinstance(error, ApiError)
+    assert error.key == "ark_agent_plan_tts_unreachable"
+    assert len(server.requests) == DEFAULT_MAX_ATTEMPTS
     assert not (tmp_path / "o.wav").exists()
 
 
-async def test_malformed_http_framing_does_not_leak_response_bytes(tmp_path: Path, caplog):
+async def test_malformed_http_framing_does_not_leak_response_bytes(tmp_path: Path, caplog, poll_clock):
     reply = ScriptedReply(malformed_chunk_header=b"upstream-private-message plan-key")
-    server, _, error = await _synthesize([reply], _request(tmp_path))
-    assert isinstance(error, AmbiguousSubmitError)
+    server, _, error = await _synthesize([reply] * 3, _request(tmp_path))
+    assert isinstance(error, ApiError)
+    assert error.key == "ark_agent_plan_tts_unreachable"
     diagnostics = caplog.text + "".join(traceback.format_exception(error)) + encode_task_failure_message(error)
     assert "upstream-private-message" not in diagnostics
     assert "plan-key" not in diagnostics
-    assert len(server.requests) == 1
+    assert len(server.requests) == DEFAULT_MAX_ATTEMPTS
     assert not (tmp_path / "o.wav").exists()
 
 
@@ -431,61 +428,66 @@ async def test_explicit_server_error_status_is_retried(tmp_path: Path, poll_cloc
 
 
 @pytest.mark.parametrize(
-    ("status", "chunks"),
+    ("status", "chunks", "expected_code"),
     [
-        pytest.param(502, [b"gateway failure"], id="502-plain"),
-        pytest.param(504, _lines({"code": 504, "message": "timeout"}), id="504-http-code"),
-        pytest.param(504, _lines({"code": 55000000, "message": "server error detail"}), id="504-server-business-code"),
-        pytest.param(502, _lines({"code": 55000000, "message": "server error detail"}), id="502-server-business-code"),
+        pytest.param(502, [b"gateway failure"], 502, id="502-plain"),
+        pytest.param(504, _lines({"code": 504, "message": "timeout"}), 504, id="504-http-code"),
+        pytest.param(
+            504,
+            _lines({"code": 55000000, "message": "server error detail"}),
+            55000000,
+            id="504-server-business-code",
+        ),
+        pytest.param(
+            502,
+            _lines({"code": 55000000, "message": "server error detail"}),
+            55000000,
+            id="502-server-business-code",
+        ),
     ],
 )
-async def test_gateway_failure_preserves_manual_retry_guidance(tmp_path: Path, status, chunks):
-    server, _, error = await _synthesize([ScriptedReply(status=status, chunks=chunks)], _request(tmp_path))
-    assert isinstance(error, httpx.HTTPStatusError)
-    assert len(server.requests) == 1
-    stored = encode_task_failure_message(error)
-    assert stored == f'[submit_gateway_ambiguous] {{"status": {status}}}'
-    problem = problem_from_task_failure(stored)
-    assert problem is not None
-    assert problem.action is GenerationAction.NONE
-    messages = set()
-    for locale in ("zh", "en", "vi", "ru"):
-        message = render_failure(stored, partial(translate, locale=locale), make_display_names(locale))
-        assert message is not None
-        assert f"HTTP {status}" in message
-        messages.add(message)
-    assert len(messages) == 4
-    assert any("billing records" in message and "retrying manually" in message for message in messages)
+async def test_gateway_failure_retries_and_maps_to_localized_error(
+    tmp_path: Path, poll_clock, status, chunks, expected_code
+):
+    server, _, error = await _synthesize([ScriptedReply(status=status, chunks=chunks)] * 3, _request(tmp_path))
+    assert isinstance(error, ApiError)
+    assert (error.key, error.params) == ("ark_agent_plan_tts_failed", {"code": expected_code})
+    assert len(server.requests) == DEFAULT_MAX_ATTEMPTS
+    for text in _rendered(error):
+        assert str(expected_code) in text
+        assert "server error detail" not in text
 
 
 @pytest.mark.parametrize("status", [429, 502, 504])
-async def test_concurrency_rejection_is_terminal_even_with_retryable_status(tmp_path: Path, poll_clock, status):
+async def test_access_denied_code_on_retryable_status_uses_shared_submit_budget(tmp_path: Path, poll_clock, status):
     busy = ScriptedReply(
         status=status, chunks=_lines({"code": 45000000, "message": "quota exceeded for types: concurrency"})
     )
-    server, _, error = await _synthesize([busy] * 3, _request(tmp_path))
+    server, _, error = await _synthesize([busy] * DEFAULT_MAX_ATTEMPTS, _request(tmp_path))
 
     assert isinstance(error, ApiError)
     assert (error.key, error.params) == ("ark_agent_plan_tts_access_denied", {"code": 45000000})
-    assert [request.path for request in server.requests] == [_PATH]
+    assert [request.path for request in server.requests] == [_PATH] * DEFAULT_MAX_ATTEMPTS
     assert not (tmp_path / "o.wav").exists()
     _rendered(error)
 
 
-@pytest.mark.parametrize("status", [200, 403, 429])
-async def test_upstream_text_and_credentials_never_enter_diagnostics(tmp_path: Path, caplog, status, poll_clock):
+@pytest.mark.parametrize(("status", "expected_attempts"), [(200, 1), (403, 1), (429, DEFAULT_MAX_ATTEMPTS)])
+async def test_upstream_text_and_credentials_never_enter_diagnostics(
+    tmp_path: Path, caplog, status, expected_attempts, poll_clock
+):
     raw = "upstream-private-message plan-key"
     reply = ScriptedReply(
         status=status,
         chunks=_lines({"code": 45000000, "message": raw}),
         headers={"X-Tt-Logid": raw},
     )
-    server, _, error = await _synthesize([reply] * 3, _request(tmp_path))
+    server, _, error = await _synthesize([reply] * DEFAULT_MAX_ATTEMPTS, _request(tmp_path))
     assert isinstance(error, ApiError)
     diagnostics = caplog.text + "".join(traceback.format_exception(error)) + encode_task_failure_message(error)
     assert "upstream-private-message" not in diagnostics
     assert "plan-key" not in diagnostics
-    assert len(server.requests) == 1
+    assert len(server.requests) == expected_attempts
 
 
 async def test_write_failure_does_not_synthesize_again(tmp_path: Path):

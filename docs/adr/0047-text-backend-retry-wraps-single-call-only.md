@@ -12,7 +12,7 @@ status: accepted
 
 所有底层 SDK 必须禁用隐式重试（含 `google-genai` 显式使用 `httpx_async_client` 并设 `HttpRetryOptions(attempts=1)`，以及 Grok 文本客户端关闭 gRPC 通道默认的 `UNAVAILABLE` 自动重试），只保留统一运行时一层重试。重试包裹单次物理网络调用，不包裹外层复验与降级；判定依据取结构化异常类型与 HTTP/gRPC 状态码（同时兜住流式传输抛出的底层 `httpx.ReadTimeout`），不做异常消息字符串子串匹配。
 
-重试遵循与 [ADR 0123](0123-provider-submission-and-retrieval-retry-boundaries.md) 对齐的送达歧义边界：仅对确认尚未送达的传输错误（建连、连接池或代理握手失败）及上游明确返回的可重试状态（408、425、429、5xx 与 gRPC 瞬态码）在单次调用内最多尝试 3 次；请求发出后的读超时、空闲停滞与流式中途断连均视为受理结果未知，不自动重发，避免代理缓冲响应或中途断流引发重复计费。
+文本调用仍沿用按送达歧义划分的重试边界（与 [ADR 0123](0123-provider-submission-and-retrieval-retry-boundaries.md) 中媒体提交采用的主流 SDK 惯例重试不同）：仅对确认尚未送达的传输错误（建连、连接池或代理握手失败）及上游明确返回的可重试状态（408、425、429、5xx 与 gRPC 瞬态码）在单次调用内最多尝试 3 次；请求发出后的读超时、空闲停滞与流式中途断连均视为受理结果未知，不自动重发，避免代理缓冲响应或中途断流引发重复计费。
 
 ## 等待上限
 

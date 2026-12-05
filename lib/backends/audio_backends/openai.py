@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 from lib.backends.artifact_download_guard import AUDIO_ARTIFACT_MAX_BYTES, read_body_capped
@@ -19,12 +20,12 @@ from lib.backends.audio_backends.base import (
     VoiceOption,
 )
 from lib.backends.audio_profiles import AudioProfile, endpoint_profile
-from lib.backends.openai_shared import OPENAI_RETRYABLE_ERRORS, create_openai_client
+from lib.backends.backend_runtime import submit_sdk
+from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS, create_openai_client
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.config.url_utils import is_official_openai_base_url
 from lib.infra.async_thread import run_noninterruptible_sync
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -50,9 +51,7 @@ class OpenAIAudioBackend:
         model: str,
         provider_name: str = PROVIDER_OPENAI,
     ) -> None:
-        self._client = create_openai_client(
-            api_key=api_key, base_url=base_url, max_retries=0, transport_layer=transport_layer
-        )
+        self._client = create_openai_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
         self._official_host = is_official_openai_base_url(base_url)
         self._model = model
         self._provider_name = provider_name
@@ -89,9 +88,8 @@ class OpenAIAudioBackend:
             output_path=request.output_path,
         )
 
-    @with_retry_async(retryable_errors=OPENAI_RETRYABLE_ERRORS)
     async def _request_speech(self, request: AudioSynthesisRequest) -> bytes:
-        """提交合成请求（计费段），返回音频字节。"""
+        """提交合成请求（计费段），返回音频字节；重试由共享执行器 :func:`submit_sdk` 承担。"""
         kwargs: dict = {
             "model": self._model,
             "input": request.text,
@@ -109,7 +107,12 @@ class OpenAIAudioBackend:
             kwargs["response_format"],
             len(request.text),
         )
-        async with self._client.audio.speech.with_streaming_response.create(**kwargs) as response:
+
+        async with AsyncExitStack() as stack:
+            response = await submit_sdk(
+                lambda: stack.enter_async_context(self._client.audio.speech.with_streaming_response.create(**kwargs)),
+                transport_errors=OPENAI_TRANSPORT_ERRORS,
+            )
             content = await read_body_capped(response.http_response, max_bytes=AUDIO_ARTIFACT_MAX_BYTES)
         if not content:
             raise RuntimeError("OpenAI 兼容语音合成返回空响应体")

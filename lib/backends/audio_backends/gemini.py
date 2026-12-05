@@ -9,7 +9,6 @@ docs/api-docs/endpoints/gemini-tts.md 所列官方文档。
 
 from __future__ import annotations
 
-import json as json_module
 import logging
 import wave
 from pathlib import Path
@@ -22,11 +21,10 @@ from lib.backends.audio_backends.base import (
     VoiceOption,
 )
 from lib.backends.audio_profiles import AudioProfile, endpoint_profile
-from lib.backends.gemini_shared import VERTEX_SCOPES, gemini_http_options, resolve_gemini_api_key, with_retry_async
+from lib.backends.backend_runtime import submit_sdk
+from lib.backends.gemini_shared import GEMINI_TRANSPORT_ERRORS, create_gemini_client
 from lib.backends.providers import is_custom_provider
 from lib.backends.transport_layer import TransportLayer
-from lib.config.system_config import resolve_vertex_credentials_path
-from lib.config.url_utils import normalize_base_url
 from lib.infra.async_thread import run_noninterruptible_sync
 
 if TYPE_CHECKING:
@@ -80,32 +78,19 @@ class GeminiAudioBackend:
         provider_name: str | None = None,
         transport_layer: TransportLayer | None = None,
     ) -> None:
-        from google import genai
         from google.genai import types
 
         self._types = types
         self._backend_type = backend_type.strip().lower()
         self._model = model or DEFAULT_MODEL
         self._provider_name = provider_name or f"gemini-{self._backend_type}"
-
-        if self._backend_type == "vertex":
-            from google.oauth2 import service_account
-
-            credentials_file = Path(credentials_path) if credentials_path else resolve_vertex_credentials_path()
-            if credentials_file is None:
-                raise ValueError("未找到 Vertex AI 凭证文件")
-            with open(credentials_file, encoding="utf-8") as f:
-                project_id = json_module.load(f).get("project_id")
-            credentials = service_account.Credentials.from_service_account_file(
-                str(credentials_file), scopes=VERTEX_SCOPES
-            )
-            self._client = genai.Client(vertexai=True, project=project_id, location="global", credentials=credentials)
-        else:
-            effective_base_url = normalize_base_url(base_url)
-            self._client = genai.Client(
-                api_key=resolve_gemini_api_key(api_key),
-                http_options=gemini_http_options(effective_base_url, transport_layer),
-            )
+        self._client = create_gemini_client(
+            backend_type=self._backend_type,
+            api_key=api_key,
+            base_url=base_url,
+            credentials_path=credentials_path,
+            transport_layer=transport_layer,
+        )
 
     @property
     def name(self) -> str:
@@ -142,7 +127,6 @@ class GeminiAudioBackend:
             audio_output_tokens=usage.candidates_token_count if usage is not None else None,
         )
 
-    @with_retry_async()
     async def _request_speech(
         self, request: AudioSynthesisRequest
     ) -> tuple[bytes, str | None, GenerateContentResponseUsageMetadata | None]:
@@ -163,8 +147,9 @@ class GeminiAudioBackend:
             request.voice,
             len(request.text),
         )
-        response = await self._client.aio.models.generate_content(
-            model=self._model, contents=request.text, config=config
+        response = await submit_sdk(
+            lambda: self._client.aio.models.generate_content(model=self._model, contents=request.text, config=config),
+            transport_errors=GEMINI_TRANSPORT_ERRORS,
         )
         for candidate in response.candidates or []:
             for part in (candidate.content.parts if candidate.content else None) or []:

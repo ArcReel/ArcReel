@@ -14,8 +14,9 @@ from typing import ClassVar
 from lib.backends.backend_runtime import (
     poll_with_retry,
     read_reference_images,
-    should_retry_submit,
+    should_retry_poll,
     submit_post,
+    with_artifact_retry,
 )
 from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
@@ -29,7 +30,6 @@ from lib.backends.image_backends.base import (
 )
 from lib.backends.providers import PROVIDER_VIDU
 from lib.backends.vidu_shared import (
-    VIDU_RETRYABLE_ERRORS,
     assert_vidu_body_size,
     create_vidu_client,
     extract_vidu_url,
@@ -40,7 +40,6 @@ from lib.backends.vidu_shared import (
 )
 from lib.billing.metering import Usage
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +153,7 @@ class ViduImageBackend(UrlImageInputMixin):
                     is_failed=vidu_failure_reason,
                     poll_interval=_POLL_INTERVAL_SECONDS,
                     max_wait=_POLL_MAX_WAIT_SECONDS,
-                    retryable_errors=VIDU_RETRYABLE_ERRORS,
+                    retry_if=should_retry_poll,
                     label="Vidu",
                     on_progress=lambda v, elapsed: logger.info(
                         "Vidu 图片生成中... state=%s elapsed=%ds", v.get("state"), int(elapsed)
@@ -164,7 +163,10 @@ class ViduImageBackend(UrlImageInputMixin):
                 final_credits = final.get("credits")
                 actual_credits = final_credits if final_credits is not None else credits
 
-            await download_image_to_path(url, request.output_path)
+            await with_artifact_retry(
+                lambda: download_image_to_path(url, request.output_path),
+                label="Vidu 图像",
+            )
         logger.info("Vidu 图片下载完成: %s", request.output_path)
 
         return ImageGenerationResult(
@@ -180,7 +182,6 @@ class ViduImageBackend(UrlImageInputMixin):
             ),
         )
 
-    @with_retry_async(retry_if=should_retry_submit)
     async def _create_task(self, client, body: dict) -> dict:
         assert_vidu_body_size(body)
         logger.info("调用 Vidu 图片 API kwargs=%s", format_kwargs_for_log(safe_body_for_log(body)))

@@ -46,7 +46,7 @@ class GrokTextBackend:
     def __init__(
         self, *, api_key: str | None = None, model: str | None = None, connect_timeout: float = CONNECT_TIMEOUT
     ):
-        self._client = create_grok_client(api_key=api_key, disable_retries=True)
+        self._client = create_grok_client(api_key=api_key)
         self._model = model or DEFAULT_MODEL
         self._connect_timeout = connect_timeout
         self._capabilities: set[TextCapability] = {

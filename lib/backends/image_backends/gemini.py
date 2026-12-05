@@ -3,23 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-import json as json_module
 import logging
 from pathlib import Path
 from typing import ClassVar
 
 from PIL import Image
 
-from lib.backends.backend_runtime import read_reference_images
+from lib.backends.backend_runtime import read_reference_images, submit_sdk
 from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.gemini_shared import (
     GEMINI_DEFAULT_IMAGE_MODEL,
-    VERTEX_SCOPES,
+    GEMINI_TRANSPORT_ERRORS,
     RateLimiter,
-    gemini_http_options,
+    create_gemini_client,
     get_shared_rate_limiter,
-    resolve_gemini_api_key,
-    with_retry_async,
 )
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -33,8 +30,6 @@ from lib.backends.image_backends.base import (
 from lib.backends.providers import PROVIDER_GEMINI
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
-from lib.config.system_config import resolve_vertex_credentials_path
-from lib.config.url_utils import normalize_base_url
 from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.image_utils import convert_image_bytes_to_png
 from lib.infra.logging_utils import format_kwargs_for_log
@@ -63,43 +58,19 @@ class GeminiImageBackend(UrlImageInputMixin):
         credentials_path: str | None = None,
         transport_layer: TransportLayer | None = None,
     ):
-        from google import genai as _genai
         from google.genai import types as _types
 
         self._types = _types
         self._rate_limiter = rate_limiter or get_shared_rate_limiter()
         self._backend_type = backend_type.strip().lower()
         self._image_model = image_model or DEFAULT_IMAGE_MODEL
-
-        if self._backend_type == "vertex":
-            from google.oauth2 import service_account
-
-            credentials_file: Path | None = None
-            credentials_file = Path(credentials_path) if credentials_path else resolve_vertex_credentials_path()
-
-            if credentials_file is None:
-                raise ValueError("未找到 Vertex AI 凭证文件")
-
-            with open(credentials_file, encoding="utf-8") as f:
-                creds_data = json_module.load(f)
-            project_id = creds_data.get("project_id")
-
-            credentials = service_account.Credentials.from_service_account_file(
-                str(credentials_file), scopes=VERTEX_SCOPES
-            )
-
-            self._client = _genai.Client(
-                vertexai=True,
-                project=project_id,
-                location="global",
-                credentials=credentials,
-            )
-        else:
-            api_key = resolve_gemini_api_key(api_key)
-            effective_base_url = normalize_base_url(base_url)
-            self._client = _genai.Client(
-                api_key=api_key, http_options=gemini_http_options(effective_base_url, transport_layer)
-            )
+        self._client = create_gemini_client(
+            backend_type=self._backend_type,
+            api_key=api_key,
+            base_url=base_url,
+            credentials_path=credentials_path,
+            transport_layer=transport_layer,
+        )
 
     @property
     def name(self) -> str:
@@ -132,12 +103,8 @@ class GeminiImageBackend(UrlImageInputMixin):
     def estimate_usage(facts: ImageRequestFacts) -> Usage:
         return GeminiImageBackend._usage(facts.image_size)
 
-    @with_retry_async(max_attempts=5, backoff_seconds=(2, 4, 8, 16, 32))
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         """异步生成图片。"""
-        if self._rate_limiter:
-            await self._rate_limiter.acquire_async(self._image_model)
-
         contents = await asyncio.to_thread(self._reference_parts, request)
         contents.append(request.prompt)
 
@@ -157,8 +124,17 @@ class GeminiImageBackend(UrlImageInputMixin):
                 {"model": self._image_model, "contents": contents, "image_config": image_config_kwargs}
             ),
         )
-        response = await self._client.aio.models.generate_content(
-            model=self._image_model, contents=contents, config=config
+
+        async def _submit_once():
+            if self._rate_limiter:
+                await self._rate_limiter.acquire_async(self._image_model)
+            return await self._client.aio.models.generate_content(
+                model=self._image_model, contents=contents, config=config
+            )
+
+        response = await submit_sdk(
+            _submit_once,
+            transport_errors=GEMINI_TRANSPORT_ERRORS,
         )
 
         await run_noninterruptible_sync(self._process_image_response, response, request.output_path, self._image_model)

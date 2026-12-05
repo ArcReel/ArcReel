@@ -30,7 +30,7 @@ from lib.backends.backend_runtime import (
     read_video_images,
     recording_poll,
     reference_audio_to_data_uri,
-    should_retry_submit,
+    should_retry_poll,
     submit_post,
 )
 from lib.backends.external_image_inputs import (
@@ -45,7 +45,6 @@ from lib.backends.video_backends.metering import video_usage
 from lib.backends.video_backends.name_family import EntryBoundCapabilities
 from lib.backends.video_capabilities import VideoEndpointCapabilities, audio_protocol
 from lib.backends.vidu_shared import (
-    VIDU_RETRYABLE_ERRORS,
     assert_vidu_body_size,
     create_vidu_client,
     extract_vidu_url,
@@ -57,7 +56,6 @@ from lib.backends.vidu_shared import (
 from lib.billing.metering import Usage
 from lib.capabilities.kernel import DurationCorrection, Endpoint, ModelDurations
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -284,7 +282,7 @@ class ViduVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
                     is_done=is_vidu_done,
                     is_failed=vidu_failure_reason,
                     max_wait=request.poll_timeout_seconds,
-                    retryable_errors=VIDU_RETRYABLE_ERRORS,
+                    retry_if=should_retry_poll,
                     label="Vidu",
                     on_progress=lambda v, elapsed: logger.info(
                         "Vidu 视频生成中... state=%s elapsed=%ds", v.get("state"), int(elapsed)
@@ -469,7 +467,6 @@ class ViduVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
             reference_to_video=endpoint == "/reference2video",
         )
 
-    @with_retry_async(retry_if=should_retry_submit)
     async def _create_task(
         self, client, endpoint: str, body: dict, request: VideoGenerationRequest | None = None
     ) -> dict:
@@ -491,7 +488,7 @@ class ViduVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
         取件是普通 URL GET（不是 SDK 调用），抛的就是 ``HTTPStatusError``，故用共用谓词：
         终态刚签发的地址可能尚未在 CDN 侧传播，403/404 要重试而不是判死一条已付费的成片。
         """
-        await download_video(url, output_path, label="Vidu", retryable_errors=VIDU_RETRYABLE_ERRORS)
+        await download_video(url, output_path, label="Vidu")
 
 
 def _endpoint_for(request: VideoGenerationRequest) -> str:
