@@ -48,6 +48,7 @@ def ark_base_url(configured: str | None = None) -> str:
 
 class _ClientOptions(TypedDict, total=False):
     max_retries: int
+    timeout: float | httpx.Timeout
     http_client: httpx.Client
 
 
@@ -55,6 +56,7 @@ def create_ark_client(
     *,
     api_key: str | None = None,
     base_url: str | None = None,
+    timeout: float | httpx.Timeout | None = None,
     transport_layer: TransportLayer | None = None,
 ):
     """创建 Ark 客户端；base_url 缺省走 ARK_BASE_URL（即 /api/v3），经 ark_base_url 归一化。
@@ -68,6 +70,13 @@ def create_ark_client(
     base = ark_base_url(base_url)
     key = resolve_ark_api_key(api_key)
     options: _ClientOptions = {"max_retries": 0}
+    if timeout is not None:
+        options["timeout"] = timeout
     if transport_layer is not None:
-        options["http_client"] = layer_sync_client(httpx.Client(follow_redirects=True), transport_layer)
+        client = (
+            httpx.Client(follow_redirects=True, timeout=timeout)
+            if timeout is not None
+            else httpx.Client(follow_redirects=True)
+        )
+        options["http_client"] = layer_sync_client(client, transport_layer)
     return Ark(base_url=base, api_key=key, **options)

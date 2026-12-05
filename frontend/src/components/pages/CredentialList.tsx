@@ -37,6 +37,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { ConnectivityDiagnosticCard } from "@/components/pages/settings/ConnectivityDiagnosticCard";
 import type { CredentialSecretField, ProviderCredential, ConnectivityCheckResult } from "@/types";
 
 const SECRET_FIELD_LABEL_KEY: Record<string, string> = {
@@ -73,6 +74,16 @@ interface Props {
 
 type DialogState = { mode: "add" } | { mode: "edit"; cred: ProviderCredential } | null;
 
+interface CredentialTestState {
+  testing: boolean;
+  auto: boolean;
+  result: ConnectivityCheckResult | null;
+}
+
+type DialogDoneEvent =
+  | { mode: "add"; created: ProviderCredential | null }
+  | { mode: "edit"; credId: number; changed: boolean };
+
 export function CredentialList({ providerId, supportsBaseUrl, secretFields, secretFieldGroups, onChanged }: Props) {
   const { t } = useTranslation(["dashboard", "common"]);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -81,6 +92,7 @@ export function CredentialList({ providerId, supportsBaseUrl, secretFields, secr
   const [loadError, setLoadError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [deleting, setDeleting] = useState<ProviderCredential | null>(null);
+  const [testStates, setTestStates] = useState<Record<number, CredentialTestState>>({});
   const headingId = useId();
   const isVertex = providerId === "gemini-vertex";
 
@@ -88,6 +100,88 @@ export function CredentialList({ providerId, supportsBaseUrl, secretFields, secr
   useEffect(() => {
     onChangedRef.current = onChanged;
   }, [onChanged]);
+
+  const scopeGenRef = useRef(0);
+  const testGenByIdRef = useRef<Map<number, number>>(new Map());
+  const testAbortByIdRef = useRef<Map<number, AbortController>>(new Map());
+
+  const invalidateTest = useCallback((credId: number) => {
+    testGenByIdRef.current.set(credId, (testGenByIdRef.current.get(credId) ?? 0) + 1);
+    const active = testAbortByIdRef.current.get(credId);
+    if (active) {
+      active.abort();
+      testAbortByIdRef.current.delete(credId);
+    }
+    setTestStates((prev) => {
+      if (!(credId in prev)) return prev;
+      const next = { ...prev };
+      delete next[credId];
+      return next;
+    });
+  }, []);
+
+  const runTest = useCallback(
+    async (credId: number, options: { auto?: boolean } = {}) => {
+      const auto = Boolean(options.auto);
+      const scopeGen = scopeGenRef.current;
+      const nextGen = (testGenByIdRef.current.get(credId) ?? 0) + 1;
+      testGenByIdRef.current.set(credId, nextGen);
+      testAbortByIdRef.current.get(credId)?.abort();
+      const controller = new AbortController();
+      testAbortByIdRef.current.set(credId, controller);
+
+      setTestStates((prev) => ({ ...prev, [credId]: { testing: true, auto, result: null } }));
+      try {
+        const result = await API.checkProviderConnectivity(providerId, credId, { signal: controller.signal });
+        if (
+          controller.signal.aborted ||
+          scopeGenRef.current !== scopeGen ||
+          testGenByIdRef.current.get(credId) !== nextGen
+        ) {
+          return;
+        }
+        setTestStates((prev) => ({ ...prev, [credId]: { testing: false, auto, result } }));
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          scopeGenRef.current !== scopeGen ||
+          testGenByIdRef.current.get(credId) !== nextGen
+        ) {
+          return;
+        }
+        setTestStates((prev) => ({
+          ...prev,
+          [credId]: {
+            testing: false,
+            auto,
+            result: {
+              success: false,
+              operation: null,
+              latency_ms: null,
+              error_code: "unknown",
+              message: errMsg(err, t("connectivity_check_failed")),
+            },
+          },
+        }));
+      } finally {
+        if (testAbortByIdRef.current.get(credId) === controller) {
+          testAbortByIdRef.current.delete(credId);
+        }
+      }
+    },
+    [providerId, t],
+  );
+
+  useEffect(() => {
+    const abortMap = testAbortByIdRef.current;
+    const genMap = testGenByIdRef.current;
+    return () => {
+      scopeGenRef.current += 1;
+      for (const controller of abortMap.values()) controller.abort();
+      abortMap.clear();
+      genMap.clear();
+    };
+  }, [providerId]);
 
   const loadController = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
@@ -113,7 +207,7 @@ export function CredentialList({ providerId, supportsBaseUrl, secretFields, secr
   }, [load]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 挂载或换供应商后异步加载，取消域覆盖后续即时动作的刷新
+    setTestStates({});
     void load();
     return () => loadController.current?.abort();
   }, [load]);
@@ -128,6 +222,23 @@ export function CredentialList({ providerId, supportsBaseUrl, secretFields, secr
       }
     },
     [providerId, pushToast, handleChanged],
+  );
+
+  const handleDialogDone = useCallback(
+    (event: DialogDoneEvent) => {
+      setDialog(null);
+      if (event.mode === "add") {
+        const created = event.created;
+        if (created && typeof created.id === "number") {
+          setCredentials((prev) => (prev.some((c) => c.id === created.id) ? prev : [...prev, created]));
+          void runTest(created.id, { auto: true });
+        }
+      } else if (event.changed) {
+        invalidateTest(event.credId);
+      }
+      void handleChanged();
+    },
+    [handleChanged, invalidateTest, runTest],
   );
 
   return (
@@ -164,9 +275,10 @@ export function CredentialList({ providerId, supportsBaseUrl, secretFields, secr
             <CredentialRow
               key={cred.id}
               cred={cred}
-              providerId={providerId}
               secretFields={secretFields}
               canEdit={!isVertex}
+              testState={testStates[cred.id]}
+              onTest={() => void runTest(cred.id)}
               onActivate={activate}
               onEdit={() => setDialog({ mode: "edit", cred })}
               onDelete={() => setDeleting(cred)}
@@ -184,10 +296,7 @@ export function CredentialList({ providerId, supportsBaseUrl, secretFields, secr
           supportsBaseUrl={supportsBaseUrl}
           secretFields={secretFields}
           secretFieldGroups={secretFieldGroups}
-          onDone={() => {
-            setDialog(null);
-            void handleChanged();
-          }}
+          onDone={handleDialogDone}
           onCancel={() => setDialog(null)}
         />
       )}
@@ -196,7 +305,8 @@ export function CredentialList({ providerId, supportsBaseUrl, secretFields, secr
         cred={deleting}
         providerId={providerId}
         onClose={() => setDeleting(null)}
-        onDeleted={() => {
+        onDeleted={(deletedId) => {
+          invalidateTest(deletedId);
           setDeleting(null);
           void handleChanged();
         }}
@@ -208,35 +318,25 @@ export function CredentialList({ providerId, supportsBaseUrl, secretFields, secr
 
 interface RowProps {
   cred: ProviderCredential;
-  providerId: string;
   secretFields: CredentialSecretField[];
   canEdit: boolean;
+  testState?: CredentialTestState;
+  onTest: () => void;
   onActivate: (cred: ProviderCredential) => Promise<void>;
   onEdit: () => void;
   onDelete: () => void;
 }
 
-function CredentialRow({ cred, providerId, secretFields, canEdit, onActivate, onEdit, onDelete }: RowProps) {
+function CredentialRow({ cred, secretFields, canEdit, testState, onTest, onActivate, onEdit, onDelete }: RowProps) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [activating, setActivating] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<ConnectivityCheckResult | null>(null);
+  const testing = testState?.testing ?? false;
+  const autoVerifying = testState?.auto ?? false;
+  const testResult = testState?.result ?? null;
 
   const masked = secretFields
     .map((field) => ({ field, value: maskedForKey(cred, field.key) }))
     .filter((entry): entry is { field: CredentialSecretField; value: string } => Boolean(entry.value));
-
-  const handleTest = async () => {
-    setTesting(true);
-    setTestResult(null);
-    try {
-      setTestResult(await API.checkProviderConnectivity(providerId, cred.id));
-    } catch (err) {
-      setTestResult({ success: false, available_models: [], message: errMsg(err) });
-    } finally {
-      setTesting(false);
-    }
-  };
 
   return (
     <li className="flex flex-col gap-2 px-3 py-2.5">
@@ -284,9 +384,8 @@ function CredentialRow({ cred, providerId, secretFields, canEdit, onActivate, on
         <Button
           variant="ghost"
           size="sm"
-          disabled={testing}
           aria-label={t("check_credential_connectivity", { name: cred.name })}
-          onClick={() => void handleTest()}
+          onClick={onTest}
         >
           {testing ? (
             <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
@@ -321,18 +420,14 @@ function CredentialRow({ cred, providerId, secretFields, canEdit, onActivate, on
         </DropdownMenu>
       </div>
 
-      {testResult && (
-        <div
-          aria-live="polite"
-          className={cn("pl-8 text-xs wrap-break-word", testResult.success ? "text-good" : "text-destructive")}
-        >
-          <p>{testResult.message}</p>
-          {testResult.success && testResult.available_models.length > 0 && (
-            <p className="text-muted-foreground">
-              {t("available_models")}
-              {testResult.available_models.join(", ")}
-            </p>
-          )}
+      {(testing || testResult) && (
+        <div className="pl-8">
+          <ConnectivityDiagnosticCard
+            checking={testing}
+            autoVerifying={autoVerifying}
+            result={testResult}
+            onRetry={testResult && !testResult.success ? onTest : undefined}
+          />
         </div>
       )}
     </li>
@@ -347,7 +442,7 @@ interface CredentialDialogProps {
   supportsBaseUrl: boolean;
   secretFields: CredentialSecretField[];
   secretFieldGroups: string[][];
-  onDone: () => void;
+  onDone: (event: DialogDoneEvent) => void;
   onCancel: () => void;
 }
 
@@ -382,30 +477,30 @@ function CredentialDialog({
       ? groups.map((g) => g.map(labelForKey).join(" + ")).join(` ${t("or_label")} `)
       : null;
 
-  const submitAdd = async () => {
+  const submitAdd = async (): Promise<DialogDoneEvent | null> => {
     if (isVertex) {
       if (!file) {
         setError(t("select_credential_file"));
-        return false;
+        return null;
       }
-      await API.uploadVertexCredential(name.trim(), file);
-      return true;
+      const created = await API.uploadVertexCredential(name.trim(), file);
+      return { mode: "add", created: created ?? null };
     }
     const groupSatisfied = (group: string[]) => group.every((k) => (secrets[k] ?? "").trim());
     if (!groups.some(groupSatisfied)) {
       setError(groups.length > 1 ? t("enter_credentials_required_any_group") : t("enter_credentials_required"));
-      return false;
+      return null;
     }
     const payload: { name: string; [key: string]: string | undefined } = {
       name: name.trim(),
       base_url: baseUrl.trim() || undefined,
     };
     for (const field of secretFields) payload[field.key] = secrets[field.key]?.trim() || undefined;
-    await API.createCredential(providerId, payload);
-    return true;
+    const created = await API.createCredential(providerId, payload);
+    return { mode: "add", created: created ?? null };
   };
 
-  const submitEdit = async (current: ProviderCredential) => {
+  const submitEdit = async (current: ProviderCredential): Promise<DialogDoneEvent> => {
     const data: Record<string, string> = {};
     if (name.trim() !== current.name) data.name = name.trim();
     for (const field of secretFields) {
@@ -413,8 +508,9 @@ function CredentialDialog({
       if (value) data[field.key] = value;
     }
     if (baseUrl.trim() !== (current.base_url ?? "")) data.base_url = baseUrl.trim();
-    if (Object.keys(data).length > 0) await API.updateCredential(providerId, current.id, data);
-    return true;
+    const changed = Object.keys(data).length > 0;
+    if (changed) await API.updateCredential(providerId, current.id, data);
+    return { mode: "edit", credId: current.id, changed };
   };
 
   const handleSubmit = async () => {
@@ -423,7 +519,7 @@ function CredentialDialog({
     setError(null);
     try {
       const done = cred ? await submitEdit(cred) : await submitAdd();
-      if (done) onDone();
+      if (done) onDone(done);
     } catch (err) {
       setError(errMsg(err));
     } finally {
@@ -559,7 +655,7 @@ function DeleteCredentialDialog({
   cred: ProviderCredential | null;
   providerId: string;
   onClose: () => void;
-  onDeleted: () => void;
+  onDeleted: (deletedId: number) => void;
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [submitting, setSubmitting] = useState(false);
@@ -576,7 +672,7 @@ function DeleteCredentialDialog({
     setError(null);
     try {
       await API.deleteCredential(providerId, cred.id);
-      onDeleted();
+      onDeleted(cred.id);
     } catch (err) {
       setError(errMsg(err));
     } finally {

@@ -6,16 +6,36 @@ agnes 用 OpenAI 兼容形态。列表接口返回的其他元信息不读取；
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal
 
 from arcreel_catalog_core import CatalogEntry
+from lib.backends.probe_clients import (
+    DEFAULT_DISCOVERY_TIMEOUT_SECONDS,
+    XAI_OPENAI_BASE_URL,
+    ProbeConfigError,
+    open_google_aistudio_probe_client,
+    open_google_vertex_probe_client,
+    open_openai_probe_client,
+    resolve_builtin_openai_base_url,
+)
 from lib.catalog import query as catalog
 from lib.catalog.model_id import has_dot_segment
 from lib.custom_provider.endpoints import infer_media_type
+
+__all__ = [
+    "BUILTIN_DISCOVERY_FORMS",
+    "XAI_OPENAI_BASE_URL",
+    "BuiltinDiscoveryConfigError",
+    "DiscoveredBuiltinModel",
+    "DiscoveryForm",
+    "classify_model_ids",
+    "is_discoverable",
+    "list_model_ids",
+    "match_by_name",
+    "name_media_type",
+]
 
 DiscoveryForm = Literal["google", "openai"]
 
@@ -29,16 +49,9 @@ BUILTIN_DISCOVERY_FORMS: Mapping[str, DiscoveryForm] = {
     "agnes": "openai",
 }
 
-XAI_OPENAI_BASE_URL = "https://api.x.ai/v1"
 
-
-class BuiltinDiscoveryConfigError(ValueError):
+class BuiltinDiscoveryConfigError(ProbeConfigError):
     """凭证缺少获取模型需要的字段（如 Vertex 凭证文件不存在或没有 project_id）。``code`` 是错误文案的 i18n key。"""
-
-    def __init__(self, code: str, **params: object) -> None:
-        super().__init__(code)
-        self.code = code
-        self.params = params
 
 
 @dataclass(frozen=True)
@@ -109,49 +122,35 @@ def list_model_ids(provider_id: str, config: Mapping[str, str]) -> list[str]:
         BuiltinDiscoveryConfigError: 凭证缺少获取模型需要的字段。
         ValueError: ``provider_id`` 没有模型列表接口。
     """
-    match provider_id:
-        case "gemini-aistudio":
-            return _list_google_aistudio(config)
-        case "gemini-vertex":
-            return _list_google_vertex(config)
-        case "openai" | "grok" | "dashscope" | "minimax" | "agnes":
-            return _list_openai(config["api_key"], _openai_base_url(provider_id, config.get("base_url")))
-        case _:
-            raise ValueError(f"provider {provider_id!r} has no model list API")
+    try:
+        match provider_id:
+            case "gemini-aistudio":
+                return _list_google_aistudio(config)
+            case "gemini-vertex":
+                return _list_google_vertex(config)
+            case "openai" | "grok" | "dashscope" | "minimax" | "agnes":
+                return _list_openai(
+                    config.get("api_key"), resolve_builtin_openai_base_url(provider_id, config.get("base_url"))
+                )
+            case _:
+                raise ValueError(f"provider {provider_id!r} has no model list API")
+    except ProbeConfigError as exc:
+        if isinstance(exc, BuiltinDiscoveryConfigError):
+            raise
+        raise BuiltinDiscoveryConfigError(exc.code, error_code=exc.error_code, **exc.params) from exc
 
 
-def _openai_base_url(provider_id: str, configured: str | None) -> str:
-    """列表接口的地址；每家都返回显式地址。传 ``None`` 时 OpenAI SDK 改读 ``OPENAI_BASE_URL`` 环境变量，会把密钥发到那里。"""
-    match provider_id:
-        case "grok":
-            return XAI_OPENAI_BASE_URL
-        case "dashscope":
-            from lib.backends.dashscope_shared import dashscope_text_base_url
-
-            return dashscope_text_base_url(configured)
-        case "minimax":
-            from lib.backends.minimax_shared import minimax_text_base_url
-
-            return minimax_text_base_url(configured)
-        case "agnes":
-            from lib.backends.agnes_shared import agnes_base_url
-
-            return agnes_base_url(configured)
-        case _:
-            from lib.config.url_utils import OFFICIAL_OPENAI_BASE_URL
-
-            return (configured or "").strip() or OFFICIAL_OPENAI_BASE_URL
+_LIST_TIMEOUT_SECONDS = DEFAULT_DISCOVERY_TIMEOUT_SECONDS
 
 
-_LIST_TIMEOUT_SECONDS = 30
-#: 同一超时按 genai SDK ``HttpOptions.timeout`` 的单位（毫秒）；不设 ``retry_options`` 时它不重试。
-_GENAI_LIST_TIMEOUT_MS = _LIST_TIMEOUT_SECONDS * 1000
-
-
-def _list_openai(api_key: str, base_url: str) -> list[str]:
-    from openai import OpenAI
-
-    with OpenAI(api_key=api_key, base_url=base_url, timeout=_LIST_TIMEOUT_SECONDS, max_retries=0) as client:
+def _list_openai(api_key: str | None, base_url: str) -> list[str]:
+    with open_openai_probe_client(
+        api_key=api_key,
+        base_url=base_url,
+        timeout=_LIST_TIMEOUT_SECONDS,
+        normalize_v1=False,
+        require_api_key=True,
+    ) as client:
         return [m.id for m in client.models.list() if m.id]
 
 
@@ -161,36 +160,18 @@ def _short_name(name: str | None) -> str:
 
 
 def _list_google_aistudio(config: Mapping[str, str]) -> list[str]:
-    from google import genai
-
-    from lib.config.url_utils import ensure_google_base_url
-
-    http_options: genai.types.HttpOptionsDict = {"timeout": _GENAI_LIST_TIMEOUT_MS}
-    if base_url := config.get("base_url"):
-        http_options["base_url"] = ensure_google_base_url(base_url)
-    client = genai.Client(api_key=config["api_key"], http_options=http_options)
-    return [name for m in client.models.list() if (name := _short_name(m.name))]
+    with open_google_aistudio_probe_client(
+        api_key=config.get("api_key"),
+        base_url=config.get("base_url"),
+        timeout=_LIST_TIMEOUT_SECONDS,
+    ) as client:
+        return [name for m in client.models.list() if (name := _short_name(m.name))]
 
 
 def _list_google_vertex(config: Mapping[str, str]) -> list[str]:
-    from google import genai
-    from google.oauth2 import service_account
-
-    from lib.backends.gemini_shared import VERTEX_SCOPES
-
-    credentials_path = config.get("credentials_path", "")
-    if not credentials_path or not Path(credentials_path).is_file():
-        raise BuiltinDiscoveryConfigError("file_not_found", path=credentials_path)
-    with open(credentials_path, encoding="utf-8") as f:
-        project_id = json.load(f).get("project_id")
-    if not project_id:
-        raise BuiltinDiscoveryConfigError("vertex_json_missing_project_id")
-    credentials = service_account.Credentials.from_service_account_file(credentials_path, scopes=VERTEX_SCOPES)
-    client = genai.Client(
-        vertexai=True,
-        project=project_id,
+    with open_google_vertex_probe_client(
+        credentials_path=config.get("credentials_path"),
         location="global",
-        credentials=credentials,
-        http_options={"timeout": _GENAI_LIST_TIMEOUT_MS},
-    )
-    return [name for m in client.models.list() if (name := _short_name(m.name))]
+        timeout=_LIST_TIMEOUT_SECONDS,
+    ) as client:
+        return [name for m in client.models.list() if (name := _short_name(m.name))]

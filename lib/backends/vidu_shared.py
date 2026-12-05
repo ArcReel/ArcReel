@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 
 import httpx
@@ -24,6 +25,7 @@ from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.data_uri import image_to_data_uri as _image_to_data_uri
 from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.transport_layer import TransportLayer
+from lib.infra.logging_utils import redact_diagnostic_text
 from lib.infra.retry import BASE_RETRYABLE_ERRORS
 
 logger = logging.getLogger(__name__)
@@ -139,7 +141,15 @@ def extract_vidu_url(payload: dict) -> str:
     return url
 
 
-def test_vidu_connection(config: dict[str, str]) -> None:
+class ViduProbeStatusError(RuntimeError):
+    """Vidu 连通性探针收到非预期 HTTP 状态码；保留 ``status_code`` 供统一诊断层分类。"""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def probe_vidu_connection(config: Mapping[str, str], *, timeout_seconds: float = 10.0) -> None:
     """通过查询不存在的 task id 验证 Vidu API Key。
 
     Vidu 无 list-models 端点，借助 ``GET /tasks/<bogus>/creations`` 校验认证。
@@ -149,13 +159,21 @@ def test_vidu_connection(config: dict[str, str]) -> None:
     采用白名单：凭证有效时返回 404（task 不存在）；401/403 视为凭证无效；
     其他状态码（含 5xx）一律视为不可判定，抛错避免误判成功。
     """
+    from lib.backends.probe_clients import validate_probe_base_url
+
     api_key = resolve_vidu_api_key(config.get("api_key"))
-    base_url = (config.get("base_url") or VIDU_BASE_URL).rstrip("/")
+    base_url = validate_probe_base_url((config.get("base_url") or VIDU_BASE_URL).strip()).rstrip("/")
     headers = {"Authorization": f"Token {api_key}"}
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=timeout_seconds) as client:
         resp = client.get(f"{base_url}/tasks/0/creations", headers=headers)
     if resp.status_code == 404:
         return
     if resp.status_code in (401, 403):
-        raise RuntimeError(f"HTTP {resp.status_code}: 凭证无效")
-    raise RuntimeError(f"HTTP {resp.status_code}: 连接测试无法判定（{resp.text[:200]}）")
+        raise ViduProbeStatusError(resp.status_code, f"HTTP {resp.status_code}: 凭证无效")
+    body_preview = redact_diagnostic_text(resp.text[:200])
+    raise ViduProbeStatusError(resp.status_code, f"HTTP {resp.status_code}: 连接测试无法判定（{body_preview}）")
+
+
+def test_vidu_connection(config: Mapping[str, str]) -> None:
+    """兼容旧调用入口，委托给 :func:`probe_vidu_connection`。"""
+    probe_vidu_connection(config)

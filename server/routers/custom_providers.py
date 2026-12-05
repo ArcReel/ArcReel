@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass
@@ -21,8 +20,7 @@ from arcreel_market_core.endpoint_definition import COMFYUI_KIND
 from arcreel_market_core.video_backend_contract import (
     VideoAudioMode,
 )
-from lib.backends.artifact_download_guard import artifact_http_client
-from lib.backends.http_status_errors import raise_for_status_redacted
+from lib.backends.connectivity import run_custom_connectivity_check
 from lib.backends.image_backends.base import ImageCapability
 from lib.backends.image_capabilities import custom_image_quality_options
 from lib.backends.video_capabilities import projected_video_capabilities
@@ -75,6 +73,7 @@ from lib.infra.api_errors import BadRequestError
 from lib.infra.async_thread import run_sync_transaction
 from lib.speech.narration_config import TTS_BACKEND_FIELD, TTS_GROUP_FIELDS
 from server.i18n import Translator
+from server.routers._connectivity import ConnectivityCheckResponse, connectivity_response_from_result
 
 
 def _validate_endpoint(value: str) -> str:
@@ -112,10 +111,6 @@ def _narrow_to_allowlist(overrides: dict[str, object]) -> dict[str, object]:
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/custom-providers", tags=["Custom Providers"])
-
-_CONNECTIVITY_CHECK_TIMEOUT = 15
-
-_COMFYUI_SYSTEM_STATS_PATH = "/system_stats"
 
 _BACKEND_SETTING_KEYS = (
     "default_video_backend",
@@ -301,12 +296,6 @@ class ProviderResponse(BaseModel):
     image_max_workers: int | None = None
     video_max_workers: int | None = None
     audio_max_workers: int | None = None
-
-
-class ConnectivityCheckResponse(BaseModel):
-    success: bool
-    message: str
-    model_count: int = 0
 
 
 class DiscoverResponse(BaseModel):
@@ -1543,25 +1532,29 @@ async def discover_custom_provider_models(
     return await _run_discover(provider.discovery_format, provider.base_url, provider.api_key, _t)
 
 
-@router.post("/test")
+@router.post("/test", response_model=ConnectivityCheckResponse)
 async def check_connectivity(
     body: ConnectivityCheckRequest,
     _t: Translator,
-):
+) -> ConnectivityCheckResponse:
     """连通性检查：验证 discovery_format + base_url + api_key 是否可达。免费探针，不证明任何模型可生成。"""
-    return await _run_connectivity_check(body.discovery_format, body.base_url, body.api_key, _t)
+    return connectivity_response_from_result(
+        await run_custom_connectivity_check(body.discovery_format, body.base_url, body.api_key, _t)
+    )
 
 
-@router.post("/{provider_id}/test")
+@router.post("/{provider_id}/test", response_model=ConnectivityCheckResponse)
 async def check_connectivity_by_id(
     provider_id: int, _t: Translator, session: AsyncSession = Depends(get_async_session)
-):
+) -> ConnectivityCheckResponse:
     """用已存储凭证对指定供应商做连通性检查。"""
     repo = CustomProviderRepository(session)
     provider = await repo.get_provider(provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))
-    return await _run_connectivity_check(provider.discovery_format, provider.base_url, provider.api_key, _t)
+    return connectivity_response_from_result(
+        await run_custom_connectivity_check(provider.discovery_format, provider.base_url, provider.api_key, _t)
+    )
 
 
 def _credential_discovery_base(cred: Any) -> str | None:
@@ -1611,135 +1604,3 @@ async def _run_discover(
             err_msg = err_msg[:200] + "..."
         logger.warning("模型发现失败: %s", err_msg)
         raise HTTPException(status_code=502, detail=_t("discovery_failed", err_msg=err_msg)) from exc
-
-
-async def _run_connectivity_check(
-    discovery_format: str,
-    base_url: str,
-    api_key: str,
-    _t: Callable[..., str],
-    *,
-    openai_probe: Callable[[str, str, Callable[..., str]], ConnectivityCheckResponse] | None = None,
-    google_probe: Callable[[str, str, Callable[..., str]], ConnectivityCheckResponse] | None = None,
-) -> ConnectivityCheckResponse:
-    """共用的连通性检查逻辑：明文凭证与已存储凭证两条入口共用。"""
-    try:
-        if discovery_format == "openai":
-            result = await asyncio.wait_for(
-                asyncio.to_thread(openai_probe or _check_openai, base_url, api_key, _t),
-                timeout=_CONNECTIVITY_CHECK_TIMEOUT,
-            )
-        elif discovery_format == "google":
-            result = await asyncio.wait_for(
-                asyncio.to_thread(google_probe or _check_google, base_url, api_key, _t),
-                timeout=_CONNECTIVITY_CHECK_TIMEOUT,
-            )
-        elif is_comfyui_protocol(discovery_format):
-            result = await asyncio.wait_for(
-                _check_comfyui(base_url, api_key, _t),
-                timeout=_CONNECTIVITY_CHECK_TIMEOUT,
-            )
-        else:
-            return ConnectivityCheckResponse(
-                success=False,
-                message=_t("connectivity_check_unsupported_format", discovery_format=discovery_format),
-            )
-        return result
-    except TimeoutError:
-        return ConnectivityCheckResponse(
-            success=False,
-            message=_t("connectivity_check_timeout"),
-        )
-    except Exception as exc:
-        err_msg = str(exc)
-        if len(err_msg) > 200:
-            err_msg = err_msg[:200] + "..."
-        logger.warning("连通性检查失败 [%s]: %s", discovery_format, err_msg)
-        return ConnectivityCheckResponse(
-            success=False,
-            message=_t("connectivity_check_failed", err_msg=err_msg),
-        )
-
-
-def _check_openai(
-    base_url: str,
-    api_key: str,
-    _t: Callable[..., str],
-    *,
-    client_factory: Callable[..., Any] | None = None,
-) -> ConnectivityCheckResponse:
-    """通过 models.list() 验证 OpenAI 兼容 API。"""
-    from openai import OpenAI
-
-    from lib.config.url_utils import ensure_openai_base_url
-
-    client = (client_factory or OpenAI)(api_key=api_key, base_url=ensure_openai_base_url(base_url))
-    models = client.models.list()
-    count = sum(1 for _ in models)
-    return ConnectivityCheckResponse(
-        success=True,
-        message=_t("connectivity_check_ok"),
-        model_count=count,
-    )
-
-
-def _check_google(
-    base_url: str,
-    api_key: str,
-    _t: Callable[..., str],
-    *,
-    client_factory: Callable[..., Any] | None = None,
-) -> ConnectivityCheckResponse:
-    """通过 models.list() 验证 Google genai API。"""
-    from google import genai
-
-    from lib.config.url_utils import ensure_google_base_url
-
-    effective_url = ensure_google_base_url(base_url)
-    http_options: genai.types.HttpOptionsDict | None = {"base_url": effective_url} if effective_url else None
-    client = (client_factory or genai.Client)(api_key=api_key, http_options=http_options)
-    pager = client.models.list()
-    count = sum(1 for _ in pager)
-    return ConnectivityCheckResponse(
-        success=True,
-        message=_t("connectivity_check_ok"),
-        model_count=count,
-    )
-
-
-def _comfyui_probe_headers(api_key: str) -> dict[str, str]:
-    """ComfyUI 探针的请求头：``api_key`` 作 Bearer 裸打，留空则完全不带凭证。
-
-    端点定义里的 ``auth`` 节在此不渲染（``docs/adr/0081``）：那是端点级的凭据模板，供应商级
-    探针拿不到，也不该替某一个端点猜。用自定义请求头做反向代理鉴权的部署因此可能探不通，
-    前端为此标注「以测试连接为准」。
-    """
-    return {"Authorization": f"Bearer {api_key}"} if api_key else {}
-
-
-async def _check_comfyui(
-    base_url: str,
-    api_key: str,
-    _t: Callable[..., str],
-) -> ConnectivityCheckResponse:
-    """通过 ``GET {base_url}/system_stats`` 验证 ComfyUI 可达，并回显 ``comfyui_version``。
-
-    ``model_count`` 不填：ComfyUI 没有可枚举的模型列表，填 0 会被读成「一个模型都没有」。
-
-    出站目的地经 ``artifact_http_client`` 校验，与该协议的提交 / 轮询 / 产物下载同一道闸：
-    链路本地与云元数据地址一律拒绝，环回与私网放行（自建 ComfyUI 合法地跑在其中）。被拒按
-    ``_run_connectivity_check`` 的失败出口回显，与上游不可达同一形态。
-    """
-    url = base_url.strip().rstrip("/") + _COMFYUI_SYSTEM_STATS_PATH
-    async with artifact_http_client(timeout=_CONNECTIVITY_CHECK_TIMEOUT) as client:
-        resp = await client.get(url, headers=_comfyui_probe_headers(api_key))
-    raise_for_status_redacted(resp)
-    payload = resp.json()
-    system = payload.get("system") if isinstance(payload, dict) else None
-    version = system.get("comfyui_version") if isinstance(system, dict) else None
-    message = (
-        _t("connectivity_check_comfyui_ok", version=str(version))
-        if version
-        else _t("connectivity_check_comfyui_ok_unknown_version")
-    )
-    return ConnectivityCheckResponse(success=True, message=message)

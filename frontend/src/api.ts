@@ -3144,10 +3144,15 @@ class API {
     return this.request(`/providers/${encodeURIComponent(id)}/model-references?${params}`, { signal: options.signal });
   }
 
-  static async checkProviderConnectivity(id: string, credentialId?: number): Promise<ConnectivityCheckResult> {
+  static async checkProviderConnectivity(
+    id: string,
+    credentialId?: number,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ConnectivityCheckResult> {
     const params = credentialId != null ? `?credential_id=${credentialId}` : "";
     return this.request(`/providers/${encodeURIComponent(id)}/test${params}`, {
       method: "POST",
+      signal: options.signal,
     });
   }
 
@@ -3521,12 +3526,25 @@ class API {
     });
   }
 
-  static async checkCustomConnectivity(data: { discovery_format: string; base_url: string; api_key: string }): Promise<{ success: boolean; message: string }> {
-    return this.request("/custom-providers/test", { method: "POST", body: JSON.stringify(data) });
+  static async checkCustomConnectivity(
+    data: { discovery_format: string; base_url: string; api_key: string },
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ConnectivityCheckResult> {
+    return this.request("/custom-providers/test", {
+      method: "POST",
+      body: JSON.stringify(data),
+      signal: options.signal,
+    });
   }
 
-  static async checkCustomConnectivityById(id: number): Promise<{ success: boolean; message: string }> {
-    return this.request(`/custom-providers/${id}/test`, { method: "POST" });
+  static async checkCustomConnectivityById(
+    id: number,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ConnectivityCheckResult> {
+    return this.request(`/custom-providers/${id}/test`, {
+      method: "POST",
+      signal: options.signal,
+    });
   }
 
   static async discoverAnthropicModels(

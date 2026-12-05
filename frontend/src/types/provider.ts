@@ -59,9 +59,29 @@ export interface ProviderConfigDetail {
   secret_field_groups: string[][];
 }
 
+export type ConnectivityOperation =
+  | "list_models"
+  | "list_tasks"
+  | "query_task"
+  | "account_costs"
+  | "system_stats";
+
+export type ConnectivityErrorCode =
+  | "auth_failed"
+  | "permission_denied"
+  | "rate_limited"
+  | "invalid_config"
+  | "invalid_endpoint"
+  | "network_error"
+  | "timeout"
+  | "unsupported"
+  | "unknown";
+
 export interface ConnectivityCheckResult {
   success: boolean;
-  available_models: string[];
+  operation: ConnectivityOperation | null;
+  latency_ms: number | null;
+  error_code: ConnectivityErrorCode | null;
   message: string;
 }
 
