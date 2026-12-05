@@ -23,6 +23,7 @@ from lib.backends.ark_shared import ark_base_url, create_ark_client
 from lib.backends.dashscope_shared import dashscope_text_base_url
 from lib.backends.gemini_shared import VERTEX_SCOPES
 from lib.backends.minimax_shared import minimax_text_base_url
+from lib.backends.openai_shared import enforce_openai_auth_header
 from lib.config.url_utils import (
     OFFICIAL_OPENAI_BASE_URL,
     ensure_google_base_url,
@@ -144,13 +145,14 @@ def open_openai_probe_client(
     effective_key = key or "no-key"
 
     def _enforce_auth_header(request: httpx.Request) -> None:
-        if key:
-            request.headers["Authorization"] = f"Bearer {key}"
-        else:
-            request.headers.pop("authorization", None)
+        enforce_openai_auth_header(request, cleaned_key=key)
 
     with (
-        httpx.Client(timeout=timeout, event_hooks={"request": [_enforce_auth_header]}) as http_client,
+        httpx.Client(
+            timeout=timeout,
+            follow_redirects=True,
+            event_hooks={"request": [_enforce_auth_header]},
+        ) as http_client,
         OpenAI(
             api_key=effective_key,
             base_url=effective_base,

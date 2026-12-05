@@ -134,43 +134,97 @@ export function useModelConnectionTests(
   const modelGenRef = useRef<Record<string, number>>({});
   const mountedProviderRef = useRef<string | null>(providerId);
   const abortRef = useRef<AbortController | null>(null);
-  const activeTrialRunRef = useRef<{ runId: string; modelId: string } | null>(null);
+  const activeTrialRunRef = useRef<{ runId: string; modelId: string; modelGen: number } | null>(null);
   const pendingCancelRunIdsRef = useRef<Set<string>>(new Set());
-  const inFlightCancelsRef = useRef<Map<string, Promise<string | null>>>(new Map());
+  const inFlightCancelsRef = useRef<
+    Map<string, Promise<{ state: "released" } | { state: "settling" | "failed"; error: string }>>
+  >(new Map());
   const activeBatchIdsRef = useRef<readonly string[]>([]);
 
-  const requestCancelTrialRun = useCallback((runId: string): Promise<string | null> => {
-    pendingCancelRunIdsRef.current.add(runId);
-    const existing = inFlightCancelsRef.current.get(runId);
-    if (existing) return existing;
-    const promise = API.cancelTrialRun(runId)
-      .then(() => {
-        pendingCancelRunIdsRef.current.delete(runId);
-        return null;
-      })
-      .catch((err: unknown) => {
-        if (err instanceof ApiRequestError && err.status === 404) {
+  const requestCancelTrialRun = useCallback(
+    (runId: string): Promise<{ state: "released" } | { state: "settling" | "failed"; error: string }> => {
+      pendingCancelRunIdsRef.current.add(runId);
+      const existing = inFlightCancelsRef.current.get(runId);
+      if (existing) return existing;
+      const promise = API.cancelTrialRun(runId)
+        .then((): { state: "released" } => {
           pendingCancelRunIdsRef.current.delete(runId);
-          return null;
-        }
-        return errMsg(err);
-      })
-      .finally(() => {
-        inFlightCancelsRef.current.delete(runId);
-      });
-    inFlightCancelsRef.current.set(runId, promise);
-    return promise;
-  }, []);
+          return { state: "released" };
+        })
+        .catch(async (err: unknown): Promise<{ state: "released" } | { state: "settling" | "failed"; error: string }> => {
+          if (err instanceof ApiRequestError && err.status === 404) {
+            try {
+              const info = await API.getTrialRun(runId);
+              if (info.status === "succeeded" || info.status === "failed") {
+                pendingCancelRunIdsRef.current.delete(runId);
+                return { state: "released" };
+              }
+              return { state: "settling", error: errMsg(err) };
+            } catch (probeErr: unknown) {
+              if (probeErr instanceof ApiRequestError && probeErr.status === 404) {
+                pendingCancelRunIdsRef.current.delete(runId);
+                return { state: "released" };
+              }
+              return { state: "failed", error: errMsg(probeErr) };
+            }
+          }
+          return { state: "failed", error: errMsg(err) };
+        })
+        .finally(() => {
+          inFlightCancelsRef.current.delete(runId);
+        });
+      inFlightCancelsRef.current.set(runId, promise);
+      return promise;
+    },
+    [],
+  );
 
-  const flushPendingCancellations = useCallback(async (): Promise<string | null> => {
-    const ids = [...pendingCancelRunIdsRef.current];
-    if (ids.length === 0) return null;
-    const errors = await Promise.all(ids.map((id) => requestCancelTrialRun(id)));
-    return errors.find((msg): msg is string => msg !== null) ?? null;
-  }, [requestCancelTrialRun]);
+  const waitForSettlingRunRelease = useCallback(
+    async (runId: string, signal: AbortSignal): Promise<string | null> => {
+      while (!signal.aborted) {
+        const waited = await abortableDelay(pollIntervalMs, signal);
+        if (!waited || signal.aborted) return null;
+        try {
+          const info = await API.getTrialRun(runId, { signal });
+          if (info.status === "succeeded" || info.status === "failed") {
+            pendingCancelRunIdsRef.current.delete(runId);
+            return null;
+          }
+        } catch (err: unknown) {
+          if (isAbortError(err)) return null;
+          if (err instanceof ApiRequestError && err.status === 404) {
+            pendingCancelRunIdsRef.current.delete(runId);
+            return null;
+          }
+          return errMsg(err);
+        }
+      }
+      return null;
+    },
+    [pollIntervalMs],
+  );
+
+  const flushPendingCancellations = useCallback(
+    async (signal?: AbortSignal): Promise<string | null> => {
+      const ids = [...pendingCancelRunIdsRef.current];
+      if (ids.length === 0) return null;
+      const errors = await Promise.all(
+        ids.map(async (id) => {
+          const outcome = await requestCancelTrialRun(id);
+          if (outcome.state === "released") return null;
+          if (outcome.state === "settling" && signal && !signal.aborted) {
+            return waitForSettlingRunRelease(id, signal);
+          }
+          return outcome.error;
+        }),
+      );
+      return errors.find((msg): msg is string => msg !== null) ?? null;
+    },
+    [requestCancelTrialRun, waitForSettlingRunRelease],
+  );
 
   const cancelActiveTrialRun = useCallback((): {
-    active: { runId: string; modelId: string } | null;
+    active: { runId: string; modelId: string; modelGen: number } | null;
     promise: Promise<string | null>;
   } => {
     const active = activeTrialRunRef.current;
@@ -210,7 +264,14 @@ export function useModelConnectionTests(
     }
     if (active) {
       void cancelPromise.then((cancelError) => {
-        if (!cancelError || sessionGenRef.current !== stopGen || mountedProviderRef.current !== providerId) return;
+        if (
+          !cancelError ||
+          sessionGenRef.current !== stopGen ||
+          mountedProviderRef.current !== providerId ||
+          (modelGenRef.current[active.modelId] ?? 0) !== active.modelGen
+        ) {
+          return;
+        }
         setRowStates((prev) => ({
           ...prev,
           [active.modelId]: {
@@ -346,7 +407,7 @@ export function useModelConnectionTests(
         const startedAt = Date.now();
         let trialRunId: string | null = null;
         try {
-          const pendingCancelError = await flushPendingCancellations();
+          const pendingCancelError = await flushPendingCancellations(signal);
           if (!isActive()) return;
           if (pendingCancelError) {
             updateRow(
@@ -366,9 +427,9 @@ export function useModelConnectionTests(
             {},
           );
           if (!isActive()) {
-            const lateCancelError = await requestCancelTrialRun(current.id);
+            const lateCancelOutcome = await requestCancelTrialRun(current.id);
             if (
-              lateCancelError &&
+              lateCancelOutcome.state !== "released" &&
               sessionGenRef.current === gen + 1 &&
               mountedProviderRef.current === providerId &&
               (modelGenRef.current[model.model_id] ?? 0) === startModelGen
@@ -379,7 +440,7 @@ export function useModelConnectionTests(
                   status: "failed",
                   latencyMs: null,
                   errorCode: "network_error",
-                  message: lateCancelError,
+                  message: lateCancelOutcome.error,
                   trialRunId: current.id,
                 },
               }));
@@ -387,7 +448,7 @@ export function useModelConnectionTests(
             return;
           }
           trialRunId = current.id;
-          activeTrialRunRef.current = { runId: current.id, modelId: model.model_id };
+          activeTrialRunRef.current = { runId: current.id, modelId: model.model_id, modelGen: startModelGen };
 
           while (current.status !== "succeeded" && current.status !== "failed") {
             const waited = await abortableDelay(pollIntervalMs, signal);

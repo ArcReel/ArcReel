@@ -497,7 +497,7 @@ function ModelSheetForm({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">{t("pm_sheet_test_heading")}</span>
               <div className="flex items-center gap-2">
-                {isThisTestRunning && (
+                {isAnyTestRunning && (!usesExternalRunner || onStopModelTest !== undefined) && (
                   <Button size="sm" variant="outline" onClick={handleStopClick}>
                     <Square aria-hidden data-icon="inline-start" />
                     {t("pm_test_stop")}

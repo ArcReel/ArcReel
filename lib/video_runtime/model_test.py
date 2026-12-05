@@ -600,6 +600,38 @@ def _sorted_resolutions(resolutions: object) -> list[str]:
     return sorted(candidates, key=short_edge)
 
 
+def _default_aspect_ratio(target: TrialRunTarget, fallback: str) -> str:
+    """派生一键测试默认比例：若 ComfyUI 端点绑定了 ``aspect_ratio`` 映射表，优先取所有目标共同支持的比例。"""
+    definition = target.definition
+    if not isinstance(definition, Mapping):
+        return fallback
+    bindings = definition.get("bindings")
+    if not isinstance(bindings, Mapping):
+        return fallback
+    raw_targets = bindings.get("aspect_ratio")
+    if not isinstance(raw_targets, list):
+        return fallback
+
+    common_order: list[str] | None = None
+    for entry in raw_targets:
+        if not isinstance(entry, Mapping):
+            continue
+        values = entry.get("values")
+        if not isinstance(values, Mapping):
+            continue
+        mapped = [k for k, v in values.items() if isinstance(k, str) and k.strip() and v is not None]
+        if common_order is None:
+            common_order = mapped
+        else:
+            allowed = set(mapped)
+            common_order = [k for k in common_order if k in allowed]
+    if not common_order:
+        return fallback
+    if fallback in common_order:
+        return fallback
+    return common_order[0]
+
+
 def build_default_trial_inputs(
     target: TrialRunTarget,
     assets: EndpointTestAssets,
@@ -627,7 +659,7 @@ def build_default_trial_inputs(
         params = EndpointTestParameters(
             model=target.model,
             prompt=DEFAULT_IMAGE_TEST_PROMPT,
-            aspect_ratio="1:1",
+            aspect_ratio=_default_aspect_ratio(target, "1:1"),
             resolution=resolution,
         )
         return params, next_assets
@@ -729,7 +761,7 @@ def build_default_trial_inputs(
         model=target.model,
         prompt=DEFAULT_VIDEO_TEST_PROMPT,
         duration_seconds=duration,
-        aspect_ratio="16:9",
+        aspect_ratio=_default_aspect_ratio(target, "16:9"),
         resolution=resolution,
         generate_audio=generate_audio,
     )

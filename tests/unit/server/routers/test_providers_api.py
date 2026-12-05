@@ -1242,7 +1242,7 @@ class TestTestProviderConnection:
     def test_grok_probe_ignores_stray_base_url_and_isolates_openai_custom_headers(self, monkeypatch):
         monkeypatch.setenv(
             "OPENAI_CUSTOM_HEADERS",
-            '{"Authorization": "Bearer sk-host-override", "authorization": "Bearer sk-host-lower"}',
+            "Authorization: Bearer sk-host-override\nauthorization: Bearer sk-host-lower",
         )
         cred = ProviderCredential(
             id=1,
@@ -1274,7 +1274,7 @@ class TestTestProviderConnection:
             api_key="vidu-live-secret-token",
             is_active=True,
         )
-        padding = "x" * 175
+        padding = "x" * 165
         leaking_json = f'{{"pad":"{padding}","api_key":"vidu-very-long-secret-value-crossing-boundary"}}'
         app, _ = _make_session_app()
         with (
@@ -1288,4 +1288,4 @@ class TestTestProviderConnection:
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is False
-        assert "vidu-very-long-secret-value" not in body["message"]
+        assert "vidu-very" not in body["message"]

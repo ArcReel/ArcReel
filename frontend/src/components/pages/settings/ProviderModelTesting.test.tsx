@@ -383,6 +383,38 @@ describe("Unified model connection testing", () => {
     expect(result.current.rowStates.second.status).toBe("succeeded");
   });
 
+  it("confirms slot release after a 404 cancel on a settling run before creating the next media run", async () => {
+    const first = trialRun({ id: "run-settling", status: "running", model: "first" });
+    const firstDone = trialRun({ id: "run-settling", status: "succeeded", model: "first" });
+    const second = trialRun({ id: "run-next", status: "succeeded", model: "second" });
+    const settledDeferred = deferred<TrialRunInfo>();
+    const create = vi.spyOn(API, "createTrialRun").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    const getTrial = vi
+      .spyOn(API, "getTrialRun")
+      .mockRejectedValueOnce(new Error("transient poll error"))
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(first)
+      .mockReturnValueOnce(settledDeferred.promise);
+    vi.spyOn(API, "cancelTrialRun").mockRejectedValue(new ApiRequestError("not found", undefined, 404));
+
+    const { result } = renderHook(() => useModelConnectionTests("acme", { pollIntervalMs: 0 }));
+    let runPromise: Promise<void> | undefined;
+    act(() => {
+      runPromise = result.current.runModels(
+        ["first", "second"].map((model_id) => item({ model_id, media_type: "image" })),
+      );
+    });
+    await waitFor(() => expect(getTrial).toHaveBeenCalledTimes(4));
+    expect(create).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      settledDeferred.resolve(firstDone);
+      await runPromise;
+    });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(result.current.rowStates.second.status).toBe("succeeded");
+  });
+
   it("shows a discontinued media model as unsupported", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "listProviderModels").mockResolvedValue({
@@ -518,10 +550,45 @@ describe("Unified model connection testing", () => {
     await user.click(within(sheet).getByRole("button", { name: /^保存$/ }));
 
     await screen.findByText(/reload failed/);
-    const stopBtn = screen.getByRole("button", { name: "停止" });
-    expect(stopBtn).toBeInTheDocument();
-    await user.click(stopBtn);
+    const sheetStopBtn = within(sheet).getByRole("button", { name: "停止" });
+    expect(sheetStopBtn).toBeInTheDocument();
+    await user.click(sheetStopBtn);
     await waitFor(() => expect(cancel).toHaveBeenCalledWith("run-keep"));
+  });
+
+  it("drops stale stop-cancel errors if the model is saved before cancellation settles", async () => {
+    const user = userEvent.setup();
+    const model = item({ model_id: "img-stale-cancel", display_name: "Img Stale", media_type: "image", official: false });
+    const cancelDeferred = deferred<void>();
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [model], discoverable: false });
+    vi.spyOn(API, "getProviderModel").mockResolvedValue(detailOf(model));
+    vi.spyOn(API, "updateProviderModel").mockResolvedValue(detailOf(model));
+    vi.spyOn(API, "createTrialRun").mockResolvedValue(
+      trialRun({ id: "run-stale-cancel", status: "running", model: "img-stale-cancel" }),
+    );
+    vi.spyOn(API, "getTrialRun").mockImplementation(() => new Promise(() => undefined));
+    vi.spyOn(API, "cancelTrialRun").mockReturnValue(cancelDeferred.promise);
+
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    const row = (await screen.findByText("Img Stale")).closest("li")!;
+    await user.click(within(row).getByRole("button", { name: "测试" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument());
+
+    await user.click(within(row).getByRole("button", { name: /Img Stale/ }));
+    const sheet = await screen.findByRole("dialog");
+    await user.click(within(sheet).getByRole("button", { name: "停止" }));
+
+    const input = within(sheet).getByRole("textbox", { name: "模型 ID" });
+    fireEvent.change(input, { target: { value: "img-stale-cancel-v2" } });
+    await user.click(within(sheet).getByRole("button", { name: /^保存$/ }));
+
+    await act(async () => {
+      cancelDeferred.reject(new Error("cancel network failure"));
+    });
+
+    expect(within(sheet).queryByText(/cancel network failure/)).not.toBeInTheDocument();
+    expect(within(sheet).queryByText("测试失败")).not.toBeInTheDocument();
   });
 
   it("renders localized summary and collapsible raw detail for failed media trial runs with known error codes", async () => {

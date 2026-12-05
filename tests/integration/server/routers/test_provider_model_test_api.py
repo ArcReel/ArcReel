@@ -783,6 +783,36 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
             build_default_trial_inputs(impossible_target, EndpointTestAssets())
         assert exc_info.value.diagnostic == {"error_code": "unsupported"}
 
+    def test_build_default_trial_inputs_picks_comfyui_mapped_aspect_ratio(self) -> None:
+        image_def = comfyui_endpoint_definition(media_type="image")
+        image_def["bindings"]["aspect_ratio"] = [
+            {"node": "1", "input": "ratio", "values": {"16:9": "landscape", "9:16": "portrait"}},
+            {"node": "2", "input": "ratio_aux", "values": {"9:16": "v", "4:3": "s"}},
+        ]
+        image_target = TrialRunTarget(
+            provider="custom-1",
+            model="comfy-img",
+            build_backend=AsyncMock(),
+            definition=image_def,
+            media_type="image",
+        )
+        image_params, _ = build_default_trial_inputs(image_target, EndpointTestAssets())
+        assert image_params.aspect_ratio == "9:16"
+
+        video_def = comfyui_endpoint_definition(media_type="video")
+        video_def["bindings"]["aspect_ratio"] = [
+            {"node": "1", "input": "ratio", "values": {"9:16": "vertical", "4:3": "classic"}},
+        ]
+        video_target = TrialRunTarget(
+            provider="custom-1",
+            model="comfy-vid",
+            build_backend=AsyncMock(),
+            definition=video_def,
+            media_type="video",
+        )
+        video_params, _ = build_default_trial_inputs(video_target, EndpointTestAssets())
+        assert video_params.aspect_ratio == "9:16"
+
     @pytest.fixture
     async def comfy_i2i_provider(self, model_test_session_factory):
         defn = comfyui_endpoint_definition(media_type="image")

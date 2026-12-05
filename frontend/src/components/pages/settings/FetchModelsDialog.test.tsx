@@ -299,4 +299,36 @@ describe("FetchModelsDialog", () => {
     expect(await screen.findByText("添加失败：模型「veo-3.1」添加失败")).toBeInTheDocument();
     expect(screen.getByText("veo-3.1-generate-preview")).toBeInTheDocument();
   });
+
+  it("clears filters switched while onAdd is in flight so failed rows are not hidden by a stale closure", async () => {
+    const user = userEvent.setup();
+    let resolveAdd!: (errors: (string | null)[]) => void;
+    const onAdd = vi.fn(
+      (_selections: FetchSelection[]) =>
+        new Promise<(string | null)[]>((resolve) => {
+          resolveAdd = resolve;
+        }),
+    );
+    render(
+      <FetchModelsDialog
+        open
+        onOpenChange={vi.fn()}
+        providerName="中转站"
+        load={async () => RESPONSE}
+        isAdded={() => false}
+        onAdd={onAdd}
+      />,
+    );
+
+    await screen.findByText("gpt-5.5");
+    await user.click(screen.getByRole("button", { name: "添加 3 个模型" }));
+    await user.click(screen.getByRole("button", { name: /文本/ }));
+    expect(screen.queryByText("veo-3.1-generate-preview")).not.toBeInTheDocument();
+
+    const [selections] = onAdd.mock.calls[0];
+    resolveAdd(selections.map((s) => (s.model.model_id === "veo-3.1-generate-preview" ? "视频添加失败" : null)));
+
+    expect(await screen.findByText("添加失败：视频添加失败")).toBeInTheDocument();
+    expect(screen.getByText("veo-3.1-generate-preview")).toBeInTheDocument();
+  });
 });
