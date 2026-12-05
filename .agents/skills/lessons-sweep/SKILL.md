@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # 教训巡检
 
-你是项目教训库的唯一写入者：核验并计数上次巡检以来的教训候选，按阈值晋升，清理过期条目与失效规则，产出一个巡检 PR。其他入口（`lessons` 自查、复盘、`retro` 等）只提交候选；它们直接改了教训库时，按候选核验并入。
+你是项目教训库的唯一写入者：核验并计数上次巡检以来的教训候选，按阈值晋升，清理过期条目与失效规则，产出一个巡检 PR。复盘、`lessons` 自查等其他入口只提交候选；它们直接改了教训库时，按候选核验并入。
 
 教训库的条目、计数、晋升与退出规则见 [rules.md](references/rules.md)，开工前通读。是否找用户、范围外的缺陷是否开 issue，按 `escalation` 判断。巡检通常无人值守：需要用户的事项开 `needs-triage` issue，其余部分照常推进。
 
@@ -15,8 +15,7 @@ disable-model-invocation: true
 1. `git fetch origin`。`git rev-parse --is-shallow-repository` 为 `true` 时 `git fetch --unshallow origin`，确认返回 `false` 后再继续：窗口收集和 `git log -S` 反查都依赖完整历史。
 2. 用 `gh pr list --state open --limit 1000 --json number,headRefName` 找 head 分支以 `lessons-sweep/` 开头的 open PR（默认只返回 30 条，含首次初始化的 `lessons-sweep/init`）。存在时接手它，本次只处理它，新窗口留给下一次巡检：窗口首尾相接，同一时间只有一份教训库改动。接手路径上的 `gh pr` 命令都显式传入它的 PR 号，在其 head 分支的工作树中改动。先读 PR 上的阻塞评论，用 `gh pr view <PR> --json isDraft,autoMergeRequest,mergeStateStatus,statusCheckRollup` 查看状态：
    - 已开启 auto-merge、没有冲突、required checks 没有失败：确认后结束。
-   - 阻塞原因与上次接手时相同：对应的 `needs-triage` issue 仍 open 时补一条评论后结束，还没有 issue 时新开一个；issue 已关闭时按其中的裁决处理，再进入下一项。
-   - 其余：rebase 到最新远端默认分支（如 `origin/main`），运行项目约定的 push 前完整检查，`--force-with-lease` push，更新 PR 正文；draft 时 `gh pr ready`，再执行第 6 步第 4 项（初始化 PR 直接开启 auto-merge）。
+   - 其余：rebase 到最新远端默认分支（如 `origin/main`），运行项目约定的 push 前完整检查，`--force-with-lease` push，更新 PR 正文；draft 时 `gh pr ready`，再执行第 6 步第 4 项（初始化 PR 直接开启 auto-merge）。若仍被同一未决事项阻塞，保留 draft PR 并说明原因后结束。
 3. 读项目的 `docs/agents/lessons-sweep.md`：教训库位置、晋升去向、巡检 PR 的合并方式。文件不存在时按 [setup.md](references/setup.md) 提交初始化 PR 后结束，下一次巡检再从该标记起步。
 4. 用 `git rev-parse <远端默认分支>` 记下窗口终点。从 `git show <窗口终点>:<教训库>` 顶部的 `<!-- reviewed-through: <SHA> <日期> -->` 取窗口起点，窗口为 `<SHA>..<窗口终点>`。从窗口终点创建 `lessons-sweep/<YYYY-MM-DD>` 分支与工作树，后续改动都在这里。
 
@@ -48,7 +47,7 @@ disable-model-invocation: true
 
 - **文字规则**：写进配置中规范对应的文件，体例与相邻规则一致；条目移到「已晋升」区。
 - **小而自洽的检查**（一条 lint 规则、一项约定检查、一个测试）：在本 PR 实现，确认它在当前代码上通过、对该教训的反例报错；条目移到「已晋升」区。
-- **其余去向**（skill、导航指针、架构文档、需要大面积改动的检查）：按 `escalation`「范围外的真缺陷」开 `ready-for-agent` issue，条目标注「已晋升，见 #<issue>」并移到「已晋升」区。去向是项目 `skills-lock.json` 中有上游来源的 skill 时，issue 写明改动应提交到上游仓库。
+- **其余去向**（skill、导航指针、架构文档、需要大面积改动的检查）：按 `escalation`「范围外的真缺陷」开 `ready-for-agent` issue，条目标注「已晋升，见 #<issue>」并移到「已晋升」区。去向的 skill 在项目中记录了上游来源（如 `skills-lock.json`）时，issue 写明改动应提交到上游仓库。
 - **符合 `escalation` 找用户判据的**：查重后开 `needs-triage` issue，写明选项与推荐；条目留在原组，注明 issue 号。
 
 ## 6. 产出 PR

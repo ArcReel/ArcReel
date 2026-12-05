@@ -1,3 +1,3 @@
 interface:
-  display_name: "Escalation"
+  display_name: "请示与分流"
   short_description: "判断自己定、开 issue 还是找用户"

@@ -4,7 +4,7 @@
 
 输入：PR、stage branch、stage worktree、本 stage issues、batch 交接记录目录、stage 交接记录绝对路径、轮次预算 `rounds`（可选，格式 `评估点/硬停`）。
 
-修复直接追加 commit（message 按项目的提交规范），跑项目约定的 push 前完整检查后 push；仅在 rebase 到远端默认分支时 `--force-with-lease`。检查卡住时上报 team-lead。
+修复直接追加 commit（message 按项目的提交规范），跑项目约定的 push 前完整检查后 push；仅在 rebase 到远端默认分支时 `--force-with-lease`。
 
 1. 确认 stage worktree、branch 与远端最新提交一致：首次启动时是 green HEAD，接力时是前任硬停汇报的 HEAD。通读本 stage 的 issue 与交接记录，以已有各段（含「集成审查」的「未修改项与依据」）为已裁决的起点；同一发现在当前 HEAD 上原依据仍成立时沿用回复结案。
 2. 按 `pr-ai-review-loop` 推进，委派方为 team-lead，轮次用输入的 `rounds`。
