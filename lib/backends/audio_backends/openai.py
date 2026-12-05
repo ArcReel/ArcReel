@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 from lib.backends.artifact_download_guard import AUDIO_ARTIFACT_MAX_BYTES, read_body_capped
@@ -107,11 +108,12 @@ class OpenAIAudioBackend:
             len(request.text),
         )
 
-        async def _call() -> bytes:
-            async with self._client.audio.speech.with_streaming_response.create(**kwargs) as response:
-                return await read_body_capped(response.http_response, max_bytes=AUDIO_ARTIFACT_MAX_BYTES)
-
-        content = await submit_sdk(_call, transport_errors=OPENAI_TRANSPORT_ERRORS)
+        async with AsyncExitStack() as stack:
+            response = await submit_sdk(
+                lambda: stack.enter_async_context(self._client.audio.speech.with_streaming_response.create(**kwargs)),
+                transport_errors=OPENAI_TRANSPORT_ERRORS,
+            )
+            content = await read_body_capped(response.http_response, max_bytes=AUDIO_ARTIFACT_MAX_BYTES)
         if not content:
             raise RuntimeError("OpenAI 兼容语音合成返回空响应体")
         return content

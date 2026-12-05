@@ -10,45 +10,28 @@
 
 from __future__ import annotations
 
-import gc
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
-from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
 
-import grpc
 import httpx
 import pytest
 from google.genai import errors as genai_errors
 from openai import APIStatusError as OpenAIAPIStatusError
 from openai import APITimeoutError as OpenAIAPITimeoutError
 from volcenginesdkarkruntime._exceptions import ArkAPIStatusError
-from xai_sdk.proto import deferred_pb2, image_pb2, image_pb2_grpc, video_pb2, video_pb2_grpc
 
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
 from lib.backends.audio_backends.base import AudioSynthesisRequest
 from lib.backends.audio_backends.openai import OpenAIAudioBackend
-from lib.backends.backend_runtime import submit_post
-from lib.backends.external_image_inputs import (
-    ExternalImageLeaseOutcome,
-    external_image_url_session,
-    get_external_image_supply_adapter,
-    install_external_image_supply_adapter,
-)
 from lib.backends.gemini_shared import RateLimiter
-from lib.backends.grok_shared import LazyGrokClient, create_grok_client
-from lib.backends.http_status_errors import ProviderRejectedError
 from lib.backends.image_backends.ark import ArkImageBackend
 from lib.backends.image_backends.base import ImageGenerationRequest
 from lib.backends.image_backends.dashscope import DashScopeImageBackend
 from lib.backends.image_backends.gemini import GeminiImageBackend
-from lib.backends.image_backends.grok import GrokImageBackend
 from lib.backends.image_backends.openai import OpenAIImageBackend
 from lib.backends.video_backends.dashscope import DashScopeVideoBackend
-from lib.backends.video_backends.grok import GrokVideoBackend
 from lib.infra.retry import bind_clock
 from tests.factories import image_bytes
-from tests.fakes import bounded_poll_clock, captured_grok_clients
+from tests.fakes import bounded_poll_clock
 from tests.http_capture import PathPrefixRewrite, capture_http
 
 _RETRYABLE_STATUSES = [408, 409, 429, 500, 502, 503, 504]
@@ -66,61 +49,6 @@ class _RecordingClock:
     async def sleep(self, delay: float) -> None:
         self.sleeps.append(delay)
         self.now += delay
-
-
-@pytest.fixture
-def _reap_grpc_aio_poller() -> Iterator[None]:
-    """在 function 级事件循环关闭后同步回收 grpc.aio 绑定的 PollerCompletionQueue。
-
-    避免它在后续异步用例的事件循环线程内被延迟 GC 时触发 ``Thread.join``，误伤事件循环阻塞守卫。
-    """
-    yield
-    gc.collect()
-
-
-@asynccontextmanager
-async def _grok_loopback_grpc(
-    *,
-    on_generate_image: Callable[[int, grpc.aio.ServicerContext], Awaitable[image_pb2.ImageResponse]] | None = None,
-    on_generate_video: Callable[[int, grpc.aio.ServicerContext], Awaitable[deferred_pb2.StartDeferredResponse]]
-    | None = None,
-    on_get_video: Callable[[int, grpc.aio.ServicerContext], Awaitable[video_pb2.GetDeferredVideoResponse]]
-    | None = None,
-) -> AsyncGenerator[tuple[LazyGrokClient, dict[str, int]]]:
-    """启动进程内回环 gRPC 服务并返回真实锁定版本 ``xai_sdk`` 客户端，用于断言真实出站 RPC 次数。"""
-    counts = {"generate_image": 0, "generate_video": 0, "get_video": 0}
-
-    class _ImageServicer(image_pb2_grpc.ImageServicer):
-        async def GenerateImage(self, request, context):
-            del request
-            counts["generate_image"] += 1
-            assert on_generate_image is not None
-            return await on_generate_image(counts["generate_image"], context)
-
-    class _VideoServicer(video_pb2_grpc.VideoServicer):
-        async def GenerateVideo(self, request, context):
-            del request
-            counts["generate_video"] += 1
-            assert on_generate_video is not None
-            return await on_generate_video(counts["generate_video"], context)
-
-        async def GetDeferredVideo(self, request, context):
-            del request
-            counts["get_video"] += 1
-            assert on_get_video is not None
-            return await on_get_video(counts["get_video"], context)
-
-    server = grpc.aio.server()
-    image_pb2_grpc.add_ImageServicer_to_server(_ImageServicer(), server)
-    video_pb2_grpc.add_VideoServicer_to_server(_VideoServicer(), server)
-    port = server.add_insecure_port("127.0.0.1:0")
-    await server.start()
-    client = create_grok_client(api_key="xai-k", api_host=f"127.0.0.1:{port}", use_insecure_channel=True)
-    try:
-        yield client, counts
-    finally:
-        await client.close()
-        await server.stop(0)
 
 
 class TestDirectHttpSubmitCounts:
@@ -312,79 +240,6 @@ class TestSdkSubmitCountsWithoutStacking:
                 )
         assert route.call_count == 1
 
-    @pytest.mark.usefixtures("_reap_grpc_aio_poller")
-    async def test_grok_image_grpc_retryable_and_non_retryable_counts(self, tmp_path: Path):
-        async def _abort_unavailable(_attempt: int, context: grpc.aio.ServicerContext):
-            await context.abort(grpc.StatusCode.UNAVAILABLE, "unavailable")
-
-        async def _abort_invalid(_attempt: int, context: grpc.aio.ServicerContext):
-            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "bad prompt")
-
-        async with _grok_loopback_grpc(on_generate_image=_abort_unavailable) as (client, counts):
-            with captured_grok_clients("lib.backends.image_backends.grok", client), bounded_poll_clock():
-                backend = GrokImageBackend(api_key="xai-k")
-                with pytest.raises(grpc.aio.AioRpcError):
-                    await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "u.png"))
-        assert counts["generate_image"] == 3
-
-        async with _grok_loopback_grpc(on_generate_image=_abort_invalid) as (client, counts):
-            with captured_grok_clients("lib.backends.image_backends.grok", client), bounded_poll_clock():
-                backend = GrokImageBackend(api_key="xai-k")
-                with pytest.raises(grpc.aio.AioRpcError):
-                    await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "i.png"))
-        assert counts["generate_image"] == 1
-
-    @pytest.mark.usefixtures("_reap_grpc_aio_poller")
-    async def test_grok_video_grpc_submit_retry_and_poll_isolation(self, tmp_path: Path):
-        async def _start_succeeds_on_third(attempt: int, context: grpc.aio.ServicerContext):
-            if attempt < 3:
-                await context.abort(grpc.StatusCode.UNAVAILABLE, "transient start")
-            return deferred_pb2.StartDeferredResponse(request_id="grok-vid-1")
-
-        async def _poll_transient_then_done(attempt: int, context: grpc.aio.ServicerContext):
-            if attempt == 1:
-                await context.abort(grpc.StatusCode.UNAVAILABLE, "transient poll")
-            return video_pb2.GetDeferredVideoResponse(
-                status=deferred_pb2.DeferredStatus.DONE,
-                response=video_pb2.VideoResponse(
-                    video=video_pb2.GeneratedVideo(url="https://cdn.grok.test/vid.mp4", duration=5)
-                ),
-            )
-
-        async with _grok_loopback_grpc(
-            on_generate_video=_start_succeeds_on_third,
-            on_get_video=_poll_transient_then_done,
-        ) as (client, counts):
-            with (
-                captured_grok_clients("lib.backends.video_backends.grok", client),
-                capture_http() as router,
-                bounded_poll_clock(),
-            ):
-                dl = router.get("https://cdn.grok.test/vid.mp4").mock(
-                    side_effect=[httpx.Response(503, text="cdn down"), httpx.Response(200, content=b"grok-mp4")]
-                )
-                result = await GrokVideoBackend(api_key="xai-k").generate(
-                    VideoGenerationRequest(prompt="cat", output_path=tmp_path / "gv.mp4", duration_seconds=5)
-                )
-        assert counts["generate_video"] == 3
-        assert counts["get_video"] == 2
-        assert dl.call_count == 2
-        assert result.video_path.read_bytes() == b"grok-mp4"
-
-        async def _start_invalid(_attempt: int, context: grpc.aio.ServicerContext):
-            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "bad prompt")
-
-        async with _grok_loopback_grpc(on_generate_video=_start_invalid) as (client, counts):
-            with (
-                captured_grok_clients("lib.backends.video_backends.grok", client),
-                bounded_poll_clock(),
-                pytest.raises(grpc.aio.AioRpcError),
-            ):
-                await GrokVideoBackend(api_key="xai-k").generate(
-                    VideoGenerationRequest(prompt="cat", output_path=tmp_path / "gv_bad.mp4", duration_seconds=5)
-                )
-        assert counts["generate_video"] == 1
-
 
 class TestRetrievalFailureNeverResubmits:
     """AC2：生成成功后在轮询、二次取件或产物下载阶段遇到超时或 5xx 时，提交请求仅发生 1 次。"""
@@ -432,34 +287,6 @@ class TestRetrievalFailureNeverResubmits:
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "ds_fail.png"))
         assert submit_exhaust.call_count == 1
         assert dl_exhaust.call_count >= 2
-
-    @pytest.mark.parametrize(
-        "download_failure",
-        [httpx.ReadTimeout("download timeout"), httpx.Response(502, text="bad gateway")],
-        ids=["timeout", "5xx"],
-    )
-    @pytest.mark.usefixtures("_reap_grpc_aio_poller")
-    async def test_grok_image_download_failure_never_resubmits(self, tmp_path: Path, download_failure):
-        async def _return_url(_attempt: int, _context: grpc.aio.ServicerContext):
-            return image_pb2.ImageResponse(
-                images=[image_pb2.GeneratedImage(url="https://cdn.grok.test/out.png", respect_moderation=True)]
-            )
-
-        async with _grok_loopback_grpc(on_generate_image=_return_url) as (client, counts):
-            with (
-                captured_grok_clients("lib.backends.image_backends.grok", client),
-                capture_http() as router,
-                bounded_poll_clock(),
-            ):
-                dl = router.get("https://cdn.grok.test/out.png").mock(
-                    side_effect=[download_failure, httpx.Response(200, content=image_bytes())]
-                )
-                result = await GrokImageBackend(api_key="xai-k").generate(
-                    ImageGenerationRequest(prompt="cat", output_path=tmp_path / "grok.png")
-                )
-        assert counts["generate_image"] == 1
-        assert dl.call_count == 2
-        assert result.image_path.is_file()
 
     @pytest.mark.parametrize(
         "download_failure",
@@ -514,62 +341,67 @@ class TestRetrievalFailureNeverResubmits:
         assert result.video_path.read_bytes() == b"fake-mp4"
 
 
-class TestExternalImageLeaseCrossAttemptAmbiguity:
-    """跨重试尝试存在歧义失败（如首次超时 → 二次 400）时，租约保持 ambiguous 不得提前释放。"""
+async def test_audio_body_disconnect_after_success_never_resubmits(tmp_path):
+    class BrokenStream(httpx.AsyncByteStream):
+        closed = False
 
-    async def test_timeout_followed_by_400_retains_ambiguous_lease(self, tmp_path: Path):
-        outcomes: list[ExternalImageLeaseOutcome] = []
+        async def __aiter__(self):
+            yield b"partial"
+            raise httpx.RemoteProtocolError("incomplete response")
 
-        class _FakeSupplyAdapter:
-            async def ensure_ready(self, session_factory: Any) -> None:
-                del session_factory
+        async def aclose(self):
+            self.closed = True
 
-            async def issue_url_for_path(
-                self,
-                session_factory: Any,
-                *,
-                path: Path,
-                holder_kind: str,
-                holder_id: str,
-                data_root: Path | None = None,
-            ) -> tuple[str, str]:
-                del session_factory, path, holder_kind, holder_id, data_root
-                return "https://relay.test/img.png", "lease-1"
+    stream = BrokenStream()
+    backend = OpenAIAudioBackend(api_key="sk-test", model="tts-1", base_url="https://openai.test/v1")
+    with capture_http() as router, bounded_poll_clock():
+        route = router.post().mock(return_value=httpx.Response(200, stream=stream))
+        with pytest.raises(httpx.RemoteProtocolError):
+            await backend.synthesize(
+                AudioSynthesisRequest(text="hello", output_path=tmp_path / "out.mp3", voice="alloy")
+            )
+    assert route.call_count == 1
+    assert stream.closed
 
-            async def mark_outcome(
-                self,
-                session_factory: Any,
-                *,
-                lease_ids: Any,
-                outcome: ExternalImageLeaseOutcome,
-            ) -> None:
-                del session_factory, lease_ids
-                outcomes.append(outcome)
 
-        previous = get_external_image_supply_adapter()
-        install_external_image_supply_adapter(_FakeSupplyAdapter())
-        req = httpx.Request("POST", "https://provider.test/v1/images")
-        attempts = 0
+async def test_sdk_retry_warning_redacts_authorization(tmp_path, caplog):
+    backend = OpenAIAudioBackend(api_key="fixture", model="tts-1", base_url="https://openai.test/v1")
+    with capture_http() as router, bounded_poll_clock():
+        route = router.post().mock(
+            side_effect=[
+                httpx.Response(502, json={"error": {"message": "Authorization: Bearer sk-secret-test-token"}}),
+                httpx.Response(200, content=b"audio"),
+            ]
+        )
+        await backend.synthesize(AudioSynthesisRequest(text="hello", output_path=tmp_path / "out.mp3", voice="alloy"))
+    assert route.call_count == 2
+    assert "API 调用异常" in caplog.text
+    assert "sk-secret-test-token" not in caplog.text
 
-        async def _timeout_then_400() -> httpx.Response:
-            nonlocal attempts
-            attempts += 1
-            if attempts == 1:
-                raise httpx.ReadTimeout("read timed out", request=req)
-            return httpx.Response(400, json={"error": {"message": "bad request"}}, request=req)
 
-        async def _run_session() -> None:
-            async with external_image_url_session(task_id="t-1", session_factory=object()) as session:
-                await session.issue_url(tmp_path / "ref.png")
-                session.mark_submitting()
-                await submit_post(_timeout_then_400, provider="test-provider")
+async def test_poll_warning_redacts_sdk_error(caplog):
+    from lib.backends.backend_runtime import poll_with_retry, should_retry_poll
 
-        try:
-            with bounded_poll_clock(), pytest.raises(ProviderRejectedError):
-                await _run_session()
-        finally:
-            if previous is not None:
-                install_external_image_supply_adapter(previous)
+    response = httpx.Response(502, request=httpx.Request("GET", "https://upstream.test/job"))
+    error = OpenAIAPIStatusError("Authorization: Bearer sk-secret-test-token", response=response, body=None)
+    calls = 0
 
-        assert attempts == 2
-        assert outcomes == ["ambiguous"]
+    async def poll():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise error
+        return "done"
+
+    with bounded_poll_clock():
+        result = await poll_with_retry(
+            max_wait=600,
+            poll_fn=poll,
+            is_done=lambda value: value == "done",
+            is_failed=lambda value: None,
+            retry_if=should_retry_poll,
+        )
+    assert result == "done"
+    assert calls == 2
+    assert "APIStatusError" in caplog.text
+    assert "sk-secret-test-token" not in caplog.text

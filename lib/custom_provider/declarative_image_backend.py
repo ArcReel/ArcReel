@@ -24,7 +24,7 @@ from arcreel_market_core.video_backend_contract import ProviderJobStatus
 from lib.backends.artifact_download_guard import IMAGE_ARTIFACT_MAX_BYTES, artifact_http_client
 from lib.backends.backend_runtime import ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
-from lib.backends.external_image_inputs import is_definite_external_submit_rejection
+from lib.backends.external_image_inputs import is_definite_external_submit_rejection, on_submit_attempt_ambiguous
 from lib.backends.image_backends.base import ImageCapability, ImageGenerationRequest, ImageGenerationResult
 from lib.custom_provider.declarative_backend import (
     DeclarativeJobEngine,
@@ -225,11 +225,18 @@ class DeclarativeImageBackend:
             on_provider_response=request.on_provider_response,
             label=None,
         )
+        submit_ambiguous = False
+
+        def mark_ambiguous() -> None:
+            nonlocal submit_ambiguous
+            submit_ambiguous = True
+
         submitted = False
         outcome_recorded = False
         try:
             async with artifact_http_client(timeout=_HTTP_TIMEOUT_SECONDS, follow_redirects=True) as client:
-                job_id = await self._engine.submit(client, context, call)
+                with on_submit_attempt_ambiguous(mark_ambiguous):
+                    job_id = await self._engine.submit(client, context, call)
                 submitted = True
                 try:
                     result = await self._collect(client, job_id, call, context, request)
@@ -237,7 +244,9 @@ class DeclarativeImageBackend:
                     if exc.code != "artifact_download_failed":
                         raise
                     raise DeclarativeRuntimeError(IMAGE_SAVE_FAILED_CODE, detail=str(exc)) from exc
-                await finalize_declarative_leases(prepared_inputs, outcome="settled")
+                await finalize_declarative_leases(
+                    prepared_inputs, outcome="ambiguous" if submit_ambiguous else "settled"
+                )
                 outcome_recorded = True
                 return result
         except asyncio.CancelledError:
@@ -246,7 +255,9 @@ class DeclarativeImageBackend:
             raise
         except Exception as exc:
             if not outcome_recorded:
-                if submitted:
+                if submit_ambiguous:
+                    outcome = "ambiguous"
+                elif submitted:
                     is_terminal = isinstance(exc, DeclarativeRuntimeError) and exc.code in {
                         "declarative_job_failed",
                         "artifact_download_failed",

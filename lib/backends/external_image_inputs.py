@@ -18,9 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Literal, Protocol, Self
 
-import httpx
-
-from lib.backends.http_status_errors import ProviderRejectedError
+from lib.backends.http_status_errors import ProviderRejectedError, provider_http_status_code
 from lib.db.engine import AsyncSessionFactory
 from lib.infra.async_thread import run_noninterruptible_async
 
@@ -218,11 +216,8 @@ def is_definite_external_submit_rejection(exc: BaseException) -> bool:
         return False
     if isinstance(exc, ProviderRejectedError):
         return True
-    if isinstance(exc, httpx.HTTPStatusError):
-        status = exc.response.status_code
-        return 400 <= status < 500 and status != 408
-    status_code = getattr(exc, "status_code", None)
-    if isinstance(status_code, int) and not isinstance(status_code, bool):
+    status_code = provider_http_status_code(exc)
+    if status_code is not None:
         return 400 <= status_code < 500 and status_code != 408
     code_fn = getattr(exc, "code", None)
     if callable(code_fn):
@@ -365,11 +360,9 @@ class ExternalImageUrlSession:
         if not self._lease_ids:
             return
         outcome: ExternalImageLeaseOutcome
-        if exc is None:
-            outcome = "settled"
-        elif self._ambiguous:
+        if self._ambiguous:
             outcome = "ambiguous"
-        elif self._settled:
+        elif exc is None or self._settled:
             outcome = "settled"
         elif self._submitted:
             outcome = "ambiguous"
@@ -384,22 +377,26 @@ class ExternalImageUrlSession:
         )
 
 
-_active_url_session: ContextVar[ExternalImageUrlSession | None] = ContextVar(
-    "active_external_image_url_session", default=None
+_ambiguity_callbacks: ContextVar[tuple[Callable[[], None], ...]] = ContextVar(
+    "submit_attempt_ambiguity_callbacks", default=()
 )
 
 
-def note_external_submit_attempt_failure(exc: BaseException) -> None:
-    """共享提交执行器在单次尝试失败时调用：若无法排除上游已受理，锁存当前 URL 租约的歧义态。
+@contextmanager
+def on_submit_attempt_ambiguous(callback: Callable[[], None]) -> Generator[None]:
+    token = _ambiguity_callbacks.set((*_ambiguity_callbacks.get(), callback))
+    try:
+        yield
+    finally:
+        _ambiguity_callbacks.reset(token)
 
-    防止“首次提交超时（上游可能已受理）→ 重试返回 400”序列被末次 400 掩盖，导致正在消费图片 URL 的
-    前序作业被提前释放租约。
-    """
-    session = _active_url_session.get()
-    if session is None or not session._submitting or session._submitted:
-        return
+
+def note_external_submit_attempt_failure(exc: BaseException, callback: Callable[[], None] | None = None) -> None:
     if not is_definite_external_submit_rejection(exc):
-        session.mark_ambiguous()
+        for registered in _ambiguity_callbacks.get():
+            registered()
+        if callback is not None:
+            callback()
 
 
 @asynccontextmanager
@@ -415,13 +412,17 @@ async def external_image_url_session(
         session_factory=session_factory,
         data_root=data_root,
     )
-    token = _active_url_session.set(session)
+
+    def mark_if_submitting() -> None:
+        if session._submitting and not session._submitted:
+            session.mark_ambiguous()
+
     caught: BaseException | None = None
     try:
-        yield session
+        with on_submit_attempt_ambiguous(mark_if_submitting):
+            yield session
     except BaseException as exc:
         caught = exc
         raise
     finally:
-        _active_url_session.reset(token)
         await session.finalize(caught)

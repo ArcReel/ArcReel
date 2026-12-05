@@ -415,6 +415,7 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
                 self._client.content_generation.tasks.create,
                 **create_params,
             ),
+            on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
             transport_errors=ARK_TRANSPORT_ERRORS,
         )
         logger.info("Ark 任务已创建: %s", create_result.id)

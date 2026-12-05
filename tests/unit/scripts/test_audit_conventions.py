@@ -660,3 +660,22 @@ def test_direct_sdk_client_instantiation_in_media_backends_is_reported(repo: Pat
         ("lib/backends/image_backends/direct_sdk.py", 8),
         ("lib/backends/image_backends/direct_sdk.py", 9),
     ]
+
+
+def test_sdk_import_alias_is_local_to_each_function(repo: Path) -> None:
+    _write(
+        repo,
+        "lib/backends/video_backends/example.py",
+        "def direct():\n    from openai import AsyncOpenAI as client\n    return client()\n"
+        "def shared():\n    from lib.backends.openai_shared import create_openai_client as client\n    return client()\n",
+    )
+    assert [v.line for v in audit(repo) if v.rule == "SDK-CLIENT-FACTORY"] == [3]
+
+
+def test_relative_retry_alias_in_decorator(repo: Path) -> None:
+    _write(
+        repo,
+        "lib/backends/video_backends/example.py",
+        "from ...infra.retry import with_retry_async as retry_call\n@retry_call()\nasync def generate(): pass\n",
+    )
+    assert [v.line for v in audit(repo) if v.rule == "MEDIA-BACKEND-RETRY-DECORATOR"] == [1, 2]

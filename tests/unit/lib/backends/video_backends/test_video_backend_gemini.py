@@ -114,16 +114,13 @@ class TestGeminiVideoBackendProperties:
         with (
             patch("google.genai") as genai_mock,
             patch("google.genai.types"),
-            patch(
-                "lib.backends.gemini_shared.resolve_vertex_credentials_path",
-                return_value=creds_file,
-            ),
             captured_vertex_credentials() as from_service_account_file,
         ):
             from lib.backends.video_backends.gemini import GeminiVideoBackend
 
             b = GeminiVideoBackend(
                 backend_type="vertex",
+                credentials_path=str(creds_file),
                 rate_limiter=mock_rate_limiter,
             )
             assert b.name == "gemini-vertex"
@@ -1010,10 +1007,6 @@ class TestVertexVeo31Fast4KContract:
         with (
             patch("google.genai") as genai_mock,
             patch("google.genai.types", new=_FakeTypes),
-            patch(
-                "lib.backends.gemini_shared.resolve_vertex_credentials_path",
-                return_value=creds_file,
-            ),
             captured_vertex_credentials(),
         ):
             genai_mock.Client.return_value = fake_client
@@ -1021,6 +1014,7 @@ class TestVertexVeo31Fast4KContract:
 
             backend = VertexVideoBackend(
                 backend_type="vertex",
+                credentials_path=str(creds_file),
                 video_model="veo-3.1-fast-generate-001",
                 rate_limiter=mock_rate_limiter,
             )

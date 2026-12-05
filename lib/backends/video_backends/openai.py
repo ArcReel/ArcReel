@@ -266,7 +266,7 @@ class OpenAIVideoBackend(
         logger.info("OpenAI 视频生成开始: model=%s, seconds=%s", self._model, kwargs["seconds"])
         logger.info("调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
 
-        video = await self._create_video(**kwargs)
+        video = await self._create_video(request, **kwargs)
         await self._persist_provider_job_id(
             request, video.id, provider=PROVIDER_OPENAI, endpoint=self._request_base_url
         )
@@ -320,10 +320,11 @@ class OpenAIVideoBackend(
             task_id=final.id,
         )
 
-    async def _create_video(self, **kwargs):
+    async def _create_video(self, request: VideoGenerationRequest, **kwargs):
         """仅创建视频任务（经共享提交执行器单层重试）；SDK 内建重试已关闭，轮询交由 _poll_until_complete 自管。"""
         return await submit_sdk(
             lambda: self._client.videos.create(**kwargs),
+            on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
             transport_errors=OPENAI_TRANSPORT_ERRORS,
         )
 

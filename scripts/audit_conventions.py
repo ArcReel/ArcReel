@@ -737,29 +737,51 @@ _SDK_CLIENT_CONSTRUCTORS: dict[str, tuple[frozenset[str], str]] = {
 }
 
 
-def _resolve_import_bindings(tree: ast.Module) -> tuple[dict[str, str], dict[str, str]]:
-    """收集整个模块（含函数体内局部导入）的模块别名与符号别名映射。
+def _import_source(node: ast.ImportFrom, rel: Path) -> str:
+    if not node.level:
+        return node.module or ""
+    package = rel.parts[: -node.level]
+    return ".".join((*package, node.module) if node.module else package)
 
-    返回 ``(module_aliases, symbol_aliases)``：
-    - ``module_aliases``: 局部名 -> 完整模块路径（如 ``_genai`` -> ``google.genai``）
-    - ``symbol_aliases``: 局部名 -> 完整 ``模块.符号`` 路径（如 ``AsyncOpenAI`` -> ``openai.AsyncOpenAI``）
-    """
-    modules: dict[str, str] = {}
-    symbols: dict[str, str] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                local = alias.asname or alias.name.split(".")[0]
-                modules[local] = alias.name if alias.asname else alias.name.split(".")[0]
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            for alias in node.names:
-                if alias.name == "*":
-                    continue
-                local = alias.asname or alias.name
-                full = f"{node.module}.{alias.name}"
-                symbols[local] = full
-                modules[local] = full
-    return modules, symbols
+
+_SCOPE_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+type _ImportBindings = tuple[dict[str, str], dict[str, str]]
+
+
+def _resolve_import_bindings(tree: ast.Module, rel: Path) -> Iterator[tuple[ast.AST, dict[str, str], dict[str, str]]]:
+    """Visit expressions under their lexical imports. Definition headers run in the enclosing scope."""
+
+    def visit(
+        body: list[ast.stmt], inherited: _ImportBindings, enclosing_function: _ImportBindings | None = None
+    ) -> Iterator[tuple[ast.AST, dict[str, str], dict[str, str]]]:
+        modules, symbols = (inherited[0].copy(), inherited[1].copy())
+        nodes: list[ast.AST] = list(body)
+        for node in nodes:
+            if isinstance(node, _SCOPE_NODES):
+                nodes.extend(child for child in ast.iter_child_nodes(node) if not isinstance(child, ast.stmt))
+            else:
+                nodes.extend(ast.iter_child_nodes(node))
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    head = alias.name.split(".")[0]
+                    symbols.pop(alias.asname or head, None)
+                    modules[alias.asname or head] = alias.name if alias.asname else head
+            elif isinstance(node, ast.ImportFrom):
+                source = _import_source(node, rel)
+                for alias in node.names:
+                    if alias.name != "*":
+                        local = alias.asname or alias.name
+                        modules[local] = symbols[local] = f"{source}.{alias.name}"
+
+        for node in nodes:
+            yield node, modules, symbols
+            if isinstance(node, _SCOPE_NODES):
+                parent = (modules, symbols) if enclosing_function is None else enclosing_function
+                yield from visit(node.body, parent, parent if isinstance(node, ast.ClassDef) else None)
+
+    yield from visit(tree.body, ({}, {}))
 
 
 def _resolve_expr_target(expr: ast.expr, modules: dict[str, str], symbols: dict[str, str]) -> str | None:
@@ -784,11 +806,10 @@ def check_media_backend_retry_decorators(root: Path, out: list[Violation]) -> No
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):
             continue
-        modules, symbols = _resolve_import_bindings(tree)
         reported_lines: set[int] = set()
         found: list[Violation] = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and not node.level and node.module in _RETRY_DECORATOR_SOURCES:
+        for node, modules, symbols in _resolve_import_bindings(tree, rel):
+            if isinstance(node, ast.ImportFrom) and _import_source(node, rel) in _RETRY_DECORATOR_SOURCES:
                 for alias in node.names:
                     if alias.name in _FORBIDDEN_RETRY_IMPORTS and node.lineno not in reported_lines:
                         reported_lines.add(node.lineno)
@@ -834,9 +855,8 @@ def check_sdk_client_factories(root: Path, out: list[Violation]) -> None:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):
             continue
-        modules, symbols = _resolve_import_bindings(tree)
         found: list[Violation] = []
-        for node in ast.walk(tree):
+        for node, modules, symbols in _resolve_import_bindings(tree, rel):
             if not isinstance(node, ast.Call):
                 continue
             candidates: list[ast.expr] = [node.func]

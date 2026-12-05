@@ -21,6 +21,8 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Protocol
 
+from lib.infra.logging_utils import redact_diagnostic_text
+
 logger = logging.getLogger(__name__)
 
 BASE_RETRYABLE_ERRORS: tuple[type[Exception], ...] = (
@@ -224,7 +226,7 @@ async def retry_async[T](
                 retry_after if retry_after is not None else _compute_wait(attempt, backoff_seconds, jitter=jitter)
             )
             if log_error_detail:
-                logger.warning("API 调用异常: %s - %s", type(exc).__name__, str(exc)[:200])
+                logger.warning("API 调用异常: %s - %s", type(exc).__name__, redact_diagnostic_text(exc)[:200])
             else:
                 logger.warning("API 调用异常: %s", type(exc).__name__)
             logger.warning("重试 %d/%d, %.1f 秒后...", attempt + 1, max_attempts - 1, wait_time)

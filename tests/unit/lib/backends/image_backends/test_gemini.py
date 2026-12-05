@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -53,23 +52,18 @@ def backend_aistudio(fake_rate_limiter, patch_genai):
 
 
 @pytest.fixture
-def backend_vertex(fake_rate_limiter, patch_genai):
+def backend_vertex(tmp_path, fake_rate_limiter, patch_genai):
     """Create a Vertex backend, patching credential loading."""
     mock_sa = MagicMock()
     mock_sa.Credentials.from_service_account_file.return_value = MagicMock()
-    mock_open = MagicMock()
-    with (
-        patch("lib.backends.gemini_shared.resolve_vertex_credentials_path") as mock_resolve,
-        patch("lib.backends.gemini_shared.json_module") as mock_json,
-        patch("builtins.open", mock_open),
-        patch.dict("sys.modules", {"google.oauth2": MagicMock(), "google.oauth2.service_account": mock_sa}),
-    ):
-        mock_resolve.return_value = Path("/fake/creds.json")
-        mock_json.load.return_value = {"project_id": "test-project"}
+    creds_file = tmp_path / "credentials.json"
+    creds_file.write_text('{"project_id": "test-project"}')
+    with patch.dict("sys.modules", {"google.oauth2": MagicMock(), "google.oauth2.service_account": mock_sa}):
         from lib.backends.image_backends.gemini import GeminiImageBackend
 
         return GeminiImageBackend(
             backend_type="vertex",
+            credentials_path=str(creds_file),
             rate_limiter=fake_rate_limiter,
         )
 

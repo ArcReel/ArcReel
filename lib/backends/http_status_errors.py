@@ -90,3 +90,21 @@ def raise_for_status_redacted(response: httpx.Response) -> None:
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         raise redacted_status_error(exc) from None
+
+
+def provider_http_status_code(exc: BaseException) -> int | None:
+    """提取 HTTP / SDK 状态异常携带的 HTTP 状态码（100～599）；非状态异常返回 None。"""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code
+    response = getattr(exc, "response", None)
+    if response is not None:
+        inner = getattr(response, "_response", response)
+        for attr in ("status_code", "status"):
+            value = getattr(inner, attr, None)
+            if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+                return value
+    for attr in ("status_code", "code"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+            return value
+    return None

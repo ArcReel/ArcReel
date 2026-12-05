@@ -223,6 +223,7 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
 
         interaction = await submit_sdk(
             _submit_once,
+            on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
             transport_errors=(APIConnectionError,),
         )
         logger.info("Interactions 视频已提交, interaction=%s", getattr(interaction, "id", "unknown"))

@@ -308,6 +308,7 @@ class GeminiVideoBackend(
 
         operation = await submit_sdk(
             _submit_once,
+            on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
             transport_errors=GEMINI_TRANSPORT_ERRORS,
         )
         op_name = getattr(operation, "name", "unknown")

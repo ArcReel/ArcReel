@@ -36,6 +36,9 @@ from lib.billing.metering import Usage
 from lib.capabilities.kernel import AudioProtocol, Endpoint, PathRestriction
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 from lib.infra.logging_utils import format_kwargs_for_log
+from lib.infra.retry import resolve_clock
+
+_GROK_POLL_RPC_TIMEOUT_SECONDS = 60.0
 
 logger = logging.getLogger(__name__)
 
@@ -207,7 +210,9 @@ class GrokVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
         logger.info("调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(start_kwargs))
         if url_session is not None:
             url_session.mark_submitting()
-        started = await submit_sdk(lambda: self._client.video.start(**start_kwargs))
+        started = await submit_sdk(
+            lambda: self._client.video.start(**start_kwargs), on_resubmit_unsafe=request.on_provider_resubmit_unsafe
+        )
         if url_session is not None:
             url_session.mark_submitted()
         if request.on_provider_resubmit_unsafe is not None:
@@ -235,8 +240,18 @@ class GrokVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
                 return f"[{getattr(err, 'code', 'UNKNOWN')}] {getattr(err, 'message', '')}"
             return "Video generation failed with no error details."
 
+        clock = resolve_clock(None)
+        deadline = clock.monotonic() + poll_timeout_seconds
+
+        async def get_video() -> Any:
+            remaining = deadline - clock.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Grok 视频轮询超时")
+            async with asyncio.timeout(min(_GROK_POLL_RPC_TIMEOUT_SECONDS, remaining)):
+                return await self._client.video.get(request_id)
+
         final: Any = await poll_with_retry(
-            poll_fn=lambda: self._client.video.get(request_id),
+            poll_fn=get_video,
             is_done=lambda r: r.status == deferred_pb2.DeferredStatus.DONE,
             is_failed=_failed_reason,
             poll_interval=VIDEO_POLL_INTERVAL_SECONDS,

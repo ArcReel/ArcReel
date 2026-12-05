@@ -569,3 +569,32 @@ async def test_mixed_inputs_follow_endpoint_after_model_rename(endpoint, tmp_pat
                 assert sent["image_url"].startswith("data:image/png;base64,")
                 assert len(sent["reference_image_urls"]) == 1
                 assert result.video_path.read_bytes() == b"fake-video-data"
+
+
+async def test_hung_get_is_cancelled_at_poll_deadline(tmp_path):
+    import asyncio
+
+    from lib.backends.video_backends.grok import GrokVideoBackend
+    from tests.fakes import captured_grok_clients
+
+    cancelled = asyncio.Event()
+
+    async def hung_get(request_id):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    client = _mock_video_client()
+    client.video.get = AsyncMock(side_effect=hung_get)
+    with captured_grok_clients("lib.backends.video_backends.grok", client):
+        backend = GrokVideoBackend(api_key="fixture")
+        async with asyncio.timeout(5):
+            with pytest.raises(TimeoutError):
+                await backend.generate(
+                    VideoGenerationRequest(
+                        prompt="cat", output_path=tmp_path / "out.mp4", duration_seconds=5, poll_timeout_seconds=1
+                    )
+                )
+    assert cancelled.is_set()
+    assert client.video.get.await_count == 1

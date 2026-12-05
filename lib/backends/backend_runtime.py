@@ -34,6 +34,7 @@ from lib.backends.data_uri import file_to_data_uri, image_mime_from_bytes
 from lib.backends.external_image_inputs import note_external_submit_attempt_failure
 from lib.backends.http_status_errors import (
     ArtifactDownloadError,
+    provider_http_status_code,
     provider_rejected_error,
     redacted_status_error,
 )
@@ -241,26 +242,6 @@ def _grpc_status_name(exc: BaseException) -> str | None:
     return name if isinstance(name, str) else None
 
 
-def _http_status_code(exc: BaseException) -> int | None:
-    """提取 HTTP / SDK 状态异常携带的 HTTP 状态码（100～599）；非状态异常返回 None。"""
-    if isinstance(exc, ApiError):
-        return None
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code
-    response = getattr(exc, "response", None)
-    if response is not None:
-        inner = getattr(response, "_response", response)
-        for attr in ("status_code", "status"):
-            value = getattr(inner, attr, None)
-            if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
-                return value
-    for attr in ("status_code", "code"):
-        value = getattr(exc, attr, None)
-        if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
-            return value
-    return None
-
-
 def _classify_transport_error(
     exc: BaseException,
     *,
@@ -303,7 +284,7 @@ def should_retry_submit(
     """
     if isinstance(exc, (NonRetryableError, ApiError)):
         return False
-    status_code = _http_status_code(exc)
+    status_code = provider_http_status_code(exc)
     if status_code is not None:
         return status_code in _RETRYABLE_SUBMIT_STATUS_CODES or 500 <= status_code <= 599
     grpc_name = _grpc_status_name(exc)
@@ -328,7 +309,7 @@ def should_retry_poll(
     """
     if isinstance(exc, (NonRetryableError, ApiError)):
         return False
-    status_code = _http_status_code(exc)
+    status_code = provider_http_status_code(exc)
     if status_code is not None:
         return is_retryable_http_status(status_code, retry_not_found=retry_not_found)
     grpc_name = _grpc_status_name(exc)
@@ -369,6 +350,7 @@ async def submit_post(
     *,
     provider: str,
     request: VideoGenerationRequest | None = None,
+    on_resubmit_unsafe: Callable[[], None] | None = None,
     include_provider_reason: bool = True,
     log_response_body: bool = True,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
@@ -407,8 +389,10 @@ async def submit_post(
                         raise provider_rejected_error(exc, provider_reason=provider_reason_summary(resp)) from None
                     raise redacted_status_error(exc) from None
             return resp
-        except Exception as exc:
-            note_external_submit_attempt_failure(exc)
+        except (Exception, asyncio.CancelledError) as exc:
+            note_external_submit_attempt_failure(
+                exc, request.on_provider_resubmit_unsafe if request else on_resubmit_unsafe
+            )
             raise
 
     return await retry_async(
@@ -425,6 +409,7 @@ async def submit_post(
 async def submit_sdk[T](
     call_fn: Callable[[], Awaitable[T]],
     *,
+    on_resubmit_unsafe: Callable[[], None] | None = None,
     transport_errors: tuple[type[Exception], ...] = (),
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
     backoff_seconds: tuple[int, ...] = DEFAULT_BACKOFF_SECONDS,
@@ -441,8 +426,8 @@ async def submit_sdk[T](
     async def _attempt() -> T:
         try:
             return await call_fn()
-        except Exception as exc:
-            note_external_submit_attempt_failure(exc)
+        except (Exception, asyncio.CancelledError) as exc:
+            note_external_submit_attempt_failure(exc, on_resubmit_unsafe)
             raise
 
     return await retry_async(
@@ -564,7 +549,7 @@ async def poll_with_retry[T](
             if not predicate(e):
                 raise
             consecutive_failures += 1
-            logger.warning("%s轮询异常（将重试）: %s - %s", prefix, type(e).__name__, str(e)[:200])
+            logger.warning("%s轮询异常（将重试）: %s - %s", prefix, type(e).__name__, redact_diagnostic_text(e)[:200])
             if consecutive_failures >= VIDEO_POLL_MAX_CONSECUTIVE_FAILURES:
                 raise RuntimeError(
                     f"{prefix}连续轮询失败 {VIDEO_POLL_MAX_CONSECUTIVE_FAILURES} 次，最后错误: {e}"
