@@ -400,6 +400,10 @@ MESSAGES = {
     "trial_run_artifact_not_found": "本次测试连接没有可播放的产物",
     "at_least_one_field_required": "至少需要提供一个更新字段",
     "discovery_failed": "模型发现失败：{err_msg}",
+    "discovery_partial_region_failed": (
+        "区域 {location} 获取模型失败，当前列表仅包含其他成功区域的模型（{detail}）。"
+        "列表可见仅表示该区域可发现，不代表运行时默认区域可直接调用。"
+    ),
     "anthropic_discovery_no_key": "未配置 API Key，无法发现模型",
     "unknown_endpoint": "未知 endpoint: {endpoint}",
     "endpoint_definition_not_found": "调用端点 {endpoint} 没有可取的声明式定义",

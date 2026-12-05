@@ -154,10 +154,17 @@ export interface FetchedProviderModel {
   is_default: boolean;
 }
 
+export interface DiscoveryWarning {
+  location: string;
+  error_code: ConnectivityErrorCode;
+  message: string;
+}
+
 export interface FetchProviderModelsResponse {
   models: FetchedProviderModel[];
   not_applicable: boolean;
   reason: string | null;
+  warnings?: DiscoveryWarning[];
 }
 
 export interface AddProviderModelRequest {

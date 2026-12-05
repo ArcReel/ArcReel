@@ -415,6 +415,10 @@ MESSAGES = {
     "trial_run_artifact_not_found": "Lần chạy thử này không có sản phẩm để phát",
     "at_least_one_field_required": "Phải cung cấp ít nhất một trường để cập nhật",
     "discovery_failed": "Phát hiện mô hình thất bại: {err_msg}",
+    "discovery_partial_region_failed": (
+        "Không thể lấy mô hình từ khu vực {location}; đang hiển thị mô hình từ các khu vực còn lại ({detail}). "
+        "Xuất hiện trong danh sách khu vực không đồng nghĩa có thể gọi trực tiếp từ khu vực chạy mặc định."
+    ),
     "anthropic_discovery_no_key": "API Key chưa được cấu hình, không thể phát hiện mô hình",
     "unknown_endpoint": "Endpoint không xác định: {endpoint}",
     "endpoint_definition_not_found": "Endpoint {endpoint} không có định nghĩa khai báo",

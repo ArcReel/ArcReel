@@ -542,10 +542,10 @@ class TestDiscoverModels:
         assert resp.status_code == 502
 
 
-class TestDiscoverModelsByStoredProvider:
-    """编辑已保存供应商时，前端无法重新提交明文 api_key，需用 stored 凭证调用 by-id 端点。"""
+class TestDiscoverModelsByStoredProviderRemoved:
+    """已保存自定义供应商的模型发现统一收口到 /api/v1/providers/{provider_id}/models/discover。"""
 
-    def _create(self, custom_providers_client: TestClient) -> int:
+    def test_duplicate_by_id_route_returns_404(self, custom_providers_client: TestClient):
         resp = custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -555,46 +555,8 @@ class TestDiscoverModelsByStoredProvider:
                 "api_key": "sk-stored-discover-1234",
             },
         )
-        return resp.json()["id"]
-
-    def test_uses_stored_credentials(self, custom_providers_client: TestClient):
-        """by-id discover 应把 stored discovery_format/base_url/api_key 透传到 discover_models。"""
-        pid = self._create(custom_providers_client)
-        fake_models = [
-            {
-                "model_id": "gpt-4",
-                "display_name": "gpt-4",
-                "endpoint": "openai-chat",
-                "is_default": True,
-                "is_enabled": True,
-            }
-        ]
-        with patch(
-            "lib.custom_provider.discovery.discover_models",
-            new_callable=AsyncMock,
-            return_value=fake_models,
-        ) as mock_discover:
-            resp = custom_providers_client.post(f"/api/v1/custom-providers/{pid}/discover")
-        assert resp.status_code == 200
-        assert resp.json()["models"][0]["model_id"] == "gpt-4"
-        kwargs = mock_discover.call_args.kwargs
-        assert kwargs["discovery_format"] == "openai"
-        assert kwargs["base_url"] == "https://api.example.com/v1"
-        assert kwargs["api_key"] == "sk-stored-discover-1234"
-
-    def test_returns_404_for_nonexistent(self, custom_providers_client: TestClient):
-        resp = custom_providers_client.post("/api/v1/custom-providers/9999/discover")
-        assert resp.status_code == 404
-
-    def test_upstream_failure_returns_502(self, custom_providers_client: TestClient):
-        pid = self._create(custom_providers_client)
-        with patch(
-            "lib.custom_provider.discovery.discover_models",
-            new_callable=AsyncMock,
-            side_effect=RuntimeError("Connection refused"),
-        ):
-            resp = custom_providers_client.post(f"/api/v1/custom-providers/{pid}/discover")
-        assert resp.status_code == 502
+        pid = resp.json()["id"]
+        assert custom_providers_client.post(f"/api/v1/custom-providers/{pid}/discover").status_code == 404
 
 
 def _openai_models_page(count: int) -> dict[str, object]:

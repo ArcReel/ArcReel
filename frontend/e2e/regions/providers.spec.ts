@@ -520,17 +520,17 @@ defineRegionScenarios("供应商", [
     },
   },
   {
-    name: "自定义供应商「获取模型」：已识别与未识别分两组，长模型 ID 换行，每行可选调用端点",
+    name: "自定义供应商「获取模型」：目录名匹配与未收录分组，长模型 ID 换行，每行可选调用端点",
     path: CUSTOM_PROVIDER_PATH,
     api: { ...CUSTOM_PROVIDER_DETAIL, ...CUSTOM_DISCOVERY },
     ready: customDetailReady,
     act: async (page) => {
       await page.getByRole("region", { name: "模型" }).getByRole("button", { name: "获取模型" }).click();
       const dialog = page.getByRole("dialog");
-      const recognized = dialog.getByRole("region", { name: /已识别/ });
-      const unrecognized = dialog.getByRole("region", { name: /未识别/ });
-      await expect(recognized.getByRole("checkbox", { name: /gpt-5\.5/ })).toBeChecked();
-      await expect(unrecognized.getByRole("checkbox", { name: /acme-video-pro/ })).not.toBeChecked();
+      const catalogMatched = dialog.getByRole("region", { name: /目录名匹配/ });
+      const unlisted = dialog.getByRole("region", { name: /未收录/ });
+      await expect(catalogMatched.getByRole("checkbox", { name: /gpt-5\.5/ })).toBeChecked();
+      await expect(unlisted.getByRole("checkbox", { name: /acme-video-pro/ })).not.toBeChecked();
       await expect(dialog.getByText("另有 1 个已添加的模型未列出。")).toBeVisible();
       await expect(dialog.getByRole("button", { name: "添加 2 个模型" })).toBeInViewport({ ratio: 1 });
     },

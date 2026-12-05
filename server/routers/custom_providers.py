@@ -1512,16 +1512,6 @@ async def discover_anthropic_models_endpoint(
     return await _run_discover("anthropic", base_url, api_key, _t)
 
 
-@router.post("/{provider_id}/discover")
-async def discover_models_by_id(
-    provider_id: int,
-    _t: Translator,
-    session: AsyncSession = Depends(get_async_session),
-):
-    """使用已存储凭证发现指定供应商的可用模型。"""
-    return await discover_custom_provider_models(session, provider_id, _t)
-
-
 async def discover_custom_provider_models(
     session: AsyncSession, provider_id: int, _t: Callable[..., str]
 ) -> DiscoverResponse:

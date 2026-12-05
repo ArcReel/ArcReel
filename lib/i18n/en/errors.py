@@ -415,6 +415,10 @@ MESSAGES = {
     "trial_run_artifact_not_found": "This trial run has no playable output",
     "at_least_one_field_required": "At least one field must be provided for update",
     "discovery_failed": "Model discovery failed: {err_msg}",
+    "discovery_partial_region_failed": (
+        "Failed to fetch models from region {location}; showing models from the remaining regions ({detail}). "
+        "Being listed in a region does not mean it can be called directly from the default runtime region."
+    ),
     "anthropic_discovery_no_key": "API Key not configured, cannot discover models",
     "unknown_endpoint": "Unknown endpoint: {endpoint}",
     "endpoint_definition_not_found": "Endpoint {endpoint} has no declarative definition",

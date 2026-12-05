@@ -260,10 +260,10 @@ class TestComfyuiDiscovery:
         assert body["models"] == []
         assert body["reason"]
 
-    def test_the_stored_credential_entry_reports_the_same(self, comfyui_client: TestClient):
+    def test_duplicate_by_id_discovery_route_is_removed(self, comfyui_client: TestClient):
         provider = _create_provider(comfyui_client)
-        body = comfyui_client.post(f"/api/v1/custom-providers/{provider['id']}/discover").json()
-        assert body["not_applicable"] is True
+        resp = comfyui_client.post(f"/api/v1/custom-providers/{provider['id']}/discover")
+        assert resp.status_code == 404
 
     def test_other_protocols_keep_reporting_applicable(self, comfyui_client: TestClient):
         """「不适用」只属于 comfyui；别的协议一次失败的发现仍须是失败，不是不适用。"""

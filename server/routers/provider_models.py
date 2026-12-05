@@ -34,6 +34,8 @@ from arcreel_catalog_core import (
 )
 from lib.backends.backend_assembly.specs import builtin_endpoint_supports_image_url
 from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS, builtin_model_endpoint
+from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception
+from lib.backends.probe_clients import DEFAULT_DISCOVERY_TIMEOUT_SECONDS
 from lib.billing.multipliers import get_provider_multiplier
 from lib.catalog import builtin_discovery, builtin_models
 from lib.catalog import query as catalog
@@ -71,6 +73,7 @@ from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModel
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from lib.infra.logging_utils import redact_diagnostic_text
 from server.i18n import Translator
 from server.routers.catalog import NewEntryBody, build_new_entry
 from server.routers.custom_providers import (
@@ -199,12 +202,21 @@ class DiscoveredModelItem(BaseModel):
     max_output_tokens: int | None = None
 
 
+class DiscoveryWarning(BaseModel):
+    """多区域模型发现时的部分失败告警。"""
+
+    location: str
+    error_code: ConnectivityErrorCode
+    message: str
+
+
 class DiscoverProviderModelsResponse(BaseModel):
     """获取模型的结果。``not_applicable`` 为真时这个供应商没有模型列表接口，``reason`` 说明原因。"""
 
     models: list[DiscoveredModelItem] = []
     not_applicable: bool = False
     reason: str | None = None
+    warnings: list[DiscoveryWarning] = Field(default_factory=list)
 
 
 class AddProviderModelResponse(BaseModel):
@@ -651,7 +663,7 @@ async def add_provider_model(
     )
 
 
-_DISCOVERY_TIMEOUT_SECONDS = 30
+_DISCOVERY_TIMEOUT_SECONDS = DEFAULT_DISCOVERY_TIMEOUT_SECONDS
 
 
 @router.post("/{provider_id}/models/discover", response_model=DiscoverProviderModelsResponse)
@@ -680,20 +692,38 @@ async def discover_provider_models(
     if config is None:
         raise HTTPException(status_code=422, detail=_t("missing_credentials"))
     try:
-        model_ids = await asyncio.wait_for(
-            asyncio.to_thread(builtin_discovery.list_model_ids, provider_id, config),
-            timeout=_DISCOVERY_TIMEOUT_SECONDS,
+        result = await asyncio.wait_for(
+            asyncio.to_thread(
+                builtin_discovery.discover_model_ids,
+                provider_id,
+                config,
+                timeout=_DISCOVERY_TIMEOUT_SECONDS,
+            ),
+            timeout=_DISCOVERY_TIMEOUT_SECONDS + 2.0,
         )
     except builtin_discovery.BuiltinDiscoveryConfigError as exc:
         raise HTTPException(status_code=422, detail=_t(exc.code, **exc.params)) from exc
     except Exception as exc:
-        err_msg = str(exc) or type(exc).__name__
+        err_msg = redact_diagnostic_text(str(exc) or type(exc).__name__)
         if len(err_msg) > 200:
             err_msg = err_msg[:200] + "..."
         logger.warning("获取模型失败 [%s]: %s", provider_id, err_msg)
         raise HTTPException(status_code=502, detail=_t("discovery_failed", err_msg=err_msg)) from exc
+    warnings: list[DiscoveryWarning] = []
+    for failure in result.region_failures:
+        error_code, detail = classify_probe_exception(failure.error, operation="list_models", _t=_t)
+        warnings.append(
+            DiscoveryWarning(
+                location=failure.location,
+                error_code=error_code,
+                message=_t("discovery_partial_region_failed", location=failure.location, detail=detail),
+            )
+        )
     return DiscoverProviderModelsResponse(
-        models=[_discovered_builtin_item(m) for m in builtin_discovery.classify_model_ids(provider_id, model_ids)]
+        models=[
+            _discovered_builtin_item(m) for m in builtin_discovery.classify_model_ids(provider_id, result.model_ids)
+        ],
+        warnings=warnings,
     )
 
 
