@@ -47,7 +47,7 @@ paths:
 向媒体供应商发起的生成提交与轮询、二次取件、产物下载必须按 [ADR 0123](../adr/0123-provider-submission-and-retrieval-retry-boundaries.md) 拆成独立重试边界：
 
 - **提交阶段**：不得用 `@with_retry_async()` 等外层重试装饰器把提交与轮询或产物下载包进同一层重试，也不得绕过共享客户端工厂（`openai_shared` / `ark_shared` / `grok_shared` / `gemini_shared`）直接实例化第三方 SDK 客户端而与业务层叠乘重试；所有直连 HTTP 与 SDK 提交统一经 `lib/backends/backend_runtime.py` 的 `submit_post` / `submit_sdk` 执行单层重试（按结构化异常与状态码判定，不做异常消息子串匹配，最多 3 次并遵守 `Retry-After`）。参考图 413 降档重提在进入不可重提窗口后立即关闭，且不得由产物 GET 失败触发。
-- **响应解析与取件阶段**：收到 2xx 响应后的解析异常（如 `ValueError`）与提交耗尽重试后的超时或 5xx 属于结果不确定的歧义态，不得归类为「确定未受理」而提前回收外部取图租约；轮询、二次取件与产物下载使用各自独立的有限重试预算（`poll_with_retry` / `with_artifact_retry`），取件失败不得触发重新提交。
+- **响应解析与取件阶段**：收到 2xx 响应后的解析异常（如 `ValueError`）与任一尝试遇到超时或 5xx 引发的跨尝试歧义（即使后续尝试返回 4xx 或 2xx）均属于结果不确定的歧义态，须向全部外部取图租约与外层 413 降档重提窗口广播并保留歧义态，不得提前按「确定未受理」或普通成功回收租约；2xx 后的流式响应体读取置于 `submit_sdk` / `submit_post` 之外，轮询、二次取件与产物下载使用各自独立的有限重试预算（`poll_with_retry` / `with_artifact_retry`），取件失败不得触发重新提交。
 - 新增或改动媒体创建入口时，通过模拟出站 HTTP/SDK 响应在公开创建入口断言实际发送的创建请求次数，防止 SDK×业务层叠加放大或取件失败导致已受理的付费生成被重复提交（#3777、#481、#4236、#4287）。
 
 ## 续跑
