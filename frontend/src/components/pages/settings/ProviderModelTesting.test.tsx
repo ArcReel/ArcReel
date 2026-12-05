@@ -415,6 +415,49 @@ describe("Unified model connection testing", () => {
     expect(result.current.rowStates.second.status).toBe("succeeded");
   });
 
+  it("keeps a settling run cancelled on stop instead of reporting a network failure while still waiting before the next run", async () => {
+    const first = trialRun({ id: "run-stop-settling", status: "running", model: "first" });
+    const firstDone = trialRun({ id: "run-stop-settling", status: "succeeded", model: "first" });
+    const second = trialRun({ id: "run-after-stop", status: "succeeded", model: "second" });
+    let releaseReady = false;
+    const create = vi.spyOn(API, "createTrialRun").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    const getTrial = vi
+      .spyOn(API, "getTrialRun")
+      .mockImplementation(async () => (releaseReady ? firstDone : first));
+    const cancel = vi
+      .spyOn(API, "cancelTrialRun")
+      .mockRejectedValue(new ApiRequestError("not found", undefined, 404));
+
+    const { result } = renderHook(() => useModelConnectionTests("acme", { pollIntervalMs: 10 }));
+    void act(() => {
+      void result.current.runModels([item({ model_id: "first", media_type: "image" })]);
+    });
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+
+    getTrial.mockClear();
+    await act(async () => {
+      result.current.stop();
+    });
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith("run-stop-settling"));
+    await waitFor(() => expect(getTrial).toHaveBeenCalled());
+    expect(result.current.rowStates.first.status).toBe("cancelled");
+
+    getTrial.mockClear();
+    let nextRunPromise: Promise<void> | undefined;
+    act(() => {
+      nextRunPromise = result.current.runModels([item({ model_id: "second", media_type: "image" })]);
+    });
+    await waitFor(() => expect(getTrial.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(create).toHaveBeenCalledTimes(1);
+
+    releaseReady = true;
+    await act(async () => {
+      await nextRunPromise;
+    });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(result.current.rowStates.second.status).toBe("succeeded");
+  });
+
   it("shows a discontinued media model as unsupported", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "listProviderModels").mockResolvedValue({

@@ -137,12 +137,12 @@ export function useModelConnectionTests(
   const activeTrialRunRef = useRef<{ runId: string; modelId: string; modelGen: number } | null>(null);
   const pendingCancelRunIdsRef = useRef<Set<string>>(new Set());
   const inFlightCancelsRef = useRef<
-    Map<string, Promise<{ state: "released" } | { state: "settling" | "failed"; error: string }>>
+    Map<string, Promise<{ state: "released" } | { state: "settling" } | { state: "failed"; error: string }>>
   >(new Map());
   const activeBatchIdsRef = useRef<readonly string[]>([]);
 
   const requestCancelTrialRun = useCallback(
-    (runId: string): Promise<{ state: "released" } | { state: "settling" | "failed"; error: string }> => {
+    (runId: string): Promise<{ state: "released" } | { state: "settling" } | { state: "failed"; error: string }> => {
       pendingCancelRunIdsRef.current.add(runId);
       const existing = inFlightCancelsRef.current.get(runId);
       if (existing) return existing;
@@ -151,25 +151,29 @@ export function useModelConnectionTests(
           pendingCancelRunIdsRef.current.delete(runId);
           return { state: "released" };
         })
-        .catch(async (err: unknown): Promise<{ state: "released" } | { state: "settling" | "failed"; error: string }> => {
-          if (err instanceof ApiRequestError && err.status === 404) {
-            try {
-              const info = await API.getTrialRun(runId);
-              if (info.status === "succeeded" || info.status === "failed") {
-                pendingCancelRunIdsRef.current.delete(runId);
-                return { state: "released" };
+        .catch(
+          async (
+            err: unknown,
+          ): Promise<{ state: "released" } | { state: "settling" } | { state: "failed"; error: string }> => {
+            if (err instanceof ApiRequestError && err.status === 404) {
+              try {
+                const info = await API.getTrialRun(runId);
+                if (info.status === "succeeded" || info.status === "failed") {
+                  pendingCancelRunIdsRef.current.delete(runId);
+                  return { state: "released" };
+                }
+                return { state: "settling" };
+              } catch (probeErr: unknown) {
+                if (probeErr instanceof ApiRequestError && probeErr.status === 404) {
+                  pendingCancelRunIdsRef.current.delete(runId);
+                  return { state: "released" };
+                }
+                return { state: "failed", error: errMsg(probeErr) };
               }
-              return { state: "settling", error: errMsg(err) };
-            } catch (probeErr: unknown) {
-              if (probeErr instanceof ApiRequestError && probeErr.status === 404) {
-                pendingCancelRunIdsRef.current.delete(runId);
-                return { state: "released" };
-              }
-              return { state: "failed", error: errMsg(probeErr) };
             }
-          }
-          return { state: "failed", error: errMsg(err) };
-        })
+            return { state: "failed", error: errMsg(err) };
+          },
+        )
         .finally(() => {
           inFlightCancelsRef.current.delete(runId);
         });
@@ -212,8 +216,11 @@ export function useModelConnectionTests(
         ids.map(async (id) => {
           const outcome = await requestCancelTrialRun(id);
           if (outcome.state === "released") return null;
-          if (outcome.state === "settling" && signal && !signal.aborted) {
-            return waitForSettlingRunRelease(id, signal);
+          if (outcome.state === "settling") {
+            if (signal && !signal.aborted) {
+              return waitForSettlingRunRelease(id, signal);
+            }
+            return null;
           }
           return outcome.error;
         }),
@@ -429,7 +436,7 @@ export function useModelConnectionTests(
           if (!isActive()) {
             const lateCancelOutcome = await requestCancelTrialRun(current.id);
             if (
-              lateCancelOutcome.state !== "released" &&
+              lateCancelOutcome.state === "failed" &&
               sessionGenRef.current === gen + 1 &&
               mountedProviderRef.current === providerId &&
               (modelGenRef.current[model.model_id] ?? 0) === startModelGen

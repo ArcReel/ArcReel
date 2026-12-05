@@ -1274,7 +1274,7 @@ class TestTestProviderConnection:
             api_key="vidu-live-secret-token",
             is_active=True,
         )
-        padding = "x" * 165
+        padding = "x" * 145
         leaking_json = f'{{"pad":"{padding}","api_key":"vidu-very-long-secret-value-crossing-boundary"}}'
         app, _ = _make_session_app()
         with (

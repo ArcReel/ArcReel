@@ -22,7 +22,13 @@ from typing import Literal
 import httpx
 
 from lib.backends.ark_shared import ARK_TRANSPORT_ERRORS
-from lib.backends.artifact_download_guard import ArtifactDestinationRejectedError, artifact_http_client
+from lib.backends.artifact_download_guard import (
+    ArtifactDestinationRejectedError,
+    ArtifactTooLargeError,
+    artifact_http_client,
+    buffered_error_response,
+    read_body_capped,
+)
 from lib.backends.gemini_shared import GEMINI_TRANSPORT_ERRORS
 from lib.backends.http_status_errors import TextWaitTimeout, provider_http_status_code, raise_for_status_redacted
 from lib.backends.kling_shared import (
@@ -255,7 +261,7 @@ def classify_probe_exception(
     if isinstance(exc, ArtifactDestinationRejectedError):
         return "invalid_endpoint", _t("connectivity_error_disallowed_endpoint")
 
-    if isinstance(exc, json.JSONDecodeError):
+    if isinstance(exc, (json.JSONDecodeError, ArtifactTooLargeError, UnicodeDecodeError)):
         return "invalid_endpoint", _t("connectivity_error_invalid_response")
 
     if isinstance(exc, ValueError):
@@ -487,6 +493,9 @@ def comfyui_probe_headers(api_key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
 
+_COMFYUI_SYSTEM_STATS_MAX_BYTES = 1 * 1024 * 1024
+
+
 async def _probe_custom_comfyui(
     base_url: str,
     api_key: str,
@@ -494,10 +503,14 @@ async def _probe_custom_comfyui(
     _t: Callable[..., str],
 ) -> str:
     url = validate_probe_base_url(base_url).rstrip("/") + _COMFYUI_SYSTEM_STATS_PATH
-    async with artifact_http_client(timeout=timeout_seconds) as client:
-        resp = await client.get(url, headers=comfyui_probe_headers(api_key))
-    raise_for_status_redacted(resp)
-    payload = resp.json()
+    async with (
+        artifact_http_client(timeout=timeout_seconds) as client,
+        client.stream("GET", url, headers=comfyui_probe_headers(api_key)) as resp,
+    ):
+        if resp.is_error:
+            raise_for_status_redacted(await buffered_error_response(resp))
+        raw = await read_body_capped(resp, max_bytes=_COMFYUI_SYSTEM_STATS_MAX_BYTES)
+    payload = json.loads(raw)
     system = payload.get("system") if isinstance(payload, dict) else None
     version = system.get("comfyui_version") if isinstance(system, dict) else None
     if version:
