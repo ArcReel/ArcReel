@@ -24,7 +24,7 @@ import httpx
 from lib.backends.ark_shared import ARK_TRANSPORT_ERRORS
 from lib.backends.artifact_download_guard import ArtifactDestinationRejectedError, artifact_http_client
 from lib.backends.gemini_shared import GEMINI_TRANSPORT_ERRORS
-from lib.backends.http_status_errors import provider_http_status_code, raise_for_status_redacted
+from lib.backends.http_status_errors import TextWaitTimeout, provider_http_status_code, raise_for_status_redacted
 from lib.backends.kling_shared import (
     KLING_BASE_URL,
     KlingJWTManager,
@@ -125,7 +125,7 @@ def _elapsed_ms(started: float) -> int:
     return max(0, int((time.perf_counter() - started) * 1000))
 
 
-def _safe_error_summary(exc: BaseException) -> str:
+def safe_error_summary(exc: BaseException) -> str:
     """移除堆栈与凭据并截断为单行摘要，避免敏感信息进入公开响应。"""
     raw = str(exc) or type(exc).__name__
     cleaned = _TRACEBACK_START_RE.sub("", raw)
@@ -139,6 +139,9 @@ def _safe_error_summary(exc: BaseException) -> str:
     return cleaned
 
 
+_safe_error_summary = safe_error_summary
+
+
 def _operation_label(operation: ConnectivityOperation | None, _t: Callable[..., str]) -> str:
     if operation is None:
         return _t("connectivity_op_unknown")
@@ -146,12 +149,19 @@ def _operation_label(operation: ConnectivityOperation | None, _t: Callable[..., 
 
 
 def _is_timeout_exception(exc: BaseException) -> bool:
-    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException, TextWaitTimeout)):
         return True
     try:
         from openai import APITimeoutError
 
         if isinstance(exc, APITimeoutError):
+            return True
+    except ImportError:
+        pass
+    try:
+        from anthropic import APITimeoutError as AnthropicAPITimeoutError
+
+        if isinstance(exc, AnthropicAPITimeoutError):
             return True
     except ImportError:
         pass
@@ -176,6 +186,13 @@ def _is_network_exception(exc: BaseException) -> bool:
         from openai import APIConnectionError
 
         if isinstance(exc, APIConnectionError):
+            return True
+    except ImportError:
+        pass
+    try:
+        from anthropic import APIConnectionError as AnthropicAPIConnectionError
+
+        if isinstance(exc, AnthropicAPIConnectionError):
             return True
     except ImportError:
         pass

@@ -328,6 +328,18 @@ MESSAGES = {
     "connectivity_error_endpoint_not_found": 'Endpoint unavailable (HTTP {status_code}). Check the endpoint URL or verify the service supports "{operation}"',
     "connectivity_error_invalid_response": "Upstream returned an unexpected response that could not be parsed. Check the endpoint URL and protocol",
     "connectivity_error_network": "Unable to reach upstream service. Check your network, proxy settings, or endpoint URL",
+    "model_test_ok": "Reachable",
+    "model_test_text_ok_truncated": "Reachable (reasoning model responded normally and hit the minimal test token limit before producing visible text)",
+    "model_test_failed": "Model test failed: {err_msg}",
+    "model_test_error_permission_denied": "Permission denied: this credential cannot invoke this model. Check your key permissions, quota, or IAM roles",
+    "model_test_error_invalid_endpoint": "Model or endpoint unavailable. Check the model ID, base URL, and endpoint configuration",
+    "model_test_model_discontinued": "This model has been discontinued and cannot be tested",
+    "model_test_model_disabled": "This model is currently disabled. Enable it before testing",
+    "model_test_version_gated": "This model requires ArcReel >= {version} and cannot be tested on the current version",
+    "model_test_unsupported_endpoint": 'Endpoint "{endpoint}" was not found or does not support connection testing',
+    "model_test_unsupported_no_backend": "No test backend is available for this model yet",
+    "model_test_audio_no_voice": "No usable voice could be resolved for this audio model",
+    "model_test_use_trial_run": "Image and video models run connection tests via the trial-run endpoint",
     "missing_credentials": "Missing credential configuration, please add a key first",
     "credential_group_ambiguous": (
         "This submission mixes fields from more than one mutually exclusive credential group, so the "

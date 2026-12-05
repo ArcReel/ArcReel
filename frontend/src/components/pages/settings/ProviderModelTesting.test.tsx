@@ -1,0 +1,385 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "@/i18n";
+import { API, ApiRequestError } from "@/api";
+import type {
+  FetchedProviderModel,
+  ProviderModelDetail,
+  ProviderModelItem,
+  ProviderModelTestResult,
+  TrialRunInfo,
+} from "@/types";
+import { ProviderModelList } from "./ProviderModelList";
+import { ProviderModelSheet } from "./ProviderModelSheet";
+import { TEXT_BATCH_CONCURRENCY } from "./useModelConnectionTests";
+
+function item(overrides: Partial<ProviderModelItem> & Pick<ProviderModelItem, "model_id">): ProviderModelItem {
+  return {
+    api_model_name: overrides.model_id,
+    display_name: null,
+    media_type: "text",
+    enabled: true,
+    is_default: false,
+    official: true,
+    flags: [],
+    price: null,
+    lifecycle: { status: "available", shutdown_date: null, successor: null },
+    endpoint: null,
+    min_app_version: null,
+    min_app_version_satisfied: true,
+    ...overrides,
+  };
+}
+
+function detailOf(model: ProviderModelItem): ProviderModelDetail {
+  return {
+    model,
+    multiplier: 1,
+    provider_multiplier: 1,
+    entry: null,
+    entry_binding: null,
+    capabilities: { media_type: model.media_type, editable: [], displayed: [], base: {}, overrides: {}, effective: {} },
+    endpoint: null,
+    resolution: null,
+    path_overrides: null,
+    requests: [],
+    endpoint_options: [],
+  };
+}
+
+function trialRun(overrides: Partial<TrialRunInfo> & Pick<TrialRunInfo, "id" | "status" | "model">): TrialRunInfo {
+  return {
+    provider: "acme",
+    media_type: "image",
+    created_at: 1000,
+    finished_at: overrides.status === "succeeded" || overrides.status === "failed" ? 1001.25 : null,
+    api_call_id: 1,
+    provider_job_id: null,
+    stages: {},
+    request: null,
+    submit_response: null,
+    poll_responses: [],
+    result_response: null,
+    extractions: {},
+    video_url: null,
+    duration_seconds: null,
+    error: null,
+    error_code: null,
+    diagnostic_error_code: null,
+    error_action: null,
+    has_artifact: overrides.status === "succeeded",
+    ...overrides,
+  };
+}
+
+function probeResult(overrides: Partial<ProviderModelTestResult> = {}): ProviderModelTestResult {
+  return {
+    success: true,
+    media_type: "text",
+    latency_ms: 120,
+    error_code: null,
+    message: "连通正常",
+    truncated: false,
+    response_preview: "OK",
+    api_call_id: 10,
+    ...overrides,
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function fetchedOf(modelId: string): FetchedProviderModel {
+  return {
+    model_id: modelId,
+    display_name: modelId,
+    media_type: "text",
+    recognized: true,
+    model_key: modelId,
+    matched_entry: null,
+    endpoint: null,
+    endpoint_by_media_type: null,
+    is_default: false,
+  };
+}
+
+const ALL_MODALITY_MODELS: ProviderModelItem[] = [
+  item({ model_id: "text-1", display_name: "Text One", media_type: "text" }),
+  item({ model_id: "img-1", display_name: "Image One", media_type: "image" }),
+  item({ model_id: "vid-1", display_name: "Video One", media_type: "video" }),
+  item({ model_id: "aud-1", display_name: "Audio One", media_type: "audio" }),
+];
+
+describe("Unified model connection testing", () => {
+  beforeEach(async () => {
+    await act(async () => i18n.changeLanguage("zh"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("starts with all checkboxes unchecked and isolates list selection from FetchModelsDialog", async () => {
+    const user = userEvent.setup();
+    const disabled = item({ model_id: "text-2", display_name: "Text Two", enabled: false });
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({
+      models: [ALL_MODALITY_MODELS[0], disabled],
+      discoverable: true,
+    });
+    vi.spyOn(API, "discoverProviderModels").mockResolvedValue({
+      not_applicable: false,
+      reason: null,
+      models: [fetchedOf("text-2")],
+    });
+    vi.spyOn(API, "addProviderModel").mockResolvedValue({
+      model: { ...disabled, enabled: true },
+      official: true,
+    });
+
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+
+    const checkboxes = await screen.findAllByRole("checkbox");
+    expect(checkboxes).toHaveLength(2);
+    for (const cb of checkboxes) expect(cb).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "测试已选（0）" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "获取模型" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("checkbox", { name: /text-2/ })).toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: "添加 1 个模型" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    for (const cb of screen.getAllByRole("checkbox")) expect(cb).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "测试已选（0）" })).toBeDisabled();
+  });
+
+  it("requires billing confirmation before any request for media models and batch tests, showing count and modality breakdown", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: ALL_MODALITY_MODELS, discoverable: false });
+    const testModel = vi.spyOn(API, "testProviderModel").mockResolvedValue(probeResult({ media_type: "audio" }));
+    const createTrial = vi
+      .spyOn(API, "createTrialRun")
+      .mockResolvedValue(trialRun({ id: "run-img-1", status: "succeeded", model: "img-1", media_type: "image" }));
+
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    await screen.findByText("Image One");
+
+    const imageRow = screen.getByText("Image One").closest("li")!;
+    await user.click(within(imageRow).getByRole("button", { name: "测试" }));
+
+    const singleDialog = await screen.findByRole("alertdialog");
+    expect(within(singleDialog).getByText(/测试范围（共 1 个模型）/)).toBeInTheDocument();
+    expect(within(singleDialog).getByText("图片：1 个")).toBeInTheDocument();
+    expect(within(singleDialog).getByText(/调用费用/)).toBeInTheDocument();
+    expect(createTrial).not.toHaveBeenCalled();
+    expect(testModel).not.toHaveBeenCalled();
+
+    await user.click(within(singleDialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(createTrial).not.toHaveBeenCalled();
+
+    const audioRow = screen.getByText("Audio One").closest("li")!;
+    await user.click(within(audioRow).getByRole("button", { name: "测试" }));
+    const audioDialog = await screen.findByRole("alertdialog");
+    expect(within(audioDialog).getByText("音频：1 个")).toBeInTheDocument();
+    expect(testModel).not.toHaveBeenCalled();
+    await user.click(within(audioDialog).getByRole("button", { name: "开始测试" }));
+
+    await waitFor(() => expect(testModel).toHaveBeenCalledWith("acme", "aud-1", expect.anything()));
+    expect(within(audioRow).getByText("连通正常")).toBeInTheDocument();
+    expect(within(audioRow).getByText("120 ms")).toBeInTheDocument();
+
+    testModel.mockClear();
+    createTrial.mockClear();
+    await user.click(screen.getByRole("checkbox", { name: "勾选「Text One」" }));
+    await user.click(screen.getByRole("checkbox", { name: "勾选「Image One」" }));
+    await user.click(screen.getByRole("checkbox", { name: "勾选「Video One」" }));
+    await user.click(screen.getByRole("button", { name: "测试已选（3）" }));
+
+    const batchDialog = await screen.findByRole("alertdialog");
+    expect(within(batchDialog).getByText(/测试范围（共 3 个模型）/)).toBeInTheDocument();
+    expect(within(batchDialog).getByText("文本：1 个")).toBeInTheDocument();
+    expect(within(batchDialog).getByText("图片：1 个")).toBeInTheDocument();
+    expect(within(batchDialog).getByText("视频：1 个")).toBeInTheDocument();
+    expect(testModel).not.toHaveBeenCalled();
+    expect(createTrial).not.toHaveBeenCalled();
+  });
+
+  it("snapshots checked selection even when filter hides a checked model", async () => {
+    const user = userEvent.setup();
+    const models = [
+      item({ model_id: "text-on", display_name: "Text On", enabled: true }),
+      item({ model_id: "text-off", display_name: "Text Off", enabled: false }),
+    ];
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models, discoverable: false });
+    const testModel = vi.spyOn(API, "testProviderModel").mockResolvedValue(probeResult());
+
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    await screen.findByText("Text Off");
+
+    await user.click(screen.getByRole("checkbox", { name: "勾选「Text On」" }));
+    await user.click(screen.getByRole("checkbox", { name: "勾选「Text Off」" }));
+
+    await user.click(screen.getByRole("button", { name: /已启用/ }));
+    expect(screen.queryByText("Text Off")).not.toBeInTheDocument();
+    expect(screen.getByText("另有 1 个已勾选模型被当前筛选隐藏")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "测试已选（2）" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/测试范围（共 2 个模型）/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "开始测试" }));
+
+    await waitFor(() => expect(testModel).toHaveBeenCalledTimes(2));
+    expect(testModel.mock.calls.map((c) => c[1]).sort()).toEqual(["text-off", "text-on"]);
+  });
+
+  it("runs text models with bounded concurrency, media models serially, and stops queued work plus cancels active trial runs", async () => {
+    const user = userEvent.setup();
+    const models: ProviderModelItem[] = [
+      item({ model_id: "t1", display_name: "T1", media_type: "text" }),
+      item({ model_id: "t2", display_name: "T2", media_type: "text" }),
+      item({ model_id: "t3", display_name: "T3", media_type: "text" }),
+      item({ model_id: "t4", display_name: "T4", media_type: "text" }),
+      item({ model_id: "m1", display_name: "M1", media_type: "image" }),
+      item({ model_id: "m2", display_name: "M2", media_type: "video" }),
+    ];
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models, discoverable: false });
+
+    let inFlightText = 0;
+    let peakTextConcurrency = 0;
+    const textDeferreds = new Map<string, ReturnType<typeof deferred<ProviderModelTestResult>>>();
+    const testModel = vi.spyOn(API, "testProviderModel").mockImplementation((_pid, modelId) => {
+      inFlightText += 1;
+      peakTextConcurrency = Math.max(peakTextConcurrency, inFlightText);
+      const d = deferred<ProviderModelTestResult>();
+      textDeferreds.set(modelId, d);
+      return d.promise.finally(() => {
+        inFlightText -= 1;
+      });
+    });
+
+    const createTrial = vi
+      .spyOn(API, "createTrialRun")
+      .mockResolvedValue(trialRun({ id: "run-m1", status: "running", model: "m1", media_type: "image" }));
+    const cancelTrial = vi.spyOn(API, "cancelTrialRun").mockResolvedValue(undefined);
+
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    await screen.findByText("M2");
+
+    for (const name of ["T1", "T2", "T3", "T4", "M1", "M2"]) {
+      await user.click(screen.getByRole("checkbox", { name: `勾选「${name}」` }));
+    }
+    await user.click(screen.getByRole("button", { name: "测试已选（6）" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "开始测试" }));
+
+    await waitFor(() => expect(testModel).toHaveBeenCalledTimes(TEXT_BATCH_CONCURRENCY));
+    expect(peakTextConcurrency).toBe(TEXT_BATCH_CONCURRENCY);
+    expect(textDeferreds.has("t4")).toBe(false);
+
+    await waitFor(() => expect(createTrial).toHaveBeenCalledTimes(1));
+    expect(createTrial).toHaveBeenCalledWith(
+      { model_ref: { provider_id: "acme", model_id: "m1" } },
+      {},
+      expect.anything(),
+    );
+
+    await act(async () => {
+      textDeferreds.get("t1")!.resolve(probeResult({ latency_ms: 88 }));
+    });
+    const t1Row = screen.getByText("T1").closest("li")!;
+    await waitFor(() => expect(within(t1Row).getByText("连通正常")).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "停止" }));
+    await waitFor(() => expect(cancelTrial).toHaveBeenCalledWith("run-m1"));
+    expect(createTrial).toHaveBeenCalledTimes(1);
+    expect(within(t1Row).getByText("连通正常")).toBeInTheDocument();
+    const m2Row = screen.getByText("M2").closest("li")!;
+    expect(within(m2Row).getByText("已停止")).toBeInTheDocument();
+  });
+
+  it("displays trial-run busy state on 409 conflict and unsupported state cleanly", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({
+      models: [
+        item({ model_id: "img-busy", display_name: "Busy Image", media_type: "image" }),
+        item({ model_id: "aud-unsup", display_name: "No Backend Audio", media_type: "audio" }),
+      ],
+      discoverable: false,
+    });
+    vi.spyOn(API, "createTrialRun").mockRejectedValue(
+      new ApiRequestError("当前已有正在运行的测试连接", undefined, 409),
+    );
+    vi.spyOn(API, "testProviderModel").mockResolvedValue(
+      probeResult({
+        success: false,
+        media_type: "audio",
+        latency_ms: null,
+        error_code: "unsupported",
+        message: "该模型暂无可用的测试后端，暂不支持连接测试",
+      }),
+    );
+
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    const busyRow = (await screen.findByText("Busy Image")).closest("li")!;
+    await user.click(within(busyRow).getByRole("button", { name: "测试" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
+
+    await waitFor(() => expect(within(busyRow).getByText("试跑占用中")).toBeInTheDocument());
+
+    const unsupRow = screen.getByText("No Backend Audio").closest("li")!;
+    await user.click(within(unsupRow).getByRole("button", { name: "测试" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
+
+    await waitFor(() => expect(within(unsupRow).getByText("暂不支持")).toBeInTheDocument());
+    expect(within(unsupRow).getByText("该模型暂无可用的测试后端，暂不支持连接测试")).toBeInTheDocument();
+  });
+
+  it("labels the detail sheet test control as targeting saved config when there are unsaved edits", async () => {
+    const user = userEvent.setup();
+    const model = item({ model_id: "saved-chat", display_name: "Saved Chat", media_type: "text", official: false });
+    vi.spyOn(API, "getProviderModel").mockResolvedValue(detailOf(model));
+    const testModel = vi.spyOn(API, "testProviderModel").mockResolvedValue(
+      probeResult({
+        truncated: true,
+        response_preview: null,
+        message: "连通正常（思考模型在极小测试输出预算内已正常响应并触发输出上限，未输出可见正文）",
+      }),
+    );
+
+    render(
+      <ProviderModelSheet
+        providerId="acme"
+        providerName="Acme"
+        open={{ modelId: "saved-chat", key: 1 }}
+        onClose={() => undefined}
+        onSaved={() => undefined}
+        onRemoved={() => undefined}
+      />,
+    );
+
+    const sheet = await screen.findByRole("dialog");
+    expect(await within(sheet).findByRole("button", { name: "测试连接" })).toBeInTheDocument();
+    expect(within(sheet).queryByText(/未保存修改/)).not.toBeInTheDocument();
+
+    const modelIdInput = within(sheet).getByRole("textbox", { name: "模型 ID" });
+    fireEvent.change(modelIdInput, { target: { value: "unsaved-draft-chat" } });
+
+    expect(within(sheet).getByRole("button", { name: "测试已保存配置" })).toBeInTheDocument();
+    expect(within(sheet).getByText("当前存在未保存修改，本次测试针对已保存配置执行。")).toBeInTheDocument();
+
+    await user.click(within(sheet).getByRole("button", { name: "测试已保存配置" }));
+    await waitFor(() => expect(testModel).toHaveBeenCalledWith("acme", "saved-chat", expect.anything()));
+    expect(within(sheet).getByText("连通正常")).toBeInTheDocument();
+    expect(within(sheet).getByText(/思考模型/)).toBeInTheDocument();
+  });
+});

@@ -36,6 +36,7 @@ from starlette.datastructures import FormData, UploadFile
 
 from arcreel_market_core.endpoint_definition import AssetData, DefinitionDiagnostics, validate_definition
 from arcreel_market_core.video_backend_contract import VideoCapabilityError
+from lib.backends.connectivity import ConnectivityErrorCode
 from lib.backends.image_errors import ImageCapabilityError
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelNotInCatalogError
@@ -68,6 +69,7 @@ from lib.custom_provider.model_facts import model_entry
 from lib.custom_provider.path_overrides import NO_PATH_OVERRIDES, PathOverrides
 from lib.db import async_session_factory, get_async_session
 from lib.db.models.custom_provider import CustomProvider
+from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.generation_result import problem_from_task_failure
@@ -78,7 +80,8 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.video_runtime.assembly import VideoAssemblySpec, assemble_video
 from lib.video_runtime.builtin import builtin_declarative_credentials
 from lib.video_runtime.image_assembly import assemble_image
-from lib.video_runtime.image_resolution import custom_image_spec
+from lib.video_runtime.image_resolution import builtin_image_spec, custom_image_spec
+from lib.video_runtime.model_test import build_default_trial_inputs, has_usable_builtin_credentials
 from lib.video_runtime.resolution import builtin_video_spec, custom_video_spec
 from server.i18n import DisplayNamesCatalog, Translator
 
@@ -154,7 +157,7 @@ class CheckResponseInput(BaseModel):
 class TrialRunInput(BaseModel):
     definition: Any = None
     model_ref: ModelRefInput | None = None
-    parameters: TestParametersInput
+    parameters: TestParametersInput | None = None
     credentials: TestCredentialsInput | None = None
 
 
@@ -198,6 +201,7 @@ class TrialRunResponse(BaseModel):
     duration_seconds: int | None = None
     error: str | None = None
     error_code: str | None = None
+    diagnostic_error_code: ConnectivityErrorCode | None = None
     error_action: str | None = None
     has_artifact: bool = False
 
@@ -402,13 +406,18 @@ async def start_trial_run(
     结果体、同一记账。每用户同时只允许一个。
     """
     body, assets = await _parse_body(request, TrialRunInput)
-    parameters = body.parameters.to_parameters()
     if body.model_ref is not None and body.definition is not None:
         raise BadRequestError("endpoint_test_definition_and_model_ref_exclusive")
     if body.model_ref is not None:
         target, credentials, definition, path_overrides = await _model_ref_target(body.model_ref, session, resolver, _t)
-        parameters = replace(parameters, model=body.model_ref.model_id)
+        if body.parameters is None:
+            parameters, assets = build_default_trial_inputs(target, assets)
+        else:
+            parameters = replace(body.parameters.to_parameters(), model=body.model_ref.model_id)
     elif body.definition is not None:
+        if body.parameters is None:
+            raise BadRequestError("endpoint_test_payload_invalid")
+        parameters = body.parameters.to_parameters()
         path_overrides = NO_PATH_OVERRIDES
         definition = _accepted_definition(body.definition, _t, mode=EndpointTestMode.TRIAL_RUN)
         support = _support(definition)
@@ -505,14 +514,8 @@ def _run_response(run: TrialRun, translate: Translator, names: DisplayNames) -> 
 
 
 def _has_usable_credentials(meta: ProviderMeta, config: Mapping[str, str | None]) -> bool:
-    """凭证够不够装配用。分组语义与凭证表单一致：声明了 credential_groups 按二选一，否则
-    required ∩ secret 全部必填；两者都给不出非空分组（如走文件上传的 vertex）时不在此设闸。"""
-    groups = [
-        group
-        for group in (meta.credential_groups or [[key for key in meta.required_keys if key in meta.secret_keys]])
-        if group
-    ]
-    return not groups or any(all(config.get(key) for key in group) for group in groups)
+    """凭证够不够装配用。"""
+    return has_usable_builtin_credentials(meta, config)
 
 
 async def _model_ref_target(
@@ -534,23 +537,54 @@ async def _model_ref_target(
         return TrialRunTarget(model_ref.provider_id, model_ref.model_id, build, definition, snapshot=spec.snapshot)
 
     if not is_custom_provider(model_ref.provider_id):
+        if model_ref.provider_id not in PROVIDER_REGISTRY:
+            raise NotFoundError("provider_not_found")
         identity = ProviderModel(model_ref.provider_id, model_ref.model_id)
-        try:
-            builtin = await builtin_video_spec(resolver, identity, submitted=True)
-        except ModelNotInCatalogError as exc:
-            if catalog.get_model(identity.provider_id, identity.model_id) is None:
-                raise NotFoundError("model_not_found") from exc
-            raise BadRequestError("endpoint_test_model_unavailable") from exc
-        config = builtin.config.credentials
-        if not _has_usable_credentials(PROVIDER_REGISTRY[model_ref.provider_id], config):
-            raise BadRequestError("missing_credentials")
-        definition = None
-        credentials = None
-        if builtin.definition is not None:
-            definition = _accepted_definition(dict(builtin.definition), _t, mode=EndpointTestMode.TRIAL_RUN)
-            decl_base_url, decl_api_key = builtin_declarative_credentials(builtin.config)
-            credentials = EndpointTestCredentials(base_url=decl_base_url, api_key=decl_api_key)
-        return video_target(builtin, definition, builtin.entry), credentials, definition, NO_PATH_OVERRIDES
+        view = catalog.provider_model_view(identity.provider_id, identity.model_id)
+        if view is None:
+            raise NotFoundError("model_not_found")
+        state_row = await BuiltinProviderModelRepository(session).get(identity.provider_id, identity.model_id)
+        if state_row is not None and not state_row.enabled:
+            raise BadRequestError("endpoint_test_model_unavailable")
+        if view.model.media_type == "video":
+            try:
+                builtin = await builtin_video_spec(resolver, identity, submitted=True)
+            except ModelNotInCatalogError as exc:
+                raise BadRequestError("endpoint_test_model_unavailable") from exc
+            config = builtin.config.credentials
+            if not _has_usable_credentials(PROVIDER_REGISTRY[model_ref.provider_id], config):
+                raise BadRequestError("missing_credentials")
+            definition = None
+            credentials = None
+            if builtin.definition is not None:
+                definition = _accepted_definition(dict(builtin.definition), _t, mode=EndpointTestMode.TRIAL_RUN)
+                decl_base_url, decl_api_key = builtin_declarative_credentials(builtin.config)
+                credentials = EndpointTestCredentials(base_url=decl_base_url, api_key=decl_api_key)
+            return video_target(builtin, definition, builtin.entry), credentials, definition, NO_PATH_OVERRIDES
+        if view.model.media_type == "image":
+            try:
+                builtin_img = await builtin_image_spec(resolver, identity)
+            except (ModelNotInCatalogError, ValueError) as exc:
+                raise BadRequestError("endpoint_test_model_unavailable") from exc
+            config = builtin_img.config.credentials
+            if not _has_usable_credentials(PROVIDER_REGISTRY[model_ref.provider_id], config):
+                raise BadRequestError("missing_credentials")
+            entry = view.entry
+
+            async def build_builtin_image():
+                catalog.reject_discontinued_entry(model_ref.provider_id, model_ref.model_id, "image", entry)
+                return await assemble_image(builtin_img)
+
+            img_target = TrialRunTarget(
+                model_ref.provider_id,
+                model_ref.model_id,
+                build_builtin_image,
+                None,
+                media_type="image",
+                snapshot=builtin_img.snapshot,
+            )
+            return img_target, None, None, NO_PATH_OVERRIDES
+        raise BadRequestError("endpoint_test_model_unavailable")
     provider = await _custom_provider(model_ref.provider_id, session)
     model = await CustomProviderRepository(session).get_model_by_ids(provider.id, model_ref.model_id)
     if model is None:

@@ -88,6 +88,7 @@ import type {
   MediaType,
   ProviderConfigDetail,
   ConnectivityCheckResult,
+  ProviderModelTestResult,
   ProviderCredential,
   UsageAgentSessionDetail,
   UsageAgentSessionPage,
@@ -3092,6 +3093,18 @@ class API {
     });
   }
 
+  static async testProviderModel(
+    id: string,
+    modelId: string,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<ProviderModelTestResult> {
+    return this.request(`/providers/${encodeURIComponent(id)}/models/test`, {
+      method: "POST",
+      body: JSON.stringify({ model_id: modelId }),
+      signal: options.signal,
+    });
+  }
+
   static async addProviderModel(id: string, body: AddProviderModelRequest): Promise<AddProviderModelResponse> {
     return this.request(`/providers/${encodeURIComponent(id)}/models`, {
       method: "POST",
@@ -3758,13 +3771,17 @@ class API {
     });
   }
 
-  static async createTrialRun(body: {
-    definition?: unknown;
-    model_ref?: TrialRunModelRef;
-    parameters: EndpointTestParameters;
-    credentials?: EndpointTestCredentials;
-  }, assets: EndpointTestAssets = {}): Promise<TrialRunInfo> {
-    return this.request("/custom-endpoints/trial-runs", endpointTestRequest(body, assets));
+  static async createTrialRun(
+    body: {
+      definition?: unknown;
+      model_ref?: TrialRunModelRef;
+      parameters?: EndpointTestParameters;
+      credentials?: EndpointTestCredentials;
+    },
+    assets: EndpointTestAssets = {},
+    options: { signal?: AbortSignal } = {},
+  ): Promise<TrialRunInfo> {
+    return this.request("/custom-endpoints/trial-runs", endpointTestRequest(body, assets, options.signal));
   }
 
   static async getTrialRun(

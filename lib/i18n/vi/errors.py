@@ -328,6 +328,18 @@ MESSAGES = {
     "connectivity_error_endpoint_not_found": 'Điểm cuối không khả dụng (HTTP {status_code}). Hãy kiểm tra địa chỉ API hoặc xác nhận dịch vụ hỗ trợ "{operation}"',
     "connectivity_error_invalid_response": "Máy chủ trả về phản hồi không mong đợi và không thể phân tích. Hãy kiểm tra địa chỉ API và giao thức",
     "connectivity_error_network": "Không thể kết nối tới dịch vụ đích. Hãy kiểm tra mạng, cài đặt proxy hoặc địa chỉ API",
+    "model_test_ok": "Kết nối bình thường",
+    "model_test_text_ok_truncated": "Kết nối bình thường (mô hình suy luận đã phản hồi bình thường và chạm giới hạn token tối thiểu trước khi xuất văn bản hiển thị)",
+    "model_test_failed": "Kiểm tra mô hình thất bại: {err_msg}",
+    "model_test_error_permission_denied": "Không đủ quyền: khóa này không được phép gọi mô hình này. Hãy kiểm tra quyền khóa, hạn mức hoặc vai trò IAM",
+    "model_test_error_invalid_endpoint": "Mô hình hoặc điểm cuối không khả dụng. Hãy kiểm tra ID mô hình, địa chỉ API và cấu hình điểm cuối",
+    "model_test_model_discontinued": "Mô hình này đã ngừng hoạt động và không thể kiểm tra",
+    "model_test_model_disabled": "Mô hình này đang bị tắt. Hãy bật mô hình trước khi kiểm tra",
+    "model_test_version_gated": "Mô hình này yêu cầu ArcReel >= {version}, không thể kiểm tra trên phiên bản hiện tại",
+    "model_test_unsupported_endpoint": 'Điểm cuối "{endpoint}" không tồn tại hoặc chưa hỗ trợ kiểm tra kết nối',
+    "model_test_unsupported_no_backend": "Mô hình này hiện chưa có backend kiểm tra khả dụng",
+    "model_test_audio_no_voice": "Không thể xác định giọng đọc khả dụng cho mô hình âm thanh này",
+    "model_test_use_trial_run": "Mô hình ảnh và video kiểm tra kết nối qua điểm cuối chạy thử",
     "missing_credentials": "Thiếu cấu hình thông tin xác thực, vui lòng thêm khóa trước",
     "credential_group_ambiguous": (
         "Lần gửi này chứa các trường thuộc nhiều nhóm thông tin xác thực loại trừ lẫn nhau, không "

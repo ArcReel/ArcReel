@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +41,9 @@ from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.project.project_manager import get_project_manager
 from lib.video_runtime.builtin import build_builtin_text
+
+if TYPE_CHECKING:
+    from lib.billing.ledger import Ledger
 
 
 @dataclass(frozen=True)
@@ -109,6 +113,8 @@ class TextModelTestOutcome:
     reasoning_effort: ReasoningEffort | None
     latency_ms: int
     response_preview: str
+    truncated: bool = False
+    output_tokens: int | None = None
 
 
 class TextRuntime:
@@ -210,8 +216,13 @@ async def run_text_model_test(
     selected: ProviderModel,
     *,
     reasoning_effort: str | None = None,
+    ledger: Ledger | None = None,
 ) -> TextModelTestOutcome:
-    """使用正式文本请求路径与能力求值对所选模型和推理强度执行一次短文本试跑（绝不修改已保存配置）。"""
+    """使用正式文本请求与费用记账路径对所选模型和推理强度执行一次短文本试跑（绝不修改已保存配置）。"""
+    from lib.backends.providers import CallPurpose
+    from lib.backends.text_generator import TextGenerator
+    from lib.billing.ledger import Ledger as BillingLedger
+
     spec = await resolve_text_spec_for_model(resolver, selected, allow_default_fallback=False)
     validated_effort = validate_reasoning_effort(
         reasoning_effort,
@@ -221,14 +232,27 @@ async def run_text_model_test(
         model=spec.snapshot.model_id,
     )
     backend = await assemble_text(spec)
+    max_output = spec.snapshot.effective.get("max_output_tokens")
+    registered_max = max_output if isinstance(max_output, int) else None
+    effective_ledger = ledger or BillingLedger(session_factory=getattr(resolver, "_session_factory", None))
+    generator = TextGenerator(
+        backend,
+        effective_ledger,
+        spec.snapshot.provider_id,
+        purpose=CallPurpose.ENDPOINT_TRIAL,
+        registered_max_output_tokens=registered_max,
+        custom_model=isinstance(spec, CustomTextSpec),
+        reasoning_effort=validated_effort,
+    )
     started = time.monotonic()
-    result = await backend.generate(
+    result = await generator.generate(
         TextGenerationRequest(
             prompt="Reply with OK.",
             max_output_tokens=16,
             reasoning_effort=validated_effort,
             task_type="text_connection_test",
-        )
+        ),
+        require_complete=False,
     )
     latency_ms = max(1, int((time.monotonic() - started) * 1000))
     preview = (result.text or "").strip()[:120]
@@ -239,6 +263,8 @@ async def run_text_model_test(
         reasoning_effort=validated_effort,
         latency_ms=latency_ms,
         response_preview=preview,
+        truncated=result.truncated,
+        output_tokens=result.output_tokens,
     )
 
 

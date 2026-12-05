@@ -36,6 +36,7 @@ from lib.backends.backend_assembly.specs import builtin_endpoint_supports_image_
 from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS, builtin_model_endpoint
 from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception
 from lib.backends.probe_clients import DEFAULT_DISCOVERY_TIMEOUT_SECONDS
+from lib.billing.ledger import Ledger
 from lib.billing.multipliers import get_provider_multiplier
 from lib.catalog import builtin_discovery, builtin_models
 from lib.catalog import query as catalog
@@ -53,6 +54,7 @@ from lib.catalog.user_entries import (
 )
 from lib.config.model_setting_keys import GLOBAL_MODEL_SETTING_KEYS
 from lib.config.registry import PROVIDER_REGISTRY
+from lib.config.resolver import ConfigResolver
 from lib.config.service import ConfigService
 from lib.custom_provider import is_custom_provider, make_provider_id, parse_provider_id
 from lib.custom_provider.capability_view import (
@@ -67,13 +69,14 @@ from lib.custom_provider.duration_presets import infer_supported_durations
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.custom_provider.endpoints import get_endpoint_spec
 from lib.custom_provider.model_facts import entry_summary, model_entry
-from lib.db import get_async_session
+from lib.db import async_session_factory, get_async_session
 from lib.db.models.custom_provider import CustomProviderModel
 from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.logging_utils import redact_diagnostic_text
+from lib.video_runtime.model_test import run_saved_model_test
 from server.i18n import Translator
 from server.routers.catalog import NewEntryBody, build_new_entry
 from server.routers.custom_providers import (
@@ -165,6 +168,35 @@ class ProviderModelEnabledUpdate(BaseModel):
 
     model_id: str
     enabled: bool
+
+
+class ProviderModelTestRequest(BaseModel):
+    """保存态单模型连接测试请求。"""
+
+    model_id: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class ProviderModelTestResponse(BaseModel):
+    """保存态单模型连接测试响应（与凭证连通性诊断共用 ``ConnectivityErrorCode`` 体系）。"""
+
+    success: bool
+    media_type: MediaType | None = None
+    latency_ms: int | None = None
+    error_code: ConnectivityErrorCode | None = None
+    message: str
+    truncated: bool = False
+    response_preview: str | None = None
+    api_call_id: int | None = None
+
+
+def get_model_test_config_resolver() -> ConfigResolver:
+    """模型连接测试的配置解析器注入口，便于测试覆盖。"""
+    return ConfigResolver(async_session_factory)
+
+
+def get_model_test_ledger() -> Ledger:
+    """模型连接测试的记账注入口，便于测试覆盖。"""
+    return Ledger()
 
 
 class AddProviderModelRequest(BaseModel):
@@ -724,6 +756,36 @@ async def discover_provider_models(
             _discovered_builtin_item(m) for m in builtin_discovery.classify_model_ids(provider_id, result.model_ids)
         ],
         warnings=warnings,
+    )
+
+
+@router.post("/{provider_id}/models/test", response_model=ProviderModelTestResponse)
+async def run_provider_model_test(
+    provider_id: str,
+    body: ProviderModelTestRequest,
+    _t: Translator,
+    session: AsyncSession = Depends(get_async_session),
+    resolver: ConfigResolver = Depends(get_model_test_config_resolver),
+    ledger: Ledger = Depends(get_model_test_ledger),
+) -> ProviderModelTestResponse:
+    """对已保存的单个模型执行连接测试（文本轻量探测、音频轻量探测与不支持兜底）。"""
+    result = await run_saved_model_test(
+        provider_id,
+        body.model_id.strip(),
+        session,
+        resolver,
+        _t,
+        ledger=ledger,
+    )
+    return ProviderModelTestResponse(
+        success=result.success,
+        media_type=result.media_type,
+        latency_ms=result.latency_ms,
+        error_code=result.error_code,
+        message=result.message,
+        truncated=result.truncated,
+        response_preview=result.response_preview,
+        api_call_id=result.api_call_id,
     )
 
 

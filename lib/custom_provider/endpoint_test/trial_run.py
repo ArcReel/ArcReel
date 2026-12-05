@@ -38,6 +38,7 @@ from arcreel_market_core.video_backend_contract import (
     VideoCapabilityError,
     VideoGenerationRequest,
 )
+from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception, safe_error_summary
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
 from lib.backends.image_backends.base import (
     ImageCapabilityError,
@@ -163,6 +164,7 @@ class TrialRun:
     video_url: str | None = None
     duration_seconds: int | None = None
     error: str | None = None
+    diagnostic_error_code: ConnectivityErrorCode | None = None
     has_artifact: bool = False
 
     def to_payload(self) -> dict[str, Any]:
@@ -185,6 +187,7 @@ class TrialRun:
             "video_url": self.video_url,
             "duration_seconds": self.duration_seconds,
             "error": self.error,
+            "diagnostic_error_code": self.diagnostic_error_code,
             "has_artifact": self.has_artifact,
         }
 
@@ -228,6 +231,7 @@ class TrialRun:
             video_url=_as_str(payload.get("video_url")),
             duration_seconds=_as_int(payload.get("duration_seconds")),
             error=_as_str(payload.get("error")),
+            diagnostic_error_code=payload.get("diagnostic_error_code"),
             has_artifact=bool(payload.get("has_artifact")),
         )
 
@@ -529,11 +533,14 @@ class TrialRunManager:
             if isinstance(exc, DeclarativeRuntimeError | ComfyuiError | VideoCapabilityError | ImageCapabilityError):
                 sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
                 run.error = encode_failure(exc.code, **sanitized_params)
+                run.diagnostic_error_code = _trial_diagnostic_code(exc)
             elif isinstance(exc, ApiError):
                 sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
                 run.error = encode_failure(exc.key, **sanitized_params)
+                run.diagnostic_error_code = _trial_diagnostic_code(exc)
             else:
-                run.error = redact_diagnostic_text(str(exc))
+                run.error = safe_error_summary(exc)
+                run.diagnostic_error_code = _trial_diagnostic_code(exc)
             self._settling.add(run.id)
             await run_noninterruptible_async(self._finish(run, run_dir, target, capture, TrialRunStatus.FAILED))
 
@@ -841,6 +848,27 @@ def _stage_reports(definition: Mapping[str, Any] | None, capture: _ResponseCaptu
         except Exception:
             logger.debug("测试连接的 %s 节提取报告生成失败", stage, exc_info=True)
     return reports
+
+
+def _trial_diagnostic_code(exc: BaseException) -> ConnectivityErrorCode:
+    """将试跑异常归类为与凭证连通性一致的 ``ConnectivityErrorCode``。"""
+    if isinstance(exc, VideoCapabilityError | ImageCapabilityError):
+        return "unsupported"
+    if isinstance(exc, DeclarativeRuntimeError):
+        code = exc.code
+        if "timeout" in code:
+            return "timeout"
+        if "auth" in code:
+            return "auth_failed"
+    if isinstance(exc, ComfyuiError):
+        if exc.code in ("comfyui_unreachable", "comfyui_connection_failed"):
+            return "network_error"
+        if exc.code == "comfyui_timeout":
+            return "timeout"
+        if exc.code in ("comfyui_auth_failed", "comfyui_unauthorized"):
+            return "auth_failed"
+    err_code, _ = classify_probe_exception(exc, operation=None, _t=lambda key, **_kw: key)
+    return err_code
 
 
 def _expired(entry: Path, now: float) -> bool:

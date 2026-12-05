@@ -85,6 +85,17 @@ export interface ConnectivityCheckResult {
   message: string;
 }
 
+export interface ProviderModelTestResult {
+  success: boolean;
+  media_type: ProviderModelItem["media_type"] | null;
+  latency_ms: number | null;
+  error_code: ConnectivityErrorCode | null;
+  message: string;
+  truncated: boolean;
+  response_preview: string | null;
+  api_call_id: number | null;
+}
+
 export interface ProviderCredential {
   id: number;
   provider: string;
