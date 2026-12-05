@@ -25,7 +25,7 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -642,15 +642,22 @@ class TrialRunManager:
         status: TrialRunStatus,
     ) -> None:
         """终态标记、写盘、让出名额。调用方用 ``run_noninterruptible_async`` 把它整段收进不可中断区间：
-        取消落在中间会留下「内存里已终态、盘上没有结果」的 run。"""
-        run.status = status
-        run.finished_at = time.time()
+        取消落在中间会留下「内存里已终态、盘上没有结果」的 run。
+
+        写盘期间内存里的 ``run.status`` 保持 ``RUNNING``，等结果文件落盘并同步让出名额后，
+        外部 ``GET`` 才会从盘上读到终态，避免批量测试在名额尚未释放的窗口里收到 409。
+        """
+        finished_at = time.time()
         _merge_capture(run, capture)
         if run.provider_job_id is None:
             run.provider_job_id = _submitted_prompt_id(capture.submit)
-        run.extractions = _stage_reports(target.definition, capture)
-        payload = json.dumps(run.to_payload(), ensure_ascii=False, default=str)
+        extractions = _stage_reports(target.definition, capture)
+        settled = replace(run, status=status, finished_at=finished_at, extractions=extractions)
+        payload = json.dumps(settled.to_payload(), ensure_ascii=False, default=str)
         await run_sync_transaction(_settle_files, run_dir / _RESULT_FILE, payload, self._staging.get(run.id))
+        run.status = status
+        run.finished_at = finished_at
+        run.extractions = extractions
         self._release(run.id)
 
     async def shutdown(self) -> None:

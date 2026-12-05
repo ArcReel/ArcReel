@@ -274,4 +274,29 @@ describe("FetchModelsDialog", () => {
     expect(await screen.findByText("添加失败：模型「gpt-5.5」已在这个供应商的模型列表中")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /gpt-5\.5/ })).toBeChecked();
   });
+
+  it("clears active filters when a hidden selected model fails to add so its error is visible", async () => {
+    const user = userEvent.setup();
+    const onAdd = vi.fn(async (selections: FetchSelection[]) =>
+      selections.map((s) => (s.model.model_id === "veo-3.1-generate-preview" ? "模型「veo-3.1」添加失败" : null)),
+    );
+    render(
+      <FetchModelsDialog
+        open
+        onOpenChange={vi.fn()}
+        providerName="中转站"
+        load={async () => RESPONSE}
+        isAdded={() => false}
+        onAdd={onAdd}
+      />,
+    );
+
+    await screen.findByText("gpt-5.5");
+    await user.click(screen.getByRole("button", { name: /文本/ }));
+    expect(screen.queryByText("veo-3.1-generate-preview")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "添加 3 个模型" }));
+    expect(await screen.findByText("添加失败：模型「veo-3.1」添加失败")).toBeInTheDocument();
+    expect(screen.getByText("veo-3.1-generate-preview")).toBeInTheDocument();
+  });
 });

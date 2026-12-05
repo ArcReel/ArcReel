@@ -270,6 +270,7 @@ describe("Unified model connection testing", () => {
     const createTrial = vi
       .spyOn(API, "createTrialRun")
       .mockResolvedValue(trialRun({ id: "run-m1", status: "running", model: "m1", media_type: "image" }));
+    vi.spyOn(API, "getTrialRun").mockImplementation(() => new Promise(() => undefined));
     const cancelTrial = vi.spyOn(API, "cancelTrialRun").mockResolvedValue(undefined);
 
     render(<ProviderModelList providerId="acme" providerName="Acme" />);
@@ -330,13 +331,55 @@ describe("Unified model connection testing", () => {
   it("releases the trial slot after a failed poll before creating the next media run", async () => {
     const first = trialRun({ id: "run-1", status: "running", model: "first" });
     const second = trialRun({ id: "run-2", status: "succeeded", model: "second" });
-    const cancel = vi.spyOn(API, "cancelTrialRun").mockResolvedValue(undefined);
+    const cancelDeferred = deferred<void>();
+    const cancel = vi.spyOn(API, "cancelTrialRun").mockReturnValue(cancelDeferred.promise);
     vi.spyOn(API, "getTrialRun").mockRejectedValue(new Error("poll failed"));
     const create = vi.spyOn(API, "createTrialRun").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
     const { result } = renderHook(() => useModelConnectionTests("acme", { pollIntervalMs: 0 }));
-    await act(async () => result.current.runModels(["first", "second"].map((model_id) => item({ model_id, media_type: "image" }))));
-    expect(cancel).toHaveBeenCalledWith("run-1");
-    expect(cancel.mock.invocationCallOrder[0]).toBeLessThan(create.mock.invocationCallOrder[1]);
+    let runPromise: Promise<void> | undefined;
+    act(() => {
+      runPromise = result.current.runModels(["first", "second"].map((model_id) => item({ model_id, media_type: "image" })));
+    });
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith("run-1"));
+    expect(create).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      cancelDeferred.resolve(undefined);
+      await runPromise;
+    });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(result.current.rowStates.second.status).toBe("succeeded");
+  });
+
+  it("retains trial ownership and retries cancellation before starting another media run when stop cancel fails", async () => {
+    const first = trialRun({ id: "run-stuck", status: "running", model: "first" });
+    const second = trialRun({ id: "run-next", status: "succeeded", model: "second" });
+    const create = vi.spyOn(API, "createTrialRun").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    vi.spyOn(API, "getTrialRun").mockResolvedValue(first);
+    const cancel = vi
+      .spyOn(API, "cancelTrialRun")
+      .mockRejectedValueOnce(new Error("network offline"))
+      .mockResolvedValueOnce(undefined);
+
+    const { result } = renderHook(() => useModelConnectionTests("acme", { pollIntervalMs: 5000 }));
+    void act(() => {
+      void result.current.runModels([item({ model_id: "first", media_type: "image" })]);
+    });
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      result.current.stop();
+    });
+    await waitFor(() => {
+      expect(result.current.rowStates.first.status).toBe("failed");
+      expect(result.current.rowStates.first.message).toContain("network offline");
+    });
+
+    await act(async () => {
+      await result.current.runModels([item({ model_id: "second", media_type: "image" })]);
+    });
+    expect(cancel).toHaveBeenNthCalledWith(1, "run-stuck");
+    expect(cancel).toHaveBeenNthCalledWith(2, "run-stuck");
+    expect(cancel.mock.invocationCallOrder[1]).toBeLessThan(create.mock.invocationCallOrder[1]);
     expect(result.current.rowStates.second.status).toBe("succeeded");
   });
 
@@ -382,7 +425,7 @@ describe("Unified model connection testing", () => {
     await user.click(within(busyRow).getByRole("button", { name: "测试" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
 
-    await waitFor(() => expect(within(busyRow).getByText("试跑占用中")).toBeInTheDocument());
+    await waitFor(() => expect(within(busyRow).getByText("测试连接占用中")).toBeInTheDocument());
 
     const unsupRow = screen.getByText("No Backend Audio").closest("li")!;
     await user.click(within(unsupRow).getByRole("button", { name: "测试" }));
@@ -429,5 +472,82 @@ describe("Unified model connection testing", () => {
     await waitFor(() => expect(testModel).toHaveBeenCalledWith("acme", "saved-chat", expect.anything()));
     expect(within(sheet).getByText("连通正常")).toBeInTheDocument();
     expect(within(sheet).getByText(/思考模型/)).toBeInTheDocument();
+  });
+
+  it("clears previous provider rows immediately when switching providers", async () => {
+    const firstList = [item({ model_id: "old-model", display_name: "Old Model" })];
+    const nextDeferred = deferred<{ models: ProviderModelItem[]; discoverable: boolean }>();
+    vi.spyOn(API, "listProviderModels")
+      .mockResolvedValueOnce({ models: firstList, discoverable: false })
+      .mockReturnValueOnce(nextDeferred.promise);
+
+    const { rerender } = render(<ProviderModelList providerId="provider-a" providerName="A" />);
+    await screen.findByText("Old Model");
+
+    rerender(<ProviderModelList providerId="provider-b" providerName="B" />);
+    expect(screen.queryByText("Old Model")).not.toBeInTheDocument();
+
+    await act(async () => {
+      nextDeferred.resolve({ models: [item({ model_id: "new-model", display_name: "New Model" })], discoverable: false });
+    });
+    expect(await screen.findByText("New Model")).toBeInTheDocument();
+  });
+
+  it("keeps Stop accessible when list reload fails during a running test and folds raw trial-run detail behind localized guidance", async () => {
+    const user = userEvent.setup();
+    const model = item({ model_id: "img-1", display_name: "Img One", media_type: "image", official: false });
+    vi.spyOn(API, "listProviderModels")
+      .mockResolvedValueOnce({ models: [model], discoverable: false })
+      .mockRejectedValueOnce(new Error("reload failed"));
+    vi.spyOn(API, "getProviderModel").mockResolvedValue(detailOf(model));
+    vi.spyOn(API, "updateProviderModel").mockResolvedValue(detailOf(model));
+    vi.spyOn(API, "createTrialRun").mockResolvedValue(trialRun({ id: "run-keep", status: "running", model: "img-1" }));
+    vi.spyOn(API, "getTrialRun").mockImplementation(() => new Promise(() => undefined));
+    const cancel = vi.spyOn(API, "cancelTrialRun").mockResolvedValue(undefined);
+
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    const row = (await screen.findByText("Img One")).closest("li")!;
+    await user.click(within(row).getByRole("button", { name: "测试" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument());
+
+    await user.click(within(row).getByRole("button", { name: /Img One/ }));
+    const sheet = await screen.findByRole("dialog");
+    const input = within(sheet).getByRole("textbox", { name: "模型 ID" });
+    fireEvent.change(input, { target: { value: "img-1-renamed" } });
+    await user.click(within(sheet).getByRole("button", { name: /^保存$/ }));
+
+    await screen.findByText(/reload failed/);
+    const stopBtn = screen.getByRole("button", { name: "停止" });
+    expect(stopBtn).toBeInTheDocument();
+    await user.click(stopBtn);
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith("run-keep"));
+  });
+
+  it("renders localized summary and collapsible raw detail for failed media trial runs with known error codes", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({
+      models: [item({ model_id: "comfy-i2i", display_name: "Comfy I2I", media_type: "image" })],
+      discoverable: false,
+    });
+    vi.spyOn(API, "createTrialRun").mockResolvedValue(
+      trialRun({
+        id: "run-comfy-401",
+        status: "failed",
+        model: "comfy-i2i",
+        media_type: "image",
+        diagnostic_error_code: "auth_failed",
+        error: "素材上传到 ComfyUI 失败：HTTP 401 Unauthorized",
+      }),
+    );
+
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    const row = (await screen.findByText("Comfy I2I")).closest("li")!;
+    await user.click(within(row).getByRole("button", { name: "测试" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
+
+    await waitFor(() => expect(within(row).getByText("鉴权失败，请检查供应商密钥或反向代理鉴权配置。")).toBeInTheDocument());
+    expect(within(row).getByText("查看原始详情")).toBeInTheDocument();
+    expect(within(row).getByText("素材上传到 ComfyUI 失败：HTTP 401 Unauthorized")).toBeInTheDocument();
   });
 });

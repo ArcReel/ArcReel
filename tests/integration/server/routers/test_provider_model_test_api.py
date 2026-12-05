@@ -267,6 +267,48 @@ class TestTextModelConnectionTest:
         assert calls[0].purpose == "endpoint_trial"
         assert calls[0].status == "success"
 
+    async def test_custom_openai_text_probe_without_api_key_isolates_host_env(
+        self,
+        model_test_client: TestClient,
+        model_test_session_factory: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-host-secret-should-not-leak")
+        provider_id = await _seed_custom_provider(
+            model_test_session_factory,
+            name="Local Ollama",
+            base_url="https://local-ollama.test/v1",
+            api_key="",
+            models=[
+                {
+                    "model_id": "qwen-local",
+                    "display_name": "Qwen Local",
+                    "endpoint": "openai-chat",
+                    "is_enabled": True,
+                }
+            ],
+        )
+        with capture_http() as router:
+            route = router.post("https://local-ollama.test/v1/chat/completions").mock(
+                return_value=httpx.Response(
+                    200,
+                    headers={"content-type": "text/event-stream"},
+                    text=_openai_chat_sse("OK"),
+                )
+            )
+            resp = model_test_client.post(
+                f"/api/v1/providers/{provider_id}/models/test",
+                json={"model_id": "qwen-local"},
+                headers={"Accept-Language": "zh-CN"},
+            )
+
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["success"] is True
+        assert data["response_preview"] == "OK"
+        req = only_request(route)
+        assert "authorization" not in {k.lower() for k in req.headers}
+
     async def test_custom_openai_chat_passes_max_tokens_and_thinking_truncation_is_success(
         self, model_test_client: TestClient, model_test_session_factory: async_sessionmaker[AsyncSession]
     ) -> None:
@@ -447,7 +489,7 @@ class TestAudioAndUnsupportedModelTests:
                     200,
                     json={
                         "base_resp": {"status_code": 0, "status_msg": "success"},
-                        "data": {"audio": "5249464600000000"},
+                        "data": {"audio": b"RIFF\x00\x00\x00\x00".hex()},
                     },
                 )
             )
@@ -609,7 +651,7 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
         assert fetched["media_type"] == "image"
         assert fetched["has_artifact"] is True
 
-        sent = request_json(submit_route.calls[0].request)
+        sent = request_json(only_request(submit_route))
         assert sent["model_name"] == "kling-v3-omni"
         assert sent["prompt"]
 
@@ -666,8 +708,80 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
         fetched = model_test_client.get(f"/api/v1/custom-endpoints/trial-runs/{run_id}").json()
         assert fetched["status"] == "succeeded", fetched["error"]
         assert fetched["media_type"] == "video"
-        sent = request_json(submit_route.calls[0].request)
+        sent = request_json(only_request(submit_route))
         assert sent["duration"] == 4
+
+    def test_version_gated_builtin_media_model_returns_unsupported(
+        self, model_test_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        install_catalog(
+            monkeypatch,
+            with_min_app_version(catalog.factory_snapshot(), "openai", "gpt-image-2", "999.0.0"),
+        )
+        resp = model_test_client.post(
+            "/api/v1/custom-endpoints/trial-runs",
+            json={"model_ref": {"provider_id": "openai", "model_id": "gpt-image-2"}},
+        )
+        assert resp.status_code == 400
+        body = resp.json()
+        assert body["diagnostic"] == {"error_code": "unsupported"}
+        assert "999.0.0" in body["detail"]
+
+    def test_build_default_trial_inputs_respects_conflicting_duration_constraints(self) -> None:
+        from lib.infra.api_errors import BadRequestError
+
+        snapshot = resolve_video_model(
+            get_endpoint_spec("openai-video").video_description("video-x"),
+            VideoFacts(
+                resolutions=("720p", "1080p"),
+                durations=(4, 8),
+                text_to_video=False,
+                first_frame=False,
+                max_reference_images=1,
+                duration_constraints=DurationConstraints(
+                    with_reference_images=(4,),
+                    by_resolution={"720p": (8,), "1080p": (4, 8)},
+                ),
+            ),
+            provider_id="custom-1",
+            model_id="video-x",
+        )
+        target = TrialRunTarget(
+            provider="custom-1",
+            model="video-x",
+            build_backend=AsyncMock(),
+            snapshot=snapshot,
+        )
+        params, assets = build_default_trial_inputs(target, EndpointTestAssets())
+        assert params.resolution == "1080p"
+        assert params.duration_seconds == 4
+        assert assets.items("reference_images")
+
+        impossible_snapshot = resolve_video_model(
+            get_endpoint_spec("openai-video").video_description("video-x"),
+            VideoFacts(
+                resolutions=("720p",),
+                durations=(4, 8),
+                text_to_video=False,
+                first_frame=False,
+                max_reference_images=1,
+                duration_constraints=DurationConstraints(
+                    with_reference_images=(4,),
+                    by_resolution={"720p": (8,)},
+                ),
+            ),
+            provider_id="custom-1",
+            model_id="video-x",
+        )
+        impossible_target = TrialRunTarget(
+            provider="custom-1",
+            model="video-x",
+            build_backend=AsyncMock(),
+            snapshot=impossible_snapshot,
+        )
+        with pytest.raises(BadRequestError) as exc_info:
+            build_default_trial_inputs(impossible_target, EndpointTestAssets())
+        assert exc_info.value.diagnostic == {"error_code": "unsupported"}
 
     @pytest.fixture
     async def comfy_i2i_provider(self, model_test_session_factory):
@@ -730,7 +844,9 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
             upload_route = router.post("https://comfy.test/upload/image").mock(
                 return_value=httpx.Response(200, json={"name": "probe.png", "subfolder": "arcreel"})
             )
-            router.post("https://comfy.test/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-i2i"}))
+            prompt_route = router.post("https://comfy.test/prompt").mock(
+                return_value=httpx.Response(200, json={"prompt_id": "p-i2i"})
+            )
             router.get("https://comfy.test/queue").mock(
                 return_value=httpx.Response(
                     200, json={"queue_running": [[0, "p-i2i", {}, [], {}]], "queue_pending": []}
@@ -760,3 +876,4 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
         fetched = model_test_client.get(f"/api/v1/custom-endpoints/trial-runs/{run_id}").json()
         assert fetched["status"] == "succeeded", fetched["error"]
         assert upload_route.call_count == 1
+        assert prompt_route.call_count == 1

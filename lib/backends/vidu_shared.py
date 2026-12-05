@@ -170,7 +170,7 @@ def probe_vidu_connection(config: Mapping[str, str], *, timeout_seconds: float =
         return
     if resp.status_code in (401, 403):
         raise ViduProbeStatusError(resp.status_code, f"HTTP {resp.status_code}: 凭证无效")
-    body_preview = redact_diagnostic_text(resp.text[:200])
+    body_preview = redact_diagnostic_text(resp.text)[:200]
     raise ViduProbeStatusError(resp.status_code, f"HTTP {resp.status_code}: 连接测试无法判定（{body_preview}）")
 
 

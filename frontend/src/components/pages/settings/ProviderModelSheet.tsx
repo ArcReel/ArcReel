@@ -302,6 +302,7 @@ function ModelSheetForm({
     if (isCustom) voidCall(fetchEndpointCatalog());
   }, [isCustom, fetchEndpointCatalog]);
 
+  const localTestRunner = useModelConnectionTests(providerId);
   const source = useMemo(() => draftOf(detail), [detail]);
   const save = useCallback(
     async (value: Draft, saved: Draft): Promise<Draft> => {
@@ -350,11 +351,31 @@ function ModelSheetForm({
       }
       const updated = await API.updateProviderModel(providerId, detail.model.model_id, patch);
       useCapabilitiesStore.getState().invalidate();
+      if (!onRequestModelTest) {
+        localTestRunner.invalidateModel(detail.model.model_id);
+        if (updated.model.model_id !== detail.model.model_id) {
+          localTestRunner.invalidateModel(updated.model.model_id);
+        }
+      }
       onDetailChange(updated);
       onSaved(updated.model, detail.model.model_id);
       return draftOf(updated);
     },
-    [isCustom, builtinEndpoint, userOwned, providerInvalid, entryInvalid, providerId, detail.model.model_id, detail.entry, onDetailChange, onSaved, t],
+    [
+      isCustom,
+      builtinEndpoint,
+      userOwned,
+      providerInvalid,
+      entryInvalid,
+      providerId,
+      detail.model.model_id,
+      detail.entry,
+      onDetailChange,
+      onSaved,
+      onRequestModelTest,
+      localTestRunner,
+      t,
+    ],
   );
   const unit = useEditUnit({ source, save, isEqual: sameDraft, leaveTitle: t("pm_sheet_leave_title", { name: detail.model.display_name ?? detail.model.model_id }) });
   const draft = unit.value;
@@ -394,7 +415,6 @@ function ModelSheetForm({
   const titleFlags = detail.model.flags.filter((flag) => flag !== "modified");
   const entryDirty = !draft.pending && !sameEntryDraft(draft.entry, unit.savedValue.entry);
   const stopsFollowing = entryDirty && detail.entry?.source === "official";
-  const localTestRunner = useModelConnectionTests(providerId);
   const [localConfirmTargets, setLocalConfirmTargets] = useState<readonly ProviderModelItem[] | null>(null);
   const usesExternalRunner = onRequestModelTest !== undefined;
   const currentTestState = usesExternalRunner
@@ -425,10 +445,13 @@ function ModelSheetForm({
   const handleRestored = useCallback(async () => {
     const updated = await API.getProviderModel(providerId, detail.model.model_id);
     useCapabilitiesStore.getState().invalidate();
+    if (!onRequestModelTest) {
+      localTestRunner.invalidateModel(detail.model.model_id);
+    }
     onDetailChange(updated);
     unit.setValue((prev) => ({ ...prev, entry: entryDraftOf(updated.entry) }));
     onSaved(updated.model, detail.model.model_id);
-  }, [providerId, detail.model.model_id, onDetailChange, onSaved, unit]);
+  }, [providerId, detail.model.model_id, onDetailChange, onSaved, onRequestModelTest, localTestRunner, unit]);
 
   return (
     <>

@@ -197,6 +197,8 @@ function FetchModelsBody({
         onClose();
         return;
       }
+      const visibleKeySet = new Set(visibleModels.map((m) => rowKey(m)));
+      const hasHiddenError = selections.some((s, i) => errors[i] !== null && !visibleKeySet.has(rowKey(s.model)));
       setRows((prev) => {
         const next = { ...prev };
         selections.forEach((s, i) => {
@@ -205,12 +207,22 @@ function FetchModelsBody({
         });
         return next;
       });
+      if (hasHiddenError) {
+        setSearchQuery("");
+        setMediaFilter("all");
+      }
     } catch (err) {
+      const visibleKeySet = new Set(visibleModels.map((m) => rowKey(m)));
+      const hasHiddenError = selected.some((model) => !visibleKeySet.has(rowKey(model)));
       setRows((prev) => {
         const next = { ...prev };
         for (const model of selected) next[rowKey(model)] = { ...next[rowKey(model)], error: errMsg(err) };
         return next;
       });
+      if (hasHiddenError) {
+        setSearchQuery("");
+        setMediaFilter("all");
+      }
     } finally {
       setAdding(false);
     }

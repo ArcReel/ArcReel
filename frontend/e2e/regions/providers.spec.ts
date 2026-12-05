@@ -569,7 +569,7 @@ defineRegionScenarios("供应商", [
       const info = sheet.getByRole("heading", { name: "模型信息" });
       await info.scrollIntoViewIfNeeded();
       await expect(info).toBeInViewport();
-      const save = sheet.getByRole("button", { name: "保存" });
+      const save = sheet.getByRole("button", { name: "保存", exact: true });
       await expect(save).toBeInViewport({ ratio: 1 });
       await expect(save).toBeEnabled();
     },

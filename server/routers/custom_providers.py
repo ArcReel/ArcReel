@@ -1519,6 +1519,8 @@ async def discover_custom_provider_models(
     provider = await CustomProviderRepository(session).get_provider(provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))
+    if not is_comfyui_protocol(provider.discovery_format) and not (provider.base_url or "").strip():
+        raise HTTPException(status_code=422, detail=_t("connectivity_error_invalid_endpoint"))
     return await _run_discover(provider.discovery_format, provider.base_url, provider.api_key, _t)
 
 
@@ -1571,6 +1573,7 @@ async def _run_discover(
     discover_models_fn: Callable[..., Awaitable[list[dict]]] | None = None,
 ) -> DiscoverResponse:
     """共用的模型发现逻辑（明文凭证 / 已存储凭证两条入口共用）。"""
+    from lib.backends.probe_clients import ProbeConfigError
     from lib.config.url_utils import InvalidAnthropicBaseUrlError
     from lib.custom_provider.discovery import UnsupportedDiscoveryFormatError, discover_models
 
@@ -1588,6 +1591,8 @@ async def _run_discover(
         raise BadRequestError("invalid_discovery_format", discovery_format=discovery_format) from exc
     except InvalidAnthropicBaseUrlError as exc:
         raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
+    except ProbeConfigError as exc:
+        raise HTTPException(status_code=422, detail=_t(exc.code, **exc.params)) from exc
     except Exception as exc:
         err_msg = str(exc)
         if len(err_msg) > 200:

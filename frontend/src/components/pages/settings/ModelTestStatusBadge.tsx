@@ -1,8 +1,19 @@
 import { AlertTriangle, Ban, CheckCircle2, Clock, Loader2, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
+import type { ConnectivityErrorCode } from "@/types";
 import { CONNECTIVITY_ERROR_CODE_LABEL_KEY } from "./ConnectivityDiagnosticCard";
 import type { ModelTestRowState } from "./useModelConnectionTests";
+
+const TRIAL_ERROR_HINT_KEY: Partial<Record<ConnectivityErrorCode, string>> = {
+  auth_failed: "pm_test_error_hint_auth_failed",
+  permission_denied: "pm_test_error_hint_permission_denied",
+  rate_limited: "pm_test_error_hint_rate_limited",
+  invalid_config: "pm_test_error_hint_invalid_config",
+  invalid_endpoint: "pm_test_error_hint_invalid_endpoint",
+  network_error: "pm_test_error_hint_network_error",
+  timeout: "pm_test_error_hint_timeout",
+};
 
 interface Props {
   state: ModelTestRowState | undefined;
@@ -46,8 +57,12 @@ export function ModelTestStatusBadge({ state, className }: Props) {
   })();
 
   const defaultMessage = state.status === "busy" ? t("pm_test_busy_hint") : null;
-  const displayMessage = (state.message ?? defaultMessage)?.trim() || "";
-  const showMessage = Boolean(displayMessage) && displayMessage !== statusLabel;
+  const rawDetail = (state.message ?? defaultMessage)?.trim() || "";
+  const trialHintKey =
+    state.status === "failed" && state.trialRunId && state.errorCode ? TRIAL_ERROR_HINT_KEY[state.errorCode] : undefined;
+  const summaryMessage = trialHintKey ? t(trialHintKey) : rawDetail;
+  const detailText = trialHintKey && rawDetail && rawDetail !== summaryMessage ? rawDetail : null;
+  const showSummary = Boolean(summaryMessage) && summaryMessage !== statusLabel;
 
   return (
     <div
@@ -91,10 +106,20 @@ export function ModelTestStatusBadge({ state, className }: Props) {
           </span>
         )}
       </div>
-      {showMessage && (
+      {showSummary && (
         <p className={cn("min-w-0 wrap-break-word", isOk ? "text-subtle-foreground" : "text-foreground")}>
-          {displayMessage}
+          {summaryMessage}
         </p>
+      )}
+      {detailText && (
+        <details className="text-muted-foreground">
+          <summary className="cursor-pointer select-none hover:text-foreground">
+            {t("pm_test_error_details")}
+          </summary>
+          <p className="mt-1 min-w-0 font-mono text-xs wrap-break-word text-subtle-foreground">
+            {detailText}
+          </p>
+        </details>
       )}
     </div>
   );

@@ -327,7 +327,7 @@ MESSAGES = {
     "model_test_unsupported_endpoint": "调用端点「{endpoint}」不存在或暂不支持连接测试",
     "model_test_unsupported_no_backend": "该模型暂无可用的测试后端，暂不支持连接测试",
     "model_test_audio_no_voice": "无法为该音频模型确定可用音色，暂不支持自动测试",
-    "model_test_use_trial_run": "图片和视频模型请通过试跑接口发起连接测试",
+    "model_test_use_trial_run": "图片和视频模型请通过测试连接接口发起测试",
     "missing_credentials": "缺少凭证配置，请先添加密钥",
     "credential_group_ambiguous": "本次提交包含多组互斥凭证的字段，无法判断切换方向，请仅填写其中一组",
     "assistant_image_too_large": "每张图片的原图大小不能超过 5 MB",

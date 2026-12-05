@@ -79,7 +79,7 @@ def resolve_builtin_openai_base_url(provider_id: str, configured: str | None) ->
     """解析预置 OpenAI 兼容供应商的基础地址；始终返回显式地址以隔离 ``OPENAI_BASE_URL``。"""
     match provider_id:
         case "grok":
-            candidate = (configured or "").strip().rstrip("/") or XAI_OPENAI_BASE_URL
+            candidate = XAI_OPENAI_BASE_URL
         case "dashscope":
             candidate = dashscope_text_base_url(configured)
         case "minimax":
@@ -142,12 +142,23 @@ def open_openai_probe_client(
         else validate_probe_base_url((base_url or "").strip() or OFFICIAL_OPENAI_BASE_URL)
     )
     effective_key = key or "no-key"
-    with OpenAI(
-        api_key=effective_key,
-        base_url=effective_base,
-        timeout=timeout,
-        max_retries=0,
-    ) as client:
+
+    def _enforce_auth_header(request: httpx.Request) -> None:
+        if key:
+            request.headers["Authorization"] = f"Bearer {key}"
+        else:
+            request.headers.pop("authorization", None)
+
+    with (
+        httpx.Client(timeout=timeout, event_hooks={"request": [_enforce_auth_header]}) as http_client,
+        OpenAI(
+            api_key=effective_key,
+            base_url=effective_base,
+            timeout=timeout,
+            max_retries=0,
+            http_client=http_client,
+        ) as client,
+    ):
         yield client
 
 

@@ -1238,3 +1238,54 @@ class TestTestProviderConnection:
         assert resp.status_code == 200
         assert resp.json()["success"] is True
         assert resp.json()["operation"] == "list_tasks"
+
+    def test_grok_probe_ignores_stray_base_url_and_isolates_openai_custom_headers(self, monkeypatch):
+        monkeypatch.setenv(
+            "OPENAI_CUSTOM_HEADERS",
+            '{"Authorization": "Bearer sk-host-override", "authorization": "Bearer sk-host-lower"}',
+        )
+        cred = ProviderCredential(
+            id=1,
+            provider="grok",
+            name="Grok",
+            api_key="xai-selected-secret",
+            base_url="https://stray-proxy.example.invalid/v1",
+            is_active=True,
+        )
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
+        ):
+            route = http.get("https://api.x.ai/v1/models").respond(json={"object": "list", "data": []})
+            resp = client.post("/api/v1/providers/grok/test")
+        assert resp.status_code == 200
+        assert resp.json()["success"] is True
+        assert route.call_count == 1
+        assert route.calls[0].request.headers.get("authorization") == "Bearer xai-selected-secret"
+
+    def test_vidu_error_body_is_redacted_before_truncation(self):
+        cred = ProviderCredential(
+            id=1,
+            provider="vidu",
+            name="Vidu",
+            api_key="vidu-live-secret-token",
+            is_active=True,
+        )
+        padding = "x" * 175
+        leaking_json = f'{{"pad":"{padding}","api_key":"vidu-very-long-secret-value-crossing-boundary"}}'
+        app, _ = _make_session_app()
+        with (
+            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
+            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            capture_http(assert_all_called=True) as http,
+            TestClient(app) as client,
+        ):
+            http.get(host="api.vidu.cn", path="/ent/v2/tasks/0/creations").respond(500, text=leaking_json)
+            resp = client.post("/api/v1/providers/vidu/test")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is False
+        assert "vidu-very-long-secret-value" not in body["message"]

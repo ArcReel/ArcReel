@@ -543,6 +543,14 @@ async def _model_ref_target(
         identity = ProviderModel(model_ref.provider_id, model_ref.model_id)
         view = catalog.provider_model_view(identity.provider_id, identity.model_id)
         if view is None:
+            gated = next(
+                (v for v in catalog.version_gated_models(identity.provider_id) if v.model_id == identity.model_id),
+                None,
+            )
+            if gated is not None:
+                raise BadRequestError("model_test_version_gated", version=gated.min_app_version or "").with_diagnostic(
+                    {"error_code": "unsupported"}
+                )
             raise NotFoundError("model_not_found")
         if view.lifecycle.discontinued:
             raise BadRequestError("model_test_model_discontinued").with_diagnostic({"error_code": "unsupported"})

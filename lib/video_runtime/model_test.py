@@ -58,7 +58,7 @@ from lib.custom_provider.endpoint_test.trial_run import TrialRunTarget
 from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from lib.infra.api_errors import ApiError, BadGatewayError, NotFoundError
+from lib.infra.api_errors import ApiError, BadGatewayError, BadRequestError, NotFoundError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.video_runtime.audio import BuiltinAudioSpec, CustomAudioSpec, assemble_audio, resolve_audio_spec_for_model
 from lib.video_runtime.text import BuiltinTextSpec, CustomTextSpec, assemble_text, resolve_text_spec_for_model
@@ -581,9 +581,9 @@ def _minimal_test_png_bytes() -> bytes:
     return buf.getvalue()
 
 
-def _smallest_resolution(resolutions: object) -> str | None:
+def _sorted_resolutions(resolutions: object) -> list[str]:
     if not isinstance(resolutions, (list, tuple)) or not resolutions:
-        return None
+        return []
 
     tiers = IMAGE_TIER_SHORT_EDGE | VIDEO_TIER_SHORT_EDGE
 
@@ -591,7 +591,13 @@ def _smallest_resolution(resolutions: object) -> str | None:
         label = value.strip().lower().removesuffix("p")
         return resolution_to_short_edge(label, tier_map=tiers, default_short=0) or float("inf")
 
-    return min((r for r in resolutions if isinstance(r, str) and r.strip()), key=short_edge, default=None)
+    seen: set[str] = set()
+    candidates: list[str] = []
+    for r in resolutions:
+        if isinstance(r, str) and r.strip() and r not in seen:
+            seen.add(r)
+            candidates.append(r)
+    return sorted(candidates, key=short_edge)
 
 
 def build_default_trial_inputs(
@@ -605,9 +611,8 @@ def build_default_trial_inputs(
     """
     snapshot = target.snapshot
     effective = snapshot.effective if snapshot is not None else {}
-    resolution = _smallest_resolution(effective.get("resolutions")) or (
-        snapshot.default_resolution if snapshot else None
-    )
+    sorted_resolutions = _sorted_resolutions(effective.get("resolutions"))
+    resolution = sorted_resolutions[0] if sorted_resolutions else (snapshot.default_resolution if snapshot else None)
 
     if target.media_type == "image":
         next_assets = assets
@@ -660,33 +665,60 @@ def build_default_trial_inputs(
                 next_assets = EndpointTestAssets(by_source=by_source, filenames=filenames)
                 has_refs = True
 
-        final_conditions = video_request_conditions(
-            resolution=resolution,
-            has_first_frame=has_start,
-            has_last_frame=has_end,
-            has_reference_images=has_refs,
-            has_reference_audio=has_audio,
-        )
-        request_snapshot = snapshot.for_request(final_conditions)
-        video_caps = snapshot_request_capabilities(snapshot, final_conditions, model=target.model)
-        raw_durations = request_snapshot.effective.get("durations")
-        supported_durations = (
-            [d for d in raw_durations if isinstance(d, int) and d > 0]
-            if isinstance(raw_durations, (list, tuple))
-            else []
-        )
-        allowed = apply_duration_constraints(
-            supported_durations,
-            DurationConstraints(**request_snapshot.effective.get("duration_constraints", {})),
-            resolution=resolution,
-            uses_reference_images=has_refs,
-            uses_end_frame=has_end,
-        )
-        duration = min(allowed or supported_durations, default=5)
+        candidate_resolutions: list[str | None] = list(sorted_resolutions) if sorted_resolutions else [resolution]
+        chosen_resolution: str | None = resolution
+        chosen_duration: int | None = None
+        chosen_video_caps = None
+        saw_supported_durations = False
+        for candidate_res in candidate_resolutions:
+            final_conditions = video_request_conditions(
+                resolution=candidate_res,
+                has_first_frame=has_start,
+                has_last_frame=has_end,
+                has_reference_images=has_refs,
+                has_reference_audio=has_audio,
+            )
+            request_snapshot = snapshot.for_request(final_conditions)
+            video_caps = snapshot_request_capabilities(snapshot, final_conditions, model=target.model)
+            raw_durations = request_snapshot.effective.get("durations")
+            supported_durations = (
+                [d for d in raw_durations if isinstance(d, int) and d > 0]
+                if isinstance(raw_durations, (list, tuple))
+                else []
+            )
+            if not supported_durations:
+                chosen_resolution = candidate_res
+                chosen_duration = 5
+                chosen_video_caps = video_caps
+                break
+            saw_supported_durations = True
+            allowed = apply_duration_constraints(
+                supported_durations,
+                DurationConstraints(**request_snapshot.effective.get("duration_constraints", {})),
+                resolution=candidate_res,
+                uses_reference_images=has_refs,
+                uses_end_frame=has_end,
+            )
+            if allowed:
+                chosen_resolution = candidate_res
+                chosen_duration = min(allowed)
+                chosen_video_caps = video_caps
+                break
+
+        if chosen_duration is None or chosen_video_caps is None:
+            if saw_supported_durations:
+                raise BadRequestError("model_test_unsupported_no_backend").with_diagnostic(
+                    {"error_code": "unsupported"}
+                )
+            chosen_duration = 5
+            chosen_video_caps = base_caps
+
+        resolution = chosen_resolution
+        duration = chosen_duration
         audio_track = (
-            video_caps.reference_route_audio_track
-            if has_refs and video_caps.reference_route_audio_track is not None
-            else video_caps.audio_track
+            chosen_video_caps.reference_route_audio_track
+            if has_refs and chosen_video_caps.reference_route_audio_track is not None
+            else chosen_video_caps.audio_track
         )
         generate_audio = audio_track == VideoAudioMode.ALWAYS_ON
     else:

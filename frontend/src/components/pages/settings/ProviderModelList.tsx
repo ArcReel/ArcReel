@@ -81,6 +81,8 @@ export function ProviderModelList({
   } | null>(null);
   if (trackedProviderId !== providerId) {
     setTrackedProviderId(providerId);
+    setModels(null);
+    setLoadError(null);
     setSelectedIds(new Set());
     setConfirmState(null);
   }
@@ -150,10 +152,23 @@ export function ProviderModelList({
     (model: ProviderModelItem, previousModelId: string) => {
       setModels((prev) => prev?.map((m) => (m.model_id === previousModelId ? model : m)) ?? prev);
       setOpenModel((prev) => (prev && prev.modelId === previousModelId ? { ...prev, modelId: model.model_id } : prev));
+      if (previousModelId !== model.model_id) {
+        setSelectedIds((prev) => {
+          if (!prev.has(previousModelId)) return prev;
+          const next = new Set(prev);
+          next.delete(previousModelId);
+          next.add(model.model_id);
+          return next;
+        });
+      }
+      testRunner.invalidateModel(previousModelId);
+      if (model.model_id !== previousModelId) {
+        testRunner.invalidateModel(model.model_id);
+      }
       setReloadKey((k) => k + 1);
       onModelsChanged?.();
     },
-    [onModelsChanged],
+    [onModelsChanged, testRunner],
   );
   const toggleSelected = useCallback((modelId: string, checked: boolean) => {
     setSelectedIds((prev) => {
@@ -195,9 +210,10 @@ export function ProviderModelList({
         next.delete(modelId);
         return next;
       });
+      testRunner.invalidateModel(modelId);
       onModelsChanged?.();
     },
-    [onModelsChanged],
+    [onModelsChanged, testRunner],
   );
   const closeSheet = useCallback(() => setOpenModel(null), []);
 
@@ -365,10 +381,28 @@ export function ProviderModelList({
     </>
   );
 
+  const runningControls = testRunner.running ? (
+    <div className="flex flex-wrap items-center gap-2">
+      {testRunner.batchProgress && (
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {t("pm_test_batch_progress", {
+            completed: testRunner.batchProgress.completed,
+            total: testRunner.batchProgress.total,
+          })}
+        </span>
+      )}
+      <Button size="sm" variant="outline" onClick={testRunner.stop}>
+        <Square aria-hidden data-icon="inline-start" />
+        {t("pm_test_stop")}
+      </Button>
+    </div>
+  ) : null;
+
   if (loadError) {
     return withSheet(
       <section aria-labelledby={headingId} className="flex flex-col gap-3">
         {header}
+        {runningControls}
         <div role="alert" className="flex flex-col items-start gap-2">
           <p className="text-sm text-destructive">{t("pm_load_failed", { message: loadError })}</p>
           <Button
@@ -390,6 +424,7 @@ export function ProviderModelList({
     return withSheet(
       <section aria-labelledby={headingId} className="flex flex-col gap-3">
         {header}
+        {runningControls}
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
           {t("common:loading")}
@@ -406,6 +441,7 @@ export function ProviderModelList({
   return withSheet(
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       {header}
+      {models.length === 0 && runningControls}
       {models.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <ToggleGroup

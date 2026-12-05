@@ -1931,3 +1931,42 @@ class TestQualitiesField:
             custom_providers_client, [{"model_id": "gpt-image-2", "endpoint": "openai-images", "is_default": True}]
         )
         assert models["gpt-image-2"]["qualities"] == []
+
+
+class TestCustomDiscoveryConfigValidation:
+    def test_draft_discover_invalid_base_url_returns_localized_422(self, custom_providers_client: TestClient):
+        resp = custom_providers_client.post(
+            "/api/v1/custom-providers/discover",
+            json={"discovery_format": "openai", "base_url": "localhost:8000", "api_key": "sk-test"},
+            headers={"Accept-Language": "zh-CN"},
+        )
+        assert resp.status_code == 422
+        detail = resp.json()["detail"]
+        assert "connectivity_error_invalid_endpoint" not in detail
+        assert "地址" in detail
+
+    async def test_saved_provider_with_empty_base_url_is_rejected_consistently(
+        self, custom_providers_client: TestClient, db_session: AsyncSession
+    ):
+        from fastapi import HTTPException
+
+        from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+        from server.routers.custom_providers import discover_custom_provider_models
+
+        provider = await CustomProviderRepository(db_session).create_provider(
+            display_name="Empty URL",
+            discovery_format="openai",
+            base_url="",
+            api_key="sk-test",
+        )
+        await db_session.commit()
+
+        check_resp = custom_providers_client.post(f"/api/v1/custom-providers/{provider.id}/test")
+        assert check_resp.status_code == 200
+        assert check_resp.json()["success"] is False
+        assert check_resp.json()["error_code"] == "invalid_endpoint"
+
+        with pytest.raises(HTTPException) as exc_info:
+            await discover_custom_provider_models(db_session, provider.id, lambda key, **_kw: key)
+        assert exc_info.value.status_code == 422
+        assert exc_info.value.detail == "connectivity_error_invalid_endpoint"

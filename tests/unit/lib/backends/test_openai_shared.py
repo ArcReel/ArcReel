@@ -1,11 +1,14 @@
 """create_openai_client 客户端工厂行为。"""
 
+import httpx
+
 from lib.backends.openai_shared import create_openai_client
 from lib.config.url_utils import OFFICIAL_OPENAI_BASE_URL
+from tests.http_capture import capture_http, only_request
 
 
 class TestCreateOpenAIClientBaseURL:
-    """base_url 唯一来源为 DB 配置：空值兜死官方端点，环境变量不得静默覆盖路由。"""
+    """base_url 与 api_key 唯一来源为 DB 配置：环境变量不得静默覆盖路由或泄漏凭据。"""
 
     def test_empty_base_url_ignores_env_var(self, monkeypatch):
         monkeypatch.setenv("OPENAI_BASE_URL", "https://relay.example.com/v1")
@@ -21,3 +24,51 @@ class TestCreateOpenAIClientBaseURL:
         monkeypatch.setenv("OPENAI_BASE_URL", "https://relay.example.com/v1")
         client = create_openai_client(api_key="x", base_url="https://vllm.internal:8000/v1")
         assert str(client.base_url).rstrip("/") == "https://vllm.internal:8000/v1"
+
+    async def test_empty_api_key_ignores_env_var_and_omits_authorization_header(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-host-secret-must-not-leak")
+        with capture_http() as router:
+            route = router.get("https://ollama.internal/v1/models").mock(
+                return_value=httpx.Response(200, json={"object": "list", "data": []})
+            )
+            client = create_openai_client(api_key="", base_url="https://ollama.internal/v1")
+            try:
+                await client.models.list()
+            finally:
+                await client.close()
+
+        req = only_request(route)
+        assert "authorization" not in {k.lower() for k in req.headers}
+
+    async def test_empty_api_key_works_without_env_var(self, monkeypatch):
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        with capture_http() as router:
+            route = router.get("https://ollama.internal/v1/models").mock(
+                return_value=httpx.Response(200, json={"object": "list", "data": []})
+            )
+            client = create_openai_client(api_key="   ", base_url="https://ollama.internal/v1")
+            try:
+                await client.models.list()
+            finally:
+                await client.close()
+
+        req = only_request(route)
+        assert "authorization" not in {k.lower() for k in req.headers}
+
+    async def test_custom_headers_env_cannot_override_selected_api_key(self, monkeypatch):
+        monkeypatch.setenv(
+            "OPENAI_CUSTOM_HEADERS",
+            '{"Authorization": "Bearer sk-host-override", "authorization": "Bearer sk-host-lower"}',
+        )
+        with capture_http() as router:
+            route = router.get("https://relay.example.com/v1/models").mock(
+                return_value=httpx.Response(200, json={"object": "list", "data": []})
+            )
+            client = create_openai_client(api_key="sk-selected-db-key", base_url="https://relay.example.com/v1")
+            try:
+                await client.models.list()
+            finally:
+                await client.close()
+
+        req = only_request(route)
+        assert req.headers.get("authorization") == "Bearer sk-selected-db-key"

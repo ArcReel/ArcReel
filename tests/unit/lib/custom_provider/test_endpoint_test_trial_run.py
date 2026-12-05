@@ -563,6 +563,29 @@ class TestTrialRun:
         async with db_factory() as session:
             assert (await session.execute(select(ApiCall))).scalars().all() == []
 
+    async def test_terminal_status_is_not_exposed_until_slot_is_released(
+        self, trial_runs: TrialRunManager, monkeypatch: pytest.MonkeyPatch
+    ):
+        """写盘期间 GET 仍应看到 RUNNING；一旦读到终态，并发名额已释放，立即提交下一笔不会 409。"""
+        writing, release = _hold_result_write(monkeypatch)
+
+        with capture_http() as router, bounded_poll_clock():
+            _mock_successful_run(router)
+            first = await trial_runs.start(_target(), PARAMETERS)
+            try:
+                await asyncio.wait_for(writing.wait(), timeout=10)
+                mid = trial_runs.get(first.id)
+                assert mid is not None
+                assert mid.status is TrialRunStatus.RUNNING
+            finally:
+                release.set()
+            settled = await _await_terminal(trial_runs, first.id)
+            assert settled.status is TrialRunStatus.SUCCEEDED
+            _mock_successful_run(router)
+            second = await trial_runs.start(_target(), PARAMETERS)
+            second_settled = await _await_terminal(trial_runs, second.id)
+            assert second_settled.status is TrialRunStatus.SUCCEEDED
+
 
 class _RecordingBackend(DeclarativeVideoBackend):
     """记下后端实际收到的请求，出站仍走声明式端点的真实路径。"""
