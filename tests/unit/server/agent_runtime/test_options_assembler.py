@@ -22,6 +22,7 @@ from lib.config.service import AnthropicEnv
 from lib.db.base import DEFAULT_USER_ID
 from lib.infra.data_root_layout import DataRootLayout
 from server.agent_runtime.agent_access_policy import AgentAccessPolicy
+from server.agent_runtime.external_mcp import ExternalMcpServer
 from server.agent_runtime.options_assembler import (
     CLI_STDOUT_MAX_BUFFER_BYTES,
     OptionsAssembler,
@@ -52,6 +53,7 @@ def _make_assembler(
     policy: AgentAccessPolicy | None = None,
     max_turns: int | None = None,
     provider_env_loader=None,
+    external_mcp_loader=None,
     user_id: str = DEFAULT_USER_ID,
 ) -> OptionsAssembler:
     projects_root = (tmp_path / "projects").resolve()
@@ -66,6 +68,7 @@ def _make_assembler(
         max_turns_provider=lambda: max_turns,
         resolve_project_cwd=lambda name: projects_root / name,
         provider_env_loader=provider_env_loader,
+        external_mcp_loader=external_mcp_loader if external_mcp_loader is not None else list,
         user_id_provider=lambda: user_id,
     )
 
@@ -449,3 +452,49 @@ async def test_read_only_subagents_cannot_call_any_tool_beyond_reading(tmp_path:
         assert not await _denied_by_pre_tool_use(options, writer, agent_type="general-purpose", agent_id="agent-2"), (
             f"其他子智能体的 {writer} 不受只读名单约束"
         )
+
+
+@pytest.mark.asyncio
+async def test_build_merges_external_mcp_servers_and_allows_their_tools(tmp_path: Path) -> None:
+    """外部 MCP server 进 mcp_servers，并补 mcp__<name>__* 白名单。
+
+    只挂 server 不补白名单是当前权限链的经典坑：CLI 会从 mcpServers 里发现工具，
+    但 _can_use_tool 的默认拒绝会把它拦掉，调用侧只看到「工具不存在」。
+    """
+
+    async def fake_loader():
+        return {}
+
+    server = ExternalMcpServer(
+        name="freevideo",
+        url="http://172.22.48.1:8788/mcp",
+        headers={"Authorization": "Bearer sk-freevideo"},
+    )
+    assembler = _make_assembler(
+        tmp_path,
+        provider_env_loader=fake_loader,
+        external_mcp_loader=lambda: [server],
+    )
+    options = await assembler.build("demo")
+
+    assert set(options.mcp_servers) == {"arcreel", "freevideo"}
+    assert options.mcp_servers["freevideo"] == {
+        "type": "http",
+        "url": "http://172.22.48.1:8788/mcp",
+        "headers": {"Authorization": "Bearer sk-freevideo"},
+    }
+    assert "mcp__arcreel__*" in options.allowed_tools
+    assert "mcp__freevideo__*" in options.allowed_tools
+
+
+@pytest.mark.asyncio
+async def test_build_without_external_mcp_servers_adds_no_extra_allowlist(tmp_path: Path) -> None:
+    """没配外部 server 时装配结果与接线前一致：只有内嵌 server 与它的通配。"""
+
+    async def fake_loader():
+        return {}
+
+    options = await _make_assembler(tmp_path, provider_env_loader=fake_loader).build("demo")
+
+    assert set(options.mcp_servers) == {"arcreel"}
+    assert [tool for tool in options.allowed_tools if tool.startswith("mcp__")] == ["mcp__arcreel__*"]

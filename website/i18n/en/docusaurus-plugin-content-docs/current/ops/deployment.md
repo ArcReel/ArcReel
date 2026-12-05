@@ -186,6 +186,7 @@ The default deployment examples currently include these core variables:
 | `ARCREEL_DATA_DIR` | `projects` | Data root; projects, the default SQLite database, logs, and Vertex credentials all live under it |
 | `CORS_ORIGINS` | Wildcard | When narrowed to an allowlist, browser MCP client origins must be listed too |
 | `ARCREEL_OFFICIAL_SERVICE_URL` | Built-in official service address | The official service behind market install counts, ratings, and submissions; set it to empty to turn it off entirely, leaving the market to read market sources only |
+| `ARCREEL_EXTERNAL_MCP_SERVERS` | Empty | External MCP servers exposed to the agent; see [External MCP servers](#external-mcp-servers) |
 
 Notes:
 
@@ -204,6 +205,29 @@ The server does not validate the request `Host` header; the endpoint boundary re
 Browser MCP clients need no configuration either while `CORS_ORIGINS` stays at its permissive default; once you narrow it to an allowlist, add the client Origin to it as well. That single allowlist governs both the application API and the MCP endpoint; there is no second MCP-specific list.
 
 Remote MCP offers no OAuth authorization and publishes no OAuth protected-resource metadata (RFC 9728). Clients that only support OAuth discovery and cannot be given a Bearer credential cannot connect.
+
+### External MCP servers {#external-mcp-servers}
+
+Besides the built-in `arcreel` MCP server, an agent session can also use external MCP servers declared by the deployment. They run outside ArcReel, connect over the MCP Streamable HTTP transport, and are declared through `ARCREEL_EXTERNAL_MCP_SERVERS`. The point is to leave work that needs heavy dependencies or long compute (audio decoding checks, speech transcription, prompt specs) to an external process, so the ArcReel core does not take on those dependencies.
+
+```json
+[
+  {
+    "name": "freevideo",
+    "url": "http://host.docker.internal:8788/mcp",
+    "headers": { "Authorization": "Bearer <token>" }
+  }
+]
+```
+
+Constraints:
+
+- `name` determines tool names. Tools are exposed as `mcp__<name>__<tool>` and the session is automatically allowed `mcp__<name>__*`, so no allowlist edit is required. `name` must start with a lowercase letter, contain only `[a-z0-9_-]`, and `arcreel` is reserved for the built-in server.
+- `url` must be an `http://` or `https://` address. Inside the container, write an address the container can reach (`host.docker.internal` on Docker Desktop, the gateway address on Linux bridge networks); `127.0.0.1` points at the container itself.
+- `headers` is optional and usually carries a Bearer token.
+- The configuration is all-or-nothing: if any entry is invalid the whole configuration is ignored and the reason is logged; a partial set is never mounted.
+- Read-only subagents (`review-footage`, `review-images`) have a fixed tool list that excludes external MCP tools.
+- ArcReel only hands the endpoint to the agent; it does not proxy its network traffic or validate its responses. Reachability and authentication of an external server are the deployment's responsibility.
 
 ArcReel's sandbox requires provider secrets to be absent from the parent process environment. If any of the following credential environment variables has a non-empty value, the service refuses to start and prompts you to move the credential to the Web UI Settings page:
 
