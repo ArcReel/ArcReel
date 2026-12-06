@@ -313,6 +313,54 @@ async def test_startup_and_session_recovery_reconcile_unconsumed_terminal_batche
     assert len(dispatcher.envelopes) == 2
 
 
+async def test_startup_reconcile_isolates_one_failing_delivery_and_keeps_it_for_retry(db_factory) -> None:
+    """一条投递对账失败时，其余会话照常对账；失败的那条保持 pending，下次对账重试。"""
+    queue = GenerationQueue(session_factory=db_factory)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    event_log_store = EventLogStore(session_factory=db_factory)
+    for sid in ("sess-broken", "sess-healthy"):
+        await _seed_session(meta_store, sid)
+        batch_id = await queue.create_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=GenerationBatchRequestSnapshot(selection=GenerationSelectionMode.MISSING_ONLY, requested=[]),
+            blocked=[],
+            source="session_mcp",
+            origin_session_id=sid,
+            origin_tool_call_id=f"call-{sid}",
+        )
+        await queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
+
+    class _FlakyMetaStore(SessionMetaStore):
+        failing = True
+
+        async def get(self, session_id: str):
+            if self.failing and session_id == "sess-broken":
+                raise OSError("database is locked")
+            return await super().get(session_id)
+
+    flaky_meta = _FlakyMetaStore(session_factory=db_factory)
+    dispatcher = _RecordingDispatcher()
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=flaky_meta,
+        session_locks=KeyedLocks(),
+        event_log_store=event_log_store,
+        dispatcher=dispatcher,
+        session_factory=db_factory,
+    )
+
+    counts = await coordinator.reconcile_on_startup()
+    assert counts["failed"] == 1
+    assert counts["acknowledged"] == 1
+    assert [env.origin_session_id for env in dispatcher.envelopes] == ["sess-healthy"]
+
+    flaky_meta.failing = False
+    retry = await coordinator.reconcile_on_startup()
+    assert retry["acknowledged"] == 1
+    assert [env.origin_session_id for env in dispatcher.envelopes] == ["sess-healthy", "sess-broken"]
+
+
 async def test_wakeup_delivery_serializes_with_shared_per_session_lock(db_factory) -> None:
     queue = GenerationQueue(session_factory=db_factory)
     meta_store = SessionMetaStore(session_factory=db_factory)

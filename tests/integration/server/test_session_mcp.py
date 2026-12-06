@@ -15,13 +15,17 @@ Covers:
 from __future__ import annotations
 
 import logging
+import os
+import signal
+import sys
 from pathlib import Path
 from typing import Any
 
 import anyio
 import httpx
 import pytest
-from mcp import ClientSession
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client as spawn_stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
@@ -52,10 +56,17 @@ from server.session_mcp import (
     SessionMCPLoopbackServer,
     SessionMCPTokenRegistry,
 )
-from server.session_mcp_stdio_bridge import build_stdio_bridge_server, validate_loopback_mcp_url
+from server.session_mcp_stdio_bridge import (
+    ENV_SESSION_MCP_TOKEN,
+    ENV_SESSION_MCP_URL,
+    build_stdio_bridge_server,
+    validate_loopback_mcp_url,
+)
 from server.tool_runtime import Services
 from tests.factories import register_project_sources
 from tests.fakes import FakeConfigResolver, bind_session_factory
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 
 _INIT_BODY = {
     "jsonrpc": "2.0",
@@ -485,8 +496,10 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
     )
     issued = registry.issue(session_id="sess-tcp", project_name="demo", data_root=pm.data_root, role="review")
     loopback = SessionMCPLoopbackServer(host, bind_host="127.0.0.1", bind_port=0)
+    handlers_before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
 
     async with loopback.run():
+        assert {sig: signal.getsignal(sig) for sig in handlers_before} == handlers_before
         assert loopback.url.startswith("http://127.0.0.1:")
         assert issued.token not in loopback.url
 
@@ -514,9 +527,26 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
                     assert refused.structuredContent["problem"]["code"] == "tool_not_allowed_in_review_role"
                 tg.cancel_scope.cancel()
 
+        bridge_process = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "server.session_mcp_stdio_bridge"],
+            env={**os.environ, ENV_SESSION_MCP_URL: loopback.url, ENV_SESSION_MCP_TOKEN: issued.token},
+            cwd=_REPO_ROOT,
+        )
+        with anyio.fail_after(60):
+            async with (
+                spawn_stdio_client(bridge_process) as (proc_read, proc_write),
+                ClientSession(proc_read, proc_write) as proc_client,
+            ):
+                await proc_client.initialize()
+                tools = {t.name for t in (await proc_client.list_tools()).tools}
+                assert tools == set(REVIEW_ROLE_TOOL_IDS)
 
-async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(tmp_path: Path) -> None:
-    """执行器异常进入工具响应与事件日志前脱敏：不带原始凭据。"""
+
+async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """执行器异常进入日志、工具响应与事件日志前脱敏：不带原始凭据。"""
     from server.agent_runtime.delegation import DelegateTaskCompleted, DelegateTaskRequest
     from server.tool_runtime import CallerContext, ProjectScope
 
@@ -531,6 +561,7 @@ async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
         mcp_url_provider=lambda: "http://127.0.0.1:1/mcp",
         runner=_FailingRunner(),
     )
+    caplog.set_level(logging.ERROR, logger="server.agent_runtime.delegation")
     outcome = await orchestrator.delegate(
         DelegateTaskRequest(role="review", task="审图", mode="wait"),
         scope=ProjectScope(project_name="demo", data_root=tmp_path),
@@ -542,3 +573,5 @@ async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
     assert fake_key not in outcome.value.summary
     assert fake_key not in (outcome.value.error or "")
     assert outcome.value.summary.startswith("RuntimeError: ")
+    assert "同步委派子任务执行失败" in caplog.text
+    assert fake_key not in caplog.text

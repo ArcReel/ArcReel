@@ -509,13 +509,15 @@ def _build_terminal_payload(
         if task is None or task.get("status") != "succeeded":
             return EpisodePlanningTerminalPayload(ok=False, problem=problem)
         result = task.get("result") or {}
+        total_planned = result.get("total_planned", result.get("total"))
+        source_exhausted = result.get("source_exhausted", result.get("complete"))
         return EpisodePlanningTerminalPayload(
             ok=True,
             message=result.get("message") if isinstance(result.get("message"), str) else None,
             episodes=[dict(item) for item in (result.get("episodes") or []) if isinstance(item, Mapping)],
             cursor=dict(result["cursor"]) if isinstance(result.get("cursor"), Mapping) else None,
-            source_exhausted=bool(result.get("source_exhausted", False)),
-            total_planned=int(result.get("total_planned") or 0),
+            source_exhausted=bool(source_exhausted),
+            total_planned=int(total_planned or 0),
             ledger_stats=dict(result["ledger_stats"]) if isinstance(result.get("ledger_stats"), Mapping) else None,
         )
 

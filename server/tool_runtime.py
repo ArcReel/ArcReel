@@ -881,7 +881,9 @@ async def get_project_cost(
                     script_file = ep.get("script_file", "")
                     if script_file:
                         try:
-                            scripts[script_file] = services.projects.load_script(scope.project_name, script_file)
+                            scripts[script_file] = services.projects.load_script_readonly(
+                                scope.project_name, script_file
+                            )
                         except FileNotFoundError:
                             continue
                 return project_data, scripts, services.projects.get_project_path(scope.project_name)
@@ -2732,7 +2734,7 @@ async def _resolve_grid_capabilities(
             limit = await reference_image_limit(project_name, project, path)
 
             def _assemble() -> list[dict[str, Any]]:
-                script = services.projects.load_script(project_name, script_file)
+                script = services.projects.load_script_readonly(project_name, script_file)
                 script_episode = resolve_artifact_episode(project=project, script=script, script_filename=script_file)
                 if script_episode != episode:
                     raise ValueError(f"剧本 {script_file} 属于集 {script_episode}，与请求的集 {episode} 不一致")

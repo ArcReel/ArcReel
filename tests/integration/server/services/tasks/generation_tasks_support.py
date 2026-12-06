@@ -222,6 +222,9 @@ class _FakePM:
         persist_fake_script(self.project_path, script_file, self.script)
         return self.script
 
+    def load_script_readonly(self, project_name: str, script_file: str):
+        return self.load_script(project_name, script_file)
+
     def update_scene_asset(self, **kwargs):
         on_commit = kwargs.pop("on_commit", None)
         self.updated_assets.append(kwargs)

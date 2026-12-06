@@ -336,6 +336,7 @@ class TaskRepository(BaseRepository):
             )
         )
         if origin_session_id:
+            await self.session.flush()
             self.session.add(
                 AgentWakeupDelivery(
                     delivery_id=uuid.uuid4().hex,

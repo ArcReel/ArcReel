@@ -56,29 +56,13 @@ def build_stdio_bridge_server(remote_session: ClientSession) -> Server:
     return server
 
 
-async def run_stdio_bridge(
-    *,
-    url: str,
-    bearer_token: str,
-    http_client: httpx.AsyncClient | None = None,
-) -> None:
+async def run_stdio_bridge(*, url: str, bearer_token: str) -> None:
     """Connect to the loopback Streamable HTTP MCP server and serve MCP over stdio."""
     validated_url = validate_loopback_mcp_url(url)
     if not bearer_token.strip():
         raise ValueError("session MCP bearer token must be non-empty")
 
     headers = {"Authorization": f"Bearer {bearer_token.strip()}"}
-    if http_client is not None:
-        async with (
-            streamable_http_client(validated_url, http_client=http_client) as (http_read, http_write, _),
-            ClientSession(http_read, http_write) as remote_session,
-        ):
-            await remote_session.initialize()
-            bridge = build_stdio_bridge_server(remote_session)
-            async with stdio_server() as (stdio_read, stdio_write):
-                await bridge.run(stdio_read, stdio_write, bridge.create_initialization_options())
-        return
-
     async with (
         httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(60.0, read=None)) as client,
         streamable_http_client(validated_url, http_client=client) as (http_read, http_write, _),

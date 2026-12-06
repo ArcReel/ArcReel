@@ -408,6 +408,24 @@ def test_typed_terminal_payload_preserves_script_partial_episode_cursor_and_fina
     assert plan_read.terminal_payload.source_exhausted is True
     assert plan_read.terminal_payload.total_planned == 2
 
+    replan_read = build_generation_batch_read_model(
+        plan_batch,
+        [
+            {
+                "unit_id": "episode-plan",
+                "task_id": "task-replan",
+                "task_type": "text_episode_plan",
+                "status": "succeeded",
+                "deduped": False,
+                "result": {"message": "新的分集方案追加了 2 集，共 5 集。", "planned": 2, "total": 5, "complete": True},
+            }
+        ],
+        queue_depth={},
+    )
+    assert isinstance(replan_read.terminal_payload, EpisodePlanningTerminalPayload)
+    assert replan_read.terminal_payload.total_planned == 5
+    assert replan_read.terminal_payload.source_exhausted is True
+
     fc_batch = {
         **_batch("tl-1.without_narration.burned_subtitles"),
         "operation": "render_final_cut",

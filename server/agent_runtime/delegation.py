@@ -149,7 +149,7 @@ class DelegatedSessionSpec:
 
 
 def _runner_failure_outcome(exc: Exception) -> DelegatedExecutionOutcome:
-    """执行器异常会进入工具响应、事件日志与投递表：只保留脱敏后的单行摘要，不带堆栈。"""
+    """执行器异常会进入日志、工具响应、事件日志与投递表：只保留脱敏后的单行摘要，不带堆栈。"""
     detail = redact_diagnostic_text(f"{type(exc).__name__}: {exc}")
     return DelegatedExecutionOutcome(status="failed", summary=detail, error=detail)
 
@@ -313,8 +313,10 @@ class DelegatedTaskOrchestrator:
                     )
                 )
             except Exception as exc:
-                logger.exception("同步委派子任务执行失败 delegated_session_id=%s", delegated_session_id)
                 outcome = _runner_failure_outcome(exc)
+                logger.error(
+                    "同步委派子任务执行失败 delegated_session_id=%s error=%s", delegated_session_id, outcome.error
+                )
             finally:
                 self._token_registry.revoke(issued.token)
                 self._token_registry.revoke_session(delegated_session_id)
@@ -387,8 +389,10 @@ class DelegatedTaskOrchestrator:
             self._token_registry.revoke_session(spec.delegated_session_id)
             raise
         except Exception as exc:
-            logger.exception("异步委派子任务执行失败 delegated_session_id=%s", spec.delegated_session_id)
             outcome = _runner_failure_outcome(exc)
+            logger.error(
+                "异步委派子任务执行失败 delegated_session_id=%s error=%s", spec.delegated_session_id, outcome.error
+            )
         finally:
             self._token_registry.revoke(token)
             self._token_registry.revoke_session(spec.delegated_session_id)

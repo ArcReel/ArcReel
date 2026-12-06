@@ -652,9 +652,18 @@ class TestAssistantService:
             await original_close(session_id, reason=reason)
 
         sm.close_session = close_session
+        locked_while_deleting_meta: list[bool] = []
+        original_meta_delete = service.meta_store.delete
+
+        async def delete_meta(session_id):
+            locked_while_deleting_meta.append(lock.locked())
+            return await original_meta_delete(session_id)
+
+        service.meta_store.delete = delete_meta
 
         assert await service.delete_session("s1") is True
         assert locked_while_closing == [True]
+        assert locked_while_deleting_meta == [True]
         assert not lock.locked()
 
     @pytest.mark.asyncio

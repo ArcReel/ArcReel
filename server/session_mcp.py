@@ -23,7 +23,7 @@ import socket
 import threading
 import time
 import uuid
-from collections.abc import AsyncGenerator, Callable, Iterable
+from collections.abc import AsyncGenerator, Callable, Generator, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -430,7 +430,7 @@ def build_session_mcp_server(
                 )
             )
 
-        services = _services_for_grant(grant, services_factory)
+        services = await asyncio.to_thread(_services_for_grant, grant, services_factory)
         if isinstance(declaration, UnscopedToolDeclaration):
             outcome = await invoke_unscoped_declaration(declaration, arguments, caller, services)
         else:
@@ -556,10 +556,15 @@ class SessionMCPHost:
 
 
 class _NoSignalUvicornServer(uvicorn.Server):
-    """Uvicorn server variant that leaves process signal handling to the main ArcReel app."""
+    """Uvicorn server variant that leaves process signal handling to the main ArcReel app.
 
-    def install_signal_handlers(self) -> None:
-        return
+    ``uvicorn.Server.serve`` installs its handlers through ``capture_signals``; capturing them here would
+    take SIGTERM away from the main app's graceful shutdown until this listener drained its own requests.
+    """
+
+    @contextlib.contextmanager
+    def capture_signals(self) -> Generator[None]:
+        yield
 
 
 class SessionMCPLoopbackServer:

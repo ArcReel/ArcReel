@@ -321,14 +321,18 @@ class WakeupDeliveryCoordinator:
         *,
         is_startup: bool,
     ) -> dict[str, int]:
-        counts = {"acknowledged": 0, "suppressed": 0, "skipped": 0}
+        counts = {"acknowledged": 0, "suppressed": 0, "skipped": 0, "failed": 0}
         for delivery in deliveries:
-            if delivery.status == "dispatched":
-                outcome = await self._reconcile_dispatched(delivery)
-            elif delivery.status == "pending":
-                outcome = await self._reconcile_pending(delivery, is_startup=is_startup)
-            else:
-                outcome = "skipped"
+            try:
+                if delivery.status == "dispatched":
+                    outcome = await self._reconcile_dispatched(delivery)
+                elif delivery.status == "pending":
+                    outcome = await self._reconcile_pending(delivery, is_startup=is_startup)
+                else:
+                    outcome = "skipped"
+            except Exception:
+                logger.exception("对账唤醒投递失败 delivery_id=%s", delivery.delivery_id)
+                outcome = "failed"
             counts[outcome] = counts.get(outcome, 0) + 1
         return counts
 
