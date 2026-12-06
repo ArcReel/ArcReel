@@ -69,9 +69,11 @@ describe("UsageRecordsSection detail", () => {
     }));
 
     renderUsageRecordsSection("section=usage&record=42");
-    const dialog = within(await screen.findByRole("dialog"));
-    expect(await dialog.findByText("目标已删除或无法定位（E1S03）")).toBeVisible();
-    await user.click(dialog.getByRole("button", { name: "复制原始标识" }));
+    const dialog = await screen.findByRole("dialog");
+    const body = within(dialog.querySelector<HTMLElement>('[data-slot="dialog-body"]')!);
+    expect(await body.findByText("目标已删除或无法定位（E1S03）")).toBeVisible();
+    expect(dialog).not.toHaveAccessibleDescription(/E1S03/);
+    await user.click(body.getByRole("button", { name: "复制原始标识" }));
     expect(await navigator.clipboard.readText()).toBe("E1S03");
   });
 

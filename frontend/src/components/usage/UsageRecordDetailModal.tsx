@@ -370,15 +370,6 @@ export function UsageRecordDetailModal({
                 <span className={STATUS_TEXT_CLASSES[detail.status]}>
                   {t(`dashboard:${STATUS_LABEL_KEYS[detail.status]}`)}
                 </span>
-                {unresolved ? (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex min-w-0 items-center gap-1">
-                      {t("dashboard:usage_target_unresolved", { id: segmentId })}
-                      <CopyButton text={segmentId} label={t("dashboard:usage_target_copy_id")} />
-                    </span>
-                  </>
-                ) : null}
               </span>
             </DialogDescription>
           ) : (
@@ -389,6 +380,12 @@ export function UsageRecordDetailModal({
         <DialogBody>
           <ThumbnailPreviewGroup side="top">
             <div className="flex flex-col gap-4">
+            {unresolved && (
+              <div className="flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
+                <span className="min-w-0 break-all">{t("dashboard:usage_target_unresolved", { id: segmentId })}</span>
+                <CopyButton text={segmentId} label={t("dashboard:usage_target_copy_id")} />
+              </div>
+            )}
             {loading && <p className="text-sm text-muted-foreground">{t("common:loading")}</p>}
             {failed && <p className="text-sm text-destructive">{t("dashboard:usage_load_failed")}</p>}
 

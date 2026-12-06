@@ -769,7 +769,7 @@ describe("MediaStorageSection", () => {
         secret_access_key: "NEW-SK",
       }),
     });
-    expect(await screen.findByText(/旧桶图片已全部拉回本地（共 3 个对象、5 处引用）/)).toBeInTheDocument();
+    expect(await screen.findByText(/旧桶在用图片已全部拉回本地（共 3 个对象、5 处引用）/)).toBeInTheDocument();
     expect(screen.getByText(/检测到 1 个本地当前文件被外部改写/)).toBeInTheDocument();
     expect(screen.getByText("next-bucket")).toBeInTheDocument();
   });
@@ -997,7 +997,7 @@ describe("MediaStorageSection", () => {
     }
     expect(await screen.findByText("读取连接失败")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(screen.queryByText(/已强制断开旧连接|旧桶图片已全部收敛为永久本地文件/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/已强制断开旧连接|旧桶在用图片已全部拉回本地/)).not.toBeInTheDocument();
   });
 
   it("强制断开清单冲突后重新确认最新清单", async () => {
@@ -1146,7 +1146,7 @@ describe("MediaStorageSection", () => {
     await user.type(input, "https://next.example.com");
     await user.click(within(region).getByRole("button", { name: "保存" }));
     const changeDialog = await screen.findByRole("alertdialog", { name: "更改实例公网访问地址？" });
-    expect(within(changeDialog).getByText(/当前还有 2 个仍有效的图片链接会随之失效/)).toBeInTheDocument();
+    expect(within(changeDialog).getByText(/当前还有 2 个仍有效的图片链接可能受影响/)).toBeInTheDocument();
     await user.click(within(changeDialog).getByRole("button", { name: "取消" }));
     expect(saveSpy).toHaveBeenCalledTimes(1);
 

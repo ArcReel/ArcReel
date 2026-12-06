@@ -3,7 +3,7 @@ import { Link } from "wouter";
 import { ChevronRight, Clapperboard, Download, Loader2, MoreHorizontal, Pencil, RotateCw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { API } from "@/api";
+import { API, ApiRequestError } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -23,14 +23,23 @@ import { getProjectDisplayName } from "@/utils/project-display";
 import type { ProjectStatus, ProjectSummary } from "@/types";
 import { asProjectStatus, completedRatio, projectState, type ProjectState } from "./lobby-projects";
 
+export type ProjectOperation = "retry" | "rename" | "delete";
+
 export interface ProjectCardActions {
   onRename: (project: ProjectSummary) => void;
   onExport: (project: ProjectSummary) => void;
   onDelete: (project: ProjectSummary) => void;
-  onRepaired?: () => Promise<RefreshProjectResult>;
+  onStartRetry: (name: string) => boolean;
+  onFinish: (name: string) => void;
+  onRepaired: () => Promise<RefreshProjectResult>;
 }
 
-type ProjectCardProps = { project: ProjectSummary } & (
+type ProjectCardProps = {
+  project: ProjectSummary;
+  operation?: ProjectOperation;
+  refreshEpoch?: number;
+  exporting?: boolean;
+} & (
   | { readOnly: true; actions?: never }
   | { readOnly?: false; actions: ProjectCardActions }
 );
@@ -51,7 +60,7 @@ const STATE_LABEL: Record<ProjectState, string> = {
   completed: "dashboard:lobby_card_status_completed",
 };
 
-export function ProjectCard({ project, readOnly, actions }: ProjectCardProps) {
+export function ProjectCard({ project, readOnly, actions, operation, refreshEpoch = 0, exporting }: ProjectCardProps) {
   const { t, i18n } = useTranslation(["dashboard", "onboarding"]);
   const status = asProjectStatus(project.status);
   const state = projectState(status);
@@ -66,7 +75,7 @@ export function ProjectCard({ project, readOnly, actions }: ProjectCardProps) {
         href={`/app/projects/${project.name}`}
         className="flex flex-1 flex-col text-foreground no-underline outline-none"
       >
-        <Poster thumbnail={project.thumbnail} />
+        <Poster thumbnail={project.thumbnail} refreshEpoch={refreshEpoch} />
         <div className="flex min-w-0 flex-1 flex-col gap-2 px-3.5 pt-3 pb-3.5">
           <h3 className="min-w-0 text-base font-medium">
             <TruncatedText text={title} focusable={false} />
@@ -93,13 +102,20 @@ export function ProjectCard({ project, readOnly, actions }: ProjectCardProps) {
       </Link>
 
       {state === "repair" && (
-        <RepairPanel project={project} reason={status?.repair_reason ?? null} onRepaired={actions?.onRepaired} />
+        <RepairPanel
+          project={project}
+          reason={status?.repair_reason ?? null}
+          actions={actions}
+          running={operation === "retry"}
+          disabled={!!operation || !!exporting}
+        />
       )}
 
       {actions && (
         <div className="absolute top-2 right-2 transition-opacity duration-fast pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-has-focus-visible:opacity-100 pointer-fine:has-aria-expanded:opacity-100">
           <DropdownMenu>
             <DropdownMenuTrigger
+              disabled={!!operation}
               render={
                 <Button variant="secondary" size="icon-sm" aria-label={t("dashboard:lobby_card_actions", { title })} />
               }
@@ -107,16 +123,16 @@ export function ProjectCard({ project, readOnly, actions }: ProjectCardProps) {
               <MoreHorizontal aria-hidden />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => actions.onRename(project)}>
+              <DropdownMenuItem disabled={!!operation} onClick={() => actions.onRename(project)}>
                 <Pencil aria-hidden />
                 {t("dashboard:lobby_card_rename")}
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => actions.onExport(project)}>
+              <DropdownMenuItem disabled={!!operation} onClick={() => actions.onExport(project)}>
                 <Download aria-hidden />
                 {t("dashboard:lobby_card_export")}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onClick={() => actions.onDelete(project)}>
+              <DropdownMenuItem variant="destructive" disabled={!!operation} onClick={() => actions.onDelete(project)}>
                 <Trash2 aria-hidden />
                 {t("dashboard:lobby_card_delete")}
               </DropdownMenuItem>
@@ -131,28 +147,41 @@ export function ProjectCard({ project, readOnly, actions }: ProjectCardProps) {
 function RepairPanel({
   project,
   reason,
-  onRepaired,
+  actions,
+  running,
+  disabled,
 }: {
   project: ProjectSummary;
   reason: string | null;
-  onRepaired?: () => Promise<RefreshProjectResult>;
+  actions?: ProjectCardActions;
+  running: boolean;
+  disabled: boolean;
 }) {
   const { t } = useTranslation("dashboard");
-  const [running, setRunning] = useState(false);
+  const [previousReason, setPreviousReason] = useState(reason);
+  const [detail, setDetail] = useState(reason);
+  if (reason !== previousReason) {
+    setPreviousReason(reason);
+    setDetail(reason);
+  }
 
   const retry = async () => {
-    if (running) return;
-    setRunning(true);
+    if (!actions?.onStartRetry(project.name)) return;
     try {
       await API.retryProjectMigration(project.name);
-      const refreshed = onRepaired ? await onRepaired() : "success";
+      const refreshed = await actions.onRepaired();
       if (refreshed === "success") {
         useAppStore.getState().pushToast(t("migration_retry_succeeded"), "success");
       }
     } catch (err) {
+      const diagnostic = err instanceof ApiRequestError ? err.diagnostic : null;
+      if (diagnostic && typeof diagnostic === "object" && "reason" in diagnostic && typeof diagnostic.reason === "string") {
+        setDetail(diagnostic.reason);
+      }
       useAppStore.getState().pushToast(t("lobby_card_repair_retry_failed", { message: errMsg(err) }), "error");
+      await actions.onRepaired();
     } finally {
-      setRunning(false);
+      actions.onFinish(project.name);
     }
   };
 
@@ -161,8 +190,8 @@ function RepairPanel({
       <p className="text-xs text-subtle-foreground">{t("lobby_card_repair_reason")}</p>
       <Collapsible className="flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          {onRepaired && (
-            <Button variant="outline" size="xs" disabled={running} onClick={() => void retry()}>
+          {actions && (
+            <Button variant="outline" size="xs" disabled={disabled} onClick={() => void retry()}>
               {running ? (
                 <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
               ) : (
@@ -171,16 +200,16 @@ function RepairPanel({
               {running ? t("migration_retry_running") : t("lobby_card_repair_retry")}
             </Button>
           )}
-          {reason && (
+          {detail && (
             <CollapsibleTrigger render={<Button variant="ghost" size="xs" />}>
               <ChevronRight aria-hidden data-icon="inline-start" className="group-aria-expanded/button:rotate-90" />
               {t("lobby_card_repair_details")}
             </CollapsibleTrigger>
           )}
         </div>
-        {reason && (
+        {detail && (
           <CollapsibleContent>
-            <p className="font-mono text-xs break-words text-muted-foreground">{reason}</p>
+            <p className="font-mono text-xs break-words text-muted-foreground">{detail}</p>
           </CollapsibleContent>
         )}
       </Collapsible>
@@ -195,12 +224,13 @@ function posterSrc(url: string): string {
   return `${url}${url.includes("?") ? "&" : "?"}w=640`;
 }
 
-function Poster({ thumbnail }: { thumbnail: string | null | undefined }) {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+function Poster({ thumbnail, refreshEpoch }: { thumbnail: string | null | undefined; refreshEpoch: number }) {
+  const [failedKey, setFailedKey] = useState<string | null>(null);
   const src = thumbnail ? posterSrc(thumbnail) : null;
+  const coverKey = `${refreshEpoch}:${src}`;
   return (
     <div className="relative grid aspect-2/1 place-items-center overflow-hidden bg-linear-to-br from-primary/15 via-muted to-background">
-      {src && failedSrc !== src ? (
+      {src && failedKey !== coverKey ? (
         <img
           key={src}
           src={src}
@@ -208,7 +238,7 @@ function Poster({ thumbnail }: { thumbnail: string | null | undefined }) {
           loading="lazy"
           decoding="async"
           className="absolute inset-0 size-full object-cover"
-          onError={() => setFailedSrc(src)}
+          onError={() => setFailedKey(coverKey)}
         />
       ) : (
         <Clapperboard aria-hidden className="size-6 text-muted-foreground/60" />

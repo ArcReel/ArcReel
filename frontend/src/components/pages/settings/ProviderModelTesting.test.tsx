@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import { API, ApiRequestError } from "@/api";
 import type {
   FetchedProviderModel,
@@ -125,6 +126,7 @@ describe("Unified model connection testing", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    useEndpointCatalogStore.setState(useEndpointCatalogStore.getInitialState(), true);
   });
 
   it("starts with all checkboxes unchecked and isolates list selection from FetchModelsDialog", async () => {
@@ -439,6 +441,45 @@ describe("Unified model connection testing", () => {
     await waitFor(() => expect(testModel).toHaveBeenCalledWith("acme", "saved-chat", expect.anything()));
     expect(within(sheet).getByText("连通正常")).toBeInTheDocument();
     expect(within(sheet).getByText(/思考模型/)).toBeInTheDocument();
+  });
+
+  it("keeps the saved text model's message button and hint after choosing a video endpoint", async () => {
+    const user = userEvent.setup();
+    const model = item({ model_id: "relay", media_type: "text", official: false, endpoint: "chat" });
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [model], discoverable: false });
+    vi.spyOn(API, "getProviderModel").mockResolvedValue({ ...detailOf(model), endpoint: "chat" });
+    vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({
+      endpoints: [{
+        key: "video",
+        media_type: "video",
+        family: "openai",
+        kind: "declarative",
+        source: "builtin",
+        display_name_key: "",
+        display_name: "Video generation",
+        request_method: "POST",
+        request_path_template: "/videos",
+        image_capabilities: null,
+        end_image_capable: false,
+        size_fixed: false,
+        duration_fixed: false,
+        duration_frame_rate_missing: false,
+        duration_tier_empty: false,
+        native_resolution: null,
+        requests: [],
+      }],
+    });
+
+    render(<ProviderModelList providerId="custom-1" providerName="Relay" custom={{ id: 1, baseUrl: "", protocol: "openai" }} />);
+    await user.click(await screen.findByRole("button", { name: /relay/i }));
+    const sheet = within(await screen.findByRole("dialog"));
+    const endpoint = await sheet.findByRole("combobox", { name: "调用端点" });
+    await user.click(endpoint);
+    await user.click(await screen.findByRole("option", { name: /Video generation/ }));
+
+    expect(endpoint).toHaveTextContent("Video generation");
+    expect(sheet.getByRole("button", { name: "用已保存配置发送测试消息" })).toBeEnabled();
+    expect(sheet.getByText(i18n.t("dashboard:pm_test_message_hint"))).toBeVisible();
   });
 
   it("clears previous provider rows immediately when switching providers", async () => {

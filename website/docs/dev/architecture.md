@@ -49,7 +49,7 @@ flowchart TB
 | 改动对象 | 入口 |
 | --- | --- |
 | 页面布局和滚动 | `components/shared/page-shell`、`components/shared/master-detail` 与 `components/layout/StudioLayout.tsx` |
-| 设置页深链和返回目标 | `frontend/src/app-routes.ts` 与 `components/shared/page-shell/return-to.ts`；项目设置返回进入前的工作台位置，项目文件分页在 `components/pages/project-settings/files/`，旧的项目 `/files` 地址只做重定向 |
+| 设置页深链和返回目标 | `frontend/src/app-routes.ts` 与 `components/shared/page-shell/return-to.ts`；项目设置仅恢复同一项目进入前的工作台位置（无匹配记录时返回当前项目首页），项目文件分页在 `components/pages/project-settings/files/`，旧的项目 `/files` 地址只做重定向 |
 | 项目刷新和配置问题 | `frontend/src/stores/projects-store.ts` 负责合并刷新，写入操作后通过 `components/canvas/shared/refreshAfterWrite.ts` 触发刷新；`frontend/src/stores/config-status-store.ts` 按设置分区提供配置问题状态。 |
 
 工作台首屏接口 `GET /api/v1/projects/{name}/workspace` 返回项目账本、逐集摘要和资产指纹。摘要采用 `currency: "registered"` 口径，按产物清单登记与文件在场统计可用产物，单独报告待重新规划的视频单元数，不返回各集脚本正文，也不做全项目产物时效比对或全项目脚本衍生引用扫描；单集脚本与资产图时效由相应详情接口按需读取。旧项目详情接口 `GET /api/v1/projects/{name}` 在过渡期保留兼容，仍返回全项目脚本正文、按生成依据逐件核验（`verified`）的摘要计数与全项目衍生引用标注；在大项目上开销显著高于 `/workspace`，新调用方应优先使用 `/workspace` 配合单集与资产按需接口。直接打开分集页时，工作台并行读取项目账本和该集的默认脚本。脚本请求携带 `X-ArcReel-Optional-Read: 1` 时，文件缺失返回 HTTP 200 和 JSON `null`；普通读取缺失文件返回 404。为避免订阅建立前的跨会话写入遗漏，首屏请求可用 `X-ArcReel-Script-Version: include` 同时获取文件标识；同时携带可选读取头且文件缺失时，标识为 `missing`。事件流请求携带 `X-ArcReel-Active-Episode` 时，首个 `snapshot.episode_script` 返回对应集号、绑定文件名和文件标识。工作台核对标识后才使用推测读取的正文。订阅迟到时，`X-ArcReel-Script-Version: only` 只查询目标文件标识。确认脚本规划成功后，工作台重新读取该集摘要，并按最新状态加载正式脚本。资产页可用 `asset-sheets/status?include=derivative_references` 查询衍生引用，读取不完整且未找到引用时返回 `referenced: null`。

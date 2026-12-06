@@ -151,6 +151,15 @@ function ProjectSettingsView({ projectName }: { projectName: string }) {
   const [loaded, setLoaded] = useState<LoadedSettings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadCount, setLoadCount] = useState(0);
+  const [previousFilesTab, setPreviousFilesTab] = useState(filesTab);
+
+  if (filesTab !== previousFilesTab) {
+    setPreviousFilesTab(filesTab);
+    if (!filesTab) {
+      setLoaded(null);
+      setLoadError(null);
+    }
+  }
 
   // react-doctor-disable-next-line react-doctor/no-set-state-after-await-in-effect -- await 后的写入都先检查 controller.signal.aborted，cleanup 中 abort 作废上一轮
   useEffect(() => {

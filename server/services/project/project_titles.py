@@ -5,11 +5,10 @@ from collections.abc import Iterable
 from lib.project.project_manager import ProjectManager
 
 
-def project_titles(projects: ProjectManager, project_names: Iterable[str | None]) -> dict[str, str]:
-    """项目名 → 标题，只含读得到且标题非空的项目。
-
-    已删除、读取失败或未设标题的项目不进映射，由界面回退显示项目名或标明无法定位。
-    """
+def project_titles(
+    projects: ProjectManager, project_names: Iterable[str | None], *, fallback_to_name: bool = False
+) -> dict[str, str]:
+    """读取可访问项目的标题。启用 fallback_to_name 时，无标题项目使用项目名。"""
     titles: dict[str, str] = {}
     for name in set(project_names):
         if not name:
@@ -20,4 +19,6 @@ def project_titles(projects: ProjectManager, project_names: Iterable[str | None]
             continue
         if isinstance(title, str) and title.strip():
             titles[name] = title.strip()
+        elif fallback_to_name:
+            titles[name] = name
     return titles

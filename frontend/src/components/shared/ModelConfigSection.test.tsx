@@ -695,7 +695,7 @@ describe("ModelConfigSection", () => {
       />,
     );
     expect(screen.getByText("有声")).toBeInTheDocument();
-    expect(screen.getByText("声音描述引导")).toBeInTheDocument();
+    expect(screen.getByText("文字描述音色")).toBeInTheDocument();
   });
 
   it("shows a duration/audio capability line under each option in the video dropdown", async () => {

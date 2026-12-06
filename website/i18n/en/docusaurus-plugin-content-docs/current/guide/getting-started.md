@@ -149,7 +149,7 @@ In an Ad / Short Video project, enter the creative direction and target duration
 
 The content mode determines how the script is structured. The generation route determines whether to generate storyboard images first or generate clips directly from references. Both choices are fixed after creation. See the [mode selection table](./workflows.md#mode-selection-table).
 
-The new-project wizard has two steps. First set the project basics: title, content mode, aspect ratio and generation route. Then pick a visual style and target length. Models and voiceover follow the global settings and stay folded into a one-line summary; expand it when this project needs its own settings.
+The new-project wizard has two steps. First set the project basics: title, content mode, aspect ratio, and generation route. Then pick a visual style and target length. Models follow global defaults while narration defaults to post-production voiceover (switching to TTS narration inherits the global model, voice, and speed unless overridden); these options stay folded into a one-line summary and can be expanded when this project needs its own settings.
 
 ## 5. Run the Workflow with the Agent {#run-workflow-with-assistant}
 
@@ -177,7 +177,7 @@ For Storyboard to Video, write visual prompts for a few shots and produce their 
 
 ### 5.5 Video Clips {#video-clips}
 
-Generate a clip for one storyboard or video clip first. Storyboard to Video uses the selected storyboard image as the starting frame. Reference to Video uses images and other references from the script. Review motion, duration, and audio before submitting the remaining clips. See [Generation Routes](./workflows.md#video-production-routes) for grids and reference selection.
+Generate one video first: in Storyboard to Video, pick a shot and generate from its selected storyboard image; in Reference to Video, pick a video clip entry and generate from the images and other references in the script. Review motion, duration, and audio before submitting the remaining clips. See [Generation Routes](./workflows.md#video-production-routes) for grids and reference selection.
 
 Links to storyboards or video units in Agent replies can be opened in a new tab or pasted into the address bar. When the episode page loads, it selects the linked unit and scrolls it into view. If the link includes a timestamp, the preview seeks to that point.
 

@@ -26,7 +26,7 @@ Each file is labeled with its role in the project:
 | Agent configuration | `CLAUDE.md` and the skills under `.claude/` | No |
 | Project memory | The Agent's project memory | No; you can jump to the project memory screen to edit it |
 
-From a referenced file you can jump to the screen that owns it (assets, storyboards, episodes, or the edit timeline), focused on the matching item. Click **Back** on the project settings page to return to the episode or view you came from. That screen explains the impact of a change, so edits and deletions happen there. For a source file under `source/` that is not in use yet, the file view sends you back to the **Episodes** view to decide: add it to the whole source, use it as an episode's source, or delete it.
+From a referenced file you can jump to the screen that owns it (assets, storyboards, the grid view, episodes, or the edit timeline); except for grid files, which open the episode's grid view, each jump focuses the matching item. Click **Back** on the project settings page to return to the episode or view you came from. That screen explains the impact of a change, so edits and deletions happen there. For a source file under `source/` that is not in use yet, the file view sends you back to the **Episodes** view to decide: add it to the whole source, use it as an episode's source, or delete it.
 
 To delete an unreferenced file or a past version, select it and click **Move to project trash**. No confirmation dialog appears; the notification has a **Restore** button so you can undo right away. When you select several files, each file becomes its own deletion record, so you can restore one of them later. The snapshot of the current version cannot be deleted.
 

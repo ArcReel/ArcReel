@@ -78,11 +78,11 @@ export const WORKSPACE_ROUTE_SETTINGS = "settings";
 export const PROJECT_SETTINGS_TABS = ["basics", "style", "models", "voice", "memory", "files"] as const;
 export type ProjectSettingsTab = (typeof PROJECT_SETTINGS_TABS)[number];
 
-const PROJECT_SETTINGS_TAB_ALIASES: Partial<Record<string, ProjectSettingsTab>> = { agent: "memory" };
+const PROJECT_SETTINGS_TAB_ALIASES = new Map<string, ProjectSettingsTab>([["agent", "memory"]]);
 
 export function parseProjectSettingsTab(search: string): ProjectSettingsTab {
   const value = new URLSearchParams(search).get("tab") ?? "";
-  return PROJECT_SETTINGS_TABS.find((tab) => tab === value) ?? PROJECT_SETTINGS_TAB_ALIASES[value] ?? "basics";
+  return PROJECT_SETTINGS_TABS.find((tab) => tab === value) ?? PROJECT_SETTINGS_TAB_ALIASES.get(value) ?? "basics";
 }
 
 export function projectSettingsPath(

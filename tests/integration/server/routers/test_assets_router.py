@@ -316,9 +316,15 @@ class TestFromProject:
         assert (listed["source_project"], listed["source_project_title"]) == ("demo", "雨夜茶馆")
         assert client.get(f"/api/v1/assets/{asset_id}").json()["asset"]["source_project_title"] == "雨夜茶馆"
 
+        pm.update_project("demo", lambda project: project.update(title=""))
+        listed = client.get("/api/v1/assets?type=character").json()["items"][0]
+        assert listed["source_project_title"] == "demo"
+        assert client.get(f"/api/v1/assets/{asset_id}").json()["asset"]["source_project_title"] == "demo"
+
         (pm.projects_dir / "demo" / "project.json").unlink()
         listed = client.get("/api/v1/assets?type=character").json()["items"][0]
         assert (listed["source_project"], listed["source_project_title"]) == ("demo", None)
+        assert client.get(f"/api/v1/assets/{asset_id}").json()["asset"]["source_project_title"] is None
 
     def test_from_project_conflict_409_and_overwrite(self, assets_env):
         client = assets_env["client"]

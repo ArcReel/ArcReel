@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
-import { API } from "@/api";
+import { API, ApiRequestError } from "@/api";
+import { createDeferred } from "@/test/deferred";
 import { useAppStore } from "@/stores/app-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -296,6 +297,137 @@ describe("ProjectsPage", () => {
     await waitFor(() => expect(useAppStore.getState().toast?.text).toBe("项目列表加载失败：network down"));
     expect(pushToast).not.toHaveBeenCalledWith("数据升级已完成，生成功能已恢复。", "success");
     expect(within(card).getByRole("button", { name: "重试升级" })).toBeEnabled();
+  });
+
+  it("shows the latest migration diagnosis while refreshing, then follows the list's reason", async () => {
+    const broken = summary("broken", { needsRepair: true, repairReason: "old diagnosis" });
+    const refresh = createDeferred<Awaited<ReturnType<typeof API.listProjects>>>();
+    const list = vi.spyOn(API, "listProjects").mockResolvedValueOnce({ projects: [broken] }).mockReturnValueOnce(refresh.promise);
+    vi.spyOn(API, "retryProjectMigration").mockRejectedValue(new ApiRequestError("升级失败", { reason: "new diagnosis" }, 422));
+    renderPage();
+
+    const card = within(within(await projectList()).getByRole("listitem"));
+    fireEvent.click(card.getByRole("button", { name: "技术详情" }));
+    fireEvent.click(card.getByRole("button", { name: "重试升级" }));
+    expect(await card.findByText("new diagnosis")).toBeVisible();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(card.queryByText("old diagnosis")).not.toBeInTheDocument();
+
+    refresh.resolve({ projects: [summary("broken", { needsRepair: true, repairReason: "persisted diagnosis" })] });
+    expect(await card.findByText("persisted diagnosis")).toBeVisible();
+    expect(card.getByRole("button", { name: "重试升级" })).toBeEnabled();
+  });
+
+  it("disables every item in an already open card menu while that project's migration runs", async () => {
+    vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("A", { needsRepair: true })] });
+    const migration = createDeferred<{ success: boolean }>();
+    vi.spyOn(API, "retryProjectMigration").mockReturnValue(migration.promise);
+    renderPage();
+
+    const retry = await screen.findByRole("button", { name: "重试升级" });
+    await openCardMenu("A");
+    const menu = within(await screen.findByRole("menu"));
+    fireEvent.click(retry);
+    for (const name of ["重命名", "导出", "删除"]) {
+      const item = menu.getByRole("menuitem", { name });
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(item);
+    }
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await act(async () => migration.resolve({ success: true }));
+  });
+
+  it("closes the pending export choice if a migration starts on the same project", async () => {
+    vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("A", { needsRepair: true })] });
+    const migration = createDeferred<{ success: boolean }>();
+    vi.spyOn(API, "retryProjectMigration").mockReturnValue(migration.promise);
+    const exportToken = vi.spyOn(API, "requestExportToken");
+    renderPage();
+
+    const retry = await screen.findByRole("button", { name: "重试升级" });
+    const user = await openCardMenu("A");
+    await user.click(await screen.findByRole("menuitem", { name: "导出" }));
+    expect(await screen.findByRole("dialog", { name: "选择导出范围" })).toBeVisible();
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "选择导出范围" })).not.toBeInTheDocument());
+    expect(exportToken).not.toHaveBeenCalled();
+    await act(async () => migration.resolve({ success: true }));
+  });
+
+  it("retries a failed cover at the same URL after a successful list refresh", async () => {
+    const project = { ...summary("broken", { needsRepair: true }), thumbnail: "/covers/demo.png" };
+    vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [project] });
+    vi.spyOn(API, "retryProjectMigration").mockResolvedValue({ success: true });
+    renderPage();
+
+    const card = within(within(await projectList()).getByRole("listitem"));
+    fireEvent.error(card.getByRole("presentation"));
+    expect(card.queryByRole("presentation")).not.toBeInTheDocument();
+    fireEvent.click(card.getByRole("button", { name: "重试升级" }));
+    expect(await card.findByRole("presentation")).toHaveAttribute("src", "/covers/demo.png");
+  });
+
+  it.each([
+    { action: "重命名", role: "dialog", submitLabel: "保存" },
+    { action: "删除", role: "alertdialog", submitLabel: "删除项目" },
+  ])("guards an open $action dialog and sibling actions during migration retry", async ({ action, role, submitLabel }) => {
+    vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("A", { needsRepair: true }), summary("B")] });
+    const migration = createDeferred<{ success: boolean }>();
+    const retry = vi.spyOn(API, "retryProjectMigration").mockReturnValue(migration.promise);
+    const rename = vi.spyOn(API, "updateProject");
+    const remove = vi.spyOn(API, "deleteProject");
+    renderPage();
+
+    const retryButton = await screen.findByRole("button", { name: "重试升级" });
+    const menu = screen.getByRole("button", { name: "「A」的更多操作" });
+    const otherMenu = screen.getByRole("button", { name: "「B」的更多操作" });
+    const user = await openCardMenu("A");
+    await user.click(await screen.findByRole("menuitem", { name: action }));
+    const dialog = within(await screen.findByRole(role));
+    if (action === "重命名") await user.type(dialog.getByRole("textbox"), " edited");
+    const submit = dialog.getByRole("button", { name: submitLabel });
+
+    act(() => {
+      retryButton.click();
+      if (action === "重命名") fireEvent.submit(dialog.getByRole("textbox").closest("form")!);
+      else submit.click();
+    });
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(rename).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(submit).toBeDisabled();
+    expect(menu).toBeDisabled();
+    expect(otherMenu).toBeEnabled();
+
+    await act(async () => migration.resolve({ success: true }));
+    expect(menu).toBeEnabled();
+    expect(submit).toBeEnabled();
+  });
+
+  it.each([
+    { action: "重命名", role: "dialog", submitLabel: "保存", method: "updateProject" },
+    { action: "删除", role: "alertdialog", submitLabel: "删除项目", method: "deleteProject" },
+  ] as const)("blocks migration while $action is submitting and releases it after failure", async ({ action, role, submitLabel, method }) => {
+    vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("A", { needsRepair: true })] });
+    const pending = createDeferred<never>();
+    vi.spyOn(API, method).mockReturnValue(pending.promise);
+    const retry = vi.spyOn(API, "retryProjectMigration");
+    renderPage();
+
+    const retryButton = await screen.findByRole("button", { name: "重试升级" });
+    const user = await openCardMenu("A");
+    await user.click(await screen.findByRole("menuitem", { name: action }));
+    const dialog = within(await screen.findByRole(role));
+    if (action === "重命名") await user.type(dialog.getByRole("textbox"), " edited");
+    await user.click(dialog.getByRole("button", { name: submitLabel }));
+    expect(retryButton).toBeDisabled();
+    fireEvent.click(retryButton);
+    expect(retry).not.toHaveBeenCalled();
+
+    await act(async () => pending.reject(new Error("write failed")));
+    expect(dialog.getByRole("alert")).toHaveTextContent("write failed");
+    expect(retryButton).toBeEnabled();
   });
 
   it("reads every card one way: filter counts, status label, progress bar and episode line agree", async () => {

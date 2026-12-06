@@ -225,7 +225,7 @@ Do not assume that every video model supports the same parameters. ArcReel provi
 
 ## 7. Text Provider Configuration {#text-providers}
 
-In global default model settings, choose a reasoning effort separately for simple and complex tasks. A project can inherit each global level or leave the choice to the provider (default). Available levels depend on model capabilities, including provider model overrides, and the levels the endpoint can express. When model capabilities are unknown, you can try any level the endpoint can express. Confirm **Send Test Message** to send a short, potentially billable request with the selected model and effort (cancelling only stops local tracking; the remote request may still finish). The test leaves saved settings intact, and an unsupported level fails without an automatic downgrade.
+In global default model settings, choose a reasoning effort separately for simple and complex tasks. A project can inherit each global level or leave the choice to the provider (default). Available levels depend on model capabilities, including provider model overrides, and the levels the endpoint can express. When model capabilities are unknown, you can try any level the endpoint can express. Select **Send Test Message** and confirm in the dialog to send a short, potentially billable request with the selected model and effort (you can click **Cancel** in the dialog before sending; once sent, the request cannot be stopped mid-flight). The test leaves saved settings intact, and an unsupported level fails without an automatic downgrade.
 
 Text capabilities are used for:
 
@@ -309,7 +309,7 @@ The call endpoint detail page in Settings offers three test modes, ordered from 
 - **Preview the request**: render the URL, method, headers, and body from sample parameters so you can compare them with the provider documentation. This also does not contact the provider or incur a charge.
 - **Trial Run**: submit one real generation and track it to a terminal state. The UI indicates that this mode may incur a charge or consume compute. Endpoints with required assets need the corresponding first frame, last frame, reference images, or reference audio before the test can start.
 
-You can cancel a trial run while it is running. Cancellation stops ArcReel from tracking that test and removes its local result, but the provider's remote job may continue and charges already incurred remain in usage records. A successful video artifact plays directly in the result card, and a successful image artifact is displayed there. The call number links to usage records. The server retains terminal results and artifacts for 24 hours; they are unavailable after that period.
+You can cancel a trial run while it is running. Cancellation stops ArcReel from tracking that test and removes its local result, but the provider's remote job may continue; cancelled calls are recorded with 0 cost in usage records, and the provider bill is the source of truth for actual charges. A successful video artifact plays directly in the result card, and a successful image artifact is displayed there. The call number links to usage records. The server retains terminal results and artifacts for 24 hours; they are unavailable after that period.
 
 ### 9.2 Adapt a Custom Call Endpoint with an Agent {#custom-endpoint-agent}
 

@@ -9,6 +9,7 @@ import * as providerModels from "@/utils/provider-models";
 import { useAppStore } from "@/stores/app-store";
 import { ProjectSettingsPage } from "@/components/pages/ProjectSettingsPage";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
+import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
 import type { ProjectData } from "@/types";
 
@@ -118,6 +119,14 @@ beforeEach(() => {
 });
 
 describe("ProjectSettingsPage – 分页与一次保存", () => {
+  it.each(["toString", "constructor"])("未知分页 %s 回退到基础", async (tab) => {
+    mockProject({});
+    renderAt(`/app/projects/demo/settings?tab=${tab}`);
+
+    expect(await screen.findByRole("heading", { level: 2, name: "基础" })).toBeVisible();
+    expect(within(sidebar()).getByRole("link", { name: "基础" })).toHaveAttribute("aria-current", "page");
+  });
+
   it("没有 tab 参数时落在「基础」，侧栏分「项目」「Agent」两组", async () => {
     mockProject({});
     renderAt("/app/projects/demo/settings");
@@ -1090,7 +1099,7 @@ describe("ProjectSettingsPage – 配音", () => {
     const updateSpy = mockProject({ generation_mode: "reference_video" });
     renderAt("/app/projects/demo/settings?tab=voice");
 
-    expect(await screen.findByRole("radio", { name: /^提示词约束/ })).toBeChecked();
+    expect(await screen.findByRole("radio", { name: /^文字描述音色/ })).toBeChecked();
     fireEvent.click(screen.getByRole("radio", { name: /^参考音频/ }));
     fireEvent.click(saveButton());
     await waitFor(() => {
@@ -1103,7 +1112,7 @@ describe("ProjectSettingsPage – 配音", () => {
     renderAt("/app/projects/demo/settings?tab=voice");
 
     fireEvent.click(await screen.findByRole("radio", { name: "TTS 配音" }));
-    expect(screen.queryByRole("radio", { name: /^提示词约束/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /^文字描述音色/ })).not.toBeInTheDocument();
     fireEvent.click(saveButton());
     await waitFor(() => expect(updateSpy).toHaveBeenCalled());
     expect(updateSpy.mock.calls[0][1]).not.toHaveProperty("character_voice_binding");
@@ -1261,6 +1270,28 @@ describe("ProjectSettingsPage – 项目文件", () => {
     await waitFor(() => expect(location.history.at(-1)).toBe("/app/projects/demo/settings?tab=files"));
     expect(await screen.findByRole("navigation", { name: "项目文件" })).toBeInTheDocument();
     expect(updateSpy).not.toHaveBeenCalled();
+  });
+
+  it("保存画幅并从项目文件返回后，等待读取完成再显示保存后的表单", async () => {
+    const update = mockProject({ aspect_ratio: "9:16" });
+    renderAt("/app/projects/demo/settings");
+
+    fireEvent.click(await screen.findByRole("radio", { name: /横屏 16:9/ }));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(within(sidebar()).getByRole("link", { name: "基础" })).toBeInTheDocument());
+    expect(update).toHaveBeenCalledWith("demo", { aspect_ratio: "16:9" });
+    fireEvent.click(within(sidebar()).getByRole("link", { name: "项目文件" }));
+    await screen.findByRole("navigation", { name: "项目文件" });
+
+    const reload = createDeferred<WorkspaceResult>();
+    vi.mocked(API.getWorkspace).mockReturnValueOnce(reload.promise);
+    fireEvent.click(within(sidebar()).getByRole("link", { name: "基础" }));
+    expect(screen.getByText("加载中…")).toBeVisible();
+    expect(screen.queryByRole("radio", { name: /横屏 16:9/ })).not.toBeInTheDocument();
+
+    const saved = await update.mock.results[0].value;
+    reload.resolve(makeWorkspaceResponse(saved.project));
+    expect(await screen.findByRole("radio", { name: /横屏 16:9/ })).toBeChecked();
   });
 
   it("文件对象链接带项目前缀跳回工作台；返回按钮回到进入设置前的单集视图", async () => {

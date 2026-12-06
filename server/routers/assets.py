@@ -121,7 +121,7 @@ def _serialize(asset, derivatives: Sequence[AssetDerivative] = ()) -> dict:
 
 
 def _with_source_title(payload: dict, titles: dict[str, str]) -> dict:
-    """附带来源项目标题；读不到（项目已删除或无标题）时为 ``None``。"""
+    """附带来源项目标题；来源项目不可读时为 ``None``。"""
     source = payload["source_project"]
     return {**payload, "source_project_title": titles.get(source) if source else None}
 
@@ -131,7 +131,9 @@ async def _serialize_one(repo: AssetRepository, asset) -> dict:
     payload = _serialize(asset, await repo.list_derivatives(asset.id))
     if not asset.source_project:
         return payload
-    titles = await asyncio.to_thread(project_titles, get_project_manager(), [asset.source_project])
+    titles = await asyncio.to_thread(
+        project_titles, get_project_manager(), [asset.source_project], fallback_to_name=True
+    )
     return _with_source_title(payload, titles)
 
 
@@ -259,7 +261,9 @@ async def list_assets(
         by_asset = await repo.list_derivatives_by_asset_ids([a.id for a in items])
         matched = await repo.count_by_type(q=q)
     counts = {asset_type: matched.get(asset_type, 0) for asset_type in sorted(GLOBAL_LIBRARY_ASSET_TYPES)}
-    titles = await asyncio.to_thread(project_titles, get_project_manager(), (a.source_project for a in items))
+    titles = await asyncio.to_thread(
+        project_titles, get_project_manager(), (a.source_project for a in items), fallback_to_name=True
+    )
     return {
         "items": [_with_source_title(_serialize(a, by_asset.get(a.id, ())), titles) for a in items],
         "total": matched.get(type, 0) if type else sum(counts.values()),
