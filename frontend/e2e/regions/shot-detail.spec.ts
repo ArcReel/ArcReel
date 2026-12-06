@@ -427,6 +427,9 @@ defineRegionScenarios("分镜详情", [
       const move = page.waitForRequest(
         (request) => request.method() === "POST" && request.url().endsWith("/script-items/E1S02/move"),
       );
+      const refreshed = page.waitForResponse(
+        (response) => response.request().method() === "GET" && response.url().endsWith("/scripts/episode_1.json"),
+      );
       await page.route("**/api/v1/projects/demo/scripts/episode_1.json", async (route) => {
         await route.fulfill({
           status: 200,
@@ -449,6 +452,8 @@ defineRegionScenarios("分镜详情", [
       await expect(page.getByText(/「分镜 2」移到第 1 项/)).toBeAttached();
       await page.keyboard.press("Space");
       expect((await move).postDataJSON()).toEqual({ script_file: "episode_1.json", after_id: null });
+      await refreshed;
+      await expect(shotList(page).getByRole("button", { name: "调整「分镜 1」的顺序" })).toBeEnabled();
       const items = shotList(page).getByRole("listitem");
       await expect(items.first().getByText("E1S02", { exact: true })).toBeVisible();
       await expect(items.nth(1).getByText("E1S01", { exact: true })).toBeVisible();
