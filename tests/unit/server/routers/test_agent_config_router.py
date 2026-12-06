@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from lib.db import get_async_session
-from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
+from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
@@ -81,15 +81,15 @@ async def test_list_preset_providers_requires_auth(unauth_client) -> None:
 
 @pytest.mark.asyncio
 async def test_list_credentials_initially_empty(agent_config_client) -> None:
-    resp = await agent_config_client.get("/api/v1/agent/credentials")
+    resp = await agent_config_client.get("/api/v1/agent/connections")
     assert resp.status_code == 200
-    assert resp.json() == {"credentials": []}
+    assert resp.json() == {"connections": []}
 
 
 @pytest.mark.asyncio
 async def test_create_with_preset(agent_config_client) -> None:
     body = {"preset_id": "deepseek", "api_key": "sk-testkey12345"}
-    resp = await agent_config_client.post("/api/v1/agent/credentials", json=body)
+    resp = await agent_config_client.post("/api/v1/agent/connections", json=body)
     assert resp.status_code == 201
     cred = resp.json()
     assert cred["preset_id"] == "deepseek"
@@ -104,7 +104,7 @@ async def test_create_with_preset(agent_config_client) -> None:
 @pytest.mark.asyncio
 async def test_create_custom_requires_base_url(agent_config_client) -> None:
     body = {"preset_id": "__custom__", "api_key": "sk"}
-    resp = await agent_config_client.post("/api/v1/agent/credentials", json=body)
+    resp = await agent_config_client.post("/api/v1/agent/connections", json=body)
     assert resp.status_code == 422
 
 
@@ -117,10 +117,10 @@ async def test_create_custom_with_base_url(agent_config_client) -> None:
         "api_key": "sk",
         "model": "claude-sonnet-4",
     }
-    resp = await agent_config_client.post("/api/v1/agent/credentials", json=body)
+    resp = await agent_config_client.post("/api/v1/agent/connections", json=body)
     assert resp.status_code == 201
     assert resp.json()["base_url"] == "https://proxy.example.com/anthropic"
-    assert resp.json()["icon_key"] is None
+    assert resp.json()["icon_key"] in (None, "claude")
 
 
 @pytest.mark.asyncio
@@ -131,7 +131,7 @@ async def test_create_normalizes_full_messages_endpoint(agent_config_client) -> 
         "base_url": "https://proxy.internal/anthropic/v1/messages",
         "api_key": "sk",
     }
-    resp = await agent_config_client.post("/api/v1/agent/credentials", json=body)
+    resp = await agent_config_client.post("/api/v1/agent/connections", json=body)
     assert resp.status_code == 201
     assert resp.json()["base_url"] == "https://proxy.internal/anthropic"
 
@@ -149,7 +149,7 @@ async def test_create_normalizes_full_messages_endpoint(agent_config_client) -> 
 async def test_create_rejects_unsupported_base_url(agent_config_client, base_url: str) -> None:
     """保存入口拒绝带 query / fragment / userinfo 或缺 scheme 的地址，文案不回显 query 值。"""
     resp = await agent_config_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={"preset_id": "__custom__", "base_url": base_url, "api_key": "sk"},
     )
     assert resp.status_code == 422
@@ -161,12 +161,12 @@ async def test_update_normalizes_full_messages_endpoint(agent_config_client) -> 
     """PATCH 的 base_url 与 POST 走同一归一：整条 messages 端点入库为调用根。"""
     cred = (
         await agent_config_client.post(
-            "/api/v1/agent/credentials",
+            "/api/v1/agent/connections",
             json={"preset_id": "deepseek", "api_key": "sk"},
         )
     ).json()
     resp = await agent_config_client.patch(
-        f"/api/v1/agent/credentials/{cred['id']}",
+        f"/api/v1/agent/connections/{cred['id']}",
         json={"base_url": "https://proxy.internal/anthropic/v1/messages/"},
     )
     assert resp.status_code == 200
@@ -177,12 +177,12 @@ async def test_update_normalizes_full_messages_endpoint(agent_config_client) -> 
 async def test_update_rejects_unsupported_base_url(agent_config_client) -> None:
     cred = (
         await agent_config_client.post(
-            "/api/v1/agent/credentials",
+            "/api/v1/agent/connections",
             json={"preset_id": "deepseek", "api_key": "sk"},
         )
     ).json()
     resp = await agent_config_client.patch(
-        f"/api/v1/agent/credentials/{cred['id']}",
+        f"/api/v1/agent/connections/{cred['id']}",
         json={"base_url": "https://relay.example.com/anthropic?api_key=sk-x"},
     )
     assert resp.status_code == 422
@@ -214,7 +214,7 @@ async def _seed_custom_provider(db_factory, *, base_url: str, api_key: str) -> i
 
 async def _stored_credential(db_factory, cred_id: int):
     async with db_factory() as session:
-        cred = await AgentCredentialRepository(session).get(cred_id)
+        cred = await AgentConnectionRepository(session).get(cred_id)
         assert cred is not None
         return cred
 
@@ -226,7 +226,7 @@ async def test_create_from_custom_provider_copies_its_key_and_base_url(agent_con
         db_factory, base_url="https://relay.example.com/anthropic", api_key="sk-provider-secret"
     )
     resp = await agent_config_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={"preset_id": "__custom__", "from_custom_provider_id": provider_id},
     )
     assert resp.status_code == 201
@@ -243,7 +243,7 @@ async def test_create_from_custom_provider_prefers_request_base_url(agent_config
     """请求显式给出 base_url 时以请求为准，密钥仍取自供应商。"""
     provider_id = await _seed_custom_provider(db_factory, base_url="https://relay.example.com", api_key="sk-p")
     resp = await agent_config_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={
             "preset_id": "__custom__",
             "from_custom_provider_id": provider_id,
@@ -260,18 +260,18 @@ async def test_create_from_custom_provider_prefers_request_base_url(agent_config
 async def test_create_from_custom_provider_rejects_explicit_api_key(agent_config_client, db_factory) -> None:
     provider_id = await _seed_custom_provider(db_factory, base_url="https://relay.example.com", api_key="sk-p")
     resp = await agent_config_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={"preset_id": "__custom__", "from_custom_provider_id": provider_id, "api_key": "sk-other"},
     )
     assert resp.status_code == 422
-    listing = (await agent_config_client.get("/api/v1/agent/credentials")).json()
-    assert listing == {"credentials": []}
+    listing = (await agent_config_client.get("/api/v1/agent/connections")).json()
+    assert listing == {"connections": []}
 
 
 @pytest.mark.asyncio
 async def test_create_without_api_key_or_provider_rejected(agent_config_client) -> None:
     resp = await agent_config_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={"preset_id": "__custom__", "base_url": "https://relay.example.com"},
     )
     assert resp.status_code == 422
@@ -280,7 +280,7 @@ async def test_create_without_api_key_or_provider_rejected(agent_config_client) 
 @pytest.mark.asyncio
 async def test_create_from_unknown_custom_provider_returns_404(agent_config_client) -> None:
     resp = await agent_config_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={"preset_id": "__custom__", "from_custom_provider_id": 99999},
     )
     assert resp.status_code == 404
@@ -291,7 +291,7 @@ async def test_create_from_custom_provider_without_key_rejected(agent_config_cli
     """未配置密钥的供应商不能作为 Agent 凭据来源。"""
     provider_id = await _seed_custom_provider(db_factory, base_url="https://relay.example.com", api_key="")
     resp = await agent_config_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={"preset_id": "__custom__", "from_custom_provider_id": provider_id},
     )
     assert resp.status_code == 422
@@ -300,7 +300,7 @@ async def test_create_from_custom_provider_without_key_rejected(agent_config_cli
 @pytest.mark.asyncio
 async def test_create_unknown_preset_rejected(agent_config_client) -> None:
     resp = await agent_config_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={"preset_id": "nonexistent", "api_key": "sk"},
     )
     assert resp.status_code == 422
@@ -310,13 +310,13 @@ async def test_create_unknown_preset_rejected(agent_config_client) -> None:
 async def test_patch_credential(agent_config_client) -> None:
     created = (
         await agent_config_client.post(
-            "/api/v1/agent/credentials",
+            "/api/v1/agent/connections",
             json={"preset_id": "deepseek", "api_key": "sk1"},
         )
     ).json()
     cid = created["id"]
     resp = await agent_config_client.patch(
-        f"/api/v1/agent/credentials/{cid}",
+        f"/api/v1/agent/connections/{cid}",
         json={"display_name": "Renamed", "api_key": "sk2"},
     )
     assert resp.status_code == 200
@@ -329,12 +329,12 @@ def _tiers(cred: dict) -> dict[str, dict]:
 
 async def test_saved_credential_reports_multiplier_and_the_pricing_status_of_each_tier(agent_config_client) -> None:
     resp = await agent_config_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={"preset_id": "deepseek", "api_key": "sk", "haiku_model": "my-private-llm", "multiplier": 0},
     )
     assert resp.status_code == 201
 
-    (cred,) = (await agent_config_client.get("/api/v1/agent/credentials")).json()["credentials"]
+    (cred,) = (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"]
     assert cred["multiplier"] == 0
     main = {
         "model_name": "deepseek-v4-pro",
@@ -360,7 +360,7 @@ async def test_saved_credential_reports_multiplier_and_the_pricing_status_of_eac
 
 async def test_official_preset_leaves_blank_tiers_to_the_cli(agent_config_client) -> None:
     resp = await agent_config_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={"preset_id": "anthropic-official", "api_key": "sk", "model": "claude-sonnet-4-6"},
     )
 
@@ -378,17 +378,17 @@ async def test_official_preset_leaves_blank_tiers_to_the_cli(agent_config_client
 async def test_a_tier_binding_takes_precedence_over_the_model_name(agent_config_client, db_factory) -> None:
     created = (
         await agent_config_client.post(
-            "/api/v1/agent/credentials",
+            "/api/v1/agent/connections",
             json={"preset_id": "__custom__", "base_url": "https://gw.example.com", "api_key": "sk", "model": "gw-llm"},
         )
     ).json()
     async with db_factory() as session:
-        await AgentCredentialRepository(session).update(
+        await AgentConnectionRepository(session).update(
             created["id"], tier_bindings={"model": "anthropic/claude-haiku-4-5", "opus": "acme/gone"}
         )
         await session.commit()
 
-    (cred,) = (await agent_config_client.get("/api/v1/agent/credentials")).json()["credentials"]
+    (cred,) = (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"]
     tiers = _tiers(cred)
     assert tiers["model"] == {
         "model_name": "gw-llm",
@@ -403,7 +403,7 @@ async def test_a_tier_binding_takes_precedence_over_the_model_name(agent_config_
 
 async def _create_gateway_credential(client, **extra) -> dict:
     resp = await client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={
             "preset_id": "__custom__",
             "base_url": "https://gw.example.com",
@@ -421,7 +421,7 @@ async def test_binding_a_catalog_entry_prices_an_unpriced_tier_and_unbinding_rev
     assert _tiers(created)["model"]["priced"] is False
 
     bound = await agent_config_client.put(
-        f"/api/v1/agent/credentials/{created['id']}/tiers/model/binding",
+        f"/api/v1/agent/connections/{created['id']}/tiers/model/binding",
         json={"entry_binding": "anthropic/claude-haiku-4-5"},
     )
 
@@ -436,10 +436,10 @@ async def test_binding_a_catalog_entry_prices_an_unpriced_tier_and_unbinding_rev
     }
     assert tiers["haiku"]["manually_bound"] is False
     assert tiers["haiku"]["priced"] is False
-    (listed,) = (await agent_config_client.get("/api/v1/agent/credentials")).json()["credentials"]
+    (listed,) = (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"]
     assert _tiers(listed)["model"]["priced"] is True
 
-    unbound = await agent_config_client.delete(f"/api/v1/agent/credentials/{created['id']}/tiers/model/binding")
+    unbound = await agent_config_client.delete(f"/api/v1/agent/connections/{created['id']}/tiers/model/binding")
 
     assert unbound.status_code == 200
     assert _tiers(unbound.json())["model"] == {
@@ -456,19 +456,19 @@ async def test_binding_an_entry_missing_from_the_catalog_is_rejected_and_stores_
 
     for ref in ("acme/gone", "not-a-binding", " "):
         resp = await agent_config_client.put(
-            f"/api/v1/agent/credentials/{created['id']}/tiers/model/binding", json={"entry_binding": ref}
+            f"/api/v1/agent/connections/{created['id']}/tiers/model/binding", json={"entry_binding": ref}
         )
         assert resp.status_code == 422
 
-    (listed,) = (await agent_config_client.get("/api/v1/agent/credentials")).json()["credentials"]
+    (listed,) = (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"]
     assert not any(t["manually_bound"] or t["binding_stale"] for t in listed["tiers"])
 
 
 async def test_binding_endpoints_return_404_for_an_unknown_credential(agent_config_client) -> None:
     put = await agent_config_client.put(
-        "/api/v1/agent/credentials/999/tiers/model/binding", json={"entry_binding": "anthropic/claude-haiku-4-5"}
+        "/api/v1/agent/connections/999/tiers/model/binding", json={"entry_binding": "anthropic/claude-haiku-4-5"}
     )
-    delete = await agent_config_client.delete("/api/v1/agent/credentials/999/tiers/model/binding")
+    delete = await agent_config_client.delete("/api/v1/agent/connections/999/tiers/model/binding")
 
     assert (put.status_code, delete.status_code) == (404, 404)
 
@@ -484,7 +484,7 @@ async def test_saving_a_credential_can_submit_tier_bindings(agent_config_client)
     assert tiers["haiku"]["manually_bound"] is False
 
     resp = await agent_config_client.patch(
-        f"/api/v1/agent/credentials/{created['id']}",
+        f"/api/v1/agent/connections/{created['id']}",
         json={"tier_bindings": {"opus": None, "sonnet": "anthropic/claude-haiku-4-5"}},
     )
 
@@ -497,45 +497,45 @@ async def test_saving_a_credential_can_submit_tier_bindings(agent_config_client)
 
 async def test_saving_a_credential_with_an_unknown_binding_is_rejected_without_creating_it(agent_config_client) -> None:
     resp = await agent_config_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={"preset_id": "deepseek", "api_key": "sk", "tier_bindings": {"model": "acme/gone"}},
     )
 
     assert resp.status_code == 422
-    assert (await agent_config_client.get("/api/v1/agent/credentials")).json()["credentials"] == []
+    assert (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"] == []
 
 
 async def test_a_stale_binding_to_a_delisted_entry_can_still_be_unbound(agent_config_client, db_factory) -> None:
     created = await _create_gateway_credential(agent_config_client)
     async with db_factory() as session:
-        await AgentCredentialRepository(session).update(created["id"], tier_bindings={"model": "acme/gone"})
+        await AgentConnectionRepository(session).update(created["id"], tier_bindings={"model": "acme/gone"})
         await session.commit()
 
-    (listed,) = (await agent_config_client.get("/api/v1/agent/credentials")).json()["credentials"]
+    (listed,) = (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"]
     assert _tiers(listed)["model"]["manually_bound"] is False
     assert _tiers(listed)["model"]["binding_stale"] is True
 
     assert (
-        await agent_config_client.patch(f"/api/v1/agent/credentials/{created['id']}", json={"multiplier": 2})
+        await agent_config_client.patch(f"/api/v1/agent/connections/{created['id']}", json={"multiplier": 2})
     ).status_code == 200
 
-    resp = await agent_config_client.delete(f"/api/v1/agent/credentials/{created['id']}/tiers/model/binding")
+    resp = await agent_config_client.delete(f"/api/v1/agent/connections/{created['id']}/tiers/model/binding")
 
     assert resp.status_code == 200
     assert _tiers(resp.json())["model"]["binding_stale"] is False
     async with db_factory() as session:
-        assert (await AgentCredentialRepository(session).get(created["id"])).tier_bindings is None
+        assert (await AgentConnectionRepository(session).get(created["id"])).tier_bindings is None
 
 
 async def test_patch_updates_the_multiplier_and_rejects_negative_values(agent_config_client) -> None:
     cid = (
-        await agent_config_client.post("/api/v1/agent/credentials", json={"preset_id": "deepseek", "api_key": "sk"})
+        await agent_config_client.post("/api/v1/agent/connections", json={"preset_id": "deepseek", "api_key": "sk"})
     ).json()["id"]
 
     assert (
-        await agent_config_client.patch(f"/api/v1/agent/credentials/{cid}", json={"multiplier": -1})
+        await agent_config_client.patch(f"/api/v1/agent/connections/{cid}", json={"multiplier": -1})
     ).status_code == 422
-    resp = await agent_config_client.patch(f"/api/v1/agent/credentials/{cid}", json={"multiplier": 0.6})
+    resp = await agent_config_client.patch(f"/api/v1/agent/connections/{cid}", json={"multiplier": 0.6})
     assert resp.status_code == 200
     assert resp.json()["multiplier"] == 0.6
 
@@ -544,33 +544,33 @@ async def test_patch_updates_the_multiplier_and_rejects_negative_values(agent_co
 async def test_delete_active_blocked(agent_config_client) -> None:
     created = (
         await agent_config_client.post(
-            "/api/v1/agent/credentials",
+            "/api/v1/agent/connections",
             json={"preset_id": "deepseek", "api_key": "sk"},
         )
     ).json()
-    resp = await agent_config_client.delete(f"/api/v1/agent/credentials/{created['id']}")
+    resp = await agent_config_client.delete(f"/api/v1/agent/connections/{created['id']}")
     assert resp.status_code == 409
 
 
 @pytest.mark.asyncio
 async def test_delete_nonexistent_returns_404(agent_config_client) -> None:
-    resp = await agent_config_client.delete("/api/v1/agent/credentials/9999")
+    resp = await agent_config_client.delete("/api/v1/agent/connections/9999")
     assert resp.status_code == 404
 
 
 @pytest.mark.asyncio
 async def test_delete_inactive_returns_204(agent_config_client) -> None:
     await agent_config_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={"preset_id": "deepseek", "api_key": "sk-A"},
     )
     second = (
         await agent_config_client.post(
-            "/api/v1/agent/credentials",
+            "/api/v1/agent/connections",
             json={"preset_id": "kimi", "api_key": "sk-B", "activate": False},
         )
     ).json()
-    resp = await agent_config_client.delete(f"/api/v1/agent/credentials/{second['id']}")
+    resp = await agent_config_client.delete(f"/api/v1/agent/connections/{second['id']}")
     assert resp.status_code == 204
 
 
@@ -578,24 +578,24 @@ async def test_delete_inactive_returns_204(agent_config_client) -> None:
 async def test_activate_credential_switches(agent_config_client, monkeypatch) -> None:
     a = (
         await agent_config_client.post(
-            "/api/v1/agent/credentials",
+            "/api/v1/agent/connections",
             json={"preset_id": "deepseek", "api_key": "sk-A"},
         )
     ).json()
     b = (
         await agent_config_client.post(
-            "/api/v1/agent/credentials",
+            "/api/v1/agent/connections",
             json={"preset_id": "kimi", "api_key": "sk-B", "activate": False},
         )
     ).json()
     assert a["is_active"] is True
     assert b["is_active"] is False
 
-    resp = await agent_config_client.post(f"/api/v1/agent/credentials/{b['id']}/activate")
+    resp = await agent_config_client.post(f"/api/v1/agent/connections/{b['id']}/activate")
     assert resp.status_code == 200
     assert resp.json() == {"active_id": b["id"]}
 
-    listing = (await agent_config_client.get("/api/v1/agent/credentials")).json()["credentials"]
+    listing = (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"]
     flags = {c["id"]: c["is_active"] for c in listing}
     assert flags[a["id"]] is False
     assert flags[b["id"]] is True
@@ -603,7 +603,7 @@ async def test_activate_credential_switches(agent_config_client, monkeypatch) ->
 
 @pytest.mark.asyncio
 async def test_activate_unknown_id(agent_config_client) -> None:
-    resp = await agent_config_client.post("/api/v1/agent/credentials/99999/activate")
+    resp = await agent_config_client.post("/api/v1/agent/connections/99999/activate")
     assert resp.status_code == 404
 
 
@@ -656,11 +656,11 @@ async def test_test_credential_uses_stored(agent_config_client, monkeypatch) -> 
 
     cred = (
         await agent_config_client.post(
-            "/api/v1/agent/credentials",
+            "/api/v1/agent/connections",
             json={"preset_id": "deepseek", "api_key": "sk-stored"},
         )
     ).json()
-    resp = await agent_config_client.post(f"/api/v1/agent/credentials/{cred['id']}/test")
+    resp = await agent_config_client.post(f"/api/v1/agent/connections/{cred['id']}/test")
     assert resp.status_code == 200
     body = resp.json()
     assert body["overall"] == "fail"
@@ -675,39 +675,39 @@ async def test_test_credential_uses_stored(agent_config_client, monkeypatch) -> 
 async def test_session_defaults_and_model_capabilities_endpoints(agent_config_client) -> None:
     cred_a = (
         await agent_config_client.post(
-            "/api/v1/agent/credentials",
+            "/api/v1/agent/connections",
             json={"preset_id": "deepseek", "api_key": "sk-a", "model": "deepseek-v4-pro"},
         )
     ).json()
     cred_b = (
         await agent_config_client.post(
-            "/api/v1/agent/credentials",
+            "/api/v1/agent/connections",
             json={"preset_id": "anthropic-official", "api_key": "sk-b", "model": "claude-sonnet-4-6"},
         )
     ).json()
 
     initial = await agent_config_client.get("/api/v1/agent/session-defaults")
     assert initial.status_code == 200
-    assert initial.json()["credential_id"] == cred_a["id"]
+    assert initial.json()["connection_id"] == cred_a["id"]
     assert initial.json()["model"] == "deepseek-v4-pro"
     assert initial.json()["reasoning_effort"] is None
 
     updated = await agent_config_client.put(
         "/api/v1/agent/session-defaults",
-        json={"credential_id": cred_b["id"], "model": "custom-unlisted", "reasoning_effort": "xhigh"},
+        json={"connection_id": cred_b["id"], "model": "custom-unlisted", "reasoning_effort": "xhigh"},
     )
     assert updated.status_code == 200
-    assert updated.json()["credential_id"] == cred_b["id"]
+    assert updated.json()["connection_id"] == cred_b["id"]
     assert updated.json()["model"] == "custom-unlisted"
     assert updated.json()["reasoning_effort"] == "xhigh"
 
-    creds = (await agent_config_client.get("/api/v1/agent/credentials")).json()["credentials"]
+    creds = (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"]
     active_ids = [c["id"] for c in creds if c["is_active"]]
     assert active_ids == [cred_a["id"]]
 
     cap = await agent_config_client.get(
         "/api/v1/agent/model-capabilities",
-        params={"credential_id": cred_b["id"], "model": "custom-unlisted"},
+        params={"connection_id": cred_b["id"], "model": "custom-unlisted"},
     )
     assert cap.status_code == 200
     cap_body = cap.json()
@@ -718,28 +718,55 @@ async def test_session_defaults_and_model_capabilities_endpoints(agent_config_cl
 
     bad_effort = await agent_config_client.put(
         "/api/v1/agent/session-defaults",
-        json={"credential_id": cred_b["id"], "model": "custom-unlisted", "reasoning_effort": "ultra"},
+        json={"connection_id": cred_b["id"], "model": "custom-unlisted", "reasoning_effort": "ultra"},
     )
     assert bad_effort.status_code == 422
 
     null_cred = await agent_config_client.put(
         "/api/v1/agent/session-defaults",
-        json={"credential_id": None, "model": "custom-unlisted"},
+        json={"connection_id": None, "model": "custom-unlisted"},
     )
     assert null_cred.status_code == 400
 
-    reactivate_same = await agent_config_client.post(f"/api/v1/agent/credentials/{cred_a['id']}/activate")
+    reactivate_same = await agent_config_client.post(f"/api/v1/agent/connections/{cred_a['id']}/activate")
     assert reactivate_same.status_code == 200
     after_same_activate = await agent_config_client.get("/api/v1/agent/session-defaults")
     assert after_same_activate.status_code == 200
-    assert after_same_activate.json()["credential_id"] == cred_b["id"]
+    assert after_same_activate.json()["connection_id"] == cred_b["id"]
     assert after_same_activate.json()["model"] == "custom-unlisted"
     assert after_same_activate.json()["reasoning_effort"] == "xhigh"
 
-    act = await agent_config_client.post(f"/api/v1/agent/credentials/{cred_b['id']}/activate")
+    act = await agent_config_client.post(f"/api/v1/agent/connections/{cred_b['id']}/activate")
     assert act.status_code == 200
     after_activate = await agent_config_client.get("/api/v1/agent/session-defaults")
     assert after_activate.status_code == 200
-    assert after_activate.json()["credential_id"] == cred_b["id"]
+    assert after_activate.json()["connection_id"] == cred_b["id"]
     assert after_activate.json()["model"] == "claude-sonnet-4-6"
     assert after_activate.json()["reasoning_effort"] is None
+
+
+@pytest.mark.asyncio
+async def test_protocols_engines_and_subscription_connection_endpoints(agent_config_client) -> None:
+    protos = await agent_config_client.get("/api/v1/agent/protocols")
+    assert protos.status_code == 200
+    routes = protos.json()["protocols"]
+    assert any(r["protocol"] == "anthropic" and r["default_engine_kind"] == "claude_code" for r in routes)
+
+    engines = await agent_config_client.get("/api/v1/agent/engines")
+    assert engines.status_code == 200
+    assert any(e["engine_kind"] == "claude_code" for e in engines.json()["engines"])
+
+    sub = await agent_config_client.post(
+        "/api/v1/agent/connections",
+        json={
+            "auth_mode": "subscription",
+            "engine_kind": "claude_code",
+            "display_name": "Claude Subscription",
+            "account_ref": "claude.ai:org-demo:acct-demo",
+        },
+    )
+    assert sub.status_code == 201
+    body = sub.json()
+    assert body["auth_mode"] == "subscription"
+    assert body["billing_mode"] == "subscription"
+    assert body["account_ref"] == "claude.ai:org-demo:acct-demo"

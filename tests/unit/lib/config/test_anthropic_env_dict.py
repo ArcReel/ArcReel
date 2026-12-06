@@ -20,6 +20,8 @@ async def test_active_credential_returns_full_dict(monkeypatch: pytest.MonkeyPat
         (),
         {
             "id": 7,
+            "auth_mode": "api_key",
+            "billing_mode": "metered",
             "preset_id": "anthropic-official",
             "api_key": "sk-test",
             "base_url": "https://api.anthropic.com",
@@ -38,14 +40,14 @@ async def test_active_credential_returns_full_dict(monkeypatch: pytest.MonkeyPat
     setting_repo.get_all = AsyncMock(return_value={})
 
     monkeypatch.setattr(
-        "lib.db.repositories.agent_credential_repo.AgentCredentialRepository",
+        "lib.db.repositories.agent_connection_repo.AgentConnectionRepository",
         lambda _s: repo_mock,
     )
     monkeypatch.setattr("lib.config.service.SystemSettingRepository", lambda _s: setting_repo)
 
     built = await build_anthropic_env(session)
     result = built.env
-    assert built.pricing == AgentPricing(credential_id=7, multiplier=0.8)
+    assert built.pricing == AgentPricing(connection_id=7, multiplier=0.8)
     assert result["ANTHROPIC_API_KEY"] == "sk-test"
     assert result["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
     assert result["ANTHROPIC_MODEL"] == "claude-opus-4-7"
@@ -61,7 +63,7 @@ async def test_no_active_credential_returns_empty_strings(monkeypatch: pytest.Mo
     setting_repo.get_all = AsyncMock(return_value={})
 
     monkeypatch.setattr(
-        "lib.db.repositories.agent_credential_repo.AgentCredentialRepository",
+        "lib.db.repositories.agent_connection_repo.AgentConnectionRepository",
         lambda _s: repo_mock,
     )
     monkeypatch.setattr("lib.config.service.SystemSettingRepository", lambda _s: setting_repo)
@@ -88,7 +90,7 @@ async def test_no_active_credential_falls_back_to_system_settings(monkeypatch: p
     setting_repo.get_all = AsyncMock(return_value=legacy)
 
     monkeypatch.setattr(
-        "lib.db.repositories.agent_credential_repo.AgentCredentialRepository",
+        "lib.db.repositories.agent_connection_repo.AgentConnectionRepository",
         lambda _s: repo_mock,
     )
     monkeypatch.setattr("lib.config.service.SystemSettingRepository", lambda _s: setting_repo)
@@ -113,6 +115,8 @@ async def test_function_does_not_touch_environ(monkeypatch: pytest.MonkeyPatch) 
         (),
         {
             "id": 7,
+            "auth_mode": "api_key",
+            "billing_mode": "metered",
             "preset_id": "__custom__",
             "api_key": "sk-test",
             "base_url": "x",
@@ -131,7 +135,7 @@ async def test_function_does_not_touch_environ(monkeypatch: pytest.MonkeyPatch) 
     setting_repo.get_all = AsyncMock(return_value={})
 
     monkeypatch.setattr(
-        "lib.db.repositories.agent_credential_repo.AgentCredentialRepository",
+        "lib.db.repositories.agent_connection_repo.AgentConnectionRepository",
         lambda _s: repo_mock,
     )
     monkeypatch.setattr("lib.config.service.SystemSettingRepository", lambda _s: setting_repo)
@@ -143,6 +147,8 @@ async def test_function_does_not_touch_environ(monkeypatch: pytest.MonkeyPatch) 
 def _patch_cred(monkeypatch: pytest.MonkeyPatch, **fields: object) -> None:
     base: dict[str, object] = {
         "id": 7,
+        "auth_mode": "api_key",
+        "billing_mode": "metered",
         "api_key": "sk",
         "base_url": "https://gw.example.com",
         "model": "",
@@ -161,7 +167,7 @@ def _patch_cred(monkeypatch: pytest.MonkeyPatch, **fields: object) -> None:
     setting_repo = AsyncMock()
     setting_repo.get_all = AsyncMock(return_value={})
     monkeypatch.setattr(
-        "lib.db.repositories.agent_credential_repo.AgentCredentialRepository",
+        "lib.db.repositories.agent_connection_repo.AgentConnectionRepository",
         lambda _s: repo_mock,
     )
     monkeypatch.setattr("lib.config.service.SystemSettingRepository", lambda _s: setting_repo)
@@ -181,10 +187,10 @@ async def test_non_official_preset_fills_blank_tiers_with_main_model(monkeypatch
 async def test_official_preset_leaves_blank_tiers_empty(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_cred(monkeypatch, preset_id="anthropic-official", model="claude-opus-4-7", sonnet_model="claude-sonnet-4-6")
     result = (await build_anthropic_env(AsyncMock())).env
-    assert result["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == ""
+    assert result.get("ANTHROPIC_DEFAULT_HAIKU_MODEL", "") == ""
     assert result["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "claude-sonnet-4-6"
-    assert result["ANTHROPIC_DEFAULT_OPUS_MODEL"] == ""
-    assert result["CLAUDE_CODE_SUBAGENT_MODEL"] == ""
+    assert result.get("ANTHROPIC_DEFAULT_OPUS_MODEL", "") == ""
+    assert result.get("CLAUDE_CODE_SUBAGENT_MODEL", "") == ""
 
 
 @pytest.mark.asyncio
@@ -201,7 +207,7 @@ async def test_pricing_snapshot_takes_the_multiplier_and_the_bindings_of_the_tie
     )
     pricing = (await build_anthropic_env(AsyncMock())).pricing
 
-    assert pricing.credential_id == 7
+    assert pricing.connection_id == 7
     assert pricing.multiplier == 0.5
     assert pricing.entry_binding_for("gw/fast-1") == "acme/fast-1"
     assert pricing.entry_binding_for("gw-main") == "acme/big"

@@ -1,12 +1,10 @@
-"""
-Assistant session APIs.
-"""
+"""Assistant session APIs."""
+
+from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Literal
-
-logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -14,10 +12,16 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from lib import PROJECT_ROOT
+from lib.agent.permissions import (
+    ApprovalDecision,
+    InvalidPermissionModeError,
+    PermissionModeUnsupportedError,
+)
 from lib.agent.session_config import (
-    InvalidAgentCredentialSelectionError,
+    CrossEngineSwitchUnsupportedError,
+    InvalidAgentConnectionSelectionError,
     InvalidAgentReasoningEffortError,
-    MissingAgentCredentialError,
+    MissingAgentConnectionError,
     UnsupportedAgentReasoningEffortError,
 )
 from lib.infra.api_errors import (
@@ -28,6 +32,7 @@ from lib.infra.api_errors import (
     UnprocessableError,
 )
 from lib.infra.logging_utils import redact_diagnostic_text
+from server.agent_runtime.driver import ApprovalResolution, EngineAccountMismatchError
 from server.agent_runtime.failure_observation import build_startup_failure_observation
 from server.agent_runtime.models import SessionMeta, WithdrawalIntent
 from server.agent_runtime.service import (
@@ -44,6 +49,7 @@ from server.agent_runtime.session_manager import (
     AgentStartupError,
     QueuedMessageNotFoundError,
     QueuedMessageWithdrawalPendingError,
+    SessionArchivedError,
     SessionBusyError,
     SessionCapacityError,
     SessionConfigSwitchError,
@@ -51,6 +57,8 @@ from server.agent_runtime.session_manager import (
 )
 from server.i18n import Translator, get_locale
 from server.routers.agent_config import raise_unsupported_agent_effort
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -75,7 +83,6 @@ def agent_startup_failure_detail(
     session_id: str | None,
     title: str,
 ) -> dict:
-    """把 runtime 启动异常映射为两个 Agent API 共用的结构化错误。"""
     original = exc.__cause__ or exc
     failure = exc.failure_observation or build_startup_failure_observation(
         original,
@@ -88,12 +95,9 @@ def agent_startup_failure_detail(
 
 async def _validate_session_ownership(
     service: AssistantService, session_id: str, project_name: str, _t: Callable[..., str]
-) -> "SessionMeta":
-    """Validate session belongs to the specified project and return it."""
+) -> SessionMeta:
     session = await service.get_session(session_id)
-    if session is None:
-        raise HTTPException(status_code=404, detail=_t("session_not_found", session_id=session_id))
-    if session.project_name != project_name:
+    if session is None or session.project_name != project_name:
         raise HTTPException(status_code=404, detail=_t("session_not_found", session_id=session_id))
     return session
 
@@ -146,15 +150,17 @@ class SendRequest(ImageRequest):
     content: str = ""
     session_id: str | None = None
     client_key: str | None = Field(default=None, max_length=128)
-    credential_id: int | None = None
+    connection_id: int | None = None
     model: str | None = Field(default=None, max_length=128)
     reasoning_effort: str | None = Field(default=None, max_length=32)
+    permission_mode: str | None = Field(default=None, max_length=32)
 
 
 class UpdateSessionConfigRequest(BaseModel):
-    credential_id: int | None = None
+    connection_id: int | None = None
     model: str | None = Field(default=None, max_length=128)
     reasoning_effort: str | None = Field(default=None, max_length=32)
+    permission_mode: str | None = Field(default=None, max_length=32)
 
 
 class RewriteRequest(ImageRequest):
@@ -165,6 +171,11 @@ class RewriteRequest(ImageRequest):
 
 class AnswerQuestionRequest(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
+
+
+class RespondApprovalRequest(BaseModel):
+    decision: ApprovalDecision
+    feedback: str | None = Field(default=None, max_length=2000)
 
 
 @router.post("/sessions/send")
@@ -182,18 +193,29 @@ async def send_message(
             "locale": get_locale(request),
             "client_key": req.client_key,
         }
-        if "credential_id" in req.model_fields_set:
-            kwargs["credential_id_provided"] = True
-            kwargs["credential_id"] = req.credential_id
+        if "connection_id" in req.model_fields_set:
+            kwargs["connection_id_provided"] = True
+            kwargs["connection_id"] = req.connection_id
         if "model" in req.model_fields_set:
             kwargs["model_provided"] = True
             kwargs["model"] = req.model
         if "reasoning_effort" in req.model_fields_set:
             kwargs["reasoning_effort_provided"] = True
             kwargs["reasoning_effort"] = req.reasoning_effort
+        if "permission_mode" in req.model_fields_set:
+            kwargs["permission_mode_provided"] = True
+            kwargs["permission_mode"] = req.permission_mode
         return await service.send_or_create(project_name, req.content, **kwargs)
-    except MissingAgentCredentialError as exc:
-        raise ConflictError("agent_session_credential_deleted") from exc
+    except SessionArchivedError as exc:
+        raise ConflictError("agent_session_archived_readonly") from exc
+    except MissingAgentConnectionError as exc:
+        raise ConflictError("agent_session_connection_deleted") from exc
+    except EngineAccountMismatchError as exc:
+        raise ConflictError("agent_session_account_changed") from exc
+    except InvalidPermissionModeError as exc:
+        raise UnprocessableError("agent_permission_mode_invalid", value=exc.value) from exc
+    except PermissionModeUnsupportedError as exc:
+        raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
     except InvalidAgentReasoningEffortError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
     except UnsupportedAgentReasoningEffortError as exc:
@@ -234,25 +256,36 @@ async def update_session_config(
     request: Request,
     _t: Translator,
 ):
-    """空闲串行切换会话的凭证、主对话模型或推理强度，并同步更新新会话默认配置。"""
     try:
         service = get_assistant_service()
         return await service.update_session_config(
             project_name,
             session_id,
-            credential_id_provided="credential_id" in req.model_fields_set,
-            credential_id=req.credential_id,
+            connection_id_provided="connection_id" in req.model_fields_set,
+            connection_id=req.connection_id,
             model_provided="model" in req.model_fields_set,
             model=req.model,
             reasoning_effort_provided="reasoning_effort" in req.model_fields_set,
             reasoning_effort=req.reasoning_effort,
+            permission_mode_provided="permission_mode" in req.model_fields_set,
+            permission_mode=req.permission_mode,
             locale=get_locale(request),
         )
+    except SessionArchivedError as exc:
+        raise ConflictError("agent_session_archived_readonly") from exc
     except SessionBusyError as exc:
         raise ConflictError("agent_session_busy_switch_blocked") from exc
-    except MissingAgentCredentialError as exc:
-        raise NotFoundError("agent_credential_not_found") from exc
-    except InvalidAgentCredentialSelectionError as exc:
+    except MissingAgentConnectionError as exc:
+        raise NotFoundError("agent_connection_not_found") from exc
+    except EngineAccountMismatchError as exc:
+        raise ConflictError("agent_session_account_changed") from exc
+    except CrossEngineSwitchUnsupportedError as exc:
+        raise UnprocessableError("agent_cross_engine_switch_unsupported") from exc
+    except InvalidPermissionModeError as exc:
+        raise UnprocessableError("agent_permission_mode_invalid", value=exc.value) from exc
+    except PermissionModeUnsupportedError as exc:
+        raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
+    except InvalidAgentConnectionSelectionError as exc:
         raise BadRequestError("request_invalid") from exc
     except InvalidAgentReasoningEffortError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
@@ -293,11 +326,6 @@ async def rewrite_message(
     request: Request,
     _t: Translator,
 ):
-    """改写会话中某条历史用户消息：分叉出新会话并在其上重跑。
-
-    ``session_id`` 是被改写的原会话；响应里的 ``session_id`` 是承接改写的新会话，
-    前端据此整体切换过去。运行中的会话由端点自动中断，调用方不必先停止。
-    """
     try:
         service = get_assistant_service()
         return await service.rewrite_message(
@@ -309,8 +337,12 @@ async def rewrite_message(
             locale=get_locale(request),
             client_key=req.client_key,
         )
-    except MissingAgentCredentialError as exc:
-        raise ConflictError("agent_session_credential_deleted") from exc
+    except SessionArchivedError as exc:
+        raise ConflictError("agent_session_archived_readonly") from exc
+    except MissingAgentConnectionError as exc:
+        raise ConflictError("agent_session_connection_deleted") from exc
+    except EngineAccountMismatchError as exc:
+        raise ConflictError("agent_session_account_changed") from exc
     except RewriteAnchorError as exc:
         raise BadRequestError("rewrite_anchor_invalid") from exc
     except PendingQuestionError as exc:
@@ -362,7 +394,7 @@ async def list_sessions(
         sessions = await get_assistant_service().list_sessions(
             project_name=project_name, status=status, limit=limit, offset=offset
         )
-        return {"sessions": [s.model_dump() for s in sessions]}
+        return {"sessions": [s.model_dump(mode="json") for s in sessions]}
     except HTTPException:
         raise
     except Exception as exc:
@@ -375,7 +407,7 @@ async def get_session(project_name: str, session_id: str, _t: Translator):
     try:
         service = get_assistant_service()
         session = await _validate_session_ownership(service, session_id, project_name, _t)
-        return session.model_dump()
+        return session.model_dump(mode="json")
     except HTTPException:
         raise
     except Exception as exc:
@@ -401,18 +433,12 @@ async def delete_session(project_name: str, session_id: str, _t: Translator):
 
 @router.get("/sessions/{session_id}/messages")
 async def list_messages(project_name: str, session_id: str, _t: Translator):
-    raise HTTPException(
-        status_code=410,
-        detail=_t("interface_offline"),
-    )
+    raise HTTPException(status_code=410, detail=_t("interface_offline"))
 
 
 @router.get("/sessions/{session_id}/snapshot")
 async def get_snapshot(project_name: str, session_id: str, _t: Translator):
-    raise HTTPException(
-        status_code=410,
-        detail=_t("interface_offline"),
-    )
+    raise HTTPException(status_code=410, detail=_t("interface_offline"))
 
 
 @router.get("/sessions/{session_id}/entries")
@@ -422,7 +448,6 @@ async def list_entries(
     _t: Translator,
     after: int = Query(default=-1, ge=-1),
 ):
-    """冷读会话事件日志（历史回放；``after`` 为 seq 游标）。"""
     try:
         service = get_assistant_service()
         meta = await _validate_session_ownership(service, session_id, project_name, _t)
@@ -445,11 +470,6 @@ async def stream_entries(
     after: int = Query(default=-1, ge=-1),
     deps: tuple[AssistantService, SessionMeta] = Depends(_assistant_service_for_stream),
 ) -> AsyncIterator[ServerSentEvent]:
-    """SSE entry 流：事件 id 即 seq。
-
-    游标优先级：前端流式客户端重连携带的 ``Last-Event-ID`` > ``?after=<seq>``
-    （冷订阅）。
-    """
     service, meta = deps
     cursor = after
     last_event_id = request.headers.get("last-event-id", "").strip()
@@ -498,14 +518,14 @@ async def interrupt_session(project_name: str, session_id: str, _t: Translator):
 async def _act_on_queued_message(
     project_name: str, session_id: str, action: Callable[[AssistantService], Awaitable[dict]], _t: Translator
 ) -> dict:
-    """排队消息操作（编辑、删除、重新发送、立即发送）共用的错误映射。
-
-    重新发送与对「未发送」消息的立即发送会在 CLI 已退出时重建会话连接，可能遇到容量已满或启动失败。
-    """
     try:
         return await action(get_assistant_service())
-    except MissingAgentCredentialError as exc:
-        raise ConflictError("agent_session_credential_deleted") from exc
+    except SessionArchivedError as exc:
+        raise ConflictError("agent_session_archived_readonly") from exc
+    except MissingAgentConnectionError as exc:
+        raise ConflictError("agent_session_connection_deleted") from exc
+    except EngineAccountMismatchError as exc:
+        raise ConflictError("agent_session_account_changed") from exc
     except QueuedMessageNotFoundError as exc:
         raise NotFoundError("queued_message_not_found") from exc
     except QueuedMessageWithdrawalPendingError as exc:
@@ -542,22 +562,16 @@ async def _withdraw_queued_message(
 
 @router.post("/sessions/{session_id}/queued-messages/{message_id}/edit")
 async def edit_queued_message(project_name: str, session_id: str, message_id: str, _t: Translator):
-    """把一条排队消息退回输入框：撤回成功时响应带回它的内容（``message``）。
-
-    ``outcome`` 为 ``withdrawn`` 时消息已移出排队；为 ``accepted`` 时 Agent 已接收它，消息照常进入对话。
-    """
     return await _withdraw_queued_message(project_name, session_id, message_id, "edit", _t)
 
 
 @router.delete("/sessions/{session_id}/queued-messages/{message_id}")
 async def delete_queued_message(project_name: str, session_id: str, message_id: str, _t: Translator):
-    """删除一条排队消息：撤回成功即丢弃。响应形状同编辑端点，``message`` 恒为 null。"""
     return await _withdraw_queued_message(project_name, session_id, message_id, "delete", _t)
 
 
 @router.post("/sessions/{session_id}/queued-messages/{message_id}/resend")
 async def resend_queued_message(project_name: str, session_id: str, message_id: str, request: Request, _t: Translator):
-    """把一条「未发送」消息重新交给 Agent，会话已中断时先重建连接。响应带回这条排队消息（``queued_message``）。"""
     return await _act_on_queued_message(
         project_name,
         session_id,
@@ -568,10 +582,6 @@ async def resend_queued_message(project_name: str, session_id: str, message_id: 
 
 @router.post("/sessions/{session_id}/queued-messages/{message_id}/send-now")
 async def send_queued_message_now(project_name: str, session_id: str, message_id: str, _t: Translator):
-    """立即发送一条排队消息：Agent 打断当前轮先处理它。
-
-    ``outcome`` 为 ``sent`` 时已重新送入，消息仍留在托盘里直到被接纳；为 ``accepted`` 时 Agent 已接收它，不再重发。
-    """
     return await _act_on_queued_message(
         project_name,
         session_id,
@@ -611,12 +621,37 @@ async def answer_question(
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
+@router.post("/sessions/{session_id}/approvals/{approval_id}/respond")
+async def respond_approval(
+    project_name: str,
+    session_id: str,
+    approval_id: str,
+    req: RespondApprovalRequest,
+    _t: Translator,
+):
+    try:
+        service = get_assistant_service()
+        meta = await _validate_session_ownership(service, session_id, project_name, _t)
+        return await service.respond_approval(
+            session_id=session_id,
+            approval_id=approval_id,
+            resolution=ApprovalResolution(decision=req.decision, feedback=req.feedback),
+            meta=meta,
+        )
+    except HTTPException:
+        raise
+    except FileNotFoundError as exc:
+        raise NotFoundError("session_not_found", session_id=session_id) from exc
+    except ValueError as exc:
+        raise BadRequestError("request_invalid") from exc
+    except Exception as exc:
+        logger.exception("请求处理失败")
+        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
+
+
 @router.get("/sessions/{session_id}/stream")
 async def stream_events(project_name: str, session_id: str, _t: Translator):
-    raise HTTPException(
-        status_code=410,
-        detail=_t("interface_offline"),
-    )
+    raise HTTPException(status_code=410, detail=_t("interface_offline"))
 
 
 @router.get("/skills")

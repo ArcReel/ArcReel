@@ -590,7 +590,7 @@ class TestResumeAndAgentTurn:
                 prompt="u",
                 user_id="default",
                 provider="agent-1",
-                pricing=AgentPricing(credential_id=1),
+                pricing=AgentPricing(connection_id=1),
                 status=CallStatus.CANCELLED,
                 calls=[_agent_call("claude-sonnet-4-6"), _agent_call("claude-haiku-4-5")],
             )

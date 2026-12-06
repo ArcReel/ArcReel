@@ -1103,7 +1103,7 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     from lib.billing.ledger import Ledger
     from lib.db.models.api_call import ApiCall
     from lib.project.project_change_hints import register_project_change_listener
-    from server.agent_toolset.embedded import embedded_result
+    from server.agent_toolset.envelope import encode_outcome
     from server.agent_toolset.generation_batches import GET_GENERATION_BATCH
     from server.agent_toolset.remote import remote_tool
     from server.agent_toolset.script_authoring import GENERATE_EPISODE_SCRIPT
@@ -1196,10 +1196,12 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     try:
         worker = await _start_text_worker(queue, execute)
         try:
+            from lib.generation.generation_queue_client import batch_enqueue_and_wait
+
             outcome = await generate_episode_script(
                 ToolRequest(request),
                 scope,
-                CallerContext(user_id=DEFAULT_USER_ID, source="embedded"),
+                CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", batch_waiter=batch_enqueue_and_wait),
                 services,
             )
         finally:
@@ -1216,8 +1218,8 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     (listed,) = (await queue.list_tasks(project_name="demo"))["items"]
     task = await queue.get_task(listed["task_id"])
     assert task["status"] == "succeeded"
-    embedded = embedded_result(GENERATE_EPISODE_SCRIPT, outcome)
-    receipt = json.loads(embedded.content[-1].text)["text_generation"]
+    envelope = encode_outcome(GENERATE_EPISODE_SCRIPT, outcome)
+    receipt = envelope.structured["text_generation"]
     remote = await remote_tool(
         GET_GENERATION_BATCH,
         projects=projects,

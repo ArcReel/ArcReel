@@ -1,17 +1,14 @@
-"""
-Async session metadata storage.
-
-Wraps SessionRepository with a convenience class.
-"""
+"""Async session metadata storage wrapping SessionRepository."""
 
 from __future__ import annotations
 
 import logging
-from typing import cast
+from typing import Any, cast
 
 from pydantic import ValidationError
 
 from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort
+from lib.agent.permissions import DEFAULT_PERMISSION_MODE, PermissionMode, normalize_permission_mode
 from lib.agent.session_config import AgentSessionConfig, save_agent_session_defaults
 from lib.db import safe_session_factory
 from lib.db.repositories.session_repo import SessionRepository
@@ -26,6 +23,15 @@ def _parse_reasoning_effort(raw: object) -> ReasoningEffort | None:
     return None
 
 
+def _parse_permission_mode(raw: object) -> PermissionMode:
+    if isinstance(raw, str):
+        try:
+            return normalize_permission_mode(raw, default=DEFAULT_PERMISSION_MODE)
+        except ValueError:
+            return DEFAULT_PERMISSION_MODE
+    return DEFAULT_PERMISSION_MODE
+
+
 def _parse_context_usage(raw: object) -> ContextUsageSnapshot | None:
     if not isinstance(raw, str) or not raw.strip():
         return None
@@ -36,8 +42,7 @@ def _parse_context_usage(raw: object) -> ContextUsageSnapshot | None:
         return None
 
 
-def _dict_to_session(d: dict) -> SessionMeta:
-    """Convert a repository dict to a SessionMeta dataclass."""
+def _dict_to_session(d: dict[str, Any]) -> SessionMeta:
     return SessionMeta(
         id=d["sdk_session_id"],
         project_name=d["project_name"],
@@ -46,7 +51,13 @@ def _dict_to_session(d: dict) -> SessionMeta:
         superseded_by=d.get("superseded_by"),
         fork_parent_session_id=d.get("fork_parent_session_id"),
         fork_anchor_uuid=d.get("fork_anchor_uuid"),
-        credential_id=d.get("credential_id"),
+        engine_kind=d.get("engine_kind") or "claude_code",
+        connection_id=d.get("connection_id"),
+        engine_thread_id=d.get("engine_thread_id"),
+        account_ref=d.get("account_ref"),
+        permission_mode=_parse_permission_mode(d.get("permission_mode")),
+        archived_readonly=bool(d.get("archived_readonly", False)),
+        migration_status=d.get("migration_status"),
         model=d.get("model"),
         reasoning_effort=_parse_reasoning_effort(d.get("reasoning_effort")),
         context_usage=_parse_context_usage(d.get("context_usage_json")),
@@ -58,36 +69,46 @@ def _dict_to_session(d: dict) -> SessionMeta:
 class SessionMetaStore:
     """Async session metadata store wrapping SessionRepository."""
 
-    def __init__(self, *, session_factory=None):
+    def __init__(self, *, session_factory=None) -> None:
         self._session_factory = session_factory or safe_session_factory
 
     async def create(
         self,
         project_name: str,
-        sdk_session_id: str,
+        session_id: str,
         *,
+        title: str = "",
         fork_parent_session_id: str | None = None,
         fork_anchor_uuid: str | None = None,
-        credential_id: int | None = None,
+        engine_kind: str = "claude_code",
+        connection_id: int | None = None,
+        engine_thread_id: str | None = None,
+        account_ref: str | None = None,
+        permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
+        archived_readonly: bool = False,
         model: str | None = None,
         reasoning_effort: ReasoningEffort | None = None,
     ) -> SessionMeta:
-
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             d = await repo.create(
                 project_name=project_name,
-                sdk_session_id=sdk_session_id,
+                session_id=session_id,
+                title=title,
                 fork_parent_session_id=fork_parent_session_id,
                 fork_anchor_uuid=fork_anchor_uuid,
-                credential_id=credential_id,
+                engine_kind=engine_kind,
+                connection_id=connection_id,
+                engine_thread_id=engine_thread_id,
+                account_ref=account_ref,
+                permission_mode=permission_mode,
+                archived_readonly=archived_readonly,
                 model=model,
                 reasoning_effort=reasoning_effort,
             )
         return _dict_to_session(d)
 
     async def get(self, session_id: str) -> SessionMeta | None:
-
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             d = await repo.get(session_id)
@@ -102,7 +123,6 @@ class SessionMetaStore:
         limit: int = 50,
         offset: int = 0,
     ) -> list[SessionMeta]:
-
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             result = await repo.list(
@@ -114,30 +134,58 @@ class SessionMetaStore:
         return [_dict_to_session(d) for d in result]
 
     async def update_status(self, session_id: str, status: SessionStatus) -> bool:
-
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             return await repo.update_status(session_id, status)
+
+    async def update_title(self, session_id: str, title: str) -> bool:
+        async with self._session_factory() as session:
+            repo = SessionRepository(session)
+            return await repo.update_title(session_id, title)
+
+    async def update_engine_binding(
+        self,
+        session_id: str,
+        *,
+        engine_thread_id: str | None = None,
+        account_ref: str | None = None,
+        engine_kind: str | None = None,
+    ) -> bool:
+        async with self._session_factory() as session:
+            repo = SessionRepository(session)
+            return await repo.update_engine_binding(
+                session_id,
+                engine_thread_id=engine_thread_id,
+                account_ref=account_ref,
+                engine_kind=engine_kind,
+            )
 
     async def update_config(
         self,
         session_id: str,
         *,
-        credential_id: int | None,
+        connection_id: int | None,
         model: str | None,
         reasoning_effort: ReasoningEffort | None,
+        permission_mode: PermissionMode | None = None,
+        engine_kind: str | None = None,
+        account_ref: str | None = None,
+        account_ref_provided: bool = False,
         only_if_uninitialized: bool = False,
         clear_context_usage: bool = False,
         defaults: AgentSessionConfig | None = None,
     ) -> bool:
-
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             updated = await repo.update_config(
                 session_id,
-                credential_id=credential_id,
+                connection_id=connection_id,
                 model=model,
                 reasoning_effort=reasoning_effort,
+                permission_mode=permission_mode,
+                engine_kind=engine_kind,
+                account_ref=account_ref,
+                account_ref_provided=account_ref_provided,
                 only_if_uninitialized=only_if_uninitialized,
                 clear_context_usage=clear_context_usage,
                 commit=False,
@@ -160,25 +208,21 @@ class SessionMetaStore:
             return await repo.update_context_usage(session_id, payload)
 
     async def mark_superseded(self, session_id: str, superseded_by: str) -> bool:
-
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             return await repo.mark_superseded(session_id, superseded_by)
 
     async def clear_superseded(self, session_id: str, superseded_by: str) -> bool:
-
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             return await repo.clear_superseded(session_id, superseded_by)
 
     async def interrupt_running_sessions(self) -> int:
-
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             return await repo.interrupt_running()
 
     async def delete(self, session_id: str) -> bool:
-
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             return await repo.delete(session_id)

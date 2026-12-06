@@ -1,0 +1,591 @@
+"""High-value FakeEngineDriver top-level integration tests for Spec #4302 / Issue #4304."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC
+from pathlib import Path
+
+import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from lib.agent.permissions import PermissionModeUnsupportedError
+from lib.agent.session_config import MissingAgentConnectionError
+from lib.billing.usage_summary import UsageFilterOptions, build_summary
+from lib.config.env_keys import PROVIDER_SECRET_KEYS
+from lib.db.base import DEFAULT_USER_ID, Base
+from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.repositories.usage_repo import UsageRepository
+from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
+from lib.generation.generation_batch import GenerationBatchRequestedItem, GenerationBatchRequestSnapshot
+from lib.generation.generation_queue import GenerationQueue
+from lib.generation.generation_result import GenerationSelectionMode
+from server.agent_runtime.delegation import (
+    DelegatedTaskOrchestrator,
+    DelegateTaskRequest,
+)
+from server.agent_runtime.driver import (
+    ApprovalRequest,
+    ApprovalResolution,
+    DriverRegistry,
+    EngineAccountMismatchError,
+    EngineCapabilities,
+)
+from server.agent_runtime.event_log import EventLogStore
+from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
+from server.agent_runtime.service import AssistantService
+from server.agent_runtime.session_manager import (
+    DriverDelegatedSessionRunner,
+    SessionArchivedError,
+    SessionConfigSwitchError,
+)
+from server.agent_runtime.session_store import SessionMetaStore
+from server.agent_runtime.wakeup_delivery import (
+    ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT,
+    WakeupDeliveryCoordinator,
+)
+from server.session_mcp import (
+    REVIEW_ROLE_TOOL_IDS,
+    SessionMCPHost,
+    SessionMCPLoopbackServer,
+    SessionMCPTokenRegistry,
+)
+from server.tool_runtime import CallerContext, ProjectScope
+
+
+async def _make_env(tmp_path: Path, driver: FakeEngineDriver):
+    db_path = tmp_path / "runtime.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    data_root = tmp_path / "data"
+    project_dir = data_root / "projects" / "demo"
+    project_dir.mkdir(parents=True, exist_ok=True)
+    (project_dir / "project.json").write_text('{"name":"demo","title":"Demo"}', encoding="utf-8")
+
+    registry = DriverRegistry({"claude_code": driver})
+    meta_store = SessionMetaStore(session_factory=factory)
+    event_log_store = EventLogStore(session_factory=factory)
+    service = AssistantService(
+        project_root=tmp_path,
+        data_root=data_root,
+        drivers=registry,
+        meta_store=meta_store,
+        event_log_store=event_log_store,
+    )
+    queue = GenerationQueue(session_factory=factory)
+    service.wakeup_coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=service._admission_locks,
+        event_log_store=event_log_store,
+        dispatcher=service._DriverWakeupDispatcher(service),
+        session_factory=factory,
+        projects=service.pm,
+        on_presented=service.session_manager.broadcast_external_entry,
+    )
+    return engine, factory, service, queue, data_root
+
+
+async def _wait_idle(service: AssistantService, session_id: str) -> None:
+    async with asyncio.timeout(5.0):
+        while True:
+            status = await service.session_manager.get_status(session_id)
+            if status in {"completed", "idle", "error", "interrupted"}:
+                return
+            await asyncio.sleep(0.02)
+
+
+@pytest.mark.asyncio
+async def test_atomic_config_switch_preserves_state_on_failure(tmp_path: Path) -> None:
+    driver = FakeEngineDriver()
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Primary API",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="anthropic",
+                engine_kind="claude_code",
+                base_url="https://api.anthropic.com",
+                api_key="sk-ant-test-primary",
+                model="claude-sonnet-4-6",
+            )
+            await AgentConnectionRepository(db).set_active(conn.id)
+            await db.commit()
+            conn_id = conn.id
+
+        res = await service.send_or_create("demo", "hello", connection_id_provided=True, connection_id=conn_id)
+        session_id = res["session_id"]
+        await _wait_idle(service, session_id)
+
+        driver.fail_next_set_model = RuntimeError("model rejected by upstream")
+        with pytest.raises(SessionConfigSwitchError):
+            await service.update_session_config(
+                "demo",
+                session_id,
+                model_provided=True,
+                model="claude-opus-4-6",
+            )
+
+        meta_after_fail = await service.meta_store.get(session_id)
+        assert meta_after_fail is not None
+        assert meta_after_fail.model == "claude-sonnet-4-6"
+        assert driver.handles[-1].active_model == "claude-sonnet-4-6"
+
+        switched = await service.update_session_config(
+            "demo",
+            session_id,
+            model_provided=True,
+            model="claude-opus-4-6",
+            permission_mode_provided=True,
+            permission_mode="auto-accept-edits",
+        )
+        assert switched["switch_mode"] == "hot"
+        meta_after_ok = await service.meta_store.get(session_id)
+        assert meta_after_ok is not None
+        assert meta_after_ok.model == "claude-opus-4-6"
+        assert meta_after_ok.permission_mode == "auto-accept-edits"
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_deleted_connection_and_account_change_block_resume_and_wakeup(tmp_path: Path) -> None:
+    driver = FakeEngineDriver(current_account_ref="claude.ai:org-1:acct-a")
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
+    try:
+        async with factory() as db:
+            repo = AgentConnectionRepository(db)
+            c1 = await repo.create(
+                display_name="Sub 1",
+                auth_mode="subscription",
+                billing_mode="subscription",
+                engine_kind="claude_code",
+                account_ref="claude.ai:org-1:acct-a",
+                account_label="user-a@example.com",
+            )
+            c2 = await repo.create(
+                display_name="Backup API",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="anthropic",
+                engine_kind="claude_code",
+                base_url="https://api.anthropic.com",
+                api_key="sk-ant-backup",
+            )
+            await repo.set_active(c2.id)
+            await db.commit()
+            c1_id = c1.id
+
+        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=c1_id)
+        session_id = res["session_id"]
+        await _wait_idle(service, session_id)
+        await service.session_manager.close_session(session_id, reason="force cold resume")
+
+        driver.current_account_ref = "claude.ai:org-2:acct-b"
+        with pytest.raises(EngineAccountMismatchError):
+            await service.send_or_create("demo", "continue", session_id=session_id)
+
+        async with factory() as db:
+            delivery = await WakeupDeliveryRepository(db).create(
+                origin_session_id=session_id,
+                project_name="demo",
+                operation="delegate_task:review",
+                source_kind="delegated_task",
+                delegated_session_id="sub-1",
+                user_id=DEFAULT_USER_ID,
+            )
+        outcome = await service.wakeup_coordinator.on_delegated_task_terminal(
+            delivery.delivery_id,
+            {"kind": "delegated_task", "status": "completed", "summary": "review ok"},
+        )
+        assert outcome == "suppressed"
+        entries = await service.event_log.list_entries(session_id)
+        wakeup_entries = [e for e in entries if e.get("subtype") == ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT]
+        assert len(wakeup_entries) == 1
+        assert wakeup_entries[0]["reason"] == "account_changed"
+
+        driver.current_account_ref = "claude.ai:org-1:acct-a"
+        async with factory() as db:
+            await AgentConnectionRepository(db).delete(c1_id)
+            await db.commit()
+
+        with pytest.raises(MissingAgentConnectionError):
+            await service.send_or_create("demo", "after delete", session_id=session_id)
+
+        async with factory() as db:
+            delivery2 = await WakeupDeliveryRepository(db).create(
+                origin_session_id=session_id,
+                project_name="demo",
+                operation="delegate_task:general",
+                source_kind="delegated_task",
+                delegated_session_id="sub-2",
+                user_id=DEFAULT_USER_ID,
+            )
+        outcome2 = await service.wakeup_coordinator.on_delegated_task_terminal(
+            delivery2.delivery_id,
+            {"kind": "delegated_task", "status": "completed", "summary": "prep ok"},
+        )
+        assert outcome2 == "suppressed"
+        entries2 = await service.event_log.list_entries(session_id)
+        wakeup_entries2 = [e for e in entries2 if e.get("subtype") == ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT]
+        assert wakeup_entries2[-1]["reason"] == "connection_deleted"
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_permission_mode_fail_closed_and_env_secret_isolation(tmp_path: Path) -> None:
+    limited_caps = EngineCapabilities(
+        engine_kind="claude_code",
+        supported_permission_modes=["auto-accept-edits"],
+        enforces_approval_required=False,
+    )
+    driver = FakeEngineDriver(capabilities=limited_caps)
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Sub Conn",
+                auth_mode="subscription",
+                billing_mode="subscription",
+                engine_kind="claude_code",
+                account_ref="claude.ai:org-test:acct1",
+            )
+            await AgentConnectionRepository(db).set_active(conn.id)
+            await db.commit()
+            conn_id = conn.id
+
+        with pytest.raises(PermissionModeUnsupportedError):
+            await service.send_or_create(
+                "demo",
+                "must fail closed",
+                connection_id_provided=True,
+                connection_id=conn_id,
+                permission_mode_provided=True,
+                permission_mode="approval-required",
+            )
+
+        res = await service.send_or_create(
+            "demo",
+            "safe downgrade",
+            connection_id_provided=True,
+            connection_id=conn_id,
+            permission_mode_provided=True,
+            permission_mode="full-access",
+        )
+        await _wait_idle(service, res["session_id"])
+        assert len(driver.opened_specs) == 1
+        spec = driver.opened_specs[0]
+        assert spec.permission_mode == "auto-accept-edits"
+
+        for secret_key in PROVIDER_SECRET_KEYS:
+            assert spec.env_overrides.get(secret_key, "") == ""
+        assert spec.env_overrides.get("ARCREEL_API_TOKEN", "") != ""
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_dual_plane_billing_excludes_subscription_from_cash_totals(tmp_path: Path) -> None:
+    driver = FakeEngineDriver(
+        default_model="claude-sonnet-4-6",
+        default_input_tokens=2000,
+        default_output_tokens=500,
+    )
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
+    try:
+        async with factory() as db:
+            repo = AgentConnectionRepository(db)
+            sub_conn = await repo.create(
+                display_name="Claude Sub",
+                auth_mode="subscription",
+                billing_mode="subscription",
+                engine_kind="claude_code",
+                account_ref="claude.ai:org-test:acct1",
+            )
+            metered_conn = await repo.create(
+                display_name="Anthropic Metered",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="anthropic",
+                engine_kind="claude_code",
+                base_url="https://api.anthropic.com",
+                api_key="sk-ant-metered",
+                model="claude-sonnet-4-6",
+            )
+            await repo.set_active(metered_conn.id)
+            await db.commit()
+            sub_id, metered_id = sub_conn.id, metered_conn.id
+
+        r1 = await service.send_or_create("demo", "sub turn", connection_id_provided=True, connection_id=sub_id)
+        await _wait_idle(service, r1["session_id"])
+        r2 = await service.send_or_create("demo", "metered turn", connection_id_provided=True, connection_id=metered_id)
+        await _wait_idle(service, r2["session_id"])
+
+        async with factory() as db:
+            rows = await UsageRepository(db).fetch_summary_rows()
+        summary = build_summary(
+            rows,
+            tz=UTC,
+            since=None,
+            until=None,
+            filter_options=UsageFilterOptions(projects=["demo"], providers=[], models=[]),
+        )
+        sub_rows = [r for r in rows if r.billing_mode == "subscription"]
+        metered_rows = [r for r in rows if r.billing_mode == "metered"]
+        assert len(sub_rows) == 1
+        assert len(metered_rows) == 1
+        assert sub_rows[0].cost_amount is None
+        sub_summary = summary["subscription"]
+        assert isinstance(sub_summary, dict)
+        assert sub_summary["calls"] == 1
+        assert sub_summary["input_tokens"] == 2000
+        assert sub_summary["output_tokens"] == 500
+        kpi = summary["kpi"]
+        assert isinstance(kpi, dict)
+        assert kpi["unpriced_calls"] == 0
+        if metered_rows[0].cost_amount is not None:
+            assert kpi["cost"] == {"USD": pytest.approx(metered_rows[0].cost_amount)}
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_recovery(tmp_path: Path) -> None:
+    driver = FakeEngineDriver()
+    engine, factory, service, queue, _data_root = await _make_env(tmp_path, driver)
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="API",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="anthropic",
+                engine_kind="claude_code",
+                base_url="https://api.anthropic.com",
+                api_key="sk-ant-test",
+            )
+            await AgentConnectionRepository(db).set_active(conn.id)
+            await db.commit()
+            conn_id = conn.id
+
+        r = await service.send_or_create("demo", "init", connection_id_provided=True, connection_id=conn_id)
+        session_id = r["session_id"]
+        await _wait_idle(service, session_id)
+
+        driver.accept_inputs = False
+        async with factory() as db:
+            delivery = await WakeupDeliveryRepository(db).create(
+                origin_session_id=session_id,
+                project_name="demo",
+                operation="delegate_task:general",
+                source_kind="delegated_task",
+                delegated_session_id="sub-queued",
+                user_id=DEFAULT_USER_ID,
+            )
+        outcome = await service.wakeup_coordinator.on_delegated_task_terminal(
+            delivery.delivery_id,
+            {"kind": "delegated_task", "status": "completed", "summary": "queued work"},
+        )
+        assert outcome == "dispatched"
+        async with factory() as db:
+            fresh = await WakeupDeliveryRepository(db).get(delivery.delivery_id)
+        assert fresh is not None
+        assert fresh.status == "dispatched"
+
+        counts = await service.wakeup_coordinator.reconcile_on_startup()
+        assert counts["suppressed"] >= 1
+        entries = await service.event_log.list_entries(session_id)
+        assert any(
+            e.get("subtype") == ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT
+            and e.get("reason") == "dispatch_unconfirmed_after_crash"
+            for e in entries
+        )
+
+        driver.accept_inputs = True
+        batch_id = await queue.create_generation_batch(
+            project_name="demo",
+            operation="generate_image",
+            requested=GenerationBatchRequestSnapshot(
+                selection=GenerationSelectionMode.EXPLICIT,
+                requested=[GenerationBatchRequestedItem(unit_id="u1")],
+            ),
+            blocked=[],
+            source="session_mcp",
+            origin_session_id=session_id,
+            submission_state="submitting",
+        )
+        enqueued = await queue.enqueue_task(
+            project_name="demo",
+            task_type="image",
+            media_type="image",
+            resource_id="u1",
+            source="session_mcp",
+            batch_id=batch_id,
+            batch_unit_id="u1",
+        )
+        claimed = await queue.claim_next_task("image")
+        assert claimed is not None
+        assert claimed["task_id"] == enqueued["task_id"]
+        assert await queue.mark_task_succeeded(enqueued["task_id"], {"ok": True}, expected_project_name="demo") == 1
+        async with factory() as db:
+            batch_delivery = await WakeupDeliveryRepository(db).create(
+                origin_session_id=session_id,
+                project_name="demo",
+                operation="generate_image",
+                source_kind="generation_batch",
+                batch_id=batch_id,
+                user_id=DEFAULT_USER_ID,
+            )
+        queue._active_submitting_batches.discard(batch_id)
+        await service.wakeup_coordinator.reconcile_on_startup()
+        async with factory() as db:
+            b_rec = await WakeupDeliveryRepository(db).get(batch_delivery.delivery_id)
+        assert b_rec is not None
+        assert b_rec.status == "acknowledged"
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_delegated_review_session_mcp_and_archived_readonly_and_approvals(tmp_path: Path) -> None:
+    approval_events: list[ApprovalRequest] = []
+
+    async def _interactive_handler(ctx: FakeTurnContext) -> None:
+        if ctx.spec.role == "main" and isinstance(ctx.content, str) and ctx.content == "need-approval":
+            res1 = await ctx.request_approval(
+                ApprovalRequest(
+                    approval_id="appr-1",
+                    session_id=ctx.spec.session_id,
+                    category="command",
+                    tool_name="Bash",
+                    tool_input={"command": "echo hi"},
+                )
+            )
+            assert res1.decision == "allow_session"
+            res2 = await ctx.request_approval(
+                ApprovalRequest(
+                    approval_id="appr-2",
+                    session_id=ctx.spec.session_id,
+                    category="command",
+                    tool_name="Bash",
+                    tool_input={"command": "echo hi2"},
+                )
+            )
+            assert res2.decision == "allow_once"
+            ans = await ctx.ask_question(
+                {
+                    "question_id": "q-1",
+                    "questions": [
+                        {"question": "Proceed?", "options": [{"label": "Yes", "description": ""}], "multiSelect": False}
+                    ],
+                }
+            )
+            assert ans == {"Proceed?": "Yes"}
+        await ctx.handle._default_turn_handler(ctx)
+
+    driver = FakeEngineDriver(turn_handler=_interactive_handler)
+    engine, factory, service, _queue, data_root = await _make_env(tmp_path, driver)
+    token_registry = SessionMCPTokenRegistry()
+    host = SessionMCPHost(registry=token_registry)
+    loopback = SessionMCPLoopbackServer(host, bind_host="127.0.0.1", bind_port=0)
+
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="API",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="anthropic",
+                engine_kind="claude_code",
+                base_url="https://api.anthropic.com",
+                api_key="sk-ant-test",
+            )
+            await AgentConnectionRepository(db).set_active(conn.id)
+            await db.commit()
+            conn_id = conn.id
+
+        archived = await service.meta_store.create(
+            "demo",
+            "legacy-session-1",
+            title="Legacy",
+            engine_kind="legacy_sdk",
+            archived_readonly=True,
+        )
+        with pytest.raises(SessionArchivedError):
+            await service.send_or_create("demo", "cannot send", session_id=archived.id)
+        with pytest.raises(SessionArchivedError):
+            await service.update_session_config("demo", archived.id, model_provided=True, model="claude-opus-4-6")
+
+        r = await service.send_or_create("demo", "need-approval", connection_id_provided=True, connection_id=conn_id)
+        session_id = r["session_id"]
+
+        for _ in range(50):
+            approvals = await service.session_manager.get_pending_approvals_snapshot(session_id)
+            if approvals:
+                approval_events.append(ApprovalRequest.model_validate(approvals[0]))
+                await service.respond_approval(
+                    session_id,
+                    approvals[0]["approval_id"],
+                    ApprovalResolution(decision="allow_session"),
+                )
+                break
+            await asyncio.sleep(0.02)
+        assert len(approval_events) == 1
+
+        for _ in range(50):
+            questions = await service.session_manager.get_pending_questions_snapshot(session_id)
+            if questions:
+                await service.answer_user_question(session_id, questions[0]["question_id"], {"Proceed?": "Yes"})
+                break
+            await asyncio.sleep(0.02)
+        await _wait_idle(service, session_id)
+
+        runner = DriverDelegatedSessionRunner(
+            drivers=service.session_manager.drivers,
+            meta_store=service.meta_store,
+            session_factory=factory,
+        )
+        orchestrator = DelegatedTaskOrchestrator(
+            token_registry=token_registry,
+            mcp_url_provider=lambda: loopback.url,
+            runner=runner,
+            wakeup_coordinator=service.wakeup_coordinator,
+            event_log_store=service.event_log_store,
+            session_factory=factory,
+            on_subtimeline_entry=service.session_manager.broadcast_external_entry,
+        )
+        host.set_orchestrator(orchestrator)
+        async with loopback.run():
+            outcome = await orchestrator.delegate(
+                DelegateTaskRequest(role="review", task="Review shot 1", mode="async", title="Visual review"),
+                scope=ProjectScope(project_name="demo", data_root=data_root),
+                caller=CallerContext(
+                    user_id=DEFAULT_USER_ID,
+                    source="session_mcp",
+                    session_id=session_id,
+                    tool_call_id="toolu_review_1",
+                    role="main",
+                ),
+            )
+            assert outcome.problem is None
+            await orchestrator.drain()
+            await service.wakeup_coordinator.drain()
+
+        child_specs = [s for s in driver.opened_specs if s.role == "review"]
+        assert len(child_specs) == 1
+        assert child_specs[0].env_overrides.get("ARCREEL_API_TOKEN") == ""
+        assert "inspect_images" in REVIEW_ROLE_TOOL_IDS
+    finally:
+        await service.shutdown()
+        await engine.dispose()

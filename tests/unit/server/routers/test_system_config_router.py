@@ -228,6 +228,22 @@ class TestGetSystemConfig:
         assert ak["is_set"] is False
         assert ak["masked"] is None
 
+    def test_active_subscription_connection_marks_agent_configured(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+
+        async def _fake_get_active(self):
+            return SimpleNamespace(auth_mode="subscription", api_key=None)
+
+        monkeypatch.setattr(AgentConnectionRepository, "get_active", _fake_get_active)
+        mock_svc = _make_mock_svc()
+        with TestClient(_make_app_with_mock(mock_svc)) as client:
+            res = client.get("/api/v1/system/config")
+        ak = res.json()["settings"]["anthropic_api_key"]
+        assert ak["is_set"] is True
+        assert ak["masked"] is None
+
     def test_settings_reflect_stored_values(self):
         mock_svc = _make_mock_svc(
             settings={

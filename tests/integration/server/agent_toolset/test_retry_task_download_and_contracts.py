@@ -36,7 +36,6 @@ from lib.script.reference_video.execution_checkpoint import (
     StoryboardSubmissionCheckpoint,
 )
 from server.agent_toolset.declaration import invoke_declaration
-from server.agent_toolset.embedded import embedded_server
 from server.agent_toolset.generation_batches import RETRY_TASK_DOWNLOAD
 from server.agent_toolset.media_generation import GET_ASSET_SHEET_STATUS
 from server.agent_toolset.orientation import GET_PROMPT_PREVIEW
@@ -45,6 +44,7 @@ from server.agent_toolset.resource_versions import LIST_RESOURCE_VERSIONS, RESTO
 from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 from server.services.project.workflow_planner import WorkflowPlanner
 from server.services.tasks.worker_runtime import get_active_generation_worker, register_active_generation_worker
+from server.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
 from server.tool_runtime import CallerContext, ProjectScope, Services
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -237,7 +237,7 @@ async def test_retry_task_download_reopens_in_place_without_creating_paid_task_o
     )
     services = replace(services, generation_worker=lambda: worker)
     scope = ProjectScope(project_name="proj-a", data_root=pm.data_root)
-    caller = CallerContext(user_id=DEFAULT_USER_ID, source="embedded")
+    caller = CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp")
 
     try:
         outcome = await invoke_declaration(RETRY_TASK_DOWNLOAD, {"task_id": task_id}, scope, caller, services)
@@ -358,7 +358,7 @@ async def test_retry_task_download_rejects_ineligible_tasks_with_self_explanator
     )
     stopping_worker.stop_admission()
     scope = ProjectScope(project_name="proj-a", data_root=pm.data_root)
-    caller = CallerContext(user_id=DEFAULT_USER_ID, source="embedded")
+    caller = CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp")
 
     try:
         for candidate_worker in (worker, None, stopping_worker):
@@ -397,7 +397,7 @@ async def test_retry_task_download_handles_worker_offline_and_stopping(tmp_path:
     )
     pm, services = _make_services(tmp_path, db_factory, worker=None)
     scope = ProjectScope(project_name="proj-a", data_root=pm.data_root)
-    caller = CallerContext(user_id=DEFAULT_USER_ID, source="embedded")
+    caller = CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp")
 
     offline = await invoke_declaration(RETRY_TASK_DOWNLOAD, {"task_id": task_id}, scope, caller, services)
     assert offline.problem is not None
@@ -439,24 +439,31 @@ async def test_new_bypass_replacement_tools_match_across_embedded_and_remote_hos
     scope = ProjectScope(project_name="proj-a", data_root=pm.data_root)
 
     try:
-        emb_config = embedded_server(
-            (RETRY_TASK_DOWNLOAD, GET_ASSET_SHEET_STATUS),
-            name="arcreel",
-            version="1.0.0",
-            scope=scope,
-            caller=CallerContext(user_id=DEFAULT_USER_ID, source="embedded"),
-            services=services,
+        emb_server = build_session_mcp_server(
+            declarations=(RETRY_TASK_DOWNLOAD, GET_ASSET_SHEET_STATUS),
+            services_factory=lambda _g: services,
         )
-        emb_server = emb_config["instance"]
+        grant = SessionMCPTokenGrant(
+            token_hash="test",
+            session_id="sess-test",
+            project_name=scope.project_name,
+            data_root=scope.data_root,
+            user_id=DEFAULT_USER_ID,
+            role="main",
+        )
         call_handler = emb_server.request_handlers[types.CallToolRequest]
 
         async def call_embedded(name: str, args: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
-            result = await call_handler(
-                types.CallToolRequest(
-                    method="tools/call",
-                    params=types.CallToolRequestParams(name=name, arguments=args),
+            token = _CURRENT_SESSION_GRANT.set(grant)
+            try:
+                result = await call_handler(
+                    types.CallToolRequest(
+                        method="tools/call",
+                        params=types.CallToolRequestParams(name=name, arguments=args),
+                    )
                 )
-            )
+            finally:
+                _CURRENT_SESSION_GRANT.reset(token)
             root = result.root
             assert isinstance(root, types.CallToolResult)
             if root.structuredContent is not None:

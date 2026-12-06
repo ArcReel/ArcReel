@@ -117,10 +117,11 @@ def _log_level() -> str:
     return os.environ.get("LOG_LEVEL", "INFO")
 
 
-def _sandbox_status() -> str:
-    from server.app import check_sandbox_available
+def _agent_engines() -> str:
+    from server.routers.assistant import get_assistant_service
 
-    return "enabled" if check_sandbox_available() else "disabled"
+    caps = get_assistant_service().session_manager.drivers.list_capabilities()
+    return ", ".join(sorted(c.engine_kind for c in caps)) if caps else "<none>"
 
 
 def _providers() -> str:
@@ -158,7 +159,7 @@ def collect_diagnostics(*, app_version: Callable[[], object] | None = None) -> s
         *_DATA_ROOT_FIELDS,
         ("Database URL", _db_url),
         ("Log level", _log_level),
-        ("Sandbox", _sandbox_status),
+        ("Agent engines", _agent_engines),
         ("Registered providers", _providers),
         ("Catalog dataset version", _catalog_dataset_version),
         ("Catalog last sync", _catalog_last_sync),

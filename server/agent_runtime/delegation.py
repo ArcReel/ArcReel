@@ -205,6 +205,7 @@ class DelegatedTaskOrchestrator:
         self._session_factory = session_factory or safe_session_factory
         self._on_subtimeline_entry = on_subtimeline_entry
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._unpersisted_terminal_payloads: dict[str, dict[str, Any]] = {}
 
     def set_runner(self, runner: DelegatedSessionRunner | None) -> None:
         self._runner = runner
@@ -301,8 +302,9 @@ class DelegatedTaskOrchestrator:
                     parent_session_id=parent_session_id,
                     parent_tool_call_id=parent_tool_call_id,
                     spec=spec,
-                    status="failed",
-                    summary=f"托管子任务超时（>{timeout:g}s）",
+                    status="timeout",
+                    summary="",
+                    timeout_seconds=timeout,
                 )
                 return ToolOutcome(
                     problem=ToolProblem(
@@ -417,14 +419,29 @@ class DelegatedTaskOrchestrator:
             "connection_id": spec.connection_id,
             "model": spec.model,
         }
-        if self._wakeup_coordinator is not None:
+        persisted = False
+        for attempt in range(3):
             try:
-                await self._wakeup_coordinator.on_delegated_task_terminal(delivery_id, terminal_payload)
+                if self._wakeup_coordinator is not None:
+                    await self._wakeup_coordinator.on_delegated_task_terminal(delivery_id, terminal_payload)
+                else:
+                    async with self._session_factory() as db:
+                        await WakeupDeliveryRepository(db).save_terminal_payload(delivery_id, terminal_payload)
+                persisted = True
+                break
             except Exception:
-                logger.exception("异步委派子任务完成唤醒失败 delivery_id=%s", delivery_id)
-        else:
-            async with self._session_factory() as db:
-                await WakeupDeliveryRepository(db).save_terminal_payload(delivery_id, terminal_payload)
+                if attempt < 2:
+                    await asyncio.sleep(0.05 * (attempt + 1))
+                else:
+                    logger.exception("异步委派子任务终态落库/唤醒重试耗尽 delivery_id=%s", delivery_id)
+        if not persisted:
+            self._unpersisted_terminal_payloads[delivery_id] = terminal_payload
+            try:
+                async with self._session_factory() as db:
+                    await WakeupDeliveryRepository(db).save_terminal_payload(delivery_id, terminal_payload)
+                self._unpersisted_terminal_payloads.pop(delivery_id, None)
+            except Exception:
+                logger.warning("异步委派子任务兜底落库失败，已暂存内存等待恢复 delivery_id=%s", delivery_id)
 
     async def _record_subtimeline_entry(self, parent_session_id: str, entry: dict[str, Any]) -> None:
         if self._event_log_store is None:
@@ -442,8 +459,9 @@ class DelegatedTaskOrchestrator:
         parent_session_id: str,
         parent_tool_call_id: str | None,
         spec: DelegatedSessionSpec,
-        status: Literal["completed", "failed"],
+        status: Literal["completed", "failed", "timeout"],
         summary: str,
+        timeout_seconds: float | None = None,
     ) -> None:
         entry: dict[str, Any] = {
             "type": ENTRY_TYPE_SYSTEM,
@@ -457,6 +475,8 @@ class DelegatedTaskOrchestrator:
             "uuid": f"subagent-outcome-{parent_tool_call_id or spec.delegated_session_id}",
             "timestamp": dt_to_iso(utc_now()),
         }
+        if timeout_seconds is not None:
+            entry["timeout_seconds"] = timeout_seconds
         await self._record_subtimeline_entry(parent_session_id, entry)
 
 

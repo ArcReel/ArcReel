@@ -82,7 +82,9 @@ class UsageRecord(BaseModel):
     started_at: str
     finished_at: str | None = None
     duration_ms: int | None = None
+    billing_mode: str = "metered"
     cost_amount: float | None
+    api_equivalent_cost: float | None = None
     unpriced_reason: str | None = None
     currency: str
     input_tokens: int | None = None
@@ -229,6 +231,8 @@ class UsageAgentSession(BaseModel):
     input_tokens: int
     output_tokens: int
     cost: dict[str, float]
+    api_equivalent_cost: dict[str, float] = Field(default_factory=dict)
+    subscription_calls: int = 0
     unpriced_calls: int
     first_started_at: str
     last_started_at: str
@@ -256,7 +260,9 @@ class UsageAgentSessionRecord(BaseModel):
     cache_read_tokens: int | None = None
     cache_write_5m_tokens: int | None = None
     cache_write_1h_tokens: int | None = None
+    billing_mode: str = "metered"
     cost_amount: float | None
+    api_equivalent_cost: float | None = None
     unpriced_reason: str | None = None
     currency: str
 
@@ -324,6 +330,8 @@ class UsageStats(BaseModel):
     cancelled: int
     success_rate: float | None
     cost: dict[str, float]
+    api_equivalent_cost: dict[str, float] = Field(default_factory=dict)
+    subscription_calls: int = 0
     unpriced_calls: int
 
 
@@ -423,10 +431,22 @@ class UsageFilterOptionsResponse(BaseModel):
     models: list[UsageModelOption]
 
 
+class UsageSubscriptionSummary(BaseModel):
+    """Subscription-plane token usage and API-equivalent reference estimates (excluded from cash totals)."""
+
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    api_equivalent_cost: dict[str, float] = Field(default_factory=dict)
+
+
 class UsageSummaryResponse(BaseModel):
     range: UsageRange | None
     primary_currency: str | None
     kpi: UsageStats
+    subscription: UsageSubscriptionSummary = Field(default_factory=UsageSubscriptionSummary)
     daily: list[UsageDailyBucket]
     breakdown: UsageBreakdown
     attention: list[

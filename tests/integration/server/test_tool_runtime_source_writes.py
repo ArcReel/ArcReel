@@ -66,7 +66,7 @@ def _project(tmp_path: Path, *, busy: set[int] | None = None) -> tuple[Services,
     return services, ProjectScope(project_name="demo", data_root=pm.data_root), project_dir
 
 
-_CALLER = CallerContext(user_id="test", source="embedded")
+_CALLER = CallerContext(user_id="test", source="session_mcp")
 
 
 async def _edit(services: Services, scope: ProjectScope, **fields: Any):

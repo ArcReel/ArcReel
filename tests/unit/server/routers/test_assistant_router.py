@@ -2,13 +2,15 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from lib.agent.permissions import PermissionModeUnsupportedError
 from lib.agent.session_config import (
     InvalidAgentReasoningEffortError,
-    MissingAgentCredentialError,
+    MissingAgentConnectionError,
     UnsupportedAgentReasoningEffortError,
 )
 from server.agent_runtime.service import SessionSupersededError
 from server.agent_runtime.session_manager import (
+    SessionArchivedError,
     SessionBusyError,
     SessionCapacityError,
     SessionConfigSwitchError,
@@ -43,17 +45,20 @@ class _FakeService:
         images=None,
         locale=None,
         client_key=None,
-        credential_id_provided=False,
+        connection_id_provided=False,
         model_provided=False,
         reasoning_effort_provided=False,
-        credential_id=None,
+        permission_mode_provided=False,
+        connection_id=None,
         model=None,
         reasoning_effort=None,
+        permission_mode=None,
     ):
         self.config_fields = (
-            (credential_id_provided, credential_id),
+            (connection_id_provided, connection_id),
             (model_provided, model),
             (reasoning_effort_provided, reasoning_effort),
+            (permission_mode_provided, permission_mode),
         )
         if project_name == "missing":
             raise FileNotFoundError(project_name)
@@ -61,10 +66,12 @@ class _FakeService:
             raise SessionCapacityError()
         if session_id == "superseded":
             raise SessionSupersededError(session_id)
+        if session_id == "archived":
+            raise SessionArchivedError(session_id)
         if session_id == "unrecorded":
             raise UnrecordedMessageError(session_id)
         if session_id == "missing-cred":
-            raise MissingAgentCredentialError(99)
+            raise MissingAgentConnectionError(99)
         if not content.strip() and not images:
             raise ValueError("空消息")
         returned_id = session_id or "sdk-new-session"
@@ -75,42 +82,62 @@ class _FakeService:
         project_name,
         session_id,
         *,
-        credential_id_provided=False,
-        credential_id=None,
+        connection_id_provided=False,
+        connection_id=None,
         model_provided=False,
         model=None,
         reasoning_effort_provided=False,
         reasoning_effort=None,
+        permission_mode_provided=False,
+        permission_mode=None,
         locale=None,
     ):
         self.config_fields = (
-            (credential_id_provided, credential_id),
+            (connection_id_provided, connection_id),
             (model_provided, model),
             (reasoning_effort_provided, reasoning_effort),
+            (permission_mode_provided, permission_mode),
         )
         if project_name != PROJECT or session_id not in self.sessions:
             raise FileNotFoundError(session_id)
         if session_id == "busy":
             raise SessionBusyError(session_id)
-        if credential_id == 999:
-            raise MissingAgentCredentialError(999)
+        if connection_id == 999:
+            raise MissingAgentConnectionError(999)
         if reasoning_effort == "ultra":
             raise InvalidAgentReasoningEffortError("ultra")
         if reasoning_effort == "max":
             raise UnsupportedAgentReasoningEffortError(effort="max", model="known-model", allowed=("low", "medium"))
+        if permission_mode == "approval-required":
+            raise PermissionModeUnsupportedError(
+                requested="approval-required", engine_kind="claude_code", reason="not supported"
+            )
         if model == "boom":
             raise SessionConfigSwitchError("switch failed: api_key=secret-value")
         return {
             "session": make_session_meta(
                 id=session_id,
                 project_name=PROJECT,
-                credential_id=credential_id or 1,
+                connection_id=connection_id or 1,
                 model=model or "claude-sonnet-4-6",
                 reasoning_effort=reasoning_effort,
+                permission_mode=permission_mode or "full-access",
             ),
             "switch_mode": "hot",
             "reasoning_effort_reset": False,
             "previous_reasoning_effort": None,
+        }
+
+    async def respond_approval(self, session_id, approval_id, resolution, **_kwargs):
+        if session_id == "missing":
+            raise FileNotFoundError(session_id)
+        if approval_id == "bad":
+            raise ValueError("unknown approval")
+        return {
+            "status": "accepted",
+            "session_id": session_id,
+            "approval_id": approval_id,
+            "decision": resolution.decision,
         }
 
     async def list_sessions(self, **kwargs):
@@ -271,7 +298,7 @@ class TestAssistantRouter:
         fake = _FakeService()
 
         async def _timeout_send_or_create(
-            project_name, content, session_id=None, images=None, locale=None, client_key=None
+            project_name, content, session_id=None, images=None, locale=None, client_key=None, **_kwargs
         ):
             raise TimeoutError("timeout")
 
@@ -317,12 +344,18 @@ class TestAssistantRouter:
             monkeypatch.setattr(assistant, "get_assistant_service", lambda: fake)
             cases: list[dict] = [
                 {},
-                dict.fromkeys(("credential_id", "model", "reasoning_effort")),
-                {"credential_id": 2, "model": "m", "reasoning_effort": "high"},
+                dict.fromkeys(("connection_id", "model", "reasoning_effort", "permission_mode")),
+                {
+                    "connection_id": 2,
+                    "model": "m",
+                    "reasoning_effort": "high",
+                    "permission_mode": "auto-accept-edits",
+                },
             ]
             for fields in cases:
                 expected = tuple(
-                    (key in fields, fields.get(key)) for key in ("credential_id", "model", "reasoning_effort")
+                    (key in fields, fields.get(key))
+                    for key in ("connection_id", "model", "reasoning_effort", "permission_mode")
                 )
                 assert client.post(f"{PREFIX}/sessions/send", json={"content": "hi", **fields}).status_code == 200
                 assert fake.config_fields == expected
@@ -334,7 +367,7 @@ class TestAssistantRouter:
         with _client(monkeypatch) as client:
             ok = client.patch(
                 f"{PREFIX}/sessions/session-1/config",
-                json={"credential_id": 2, "model": "claude-opus-4-6", "reasoning_effort": "high"},
+                json={"connection_id": 2, "model": "claude-opus-4-6", "reasoning_effort": "high"},
             )
             assert ok.status_code == 200
             body = ok.json()
@@ -347,13 +380,19 @@ class TestAssistantRouter:
             monkeypatch.setattr(assistant, "get_assistant_service", lambda: busy_fake)
 
             assert client.patch(f"{PREFIX}/sessions/busy/config", json={"model": "m1"}).status_code == 409
-            assert client.patch(f"{PREFIX}/sessions/session-1/config", json={"credential_id": 999}).status_code == 404
+            assert client.patch(f"{PREFIX}/sessions/session-1/config", json={"connection_id": 999}).status_code == 404
             assert (
                 client.patch(f"{PREFIX}/sessions/session-1/config", json={"reasoning_effort": "ultra"}).status_code
                 == 422
             )
             assert (
                 client.patch(f"{PREFIX}/sessions/session-1/config", json={"reasoning_effort": "max"}).status_code == 422
+            )
+            assert (
+                client.patch(
+                    f"{PREFIX}/sessions/session-1/config", json={"permission_mode": "approval-required"}
+                ).status_code
+                == 422
             )
             failed = client.patch(f"{PREFIX}/sessions/session-1/config", json={"model": "boom"})
             assert failed.status_code == 502
@@ -367,3 +406,13 @@ class TestAssistantRouter:
                 client.post(f"{PREFIX}/sessions/send", json={"content": "hi", "session_id": "missing-cred"}).status_code
                 == 409
             )
+            assert (
+                client.post(f"{PREFIX}/sessions/send", json={"content": "hi", "session_id": "archived"}).status_code
+                == 409
+            )
+            approval_ok = client.post(
+                f"{PREFIX}/sessions/session-1/approvals/appr-1/respond",
+                json={"decision": "allow_once"},
+            )
+            assert approval_ok.status_code == 200
+            assert approval_ok.json()["decision"] == "allow_once"

@@ -329,7 +329,6 @@ def app_lifespan_stubs(isolated_data_root, monkeypatch):
         fastapi_app.state.session_mcp_server = None
         yield
 
-    monkeypatch.setattr(app_module, "check_sandbox_available", lambda: True)
     monkeypatch.setattr(app_module, "start_official_sync", start_offline)
     monkeypatch.setattr(app_module, "start_asset_ingest", start_idle)
     monkeypatch.setattr(app_module, "start_material_maintenance", start_idle_maintenance)
@@ -535,10 +534,8 @@ def _register_models() -> None:
     不这么做时建表范围取决于被测模块的 import 链，同一 fixture 在不同文件下建出的
     schema 不同。
     """
-    from lib.agent.agent_session_store.models import register_models as register_agent_session_models
     from lib.db.models import register_models as register_db_models
 
-    register_agent_session_models()
     register_db_models()
 
 

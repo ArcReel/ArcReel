@@ -284,19 +284,29 @@ type BatchWaiter = Callable[..., Awaitable[tuple[list[BatchTaskResult], list[Bat
 class CallerContext:
     """调用方身份与宿主。
 
-    ``source`` 决定长任务阻塞还是即返：历史 ``embedded``（进程内 SDK）由 ``batch_waiter``
-    入队并等到批次终态；会话级回环 ``session_mcp``、外部 ``mcp`` 与 Web ``webui`` 统一
-    非阻塞提交并立即返回持久化批次句柄（其中 ``session_mcp`` 附带会话归属用于服务端完成唤醒）。
+    所有生产入口（会话级回环 ``session_mcp``、外部 ``mcp`` 与 Web ``webui``）均非阻塞提交并立即返回
+    持久化批次句柄（其中 ``session_mcp`` 附带会话归属用于服务端完成唤醒）。调用方是否阻塞等待、
+    是否归属 ArcReel Agent 统一经本类谓词判断，不在工具层散落 ``caller.source`` 字面量比较。
     """
 
     user_id: str
-    source: Literal["embedded", "session_mcp", "mcp", "webui"]
+    source: Literal["session_mcp", "mcp", "webui"]
     batch_waiter: BatchWaiter | None = None
     session_id: str | None = None
     tool_call_id: str | None = None
     role: Literal["main", "general", "review"] = "main"
     parent_session_id: str | None = None
     parent_tool_call_id: str | None = None
+
+    @property
+    def blocks_for_completion(self) -> bool:
+        """是否同步等待批次终态；生产入口均不注入等待器，一律即返批次句柄。"""
+        return self.batch_waiter is not None
+
+    @property
+    def is_arcreel_agent(self) -> bool:
+        """是否来自 ArcReel 内嵌多引擎会话的回环 MCP 调用。"""
+        return self.source == "session_mcp"
 
     def waiting_with(self, **options: Any) -> CallerContext:
         """给等待器绑定额外选项（如 ``on_enqueued`` / ``stop_on_failure``）；没有等待器时原样返回。"""
@@ -388,7 +398,7 @@ async def submit_media_generation(
         admission=admission,
         dependencies=dependencies,
     )
-    if caller.source != "embedded":
+    if not caller.blocks_for_completion:
         batch, _enqueued, _enqueue_failures = await submit_generation_batch(
             project_name=scope.project_name,
             operation=operation,
@@ -1279,14 +1289,14 @@ async def _submit_text_task(
             batch_id=batch_id,
             user_id=caller.user_id,
         )
-        registered_services = caller.source == "embedded" and not enqueue.get("deduped")
+        registered_services = caller.blocks_for_completion and not enqueue.get("deduped")
         if registered_services:
             _TEXT_TASK_SERVICES[enqueue["task_id"]] = (scope, services)
         try:
             batch = await services.queue.get_generation_batch(
                 project_name=scope.project_name, batch_id=batch_id, user_id=caller.user_id
             )
-            if caller.source != "embedded":
+            if not caller.blocks_for_completion:
                 return ToolOutcome(value=batch)
             task = await wait_for_task(enqueue["task_id"], queue=services.queue)
         finally:
