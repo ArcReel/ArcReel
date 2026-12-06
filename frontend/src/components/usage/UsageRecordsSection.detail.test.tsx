@@ -53,6 +53,28 @@ describe("UsageRecordsSection detail", () => {
     expect(detail).toHaveBeenCalledWith(42, { signal: expect.any(AbortSignal) });
   });
 
+  it("shows and copies the raw ID when the shot was deleted from an existing episode", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "getUsageRecord").mockResolvedValue(makeUsageRecordDetail({
+      id: 42,
+      segment_id: "E1S03",
+      segment_ref: {
+        episode_title: "",
+        episode_position: 1,
+        item_id: "S03",
+        item_position: null,
+        item_excerpt: "",
+        item_thumbnail: null,
+      },
+    }));
+
+    renderUsageRecordsSection("section=usage&record=42");
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText("目标已删除或无法定位（E1S03）")).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "复制原始标识" }));
+    expect(await navigator.clipboard.readText()).toBe("E1S03");
+  });
+
   it("renders every group of a finished text call", async () => {
     vi.spyOn(API, "getUsageRecord").mockResolvedValue(
       makeUsageRecordDetail({

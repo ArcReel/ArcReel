@@ -82,6 +82,7 @@ describe("EndpointTestSection", () => {
     await userEvent.type(modelInputs[1], "video-1");
     const start = screen.getByRole("button", { name: "开始试生成" });
     expect(start).toBeDisabled();
+    expect(screen.getByText(/取消只会停止本地跟踪，供应商可能继续生成，已产生的费用仍需支付/)).toBeVisible();
 
     const file = new File(["image"], "start.png", { type: "image/png" });
     await userEvent.upload(screen.getByLabelText(/首帧/), file);

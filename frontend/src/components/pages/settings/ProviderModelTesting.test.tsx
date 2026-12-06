@@ -161,6 +161,26 @@ describe("Unified model connection testing", () => {
     expect(screen.getByRole("button", { name: "测试已选（0）" })).toBeDisabled();
   });
 
+  it("confirms costs and remote execution before sending one text test message", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [ALL_MODALITY_MODELS[0]], discoverable: false });
+    const testModel = vi.spyOn(API, "testProviderModel").mockResolvedValue(probeResult());
+
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    const row = (await screen.findByText("Text One")).closest("li")!;
+    await user.click(within(row).getByRole("button", { name: "测试" }));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    expect(dialog.getByText("文本：1 个")).toBeVisible();
+    expect(dialog.getByText(/文本模型发送测试消息/)).toBeVisible();
+    expect(dialog.getByText(/可能计费或占用算力/)).toBeVisible();
+    expect(dialog.getByText(/已发出的请求可能仍在供应商处执行并计费/)).toBeVisible();
+    expect(testModel).not.toHaveBeenCalled();
+
+    await user.click(dialog.getByRole("button", { name: "开始测试" }));
+    expect(await within(row).findByText("连通正常")).toBeVisible();
+    expect(testModel).toHaveBeenCalledWith("acme", "text-1", expect.anything());
+  });
+
   it("requires billing confirmation before any request for media models and batch tests, showing count and modality breakdown", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: ALL_MODALITY_MODELS, discoverable: false });
@@ -415,6 +435,7 @@ describe("Unified model connection testing", () => {
     expect(within(sheet).getByText("当前存在未保存修改，本次测试针对已保存配置执行。")).toBeInTheDocument();
 
     await user.click(within(sheet).getByRole("button", { name: "用已保存配置发送测试消息" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
     await waitFor(() => expect(testModel).toHaveBeenCalledWith("acme", "saved-chat", expect.anything()));
     expect(within(sheet).getByText("连通正常")).toBeInTheDocument();
     expect(within(sheet).getByText(/思考模型/)).toBeInTheDocument();

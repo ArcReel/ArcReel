@@ -902,7 +902,7 @@ MESSAGES = {
     "text_model_test_timeout": "试跑请求超时，请检查网络连通性、端点地址或上游响应速度后重试",
     "text_model_test_failed": "文本请求失败。请检查供应商连接和所选模型后重试。",
     "reasoning_effort_unsupported_with_allowed": "{target}（端点 {endpoint}）不支持推理强度 {effort}。请选择可用档位：{allowed}。",
-    "reasoning_effort_unsupported_none": "{target}（端点 {endpoint}）不支持显式推理强度 {effort}。请选择默认（不传参）。",
+    "reasoning_effort_unsupported_none": "{target}（端点 {endpoint}）不支持显式推理强度 {effort}。请选择模型默认。",
     "reasoning_effort_invalid": "推理强度「{value}」无效。请选择列表中的档位。",
     "agent_session_credential_deleted": "当前会话使用的 Agent 供应商已被删除，请先在对话栏重新选择供应商后再发送。",
     "agent_session_busy_switch_blocked": "会话正在运行或存在排队消息，请等待当前轮次结束并清空排队后再切换配置。",

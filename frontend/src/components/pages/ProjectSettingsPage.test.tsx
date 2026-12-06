@@ -787,8 +787,8 @@ describe("ProjectSettingsPage – model_settings resolution", () => {
     const videoPicker = await screen.findByRole("combobox", { name: "分辨率" });
     const t2iPicker = screen.getByRole("combobox", { name: "文生图 · 分辨率" });
     const i2iPicker = screen.getByRole("combobox", { name: "图生图 · 分辨率" });
-    expect(t2iPicker).toHaveTextContent("默认（不传）");
-    expect(i2iPicker).toHaveTextContent("默认（不传）");
+    expect(t2iPicker).toHaveTextContent("模型默认");
+    expect(i2iPicker).toHaveTextContent("模型默认");
     expect(within(sidebar()).getByRole("link", { name: /^模型/ })).not.toHaveAccessibleName(/有未保存的修改/);
 
     await user.click(videoPicker);

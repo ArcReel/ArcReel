@@ -40,8 +40,10 @@ function isReturnTarget(path: string) {
 }
 
 function workspaceProject(path: string): string | null {
-  const match = PROJECT_PATH.exec(normalizePath(path));
-  if (!match || match[2] === `/${WORKSPACE_ROUTE_SETTINGS}` || match[2] === `/${WORKSPACE_ROUTE_FILES}`) return null;
+  const pathname = path.split("?", 1)[0].replace(/\/+$/, "");
+  const match = PROJECT_PATH.exec(pathname);
+  const section = match?.[2]?.toLowerCase();
+  if (!match || section === `/${WORKSPACE_ROUTE_SETTINGS}` || section === `/${WORKSPACE_ROUTE_FILES}`) return null;
   try {
     return decodeURIComponent(match[1]);
   } catch {
@@ -72,7 +74,7 @@ export function useProjectSettingsReturn(projectName: string) {
   const [, navigate] = useLocation();
   return useCallback(() => {
     const target = sessionStorage.getItem(WORKSPACE_RETURN_TO_KEY);
-    const sameProject = target !== null && workspaceProject(target) === projectName.toLowerCase();
+    const sameProject = target !== null && workspaceProject(target) === projectName;
     navigate(sameProject ? target : projectWorkspacePath(projectName));
   }, [navigate, projectName]);
 }

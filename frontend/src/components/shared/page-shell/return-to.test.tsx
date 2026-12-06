@@ -97,6 +97,17 @@ describe("项目设置返回进入之前的工作台位置", () => {
     expect(history.at(-1)).toBe("/app/projects/My Demo/episodes/2?view=edit");
   });
 
+  it.each([
+    ["demo", "/app/projects/Demo/episodes/1", "/app/projects/demo"],
+    ["Demo", "/app/projects/Demo/episodes/1?view=grid", "/app/projects/Demo/episodes/1?view=grid"],
+    ["Demo", "/app/projects/Demo?tab=info", "/app/projects/Demo?tab=info"],
+  ])("preserves project identity and query when returning to %s from %s", async (projectName, path, expected) => {
+    const { navigate, history } = renderAt(path, <ProjectSettingsApp projectName={projectName} />);
+    act(() => navigate(`/app/projects/${projectName}/settings`));
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    expect(history.at(-1)).toBe(expected);
+  });
+
   it("最近的工作台位置属于其他项目时回到本项目首页", async () => {
     const user = userEvent.setup();
     const { navigate, history } = renderAt("/app/projects/other/episodes/2", <ProjectSettingsApp projectName="demo" />);

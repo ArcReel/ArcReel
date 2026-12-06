@@ -1,4 +1,4 @@
-import { episodeEditViewPath, projectSettingsPath, projectWorkspacePath } from "@/app-routes";
+import { EPISODE_VIEW_PARAM, episodeEditViewPath, projectSettingsPath, projectWorkspacePath } from "@/app-routes";
 import { episodesViewPath } from "@/components/canvas/episodes/episodes-view-model";
 import type { FileViewEntry, FileViewOwner, WorkspaceFocusTargetInput } from "@/types";
 import { assetNotificationTarget } from "@/utils/task-target";
@@ -79,8 +79,9 @@ function workspaceOwnerTarget(owner: FileViewOwner | null | undefined, projectNa
     case "reference_unit":
     case "grid": {
       if (!episodePath || !owner.id) return null;
-      const focus = { type: owner.kind, id: owner.id, route: episodePath };
-      return { href: episodePath, labelKey: `file_view_open_${owner.kind}`, focus };
+      const href = owner.kind === "grid" ? `${episodePath}?${EPISODE_VIEW_PARAM}=grid` : episodePath;
+      const focus = { type: owner.kind, id: owner.id, route: href };
+      return { href, labelKey: `file_view_open_${owner.kind}`, focus };
     }
     case "episode":
       return episodePath ? { href: episodePath, labelKey: "file_view_open_episode" } : null;

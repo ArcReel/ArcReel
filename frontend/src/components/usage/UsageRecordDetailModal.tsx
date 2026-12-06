@@ -20,6 +20,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, Dia
 import type { UsageRecordDetail } from "@/types";
 import { formatCurrencyAmount } from "@/utils/cost-format";
 import { formatShortDateTime } from "@/utils/date-format";
+import { isPositionedItemId } from "@/utils/episode-item";
 import { itemIdWithinEpisode, itemIdsInEpisodeText } from "@/utils/episode-display";
 import {
   COMFYUI_EXPECTED_SUFFIXES,
@@ -319,6 +320,12 @@ export function UsageRecordDetailModal({
   const retryAfter = detail?.error_params?.retry_after_seconds;
   const failureStatus = detail?.error_params?.status;
   const purpose = purposeKey(detail?.purpose ?? null);
+  const segmentId = detail?.segment_id;
+  const unresolved = segmentId && (
+    detail.segment_ref
+      ? detail.segment_ref.item_position === null && isPositionedItemId(segmentId)
+      : itemIdWithinEpisode(segmentId) !== segmentId
+  );
   const target = detail ? targetParts(detail.segment_id, detail.segment_ref ?? null, detail.purpose, t) : null;
 
   return (
@@ -363,12 +370,12 @@ export function UsageRecordDetailModal({
                 <span className={STATUS_TEXT_CLASSES[detail.status]}>
                   {t(`dashboard:${STATUS_LABEL_KEYS[detail.status]}`)}
                 </span>
-                {detail.segment_id && !detail.segment_ref && itemIdWithinEpisode(detail.segment_id) !== detail.segment_id ? (
+                {unresolved ? (
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="inline-flex min-w-0 items-center gap-1">
-                      {t("dashboard:usage_target_unresolved", { id: detail.segment_id })}
-                      <CopyButton text={detail.segment_id} label={t("dashboard:usage_target_copy_id")} />
+                      {t("dashboard:usage_target_unresolved", { id: segmentId })}
+                      <CopyButton text={segmentId} label={t("dashboard:usage_target_copy_id")} />
                     </span>
                   </>
                 ) : null}

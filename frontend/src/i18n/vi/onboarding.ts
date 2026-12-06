@@ -4,7 +4,7 @@ export default {
   'welcome_title': 'Chào mừng đến với [[brand]]',
   'welcome_body': '[[brand]] biến tiểu thuyết hoặc kịch bản thành video ngắn. Việc sản xuất do Agent thực hiện, mỗi bước đều có thể chỉnh sửa thủ công. Phần hướng dẫn này giới thiệu giao diện chính và quy trình cơ bản.',
   'lobby_create_title': 'Tạo dự án',
-  'lobby_create_body': 'Tạo dự án tại đây, lần lượt thiết lập thông tin cơ bản, thiết lập tạo và phong cách hình ảnh. Để mở dự án đã xuất trước đó, chọn "Nhập ZIP" trong menu thả xuống ở bên phải.',
+  'lobby_create_body': 'Chọn "Dự án mới" và hoàn tất hai bước "Thiết lập tác phẩm" và "Phong cách và nhịp độ". Để mở dự án đã xuất trước đó, chọn "Nhập ZIP" bên cạnh "Dự án mới".',
   'lobby_settings_title': 'Cài đặt',
   'lobby_settings_body': 'Trước khi bắt đầu sản xuất cần hoàn tất hai mục cấu hình. Chấm đỏ trên nút nghĩa là còn mục bắt buộc chưa được cấu hình.',
   'settings_providers_title': 'Cấu hình nhà cung cấp',

@@ -16,6 +16,7 @@ import {
 import { API_BASE } from "@/api/transport";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useAppStore } from "@/stores/app-store";
+import type { RefreshProjectResult } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
 import { formatRelativeTime, isJustNow } from "@/utils/date-format";
 import { getProjectDisplayName } from "@/utils/project-display";
@@ -26,7 +27,7 @@ export interface ProjectCardActions {
   onRename: (project: ProjectSummary) => void;
   onExport: (project: ProjectSummary) => void;
   onDelete: (project: ProjectSummary) => void;
-  onRepaired: () => void;
+  onRepaired?: () => Promise<RefreshProjectResult>;
 }
 
 type ProjectCardProps = { project: ProjectSummary } & (
@@ -134,7 +135,7 @@ function RepairPanel({
 }: {
   project: ProjectSummary;
   reason: string | null;
-  onRepaired?: () => void;
+  onRepaired?: () => Promise<RefreshProjectResult>;
 }) {
   const { t } = useTranslation("dashboard");
   const [running, setRunning] = useState(false);
@@ -144,8 +145,10 @@ function RepairPanel({
     setRunning(true);
     try {
       await API.retryProjectMigration(project.name);
-      useAppStore.getState().pushToast(t("migration_retry_succeeded"), "success");
-      onRepaired?.();
+      const refreshed = onRepaired ? await onRepaired() : "success";
+      if (refreshed === "success") {
+        useAppStore.getState().pushToast(t("migration_retry_succeeded"), "success");
+      }
     } catch (err) {
       useAppStore.getState().pushToast(t("lobby_card_repair_retry_failed", { message: errMsg(err) }), "error");
     } finally {

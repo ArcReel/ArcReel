@@ -202,6 +202,7 @@ describe("ComfyuiEndpointTestSection", () => {
     vi.spyOn(API, "getTrialRunArtifact").mockResolvedValue(new Blob(["video"]));
     renderSection();
 
+    expect(screen.getByText(/取消只会停止本地跟踪，ComfyUI 可能继续运行任务/)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "真实提交一次" }));
 
     expect(await screen.findByLabelText("试生成产物")).toHaveAttribute("src", "blob:trial-artifact");

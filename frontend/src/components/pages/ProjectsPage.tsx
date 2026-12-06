@@ -95,7 +95,7 @@ export function ProjectsPage() {
     onRename: setRenaming,
     onExport: (project) => projectExport.open(project.name),
     onDelete: setDeleting,
-    onRepaired: reload,
+    onRepaired: reloadSettled,
   };
 
   let content;

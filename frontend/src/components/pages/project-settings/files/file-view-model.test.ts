@@ -20,6 +20,14 @@ describe("ownerTarget", () => {
     });
   });
 
+  it("opens the grid view and focuses the grid there", () => {
+    expect(ownerTarget({ kind: "grid", id: "grid_0123456789ab", episode: 2 }, "demo")).toEqual({
+      href: "~/app/projects/demo/episodes/2?view=grid",
+      labelKey: "file_view_open_grid",
+      focus: { type: "grid", id: "grid_0123456789ab", route: "/episodes/2?view=grid" },
+    });
+  });
+
   it("opens the edit timeline, the episodes view, memory and project settings", () => {
     expect(ownerTarget({ kind: "timeline", id: "tl-0123abcd", episode: 1 }, "demo")?.href).toBe(
       "~/app/projects/demo/episodes/1?view=edit&tl=tl-0123abcd",

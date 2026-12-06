@@ -4,7 +4,7 @@ export default {
   'welcome_title': '欢迎使用 [[brand]]',
   'welcome_body': '[[brand]] 把小说或剧本制作成短视频。制作由 Agent（智能体）执行，每一步都可以人工调整。本引导介绍主要界面和基本流程。',
   'lobby_create_title': '新建项目',
-  'lobby_create_body': '在这里新建项目，依次设置基础信息、生成设置和画面风格。要打开之前导出的项目，从右侧下拉菜单选择「导入 ZIP」。',
+  'lobby_create_body': '点击「新建项目」，依次完成「作品设定」和「风格与节奏」。要打开之前导出的项目，点击「新建项目」旁的「导入 ZIP」。',
   'lobby_settings_title': '设置',
   'lobby_settings_body': '开始制作前需要完成两项配置。按钮上的红点表示还有必填项未配置。',
   'settings_providers_title': '配置供应商',

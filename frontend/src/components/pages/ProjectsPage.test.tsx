@@ -253,7 +253,7 @@ describe("ProjectsPage", () => {
 
     const fresh = within(list).getByRole("link", { name: /Fresh/ });
     expect(fresh).toHaveTextContent("尚未建集");
-    expect(fresh).toHaveTextContent(/尚未建集刚刚更新$/);
+    expect(fresh).toHaveTextContent("刚刚更新");
   });
 
   it("explains a project that needs repair in plain words, folds the raw failure, and retries the upgrade from the card", async () => {
@@ -280,6 +280,22 @@ describe("ProjectsPage", () => {
     fireEvent.click(within(item).getByRole("button", { name: "重试升级" }));
     await waitFor(() => expect(retry).toHaveBeenCalledWith("broken"));
     await waitFor(() => expect(within(item).queryByRole("button", { name: "重试升级" })).not.toBeInTheDocument());
+  });
+
+  it("keeps the repair card and reports only the refresh error after a successful retry", async () => {
+    vi.spyOn(API, "listProjects")
+      .mockResolvedValueOnce({ projects: [summary("broken", { needsRepair: true })] })
+      .mockRejectedValueOnce(new Error("network down"));
+    vi.spyOn(API, "retryProjectMigration").mockResolvedValue({ success: true });
+    const pushToast = vi.spyOn(useAppStore.getState(), "pushToast");
+    renderPage();
+
+    const card = within(await projectList()).getByRole("listitem");
+    await userEvent.click(within(card).getByRole("button", { name: "重试升级" }));
+
+    await waitFor(() => expect(useAppStore.getState().toast?.text).toBe("项目列表加载失败：network down"));
+    expect(pushToast).not.toHaveBeenCalledWith("数据升级已完成，生成功能已恢复。", "success");
+    expect(within(card).getByRole("button", { name: "重试升级" })).toBeEnabled();
   });
 
   it("reads every card one way: filter counts, status label, progress bar and episode line agree", async () => {

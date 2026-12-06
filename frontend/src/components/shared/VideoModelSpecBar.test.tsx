@@ -108,7 +108,7 @@ describe("VoiceConsistencyBadge", () => {
 
   it("shows the soft tier's non-guarantee wording in the hover description", () => {
     render(<VoiceConsistencyBadge tier="soft" />);
-    expect(screen.getByText("软约束").closest("span")).toHaveAttribute(
+    expect(screen.getByText("声音描述引导").closest("span")).toHaveAttribute(
       "title",
       expect.stringContaining("不保证"),
     );
