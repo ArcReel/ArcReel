@@ -76,14 +76,16 @@ class _StripUrlQueryFilter(logging.Filter):
             record.args = tuple(_sanitize_log_arg(arg, aggressive=aggressive) for arg in args)
         elif isinstance(args, dict):
             record.args = {k: _sanitize_log_arg(v, aggressive=aggressive) for k, v in args.items()}
-        if aggressive:
+        try:
             message = record.getMessage()
-            cleaned = redact_diagnostic_text(message)
-            if cleaned != message:
-                record.msg = cleaned
-                record.args = ()
-        elif isinstance(record.msg, str):
-            record.msg = _redact_default_log_text(record.msg)
+        except Exception:
+            record.msg = "<unformattable log message>"
+            record.args = ()
+            return True
+        cleaned = redact_diagnostic_text(message) if aggressive else _redact_default_log_text(message)
+        if cleaned != message:
+            record.msg = cleaned
+            record.args = ()
         return True
 
 
