@@ -350,8 +350,7 @@ describe("PresentationPlayer", () => {
     expect(pause).toHaveBeenCalledTimes(2);
   });
 
-  it("stops browser playback at the modeled video-stream boundary", async () => {
-    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+  async function renderNarratedPlayer() {
     render(
       <PresentationPlayer
         projectName="demo"
@@ -360,84 +359,80 @@ describe("PresentationPlayer", () => {
         initialVariant="use_tts"
       />,
     );
-    const video = await screen.findByLabelText("分镜 2 成片预览");
-    await screen.findByLabelText("分镜 2 TTS 音轨");
-    Object.defineProperty(video, "currentTime", { configurable: true, writable: true, value: 6.2 });
-    pause.mockClear();
+    const video = await screen.findByLabelText<HTMLVideoElement>("分镜 2 成片预览");
+    const audio = await screen.findByLabelText<HTMLAudioElement>("分镜 2 TTS 音轨");
+    const pauseVideo = vi.spyOn(video, "pause").mockImplementation(() => undefined);
+    const pauseAudio = vi.spyOn(audio, "pause").mockImplementation(() => undefined);
+    const playNarration = vi.spyOn(audio, "play").mockResolvedValue();
+    return { video, audio, pauseVideo, pauseAudio, playNarration };
+  }
+
+  it("stops browser playback at the modeled video-stream boundary", async () => {
+    const { video, pauseVideo, pauseAudio } = await renderNarratedPlayer();
+    video.currentTime = 6.2;
 
     fireEvent.timeUpdate(video);
 
-    expect(video).toHaveProperty("currentTime", 6);
-    expect(pause).toHaveBeenCalledTimes(2);
+    expect(video.currentTime).toBe(6);
+    expect(pauseVideo).toHaveBeenCalled();
+    expect(pauseAudio).toHaveBeenCalled();
   });
 
   it("stops at the decoded media end and replays when the presentation is longer", async () => {
-    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
-    render(
-      <PresentationPlayer
-        projectName="demo"
-        resourceType="videos"
-        resourceId="E1S01"
-        initialVariant="use_tts"
-      />,
-    );
-    const video = await screen.findByLabelText("分镜 2 成片预览");
-    await screen.findByLabelText("分镜 2 TTS 音轨");
+    const { video, pauseVideo, pauseAudio } = await renderNarratedPlayer();
     Object.defineProperty(video, "duration", { configurable: true, value: 5.98 });
-    Object.defineProperty(video, "currentTime", { configurable: true, writable: true, value: 6 });
-    pause.mockClear();
+    video.currentTime = 5.98;
 
     fireEvent.timeUpdate(video);
 
-    expect(video).toHaveProperty("currentTime", 5.98);
-    expect(pause).toHaveBeenCalled();
+    expect(video.currentTime).toBe(5.98);
+    expect(pauseVideo).toHaveBeenCalledOnce();
+    expect(pauseAudio).toHaveBeenCalledOnce();
 
-    pause.mockClear();
     fireEvent.play(video);
 
-    expect(video).toHaveProperty("currentTime", 0);
-    expect(pause).not.toHaveBeenCalled();
+    expect(video.currentTime).toBe(0);
+    expect(pauseVideo).toHaveBeenCalledOnce();
+    expect(pauseAudio).toHaveBeenCalledOnce();
   });
 
-  it("replays from the presentation start when play is pressed at the boundary", async () => {
-    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
-    render(
-      <PresentationPlayer
-        projectName="demo"
-        resourceType="videos"
-        resourceId="E1S01"
-        initialVariant="use_tts"
-      />,
-    );
-    const video = await screen.findByLabelText("分镜 2 成片预览");
-    await screen.findByLabelText("分镜 2 TTS 音轨");
-    // 播放头停在呈现边界时，点播放从呈现起点重播。
-    Object.defineProperty(video, "currentTime", { configurable: true, writable: true, value: 6 });
-    pause.mockClear();
+  it("replays video and narration from the start when play is pressed at the boundary", async () => {
+    const { video, audio, playNarration, pauseVideo } = await renderNarratedPlayer();
+    video.currentTime = 6;
+    audio.currentTime = 4.5;
 
     fireEvent.play(video);
+    fireEvent.playing(video);
 
-    expect(video).toHaveProperty("currentTime", 0);
-    expect(pause).not.toHaveBeenCalled();
+    expect(video.currentTime).toBe(0);
+    expect(audio.currentTime).toBe(0);
+    expect(playNarration).toHaveBeenCalled();
+    expect(pauseVideo).not.toHaveBeenCalled();
+  });
+
+  it("replays from the nonzero presentation start after the browser resets ended media", async () => {
+    vi.mocked(API.getPresentation).mockResolvedValue({
+      ...tts,
+      video: { ...tts.video, start_microseconds: 2_000_000 },
+    });
+    const { video } = await renderNarratedPlayer();
+    Object.defineProperty(video, "duration", { configurable: true, value: 6 });
+    video.currentTime = video.duration;
+    fireEvent.ended(video);
+
+    video.currentTime = 0;
+    fireEvent.play(video);
+
+    expect(video.currentTime).toBe(2);
   });
 
   it("keeps resuming after buffering near the boundary instead of replaying", async () => {
-    render(
-      <PresentationPlayer
-        projectName="demo"
-        resourceType="videos"
-        resourceId="E1S01"
-        initialVariant="use_tts"
-      />,
-    );
-    const video = await screen.findByLabelText("分镜 2 成片预览");
-    await screen.findByLabelText("分镜 2 TTS 音轨");
-    // 缓冲恰好在边界前恢复：playing 不是用户点的播放，播放头必须留在原处继续。
-    Object.defineProperty(video, "currentTime", { configurable: true, writable: true, value: 5.9995 });
+    const { video } = await renderNarratedPlayer();
+    video.currentTime = 5.9995;
 
     fireEvent.playing(video);
 
-    expect(video).toHaveProperty("currentTime", 5.9995);
+    expect(video.currentTime).toBe(5.9995);
   });
 
   it("suppresses the custom cue while native captions are showing", async () => {
@@ -523,6 +518,18 @@ describe("PresentationPlayer", () => {
       fireEvent.loadedMetadata(video);
 
       expect(video).toHaveProperty("currentTime", 5.95);
+    });
+
+    it("leaves room to play before the decoded media end", async () => {
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+      renderAt({ seconds: 6, requestId: "r1" });
+      const video = await findVideoReady();
+      Object.defineProperty(video, "duration", { configurable: true, value: 5.8 });
+
+      fireEvent.loadedMetadata(video);
+      fireEvent.play(video);
+
+      expect(video).toHaveProperty("currentTime", 5.75);
     });
 
     it("浏览器拦截自动播放时停在起始位置，不抛错", async () => {

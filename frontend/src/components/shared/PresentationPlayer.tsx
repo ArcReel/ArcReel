@@ -29,8 +29,7 @@ interface PresentationPlayerProps {
 }
 
 const START_END_MARGIN_SECONDS = 0.05;
-/** 播放头在有效终点的容差范围内时，点播放从呈现起点重播。 */
-const BOUNDARY_EPSILON_SECONDS = 0.001;
+const REPLAY_END_TOLERANCE_SECONDS = 0.001;
 
 function getEffectiveEndSeconds(presentationEnd: number, mediaDuration: number): number {
   return Number.isFinite(mediaDuration) && mediaDuration > 0
@@ -230,14 +229,26 @@ export function PresentationPlayer({
     [presentation, synchronizeNarrationControls],
   );
 
+  const presentationBounds = useMemo(() => {
+    if (!presentation) return null;
+    const start = presentation.video.start_microseconds / 1_000_000;
+    return {
+      start,
+      end: start + presentation.video.duration_microseconds / 1_000_000,
+      durationMicroseconds: presentation.video.duration_microseconds,
+    };
+  }, [presentation]);
+
   const appliedStartRef = useRef<string | null>(null);
   useEffect(() => {
     const video = videoRef.current;
-    if (!startAt || !presentation || !video || appliedStartRef.current === startAt.requestId) return;
-    const first = presentation.video.start_microseconds / 1_000_000;
-    const end = first + presentation.video.duration_microseconds / 1_000_000;
-    const target = Math.min(Math.max(startAt.seconds, first), Math.max(first, end - START_END_MARGIN_SECONDS));
+    if (!startAt || !presentationBounds || !video || appliedStartRef.current === startAt.requestId) return;
     const apply = () => {
+      const end = getEffectiveEndSeconds(presentationBounds.end, video.duration);
+      const target = Math.max(
+        presentationBounds.start,
+        Math.min(startAt.seconds, end - START_END_MARGIN_SECONDS),
+      );
       appliedStartRef.current = startAt.requestId;
       video.currentTime = target;
       video.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
@@ -250,17 +261,7 @@ export function PresentationPlayer({
     }
     video.addEventListener("loadedmetadata", apply, { once: true });
     return () => video.removeEventListener("loadedmetadata", apply);
-  }, [startAt, presentation, onStartApplied]);
-
-  const presentationBounds = useMemo(() => {
-    if (!presentation) return null;
-    const start = presentation.video.start_microseconds / 1_000_000;
-    return {
-      start,
-      end: start + presentation.video.duration_microseconds / 1_000_000,
-      durationMicroseconds: presentation.video.duration_microseconds,
-    };
-  }, [presentation]);
+  }, [startAt, presentationBounds, onStartApplied]);
 
   const stopAtPresentationBoundary = useCallback(
     (video: HTMLVideoElement) => {
@@ -276,12 +277,14 @@ export function PresentationPlayer({
     [presentationBounds],
   );
 
-  const restartWhenParkedAtBoundary = useCallback(
+  const seekToStartForPlayback = useCallback(
     (video: HTMLVideoElement) => {
       if (!presentationBounds) return false;
       const endSeconds = getEffectiveEndSeconds(presentationBounds.end, video.duration);
-      if (video.currentTime < endSeconds - BOUNDARY_EPSILON_SECONDS) return false;
-      if (video.currentTime <= presentationBounds.start) return false;
+      const beforeStart = video.currentTime < presentationBounds.start;
+      const atReplayBoundary =
+        video.currentTime > presentationBounds.start && video.currentTime >= endSeconds - REPLAY_END_TOLERANCE_SECONDS;
+      if (!beforeStart && !atReplayBoundary) return false;
       video.currentTime = presentationBounds.start;
       return true;
     },
@@ -410,11 +413,10 @@ export function PresentationPlayer({
         }}
         onRateChange={(event) => synchronizeNarrationControls(event.currentTarget)}
         onPlay={(event) => {
-          if (restartWhenParkedAtBoundary(event.currentTarget)) return;
+          if (seekToStartForPlayback(event.currentTarget)) return;
           if (!stopAtPresentationBoundary(event.currentTarget)) synchronizeNarration(true);
         }}
         onPlaying={(event) => {
-          // 缓冲恢复也会触发 playing，那不是用户点播放：只判边界，不重播。
           if (!stopAtPresentationBoundary(event.currentTarget)) synchronizeNarration(true);
         }}
         onPause={() => audioRef.current?.pause()}
