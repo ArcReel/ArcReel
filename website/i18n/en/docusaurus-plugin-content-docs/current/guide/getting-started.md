@@ -179,6 +179,8 @@ Generate a clip for one storyboard or video unit first. Storyboard to Video uses
 
 Links to storyboards or video units in Agent replies can be opened in a new tab or pasted into the address bar. When the episode page loads, it selects the linked unit and scrolls it into view. If the link includes a timestamp, the preview seeks to that point.
 
+Expanded storyboard and video unit lists display each item's stable ID (such as `E1S01` or `E1U1`), which stays unchanged when you reorder items. Use the list search box to filter by stable ID, current list position, or body text, and reference the ID directly when asking the Agent to operate on a specific item.
+
 ### 5.6 Narration and TTS {#narration-and-tts}
 
 In a Narration project, select TTS narration in Project Settings and choose the model, voice, and speed. Preview or generate a short sample to check pronunciation before generating the rest. Choose Post-production voiceover if you plan to add narration after export. See the [voice-over FAQ](./faq.md#voice-over-support).

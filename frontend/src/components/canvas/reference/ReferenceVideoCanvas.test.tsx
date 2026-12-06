@@ -2292,7 +2292,7 @@ describe("ReferenceVideoCanvas", () => {
       vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [staleUnit()], unit_capabilities: {} });
       render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} />);
 
-      await screen.findAllByRole("img", { name: "视频单元 1" });
+      await screen.findByTestId("unit-row-E1U1");
       expect(screen.queryByRole("button", { name: /Got it|知道了/ })).not.toBeInTheDocument();
     });
   });
