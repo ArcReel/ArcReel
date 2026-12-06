@@ -130,13 +130,21 @@ export function AgentComposer({
   const sessionConfig = useAssistantStore((s) => s.sessionConfig);
   const contextUsage = useAssistantStore((s) => s.contextUsage);
   const switchingConfig = useAssistantStore((s) => s.switchingConfig);
-  const credentialMissing = Boolean(sessionConfig?.credential_missing);
+  const connectionMissing = Boolean(sessionConfig?.connection_missing);
+  const accountChanged = Boolean(sessionConfig?.account_changed);
   const switchBlocked = disabled || running || hasQueuedMessages;
   const switchDisabled = switchBlocked || switchingConfig;
   const attachDisabled = disabled || isReading || images.length >= MAX_ATTACHED_IMAGES;
   const hasContent = text.trim().length > 0 || images.length > 0;
   const tooManyImages = images.length > MAX_ATTACHED_IMAGES;
-  const canSend = !disabled && !switchingConfig && !credentialMissing && !isReading && hasContent && !tooManyImages;
+  const canSend =
+    !disabled &&
+    !switchingConfig &&
+    !connectionMissing &&
+    !accountChanged &&
+    !isReading &&
+    hasContent &&
+    !tooManyImages;
   const previewImage = previewIndex === null ? undefined : images[previewIndex];
 
   const send = useCallback(() => {
@@ -273,19 +281,24 @@ export function AgentComposer({
         editDisabled={sending}
       />
       <div hidden={hidden}>
-        {credentialMissing && (
-          <div className="mb-2" data-testid="agent-credential-missing-banner">
+        {connectionMissing && (
+          <div className="mb-2" data-testid="agent-connection-missing-banner">
             <InlineWarning
-              message={t("agent_credential_missing_banner")}
+              message={t("agent_connection_missing_banner")}
               action={
                 switchDisabled
                   ? undefined
                   : {
-                      label: t("agent_credential_missing_action"),
+                      label: t("agent_connection_missing_action"),
                       onClick: () => setPickerOpen(true),
                     }
               }
             />
+          </div>
+        )}
+        {accountChanged && !connectionMissing && (
+          <div className="mb-2" data-testid="agent-account-changed-banner">
+            <InlineWarning message={t("agent_account_changed_banner")} />
           </div>
         )}
         {(attachError || tooManyImages) && (

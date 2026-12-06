@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
-import type { PresetProvider } from "@/types/agent-credential";
+import type { PresetProvider } from "@/types/agent-connection";
 
 import { AddCredentialModal } from "./AddCredentialModal";
 
@@ -108,7 +108,7 @@ describe("AddCredentialModal", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
-    fireEvent.change(screen.getByLabelText("密钥"), {
+    fireEvent.change(screen.getByLabelText(/密钥/), {
       target: { value: "sk-test" },
     });
     fireEvent.click(screen.getByRole("button", { name: /add|添加|confirm/i }));
@@ -133,7 +133,7 @@ describe("AddCredentialModal", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
-    fireEvent.change(screen.getByLabelText("密钥"), {
+    fireEvent.change(screen.getByLabelText(/密钥/), {
       target: { value: "sk-test" },
     });
     fireEvent.click(screen.getByRole("button", { name: /获取模型列表|discover/i }));
@@ -154,7 +154,7 @@ describe("AddCredentialModal", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
-    fireEvent.change(screen.getByLabelText("密钥"), {
+    fireEvent.change(screen.getByLabelText(/密钥/), {
       target: { value: "sk-test" },
     });
     fireEvent.change(screen.getByLabelText(/base[_ ]url|代理地址/i), {
@@ -178,7 +178,7 @@ describe("AddCredentialModal", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
-    fireEvent.change(screen.getByLabelText("密钥"), {
+    fireEvent.change(screen.getByLabelText(/密钥/), {
       target: { value: "sk-test" },
     });
     fireEvent.change(screen.getByLabelText(/base[_ ]url|代理地址/i), {
@@ -237,7 +237,7 @@ describe("AddCredentialModal", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
     fireEvent.change(
-      screen.getByLabelText("密钥"),
+      screen.getByLabelText(/密钥/),
       { target: { value: "sk-test" } },
     );
     fireEvent.click(screen.getByRole("button", { name: /add|添加|confirm/i }));
@@ -449,7 +449,7 @@ describe("AddCredentialModal", () => {
     };
 
     const apiKeyInput = () =>
-      screen.getByLabelText("密钥") as HTMLInputElement;
+      screen.getByLabelText(/密钥/) as HTMLInputElement;
 
     it("prefills base_url and leaves the key to the server", async () => {
       await renderAndImport();
@@ -577,7 +577,7 @@ describe("AddCredentialModal", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
       fireEvent.change(
-        screen.getByLabelText("密钥"),
+        screen.getByLabelText(/密钥/),
         { target: { value: "sk-test" } },
       );
       fireEvent.click(screen.getByTestId("test-connection"));
@@ -601,7 +601,7 @@ describe("AddCredentialModal", () => {
       const props = { presets, customSentinelId: "__custom__", onSubmit: vi.fn(), onClose: vi.fn() };
       const { rerender } = render(<AddCredentialModal open {...props} initial={{}} />);
       fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
-      fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-test" } });
+      fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "sk-test" } });
       fireEvent.click(screen.getByTestId("test-connection"));
       await screen.findByText(/test[_ ]ok|连通正常|Kết nối/i);
 
@@ -650,7 +650,7 @@ describe("AddCredentialModal", () => {
       );
       fillBaseUrl("https://relay.example.com/anthropic?api_key=sk-x");
       fireEvent.change(
-        screen.getByLabelText("密钥"),
+        screen.getByLabelText(/密钥/),
         { target: { value: "sk-test" } },
       );
 
@@ -762,7 +762,7 @@ describe("AddCredentialModal 模型下拉回退", () => {
       />,
     );
 
-    expect(screen.getByLabelText("密钥")).toHaveClass("font-mono");
+    expect(screen.getByLabelText(/密钥/)).toHaveClass("font-mono");
     expect(document.getElementById("cred-model")).toHaveClass("font-mono");
     expect(screen.getByLabelText(/代理地址/).closest(".font-mono")).toBeNull();
   });

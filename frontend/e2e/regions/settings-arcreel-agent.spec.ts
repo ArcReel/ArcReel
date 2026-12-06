@@ -16,16 +16,26 @@ function tierStatus(
 }
 
 const MANY_AGENT_PROVIDERS: ApiOverrides = {
-  "GET /api/v1/agent/credentials": {
+  "GET /api/v1/agent/connections": {
     status: 200,
     body: {
-      credentials: Array.from({ length: 8 }, (_, i) => ({
+      connections: Array.from({ length: 8 }, (_, i) => ({
         id: i + 1,
+        auth_mode: "api_key",
+        billing_mode: "metered",
+        protocol: "anthropic",
+        engine_kind: "claude_code",
+        engine_override: false,
         preset_id: "__custom__",
         display_name: `自建 Anthropic 兼容网关 ${i + 1} · 华东二区备用线路（按量计费，仅限内部项目使用）`,
         icon_key: null,
         base_url: `https://anthropic-gateway-${i + 1}.internal.example.com/v1/proxy/claude-compatible/messages-endpoint`,
         api_key_masked: "sk-ant-****…a1b2",
+        account_ref: null,
+        account_label: null,
+        plan_tier: null,
+        cli_path: null,
+        state_dir: null,
         model: "claude-sonnet-4-5-20250929-extended-context-preview",
         haiku_model: "claude-haiku-4-5-20251001",
         sonnet_model: "claude-sonnet-4-5-20250929",
@@ -47,7 +57,7 @@ const MANY_AGENT_PROVIDERS: ApiOverrides = {
 };
 
 async function sectionReady(page: Page) {
-  await page.getByRole("heading", { name: "Agent 供应商" }).waitFor();
+  await page.getByRole("heading", { name: /智能体接入|Agent 供应商/ }).waitFor();
 }
 
 defineRegionScenarios("全局设置 · ArcReel Agent", [

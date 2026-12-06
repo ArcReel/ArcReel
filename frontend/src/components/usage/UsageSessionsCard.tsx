@@ -185,7 +185,18 @@ export function UsageSessionsCard({
                         {formatTokenAmount(session.input_tokens + session.output_tokens, i18n.language, t)}
                       </td>
                       <td className="num px-2 py-2 text-right text-xs whitespace-nowrap">
-                        {costText(session.cost)}
+                        {Object.keys(session.cost).length > 0 ? (
+                          costText(session.cost)
+                        ) : (session.subscription_calls ?? 0) > 0 ? (
+                          <span className="text-muted-foreground">
+                            {t("usage_subscription_badge")}
+                            {session.api_equivalent_cost && Object.keys(session.api_equivalent_cost).length > 0
+                              ? ` (${costText(session.api_equivalent_cost)})`
+                              : ""}
+                          </span>
+                        ) : (
+                          DASH
+                        )}
                         {session.unpriced_calls > 0 && (
                           <span className="block text-muted-foreground">{t("usage_session_partly_unpriced")}</span>
                         )}

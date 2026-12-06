@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import type { TestConnectionResponse } from "@/types/agent-credential";
+import type { TestConnectionResponse } from "@/types/agent-connection";
 
 interface Props {
   result: TestConnectionResponse;

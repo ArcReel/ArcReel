@@ -1,17 +1,27 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AgentCredential } from "@/types/agent-credential";
+import type { AgentConnection } from "@/types/agent-connection";
 
 import { CredentialList } from "./CredentialList";
 
-const mockCred = (overrides: Partial<AgentCredential> = {}): AgentCredential => ({
+const mockCred = (overrides: Partial<AgentConnection> = {}): AgentConnection => ({
   id: 1,
+  auth_mode: "api_key",
+  billing_mode: "metered",
+  protocol: "anthropic",
+  engine_kind: "claude_code",
+  engine_override: false,
   preset_id: "deepseek",
   display_name: "DeepSeek",
   icon_key: "DeepSeek",
   base_url: "https://api.deepseek.com/anthropic",
   api_key_masked: "sk-x…abcd",
+  account_ref: null,
+  account_label: null,
+  plan_tier: null,
+  cli_path: null,
+  state_dir: null,
   model: "deepseek-chat",
   haiku_model: null,
   sonnet_model: null,
@@ -57,7 +67,7 @@ describe("CredentialList", () => {
     );
     const deleteBtn = screen.getByRole("button", { name: /delete|remove|删除|Xoá/i });
     expect(deleteBtn).toHaveAttribute("aria-disabled", "true");
-    expect(deleteBtn).toHaveAccessibleDescription(/生效中的 Agent 供应商不能删除/);
+    expect(deleteBtn).toHaveAccessibleDescription(/生效中的 ?(?:Agent 供应商|智能体接入)不能删除/);
     deleteBtn.focus();
     expect(deleteBtn).toHaveFocus();
     fireEvent.click(deleteBtn);
@@ -76,7 +86,7 @@ describe("CredentialList", () => {
         onUnbindTier={vi.fn()}
       />,
     );
-    expect(screen.getByText(/还没有 Agent 供应商/)).toBeInTheDocument();
+    expect(screen.getByText(/还没有 ?(?:Agent 供应商|智能体接入)/)).toBeInTheDocument();
   });
 
   it("calls onTest with credential id when test clicked", () => {

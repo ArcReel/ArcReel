@@ -11,10 +11,10 @@ import { useConfigStatusStore } from "@/stores/config-status-store";
 import { AgentConfigTab } from "@/components/pages/AgentConfigTab";
 import type { GetSystemConfigResponse } from "@/types";
 import type {
-  AgentCredential,
-  AgentCredentialTierStatus,
+  AgentConnection,
+  AgentConnectionTierStatus,
   PresetProvider,
-} from "@/types/agent-credential";
+} from "@/types/agent-connection";
 
 
 function makeConfigResponse(): GetSystemConfigResponse {
@@ -62,14 +62,24 @@ function makePreset(overrides?: Partial<PresetProvider>): PresetProvider {
   };
 }
 
-function makeCredential(overrides?: Partial<AgentCredential>): AgentCredential {
+function makeCredential(overrides?: Partial<AgentConnection>): AgentConnection {
   return {
     id: 1,
+    auth_mode: "api_key",
+    billing_mode: "metered",
+    protocol: "anthropic",
+    engine_kind: "claude_code",
+    engine_override: false,
     preset_id: "anthropic",
     display_name: "Anthropic 主号",
     icon_key: "anthropic",
     base_url: "https://api.anthropic.com",
     api_key_masked: "sk-ant-***",
+    account_ref: null,
+    account_label: null,
+    plan_tier: null,
+    cli_path: null,
+    state_dir: null,
     model: "claude-sonnet-4",
     haiku_model: null,
     sonnet_model: null,
@@ -83,10 +93,10 @@ function makeCredential(overrides?: Partial<AgentCredential>): AgentCredential {
   };
 }
 
-function setupBaseMocks(opts?: { credentials?: AgentCredential[] }) {
+function setupBaseMocks(opts?: { credentials?: AgentConnection[] }) {
   vi.spyOn(API, "getSystemConfig").mockResolvedValue(makeConfigResponse());
-  vi.spyOn(API, "listAgentCredentials").mockResolvedValue({
-    credentials: opts?.credentials ?? [],
+  vi.spyOn(API, "listAgentConnections").mockResolvedValue({
+    connections: opts?.credentials ?? [],
   });
   vi.spyOn(API, "listAgentPresetProviders").mockResolvedValue({
     providers: [makePreset()],
@@ -127,7 +137,7 @@ describe("AgentConfigTab", () => {
   });
 
   it("每个 Agent 供应商列出密钥、倍率，以及各档位实际调用的模型与定价状态", async () => {
-    const tier = (overrides: Partial<AgentCredentialTierStatus> & Pick<AgentCredentialTierStatus, "tier">) => ({
+    const tier = (overrides: Partial<AgentConnectionTierStatus> & Pick<AgentConnectionTierStatus, "tier">) => ({
       model_name: "claude-sonnet-4",
       entry_display_name: "Claude Sonnet 4",
       manually_bound: false,
@@ -168,7 +178,7 @@ describe("AgentConfigTab", () => {
   });
 
   describe("档位手动选择模型", () => {
-    const tierRow = (tier: AgentCredentialTierStatus["tier"], overrides: Partial<AgentCredentialTierStatus> = {}) => ({
+    const tierRow = (tier: AgentConnectionTierStatus["tier"], overrides: Partial<AgentConnectionTierStatus> = {}) => ({
       tier,
       model_name: "gw-llm",
       entry_display_name: null,
@@ -177,7 +187,7 @@ describe("AgentConfigTab", () => {
       priced: false,
       ...overrides,
     });
-    const credentialWith = (haiku: Partial<AgentCredentialTierStatus>) =>
+    const credentialWith = (haiku: Partial<AgentConnectionTierStatus>) =>
       makeCredential({ tiers: [tierRow("model", { priced: true, entry_display_name: "GW" }), tierRow("haiku", haiku)] });
 
     it("未定价的档位选择模型后变为已定价，提交的是所选条目", async () => {
@@ -187,7 +197,7 @@ describe("AgentConfigTab", () => {
           { maker: "anthropic", name: "claude-haiku-4-5", media_type: "text", display_name: "Claude Haiku 4.5", discontinued: false },
         ],
       });
-      const bind = vi.spyOn(API, "bindAgentCredentialTier").mockResolvedValue(
+      const bind = vi.spyOn(API, "bindAgentConnectionTier").mockResolvedValue(
         credentialWith({ entry_display_name: "Claude Haiku 4.5", manually_bound: true, priced: true }),
       );
       renderSection();
@@ -213,7 +223,7 @@ describe("AgentConfigTab", () => {
       setupBaseMocks({
         credentials: [credentialWith({ entry_display_name: "Claude Haiku 4.5", manually_bound: true, priced: true })],
       });
-      const unbind = vi.spyOn(API, "unbindAgentCredentialTier").mockResolvedValue(credentialWith({}));
+      const unbind = vi.spyOn(API, "unbindAgentConnectionTier").mockResolvedValue(credentialWith({}));
       renderSection();
       const user = userEvent.setup();
 
@@ -231,7 +241,7 @@ describe("AgentConfigTab", () => {
       setupBaseMocks({
         credentials: [credentialWith({ entry_display_name: "Claude Haiku 4.5", binding_stale: true, priced: true })],
       });
-      const unbind = vi.spyOn(API, "unbindAgentCredentialTier").mockResolvedValue(
+      const unbind = vi.spyOn(API, "unbindAgentConnectionTier").mockResolvedValue(
         credentialWith({ entry_display_name: "Claude Haiku 4.5", priced: true }),
       );
       renderSection();
@@ -251,8 +261,8 @@ describe("AgentConfigTab", () => {
       const first = { ...credentialWith(bound), id: 1, display_name: "网关 A" };
       const second = { ...credentialWith(bound), id: 2, display_name: "网关 B", is_active: false };
       setupBaseMocks({ credentials: [first, second] });
-      const pending = new Map<number, (cred: AgentCredential) => void>();
-      vi.spyOn(API, "unbindAgentCredentialTier").mockImplementation(
+      const pending = new Map<number, (cred: AgentConnection) => void>();
+      vi.spyOn(API, "unbindAgentConnectionTier").mockImplementation(
         (id) => new Promise((resolve) => pending.set(id, resolve)),
       );
       renderSection();
@@ -277,7 +287,7 @@ describe("AgentConfigTab", () => {
 
   it("编辑 Agent 供应商时修改倍率，保存时一并提交", async () => {
     setupBaseMocks({ credentials: [makeCredential({ multiplier: 1 })] });
-    const update = vi.spyOn(API, "updateAgentCredential").mockResolvedValue(makeCredential({ multiplier: 0 }));
+    const update = vi.spyOn(API, "updateAgentConnection").mockResolvedValue(makeCredential({ multiplier: 0 }));
     renderSection();
     const user = userEvent.setup();
 
@@ -295,8 +305,8 @@ describe("AgentConfigTab", () => {
   it("删除 Agent 供应商先经确认，确认后从列表移除", async () => {
     const backup = makeCredential({ id: 2, display_name: "备用网关", is_active: false });
     setupBaseMocks({ credentials: [makeCredential(), backup] });
-    vi.spyOn(API, "deleteAgentCredential").mockImplementation(async () => {
-      vi.mocked(API.listAgentCredentials).mockResolvedValue({ credentials: [makeCredential()] });
+    vi.spyOn(API, "deleteAgentConnection").mockImplementation(async () => {
+      vi.mocked(API.listAgentConnections).mockResolvedValue({ connections: [makeCredential()] });
     });
     renderSection();
     const user = userEvent.setup();
@@ -307,7 +317,7 @@ describe("AgentConfigTab", () => {
     expect(dialog).toHaveTextContent("备用网关");
     await user.click(within(dialog).getByRole("button", { name: "删除供应商" }));
 
-    expect(API.deleteAgentCredential).toHaveBeenCalledWith(2);
+    expect(API.deleteAgentConnection).toHaveBeenCalledWith(2);
     await waitFor(() => expect(screen.queryByRole("listitem", { name: "备用网关" })).not.toBeInTheDocument());
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });

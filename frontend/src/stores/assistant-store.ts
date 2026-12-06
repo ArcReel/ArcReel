@@ -6,6 +6,7 @@ import type {
   DraftDeltaPayload,
   DraftState,
   FailureObservation,
+  PendingApproval,
   PendingQuestion,
   QueuedMessage,
   SessionMeta,
@@ -61,6 +62,8 @@ interface AssistantState {
 
   pendingQuestion: PendingQuestion | null;
   answeringQuestion: boolean;
+  pendingApproval: PendingApproval | null;
+  respondingApproval: boolean;
 
   skills: SkillInfo[];
   skillsLoading: boolean;
@@ -104,6 +107,8 @@ interface AssistantState {
   updateSessionMeta: (session: SessionMeta) => void;
   setPendingQuestion: (question: PendingQuestion | null) => void;
   setAnsweringQuestion: (answering: boolean) => void;
+  setPendingApproval: (approval: PendingApproval | null) => void;
+  setRespondingApproval: (responding: boolean) => void;
   setSkills: (skills: SkillInfo[]) => void;
   setSkillsLoading: (loading: boolean) => void;
   setEditingTurnUuid: (uuid: string | null) => void;
@@ -170,6 +175,8 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     switchingConfig: false,
     pendingQuestion: null,
     answeringQuestion: false,
+    pendingApproval: null,
+    respondingApproval: false,
     skills: [],
     skillsLoading: false,
     editingTurnUuid: null,
@@ -309,6 +316,8 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       })),
     setPendingQuestion: (question) => set({ pendingQuestion: question }),
     setAnsweringQuestion: (answering) => set({ answeringQuestion: answering }),
+    setPendingApproval: (approval) => set({ pendingApproval: approval }),
+    setRespondingApproval: (responding) => set({ respondingApproval: responding }),
     setSkills: (skills) => set({ skills }),
     setSkillsLoading: (loading) => set({ skillsLoading: loading }),
     setEditingTurnUuid: (uuid) => set({ editingTurnUuid: uuid }),

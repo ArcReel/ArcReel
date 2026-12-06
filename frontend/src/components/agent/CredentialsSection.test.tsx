@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
-import type { PresetProvider } from "@/types/agent-credential";
+import type { PresetProvider } from "@/types/agent-connection";
 
 import { CredentialsSection } from "./CredentialsSection";
 
@@ -22,7 +22,7 @@ const preset: PresetProvider = {
 };
 
 beforeEach(() => {
-  vi.spyOn(API, "listAgentCredentials").mockResolvedValue({ credentials: [] });
+  vi.spyOn(API, "listAgentConnections").mockResolvedValue({ connections: [] });
   vi.spyOn(API, "listAgentPresetProviders").mockResolvedValue({
     providers: [preset],
     custom_sentinel_id: "__custom__",
@@ -40,18 +40,18 @@ describe("CredentialsSection", () => {
       messages_url: "https://api.deepseek.com/anthropic/v1/messages",
     });
     render(<CredentialsSection />);
-    fireEvent.click(await screen.findByRole("button", { name: "添加供应商" }));
+    fireEvent.click(await screen.findByRole("button", { name: /添加供应商|添加接入/ }));
     fireEvent.click(await screen.findByRole("button", { name: /DeepSeek/i }));
-    fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-test" } });
+    fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "sk-test" } });
     fireEvent.click(screen.getByTestId("test-connection"));
     await screen.findByText(/连通正常/);
 
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole("button", { name: "添加供应商" }));
+    fireEvent.click(screen.getByRole("button", { name: /添加供应商|添加接入/ }));
     await screen.findByRole("dialog");
     expect(screen.queryByText(/连通正常/)).not.toBeInTheDocument();
-    expect(screen.getByLabelText("密钥")).toHaveValue("");
+    expect(screen.getByLabelText(/密钥/)).toHaveValue("");
   });
 });

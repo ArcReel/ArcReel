@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { History, PanelRightClose, Plus } from "lucide-react";
+import { Archive, History, PanelRightClose, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { TruncatedText } from "@/components/shared/TruncatedText";
@@ -8,8 +8,9 @@ import type { AttachedImage } from "@/hooks/useImageAttachments";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import type { ImagePayload } from "@/types";
+import type { ApprovalDecision, ImagePayload } from "@/types";
 import { voidCall } from "@/utils/async";
+import { AgentApprovalCard } from "./AgentApprovalCard";
 import { AgentComposer, type AgentComposerHandle } from "./AgentComposer";
 import { AgentQuestionnaire } from "./AgentQuestionnaire";
 import { SessionHistory } from "./SessionHistory";
@@ -27,8 +28,11 @@ export function AgentCopilot() {
   const isDraftSession = useAssistantStore((s) => s.isDraftSession);
   const sending = useAssistantStore((s) => s.sending);
   const sessionStatus = useAssistantStore((s) => s.sessionStatus);
+  const sessionConfig = useAssistantStore((s) => s.sessionConfig);
   const pendingQuestion = useAssistantStore((s) => s.pendingQuestion);
   const answeringQuestion = useAssistantStore((s) => s.answeringQuestion);
+  const pendingApproval = useAssistantStore((s) => s.pendingApproval);
+  const respondingApproval = useAssistantStore((s) => s.respondingApproval);
   const error = useAssistantStore((s) => s.error);
   const startupFailureOrigin = useAssistantStore((s) => s.startupFailureOrigin);
 
@@ -38,6 +42,7 @@ export function AgentCopilot() {
     sendMessage,
     rewriteMessage,
     answerQuestion,
+    respondApproval,
     interrupt,
     createNewSession,
     switchSession,
@@ -53,7 +58,16 @@ export function AgentCopilot() {
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const isRunning = sessionStatus === "running";
-  const inputDisabled = Boolean(pendingQuestion) || answeringQuestion || sending;
+  const isArchivedReadonly = Boolean(sessionConfig?.archived_readonly);
+  const supportsRewrite =
+    !isArchivedReadonly && sessionConfig?.capabilities?.supports_native_fork !== false;
+  const inputDisabled =
+    isArchivedReadonly ||
+    Boolean(pendingQuestion) ||
+    answeringQuestion ||
+    Boolean(pendingApproval) ||
+    respondingApproval ||
+    sending;
   const title =
     isDraftSession || !currentSessionId
       ? t("dashboard:new_session")
@@ -97,6 +111,15 @@ export function AgentCopilot() {
       voidCall(answerQuestion(questionId, answers));
     },
     [answerQuestion],
+  );
+
+  const handleRespondApproval = useCallback(
+    (approvalId: string, decision: ApprovalDecision, feedback?: string | null) => {
+      setHistoryOpen(false);
+      flowRef.current?.scrollToEnd();
+      voidCall(respondApproval(approvalId, decision, feedback));
+    },
+    [respondApproval],
   );
 
   const handlePickSession = useCallback(
@@ -149,14 +172,14 @@ export function AgentCopilot() {
         <MessageFlow
           key={currentSessionId ?? "draft"}
           ref={flowRef}
-          onSubmitEdit={handleSubmitEdit}
+          onSubmitEdit={supportsRewrite ? handleSubmitEdit : undefined}
           onRetryStartup={startupFailureOrigin === "rewrite" ? undefined : () => composerRef.current?.send()}
         />
       )}
 
       <TodoProgress turns={turns} draftTurn={draftTurn} />
 
-      {!pendingQuestion && error && (
+      {!pendingQuestion && !pendingApproval && error && (
         <AssistantErrorBanner message={error} />
       )}
 
@@ -169,20 +192,45 @@ export function AgentCopilot() {
         />
       )}
 
-      <AgentComposer
-        ref={composerRef}
-        hidden={Boolean(pendingQuestion)}
-        disabled={inputDisabled}
-        running={isRunning}
-        sending={sending}
-        placeholder={isRunning ? t("dashboard:generating_queue_hint") : t("dashboard:input_placeholder")}
-        onSend={handleSend}
-        onInterrupt={() => voidCall(interrupt())}
-        onWithdrawQueued={withdrawQueuedMessage}
-        onResendQueued={handleResendQueued}
-        onSendQueuedNow={handleSendQueuedNow}
-        onSwitchConfig={updateSessionConfig}
-      />
+      {pendingApproval && !pendingQuestion && (
+        <AgentApprovalCard
+          pendingApproval={pendingApproval}
+          responding={respondingApproval}
+          error={error}
+          onRespond={handleRespondApproval}
+        />
+      )}
+
+      {isArchivedReadonly ? (
+        <div
+          role="status"
+          data-testid="agent-archived-readonly-banner"
+          className="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Archive className="size-4 shrink-0" aria-hidden />
+            <span>{t("dashboard:agent_archived_readonly_banner")}</span>
+          </span>
+          <Button type="button" size="xs" variant="outline" onClick={handleNewSession}>
+            {t("dashboard:new_session_action")}
+          </Button>
+        </div>
+      ) : (
+        <AgentComposer
+          ref={composerRef}
+          hidden={Boolean(pendingQuestion || pendingApproval)}
+          disabled={inputDisabled}
+          running={isRunning}
+          sending={sending}
+          placeholder={isRunning ? t("dashboard:generating_queue_hint") : t("dashboard:input_placeholder")}
+          onSend={handleSend}
+          onInterrupt={() => voidCall(interrupt())}
+          onWithdrawQueued={withdrawQueuedMessage}
+          onResendQueued={handleResendQueued}
+          onSendQueuedNow={handleSendQueuedNow}
+          onSwitchConfig={updateSessionConfig}
+        />
+      )}
     </div>
   );
 }

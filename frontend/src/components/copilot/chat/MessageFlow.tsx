@@ -26,7 +26,7 @@ export interface MessageFlowHandle {
 
 interface MessageFlowProps {
   ref?: Ref<MessageFlowHandle>;
-  onSubmitEdit: (turnUuid: string, text: string, images: ImagePayload[]) => void;
+  onSubmitEdit?: (turnUuid: string, text: string, images: ImagePayload[]) => void;
   onRetryStartup?: () => void;
 }
 
@@ -85,12 +85,15 @@ function MessageFlowBody({ ref, onSubmitEdit, onRetryStartup }: MessageFlowProps
                   turn={turn}
                   streaming={streaming}
                   announce={turn.uuid !== undefined && arrived.has(turn.uuid)}
-                  editable={canEditUserTurn(turn, { sessionStatus, hasPendingQuestion, isSending: sending, hasQueuedMessages })}
+                  editable={
+                    Boolean(onSubmitEdit) &&
+                    canEditUserTurn(turn, { sessionStatus, hasPendingQuestion, isSending: sending, hasQueuedMessages })
+                  }
                   editing={Boolean(turn.uuid) && turn.uuid === editingTurnUuid}
                   submitting={sending}
                   onStartEdit={setEditingTurnUuid}
                   onCancelEdit={() => setEditingTurnUuid(null)}
-                  onSubmitEdit={onSubmitEdit}
+                  onSubmitEdit={onSubmitEdit ?? (() => {})}
                 />
               </MessageScrollerItem>
             ))}
