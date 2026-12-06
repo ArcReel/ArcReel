@@ -46,6 +46,7 @@ runs:
             - 'lib/catalog/lifecycle.py'
             - 'lib/catalog/query.py'
             - 'frontend/pnpm-lock.yaml'
+            - 'frontend/pnpm-workspace.yaml'
             - 'pyproject.toml'
             - 'uv.lock'
             - 'frontend/e2e/record-fixtures.ts'

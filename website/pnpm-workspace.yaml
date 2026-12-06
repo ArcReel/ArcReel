@@ -1,0 +1,6 @@
+allowBuilds:
+  core-js: false
+
+overrides:
+  qs: "^6.16.0"
+  serialize-javascript: "^7.0.5"
