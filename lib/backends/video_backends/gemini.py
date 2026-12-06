@@ -38,12 +38,14 @@ from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.gemini_shared import (
     GEMINI_DEFAULT_VIDEO_MODEL,
     GEMINI_TRANSPORT_ERRORS,
+    OFFICIAL_GOOGLE_AISTUDIO_BASE_URL,
     RateLimiter,
     create_gemini_client,
     gemini_http_options,
     get_shared_rate_limiter,
     load_vertex_credentials,
     resolve_gemini_api_key,
+    resolve_google_vertex_base_url,
 )
 from lib.backends.providers import PROVIDER_GEMINI
 from lib.backends.transport_layer import TransportLayer
@@ -61,7 +63,6 @@ logger = logging.getLogger(__name__)
 
 _DOWNLOAD_IO_TIMEOUT_SECONDS = 120.0
 _DOWNLOAD_CHUNK_BYTES = 1024 * 1024
-_AISTUDIO_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/"
 
 
 class GeminiVideoBackend(
@@ -101,7 +102,7 @@ class GeminiVideoBackend(
 
         if self._backend_type == "vertex":
             self._project_id, self._credentials = load_vertex_credentials(credentials_path)
-            self._http_options = gemini_http_options(None, None)
+            self._http_options = gemini_http_options(resolve_google_vertex_base_url("global"), transport_layer)
             self._client = create_gemini_client(
                 backend_type="vertex",
                 project_id=self._project_id,
@@ -111,7 +112,10 @@ class GeminiVideoBackend(
         else:
             self._api_key = resolve_gemini_api_key(api_key)
             self._base_url = normalize_base_url(base_url)
-            self._http_options = gemini_http_options(self._base_url, transport_layer)
+            self._http_options = gemini_http_options(
+                self._base_url or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL,
+                transport_layer,
+            )
             self._client = create_gemini_client(
                 backend_type="aistudio",
                 api_key=self._api_key,
@@ -180,7 +184,7 @@ class GeminiVideoBackend(
         """AI Studio 请求实际发往的域名（未配置即 SDK 缺省域名）；Vertex 域名不随用户配置变化，为 None。"""
         if self._backend_type == "vertex":
             return None
-        return self._base_url or _AISTUDIO_DEFAULT_BASE_URL
+        return self._base_url or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         """生成视频。任务创建和轮询阶段分离重试，避免瞬态错误导致重建任务。"""

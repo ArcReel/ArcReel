@@ -443,3 +443,48 @@ async def test_rejected_thinking_config_with_schema_does_not_fall_back(backend):
         with pytest.raises(ClientError):
             await backend.generate(TextGenerationRequest(prompt="hi", response_schema=Answer, reasoning_effort="high"))
     assert route.call_count == 1
+
+
+async def test_production_google_clients_ignore_host_env_hijack(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """宿主机设置 GOOGLE_GENAI_USE_VERTEXAI / GOOGLE_GEMINI_BASE_URL / GOOGLE_VERTEX_BASE_URL 时不被劫持。"""
+    from lib.backends.gemini_shared import create_gemini_client
+
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "true")
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "https://hijacked-gemini.example.invalid/")
+    monkeypatch.setenv("GOOGLE_VERTEX_BASE_URL", "https://hijacked-vertex.example.invalid/")
+
+    creds_path = tmp_path / "vertex.json"
+    creds_path.write_text('{"project_id": "env-test-project"}', encoding="utf-8")
+
+    with capture_http() as router:
+        aistudio_route = router.post(
+            url__startswith="https://generativelanguage.googleapis.com/",
+            path__regex=":streamGenerateContent$",
+        ).mock(return_value=_sse(_frame("ok-ai", "STOP")))
+        vertex_route = router.post(
+            url__startswith="https://aiplatform.googleapis.com/",
+            path__regex=":streamGenerateContent$",
+        ).mock(return_value=_sse(_frame("ok-vx", "STOP")))
+        regional_route = router.get(
+            url__startswith="https://us-central1-aiplatform.googleapis.com/",
+        ).mock(return_value=httpx.Response(200, json={"models": []}))
+
+        ai_backend = GeminiTextBackend(api_key="test-key")
+        ai_res = await ai_backend.generate(TextGenerationRequest(prompt="hi"))
+        assert ai_res.text == "ok-ai"
+        assert aistudio_route.call_count == 1
+
+        with captured_vertex_credentials() as load:
+            load.return_value = Credentials(token="vertex-token")
+            vx_backend = GeminiTextBackend(backend="vertex", credentials_path=str(creds_path))
+            vx_res = await vx_backend.generate(TextGenerationRequest(prompt="hi"))
+            assert vx_res.text == "ok-vx"
+            assert vertex_route.call_count == 1
+
+            with create_gemini_client(
+                backend_type="vertex",
+                credentials_path=str(creds_path),
+                location="us-central1",
+            ) as regional_client:
+                list(regional_client.models.list())
+            assert regional_route.call_count == 1

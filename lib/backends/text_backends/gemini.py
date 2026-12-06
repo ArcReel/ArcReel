@@ -6,8 +6,6 @@ import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from dataclasses import asdict
-from functools import partial
-from pathlib import Path
 from typing import cast
 
 import httpx
@@ -20,7 +18,7 @@ from arcreel_catalog_core import ReasoningEffort
 from lib.config.url_utils import normalize_base_url
 from lib.infra.async_thread import run_sync_transaction
 
-from ..gemini_shared import VERTEX_SCOPES
+from ..gemini_shared import create_gemini_client, load_vertex_credentials, resolve_gemini_api_key
 from ..providers import PROVIDER_GEMINI
 from ..transport_layer import TransportLayer, layer_async_client
 from .base import (
@@ -119,41 +117,15 @@ class GeminiTextBackend:
         self._backend = str(raw_backend).strip().lower() or "aistudio"
 
         self._transport_layer = transport_layer
-        self._base_url = None
+        self._base_url: str | None = None
+        self._api_key: str | None = None
+        self._project_id: str | None = None
+        self._credentials = None
         if self._backend == "vertex":
-            import json as json_module
-
-            from google.oauth2 import service_account
-
-            from lib.config.system_config import resolve_vertex_credentials_path
-
-            credentials_file = Path(credentials_path) if credentials_path else resolve_vertex_credentials_path()
-            if credentials_file is None:
-                raise ValueError("未找到 Vertex AI 凭证文件\n请将服务账号 JSON 文件放入 vertex_keys/ 目录")
-
-            with open(credentials_file, encoding="utf-8") as f:
-                creds_data = json_module.load(f)
-            project_id = creds_data.get("project_id")
-
-            if not project_id:
-                raise ValueError(f"凭证文件 {credentials_file} 中未找到 project_id")
-
-            credentials = service_account.Credentials.from_service_account_file(
-                str(credentials_file), scopes=VERTEX_SCOPES
-            )
-
-            self._make_client = partial(
-                genai.Client,
-                vertexai=True,
-                project=project_id,
-                location="global",
-                credentials=credentials,
-            )
+            self._project_id, self._credentials = load_vertex_credentials(credentials_path)
         else:
-            if not api_key:
-                raise ValueError("Gemini API Key 未提供（API Key is required for AI Studio mode）。")
+            self._api_key = resolve_gemini_api_key(api_key)
             self._base_url = normalize_base_url(base_url)
-            self._make_client = partial(genai.Client, api_key=api_key)
 
     @property
     def name(self) -> str:
@@ -237,14 +209,18 @@ class GeminiTextBackend:
 
             http = await run_sync_transaction(build_http)
             await stack.enter_async_context(http)
-            options = types.HttpOptions(
-                base_url=self._base_url or None,
-                httpx_async_client=http,
-                retry_options=types.HttpRetryOptions(attempts=1),
-            )
 
             def open_client() -> genai.Client:
-                return stack.enter_context(self._make_client(http_options=options))
+                return stack.enter_context(
+                    create_gemini_client(
+                        backend_type=self._backend,
+                        api_key=self._api_key,
+                        base_url=self._base_url,
+                        project_id=self._project_id,
+                        credentials=self._credentials,
+                        httpx_async_client=http,
+                    )
+                )
 
             client = await run_sync_transaction(open_client)
             yield await stack.enter_async_context(client.aio)

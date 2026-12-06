@@ -59,8 +59,9 @@ async def _fixed_timeout() -> int:
     return 600
 
 
-def _target():
-    return declarative_target(custom_endpoint_definition(), CREDENTIALS, PARAMETERS)
+def _target(model: str = PARAMETERS.model):
+    params = replace(PARAMETERS, model=model)
+    return declarative_target(custom_endpoint_definition(), CREDENTIALS, params)
 
 
 def _mock_successful_run(router) -> None:
@@ -678,13 +679,36 @@ class TestBuiltinUserAddedOverrides:
 
 
 class TestConcurrencyAndCancel:
-    async def test_a_second_run_for_the_same_user_is_refused(self, trial_runs: TrialRunManager):
+    async def test_a_second_run_for_the_same_target_is_refused(self, trial_runs: TrialRunManager):
         with capture_http() as router, bounded_poll_clock():
             _mock_successful_run(router)
-            first = await trial_runs.start(_target(), PARAMETERS)
-            with pytest.raises(TrialRunBusyError):
-                await trial_runs.start(_target(), PARAMETERS)
+            first = await trial_runs.start(_target("video-dup"), replace(PARAMETERS, model="video-dup"))
+            with pytest.raises(TrialRunBusyError) as exc_info:
+                await trial_runs.start(_target("video-dup"), replace(PARAMETERS, model="video-dup"))
+            assert exc_info.value.reason == "target_busy"
             await _await_terminal(trial_runs, first.id)
+
+    async def test_up_to_three_different_targets_run_concurrently_and_fourth_is_refused_until_cancel(
+        self, tmp_path: Path, file_db_factory: async_sessionmaker
+    ):
+        manager = TrialRunManager(
+            root=tmp_path / "trial_runs",
+            ledger=Ledger(session_factory=file_db_factory),
+            read_poll_timeout=_fixed_timeout,
+        )
+        with capture_http() as router, bounded_poll_clock():
+            _mock_pending_run(router)
+            runs = [
+                await manager.start(_target(f"video-{i}"), replace(PARAMETERS, model=f"video-{i}")) for i in range(3)
+            ]
+            with pytest.raises(TrialRunBusyError) as exc_info:
+                await manager.start(_target("video-3"), replace(PARAMETERS, model="video-3"))
+            assert exc_info.value.reason == "limit_reached"
+
+            assert await manager.cancel(runs[0].id) is True
+            fourth = await manager.start(_target("video-3"), replace(PARAMETERS, model="video-3"))
+            for run in [*runs[1:], fourth]:
+                assert await manager.cancel(run.id) is True
 
     async def test_a_new_run_is_allowed_after_the_previous_one_finishes(self, trial_runs: TrialRunManager):
         with capture_http() as router, bounded_poll_clock():

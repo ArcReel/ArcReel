@@ -20,7 +20,7 @@ from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
 from lib.config.resolver import ConfigResolver
 from lib.custom_provider import make_endpoint_key, make_provider_id
-from lib.custom_provider.endpoint_test import TrialRunManager, TrialRunTarget
+from lib.custom_provider.endpoint_test import TrialRunManager, TrialRunTarget, build_default_trial_inputs
 from lib.custom_provider.endpoint_test.inputs import EndpointTestAssets
 from lib.custom_provider.endpoints import get_endpoint_spec
 from lib.db import get_async_session
@@ -28,7 +28,6 @@ from lib.db.models.api_call import ApiCall
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from lib.video_runtime.model_test import build_default_trial_inputs
 from server.error_handlers import register_error_handlers
 from server.routers import custom_endpoints, provider_models
 from server.routers.endpoint_tests import get_config_resolver, get_trial_run_manager
