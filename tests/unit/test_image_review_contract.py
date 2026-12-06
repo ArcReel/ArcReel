@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from server.agent_runtime.agent_access_policy import AgentAccessPolicy
-from server.media_tools.image_review import MAX_IMAGES_PER_CALL
+from server.media_tools.image_review import InspectImagesResult, inspect_images_projection
 
 REPO = Path(__file__).resolve().parents[2]
 PROFILE = REPO / "agent_runtime_profile"
@@ -48,9 +48,16 @@ def test_review_images_definition_grants_exactly_the_tools_the_access_policy_all
     assert tools == AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS[str(meta["name"])]
 
 
-def test_reviewer_batches_by_the_per_call_image_limit() -> None:
+def test_reviewer_pages_through_every_requested_image() -> None:
+    """inspect_images 默认只返回首页；细则须让审图子智能体按 next_offset 续拉，否则只审到首页。"""
     assert ".claude/skills/generate-assets/references/image-review.md" in REVIEWER.read_text(encoding="utf-8")
-    assert f"一次最多 {MAX_IMAGES_PER_CALL} 张" in IMAGE_REVIEW_REFERENCE.read_text(encoding="utf-8")
+    projection = inspect_images_projection(
+        InspectImagesResult(resource_type="character", images=(), total=2, offset=0, limit=1)
+    )
+    reference = IMAGE_REVIEW_REFERENCE.read_text(encoding="utf-8")
+    for key in ("has_more", "next_offset"):
+        assert key in projection["inspect_images"]["pagination"], key
+        assert f"`pagination.{key}`" in reference, key
 
 
 @pytest.mark.parametrize("skill", ["generate-assets", "generate-storyboard"])

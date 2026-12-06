@@ -131,6 +131,7 @@ from server.services.project.project_events import ProjectEventService
 from server.services.tasks.generation_context import invalidate_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
+from server.session_mcp import SessionMCPLoopbackServer, session_mcp_host, session_mcp_registry
 from server.shutdown import ShutdownController
 
 
@@ -552,7 +553,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         async_session_factory, layout.projects_dir, layout.deleted_projects_dir, data_root=layout.root
     )
     try:
-        async with remote_mcp_host.run():
+        async with remote_mcp_host.run(), start_session_mcp_loopback(app):
             yield
     finally:
         await material_maintenance.stop()
@@ -851,6 +852,35 @@ mount_remote_mcp(app, remote_mcp_host)
 
 def create_generation_worker() -> GenerationWorker:
     return GenerationWorker(executor=execute_generation_task, resume_executor=execute_resume_video_task)
+
+
+@asynccontextmanager
+async def start_session_mcp_loopback(fastapi_app: FastAPI) -> AsyncGenerator[None]:
+    """Start the dedicated loopback-only Streamable HTTP MCP server for embedded sessions."""
+    from server.agent_runtime.delegation import DelegatedTaskOrchestrator
+
+    raw_port = os.environ.get("ARCREEL_SESSION_MCP_PORT", "").strip()
+    bind_port = int(raw_port) if raw_port.isdigit() else 0
+    loopback_server = SessionMCPLoopbackServer(session_mcp_host, bind_host="127.0.0.1", bind_port=bind_port)
+    orchestrator = DelegatedTaskOrchestrator(
+        token_registry=session_mcp_registry,
+        mcp_url_provider=lambda: loopback_server.url,
+        wakeup_coordinator=assistant.assistant_service.wakeup_coordinator,
+        event_log_store=assistant.assistant_service.event_log_store,
+        session_factory=async_session_factory,
+    )
+    session_mcp_host.set_orchestrator(orchestrator)
+    fastapi_app.state.session_mcp_server = loopback_server
+    fastapi_app.state.delegation_orchestrator = orchestrator
+    try:
+        async with loopback_server.run():
+            yield
+    finally:
+        await orchestrator.stop()
+        session_mcp_registry.revoke_all()
+        session_mcp_host.set_orchestrator(None)
+        fastapi_app.state.session_mcp_server = None
+        fastapi_app.state.delegation_orchestrator = None
 
 
 def start_catalog_sync(

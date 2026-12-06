@@ -25,6 +25,7 @@ GET_PROJECT_CONTENT = ToolDeclaration(
     migration=_READ_ONLY_FILE,
     domain_key="project_content",
     handler=get_project_content,
+    read_only=True,
 )
 
 LIST_PROJECT_FILES = ToolDeclaration(
@@ -34,6 +35,7 @@ LIST_PROJECT_FILES = ToolDeclaration(
     migration=_READ_ONLY_FILE,
     domain_key="project_files",
     handler=list_project_files,
+    read_only=True,
 )
 
 READ_PROJECT_FILE = ToolDeclaration(
@@ -43,6 +45,7 @@ READ_PROJECT_FILE = ToolDeclaration(
     migration=_READ_ONLY_FILE,
     domain_key="project_file",
     handler=read_project_file,
+    read_only=True,
 )
 
 GET_EPISODE_SCRIPT = ToolDeclaration(
@@ -52,6 +55,7 @@ GET_EPISODE_SCRIPT = ToolDeclaration(
     migration=READ_CHECK,
     domain_key="episode_script",
     handler=get_episode_script,
+    read_only=True,
 )
 
 GET_SCRIPT_PLAN_CONTENT = ToolDeclaration(
@@ -61,6 +65,7 @@ GET_SCRIPT_PLAN_CONTENT = ToolDeclaration(
     migration=BLOCKED,
     domain_key="script_plan_content",
     handler=get_script_plan_content,
+    read_only=True,
 )
 
 CONTENT_READ_TOOLS = (

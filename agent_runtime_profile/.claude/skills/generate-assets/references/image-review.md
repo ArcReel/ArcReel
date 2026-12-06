@@ -13,7 +13,7 @@
 1. **读设定**：读取项目元数据（内嵌可用 `Read` 读 `project.json`，外部调 `mcp__arcreel__get_project_content`），记录项目视觉风格及本组每一项的 `description`（角色衍生同时核对本体的 `description`）。审分镜图时另读剧本（`Read` 或 `mcp__arcreel__get_episode_script`），记录每个分镜在本集条目数组中的位置（从 1 开始）、`image_prompt`、引用的资产及这些资产的 `description`。资产图布局与类型要求以[生成资产图](../SKILL.md)的「输出布局」与「质量检查」为准。
 
    完成标准：明确每一项应当画成什么样。
-2. **看图**：调用 `mcp__arcreel__inspect_images` 查看本组全部 ID（未点名版本时不传 `version`）。一次最多 20 张，超出分批调用。返回中的 `prompt` 是生成该版本时登记的提示词，若设定事后改过，两者会有出入。
+2. **看图**：调用 `mcp__arcreel__inspect_images` 查看本组全部 ID（未点名版本时不传 `version`）。结果分页返回：`pagination.has_more` 为 `true` 时，以 `pagination.next_offset` 作为 `offset` 续拉，直到本组全部 ID 都已返回。返回中的 `prompt` 是生成该版本时登记的提示词，若设定事后改过，两者会有出入。
 
    完成标准：每一项均已看过图，或已记录 `image_missing` / `image_unreadable`。
 3. **看参考**：审分镜图时，调用 `mcp__arcreel__inspect_images` 查看本组分镜引用的角色资产图（`character` / `character_derivative`）作为一致性基准；无图则跳过并记录。

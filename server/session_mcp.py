@@ -1,0 +1,682 @@
+"""Session-scoped loopback Streamable HTTP MCP server for embedded agent engines.
+
+Replaces the legacy in-process Python SDK MCP transport with a loopback-only Streamable HTTP
+endpoint authenticated via revocable ``Authorization: Bearer arcreel-sess-...`` headers (never
+putting tokens in the URL path). Each token binds ``(session_id, project_name, data_root,
+user_id, role, parent_session_id, parent_tool_call_id)`` on the server side so embedded tool
+calls never pass ``project``, unscoped tool admission is enforced centrally, ``role="review"``
+physically mounts only read-only tools, and child sessions physically cannot invoke
+``delegate_task``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import contextvars
+import hashlib
+import ipaddress
+import json
+import logging
+import secrets
+import socket
+import threading
+import time
+import uuid
+from collections.abc import AsyncGenerator, Callable, Generator, Iterable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+import uvicorn
+from mcp import types
+from mcp.server import Server
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
+from starlette.datastructures import Headers
+from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.routing import Mount, Route
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from lib.db.base import DEFAULT_USER_ID
+from lib.project.project_manager import ProjectManager, get_project_manager
+from lib.script.source_loader import SourceLoader
+from server.agent_runtime.delegation import (
+    DELEGATE_TASK_TOOL_NAME,
+    DelegatedTaskOrchestrator,
+    DelegateTaskRequest,
+    delegate_task_summary,
+)
+from server.agent_toolset.declaration import (
+    AgentToolDeclaration,
+    ToolDeclaration,
+    UnscopedToolDeclaration,
+    invalid_request_problem,
+    invoke_declaration,
+    invoke_unscoped_declaration,
+    request_json_schema,
+    tool_description,
+)
+from server.agent_toolset.envelope import encode_outcome, json_value
+from server.agent_toolset.toolset import (
+    AGENT_TOOLSET,
+    READ_ONLY_TOOL_IDS,
+    REVIEW_ROLE_TOOL_IDS,
+    SESSION_ALLOWED_TOOL_IDS,
+    SESSION_DENIED_UNSCOPED_TOOL_IDS,
+    is_review_allowed,
+    is_session_allowed,
+)
+from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
+
+logger = logging.getLogger(__name__)
+
+SESSION_MCP_PATH = "/mcp"
+SESSION_TOKEN_PREFIX = "arcreel-sess-"
+_MAX_REQUEST_BODY_BYTES = SourceLoader.DEFAULT_MAX_BYTES * 6 + 1024 * 1024
+_SESSION_ASYNC_TASK_NOTE = (
+    "\n\n异步长任务提交：本工具提交后立即返回持久化批次句柄 generation_batch（不会长时间阻塞）；"
+    "批次全部完成后服务端将经持久化 wakeup_delivery 自动唤醒当前会话并交付按 operation 强类型化的终态载荷，"
+    "期间也可随时调用 get_generation_batch 查询进度或 cancel_generation_batch 取消排队任务。"
+)
+_DELEGATE_TASK_DESCRIPTION = (
+    "派发单层托管子会话处理视觉评审或独立子任务（子会话禁止再调用 delegate_task）："
+    "role='review' 在服务端物理仅挂载只读工具子集（inspect_images、inspect_video_units 及只读查询），"
+    "拒写且拒付费生成，支持指定视觉接入/模型；role='general' 承接长源文梳理与多集准备并返回精简摘要。"
+    "mode='async'（默认）立即返回句柄并在完成后自动唤醒主会话；mode='wait' 同步等待短任务完成。"
+)
+
+SessionRole = Literal["main", "general", "review"]
+
+
+@dataclass(frozen=True, slots=True)
+class SessionMCPTokenGrant:
+    """Server-side identity & capability scope bound to one revocable session bearer token."""
+
+    token_hash: str
+    session_id: str
+    project_name: str
+    data_root: Path
+    user_id: str
+    role: SessionRole
+    parent_session_id: str | None = None
+    parent_tool_call_id: str | None = None
+    created_at: float = 0.0
+
+    @property
+    def allow_delegate(self) -> bool:
+        return self.role == "main" and self.parent_session_id is None
+
+
+@dataclass(frozen=True, slots=True)
+class IssuedSessionToken:
+    token: str
+    grant: SessionMCPTokenGrant
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+class SessionMCPTokenRegistry:
+    """In-memory revocable bearer token registry storing only SHA-256 digests."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._by_hash: dict[str, SessionMCPTokenGrant] = {}
+        self._hashes_by_session: dict[str, set[str]] = {}
+
+    def issue(
+        self,
+        *,
+        session_id: str,
+        project_name: str,
+        data_root: Path,
+        user_id: str = DEFAULT_USER_ID,
+        role: SessionRole = "main",
+        parent_session_id: str | None = None,
+        parent_tool_call_id: str | None = None,
+    ) -> IssuedSessionToken:
+        if not session_id.strip():
+            raise ValueError("session_id must be non-empty")
+        if not project_name.strip():
+            raise ValueError("project_name must be non-empty")
+        if role == "main" and parent_session_id is not None:
+            raise ValueError("child session cannot be issued role='main'")
+        token = f"{SESSION_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
+        digest = _hash_token(token)
+        grant = SessionMCPTokenGrant(
+            token_hash=digest,
+            session_id=session_id,
+            project_name=project_name,
+            data_root=Path(data_root),
+            user_id=user_id,
+            role=role,
+            parent_session_id=parent_session_id,
+            parent_tool_call_id=parent_tool_call_id,
+            created_at=time.monotonic(),
+        )
+        with self._lock:
+            self._by_hash[digest] = grant
+            self._hashes_by_session.setdefault(session_id, set()).add(digest)
+        return IssuedSessionToken(token=token, grant=grant)
+
+    def resolve(self, token: str) -> SessionMCPTokenGrant | None:
+        if not token.startswith(SESSION_TOKEN_PREFIX):
+            return None
+        digest = _hash_token(token)
+        with self._lock:
+            return self._by_hash.get(digest)
+
+    def revoke(self, token: str) -> bool:
+        if not token:
+            return False
+        digest = _hash_token(token)
+        with self._lock:
+            grant = self._by_hash.pop(digest, None)
+            if grant is None:
+                return False
+            hashes = self._hashes_by_session.get(grant.session_id)
+            if hashes is not None:
+                hashes.discard(digest)
+                if not hashes:
+                    self._hashes_by_session.pop(grant.session_id, None)
+            return True
+
+    def revoke_session(self, session_id: str) -> int:
+        with self._lock:
+            hashes = self._hashes_by_session.pop(session_id, None)
+            if not hashes:
+                return 0
+            removed = 0
+            for digest in hashes:
+                if self._by_hash.pop(digest, None) is not None:
+                    removed += 1
+            return removed
+
+    def revoke_all(self) -> int:
+        with self._lock:
+            count = len(self._by_hash)
+            self._by_hash.clear()
+            self._hashes_by_session.clear()
+            return count
+
+
+_CURRENT_SESSION_GRANT: contextvars.ContextVar[SessionMCPTokenGrant | None] = contextvars.ContextVar(
+    "arcreel_session_mcp_grant", default=None
+)
+
+
+def is_loopback_client_host(host: str | None) -> bool:
+    if not host:
+        return False
+    cleaned = host.strip().lower()
+    if cleaned in {"localhost"}:
+        return True
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1]
+    try:
+        return ipaddress.ip_address(cleaned).is_loopback
+    except ValueError:
+        return False
+
+
+def is_loopback_host_header(host_header: str | None) -> bool:
+    """Validate ``Host`` header against loopback hostnames/IPs to block DNS rebinding."""
+    if not host_header:
+        return False
+    raw = host_header.strip()
+    if raw.startswith("["):
+        end = raw.find("]")
+        if end == -1:
+            return False
+        host = raw[1:end]
+        rest = raw[end + 1 :]
+        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+            return False
+    else:
+        host, sep, port = raw.partition(":")
+        if sep and not port.isdigit():
+            return False
+    return is_loopback_client_host(host)
+
+
+def _extract_bearer_token(headers: Headers) -> str | None:
+    auth = headers.get("authorization")
+    if not auth:
+        return None
+    scheme, _, credential = auth.strip().partition(" ")
+    if scheme.lower() != "bearer" or not credential.strip():
+        return None
+    return credential.strip()
+
+
+def _session_tool_description(declaration: AgentToolDeclaration) -> str:
+    desc = tool_description(declaration)
+    if isinstance(declaration, ToolDeclaration) and declaration.long_task:
+        return desc + _SESSION_ASYNC_TASK_NOTE
+    return desc
+
+
+def _declaration_to_mcp_tool(declaration: AgentToolDeclaration) -> types.Tool:
+    return types.Tool(
+        name=declaration.name,
+        description=_session_tool_description(declaration),
+        inputSchema=declaration.input_schema,
+        outputSchema=(
+            declaration.output_model.model_json_schema(mode="serialization")
+            if isinstance(declaration, ToolDeclaration) and declaration.output_model
+            else None
+        ),
+    )
+
+
+def _delegate_mcp_tool() -> types.Tool:
+    return types.Tool(
+        name=DELEGATE_TASK_TOOL_NAME,
+        description=_DELEGATE_TASK_DESCRIPTION,
+        inputSchema=request_json_schema(DelegateTaskRequest),
+        outputSchema=None,
+    )
+
+
+def _problem_call_result(problem: ToolProblem) -> types.CallToolResult:
+    structured = {"problem": problem.model_dump(mode="json")}
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=json.dumps(structured, ensure_ascii=False))],
+        structuredContent=structured,
+        isError=True,
+    )
+
+
+def _outcome_call_result(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any]) -> types.CallToolResult:
+    envelope = encode_outcome(declaration, outcome)
+    return types.CallToolResult(
+        content=[
+            *(types.TextContent(type="text", text=text) for text in envelope.texts),
+            *(
+                types.ImageContent(type="image", data=image.base64_data, mimeType=image.mime_type)
+                for image in envelope.images
+            ),
+        ],
+        structuredContent=envelope.structured,
+        isError=envelope.is_error,
+    )
+
+
+def _delegate_outcome_result(outcome: ToolOutcome[Any]) -> types.CallToolResult:
+    if outcome.problem is not None:
+        return _problem_call_result(outcome.problem)
+    assert outcome.value is not None
+    structured = {"delegated_task": json_value(outcome.value)}
+    summary = delegate_task_summary(outcome.value)
+    return types.CallToolResult(
+        content=[
+            types.TextContent(type="text", text=summary),
+            types.TextContent(type="text", text=json.dumps(structured, ensure_ascii=False)),
+        ],
+        structuredContent=structured,
+        isError=False,
+    )
+
+
+def _services_for_grant(
+    grant: SessionMCPTokenGrant,
+    services_factory: Callable[[SessionMCPTokenGrant], Services] | None,
+) -> Services:
+    if services_factory is not None:
+        return services_factory(grant)
+    projects = get_project_manager()
+    if projects.data_root.resolve() != grant.data_root.resolve():
+        projects = ProjectManager(grant.data_root)
+    return Services.defaults(projects)
+
+
+def build_session_mcp_server(
+    *,
+    declarations: Iterable[AgentToolDeclaration] = AGENT_TOOLSET,
+    services_factory: Callable[[SessionMCPTokenGrant], Services] | None = None,
+    orchestrator: DelegatedTaskOrchestrator | None = None,
+) -> Server:
+    """Build the low-level MCP ``Server`` whose tools & scope resolve dynamically per bearer token."""
+    declared = {d.name: d for d in declarations}
+    session_allowed = {name: d for name, d in declared.items() if is_session_allowed(d)}
+    review_allowed = {name: d for name, d in declared.items() if is_review_allowed(d)}
+    main_tools = [_declaration_to_mcp_tool(d) for d in session_allowed.values()]
+    general_tools = list(main_tools)
+    if orchestrator is not None:
+        main_tools.append(_delegate_mcp_tool())
+    review_tools = [_declaration_to_mcp_tool(d) for d in review_allowed.values()]
+
+    server = Server("arcreel", version="1.0.0")
+
+    @server.list_tools()
+    async def list_tools() -> list[types.Tool]:
+        grant = _CURRENT_SESSION_GRANT.get()
+        if grant is None:
+            return []
+        if grant.role == "review":
+            return list(review_tools)
+        if grant.allow_delegate:
+            return list(main_tools)
+        return list(general_tools)
+
+    @server.call_tool(validate_input=False)
+    async def call_tool(tool_name: str, arguments: dict[str, Any]) -> types.CallToolResult:
+        grant = _CURRENT_SESSION_GRANT.get()
+        if grant is None:
+            return _problem_call_result(ToolProblem("unauthorized", "缺少有效的会话级 MCP 令牌"))
+
+        tool_call_id = f"call-{uuid.uuid4().hex[:16]}"
+        caller = CallerContext(
+            user_id=grant.user_id,
+            source="session_mcp",
+            session_id=grant.session_id,
+            tool_call_id=tool_call_id,
+            role=grant.role,
+            parent_session_id=grant.parent_session_id,
+            parent_tool_call_id=grant.parent_tool_call_id,
+        )
+        scope = ProjectScope(project_name=grant.project_name, data_root=grant.data_root)
+
+        if tool_name == DELEGATE_TASK_TOOL_NAME:
+            if not grant.allow_delegate:
+                return _problem_call_result(
+                    ToolProblem(
+                        "nested_delegation_forbidden",
+                        "子会话禁止再次调用 delegate_task（仅支持单层托管编排）",
+                        action="complete_current_task",
+                    )
+                )
+            if orchestrator is None:
+                return _problem_call_result(
+                    ToolProblem("delegated_runner_unavailable", "当前运行时未启用托管子会话编排")
+                )
+            try:
+                parsed = DelegateTaskRequest.model_validate(dict(arguments))
+            except Exception as exc:
+                from pydantic import ValidationError
+
+                if isinstance(exc, ValidationError):
+                    return _problem_call_result(invalid_request_problem(exc))
+                return _problem_call_result(ToolProblem("invalid_request", str(exc)))
+            outcome = await orchestrator.delegate(parsed, scope=scope, caller=caller)
+            return _delegate_outcome_result(outcome)
+
+        if tool_name in SESSION_DENIED_UNSCOPED_TOOL_IDS or (
+            tool_name in declared and tool_name not in session_allowed
+        ):
+            return _problem_call_result(
+                ToolProblem(
+                    "tool_not_allowed_in_session",
+                    f"工具 '{tool_name}' 属于跨项目无作用域入口，在已绑定项目的会话级 MCP 中不可调用",
+                )
+            )
+
+        declaration = session_allowed.get(tool_name)
+        if declaration is None:
+            return _problem_call_result(ToolProblem("tool_not_found", f"工具 '{tool_name}' 不存在"))
+
+        if grant.role == "review" and tool_name not in review_allowed:
+            return _problem_call_result(
+                ToolProblem(
+                    "tool_not_allowed_in_review_role",
+                    (
+                        f"视觉/只读评审子会话（role='review'）在服务端物理禁止调用写工具或付费生成工具 '{tool_name}'；"
+                        "请仅使用只读工具并将修改建议汇总返回给主会话。"
+                    ),
+                )
+            )
+
+        services = await asyncio.to_thread(_services_for_grant, grant, services_factory)
+        if isinstance(declaration, UnscopedToolDeclaration):
+            outcome = await invoke_unscoped_declaration(declaration, arguments, caller, services)
+        else:
+            outcome = await invoke_declaration(declaration, arguments, scope, caller, services)
+        return _outcome_call_result(declaration, outcome)
+
+    return server
+
+
+class _LoopbackAndBearerAuthMiddleware:
+    """Enforce loopback-only client + Host header + revocable ``Authorization: Bearer`` auth."""
+
+    def __init__(self, app: ASGIApp, *, registry: SessionMCPTokenRegistry) -> None:
+        self._app = app
+        self._registry = registry
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+
+        client = scope.get("client")
+        client_host = client[0] if isinstance(client, tuple | list) and client else None
+        if not is_loopback_client_host(client_host):
+            await PlainTextResponse("Loopback access only", status_code=403)(scope, receive, send)
+            return
+
+        headers = Headers(scope=scope)
+        if headers.get("x-forwarded-for") or headers.get("forwarded"):
+            await PlainTextResponse("Forwarded requests are forbidden on loopback MCP", status_code=403)(
+                scope, receive, send
+            )
+            return
+
+        if not is_loopback_host_header(headers.get("host")):
+            await PlainTextResponse("Invalid Host header for loopback MCP", status_code=403)(scope, receive, send)
+            return
+
+        token = _extract_bearer_token(headers)
+        grant = self._registry.resolve(token) if token is not None else None
+        if grant is None:
+            await JSONResponse(
+                {
+                    "error": "invalid_token",
+                    "error_description": "Missing, invalid, or revoked session MCP bearer token",
+                },
+                status_code=401,
+                headers={"WWW-Authenticate": 'Bearer realm="arcreel-session-mcp"'},
+            )(scope, receive, send)
+            return
+
+        ctx_token = _CURRENT_SESSION_GRANT.set(grant)
+        try:
+            await self._app(scope, receive, send)
+        finally:
+            _CURRENT_SESSION_GRANT.reset(ctx_token)
+
+
+class _SessionMCPPrefixApp:
+    """Route ``/mcp`` and ``/mcp/`` directly to the Streamable HTTP manager without 307 redirects."""
+
+    def __init__(self, manager: StreamableHTTPSessionManager) -> None:
+        self._manager = manager
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await self._manager.handle_request(scope, receive, send)
+
+
+class SessionMCPHost:
+    """ASGI host for the session-scoped loopback Streamable HTTP MCP endpoint."""
+
+    def __init__(
+        self,
+        *,
+        registry: SessionMCPTokenRegistry | None = None,
+        services_factory: Callable[[SessionMCPTokenGrant], Services] | None = None,
+        orchestrator: DelegatedTaskOrchestrator | None = None,
+        declarations: Iterable[AgentToolDeclaration] = AGENT_TOOLSET,
+    ) -> None:
+        self.registry = registry or SessionMCPTokenRegistry()
+        self._services_factory = services_factory
+        self._orchestrator = orchestrator
+        self._declarations = tuple(declarations)
+        self._asgi_app: ASGIApp | None = None
+
+    def set_orchestrator(self, orchestrator: DelegatedTaskOrchestrator | None) -> None:
+        self._orchestrator = orchestrator
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self._asgi_app is None:
+            await PlainTextResponse("Session MCP server is not running", status_code=503)(scope, receive, send)
+            return
+        await self._asgi_app(scope, receive, send)
+
+    @asynccontextmanager
+    async def run(self) -> AsyncGenerator[None]:
+        mcp_server = build_session_mcp_server(
+            declarations=self._declarations,
+            services_factory=self._services_factory,
+            orchestrator=self._orchestrator,
+        )
+        manager = StreamableHTTPSessionManager(
+            app=mcp_server,
+            json_response=False,
+            stateless=True,
+            max_request_body_size=_MAX_REQUEST_BODY_BYTES,
+            security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        )
+        endpoint = _SessionMCPPrefixApp(manager)
+        router_app = Starlette(
+            routes=[
+                Route(SESSION_MCP_PATH, endpoint=endpoint, methods=["GET", "POST", "DELETE"]),
+                Mount(SESSION_MCP_PATH, app=endpoint),
+            ]
+        )
+        protected_app = _LoopbackAndBearerAuthMiddleware(router_app, registry=self.registry)
+        async with manager.run():
+            self._asgi_app = protected_app
+            try:
+                yield
+            finally:
+                self._asgi_app = None
+
+
+class _NoSignalUvicornServer(uvicorn.Server):
+    """Uvicorn server variant that leaves process signal handling to the main ArcReel app.
+
+    ``uvicorn.Server.serve`` installs its handlers through ``capture_signals``; capturing them here would
+    take SIGTERM away from the main app's graceful shutdown until this listener drained its own requests.
+    """
+
+    @contextlib.contextmanager
+    def capture_signals(self) -> Generator[None]:
+        yield
+
+
+class SessionMCPLoopbackServer:
+    """Dedicated loopback-only HTTP listener (``127.0.0.1``) serving :class:`SessionMCPHost`."""
+
+    def __init__(
+        self,
+        host: SessionMCPHost,
+        *,
+        bind_host: str = "127.0.0.1",
+        bind_port: int = 0,
+    ) -> None:
+        if not is_loopback_client_host(bind_host):
+            raise ValueError(f"SessionMCPLoopbackServer refuses non-loopback bind host: {bind_host!r}")
+        self.host = host
+        self._bind_host = bind_host
+        self._bind_port = bind_port
+        self._bound_port: int | None = None
+        self._socket: socket.socket | None = None
+        self._server: _NoSignalUvicornServer | None = None
+        self._task: asyncio.Task[None] | None = None
+
+    @property
+    def port(self) -> int:
+        if self._bound_port is None:
+            raise RuntimeError("SessionMCPLoopbackServer is not started")
+        return self._bound_port
+
+    @property
+    def url(self) -> str:
+        return f"http://{self._bind_host}:{self.port}{SESSION_MCP_PATH}"
+
+    @property
+    def running(self) -> bool:
+        return self._bound_port is not None and self._server is not None
+
+    @asynccontextmanager
+    async def run(self) -> AsyncGenerator[SessionMCPLoopbackServer]:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((self._bind_host, self._bind_port))
+            sock.listen(128)
+            sock.setblocking(False)
+            self._socket = sock
+            self._bound_port = int(sock.getsockname()[1])
+        except BaseException:
+            sock.close()
+            raise
+
+        async with self.host.run():
+            config = uvicorn.Config(
+                app=self.host,
+                host=self._bind_host,
+                port=self._bound_port,
+                log_config=None,
+                access_log=False,
+                proxy_headers=False,
+                lifespan="off",
+            )
+            server = _NoSignalUvicornServer(config)
+            self._server = server
+            serve_task = asyncio.create_task(server.serve(sockets=[sock]), name="session-mcp-loopback")
+            self._task = serve_task
+            try:
+                while not server.started:
+                    if serve_task.done():
+                        await serve_task
+                        raise RuntimeError("SessionMCPLoopbackServer exited before startup completed")
+                    await asyncio.sleep(0.01)
+                logger.info("会话级回环 MCP 已监听 %s", self.url)
+                yield self
+            finally:
+                server.should_exit = True
+                try:
+                    async with asyncio.timeout(5.0):
+                        await serve_task
+                except TimeoutError:
+                    serve_task.cancel()
+                    with contextlib.suppress(BaseException):
+                        await serve_task
+                except BaseException:
+                    with contextlib.suppress(BaseException):
+                        await serve_task
+                finally:
+                    sock.close()
+                    self._socket = None
+                    self._server = None
+                    self._task = None
+                    self._bound_port = None
+
+
+session_mcp_registry = SessionMCPTokenRegistry()
+session_mcp_host = SessionMCPHost(registry=session_mcp_registry)
+
+
+__all__ = [
+    "READ_ONLY_TOOL_IDS",
+    "REVIEW_ROLE_TOOL_IDS",
+    "SESSION_ALLOWED_TOOL_IDS",
+    "SESSION_DENIED_UNSCOPED_TOOL_IDS",
+    "SESSION_MCP_PATH",
+    "SESSION_TOKEN_PREFIX",
+    "IssuedSessionToken",
+    "SessionMCPHost",
+    "SessionMCPLoopbackServer",
+    "SessionMCPTokenGrant",
+    "SessionMCPTokenRegistry",
+    "SessionRole",
+    "build_session_mcp_server",
+    "is_loopback_client_host",
+    "is_loopback_host_header",
+    "session_mcp_host",
+    "session_mcp_registry",
+]

@@ -91,6 +91,7 @@ GET_ASSET_SHEET_STATUS = ToolDeclaration(
     migration=READ_CHECK,
     domain_key="asset_sheet_status",
     handler=get_asset_sheet_status,
+    read_only=True,
     summary=asset_sheet_status_summary,
 )
 

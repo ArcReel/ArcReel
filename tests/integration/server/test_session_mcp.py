@@ -1,0 +1,577 @@
+"""Integration tests for session-scoped loopback Streamable HTTP MCP, delegate_task, and stdio bridge.
+
+Covers:
+- Loopback-only enforcement (client IP, Host header, X-Forwarded-For, bind host).
+- Revocable Authorization: Bearer header auth (immediate revocation, rejects non-session tokens).
+- Automatic diagnostic log redaction for session bearer tokens across regular & SDK loggers and tracebacks.
+- Server-side project binding (no ``project`` param in schema) & unscoped tool session policy.
+- Unified non-blocking async batch submission sharing the exact contract with external /mcp,
+  while dry_run / preview / preflight refusals return synchronously without creating batches.
+- Single-layer ``delegate_task`` (async via wakeup_delivery & wait), physical nested delegation block,
+  and server-side physical read-only tool enforcement for ``role="review"``.
+- Real loopback TCP listener + ultra-thin stdio-to-HTTP bridge.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import sys
+from pathlib import Path
+from typing import Any
+
+import anyio
+import httpx
+import pytest
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client as spawn_stdio_client
+from mcp.client.streamable_http import streamable_http_client
+
+from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
+from lib.generation.generation_queue import GenerationQueue
+from lib.infra.logging_config import _RedactingFormatter, _StripUrlQueryFilter
+from lib.infra.logging_utils import redact_diagnostic_text
+from lib.project.project_manager import ProjectManager
+from server.agent_runtime.delegation import (
+    DELEGATE_TASK_TOOL_NAME,
+    DelegatedExecutionOutcome,
+    DelegatedSessionSpec,
+    DelegatedTaskOrchestrator,
+)
+from server.agent_runtime.event_log import ENTRY_SUBTYPE_SUBAGENT_OUTCOME, EventLogStore
+from server.agent_runtime.keyed_locks import KeyedLocks
+from server.agent_runtime.session_store import SessionMetaStore
+from server.agent_runtime.wakeup_delivery import WakeupDeliveryCoordinator, WakeupDeliveryEnvelope
+from server.agent_toolset.toolset import (
+    REVIEW_ROLE_TOOL_IDS,
+    SESSION_ALLOWED_TOOL_IDS,
+    SESSION_DENIED_UNSCOPED_TOOL_IDS,
+)
+from server.auth import create_token
+from server.services.project.workflow_planner import WorkflowPlanner
+from server.session_mcp import (
+    SESSION_MCP_PATH,
+    SessionMCPHost,
+    SessionMCPLoopbackServer,
+    SessionMCPTokenRegistry,
+)
+from server.session_mcp_stdio_bridge import (
+    ENV_SESSION_MCP_TOKEN,
+    ENV_SESSION_MCP_URL,
+    build_stdio_bridge_server,
+    validate_loopback_mcp_url,
+)
+from server.tool_runtime import Services
+from tests.factories import register_project_sources
+from tests.fakes import FakeConfigResolver, bind_session_factory
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+_INIT_BODY = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "session-mcp-test", "version": "1"},
+    },
+}
+
+
+def _seed_project(tmp_path: Path) -> ProjectManager:
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo", content_mode="drama")
+    pm.create_project_metadata("demo", "Demo", "", "drama")
+    project = pm.load_project("demo")
+    project["characters"] = {"张三": {"description": "黑衣剑客"}}
+    pm.save_project("demo", project)
+    register_project_sources(pm, "demo", own_episodes=("第一集原文",))
+    project_dir = pm.get_project_path("demo")
+    (project_dir / "scripts").mkdir(exist_ok=True)
+    (project_dir / "scripts" / "episode_1.json").write_text('{"episode":1,"scenes":[]}', encoding="utf-8")
+    return pm
+
+
+async def _connect_session_mcp(host: SessionMCPHost, token: str):
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=host),
+        base_url="http://127.0.0.1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+
+async def test_loopback_enforcement_and_revocable_bearer_auth(tmp_path: Path) -> None:
+    pm = _seed_project(tmp_path)
+    registry = SessionMCPTokenRegistry()
+    host = SessionMCPHost(
+        registry=registry,
+        services_factory=lambda _grant: Services(
+            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver()
+        ),
+    )
+    issued = registry.issue(session_id="sess-auth", project_name="demo", data_root=pm.data_root, role="main")
+
+    with pytest.raises(ValueError, match="non-loopback"):
+        SessionMCPLoopbackServer(host, bind_host="0.0.0.0")
+
+    async with host.run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url="http://127.0.0.1") as client:
+            anon = await client.post(
+                SESSION_MCP_PATH,
+                headers={"Accept": "application/json, text/event-stream"},
+                json=_INIT_BODY,
+            )
+            assert anon.status_code == 401
+            assert anon.headers["www-authenticate"].startswith("Bearer ")
+
+            for wrong_token in ("arc-external-key", create_token("admin")):
+                bad = await client.post(
+                    SESSION_MCP_PATH,
+                    headers={
+                        "Accept": "application/json, text/event-stream",
+                        "Authorization": f"Bearer {wrong_token}",
+                    },
+                    json=_INIT_BODY,
+                )
+                assert bad.status_code == 401
+
+            forwarded = await client.post(
+                SESSION_MCP_PATH,
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {issued.token}",
+                    "X-Forwarded-For": "203.0.113.5",
+                },
+                json=_INIT_BODY,
+            )
+            assert forwarded.status_code == 403
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=host, client=("198.51.100.10", 54321)),
+            base_url="http://127.0.0.1",
+        ) as remote_client:
+            rejected_ip = await remote_client.post(
+                SESSION_MCP_PATH,
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {issued.token}",
+                },
+                json=_INIT_BODY,
+            )
+            assert rejected_ip.status_code == 403
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=host),
+            base_url="http://evil.example.com",
+        ) as evil_host_client:
+            rejected_host = await evil_host_client.post(
+                SESSION_MCP_PATH,
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {issued.token}",
+                },
+                json=_INIT_BODY,
+            )
+            assert rejected_host.status_code == 403
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url="http://127.0.0.1") as client:
+            ok = await client.post(
+                SESSION_MCP_PATH,
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {issued.token}",
+                },
+                json=_INIT_BODY,
+            )
+            assert ok.status_code == 200
+
+            assert registry.revoke(issued.token) is True
+            after_revoke = await client.post(
+                SESSION_MCP_PATH,
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {issued.token}",
+                },
+                json=_INIT_BODY,
+            )
+            assert after_revoke.status_code == 401
+
+
+def test_session_bearer_token_is_automatically_redacted_in_diagnostic_logs() -> None:
+    registry = SessionMCPTokenRegistry()
+    issued = registry.issue(session_id="sess-log", project_name="demo", data_root=Path("/tmp"))
+    secret = issued.token
+
+    assert secret not in redact_diagnostic_text(f"Authorization: Bearer {secret}")
+    assert secret not in redact_diagnostic_text(f"leaked token={secret}")
+
+    flt = _StripUrlQueryFilter()
+    fmt = _RedactingFormatter("%(name)s: %(message)s")
+    for logger_name in ("server.session_mcp", "httpx"):
+        try:
+            raise RuntimeError(f"upstream rejected Authorization: Bearer {secret} ({secret})")
+        except RuntimeError as exc:
+            record = logging.LogRecord(
+                name=logger_name,
+                level=logging.ERROR,
+                pathname=__file__,
+                lineno=1,
+                msg="request failed with header %s",
+                args=(f"Authorization: Bearer {secret}",),
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
+        flt.filter(record)
+        rendered = fmt.format(record)
+        assert secret not in rendered
+
+
+async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_async_batches(
+    tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch, video_request_facts
+) -> None:
+    bind_session_factory(monkeypatch, db_factory)
+    pm = _seed_project(tmp_path)
+    queue = GenerationQueue(session_factory=db_factory, project_manager=pm)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    registry = SessionMCPTokenRegistry()
+    host = SessionMCPHost(
+        registry=registry,
+        services_factory=lambda _grant: Services(
+            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver(), queue=queue
+        ),
+    )
+    issued = registry.issue(session_id="sess-work", project_name="demo", data_root=pm.data_root, role="main")
+
+    async with (
+        host.run(),
+        await _connect_session_mcp(host, issued.token) as client,
+        streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client) as (read, write, _),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        listed = {tool.name: tool for tool in (await session.list_tools()).tools}
+
+        assert set(listed) == set(SESSION_ALLOWED_TOOL_IDS)
+        assert SESSION_DENIED_UNSCOPED_TOOL_IDS.isdisjoint(listed)
+        assert "list_global_assets" in listed
+        assert all("project" not in tool.inputSchema["properties"] for tool in listed.values())
+
+        denied = await session.call_tool("create_project", {"name": "sneaky"})
+        assert denied.isError is True
+        assert denied.structuredContent["problem"]["code"] == "tool_not_allowed_in_session"
+
+        content = await session.call_tool("get_project_content", {})
+        assert content.isError is False
+        assert content.structuredContent["project_content"]["project"]["title"] == "Demo"
+
+        dry = await session.call_tool(
+            "generate_script_plan",
+            {"episode_id": 1, "source": "source/episode_1.txt", "dry_run": True},
+        )
+        assert dry.isError is False
+        assert "text_generation" in dry.structuredContent
+        assert "generation_batch" not in dry.structuredContent
+
+        submitted = await session.call_tool(
+            "generate_assets",
+            {"type": "character", "names": ["张三"]},
+        )
+        assert submitted.isError is False
+        batch_data = submitted.structuredContent["generation_batch"]
+        assert batch_data["submission_state"] == "submitted"
+        assert batch_data["done"] is False
+        assert batch_data["members"][0]["unit_id"] == "character/张三"
+        assert batch_data["members"][0]["status"] == "queued"
+
+    async with db_factory() as db:
+        deliveries = await WakeupDeliveryRepository(db).list_by_batch(batch_data["batch_id"])
+    assert len(deliveries) == 1
+    assert deliveries[0].origin_session_id == "sess-work"
+    assert deliveries[0].tool_call_id is not None
+    assert deliveries[0].status == "pending"
+
+
+async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_review_role(
+    tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bind_session_factory(monkeypatch, db_factory)
+    pm = _seed_project(tmp_path)
+    queue = GenerationQueue(session_factory=db_factory, project_manager=pm)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    event_log_store = EventLogStore(session_factory=db_factory)
+    await meta_store.create("demo", "sess-main")
+
+    wakeups: list[WakeupDeliveryEnvelope] = []
+
+    class _WakeupRecorder:
+        async def dispatch_wakeup(self, envelope: WakeupDeliveryEnvelope):
+            wakeups.append(envelope)
+            return "acknowledged"
+
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=event_log_store,
+        dispatcher=_WakeupRecorder(),
+        session_factory=db_factory,
+    )
+    registry = SessionMCPTokenRegistry()
+    host_box: list[SessionMCPHost] = []
+    observed_child_checks: dict[str, Any] = {}
+
+    class _ProbingRunner:
+        """Executes child session by calling the real SessionMCPHost with the issued child bearer token."""
+
+        async def run_delegated_session(self, spec: DelegatedSessionSpec) -> DelegatedExecutionOutcome:
+            observed_child_checks[f"{spec.role}:token"] = spec.mcp_bearer_token
+            observed_child_checks[f"{spec.role}:connection_id"] = spec.connection_id
+            observed_child_checks[f"{spec.role}:model"] = spec.model
+            await spec.emit_event(
+                {"type": "assistant", "message": {"role": "assistant", "content": f"working {spec.role}"}}
+            )
+
+            async with (
+                await _connect_session_mcp(host_box[0], spec.mcp_bearer_token) as child_http,
+                streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=child_http) as (r, w, _),
+                ClientSession(r, w) as child_mcp,
+            ):
+                await child_mcp.initialize()
+                child_listed = {t.name for t in (await child_mcp.list_tools()).tools}
+                observed_child_checks[f"{spec.role}:listed"] = child_listed
+
+                nested = await child_mcp.call_tool(DELEGATE_TASK_TOOL_NAME, {"role": "review", "task": "try nesting"})
+                observed_child_checks[f"{spec.role}:nested_code"] = nested.structuredContent["problem"]["code"]
+
+                if spec.role == "review":
+                    read_ok = await child_mcp.call_tool("get_project_content", {})
+                    observed_child_checks["review:read_ok"] = not read_ok.isError
+
+                    write_denied = await child_mcp.call_tool("patch_project", {"overview": {"synopsis": "illegal"}})
+                    paid_denied = await child_mcp.call_tool("generate_assets", {"type": "character", "names": ["张三"]})
+                    observed_child_checks["review:write_code"] = write_denied.structuredContent["problem"]["code"]
+                    observed_child_checks["review:paid_code"] = paid_denied.structuredContent["problem"]["code"]
+
+            return DelegatedExecutionOutcome(status="completed", summary=f"{spec.role} 完成检查")
+
+    orchestrator = DelegatedTaskOrchestrator(
+        token_registry=registry,
+        mcp_url_provider=lambda: f"http://127.0.0.1{SESSION_MCP_PATH}",
+        runner=_ProbingRunner(),
+        wakeup_coordinator=coordinator,
+        event_log_store=event_log_store,
+        session_factory=db_factory,
+    )
+    host = SessionMCPHost(
+        registry=registry,
+        services_factory=lambda _grant: Services(
+            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver(), queue=queue
+        ),
+        orchestrator=orchestrator,
+    )
+    host_box.append(host)
+    main_token = registry.issue(session_id="sess-main", project_name="demo", data_root=pm.data_root, role="main")
+
+    async with (
+        host.run(),
+        await _connect_session_mcp(host, main_token.token) as client,
+        streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client) as (read, write, _),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        main_listed = {t.name for t in (await session.list_tools()).tools}
+        assert DELEGATE_TASK_TOOL_NAME in main_listed
+
+        review_res = await session.call_tool(
+            DELEGATE_TASK_TOOL_NAME,
+            {
+                "role": "review",
+                "task": "审阅角色资产图",
+                "mode": "wait",
+                "title": "视觉评审",
+                "connection_id": "conn-vision",
+                "model": "vision-pro",
+            },
+        )
+        assert review_res.isError is False
+        review_payload = review_res.structuredContent["delegated_task"]
+        assert review_payload["status"] == "completed"
+        assert review_payload["connection_id"] == "conn-vision"
+        assert review_payload["model"] == "vision-pro"
+
+        general_res = await session.call_tool(
+            DELEGATE_TASK_TOOL_NAME,
+            {
+                "role": "general",
+                "task": "梳理长源文角色表",
+                "mode": "async",
+                "title": "源文梳理",
+            },
+        )
+        assert general_res.isError is False
+        general_payload = general_res.structuredContent["delegated_task"]
+        assert general_payload["mode"] == "async"
+        assert general_payload["status"] == "running"
+        assert general_payload["delivery_id"]
+
+        await orchestrator.drain()
+
+    assert observed_child_checks["review:listed"] == set(REVIEW_ROLE_TOOL_IDS)
+    assert DELEGATE_TASK_TOOL_NAME not in observed_child_checks["review:listed"]
+    assert DELEGATE_TASK_TOOL_NAME not in observed_child_checks["general:listed"]
+    assert observed_child_checks["review:nested_code"] == "nested_delegation_forbidden"
+    assert observed_child_checks["general:nested_code"] == "nested_delegation_forbidden"
+    assert observed_child_checks["review:read_ok"] is True
+    assert observed_child_checks["review:write_code"] == "tool_not_allowed_in_review_role"
+    assert observed_child_checks["review:paid_code"] == "tool_not_allowed_in_review_role"
+    assert observed_child_checks["review:connection_id"] == "conn-vision"
+    assert observed_child_checks["review:model"] == "vision-pro"
+
+    assert registry.resolve(observed_child_checks["review:token"]) is None
+    assert registry.resolve(observed_child_checks["general:token"]) is None
+
+    assert len(wakeups) == 1
+    assert wakeups[0].source_kind == "delegated_task"
+    assert wakeups[0].terminal_payload["status"] == "completed"
+    async with db_factory() as db:
+        rec = await WakeupDeliveryRepository(db).get(general_payload["delivery_id"])
+    assert rec is not None
+    assert rec.status == "acknowledged"
+
+    parent_entries = await event_log_store.list_after("sess-main")
+    outcomes = [e for e in parent_entries if e.get("subtype") == ENTRY_SUBTYPE_SUBAGENT_OUTCOME]
+    assert len(outcomes) == 2
+    assert all(e.get("tool_use_id") for e in outcomes)
+    assert {e["task_status"] for e in outcomes} == {"completed"}
+
+
+def test_review_role_mounts_only_the_pinned_read_only_tool_set() -> None:
+    """review 子会话的工具面钉死为固定名单：任何声明改标 read_only 都必须在此显式审阅。"""
+    assert set(REVIEW_ROLE_TOOL_IDS) == {
+        "get_asset_sheet_status",
+        "get_episode_script",
+        "get_generation_batch",
+        "get_model_capabilities",
+        "get_project_content",
+        "get_project_cost",
+        "get_prompt_preview",
+        "get_script_plan_content",
+        "get_timeline",
+        "get_workflow_plan",
+        "inspect_images",
+        "inspect_video_units",
+        "list_active_tasks",
+        "list_character_derivatives",
+        "list_global_assets",
+        "list_grids",
+        "list_project_files",
+        "list_resource_versions",
+        "list_trash_records",
+        "read_project_file",
+    }
+
+
+def test_stdio_bridge_url_validation_rejects_non_loopback_and_embedded_secrets() -> None:
+    assert validate_loopback_mcp_url("http://127.0.0.1:41234/mcp") == "http://127.0.0.1:41234/mcp"
+    for bad_url in (
+        "http://192.168.1.10:1241/mcp",
+        "https://arcreel.example.com/mcp",
+        "http://127.0.0.1:41234/mcp?token=secret",
+        "http://user:pass@127.0.0.1:41234/mcp",
+    ):
+        with pytest.raises(ValueError, match="session MCP"):
+            validate_loopback_mcp_url(bad_url)
+
+
+@pytest.mark.local_port
+async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: Path) -> None:
+    pm = _seed_project(tmp_path)
+    registry = SessionMCPTokenRegistry()
+    host = SessionMCPHost(
+        registry=registry,
+        services_factory=lambda _grant: Services(
+            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver()
+        ),
+    )
+    issued = registry.issue(session_id="sess-tcp", project_name="demo", data_root=pm.data_root, role="review")
+    loopback = SessionMCPLoopbackServer(host, bind_host="127.0.0.1", bind_port=0)
+    handlers_before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+
+    async with loopback.run():
+        assert {sig: signal.getsignal(sig) for sig in handlers_before} == handlers_before
+        assert loopback.url.startswith("http://127.0.0.1:")
+        assert issued.token not in loopback.url
+
+        async with (
+            httpx.AsyncClient(headers={"Authorization": f"Bearer {issued.token}"}) as http_client,
+            streamable_http_client(loopback.url, http_client=http_client) as (http_read, http_write, _),
+            ClientSession(http_read, http_write) as remote_session,
+        ):
+            await remote_session.initialize()
+            bridge = build_stdio_bridge_server(remote_session)
+            c2s_send, c2s_recv = anyio.create_memory_object_stream(16)
+            s2c_send, s2c_recv = anyio.create_memory_object_stream(16)
+
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(bridge.run, c2s_recv, s2c_send, bridge.create_initialization_options())
+                async with ClientSession(s2c_recv, c2s_send) as stdio_client:
+                    await stdio_client.initialize()
+                    tools = {t.name for t in (await stdio_client.list_tools()).tools}
+                    assert tools == set(REVIEW_ROLE_TOOL_IDS)
+                    ok = await stdio_client.call_tool("get_project_content", {})
+                    assert ok.isError is False
+                    assert ok.structuredContent["project_content"]["project"]["title"] == "Demo"
+                    refused = await stdio_client.call_tool("patch_project", {"overview": {"synopsis": "no"}})
+                    assert refused.isError is True
+                    assert refused.structuredContent["problem"]["code"] == "tool_not_allowed_in_review_role"
+                tg.cancel_scope.cancel()
+
+        bridge_process = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "server.session_mcp_stdio_bridge"],
+            env={**os.environ, ENV_SESSION_MCP_URL: loopback.url, ENV_SESSION_MCP_TOKEN: issued.token},
+            cwd=_REPO_ROOT,
+        )
+        with anyio.fail_after(60):
+            async with (
+                spawn_stdio_client(bridge_process) as (proc_read, proc_write),
+                ClientSession(proc_read, proc_write) as proc_client,
+            ):
+                await proc_client.initialize()
+                tools = {t.name for t in (await proc_client.list_tools()).tools}
+                assert tools == set(REVIEW_ROLE_TOOL_IDS)
+
+
+async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """执行器异常进入日志、工具响应与事件日志前脱敏：不带原始凭据。"""
+    from server.agent_runtime.delegation import DelegateTaskCompleted, DelegateTaskRequest
+    from server.tool_runtime import CallerContext, ProjectScope
+
+    fake_key = "sk-ant-" + "x" * 24
+
+    class _FailingRunner:
+        async def run_delegated_session(self, spec: DelegatedSessionSpec) -> DelegatedExecutionOutcome:
+            raise RuntimeError(f"upstream rejected Authorization: Bearer {fake_key}")
+
+    orchestrator = DelegatedTaskOrchestrator(
+        token_registry=SessionMCPTokenRegistry(),
+        mcp_url_provider=lambda: "http://127.0.0.1:1/mcp",
+        runner=_FailingRunner(),
+    )
+    caplog.set_level(logging.ERROR, logger="server.agent_runtime.delegation")
+    outcome = await orchestrator.delegate(
+        DelegateTaskRequest(role="review", task="审图", mode="wait"),
+        scope=ProjectScope(project_name="demo", data_root=tmp_path),
+        caller=CallerContext(user_id="u1", source="session_mcp", session_id="sess-main", tool_call_id="call-1"),
+    )
+
+    assert isinstance(outcome.value, DelegateTaskCompleted)
+    assert outcome.value.status == "failed"
+    assert fake_key not in outcome.value.summary
+    assert fake_key not in (outcome.value.error or "")
+    assert outcome.value.summary.startswith("RuntimeError: ")
+    assert "同步委派子任务执行失败" in caplog.text
+    assert fake_key not in caplog.text

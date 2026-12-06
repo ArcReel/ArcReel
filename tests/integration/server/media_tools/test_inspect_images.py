@@ -182,17 +182,50 @@ async def test_a_version_the_item_does_not_have_is_rejected_with_its_versions(tm
     )
 
 
-async def test_more_ids_than_one_call_may_carry_are_rejected_for_batching(tmp_path: Path) -> None:
+async def test_default_page_limit_bounds_payload_and_supports_offset_pagination(tmp_path: Path) -> None:
     ctx = _harness(tmp_path)
+    ids = [f"E1S{index:02d}" for index in range(1, 10)]
+    script = {
+        "episode": 1,
+        "title": "E1",
+        "content_mode": "narration",
+        "segments": [{"segment_id": segment_id, "novel_text": "旁白"} for segment_id in ids],
+    }
+    ctx.pm.save_script("demo", script, "episode_1.json", validate=False)
+    for segment_id in ids:
+        _install(ctx, "storyboards", segment_id, "red")
 
-    outcome, _envelope = await _inspect(
-        ctx, {"resource_type": "storyboard", "ids": [f"E1S{index:02d}" for index in range(1, 22)]}
-    )
+    page1, env1 = await _inspect(ctx, {"resource_type": "storyboard", "ids": ids})
+    assert page1.problem is None
+    p1 = env1.structured["inspect_images"]
+    assert [entry["id"] for entry in p1["images"]] == ids[:6]
+    assert len(env1.images) == 6
+    assert p1["pagination"] == {
+        "total": 9,
+        "offset": 0,
+        "limit": 6,
+        "returned": 6,
+        "has_more": True,
+        "next_offset": 6,
+    }
+    assert "offset=6" in env1.texts[0]
 
-    assert (problem_of(outcome).code, problem_of(outcome).params) == (
-        "image_limit_exceeded",
-        {"max_images_per_call": 20},
-    )
+    page2, env2 = await _inspect(ctx, {"resource_type": "storyboard", "ids": ids, "offset": 6})
+    assert page2.problem is None
+    p2 = env2.structured["inspect_images"]
+    assert [entry["id"] for entry in p2["images"]] == ids[6:]
+    assert len(env2.images) == 3
+    assert p2["pagination"] == {
+        "total": 9,
+        "offset": 6,
+        "limit": 6,
+        "returned": 3,
+        "has_more": False,
+        "next_offset": None,
+    }
+
+    too_large, _ = await _inspect(ctx, {"resource_type": "storyboard", "ids": ids, "limit": 21})
+    assert problem_of(too_large).code == "invalid_request"
 
 
 async def test_large_images_are_downscaled_to_the_long_edge_limit(tmp_path: Path) -> None:

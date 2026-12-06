@@ -34,6 +34,7 @@ LIST_TRASH_RECORDS = ToolDeclaration(
     migration=Exempt("只读：删除记录在项目私有区，不读写产物清单、不签发写入凭据；迁移失败时仍须可查。"),
     domain_key="trash_records",
     handler=list_trash_records,
+    read_only=True,
 )
 
 RESTORE_TRASH_RECORD = ToolDeclaration(

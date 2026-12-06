@@ -77,6 +77,53 @@ def test_logs_written_to_file(isolated_log_dir: Path) -> None:
     assert "hello-arcreel" in log_file.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    ("message", "args", "expected"),
+    [
+        ("Authorization: Bearer %s", ("sample-secret",), "Authorization: ••••"),
+        ("header=%s", ("Bearer sample-secret",), "header=Bearer ••••"),
+        ("Bearer %(tok)s", ({"tok": "sample-secret"},), "Bearer ••••"),
+        ("https://example.test/a?X-Amz-Signature=%s", ("sample-secret",), "https://example.test/a?<redacted>"),
+        ("session=arcreel-sess-sample-secret", (), "session=••••"),
+        ("attempt=%(n)02d progress=100%%", ({"n": 3},), "attempt=03 progress=100%"),
+    ],
+)
+def test_redacted_messages_reach_console_and_file(
+    isolated_log_dir: Path, capsys: pytest.CaptureFixture[str], message: str, args: tuple[object, ...], expected: str
+) -> None:
+    logging_config.setup_logging(level="INFO")
+    logging.getLogger("test.persistence").info(message, *args)
+
+    console = capsys.readouterr().err
+    file_log = (isolated_log_dir / "arcreel.log").read_text(encoding="utf-8")
+    assert console == file_log
+    assert file_log.endswith(f"test.persistence: {expected}\n")
+    assert "sample-secret" not in file_log
+
+
+def test_file_formatter_receives_redacted_structured_arguments(isolated_log_dir: Path) -> None:
+    logging_config.attach_file_handler(logging.Formatter("%(message)s | %(args)r"))
+    logger = logging.getLogger("test.persistence")
+    logger.warning("%(n)02d %(header)s", {"n": 3, "header": "Bearer sample-secret"})
+    logger.warning("Bearer %(tok)s", {"tok": "sample-secret"})
+
+    lines = (isolated_log_dir / "arcreel.log").read_text(encoding="utf-8").splitlines()
+    assert lines == ["03 Bearer •••• | {'n': 3, 'header': 'Bearer ••••'}", "Bearer •••• | ()"]
+
+
+def test_unformattable_record_does_not_interrupt_the_caller(isolated_log_dir: Path) -> None:
+    logging_config.attach_file_handler()
+    logger = logging.Logger("test.persistence")
+    logger.addHandler(next(h for h in logging.getLogger().handlers if isinstance(h, TimedRotatingFileHandler)))
+    logger.warning("Authorization: Bearer %s status=%d", "sample-secret", "invalid")
+    logger.warning("request finished")
+
+    content = (isolated_log_dir / "arcreel.log").read_text(encoding="utf-8")
+    assert "<unformattable log message>" in content
+    assert "sample-secret" not in content
+    assert "request finished" in content
+
+
 def test_mkdir_failure_graceful(isolated_log_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     target = isolated_log_dir.resolve()
 

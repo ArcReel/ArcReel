@@ -42,6 +42,8 @@ from lib.agent.session_config import (
 )
 from lib.config.repository import SystemSettingRepository
 from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
+from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
+from lib.generation.generation_queue import get_generation_queue
 from lib.i18n import DEFAULT_LOCALE
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
@@ -71,6 +73,12 @@ from server.agent_runtime.session_branch import (
 )
 from server.agent_runtime.session_manager import SessionBusyError, SessionManager
 from server.agent_runtime.session_store import SessionMetaStore
+from server.agent_runtime.wakeup_delivery import (
+    WakeupDeliveryCoordinator,
+    WakeupDeliveryEnvelope,
+    WakeupDispatchOutcome,
+    wakeup_client_key,
+)
 
 
 class MessageRewriteError(RuntimeError):
@@ -132,7 +140,42 @@ class AssistantService:
         self._new_session_locks = KeyedLocks()
         self._rewrite_locks = KeyedLocks()
         self._admission_locks = KeyedLocks()
+        self.wakeup_coordinator = WakeupDeliveryCoordinator(
+            queue=get_generation_queue(),
+            meta_store=self.meta_store,
+            session_locks=self._admission_locks,
+            event_log_store=self.event_log_store,
+            dispatcher=self._DefaultWakeupDispatcher(self),
+            session_factory=self._db_session_factory(),
+            projects=self.pm,
+        )
         self.stream_heartbeat_seconds = int(os.environ.get("ASSISTANT_STREAM_HEARTBEAT_SECONDS", "20"))
+
+    class _DefaultWakeupDispatcher:
+        """Default Stage-1 wakeup dispatcher bridging to ``SessionManager.send_message``."""
+
+        def __init__(self, service: "AssistantService") -> None:
+            self._service = service
+
+        async def dispatch_wakeup(self, envelope: WakeupDeliveryEnvelope) -> WakeupDispatchOutcome:
+            meta = await self._service.meta_store.get(envelope.origin_session_id)
+            if meta is None or meta.superseded_by is not None or meta.project_name != envelope.project_name:
+                return "unconfirmed"
+            meta = await self._service._ensure_session_config_initialized(meta)
+            await self._service._require_session_credential_exists(meta)
+            await self._service.event_log.ensure_backfilled(
+                envelope.origin_session_id,
+                await self._service._aresolve_project_cwd_safe(meta.project_name),
+            )
+            await self._service.session_manager.send_message(
+                envelope.origin_session_id,
+                envelope.summary_text,
+                meta=meta,
+                locale=DEFAULT_LOCALE,
+                user_entry=self._service._build_user_log_entry(envelope.summary_text),
+                client_key=wakeup_client_key(envelope.delivery_id),
+            )
+            return "acknowledged"
 
     async def startup(self, *, in_docker: bool = False, sandbox_enabled: bool = True) -> None:
         """Run async initialization (must be called from event loop).
@@ -151,6 +194,11 @@ class AssistantService:
                 sandbox_enabled=bool(sandbox_enabled),
             )
             await self._interrupt_stale_running_sessions()
+            self.wakeup_coordinator.attach(global_queue=True)
+            try:
+                await self.wakeup_coordinator.reconcile_on_startup()
+            except Exception:
+                logger.warning("启动期对账未消费唤醒投递失败（不阻塞启动）", exc_info=True)
             self._startup_done = True
 
     async def _interrupt_stale_running_sessions(self) -> None:
@@ -310,7 +358,14 @@ class AssistantService:
         return (await self._enrich_sessions([meta]))[0]
 
     async def delete_session(self, session_id: str) -> bool:
-        """Delete session and cleanup."""
+        """Delete session and cleanup.
+
+        全程持有会话准入锁：完成唤醒与用户发送同锁互斥，删除途中不会有唤醒把待删会话重新连上。
+        """
+        async with self._admission_locks.lock_for(session_id):
+            return await self._delete_session_locked(session_id)
+
+    async def _delete_session_locked(self, session_id: str) -> bool:
         if session_id in self.session_manager.sessions:
             await self.session_manager.close_session(
                 session_id,
@@ -343,9 +398,19 @@ class AssistantService:
             logger.warning("删除会话事件日志失败 session_id=%s", session_id, exc_info=True)
 
         deleted = await self.meta_store.delete(session_id)
-        async with self._admission_locks.lock_for(session_id):
-            self.session_manager.forget_config_revision(session_id)
+        await self._suppress_session_wakeups(session_id, reason="session_deleted")
+        self.session_manager.forget_config_revision(session_id)
         return deleted
+
+    async def _suppress_session_wakeups(self, session_id: str, *, reason: str) -> None:
+        factory = self._db_session_factory()
+        if factory is None:
+            return
+        try:
+            async with factory() as db:
+                await WakeupDeliveryRepository(db).suppress_for_session(session_id, reason=reason)
+        except Exception:
+            logger.warning("抑制会话唤醒投递失败 session_id=%s reason=%s", session_id, reason, exc_info=True)
 
     def _prepare_content(
         self,
@@ -701,6 +766,7 @@ class AssistantService:
             await self._discard_branch(session_id, new_session_id)
             raise
 
+        await self._suppress_session_wakeups(session_id, reason="session_superseded")
         return self._accepted_response(new_session_id, accepted, origin_session_id=session_id)
 
     async def _replay_rewrite(self, new_session_id: str, client_key: str | None) -> dict[str, Any] | None:
@@ -1029,6 +1095,7 @@ class AssistantService:
             ready = await anext(stream, None)
             if not isinstance(ready, SubscriptionReady):
                 return
+            self.wakeup_coordinator.schedule_session_reconcile(session_id)
             history = asyncio.create_task(self.event_log.list_entries(session_id, project_cwd, after_seq=last_seq))
             stopping = asyncio.create_task(stopped.wait())
             try:
@@ -1294,6 +1361,7 @@ class AssistantService:
 
     async def shutdown(self) -> None:
         """Shutdown service gracefully."""
+        await self.wakeup_coordinator.stop()
         await self.session_manager.shutdown_gracefully()
 
     _SKILL_ICONS: ClassVar[dict[str, str]] = {
