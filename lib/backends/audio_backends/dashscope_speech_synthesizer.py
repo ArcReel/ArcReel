@@ -28,6 +28,7 @@ from lib.backends.audio_backends.base import AudioCapability, AudioSynthesisRequ
 from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 from lib.backends.audio_profiles import endpoint_profile
 from lib.backends.audio_profiles import voices_for_model as voices_for_model
+from lib.backends.backend_runtime import SYNC_SUBMIT_TIMEOUT_SECONDS
 from lib.backends.transport_layer import TransportLayer
 
 logger = logging.getLogger(__name__)
@@ -64,7 +65,7 @@ class DashScopeSpeechSynthesizerBackend(DashScopeAudioBackend):
         api_key: str | None = None,
         model: str | None = None,
         base_url: str | None = None,
-        http_timeout: float = 60.0,
+        http_timeout: float = SYNC_SUBMIT_TIMEOUT_SECONDS,
         transport_layer: TransportLayer | None = None,
     ) -> None:
         super().__init__(

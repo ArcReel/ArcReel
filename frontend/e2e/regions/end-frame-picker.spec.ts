@@ -102,7 +102,7 @@ defineRegionScenarios("尾帧选图器", [
       await page.getByRole("button", { name: "选择图片" }).click();
 
       const dialog = picker(page);
-      const lastCell = dialog.getByRole("button", { name: `grid_9 第 ${GRID_CELLS} 格` });
+      const lastCell = dialog.getByRole("button", { name: `grid_9 第 ${GRID_CELLS} 格`, exact: true });
       await lastCell.scrollIntoViewIfNeeded();
       await lastCell.click();
       await expect(lastCell).toHaveAttribute("aria-pressed", "true");

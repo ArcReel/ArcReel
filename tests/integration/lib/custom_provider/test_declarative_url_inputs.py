@@ -756,3 +756,55 @@ def test_mixed_url_and_base64_on_same_slot_keeps_inline_compression_enabled():
     )
     assert backend.image_input_uses_url("reference_images") is True
     assert backend.image_input_skips_inline_compression("reference_images") is False
+
+
+@pytest.mark.parametrize("media", ["image", "video"])
+@pytest.mark.parametrize(
+    ("timed_out", "status", "expected"),
+    [(True, 400, "ambiguous"), (True, 200, "ambiguous"), (False, 400, "rejected"), (False, 200, "settled")],
+)
+async def test_cross_attempt_submit_lease(tmp_path, session_factory, media, timed_out, status, expected):
+    from tests.fakes import bounded_poll_clock
+
+    await _configure_s3(session_factory)
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(PNG_BYTES)
+    options = {
+        "api_key": "fixture",
+        "model": "model",
+        "provider": "custom-url",
+        "base_url": "https://relay.test",
+        "external_image_session_factory": session_factory,
+    }
+    if media == "image":
+        backend = DeclarativeImageBackend(definition=_url_image_definition(), **options)
+        request = ImageGenerationRequest(
+            prompt="cat", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
+        )
+        submit_body = {"data": [{"task_id": "job"}]}
+        poll_url = "https://relay.test/v1/tasks/job"
+        poll_body = {"data": {"status": "completed", "result": {"images": [{"url": ["https://cdn.test/out"]}]}}}
+    else:
+        backend = DeclarativeVideoBackend(definition=_url_video_definition(), **options)
+        request = VideoGenerationRequest(prompt="cat", output_path=tmp_path / "out.mp4", start_image=ref)
+        submit_body = {"task_id": "job"}
+        poll_url = "https://relay.test/v1/video/fetch/job"
+        poll_body = {"status": "completed", "video_url": "https://cdn.test/out"}
+    with capture_http() as router, bounded_poll_clock():
+        replies = [httpx.ReadTimeout("timeout")] if timed_out else []
+        post = router.post().mock(
+            side_effect=[*replies, httpx.Response(status, json=submit_body if status == 200 else {"error": "rejected"})]
+        )
+        if status == 200:
+            router.get(poll_url).mock(return_value=httpx.Response(200, json=poll_body))
+            router.get("https://cdn.test/out").mock(
+                return_value=httpx.Response(200, content=PNG_BYTES if media == "image" else b"mp4")
+            )
+            await backend.generate(request)
+            assert request.output_path.is_file()
+        else:
+            with pytest.raises(httpx.HTTPStatusError):
+                await backend.generate(request)
+    assert post.call_count == 1 + int(timed_out)
+    async with session_factory() as session:
+        assert (await session.scalars(select(ExternalImageLease.outcome))).one() == expected

@@ -5,9 +5,13 @@ import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 
 import { EpisodeItemRefView } from "@/components/shared/episode-item/EpisodeItemRef";
+import {
+  buildProjectThumbnailPreview,
+  ThumbnailPreviewButton,
+  ThumbnailPreviewGroup,
+} from "@/components/shared/ThumbnailPreview";
 import { cn } from "cn";
 
-import { API } from "@/api";
 import { providerSettingsPath } from "@/app-routes";
 import { Button } from "@/components/ui/button";
 import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-tip";
@@ -108,6 +112,14 @@ function Thumbnail({
 }) {
   const { t } = useTranslation("dashboard");
   const [broken, setBroken] = useState(false);
+  const displayCaption = itemIdsInEpisodeText(caption ?? path);
+  const previewItem = buildProjectThumbnailPreview({
+    projectName,
+    path,
+    fingerprint: null,
+    title: displayCaption,
+    thumbWidth: 320,
+  });
   return (
     <figure className="flex w-24 flex-col gap-1">
       {broken ? (
@@ -115,12 +127,17 @@ function Thumbnail({
           {t("usage_image_missing")}
         </div>
       ) : (
-        <img
-          src={API.getFileUrl(projectName, path, null, { width: 320 })}
-          alt={itemIdsInEpisodeText(caption ?? path)}
-          onError={() => setBroken(true)}
-          className="size-24 rounded-md border border-border object-cover"
-        />
+        <ThumbnailPreviewButton
+          item={previewItem}
+          className="block size-24 overflow-hidden rounded-md border border-border hover:border-input hover:ring-2 hover:ring-ring"
+        >
+          <img
+            src={previewItem.thumbSrc}
+            alt={displayCaption}
+            onError={() => setBroken(true)}
+            className="size-full object-cover"
+          />
+        </ThumbnailPreviewButton>
       )}
       {caption && <figcaption className="truncate text-xs text-muted-foreground">{itemIdsInEpisodeText(caption)}</figcaption>}
     </figure>
@@ -353,7 +370,8 @@ export function UsageRecordDetailModal({
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-4">
+          <ThumbnailPreviewGroup side="top">
+            <div className="flex flex-col gap-4">
             {loading && <p className="text-sm text-muted-foreground">{t("common:loading")}</p>}
             {failed && <p className="text-sm text-destructive">{t("dashboard:usage_load_failed")}</p>}
 
@@ -486,7 +504,8 @@ export function UsageRecordDetailModal({
                 </section>
               </>
             )}
-          </div>
+            </div>
+          </ThumbnailPreviewGroup>
         </DialogBody>
       </DialogContent>
     </Dialog>

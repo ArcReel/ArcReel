@@ -19,8 +19,6 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationResult,
 )
 from lib.backends.gemini_shared import GEMINI_DEFAULT_VIDEO_MODEL, VERTEX_SCOPES
-from lib.generation.generation_result import GenerationAction, problem_from_task_failure
-from lib.generation.task_failure_encoding import encode_task_failure_message
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
 from tests.http_capture import PathPrefixRewrite, capture_http
@@ -100,7 +98,12 @@ class TestGeminiVideoBackendProperties:
     def test_name(self, gemini_backend):
         assert gemini_backend.name == "gemini-aistudio"
         gemini_backend._test_genai.Client.assert_called_once_with(
-            api_key="test-key", http_options={"retry_options": {"attempts": 1}}
+            vertexai=False,
+            api_key="test-key",
+            http_options={
+                "retry_options": {"attempts": 1},
+                "base_url": "https://generativelanguage.googleapis.com/",
+            },
         )
 
     def test_video_capabilities_aistudio(self, gemini_backend):
@@ -116,16 +119,13 @@ class TestGeminiVideoBackendProperties:
         with (
             patch("google.genai") as genai_mock,
             patch("google.genai.types"),
-            patch(
-                "lib.backends.video_backends.gemini.resolve_vertex_credentials_path",
-                return_value=creds_file,
-            ),
             captured_vertex_credentials() as from_service_account_file,
         ):
             from lib.backends.video_backends.gemini import GeminiVideoBackend
 
             b = GeminiVideoBackend(
                 backend_type="vertex",
+                credentials_path=str(creds_file),
                 rate_limiter=mock_rate_limiter,
             )
             assert b.name == "gemini-vertex"
@@ -135,7 +135,10 @@ class TestGeminiVideoBackendProperties:
                 project="test-project",
                 location="global",
                 credentials=from_service_account_file.return_value,
-                http_options={"retry_options": {"attempts": 1}},
+                http_options={
+                    "retry_options": {"attempts": 1},
+                    "base_url": "https://aiplatform.googleapis.com/",
+                },
             )
 
 
@@ -792,6 +795,7 @@ class TestGeminiSubmittedBaseUrlReplay:
             await gemini_backend.resume_video("op-a", request)
 
         genai_mock.Client.assert_called_once_with(
+            vertexai=False,
             api_key="test-key",
             http_options={"base_url": "https://relay-a.example.com/", "retry_options": {"attempts": 1}},
         )
@@ -1012,10 +1016,6 @@ class TestVertexVeo31Fast4KContract:
         with (
             patch("google.genai") as genai_mock,
             patch("google.genai.types", new=_FakeTypes),
-            patch(
-                "lib.backends.video_backends.gemini.resolve_vertex_credentials_path",
-                return_value=creds_file,
-            ),
             captured_vertex_credentials(),
         ):
             genai_mock.Client.return_value = fake_client
@@ -1023,6 +1023,7 @@ class TestVertexVeo31Fast4KContract:
 
             backend = VertexVideoBackend(
                 backend_type="vertex",
+                credentials_path=str(creds_file),
                 video_model="veo-3.1-fast-generate-001",
                 rate_limiter=mock_rate_limiter,
             )
@@ -1078,12 +1079,10 @@ class TestGeminiSubmitRetryBoundary:
         }
 
     @pytest.mark.parametrize("status", [502, 504])
-    async def test_ambiguous_gateway_status_sends_single_post_with_billing_hint(
+    async def test_gateway_status_retries_single_layer_budget_without_sdk_stacking(
         self, mock_rate_limiter, tmp_path, status: int
     ):
         import httpx
-
-        from lib.backends.http_status_errors import AmbiguousGatewaySubmitError
 
         backend = self._real_backend(mock_rate_limiter)
         with capture_http() as router, bounded_poll_clock():
@@ -1091,13 +1090,10 @@ class TestGeminiSubmitRetryBoundary:
                 "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
             ).mock(return_value=httpx.Response(status, json={"error": {"code": status, "message": "gateway"}}))
 
-            with pytest.raises(AmbiguousGatewaySubmitError) as ei:
+            with pytest.raises(genai_errors.ServerError):
                 await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
 
-        assert create.call_count == 1
-        stored = encode_task_failure_message(ei.value)
-        assert stored == f'[submit_gateway_ambiguous] {{"status": {status}}}'
-        assert problem_from_task_failure(stored).action is GenerationAction.NONE
+        assert create.call_count == 3
 
     @pytest.mark.parametrize(
         "transport_exc_factory",
@@ -1107,10 +1103,11 @@ class TestGeminiSubmitRetryBoundary:
         ],
         ids=["read-timeout", "remote-disconnect"],
     )
-    async def test_ambiguous_transport_error_sends_single_post(
+    async def test_transport_error_retries_single_layer_budget(
         self, mock_rate_limiter, tmp_path, transport_exc_factory
     ):
-        from lib.backends.http_status_errors import AmbiguousSubmitError
+        import httpx
+
         from lib.billing.call_failure import CallErrorCode, classify_call_failure
 
         transport_exc = transport_exc_factory()
@@ -1120,12 +1117,10 @@ class TestGeminiSubmitRetryBoundary:
                 "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
             ).mock(side_effect=transport_exc)
 
-            with pytest.raises(AmbiguousSubmitError) as ei:
+            with pytest.raises((httpx.ReadTimeout, httpx.RemoteProtocolError)) as ei:
                 await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
 
-        assert create.call_count == 1
-        assert "[create_ambiguous]" in str(ei.value)
-        assert problem_from_task_failure(encode_task_failure_message(ei.value)).action == GenerationAction.NONE
+        assert create.call_count == 3
         if type(transport_exc).__name__ == "ReadTimeout":
             assert classify_call_failure(ei.value).error_code == CallErrorCode.TIMEOUT
 
@@ -1134,16 +1129,18 @@ class TestGeminiSubmitRetryBoundary:
         [
             lambda: __import__("httpx").ConnectError("refused"),
             lambda: __import__("httpx").ConnectTimeout("connect timed out"),
+            lambda: __import__("httpx").ReadTimeout("read timed out"),
             lambda: __import__("httpx").Response(408, json={"error": {"code": 408, "message": "timeout"}}),
+            lambda: __import__("httpx").Response(409, json={"error": {"code": 409, "message": "conflict"}}),
             lambda: __import__("httpx").Response(429, json={"error": {"code": 429, "message": "quota"}}),
             lambda: __import__("httpx").Response(500, json={"error": {"code": 500, "message": "internal"}}),
+            lambda: __import__("httpx").Response(502, json={"error": {"code": 502, "message": "bad gateway"}}),
             lambda: __import__("httpx").Response(503, json={"error": {"code": 503, "message": "unavailable"}}),
+            lambda: __import__("httpx").Response(504, json={"error": {"code": 504, "message": "gateway timeout"}}),
         ],
-        ids=["connect-error", "connect-timeout", "408", "429", "500", "503"],
+        ids=["connect-error", "connect-timeout", "read-timeout", "408", "409", "429", "500", "502", "503", "504"],
     )
-    async def test_not_sent_and_allowed_transient_errors_retry_and_succeed(
-        self, mock_rate_limiter, tmp_path, first_failure_factory
-    ):
+    async def test_retryable_submit_errors_retry_and_succeed(self, mock_rate_limiter, tmp_path, first_failure_factory):
         import httpx
 
         backend = self._real_backend(mock_rate_limiter)
@@ -1176,7 +1173,7 @@ class TestGeminiSubmitRetryBoundary:
 
         assert create.call_count == 3
 
-    @pytest.mark.parametrize("status", [400, 404])
+    @pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
     async def test_deterministic_4xx_sends_single_post(self, mock_rate_limiter, tmp_path, status: int):
         import httpx
 
@@ -1221,10 +1218,9 @@ class TestGeminiSubmitRetryBoundary:
     async def test_default_aiohttp_transport_disables_sdk_implicit_retry_on_server_disconnect(
         self, mock_rate_limiter, tmp_path
     ):
-        """未注入 transport_layer 时 google-genai 走 aiohttp；必须关闭 SDK 隐式二次重试，断连只发 1 次 POST。"""
+        """未注入 transport_layer 时 google-genai 走 aiohttp；关闭 SDK 隐式重试后只在共享层重试至多 3 次。"""
         import importlib
 
-        from lib.backends.http_status_errors import AmbiguousSubmitError
         from lib.backends.video_backends.gemini import GeminiVideoBackend
 
         aiohttp_mod = importlib.import_module("aiohttp")
@@ -1243,11 +1239,9 @@ class TestGeminiSubmitRetryBoundary:
         )
         backend._client._api_client._http_options.aiohttp_client = _FakeAiohttpSession()
         try:
-            with bounded_poll_clock(), pytest.raises(AmbiguousSubmitError) as ei:
+            with bounded_poll_clock(), pytest.raises(aiohttp_mod.ServerDisconnectedError):
                 await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
         finally:
             backend._client.close()
 
-        assert calls == 1
-        assert "[create_ambiguous]" in str(ei.value)
-        assert problem_from_task_failure(encode_task_failure_message(ei.value)).action == GenerationAction.NONE
+        assert calls == 3

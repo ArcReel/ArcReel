@@ -1,13 +1,28 @@
 import { Fragment, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, ImageOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import { MENTION_PICKER_DEFAULT_ID, MentionPicker, type MentionCandidate } from "./MentionPicker";
 import { ASSET_COLORS, assetColor } from "./asset-colors";
 import { useUnitPromptHighlight, type Token } from "@/hooks/useUnitPromptHighlight";
-import { buildMentionLookup, characterReferenceForms, MENTION_RE } from "@/utils/reference-mentions";
+import {
+  buildMentionLookup,
+  characterReferenceForms,
+  extractMentions,
+  formatReferenceName,
+  MENTION_RE,
+  normalizeAssetName,
+} from "@/utils/reference-mentions";
 import { useProjectsStore } from "@/stores/projects-store";
 import { API } from "@/api";
 import { PromptPreviewButton } from "@/components/shared/PromptPreviewButton";
 import { SourceTextReadonly } from "@/components/shared/SourceTextReadonly";
+import {
+  buildProjectThumbnailPreview,
+  ThumbnailPreviewButton,
+  ThumbnailPreviewGroup,
+} from "@/components/shared/ThumbnailPreview";
+import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   SHEET_FIELD,
   type AssetKind,
@@ -96,12 +111,210 @@ export interface ReferenceVideoCardProps {
 
 function ReferencePreviewImage({ projectName, path, name }: { projectName: string; path: string; name: string }) {
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint(path));
+  const previewItem = buildProjectThumbnailPreview({
+    projectName,
+    path,
+    fingerprint,
+    title: name,
+  });
   return (
-    <img
-      src={API.getFileUrl(projectName, path, fingerprint, { width: 160 })}
-      alt={name}
-      className="h-12 w-16 rounded-sm object-contain"
-    />
+    <ThumbnailPreviewButton
+      item={previewItem}
+      className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-sm border border-border/50 bg-muted/30 hover:border-input hover:ring-2 hover:ring-ring"
+    >
+      <img
+        src={previewItem.thumbSrc}
+        alt={name}
+        className="size-full object-contain"
+      />
+    </ThumbnailPreviewButton>
+  );
+}
+
+function PromptPreviewReferences({
+  projectName,
+  references,
+}: {
+  projectName: string;
+  references: Array<{ path: string; name: string }>;
+}) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <section aria-label={t("reference_prompt_preview_images")} className="mt-2">
+      <h3 className="mb-2 text-xs text-muted-foreground">{t("reference_prompt_preview_images")}</h3>
+      {references.length ? (
+        <ThumbnailPreviewGroup side="top">
+          <ol className="space-y-2">
+            {references.map((reference, index) => (
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- 预览结果整份替换、只读，同一张参考图可出现多次，行内无状态
+              <li key={`${reference.path}-${index}`} className="flex items-center gap-3 text-xs text-subtle-foreground">
+                <ReferencePreviewImage projectName={projectName} path={reference.path} name={reference.name} />
+                <span>{t("reference_prompt_preview_image", { index: index + 1, name: reference.name })}</span>
+              </li>
+            ))}
+          </ol>
+        </ThumbnailPreviewGroup>
+      ) : (
+        <p className="text-xs text-muted-foreground">{t("reference_prompt_preview_no_images")}</p>
+      )}
+    </section>
+  );
+}
+
+interface DerivedReferenceItem {
+  index: number;
+  name: string;
+  displayName: string;
+  kind: AssetKind | "unknown";
+  imagePath: string | null;
+}
+
+type ReferenceItemVariant = "ready" | "missing" | "unknown";
+
+const REFERENCE_ITEM_STYLES: Record<
+  ReferenceItemVariant,
+  {
+    cardClass: string;
+    placeholderClass: string;
+    statusClass: string;
+    nameClass: string;
+    statusKey: "reference_editor_current_ref_unregistered" | "reference_editor_current_ref_no_image" | null;
+  }
+> = {
+  ready: {
+    cardClass: "border-border/60",
+    placeholderClass: "",
+    statusClass: "",
+    nameClass: "text-foreground",
+    statusKey: null,
+  },
+  missing: {
+    cardClass: "border-warn/30 bg-warn/5",
+    placeholderClass: "border-warn/40 bg-warn/10 text-warn",
+    statusClass: "text-warn",
+    nameClass: "text-foreground",
+    statusKey: "reference_editor_current_ref_no_image",
+  },
+  unknown: {
+    cardClass: "border-destructive/30 bg-destructive/5",
+    placeholderClass: "border-destructive/40 bg-destructive/10 text-destructive",
+    statusClass: "text-destructive",
+    nameClass: "text-destructive",
+    statusKey: "reference_editor_current_ref_unregistered",
+  },
+};
+
+function CurrentReferenceListItem({
+  item,
+  projectName,
+  fingerprint,
+}: {
+  item: DerivedReferenceItem;
+  projectName: string;
+  fingerprint: number | null;
+}) {
+  const { t } = useTranslation("dashboard");
+  const [errorKey, setErrorKey] = useState<string | null>(null);
+  const palette = assetColor(item.kind);
+  const currentKey = item.imagePath ? `${item.imagePath}#${fingerprint ?? ""}` : null;
+  const variant: ReferenceItemVariant =
+    item.kind === "unknown"
+      ? "unknown"
+      : item.imagePath && errorKey !== currentKey
+        ? "ready"
+        : "missing";
+  const styles = REFERENCE_ITEM_STYLES[variant];
+  const indexLabel = t("reference_editor_current_ref_index", { index: item.index });
+  const previewItem =
+    variant === "ready" && item.imagePath
+      ? buildProjectThumbnailPreview({
+          projectName,
+          path: item.imagePath,
+          fingerprint,
+          title: `${indexLabel} · ${item.displayName}`,
+        })
+      : null;
+
+  return (
+    <li className={cn("flex shrink-0 items-center gap-2 rounded-md border bg-card/80 px-2 py-1", styles.cardClass)}>
+      {previewItem ? (
+        <ThumbnailPreviewButton
+          item={previewItem}
+          className={cn(
+            "size-8 shrink-0 overflow-hidden rounded-sm border hover:ring-2 hover:ring-ring",
+            palette.borderClass,
+          )}
+        >
+          <img
+            src={previewItem.thumbSrc}
+            alt={item.displayName}
+            loading="lazy"
+            decoding="async"
+            onError={() => setErrorKey(currentKey)}
+            className="size-full object-cover"
+          />
+        </ThumbnailPreviewButton>
+      ) : (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "flex size-8 shrink-0 items-center justify-center rounded-sm border border-dashed",
+            styles.placeholderClass,
+          )}
+        >
+          {variant === "unknown" ? <AlertTriangle className="size-3.5" /> : <ImageOff className="size-3.5" />}
+        </span>
+      )}
+      <div className="flex min-w-0 flex-col">
+        <div className="flex items-center gap-1.5 text-xs">
+          <span className="num shrink-0 font-medium text-muted-foreground">{indexLabel}</span>
+          {styles.statusKey && (
+            <span className={cn("shrink-0 font-medium", styles.statusClass)}>{t(styles.statusKey)}</span>
+          )}
+        </div>
+        <TruncatedText
+          text={item.displayName}
+          className={cn("max-w-32 text-xs font-medium", styles.nameClass)}
+        />
+      </div>
+    </li>
+  );
+}
+
+function CurrentReferencesStrip({
+  items,
+  projectName,
+}: {
+  items: DerivedReferenceItem[];
+  projectName: string;
+}) {
+  const { t } = useTranslation("dashboard");
+  const fingerprints = useProjectsStore((s) => s.assetFingerprints);
+
+  if (items.length === 0) return null;
+
+  return (
+    <section
+      aria-label={t("reference_editor_current_refs_label")}
+      className="mb-2 shrink-0 rounded-lg border border-border/50 bg-muted/30 px-2.5 py-2"
+    >
+      <div className="mb-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="font-medium">{t("reference_editor_current_refs_label")}</span>
+        <span className="num">{items.length}</span>
+      </div>
+      <ThumbnailPreviewGroup side="top">
+        <ol className="relative flex items-center gap-2 overflow-x-auto scroll-fade-x pb-0.5">
+          {items.map((item) => (
+            <CurrentReferenceListItem
+              key={item.name}
+              item={item}
+              projectName={projectName}
+              fingerprint={item.imagePath ? (fingerprints[item.imagePath] ?? null) : null}
+            />
+          ))}
+        </ol>
+      </ThumbnailPreviewGroup>
+    </section>
   );
 }
 
@@ -151,6 +364,7 @@ export function ReferenceVideoCard({
   const [pickerQuery, setPickerQuery] = useState("");
   const [activeOptionId, setActiveOptionId] = useState<string | null>(null);
   const [atStart, setAtStart] = useState<number | null>(null);
+  const mentionPreviewOpenRef = useRef(false);
 
   const candidates: Record<AssetKind, MentionCandidate[]> = useMemo(() => {
     const buckets: Record<Exclude<AssetKind, "character">, Record<string, unknown> | undefined> = {
@@ -172,6 +386,35 @@ export function ReferenceVideoCard({
     }));
     return out;
   }, [project?.products, project?.characters, project?.scenes, project?.props]);
+
+  const currentReferences: DerivedReferenceItem[] = useMemo(() => {
+    const names = extractMentions(currentText);
+    if (names.length === 0) return [];
+    const imageByKindAndKey: Record<AssetKind, Map<string, string | null>> = {
+      product: new Map(),
+      character: new Map(),
+      scene: new Map(),
+      prop: new Map(),
+    };
+    for (const kind of Object.keys(imageByKindAndKey) as AssetKind[]) {
+      for (const candidate of candidates[kind]) {
+        const key = normalizeAssetName(candidate.name);
+        if (!imageByKindAndKey[kind].has(key)) {
+          imageByKindAndKey[kind].set(key, candidate.imagePath);
+        }
+      }
+    }
+    return names.map((name, idx) => {
+      const kind = Object.hasOwn(lookup, name) ? lookup[name] : undefined;
+      return {
+        index: idx + 1,
+        name,
+        displayName: formatReferenceName(name),
+        kind: kind ?? "unknown",
+        imagePath: kind ? (imageByKindAndKey[kind].get(name) ?? null) : null,
+      };
+    });
+  }, [currentText, candidates, lookup]);
 
   const updatePickerFromCursor = useCallback((nextValue: string, cursor: number) => {
     let i = cursor - 1;
@@ -210,10 +453,23 @@ export function ReferenceVideoCard({
   };
 
   const handleTextareaBlur = useCallback(() => {
+    if (mentionPreviewOpenRef.current) return;
     setPickerOpen(false);
     setPickerQuery("");
     setAtStart(null);
     setActiveOptionId(null);
+  }, []);
+
+  const handleMentionPreviewOpenChange = useCallback((isOpen: boolean) => {
+    if (isOpen) {
+      mentionPreviewOpenRef.current = true;
+      return;
+    }
+    taRef.current?.focus();
+    queueMicrotask(() => {
+      taRef.current?.focus();
+      mentionPreviewOpenRef.current = false;
+    });
   }, []);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -281,22 +537,11 @@ export function ReferenceVideoCard({
             saveFirst={dirty}
             disabled={saving}
             load={(signal) => API.previewReferenceUnitPrompt(projectName, episode, unit.unit_id, currentText, { signal })}
-            renderExtra={(result) => result.text ? (
-              <section aria-label={t("reference_prompt_preview_images")} className="mt-2">
-                <h3 className="mb-2 text-xs text-muted-foreground">{t("reference_prompt_preview_images")}</h3>
-                {result.references.length ? (
-                  <ol className="space-y-2">
-                    {result.references.map((reference, index) => (
-                      // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- 预览结果整份替换、只读，同一张参考图可出现多次，行内无状态
-                      <li key={`${reference.path}-${index}`} className="flex items-center gap-3 text-xs text-subtle-foreground">
-                        <ReferencePreviewImage projectName={projectName} path={reference.path} name={reference.name} />
-                        <span>{t("reference_prompt_preview_image", { index: index + 1, name: reference.name })}</span>
-                      </li>
-                    ))}
-                  </ol>
-                ) : <p className="text-xs text-muted-foreground">{t("reference_prompt_preview_no_images")}</p>}
-              </section>
-            ) : null}
+            renderExtra={(result) =>
+              result.text ? (
+                <PromptPreviewReferences projectName={projectName} references={result.references} />
+              ) : null
+            }
           />
           <span className="tabular-nums">
             {t("reference_editor_unit_meta", { duration: unit.duration_seconds })}
@@ -309,6 +554,8 @@ export function ReferenceVideoCard({
           {t("reference_editor_pending_authoring_hint")}
         </div>
       )}
+
+      <CurrentReferencesStrip items={currentReferences} projectName={projectName} />
 
       <div className="relative min-h-48 flex-1 rounded-md border border-input bg-background/60 transition-colors duration-fast focus-within:border-ring">
         <pre
@@ -352,6 +599,8 @@ export function ReferenceVideoCard({
             candidates={candidates}
             projectName={projectName}
             anchorElement={anchorEl}
+            returnFocusRef={taRef}
+            onPreviewOpenChange={handleMentionPreviewOpenChange}
             onSelect={handlePickerSelect}
             onClose={() => {
               setPickerOpen(false);

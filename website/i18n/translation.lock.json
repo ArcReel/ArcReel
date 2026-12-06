@@ -1,5 +1,5 @@
 {
-  "CONTRIBUTING.md": "5d99cd29ec4008475929425de06ed3896ac55fad9fc8fa8d4b87e7bb5dd260ab",
+  "CONTRIBUTING.md": "d90470f3d6474082af7f0f547505cd0b614ed19f6dfcbe82da07f2ebf885d280",
   "README.md": "b7236c923242c5c935260ca163ef2b02588012f78d923a8f14779f263f26d8de",
   "website/docs/dev/architecture.md": "48078986870a346b5f9b0ab31ebf92203be1739189bd0fe6b14afcd0050fd248",
   "website/docs/guide/asset-storage.md": "c380dd6e16cf919b9138cca33939a50372ea80a6681fa0bda3e132e022fb8e71",
@@ -9,7 +9,7 @@
   "website/docs/guide/getting-started.md": "d06e3190e753e219a8a5f31cab861615f89fe8e0f7db8fb89ebcf198760912c5",
   "website/docs/guide/jianying-export.md": "f63a681982c1ffe52dacf3da52a8440d891292c61fccb9155bf607ecb14bf851",
   "website/docs/guide/market.md": "f3f3755054b636ce760498e85b69c917e748865f1a67c664220284f7d9d69bd6",
-  "website/docs/guide/providers.md": "c3f267d4130590fd7641a22f7c48ae6ec5ae5628707bb73782c35ce20cd57423",
+  "website/docs/guide/providers.md": "6a368f975696877650251df094b9f29395d8ce16d931791e59a7d961f6f1da70",
   "website/docs/guide/workflows.md": "1da2815ab28724eeaeaee2592bca9a488d99e0ea2d85b40d15c81f19f777dd58",
   "website/docs/index.mdx": "b298cbf2a05c3ac79f003d34d523569a7424ab6391abf363eeb6d462a25aaf99",
   "website/docs/ops/deployment.md": "fbebe4564a0d1504b9b1e49416a7822f6f966949775aad432b76a3aa04164db6",

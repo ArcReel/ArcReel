@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoGenerationRequest
 from lib.billing.ledger import Ledger
+from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
 from lib.custom_provider.declarative_backend import DeclarativeVideoBackend
 from lib.custom_provider.endpoint_test import (
     TRIAL_RUN_TTL_SECONDS,
@@ -36,6 +37,7 @@ from lib.custom_provider.endpoint_test import (
     provider_from_base_url,
 )
 from lib.db.models.api_call import ApiCall
+from lib.generation.task_failure import parse_failure
 from tests.factories import custom_endpoint_definition, image_bytes, image_endpoint_definition
 from tests.fakes import PNG_BYTES, bounded_poll_clock
 from tests.http_capture import capture_http
@@ -57,8 +59,12 @@ async def _fixed_timeout() -> int:
     return 600
 
 
-def _target():
-    return declarative_target(custom_endpoint_definition(), CREDENTIALS, PARAMETERS)
+def _target(model: str = PARAMETERS.model, *, name: str | None = None):
+    params = replace(PARAMETERS, model=model)
+    definition = custom_endpoint_definition()
+    if name is not None:
+        definition = {**definition, "meta": {**definition["meta"], "name": name}}
+    return declarative_target(definition, CREDENTIALS, params)
 
 
 def _mock_successful_run(router) -> None:
@@ -530,6 +536,20 @@ class TestTrialRun:
         assert run.status is TrialRunStatus.FAILED
         assert "quota exceeded" in (run.error or "")
 
+    @pytest.mark.parametrize("failure", [ModelDiscontinuedError, ModelNotInCatalogError])
+    async def test_unavailable_catalog_model_has_structured_failure(self, trial_runs: TrialRunManager, failure):
+        error = failure(provider_id="custom-9", model_id="video-x", media_type="video")
+
+        async def build():
+            raise error
+
+        target = TrialRunTarget(provider="custom-9", model="video-x", build_backend=build)
+        started = await trial_runs.start(target, PARAMETERS)
+        run = await _await_terminal(trial_runs, started.id)
+        assert run.status is TrialRunStatus.FAILED
+        assert run.diagnostic_error_code == "unsupported"
+        assert parse_failure(run.error) == (error.code, error.params)
+
     async def test_a_backend_that_cannot_be_built_is_not_billed(
         self, trial_runs: TrialRunManager, db_factory: async_sessionmaker
     ):
@@ -546,6 +566,29 @@ class TestTrialRun:
         assert run.api_call_id is None
         async with db_factory() as session:
             assert (await session.execute(select(ApiCall))).scalars().all() == []
+
+    async def test_terminal_status_is_not_exposed_until_slot_is_released(
+        self, trial_runs: TrialRunManager, monkeypatch: pytest.MonkeyPatch
+    ):
+        """写盘期间 GET 仍应看到 RUNNING；一旦读到终态，并发名额已释放，立即提交下一笔不会 409。"""
+        writing, release = _hold_result_write(monkeypatch)
+
+        with capture_http() as router, bounded_poll_clock():
+            _mock_successful_run(router)
+            first = await trial_runs.start(_target(), PARAMETERS)
+            try:
+                await asyncio.wait_for(writing.wait(), timeout=10)
+                mid = trial_runs.get(first.id)
+                assert mid is not None
+                assert mid.status is TrialRunStatus.RUNNING
+            finally:
+                release.set()
+            settled = await _await_terminal(trial_runs, first.id)
+            assert settled.status is TrialRunStatus.SUCCEEDED
+            _mock_successful_run(router)
+            second = await trial_runs.start(_target(), PARAMETERS)
+            second_settled = await _await_terminal(trial_runs, second.id)
+            assert second_settled.status is TrialRunStatus.SUCCEEDED
 
 
 class _RecordingBackend(DeclarativeVideoBackend):
@@ -639,13 +682,59 @@ class TestBuiltinUserAddedOverrides:
 
 
 class TestConcurrencyAndCancel:
-    async def test_a_second_run_for_the_same_user_is_refused(self, trial_runs: TrialRunManager):
+    async def test_a_second_run_for_the_same_inline_endpoint_is_refused_even_with_another_model(
+        self, trial_runs: TrialRunManager
+    ):
         with capture_http() as router, bounded_poll_clock():
             _mock_successful_run(router)
-            first = await trial_runs.start(_target(), PARAMETERS)
-            with pytest.raises(TrialRunBusyError):
-                await trial_runs.start(_target(), PARAMETERS)
+            first = await trial_runs.start(_target("video-a"), replace(PARAMETERS, model="video-a"))
+            with pytest.raises(TrialRunBusyError) as exc_info:
+                await trial_runs.start(_target("video-b"), replace(PARAMETERS, model="video-b"))
+            assert exc_info.value.reason == "target_busy"
             await _await_terminal(trial_runs, first.id)
+
+    async def test_up_to_three_different_targets_run_concurrently_and_fourth_is_refused_until_cancel(
+        self, tmp_path: Path, file_db_factory: async_sessionmaker
+    ):
+        manager = TrialRunManager(
+            root=tmp_path / "trial_runs",
+            ledger=Ledger(session_factory=file_db_factory),
+            read_poll_timeout=_fixed_timeout,
+        )
+        with capture_http() as router, bounded_poll_clock():
+            _mock_pending_run(router)
+            runs = [await manager.start(_target(name=f"endpoint-{i}"), PARAMETERS) for i in range(3)]
+            with pytest.raises(TrialRunBusyError) as exc_info:
+                await manager.start(_target(name="endpoint-3"), PARAMETERS)
+            assert exc_info.value.reason == "limit_reached"
+
+            assert await manager.cancel(runs[0].id) is True
+            fourth = await manager.start(_target(name="endpoint-3"), PARAMETERS)
+            for run in [*runs[1:], fourth]:
+                assert await manager.cancel(run.id) is True
+
+    async def test_vertex_credentials_failure_settles_with_code_and_releases_slot(self, trial_runs: TrialRunManager):
+        from lib.backends.gemini_shared import VertexCredentialsError
+
+        async def _broken_backend():
+            raise VertexCredentialsError("vertex_json_missing_project_id", "missing project_id")
+
+        target = TrialRunTarget(
+            provider="gemini-vertex",
+            model="veo-3.1-lite-generate-001",
+            build_backend=_broken_backend,
+            media_type="video",
+            dedup_key=("model_ref", "gemini-vertex", "veo-3.1-lite-generate-001"),
+        )
+        first = await trial_runs.start(target, PARAMETERS)
+        settled = await _await_terminal(trial_runs, first.id)
+        assert settled.status is TrialRunStatus.FAILED
+        assert settled.diagnostic_error_code == "invalid_config"
+        assert settled.error == "[vertex_json_missing_project_id]"
+
+        retried = await trial_runs.start(target, PARAMETERS)
+        settled_retry = await _await_terminal(trial_runs, retried.id)
+        assert settled_retry.status is TrialRunStatus.FAILED
 
     async def test_a_new_run_is_allowed_after_the_previous_one_finishes(self, trial_runs: TrialRunManager):
         with capture_http() as router, bounded_poll_clock():

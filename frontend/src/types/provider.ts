@@ -59,10 +59,41 @@ export interface ProviderConfigDetail {
   secret_field_groups: string[][];
 }
 
+export type ConnectivityOperation =
+  | "list_models"
+  | "list_tasks"
+  | "query_task"
+  | "account_costs"
+  | "system_stats";
+
+export type ConnectivityErrorCode =
+  | "auth_failed"
+  | "permission_denied"
+  | "rate_limited"
+  | "invalid_config"
+  | "invalid_endpoint"
+  | "network_error"
+  | "timeout"
+  | "unsupported"
+  | "unknown";
+
 export interface ConnectivityCheckResult {
   success: boolean;
-  available_models: string[];
+  operation: ConnectivityOperation | null;
+  latency_ms: number | null;
+  error_code: ConnectivityErrorCode | null;
   message: string;
+}
+
+export interface ProviderModelTestResult {
+  success: boolean;
+  media_type: ProviderModelItem["media_type"] | null;
+  latency_ms: number | null;
+  error_code: ConnectivityErrorCode | null;
+  message: string;
+  truncated: boolean;
+  response_preview: string | null;
+  api_call_id: number | null;
 }
 
 export interface ProviderCredential {
@@ -134,10 +165,17 @@ export interface FetchedProviderModel {
   is_default: boolean;
 }
 
+export interface DiscoveryWarning {
+  location: string;
+  error_code: ConnectivityErrorCode;
+  message: string;
+}
+
 export interface FetchProviderModelsResponse {
   models: FetchedProviderModel[];
   not_applicable: boolean;
   reason: string | null;
+  warnings?: DiscoveryWarning[];
 }
 
 export interface AddProviderModelRequest {

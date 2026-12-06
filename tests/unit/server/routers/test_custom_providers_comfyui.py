@@ -171,7 +171,7 @@ class TestComfyuiConnectivityCheck:
         assert body["message"]
 
     def test_an_unreachable_service_comes_back_as_a_readable_failure(self, comfyui_client: TestClient):
-        """软失败回 200 + success=False，与另外两条协议同形，界面直接展示原因。"""
+        """软失败回 200 + success=False + 结构化错误码，与另外两条协议同形，界面直接展示原因。"""
         with capture_http() as router:
             router.get(_SYSTEM_STATS).mock(side_effect=httpx.ConnectError("connection refused"))
             resp = comfyui_client.post(
@@ -181,7 +181,9 @@ class TestComfyuiConnectivityCheck:
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is False
-        assert "connection refused" in body["message"]
+        assert body["operation"] == "system_stats"
+        assert body["error_code"] == "network_error"
+        assert body["message"]
 
     def test_an_error_status_comes_back_as_a_readable_failure(self, comfyui_client: TestClient):
         with capture_http() as router:
@@ -191,7 +193,9 @@ class TestComfyuiConnectivityCheck:
                 json={"discovery_format": "comfyui", "base_url": _COMFY_URL, "api_key": "wrong"},
             ).json()
         assert body["success"] is False
-        assert "401" in body["message"]
+        assert body["operation"] == "system_stats"
+        assert body["error_code"] == "auth_failed"
+        assert body["message"]
 
     def test_the_stored_credential_entry_probes_the_same_way(self, comfyui_client: TestClient):
         """已存储凭证入口与明文入口共用同一条探针，不该各打各的路径。"""
@@ -226,7 +230,9 @@ class TestComfyuiProbeDestination:
             ).json()
         assert route.call_count == 0
         assert body["success"] is False
-        assert "disallowed address" in body["message"]
+        assert body["operation"] == "system_stats"
+        assert body["error_code"] == "invalid_endpoint"
+        assert body["message"]
 
     @pytest.mark.parametrize("base_url", ["http://127.0.0.1:8188", "http://192.168.24.7:8188"])
     def test_loopback_and_private_addresses_stay_reachable(self, comfyui_client: TestClient, base_url: str):
@@ -239,6 +245,42 @@ class TestComfyuiProbeDestination:
             ).json()
         assert route.call_count == 1
         assert body["success"] is True
+
+    def test_oversized_system_stats_response_is_rejected_without_unbounded_buffering(self, comfyui_client: TestClient):
+        class _OversizedStream(httpx.AsyncByteStream):
+            def __init__(self) -> None:
+                self.chunks_yielded = 0
+
+            async def __aiter__(self):
+                for _ in range(32):
+                    self.chunks_yielded += 1
+                    yield b"x" * (128 * 1024)
+
+        stream = _OversizedStream()
+        with capture_http() as router:
+            router.get(_SYSTEM_STATS).mock(return_value=httpx.Response(200, stream=stream))
+            body = comfyui_client.post(
+                "/api/v1/custom-providers/test",
+                json={"discovery_format": "comfyui", "base_url": _COMFY_URL, "api_key": ""},
+            ).json()
+
+        assert body["success"] is False
+        assert body["operation"] == "system_stats"
+        assert body["error_code"] == "invalid_endpoint"
+        assert stream.chunks_yielded < 32
+
+    def test_non_2xx_redirect_system_stats_response_is_rejected(self, comfyui_client: TestClient):
+        with capture_http() as router:
+            router.get(_SYSTEM_STATS).mock(
+                return_value=httpx.Response(302, headers={"Location": "https://login.example.com"}, json={})
+            )
+            body = comfyui_client.post(
+                "/api/v1/custom-providers/test",
+                json={"discovery_format": "comfyui", "base_url": _COMFY_URL, "api_key": ""},
+            ).json()
+
+        assert body["success"] is False
+        assert body["operation"] == "system_stats"
 
 
 class TestComfyuiDiscovery:
@@ -254,10 +296,10 @@ class TestComfyuiDiscovery:
         assert body["models"] == []
         assert body["reason"]
 
-    def test_the_stored_credential_entry_reports_the_same(self, comfyui_client: TestClient):
+    def test_duplicate_by_id_discovery_route_is_removed(self, comfyui_client: TestClient):
         provider = _create_provider(comfyui_client)
-        body = comfyui_client.post(f"/api/v1/custom-providers/{provider['id']}/discover").json()
-        assert body["not_applicable"] is True
+        resp = comfyui_client.post(f"/api/v1/custom-providers/{provider['id']}/discover")
+        assert resp.status_code == 404
 
     def test_other_protocols_keep_reporting_applicable(self, comfyui_client: TestClient):
         """「不适用」只属于 comfyui；别的协议一次失败的发现仍须是失败，不是不适用。"""

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ExternalLink, Loader2, Trash2 } from "lucide-react";
+import { ExternalLink, Loader2, Play, Square, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 import { API } from "@/api";
@@ -43,12 +43,14 @@ import { IMAGE_STANDARD_RESOLUTIONS, VIDEO_STANDARD_RESOLUTIONS, resolutionPlace
 import { BuiltinEndpointSelect } from "./BuiltinEndpointSelect";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { EndpointSelect } from "./EndpointSelect";
+import { ModelTestStatusBadge } from "./ModelTestStatusBadge";
 import { ProviderCapabilityOverrides } from "./ProviderCapabilityOverrides";
 import { priceForSave, samePrice } from "./price-editor/priceTable";
 import { ENTRY_INVALID_PREFIX, ProviderModelEntryInfo, type PendingEntryChange } from "./ProviderModelEntryInfo";
 import { entryDraftOf, providerNames, type EntryDraft } from "./providerModelEntry";
 import { ProviderModelFlags } from "./ProviderModelFlags";
 import { RequestAddresses } from "./RequestAddresses";
+import type { ModelTestRowState } from "./useModelConnectionTests";
 
 export interface CustomProviderContext {
   id: number;
@@ -66,12 +68,28 @@ interface Props {
   providerName: string;
   open: OpenProviderModel | null;
   custom?: CustomProviderContext;
+  testStates: Readonly<Record<string, ModelTestRowState>>;
+  testingRunning: boolean;
+  onRequestModelTest: (model: ProviderModelItem, options?: { hasUnsavedChanges?: boolean }) => void;
+  onStopModelTest: () => void;
   onClose: () => void;
   onSaved: (model: ProviderModelItem, previousModelId: string) => void;
   onRemoved: (modelId: string) => void;
 }
 
-export function ProviderModelSheet({ providerId, providerName, open, custom, onClose, onSaved, onRemoved }: Props) {
+export function ProviderModelSheet({
+  providerId,
+  providerName,
+  open,
+  custom,
+  testStates,
+  testingRunning,
+  onRequestModelTest,
+  onStopModelTest,
+  onClose,
+  onSaved,
+  onRemoved,
+}: Props) {
   const [shown, setShown] = useState(open);
   if (open !== null && open !== shown) setShown(open);
   const requestCloseRef = useRef<() => void>(onClose);
@@ -94,6 +112,10 @@ export function ProviderModelSheet({ providerId, providerName, open, custom, onC
             providerName={providerName}
             modelId={shown.modelId}
             custom={custom}
+            testStates={testStates}
+            testingRunning={testingRunning}
+            onRequestModelTest={onRequestModelTest}
+            onStopModelTest={onStopModelTest}
             requestCloseRef={requestCloseRef}
             onClose={onClose}
             onSaved={onSaved}
@@ -243,6 +265,10 @@ function ModelSheetForm({
   providerId,
   providerName,
   custom,
+  testStates,
+  testingRunning,
+  onRequestModelTest,
+  onStopModelTest,
   requestCloseRef,
   onClose,
   onSaved,
@@ -323,7 +349,19 @@ function ModelSheetForm({
       onSaved(updated.model, detail.model.model_id);
       return draftOf(updated);
     },
-    [isCustom, builtinEndpoint, userOwned, providerInvalid, entryInvalid, providerId, detail.model.model_id, detail.entry, onDetailChange, onSaved, t],
+    [
+      isCustom,
+      builtinEndpoint,
+      userOwned,
+      providerInvalid,
+      entryInvalid,
+      providerId,
+      detail.model.model_id,
+      detail.entry,
+      onDetailChange,
+      onSaved,
+      t,
+    ],
   );
   const unit = useEditUnit({ source, save, isEqual: sameDraft, leaveTitle: t("pm_sheet_leave_title", { name: detail.model.display_name ?? detail.model.model_id }) });
   const draft = unit.value;
@@ -363,6 +401,9 @@ function ModelSheetForm({
   const titleFlags = detail.model.flags.filter((flag) => flag !== "modified");
   const entryDirty = !draft.pending && !sameEntryDraft(draft.entry, unit.savedValue.entry);
   const stopsFollowing = entryDirty && detail.entry?.source === "official";
+  const currentTestState = testStates[detail.model.model_id];
+  const isThisTestRunning =
+    currentTestState?.status === "running" || currentTestState?.status === "queued";
 
   const handleRestored = useCallback(async () => {
     const updated = await API.getProviderModel(providerId, detail.model.model_id);
@@ -410,6 +451,37 @@ function ModelSheetForm({
               )}
             </div>
             {official && <p className="text-xs text-muted-foreground">{t("pm_sheet_official_note")}</p>}
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium">{t("pm_sheet_test_heading")}</span>
+              <div className="flex items-center gap-2">
+                {testingRunning && (
+                  <Button size="sm" variant="outline" onClick={onStopModelTest}>
+                    <Square aria-hidden data-icon="inline-start" />
+                    {t("pm_test_stop")}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={testingRunning || unit.status === "saving"}
+                  onClick={() => onRequestModelTest(detail.model, { hasUnsavedChanges: unit.dirty })}
+                >
+                  {isThisTestRunning ? (
+                    <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
+                  ) : (
+                    <Play aria-hidden data-icon="inline-start" />
+                  )}
+                  {unit.dirty ? t("pm_sheet_test_saved_config") : t("pm_test_connection")}
+                </Button>
+              </div>
+            </div>
+            {unit.dirty && <FieldHint tone="warn">{t("pm_sheet_test_unsaved_notice")}</FieldHint>}
+            {currentTestState && currentTestState.status !== "idle" && (
+              <ModelTestStatusBadge state={currentTestState} />
+            )}
           </div>
 
           {userOwned && (

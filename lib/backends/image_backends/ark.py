@@ -7,10 +7,8 @@ import logging
 from pathlib import Path
 from typing import ClassVar
 
-import httpx
-
-from lib.backends.ark_shared import create_ark_client
-from lib.backends.backend_runtime import read_reference_images, with_artifact_retry
+from lib.backends.ark_shared import ARK_TRANSPORT_ERRORS, create_ark_client
+from lib.backends.backend_runtime import read_reference_images, submit_sdk, with_artifact_retry
 from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -25,7 +23,6 @@ from lib.backends.providers import PROVIDER_ARK
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -51,20 +48,6 @@ _SEEDREAM_1K_SIZE_MAP: dict[str, str] = {
 }
 
 
-def _retry_ark_submit(exc: Exception) -> bool:
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code == 429
-    status = getattr(exc, "status_code", None)
-    if status is not None:
-        return status == 429
-    connection_errors = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError)
-    from volcenginesdkarkruntime._exceptions import ArkAPIConnectionError
-
-    return isinstance(exc, connection_errors) or (
-        isinstance(exc, ArkAPIConnectionError) and isinstance(exc.__cause__, connection_errors)
-    )
-
-
 class ArkImageBackend(UrlImageInputMixin):
     """Ark (火山方舟) Seedream 图片生成后端。"""
 
@@ -85,9 +68,7 @@ class ArkImageBackend(UrlImageInputMixin):
         base_url: str | None = None,
         transport_layer: TransportLayer | None = None,
     ):
-        self._client = create_ark_client(
-            api_key=api_key, base_url=base_url, transport_layer=transport_layer, max_retries=0
-        )
+        self._client = create_ark_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
         self._model = model or self.DEFAULT_MODEL
 
     @property
@@ -117,9 +98,11 @@ class ArkImageBackend(UrlImageInputMixin):
             dimensions={"resolution": cls._size(facts.image_size, facts.aspect_ratio)},
         )
 
-    @with_retry_async(retry_if=_retry_ark_submit)
     async def _submit(self, kwargs: dict):
-        return await asyncio.to_thread(self._client.images.generate, **kwargs)
+        return await submit_sdk(
+            lambda: asyncio.to_thread(self._client.images.generate, **kwargs),
+            transport_errors=ARK_TRANSPORT_ERRORS,
+        )
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         """异步生成图片（T2I / I2I）。"""

@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { CheckCircle2, CloudDownload, Eye, EyeOff, Loader2, MoreHorizontal, Plus, Trash2, XCircle } from "lucide-react";
+import { CloudDownload, Eye, EyeOff, Loader2, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { DetailPane } from "@/components/shared/master-detail/DetailPane";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { PartialSaveError, useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,6 +27,7 @@ import { useAppStore } from "@/stores/app-store";
 import { useCapabilitiesStore } from "@/stores/capabilities-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
+  ConnectivityCheckResult,
   CustomProviderInfo,
   EndpointKey,
   FetchedProviderModel,
@@ -38,6 +38,7 @@ import { errMsg, voidCall } from "@/utils/async";
 import { DurationParseError } from "@/utils/duration_format";
 import { formatNameList } from "@/utils/list-format";
 import { parseMultiplier } from "@/utils/multiplier";
+import { ConnectivityDiagnosticCard } from "./ConnectivityDiagnosticCard";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { ModelTable } from "./CustomProviderModelTable";
 import { DURATION_ERROR_KEY } from "./durationErrors";
@@ -84,6 +85,8 @@ interface CustomProviderFormProps {
   initialBaseUrl?: string;
   initialEndpoint?: EndpointKey;
   focusModelId?: string;
+  autoVerify?: boolean;
+  onAutoVerifyConsumed?: () => void;
   onSaved: (provider?: CustomProviderInfo) => void;
   onDeleted?: () => void;
 }
@@ -94,6 +97,8 @@ export function CustomProviderForm({
   initialBaseUrl,
   initialEndpoint,
   focusModelId,
+  autoVerify = false,
+  onAutoVerifyConsumed,
   onSaved,
   onDeleted,
 }: CustomProviderFormProps) {
@@ -282,8 +287,85 @@ export function CustomProviderForm({
   };
 
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [autoVerifying, setAutoVerifying] = useState(false);
+  const [testResult, setTestResult] = useState<ConnectivityCheckResult | null>(null);
+  const testGenRef = useRef(0);
+  const testAbortRef = useRef<AbortController | null>(null);
+  const autoVerifiedIdRef = useRef<number | null>(null);
   const showError = useCallback((msg: string) => useAppStore.getState().pushToast(msg, "error"), []);
+
+  const invalidateTest = useCallback(() => {
+    testGenRef.current += 1;
+    testAbortRef.current?.abort();
+    testAbortRef.current = null;
+    setTesting(false);
+    setAutoVerifying(false);
+    setTestResult(null);
+  }, []);
+
+  const runConnectivityCheck = useCallback(
+    async (
+      request: (signal: AbortSignal) => Promise<ConnectivityCheckResult>,
+      options: { auto?: boolean } = {},
+    ) => {
+      const auto = Boolean(options.auto);
+      const gen = testGenRef.current + 1;
+      testGenRef.current = gen;
+      testAbortRef.current?.abort();
+      const controller = new AbortController();
+      testAbortRef.current = controller;
+
+      setTesting(true);
+      setAutoVerifying(auto);
+      setTestResult(null);
+      try {
+        const res = await request(controller.signal);
+        if (controller.signal.aborted || testGenRef.current !== gen) return;
+        setTestResult(res);
+      } catch (e) {
+        if (controller.signal.aborted || testGenRef.current !== gen) return;
+        setTestResult({
+          success: false,
+          operation: null,
+          latency_ms: null,
+          error_code: "unknown",
+          message: errMsg(e, t("connectivity_check_failed")),
+        });
+      } finally {
+        if (testAbortRef.current === controller) {
+          testAbortRef.current = null;
+        }
+        if (!controller.signal.aborted && testGenRef.current === gen) {
+          setTesting(false);
+        }
+      }
+    },
+    [t],
+  );
+
+  useEffect(() => {
+    return () => {
+      testGenRef.current += 1;
+      testAbortRef.current?.abort();
+      testAbortRef.current = null;
+    };
+  }, [existing?.id]);
+
+  useEffect(() => {
+    if (!autoVerify || !existing) return;
+    if (autoVerifiedIdRef.current === existing.id) return;
+    autoVerifiedIdRef.current = existing.id;
+    onAutoVerifyConsumed?.();
+    void runConnectivityCheck((signal) => API.checkCustomConnectivityById(existing.id, { signal }), { auto: true });
+  }, [autoVerify, existing, onAutoVerifyConsumed, runConnectivityCheck]);
+
+  const setConnectionField = useCallback(
+    <K extends keyof CustomProviderFormValue>(key: K, next: CustomProviderFormValue[K]) => {
+      invalidateTest();
+      setField(key, next);
+    },
+    [invalidateTest, setField],
+  );
 
   const baseUrlChanged = !!existing && value.baseUrl.trim() !== existing.base_url.trim();
   const useStoredCredential = !!existing && !value.apiKey && !baseUrlChanged && !value.noApiKey;
@@ -341,24 +423,22 @@ export function CustomProviderForm({
   );
 
   const handleTest = async () => {
-    setTestResult(null);
-    if (!checkConnectionInputs()) return;
-    setTesting(true);
-    try {
-      const res =
-        useStoredCredential && existing
-          ? await API.checkCustomConnectivityById(existing.id)
-          : await API.checkCustomConnectivity({
+    if (!checkConnectionInputs()) {
+      invalidateTest();
+      return;
+    }
+    await runConnectivityCheck((signal) =>
+      useStoredCredential && existing
+        ? API.checkCustomConnectivityById(existing.id, { signal })
+        : API.checkCustomConnectivity(
+            {
               discovery_format: discoveryFormat,
               base_url: value.baseUrl,
               api_key: value.apiKey,
-            });
-      setTestResult(res);
-    } catch (e) {
-      setTestResult({ success: false, message: errMsg(e, t("connectivity_check_failed")) });
-    } finally {
-      setTesting(false);
-    }
+            },
+            { signal },
+          ),
+    );
   };
 
   const [authFreeEndpoints, setAuthFreeEndpoints] = useState<Set<string> | null>(null);
@@ -407,6 +487,7 @@ export function CustomProviderForm({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const handleDelete = async () => {
     if (!existing) return;
+    invalidateTest();
     setDeleting(true);
     setDeleteError(null);
     try {
@@ -457,7 +538,7 @@ export function CustomProviderForm({
           </p>
         )}
       </div>
-      <Button variant="outline" size="sm" disabled={testing} onClick={() => void handleTest()}>
+      <Button variant="outline" size="sm" onClick={() => void handleTest()}>
         {testing && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
         {testing ? t("connectivity_checking") : t("connectivity_check")}
       </Button>
@@ -508,7 +589,7 @@ export function CustomProviderForm({
           >
             <Select<DiscoveryFormat>
               value={discoveryFormat}
-              onValueChange={(next) => next && setField("pickedFormat", next)}
+              onValueChange={(next) => next && setConnectionField("pickedFormat", next)}
               disabled={!!existing}
               items={DISCOVERY_FORMAT_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
             >
@@ -541,7 +622,7 @@ export function CustomProviderForm({
               type="url"
               autoComplete="off"
               value={value.baseUrl}
-              onChange={(e) => setField("baseUrl", e.target.value)}
+              onChange={(e) => setConnectionField("baseUrl", e.target.value)}
               placeholder="https://api.example.com"
             />
           </FieldRow>
@@ -564,7 +645,7 @@ export function CustomProviderForm({
                   type={showApiKey ? "text" : "password"}
                   autoComplete="off"
                   value={value.apiKey}
-                  onChange={(e) => setField("apiKey", e.target.value)}
+                  onChange={(e) => setConnectionField("apiKey", e.target.value)}
                   placeholder={
                     existing ? existing.api_key_masked || t("keep_existing_key_hint") : t("enter_api_key_placeholder")
                   }
@@ -583,19 +664,22 @@ export function CustomProviderForm({
             <label className="flex items-center gap-2 text-sm text-subtle-foreground">
               <Checkbox
                 checked={value.noApiKey}
-                onCheckedChange={(checked) =>
-                  setValue((prev) => ({ ...prev, noApiKey: checked, apiKey: checked ? "" : prev.apiKey }))
-                }
+                onCheckedChange={(checked) => {
+                  invalidateTest();
+                  setValue((prev) => ({ ...prev, noApiKey: checked, apiKey: checked ? "" : prev.apiKey }));
+                }}
               />
               {t("cp_no_api_key")}
             </label>
           </FieldRow>
           {isComfyui && <p className="text-sm text-muted-foreground">{t("cp_comfyui_connectivity_hint")}</p>}
-          {testResult && (
-            <Alert variant={testResult.success ? "default" : "destructive"}>
-              {testResult.success ? <CheckCircle2 aria-hidden /> : <XCircle aria-hidden />}
-              <AlertDescription>{testResult.message}</AlertDescription>
-            </Alert>
+          {(testing || testResult) && (
+            <ConnectivityDiagnosticCard
+              checking={testing}
+              autoVerifying={autoVerifying}
+              result={testResult}
+              onRetry={testResult && !testResult.success ? () => void handleTest() : undefined}
+            />
           )}
         </section>
 

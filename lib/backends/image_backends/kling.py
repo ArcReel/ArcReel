@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from lib.backends.artifact_download_guard import artifact_http_client
-from lib.backends.backend_runtime import read_reference_images
+from lib.backends.backend_runtime import read_reference_images, with_artifact_retry
 from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -172,7 +172,10 @@ class KlingImageBackend(UrlImageInputMixin, KlingBackendBase):
                 url_session.mark_settled()
                 download_url = extract_kling_image_urls(final)[0]
 
-            await download_image_to_path(download_url, request.output_path)
+            await with_artifact_retry(
+                lambda: download_image_to_path(download_url, request.output_path),
+                label="Kling 图像",
+            )
             logger.info("Kling 图像下载完成: %s", request.output_path)
 
         images = payload.get("image")

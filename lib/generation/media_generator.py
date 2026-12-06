@@ -638,6 +638,7 @@ class MediaGenerator:
         远端正式对象的冻结描述符仅在实际需要内联字节的槽位（``not (provider_asset or external_url)``）
         上按需物化；走 URL 或供应商素材引用的槽位跳过回源下载与内联压缩。
         """
+        from lib.backends.external_image_inputs import on_submit_attempt_ambiguous
         from lib.backends.input_limits import reference_image_sources
         from lib.material.frozen_images import (
             frozen_image_descriptors,
@@ -651,6 +652,12 @@ class MediaGenerator:
             ReferenceSpec,
             compressed_reference_payload,
         )
+
+        resubmit_unsafe = False
+
+        def mark_resubmit_unsafe() -> None:
+            nonlocal resubmit_unsafe
+            resubmit_unsafe = True
 
         submit_boundary_crossed = False
         effective_sources: dict[str, Path] = dict(reference_sources or {})
@@ -725,10 +732,13 @@ class MediaGenerator:
                     await run_sync_transaction(_enter)
                     landed, compressed = entered[0]
                     try:
-                        return await _call_once(compressed)
+                        with on_submit_attempt_ambiguous(mark_resubmit_unsafe):
+                            return await _call_once(compressed)
                     except Exception as e:
-                        if not _is_413(e) or (
-                            provider_resubmit_is_unsafe is not None and provider_resubmit_is_unsafe()
+                        if (
+                            not _is_413(e)
+                            or resubmit_unsafe
+                            or (provider_resubmit_is_unsafe is not None and provider_resubmit_is_unsafe())
                         ):
                             raise
                         if landed < LADDER_STEPS:

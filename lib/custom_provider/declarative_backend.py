@@ -55,18 +55,13 @@ from lib.backends.backend_runtime import (
     read_video_image_slots,
     request_with_scoped_credentials,
     should_retry_poll,
-    should_retry_submit,
     stream_to_file,
     submit_post,
     url_origin,
     with_artifact_retry,
 )
-from lib.backends.external_image_inputs import is_definite_external_submit_rejection
-from lib.backends.http_status_errors import (
-    AmbiguousGatewaySubmitError,
-    AmbiguousSubmitError,
-    redacted_status_error,
-)
+from lib.backends.external_image_inputs import is_definite_external_submit_rejection, on_submit_attempt_ambiguous
+from lib.backends.http_status_errors import redacted_status_error
 from lib.backends.image_errors import ImageCapabilityError
 from lib.backends.video_backends.metering import video_usage
 from lib.billing.metering import Usage
@@ -82,7 +77,7 @@ from lib.custom_provider.path_overrides import NO_PATH_OVERRIDES, PathOverrides,
 from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import NonRetryableError, retry_async
+from lib.infra.retry import NonRetryableError
 from lib.infra.validation_messages import default_translate
 
 _HTTP_TIMEOUT_SECONDS = 60
@@ -364,6 +359,7 @@ class JobCall:
     poll_timeout_seconds: float
     on_provider_response: Callable[[ProviderResponseStage, object], Awaitable[None]] | None
     label: str | None
+    on_provider_resubmit_unsafe: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -620,19 +616,13 @@ class DeclarativeJobEngine[StateT: JobState]:
         """发提交请求并取供应商任务 id。"""
         section = self._definition["submit"]
 
-        async def operation() -> httpx.Response:
-            async def post() -> httpx.Response:
-                response = await self._send_without_status(client, section, context)
-                if response.status_code >= 400:
-                    await self._record_response(response, call, "submit")
-                return response
+        async def post() -> httpx.Response:
+            response = await self._send_without_status(client, section, context)
+            if response.status_code >= 400:
+                await self._record_response(response, call, "submit")
+            return response
 
-            return await submit_post(
-                post,
-                provider=self._provider,
-            )
-
-        response = await retry_async(operation, retry_if=should_retry_submit)
+        response = await submit_post(post, provider=self._provider, on_resubmit_unsafe=call.on_provider_resubmit_unsafe)
         body = await self._response_body(response, call, "submit")
         try:
             job_id = extract_value(section["extract"]["task_id"], body)
@@ -929,30 +919,37 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         context, prepared_inputs = await self._prepare_request_context(request, require_declared_inputs=True)
+        submit_ambiguous = False
+
+        def mark_ambiguous() -> None:
+            nonlocal submit_ambiguous
+            submit_ambiguous = True
+
         submitted = False
         outcome_recorded = False
         try:
             async with artifact_http_client(timeout=_HTTP_TIMEOUT_SECONDS, follow_redirects=True) as client:
-                job_id = await self._engine.submit(client, context, _job_call(request))
+                with on_submit_attempt_ambiguous(mark_ambiguous):
+                    job_id = await self._engine.submit(client, context, _job_call(request))
                 submitted = True
                 await self._persist_provider_job_id(
                     request, job_id, provider=self._provider, endpoint=self._engine.base_url
                 )
                 result = await self._poll_download(client, job_id, request, context=context, is_resume=False)
-                await finalize_declarative_leases(prepared_inputs, outcome="settled")
+                await finalize_declarative_leases(
+                    prepared_inputs, outcome="ambiguous" if submit_ambiguous else "settled"
+                )
                 outcome_recorded = True
                 return result
-        except (AmbiguousSubmitError, AmbiguousGatewaySubmitError):
-            await finalize_declarative_leases(prepared_inputs, outcome="ambiguous")
-            outcome_recorded = True
-            raise
         except asyncio.CancelledError:
             await finalize_declarative_leases(prepared_inputs, outcome="ambiguous")
             outcome_recorded = True
             raise
         except Exception as exc:
             if not outcome_recorded:
-                if submitted:
+                if submit_ambiguous:
+                    outcome = "ambiguous"
+                elif submitted:
                     is_terminal = isinstance(exc, DeclarativeRuntimeError) and exc.code in {
                         "declarative_job_failed",
                         "artifact_download_failed",
@@ -1085,4 +1082,5 @@ def _job_call(request: VideoGenerationRequest) -> JobCall:
         poll_timeout_seconds=request.poll_timeout_seconds,
         on_provider_response=request.on_provider_response,
         label=request.task_id,
+        on_provider_resubmit_unsafe=request.on_provider_resubmit_unsafe,
     )

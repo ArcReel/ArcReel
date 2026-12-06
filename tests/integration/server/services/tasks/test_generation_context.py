@@ -1283,8 +1283,18 @@ async def test_video_execution_reads_one_configuration_through_provider_submissi
     model = "grok-imagine-video"
     asset = tmp_path / "frame.png"
     Image.new("RGB", (64, 64)).save(asset)
+    from xai_sdk.proto import deferred_pb2, video_pb2
+
     client = Mock()
-    client.video.generate = AsyncMock(return_value=Mock(url="https://local.test/video.mp4", duration=5))
+    client.video.start = AsyncMock(return_value=deferred_pb2.StartDeferredResponse(request_id="req-ctx-1"))
+    client.video.get = AsyncMock(
+        return_value=video_pb2.GetDeferredVideoResponse(
+            status=deferred_pb2.DeferredStatus.DONE,
+            response=video_pb2.VideoResponse(
+                video=video_pb2.GeneratedVideo(url="https://local.test/video.mp4", duration=5)
+            ),
+        )
+    )
     monkeypatch.setattr("xai_sdk.AsyncClient", lambda **kwargs: client)
 
     configs, views = [], []
@@ -1336,7 +1346,7 @@ async def test_video_execution_reads_one_configuration_through_provider_submissi
             generate_audio=facts.requested_generate_audio,
         )
     assert path.read_bytes() == b"finished"
-    sent = client.video.generate.await_args.kwargs
+    sent = client.video.start.await_args.kwargs
     assert sent["resolution"] == "720p"
     assert sent["generate_audio"] is False
     assert configs == ["grok"]
@@ -1347,7 +1357,7 @@ async def test_video_execution_reads_one_configuration_through_provider_submissi
         await ctx.generator.generate_video_async("p", "videos", "E1S02", start_image=asset, reference_images=[asset])
     with pytest.raises(VideoCapabilityError, match="video_reference_images_unsupported"):
         await ctx.generator.generate_video_async("p", "videos", "E1S02", resolution="1080p", reference_images=[asset])
-    client.video.generate.assert_awaited_once()
+    client.video.start.assert_awaited_once()
 
 
 @pytest.mark.parametrize(("provider", "endpoint"), [("openai", "openai-video"), ("agnes", "agnes-video-2-5")])

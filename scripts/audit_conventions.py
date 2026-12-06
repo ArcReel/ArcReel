@@ -17,6 +17,11 @@
   没有“项目数据”类别：这类删除改走回收站，不能靠标注放行。
 - TEST-PATCHED-NAME：tests 下不在导入时按名字绑定根 conftest 替换的模块属性（目录查询的出厂快照读取与生命周期的
   「今天」）。收集期绑定的是替换前的函数，用例会绕过 fixture 读到出厂快照或真实日期；在用例里经模块属性取用。
+- MEDIA-BACKEND-RETRY-DECORATOR：媒体后端不自行声明重试装饰器（如 `@with_retry_async`），也不导入按异常文本子串
+  判定的 `should_retry`。提交重试由 `lib/backends/backend_runtime.py` 的 `submit_post` / `submit_sdk` 单层承担，
+  取件重试走 `poll_with_retry` / `with_artifact_retry`。
+- SDK-CLIENT-FACTORY：媒体后端不绕过共享工厂直接实例化生成用 SDK 客户端（`AsyncOpenAI` / `OpenAI` / `genai.Client`
+  / `Ark` / `xai_sdk.AsyncClient` 等），统一经对应 `*_shared.py` 工厂创建并关闭 SDK 内建重试。
 
 `--check` 以 `规则号 file:line 修复指引` 列出全部命中，非零即退出码 1；
 `--fix` 重新生成索引表与 CodeRabbit 映射后再检查其余规则。
@@ -708,6 +713,166 @@ def check_root_fixture_patched_names(root: Path, out: list[Violation]) -> None:
         out.extend(sorted(found, key=lambda v: v.line))
 
 
+MEDIA_BACKEND_SCAN_GLOBS = (
+    "lib/backends/image_backends/**/*.py",
+    "lib/backends/video_backends/**/*.py",
+    "lib/backends/audio_backends/**/*.py",
+    "lib/backends/kling_backend_base.py",
+    "lib/custom_provider/**/*.py",
+)
+
+_RETRY_DECORATOR_SOURCES = frozenset({"lib.infra.retry", "lib.backends.gemini_shared"})
+_FORBIDDEN_RETRY_IMPORTS = frozenset({"with_retry_async", "should_retry"})
+_FORBIDDEN_RETRY_TARGETS = frozenset(
+    f"{source}.{symbol}" for source in _RETRY_DECORATOR_SOURCES for symbol in _FORBIDDEN_RETRY_IMPORTS
+)
+_SDK_FACTORY_EXEMPT = frozenset({Path("lib/custom_provider/discovery.py")})
+
+_SDK_CLIENT_CONSTRUCTORS: dict[str, tuple[frozenset[str], str]] = {
+    "openai": (frozenset({"AsyncOpenAI", "OpenAI"}), "lib.backends.openai_shared.create_openai_client"),
+    "google.genai": (frozenset({"Client"}), "lib.backends.gemini_shared.create_gemini_client"),
+    "volcenginesdkarkruntime": (frozenset({"Ark", "AsyncArk"}), "lib.backends.ark_shared.create_ark_client"),
+    "xai_sdk": (frozenset({"AsyncClient", "Client"}), "lib.backends.grok_shared.create_grok_client"),
+    "anthropic": (frozenset({"AsyncAnthropic", "Anthropic"}), "共享客户端工厂（并显式关闭 max_retries）"),
+}
+
+
+def _import_source(node: ast.ImportFrom, rel: Path) -> str:
+    if not node.level:
+        return node.module or ""
+    package = rel.parts[: -node.level]
+    return ".".join((*package, node.module) if node.module else package)
+
+
+_SCOPE_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+type _ImportBindings = tuple[dict[str, str], dict[str, str]]
+
+
+def _resolve_import_bindings(tree: ast.Module, rel: Path) -> Iterator[tuple[ast.AST, dict[str, str], dict[str, str]]]:
+    """Visit expressions under their lexical imports. Definition headers run in the enclosing scope."""
+
+    def visit(
+        body: list[ast.stmt], inherited: _ImportBindings, enclosing_function: _ImportBindings | None = None
+    ) -> Iterator[tuple[ast.AST, dict[str, str], dict[str, str]]]:
+        modules, symbols = (inherited[0].copy(), inherited[1].copy())
+        nodes: list[ast.AST] = list(body)
+        for node in nodes:
+            if isinstance(node, _SCOPE_NODES):
+                nodes.extend(child for child in ast.iter_child_nodes(node) if not isinstance(child, ast.stmt))
+            else:
+                nodes.extend(ast.iter_child_nodes(node))
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    head = alias.name.split(".")[0]
+                    symbols.pop(alias.asname or head, None)
+                    modules[alias.asname or head] = alias.name if alias.asname else head
+            elif isinstance(node, ast.ImportFrom):
+                source = _import_source(node, rel)
+                for alias in node.names:
+                    if alias.name != "*":
+                        local = alias.asname or alias.name
+                        modules[local] = symbols[local] = f"{source}.{alias.name}"
+
+        for node in nodes:
+            yield node, modules, symbols
+            if isinstance(node, _SCOPE_NODES):
+                parent = (modules, symbols) if enclosing_function is None else enclosing_function
+                yield from visit(node.body, parent, parent if isinstance(node, ast.ClassDef) else None)
+
+    yield from visit(tree.body, ({}, {}))
+
+
+def _resolve_expr_target(expr: ast.expr, modules: dict[str, str], symbols: dict[str, str]) -> str | None:
+    dotted = _dotted_name(expr)
+    if dotted is None:
+        return None
+    if "." not in dotted:
+        return symbols.get(dotted)
+    head, _, rest = dotted.partition(".")
+    base = modules.get(head)
+    return f"{base}.{rest}" if base else None
+
+
+def check_media_backend_retry_decorators(root: Path, out: list[Violation]) -> None:
+    guidance = (
+        "媒体后端不得声明重试装饰器或按异常文本子串判断重试：提交重试由 lib.backends.backend_runtime 的 "
+        "submit_post / submit_sdk 单层承担，取件使用 poll_with_retry / with_artifact_retry"
+    )
+    for path in sorted({p for pattern in MEDIA_BACKEND_SCAN_GLOBS for p in root.glob(pattern)}):
+        rel = path.relative_to(root)
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        reported_lines: set[int] = set()
+        found: list[Violation] = []
+        for node, modules, symbols in _resolve_import_bindings(tree, rel):
+            if isinstance(node, ast.ImportFrom) and _import_source(node, rel) in _RETRY_DECORATOR_SOURCES:
+                for alias in node.names:
+                    if alias.name in _FORBIDDEN_RETRY_IMPORTS and node.lineno not in reported_lines:
+                        reported_lines.add(node.lineno)
+                        found.append(Violation("MEDIA-BACKEND-RETRY-DECORATOR", rel, node.lineno, guidance))
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in node.decorator_list:
+                    target_expr = dec.func if isinstance(dec, ast.Call) else dec
+                    target = _resolve_expr_target(target_expr, modules, symbols)
+                    raw_name = _dotted_name(target_expr) or ""
+                    leaf = (target or raw_name).rsplit(".", 1)[-1]
+                    if (
+                        target in _FORBIDDEN_RETRY_TARGETS or leaf.startswith("with_retry")
+                    ) and dec.lineno not in reported_lines:
+                        reported_lines.add(dec.lineno)
+                        found.append(Violation("MEDIA-BACKEND-RETRY-DECORATOR", rel, dec.lineno, guidance))
+            elif isinstance(node, ast.Attribute):
+                target = _resolve_expr_target(node, modules, symbols)
+                if target in _FORBIDDEN_RETRY_TARGETS and node.lineno not in reported_lines:
+                    reported_lines.add(node.lineno)
+                    found.append(Violation("MEDIA-BACKEND-RETRY-DECORATOR", rel, node.lineno, guidance))
+        out.extend(sorted(found, key=lambda v: v.line))
+
+
+def _sdk_factory_for_target(target: str | None) -> tuple[str, str] | None:
+    if not target or "." not in target:
+        return None
+    module, _, cls_name = target.rpartition(".")
+    spec = _SDK_CLIENT_CONSTRUCTORS.get(module)
+    if spec is None:
+        return None
+    classes, factory = spec
+    if cls_name in classes:
+        return target, factory
+    return None
+
+
+def check_sdk_client_factories(root: Path, out: list[Violation]) -> None:
+    for path in sorted({p for pattern in MEDIA_BACKEND_SCAN_GLOBS for p in root.glob(pattern)}):
+        rel = path.relative_to(root)
+        if rel in _SDK_FACTORY_EXEMPT:
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        found: list[Violation] = []
+        for node, modules, symbols in _resolve_import_bindings(tree, rel):
+            if not isinstance(node, ast.Call):
+                continue
+            candidates: list[ast.expr] = [node.func]
+            func_target = _resolve_expr_target(node.func, modules, symbols)
+            if func_target == "functools.partial" and node.args:
+                candidates.append(node.args[0])
+            for candidate in candidates:
+                matched = _sdk_factory_for_target(_resolve_expr_target(candidate, modules, symbols))
+                if matched is not None:
+                    sdk_cls, factory = matched
+                    guidance = f"不要绕过工厂直接实例化 `{sdk_cls}`：统一经 `{factory}` 创建客户端以关闭 SDK 内建重试"
+                    found.append(Violation("SDK-CLIENT-FACTORY", rel, node.lineno, guidance))
+                    break
+        out.extend(sorted(found, key=lambda v: v.line))
+
+
 def audit(root: Path = ROOT, *, fix: bool = False) -> list[Violation]:
     out: list[Violation] = []
     standards = load_standards(root, out)
@@ -719,6 +884,8 @@ def audit(root: Path = ROOT, *, fix: bool = False) -> list[Violation]:
     check_private_imports(root, out)
     check_hard_deletes(root, out)
     check_root_fixture_patched_names(root, out)
+    check_media_backend_retry_decorators(root, out)
+    check_sdk_client_factories(root, out)
     return out
 
 

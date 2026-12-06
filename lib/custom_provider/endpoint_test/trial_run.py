@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import re
@@ -25,10 +26,10 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from arcreel_market_core.endpoint_definition import definition_media_type
@@ -38,7 +39,9 @@ from arcreel_market_core.video_backend_contract import (
     VideoCapabilityError,
     VideoGenerationRequest,
 )
+from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception, safe_error_summary
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
+from lib.backends.gemini_shared import VertexCredentialsError
 from lib.backends.image_backends.base import (
     ImageCapabilityError,
     ImageGenerationRequest,
@@ -57,6 +60,7 @@ from lib.backends.video_frame_slots import (
 )
 from lib.billing.ledger import Ledger
 from lib.capabilities.kernel import CapabilitySnapshot
+from lib.catalog.errors import ModelNotInCatalogError
 from lib.custom_provider.comfyui.failures import ComfyuiError
 from lib.custom_provider.declarative_backend import DeclarativeRuntimeError, DeclarativeVideoBackend
 from lib.custom_provider.declarative_image_backend import DeclarativeImageBackend
@@ -64,7 +68,7 @@ from lib.custom_provider.declarative_image_inputs import external_image_lease_co
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.usage_repo import bound_provider_response
-from lib.generation.task_failure import encode_failure
+from lib.generation.task_failure import FAILURE_CODE_KEYS, encode_failure
 from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_noninterruptible_async, run_noninterruptible_sync, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
@@ -79,6 +83,8 @@ logger = logging.getLogger(__name__)
 TRIAL_RUN_TTL_SECONDS = 24 * 3600
 
 MAX_POLL_RESPONSES = 20
+
+MAX_CONCURRENT_TRIAL_RUNS_PER_USER = 3
 
 TRIAL_RUN_STAGES = ("submit", "poll", "result", "artifact")
 
@@ -97,7 +103,19 @@ class TrialRunStatus(StrEnum):
 
 
 class TrialRunBusyError(Exception):
-    """该用户已有一个测试连接在跑。"""
+    """该用户达到测试连接并发上限，或同一目标已有测试连接在跑。"""
+
+    def __init__(
+        self,
+        user_id: str,
+        *,
+        reason: Literal["target_busy", "limit_reached"] = "limit_reached",
+        limit: int = MAX_CONCURRENT_TRIAL_RUNS_PER_USER,
+    ) -> None:
+        super().__init__(user_id)
+        self.user_id = user_id
+        self.reason = reason
+        self.limit = limit
 
 
 @dataclass(frozen=True)
@@ -117,6 +135,16 @@ class TrialRunTarget:
     media_type: str = "video"
     gate_capabilities: bool = True
     snapshot: CapabilitySnapshot | None = None
+    dedup_key: tuple[str, ...] | None = None
+
+
+def inline_endpoint_dedup_key(definition: Mapping[str, Any], base_url: str, provider: str) -> tuple[str, ...]:
+    """为内联端点定义构造稳定防重键：按定义本体与目标基址去重，不受单次参数里的模型名变动影响。"""
+    digest = hashlib.sha256(
+        json.dumps(definition, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    scope = base_url.strip().rstrip("/") or provider
+    return ("inline", digest, scope)
 
 
 def _as_float(value: object) -> float | None:
@@ -163,6 +191,7 @@ class TrialRun:
     video_url: str | None = None
     duration_seconds: int | None = None
     error: str | None = None
+    diagnostic_error_code: ConnectivityErrorCode | None = None
     has_artifact: bool = False
 
     def to_payload(self) -> dict[str, Any]:
@@ -185,6 +214,7 @@ class TrialRun:
             "video_url": self.video_url,
             "duration_seconds": self.duration_seconds,
             "error": self.error,
+            "diagnostic_error_code": self.diagnostic_error_code,
             "has_artifact": self.has_artifact,
         }
 
@@ -228,6 +258,7 @@ class TrialRun:
             video_url=_as_str(payload.get("video_url")),
             duration_seconds=_as_int(payload.get("duration_seconds")),
             error=_as_str(payload.get("error")),
+            diagnostic_error_code=payload.get("diagnostic_error_code"),
             has_artifact=bool(payload.get("has_artifact")),
         )
 
@@ -261,15 +292,20 @@ class TrialRunManager:
         read_poll_timeout: Callable[[], Awaitable[int]] | None = None,
         session_factory: AsyncSessionFactory | None = None,
         data_root: Path | None = None,
+        max_concurrent_per_user: int = MAX_CONCURRENT_TRIAL_RUNS_PER_USER,
     ) -> None:
+        if max_concurrent_per_user < 1:
+            raise ValueError("max_concurrent_per_user must be >= 1")
         self._root = root
         self._ledger = ledger or Ledger()
         self._read_poll_timeout = read_poll_timeout
         self._session_factory = session_factory or getattr(self._ledger, "_session_factory", None)
         self._data_root = data_root
+        self._max_concurrent_per_user = max_concurrent_per_user
         self._runs: dict[str, TrialRun] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._owners: dict[str, str] = {}
+        self._targets: dict[str, tuple[str, ...]] = {}
         self._staging: dict[str, Path] = {}
         self._response_writes: dict[str, set[asyncio.Task[None]]] = {}
         self._settling: set[str] = set()
@@ -322,13 +358,17 @@ class TrialRunManager:
         staging: Path | None = None,
         request_preview: dict[str, Any] | None = None,
     ) -> TrialRun:
-        """派发一次测试连接。同一用户已有在跑的 run 时拒绝。
+        """派发一次测试连接。同一用户同一目标已有在跑的 run 或达到并发上限时拒绝。
 
         Raises:
-            TrialRunBusyError: 该用户已有一个测试连接在跑。
+            TrialRunBusyError: 同一目标已有测试连接在跑，或该用户已达最大并发数。
         """
-        if user_id in self._owners.values():
-            raise TrialRunBusyError(user_id)
+        target_key = target.dedup_key or (target.provider, target.model, target.media_type)
+        user_run_ids = [rid for rid, owner in self._owners.items() if owner == user_id]
+        if any(self._targets.get(rid) == target_key for rid in user_run_ids):
+            raise TrialRunBusyError(user_id, reason="target_busy", limit=self._max_concurrent_per_user)
+        if len(user_run_ids) >= self._max_concurrent_per_user:
+            raise TrialRunBusyError(user_id, reason="limit_reached", limit=self._max_concurrent_per_user)
         run_id = uuid.uuid4().hex
         run = TrialRun(
             id=run_id,
@@ -341,6 +381,7 @@ class TrialRunManager:
         )
         self._runs[run_id] = run
         self._owners[run_id] = user_id
+        self._targets[run_id] = target_key
         if staging is not None:
             self._staging[run_id] = staging
         try:
@@ -526,14 +567,26 @@ class TrialRunManager:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            if isinstance(exc, DeclarativeRuntimeError | ComfyuiError | VideoCapabilityError | ImageCapabilityError):
+            if (
+                isinstance(
+                    exc,
+                    DeclarativeRuntimeError
+                    | ComfyuiError
+                    | VideoCapabilityError
+                    | ImageCapabilityError
+                    | ModelNotInCatalogError
+                    | VertexCredentialsError,
+                )
+                and exc.code in FAILURE_CODE_KEYS
+            ):
                 sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
                 run.error = encode_failure(exc.code, **sanitized_params)
-            elif isinstance(exc, ApiError):
+            elif isinstance(exc, ApiError) and exc.key in FAILURE_CODE_KEYS:
                 sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
                 run.error = encode_failure(exc.key, **sanitized_params)
             else:
-                run.error = redact_diagnostic_text(str(exc))
+                run.error = safe_error_summary(exc)
+            run.diagnostic_error_code = _trial_diagnostic_code(exc)
             self._settling.add(run.id)
             await run_noninterruptible_async(self._finish(run, run_dir, target, capture, TrialRunStatus.FAILED))
 
@@ -629,15 +682,22 @@ class TrialRunManager:
         status: TrialRunStatus,
     ) -> None:
         """终态标记、写盘、让出名额。调用方用 ``run_noninterruptible_async`` 把它整段收进不可中断区间：
-        取消落在中间会留下「内存里已终态、盘上没有结果」的 run。"""
-        run.status = status
-        run.finished_at = time.time()
+        取消落在中间会留下「内存里已终态、盘上没有结果」的 run。
+
+        写盘期间内存里的 ``run.status`` 保持 ``RUNNING``，等结果文件落盘并同步让出名额后，
+        外部 ``GET`` 才会从盘上读到终态，避免批量测试在名额尚未释放的窗口里收到 409。
+        """
+        finished_at = time.time()
         _merge_capture(run, capture)
         if run.provider_job_id is None:
             run.provider_job_id = _submitted_prompt_id(capture.submit)
-        run.extractions = _stage_reports(target.definition, capture)
-        payload = json.dumps(run.to_payload(), ensure_ascii=False, default=str)
+        extractions = _stage_reports(target.definition, capture)
+        settled = replace(run, status=status, finished_at=finished_at, extractions=extractions)
+        payload = json.dumps(settled.to_payload(), ensure_ascii=False, default=str)
         await run_sync_transaction(_settle_files, run_dir / _RESULT_FILE, payload, self._staging.get(run.id))
+        run.status = status
+        run.finished_at = finished_at
+        run.extractions = extractions
         self._release(run.id)
 
     async def shutdown(self) -> None:
@@ -663,6 +723,7 @@ class TrialRunManager:
         """让出用户的并发名额，交回素材临时目录由调用方删——素材用完即丢，不留在盘上。"""
         self._runs.pop(run_id, None)
         self._owners.pop(run_id, None)
+        self._targets.pop(run_id, None)
         self._response_writes.pop(run_id, None)
         self._settling.discard(run_id)
         return self._staging.pop(run_id, None)
@@ -766,6 +827,7 @@ def declarative_target(
         build_backend=build,
         definition=definition,
         media_type=media_type,
+        dedup_key=inline_endpoint_dedup_key(definition, credentials.base_url, label),
     )
 
 
@@ -841,6 +903,18 @@ def _stage_reports(definition: Mapping[str, Any] | None, capture: _ResponseCaptu
         except Exception:
             logger.debug("测试连接的 %s 节提取报告生成失败", stage, exc_info=True)
     return reports
+
+
+def _trial_diagnostic_code(exc: BaseException) -> ConnectivityErrorCode:
+    """将试跑异常归类为与凭证连通性一致的 ``ConnectivityErrorCode``。"""
+    if isinstance(exc, VertexCredentialsError):
+        return "invalid_config"
+    if isinstance(exc, VideoCapabilityError | ImageCapabilityError | ModelNotInCatalogError):
+        return "unsupported"
+    err_code, _ = classify_probe_exception(exc, operation=None, _t=lambda key, **_kw: key)
+    if err_code == "unknown" and isinstance(exc, ComfyuiError | DeclarativeRuntimeError) and exc.__cause__:
+        err_code, _ = classify_probe_exception(exc.__cause__, operation=None, _t=lambda key, **_kw: key)
+    return err_code
 
 
 def _expired(entry: Path, now: float) -> bool:

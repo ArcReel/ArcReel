@@ -1,4 +1,5 @@
 import type { EndpointInstallation } from "./market";
+import type { ConnectivityErrorCode } from "./provider";
 
 export type EndpointInputSource =
   | "start_image"
@@ -399,6 +400,7 @@ export interface TrialRunInfo {
   duration_seconds: number | null;
   error: string | null;
   error_code: string | null;
+  diagnostic_error_code?: ConnectivityErrorCode | null;
   error_action: string | null;
   has_artifact: boolean;
 }

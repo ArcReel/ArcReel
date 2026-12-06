@@ -330,7 +330,7 @@ defineRegionScenarios("分镜详情", [
       await clearAgentOverlay(page);
       await page.getByRole("button", { name: "编辑引用" }).click();
       const dialog = page.getByRole("dialog", { name: /引用/ });
-      await dialog.getByRole("button", { name: /陈默/ }).click();
+      await dialog.getByRole("button", { name: /^陈默/ }).click();
       await expect(dialog.getByText("引用有改动，确定后生效")).toBeVisible();
       await waitForEntrance(dialog);
     },

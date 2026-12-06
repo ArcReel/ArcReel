@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from lib.infra.retry import (
     BASE_RETRYABLE_ERRORS,
+    DEFAULT_RETRY_AFTER_MAX_SECONDS,
     RETRYABLE_STATUS_PATTERNS,
     NonRetryableError,
     SystemClock,
     bind_clock,
     resolve_clock,
+    retry_after_seconds,
     retry_async,
     should_retry,
     with_retry_async,
@@ -352,6 +357,61 @@ class TestRetryAsync:
 
         assert result == "ok"
         assert clock.sleeps == [5.25]
+
+    async def test_respects_retry_after_header_and_falls_back_when_above_max(self):
+        req = httpx.Request("POST", "https://api.example.invalid/v1/images")
+        r1 = httpx.HTTPStatusError(
+            "rate limited",
+            request=req,
+            response=httpx.Response(429, headers={"Retry-After": "9"}, request=req),
+        )
+        r2 = httpx.HTTPStatusError(
+            "overloaded",
+            request=req,
+            response=httpx.Response(503, headers={"Retry-After": "999"}, request=req),
+        )
+        operation = AsyncMock(side_effect=[r1, r2, "ok"])
+        clock = _FakeClock()
+
+        result = await retry_async(
+            operation,
+            max_attempts=3,
+            backoff_seconds=(2, 4),
+            retry_if=lambda _exc: True,
+            clock=clock,
+            jitter=_no_jitter,
+        )
+
+        assert result == "ok"
+        assert clock.sleeps == [9.0, 4.0]
+
+    def test_retry_after_seconds_parses_numeric_and_http_date_and_ignores_invalid(self):
+        req = httpx.Request("POST", "https://api.example.invalid/v1/images")
+
+        def _err(header: str) -> httpx.HTTPStatusError:
+            return httpx.HTTPStatusError(
+                "429",
+                request=req,
+                response=httpx.Response(429, headers={"Retry-After": header}, request=req),
+            )
+
+        assert retry_after_seconds(_err("12")) == 12.0
+        assert retry_after_seconds(_err("1.5")) == 1.5
+        assert retry_after_seconds(_err("120"), max_seconds=30.0) is None
+        assert retry_after_seconds(_err("-5")) is None
+        assert retry_after_seconds(_err("not-a-date")) is None
+        assert retry_after_seconds(_err(str(int(DEFAULT_RETRY_AFTER_MAX_SECONDS)))) == DEFAULT_RETRY_AFTER_MAX_SECONDS
+
+        fixed_now = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
+        future = fixed_now + timedelta(seconds=15)
+        parsed = retry_after_seconds(_err(format_datetime(future, usegmt=True)), max_seconds=60.0, now=fixed_now)
+        assert parsed == 15.0
+        past = fixed_now - timedelta(seconds=5)
+        assert retry_after_seconds(_err(format_datetime(past, usegmt=True)), max_seconds=60.0, now=fixed_now) is None
+        far_future = fixed_now + timedelta(seconds=90)
+        assert (
+            retry_after_seconds(_err(format_datetime(far_future, usegmt=True)), max_seconds=60.0, now=fixed_now) is None
+        )
 
 
 class TestBoundClock:

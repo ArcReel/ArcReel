@@ -86,7 +86,7 @@ async def test_chunk_progress_and_terminal_usage(replay, channel):
     client = create_grok_client(api_key="test")
     assert client.image
     assert client.video
-    assert dict(channel.call_args.kwargs["options"])["grpc.enable_retries"] == 1
+    assert dict(channel.call_args.kwargs["options"])["grpc.enable_retries"] == 0
 
 
 @pytest.mark.parametrize("finish", ["REASON_MAX_LEN", "REASON_MAX_CONTEXT"])

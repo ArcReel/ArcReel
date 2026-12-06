@@ -18,13 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Literal, Protocol, Self
 
-import httpx
-
-from lib.backends.http_status_errors import (
-    AmbiguousGatewaySubmitError,
-    AmbiguousSubmitError,
-    ProviderRejectedError,
-)
+from lib.backends.http_status_errors import ProviderRejectedError, provider_http_status_code
 from lib.db.engine import AsyncSessionFactory
 from lib.infra.async_thread import run_noninterruptible_async
 
@@ -218,15 +212,12 @@ def is_definite_external_submit_rejection(exc: BaseException) -> bool:
 
     兼容 httpx、OpenAI 兼容 SDK（``status_code`` 属性）与 gRPC（如 ``xai_sdk`` 错误码），不引入第三方 SDK 依赖。
     """
-    if isinstance(exc, (AmbiguousSubmitError, AmbiguousGatewaySubmitError, asyncio.CancelledError)):
+    if isinstance(exc, asyncio.CancelledError):
         return False
     if isinstance(exc, ProviderRejectedError):
         return True
-    if isinstance(exc, httpx.HTTPStatusError):
-        status = exc.response.status_code
-        return 400 <= status < 500 and status != 408
-    status_code = getattr(exc, "status_code", None)
-    if isinstance(status_code, int) and not isinstance(status_code, bool):
+    status_code = provider_http_status_code(exc)
+    if status_code is not None:
         return 400 <= status_code < 500 and status_code != 408
     code_fn = getattr(exc, "code", None)
     if callable(code_fn):
@@ -369,11 +360,9 @@ class ExternalImageUrlSession:
         if not self._lease_ids:
             return
         outcome: ExternalImageLeaseOutcome
-        if exc is None:
-            outcome = "settled"
-        elif self._ambiguous or isinstance(exc, (AmbiguousSubmitError, AmbiguousGatewaySubmitError)):
+        if self._ambiguous:
             outcome = "ambiguous"
-        elif self._settled:
+        elif exc is None or self._settled:
             outcome = "settled"
         elif self._submitted:
             outcome = "ambiguous"
@@ -386,6 +375,28 @@ class ExternalImageUrlSession:
             session_factory=self._resolved_factory,
             outcome=outcome,
         )
+
+
+_ambiguity_callbacks: ContextVar[tuple[Callable[[], None], ...]] = ContextVar(
+    "submit_attempt_ambiguity_callbacks", default=()
+)
+
+
+@contextmanager
+def on_submit_attempt_ambiguous(callback: Callable[[], None]) -> Generator[None]:
+    token = _ambiguity_callbacks.set((*_ambiguity_callbacks.get(), callback))
+    try:
+        yield
+    finally:
+        _ambiguity_callbacks.reset(token)
+
+
+def note_external_submit_attempt_failure(exc: BaseException, callback: Callable[[], None] | None = None) -> None:
+    if not is_definite_external_submit_rejection(exc):
+        for registered in _ambiguity_callbacks.get():
+            registered()
+        if callback is not None:
+            callback()
 
 
 @asynccontextmanager
@@ -401,9 +412,15 @@ async def external_image_url_session(
         session_factory=session_factory,
         data_root=data_root,
     )
+
+    def mark_if_submitting() -> None:
+        if session._submitting and not session._submitted:
+            session.mark_ambiguous()
+
     caught: BaseException | None = None
     try:
-        yield session
+        with on_submit_attempt_ambiguous(mark_if_submitting):
+            yield session
     except BaseException as exc:
         caught = exc
         raise

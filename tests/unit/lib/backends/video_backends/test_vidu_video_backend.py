@@ -430,26 +430,21 @@ class TestCreateTask413:
         assert client.post.call_count == 1
 
 
-class TestCreateTaskAmbiguity:
-    """create 阶段按「请求是否确定送达」收窄重试，避免重复建任务 + 重复计费。"""
+class TestCreateTaskRetry:
+    """create 阶段遵循单层共享提交重试策略（最多 3 次）。"""
 
-    async def test_read_timeout_fails_fast_with_manual_retry_hint(self):
+    async def test_read_timeout_retries_up_to_three_attempts(self):
         from unittest.mock import AsyncMock
 
         import httpx
-
-        from lib.backends.http_status_errors import AmbiguousSubmitError
 
         client = AsyncMock()
         client.post = AsyncMock(side_effect=httpx.ReadTimeout("read timed out"))
 
         backend = _profile("viduq3-turbo")(api_key="k", model="viduq3-turbo")
-        with (
-            bounded_poll_clock(),
-            pytest.raises(AmbiguousSubmitError, match="手动重试"),
-        ):
+        with bounded_poll_clock(), pytest.raises(httpx.ReadTimeout):
             await backend._create_task(client, "/text2video", {"model": "viduq3-turbo", "prompt": "x", "duration": 8})
-        assert client.post.call_count == 1
+        assert client.post.call_count == 3
 
     async def test_connect_error_retries(self):
         from unittest.mock import AsyncMock, MagicMock

@@ -16,8 +16,6 @@ from arcreel_market_core.video_backend_contract import VideoCapabilityError
 from lib.asset_library.generation_inputs import ProviderAssetLinkUnavailableError
 from lib.backends.grok_shared import grpc_rejection
 from lib.backends.http_status_errors import (
-    AmbiguousGatewaySubmitError,
-    AmbiguousSubmitError,
     ArtifactDownloadError,
     ProviderRejectedError,
     TextWaitTimeout,
@@ -75,9 +73,7 @@ def encode_task_failure_message(exc: Exception) -> str:
         return _try_encode_failure("provider_rejected", grpc_params) or str(exc)
     if isinstance(
         exc,
-        AmbiguousGatewaySubmitError
-        | AmbiguousSubmitError
-        | ArtifactDownloadError
+        ArtifactDownloadError
         | TextWaitTimeout
         | ImageCapabilityError
         | ImageOutputMissingError

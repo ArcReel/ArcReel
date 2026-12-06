@@ -19,12 +19,11 @@ from lib.backends.audio_backends.base import (
     VoiceOption,
 )
 from lib.backends.audio_profiles import endpoint_profile
-from lib.backends.backend_runtime import should_retry_submit, submit_post
+from lib.backends.backend_runtime import SYNC_SUBMIT_TIMEOUT_SECONDS, submit_post
 from lib.backends.minimax_shared import minimax_headers, minimax_text_base_url, resolve_minimax_api_key
 from lib.backends.providers import PROVIDER_MINIMAX
 from lib.backends.transport_layer import TransportLayer
 from lib.infra.async_thread import run_noninterruptible_sync
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +67,7 @@ class MiniMaxAudioBackend:
         model: str | None = None,
         base_url: str | None = None,
         provider_name: str = PROVIDER_MINIMAX,
-        http_timeout: float = 120.0,
+        http_timeout: float = SYNC_SUBMIT_TIMEOUT_SECONDS,
         transport_layer: TransportLayer | None = None,
     ) -> None:
         self._api_key = resolve_minimax_api_key(api_key)
@@ -105,7 +104,6 @@ class MiniMaxAudioBackend:
             output_path=request.output_path,
         )
 
-    @with_retry_async(retry_if=should_retry_submit)
     async def _request_speech(self, request: AudioSynthesisRequest) -> bytes:
         voice_setting: dict = {"voice_id": request.voice}
         if request.speed is not None:

@@ -18,6 +18,11 @@ import { API } from "@/api";
 import { enqueueGridRegenerate } from "@/actions/generation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  buildProjectThumbnailPreview,
+  ThumbnailPreviewButton,
+  ThumbnailPreviewGroup,
+} from "@/components/shared/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { VersionTimeMachine } from "@/components/canvas/timeline/VersionTimeMachine";
 import { errMsg } from "@/utils/async";
@@ -92,26 +97,39 @@ function ReferenceImages({
   return (
     <div className="flex flex-col gap-1.5">
       <h4 className="text-xs font-medium text-muted-foreground">{t("grid_reference_images")}</h4>
-      <ul className="flex flex-wrap gap-2">
-        {references.map((ref) => {
-          const Icon = REF_ICON[ref.ref_type] ?? User;
-          return (
-            <li key={ref.path} className="flex w-16 flex-col gap-1">
-              <img
-                src={API.getFileUrl(projectName, ref.path, fingerprints[ref.path] ?? null, { width: 160 })}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                className="aspect-square w-full rounded-md border border-border bg-muted object-cover"
-              />
-              <span className="flex min-w-0 items-center gap-1 text-xs text-subtle-foreground">
-                <Icon aria-hidden className="size-3 shrink-0" />
-                <TruncatedText text={ref.name} className="min-w-0" />
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+      <ThumbnailPreviewGroup side="top">
+        <ul className="flex flex-wrap gap-2">
+          {references.map((ref) => {
+            const Icon = REF_ICON[ref.ref_type] ?? User;
+            const previewItem = buildProjectThumbnailPreview({
+              projectName,
+              path: ref.path,
+              fingerprint: fingerprints[ref.path] ?? null,
+              title: ref.name,
+            });
+            return (
+              <li key={ref.path} className="flex w-16 flex-col gap-1">
+                <ThumbnailPreviewButton
+                  item={previewItem}
+                  className="block aspect-square w-full overflow-hidden rounded-md border border-border bg-muted hover:border-input hover:ring-2 hover:ring-ring"
+                >
+                  <img
+                    src={previewItem.thumbSrc}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    className="size-full object-cover"
+                  />
+                </ThumbnailPreviewButton>
+                <span className="flex min-w-0 items-center gap-1 text-xs text-subtle-foreground">
+                  <Icon aria-hidden className="size-3 shrink-0" />
+                  <TruncatedText text={ref.name} className="min-w-0" />
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </ThumbnailPreviewGroup>
     </div>
   );
 }

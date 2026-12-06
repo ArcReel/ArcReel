@@ -6,12 +6,14 @@ import asyncio
 import logging
 from collections.abc import Mapping
 
-from google import genai
-from openai import OpenAI
-
 from arcreel_catalog_core import MEDIA_TYPES, CatalogEntry
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.http_status_errors import raise_for_status_redacted
+from lib.backends.probe_clients import (
+    open_google_aistudio_probe_client,
+    open_openai_probe_client,
+    openai_probe_extra_headers,
+)
 from lib.catalog import query as catalog
 from lib.config.anthropic_probe import anthropic_auth_headers
 from lib.config.url_utils import anthropic_endpoint_url, validate_anthropic_base_url
@@ -51,42 +53,46 @@ async def discover_models(
 
 async def _discover_openai(base_url: str | None, api_key: str) -> list[dict]:
     def _sync():
-        from lib.config.url_utils import ensure_openai_base_url
-
-        client = OpenAI(api_key=api_key, base_url=ensure_openai_base_url(base_url))
-        raw_models = client.models.list()
-        models = sorted(raw_models, key=lambda m: m.id)
-        return _build_result_list([m.id for m in models], "openai")
+        with open_openai_probe_client(
+            api_key=api_key,
+            base_url=base_url,
+            timeout=_DISCOVERY_TIMEOUT_SECONDS,
+            normalize_v1=bool((base_url or "").strip()),
+            require_api_key=False,
+        ) as client:
+            raw_models = client.models.list(extra_headers=openai_probe_extra_headers(api_key))
+            models = sorted(raw_models, key=lambda m: m.id)
+            return _build_result_list([m.id for m in models], "openai")
 
     return await asyncio.to_thread(_sync)
 
 
 async def _discover_google(base_url: str | None, api_key: str) -> list[dict]:
     def _sync():
-        from lib.config.url_utils import ensure_google_base_url
+        with open_google_aistudio_probe_client(
+            api_key=api_key,
+            base_url=base_url,
+            timeout=_DISCOVERY_TIMEOUT_SECONDS,
+            require_api_key=False,
+            require_base_url=False,
+        ) as client:
+            raw_models = client.models.list()
 
-        kwargs: dict = {"api_key": api_key}
-        effective_url = ensure_google_base_url(base_url) if base_url else None
-        if effective_url:
-            kwargs["http_options"] = {"base_url": effective_url}
-        client = genai.Client(**kwargs)
-        raw_models = client.models.list()
+            model_ids: list[str] = []
+            output_limits: dict[str, int] = {}
+            for m in raw_models:
+                if not m.name:
+                    continue
+                model_id: str = m.name
+                if model_id.startswith("models/"):
+                    model_id = model_id[len("models/") :]
+                model_ids.append(model_id)
+                limit = getattr(m, "output_token_limit", None)
+                if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
+                    output_limits[model_id] = limit
 
-        model_ids: list[str] = []
-        output_limits: dict[str, int] = {}
-        for m in raw_models:
-            if not m.name:
-                continue
-            model_id: str = m.name
-            if model_id.startswith("models/"):
-                model_id = model_id[len("models/") :]
-            model_ids.append(model_id)
-            limit = getattr(m, "output_token_limit", None)
-            if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
-                output_limits[model_id] = limit
-
-        model_ids.sort()
-        return _build_result_list(model_ids, "google", output_limits=output_limits)
+            model_ids.sort()
+            return _build_result_list(model_ids, "google", output_limits=output_limits)
 
     return await asyncio.to_thread(_sync)
 

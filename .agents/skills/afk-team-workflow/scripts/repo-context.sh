@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# shellcheck disable=SC2034 # REPO_CONTEXT_SHIFT is returned to the sourcing script.
+# shellcheck disable=SC2034 # REPO_CONTEXT_SHIFT and PARSED_ISSUE_NUMBERS are returned to callers.
 
 enter_repo_root() {
   local error_prefix="$1"
@@ -26,4 +26,25 @@ enter_repo_root() {
     echo "${error_prefix}: cannot enter Git worktree: $resolved_root" >&2
     return 2
   }
+}
+
+parse_issue_csv() {
+  local error_prefix="$1" flag_name="$2" csv="$3"
+  local nums="" seen=" " tok
+  while IFS= read -r tok; do
+    [[ -n "$tok" ]] || continue
+    if [[ ! "$tok" =~ ^[0-9]+$ ]]; then
+      echo "${error_prefix}: ${flag_name} has a non-numeric token: $tok" >&2
+      return 2
+    fi
+    case "$seen" in *" $tok "*) continue ;; esac
+    seen="$seen$tok "
+    nums="$nums$tok "
+  done < <(printf '%s\n' "$csv" | tr ',' '\n' | tr -d ' \t')
+  nums="${nums% }"
+  if [[ -z "$nums" ]]; then
+    echo "${error_prefix}: ${flag_name} had no numbers: $csv" >&2
+    return 2
+  fi
+  PARSED_ISSUE_NUMBERS="$nums"
 }

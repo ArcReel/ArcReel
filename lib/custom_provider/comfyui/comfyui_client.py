@@ -25,7 +25,6 @@ from lib.backends.backend_runtime import (
     ReferenceImageData,
     faststart_video_artifact,
     request_with_scoped_credentials,
-    should_retry_submit,
     stream_to_file,
     submit_post,
     url_origin,
@@ -34,7 +33,6 @@ from lib.backends.backend_runtime import (
 from lib.backends.http_status_errors import redacted_status_error
 from lib.custom_provider.comfyui.failures import NODE_ERRORS, UPLOAD_FAILED, ComfyuiError
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +146,9 @@ class ComfyuiClient:
             response.raise_for_status()
             body = response.json()
         except httpx.HTTPStatusError as exc:
-            raise ComfyuiError(UPLOAD_FAILED, detail=str(redacted_status_error(exc))) from None
+            raise ComfyuiError(
+                UPLOAD_FAILED, status_code=exc.response.status_code, detail=str(redacted_status_error(exc))
+            ) from None
         except (httpx.HTTPError, ValueError) as exc:
             raise ComfyuiError(UPLOAD_FAILED, detail=str(exc)) from exc
         if not isinstance(body, Mapping) or not body.get("name"):
@@ -194,7 +194,7 @@ class ComfyuiClient:
                     raise _node_errors_error(body, workflow)
             return response
 
-        response = await retry_async(lambda: submit_post(post, provider="comfyui"), retry_if=should_retry_submit)
+        response = await submit_post(post, provider="comfyui")
         body = _body_or_text(response)
         await note("submit", body)
         if isinstance(body, Mapping) and body.get("node_errors"):

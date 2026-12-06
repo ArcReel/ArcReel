@@ -41,7 +41,7 @@ from arcreel_market_core.aspect_size import (
     resolution_to_short_edge,
 )
 from lib.backends.artifact_download_guard import artifact_http_client
-from lib.backends.backend_runtime import read_reference_images, should_retry_submit, submit_post, with_artifact_retry
+from lib.backends.backend_runtime import read_reference_images, submit_post, with_artifact_retry
 from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -61,7 +61,6 @@ from lib.backends.transport_layer import TransportLayer
 from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.image_utils import convert_image_bytes_to_png
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -404,14 +403,8 @@ class OpenRouterImageBackend(UrlImageInputMixin):
             for image in read_reference_images((ref.path for ref in refs), self.model)
         ]
 
-    @with_retry_async(retry_if=should_retry_submit)
     async def _submit(self, payload: dict) -> Any:
-        """单步图像生成 POST（非幂等「建图 + 计费」），返回解析后的响应体。
-
-        重试范围严格限定在本方法内、不含落盘——落盘失败不会触发整流程重试导致重复建图与
-        重复计费。submit_post 把歧义传输错误转 AmbiguousSubmitError 终态失败避免重复计费；
-        >=400 抛 HTTPStatusError 交 should_retry_submit 按状态码分流。
-        """
+        """单步图像生成 POST，返回解析后的响应体；重试由共享执行器 :func:`submit_post` 承担，不含落盘。"""
         log_view = {**payload, "prompt": payload.get("prompt", "")[:80]}
         logger.info("调用 %s 图片 API kwargs=%s", self.name, format_kwargs_for_log(log_view))
         async with artifact_http_client(timeout=_HTTP_TIMEOUT, transport_layer=self._transport_layer) as client:

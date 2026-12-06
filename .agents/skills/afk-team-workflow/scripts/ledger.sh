@@ -8,7 +8,7 @@ source "$SCRIPT_DIR/repo-context.sh"
 enter_repo_root "LEDGER_ERROR" "$@"
 shift "$REPO_CONTEXT_SHIFT"
 
-VALID_KINDS="decision authorization fault gap shelve retrospective closed"
+VALID_KINDS="decision authorization fault closed"
 
 die() { echo "LEDGER_ERROR: $*" >&2; exit 1; }
 
@@ -73,18 +73,8 @@ if [[ -n "$SCOPE_SPEC" ]]; then
   [[ "$SCOPE_SPEC" =~ ^[0-9]+$ ]] || die "--scope-spec must be a number, got: $SCOPE_SPEC"
   SCOPE_JSON=$(jq -nc --argjson spec "$SCOPE_SPEC" '{spec: $spec}')
 elif [[ -n "$SCOPE_ISSUES_CSV" ]]; then
-  scope_nums=""
-  seen=" "
-  while IFS= read -r tok; do
-    [[ -n "$tok" ]] || continue
-    [[ "$tok" =~ ^[0-9]+$ ]] || die "--scope-issues has a non-numeric token: $tok"
-    case "$seen" in *" $tok "*) continue ;; esac
-    seen="$seen$tok "
-    scope_nums="$scope_nums$tok "
-  done < <(echo "$SCOPE_ISSUES_CSV" | tr ',' '\n' | tr -d ' \t')
-  scope_nums="${scope_nums% }"
-  [[ -n "$scope_nums" ]] || die "--scope-issues had no numbers: $SCOPE_ISSUES_CSV"
-  SCOPE_JSON=$(echo "$scope_nums" | tr ' ' '\n' | jq -R 'tonumber' | jq -sc '{issues: .}')
+  parse_issue_csv "LEDGER_ERROR" "--scope-issues" "$SCOPE_ISSUES_CSV" || exit 1
+  SCOPE_JSON=$(echo "$PARSED_ISSUE_NUMBERS" | tr ' ' '\n' | jq -R 'tonumber' | jq -sc '{issues: .}')
 fi
 
 read -r TS STAMP < <(date -u '+%Y-%m-%dT%H:%M:%SZ %Y%m%d-%H%M%S')
@@ -99,6 +89,9 @@ if [[ -n "$NEW" ]]; then
 fi
 
 mkdir -p .afk
+# Batch records are local working state: keep them out of the project's history
+# without asking the project to edit its own .gitignore.
+[[ -e .afk/.gitignore ]] || printf '*\n' > .afk/.gitignore
 LEDGER_FILE=".afk/${BATCH_ID}.jsonl"
 
 if [[ -n "$NEW" && -e "$LEDGER_FILE" ]]; then

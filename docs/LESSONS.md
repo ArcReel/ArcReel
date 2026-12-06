@@ -1,16 +1,10 @@
 # 教训库
 
-记录值得改进环境的错，由定期巡检维护、计数与晋升；候选经 PR 上的 `lesson-candidate` 评论提交。条目格式、计数、阈值与退出规则见 [`docs/agents/lessons.md`](agents/lessons.md)。
+记录值得改进环境的错，由定期巡检维护、计数与晋升；候选经 PR 上的 `lesson-candidate` 评论提交。条目格式、计数、阈值与退出规则见 `lessons` 与 `lessons-sweep` skill，项目配置在 [`docs/agents/lessons-sweep.md`](agents/lessons-sweep.md)。
 
-<!-- reviewed-through: 1293d755148aec5dd27a631138fa3f9484dce7c7 2026-12-04 -->
+<!-- reviewed-through: 237d628a77dbec94217598fda2bcfd647b4d9656 2026-12-05 -->
 
 ## 异步任务的结果与异常在每条路径上都有人接
-
-### 常驻后台循环在循环体内兜住单轮异常，记录后按间隔重试
-模式：用 `create_task` 启动的常驻循环只在停止时才被 `await`，循环体内部没有任何异常处理；单轮中的任意一步抛错（连接池取连接超时、数据库锁、连接断开），异常就会直接冒出循环，`finally` 收尾后循环就此退出，既无日志也无人重新拉起
-代价：进程里不再有这项后台服务，依赖它的请求全部失败直到重启进程，健康检查与日志都看不出（严重度：常规）
-判定方式：需要判断
-- #3603 · 2026-11-04 · 合并后修复：`GenerationWorker._run_loop` 续约 lease 时因一次连接池超时直接退出，此后所有生成请求均报 `queue worker is offline`，生产环境停摆近 3 天；#3659 将单轮工作抽至 `_run_cycle`，单轮异常记录后等待一个心跳间隔重试，并重扫出错那一轮可能遗留的 running 任务；没拦住：没有对应规则
 
 ### 在释放旧归属后才允许下一次认领已回队的任务
 模式：数据库已提交回队更新，但连接异常使调用方收到失败；旧执行进入退避重试时，另一次扫描认领把同一任务切回 running，旧写入若只检查任务状态就会覆盖后续认领
@@ -45,6 +39,13 @@
 判定方式：需要判断
 - #4267 · 2026-12-02 · 审查发现：`server/media_tools/grid.py::regenerate_grid` 依赖 `waiting_with(on_enqueued=...)` 决定异常回滚，且首次写 `pending` 位于 `try` 边界外，非 embedded 宿主在任务已入队后仍会回滚 `prior_grid`（#4267 的 4c2018e54 改为受取消保护的入队查询与 `GridManager.restore_if_unchanged` 锁内快照比对并补回归）；根因：`CallerContext.waiting_with` 对非 embedded 宿主静默忽略 `on_enqueued`，接口未区分双宿主入队确认语义；没拦住：没有对应规则
 - 评审未晋升 · 2026-12-02 · 在 PR #4267 合并前由审查拦下并在 `4c2018e54` 改为受取消保护的持久化队列状态核对与锁内快照比对回滚；全仓使用 `waiting_with(on_enqueued=...)` 的双宿主入口仅 `server/media_tools/grid.py` 一处，继续计数
+
+### 正式提交后的保护引用或临时产物清理逐条隔离常规异常，不覆盖已提交结果
+模式：生成任务在正式提交产出并计费后，于 `finally` / `acleanup()` 遍历释放冻结保护引用或清理临时资源；批量清理做了逐条捕获，但单条释放或无会话分支遇数据库/I/O 瞬态失败时未隔离，直接向外抛错
+代价：已正式提交且已计费的生成结果被清理异常覆盖并被 Worker 记为失败（可能遮蔽原错误或诱导重跑扣费），同时中断剩余保护引用的释放循环（严重度：数据·安全·真实花费）
+判定方式：需要判断
+- #4280 · 2026-12-05 · 审查发现：`FrozenImageReferences.acleanup()` 与 `FreezeProtectionSession.release_ref()` / `release_sync()` 未逐条隔离释放异常，数据库提交失败会覆盖 `run_formal_image_task()` 已提交的图片结果并跳过剩余引用释放（#4280 的 f07c8eaf9 统一经 `warn_on_freeze_release_error` 隔离并补回归）；根因：批量释放 `release_all()` 已逐条捕获，但单条释放与无会话分支未复用同一隔离包装；没拦住：没有对应规则
+- 评审未晋升 · 2026-12-05 · 在 PR #4280 合并前由审查拦下并在 `f07c8eaf9` 经 `warn_on_freeze_release_error` 统一隔离单条、无会话与批量释放异常及补回归；冻结保护清理出口全仓仅此一处，继续计数
 
 ## 改动没有覆盖全部同类位点
 
@@ -171,13 +172,6 @@
 代价：用户被引导反复重试无法成功的任务，指引句也不随界面语言变化（严重度：常规）
 判定方式：机械（拟用参数化回归：每类文本任务在真实的空默认模型配置下执行，断言落库的错误码与动作）
 - #3787 · 2026-11-12 · 合并后修复：草稿 AI 修复与五类入队文本任务在缺少文本默认模型时落为 `draft_repair_failed` 等通用码，动作为重试（#3802 的 038290834 修复）；根因：`NoAvailableProviderError` 在多层宽捕获里未被单列；没拦住：没有对应规则（backend.md「带用户指引或携带身份的异常，在既有宽捕获之前单独处理」只约束新增或改动抛出点，不覆盖早于规则的存量入口）
-
-### 歧义提交的例外改判只能按已知确定性拒因做白名单，不得用宽泛错误码范围覆盖
-模式：在后端把共享层抛出的歧义提交错误按响应体业务码改判为领域错误时，用「所有非成功业务码」等宽泛范围做豁免，而不是只白名单列举已确认未受理且非重试动作的拒因码
-代价：网关 502/504 附带服务端错误码时，歧义提交提示与不自动重试动作被改写成可重试错误，诱导用户重复提交并可能重复计费（严重度：数据·安全·真实花费）
-判定方式：需要判断
-- #4227 · 2026-11-29 · 审查发现：方舟语音 `ark_agent_plan.py` 的 `_rejection` 对 `AmbiguousGatewaySubmitError` 放行全部非成功 8 位业务码，504 携带 `55000000` 时被转为 `ark_agent_plan_tts_failed`（`action=RETRY`）而非 `submit_gateway_ambiguous`（`action=NONE`）（#4227 的 fc2e85bdf 收窄白名单并补单测）；根因：为保留 `45000000` 鉴权/额度拒因而按 8 位码范围做宽泛豁免，未限定到已确认非重试的确定性拒因；没拦住：没有对应规则
-- 评审未晋升 · 2026-11-30 · 在 PR #4227 合并前由审查拦下并收窄至已确认确定性拒因白名单；对歧义提交按业务码改判目前仅 `ark_agent_plan.py` 一处，继续计数
 
 ## 仓库约定与自动化没有接上检查
 
@@ -622,6 +616,12 @@
 - #4125 · 2026-12-03 · 合并后修复：`SQLiteHistory.create`（8930a3c60 引入）在临时库启用 WAL 后建表写数据并仅硬链接主文件，关闭时未 checkpoint 导致发布后的 `history.sqlite3` 缺少 `undo_file`（#4272 的 c895f689d 改为先在 `DELETE` 模式提交再启用 WAL、显式 `wal_checkpoint(TRUNCATE)` 并以 `immutable=1` 校验主文件独立可读，补 `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` 集成回归）；根因：初始化写入停留在临时库 `-wal` 文件中而发布步骤只复制主文件；没拦住：检查没接上，既有历史库测试依赖默认关闭时 checkpoint 且未单独验证主文件副本
 - 评审未晋升 · 2026-12-04 · #4272（c895f689d）已在 `SQLiteHistory.create` 改为非 WAL 提交后启 WAL 与 `immutable=1` 主文件校验，并补禁用关闭时 checkpoint 的集成回归（#4273 亦补容器断网写入冒烟）；全仓在临时路径构建并硬链接发布 SQLite 主文件仅此一处，单次出现，继续计数
 
+### 新增结构化任务失败异常时，走队列编解码往返验证失败码与恢复动作
+模式：为任务执行链路新增带专有失败码或恢复动作的异常时，单测只断言异常文本包含标记前缀，未覆盖 `encode_task_failure_message` → `problem_from_task_failure` 队列往返，导致未登记的异常静默降级为通用失败与默认重试动作
+代价：API 与 Agent 消费方拿到错误的失败码与恢复动作，无法按预期提示用户处置（严重度：常规）
+判定方式：机械（拟对新增任务失败异常覆盖 `encode_task_failure_message` → `problem_from_task_failure` 队列往返单元测试并断言失败码与 `action`）
+- #4284 · 2026-12-05 · 审查发现：#4284 初版新增的 `AmbiguousSubmitError` 经队列往返后落为 `generation_task_failed`（`action=retry`）而非 `submit_ambiguous`（`action=none`）（#4284 的 fe95cac85 补齐编码、四语文案与往返回归；后续 #4291 的 786640afa 按 #4287 裁决移除了 `AmbiguousSubmitError`，通用队列编解码往返机制仍在）；根因：只在异常文本保留前缀而漏接 `encode_task_failure_message`、`FAILURE_CODE_KEYS` 与 `_TASK_FAILURE_ACTIONS`；没拦住：检查没接上，既有测试只校验 `str(exc)` 未验证队列往返后的 `problem.action`
+
 ## 项目迁移把输入当作已稳定、已校验
 
 ### 项目内路径规整与历史绝对引用迁移覆盖父目录符号链接入口
@@ -734,7 +734,7 @@
 模式：多线程事件握手用例在释放阻塞事件后，对包含真实磁盘写入与原子落盘的工作线程收尾设置了 1 秒级的墙钟 `timeout=1`；本地单跑稳定通过，但在多 worker 并行 CI 满载下容易超时失败
 代价：`main` 分支集成测试在无关提交上偶发报 `TimeoutError`，拉红主线 CI（严重度：常规）
 判定方式：需要判断
-- #2085 · 2026-12-01 · main CI 失败：`Tests` 工作流 run 46617900064（合入 `6d0275a49` 时触发）中 `tests/integration/server/test_tool_runtime_entry.py::test_create_project_settles_publication_before_propagating_cancellation` 在 `asyncio.wait_for(..., timeout=1)` 处报 `TimeoutError`（#2085 的 1dc838d46 引入，同文件共 5 处 `timeout=1`，已开 #4268 跟进）；根因：对含真实磁盘写入的线程收尾设置过紧的 1 秒防挂起超时；没拦住：没有对应规则
+- #2085 · 2026-12-01 · main CI 失败：`Tests` 工作流 run 46617900064（合入 `6d0275a49` 时触发）中 `tests/integration/server/test_tool_runtime_entry.py::test_create_project_settles_publication_before_propagating_cancellation` 在 `asyncio.wait_for(..., timeout=1)` 处报 `TimeoutError`（#2085 的 1dc838d46 引入，同文件共 5 处 `timeout=1`，#4268 跟踪并由 #4278 的 b5a3465ea、001c6c979 放宽超时并收紧立即断言后关闭）；根因：对含真实磁盘写入的线程收尾设置过紧的 1 秒防挂起超时；没拦住：没有对应规则
 
 ## 放开危险能力前没有核对实际的可达范围
 
@@ -760,6 +760,13 @@
 判定方式：需要判断
 - #4236 · 2026-11-29 · 审查发现：`lib/material/external_image_supply.py` 的 `_sweep_formal_object_leases` 跨事务删除 `FormalObjectRef` 且 `_issue_public_relay` 写盘后未复核 `public_base_url`（#4236 的 5493453a4 改为同锁内原子事务与写盘后复核配置）；根因：租约状态切换与底层引用释放拆成两个无锁事务，await 后未重查配置前提；没拦住：无，已被 `docs/standards/backend.md`「await 之后重新核对状态前提，前提已过时就补写当前状态或跳过副作用」拦下
 - 评审未晋升 · 2026-11-30 · 在 PR #4236 合并前已由 `backend.md` 既有规则拦下并合并为同锁内原子事务与写盘后配置复核，现有规则已足够；仅出现一次，继续计数
+
+### 异步回收查询返回后再读取进程内活跃集合，不拿查询前的旧快照删存活保护引用
+模式：孤儿引用回收协程先复制进程内活跃登记集合，再 `await` 数据库查询，随后用查询前的旧快照过滤查询结果并删除条目，将在查询窗口内新登记的存活保护引用误判为孤儿
+代价：运行中任务的远端正式对象保护被提前撤下，源图已删改时正式对象被回收，导致在途任务输入不可读或数据丢失（严重度：数据·安全·真实花费）
+判定方式：需要判断
+- #4280 · 2026-12-05 · 审查发现：`lib/material/formal_objects.py::recover_stale_freeze_references` 在 `await session.execute` 之前快照 `_LIVE_FREEZE_REFS`（#4237 的实现，#4280 的 f07c8eaf9 改为查库后再读取活跃集合）；根因：新增同类回收函数时未沿用 `recover_formal_commits` 查询后再读 `_LIVE_ATTEMPTS` 的顺序；没拦住：无，已被 `docs/standards/backend.md`「await 之后重新核对状态前提，前提已过时就补写当前状态或跳过副作用」拦下
+- 评审未晋升 · 2026-12-05 · 在 PR #4280 合并前已由 `docs/standards/backend.md` 既有规则拦下并在 `f07c8eaf9` 改为查库后读取 `_LIVE_FREEZE_REFS`，现有规则拦截已足够；仅出现一次，继续计数
 
 ## 同一份文案在多处各写一份
 
@@ -858,25 +865,28 @@
 
 ## 已晋升
 ### 付费提交的重试与产物取件重试分界，不经外层或 SDK 默认重试重复提交
-去向：docs/standards/providers.md「付费提交的重试与产物取件重试分界，不经外层或 SDK 默认重试重复提交」（#3777 首次暂缓后，#4227 与 #4236 在 Vidu 与 Ark 生图入口先后暴露绕过共享提交重试策略、叠加外层/SDK 默认重试及 2xx 解析错误误判确定拒绝，3 次独立出现且均涉及重复付费或提前回收取图租约，写进供应商规范在审查期把关；剩余三处 SDK 视频后端入口由 open 的 #4229 跟进）
-模式：非幂等媒体提交与产物取件共用外层重试器或沿用第三方 SDK 默认 `max_retries`，或绕过共享提交重试策略，在读超时、网关 `502`/`504` 或产物 GET 失败时重复提交付费生成请求；或将收到 2xx 后的响应解析异常归入「确定拒绝」提前回收外部取图租约
+去向：docs/standards/providers.md「媒体提交只走单层共享策略并与取件重试分界，禁止叠加外层或 SDK 内建重试」与 `scripts/audit_conventions.py`（`MEDIA-BACKEND-RETRY-DECORATOR`、`SDK-CLIENT-FACTORY`）（#3777 首次暂缓后，#4227 与 #4236 在 Vidu 与 Ark 生图入口先后暴露绕过共享提交重试策略、叠加外层/SDK 默认重试及 2xx 解析错误误判确定拒绝，3 次独立出现写进供应商规范；随后 #4284 关闭 #4229、#4282，#4291 关闭 #4287，将全部媒体通道收敛为单层共享提交策略并补齐静态守卫与跨尝试歧义锁存、2xx 流式读体边界约束）
+模式：非幂等媒体提交与产物取件共用外层重试器或沿用第三方 SDK 默认 `max_retries`（含同 SDK 下子资源独立客户端重试参数与低版本传输层隐式补发），或绕过共享提交重试策略，在读超时、网关 `502`/`504` 或产物 GET / 2xx 流式读体失败时重复提交付费生成请求；或将收到 2xx 后的响应解析异常与跨尝试超时/5xx 歧义归入「确定拒绝」/普通成功，提前回收外部取图租约或重新进入外层 413 降档重提窗口
 代价：已受理的付费生成被重复提交并重复扣费，或收窄时顺带丢失产物取件重试、提前失效仍在途的取图链接（严重度：数据·安全·真实花费）
-判定方式：需要判断（单点可用出站 HTTP/SDK 模拟响应在公开创建入口断言实际发送的创建 POST 次数）
+判定方式：需要判断（单点可用出站 HTTP/SDK 模拟响应在公开创建入口断言实际发送的创建 POST 次数；外层重试装饰器与绕过共享 SDK 工厂已由 `scripts/audit_conventions.py` 机械拦截）
 - #3777 · 2026-11-18 · 审查发现：MiniMax H3 参考图生成 POST 成功后产物 GET 返回 413，触发 5 次 POST 与 5 次 GET，最终误报 `ReferencePayloadFloorError`（#3884 的 22e96030c 修复并补经真实 `MediaGenerator` 与 HTTP 边界回归）；根因：参考图压缩分类器只认状态码或短语，未排除产物取件阶段，既有单测未经过 `MediaGenerator`；没拦住：检查没接上
 - 评审未晋升 · 2026-11-23 · 22e96030c 已在 `MediaGenerator` 层排除产物取件阶段并补充经真实编排层与 HTTP 边界的回归用例；仅出现一次，继续计数
 - #481 · 2026-11-29 · 合并后修复：`lib/backends/image_backends/vidu.py` 生图创建遇到 502、504 均发出 3 次创建 POST（#481 的 fc9deee4b 引入，#4223 跟踪，#4227 的 fc2e85bdf 接入共享 `should_retry_submit` 并补出站次数回归）；根因：该入口独立使用通用重试器，修改共享提交策略时未被覆盖；没拦住：检查没接上
 - #4236 · 2026-11-29 · 审查发现：`ArkImageBackend` 外层 `@with_retry_async()` 与 SDK 默认重试可在读超时后重提付费 POST，收窄后一度丢失产物 GET 重试，且 `is_definite_external_submit_rejection` 误将 2xx JSON 解析 `ValueError` 判为确定拒绝（#4236 的 5493453a4 关闭 SDK 默认重试、拆分提交与取件重试并收紧确定拒绝判定）；根因：未将提交前确定拒绝、提交后歧义态与产物取件重试拆成三条独立边界；没拦住：没有对应规则
+- #3714 · 2026-12-05 · 自查与审查发现：`GeminiInteractionsVideoBackend`（4221a0cdc 引入）经 `google-genai` 内嵌 `_gaos` 客户端把父客户端的 `attempts=1` 解释为额外重试 1 次，且 `pyproject.toml` 允许的 `google-genai>=2.21.0` 在 aiohttp 断连时忽略 `attempts=1` 隐式补发（#4282 跟踪，#4284 的 a4927dab1 关闭 `retry_config`、fe95cac85 提高最低版本至 `>=2.34.0` 并补出站计数测试，#4291 的 786640afa 统一收敛）；根因：同一 SDK 的不同子资源与版本各自解释重试参数，原有出站计数测试只覆盖 Veo 未覆盖 Interactions；没拦住：检查没接上
+- #4291 · 2026-12-05 · 审查发现：声明式图片/视频外链租约与 `MediaGenerator._run_with_reference_compression` 413 阶梯未感知跨尝试提交歧义、`ExternalImageUrlSession.finalize()` 在歧义后次轮成功时仍写 `settled`，且 `OpenAIAudioBackend` 将 200 后的 `read_body_capped` 留在 `submit_sdk` 内（#4291 的 786640afa 统一跨尝试歧义广播并拆出 200 流式读体，补回归）；根因：歧义传播耦合在内置会话局部状态中，且未分离流式响应的建连与读体边界；没拦住：无，已被 `docs/standards/providers.md` 既有重试边界规则拦下
 
 ### 凭据与内部诊断脱敏覆盖异常堆栈、SDK 子 logger、持久化与公开响应出口
-去向：docs/standards/backend.md「凭据与内部诊断脱敏覆盖异常堆栈、SDK 子 logger、持久化与公开响应出口」（#3813 首次暂缓后，#4236 在日志 `Formatter.formatException`、`botocore` 子 logger 传播与裸签名调试日志、以及 `Ledger` / `trial_run` 持久化边界再次集中暴露多条脱敏漏口，先写进后端规范；随后 #4256 与 #4267 接连在供应商试跑 HTTP 响应与 MCP `list_grids` 输出中暴露裸 `str(exc)` 与 `traceback.format_exc()` 透传，本轮将公开响应与工具输出出口补入同一规范）
-模式：凭据、预签名链接或内部堆栈脱敏只停在业务错误消息或父 logger 的 `logging.Filter`，漏掉 `Formatter.format()` 追加的异常堆栈、向上传播跳过父 Filter 的 SDK 子 logger 与无 URL 上下文的裸签名调试日志、写入数据库账本的失败消息与试跑原始响应体，以及路由捕获 `except Exception` 直出 `str(exc)` 或 Agent 工具经 `to_dict()` 透传含 `traceback.format_exc()` 的持久化 `error_message`
+去向：docs/standards/backend.md「凭据与内部诊断脱敏覆盖异常堆栈、SDK 子 logger、持久化与公开响应出口」（#3813 首次暂缓后，#4236 在日志 `Formatter.formatException`、`botocore` 子 logger 传播与裸签名调试日志、以及 `Ledger` / `trial_run` 持久化边界再次集中暴露多条脱敏漏口，先写进后端规范；随后 #4256 与 #4267 接连在供应商试跑 HTTP 响应与 MCP `list_grids` 输出中暴露裸 `str(exc)` 与 `traceback.format_exc()` 透传，补入公开响应与工具输出出口）
+模式：凭据、预签名链接或内部堆栈脱敏只停在业务错误消息或父 logger 的 `logging.Filter`，漏掉 `Formatter.format()` 追加的异常堆栈、向上传播跳过父 Filter 的 SDK 子 logger 与无 URL 上下文的裸签名调试日志、共享重试与轮询警告日志中的 `str(exc)`、写入数据库账本的失败消息与试跑原始响应体，以及路由捕获 `except Exception` 直出 `str(exc)` 或 Agent 工具经 `to_dict()` 透传含 `traceback.format_exc()` 的持久化 `error_message`
 代价：供应商凭据、有效期内预签名链接、回源 token 或服务端内部堆栈与宿主机路径进入日志、账本、前端响应或远程 MCP 输出外泄（严重度：数据·安全·真实花费）
 判定方式：需要判断（并配异常堆栈、子 logger 传播、持久化读回与公开响应脱敏回归测试）
 - #3813 · 2026-11-13 · 审查发现：方舟 Agent Plan 语音合成后端的业务日志、logid、HTTP 分块错误链与非法 Key 都有原文回显路径（#3747 的实现，#3813 内修正并补回环回归）；根因：脱敏范围停在业务 message，没有覆盖传输与请求构造；没拦住：检查没接上。未使用真实 Key，没有发生真实泄露
 - 评审未晋升 · 2026-11-14 · 在 PR 内被审查拦下，没有真实泄露；终版在异常与日志出口统一脱敏，并有回环回归覆盖。只出现在这个自行拼装请求头的新后端上，只出现一次，继续计数
 - #4236 · 2026-11-29 · 审查发现：`lib/infra/logging_config.py` 的 `_StripUrlQueryFilter` 漏掉 `exc_info` 异常堆栈，父 logger Filter 被 `botocore.endpoint` / `botocore.auth` 子 logger 传播绕过且裸 `Signature` 未命中 URL 正则，`lib/billing/ledger.py`、`lib/custom_provider/endpoint_test/trial_run.py` 与 `lib/infra/logging_utils.py` 未在持久化前脱敏失败消息、字典键名与试跑原始响应（#4236 的 5493453a4 统一补齐 Formatter/Handler 与持久化出口脱敏及回归）；根因：脱敏停留在局部 Filter 与日志层，未覆盖格式化出口、子 logger 与持久化边界；没拦住：没有对应规则
 - #4256 · 2026-12-01 · 审查发现：`server/routers/system_config.py::run_text_model_connection_test` 捕获 `except Exception` 后直接将 `str(exc)` 截断写入日志并返回 `message`/`error_detail`（#4256 的 58043b22f 改为经 `redact_diagnostic_text` 脱敏并补回归）；根因：新建试跑接口未接入共享脱敏出口；没拦住：有规则但没被执行（`docs/standards/backend.md` 既有脱敏规则未显式覆盖 HTTP 响应出口且缺少机械检查）
-- #4267 · 2026-12-02 · 审查发现：`server/media_tools/grid.py::list_grids` 直接返回 `GridGeneration.to_dict()`，将 `execute_grid_task` 写入 `error_message` 的 `traceback.format_exc()` 原文透传给远程 MCP 调用方（#4267 的 4c2018e54 改经 `problem_from_task_failure(raw_error).detail` 输出，但核验发现该函数对非结构化文本仍原样保留 `traceback.format_exc()`，已开 #4270 跟进彻底移除堆栈）；根因：持久化对象保存了面向排障的完整堆栈，工具层直接复用 `to_dict()` 且后续替换的投影函数不会剥离非结构化堆栈；没拦住：没有对应规则
+- #4267 · 2026-12-02 · 审查发现：`server/media_tools/grid.py::list_grids` 直接返回 `GridGeneration.to_dict()`，将 `execute_grid_task` 写入 `error_message` 的 `traceback.format_exc()` 原文透传给远程 MCP 调用方（#4267 的 4c2018e54 改经 `problem_from_task_failure(raw_error).detail` 输出，但核验发现该函数对非结构化文本仍原样保留 `traceback.format_exc()`，已开 #4270 跟进并由 #4278 的 f8f67e53a、001c6c979 收口）；根因：持久化对象保存了面向排障的完整堆栈，工具层直接复用 `to_dict()` 且后续替换的投影函数不会剥离非结构化堆栈；没拦住：没有对应规则
+- #4291 · 2026-12-05 · 审查发现：`lib/infra/retry.py::retry_async` 与 `lib/backends/backend_runtime.py::poll_with_retry` 在警告日志直接输出 `str(exc)[:200]`，SDK 502 回显 `Authorization: Bearer` 凭据时会进入日志（#4291 的 786640afa 改为经 `redact_diagnostic_text` 脱敏并补回归）；根因：新增 `submit_sdk` 接入共享 `retry_async` 时未在共享重试与轮询日志出口调用 `redact_diagnostic_text`；没拦住：无，已被 `docs/standards/backend.md` 既有脱敏规则拦下
 
 ### 按模型标识查供应商模型时同时匹配目标媒体类型，未命中不回退为空能力
 去向：docs/standards/providers.md「按模型标识查供应商模型时同时匹配目标媒体类型，未命中不回退为空能力」（#3761 首次暂缓后，#4113 在 `lib/config/tts.py` 再次调用 `get_model_by_ids` 漏传 `media_type` 并将未命中回退为空能力，内置目录与自定义模型查询均有同类风险且涉及错误模型固化，写进供应商规范在审查期把关）

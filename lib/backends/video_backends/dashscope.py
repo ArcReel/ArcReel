@@ -45,7 +45,6 @@ from lib.backends.backend_runtime import (
     recording_poll,
     resume_expiry_gate,
     should_retry_poll,
-    should_retry_submit,
     submit_post,
 )
 from lib.backends.dashscope_model_names import (
@@ -91,11 +90,6 @@ from lib.backends.video_capabilities import (
 from lib.billing.metering import Usage
 from lib.capabilities.kernel import Endpoint
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import (
-    DEFAULT_BACKOFF_SECONDS,
-    DEFAULT_MAX_ATTEMPTS,
-    with_retry_async,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -601,11 +595,6 @@ class DashScopeVideoBackend(
             for item, uri in zip(reference_items, uris, strict=False):
                 item["reference_voice"] = uri
 
-    @with_retry_async(
-        max_attempts=DEFAULT_MAX_ATTEMPTS,
-        backoff_seconds=DEFAULT_BACKOFF_SECONDS,
-        retry_if=should_retry_submit,
-    )
     async def _create_task(
         self, client: httpx.AsyncClient, payload: dict, request: VideoGenerationRequest | None = None
     ) -> str:

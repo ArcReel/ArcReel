@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
+import { createDeferred } from "@/test/deferred";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
@@ -338,5 +339,83 @@ describe("CustomProviderForm", () => {
     expect(screen.getByLabelText("密钥")).toHaveClass("font-mono");
     expect(screen.getByRole("textbox", { name: "模型 ID" })).toHaveClass("font-mono");
     expect(screen.getByLabelText("接口地址").closest(".font-mono")).toBeNull();
+  });
+
+  it("tests unsaved draft inputs and renders structured diagnostics with retry on failure", async () => {
+    const checkSpy = vi
+      .spyOn(API, "checkCustomConnectivity")
+      .mockResolvedValueOnce({
+        success: false,
+        operation: "list_models",
+        latency_ms: 140,
+        error_code: "auth_failed",
+        message: "鉴权失败：凭证无效或已过期，请检查密钥配置",
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        operation: "list_models",
+        latency_ms: 60,
+        error_code: null,
+        message: "连通正常",
+      });
+
+    renderForm();
+    fireEvent.change(screen.getByLabelText("接口地址"), { target: { value: "https://draft.example.invalid" } });
+    fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
+
+    const status = await screen.findByRole("status", { name: "测试连接" });
+    expect(status).toHaveTextContent("鉴权失败");
+    expect(status).toHaveTextContent("只读探针：列出模型");
+    expect(status).toHaveTextContent("140 ms");
+    expect(checkSpy).toHaveBeenCalledWith(
+      { discovery_format: "openai", base_url: "https://draft.example.invalid", api_key: "sk-draft" },
+      { signal: expect.any(AbortSignal) },
+    );
+
+    fireEvent.click(within(status).getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(screen.getByRole("status", { name: "测试连接" })).toHaveTextContent("60 ms"));
+  });
+
+  it("protects stored key when base URL is changed and discards stale in-flight auto-verify response on edit", async () => {
+    const pending = createDeferred<{
+      success: boolean;
+      operation: "list_models";
+      latency_ms: number;
+      error_code: null;
+      message: string;
+    }>();
+    const byIdSpy = vi.spyOn(API, "checkCustomConnectivityById").mockReturnValue(pending.promise);
+    const draftSpy = vi.spyOn(API, "checkCustomConnectivity").mockResolvedValue({
+      success: true,
+      operation: "list_models",
+      latency_ms: 35,
+      error_code: null,
+      message: "连通正常",
+    });
+
+    renderForm({ existing: provider([model(1, "gpt-4o")]), autoVerify: true });
+    await waitFor(() => expect(byIdSpy).toHaveBeenCalledWith(3, { signal: expect.any(AbortSignal) }));
+    expect(screen.getByText("自动验证中…")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("接口地址"), { target: { value: "https://changed.example.invalid" } });
+    await act(async () => {
+      pending.resolve({
+        success: true,
+        operation: "list_models",
+        latency_ms: 99,
+        error_code: null,
+        message: "过期自动验证结果",
+      });
+    });
+    expect(screen.queryByText("过期自动验证结果")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
+    expect(draftSpy).not.toHaveBeenCalled();
+    expect(useAppStore.getState().toast?.text).toContain("接口地址已修改");
+
+    fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-new" } });
+    fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
+    await waitFor(() => expect(draftSpy).toHaveBeenCalledTimes(1));
   });
 });

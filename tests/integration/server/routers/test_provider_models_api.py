@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from arcreel_catalog_core import EntryKey
+from lib.catalog import builtin_discovery
 from lib.catalog import query as catalog
 from lib.config.model_setting_keys import GLOBAL_MODEL_SETTING_KEYS
 from lib.config.service import ConfigService
@@ -811,6 +812,90 @@ def test_builtin_discovery_without_list_api_or_credentials(models_client: TestCl
     listed = models_client.get("/api/v1/providers/openai/models").json()
     assert listed["discoverable"] is True
     assert models_client.get("/api/v1/providers/ark/models").json()["discoverable"] is False
+
+
+async def test_vertex_discovery_errors_hide_host_paths_and_tracebacks(models_client, db_factory, monkeypatch, tmp_path):
+    path = str(tmp_path / "private-key.json")
+    async with db_factory() as session:
+        await CredentialRepository(session).create(provider="gemini-vertex", name="v", credentials_path=path)
+        await session.commit()
+    url = "/api/v1/providers/gemini-vertex/models/discover"
+    missing = models_client.post(url)
+    assert missing.status_code == 422
+    assert path not in missing.json()["detail"]
+
+    def fail(*args, **kwargs):
+        raise RuntimeError(
+            f'upstream rejected Authorization: Bearer secret-token\nTraceback (most recent call last):\n  File "{path}", line 1'
+        )
+
+    monkeypatch.setattr(builtin_discovery, "discover_model_ids", fail)
+    failed = models_client.post(url)
+    assert failed.status_code == 502
+    detail = failed.json()["detail"]
+    assert "upstream rejected" in detail
+    assert all(secret not in detail for secret in ("Traceback", "File ", path, "secret-token"))
+
+
+async def test_vertex_discovery_route_returns_merged_models_and_partial_failure_warning(
+    models_client: TestClient,
+    db_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with db_factory() as session:
+        await CredentialRepository(session).create(
+            provider="gemini-vertex",
+            name="v",
+            credentials_path="/fake/vertex.json",
+        )
+        await session.commit()
+
+    def fake_discover(provider_id: str, config: dict[str, str], *, timeout: float = 30.0):
+        assert provider_id == "gemini-vertex"
+        assert timeout > 0
+        return builtin_discovery.DiscoveryListResult(
+            model_ids=["gemini-2.5-pro", "veo-3.1-generate-preview"],
+            region_failures=(
+                builtin_discovery.DiscoveryRegionFailure(
+                    location="us-central1",
+                    error=TimeoutError("deadline exceeded"),
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(builtin_discovery, "discover_model_ids", fake_discover)
+    resp = models_client.post("/api/v1/providers/gemini-vertex/models/discover")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert [m["model_id"] for m in body["models"]] == ["gemini-2.5-pro", "veo-3.1-generate-preview"]
+    assert len(body["warnings"]) == 1
+    assert body["warnings"][0]["location"] == "us-central1"
+    assert body["warnings"][0]["error_code"] == "timeout"
+    assert "us-central1" in body["warnings"][0]["message"]
+
+
+async def test_custom_comfyui_discovery_reports_not_applicable_on_unified_route(
+    models_client: TestClient,
+    db_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            display_name="本地 ComfyUI",
+            discovery_format="comfyui",
+            base_url="http://127.0.0.1:8188",
+            api_key="",
+        )
+        await session.commit()
+        provider_id = f"custom-{provider.id}"
+
+    resp = models_client.post(f"/api/v1/providers/{provider_id}/models/discover")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["not_applicable"] is True
+    assert body["models"] == []
+    assert body["warnings"] == []
 
 
 async def test_custom_add_by_id_infers_endpoint_and_takes_default(

@@ -22,7 +22,6 @@ from lib.backends.backend_runtime import (
     VIDEO_POLL_INTERVAL_SECONDS,
     poll_with_retry,
     should_retry_poll,
-    should_retry_submit,
     submit_post,
 )
 from lib.backends.http_status_errors import raise_for_status_redacted
@@ -40,11 +39,6 @@ from lib.backends.kling_shared import (
 from lib.backends.providers import PROVIDER_KLING
 from lib.backends.transport_layer import TransportLayer
 from lib.config.url_utils import normalize_base_url
-from lib.infra.retry import (
-    DEFAULT_BACKOFF_SECONDS,
-    DEFAULT_MAX_ATTEMPTS,
-    with_retry_async,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -118,11 +112,6 @@ class KlingBackendBase:
     def _failure_reason(self, payload: dict) -> str | None:
         return kling_task_failure_reason(payload)
 
-    @with_retry_async(
-        max_attempts=DEFAULT_MAX_ATTEMPTS,
-        backoff_seconds=DEFAULT_BACKOFF_SECONDS,
-        retry_if=should_retry_submit,
-    )
     async def _submit_task(
         self,
         client: httpx.AsyncClient,

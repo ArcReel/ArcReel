@@ -542,10 +542,10 @@ class TestDiscoverModels:
         assert resp.status_code == 502
 
 
-class TestDiscoverModelsByStoredProvider:
-    """编辑已保存供应商时，前端无法重新提交明文 api_key，需用 stored 凭证调用 by-id 端点。"""
+class TestDiscoverModelsByStoredProviderRemoved:
+    """已保存自定义供应商的模型发现统一收口到 /api/v1/providers/{provider_id}/models/discover。"""
 
-    def _create(self, custom_providers_client: TestClient) -> int:
+    def test_duplicate_by_id_route_returns_404(self, custom_providers_client: TestClient):
         resp = custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -555,46 +555,8 @@ class TestDiscoverModelsByStoredProvider:
                 "api_key": "sk-stored-discover-1234",
             },
         )
-        return resp.json()["id"]
-
-    def test_uses_stored_credentials(self, custom_providers_client: TestClient):
-        """by-id discover 应把 stored discovery_format/base_url/api_key 透传到 discover_models。"""
-        pid = self._create(custom_providers_client)
-        fake_models = [
-            {
-                "model_id": "gpt-4",
-                "display_name": "gpt-4",
-                "endpoint": "openai-chat",
-                "is_default": True,
-                "is_enabled": True,
-            }
-        ]
-        with patch(
-            "lib.custom_provider.discovery.discover_models",
-            new_callable=AsyncMock,
-            return_value=fake_models,
-        ) as mock_discover:
-            resp = custom_providers_client.post(f"/api/v1/custom-providers/{pid}/discover")
-        assert resp.status_code == 200
-        assert resp.json()["models"][0]["model_id"] == "gpt-4"
-        kwargs = mock_discover.call_args.kwargs
-        assert kwargs["discovery_format"] == "openai"
-        assert kwargs["base_url"] == "https://api.example.com/v1"
-        assert kwargs["api_key"] == "sk-stored-discover-1234"
-
-    def test_returns_404_for_nonexistent(self, custom_providers_client: TestClient):
-        resp = custom_providers_client.post("/api/v1/custom-providers/9999/discover")
-        assert resp.status_code == 404
-
-    def test_upstream_failure_returns_502(self, custom_providers_client: TestClient):
-        pid = self._create(custom_providers_client)
-        with patch(
-            "lib.custom_provider.discovery.discover_models",
-            new_callable=AsyncMock,
-            side_effect=RuntimeError("Connection refused"),
-        ):
-            resp = custom_providers_client.post(f"/api/v1/custom-providers/{pid}/discover")
-        assert resp.status_code == 502
+        pid = resp.json()["id"]
+        assert custom_providers_client.post(f"/api/v1/custom-providers/{pid}/discover").status_code == 404
 
 
 def _openai_models_page(count: int) -> dict[str, object]:
@@ -608,9 +570,11 @@ def _google_models_page(count: int) -> dict[str, object]:
 
 
 class TestConnectionTest:
-    def test_openai_success(self, custom_providers_client: TestClient):
+    def test_openai_success_first_page_only_and_empty_page(self, custom_providers_client: TestClient):
         with capture_http(assert_all_called=True) as http:
-            http.get("https://api.example.com/v1/models").respond(json=_openai_models_page(5))
+            route = http.get("https://api.example.com/v1/models").respond(
+                json={**_openai_models_page(0), "has_more": True, "last_id": "cursor-1"}
+            )
             resp = custom_providers_client.post(
                 "/api/v1/custom-providers/test",
                 json={
@@ -619,14 +583,24 @@ class TestConnectionTest:
                     "api_key": "sk-conn-test",
                 },
             )
+        assert route.call_count == 1
+        assert only_request(route).headers["authorization"] == "Bearer sk-conn-test"
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is True
-        assert body["model_count"] == 5
+        assert body["operation"] == "list_models"
+        assert isinstance(body["latency_ms"], int)
+        assert body["error_code"] is None
+        assert "model_count" not in body
+        assert "available_models" not in body
 
-    def test_google_success(self, custom_providers_client: TestClient):
+    def test_google_success_first_page_only_without_following_next_page_token(
+        self, custom_providers_client: TestClient
+    ):
         with capture_http(assert_all_called=True) as http:
-            http.get("https://api.example.com/v1beta/models").respond(json=_google_models_page(10))
+            route = http.get("https://api.example.com/v1beta/models").respond(
+                json={**_google_models_page(2), "nextPageToken": "page-2-token"}
+            )
             resp = custom_providers_client.post(
                 "/api/v1/custom-providers/test",
                 json={
@@ -635,31 +609,35 @@ class TestConnectionTest:
                     "api_key": "AIza-test",
                 },
             )
+        assert route.call_count == 1
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is True
-        assert body["model_count"] == 10
+        assert body["operation"] == "list_models"
+        assert isinstance(body["latency_ms"], int)
+        assert body["error_code"] is None
+        assert "model_count" not in body
 
-    def test_openai_format_probes_openai_endpoint(self, custom_providers_client: TestClient):
-        """discovery_format=openai 走 OpenAI 探测：出站落在 /models 且带 Bearer 凭证。"""
+    def test_openai_empty_api_key_omits_authorization_header(
+        self, custom_providers_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-env-should-not-leak")
         with capture_http(assert_all_called=True) as http:
-            route = http.get("https://openai.example.com/v1/models").respond(json=_openai_models_page(42))
+            route = http.get("https://local.example.invalid/v1/models").respond(json=_openai_models_page(1))
             resp = custom_providers_client.post(
                 "/api/v1/custom-providers/test",
                 json={
                     "discovery_format": "openai",
-                    "base_url": "https://openai.example.com/v1",
-                    "api_key": "sk-openai-conn",
+                    "base_url": "https://local.example.invalid",
+                    "api_key": "",
                 },
             )
         assert resp.status_code == 200
-        body = resp.json()
-        assert body["success"] is True
-        assert body["model_count"] == 42
-        assert only_request(route).headers["authorization"] == "Bearer sk-openai-conn"
+        assert resp.json()["success"] is True
+        assert "authorization" not in only_request(route).headers
 
-    def test_unsupported_format_returns_false(self, custom_providers_client: TestClient):
-        """不支持的 discovery_format 应返回 success=False。"""
+    def test_unsupported_format_returns_structured_unsupported(self, custom_providers_client: TestClient):
+        """不支持的 discovery_format 返回 success=False 与 error_code=unsupported。"""
         resp = custom_providers_client.post(
             "/api/v1/custom-providers/test",
             json={
@@ -671,9 +649,11 @@ class TestConnectionTest:
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is False
+        assert body["operation"] is None
+        assert body["error_code"] == "unsupported"
 
-    def test_connection_failure(self, custom_providers_client: TestClient):
-        """探测抛错时端点软失败：仍返回 200，success=False 且带上游错误摘要。"""
+    def test_connection_failure_returns_network_error(self, custom_providers_client: TestClient):
+        """网络失败软返回 200 + success=False + error_code=network_error。"""
         with capture_http(assert_all_called=True) as http:
             http.get("https://api.example.com/v1/models").mock(side_effect=httpx.ConnectError("Connection refused"))
             resp = custom_providers_client.post(
@@ -687,7 +667,28 @@ class TestConnectionTest:
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is False
-        assert "Connection error" in body["message"]
+        assert body["operation"] == "list_models"
+        assert body["error_code"] == "network_error"
+        assert isinstance(body["latency_ms"], int)
+        assert body["message"]
+
+    def test_stored_provider_check_uses_saved_credentials_and_returns_404_when_missing(
+        self, custom_providers_client: TestClient
+    ):
+        missing_resp = custom_providers_client.post("/api/v1/custom-providers/9999/test")
+        assert missing_resp.status_code == 404
+
+        created = custom_providers_client.post("/api/v1/custom-providers", json=_PROVIDER_PAYLOAD).json()
+        with capture_http(assert_all_called=True) as http:
+            route = http.get("https://api.example.com/v1/models").respond(status_code=403, json={"error": "forbidden"})
+            resp = custom_providers_client.post(f"/api/v1/custom-providers/{created['id']}/test")
+        assert only_request(route).headers["authorization"] == "Bearer sk-regression-1234"
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is False
+        assert body["operation"] == "list_models"
+        assert body["error_code"] == "permission_denied"
+        assert "列出模型" in body["message"]
 
 
 _PROVIDER_PAYLOAD = {
@@ -1930,3 +1931,42 @@ class TestQualitiesField:
             custom_providers_client, [{"model_id": "gpt-image-2", "endpoint": "openai-images", "is_default": True}]
         )
         assert models["gpt-image-2"]["qualities"] == []
+
+
+class TestCustomDiscoveryConfigValidation:
+    def test_draft_discover_invalid_base_url_returns_localized_422(self, custom_providers_client: TestClient):
+        resp = custom_providers_client.post(
+            "/api/v1/custom-providers/discover",
+            json={"discovery_format": "openai", "base_url": "localhost:8000", "api_key": "sk-test"},
+            headers={"Accept-Language": "zh-CN"},
+        )
+        assert resp.status_code == 422
+        detail = resp.json()["detail"]
+        assert "connectivity_error_invalid_endpoint" not in detail
+        assert "地址" in detail
+
+    async def test_saved_provider_with_empty_base_url_is_rejected_consistently(
+        self, custom_providers_client: TestClient, db_session: AsyncSession
+    ):
+        from fastapi import HTTPException
+
+        from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+        from server.routers.custom_providers import discover_custom_provider_models
+
+        provider = await CustomProviderRepository(db_session).create_provider(
+            display_name="Empty URL",
+            discovery_format="openai",
+            base_url="",
+            api_key="sk-test",
+        )
+        await db_session.commit()
+
+        check_resp = custom_providers_client.post(f"/api/v1/custom-providers/{provider.id}/test")
+        assert check_resp.status_code == 200
+        assert check_resp.json()["success"] is False
+        assert check_resp.json()["error_code"] == "invalid_endpoint"
+
+        with pytest.raises(HTTPException) as exc_info:
+            await discover_custom_provider_models(db_session, provider.id, lambda key, **_kw: key)
+        assert exc_info.value.status_code == 422
+        assert exc_info.value.detail == "connectivity_error_invalid_endpoint"

@@ -22,7 +22,6 @@ from lib.backends.external_image_inputs import (
     get_external_image_supply_adapter,
     install_external_image_supply_adapter,
 )
-from lib.backends.http_status_errors import AmbiguousGatewaySubmitError, AmbiguousSubmitError
 from lib.backends.image_backends.base import (
     ImageCapabilityError,
     ImageGenerationRequest,
@@ -512,7 +511,7 @@ class TestViduFailureRetryAndPricing:
                 )
 
     @pytest.mark.parametrize("status_code", [502, 504])
-    async def test_gateway_ambiguous_status_does_not_retry_and_marks_lease_ambiguous(
+    async def test_gateway_status_retries_up_to_three_attempts_and_marks_lease_ambiguous(
         self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter, status_code: int
     ):
         ref = _make_image(tmp_path / "ref.png")
@@ -524,7 +523,7 @@ class TestViduFailureRetryAndPricing:
 
         with capture_http() as router, bounded_poll_clock():
             submit_route = router.post(SUBMIT_URL).mock(return_value=httpx.Response(status_code, text="bad gateway"))
-            with pytest.raises(AmbiguousGatewaySubmitError):
+            with pytest.raises(httpx.HTTPStatusError):
                 await backend.generate(
                     ImageGenerationRequest(
                         prompt="p",
@@ -534,10 +533,10 @@ class TestViduFailureRetryAndPricing:
                     )
                 )
 
-        assert submit_route.call_count == 1
+        assert submit_route.call_count == 3
         assert fake_url_supply.outcomes == [(("vidu-lease-1",), "ambiguous")]
 
-    async def test_read_timeout_does_not_retry_and_download_retry_does_not_resubmit(
+    async def test_read_timeout_retries_and_download_retry_does_not_resubmit(
         self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
     ):
         ref = _make_image(tmp_path / "ref.png")
@@ -549,7 +548,7 @@ class TestViduFailureRetryAndPricing:
 
         with capture_http() as router, bounded_poll_clock():
             timeout_route = router.post(SUBMIT_URL).mock(side_effect=httpx.ReadTimeout("timeout"))
-            with pytest.raises(AmbiguousSubmitError):
+            with pytest.raises(httpx.ReadTimeout):
                 await backend.generate(
                     ImageGenerationRequest(
                         prompt="p",
@@ -558,7 +557,7 @@ class TestViduFailureRetryAndPricing:
                         aspect_ratio="1:1",
                     )
                 )
-        assert timeout_route.call_count == 1
+        assert timeout_route.call_count == 3
         assert fake_url_supply.outcomes[-1] == (("vidu-lease-1",), "ambiguous")
 
         with capture_http() as router, bounded_poll_clock():

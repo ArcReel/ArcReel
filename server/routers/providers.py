@@ -20,8 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_market_core.video_backend_contract import VideoAudioMode
 from lib.backends.backend_assembly.specs import builtin_video_capabilities_for_model
-from lib.backends.gemini_shared import VERTEX_SCOPES
-from lib.backends.http_status_errors import raise_for_status_redacted
+from lib.backends.connectivity import (
+    builtin_probe_operation,
+    run_builtin_connectivity_check,
+)
 from lib.backends.image_capabilities import builtin_image_quality_options
 from lib.billing.multipliers import (
     PROVIDER_MULTIPLIER_KEY,
@@ -41,7 +43,6 @@ from lib.config.resolver import (
     derive_voice_consistency,
 )
 from lib.config.service import ConfigService, ProviderConfigValueError
-from lib.config.url_utils import normalize_base_url
 from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.db import async_session_factory, get_async_session
 from lib.db.base import dt_to_iso
@@ -54,6 +55,7 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from server.dependencies import get_config_service
 from server.i18n import Locale, Translator, load_display_names_or_builtin
+from server.routers._connectivity import ConnectivityCheckResponse, connectivity_response_from_result
 from server.routers._validators import split_video_backend_query
 from server.services.tasks.video_caps import resolve_project_video_capabilities
 
@@ -151,12 +153,6 @@ class ProviderConfigResponse(BaseModel):
     supports_base_url: bool
     secret_fields: list[CredentialSecretField]
     secret_field_groups: list[list[str]]
-
-
-class ConnectivityCheckResponse(BaseModel):
-    success: bool
-    available_models: list[str]
-    message: str
 
 
 class CredentialResponse(BaseModel):
@@ -763,259 +759,6 @@ async def upload_vertex_credential(
     return await asyncio.to_thread(_cred_to_response, cred)
 
 
-_CONNECTIVITY_CHECK_TIMEOUT = 15
-
-
-def _check_gemini_aistudio(config: dict[str, str], _t: Callable[..., str]) -> ConnectivityCheckResponse:
-    """通过 models.list() 验证 Gemini AI Studio API Key。"""
-    from google import genai
-
-    api_key = config["api_key"]
-    base_url = normalize_base_url(config.get("base_url"))
-    http_options: genai.types.HttpOptionsDict | None = {"base_url": base_url} if base_url else None
-    client = genai.Client(api_key=api_key, http_options=http_options)
-
-    pager = client.models.list()
-    available = _extract_gemini_models(pager)
-    return ConnectivityCheckResponse(
-        success=True,
-        available_models=available,
-        message=_t("connectivity_check_ok"),
-    )
-
-
-def _check_gemini_vertex(config: dict[str, str], _t: Callable[..., str]) -> ConnectivityCheckResponse:
-    """通过 Vertex AI 凭证验证连通性。"""
-    from google import genai
-    from google.oauth2 import service_account
-
-    credentials_path = config.get("credentials_path", "")
-    if not credentials_path or not Path(credentials_path).is_file():
-        return ConnectivityCheckResponse(
-            success=False,
-            available_models=[],
-            message=_t("file_not_found", path=credentials_path),
-        )
-
-    with open(credentials_path, encoding="utf-8") as f:
-        creds_data = json.load(f)
-
-    project_id = creds_data.get("project_id")
-    if not project_id:
-        return ConnectivityCheckResponse(
-            success=False,
-            available_models=[],
-            message=_t("vertex_json_missing_project_id"),
-        )
-
-    credentials = service_account.Credentials.from_service_account_file(
-        credentials_path,
-        scopes=VERTEX_SCOPES,
-    )
-    client = genai.Client(
-        vertexai=True,
-        project=project_id,
-        location="global",
-        credentials=credentials,
-    )
-
-    pager = client.models.list()
-    available = _extract_gemini_models(pager)
-    return ConnectivityCheckResponse(
-        success=True,
-        available_models=available,
-        message=_t("connectivity_check_ok"),
-    )
-
-
-def _extract_gemini_models(pager) -> list[str]:
-    """从 Gemini models.list() 结果中提取视频/图像相关模型，去除路径前缀。"""
-    keywords = ("veo", "imagen", "image")
-    models: set[str] = set()
-    for m in pager:
-        name = m.name or ""
-        if not any(k in name.lower() for k in keywords):
-            continue
-        short = name.rsplit("/", 1)[-1]
-        models.add(short)
-    return sorted(models)
-
-
-def _check_ark(config: dict[str, str], _t: Callable[..., str]) -> ConnectivityCheckResponse:
-    """通过 tasks.list 验证 Ark API Key。"""
-    from lib.backends.ark_shared import create_ark_client
-
-    client = create_ark_client(api_key=config["api_key"], base_url=config.get("base_url"))
-    client.content_generation.tasks.list(page_size=1)
-    return ConnectivityCheckResponse(
-        success=True,
-        available_models=[],
-        message=_t("connectivity_check_ok"),
-    )
-
-
-def _check_grok(config: dict[str, str], _t: Callable[..., str]) -> ConnectivityCheckResponse:
-    """通过 models.list_language_models() 验证 xAI API Key。"""
-    import xai_sdk
-
-    client = xai_sdk.Client(api_key=config["api_key"])
-    models = client.models.list_language_models()
-    available = sorted(m.name for m in models if m.name)
-    return ConnectivityCheckResponse(
-        success=True,
-        available_models=available,
-        message=_t("connectivity_check_ok"),
-    )
-
-
-_OPENAI_MODEL_KEYWORDS = ("gpt", "sora", "dall", "o1", "o3", "o4")
-
-
-def _check_openai(config: dict[str, str], _t: Callable[..., str]) -> ConnectivityCheckResponse:
-    """通过 models.list() 验证 OpenAI API Key。"""
-    from openai import OpenAI
-
-    kwargs: dict = {"api_key": config["api_key"]}
-    base_url = config.get("base_url")
-    if base_url:
-        kwargs["base_url"] = base_url
-    client = OpenAI(**kwargs)
-    models = client.models.list()
-    available = sorted(m.id for m in models.data if any(k in m.id.lower() for k in _OPENAI_MODEL_KEYWORDS))
-    return ConnectivityCheckResponse(
-        success=True,
-        available_models=available,
-        message=_t("connectivity_check_ok"),
-    )
-
-
-def _check_vidu(config: dict[str, str], _t: Callable[..., str]) -> ConnectivityCheckResponse:
-    """Vidu 连通性检查 — HTTP 细节封装在 lib.backends.vidu_shared.test_vidu_connection（fork-only）。"""
-    from lib.backends.vidu_shared import test_vidu_connection
-
-    test_vidu_connection(config)
-    return ConnectivityCheckResponse(
-        success=True,
-        available_models=[],
-        message=_t("connectivity_check_ok"),
-    )
-
-
-def _check_dashscope(config: dict[str, str], _t: Callable[..., str]) -> ConnectivityCheckResponse:
-    """通过 models.list() 验证 DashScope API Key（compatible-mode，OpenAI 协议）。
-
-    与 custom_provider 模型发现走同一 OpenAI 兼容机制；base_url 经 dashscope_text_base_url
-    派生 {host}/compatible-mode/v1，容忍用户填 host 或带任一后缀。
-    """
-    from openai import OpenAI
-
-    from lib.backends.dashscope_shared import dashscope_text_base_url
-
-    client = OpenAI(
-        api_key=config["api_key"],
-        base_url=dashscope_text_base_url(config.get("base_url")),
-    )
-    models = client.models.list()
-    available = sorted(m.id for m in models.data if "qwen" in m.id.lower() or "wan" in m.id.lower())
-    return ConnectivityCheckResponse(
-        success=True,
-        available_models=available,
-        message=_t("connectivity_check_ok"),
-    )
-
-
-def _check_minimax(config: dict[str, str], _t: Callable[..., str]) -> ConnectivityCheckResponse:
-    """通过 models.list() 验证 MiniMax API Key（OpenAI 兼容协议）。
-
-    与 DashScope 同构：复用 OpenAI 客户端打 models.list()；base_url 经 minimax_text_base_url
-    归一化为 {host}/v1，容忍用户填 host 或带 /v1 后缀（缺省国内站，可改指向国际站）。
-    """
-    from openai import OpenAI
-
-    from lib.backends.minimax_shared import minimax_text_base_url
-
-    client = OpenAI(
-        api_key=config["api_key"],
-        base_url=minimax_text_base_url(config.get("base_url")),
-    )
-    models = client.models.list()
-    available = sorted(m.id for m in models.data if "minimax" in m.id.lower() or "abab" in m.id.lower())
-    return ConnectivityCheckResponse(
-        success=True,
-        available_models=available,
-        message=_t("connectivity_check_ok"),
-    )
-
-
-def _check_kling(config: dict[str, str], _t: Callable[..., str]) -> ConnectivityCheckResponse:
-    """通过查询账户资源包余量验证可灵凭证（``GET /account/costs``，官方标注 free-to-call、无副作用）。
-
-    双模式鉴权二选一，判定收口于 kling_auth_mode（与 backend_assembly._build_kling 共用，保证
-    实际生成任务与连通性检查的分派顺序恒一致）；缺失时 resolve_kling_api_key /
-    resolve_kling_jwt_credentials 抛出的 ValueError 经上层 except 转成明确的 connectivity_check_failed
-    文案。account/costs 挂在域名根路径（不带 /v1 版本前缀），需从 base_url 剥离该后缀。
-    """
-    import time
-
-    import httpx
-
-    from lib.backends.kling_shared import (
-        KLING_BASE_URL,
-        KlingJWTManager,
-        kling_auth_mode,
-        kling_bearer_headers,
-        kling_response_error,
-        resolve_kling_api_key,
-        resolve_kling_jwt_credentials,
-    )
-
-    if kling_auth_mode(config) == "bearer":
-        headers = kling_bearer_headers(resolve_kling_api_key(config.get("api_key")))
-    else:
-        access_key, secret_key = resolve_kling_jwt_credentials(config.get("access_key"), config.get("secret_key"))
-        headers = KlingJWTManager(access_key, secret_key).auth_headers()
-
-    base_url = (config.get("base_url") or KLING_BASE_URL).rstrip("/")
-    root = base_url.removesuffix("/v1")
-    now_ms = int(time.time() * 1000)
-    one_day_ms = 24 * 60 * 60 * 1000
-    resp = httpx.get(
-        f"{root}/account/costs",
-        params={"start_time": now_ms - one_day_ms, "end_time": now_ms},
-        headers=headers,
-        timeout=_CONNECTIVITY_CHECK_TIMEOUT,
-    )
-    if "application/json" in resp.headers.get("content-type", ""):
-        try:
-            payload = resp.json()
-        except ValueError:
-            payload = None
-        if payload is not None:
-            err = kling_response_error(payload)
-            if err is not None:
-                raise RuntimeError(err)
-    raise_for_status_redacted(resp)
-    return ConnectivityCheckResponse(
-        success=True,
-        available_models=[],
-        message=_t("connectivity_check_ok"),
-    )
-
-
-_CONNECTIVITY_CHECK_DISPATCH: dict[str, Callable[[dict[str, str], Any], ConnectivityCheckResponse]] = {
-    "gemini-aistudio": _check_gemini_aistudio,
-    "gemini-vertex": _check_gemini_vertex,
-    "ark": _check_ark,
-    "ark-agent-plan": _check_ark,
-    "grok": _check_grok,
-    "openai": _check_openai,
-    "vidu": _check_vidu,
-    "dashscope": _check_dashscope,
-    "minimax": _check_minimax,
-    "kling": _check_kling,
-}
-
-
 @router.post("/{provider_id}/test", response_model=ConnectivityCheckResponse)
 async def check_provider_connectivity(
     provider_id: str,
@@ -1024,7 +767,7 @@ async def check_provider_connectivity(
     credential_id: int | None = None,
     session: AsyncSession = Depends(get_async_session),
 ) -> ConnectivityCheckResponse:
-    """调用供应商 API 验证连通性。可指定 credential_id 测试特定凭证。"""
+    """调用供应商只读探针验证凭证连通性。可指定 credential_id 测试特定凭证。"""
     _validate_provider(provider_id, _t)
 
     repo = CredentialRepository(session)
@@ -1036,47 +779,29 @@ async def check_provider_connectivity(
     if cred is None:
         return ConnectivityCheckResponse(
             success=False,
-            available_models=[],
+            operation=builtin_probe_operation(provider_id),
+            latency_ms=None,
+            error_code="invalid_config",
             message=_t("missing_credentials"),
         )
 
     svc = ConfigService(session)
     config = await svc.get_provider_config(provider_id)
-    cred.overlay_config(config)
+    await asyncio.to_thread(cred.overlay_config, config)
 
     if not config.get("base_url"):
         meta = PROVIDER_REGISTRY.get(provider_id)
         if meta and meta.default_base_url:
             config["base_url"] = meta.default_base_url
 
-    check_fn = _CONNECTIVITY_CHECK_DISPATCH.get(provider_id)
-    if check_fn is None:
+    result = await run_builtin_connectivity_check(provider_id, config, _t)
+    if result is None:
         names = await load_display_names_or_builtin(session, locale)
         return ConnectivityCheckResponse(
             success=False,
-            available_models=[],
+            operation=None,
+            latency_ms=None,
+            error_code="unsupported",
             message=render_message("connectivity_check_unsupported", {"provider_id": provider_id}, _t, names),
         )
-
-    try:
-        result = await asyncio.wait_for(
-            asyncio.to_thread(check_fn, config, _t),
-            timeout=_CONNECTIVITY_CHECK_TIMEOUT,
-        )
-    except TimeoutError:
-        return ConnectivityCheckResponse(
-            success=False,
-            available_models=[],
-            message=_t("connectivity_check_timeout"),
-        )
-    except Exception as exc:
-        err_msg = str(exc)
-        if len(err_msg) > 200:
-            err_msg = err_msg[:200] + "..."
-        logger.warning("连通性检查失败 [%s]: %s", provider_id, err_msg)
-        return ConnectivityCheckResponse(
-            success=False,
-            available_models=[],
-            message=_t("connectivity_check_failed", err_msg=err_msg),
-        )
-    return result
+    return connectivity_response_from_result(result)

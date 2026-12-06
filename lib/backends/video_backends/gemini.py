@@ -27,10 +27,10 @@ from lib.backends.backend_runtime import (
     ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS,
     ProviderJobIdPersistenceMixin,
     faststart_video_artifact,
+    is_retryable_http_status,
     poll_with_retry,
     read_video_images,
     should_retry_poll,
-    should_retry_submit,
     submit_sdk,
     with_artifact_retry,
 )
@@ -38,10 +38,12 @@ from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.gemini_shared import (
     GEMINI_DEFAULT_VIDEO_MODEL,
     GEMINI_TRANSPORT_ERRORS,
-    VERTEX_SCOPES,
+    OFFICIAL_GOOGLE_AISTUDIO_BASE_URL,
     RateLimiter,
-    gemini_http_options,
+    aclose_gemini_client,
+    create_gemini_client,
     get_shared_rate_limiter,
+    load_vertex_credentials,
     resolve_gemini_api_key,
 )
 from lib.backends.providers import PROVIDER_GEMINI
@@ -51,7 +53,6 @@ from lib.backends.video_backends.name_family import EntryBoundCapabilities
 from lib.backends.video_capabilities import VideoEndpointCapabilities, audio_protocol
 from lib.billing.metering import Usage
 from lib.capabilities.kernel import Endpoint
-from lib.config.system_config import resolve_vertex_credentials_path
 from lib.config.url_utils import normalize_base_url
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.logging_utils import format_kwargs_for_log
@@ -61,7 +62,6 @@ logger = logging.getLogger(__name__)
 
 _DOWNLOAD_IO_TIMEOUT_SECONDS = 120.0
 _DOWNLOAD_CHUNK_BYTES = 1024 * 1024
-_AISTUDIO_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/"
 
 
 class GeminiVideoBackend(
@@ -85,7 +85,6 @@ class GeminiVideoBackend(
         credentials_path: str | None = None,
         transport_layer: TransportLayer | None = None,
     ):
-        from google import genai as _genai
         from google.genai import types as _types
 
         self._types = _types
@@ -96,50 +95,26 @@ class GeminiVideoBackend(
         self._api_key: str | None = None
         self._base_url: str | None = None
         self._transport_layer = transport_layer
-        self._http_options: _types.HttpOptions | _types.HttpOptionsDict | None = None
 
         self._video_model = video_model or self.default_model
 
         if self._backend_type == "vertex":
-            import json as json_module
-
-            from google.oauth2 import service_account
-
-            credentials_file = Path(credentials_path) if credentials_path else resolve_vertex_credentials_path()
-            if credentials_file is None:
-                raise ValueError("未找到 Vertex AI 凭证文件")
-
-            with open(credentials_file, encoding="utf-8") as f:
-                creds_data = json_module.load(f)
-            self._project_id = creds_data.get("project_id")
-
-            self._credentials = service_account.Credentials.from_service_account_file(
-                str(credentials_file), scopes=VERTEX_SCOPES
-            )
-
-            self._http_options = gemini_http_options(None, None, disable_retries=True)
-            self._client = _genai.Client(
-                vertexai=True,
-                project=self._project_id,
-                location="global",
+            self._project_id, self._credentials = load_vertex_credentials(credentials_path)
+            self._client = create_gemini_client(
+                backend_type="vertex",
+                project_id=self._project_id,
                 credentials=self._credentials,
-                http_options=self._http_options,
+                transport_layer=transport_layer,
             )
         else:
             self._api_key = resolve_gemini_api_key(api_key)
             self._base_url = normalize_base_url(base_url)
-            self._http_options = gemini_http_options(self._base_url, transport_layer, disable_retries=True)
-            self._client = _genai.Client(api_key=self._api_key, http_options=self._http_options)
-
-    async def _close_injected_http_clients(self) -> None:
-        # SDK 的 close/aclose 跳过外部传入的 httpx 客户端
-        options = self._http_options
-        if self._transport_layer is None or not isinstance(options, self._types.HttpOptions):
-            return
-        if options.httpx_async_client is not None:
-            await options.httpx_async_client.aclose()
-        if options.httpx_client is not None:
-            options.httpx_client.close()
+            self._client = create_gemini_client(
+                backend_type="aistudio",
+                api_key=self._api_key,
+                base_url=self._base_url,
+                transport_layer=transport_layer,
+            )
 
     @property
     def name(self) -> str:
@@ -192,7 +167,7 @@ class GeminiVideoBackend(
         """AI Studio 请求实际发往的域名（未配置即 SDK 缺省域名）；Vertex 域名不随用户配置变化，为 None。"""
         if self._backend_type == "vertex":
             return None
-        return self._base_url or _AISTUDIO_DEFAULT_BASE_URL
+        return self._base_url or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         """生成视频。任务创建和轮询阶段分离重试，避免瞬态错误导致重建任务。"""
@@ -238,9 +213,7 @@ class GeminiVideoBackend(
             try:
                 return await replay.resume_video(job_id, request)
             finally:
-                await replay._client.aio.aclose()
-                replay._client.close()
-                await replay._close_injected_http_clients()
+                await aclose_gemini_client(replay._client)
         return await self._resume_on_current_client(job_id, request)
 
     async def _resume_on_current_client(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
@@ -316,13 +289,13 @@ class GeminiVideoBackend(
         async def _submit_once() -> Any:
             if self._rate_limiter:
                 await self._rate_limiter.acquire_async(self._video_model)
-            return await submit_sdk(
-                lambda: self._client.aio.models.generate_videos(model=self._video_model, source=source, config=config),
-                provider=PROVIDER_GEMINI,
-                transport_errors=GEMINI_TRANSPORT_ERRORS,
-            )
+            return await self._client.aio.models.generate_videos(model=self._video_model, source=source, config=config)
 
-        operation = await retry_async(_submit_once, retry_if=should_retry_submit)
+        operation = await submit_sdk(
+            _submit_once,
+            on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
+            transport_errors=GEMINI_TRANSPORT_ERRORS,
+        )
         op_name = getattr(operation, "name", "unknown")
         logger.info("视频生成已提交, operation=%s", op_name)
         return operation
@@ -397,7 +370,7 @@ class GeminiVideoBackend(
         await with_artifact_retry(
             lambda: run_sync_transaction(self._download_video, video_ref, output_path, deadline=deadline),
             label="Gemini",
-            retry_if=None,
+            retry_if=_should_retry_gemini_download,
             max_wait=ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS,
         )
 
@@ -498,6 +471,15 @@ def write_atomically(output_path: Path, write: Callable[[Path], object]) -> None
 
 def _should_retry_gemini_poll(exc: Exception) -> bool:
     """Gemini 轮询重试谓词：复用共享轮询谓词，404 视为 operation 已过期不重试。"""
+    return should_retry_poll(exc, retry_not_found=False, transport_errors=GEMINI_TRANSPORT_ERRORS)
+
+
+def _should_retry_gemini_download(exc: Exception) -> bool:
+    """Gemini 视频取件重试谓词：覆盖 urllib、httpx 与 SDK 状态/传输异常，确定性 4xx 快速失败。"""
+    if isinstance(exc, urllib.error.HTTPError):
+        return is_retryable_http_status(exc.code, retry_not_found=False)
+    if isinstance(exc, (urllib.error.URLError, urllib.error.ContentTooShortError)):
+        return True
     return should_retry_poll(exc, retry_not_found=False, transport_errors=GEMINI_TRANSPORT_ERRORS)
 
 

@@ -1,4 +1,4 @@
-"""供应商 HTTP 失败的共享异常：脱敏后的状态错误、产物取件失败与提交歧义态。
+"""供应商 HTTP 失败的共享异常：脱敏后的状态错误与产物取件失败。
 
 独立于 backend 层：``lib.backends.vidu_shared`` 等 backend 之下的共享模块也要抛脱敏后的状态错误，
 放在某个通道包里会把它们拖成 backend 层的下游；``lib.billing.call_failure``
@@ -43,63 +43,6 @@ class ProviderRejectedError(httpx.HTTPStatusError):
         self.provider_reason = provider_reason
 
 
-class AmbiguousGatewaySubmitError(httpx.HTTPStatusError):
-    code = "submit_gateway_ambiguous"
-
-    def __init__(self, exc: httpx.HTTPStatusError, *, message: str | None = None) -> None:
-        self.params = {"status": exc.response.status_code}
-        super().__init__(
-            message if message is not None else _redacted_message(exc),
-            request=exc.request,
-            response=exc.response,
-        )
-
-    @classmethod
-    def from_status(
-        cls,
-        status_code: int,
-        *,
-        provider: str,
-        exc: BaseException | None = None,
-    ) -> AmbiguousGatewaySubmitError:
-        """把直接 HTTP 或第三方 SDK 的 502/504 异常归一化为脱敏后的网关歧义提交异常。"""
-        if isinstance(exc, cls):
-            return exc
-        if isinstance(exc, httpx.HTTPStatusError):
-            return cls(exc)
-        raw_response = getattr(exc, "response", None) if exc is not None else None
-        if isinstance(raw_response, httpx.Response):
-            try:
-                req = raw_response.request
-            except RuntimeError:
-                req = getattr(exc, "request", None)
-            if isinstance(req, httpx.Request):
-                return cls(httpx.HTTPStatusError("", request=req, response=raw_response))
-        url = _redacted_response_url(raw_response)
-        method = _response_method(raw_response)
-        request = httpx.Request(method, url or "https://unknown.invalid")
-        response = httpx.Response(status_code, request=request)
-        message = f"{status_code} response for {url}" if url else f"{provider} HTTP {status_code}"
-        return cls(httpx.HTTPStatusError(message, request=request, response=response), message=message)
-
-
-def _redacted_response_url(raw_response: object) -> str | None:
-    inner = getattr(raw_response, "_response", raw_response)
-    raw_url = getattr(inner, "url", None)
-    if raw_url is None:
-        return None
-    try:
-        return str(httpx.URL(str(raw_url)).copy_with(query=None, userinfo=b""))
-    except (httpx.InvalidURL, ValueError, UnicodeError):
-        return None
-
-
-def _response_method(raw_response: object) -> str:
-    inner = getattr(raw_response, "_response", raw_response)
-    method = getattr(inner, "method", None)
-    return method if isinstance(method, str) and method.strip() else "POST"
-
-
 class ArtifactDownloadError(RuntimeError):
     """供应商任务已成功、仅产物下载耗尽，可接续原任务重试取件。"""
 
@@ -108,27 +51,6 @@ class ArtifactDownloadError(RuntimeError):
     def __init__(self, *, detail: str) -> None:
         self.params = {"detail": detail}
         super().__init__(detail)
-
-
-class AmbiguousSubmitError(RuntimeError):
-    """create/submit（非幂等的「创建 + 计费」）阶段的歧义态失败。
-
-    请求可能已抵达服务端并已落库 + 已计费，但响应在途丢失（ReadTimeout、写超时、
-    连接中途断开、RemoteProtocolError 等）。此时自动重试会重复建任务 + 重复计费，故
-    任务以 ``submit_ambiguous`` 终态失败。默认日志消息保留 ``[create_ambiguous]`` 前缀。
-    """
-
-    code = "submit_ambiguous"
-
-    def __init__(self, *, provider: str, message: str = "") -> None:
-        self.params: dict[str, str] = {}
-        self.provider = provider
-        super().__init__(
-            message
-            or f"[create_ambiguous] {provider} 创建请求可能已送达服务端但响应在途丢失"
-            "（读超时/连接中途断开），为避免重复建任务与重复计费不自动重试；"
-            "请到供应商侧确认任务状态后再手动重试"
-        )
 
 
 def redacted_status_error(exc: httpx.HTTPStatusError, *, provider_reason: str | None = None) -> httpx.HTTPStatusError:
@@ -168,3 +90,21 @@ def raise_for_status_redacted(response: httpx.Response) -> None:
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         raise redacted_status_error(exc) from None
+
+
+def provider_http_status_code(exc: BaseException) -> int | None:
+    """提取 HTTP / SDK 状态异常携带的 HTTP 状态码（100～599）；非状态异常返回 None。"""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code
+    response = getattr(exc, "response", None)
+    if response is not None:
+        inner = getattr(response, "_response", response)
+        for attr in ("status_code", "status"):
+            value = getattr(inner, attr, None)
+            if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+                return value
+    for attr in ("status_code", "code"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+            return value
+    return None

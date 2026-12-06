@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useCallback } from "react";
+import { useEffect, useMemo, useCallback, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import { Loader2, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -44,6 +44,7 @@ function CustomProviderGlyph({ name }: { name: string }) {
 export function ProviderSection() {
   const { t, i18n } = useTranslation(["dashboard", "common"]);
   const { providers, customProviders, loading, error: loadError, reload, refresh } = useProviderCatalog(i18n.language);
+  const [autoVerifyCustomId, setAutoVerifyCustomId] = useState<number | null>(null);
   const [, navigate] = useLocation();
   const search = useSearch();
 
@@ -180,7 +181,10 @@ export function ProviderSection() {
           key={`${selection.id}:${modelId ?? ""}`}
           providerId={selection.id}
           initialModelId={modelId}
+          autoVerify={autoVerifyCustomId === selection.id}
+          onAutoVerifyConsumed={() => setAutoVerifyCustomId((cur) => (cur === selection.id ? null : cur))}
           onDeleted={() => {
+            setAutoVerifyCustomId((cur) => (cur === selection.id ? null : cur));
             void refresh();
             selectFirstPreset();
           }}
@@ -193,7 +197,10 @@ export function ProviderSection() {
           initialBaseUrl={prefill.baseUrl}
           initialEndpoint={prefill.endpoint}
           onSaved={(created) => {
-            if (created) navigate(providerSettingsPath({ custom: created.id }), { replace: true });
+            if (created) {
+              setAutoVerifyCustomId(created.id);
+              navigate(providerSettingsPath({ custom: created.id }), { replace: true });
+            }
             refreshAfterSave();
           }}
         />

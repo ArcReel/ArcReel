@@ -6,6 +6,11 @@ import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { AspectFrame } from "@/components/canvas/shared/AspectFrame";
 import { InlineWarning } from "@/components/shared/InlineWarning";
+import {
+  buildProjectThumbnailPreview,
+  ThumbnailPreviewButton,
+  ThumbnailPreviewGroup,
+} from "@/components/shared/ThumbnailPreview";
 import { useModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useDemoWorkbench } from "@/onboarding/use-demo-workbench";
 import { useAppStore } from "@/stores/app-store";
@@ -123,7 +128,14 @@ export function EndFrameRow({
   const handleClear = () =>
     void runWrite(() => API.clearEndFrame(projectName, segmentId, scriptFile));
 
-  const previewUrl = endFramePath ? API.getFileUrl(projectName, endFramePath, fp, { width: 160 }) : null;
+  const endFramePreview = endFramePath
+    ? buildProjectThumbnailPreview({
+        projectName,
+        path: endFramePath,
+        fingerprint: fp,
+        title: t("end_frame_preview_alt", { id: itemLabel }),
+      })
+    : null;
 
   const summary = capsLoading
     ? t("end_frame_capability_checking")
@@ -132,120 +144,136 @@ export function EndFrameRow({
       : t("end_frame_summary_unset");
 
   return (
-    <div className="mb-2.5 rounded-lg border border-border bg-muted/30">
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        aria-expanded={expanded}
-        aria-controls={panelId}
-        className="group/end-frame focus-ring flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left"
-      >
-        <ChevronRight
-          aria-hidden
-          className="size-3.5 text-muted-foreground transition-transform group-aria-expanded/end-frame:rotate-90"
-        />
-        <span className="text-xs font-medium text-subtle-foreground">{t("end_frame_title")}</span>
-        <span className="flex-1" />
-        {previewUrl && (
-          <img
-            src={previewUrl}
-            alt=""
-            aria-hidden
-            decoding="async"
-            className="h-4 w-2.5 rounded-xs border border-primary/25 object-cover"
+    <ThumbnailPreviewGroup side="top">
+      <div className="mb-2.5 rounded-lg border border-border bg-muted/30">
+        <div className="flex w-full items-center gap-1 rounded-lg px-3 py-1">
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-expanded={expanded}
+            aria-controls={panelId}
+            className="group/end-frame focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-sm py-1 text-left"
+          >
+            <ChevronRight
+              aria-hidden
+              className="size-3.5 text-muted-foreground transition-transform group-aria-expanded/end-frame:rotate-90"
+            />
+            <span className="text-xs font-medium text-subtle-foreground">{t("end_frame_title")}</span>
+            <span className="flex-1" />
+            <span
+              aria-live="polite"
+              className={cn("text-xs", endFramePath ? "text-primary" : "text-muted-foreground")}
+            >
+              {summary}
+            </span>
+          </button>
+          {endFramePreview && (
+            <ThumbnailPreviewButton
+              item={endFramePreview}
+              className="flex size-6 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
+            >
+              <span className="block h-4 w-2.5 overflow-hidden rounded-xs border border-primary/25">
+                <img
+                  src={endFramePreview.thumbSrc}
+                  alt=""
+                  aria-hidden
+                  decoding="async"
+                  className="size-full object-cover"
+                />
+              </span>
+            </ThumbnailPreviewButton>
+          )}
+        </div>
+
+        {showUnsupportedNotice && (
+          <InlineWarning
+            className="px-3 pb-2"
+            message={t("end_frame_unsupported_notice")}
+            action={
+              viewOnly
+                ? undefined
+                : {
+                    label: t("end_frame_clear_end_frame"),
+                    onClick: handleClear,
+                    disabled: controlsDisabled,
+                    title: disabledHint,
+                  }
+            }
           />
         )}
-        <span
-          aria-live="polite"
-          className={cn("text-xs", endFramePath ? "text-primary" : "text-muted-foreground")}
-        >
-          {summary}
-        </span>
-      </button>
 
-      {showUnsupportedNotice && (
-        <InlineWarning
-          className="px-3 pb-2"
-          message={t("end_frame_unsupported_notice")}
-          action={
-            viewOnly
-              ? undefined
-              : {
-                  label: t("end_frame_clear_end_frame"),
-                  onClick: handleClear,
-                  disabled: controlsDisabled,
-                  title: disabledHint,
-                }
-          }
-        />
-      )}
-
-      {expanded && (
-        <div id={panelId} className="flex items-start gap-3 border-t border-border/50 px-3 pt-2.5 pb-3">
-          <div
-            className={cn(
-              "w-16 shrink-0 overflow-hidden rounded-sm border",
-              previewUrl ? "border-primary/25" : "border-dashed border-input bg-muted/50",
-            )}
-          >
-            <AspectFrame ratio={aspectRatio}>
-              {previewUrl ? (
-                <img
-                  src={previewUrl}
-                  alt={t("end_frame_preview_alt", { id: itemLabel })}
-                  className="size-full object-cover"
-                  decoding="async"
-                />
-              ) : (
-                <div className="grid size-full place-items-center text-xs text-muted-foreground">
-                  {t("end_frame_summary_unset")}
+        {expanded && (
+          <div id={panelId} className="flex items-start gap-3 border-t border-border/50 px-3 pt-2.5 pb-3">
+            <div
+              className={cn(
+                "w-16 shrink-0 overflow-hidden rounded-sm border",
+                endFramePreview ? "border-primary/25" : "border-dashed border-input bg-muted/50",
+              )}
+            >
+              <AspectFrame ratio={aspectRatio}>
+                {endFramePreview ? (
+                  <ThumbnailPreviewButton
+                    item={endFramePreview}
+                    className="block size-full"
+                  >
+                    <img
+                      src={endFramePreview.thumbSrc}
+                      alt={endFramePreview.title}
+                      className="size-full object-cover"
+                      decoding="async"
+                    />
+                  </ThumbnailPreviewButton>
+                ) : (
+                  <div className="grid size-full place-items-center text-xs text-muted-foreground">
+                    {t("end_frame_summary_unset")}
+                  </div>
+                )}
+              </AspectFrame>
+            </div>
+            <div className="flex flex-1 flex-col gap-2">
+              <p className="text-xs leading-relaxed text-muted-foreground">{t("end_frame_description")}</p>
+              {unsupported && (
+                <p className="text-xs leading-relaxed text-muted-foreground">{t("end_frame_unsupported_hint")}</p>
+              )}
+              {!viewOnly && (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      if (rejectIfDisabled()) return;
+                      setPickerOpen(true);
+                    }}
+                    disabled={controlsDisabled}
+                    title={disabledHint}
+                  >
+                    {endFramePath ? t("end_frame_replace") : t("end_frame_choose")}
+                  </Button>
+                  {endFramePath && (
+                    <Button variant="ghost" size="sm" onClick={handleClear} disabled={controlsDisabled} title={disabledHint}>
+                      {t("end_frame_clear")}
+                    </Button>
+                  )}
                 </div>
               )}
-            </AspectFrame>
+            </div>
           </div>
-          <div className="flex flex-1 flex-col gap-2">
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("end_frame_description")}</p>
-            {unsupported && (
-              <p className="text-xs leading-relaxed text-muted-foreground">{t("end_frame_unsupported_hint")}</p>
-            )}
-            {!viewOnly && (
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    if (rejectIfDisabled()) return;
-                    setPickerOpen(true);
-                  }}
-                  disabled={controlsDisabled}
-                  title={disabledHint}
-                >
-                  {endFramePath ? t("end_frame_replace") : t("end_frame_choose")}
-                </Button>
-                {endFramePath && (
-                  <Button variant="ghost" size="sm" onClick={handleClear} disabled={controlsDisabled} title={disabledHint}>
-                    {t("end_frame_clear")}
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+        )}
 
-      {pickerOpen && (
-        <EndFramePicker
-          projectName={projectName}
-          scriptFile={scriptFile}
-          contentMode={contentMode}
-          aspectRatio={aspectRatio}
-          submitting={submitting}
-          disabled={videoBusy}
-          onClose={() => setPickerOpen(false)}
-          onPickProjectImage={handlePickProjectImage}
-          onPickUpload={handlePickUpload}
-        />
-      )}
-    </div>
+        {pickerOpen && (
+          <EndFramePicker
+            projectName={projectName}
+            scriptFile={scriptFile}
+            contentMode={contentMode}
+            aspectRatio={aspectRatio}
+            submitting={submitting}
+            disabled={videoBusy}
+            onClose={() => setPickerOpen(false)}
+            onPickProjectImage={handlePickProjectImage}
+            onPickUpload={handlePickUpload}
+          />
+        )}
+      </div>
+    </ThumbnailPreviewGroup>
   );
 }

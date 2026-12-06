@@ -28,7 +28,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lib.artifacts.version_manager import VersionManager
 from lib.asset_library.bindings import account_identity, confirm_binding, list_bindable_credentials
-from lib.backends.http_status_errors import AmbiguousSubmitError
 from lib.config.service import ConfigService
 from lib.db import get_async_session
 from lib.db.models.asset_library import AssetLibraryAccount, ProviderAssetLink
@@ -1002,17 +1001,19 @@ async def test_ambiguous_remote_submit_retains_lease(remote_freeze_env: _Harness
         task_type="video", resource_id="E1S01", provider_id="kling"
     )
 
-    with capture_http() as router:
-        router.post("https://api-beijing.klingai.com/v1/videos/image2video").mock(
+    with capture_http() as router, bounded_poll_clock():
+        submit = router.post("https://api-beijing.klingai.com/v1/videos/image2video").mock(
             side_effect=httpx.ReadTimeout("ambiguous timeout after submit")
         )
-        with pytest.raises(AmbiguousSubmitError):
+        with pytest.raises(httpx.ReadTimeout):
             await generation_tasks.execute_video_task(
                 "demo",
                 "E1S01",
                 {"script_file": "episode_1.json"},
                 task_id=ambiguous_task_id,
             )
+
+    assert submit.call_count == 3
 
     async with env.sessions() as session:
         leases = list(
