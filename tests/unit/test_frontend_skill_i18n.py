@@ -7,13 +7,14 @@ renders each skill via i18n ``dashboard:skill_name_<id>`` and
 ``dashboard:skill_desc_<id>`` where the id is the skill directory name with
 ``-`` replaced by ``_``.
 
-Supported locales are auto-discovered from ``frontend/src/i18n/*/dashboard.ts``.
+Supported locales come from the production frontend language registry.
 If a backend skill ships without corresponding translations in any supported
 locale, this test fails CI so the gap is caught at PR time.
 """
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -21,12 +22,15 @@ import pytest
 
 from lib.agent.profile_frontmatter import parse_profile_metadata
 from lib.agent.profile_manifest import VALID_CONTENT_MODES
+from lib.i18n import SUPPORTED_LOCALES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_ROOT = REPO_ROOT / "agent_runtime_profile" / ".claude" / "skills"
 I18N_ROOT = REPO_ROOT / "frontend" / "src" / "i18n"
 DASHBOARD_TS = "frontend/src/i18n/{locale}/dashboard.ts"
-LOCALES = tuple(sorted(p.name for p in I18N_ROOT.iterdir() if p.is_dir() and (p / "dashboard.ts").is_file()))
+registry = re.search(r"export const SUPPORTED_LANGUAGES\s*=\s*(\[[^\]]*\])", (I18N_ROOT / "index.ts").read_text())
+assert registry, "frontend SUPPORTED_LANGUAGES registry missing"
+LOCALES = ast.literal_eval(registry.group(1))
 
 _SKILL_NAME_KEY_RE = re.compile(r"""['"](skill_name_[a-z0-9_]+)['"]\s*:""")
 _SKILL_DESC_KEY_RE = re.compile(r"""['"](skill_desc_[a-z0-9_]+)['"]\s*:""")
@@ -76,6 +80,7 @@ def _user_invocable_skill_ids() -> set[str]:
 
 def _load_skill_keys(locale: str, pattern: re.Pattern[str]) -> set[str]:
     path = REPO_ROOT / DASHBOARD_TS.format(locale=locale)
+    assert path.is_file(), f"Missing supported locale dashboard: {path}"
     text = path.read_text(encoding="utf-8")
     return set(pattern.findall(text))
 
@@ -91,7 +96,7 @@ def test_user_invocable_uses_shared_yaml_boolean_parser(tmp_path: Path) -> None:
 
 
 def test_supported_locales_discovered() -> None:
-    assert {"zh", "en", "ru", "vi"}.issubset(set(LOCALES))
+    assert set(LOCALES) == set(SUPPORTED_LOCALES)
 
 
 @pytest.mark.parametrize("locale", LOCALES)

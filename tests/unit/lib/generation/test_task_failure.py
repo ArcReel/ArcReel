@@ -96,7 +96,9 @@ class TestRenderKnownCodes:
     def test_single_reference_gap_localizes_asset_type_and_keeps_machine_gaps(self, locale):
         gaps = [{"code": "reference_asset_missing", "asset_type": "prop", "name": "白瓷杯"}]
         encoded = encode_failure("reference_asset_missing", missing_text="prop: 白瓷杯", gaps=gaps)
-        code, params = parse_failure(encoded)
+        parsed = parse_failure(encoded)
+        assert parsed is not None
+        code, params = parsed
         assert code == "reference_asset_missing"
         assert params["gaps"] == gaps
 
@@ -110,7 +112,30 @@ class TestRenderKnownCodes:
         assert rendered == translate_message("reference_asset_missing", locale=locale, missing_text=expected_target)
         assert "prop:" not in rendered
         if locale == "zh":
-            assert rendered == "道具「白瓷杯」缺少可用资产图"
+            assert rendered == "道具「白瓷杯」缺少可用资产图；请先在对应资产页生成资产图"
+
+    @pytest.mark.parametrize("locale", ["zh", "en", "ru", "vi"])
+    def test_missing_product_image_offers_original_upload_and_preserves_gaps(self, locale):
+        gaps = [
+            {"code": "reference_asset_missing", "asset_type": "prop", "name": "Vase"},
+            {"code": "reference_asset_missing", "asset_type": "product", "name": "Cup"},
+        ]
+        encoded = encode_failure("reference_asset_missing", gaps=gaps)
+        assert parse_failure(encoded) == ("reference_asset_missing", {"gaps": gaps})
+        targets = [
+            translate_message(
+                "gap_asset_label",
+                locale=locale,
+                asset_type=translate_message(f"asset_type_{gap['asset_type']}", locale=locale),
+                name=gap["name"],
+            )
+            for gap in gaps
+        ]
+        assert render_failure(encoded, _translator(locale), make_display_names(locale)) == translate_message(
+            "reference_asset_missing_with_product",
+            locale=locale,
+            missing_text=translate_message("gap_list_separator", locale=locale).join(targets),
+        )
 
     @pytest.mark.parametrize("locale", ["zh", "en", "ru", "vi"])
     def test_mixed_gap_codes_render_each_cause(self, locale):

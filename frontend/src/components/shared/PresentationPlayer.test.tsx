@@ -509,8 +509,6 @@ describe("PresentationPlayer", () => {
       render(<PresentationPlayer projectName="demo" resourceType="videos" resourceId="E1S01" />);
       const video = await screen.findByLabelText<HTMLVideoElement>("分镜 2 成片预览");
       const overlay = screen.getByTestId("presentation-subtitle-overlay");
-      expect(overlay).toHaveClass("bottom-19");
-      expect(overlay).toHaveClass("top-10");
       expect(overlay).toHaveTextContent("第一行字幕");
       expect(overlay).toHaveTextContent("第二行字幕");
 

@@ -100,7 +100,7 @@ export default {
   'act_storyboard_batch_other': '生成 {{count}} 张分镜图…',
   'act_video_batch_one': '生成 {{count}} 段视频…',
   'act_video_batch_other': '生成 {{count}} 段视频…',
-  'action_hint_batch_and_agent': '「生成…」会打开批量确认并计费；「让 Agent 协助」仅预填到右侧对话框，不会立即扣费。',
+  'action_hint_batch_and_agent': '「生成…」先打开批量确认，确认生成后才会提交计费；「让 Agent 协助」仅预填到右侧对话框，不会立即扣费。',
   'action_hint_ai_and_agent': '「让 Agent 协助」仅预填到右侧对话框，不会立即扣费；直接由 AI 执行会提交生成任务。',
   'action_hint_edit_and_agent': '「让 Agent 协助剪辑」仅预填到右侧对话框，不会立即执行；「新建剪辑时间线」按当前脚本直接创建，不产生模型费用。',
   'action_hint_agent_only': '点击后仅预填到右侧对话框，发送后才会开始执行。',

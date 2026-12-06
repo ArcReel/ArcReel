@@ -85,6 +85,12 @@ const SUMMARY_ENUM_KEYS = {
     grid: "tool_summary_media_type_grid",
     audio: "tool_summary_media_type_audio",
   },
+  task_status: {
+    pending: "tool_task_status_pending",
+    in_progress: "tool_task_status_in_progress",
+    completed: "tool_task_status_completed",
+    deleted: "tool_task_status_deleted",
+  },
   file_scope: {
     all: "tool_summary_file_scope_all",
     source: "tool_summary_file_scope_source",
@@ -169,7 +175,8 @@ export function createSummaryFormat(
     text: str,
     enumLabel: (group, value) => {
       const token = str(value);
-      const key = token ? (SUMMARY_ENUM_KEYS[group] as Partial<Record<string, SummaryEnumKey>>)[token] : undefined;
+      const keys: Partial<Record<string, SummaryEnumKey>> = SUMMARY_ENUM_KEYS[group];
+      const key = Object.hasOwn(keys, token) ? keys[token] : undefined;
       return key ? t(`dashboard:${key}`) : "";
     },
     path: (value) => str(value).split("/").slice(-2).join("/"),
@@ -280,7 +287,7 @@ function builtinSummary(name: string, input: ToolInput, t: TFunction, f: Summary
       const taskId = f.text(input.taskId);
       return f.join(
         f.text(input.subject) || f.text(input.activeForm),
-        f.text(input.status),
+        f.enumLabel("task_status", input.status) || f.text(input.status),
         taskId ? `#${taskId}` : "",
       );
     }

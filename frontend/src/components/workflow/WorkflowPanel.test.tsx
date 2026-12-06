@@ -611,7 +611,7 @@ describe("WorkflowPanel 集层资产图入口", () => {
     const agentBtn = screen.getByRole("button", { name: "让 Agent 协助" });
     expect(batchBtn).toHaveClass("bg-primary");
     expect(agentBtn).not.toHaveClass("bg-primary");
-    expect(screen.getByText(/打开批量确认并计费/)).toBeInTheDocument();
+    expect(screen.getByText(/确认生成后才会提交计费/)).toBeInTheDocument();
     fireEvent.click(batchBtn);
     await waitFor(() => expect(preview).toHaveBeenCalledWith("proj", { episode_id: 1 }, expect.anything()));
   });

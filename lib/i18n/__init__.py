@@ -4,6 +4,8 @@ import logging
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from lib.project.asset_types import ASSET_TYPES, localize_asset_type
+
 from .display_names import DisplayNames
 from .en import assets as en_assets
 from .en import emails as en_emails
@@ -121,14 +123,12 @@ _GENERATION_INPUT_LIST_CODES = frozenset(
     {"reference_asset_unregistered", "reference_asset_missing", "asset_original_missing"}
 )
 
-_KNOWN_GAP_ASSET_TYPES = frozenset({"character", "scene", "prop", "product"})
-
 
 def _format_gap_target(asset_type: object, name: str, translate: Callable[..., str]) -> str:
-    if isinstance(asset_type, str) and asset_type in _KNOWN_GAP_ASSET_TYPES:
+    if isinstance(asset_type, str) and asset_type in ASSET_TYPES:
         return translate(
             "gap_asset_label",
-            asset_type=translate(f"asset_type_{asset_type}"),
+            asset_type=localize_asset_type(asset_type, translate),
             name=name,
         )
     if isinstance(asset_type, str) and asset_type:
@@ -136,7 +136,7 @@ def _format_gap_target(asset_type: object, name: str, translate: Callable[..., s
     return name
 
 
-def _extract_input_gaps(key: str, params: Mapping[str, Any]) -> list[Any] | None:
+def generation_input_gaps(key: str, params: Mapping[str, Any]) -> list[Any] | None:
     gaps = params.get("gaps")
     if isinstance(gaps, list):
         return gaps
@@ -167,10 +167,11 @@ def render_generation_input_error(
     Provider and model IDs in ``params`` render as display names from ``names``.
     """
     params = names.apply(params)
-    gaps = _extract_input_gaps(key, params)
+    gaps = generation_input_gaps(key, params)
     if not isinstance(gaps, list):
         return translate(key, **params)
     grouped: dict[str, list[str]] = {}
+    missing_product_image = False
     for gap in gaps:
         if not isinstance(gap, dict):
             return translate(key, **params)
@@ -186,6 +187,8 @@ def render_generation_input_error(
             if code in _GENERATION_INPUT_SUBJECT_PARAMS or code == "reference_asset_unregistered"
             else _format_gap_target(asset_type, name, translate)
         )
+        if code == "reference_asset_missing" and asset_type == "product":
+            missing_product_image = True
         grouped.setdefault(code, []).append(text)
     if not grouped or next(iter(grouped)) != key:
         return translate(key, **params)
@@ -195,7 +198,12 @@ def render_generation_input_error(
         if (subject := _GENERATION_INPUT_SUBJECT_PARAMS.get(code)) is not None:
             details.append(translate(code, **{subject: targets[0]}))
         else:
-            details.append(translate(code, missing_text=list_sep.join(targets)))
+            message = (
+                "reference_asset_missing_with_product"
+                if code == "reference_asset_missing" and missing_product_image
+                else code
+            )
+            details.append(translate(message, missing_text=list_sep.join(targets)))
     if len(details) == 1:
         return details[0]
     return translate("generation_input_multiple_gaps", details=translate("gap_multiple_separator").join(details))

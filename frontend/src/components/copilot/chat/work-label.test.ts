@@ -77,6 +77,17 @@ describe("toolLabel", () => {
     ).toBe("回滚修订 · 修订 2");
   });
 
+  it.each([
+    ["pending", "待处理"],
+    ["in_progress", "进行中"],
+    ["completed", "已完成"],
+    ["deleted", "已删除"],
+    ["custom", "custom"],
+    ["toString", "toString"],
+  ])("renders TaskUpdate status %s", (status, expected) => {
+    expect(label("TaskUpdate", { status }).summary).toBe(expected);
+  });
+
   it("names built-in tools and falls back to truncated parameters for unknown tools", () => {
     expect(label("Read", { file_path: "/data/projects/demo/scripts/episode_3.json" })).toMatchObject({
       name: "读取文件",
@@ -96,7 +107,7 @@ describe("toolLabel", () => {
       label("TaskUpdate", { taskId: "3", subject: "核对角色图", status: "completed" }),
     ).toMatchObject({
       name: "更新任务",
-      summary: "核对角色图 · completed · #3",
+      summary: "核对角色图 · 已完成 · #3",
     });
     expect(label("TaskGet", { taskId: "3" })).toMatchObject({
       name: "查看任务",

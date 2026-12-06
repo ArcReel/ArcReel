@@ -93,7 +93,7 @@ function NextStepBlock({ next, instruction, onInstructionChange, onRun, busy }: 
           )}
         </div>
       )}
-      {next.actionHint && <p className="text-xs leading-relaxed text-muted-foreground">{next.actionHint}</p>}
+      {next.actionHint && <p className="text-xs leading-relaxed text-subtle-foreground">{next.actionHint}</p>}
     </div>
   );
 }

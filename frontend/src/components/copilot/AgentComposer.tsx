@@ -23,7 +23,7 @@ import {
   type AttachedImage,
 } from "@/hooks/useImageAttachments";
 import { useAssistantStore } from "@/stores/assistant-store";
-import type { AgentSessionConfigPatch, ContentBlock, QueuedMessageWithdrawal } from "@/types";
+import type { AgentSessionConfigPatch, ContentBlock, QueuedMessageWithdrawal, SkillInfo } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentSessionConfigBar } from "./AgentSessionConfigBar";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
@@ -50,14 +50,23 @@ interface AgentComposerProps {
   onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
 }
 
-function findSlashToken(value: string, cursor: number): { pos: number; filter: string } | null {
+interface SlashToken {
+  pos: number;
+  end: number;
+  filter: string;
+}
+
+function findSlashToken(value: string, cursor: number, skills: readonly SkillInfo[]): SlashToken | null {
   const before = value.slice(0, cursor);
   const pos = before.lastIndexOf("/");
   if (pos < 0) return null;
   const atBoundary = pos === 0 || /\s/.test(before[pos - 1]);
   const filter = before.slice(pos + 1);
-  if (!atBoundary || /\s/.test(filter)) return null;
-  return { pos, filter };
+  if (!atBoundary || /^\s|[\r\n]/.test(filter)) return null;
+  const firstSpace = filter.search(/\s/);
+  if (firstSpace >= 0 && skills.some((skill) => skill.name === filter.slice(0, firstSpace))) return null;
+  const suffix = value.slice(cursor).match(/^\S* ?/);
+  return { pos, end: cursor + (suffix?.[0].length ?? 0), filter };
 }
 
 function withoutSubmittedText(current: string, submitted: string): string {
@@ -92,7 +101,7 @@ export function AgentComposer({
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const [slash, setSlash] = useState<{ pos: number; filter: string } | null>(null);
+  const [slash, setSlash] = useState<SlashToken | null>(null);
   const [slashActive, setSlashActive] = useState<string | undefined>();
   const [slashListId, setSlashListId] = useState<string | undefined>();
   const [slashActiveId, setSlashActiveId] = useState<string | undefined>();
@@ -181,10 +190,7 @@ export function AgentComposer({
   const selectSlashCommand = useCallback(
     (command: string) => {
       if (slash) {
-        const rest = text.slice(slash.pos);
-        const tokenEnd = rest.search(/\s/);
-        const after = tokenEnd >= 0 ? text.slice(slash.pos + tokenEnd).trimStart() : "";
-        setText(`${text.slice(0, slash.pos)}${command} ${after}`);
+        setText(`${text.slice(0, slash.pos)}${command} ${text.slice(slash.end)}`);
       }
       closeSlash();
       textareaRef.current?.focus();
@@ -226,7 +232,7 @@ export function AgentComposer({
   const handleChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = event.target.value;
     setText(value);
-    const token = findSlashToken(value, event.target.selectionStart ?? value.length);
+    const token = findSlashToken(value, event.target.selectionStart ?? value.length, useAssistantStore.getState().skills);
     setSlash(token);
     if (!token || token.filter !== slash?.filter) setSlashActive(undefined);
   };

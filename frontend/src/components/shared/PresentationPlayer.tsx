@@ -388,6 +388,12 @@ export function PresentationPlayer({
       positionMicroseconds < cue.start_microseconds + cue.duration_microseconds,
   );
 
+  function syncPlaybackPosition(video: HTMLVideoElement) {
+    if (stopAtPresentationBoundary(video)) return;
+    setPositionMicroseconds(Math.round(video.currentTime * 1_000_000));
+    synchronizeNarration(!video.paused);
+  }
+
   const chooseVariant = (next: PresentationVariant) => {
     if (next === variant) return;
     setVariant(next);
@@ -472,18 +478,8 @@ export function PresentationPlayer({
         onPause={() => audioRef.current?.pause()}
         onWaiting={() => audioRef.current?.pause()}
         onStalled={() => audioRef.current?.pause()}
-        onSeeked={(event) => {
-          if (!stopAtPresentationBoundary(event.currentTarget)) {
-            setPositionMicroseconds(Math.round(event.currentTarget.currentTime * 1_000_000));
-            synchronizeNarration(!event.currentTarget.paused);
-          }
-        }}
-        onTimeUpdate={(event) => {
-          if (!stopAtPresentationBoundary(event.currentTarget)) {
-            setPositionMicroseconds(Math.round(event.currentTarget.currentTime * 1_000_000));
-            synchronizeNarration(!event.currentTarget.paused);
-          }
-        }}
+        onSeeked={(event) => syncPlaybackPosition(event.currentTarget)}
+        onTimeUpdate={(event) => syncPlaybackPosition(event.currentTarget)}
         onEnded={() => audioRef.current?.pause()}
         className="h-full w-full object-contain"
       >
@@ -504,15 +500,15 @@ export function PresentationPlayer({
       {activeCue && !nativeCaptionsShowing && (
         <div
           data-testid="presentation-subtitle-overlay"
-          className="pointer-events-none absolute inset-x-2 top-10 bottom-19 flex items-end justify-center @min-[480px]/player:inset-x-4 @min-[480px]/player:bottom-21"
+          className="pointer-events-none absolute inset-x-2 top-9 bottom-18 flex items-end justify-center @min-[480px]/player:inset-x-4 @min-[480px]/player:top-10 @min-[480px]/player:bottom-20"
         >
-          <span className="max-h-full max-w-[92%] overflow-hidden rounded-md bg-black/75 px-2.5 py-1 text-center text-xs leading-snug whitespace-pre-line text-white shadow-lg wrap-break-word @min-[480px]/player:text-sm">
+          <span className="max-h-full max-w-[92%] overflow-hidden rounded-md bg-black/75 px-2.5 py-0.5 text-center text-xs leading-snug whitespace-pre-line text-white shadow-lg wrap-break-word @min-[480px]/player:py-1 @min-[480px]/player:text-sm">
             {activeCue.text}
           </span>
         </div>
       )}
 
-      <div className="absolute inset-x-2 top-2 flex flex-wrap items-center gap-1.5">
+      <div className="absolute inset-x-2 top-1 flex items-center gap-1 overflow-x-auto whitespace-nowrap *:shrink-0 @min-[480px]/player:top-2 @min-[480px]/player:flex-wrap @min-[480px]/player:gap-1.5 @min-[480px]/player:overflow-visible">
         <span className="rounded-sm bg-black/70 px-1.5 py-0.5 text-xs font-medium text-white/85">
           {t(`presentation_selection_${presentation.selection}`)}
         </span>

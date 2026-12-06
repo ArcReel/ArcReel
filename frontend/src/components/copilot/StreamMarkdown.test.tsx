@@ -322,7 +322,9 @@ describe("StreamMarkdown 中文标点强调与历史会话渲染", () => {
     expect(container).toHaveTextContent("scene_E1S01_v1.mp4");
   });
 
-  it("模块缓存命中后，新挂载的历史消息首帧即以 Markdown 渲染", () => {
+  it("模块缓存命中后，新挂载的历史消息首帧即以 Markdown 渲染", async () => {
+    const warmup = await renderLoaded("预热");
+    warmup.unmount();
     const { container } = render(<StreamMarkdown content="**「白瓷杯」**已生成" />);
     expect(container.querySelector(".markdown-body")).not.toBeNull();
     expect(container.querySelector('[data-streamdown="strong"]')?.textContent).toBe("「白瓷杯」");

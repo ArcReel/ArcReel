@@ -303,11 +303,11 @@ defineRegionScenarios("共享组件：集页对话框与提示", [
     path: EPISODE_PATH,
     api: SCRIPTED,
     ready: async (page) => {
-      await page.getByRole("button", { name: "编写提示词" }).first().waitFor();
+      await page.getByRole("button", { name: "编写本分镜提示词" }).waitFor();
     },
     act: async (page) => {
       await clearAgentOverlay(page);
-      await page.getByRole("button", { name: "编写提示词" }).first().click();
+      await page.getByRole("button", { name: "编写本分镜提示词" }).click();
       const dialog = authoringDialog(page);
       await waitForEntrance(dialog);
       await dialog.getByRole("radio", { name: "自选多条" }).click();

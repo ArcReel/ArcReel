@@ -438,7 +438,7 @@ class TestPreviewUnavailableSides:
         sb = payload["storyboard_image"]
         assert sb["text"] is None
         assert sb["unavailable_code"] == "reference_asset_missing"
-        assert sb["unavailable"] == "道具「玉佩」缺少可用资产图"
+        assert sb["unavailable"] == "道具「玉佩」缺少可用资产图；请先在对应资产页生成资产图"
         assert sb["gaps"] == [{"code": "reference_asset_missing", "asset_type": "prop", "name": "玉佩"}]
         assert payload["video"]["text"]
 
@@ -577,6 +577,40 @@ class TestPromptPreviewTool:
         assert outcome.value.prompts["video"].text == shared["text"]
         assert "A tree sways in the breeze." in (outcome.value.prompts["video"].text or "")
         assert outcome.value.prompts["storyboard_image"].unavailable == "storyboard_script_required"
+
+    async def test_reference_product_preview_exposes_structured_gap_and_image_recovery(
+        self, tmp_path, set_video_request_facts
+    ):
+        import asyncio
+
+        from lib.i18n import _
+        from lib.script.reference_video.request_projection import project_reference_unit_request
+        from server.services.admission.reference_prompt_preview import render_reference_prompt_preview
+        from tests.factories import make_display_names, make_video_request_facts
+
+        project_path = prepare_files(tmp_path)
+        pm = _pm_for("ad", project_path)
+        (project_path / "products" / "保温杯.png").unlink()
+        pm.project["generation_mode"] = "reference_video"
+        unit = {"unit_id": "E1U01", "text": "@[保温杯] 放在桌上。", "duration_seconds": 8}
+        script = {"episode": 1, "content_mode": "ad", "video_units": [unit]}
+        set_video_request_facts(make_video_request_facts(route="reference_video"))
+        projection = await project_reference_unit_request(
+            project=pm.project, script=script, unit=unit, project_path=project_path
+        )
+
+        preview = await asyncio.to_thread(
+            render_reference_prompt_preview,
+            project=pm.project,
+            unit=unit,
+            project_path=project_path,
+            projection=projection,
+            translate=_,
+            names=make_display_names(),
+        )
+        assert preview["unavailable_code"] == "reference_asset_missing"
+        assert preview["gaps"] == [{"code": "reference_asset_missing", "asset_type": "product", "name": "保温杯"}]
+        assert preview["unavailable"] == "商品「保温杯」缺少可用参考图片；请先生成资产图（商品也可上传商品原图）"
 
     async def test_reference_project_reads_units_despite_residual_storyboard_items(
         self, tmp_path, monkeypatch, set_video_request_facts

@@ -100,10 +100,14 @@ describe("SlashCommandMenu & AgentComposer slash interaction", () => {
   });
 
   it.each([
+    ["en", "Video creation", "/video-workflow"],
+    ["en", "Generate asset", "/generate-assets"],
+    ["ru", "Процесс видео", "/video-workflow"],
+    ["vi", "sáng tạo video", "/video-workflow"],
     ["en", "Jianying", "/edit-video"],
     ["ru", "музыку", "/edit-video"],
     ["vi", "nhạc", "/edit-video"],
-  ] as const)("matches user-facing descriptions in %s locale", async (locale, query, expectedCommand) => {
+  ] as const)("selects the localized %s query %s", async (locale, query, expectedCommand) => {
     await act(async () => {
       await i18n.changeLanguage(locale);
     });
@@ -113,5 +117,19 @@ describe("SlashCommandMenu & AgentComposer slash interaction", () => {
     const options = await screen.findAllByRole("option");
     expect(options[0]).toHaveTextContent(expectedCommand);
     expect(options[0]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue(expectedCommand + " ");
   });
+
+  it.each(["/edit-video ", "/edit-video make it faster", "/ Video", "/Video\ncreation"])(
+    "keeps the slash menu closed for %j",
+    async (value) => {
+      renderComposer();
+      const input = screen.getByPlaceholderText("输入消息");
+      fireEvent.change(input, { target: { value: "/", selectionStart: 1 } });
+      await screen.findAllByRole("option");
+      fireEvent.change(input, { target: { value, selectionStart: value.length } });
+      await waitFor(() => expect(screen.queryByRole("option")).not.toBeInTheDocument());
+    },
+  );
 });

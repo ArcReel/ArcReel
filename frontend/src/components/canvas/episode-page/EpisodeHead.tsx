@@ -95,7 +95,7 @@ export function EpisodeHead({
           onSave={onSaveTitle}
         />
       </div>
-      <p className="num flex min-w-0 shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
+      <p className="num flex min-w-0 shrink items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
         <span className="min-w-0 truncate">{facts.join(" · ")}</span>
         {costSummary ? (
           <>

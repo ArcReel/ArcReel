@@ -65,12 +65,11 @@ export function useSlashCommands(filter: string | null): SkillInfo[] {
     const query = filter.trim().toLowerCase();
     const ordered = sortSlashSkills(skills);
     if (!query) return ordered;
-    return ordered.filter(
-      (skill) =>
-        skill.name.toLowerCase().includes(query) ||
-        (skillLabel(t, skill.name) ?? "").toLowerCase().includes(query) ||
-        skillDescription(t, skill).toLowerCase().includes(query),
-    );
+    const words = query.split(/\s+/);
+    return ordered.filter((skill) => {
+      const searchable = [skill.name, skillLabel(t, skill.name), skillDescription(t, skill)].join(" ").toLowerCase();
+      return words.every((word) => searchable.includes(word));
+    });
   }, [filter, skills, t]);
 }
 

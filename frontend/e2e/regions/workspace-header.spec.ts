@@ -246,11 +246,8 @@ defineRegionScenarios("工作区顶栏", [
       await view(`分镜「第一集 · 5」`).click();
       await expect(page).toHaveURL(/\/app\/projects\/demo\/episodes\/1$/);
       await expect(
-        page.getByRole("navigation", { name: "分镜列表" }).locator(`[data-shot-id="${NOTICE_SHOT}"] > button`).first(),
-      ).toHaveAttribute(
-        "aria-current",
-        "true",
-      );
+        page.getByRole("navigation", { name: "分镜列表" }).getByRole("button", { name: new RegExp("^" + NOTICE_SHOT + "\\s") }),
+      ).toHaveAttribute("aria-current", "true");
 
       await clearAgentOverlay(page);
       await bell(page).click();
