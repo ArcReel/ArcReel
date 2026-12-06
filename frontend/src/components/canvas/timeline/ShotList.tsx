@@ -17,7 +17,7 @@ import {
   type EditorContentMode,
   type ScriptItem,
 } from "@/utils/script-shape";
-import { ItemPositionBadge } from "@/components/shared/episode-item/ItemPositionBadge";
+import { matchesEpisodeItemSearch } from "@/utils/episode-item";
 import { InsertShotButton, type InsertShotHandler } from "./ShotStructureActions";
 
 type Segment = ScriptItem;
@@ -95,16 +95,18 @@ export function ShotList({
   const positionById = useMemo(() => new Map(orderedIds.map((id, i) => [id, i + 1])), [orderedIds]);
   const positionLabel = (id: string) => t("common:item_position_shot", { position: positionById.get(id) });
 
+  const trimmedSearch = search.trim();
   const visibleIds = useMemo(() => {
-    if (!search) return orderedIds;
-    const query = search.toLowerCase();
+    if (!trimmedSearch) return orderedIds;
     return orderedIds.filter((id) => {
       const seg = segments[indexById.get(id)!];
-      return (
-        String(positionById.get(id)) === query.trim() || getSegmentText(seg, contentMode).toLowerCase().includes(query)
-      );
+      return matchesEpisodeItemSearch(trimmedSearch, {
+        id,
+        position: positionById.get(id),
+        text: getSegmentText(seg, contentMode),
+      });
     });
-  }, [orderedIds, search, segments, indexById, positionById, contentMode]);
+  }, [orderedIds, trimmedSearch, segments, indexById, positionById, contentMode]);
 
   const selectedId = segments[selectedIndex] ? getScriptItemId(segments[selectedIndex], contentMode) : null;
 
@@ -209,7 +211,7 @@ export function ShotList({
           ids={visibleIds}
           onMove={handleSortMove}
           getName={positionLabel}
-          disabled={!sortable || moveDisabled || search !== ""}
+          disabled={!sortable || moveDisabled || trimmedSearch !== ""}
         >
           <ul className="flex flex-col gap-0.5">
             {visibleIds.map((id) => {
@@ -241,18 +243,17 @@ export function ShotList({
                   >
                     <span
                       className={cn(
-                        "relative shrink-0 overflow-hidden rounded-sm bg-muted",
+                        "shrink-0 overflow-hidden rounded-sm bg-muted",
                         aspectRatio === "9:16" ? "h-14 w-10" : "h-9 w-16",
                       )}
                     >
                       {sbUrl ? (
                         <img src={sbUrl} alt="" className="size-full object-cover" loading="lazy" decoding="async" />
                       ) : null}
-                      <ItemPositionBadge position={positionById.get(id) ?? null} kind="shot" overlay />
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col gap-1">
-                      <span className="flex items-center gap-1.5">
-                        <StatusBadge status={statusFromAssets(seg.generated_assets?.status)} />
+                      <span translate="no" className="num text-xs font-semibold wrap-anywhere text-foreground">
+                        {id}
                       </span>
                       {text ? (
                         <span
@@ -265,6 +266,7 @@ export function ShotList({
                         </span>
                       ) : null}
                       <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                        <StatusBadge status={statusFromAssets(seg.generated_assets?.status)} />
                         <span className="num">{t("duration_seconds_value_text", { value: seg.duration_seconds ?? 0 })}</span>
                         {section ? <Badge variant="outline">{section}</Badge> : null}
                         {seg.pending_authoring === true ? (

@@ -185,7 +185,15 @@ defineRegionScenarios("分镜详情", [
     a11y: true,
     ready: boardReady,
     act: async (page) => {
-      await expect(shotList(page).getByRole("button", { name: /^分镜 1(?!\d)/ })).toHaveAttribute("aria-current", "true");
+      await expect(shotList(page).locator('[data-shot-id="E1S01"] > button').first()).toHaveAttribute("aria-current", "true");
+      const shotIdLabel = shotList(page).getByText("E1S01", { exact: true });
+      await expect(shotIdLabel).toBeVisible();
+      expect(await shotIdLabel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const idBounds = await box(shotIdLabel);
+      const listBounds = await box(shotList(page));
+      expect(idBounds.x).toBeGreaterThanOrEqual(listBounds.x);
+      expect(idBounds.x + idBounds.width).toBeLessThanOrEqual(listBounds.x + listBounds.width);
+      await expect(shotList(page).getByRole("img", { name: /^分镜 \d+$/ })).toHaveCount(0);
       if (viewport(page).width === 1440) {
         await expect(agentToggle(page)).toHaveAttribute("aria-pressed", "true");
         await expect(page.getByRole("heading", { name: "引用" })).toBeInViewport();
@@ -349,6 +357,68 @@ defineRegionScenarios("分镜详情", [
     },
   },
   {
+    name: "分镜列表长 ID 在窄栏安全折行不溢出，搜索支持完整 ID、位置与正文且纯数字不误命中 ID",
+    path: BOARD_PATH,
+    api: {
+      ...API,
+      ...workspaceOverride(
+        { content_mode: "drama" },
+        {
+          scripts: {
+            "episode_1.json": {
+              ...recordedScript,
+              content_mode: "drama",
+              segments: undefined,
+              scenes: Array.from({ length: 12 }, (_, i) => {
+                const id = i === 0 ? "E1S01_split_long_suffix_1234567890" : shotId(i + 1);
+                return {
+                  ...scenes[i === 0 ? 0 : 1],
+                  scene_id: id,
+                  image_prompt: i === 1 ? "清晨码头的薄雾与孤舟" : "雨夜旧城茶馆木窗微开",
+                  video_prompt: "镜头缓慢推进。",
+                  utterances: [{ kind: "dialogue", speaker: CHARACTERS[0], text: "窗外还在下雨。" }],
+                  source_text: "雨夜无声。",
+                };
+              }),
+            },
+          },
+        },
+      ),
+    },
+    viewports: "both",
+    ready: boardReady,
+    act: async (page) => {
+      const list = shotList(page);
+      const longId = list.getByText("E1S01_split_long_suffix_1234567890", { exact: true });
+      await expect(longId).toBeVisible();
+      expect(await longId.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const idBounds = await box(longId);
+      const listBounds = await box(list);
+      expect(idBounds.x).toBeGreaterThanOrEqual(listBounds.x);
+      expect(idBounds.x + idBounds.width).toBeLessThanOrEqual(listBounds.x + listBounds.width);
+      expect(
+        await list.locator("div.overflow-y-auto").evaluate((node) => node.scrollWidth <= node.clientWidth),
+      ).toBe(true);
+      await expect(list.getByRole("img", { name: /^分镜 \d+$/ })).toHaveCount(0);
+
+      const searchbox = list.getByRole("searchbox", { name: "搜索分镜…" });
+      await searchbox.fill("  e1s12  ");
+      await expect(list.getByRole("listitem")).toHaveCount(1);
+      await expect(list.getByText("E1S12", { exact: true })).toBeVisible();
+
+      await searchbox.fill("2");
+      await expect(list.getByRole("listitem")).toHaveCount(1);
+      await expect(list.getByText("E1S02", { exact: true })).toBeVisible();
+
+      await searchbox.fill("清晨码头");
+      await expect(list.getByRole("listitem")).toHaveCount(1);
+      await expect(list.getByText("E1S02", { exact: true })).toBeVisible();
+
+      await searchbox.fill("   ");
+      await expect(list.getByRole("listitem")).toHaveCount(12);
+    },
+  },
+  {
     name: "用键盘把第二个分镜移到最前",
     path: BOARD_PATH,
     api: API,
@@ -357,6 +427,21 @@ defineRegionScenarios("分镜详情", [
       const move = page.waitForRequest(
         (request) => request.method() === "POST" && request.url().endsWith("/script-items/E1S02/move"),
       );
+      await page.route("**/api/v1/projects/demo/scripts/episode_1.json", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            script: {
+              ...recordedScript,
+              content_mode: "drama",
+              segments: undefined,
+              scenes: [scenes[1], scenes[0], ...scenes.slice(2)],
+            },
+            revision: "rev-after-move",
+          }),
+        });
+      });
       await shotList(page).getByRole("button", { name: "调整「分镜 2」的顺序" }).focus();
       await page.keyboard.press("Space");
       await expect(page.getByText(/已拿起「分镜 2」/)).toBeAttached();
@@ -364,6 +449,9 @@ defineRegionScenarios("分镜详情", [
       await expect(page.getByText(/「分镜 2」移到第 1 项/)).toBeAttached();
       await page.keyboard.press("Space");
       expect((await move).postDataJSON()).toEqual({ script_file: "episode_1.json", after_id: null });
+      const items = shotList(page).getByRole("listitem");
+      await expect(items.first().getByText("E1S02", { exact: true })).toBeVisible();
+      await expect(items.nth(1).getByText("E1S01", { exact: true })).toBeVisible();
     },
   },
 ]);

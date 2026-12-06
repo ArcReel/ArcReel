@@ -58,6 +58,8 @@ flowchart TB
 
 可见条目通过 `POST /api/v1/projects/{name}/item-locations` 批量定位。请求体 `{"item_ids":["E2S01","S01"]}` 最多含 200 个 ID。响应的 `items` 按请求顺序返回。仅 `found` 返回从 1 开始的 `position`，`deleted`、`ambiguous` 和 `unloaded` 的 `position` 均为 `null`。索引尚未加载时，已存在条目也可能返回 `unloaded` 且 `position` 为 `null`；该接口只查询现有索引，重复调用不会建立索引，客户端待项目事件快照就绪后重新查询仍可见的条目。
 
+展开态的分镜列表（`ShotList`）与视频单元列表（`UnitList`）在首行直接展示完整稳定条目 ID（如 `E1S01`、`E1U1`，超长 ID 在行内安全折行）并移除缩略图及行首的位置角标，状态徽标与时长同处元数据行，便于创作者在调整顺序后仍能准确向 Agent 指认目标条目；两处列表共用 `frontend/src/utils/episode-item.ts` 的 `matchesEpisodeItemSearch` 执行搜索：输入先去首尾空白并转小写，纯数字查询按当前顺序位置精确匹配或匹配正文，非纯数字查询匹配稳定 ID 子串或正文。详情页头、折叠索引栏、剪辑时间线轨道及跨视图条目引用仍沿用当前位置展示规则。
+
 制作状态 `GET /api/v1/projects/{name}/workflow-status`、制作计划 `POST /api/v1/projects/{name}/workflow-plan` 及内嵌 Agent 与远程 MCP 共用的 `get_workflow_plan` 工具均使用 `schema_version: 3`。其中 `artifacts.asset_sheets`、引用资产计数、资产步骤与活跃资产任务仅覆盖目标集正式脚本直接引用的项目资产（无目标集、无可用脚本或无已登记引用时为空；仅为衍生准入读取但未被脚本直接引用的角色本体不并入 `artifacts.asset_sheets`）；全项目资产图状态由 `GET /api/v1/projects/{name}/asset-sheets/status` 提供。逐集下一步接口 `GET /api/v1/projects/{name}/workflow-status/episodes` 支持游标分页与按集查询：省略参数时按分集账本顺序每页最多返回 32 集，可取响应中的 `next_cursor` 传入 `cursor` 续读（末页为 `null`）；也可通过可重复的 `episodes` 查询参数一次指定 1～32 个互异正整数集号。未知集号、过期或非法游标，或同时传入 `episodes` 与 `cursor` 时返回 HTTP 400。已完成集跳过详细下一步规划，`episode_complete` 为 `true` 且 `next_action` 为 `null`。
 
 `workflow-status`、`workflow-status/episodes`、`workflow-plan`、`workspace`、旧 `GET /api/v1/projects/{name}`、`cost-estimate` 与 Agent 工具 `get_workflow_plan` 在服务层共用 `RequestCoalescer` 合并在途只读请求：同一键同时最多保持 1 个执行位和 1 个等待位，并发请求共享未本地化的领域快照，仅在 HTTP 边界按请求语言渲染，不做跨请求结果缓存。
