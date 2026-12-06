@@ -59,6 +59,10 @@ function getSegmentText(seg: Segment, mode: ListContentMode): string {
   return getImagePromptScene(seg);
 }
 
+function hasSegmentBreak(seg: Segment): boolean {
+  return "segment_break" in seg && seg.segment_break === true;
+}
+
 export function ShotList({
   segments,
   selectedIndex,
@@ -141,14 +145,24 @@ export function ShotList({
           <ul className="flex flex-col items-center gap-1 pb-1">
             {orderedIds.map((id) => {
               const index = indexById.get(id)!;
+              const seg = segments[index];
               const active = index === selectedIndex;
+              const segmentBreak = hasSegmentBreak(seg);
               return (
-                <li key={id} data-shot-id={id}>
+                <li key={id} data-shot-id={id} className="flex flex-col items-center">
+                  {segmentBreak ? (
+                    <span
+                      aria-hidden
+                      data-chapter-break="true"
+                      className="my-1 block h-0.5 w-5 rounded-full bg-primary/60"
+                    />
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => onSelect(index)}
                     aria-current={active || undefined}
-                    aria-label={positionLabel(id)}
+                    aria-label={segmentBreak ? `${positionLabel(id)} · ${t("segment_break_badge")}` : positionLabel(id)}
+                    title={segmentBreak ? `${positionLabel(id)} · ${t("segment_break_badge")}` : undefined}
                     className={cn(
                       "num focus-ring grid size-7 place-items-center rounded-md text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
                       active && "bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground",
@@ -224,58 +238,71 @@ export function ShotList({
                 ? API.getFileUrl(projectName, sbPath, fingerprints[sbPath] ?? null, { width: 160 })
                 : null;
               const section = contentMode === "ad" ? (seg as AdShot).section : undefined;
+              const segmentBreak = hasSegmentBreak(seg);
               return (
                 <SortableItem
                   key={id}
                   id={id}
                   data-shot-id={id}
                   className={cn(
-                    "group/shot flex items-center gap-0.5 rounded-lg pr-0.5 transition-colors hover:bg-muted/60 data-dragging:bg-popover data-dragging:shadow-overlay",
+                    "group/shot flex flex-col rounded-lg transition-colors hover:bg-muted/60 data-dragging:bg-popover data-dragging:shadow-overlay",
                     active && "bg-primary/12 hover:bg-primary/12",
                   )}
                 >
-                  <button
-                    id={`segment-${id}`}
-                    type="button"
-                    onClick={() => onSelect(index)}
-                    aria-current={active || undefined}
-                    className="focus-ring flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 text-left"
-                  >
-                    <span
-                      className={cn(
-                        "shrink-0 overflow-hidden rounded-sm bg-muted",
-                        aspectRatio === "9:16" ? "h-14 w-10" : "h-9 w-16",
-                      )}
+                  {segmentBreak ? (
+                    <div
+                      data-chapter-break="true"
+                      className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs font-medium text-primary"
                     >
-                      {sbUrl ? (
-                        <img src={sbUrl} alt="" className="size-full object-cover" loading="lazy" decoding="async" />
-                      ) : null}
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col gap-1">
-                      <span translate="no" className="num text-xs font-semibold wrap-anywhere text-foreground">
-                        {id}
-                      </span>
-                      {text ? (
-                        <span
-                          className={cn(
-                            "line-clamp-2 text-xs leading-snug",
-                            active ? "text-foreground" : "text-subtle-foreground",
-                          )}
-                        >
-                          {text}
-                        </span>
-                      ) : null}
-                      <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                        <StatusBadge status={statusFromAssets(seg.generated_assets?.status)} />
-                        <span className="num">{t("duration_seconds_value_text", { value: seg.duration_seconds ?? 0 })}</span>
-                        {section ? <Badge variant="outline">{section}</Badge> : null}
-                        {seg.pending_authoring === true ? (
-                          <span className="text-warn">{t("shot_pending_authoring")}</span>
+                      <span aria-hidden className="h-px flex-1 bg-primary/35" />
+                      <span>{t("segment_break_badge")}</span>
+                      <span aria-hidden className="h-px flex-1 bg-primary/35" />
+                    </div>
+                  ) : null}
+                  <div className="flex items-center gap-0.5 pr-0.5">
+                    <button
+                      id={`segment-${id}`}
+                      type="button"
+                      onClick={() => onSelect(index)}
+                      aria-current={active || undefined}
+                      className="focus-ring flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 text-left"
+                    >
+                      <span
+                        className={cn(
+                          "shrink-0 overflow-hidden rounded-sm bg-muted",
+                          aspectRatio === "9:16" ? "h-14 w-10" : "h-9 w-16",
+                        )}
+                      >
+                        {sbUrl ? (
+                          <img src={sbUrl} alt="" className="size-full object-cover" loading="lazy" decoding="async" />
                         ) : null}
                       </span>
-                    </span>
-                  </button>
-                  {sortable ? <SortableHandle label={t("shot_reorder", { id: positionLabel(id) })} /> : null}
+                      <span className="flex min-w-0 flex-1 flex-col gap-1">
+                        <span translate="no" className="num text-xs font-semibold wrap-anywhere text-foreground">
+                          {id}
+                        </span>
+                        {text ? (
+                          <span
+                            className={cn(
+                              "line-clamp-2 text-xs leading-snug",
+                              active ? "text-foreground" : "text-subtle-foreground",
+                            )}
+                          >
+                            {text}
+                          </span>
+                        ) : null}
+                        <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                          <StatusBadge status={statusFromAssets(seg.generated_assets?.status)} />
+                          <span className="num">{t("duration_seconds_value_text", { value: seg.duration_seconds ?? 0 })}</span>
+                          {section ? <Badge variant="outline">{section}</Badge> : null}
+                          {seg.pending_authoring === true ? (
+                            <span className="text-warn">{t("shot_pending_authoring")}</span>
+                          ) : null}
+                        </span>
+                      </span>
+                    </button>
+                    {sortable ? <SortableHandle label={t("shot_reorder", { id: positionLabel(id) })} /> : null}
+                  </div>
                 </SortableItem>
               );
             })}

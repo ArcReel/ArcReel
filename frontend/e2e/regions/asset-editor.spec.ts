@@ -259,7 +259,7 @@ defineRegionScenarios("资产详情 Sheet", [
       const sheet = await openSheet(page, "林夕");
       await editDescription(sheet, "二十出头的旧城茶馆老板娘，短发，今天换了一身红衣。");
       await expect(sheet.getByRole("button", { name: "保存并生成" })).toBeVisible();
-      await expect(sheet.getByRole("button", { name: "保存并预览" })).toBeVisible();
+      await expect(sheet.getByRole("button", { name: "保存并查看最终提示词" })).toBeVisible();
       await expect(sheet.getByRole("button", { name: "保存", exact: true })).toBeInViewport({ ratio: 1 });
     },
   },

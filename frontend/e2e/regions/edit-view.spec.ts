@@ -245,7 +245,7 @@ defineRegionScenarios("剪辑视图", [
       await page.getByRole("heading", { name: "这一集还没有剪辑时间线" }).waitFor();
     },
     act: async (page) => {
-      await expect(page.getByRole("button", { name: "交给 Agent 剪辑" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "让 Agent 协助剪辑" })).toBeVisible();
       await expect(page.getByRole("button", { name: "新建剪辑时间线" })).toBeVisible();
     },
   },

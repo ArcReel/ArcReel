@@ -312,7 +312,7 @@ describe("AgentCopilot", () => {
       render(<AgentCopilot />);
 
       const input = screen.getByRole("combobox", { name: "Agent 输入" });
-      await user.type(input, "/分镜");
+      await user.type(input, "/尾帧");
       const menu = await screen.findByRole("listbox", { name: "技能命令" });
       expect(input).toHaveAttribute("aria-expanded", "true");
       expect(within(menu).getAllByRole("option")).toHaveLength(1);

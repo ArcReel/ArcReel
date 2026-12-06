@@ -23,13 +23,13 @@ import {
   type AttachedImage,
 } from "@/hooks/useImageAttachments";
 import { useAssistantStore } from "@/stores/assistant-store";
-import type { AgentSessionConfigPatch, ContentBlock, QueuedMessageWithdrawal } from "@/types";
+import type { AgentSessionConfigPatch, ContentBlock, QueuedMessageWithdrawal, SkillInfo } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentSessionConfigBar } from "./AgentSessionConfigBar";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { turnImageAttachments, turnPlainText } from "./chat/utils";
 import { QueuedMessageTray } from "./QueuedMessageTray";
-import { SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
+import { isCommittedSlashCommand, SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
 
 export interface AgentComposerHandle {
   send: () => void;
@@ -50,14 +50,22 @@ interface AgentComposerProps {
   onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
 }
 
-function findSlashToken(value: string, cursor: number): { pos: number; filter: string } | null {
+interface SlashToken {
+  pos: number;
+  end: number;
+  filter: string;
+}
+
+function findSlashToken(value: string, cursor: number, skills: readonly SkillInfo[]): SlashToken | null {
   const before = value.slice(0, cursor);
   const pos = before.lastIndexOf("/");
   if (pos < 0) return null;
   const atBoundary = pos === 0 || /\s/.test(before[pos - 1]);
   const filter = before.slice(pos + 1);
-  if (!atBoundary || /\s/.test(filter)) return null;
-  return { pos, filter };
+  if (!atBoundary || /^\s|[\r\n]/.test(filter)) return null;
+  if (isCommittedSlashCommand(filter, skills)) return null;
+  const suffix = value.slice(cursor).match(/^\S* ?/);
+  return { pos, end: cursor + (suffix?.[0].length ?? 0), filter };
 }
 
 function withoutSubmittedText(current: string, submitted: string): string {
@@ -92,12 +100,16 @@ export function AgentComposer({
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const [slash, setSlash] = useState<{ pos: number; filter: string } | null>(null);
+  const [slash, setSlash] = useState<SlashToken | null>(null);
   const [slashActive, setSlashActive] = useState<string | undefined>();
   const [slashListId, setSlashListId] = useState<string | undefined>();
   const [slashActiveId, setSlashActiveId] = useState<string | undefined>();
   const slashSkills = useSlashCommands(slash?.filter ?? null);
   const slashOpen = slashSkills.length > 0;
+  const closeSlash = useCallback(() => {
+    setSlash(null);
+    setSlashActive(undefined);
+  }, []);
   const handleSlashIds = useCallback((listId: string | undefined, activeId: string | undefined) => {
     setSlashListId(listId);
     setSlashActiveId(activeId);
@@ -130,7 +142,7 @@ export function AgentComposer({
   const send = useCallback(() => {
     if (!canSend) return;
     invalidatePendingTranscodes();
-    setSlash(null);
+    closeSlash();
     const submittedText = text;
     const submittedImages = images;
     voidCall(
@@ -140,7 +152,7 @@ export function AgentComposer({
         removeImages(submittedImages.map((image) => image.id));
       }),
     );
-  }, [canSend, images, invalidatePendingTranscodes, onSend, removeImages, text]);
+  }, [canSend, closeSlash, images, invalidatePendingTranscodes, onSend, removeImages, text]);
 
   useImperativeHandle(ref, () => ({ send }), [send]);
 
@@ -148,13 +160,13 @@ export function AgentComposer({
     return useAssistantStore.subscribe((state, prev) => {
       if (!state.input || state.input === prev.input) return;
       setText(state.input);
-      setSlash(null);
+      closeSlash();
       void Promise.resolve().then(() => {
         useAssistantStore.getState().setInput("");
       });
       requestAnimationFrame(() => textareaRef.current?.focus());
     });
-  }, []);
+  }, [closeSlash]);
 
   useEffect(() => {
     const appendAll = (appends: ContentBlock[][]) => {
@@ -177,15 +189,12 @@ export function AgentComposer({
   const selectSlashCommand = useCallback(
     (command: string) => {
       if (slash) {
-        const rest = text.slice(slash.pos);
-        const tokenEnd = rest.search(/\s/);
-        const after = tokenEnd >= 0 ? text.slice(slash.pos + tokenEnd).trimStart() : "";
-        setText(`${text.slice(0, slash.pos)}${command} ${after}`);
+        setText(`${text.slice(0, slash.pos)}${command} ${text.slice(slash.end)}`);
       }
-      setSlash(null);
+      closeSlash();
       textareaRef.current?.focus();
     },
-    [slash, text],
+    [closeSlash, slash, text],
   );
 
   const moveSlashActive = (step: number) => {
@@ -209,7 +218,7 @@ export function AgentComposer({
       }
       if (event.key === "Escape") {
         event.preventDefault();
-        setSlash(null);
+        closeSlash();
         return;
       }
     }
@@ -222,9 +231,9 @@ export function AgentComposer({
   const handleChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = event.target.value;
     setText(value);
-    const token = findSlashToken(value, event.target.selectionStart ?? value.length);
+    const token = findSlashToken(value, event.target.selectionStart ?? value.length, useAssistantStore.getState().skills);
     setSlash(token);
-    if (!token) setSlashActive(undefined);
+    if (!token || token.filter !== slash?.filter) setSlashActive(undefined);
   };
 
   const handlePaste = (event: React.ClipboardEvent) => {
@@ -333,7 +342,7 @@ export function AgentComposer({
                 composingRef.current = false;
               }}
               onPaste={handlePaste}
-              onBlur={() => setSlash(null)}
+              onBlur={closeSlash}
               placeholder={placeholder}
               aria-label={t("assistant_input")}
               aria-autocomplete="list"
@@ -404,7 +413,7 @@ export function AgentComposer({
           active={slashActive}
           onActiveChange={setSlashActive}
           onSelect={selectSlashCommand}
-          onClose={() => setSlash(null)}
+          onClose={closeSlash}
           onIdsChange={handleSlashIds}
         />
       </div>

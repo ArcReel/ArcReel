@@ -576,7 +576,7 @@ describe("ReferenceVideoCanvas", () => {
       const preview = vi.spyOn(API, "previewReferenceUnitPrompt").mockResolvedValue({ text: "最终提示词", is_text_form: true, unavailable: null, references: [], warnings: [] });
       render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} />);
       fireEvent.change(await screen.findByRole("combobox"), { target: { value: "推门而入。" } });
-      fireEvent.click(screen.getByRole("button", { name: "保存并预览" }));
+      fireEvent.click(screen.getByRole("button", { name: "保存并查看最终提示词" }));
       expect(await screen.findByText("最终提示词")).toBeInTheDocument();
       expect(patch.mock.invocationCallOrder[0]).toBeLessThan(preview.mock.invocationCallOrder[0]);
       expect(patch).toHaveBeenCalledWith("proj", 1, "E1U1", { prompt: "推门而入。" });
@@ -588,7 +588,7 @@ describe("ReferenceVideoCanvas", () => {
       const preview = vi.spyOn(API, "previewReferenceUnitPrompt");
       render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} />);
       fireEvent.change(await screen.findByRole("combobox"), { target: { value: "推门而入。" } });
-      fireEvent.click(screen.getByRole("button", { name: "保存并预览" }));
+      fireEvent.click(screen.getByRole("button", { name: "保存并查看最终提示词" }));
       expect(await screen.findByText(/正文写入失败/)).toBeInTheDocument();
       expect(preview).not.toHaveBeenCalled();
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

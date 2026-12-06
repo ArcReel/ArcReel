@@ -81,13 +81,13 @@ export function EpisodeHead({
     : "";
 
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-      <Badge variant="secondary" translate="no">
+    <div className="flex min-w-0 flex-1 items-center gap-2 @min-[960px]/canvas:gap-2.5">
+      <Badge variant="secondary" translate="no" className="shrink-0">
         {t("episode_header_episode_chip", {
           number: position === null ? "—" : String(position).padStart(2, "0"),
         })}
       </Badge>
-      <div className="min-w-0 max-w-[24em] shrink">
+      <div className="min-w-20 max-w-56 shrink @min-[1040px]/canvas:max-w-[24em]">
         <EditableEpisodeTitle
           title={meta?.title ?? ""}
           placeholder={episodeDisplayName(ledger, episode, t)}
@@ -95,7 +95,7 @@ export function EpisodeHead({
           onSave={onSaveTitle}
         />
       </div>
-      <p className="num flex min-w-0 shrink-[2] items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
+      <p className="num flex min-w-0 shrink items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
         <span className="min-w-0 truncate">{facts.join(" · ")}</span>
         {costSummary ? (
           <>

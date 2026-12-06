@@ -68,9 +68,11 @@ def register_asset_prompt_preview_routes(
                 derivative_key=derivative_key,
                 description=req.description,
             )
+        gaps = result.unavailable_params.get("gaps")
         return {
             "text": result.text,
             "unavailable_code": result.unavailable,
+            **({"gaps": gaps} if isinstance(gaps, list) else {}),
             "unavailable": (
                 (
                     translate("asset_prompt_preview_missing")

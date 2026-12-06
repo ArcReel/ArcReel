@@ -16,7 +16,7 @@ it("shows the live phase and elapsed time for this episode", () => {
     render(<PromptAuthoringButton projectName="proj" episode={1} scope="pending" />);
     const update = (event: TaskProgress) => act(() => useTasksStore.getState().receiveProgress(event));
     const task_id = task.task_id;
-    expect(screen.getByRole("button", { name: "编写提示词" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "补齐本集提示词" })).toBeDisabled();
     expect(screen.getByLabelText(/已运行.*8/)).toBeInTheDocument();
     update({ task_id, seq: 1, phase: "waiting", model: "Demo" });
     expect(screen.getByText("正在等待 Demo 响应…")).toBeInTheDocument();
@@ -36,4 +36,16 @@ it("shows the live phase and elapsed time for this episode", () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("distinguishes episode, shot, and reference-unit button labels by scope", () => {
+  seedTasks([]);
+  const { rerender } = render(<PromptAuthoringButton projectName="proj" episode={1} scope="pending" />);
+  expect(screen.getByRole("button", { name: "补齐本集提示词" })).toBeInTheDocument();
+
+  rerender(<PromptAuthoringButton projectName="proj" episode={1} scope="current" currentEntryId="E1S01" />);
+  expect(screen.getByRole("button", { name: "编写本分镜提示词" })).toBeInTheDocument();
+
+  rerender(<PromptAuthoringButton projectName="proj" episode={1} scope="current" currentEntryId="E1U01" unitMode />);
+  expect(screen.getByRole("button", { name: "编写本视频片段提示词" })).toBeInTheDocument();
 });

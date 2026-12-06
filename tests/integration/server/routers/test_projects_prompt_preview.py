@@ -117,9 +117,14 @@ class TestPromptPreviewEndpoint:
                 headers={"Accept-Language": "zh"},
             )
 
-        detail = response.json()["storyboard_image"]["unavailable"]
-        assert "原图读不到：product: 保温杯" in detail
+        payload = response.json()["storyboard_image"]
+        detail = payload["unavailable"]
+        assert "原图读不到：商品「保温杯」" in detail
         assert "未登记的资产名：Bob" in detail
+        assert payload["gaps"] == [
+            {"code": "asset_original_missing", "asset_type": "product", "name": "保温杯"},
+            {"code": "reference_asset_unregistered", "asset_type": "character", "name": "Bob"},
+        ]
 
     def test_unknown_item_is_404(self, tmp_path, monkeypatch):
         async def _preview(project_name: str, script_file: str, item_id: str) -> ItemPromptPreview:

@@ -118,4 +118,28 @@ describe("ShotList 稳定 ID 展示与搜索", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
     expect(screen.getByRole("button", { name: "调整「分镜 1」的顺序" })).toBeEnabled();
   });
+
+  it("展开与收起态都在章节切分点分镜处显示边界标记", () => {
+    const segments = [
+      makeNarrationSegment({ segment_id: "E1S01", segment_break: false }),
+      makeNarrationSegment({ segment_id: "E1S02", segment_break: true }),
+    ];
+    const { rerender } = renderList(segments);
+    const items = screen.getAllByRole("listitem");
+    expect(within(items[0]).queryByText("章节切分点")).not.toBeInTheDocument();
+    expect(within(items[1]).getByText("章节切分点")).toBeInTheDocument();
+
+    rerender(
+      <ShotList
+        segments={segments}
+        selectedIndex={0}
+        onSelect={vi.fn()}
+        contentMode="narration"
+        projectName="demo"
+        collapsed
+        onToggleCollapse={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "分镜 2 · 章节切分点" })).toBeInTheDocument();
+  });
 });

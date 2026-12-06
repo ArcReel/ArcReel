@@ -336,7 +336,7 @@ describe("ReferenceVideoCard final prompt preview", () => {
     render(<ControlledCard unit={mkUnit({ text: "已保存正文" })} />);
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "未保存草稿" } });
     expect(preview).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "查看提示词" }));
+    await user.click(screen.getByRole("button", { name: "查看最终提示词" }));
     const dialog = await screen.findByRole("dialog", { name: "参考生视频提示词" });
     expect(await within(dialog).findByText(/草稿正文/)).toBeInTheDocument();
     expect(within(dialog).getByRole("img", { name: "酒馆" })).toHaveAttribute(
@@ -358,13 +358,13 @@ describe("ReferenceVideoCard final prompt preview", () => {
       warnings: [],
     });
     render(<ControlledCard unit={mkUnit({ text: "已保存正文" })} />);
-    await user.click(screen.getByRole("button", { name: "查看提示词" }));
+    await user.click(screen.getByRole("button", { name: "查看最终提示词" }));
     const dialog = await screen.findByRole("dialog", { name: "参考生视频提示词" });
     expect(await within(dialog).findByText("首次渲染的文本")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "复制最终提示词" }));
     expect(await within(dialog).findByRole("button", { name: /已复制/ })).toBeInTheDocument();
     preview.mockResolvedValueOnce({ text: "重新渲染的文本", unavailable: null, is_text_form: true, references: [], warnings: [] });
-    await user.click(within(dialog).getByRole("button", { name: "重新渲染" }));
+    await user.click(within(dialog).getByRole("button", { name: "刷新预览" }));
     expect(await within(dialog).findByText("重新渲染的文本")).toBeInTheDocument();
     expect(within(dialog).getByText("本次请求不携带参考图")).toBeInTheDocument();
   });
@@ -395,7 +395,7 @@ describe("ReferenceVideoCard final prompt preview", () => {
 
     try {
       render(<ControlledCard unit={mkUnit({ text: "@[酒馆]" })} />);
-      await user.click(screen.getByRole("button", { name: "查看提示词" }));
+      await user.click(screen.getByRole("button", { name: "查看最终提示词" }));
       const previewDialog = await screen.findByRole("dialog", { name: "参考生视频提示词" });
 
       await user.click(await within(previewDialog).findByRole("button", { name: "查看「酒馆」的大图" }));

@@ -203,7 +203,7 @@ describe("StudioCanvasRouter edit view mounts", () => {
     renderEditView(makeScript(null));
 
     expect(await screen.findByRole("button", { name: "新建剪辑时间线" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "交给 Agent 剪辑" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "让 Agent 协助剪辑" })).toBeDisabled();
   });
 
   it("blocks render on a blocking issue and links to the issue list", async () => {

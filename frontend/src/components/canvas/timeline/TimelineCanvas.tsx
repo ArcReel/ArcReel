@@ -189,7 +189,7 @@ export function TimelineCanvas(props: TimelineCanvasProps) {
           {editorContentMode === "ad" && !demoReadOnly && (
             <AdScriptButton projectName={projectName} episode={episode} regenerate />
           )}
-          <PromptAuthoringButton projectName={projectName} episode={episode} scope="pending" />
+          <PromptAuthoringButton projectName={projectName} episode={episode} scope="pending" collapseNarrow />
           <BatchFillButton
             kind="storyboards"
             count={storyboardGap}
