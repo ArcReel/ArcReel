@@ -100,9 +100,32 @@ function recordTitle(t: TFunction<"dashboard">, record: TrashRecord, episodes: E
   return objectTitle(t, record.object, episodes) ?? record.files[0] ?? record.id;
 }
 
-function restoredMessage(t: TFunction<"dashboard">, record: TrashRecord, result: RestoreResult): string {
-  const { currentScripts, currentProjectData } = useProjectsStore.getState();
-  const episodes = currentProjectData?.episodes ?? [];
+function useEpisodeLedger(projectName: string, revision: number): EpisodeLedger {
+  const loaded = useProjectsStore((s) => (s.currentProjectName === projectName ? s.currentProjectData?.episodes : undefined));
+  const [fetched, setFetched] = useState<{ projectName: string; episodes: EpisodeLedger } | null>(null);
+  const needsFetch = loaded === undefined;
+  useEffect(() => {
+    if (!needsFetch) return;
+    const controller = new AbortController();
+    API.getWorkspace(projectName, { signal: controller.signal, includeEpisodes: false })
+      .then((response) => {
+        if (!controller.signal.aborted) setFetched({ projectName, episodes: response.project.episodes });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [needsFetch, projectName, revision]);
+  return loaded ?? (fetched?.projectName === projectName ? fetched.episodes : NO_EPISODES);
+}
+
+function restoredMessage(
+  t: TFunction<"dashboard">,
+  projectName: string,
+  episodes: EpisodeLedger,
+  record: TrashRecord,
+  result: RestoreResult,
+): string {
+  const state = useProjectsStore.getState();
+  const currentScripts = state.currentProjectName === projectName ? state.currentScripts : {};
   const name = recordTitle(t, record, episodes);
   if (result.degraded) {
     return result.download_only.length > 0
@@ -154,7 +177,7 @@ interface PurgeRequest {
 export function TrashSection({ projectName, refreshKey }: { projectName: string; refreshKey: number }) {
   const { t } = useTranslation("dashboard");
   const trashRevision = useAppStore((s) => s.trashRevision);
-  const episodes = useProjectsStore((s) => s.currentProjectData?.episodes) ?? NO_EPISODES;
+  const episodes = useEpisodeLedger(projectName, trashRevision + refreshKey);
   const [state, setState] = useState<ListingState>({ status: "loading" });
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [purge, setPurge] = useState<PurgeRequest | null>(null);
@@ -197,12 +220,14 @@ export function TrashSection({ projectName, refreshKey }: { projectName: string;
     try {
       const result = await API.restoreTrashRecord(projectName, record.id);
       if (result.download_only.length === 0) dropRecords((item) => item.id !== record.id);
-      if (record.object.kind === "script_entry" && !result.degraded) {
+      const { currentProjectName, hasLoadedAnyProject } = useProjectsStore.getState();
+      const workspaceLoaded = currentProjectName === projectName || (currentProjectName === null && !hasLoadedAnyProject);
+      if (record.object.kind === "script_entry" && !result.degraded && workspaceLoaded) {
         const episode = result.object.episode ?? record.object.episode;
         const scope = typeof episode === "number" ? { episodes: [episode] } : undefined;
         if (await refreshAfterWrite(projectName, t, { scope }) !== "success") return;
       }
-      useAppStore.getState().pushToast(restoredMessage(t, record, result), result.degraded ? "warning" : "success");
+      useAppStore.getState().pushToast(restoredMessage(t, projectName, episodes, record, result), result.degraded ? "warning" : "success");
     } catch (error) {
       useAppStore.getState().pushToast(t("trash_action_failed", { message: errMsg(error) }), "error");
     } finally {

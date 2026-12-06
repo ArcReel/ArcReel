@@ -80,7 +80,7 @@ describe("EndpointTestSection", () => {
 
     const modelInputs = screen.getAllByLabelText("模型");
     await userEvent.type(modelInputs[1], "video-1");
-    const start = screen.getByRole("button", { name: "开始测试" });
+    const start = screen.getByRole("button", { name: "开始试生成" });
     expect(start).toBeDisabled();
 
     const file = new File(["image"], "start.png", { type: "image/png" });
@@ -113,7 +113,7 @@ describe("EndpointTestSection", () => {
         providers={[]}
       />,
     );
-    await userEvent.click(screen.getByRole("button", { name: "开始测试" }));
+    await userEvent.click(screen.getByRole("button", { name: "开始试生成" }));
 
     await waitFor(() => expect(createTrialRun).toHaveBeenLastCalledWith(
       expect.objectContaining({ parameters: { model: "video-1", prompt: "" } }),
@@ -165,9 +165,9 @@ describe("EndpointTestSection", () => {
     );
 
     await userEvent.type(screen.getAllByLabelText("模型")[1], "video-1");
-    await userEvent.click(screen.getByRole("button", { name: "开始测试" }));
+    await userEvent.click(screen.getByRole("button", { name: "开始试生成" }));
 
-    expect(await screen.findByLabelText("测试连接产物")).toHaveAttribute(
+    expect(await screen.findByLabelText("试生成产物")).toHaveAttribute(
       "src",
       "blob:trial-artifact",
     );
@@ -196,9 +196,9 @@ describe("EndpointTestSection", () => {
     );
 
     await userEvent.type(screen.getAllByLabelText("模型")[1], "gpt-image-2");
-    await userEvent.click(screen.getByRole("button", { name: "开始测试" }));
+    await userEvent.click(screen.getByRole("button", { name: "开始试生成" }));
 
-    expect(await screen.findByRole("img", { name: "测试连接产物" })).toHaveAttribute(
+    expect(await screen.findByRole("img", { name: "试生成产物" })).toHaveAttribute(
       "src",
       "blob:trial-artifact",
     );

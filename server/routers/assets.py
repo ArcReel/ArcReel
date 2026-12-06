@@ -79,6 +79,7 @@ from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from server.i18n import Translator
 from server.routers._asset_router_factory import localize_project_asset_name_conflict
+from server.services.project.project_titles import project_titles
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +112,7 @@ def _serialize(asset, derivatives: Sequence[AssetDerivative] = ()) -> dict:
         "image_path": asset.image_path,
         "audio_path": asset.audio_path,
         "source_project": asset.source_project,
+        "source_project_title": None,
         "updated_at": asset.updated_at.isoformat() if asset.updated_at else None,
         "derivatives": [
             {"name": d.name, "description": d.description, "image_path": d.image_path} for d in derivatives
@@ -118,9 +120,19 @@ def _serialize(asset, derivatives: Sequence[AssetDerivative] = ()) -> dict:
     }
 
 
+def _with_source_title(payload: dict, titles: dict[str, str]) -> dict:
+    """附带来源项目标题；读不到（项目已删除或无标题）时为 ``None``。"""
+    source = payload["source_project"]
+    return {**payload, "source_project_title": titles.get(source) if source else None}
+
+
 async def _serialize_one(repo: AssetRepository, asset) -> dict:
     """读出一条资产的衍生并连同本体序列化。"""
-    return _serialize(asset, await repo.list_derivatives(asset.id))
+    payload = _serialize(asset, await repo.list_derivatives(asset.id))
+    if not asset.source_project:
+        return payload
+    titles = await asyncio.to_thread(project_titles, get_project_manager(), [asset.source_project])
+    return _with_source_title(payload, titles)
 
 
 async def _copy_into_global_pool(source: Path, asset_type: str, default_ext: str) -> str:
@@ -247,8 +259,9 @@ async def list_assets(
         by_asset = await repo.list_derivatives_by_asset_ids([a.id for a in items])
         matched = await repo.count_by_type(q=q)
     counts = {asset_type: matched.get(asset_type, 0) for asset_type in sorted(GLOBAL_LIBRARY_ASSET_TYPES)}
+    titles = await asyncio.to_thread(project_titles, get_project_manager(), (a.source_project for a in items))
     return {
-        "items": [_serialize(a, by_asset.get(a.id, ())) for a in items],
+        "items": [_with_source_title(_serialize(a, by_asset.get(a.id, ())), titles) for a in items],
         "total": matched.get(type, 0) if type else sum(counts.values()),
         "counts": counts,
     }

@@ -38,7 +38,7 @@ ComfyUI's export menu has two entries, and only one of them works here:
 
 Import steps:
 
-1. In Settings → Call Endpoints, import the API workflow JSON.
+1. In Settings → Call Endpoints (the **Advanced / Developer** group at the bottom of the settings sidebar), import the API workflow JSON.
 2. Give the endpoint a descriptive name and confirm whether its media type is image or video.
 3. Review the detected node bindings (see section 3).
 4. Confirm the positive prompt and output node. Both require a target, and two semantic bindings cannot occupy the same field.

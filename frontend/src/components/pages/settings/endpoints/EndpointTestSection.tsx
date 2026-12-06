@@ -404,7 +404,7 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
                       className="w-full rounded-lg border border-border bg-black object-contain"
                     />
                   ) : artifactUrl ? (
-                    // eslint-disable-next-line jsx-a11y/media-has-caption -- 测试连接产物没有可用的字幕源
+                    // eslint-disable-next-line jsx-a11y/media-has-caption -- 试生成产物没有可用的字幕源
                     <video
                       controls
                       preload="metadata"

@@ -18,7 +18,7 @@ export default {
   'workbench_agent_title': 'Agent',
   'workbench_agent_body': '右侧是 Agent 面板。在对话中把任务交给 Agent，它会执行任务并在这里汇报进度。面板可以用顶栏的「Agent」开关收起或展开。',
   'workbench_lorebook_title': '角色、场景与道具',
-  'workbench_lorebook_body': '角色、场景和道具在侧栏的「角色集」「场景库」「道具库」中统一管理。打开卡片可以修改设定、生成资产图。生成分镜图和视频时，资产图会作为参考图，用于保持画面一致。',
+  'workbench_lorebook_body': '在侧栏的「角色」「场景」「道具」中统一管理项目资产。打开卡片可以修改设定、生成资产图。生成分镜图和视频时，资产图会作为参考图，用于保持画面一致。',
   'workbench_timeline_title': '分镜',
   'workbench_timeline_body': '每一集有脚本规划、分镜、剪辑三个视图。在分镜视图中，每个分镜包含提示词、分镜图和视频：可以先生成分镜图确认构图，再生成视频。',
   'workbench_export_title': '导出项目',

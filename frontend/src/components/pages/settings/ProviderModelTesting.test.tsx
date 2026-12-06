@@ -178,7 +178,7 @@ describe("Unified model connection testing", () => {
     const singleDialog = await screen.findByRole("alertdialog");
     expect(within(singleDialog).getByText(/测试范围（共 1 个模型）/)).toBeInTheDocument();
     expect(within(singleDialog).getByText("图片：1 个")).toBeInTheDocument();
-    expect(within(singleDialog).getByText(/调用费用/)).toBeInTheDocument();
+    expect(within(singleDialog).getByText(/可能计费或占用算力/)).toBeInTheDocument();
     expect(createTrial).not.toHaveBeenCalled();
     expect(testModel).not.toHaveBeenCalled();
 
@@ -361,7 +361,7 @@ describe("Unified model connection testing", () => {
       discoverable: false,
     });
     vi.spyOn(API, "createTrialRun").mockRejectedValue(
-      new ApiRequestError("当前已有正在运行的测试连接", undefined, 409),
+      new ApiRequestError("当前已有正在运行的模型测试", undefined, 409),
     );
     vi.spyOn(API, "testProviderModel").mockResolvedValue(
       probeResult({
@@ -378,7 +378,7 @@ describe("Unified model connection testing", () => {
     await user.click(within(busyRow).getByRole("button", { name: "测试" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
 
-    await waitFor(() => expect(within(busyRow).getByText("测试连接占用中")).toBeInTheDocument());
+    await waitFor(() => expect(within(busyRow).getByText("已有测试在运行")).toBeInTheDocument());
 
     const unsupRow = screen.getByText("No Backend Audio").closest("li")!;
     await user.click(within(unsupRow).getByRole("button", { name: "测试" }));
@@ -405,16 +405,16 @@ describe("Unified model connection testing", () => {
     await user.click(await screen.findByRole("button", { name: /Saved Chat/ }));
 
     const sheet = await screen.findByRole("dialog");
-    expect(await within(sheet).findByRole("button", { name: "测试连接" })).toBeInTheDocument();
+    expect(await within(sheet).findByRole("button", { name: "发送测试消息" })).toBeInTheDocument();
     expect(within(sheet).queryByText(/未保存修改/)).not.toBeInTheDocument();
 
     const modelIdInput = within(sheet).getByRole("textbox", { name: "模型 ID" });
     fireEvent.change(modelIdInput, { target: { value: "unsaved-draft-chat" } });
 
-    expect(within(sheet).getByRole("button", { name: "测试已保存配置" })).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "用已保存配置发送测试消息" })).toBeInTheDocument();
     expect(within(sheet).getByText("当前存在未保存修改，本次测试针对已保存配置执行。")).toBeInTheDocument();
 
-    await user.click(within(sheet).getByRole("button", { name: "测试已保存配置" }));
+    await user.click(within(sheet).getByRole("button", { name: "用已保存配置发送测试消息" }));
     await waitFor(() => expect(testModel).toHaveBeenCalledWith("acme", "saved-chat", expect.anything()));
     expect(within(sheet).getByText("连通正常")).toBeInTheDocument();
     expect(within(sheet).getByText(/思考模型/)).toBeInTheDocument();

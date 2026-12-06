@@ -5,16 +5,16 @@ import type { FileViewEntry } from "@/types";
 import { canDeleteFile, ownerTarget, previewKind } from "./file-view-model";
 
 describe("ownerTarget", () => {
-  it("routes assets to their gallery and focuses the card", () => {
+  it("routes assets to their gallery under the project and focuses the card", () => {
     expect(ownerTarget({ kind: "asset", asset_type: "character", id: "阿青" }, "demo")).toMatchObject({
-      href: "/characters",
+      href: "~/app/projects/demo/characters",
       focus: { type: "character", id: "阿青" },
     });
   });
 
-  it("routes storyboard media to the episode and focuses the item", () => {
-    expect(ownerTarget({ kind: "segment", id: "E2S01", episode: 2 }, "demo")).toEqual({
-      href: "/episodes/2",
+  it("routes storyboard media to the episode under the project and focuses the item", () => {
+    expect(ownerTarget({ kind: "segment", id: "E2S01", episode: 2 }, "my demo")).toEqual({
+      href: "~/app/projects/my%20demo/episodes/2",
       labelKey: "file_view_open_segment",
       focus: { type: "segment", id: "E2S01", route: "/episodes/2" },
     });
@@ -22,9 +22,9 @@ describe("ownerTarget", () => {
 
   it("opens the edit timeline, the episodes view, memory and project settings", () => {
     expect(ownerTarget({ kind: "timeline", id: "tl-0123abcd", episode: 1 }, "demo")?.href).toBe(
-      "/episodes/1?view=edit&tl=tl-0123abcd",
+      "~/app/projects/demo/episodes/1?view=edit&tl=tl-0123abcd",
     );
-    expect(ownerTarget({ kind: "source" }, "demo")?.href).toBe("/episodes");
+    expect(ownerTarget({ kind: "source" }, "demo")?.href).toBe("~/app/projects/demo/episodes");
     expect(ownerTarget({ kind: "memory", id: "MEMORY.md" }, "my demo")?.href).toBe(
       "~/app/projects/my%20demo/settings?tab=memory&file=MEMORY.md",
     );

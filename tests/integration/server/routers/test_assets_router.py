@@ -299,6 +299,27 @@ class TestFromProject:
         assert ip.startswith("global_assets/character/")
         assert (pm.data_root / ip).read_bytes() == b"img"
 
+    def test_list_and_get_show_source_project_title_until_the_project_is_gone(self, assets_env):
+        client = assets_env["client"]
+        pm = assets_env["pm"]
+        pm.create_project("demo")
+        pm.create_project_metadata("demo", "雨夜茶馆")
+        pm.add_project_character("demo", "王", "d", "")
+        r = client.post(
+            "/api/v1/assets/from-project",
+            json={"project_name": "demo", "resource_type": "character", "resource_id": "王"},
+        )
+        assert r.status_code == 200, r.text
+        asset_id = r.json()["asset"]["id"]
+
+        listed = client.get("/api/v1/assets?type=character").json()["items"][0]
+        assert (listed["source_project"], listed["source_project_title"]) == ("demo", "雨夜茶馆")
+        assert client.get(f"/api/v1/assets/{asset_id}").json()["asset"]["source_project_title"] == "雨夜茶馆"
+
+        (pm.projects_dir / "demo" / "project.json").unlink()
+        listed = client.get("/api/v1/assets?type=character").json()["items"][0]
+        assert (listed["source_project"], listed["source_project_title"]) == ("demo", None)
+
     def test_from_project_conflict_409_and_overwrite(self, assets_env):
         client = assets_env["client"]
         pm = assets_env["pm"]

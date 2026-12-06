@@ -382,7 +382,7 @@ Open the menu on an asset card and choose **Delete**. Before you confirm, the di
 - If the asset is referenced, the dialog says which episodes reference it and how many times. Deleting doesn't rewrite those references, so shots that reference the asset will be blocked at generation. To keep the references, choose **Merge instead…** to [merge it into another asset of the same type](#merge-assets). Products can't be merged, so they don't have this button.
 - If nothing references the asset, the dialog only says the asset moves to the project trash.
 
-The asset moves to the project trash together with its sheet, version history, and derivatives, and is kept for 30 days. During that time you can restore it from the project trash in the **Files** view; see [File View and Project Trash](./files-and-trash.md#assets).
+The asset moves to the project trash together with its sheet, version history, and derivatives, and is kept for 30 days. During that time you can restore it from the project trash under **Project Settings → Project files**; see [File View and Project Trash](./files-and-trash.md#assets).
 
 ### Stage 4: Small Sample {#stage-sample-clips}
 

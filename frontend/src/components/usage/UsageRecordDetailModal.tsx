@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 
+import { CopyButton } from "@/components/shared/CopyButton";
 import { EpisodeItemRefView } from "@/components/shared/episode-item/EpisodeItemRef";
 import {
   buildProjectThumbnailPreview,
@@ -19,7 +20,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, Dia
 import type { UsageRecordDetail } from "@/types";
 import { formatCurrencyAmount } from "@/utils/cost-format";
 import { formatShortDateTime } from "@/utils/date-format";
-import { itemIdsInEpisodeText } from "@/utils/episode-display";
+import { itemIdWithinEpisode, itemIdsInEpisodeText } from "@/utils/episode-display";
 import {
   COMFYUI_EXPECTED_SUFFIXES,
   MEDIA_META,
@@ -362,6 +363,15 @@ export function UsageRecordDetailModal({
                 <span className={STATUS_TEXT_CLASSES[detail.status]}>
                   {t(`dashboard:${STATUS_LABEL_KEYS[detail.status]}`)}
                 </span>
+                {detail.segment_id && !detail.segment_ref && itemIdWithinEpisode(detail.segment_id) !== detail.segment_id ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex min-w-0 items-center gap-1">
+                      {t("dashboard:usage_target_unresolved", { id: detail.segment_id })}
+                      <CopyButton text={detail.segment_id} label={t("dashboard:usage_target_copy_id")} />
+                    </span>
+                  </>
+                ) : null}
               </span>
             </DialogDescription>
           ) : (

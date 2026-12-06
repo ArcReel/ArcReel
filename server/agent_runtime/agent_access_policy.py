@@ -820,7 +820,7 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
         matches=AgentAccessPolicy._is_protected_trash,
         deny_message=(
             "访问被拒绝：.arcreel/trash/ 是项目回收站，不可直接写入或删除。"
-            "回收站的清空与彻底删除只能由用户在文件视图里操作。"
+            "回收站的清空与彻底删除只能由用户在「项目设置 → 项目文件」里操作。"
         ),
         sandbox_subpaths=(f"{ARCREEL_DIRNAME}/{TRASH_DIRNAME}",),
     ),

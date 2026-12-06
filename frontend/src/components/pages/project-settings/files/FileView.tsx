@@ -21,7 +21,7 @@ import { cn } from "cn";
 
 import { FilePreview } from "./FilePreview";
 import { TrashSection } from "./TrashSection";
-import { canDeleteFile, ownerTarget } from "./file-view-model";
+import { canDeleteFile, crossRouteFocus, ownerTarget } from "./file-view-model";
 
 type DirectoryState =
   | { status: "loading" }
@@ -121,7 +121,7 @@ export function FileView({ projectName }: { projectName: string }) {
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex shrink-0 flex-col gap-2 border-b border-border px-6 py-3">
         <div className="min-w-0">
-          <h1 className="text-base font-semibold">{t("file_view_title")}</h1>
+          <h2 className="text-base font-semibold">{t("file_view_title")}</h2>
           <p className="text-sm text-muted-foreground">{t("file_view_description")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -407,9 +407,9 @@ function FileDetail({
   const header = (
     <div className="flex flex-wrap items-start gap-3">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <h2 className="min-w-0 text-base font-semibold">
+        <h3 className="min-w-0 text-base font-semibold">
           <TruncatedText text={entry.name} />
-        </h2>
+        </h3>
         <p className="min-w-0 text-xs text-muted-foreground">
           <TruncatedText text={entry.path} />
         </p>
@@ -426,7 +426,7 @@ function FileDetail({
             href={target.href}
             className={buttonVariants({ variant: "outline", size: "sm" })}
             onClick={() => {
-              if (target.focus) useAppStore.getState().triggerScrollTo(target.focus);
+              if (target.focus) useAppStore.getState().triggerScrollTo(crossRouteFocus(target.focus, projectName));
             }}
           >
             {t(target.labelKey)}

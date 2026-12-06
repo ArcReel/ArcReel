@@ -217,7 +217,7 @@ describe("TextReasoningEffortControl", () => {
 
     fireEvent.click(screen.getByTestId("text-model-test-btn-complex"));
     expect(await screen.findByText(/可能产生少量费用/)).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "测试文本模型连接" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("region", { name: "发送测试消息？" })).toHaveAttribute("tabindex", "0");
     expect(testSpy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId("text-model-test-confirm-complex"));

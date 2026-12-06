@@ -29,6 +29,7 @@ import type {
   ProjectChangeBatchPayload,
   ProjectChangeFocus,
   ProjectChangePane,
+  WorkspaceFocusTarget,
   WorkspaceNotificationTarget,
 } from "@/types";
 import {
@@ -273,6 +274,11 @@ function emptyHiddenSync(): PendingHiddenSync {
   };
 }
 
+function keepsPendingFocus(target: WorkspaceFocusTarget, projectName: string | null | undefined): boolean {
+  if (target.project === undefined || Date.now() >= target.expires_at) return false;
+  return !projectName || target.project === projectName;
+}
+
 export function useProjectEventsSSE(projectName?: string | null): void {
   const { t } = useTranslation("dashboard");
   const tRef = useRef(t);
@@ -372,12 +378,14 @@ export function useProjectEventsSSE(projectName?: string | null): void {
     lastFingerprintRef.current = null;
     queuedFocusRef.current = null;
     hiddenSyncRef.current = emptyHiddenSync();
-    clearScrollTarget();
+    const pending = useAppStore.getState().scrollTarget;
+    if (pending && !keepsPendingFocus(pending, projectName)) clearScrollTarget(pending.request_id);
     clearWorkspaceNotifications();
     return () => {
       queuedFocusRef.current = null;
       hiddenSyncRef.current = emptyHiddenSync();
-      clearScrollTarget();
+      const target = useAppStore.getState().scrollTarget;
+      if (target?.project === undefined) clearScrollTarget();
       clearWorkspaceNotifications();
     };
   }, [clearScrollTarget, clearWorkspaceNotifications, projectName]);

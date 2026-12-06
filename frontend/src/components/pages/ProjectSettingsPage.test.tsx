@@ -1219,29 +1219,123 @@ describe("ProjectSettingsPage – 配音", () => {
   });
 });
 
-describe("ProjectSettingsPage – Agent 配置", () => {
-  it("shows customized Agent Profile files and resets only after destructive confirmation", async () => {
+describe("ProjectSettingsPage – 项目文件", () => {
+  const fileEntry = {
+    name: "episode_2.json",
+    path: "episode_2.json",
+    type: "file" as const,
+    size: 12,
+    modified_at: "2026-12-01T08:00:00+00:00",
+    role: "referenced" as const,
+    owner: { kind: "episode" as const, episode: 2 },
+  };
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    vi.spyOn(API, "getFileView").mockResolvedValue({ path: "", entries: [fileEntry] });
+  });
+
+  it("独立加载，不读取设置表单数据，也不显示保存栏；设置读取失败时同样能浏览", async () => {
+    const config = vi.spyOn(API, "getSystemConfig").mockRejectedValue(new Error("配置服务不可用"));
+    mockProject({});
+    renderAt("/app/projects/demo/settings?tab=files");
+
+    const tree = await screen.findByRole("navigation", { name: "项目文件" });
+    expect(await within(tree).findByRole("button", { name: /episode_2\.json/ })).toBeInTheDocument();
+    expect(within(sidebar()).getByRole("link", { name: "项目文件" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
+    expect(config).not.toHaveBeenCalled();
+  });
+
+  it("表单有未保存修改时切到项目文件会拦截，放弃修改后进入", async () => {
+    const updateSpy = mockProject({});
+    const { location } = renderAt("/app/projects/demo/settings");
+
+    fireEvent.click(await screen.findByRole("radio", { name: /横屏 16:9/ }));
+    fireEvent.click(within(sidebar()).getByRole("link", { name: "项目文件" }));
+
+    const dialog = await screen.findByRole("alertdialog", { name: "有未保存的修改" });
+    expect(location.history.at(-1)).toBe("/app/projects/demo/settings");
+    fireEvent.click(within(dialog).getByRole("button", { name: "放弃修改" }));
+
+    await waitFor(() => expect(location.history.at(-1)).toBe("/app/projects/demo/settings?tab=files"));
+    expect(await screen.findByRole("navigation", { name: "项目文件" })).toBeInTheDocument();
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
+
+  it("文件对象链接带项目前缀跳回工作台；返回按钮回到进入设置前的单集视图", async () => {
+    mockProject({});
+    sessionStorage.setItem("arcreel:workspaceReturnTo", "/app/projects/demo/episodes/3?view=edit");
+    const { location } = renderAt("/app/projects/demo/settings?tab=files");
+
+    fireEvent.click(await screen.findByRole("button", { name: /episode_2\.json/ }));
+    expect(await screen.findByRole("link", { name: "打开这一集" })).toHaveAttribute("href", "/app/projects/demo/episodes/2");
+
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await waitFor(() => expect(location.history.at(-1)).toBe("/app/projects/demo/episodes/3?view=edit"));
+  });
+
+  it("返回目标属于其他项目时回到本项目概览", async () => {
+    mockProject({});
+    sessionStorage.setItem("arcreel:workspaceReturnTo", "/app/projects/other/episodes/3");
+    const { location } = renderAt("/app/projects/demo/settings?tab=files");
+
+    fireEvent.click(await screen.findByRole("button", { name: "返回" }));
+    await waitFor(() => expect(location.history.at(-1)).toBe("/app/projects/demo"));
+  });
+});
+
+describe("ProjectSettingsPage – Agent 配置状态行", () => {
+  const statusRow = () => screen.getByRole("region", { name: "Agent 配置" });
+
+  it("uses a compact built-in row on the memory page, also reached from the old agent tab link", async () => {
+    mockProject({});
+    renderAt("/app/projects/demo/settings?tab=agent");
+
+    expect(await within(await screen.findByRole("region", { name: "Agent 配置" })).findByText("使用内置配置")).toBeInTheDocument();
+    expect(within(sidebar()).getByRole("link", { name: "项目记忆" })).toHaveAttribute("aria-current", "page");
+    expect(within(statusRow()).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(sidebar()).queryByRole("link", { name: "Agent 配置" })).not.toBeInTheDocument();
+  });
+
+  it("shows the load error in the row and retries", async () => {
+    mockProject({});
+    const status = vi
+      .spyOn(API, "getAgentProfileStatus")
+      .mockRejectedValueOnce(new Error("磁盘不可读"))
+      .mockResolvedValue({ customized: false, customized_files: [] });
+    renderAt("/app/projects/demo/settings?tab=memory");
+
+    expect(await screen.findByText(/无法读取 Agent 配置状态：磁盘不可读/)).toBeInTheDocument();
+    fireEvent.click(within(statusRow()).getByRole("button", { name: "重试" }));
+
+    expect(await within(statusRow()).findByText("使用内置配置")).toBeInTheDocument();
+    expect(status).toHaveBeenCalledTimes(2);
+  });
+
+  it("expands customized files and restores the built-in profile only after confirmation", async () => {
     mockProject({});
     vi.spyOn(API, "getAgentProfileStatus").mockResolvedValue({
       customized: true,
       customized_files: ["CLAUDE.md", ".claude/agents/legacy.md"],
     });
     const resetSpy = vi.spyOn(API, "resetAgentProfile").mockResolvedValue({ customized: false, customized_files: [] });
-    renderAt("/app/projects/demo/settings?tab=agent");
+    renderAt("/app/projects/demo/settings?tab=memory");
 
-    expect(await screen.findByText("CLAUDE.md")).toBeInTheDocument();
-    expect(screen.getByText(".claude/agents/legacy.md")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "重置为内置配置" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "重置 Agent 配置？" });
+    expect(await within(await screen.findByRole("region", { name: "Agent 配置" })).findByText("已定制 2 个文件")).toBeInTheDocument();
+    expect(within(statusRow()).getByText(".claude/agents/legacy.md")).toBeInTheDocument();
+    fireEvent.click(within(statusRow()).getByRole("button", { name: "恢复内置配置" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "恢复内置 Agent 配置？" });
     expect(resetSpy).not.toHaveBeenCalled();
     expect(within(dialog).getByText(/重新连接/)).toBeInTheDocument();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "确认重置" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "恢复内置配置" }));
     await waitFor(() => expect(resetSpy).toHaveBeenCalledWith("demo"));
-    expect(await screen.findByText("正在使用内置配置")).toBeInTheDocument();
+    expect(await within(statusRow()).findByText("使用内置配置")).toBeInTheDocument();
+    expect(within(statusRow()).queryByText("CLAUDE.md")).not.toBeInTheDocument();
   });
 
-  it("requires another confirmation when customized files change before reset", async () => {
+  it("keeps the dialog open with the new list when customized files change during confirmation", async () => {
     mockProject({});
     const initialStatus = { customized: true, customized_files: ["CLAUDE.md"] };
     const changedStatus = { customized: true, customized_files: [".claude/agents/new.md", "CLAUDE.md"] };
@@ -1250,14 +1344,14 @@ describe("ProjectSettingsPage – Agent 配置", () => {
       .mockResolvedValueOnce(initialStatus)
       .mockResolvedValue(changedStatus);
     const resetSpy = vi.spyOn(API, "resetAgentProfile");
-    renderAt("/app/projects/demo/settings?tab=agent");
+    renderAt("/app/projects/demo/settings?tab=memory");
 
-    expect(await screen.findByText("CLAUDE.md")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "重置为内置配置" }));
+    fireEvent.click(await screen.findByRole("button", { name: "恢复内置配置" }));
     const dialog = await screen.findByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "确认重置" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "恢复内置配置" }));
 
-    expect(await screen.findAllByText(".claude/agents/new.md")).toHaveLength(2);
+    expect(await within(dialog).findByText(/确认期间定制文件有变化/)).toBeInTheDocument();
+    expect(within(dialog).getByText(".claude/agents/new.md")).toBeInTheDocument();
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     expect(resetSpy).not.toHaveBeenCalled();
   });

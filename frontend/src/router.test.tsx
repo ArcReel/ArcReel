@@ -560,6 +560,28 @@ describe("AppRoutes", () => {
     expect(screen.queryByTestId("project-settings-page")).not.toBeInTheDocument();
   });
 
+  it("旧的项目文件地址改到项目设置的项目文件分页，演示项目回到工作台", async () => {
+    const real = memoryLocation({ path: "/app/projects/my%20demo/files", record: true });
+    const { unmount } = render(
+      <Router hook={real.hook}>
+        <AppRoutes />
+      </Router>,
+    );
+    expect(await screen.findByTestId("project-settings-page")).toBeInTheDocument();
+    expect(real.history.at(-1)).toBe("/app/projects/my%20demo/settings?tab=files");
+    expect(real.history).toHaveLength(1);
+    unmount();
+
+    const demo = memoryLocation({ path: `/app/projects/${DEMO_PROJECT_NAME}/files`, record: true });
+    render(
+      <Router hook={demo.hook}>
+        <AppRoutes />
+      </Router>,
+    );
+    await waitFor(() => expect(demo.history.at(-1)).toBe(`/app/projects/${DEMO_PROJECT_NAME}`));
+    expect(await screen.findByTestId("studio-canvas-router")).toBeInTheDocument();
+  });
+
   it("still renders project settings for a real project", async () => {
     renderAt("/app/projects/demo/settings");
     expect(await screen.findByTestId("project-settings-page")).toBeInTheDocument();

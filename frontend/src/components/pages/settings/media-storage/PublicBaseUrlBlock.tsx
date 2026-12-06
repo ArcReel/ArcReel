@@ -282,7 +282,15 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
             {!validation.valid && (
               <p className="text-xs text-destructive">{t("public_base_url_invalid_hint")}</p>
             )}
-            <p className="text-xs text-muted-foreground">{t("public_base_url_priority_note")}</p>
+            <Collapsible>
+              <CollapsibleTrigger render={<Button variant="ghost" size="xs" className="-ml-2 w-fit" />}>
+                <ChevronRight aria-hidden className="transition-transform group-aria-expanded/button:rotate-90" />
+                {t("media_storage_how_it_works")}
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <p className="text-xs text-muted-foreground">{t("public_base_url_priority_note")}</p>
+              </CollapsibleContent>
+            </Collapsible>
           </div>
 
           {saveError != null && <RequestErrorNotice error={saveError} />}
