@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -18,10 +19,12 @@ export function ResolutionPicker({
   options,
   value,
   onChange,
-  placeholder = "默认（不传）",
+  placeholder: customPlaceholder,
   disabled,
   "aria-label": ariaLabel,
 }: ResolutionPickerProps) {
+  const { t } = useTranslation("templates");
+  const placeholder = customPlaceholder ?? t("resolution_default_placeholder");
   const listId = useId();
   if (options.length === 0) return null;
 

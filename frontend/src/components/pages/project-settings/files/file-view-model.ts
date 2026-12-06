@@ -1,4 +1,4 @@
-import { episodeEditViewPath, projectSettingsPath } from "@/app-routes";
+import { EPISODE_VIEW_PARAM, episodeEditViewPath, projectSettingsPath, projectWorkspacePath } from "@/app-routes";
 import { episodesViewPath } from "@/components/canvas/episodes/episodes-view-model";
 import type { FileViewEntry, FileViewOwner, WorkspaceFocusTargetInput } from "@/types";
 import { assetNotificationTarget } from "@/utils/task-target";
@@ -47,7 +47,26 @@ export interface OwnerTarget {
   focus?: WorkspaceFocusTargetInput;
 }
 
+const CROSS_ROUTE_FOCUS_TIMEOUT_MS = 15_000;
+
+export function crossRouteFocus(
+  focus: WorkspaceFocusTargetInput,
+  projectName: string,
+  now = Date.now(),
+): WorkspaceFocusTargetInput {
+  return { ...focus, project: projectName, expires_at: now + CROSS_ROUTE_FOCUS_TIMEOUT_MS };
+}
+
 export function ownerTarget(owner: FileViewOwner | null | undefined, projectName: string): OwnerTarget | null {
+  const target = workspaceOwnerTarget(owner, projectName);
+  if (!target) return null;
+  return {
+    ...target,
+    href: target.href.startsWith("~") ? target.href : `~${projectWorkspacePath(projectName, target.href)}`,
+  };
+}
+
+function workspaceOwnerTarget(owner: FileViewOwner | null | undefined, projectName: string): OwnerTarget | null {
   if (!owner) return null;
   const episodePath = owner.episode === undefined ? null : `/episodes/${owner.episode}`;
   switch (owner.kind) {
@@ -60,8 +79,9 @@ export function ownerTarget(owner: FileViewOwner | null | undefined, projectName
     case "reference_unit":
     case "grid": {
       if (!episodePath || !owner.id) return null;
-      const focus = { type: owner.kind, id: owner.id, route: episodePath };
-      return { href: episodePath, labelKey: `file_view_open_${owner.kind}`, focus };
+      const href = owner.kind === "grid" ? `${episodePath}?${EPISODE_VIEW_PARAM}=grid` : episodePath;
+      const focus = { type: owner.kind, id: owner.id, route: href };
+      return { href, labelKey: `file_view_open_${owner.kind}`, focus };
     }
     case "episode":
       return episodePath ? { href: episodePath, labelKey: "file_view_open_episode" } : null;

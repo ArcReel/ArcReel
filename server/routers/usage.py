@@ -5,7 +5,7 @@ API 调用统计路由
 """
 
 import asyncio
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, cast
 from zoneinfo import ZoneInfo
@@ -33,6 +33,7 @@ from lib.infra.api_errors import NotFoundError, UnprocessableError
 from lib.project.project_manager import get_project_manager
 from server.i18n import Locale, Translator
 from server.services.project.episode_item_refs import with_episode_item_refs
+from server.services.project.project_titles import project_titles
 
 router = APIRouter()
 
@@ -184,28 +185,8 @@ def _with_segment_refs(items: list[dict[str, Any]], translate: Callable[..., str
     )
 
 
-def _project_titles(project_names: Iterable[str]) -> dict[str, str]:
-    """项目名 → 标题，只含读得到且标题非空的项目。
-
-    记录按项目名（目录名）落账，界面显示标题。已删除项目的记录挂在墓碑名上，读不到项目，
-    与读取失败、未设标题的项目一样不进映射，由界面回退显示项目名。
-    """
-    projects = get_project_manager()
-    titles: dict[str, str] = {}
-    for name in set(project_names):
-        if not name:
-            continue
-        try:
-            title = projects.load_project(name).get("title")
-        except (OSError, ValueError):
-            continue
-        if isinstance(title, str) and title.strip():
-            titles[name] = title.strip()
-    return titles
-
-
 def _present_records(items: list[dict[str, Any]], translate: Callable[..., str] = _) -> list[dict[str, Any]]:
-    titles = _project_titles(item["project_name"] for item in items)
+    titles = project_titles(get_project_manager(), (item["project_name"] for item in items))
     return [
         {**item, "project_title": titles.get(item["project_name"])} for item in _with_segment_refs(items, translate)
     ]
@@ -317,7 +298,9 @@ async def list_usage_sessions(
             limit=limit,
             cursor=decoded,
         )
-    titles = await asyncio.to_thread(_project_titles, (item["project_name"] for item in page["items"]))
+    titles = await asyncio.to_thread(
+        project_titles, get_project_manager(), (item["project_name"] for item in page["items"])
+    )
     page["items"] = [{**item, "project_title": titles.get(item["project_name"])} for item in page["items"]]
     return UsageAgentSessionPage.model_validate(page)
 
@@ -508,5 +491,7 @@ async def get_usage_summary(
         raise UnprocessableError("usage_range_too_wide") from exc
     summary["attention"] = await asyncio.to_thread(_with_segment_refs, cast(list[dict[str, Any]], summary["attention"]))
     filter_options = cast(dict[str, Any], summary["filter_options"])
-    filter_options["project_titles"] = await asyncio.to_thread(_project_titles, filter_options["projects"])
+    filter_options["project_titles"] = await asyncio.to_thread(
+        project_titles, get_project_manager(), filter_options["projects"]
+    )
     return summary

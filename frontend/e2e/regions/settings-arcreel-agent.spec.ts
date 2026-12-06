@@ -70,7 +70,7 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
       await page.getByRole("listitem", { name: /网关 8 ·/ }).waitFor();
     },
     act: async (page) => {
-      await page.getByRole("button", { name: "高级" }).click();
+      await page.getByRole("button", { name: "高级", exact: true }).click();
       const field = page.getByRole("spinbutton", { name: "最大并发会话数" });
       await expect(field).toBeEnabled();
       await field.fill("8");

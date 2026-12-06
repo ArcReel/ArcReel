@@ -3,7 +3,7 @@ export default {
   'welcome_title': 'Welcome to [[brand]]',
   'welcome_body': '[[brand]] turns a novel or script into short videos. Production is carried out by the agent, and every step can be adjusted by hand. This tour covers the main interface and the basic workflow.',
   'lobby_create_title': 'Create a project',
-  'lobby_create_body': 'Create a project here, then set its basic information, generation settings, and visual style in turn. To open a project you exported earlier, choose "Import ZIP" from the drop-down menu on the right.',
+  'lobby_create_body': 'Select "New project" and complete "Project basics" and "Style & pacing". To open a previously exported project, select "Import ZIP" beside "New project".',
   'lobby_settings_title': 'Settings',
   'lobby_settings_body': 'Two things need to be configured before production. A red dot on the button means required items are still unconfigured.',
   'settings_providers_title': 'Configure providers',

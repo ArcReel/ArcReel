@@ -13,16 +13,15 @@ describe("ResolutionPicker", () => {
         options={["720p", "1080p"]}
         value={null}
         onChange={onChange}
-        placeholder="默认（不传）"
       />
     );
     const select = screen.getByRole("combobox");
-    expect(select).toHaveTextContent("默认（不传）");
+    expect(select).toHaveTextContent("模型默认");
     await user.click(select);
     await user.click(await screen.findByRole("option", { name: "720p" }));
     expect(onChange).toHaveBeenCalledWith("720p");
     await user.click(select);
-    await user.click(await screen.findByRole("option", { name: "默认（不传）" }));
+    await user.click(await screen.findByRole("option", { name: "模型默认" }));
     expect(onChange).toHaveBeenLastCalledWith(null);
   });
 
@@ -46,7 +45,7 @@ describe("ResolutionPicker", () => {
         options={["720p", "1080p", "4K"]}
         value={null}
         onChange={onChange}
-        placeholder="默认（不传）"
+        placeholder="模型默认"
       />
     );
     const input = screen.getByRole("combobox");

@@ -238,7 +238,7 @@ defineRegionScenarios("共享组件：确认阻断项与新增资产", [
       await expect(bar.getByText("10 项确认阻断项")).toBeVisible();
       await expect(bar.getByRole("button", { name: "整集 · 2" })).toBeVisible();
       await expect(bar.getByRole("button", { name: "交给 Agent 处理" })).toBeEnabled();
-      await expect(bar.getByRole("button", { name: "确认并继续" })).toBeDisabled();
+      await expect(bar.getByRole("button", { name: "确认脚本" })).toBeDisabled();
       await expect(page.getByText("本集缺少结尾钩子。")).toBeVisible();
       await expect(page.getByText("降级提示")).toBeVisible();
     },
@@ -253,7 +253,7 @@ defineRegionScenarios("共享组件：确认阻断项与新增资产", [
       const bar = reviewBar(page);
       await expect(bar.getByText("1 项确认阻断项")).toBeVisible();
       await expect(bar.getByRole("button", { name: "整集 · 1" })).toBeVisible();
-      await expect(bar.getByRole("button", { name: "确认并继续" })).toBeDisabled();
+      await expect(bar.getByRole("button", { name: "确认脚本" })).toBeDisabled();
       await expect(page.getByText("脚本规划没有条目。添加至少一条后再确认。")).toBeVisible();
       await bar.getByRole("button", { name: "交给 Agent 处理" }).click();
       const composer = page.getByRole("combobox", { name: "Agent 输入" });

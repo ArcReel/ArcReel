@@ -4,6 +4,8 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { useAppStore, type Toast } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
+import { createDeferred } from "@/test/deferred";
+import { makeWorkspaceResponse } from "@/test/factories";
 import type { FileViewEntry, ProjectData, RestoredFile, RestoreResult, TrashRecord } from "@/types";
 
 import { FileView } from "./FileView";
@@ -510,6 +512,62 @@ it("names shot, unit and end frame records by their position and text when delet
   expect(screen.getByText("视频单元 雨夜 · 2：@林 回头")).toBeInTheDocument();
   expect(screen.getByText("分镜 雨夜 · 5 的尾帧：他推开门…")).toBeInTheDocument();
   expect(screen.queryByText(/E1S07|E1S09|E1U3/)).not.toBeInTheDocument();
+});
+
+it("jumps from a storyboard file to its shot with a focus request addressed to this project", async () => {
+  const storyboard: FileViewEntry = {
+    name: "scene_E1S03.png", path: "scene_E1S03.png", type: "file", size: 10, modified_at: "2026-01-01T00:00:00Z",
+    role: "referenced", owner: { kind: "segment", id: "E1S03", episode: 1 },
+  };
+  vi.stubGlobal("fetch", async () => Response.json({ path: "", entries: [storyboard] }));
+  onTestFinished(() => {
+    window.history.replaceState(null, "", "/");
+    useAppStore.getState().clearScrollTarget();
+  });
+  render(<FileView projectName="demo" />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: /scene_E1S03\.png/ }));
+
+  const link = await screen.findByRole("link", { name: "在集页查看分镜" });
+  expect(link).toHaveAttribute("href", "/app/projects/demo/episodes/1");
+  await user.click(link);
+
+  expect(useAppStore.getState().scrollTarget).toMatchObject({ type: "segment", id: "E1S03", route: "/episodes/1", project: "demo" });
+});
+
+it("opened outside the workspace, names records from this project's episodes instead of another loaded project", async () => {
+  const ledger = (title: string): ProjectData => ({
+    title: "演示", content_mode: "narration", style: "Anime", characters: {},
+    episodes: [{ episode: 1, title, script_file: "scripts/episode_1.json" }],
+  });
+  useProjectsStore.getState().setCurrentProject("other", ledger("别的项目"), {}, {});
+  onTestFinished(() => useProjectsStore.getState().setCurrentProject(null, null));
+  const toasts = collectToasts();
+  const workspace = createDeferred<Response>();
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    if (init?.method === "POST") {
+      return Promise.resolve(Response.json(restoreResult({ kind: "script_entry", episode: 1, item_id: "E1S09", position: 2 }, [])));
+    }
+    if (url.pathname.endsWith("/projects/demo/workspace")) return workspace.promise;
+    if (url.pathname.endsWith("/trash")) {
+      const object = { kind: "script_entry", id: "E1S07", episode: 1, item_kind: "segments", item_position: 5, item_excerpt: "他推开门…" };
+      return Promise.resolve(Response.json({ records: [timelineRecord({ id: "a", object })], total_size: 10, retention_days: 30 }));
+    }
+    return Promise.resolve(Response.json({ path: "", entries: [] }));
+  });
+  render(<FileView projectName="demo" />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: "项目回收站" }));
+
+  expect(await screen.findByText(/· 5：他推开门…$/)).not.toHaveTextContent("别的项目");
+
+  workspace.resolve(Response.json(makeWorkspaceResponse(ledger("雨夜"))));
+  expect(await screen.findByText("分镜 雨夜 · 5：他推开门…")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "恢复" }));
+  await waitFor(() => expect(toasts.at(-1)?.text).toBe("雨夜 · 2 已恢复"));
+  expect(useProjectsStore.getState().currentProjectName).toBe("other");
 });
 
 it("uses the current position after restoring a shot under a new ID without loaded scripts", async () => {

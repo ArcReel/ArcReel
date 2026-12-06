@@ -15,6 +15,7 @@ export interface Asset {
   image_path: string | null;
   audio_path: string | null;
   source_project: string | null;
+  source_project_title?: string | null;
   updated_at: string | null;
   derivatives: AssetDerivative[];
 }

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import { API, ApiRequestError } from "@/api";
 import type {
   FetchedProviderModel,
@@ -125,6 +126,7 @@ describe("Unified model connection testing", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    useEndpointCatalogStore.setState(useEndpointCatalogStore.getInitialState(), true);
   });
 
   it("starts with all checkboxes unchecked and isolates list selection from FetchModelsDialog", async () => {
@@ -161,6 +163,26 @@ describe("Unified model connection testing", () => {
     expect(screen.getByRole("button", { name: "测试已选（0）" })).toBeDisabled();
   });
 
+  it("confirms costs and remote execution before sending one text test message", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [ALL_MODALITY_MODELS[0]], discoverable: false });
+    const testModel = vi.spyOn(API, "testProviderModel").mockResolvedValue(probeResult());
+
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    const row = (await screen.findByText("Text One")).closest("li")!;
+    await user.click(within(row).getByRole("button", { name: "测试" }));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    expect(dialog.getByText("文本：1 个")).toBeVisible();
+    expect(dialog.getByText(/文本模型发送测试消息/)).toBeVisible();
+    expect(dialog.getByText(/可能计费或占用算力/)).toBeVisible();
+    expect(dialog.getByText(/已发出的请求可能仍在供应商处执行并计费/)).toBeVisible();
+    expect(testModel).not.toHaveBeenCalled();
+
+    await user.click(dialog.getByRole("button", { name: "开始测试" }));
+    expect(await within(row).findByText("连通正常")).toBeVisible();
+    expect(testModel).toHaveBeenCalledWith("acme", "text-1", expect.anything());
+  });
+
   it("requires billing confirmation before any request for media models and batch tests, showing count and modality breakdown", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: ALL_MODALITY_MODELS, discoverable: false });
@@ -178,7 +200,7 @@ describe("Unified model connection testing", () => {
     const singleDialog = await screen.findByRole("alertdialog");
     expect(within(singleDialog).getByText(/测试范围（共 1 个模型）/)).toBeInTheDocument();
     expect(within(singleDialog).getByText("图片：1 个")).toBeInTheDocument();
-    expect(within(singleDialog).getByText(/调用费用/)).toBeInTheDocument();
+    expect(within(singleDialog).getByText(/可能计费或占用算力/)).toBeInTheDocument();
     expect(createTrial).not.toHaveBeenCalled();
     expect(testModel).not.toHaveBeenCalled();
 
@@ -361,7 +383,7 @@ describe("Unified model connection testing", () => {
       discoverable: false,
     });
     vi.spyOn(API, "createTrialRun").mockRejectedValue(
-      new ApiRequestError("当前已有正在运行的测试连接", undefined, 409),
+      new ApiRequestError("当前已有正在运行的模型测试", undefined, 409),
     );
     vi.spyOn(API, "testProviderModel").mockResolvedValue(
       probeResult({
@@ -378,7 +400,7 @@ describe("Unified model connection testing", () => {
     await user.click(within(busyRow).getByRole("button", { name: "测试" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
 
-    await waitFor(() => expect(within(busyRow).getByText("测试连接占用中")).toBeInTheDocument());
+    await waitFor(() => expect(within(busyRow).getByText("已有测试在运行")).toBeInTheDocument());
 
     const unsupRow = screen.getByText("No Backend Audio").closest("li")!;
     await user.click(within(unsupRow).getByRole("button", { name: "测试" }));
@@ -405,19 +427,59 @@ describe("Unified model connection testing", () => {
     await user.click(await screen.findByRole("button", { name: /Saved Chat/ }));
 
     const sheet = await screen.findByRole("dialog");
-    expect(await within(sheet).findByRole("button", { name: "测试连接" })).toBeInTheDocument();
+    expect(await within(sheet).findByRole("button", { name: "发送测试消息" })).toBeInTheDocument();
     expect(within(sheet).queryByText(/未保存修改/)).not.toBeInTheDocument();
 
     const modelIdInput = within(sheet).getByRole("textbox", { name: "模型 ID" });
     fireEvent.change(modelIdInput, { target: { value: "unsaved-draft-chat" } });
 
-    expect(within(sheet).getByRole("button", { name: "测试已保存配置" })).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "用已保存配置发送测试消息" })).toBeInTheDocument();
     expect(within(sheet).getByText("当前存在未保存修改，本次测试针对已保存配置执行。")).toBeInTheDocument();
 
-    await user.click(within(sheet).getByRole("button", { name: "测试已保存配置" }));
+    await user.click(within(sheet).getByRole("button", { name: "用已保存配置发送测试消息" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
     await waitFor(() => expect(testModel).toHaveBeenCalledWith("acme", "saved-chat", expect.anything()));
     expect(within(sheet).getByText("连通正常")).toBeInTheDocument();
     expect(within(sheet).getByText(/思考模型/)).toBeInTheDocument();
+  });
+
+  it("keeps the saved text model's message button and hint after choosing a video endpoint", async () => {
+    const user = userEvent.setup();
+    const model = item({ model_id: "relay", media_type: "text", official: false, endpoint: "chat" });
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [model], discoverable: false });
+    vi.spyOn(API, "getProviderModel").mockResolvedValue({ ...detailOf(model), endpoint: "chat" });
+    vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({
+      endpoints: [{
+        key: "video",
+        media_type: "video",
+        family: "openai",
+        kind: "declarative",
+        source: "builtin",
+        display_name_key: "",
+        display_name: "Video generation",
+        request_method: "POST",
+        request_path_template: "/videos",
+        image_capabilities: null,
+        end_image_capable: false,
+        size_fixed: false,
+        duration_fixed: false,
+        duration_frame_rate_missing: false,
+        duration_tier_empty: false,
+        native_resolution: null,
+        requests: [],
+      }],
+    });
+
+    render(<ProviderModelList providerId="custom-1" providerName="Relay" custom={{ id: 1, baseUrl: "", protocol: "openai" }} />);
+    await user.click(await screen.findByRole("button", { name: /relay/i }));
+    const sheet = within(await screen.findByRole("dialog"));
+    const endpoint = await sheet.findByRole("combobox", { name: "调用端点" });
+    await user.click(endpoint);
+    await user.click(await screen.findByRole("option", { name: /Video generation/ }));
+
+    expect(endpoint).toHaveTextContent("Video generation");
+    expect(sheet.getByRole("button", { name: "用已保存配置发送测试消息" })).toBeEnabled();
+    expect(sheet.getByText(i18n.t("dashboard:pm_test_message_hint"))).toBeVisible();
   });
 
   it("clears previous provider rows immediately when switching providers", async () => {

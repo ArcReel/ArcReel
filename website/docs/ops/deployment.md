@@ -89,7 +89,7 @@ deploy/projects/               数据根
 ├── arcreel.db                 默认 SQLite 数据库（连同 -wal / -shm）
 ├── logs/                      应用日志
 ├── vertex_keys/               Vertex AI 凭据文件
-├── trial_runs/                端点「测试连接」的产物
+├── trial_runs/                端点「试生成」的产物
 └── runtime/                   迁移完成标记、生成准入锁、图片缩略图缓存等运行时状态
 ```
 

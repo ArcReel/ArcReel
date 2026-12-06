@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
@@ -6,7 +7,7 @@ import { API } from "@/api";
 import type { ModelSettingEntry } from "@/types";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
-import { DEFAULT_TEMPLATE_ID } from "@/data/style-templates";
+import { DEFAULT_TEMPLATE_ID, warmStyleThumbnails } from "@/data/style-templates";
 import { errMsg, voidCall, voidPromise } from "@/utils/async";
 import { styleUploadFailureReason } from "@/utils/style-upload-error";
 import { formatNameList } from "@/utils/list-format";
@@ -18,33 +19,15 @@ import { isValidSpeechRate } from "@/components/shared/speech-rate";
 import { executingImageModel, executingVideoModel } from "@/components/shared/model-layers";
 import type { ModelConfigValue } from "@/components/shared/ModelConfigSection";
 import { narrationDeliveryProblem, type NarrationDeliveryValue } from "@/components/shared/narration-delivery";
-import { StylePicker, type StylePickerValue } from "@/components/shared/StylePicker";
+import type { StylePickerValue } from "@/components/shared/StylePicker";
 import { WizardStepBasics, type WizardBasicsValue } from "./create-project/WizardStepBasics";
+import { INHERITED_MODELS } from "./create-project/inherited-models";
 import {
-  WizardStepGeneration,
+  WizardStepStyle,
   type WizardDurationValue,
   type WizardGenerationData,
-} from "./create-project/WizardStepGeneration";
+} from "./create-project/WizardStepStyle";
 import { WizardStepper, type WizardStep } from "./create-project/WizardStepper";
-
-const EMPTY_MODELS: ModelConfigValue = {
-  videoBackend: "",
-  videoProviderI2V: "",
-  videoProviderR2V: "",
-  imageBackendDefault: "",
-  imageBackendT2I: "",
-  imageBackendI2I: "",
-  textBackendDefault: "",
-  textBackendSimple: "",
-  textBackendComplex: "",
-  textReasoningEffortSimple: "",
-  textReasoningEffortComplex: "",
-  defaultDuration: null,
-  videoResolution: null,
-  imageResolution: null,
-  imageResolutions: {},
-  imageQuality: null,
-};
 
 async function loadGenerationData(signal: AbortSignal) {
   const [sysConfig, providersRes, customRes, narrationDefaults, auto] = await Promise.all([
@@ -106,7 +89,7 @@ export function CreateProjectModal() {
     episodeTargetDuration: null,
     speechRate: null,
   });
-  const [models, setModels] = useState<ModelConfigValue>(EMPTY_MODELS);
+  const [models, setModels] = useState<ModelConfigValue>(INHERITED_MODELS);
   const [narration, setNarration] = useState<NarrationDeliveryValue>({
     override: false,
     delivery: "post_production",
@@ -122,6 +105,9 @@ export function CreateProjectModal() {
     uploadedPreview: null,
   });
   const [creating, setCreating] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  useEffect(warmStyleThumbnails, []);
 
   const [generationData, setGenerationData] = useState<WizardGenerationData | null>(null);
   const [generationError, setGenerationError] = useState<string | null>(null);
@@ -165,24 +151,25 @@ export function CreateProjectModal() {
 
   const isAd = basics.contentMode === "ad";
 
+  const narrationProblem = narrationDeliveryProblem(narration);
   const missing: string[] = [];
   const invalid: string[] = [];
   if (step === 1) {
     if (!basics.title.trim()) missing.push(t("project_title"));
     if (!basics.contentMode) missing.push(t("content_mode"));
     if (!basics.generationRoute) missing.push(t("generation_route"));
-  } else if (step === 2) {
-    if (isAd && duration.targetDuration === null) invalid.push(t("target_duration_label"));
+  } else {
+    if (isAd && duration.targetDuration === null) invalid.push(t("wizard_ad_total_duration"));
     if (!isAd && !isValidEpisodeTargetDuration(duration.episodeTargetDuration)) {
       invalid.push(t("wizard_item_episode_target_duration"));
     }
     if (!isValidSpeechRate(duration.speechRate)) invalid.push(t("wizard_item_speech_rate"));
-    const narrationProblem = narrationDeliveryProblem(narration);
     if (narrationProblem === "model") missing.push(t("project_tts_model_label"));
     if (narrationProblem === "voice") missing.push(t("narration_voice_label"));
   }
   const generationLoading = step === 2 && !generationData && !generationError;
-  const blocked = missing.length > 0 || invalid.length > 0 || generationLoading;
+  const hasProblems = missing.length > 0 || invalid.length > 0;
+  const blocked = (step === 1 && hasProblems) || generationLoading;
   const hint =
     missing.length > 0
       ? t("wizard_missing", { items: formatNameList(missing, i18n.language) })
@@ -285,13 +272,31 @@ export function CreateProjectModal() {
     }
   };
 
+  const revealProblem = () => {
+    if (narrationProblem && !advancedOpen) flushSync(() => setAdvancedOpen(true));
+    const body = bodyRef.current;
+    if (!body) return;
+    const ttsModel = t("project_tts_model_label");
+    const target =
+      body.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+      (narrationProblem === "model"
+        ? [...body.querySelectorAll<HTMLElement>("[aria-label]")].find((el) => el.getAttribute("aria-label") === ttsModel)
+        : undefined);
+    target?.focus();
+    target?.scrollIntoView?.({ block: "center" });
+  };
+
   const handleNext = () => {
     if (blocked) return;
-    if (step === 3) {
-      voidPromise(handleCreate)();
+    if (step === 1) {
+      goTo(2);
       return;
     }
-    goTo((step + 1) as WizardStep);
+    if (hasProblems) {
+      revealProblem();
+      return;
+    }
+    voidPromise(handleCreate)();
   };
 
   return (
@@ -312,7 +317,9 @@ export function CreateProjectModal() {
         <DialogBody ref={bodyRef}>
           {step === 1 && <WizardStepBasics value={basics} onChange={handleBasicsChange} titleRef={titleRef} />}
           {step === 2 && (
-            <WizardStepGeneration
+            <WizardStepStyle
+              stylePick={style}
+              onStylePickChange={setStyle}
               isAd={isAd}
               usesReferenceImages={basics.generationRoute === "reference_video"}
               duration={duration}
@@ -323,9 +330,10 @@ export function CreateProjectModal() {
               onNarrationChange={setNarration}
               data={generationData}
               error={generationError}
+              advancedOpen={advancedOpen}
+              onAdvancedOpenChange={setAdvancedOpen}
             />
           )}
-          {step === 3 && <StylePicker value={style} onChange={setStyle} />}
         </DialogBody>
 
         <DialogFooter>
@@ -336,13 +344,13 @@ export function CreateProjectModal() {
             {hint}
           </p>
           {step > 1 && (
-            <Button variant="outline" onClick={() => goTo((step - 1) as WizardStep)} disabled={creating}>
+            <Button variant="outline" onClick={() => goTo(1)} disabled={creating}>
               {t("templates:prev_step")}
             </Button>
           )}
           <Button onClick={handleNext} disabled={blocked || creating} aria-describedby={hint ? hintId : undefined}>
             {creating && <Loader2 data-icon="inline-start" className="animate-spin" aria-hidden />}
-            {step === 3 ? t("create_project") : t("templates:next_step")}
+            {step === 2 ? t("create_project") : t("templates:next_step")}
           </Button>
         </DialogFooter>
       </DialogContent>

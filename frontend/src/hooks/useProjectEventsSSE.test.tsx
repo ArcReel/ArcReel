@@ -87,6 +87,36 @@ describe("useProjectEventsSSE", () => {
     );
   });
 
+  it("从工作台外发往本项目的定位请求跨过项目加载保留，发往其他项目或未标项目的请求照旧清掉", () => {
+    mockProjectEventStream();
+    const focus = (project?: string) =>
+      useAppStore.getState().triggerScrollTo({ type: "segment", id: "E1S03", route: "/episodes/1", expires_at: Date.now() + 15_000, project });
+    function Harness({ projectName }: { projectName: string | null }) {
+      useProjectEventsSSE(projectName);
+      return null;
+    }
+    const { hook } = memoryLocation({ path: "/episodes/1" });
+    const tree = (projectName: string | null) => (
+      <Router hook={hook}>
+        <Harness projectName={projectName} />
+      </Router>
+    );
+
+    focus("demo");
+    const view = render(tree(null));
+    view.rerender(tree("demo"));
+    expect(useAppStore.getState().scrollTarget).toMatchObject({ type: "segment", id: "E1S03", project: "demo" });
+
+    focus("other");
+    view.rerender(tree(null));
+    view.rerender(tree("demo"));
+    expect(useAppStore.getState().scrollTarget).toBeNull();
+
+    focus();
+    view.unmount();
+    expect(useAppStore.getState().scrollTarget).toBeNull();
+  });
+
   it("refreshes and navigates to the focused workspace target for remote changes", async () => {
     const stream = mockProjectEventStream();
 

@@ -97,6 +97,7 @@ export interface WorkspaceFocusTarget {
   highlight: true;
   highlight_style: "flash";
   expires_at: number;
+  project?: string;
 }
 
 export interface WorkspaceFocusTargetInput {
@@ -107,6 +108,7 @@ export interface WorkspaceFocusTargetInput {
   highlight?: boolean;
   highlight_style?: WorkspaceFocusTarget["highlight_style"];
   expires_at?: number;
+  project?: string;
 }
 
 export interface PlaybackStartRequest {

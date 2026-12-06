@@ -5,7 +5,6 @@ import {
   BookOpen,
   Clapperboard,
   FilePlus,
-  FolderTree,
   Landmark,
   LayoutDashboard,
   Package,
@@ -14,6 +13,7 @@ import {
   Plus,
   Search,
   ShoppingBag,
+  SlidersHorizontal,
   Upload,
   Users,
   type LucideIcon,
@@ -31,7 +31,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useCostStore } from "@/stores/cost-store";
-import { WORKSPACE_ROUTE_EPISODES, WORKSPACE_ROUTE_FILES } from "@/app-routes";
+import { WORKSPACE_ROUTE_EPISODES, projectSettingsPath } from "@/app-routes";
 import { useDemoWorkbench } from "@/onboarding/use-demo-workbench";
 import { normalizeRoute } from "@/utils/generation-mode";
 import { CreateEpisodeDialog } from "@/components/canvas/episodes/CreateEpisodeDialog";
@@ -82,19 +82,13 @@ export function AssetSidebar({ collapsed, onCollapsedChange }: AssetSidebarProps
     if (episode === activeEp) setLocation(episodesViewPath());
   });
 
+  const episodesPath = `/${WORKSPACE_ROUTE_EPISODES}`;
+  const episodesNav = !demoMode && !isAd;
+  const episodesActive = location === episodesPath;
+  const settingsHref = currentProjectName && !demoMode ? `~${projectSettingsPath(currentProjectName)}` : null;
+
   const navItems: NavItem[] = [
     { key: "overview", path: "/", label: t("dashboard:workspace_nav_overview"), icon: LayoutDashboard },
-    ...(demoMode || isAd
-      ? []
-      : [
-          {
-            key: "episodes",
-            path: `/${WORKSPACE_ROUTE_EPISODES}`,
-            label: t("dashboard:workspace_nav_episodes"),
-            icon: BookOpen,
-            count: episodes.length,
-          },
-        ]),
     {
       key: "characters",
       path: "/characters",
@@ -127,13 +121,10 @@ export function AssetSidebar({ collapsed, onCollapsedChange }: AssetSidebarProps
           },
         ]
       : []),
-    ...(demoMode
-      ? []
-      : [{ key: "files", path: `/${WORKSPACE_ROUTE_FILES}`, label: t("dashboard:workspace_nav_files"), icon: FolderTree }]),
   ];
 
   const isNavActive = (item: NavItem): boolean => {
-    if (item.path === "/" || item.key === "episodes") return location === item.path;
+    if (item.path === "/") return location === item.path;
     return location === item.path || location.startsWith(item.path + "/");
   };
 
@@ -144,7 +135,7 @@ export function AssetSidebar({ collapsed, onCollapsedChange }: AssetSidebarProps
         ({ ep, position }) => !search || ep.title.includes(search) || String(position).includes(search),
       );
 
-  const sectionTitle = isAd ? t("dashboard:ad_video_section_title") : t("dashboard:episodes_section_title");
+  const sectionTitle = isAd ? t("dashboard:ad_video_section_title") : t("dashboard:workspace_nav_episodes");
   const addEpisodeMenu =
     isAd || demoMode ? null : (
       <AddEpisodeMenu
@@ -169,6 +160,9 @@ export function AssetSidebar({ collapsed, onCollapsedChange }: AssetSidebarProps
 
       {collapsed ? (
         <div className="relative flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto py-2">
+          {episodesNav && (
+            <RailLink href={episodesPath} label={sectionTitle} icon={BookOpen} active={episodesActive} />
+          )}
           {addEpisodeMenu}
           {positioned.map(({ ep, position }) => (
             <RailLink
@@ -190,10 +184,21 @@ export function AssetSidebar({ collapsed, onCollapsedChange }: AssetSidebarProps
         </div>
       ) : (
         <section aria-label={sectionTitle} className="flex min-h-0 flex-1 flex-col">
-          <div className="flex shrink-0 items-center gap-2 px-4 pb-1 pt-3">
-            <h2 className="text-xs font-medium text-muted-foreground">{sectionTitle}</h2>
-            {!isAd && <span className="text-xs tabular-nums text-muted-foreground">{episodes.length}</span>}
-            <span className="flex-1" />
+          <div className="flex shrink-0 items-center gap-1 px-2 pb-1 pt-2">
+            {episodesNav ? (
+              <h2 className="min-w-0 flex-1">
+                <NavLink
+                  item={{ key: "episodes", path: episodesPath, label: sectionTitle, icon: BookOpen, count: episodes.length }}
+                  active={episodesActive}
+                />
+              </h2>
+            ) : (
+              <>
+                <h2 className="px-2 text-xs font-medium text-muted-foreground">{sectionTitle}</h2>
+                {!isAd && <span className="text-xs tabular-nums text-muted-foreground">{episodes.length}</span>}
+                <span className="flex-1" />
+              </>
+            )}
             {addEpisodeMenu}
           </div>
 
@@ -250,7 +255,19 @@ export function AssetSidebar({ collapsed, onCollapsedChange }: AssetSidebarProps
         </section>
       )}
 
-      <div className={cn("flex shrink-0 border-t border-border p-2", collapsed && "justify-center")}>
+      <div className={cn("flex shrink-0 items-center gap-1 border-t border-border p-2", collapsed && "flex-col")}>
+        {settingsHref &&
+          (collapsed ? (
+            <RailLink href={settingsHref} label={t("dashboard:project_settings")} icon={SlidersHorizontal} active={false} />
+          ) : (
+            <Link
+              href={settingsHref}
+              className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-subtle-foreground transition-colors outline-none hover:bg-muted/50 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <SlidersHorizontal aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{t("dashboard:project_settings")}</span>
+            </Link>
+          ))}
         <Button
           variant="ghost"
           size="icon-sm"
