@@ -720,9 +720,11 @@ async def submit_generation_batch(
     specs: list[TaskSpec],
     source: str,
     user_id: str = DEFAULT_USER_ID,
+    origin_session_id: str | None = None,
+    origin_tool_call_id: str | None = None,
     queue: GenerationQueue | None = None,
 ) -> tuple[GenerationBatchReadModel, list[EnqueuedTask], list[BatchTaskResult]]:
-    """Persist one admission result, enqueue its members, and return the durable read model."""
+    """Persist one admission result, enqueue its members, mark submitted, and return the durable read model."""
 
     queue = queue or get_generation_queue()
     await queue.assert_project_migration_ok(project_name)
@@ -733,6 +735,8 @@ async def submit_generation_batch(
         blocked=blocked,
         source=source,
         user_id=user_id,
+        origin_session_id=origin_session_id,
+        origin_tool_call_id=origin_tool_call_id,
     )
     try:
         enqueued, failures = await batch_enqueue_only(
@@ -748,6 +752,11 @@ async def submit_generation_batch(
             batch_id=batch_id,
             requested=requested,
             failures=failures,
+            user_id=user_id,
+        )
+        await queue.mark_generation_batch_submitted(
+            project_name=project_name,
+            batch_id=batch_id,
             user_id=user_id,
         )
         return (

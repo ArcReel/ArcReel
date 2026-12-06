@@ -22,12 +22,14 @@ from lib.db.models.session_event import AgentSessionEventLogEntry
 from lib.db.models.session_message_link import AgentSessionUserMessageLink
 from lib.db.models.task import BatchTask, GenerationBatch, Task, WorkerLease
 from lib.db.models.user import User
+from lib.db.models.wakeup_delivery import AgentWakeupDelivery
 
 __all__ = [
     "AgentAnthropicCredential",
     "AgentSession",
     "AgentSessionEventLogEntry",
     "AgentSessionUserMessageLink",
+    "AgentWakeupDelivery",
     "ApiCall",
     "ApiKey",
     "Asset",

@@ -27,6 +27,7 @@ GET_TIMELINE = ToolDeclaration(
     migration=BLOCKED,
     domain_key="edit_timeline",
     handler=get_timeline,
+    read_only=True,
     summary=timeline_query_summary,
     projection=timeline_query_projection,
 )

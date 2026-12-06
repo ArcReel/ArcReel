@@ -31,6 +31,7 @@ GET_GENERATION_BATCH = ToolDeclaration(
     migration=Exempt("只读：批次状态存于任务队列而非项目产物；迁移失败前已提交的批次仍须可查询。"),
     domain_key="generation_batch",
     handler=get_generation_batch,
+    read_only=True,
 )
 
 CANCEL_GENERATION_BATCH = ToolDeclaration(
@@ -65,6 +66,7 @@ LIST_ACTIVE_TASKS = ToolDeclaration(
     migration=Exempt("只读：活跃任务存于任务队列而非项目产物，迁移失败时仍须可排查在途任务。"),
     domain_key="active_tasks",
     handler=list_active_tasks,
+    read_only=True,
     summary=list_active_tasks_summary,
 )
 
@@ -91,6 +93,7 @@ GET_PROJECT_COST = ToolDeclaration(
     migration=Exempt("只读：查询费用估算与计费记录，不写项目产物、不签发写入凭据。"),
     domain_key="project_cost",
     handler=get_project_cost,
+    read_only=True,
     summary=get_project_cost_summary,
 )
 

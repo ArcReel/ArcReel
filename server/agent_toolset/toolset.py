@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from server.agent_toolset.asset_library import ASSET_LIBRARY_TOOLS
 from server.agent_toolset.content_read import CONTENT_READ_TOOLS
-from server.agent_toolset.declaration import AgentToolDeclaration, Blocked, ToolDeclaration
+from server.agent_toolset.declaration import AgentToolDeclaration, Blocked, ToolDeclaration, UnscopedToolDeclaration
 from server.agent_toolset.edit_timelines import EDIT_TIMELINE_TOOLS
 from server.agent_toolset.episode_planning import EPISODE_PLANNING_TOOLS
 from server.agent_toolset.final_cuts import FINAL_CUT_TOOLS
@@ -59,7 +59,36 @@ MIGRATION_BLOCKED_TOOL_IDS: frozenset[str] = frozenset(
     if isinstance(declaration, ToolDeclaration) and isinstance(declaration.migration, Blocked)
 )
 
+READ_ONLY_TOOL_IDS: frozenset[str] = frozenset(
+    declaration.name for declaration in AGENT_TOOLSET if declaration.read_only
+)
+
+SESSION_ALLOWED_TOOL_IDS: frozenset[str] = frozenset(
+    declaration.name
+    for declaration in AGENT_TOOLSET
+    if not isinstance(declaration, UnscopedToolDeclaration) or declaration.session_policy == "allow"
+)
+
+SESSION_DENIED_UNSCOPED_TOOL_IDS: frozenset[str] = frozenset(
+    declaration.name
+    for declaration in AGENT_TOOLSET
+    if isinstance(declaration, UnscopedToolDeclaration) and declaration.session_policy != "allow"
+)
+
+REVIEW_ROLE_TOOL_IDS: frozenset[str] = READ_ONLY_TOOL_IDS & SESSION_ALLOWED_TOOL_IDS
+
 if len(set(ARCREEL_MCP_TOOL_IDS)) != len(ARCREEL_MCP_TOOL_IDS):
     raise RuntimeError("Agent 工具集中存在重名声明")
 
-__all__ = ["AGENT_TOOLSET", "ARCREEL_MCP_TOOL_IDS", "MIGRATION_BLOCKED_TOOL_IDS"]
+if any(isinstance(d, ToolDeclaration) and d.long_task and d.read_only for d in AGENT_TOOLSET):
+    raise RuntimeError("生成类长任务禁止声明为只读工具")
+
+__all__ = [
+    "AGENT_TOOLSET",
+    "ARCREEL_MCP_TOOL_IDS",
+    "MIGRATION_BLOCKED_TOOL_IDS",
+    "READ_ONLY_TOOL_IDS",
+    "REVIEW_ROLE_TOOL_IDS",
+    "SESSION_ALLOWED_TOOL_IDS",
+    "SESSION_DENIED_UNSCOPED_TOOL_IDS",
+]

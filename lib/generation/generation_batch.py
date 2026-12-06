@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
+from lib.final_cut.basis import final_cut_download_url
 from lib.generation.generation_result import (
     GenerationAction,
     GenerationBatchResult,
@@ -32,6 +33,7 @@ from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.i18n import _ as translate_default
 
 GenerationBatchMemberStatus = Literal["queued", "running", "succeeded", "failed", "cancelled", "blocked"]
+GenerationBatchSubmissionState = Literal["submitting", "submitted"]
 
 
 class GenerationBatchRequestedItem(BaseModel):
@@ -116,6 +118,79 @@ class GenerationBatchCounts(BaseModel):
     total: int = 0
 
 
+class MediaBatchTerminalPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["media_generation"] = "media_generation"
+    operation: str
+    ok: bool
+    generation_result: GenerationBatchResult
+
+
+class ScriptAuthoringTerminalPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["script_authoring"] = "script_authoring"
+    operation: Literal["generate_episode_script", "generate_script_plan"]
+    ok: bool
+    status: Literal["complete", "partial", "failed", "cancelled"]
+    message: str | None = None
+    outcome: Literal["complete", "partial"] | None = None
+    written_ids: list[str] = Field(default_factory=list)
+    failed_units: list[dict[str, str]] = Field(default_factory=list)
+    warnings: list[dict[str, Any]] = Field(default_factory=list)
+    new_assets: list[dict[str, str]] = Field(default_factory=list)
+    blocking_issues: list[dict[str, Any]] = Field(default_factory=list)
+    no_pending_authoring: bool = False
+    problem: GenerationProblem | None = None
+
+
+class EpisodePlanningTerminalPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["episode_planning"] = "episode_planning"
+    operation: Literal["plan_episodes"] = "plan_episodes"
+    ok: bool
+    message: str | None = None
+    episodes: list[dict[str, Any]] = Field(default_factory=list)
+    cursor: dict[str, Any] | None = None
+    source_exhausted: bool = False
+    total_planned: int = 0
+    ledger_stats: dict[str, Any] | None = None
+    problem: GenerationProblem | None = None
+
+
+class FinalCutTerminalPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["final_cut"] = "final_cut"
+    operation: Literal["render_final_cut"] = "render_final_cut"
+    ok: bool
+    final_cut: dict[str, Any] | None = None
+    download_url: str | None = None
+    problem: GenerationProblem | None = None
+
+
+class JianyingDraftTerminalPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["jianying_draft"] = "jianying_draft"
+    operation: Literal["export_jianying_draft"] = "export_jianying_draft"
+    ok: bool
+    jianying_draft: dict[str, Any] | None = None
+    problem: GenerationProblem | None = None
+
+
+type GenerationBatchTerminalPayload = Annotated[
+    MediaBatchTerminalPayload
+    | ScriptAuthoringTerminalPayload
+    | EpisodePlanningTerminalPayload
+    | FinalCutTerminalPayload
+    | JianyingDraftTerminalPayload,
+    Field(discriminator="kind"),
+]
+
+
 class GenerationBatchReadModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -123,12 +198,14 @@ class GenerationBatchReadModel(BaseModel):
     project: str
     operation: str
     created_at: str
+    submission_state: GenerationBatchSubmissionState = "submitted"
     members: list[GenerationBatchMember]
     skipped: list[GenerationSkippedItem] = Field(default_factory=list)
     counts: GenerationBatchCounts
     done: bool
     poll_after_seconds: int | None = None
     generation_result: GenerationBatchResult | None = None
+    terminal_payload: GenerationBatchTerminalPayload | None = None
 
 
 class GenerationBatchCancelResult(BaseModel):
@@ -374,6 +451,103 @@ def _poll_after_seconds(tasks: list[dict[str, Any]], queue_depth: dict[str, int]
     return min(30, base + depth // 5)
 
 
+def _primary_task_and_problem(
+    snapshot: GenerationBatchRequestSnapshot,
+    tasks: Mapping[str, dict[str, Any]],
+    terminal: GenerationBatchResult,
+) -> tuple[dict[str, Any] | None, GenerationProblem | None]:
+    first_unit = snapshot.requested[0].unit_id if snapshot.requested else None
+    task = tasks.get(first_unit) if first_unit is not None else None
+    first_problem = next((item.problem for item in terminal.items if item.problem is not None), None)
+    return task, first_problem
+
+
+def _build_terminal_payload(
+    *,
+    project_name: str,
+    operation: str,
+    snapshot: GenerationBatchRequestSnapshot,
+    tasks: Mapping[str, dict[str, Any]],
+    terminal: GenerationBatchResult,
+) -> GenerationBatchTerminalPayload:
+    if operation in ("generate_episode_script", "generate_script_plan"):
+        script_op: Literal["generate_episode_script", "generate_script_plan"] = (
+            "generate_episode_script" if operation == "generate_episode_script" else "generate_script_plan"
+        )
+        task, problem = _primary_task_and_problem(snapshot, tasks, terminal)
+        if task is None or task.get("status") != "succeeded":
+            status: Literal["complete", "partial", "failed", "cancelled"] = (
+                "cancelled" if task is not None and task.get("status") == "cancelled" else "failed"
+            )
+            return ScriptAuthoringTerminalPayload(
+                operation=script_op,
+                ok=False,
+                status=status,
+                problem=problem,
+            )
+        result = task.get("result") or {}
+        raw_outcome = result.get("outcome")
+        outcome: Literal["complete", "partial"] | None = raw_outcome if raw_outcome in ("complete", "partial") else None
+        status = "partial" if outcome == "partial" else "complete"
+        return ScriptAuthoringTerminalPayload(
+            operation=script_op,
+            ok=status == "complete",
+            status=status,
+            message=result.get("message") if isinstance(result.get("message"), str) else None,
+            outcome=outcome,
+            written_ids=[str(item) for item in (result.get("written_ids") or [])],
+            failed_units=[dict(item) for item in (result.get("failed_units") or []) if isinstance(item, Mapping)],
+            warnings=[dict(item) for item in (result.get("warnings") or []) if isinstance(item, Mapping)],
+            new_assets=[dict(item) for item in (result.get("new_assets") or []) if isinstance(item, Mapping)],
+            blocking_issues=[dict(item) for item in (result.get("blocking_issues") or []) if isinstance(item, Mapping)],
+            no_pending_authoring=bool(result.get("no_pending_authoring", False)),
+            problem=problem,
+        )
+
+    if operation == "plan_episodes":
+        task, problem = _primary_task_and_problem(snapshot, tasks, terminal)
+        if task is None or task.get("status") != "succeeded":
+            return EpisodePlanningTerminalPayload(ok=False, problem=problem)
+        result = task.get("result") or {}
+        return EpisodePlanningTerminalPayload(
+            ok=True,
+            message=result.get("message") if isinstance(result.get("message"), str) else None,
+            episodes=[dict(item) for item in (result.get("episodes") or []) if isinstance(item, Mapping)],
+            cursor=dict(result["cursor"]) if isinstance(result.get("cursor"), Mapping) else None,
+            source_exhausted=bool(result.get("source_exhausted", False)),
+            total_planned=int(result.get("total_planned") or 0),
+            ledger_stats=dict(result["ledger_stats"]) if isinstance(result.get("ledger_stats"), Mapping) else None,
+        )
+
+    if operation == "render_final_cut":
+        task, problem = _primary_task_and_problem(snapshot, tasks, terminal)
+        if task is None or task.get("status") != "succeeded":
+            return FinalCutTerminalPayload(ok=False, problem=problem)
+        result = task.get("result") or {}
+        final_cut = dict(result["final_cut"]) if isinstance(result.get("final_cut"), Mapping) else None
+        download_url: str | None = None
+        if final_cut is not None:
+            artifact_path = final_cut.get("artifact_path")
+            version = final_cut.get("version")
+            if isinstance(artifact_path, str) and artifact_path and type(version) is int and version >= 1:
+                download_url = final_cut_download_url(project_name, artifact_path, version)
+        return FinalCutTerminalPayload(ok=final_cut is not None, final_cut=final_cut, download_url=download_url)
+
+    if operation == "export_jianying_draft":
+        task, problem = _primary_task_and_problem(snapshot, tasks, terminal)
+        if task is None or task.get("status") != "succeeded":
+            return JianyingDraftTerminalPayload(ok=False, problem=problem)
+        result = task.get("result") or {}
+        draft = dict(result["jianying_draft"]) if isinstance(result.get("jianying_draft"), Mapping) else None
+        return JianyingDraftTerminalPayload(ok=draft is not None, jianying_draft=draft)
+
+    return MediaBatchTerminalPayload(
+        operation=operation,
+        ok=terminal.ok,
+        generation_result=terminal,
+    )
+
+
 def build_generation_batch_read_model(
     batch: dict[str, Any],
     memberships: list[dict[str, Any]],
@@ -386,6 +560,9 @@ def build_generation_batch_read_model(
     blocked_snapshots = {entry.item.unit_id: entry for entry in blocked_entries}
     blocked = {unit_id: entry.item for unit_id, entry in blocked_snapshots.items()}
     tasks = {str(item["unit_id"]): item for item in memberships}
+    raw_state = batch.get("submission_state", "submitted")
+    submission_state: GenerationBatchSubmissionState = "submitting" if raw_state == "submitting" else "submitted"
+    is_submitting = submission_state == "submitting"
 
     members: list[GenerationBatchMember] = []
     for requested in snapshot.requested:
@@ -402,14 +579,23 @@ def build_generation_batch_read_model(
             continue
         task = tasks.get(unit_id)
         if task is None:
-            members.append(
-                GenerationBatchMember(
-                    unit_id=unit_id,
-                    status="failed",
-                    problem=_not_queued_problem(requested, snapshot, tasks),
-                    admission=requested.admission,
+            if is_submitting:
+                members.append(
+                    GenerationBatchMember(
+                        unit_id=unit_id,
+                        status="queued",
+                        admission=requested.admission,
+                    )
                 )
-            )
+            else:
+                members.append(
+                    GenerationBatchMember(
+                        unit_id=unit_id,
+                        status="failed",
+                        problem=_not_queued_problem(requested, snapshot, tasks),
+                        admission=requested.admission,
+                    )
+                )
             continue
         authoring = (task.get("result") or {}) if task["task_type"] == "text_episode_script" else {}
         members.append(
@@ -431,28 +617,50 @@ def build_generation_batch_read_model(
         **{status: counted[status] for status in GenerationBatchMemberStatus.__args__},
         total=len(members),
     )
-    done = all(member.status in TERMINAL_TASK_STATUSES or member.status == "blocked" for member in members)
+    done = (not is_submitting) and all(
+        member.status in TERMINAL_TASK_STATUSES or member.status == "blocked" for member in members
+    )
     terminal = _terminal_result(batch["operation"], snapshot, tasks, blocked, resolver) if done else None
+    terminal_payload = (
+        _build_terminal_payload(
+            project_name=batch["project_name"],
+            operation=batch["operation"],
+            snapshot=snapshot,
+            tasks=tasks,
+            terminal=terminal,
+        )
+        if terminal is not None
+        else None
+    )
     return GenerationBatchReadModel(
         batch_id=batch["batch_id"],
         project=batch["project_name"],
         operation=batch["operation"],
         created_at=batch["created_at"],
+        submission_state=submission_state,
         members=members,
         skipped=snapshot.skipped,
         counts=counts,
         done=done,
         poll_after_seconds=None if done else _poll_after_seconds(memberships, queue_depth),
         generation_result=terminal,
+        terminal_payload=terminal_payload,
     )
 
 
 __all__ = [
+    "EpisodePlanningTerminalPayload",
+    "FinalCutTerminalPayload",
     "GenerationBatchBlockedItem",
     "GenerationBatchCancelResult",
     "GenerationBatchReadModel",
     "GenerationBatchRequestSnapshot",
     "GenerationBatchRequestedItem",
+    "GenerationBatchSubmissionState",
+    "GenerationBatchTerminalPayload",
+    "JianyingDraftTerminalPayload",
+    "MediaBatchTerminalPayload",
+    "ScriptAuthoringTerminalPayload",
     "build_generation_batch_admission",
     "build_generation_batch_read_model",
     "validate_blocked_items",

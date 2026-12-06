@@ -322,10 +322,18 @@ def app_lifespan_stubs(isolated_data_root, monkeypatch):
         runner.start()
         return runner
 
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def start_noop_session_mcp(fastapi_app):
+        fastapi_app.state.session_mcp_server = None
+        yield
+
     monkeypatch.setattr(app_module, "check_sandbox_available", lambda: True)
     monkeypatch.setattr(app_module, "start_official_sync", start_offline)
     monkeypatch.setattr(app_module, "start_asset_ingest", start_idle)
     monkeypatch.setattr(app_module, "start_material_maintenance", start_idle_maintenance)
+    monkeypatch.setattr(app_module, "start_session_mcp_loopback", start_noop_session_mcp)
 
 
 #: 测试内主机名统一解析到的地址（TEST-NET-3，公网段、不可路由）。

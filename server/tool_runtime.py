@@ -284,13 +284,19 @@ type BatchWaiter = Callable[..., Awaitable[tuple[list[BatchTaskResult], list[Bat
 class CallerContext:
     """调用方身份与宿主。
 
-    ``source`` 决定长任务阻塞还是即返：``embedded`` 由 ``batch_waiter`` 入队并等到批次终态，
-    ``mcp`` 与 Web 的 ``webui`` 提交后立即返回批次句柄、不需要等待器。
+    ``source`` 决定长任务阻塞还是即返：历史 ``embedded``（进程内 SDK）由 ``batch_waiter``
+    入队并等到批次终态；会话级回环 ``session_mcp``、外部 ``mcp`` 与 Web ``webui`` 统一
+    非阻塞提交并立即返回持久化批次句柄（其中 ``session_mcp`` 附带会话归属用于服务端完成唤醒）。
     """
 
     user_id: str
-    source: Literal["embedded", "mcp", "webui"]
+    source: Literal["embedded", "session_mcp", "mcp", "webui"]
     batch_waiter: BatchWaiter | None = None
+    session_id: str | None = None
+    tool_call_id: str | None = None
+    role: Literal["main", "general", "review"] = "main"
+    parent_session_id: str | None = None
+    parent_tool_call_id: str | None = None
 
     def waiting_with(self, **options: Any) -> CallerContext:
         """给等待器绑定额外选项（如 ``on_enqueued`` / ``stop_on_failure``）；没有等待器时原样返回。"""
@@ -391,6 +397,8 @@ async def submit_media_generation(
             specs=specs,
             source=caller.source,
             user_id=caller.user_id,
+            origin_session_id=caller.session_id,
+            origin_tool_call_id=caller.tool_call_id,
             queue=services.queue,
         )
         return MediaGenerationSubmission(batch=batch)
@@ -401,6 +409,8 @@ async def submit_media_generation(
         blocked=blocked,
         source=caller.source,
         user_id=caller.user_id,
+        origin_session_id=caller.session_id,
+        origin_tool_call_id=caller.tool_call_id,
     )
     try:
         waiter = caller.batch_waiter
@@ -422,6 +432,11 @@ async def submit_media_generation(
             batch_id=batch_id,
             requested=requested,
             failures=failures,
+            user_id=caller.user_id,
+        )
+        await services.queue.mark_generation_batch_submitted(
+            project_name=scope.project_name,
+            batch_id=batch_id,
             user_id=caller.user_id,
         )
         settled = await services.queue.get_generation_batch(
@@ -1241,6 +1256,8 @@ async def _submit_text_task(
         blocked=[],
         source=caller.source,
         user_id=caller.user_id,
+        origin_session_id=caller.session_id,
+        origin_tool_call_id=caller.tool_call_id,
     )
     try:
         enqueue = await enqueue_task_only(
@@ -1254,6 +1271,11 @@ async def _submit_text_task(
             batch_id=batch_id,
             batch_unit_id=unit_id,
             queue=services.queue,
+        )
+        await services.queue.mark_generation_batch_submitted(
+            project_name=scope.project_name,
+            batch_id=batch_id,
+            user_id=caller.user_id,
         )
         registered_services = caller.source == "embedded" and not enqueue.get("deduped")
         if registered_services:

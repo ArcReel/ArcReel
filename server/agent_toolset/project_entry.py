@@ -20,6 +20,8 @@ LIST_PROJECTS = UnscopedToolDeclaration(
     request_model=NoArguments,
     domain_key="projects",
     handler=list_projects,
+    read_only=True,
+    session_policy="deny",
 )
 
 CREATE_PROJECT = UnscopedToolDeclaration(

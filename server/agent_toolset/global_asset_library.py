@@ -23,6 +23,8 @@ LIST_GLOBAL_ASSETS = UnscopedToolDeclaration(
     request_model=ListGlobalAssetsRequest,
     domain_key="global_assets",
     handler=list_global_assets,
+    read_only=True,
+    session_policy="allow",
 )
 
 APPLY_GLOBAL_ASSETS = ToolDeclaration(

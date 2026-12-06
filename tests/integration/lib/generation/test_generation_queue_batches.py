@@ -75,6 +75,7 @@ async def test_deduped_task_keeps_original_owner_and_belongs_to_both_batches(
         source="mcp",
     )
     first = await _enqueue(batch_queue, first_batch, "E1S01")
+    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=first_batch)
 
     second_batch = await batch_queue.create_generation_batch(
         project_name="demo",
@@ -84,6 +85,7 @@ async def test_deduped_task_keeps_original_owner_and_belongs_to_both_batches(
         source="mcp",
     )
     second = await _enqueue(batch_queue, second_batch, "E1S01")
+    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=second_batch)
 
     assert second == {**first, "deduped": True, "existing_task_id": first["task_id"]}
     task = await batch_queue.get_task(first["task_id"])
@@ -217,6 +219,7 @@ async def test_one_paid_task_can_project_to_every_requested_unit(
         batch_id=batch_id,
         batch_unit_ids=("E1S01", "E1S02"),
     )
+    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
 
     submitted = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
 
@@ -265,8 +268,14 @@ async def test_all_reusable_submission_still_creates_a_terminal_batch(
         source="mcp",
     )
 
+    submitting = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
+    assert submitting.submission_state == "submitting"
+    assert submitting.done is False
+
+    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
     submitted = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
 
+    assert submitted.submission_state == "submitted"
     assert submitted.done is True
     assert [item.unit_id for item in submitted.skipped] == ["E1S01"]
     assert submitted.generation_result is not None
@@ -295,6 +304,7 @@ async def test_terminal_batch_reobserves_artifact_currency_instead_of_echoing_ad
         source="mcp",
     )
     task = await _enqueue(batch_queue, batch_id, "E1S01")
+    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
     assert await batch_queue.claim_next_task("image") is not None
     await batch_queue.mark_task_succeeded(task["task_id"], {"file_path": "storyboards/current.png"})
 
@@ -456,6 +466,11 @@ async def test_unassociated_requested_member_is_a_durable_enqueue_failure(
         source="mcp",
     )
 
+    while_submitting = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
+    assert while_submitting.done is False
+    assert while_submitting.members[0].status == "queued"
+
+    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
     terminal = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
 
     assert terminal.done is True
@@ -488,6 +503,7 @@ async def test_batch_cancel_cancels_queued_members_and_leaves_running_members_to
     assert claimed["task_id"] == finished["task_id"]
     await batch_queue.mark_task_succeeded(finished["task_id"], {})
     queued = await _enqueue(batch_queue, batch_id, "queued")
+    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
 
     active = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
     assert active.done is False

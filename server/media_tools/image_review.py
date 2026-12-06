@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 _OPERATION = "inspect_images"
 
+DEFAULT_IMAGES_PER_PAGE = 6
 MAX_IMAGES_PER_CALL = 20
 MAX_IMAGE_EDGE = 2000
 _JPEG_QUALITY = 85
@@ -66,6 +67,17 @@ class InspectImagesRequest(BaseModel):
         ge=1,
         description="版本号，对列表中每一项都取这个版本；省略时取各项的 current 版本",
     )
+    limit: StrictInt = Field(
+        default=DEFAULT_IMAGES_PER_PAGE,
+        ge=1,
+        le=MAX_IMAGES_PER_CALL,
+        description=f"每页最多返回图片数（默认 {DEFAULT_IMAGES_PER_PAGE}，上限 {MAX_IMAGES_PER_CALL}），避免单次载荷过大撑爆上下文",
+    )
+    offset: StrictInt = Field(
+        default=0,
+        ge=0,
+        description="分页起始偏移（从 0 开始）；续拉下一页时传入上一页返回的 pagination.next_offset",
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +95,17 @@ class InspectedImage:
 class InspectImagesResult:
     resource_type: str
     images: tuple[InspectedImage, ...]
+    total: int = 0
+    offset: int = 0
+    limit: int = DEFAULT_IMAGES_PER_PAGE
+
+    @property
+    def has_more(self) -> bool:
+        return self.offset + len(self.images) < self.total
+
+    @property
+    def next_offset(self) -> int | None:
+        return self.offset + len(self.images) if self.has_more else None
 
 
 def _storyboard_images(services: Services, project_name: str) -> dict[str, str | None]:
@@ -148,12 +171,8 @@ async def inspect_images(
 ) -> ToolOutcome[InspectImagesResult]:
     resource_type = request.value.resource_type
     ids = list(dict.fromkeys(request.value.ids))
-    if len(ids) > MAX_IMAGES_PER_CALL:
-        return tool_problem(
-            f"一次最多看 {MAX_IMAGES_PER_CALL} 张图，本次请求了 {len(ids)} 张，请分批调用",
-            code="image_limit_exceeded",
-            params={"max_images_per_call": MAX_IMAGES_PER_CALL},
-        )
+    offset = request.value.offset
+    limit = request.value.limit
     label = LABEL_ZH[resource_type]
     try:
         resolved, missing = await asyncio.to_thread(_resolve_ids, services, scope.project_name, resource_type, ids)
@@ -164,13 +183,26 @@ async def inspect_images(
                 params={"resource_type": resource_type, "ids": missing},
             )
 
+        total = len(resolved)
+        page_resolved = resolved[offset : offset + limit]
+        if not page_resolved:
+            return ToolOutcome(
+                value=InspectImagesResult(
+                    resource_type=resource_type,
+                    images=(),
+                    total=total,
+                    offset=offset,
+                    limit=limit,
+                )
+            )
+
         version_type = edit_version_resource_type(resource_type)
 
         def inspect_all() -> list[InspectedImage] | ToolOutcome[Any]:
             versions = VersionManager(services.projects.get_project_path(scope.project_name))
             project_path = services.projects.get_project_path(scope.project_name)
             targets: list[tuple[str, int | None, list[int], str | None]] = []
-            for item_id, pointer in resolved:
+            for item_id, pointer in page_resolved:
                 available = _available_versions(versions, version_type, item_id)
                 version = request.value.version
                 if version is None:
@@ -220,7 +252,7 @@ async def inspect_images(
             project_path = services.projects.get_project_path(scope.project_name)
             versions = VersionManager(project_path)
             files: list[str] = []
-            for item_id, _pointer in resolved:
+            for item_id, _pointer in page_resolved:
                 version = request.value.version
                 if version is None:
                     version = versions.get_current_version(version_type, item_id)
@@ -236,7 +268,15 @@ async def inspect_images(
             inspected = await asyncio.to_thread(inspect_all)
         if isinstance(inspected, ToolOutcome):
             return inspected
-        return ToolOutcome(value=InspectImagesResult(resource_type=resource_type, images=tuple(inspected)))
+        return ToolOutcome(
+            value=InspectImagesResult(
+                resource_type=resource_type,
+                images=tuple(inspected),
+                total=total,
+                offset=offset,
+                limit=limit,
+            )
+        )
     except Exception as exc:
         return tool_error(_OPERATION, exc)
 
@@ -259,7 +299,23 @@ def inspect_images_projection(value: InspectImagesResult) -> dict[str, Any]:
         if image.detail is not None:
             entry["detail"] = image.detail
         images.append(entry)
-    return {"inspect_images": {"resource_type": value.resource_type, "images": images}}
+    total = value.total or len(images)
+    has_more = value.offset + len(images) < total
+    next_offset = value.offset + len(images) if has_more else None
+    return {
+        "inspect_images": {
+            "resource_type": value.resource_type,
+            "images": images,
+            "pagination": {
+                "total": total,
+                "offset": value.offset,
+                "limit": value.limit,
+                "returned": len(images),
+                "has_more": has_more,
+                "next_offset": next_offset,
+            },
+        }
+    }
 
 
 def inspect_images_images(value: InspectImagesResult) -> list[ToolImage]:
@@ -269,10 +325,15 @@ def inspect_images_images(value: InspectImagesResult) -> list[ToolImage]:
 def inspect_images_summary(value: InspectImagesResult) -> str:
     unseen = [image.id for image in value.images if image.jpeg is None]
     text = f"已取出 {len(value.images) - len(unseen)} 张{LABEL_ZH[value.resource_type]}，图片按 image 序号附在后面"
-    return f"{text}；没有可看的图：{', '.join(unseen)}" if unseen else text
+    if unseen:
+        text = f"{text}；没有可看的图：{', '.join(unseen)}"
+    if value.has_more:
+        text = f"{text}（当前页 offset={value.offset}、returned={len(value.images)}/{value.total}，下一页请传 offset={value.next_offset}）"
+    return text
 
 
 __all__ = [
+    "DEFAULT_IMAGES_PER_PAGE",
     "MAX_IMAGES_PER_CALL",
     "MAX_IMAGE_EDGE",
     "InspectImagesRequest",
