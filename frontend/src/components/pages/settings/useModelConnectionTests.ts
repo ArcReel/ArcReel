@@ -3,7 +3,7 @@ import { API, ApiRequestError } from "@/api";
 import type { ConnectivityErrorCode, ProviderModelItem, ProviderModelTestResult, TrialRunInfo } from "@/types";
 import { errMsg } from "@/utils/async";
 
-export const TEXT_BATCH_CONCURRENCY = 3;
+export const MODEL_TEST_BATCH_CONCURRENCY = 3;
 export const MODEL_TEST_POLL_INTERVAL_MS = 2000;
 
 export type ModelTestStatus =
@@ -54,6 +54,25 @@ function abortableDelay(ms: number, signal: AbortSignal): Promise<boolean> {
     }, ms);
     signal.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+async function runBounded<T>(
+  items: readonly T[],
+  concurrency: number,
+  isActive: () => boolean,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  let nextIndex = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (isActive()) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      if (idx >= items.length) return;
+      await worker(items[idx]);
+    }
+  });
+  await Promise.all(workers);
 }
 
 function rowStateFromModelProbe(result: ProviderModelTestResult): ModelTestRowState {
@@ -131,123 +150,60 @@ export function useModelConnectionTests(
   }
 
   const sessionGenRef = useRef(0);
+  const stoppedGenRef = useRef<number | null>(null);
   const modelGenRef = useRef<Record<string, number>>({});
   const mountedProviderRef = useRef<string | null>(providerId);
   const abortRef = useRef<AbortController | null>(null);
-  const activeTrialRunRef = useRef<{ runId: string; modelId: string; modelGen: number } | null>(null);
-  const pendingCancelRunIdsRef = useRef<Set<string>>(new Set());
-  const inFlightCancelsRef = useRef<
-    Map<string, Promise<{ state: "released" } | { state: "settling" } | { state: "failed"; error: string }>>
-  >(new Map());
+  const activeTrialRunsRef = useRef<Map<string, { modelId: string; modelGen: number }>>(new Map());
   const activeBatchIdsRef = useRef<readonly string[]>([]);
 
-  const requestCancelTrialRun = useCallback(
-    (runId: string): Promise<{ state: "released" } | { state: "settling" } | { state: "failed"; error: string }> => {
-      pendingCancelRunIdsRef.current.add(runId);
-      const existing = inFlightCancelsRef.current.get(runId);
-      if (existing) return existing;
-      const promise = API.cancelTrialRun(runId)
-        .then((): { state: "released" } => {
-          pendingCancelRunIdsRef.current.delete(runId);
-          return { state: "released" };
-        })
-        .catch(
-          async (
-            err: unknown,
-          ): Promise<{ state: "released" } | { state: "settling" } | { state: "failed"; error: string }> => {
-            if (err instanceof ApiRequestError && err.status === 404) {
-              try {
-                const info = await API.getTrialRun(runId);
-                if (info.status === "succeeded" || info.status === "failed") {
-                  pendingCancelRunIdsRef.current.delete(runId);
-                  return { state: "released" };
-                }
-                return { state: "settling" };
-              } catch (probeErr: unknown) {
-                if (probeErr instanceof ApiRequestError && probeErr.status === 404) {
-                  pendingCancelRunIdsRef.current.delete(runId);
-                  return { state: "released" };
-                }
-                return { state: "failed", error: errMsg(probeErr) };
-              }
-            }
-            return { state: "failed", error: errMsg(err) };
-          },
-        )
-        .finally(() => {
-          inFlightCancelsRef.current.delete(runId);
-        });
-      inFlightCancelsRef.current.set(runId, promise);
-      return promise;
-    },
-    [],
-  );
-
-  const waitForSettlingRunRelease = useCallback(
-    async (runId: string, signal: AbortSignal): Promise<string | null> => {
-      while (!signal.aborted) {
-        const waited = await abortableDelay(pollIntervalMs, signal);
-        if (!waited || signal.aborted) return null;
-        try {
-          const info = await API.getTrialRun(runId, { signal });
-          if (info.status === "succeeded" || info.status === "failed") {
-            pendingCancelRunIdsRef.current.delete(runId);
-            return null;
-          }
-        } catch (err: unknown) {
-          if (isAbortError(err)) return null;
-          if (err instanceof ApiRequestError && err.status === 404) {
-            pendingCancelRunIdsRef.current.delete(runId);
-            return null;
-          }
-          return errMsg(err);
-        }
+  const reportCancelFailure = useCallback(
+    (runId: string, modelId: string, modelGen: number, expectedStopGen: number, err: unknown) => {
+      if (err instanceof ApiRequestError && err.status === 404) return;
+      if (
+        stoppedGenRef.current !== expectedStopGen ||
+        sessionGenRef.current !== expectedStopGen ||
+        mountedProviderRef.current !== providerId ||
+        (modelGenRef.current[modelId] ?? 0) !== modelGen
+      ) {
+        return;
       }
-      return null;
+      setRowStates((prev) => ({
+        ...prev,
+        [modelId]: {
+          status: "failed",
+          latencyMs: null,
+          errorCode: "network_error",
+          message: errMsg(err),
+          trialRunId: runId,
+        },
+      }));
     },
-    [pollIntervalMs],
+    [providerId],
   );
 
-  const flushPendingCancellations = useCallback(
-    async (signal?: AbortSignal): Promise<string | null> => {
-      const ids = [...pendingCancelRunIdsRef.current];
-      if (ids.length === 0) return null;
-      const errors = await Promise.all(
-        ids.map(async (id) => {
-          const outcome = await requestCancelTrialRun(id);
-          if (outcome.state === "released") return null;
-          if (outcome.state === "settling") {
-            if (signal && !signal.aborted) {
-              return waitForSettlingRunRelease(id, signal);
-            }
-            return null;
+  const cancelActiveTrialRuns = useCallback(
+    (expectedSessionGen: number | null) => {
+      const entries = [...activeTrialRunsRef.current.entries()];
+      activeTrialRunsRef.current.clear();
+      for (const [runId, info] of entries) {
+        void API.cancelTrialRun(runId).catch((err: unknown) => {
+          if (expectedSessionGen !== null) {
+            reportCancelFailure(runId, info.modelId, info.modelGen, expectedSessionGen, err);
           }
-          return outcome.error;
-        }),
-      );
-      return errors.find((msg): msg is string => msg !== null) ?? null;
+        });
+      }
     },
-    [requestCancelTrialRun, waitForSettlingRunRelease],
+    [reportCancelFailure],
   );
-
-  const cancelActiveTrialRun = useCallback((): {
-    active: { runId: string; modelId: string; modelGen: number } | null;
-    promise: Promise<string | null>;
-  } => {
-    const active = activeTrialRunRef.current;
-    activeTrialRunRef.current = null;
-    if (active) {
-      pendingCancelRunIdsRef.current.add(active.runId);
-    }
-    return { active, promise: flushPendingCancellations() };
-  }, [flushPendingCancellations]);
 
   const stop = useCallback(() => {
     const stopGen = sessionGenRef.current + 1;
     sessionGenRef.current = stopGen;
+    stoppedGenRef.current = stopGen;
     abortRef.current?.abort();
     abortRef.current = null;
-    const { active, promise: cancelPromise } = cancelActiveTrialRun();
+    cancelActiveTrialRuns(stopGen);
     const batchIds = activeBatchIdsRef.current;
     activeBatchIdsRef.current = [];
     setRunning(false);
@@ -269,41 +225,20 @@ export function useModelConnectionTests(
         return next;
       });
     }
-    if (active) {
-      void cancelPromise.then((cancelError) => {
-        if (
-          !cancelError ||
-          sessionGenRef.current !== stopGen ||
-          mountedProviderRef.current !== providerId ||
-          (modelGenRef.current[active.modelId] ?? 0) !== active.modelGen
-        ) {
-          return;
-        }
-        setRowStates((prev) => ({
-          ...prev,
-          [active.modelId]: {
-            status: "failed",
-            latencyMs: null,
-            errorCode: "network_error",
-            message: cancelError,
-            trialRunId: active.runId,
-          },
-        }));
-      });
-    }
-  }, [providerId, cancelActiveTrialRun]);
+  }, [cancelActiveTrialRuns]);
 
   useEffect(() => {
     mountedProviderRef.current = providerId;
     return () => {
       mountedProviderRef.current = null;
       sessionGenRef.current += 1;
+      stoppedGenRef.current = null;
       abortRef.current?.abort();
       abortRef.current = null;
-      void cancelActiveTrialRun().promise;
+      cancelActiveTrialRuns(null);
       activeBatchIdsRef.current = [];
     };
-  }, [providerId, cancelActiveTrialRun]);
+  }, [providerId, cancelActiveTrialRuns]);
 
   const invalidateModel = useCallback((modelId: string) => {
     modelGenRef.current[modelId] = (modelGenRef.current[modelId] ?? 0) + 1;
@@ -326,16 +261,16 @@ export function useModelConnectionTests(
 
       const gen = sessionGenRef.current + 1;
       sessionGenRef.current = gen;
+      stoppedGenRef.current = null;
       abortRef.current?.abort();
-      void cancelActiveTrialRun().promise;
+      cancelActiveTrialRuns(null);
       const controller = new AbortController();
       abortRef.current = controller;
       const signal = controller.signal;
       const isActive = () => sessionGenRef.current === gen && !signal.aborted;
 
       const isBatch = Boolean(runOptions.isBatch) || snapshot.length > 1;
-      const ids = snapshot.map((m) => m.model_id);
-      activeBatchIdsRef.current = ids;
+      activeBatchIdsRef.current = snapshot.map((m) => m.model_id);
 
       setRunning(true);
       setBatchProgress(isBatch ? { completed: 0, total: snapshot.length } : null);
@@ -352,9 +287,9 @@ export function useModelConnectionTests(
         return next;
       });
 
-      const updateRow = (modelId: string, state: ModelTestRowState, expectedModelGen?: number) => {
+      const updateRow = (modelId: string, state: ModelTestRowState, expectedModelGen: number) => {
         if (!isActive()) return;
-        if (expectedModelGen !== undefined && (modelGenRef.current[modelId] ?? 0) !== expectedModelGen) return;
+        if ((modelGenRef.current[modelId] ?? 0) !== expectedModelGen) return;
         setRowStates((prev) => ({ ...prev, [modelId]: state }));
       };
 
@@ -368,12 +303,7 @@ export function useModelConnectionTests(
         const startModelGen = modelGenRef.current[model.model_id] ?? 0;
         updateRow(
           model.model_id,
-          {
-            status: "running",
-            latencyMs: null,
-            errorCode: null,
-            message: null,
-          },
+          { status: "running", latencyMs: null, errorCode: null, message: null },
           startModelGen,
         );
         const startedAt = Date.now();
@@ -403,59 +333,27 @@ export function useModelConnectionTests(
         const startModelGen = modelGenRef.current[model.model_id] ?? 0;
         updateRow(
           model.model_id,
-          {
-            status: "running",
-            latencyMs: null,
-            errorCode: null,
-            message: null,
-          },
+          { status: "running", latencyMs: null, errorCode: null, message: null },
           startModelGen,
         );
         const startedAt = Date.now();
         let trialRunId: string | null = null;
         try {
-          const pendingCancelError = await flushPendingCancellations(signal);
-          if (!isActive()) return;
-          if (pendingCancelError) {
-            updateRow(
-              model.model_id,
-              {
-                status: "busy",
-                latencyMs: null,
-                errorCode: null,
-                message: pendingCancelError,
-              },
-              startModelGen,
-            );
-            return;
-          }
           let current = await API.createTrialRun(
             { model_ref: { provider_id: providerId, model_id: model.model_id } },
             {},
           );
           if (!isActive()) {
-            const lateCancelOutcome = await requestCancelTrialRun(current.id);
-            if (
-              lateCancelOutcome.state === "failed" &&
-              sessionGenRef.current === gen + 1 &&
-              mountedProviderRef.current === providerId &&
-              (modelGenRef.current[model.model_id] ?? 0) === startModelGen
-            ) {
-              setRowStates((prev) => ({
-                ...prev,
-                [model.model_id]: {
-                  status: "failed",
-                  latencyMs: null,
-                  errorCode: "network_error",
-                  message: lateCancelOutcome.error,
-                  trialRunId: current.id,
-                },
-              }));
-            }
+            const stoppedGen = stoppedGenRef.current;
+            void API.cancelTrialRun(current.id).catch((err: unknown) => {
+              if (stoppedGen !== null && stoppedGen === gen + 1) {
+                reportCancelFailure(current.id, model.model_id, startModelGen, stoppedGen, err);
+              }
+            });
             return;
           }
           trialRunId = current.id;
-          activeTrialRunRef.current = { runId: current.id, modelId: model.model_id, modelGen: startModelGen };
+          activeTrialRunsRef.current.set(trialRunId, { modelId: model.model_id, modelGen: startModelGen });
 
           while (current.status !== "succeeded" && current.status !== "failed") {
             const waited = await abortableDelay(pollIntervalMs, signal);
@@ -463,19 +361,17 @@ export function useModelConnectionTests(
             current = await API.getTrialRun(current.id, { signal });
             if (!isActive()) return;
           }
-          if (activeTrialRunRef.current?.runId === trialRunId) {
-            activeTrialRunRef.current = null;
-          }
+          activeTrialRunsRef.current.delete(trialRunId);
           updateRow(model.model_id, rowStateFromTrialRun(current, startedAt), startModelGen);
         } catch (err) {
-          if (trialRunId && activeTrialRunRef.current?.runId === trialRunId) {
-            activeTrialRunRef.current = null;
+          if (trialRunId) {
+            activeTrialRunsRef.current.delete(trialRunId);
           }
           if (!isActive() || isAbortError(err)) return;
           if (trialRunId) {
-            await requestCancelTrialRun(trialRunId);
+            await API.cancelTrialRun(trialRunId).catch(() => undefined);
+            if (!isActive()) return;
           }
-          if (!isActive()) return;
           const diagnostic = err instanceof ApiRequestError ? err.diagnostic : null;
           if (
             diagnostic &&
@@ -496,12 +392,7 @@ export function useModelConnectionTests(
           } else if (err instanceof ApiRequestError && err.status === 409) {
             updateRow(
               model.model_id,
-              {
-                status: "busy",
-                latencyMs: null,
-                errorCode: null,
-                message: errMsg(err),
-              },
+              { status: "busy", latencyMs: null, errorCode: null, message: errMsg(err) },
               startModelGen,
             );
           } else {
@@ -521,37 +412,14 @@ export function useModelConnectionTests(
         }
       };
 
-      const textTargets = snapshot.filter((m) => m.media_type === "text");
-      const mediaTargets = snapshot.filter((m) => m.media_type !== "text");
-
-      const runTextLane = async () => {
-        if (textTargets.length === 0) return;
-        let nextIndex = 0;
-        const workerCount = Math.min(TEXT_BATCH_CONCURRENCY, textTargets.length);
-        const workers = Array.from({ length: workerCount }, async () => {
-          while (isActive()) {
-            const idx = nextIndex;
-            nextIndex += 1;
-            if (idx >= textTargets.length) return;
-            await runTextOrAudioModel(textTargets[idx]);
-          }
-        });
-        await Promise.all(workers);
-      };
-
-      const runMediaLane = async () => {
-        for (const model of mediaTargets) {
-          if (!isActive()) return;
-          if (model.media_type === "audio") {
-            await runTextOrAudioModel(model);
-          } else {
-            await runTrialMediaModel(model);
-          }
-        }
-      };
+      const probeTargets = snapshot.filter((m) => m.media_type === "text" || m.media_type === "audio");
+      const trialTargets = snapshot.filter((m) => m.media_type !== "text" && m.media_type !== "audio");
 
       try {
-        await Promise.all([runTextLane(), runMediaLane()]);
+        await Promise.all([
+          runBounded(probeTargets, MODEL_TEST_BATCH_CONCURRENCY, isActive, runTextOrAudioModel),
+          runBounded(trialTargets, MODEL_TEST_BATCH_CONCURRENCY, isActive, runTrialMediaModel),
+        ]);
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
@@ -563,7 +431,7 @@ export function useModelConnectionTests(
         }
       }
     },
-    [providerId, pollIntervalMs, cancelActiveTrialRun, flushPendingCancellations, requestCancelTrialRun],
+    [providerId, pollIntervalMs, cancelActiveTrialRuns, reportCancelFailure],
   );
 
   return { rowStates, running, batchProgress, runModels, stop, invalidateModel, clearResults };

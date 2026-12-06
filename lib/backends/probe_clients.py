@@ -9,10 +9,8 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Generator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
@@ -21,7 +19,12 @@ import httpx
 from lib.backends.agnes_shared import agnes_base_url
 from lib.backends.ark_shared import ark_base_url, create_ark_client
 from lib.backends.dashscope_shared import dashscope_text_base_url
-from lib.backends.gemini_shared import VERTEX_SCOPES
+from lib.backends.gemini_shared import (
+    OFFICIAL_GOOGLE_AISTUDIO_BASE_URL,
+    VertexCredentialsError,
+    create_gemini_client,
+    load_vertex_credentials,
+)
 from lib.backends.minimax_shared import minimax_text_base_url
 from lib.backends.openai_shared import enforce_openai_auth_header
 from lib.config.url_utils import (
@@ -38,7 +41,6 @@ DEFAULT_PROBE_TIMEOUT_SECONDS = 15.0
 DEFAULT_DISCOVERY_TIMEOUT_SECONDS = 30.0
 
 XAI_OPENAI_BASE_URL = "https://api.x.ai/v1"
-OFFICIAL_GOOGLE_AISTUDIO_BASE_URL = "https://generativelanguage.googleapis.com/"
 
 ProbeConfigErrorCode = Literal["invalid_config", "invalid_endpoint"]
 
@@ -166,30 +168,12 @@ def open_openai_probe_client(
 
 def load_vertex_probe_credentials(credentials_path: str | None) -> tuple[str, Any]:
     """校验并加载 Vertex AI 服务账号凭证，返回 ``(project_id, credentials)``。"""
-    from google.oauth2 import service_account
-
-    path_str = (credentials_path or "").strip()
-    if not path_str or not Path(path_str).is_file():
-        raise ProbeConfigError("file_not_found", path=path_str)
     try:
-        with open(path_str, encoding="utf-8") as f:
-            creds_data = json.load(f)
-    except (OSError, ValueError) as exc:
-        raise ProbeConfigError("vertex_json_invalid") from exc
-    if not isinstance(creds_data, dict):
-        raise ProbeConfigError("vertex_json_invalid")
-    project_id = creds_data.get("project_id")
-    if not isinstance(project_id, str) or not project_id.strip():
-        raise ProbeConfigError("vertex_json_missing_project_id")
-    try:
-        credentials = service_account.Credentials.from_service_account_file(path_str, scopes=VERTEX_SCOPES)
-    except (OSError, ValueError, KeyError) as exc:
-        raise ProbeConfigError("vertex_json_invalid") from exc
-    return project_id.strip(), credentials
-
-
-def _genai_timeout_ms(timeout: float) -> int:
-    return max(1, int(timeout * 1000))
+        return load_vertex_credentials(credentials_path, allow_default_fallback=False)
+    except VertexCredentialsError as exc:
+        err = ProbeConfigError(exc.code)
+        err.params.update(exc.params)
+        raise err from exc
 
 
 @contextmanager
@@ -201,30 +185,19 @@ def open_google_aistudio_probe_client(
     require_api_key: bool = True,
     require_base_url: bool = False,
 ) -> Generator[genai.Client]:
-    """构造同步 Google AI Studio ``genai.Client``：隔离 Vertex/Base URL 环境变量、禁用重试、自动关闭。"""
-    from google import genai
-
+    """构造同步 Google AI Studio ``genai.Client``：复用共享工厂并自动关闭。"""
     key = (api_key or "").strip()
     if require_api_key and not key:
         raise ProbeConfigError("missing_credentials")
     effective_base = resolve_google_aistudio_base_url(base_url, require_explicit=require_base_url)
-    http_options: genai.types.HttpOptionsDict = {
-        "base_url": effective_base,
-        "timeout": _genai_timeout_ms(timeout),
-        "retry_options": {"attempts": 1},
-    }
-    with genai.Client(
-        vertexai=False,
-        api_key=key or "no-key",
-        http_options=http_options,
+    with create_gemini_client(
+        backend_type="aistudio",
+        api_key=key,
+        base_url=effective_base,
+        timeout=timeout,
+        allow_empty_api_key=not require_api_key,
     ) as client:
         yield client
-
-
-def resolve_google_vertex_base_url(location: str) -> str:
-    if location == "global":
-        return "https://aiplatform.googleapis.com/"
-    return f"https://{location}-aiplatform.googleapis.com/"
 
 
 @contextmanager
@@ -236,24 +209,17 @@ def open_google_vertex_probe_client(
     location: str = "global",
     timeout: float = DEFAULT_PROBE_TIMEOUT_SECONDS,
 ) -> Generator[genai.Client]:
-    """构造同步 Google Vertex AI ``genai.Client``：支持区域参数与复用已加载凭证（供多区域发现复用）。"""
-    from google import genai
-
+    """构造同步 Google Vertex AI ``genai.Client``：复用共享工厂、支持区域参数与复用已加载凭证。"""
     resolved_project = project_id
     resolved_credentials = credentials
     if resolved_credentials is None or not resolved_project:
         resolved_project, resolved_credentials = load_vertex_probe_credentials(credentials_path)
-    http_options: genai.types.HttpOptionsDict = {
-        "base_url": resolve_google_vertex_base_url(location),
-        "timeout": _genai_timeout_ms(timeout),
-        "retry_options": {"attempts": 1},
-    }
-    with genai.Client(
-        vertexai=True,
-        project=resolved_project,
-        location=location,
+    with create_gemini_client(
+        backend_type="vertex",
+        project_id=resolved_project,
         credentials=resolved_credentials,
-        http_options=http_options,
+        location=location,
+        timeout=timeout,
     ) as client:
         yield client
 

@@ -89,13 +89,21 @@ function unmatchedVideo(overrides: Partial<ProviderModelDetail> = {}): ProviderM
 }
 
 function renderSheet(props: Partial<Parameters<typeof ProviderModelSheet>[0]> = {}) {
-  const handlers = { onClose: vi.fn(), onSaved: vi.fn(), onRemoved: vi.fn() };
+  const handlers = {
+    onClose: vi.fn(),
+    onSaved: vi.fn(),
+    onRemoved: vi.fn(),
+    onRequestModelTest: vi.fn(),
+    onStopModelTest: vi.fn(),
+  };
   render(
     <ProviderModelSheet
       providerId="custom-3"
       providerName="我的中转站"
       open={{ modelId: "relay-video", key: 1 }}
       custom={CUSTOM}
+      testStates={{}}
+      testingRunning={false}
       {...handlers}
       {...props}
     />,

@@ -98,7 +98,12 @@ class TestGeminiVideoBackendProperties:
     def test_name(self, gemini_backend):
         assert gemini_backend.name == "gemini-aistudio"
         gemini_backend._test_genai.Client.assert_called_once_with(
-            api_key="test-key", http_options={"retry_options": {"attempts": 1}}
+            vertexai=False,
+            api_key="test-key",
+            http_options={
+                "retry_options": {"attempts": 1},
+                "base_url": "https://generativelanguage.googleapis.com/",
+            },
         )
 
     def test_video_capabilities_aistudio(self, gemini_backend):
@@ -130,7 +135,10 @@ class TestGeminiVideoBackendProperties:
                 project="test-project",
                 location="global",
                 credentials=from_service_account_file.return_value,
-                http_options={"retry_options": {"attempts": 1}},
+                http_options={
+                    "retry_options": {"attempts": 1},
+                    "base_url": "https://aiplatform.googleapis.com/",
+                },
             )
 
 
@@ -787,6 +795,7 @@ class TestGeminiSubmittedBaseUrlReplay:
             await gemini_backend.resume_video("op-a", request)
 
         genai_mock.Client.assert_called_once_with(
+            vertexai=False,
             api_key="test-key",
             http_options={"base_url": "https://relay-a.example.com/", "retry_options": {"attempts": 1}},
         )

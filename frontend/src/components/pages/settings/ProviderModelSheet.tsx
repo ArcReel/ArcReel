@@ -43,7 +43,6 @@ import { IMAGE_STANDARD_RESOLUTIONS, VIDEO_STANDARD_RESOLUTIONS, resolutionPlace
 import { BuiltinEndpointSelect } from "./BuiltinEndpointSelect";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { EndpointSelect } from "./EndpointSelect";
-import { ModelTestConfirmDialog } from "./ModelTestConfirmDialog";
 import { ModelTestStatusBadge } from "./ModelTestStatusBadge";
 import { ProviderCapabilityOverrides } from "./ProviderCapabilityOverrides";
 import { priceForSave, samePrice } from "./price-editor/priceTable";
@@ -51,11 +50,7 @@ import { ENTRY_INVALID_PREFIX, ProviderModelEntryInfo, type PendingEntryChange }
 import { entryDraftOf, providerNames, type EntryDraft } from "./providerModelEntry";
 import { ProviderModelFlags } from "./ProviderModelFlags";
 import { RequestAddresses } from "./RequestAddresses";
-import {
-  needsBillingConfirmation,
-  useModelConnectionTests,
-  type ModelTestRowState,
-} from "./useModelConnectionTests";
+import type { ModelTestRowState } from "./useModelConnectionTests";
 
 export interface CustomProviderContext {
   id: number;
@@ -73,10 +68,10 @@ interface Props {
   providerName: string;
   open: OpenProviderModel | null;
   custom?: CustomProviderContext;
-  testStates?: Readonly<Record<string, ModelTestRowState>>;
-  testingRunning?: boolean;
-  onRequestModelTest?: (model: ProviderModelItem, options?: { hasUnsavedChanges?: boolean }) => void;
-  onStopModelTest?: () => void;
+  testStates: Readonly<Record<string, ModelTestRowState>>;
+  testingRunning: boolean;
+  onRequestModelTest: (model: ProviderModelItem, options?: { hasUnsavedChanges?: boolean }) => void;
+  onStopModelTest: () => void;
   onClose: () => void;
   onSaved: (model: ProviderModelItem, previousModelId: string) => void;
   onRemoved: (modelId: string) => void;
@@ -302,7 +297,6 @@ function ModelSheetForm({
     if (isCustom) voidCall(fetchEndpointCatalog());
   }, [isCustom, fetchEndpointCatalog]);
 
-  const localTestRunner = useModelConnectionTests(providerId);
   const source = useMemo(() => draftOf(detail), [detail]);
   const save = useCallback(
     async (value: Draft, saved: Draft): Promise<Draft> => {
@@ -351,12 +345,6 @@ function ModelSheetForm({
       }
       const updated = await API.updateProviderModel(providerId, detail.model.model_id, patch);
       useCapabilitiesStore.getState().invalidate();
-      if (!onRequestModelTest) {
-        localTestRunner.invalidateModel(detail.model.model_id);
-        if (updated.model.model_id !== detail.model.model_id) {
-          localTestRunner.invalidateModel(updated.model.model_id);
-        }
-      }
       onDetailChange(updated);
       onSaved(updated.model, detail.model.model_id);
       return draftOf(updated);
@@ -372,8 +360,6 @@ function ModelSheetForm({
       detail.entry,
       onDetailChange,
       onSaved,
-      onRequestModelTest,
-      localTestRunner,
       t,
     ],
   );
@@ -415,43 +401,17 @@ function ModelSheetForm({
   const titleFlags = detail.model.flags.filter((flag) => flag !== "modified");
   const entryDirty = !draft.pending && !sameEntryDraft(draft.entry, unit.savedValue.entry);
   const stopsFollowing = entryDirty && detail.entry?.source === "official";
-  const [localConfirmTargets, setLocalConfirmTargets] = useState<readonly ProviderModelItem[] | null>(null);
-  const usesExternalRunner = onRequestModelTest !== undefined;
-  const currentTestState = usesExternalRunner
-    ? testStates?.[detail.model.model_id]
-    : localTestRunner.rowStates[detail.model.model_id];
-  const isAnyTestRunning = usesExternalRunner ? Boolean(testingRunning) : localTestRunner.running;
+  const currentTestState = testStates[detail.model.model_id];
   const isThisTestRunning =
     currentTestState?.status === "running" || currentTestState?.status === "queued";
-
-  const handleTestClick = () => {
-    if (isAnyTestRunning) return;
-    if (onRequestModelTest) {
-      onRequestModelTest(detail.model, { hasUnsavedChanges: unit.dirty });
-      return;
-    }
-    if (needsBillingConfirmation([detail.model], { isBatch: false })) {
-      setLocalConfirmTargets([detail.model]);
-      return;
-    }
-    voidCall(localTestRunner.runModels([detail.model], { isBatch: false }));
-  };
-
-  const handleStopClick = () => {
-    if (onStopModelTest) onStopModelTest();
-    else localTestRunner.stop();
-  };
 
   const handleRestored = useCallback(async () => {
     const updated = await API.getProviderModel(providerId, detail.model.model_id);
     useCapabilitiesStore.getState().invalidate();
-    if (!onRequestModelTest) {
-      localTestRunner.invalidateModel(detail.model.model_id);
-    }
     onDetailChange(updated);
     unit.setValue((prev) => ({ ...prev, entry: entryDraftOf(updated.entry) }));
     onSaved(updated.model, detail.model.model_id);
-  }, [providerId, detail.model.model_id, onDetailChange, onSaved, onRequestModelTest, localTestRunner, unit]);
+  }, [providerId, detail.model.model_id, onDetailChange, onSaved, unit]);
 
   return (
     <>
@@ -497,8 +457,8 @@ function ModelSheetForm({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">{t("pm_sheet_test_heading")}</span>
               <div className="flex items-center gap-2">
-                {isAnyTestRunning && (!usesExternalRunner || onStopModelTest !== undefined) && (
-                  <Button size="sm" variant="outline" onClick={handleStopClick}>
+                {testingRunning && (
+                  <Button size="sm" variant="outline" onClick={onStopModelTest}>
                     <Square aria-hidden data-icon="inline-start" />
                     {t("pm_test_stop")}
                   </Button>
@@ -506,8 +466,8 @@ function ModelSheetForm({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={isAnyTestRunning || unit.status === "saving"}
-                  onClick={handleTestClick}
+                  disabled={testingRunning || unit.status === "saving"}
+                  onClick={() => onRequestModelTest(detail.model, { hasUnsavedChanges: unit.dirty })}
                 >
                   {isThisTestRunning ? (
                     <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
@@ -767,17 +727,6 @@ function ModelSheetForm({
         )}
         <SaveBar unit={unit} />
       </SheetFooter>
-      {!usesExternalRunner && (
-        <ModelTestConfirmDialog
-          targets={localConfirmTargets}
-          hasUnsavedChanges={unit.dirty}
-          onCancel={() => setLocalConfirmTargets(null)}
-          onConfirm={(targets) => {
-            setLocalConfirmTargets(null);
-            voidCall(localTestRunner.runModels(targets, { isBatch: false }));
-          }}
-        />
-      )}
     </>
   );
 }

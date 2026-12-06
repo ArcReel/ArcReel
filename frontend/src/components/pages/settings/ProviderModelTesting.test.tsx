@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -11,8 +11,7 @@ import type {
   TrialRunInfo,
 } from "@/types";
 import { ProviderModelList } from "./ProviderModelList";
-import { ProviderModelSheet } from "./ProviderModelSheet";
-import { TEXT_BATCH_CONCURRENCY, useModelConnectionTests } from "./useModelConnectionTests";
+import { MODEL_TEST_BATCH_CONCURRENCY } from "./useModelConnectionTests";
 
 function item(overrides: Partial<ProviderModelItem> & Pick<ProviderModelItem, "model_id">): ProviderModelItem {
   return {
@@ -242,7 +241,7 @@ describe("Unified model connection testing", () => {
     expect(testModel.mock.calls.map((c) => c[1]).sort()).toEqual(["text-off", "text-on"]);
   });
 
-  it("runs text models with bounded concurrency, media models serially, and stops queued work plus cancels active trial runs", async () => {
+  it("runs text and media models with bounded concurrency and stops queued work plus cancels all active trial runs", async () => {
     const user = userEvent.setup();
     const models: ProviderModelItem[] = [
       item({ model_id: "t1", display_name: "T1", media_type: "text" }),
@@ -250,7 +249,9 @@ describe("Unified model connection testing", () => {
       item({ model_id: "t3", display_name: "T3", media_type: "text" }),
       item({ model_id: "t4", display_name: "T4", media_type: "text" }),
       item({ model_id: "m1", display_name: "M1", media_type: "image" }),
-      item({ model_id: "m2", display_name: "M2", media_type: "video" }),
+      item({ model_id: "m2", display_name: "M2", media_type: "image" }),
+      item({ model_id: "m3", display_name: "M3", media_type: "video" }),
+      item({ model_id: "m4", display_name: "M4", media_type: "video" }),
     ];
     vi.spyOn(API, "listProviderModels").mockResolvedValue({ models, discoverable: false });
 
@@ -267,31 +268,29 @@ describe("Unified model connection testing", () => {
       });
     });
 
-    const createTrial = vi
-      .spyOn(API, "createTrialRun")
-      .mockResolvedValue(trialRun({ id: "run-m1", status: "running", model: "m1", media_type: "image" }));
+    const createTrial = vi.spyOn(API, "createTrialRun").mockImplementation(async (payload) => {
+      const modelId = payload.model_ref?.model_id ?? "unknown";
+      return trialRun({ id: `run-${modelId}`, status: "running", model: modelId, media_type: "image" });
+    });
     vi.spyOn(API, "getTrialRun").mockImplementation(() => new Promise(() => undefined));
     const cancelTrial = vi.spyOn(API, "cancelTrialRun").mockResolvedValue(undefined);
 
     render(<ProviderModelList providerId="acme" providerName="Acme" />);
-    await screen.findByText("M2");
+    await screen.findByText("M4");
 
-    for (const name of ["T1", "T2", "T3", "T4", "M1", "M2"]) {
+    for (const name of ["T1", "T2", "T3", "T4", "M1", "M2", "M3", "M4"]) {
       await user.click(screen.getByRole("checkbox", { name: `勾选「${name}」` }));
     }
-    await user.click(screen.getByRole("button", { name: "测试已选（6）" }));
+    await user.click(screen.getByRole("button", { name: "测试已选（8）" }));
     const dialog = await screen.findByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "开始测试" }));
 
-    await waitFor(() => expect(testModel).toHaveBeenCalledTimes(TEXT_BATCH_CONCURRENCY));
-    expect(peakTextConcurrency).toBe(TEXT_BATCH_CONCURRENCY);
+    await waitFor(() => expect(testModel).toHaveBeenCalledTimes(MODEL_TEST_BATCH_CONCURRENCY));
+    expect(peakTextConcurrency).toBe(MODEL_TEST_BATCH_CONCURRENCY);
     expect(textDeferreds.has("t4")).toBe(false);
 
-    await waitFor(() => expect(createTrial).toHaveBeenCalledTimes(1));
-    expect(createTrial).toHaveBeenCalledWith(
-      { model_ref: { provider_id: "acme", model_id: "m1" } },
-      {},
-    );
+    await waitFor(() => expect(createTrial).toHaveBeenCalledTimes(MODEL_TEST_BATCH_CONCURRENCY));
+    expect(createTrial.mock.calls.map((c) => c[0].model_ref?.model_id)).toEqual(["m1", "m2", "m3"]);
 
     await act(async () => {
       textDeferreds.get("t1")!.resolve(probeResult({ latency_ms: 88 }));
@@ -300,164 +299,41 @@ describe("Unified model connection testing", () => {
     await waitFor(() => expect(within(t1Row).getByText("连通正常")).toBeInTheDocument());
 
     await user.click(screen.getByRole("button", { name: "停止" }));
-    await waitFor(() => expect(cancelTrial).toHaveBeenCalledWith("run-m1"));
-    expect(createTrial).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(cancelTrial).toHaveBeenCalledTimes(MODEL_TEST_BATCH_CONCURRENCY));
+    expect(cancelTrial.mock.calls.map((c) => c[0]).sort()).toEqual(["run-m1", "run-m2", "run-m3"]);
+    expect(createTrial).toHaveBeenCalledTimes(MODEL_TEST_BATCH_CONCURRENCY);
     expect(within(t1Row).getByText("连通正常")).toBeInTheDocument();
-    const m2Row = screen.getByText("M2").closest("li")!;
-    expect(within(m2Row).getByText("已停止")).toBeInTheDocument();
+    const m4Row = screen.getByText("M4").closest("li")!;
+    expect(within(m4Row).getByText("已停止")).toBeInTheDocument();
   });
 
   it("cancels a pending creation once Stop can identify the run", async () => {
     const user = userEvent.setup();
-    const models = ["First", "Second"].map((name) => item({ model_id: name.toLowerCase(), display_name: name, media_type: "image" }));
+    const models = ["First", "Second", "Third", "Fourth"].map((name) =>
+      item({ model_id: name.toLowerCase(), display_name: name, media_type: "image" }),
+    );
     vi.spyOn(API, "listProviderModels").mockResolvedValue({ models, discoverable: false });
-    const pending = deferred<TrialRunInfo>();
-    const create = vi.spyOn(API, "createTrialRun").mockReturnValue(pending.promise);
+    const pendingFirst = deferred<TrialRunInfo>();
+    const create = vi.spyOn(API, "createTrialRun").mockImplementation((payload) => {
+      const modelId = payload.model_ref?.model_id ?? "";
+      if (modelId === "first") return pendingFirst.promise;
+      return Promise.resolve(trialRun({ id: `run-${modelId}`, model: modelId, status: "running" }));
+    });
+    vi.spyOn(API, "getTrialRun").mockImplementation(() => new Promise(() => undefined));
     const cancel = vi.spyOn(API, "cancelTrialRun").mockResolvedValue(undefined);
     render(<ProviderModelList providerId="acme" providerName="Acme" />);
     for (const model of models) {
       await user.click(await screen.findByRole("checkbox", { name: `勾选「${model.display_name}」` }));
     }
-    await user.click(screen.getByRole("button", { name: "测试已选（2）" }));
+    await user.click(screen.getByRole("button", { name: "测试已选（4）" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
-    expect(create).toHaveBeenCalledWith({ model_ref: { provider_id: "acme", model_id: "first" } }, {});
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(MODEL_TEST_BATCH_CONCURRENCY));
     await user.click(screen.getByRole("button", { name: "停止" }));
-    await act(async () => pending.resolve(trialRun({ id: "late", model: "First", status: "running" })));
-    expect(cancel).toHaveBeenCalledWith("late");
-    expect(create).toHaveBeenCalledTimes(1);
+    await act(async () => pendingFirst.resolve(trialRun({ id: "late", model: "first", status: "running" })));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith("late"));
+    expect(create).toHaveBeenCalledTimes(MODEL_TEST_BATCH_CONCURRENCY);
     expect(within(screen.getByText("First").closest("li")!).getByText("已停止")).toBeInTheDocument();
-  });
-
-  it("releases the trial slot after a failed poll before creating the next media run", async () => {
-    const first = trialRun({ id: "run-1", status: "running", model: "first" });
-    const second = trialRun({ id: "run-2", status: "succeeded", model: "second" });
-    const cancelDeferred = deferred<void>();
-    const cancel = vi.spyOn(API, "cancelTrialRun").mockReturnValue(cancelDeferred.promise);
-    vi.spyOn(API, "getTrialRun").mockRejectedValue(new Error("poll failed"));
-    const create = vi.spyOn(API, "createTrialRun").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
-    const { result } = renderHook(() => useModelConnectionTests("acme", { pollIntervalMs: 0 }));
-    let runPromise: Promise<void> | undefined;
-    act(() => {
-      runPromise = result.current.runModels(["first", "second"].map((model_id) => item({ model_id, media_type: "image" })));
-    });
-    await waitFor(() => expect(cancel).toHaveBeenCalledWith("run-1"));
-    expect(create).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      cancelDeferred.resolve(undefined);
-      await runPromise;
-    });
-    expect(create).toHaveBeenCalledTimes(2);
-    expect(result.current.rowStates.second.status).toBe("succeeded");
-  });
-
-  it("retains trial ownership and retries cancellation before starting another media run when stop cancel fails", async () => {
-    const first = trialRun({ id: "run-stuck", status: "running", model: "first" });
-    const second = trialRun({ id: "run-next", status: "succeeded", model: "second" });
-    const create = vi.spyOn(API, "createTrialRun").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
-    vi.spyOn(API, "getTrialRun").mockResolvedValue(first);
-    const cancel = vi
-      .spyOn(API, "cancelTrialRun")
-      .mockRejectedValueOnce(new Error("network offline"))
-      .mockResolvedValueOnce(undefined);
-
-    const { result } = renderHook(() => useModelConnectionTests("acme", { pollIntervalMs: 5000 }));
-    void act(() => {
-      void result.current.runModels([item({ model_id: "first", media_type: "image" })]);
-    });
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-
-    await act(async () => {
-      result.current.stop();
-    });
-    await waitFor(() => {
-      expect(result.current.rowStates.first.status).toBe("failed");
-      expect(result.current.rowStates.first.message).toContain("network offline");
-    });
-
-    await act(async () => {
-      await result.current.runModels([item({ model_id: "second", media_type: "image" })]);
-    });
-    expect(cancel).toHaveBeenNthCalledWith(1, "run-stuck");
-    expect(cancel).toHaveBeenNthCalledWith(2, "run-stuck");
-    expect(cancel.mock.invocationCallOrder[1]).toBeLessThan(create.mock.invocationCallOrder[1]);
-    expect(result.current.rowStates.second.status).toBe("succeeded");
-  });
-
-  it("confirms slot release after a 404 cancel on a settling run before creating the next media run", async () => {
-    const first = trialRun({ id: "run-settling", status: "running", model: "first" });
-    const firstDone = trialRun({ id: "run-settling", status: "succeeded", model: "first" });
-    const second = trialRun({ id: "run-next", status: "succeeded", model: "second" });
-    const settledDeferred = deferred<TrialRunInfo>();
-    const create = vi.spyOn(API, "createTrialRun").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
-    const getTrial = vi
-      .spyOn(API, "getTrialRun")
-      .mockRejectedValueOnce(new Error("transient poll error"))
-      .mockResolvedValueOnce(first)
-      .mockResolvedValueOnce(first)
-      .mockReturnValueOnce(settledDeferred.promise);
-    vi.spyOn(API, "cancelTrialRun").mockRejectedValue(new ApiRequestError("not found", undefined, 404));
-
-    const { result } = renderHook(() => useModelConnectionTests("acme", { pollIntervalMs: 0 }));
-    let runPromise: Promise<void> | undefined;
-    act(() => {
-      runPromise = result.current.runModels(
-        ["first", "second"].map((model_id) => item({ model_id, media_type: "image" })),
-      );
-    });
-    await waitFor(() => expect(getTrial).toHaveBeenCalledTimes(4));
-    expect(create).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      settledDeferred.resolve(firstDone);
-      await runPromise;
-    });
-    expect(create).toHaveBeenCalledTimes(2);
-    expect(result.current.rowStates.second.status).toBe("succeeded");
-  });
-
-  it("keeps a settling run cancelled on stop instead of reporting a network failure while still waiting before the next run", async () => {
-    const first = trialRun({ id: "run-stop-settling", status: "running", model: "first" });
-    const firstDone = trialRun({ id: "run-stop-settling", status: "succeeded", model: "first" });
-    const second = trialRun({ id: "run-after-stop", status: "succeeded", model: "second" });
-    const initialPollDeferred = deferred<TrialRunInfo>();
-    const releaseDeferred = deferred<TrialRunInfo>();
-    const create = vi.spyOn(API, "createTrialRun").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
-    const getTrial = vi
-      .spyOn(API, "getTrialRun")
-      .mockReturnValueOnce(initialPollDeferred.promise)
-      .mockResolvedValueOnce(first)
-      .mockResolvedValueOnce(first)
-      .mockReturnValueOnce(releaseDeferred.promise);
-    const cancel = vi
-      .spyOn(API, "cancelTrialRun")
-      .mockRejectedValue(new ApiRequestError("not found", undefined, 404));
-
-    const { result } = renderHook(() => useModelConnectionTests("acme", { pollIntervalMs: 0 }));
-    void act(() => {
-      void result.current.runModels([item({ model_id: "first", media_type: "image" })]);
-    });
-    await waitFor(() => expect(getTrial).toHaveBeenCalledTimes(1));
-
-    await act(async () => {
-      result.current.stop();
-    });
-    await waitFor(() => expect(cancel).toHaveBeenCalledWith("run-stop-settling"));
-    await waitFor(() => expect(getTrial).toHaveBeenCalledTimes(2));
-    expect(result.current.rowStates.first.status).toBe("cancelled");
-
-    let nextRunPromise: Promise<void> | undefined;
-    act(() => {
-      nextRunPromise = result.current.runModels([item({ model_id: "second", media_type: "image" })]);
-    });
-    await waitFor(() => expect(getTrial).toHaveBeenCalledTimes(4));
-    expect(create).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      releaseDeferred.resolve(firstDone);
-      await nextRunPromise;
-    });
-    expect(create).toHaveBeenCalledTimes(2);
-    expect(result.current.rowStates.second.status).toBe("succeeded");
+    expect(within(screen.getByText("Fourth").closest("li")!).getByText("已停止")).toBeInTheDocument();
   });
 
   it("shows a discontinued media model as unsupported", async () => {
@@ -515,6 +391,7 @@ describe("Unified model connection testing", () => {
   it("labels the detail sheet test control as targeting saved config when there are unsaved edits", async () => {
     const user = userEvent.setup();
     const model = item({ model_id: "saved-chat", display_name: "Saved Chat", media_type: "text", official: false });
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [model], discoverable: false });
     vi.spyOn(API, "getProviderModel").mockResolvedValue(detailOf(model));
     const testModel = vi.spyOn(API, "testProviderModel").mockResolvedValue(
       probeResult({
@@ -524,16 +401,8 @@ describe("Unified model connection testing", () => {
       }),
     );
 
-    render(
-      <ProviderModelSheet
-        providerId="acme"
-        providerName="Acme"
-        open={{ modelId: "saved-chat", key: 1 }}
-        onClose={() => undefined}
-        onSaved={() => undefined}
-        onRemoved={() => undefined}
-      />,
-    );
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    await user.click(await screen.findByRole("button", { name: /Saved Chat/ }));
 
     const sheet = await screen.findByRole("dialog");
     expect(await within(sheet).findByRole("button", { name: "测试连接" })).toBeInTheDocument();
@@ -601,41 +470,6 @@ describe("Unified model connection testing", () => {
     await waitFor(() => expect(cancel).toHaveBeenCalledWith("run-keep"));
   });
 
-  it("drops stale stop-cancel errors if the model is saved before cancellation settles", async () => {
-    const user = userEvent.setup();
-    const model = item({ model_id: "img-stale-cancel", display_name: "Img Stale", media_type: "image", official: false });
-    const cancelDeferred = deferred<void>();
-    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [model], discoverable: false });
-    vi.spyOn(API, "getProviderModel").mockResolvedValue(detailOf(model));
-    vi.spyOn(API, "updateProviderModel").mockResolvedValue(detailOf(model));
-    vi.spyOn(API, "createTrialRun").mockResolvedValue(
-      trialRun({ id: "run-stale-cancel", status: "running", model: "img-stale-cancel" }),
-    );
-    vi.spyOn(API, "getTrialRun").mockImplementation(() => new Promise(() => undefined));
-    vi.spyOn(API, "cancelTrialRun").mockReturnValue(cancelDeferred.promise);
-
-    render(<ProviderModelList providerId="acme" providerName="Acme" />);
-    const row = (await screen.findByText("Img Stale")).closest("li")!;
-    await user.click(within(row).getByRole("button", { name: "测试" }));
-    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument());
-
-    await user.click(within(row).getByRole("button", { name: /Img Stale/ }));
-    const sheet = await screen.findByRole("dialog");
-    await user.click(within(sheet).getByRole("button", { name: "停止" }));
-
-    const input = within(sheet).getByRole("textbox", { name: "模型 ID" });
-    fireEvent.change(input, { target: { value: "img-stale-cancel-v2" } });
-    await user.click(within(sheet).getByRole("button", { name: /^保存$/ }));
-
-    await act(async () => {
-      cancelDeferred.reject(new Error("cancel network failure"));
-    });
-
-    expect(within(sheet).queryByText(/cancel network failure/)).not.toBeInTheDocument();
-    expect(within(sheet).queryByText("测试失败")).not.toBeInTheDocument();
-  });
-
   it("renders localized summary and collapsible raw detail for failed media trial runs with known error codes", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "listProviderModels").mockResolvedValue({
@@ -661,5 +495,28 @@ describe("Unified model connection testing", () => {
     await waitFor(() => expect(within(row).getByText("鉴权失败，请检查供应商密钥或反向代理鉴权配置。")).toBeInTheDocument());
     expect(within(row).getByText("查看原始详情")).toBeInTheDocument();
     expect(within(row).getByText("素材上传到 ComfyUI 失败：HTTP 401 Unauthorized")).toBeInTheDocument();
+  });
+
+  it("surfaces a non-404 cancel failure instead of leaving the row marked stopped", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({
+      models: [item({ model_id: "img-stop-fail", display_name: "Stop Fail", media_type: "image" })],
+      discoverable: false,
+    });
+    vi.spyOn(API, "createTrialRun").mockResolvedValue(
+      trialRun({ id: "run-stop-fail", status: "running", model: "img-stop-fail" }),
+    );
+    vi.spyOn(API, "getTrialRun").mockImplementation(() => new Promise(() => undefined));
+    vi.spyOn(API, "cancelTrialRun").mockRejectedValue(new Error("network offline"));
+
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    const row = (await screen.findByText("Stop Fail")).closest("li")!;
+    await user.click(within(row).getByRole("button", { name: "测试" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "停止" }));
+    await waitFor(() => expect(within(row).getByText(/network offline/)).toBeInTheDocument());
+    expect(within(row).queryByText("已停止")).not.toBeInTheDocument();
   });
 });

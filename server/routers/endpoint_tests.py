@@ -59,6 +59,7 @@ from lib.custom_provider.endpoint_test import (
     TrialRunManager,
     TrialRunTarget,
     artifact_media_type,
+    build_default_trial_inputs,
     check_response,
     parse_response_body,
     stage_report_payload,
@@ -82,7 +83,7 @@ from lib.video_runtime.assembly import VideoAssemblySpec, assemble_video
 from lib.video_runtime.builtin import builtin_declarative_credentials
 from lib.video_runtime.image_assembly import assemble_image
 from lib.video_runtime.image_resolution import builtin_image_spec, custom_image_spec
-from lib.video_runtime.model_test import build_default_trial_inputs, has_usable_builtin_credentials
+from lib.video_runtime.model_test import has_usable_builtin_credentials
 from lib.video_runtime.resolution import builtin_video_spec, custom_video_spec
 from server.i18n import DisplayNamesCatalog, Translator
 
@@ -404,7 +405,7 @@ async def start_trial_run(
     """真实提交一次生成并轮询到终态，**会产生费用**。接口不设确认参数——明示计费归调用方。
 
     定义内联或 ``model_ref`` 二选一：后者按模型行解析端点与凭证，内置与自定义走同一资源、同一
-    结果体、同一记账。每用户同时只允许一个。
+    结果体、同一记账。每用户同时最多允许 3 个不同目标并发，同一目标不允许重复并发。
     """
     body, assets = await _parse_body(request, TrialRunInput)
     if body.model_ref is not None and body.definition is not None:
@@ -444,6 +445,8 @@ async def start_trial_run(
         )
     except TrialRunBusyError as exc:
         await run_sync_transaction(_remove_staging, staged)
+        if exc.reason == "limit_reached":
+            raise ConflictError("trial_run_concurrency_limit", limit=exc.limit) from exc
         raise ConflictError("trial_run_already_running") from exc
     except BaseException:
         await run_sync_transaction(_remove_staging, staged)
@@ -535,7 +538,14 @@ async def _model_ref_target(
             catalog.reject_discontinued_entry(model_ref.provider_id, model_ref.model_id, "video", entry)
             return await assemble_video(spec)
 
-        return TrialRunTarget(model_ref.provider_id, model_ref.model_id, build, definition, snapshot=spec.snapshot)
+        return TrialRunTarget(
+            model_ref.provider_id,
+            model_ref.model_id,
+            build,
+            definition,
+            snapshot=spec.snapshot,
+            dedup_key=("model_ref", model_ref.provider_id, model_ref.model_id),
+        )
 
     if not is_custom_provider(model_ref.provider_id):
         if model_ref.provider_id not in PROVIDER_REGISTRY:
@@ -593,6 +603,7 @@ async def _model_ref_target(
                 None,
                 media_type="image",
                 snapshot=builtin_img.snapshot,
+                dedup_key=("model_ref", model_ref.provider_id, model_ref.model_id),
             )
             return img_target, None, None, NO_PATH_OVERRIDES
         raise BadRequestError("endpoint_test_model_unavailable")
@@ -642,6 +653,7 @@ async def _model_ref_target(
         definition,
         media_type="image",
         snapshot=image_spec.snapshot,
+        dedup_key=("model_ref", model_ref.provider_id, model_ref.model_id),
     )
     return target, credentials, definition, image_spec.paths
 
