@@ -163,7 +163,7 @@ Tell the Agent the aspect ratio, audience, and target duration. In Narration or 
 
 After choosing **Stop planning** in Episodes, you can close the popover or leave the page. The current section finishes, and the episodes planned so far are kept. When replanning, choose **Stop generating** to keep the candidate generated so far. You can resume from the saved progress later.
 
-Open the episode you want to produce. In Narration and Drama projects, run Script Planning, then check shot durations, dialogue, and newly identified assets in Content Review. Choose Confirm & continue to create the formal script. Ads and short videos generate a formal script directly. Check the result in the workspace. See [Content Structure](./workflows.md#stage-content-structure) for review criteria.
+Open the episode you want to produce. In Narration and Drama projects, run Script Planning, then check shot durations, dialogue, and newly identified assets in Content Review. Choose **Confirm Script** to create the formal script (or **Replace Existing Script** when a formal script already exists). Ads and short videos generate a formal script directly. Check the result in the workspace. See [Content Structure](./workflows.md#stage-content-structure) for review criteria.
 
 ### 5.3 Character, Scene, and Prop Assets {#character-scene-prop-assets}
 
@@ -175,7 +175,7 @@ For Storyboard to Video, write visual prompts for a few shots and produce their 
 
 ### 5.5 Video Clips {#video-clips}
 
-Generate a clip for one storyboard or video unit first. Storyboard to Video uses the selected storyboard image as the starting frame. Reference to Video uses images and other references from the script. Review motion, duration, and audio before submitting the remaining clips. See [Generation Routes](./workflows.md#video-production-routes) for grids and reference selection.
+Generate a clip for one storyboard or video clip first. Storyboard to Video uses the selected storyboard image as the starting frame. Reference to Video uses images and other references from the script. Review motion, duration, and audio before submitting the remaining clips. See [Generation Routes](./workflows.md#video-production-routes) for grids and reference selection.
 
 Links to storyboards or video units in Agent replies can be opened in a new tab or pasted into the address bar. When the episode page loads, it selects the linked unit and scrolls it into view. If the link includes a timestamp, the preview seeks to that point.
 

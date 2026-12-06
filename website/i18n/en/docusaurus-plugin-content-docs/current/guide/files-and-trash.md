@@ -95,7 +95,7 @@ Storyboard and video unit numbers are only ever assigned, never reused, so a res
 
 ### Grids, end frames, and reference audio {#grids-end-frames-audio}
 
-- Grids: when you regenerate a grid, the old grid it replaces becomes a deletion record that holds the grid record, the combined image, and the version history. If the original grid ID is free, the grid comes back as a whole.
+- Grids: when you regenerate a grid, the old grid it replaces becomes a deletion record that holds the grid record, the grid image, and the version history. If the original grid ID is free, the grid comes back as a whole.
 - End frames: when you clear a storyboard's end frame, the end frame image becomes a deletion record. If the original location is free, it goes back there; if not, it comes back under a new file name. If the storyboard has no usable end frame at that moment, the restored image becomes its end frame again; otherwise it stays in the project as an unreferenced file.
 - Reference audio: when you delete a character's reference audio in its voice settings, or replace it with audio of a different extension, the old file becomes a deletion record. If the original location is free, it goes back there, and if the character has no usable reference audio at that moment, the restored file becomes its reference audio again. If the original location is taken, it comes back under a new file name and stays in the project as an unreferenced file.
 
