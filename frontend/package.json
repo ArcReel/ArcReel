@@ -3,9 +3,9 @@
   "version": "0.39.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@10.33.2+sha512.a90faf6feeab71ad6c6e57f94e0fe1a12f5dcc22cd754db40ae9593eb6a3e0b6b12e3540218bb37ae083404b1f2ce6db2a4121e979829b4aff94b99f49da1cf8",
+  "packageManager": "pnpm@12.26.0+sha512.5b4e5e08e703dcbc8bfe091e747d1cf70b3449d96da39137b050cb4904f3eaa4ce3cf9e45fb09a3290a64f03d8e8b370f95b90ef9a937fd00fb39f83348345a9",
   "engines": {
-    "node": ">=24.12.0"
+    "node": ">=26.14.0"
   },
   "scripts": {
     "dev": "vite",
@@ -65,11 +65,11 @@
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.4",
-    "@types/node": "^24.19.1",
+    "@types/node": "^26.6.11",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@vitejs/plugin-react": "^6.0.5",
-    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/coverage-v8": "^5.1.2",
     "@vitest/eslint-plugin": "^1.6.27",
     "eslint": "^10.8.1",
     "eslint-plugin-jest-dom": "^5.10.1",
@@ -79,7 +79,7 @@
     "eslint-plugin-testing-library": "^7.16.2",
     "fast-check": "^4.11.0",
     "globals": "^17.11.0",
-    "jsdom": "^30.0.1",
+    "jsdom": "^31.0.1",
     "knip": "^6.33.0",
     "react-doctor": "^0.9.18",
     "shadcn": "^4.21.1",
@@ -87,18 +87,6 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.67.0",
     "vite": "^8.2.1",
-    "vitest": "^4.1.10"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ],
-    "overrides": {
-      "mermaid": "11.16.1",
-      "esbuild": "0.28.1",
-      "lodash-es": "4.18.1",
-      "@lobehub/icons>@lobehub/ui": "-",
-      "playwright-core": "$@playwright/test"
-    }
+    "vitest": "^5.1.2"
   }
 }

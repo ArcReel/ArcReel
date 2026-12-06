@@ -137,6 +137,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
         "frontend/e2e/support/viewports.ts",
         "frontend/package.json",
         "frontend/pnpm-lock.yaml",
+        "frontend/pnpm-workspace.yaml",
     ),
     "e2e-freshness": (*BACKEND_TRIGGERS, "frontend/e2e/fixtures/recorded/*"),
     "e2e-record": (
@@ -146,6 +147,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
         "lib/catalog/lifecycle.py",
         "lib/catalog/query.py",
         "frontend/pnpm-lock.yaml",
+        "frontend/pnpm-workspace.yaml",
         "pyproject.toml",
         "uv.lock",
         "frontend/e2e/record-fixtures.ts",
