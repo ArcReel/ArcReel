@@ -55,7 +55,7 @@ class _RecordingDispatcher:
         on_dispatch: Any = None,
     ) -> None:
         self.envelopes: list[WakeupDeliveryEnvelope] = []
-        self._outcome = outcome
+        self._outcome: WakeupDispatchOutcome = outcome
         self._error = error
         self._on_dispatch = on_dispatch
 

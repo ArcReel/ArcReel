@@ -134,6 +134,7 @@ class TestAssistantService:
         assert refreshed_completed.status == "completed"
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("bound_db_factory")
     async def test_startup_waits_cleanup_and_is_idempotent(self, tmp_path, monkeypatch):
         service = AssistantService(project_root=tmp_path)
         calls = 0
@@ -631,6 +632,30 @@ class TestAssistantService:
 
         missing = await service.delete_session("missing")
         assert missing is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("bound_db_factory")
+    async def test_delete_session_holds_admission_lock_from_close_to_meta_delete(self, tmp_path):
+        """删除全程持锁：完成唤醒与删除同锁互斥，关闭运行时之后不会被唤醒重新连上。"""
+        service = AssistantService(project_root=tmp_path)
+        meta = make_session_meta(id="s1")
+        service.meta_store = _FakeMetaStore([meta])
+        sm = _FakeSessionManager()
+        sm.sessions["s1"] = SimpleNamespace()
+        service.session_manager = sm
+        lock = service._admission_locks.lock_for("s1")
+        locked_while_closing: list[bool] = []
+        original_close = sm.close_session
+
+        async def close_session(session_id, *, reason):
+            locked_while_closing.append(lock.locked())
+            await original_close(session_id, reason=reason)
+
+        sm.close_session = close_session
+
+        assert await service.delete_session("s1") is True
+        assert locked_while_closing == [True]
+        assert not lock.locked()
 
     @pytest.mark.asyncio
     async def test_delete_session_propagates_close_error(self, tmp_path):

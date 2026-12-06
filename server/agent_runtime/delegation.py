@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from lib.db import safe_session_factory
 from lib.db.base import dt_to_iso, utc_now
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
+from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.event_log import ENTRY_SUBTYPE_SUBAGENT_OUTCOME, ENTRY_TYPE_SYSTEM, EventLogStore
 from server.agent_runtime.wakeup_delivery import WakeupDeliveryCoordinator
 from server.tool_runtime import CallerContext, ProjectScope, ToolOutcome, ToolProblem
@@ -145,6 +146,12 @@ class DelegatedSessionSpec:
     mcp_url: str
     mcp_bearer_token: str
     emit_event: Callable[[dict[str, Any]], Awaitable[None]]
+
+
+def _runner_failure_outcome(exc: Exception) -> DelegatedExecutionOutcome:
+    """执行器异常会进入工具响应、事件日志与投递表：只保留脱敏后的单行摘要，不带堆栈。"""
+    detail = redact_diagnostic_text(f"{type(exc).__name__}: {exc}")
+    return DelegatedExecutionOutcome(status="failed", summary=detail, error=detail)
 
 
 class DelegatedSessionRunner(Protocol):
@@ -307,7 +314,7 @@ class DelegatedTaskOrchestrator:
                 )
             except Exception as exc:
                 logger.exception("同步委派子任务执行失败 delegated_session_id=%s", delegated_session_id)
-                outcome = DelegatedExecutionOutcome(status="failed", summary=str(exc), error=str(exc))
+                outcome = _runner_failure_outcome(exc)
             finally:
                 self._token_registry.revoke(issued.token)
                 self._token_registry.revoke_session(delegated_session_id)
@@ -381,7 +388,7 @@ class DelegatedTaskOrchestrator:
             raise
         except Exception as exc:
             logger.exception("异步委派子任务执行失败 delegated_session_id=%s", spec.delegated_session_id)
-            outcome = DelegatedExecutionOutcome(status="failed", summary=str(exc), error=str(exc))
+            outcome = _runner_failure_outcome(exc)
         finally:
             self._token_registry.revoke(token)
             self._token_registry.revoke_session(spec.delegated_session_id)
@@ -437,10 +444,10 @@ class DelegatedTaskOrchestrator:
         entry: dict[str, Any] = {
             "type": ENTRY_TYPE_SYSTEM,
             "subtype": ENTRY_SUBTYPE_SUBAGENT_OUTCOME,
-            "parent_tool_use_id": parent_tool_call_id,
+            "tool_use_id": parent_tool_call_id,
             "delegated_session_id": spec.delegated_session_id,
             "role": spec.role,
-            "status": status,
+            "task_status": status,
             "summary": summary,
             "description": spec.title or spec.role,
             "uuid": f"subagent-outcome-{parent_tool_call_id or spec.delegated_session_id}",

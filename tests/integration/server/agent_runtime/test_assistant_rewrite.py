@@ -471,6 +471,50 @@ class TestRewriteAdmission:
         assert [d["session_id"] for d in runtime.dispatched] == [result["session_id"]]
 
 
+async def _pending_delivery(service: AssistantService, session_id: str) -> str:
+    from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
+
+    async with service.meta_store._session_factory() as db:
+        record = await WakeupDeliveryRepository(db).create(
+            origin_session_id=session_id,
+            project_name=PROJECT_NAME,
+            operation="delegate_task:general",
+            source_kind="delegated_task",
+            delegated_session_id=f"sub-{uuid4().hex}",
+        )
+    return record.delivery_id
+
+
+async def _delivery_state(service: AssistantService, delivery_id: str) -> tuple[str, str | None]:
+    from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
+
+    async with service.meta_store._session_factory() as db:
+        record = await WakeupDeliveryRepository(db).get(delivery_id)
+    assert record is not None
+    return record.status, record.suppression_reason
+
+
+class TestRewriteWakeupDeliveries:
+    async def test_successful_rewrite_suppresses_the_origin_pending_wakeups(self, rewriting):
+        service, _, session_id, _ = rewriting
+        delivery_id = await _pending_delivery(service, session_id)
+
+        await _rewrite(service, session_id, SECOND_USER_ENTRY)
+
+        assert await _delivery_state(service, delivery_id) == ("suppressed", "session_superseded")
+
+    async def test_failed_rewrite_keeps_the_origin_pending_wakeups(self, rewriting):
+        """改写失败回滚后原会话仍是活会话，未消费的终态结果不能被一并抑制。"""
+        service, runtime, session_id, _ = rewriting
+        delivery_id = await _pending_delivery(service, session_id)
+        runtime.send_failure = RuntimeError("SDK 起不来")
+
+        with pytest.raises(RuntimeError, match="SDK 起不来"):
+            await _rewrite(service, session_id, SECOND_USER_ENTRY)
+
+        assert await _delivery_state(service, delivery_id) == ("pending", None)
+
+
 class TestRewriteDispatchFailure:
     async def test_failed_dispatch_discards_the_branch_and_frees_the_origin(self, rewriting):
         """派发失败即整次改写失败：分支整体撤回，原会话回到可再改写的状态。"""

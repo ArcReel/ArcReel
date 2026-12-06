@@ -358,7 +358,14 @@ class AssistantService:
         return (await self._enrich_sessions([meta]))[0]
 
     async def delete_session(self, session_id: str) -> bool:
-        """Delete session and cleanup."""
+        """Delete session and cleanup.
+
+        全程持有会话准入锁：完成唤醒与用户发送同锁互斥，删除途中不会有唤醒把待删会话重新连上。
+        """
+        async with self._admission_locks.lock_for(session_id):
+            return await self._delete_session_locked(session_id)
+
+    async def _delete_session_locked(self, session_id: str) -> bool:
         if session_id in self.session_manager.sessions:
             await self.session_manager.close_session(
                 session_id,
@@ -390,17 +397,20 @@ class AssistantService:
         except Exception:
             logger.warning("删除会话事件日志失败 session_id=%s", session_id, exc_info=True)
 
-        async with self._admission_locks.lock_for(session_id):
-            deleted = await self.meta_store.delete(session_id)
-            factory = self._db_session_factory()
-            if factory is not None:
-                try:
-                    async with factory() as db:
-                        await WakeupDeliveryRepository(db).suppress_for_session(session_id, reason="session_deleted")
-                except Exception:
-                    logger.warning("抑制已删会话的唤醒投递失败 session_id=%s", session_id, exc_info=True)
-            self.session_manager.forget_config_revision(session_id)
+        deleted = await self.meta_store.delete(session_id)
+        await self._suppress_session_wakeups(session_id, reason="session_deleted")
+        self.session_manager.forget_config_revision(session_id)
         return deleted
+
+    async def _suppress_session_wakeups(self, session_id: str, *, reason: str) -> None:
+        factory = self._db_session_factory()
+        if factory is None:
+            return
+        try:
+            async with factory() as db:
+                await WakeupDeliveryRepository(db).suppress_for_session(session_id, reason=reason)
+        except Exception:
+            logger.warning("抑制会话唤醒投递失败 session_id=%s reason=%s", session_id, reason, exc_info=True)
 
     def _prepare_content(
         self,
@@ -738,13 +748,6 @@ class AssistantService:
             await self._settle_running_session(session_id)
 
             branched = await self._branch_or_reject(session_id, anchor_entry_uuid)
-            factory = self._db_session_factory()
-            if factory is not None:
-                try:
-                    async with factory() as db:
-                        await WakeupDeliveryRepository(db).suppress_for_session(session_id, reason="session_superseded")
-                except Exception:
-                    logger.warning("抑制被取代会话的唤醒投递失败 session_id=%s", session_id, exc_info=True)
         new_session_id = branched.session_id
         try:
             new_meta = await self.meta_store.get(new_session_id)
@@ -763,6 +766,7 @@ class AssistantService:
             await self._discard_branch(session_id, new_session_id)
             raise
 
+        await self._suppress_session_wakeups(session_id, reason="session_superseded")
         return self._accepted_response(new_session_id, accepted, origin_session_id=session_id)
 
     async def _replay_rewrite(self, new_session_id: str, client_key: str | None) -> dict[str, Any] | None:
@@ -1091,6 +1095,7 @@ class AssistantService:
             ready = await anext(stream, None)
             if not isinstance(ready, SubscriptionReady):
                 return
+            self.wakeup_coordinator.schedule_session_reconcile(session_id)
             history = asyncio.create_task(self.event_log.list_entries(session_id, project_cwd, after_seq=last_seq))
             stopping = asyncio.create_task(stopped.wait())
             try:

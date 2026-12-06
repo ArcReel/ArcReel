@@ -107,16 +107,29 @@ async def cleanup_fresh_generation_batch(
     user_id: str,
     failure: BaseException,
 ) -> None:
-    """Settle best-effort cleanup without replacing the submission failure."""
+    """Settle best-effort cleanup without replacing the submission failure.
+
+    A batch with no members is deleted. Once any member has been enqueued the batch cannot be
+    deleted, and submission has ended, so it settles to ``submitted`` to let its enqueued members
+    reach a terminal state instead of staying ``submitting`` forever.
+    """
 
     try:
-        await run_noninterruptible_async(
+        deleted = await run_noninterruptible_async(
             queue.delete_fresh_generation_batch(
                 project_name=project_name,
                 batch_id=batch_id,
                 user_id=user_id,
             )
         )
+        if not deleted:
+            await run_noninterruptible_async(
+                queue.mark_generation_batch_submitted(
+                    project_name=project_name,
+                    batch_id=batch_id,
+                    user_id=user_id,
+                )
+            )
     except BaseException as cleanup_failure:
         failure.add_note(f"fresh batch cleanup also failed: {cleanup_failure}")
 

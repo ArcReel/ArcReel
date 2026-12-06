@@ -431,7 +431,34 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
     parent_entries = await event_log_store.list_after("sess-main")
     outcomes = [e for e in parent_entries if e.get("subtype") == ENTRY_SUBTYPE_SUBAGENT_OUTCOME]
     assert len(outcomes) == 2
-    assert all(e.get("parent_tool_use_id") for e in outcomes)
+    assert all(e.get("tool_use_id") for e in outcomes)
+    assert {e["task_status"] for e in outcomes} == {"completed"}
+
+
+def test_review_role_mounts_only_the_pinned_read_only_tool_set() -> None:
+    """review 子会话的工具面钉死为固定名单：任何声明改标 read_only 都必须在此显式审阅。"""
+    assert set(REVIEW_ROLE_TOOL_IDS) == {
+        "get_asset_sheet_status",
+        "get_episode_script",
+        "get_generation_batch",
+        "get_model_capabilities",
+        "get_project_content",
+        "get_project_cost",
+        "get_prompt_preview",
+        "get_script_plan_content",
+        "get_timeline",
+        "get_workflow_plan",
+        "inspect_images",
+        "inspect_video_units",
+        "list_active_tasks",
+        "list_character_derivatives",
+        "list_global_assets",
+        "list_grids",
+        "list_project_files",
+        "list_resource_versions",
+        "list_trash_records",
+        "read_project_file",
+    }
 
 
 def test_stdio_bridge_url_validation_rejects_non_loopback_and_embedded_secrets() -> None:
@@ -486,3 +513,32 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
                     assert refused.isError is True
                     assert refused.structuredContent["problem"]["code"] == "tool_not_allowed_in_review_role"
                 tg.cancel_scope.cancel()
+
+
+async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(tmp_path: Path) -> None:
+    """执行器异常进入工具响应与事件日志前脱敏：不带原始凭据。"""
+    from server.agent_runtime.delegation import DelegateTaskCompleted, DelegateTaskRequest
+    from server.tool_runtime import CallerContext, ProjectScope
+
+    fake_key = "sk-ant-" + "x" * 24
+
+    class _FailingRunner:
+        async def run_delegated_session(self, spec: DelegatedSessionSpec) -> DelegatedExecutionOutcome:
+            raise RuntimeError(f"upstream rejected Authorization: Bearer {fake_key}")
+
+    orchestrator = DelegatedTaskOrchestrator(
+        token_registry=SessionMCPTokenRegistry(),
+        mcp_url_provider=lambda: "http://127.0.0.1:1/mcp",
+        runner=_FailingRunner(),
+    )
+    outcome = await orchestrator.delegate(
+        DelegateTaskRequest(role="review", task="审图", mode="wait"),
+        scope=ProjectScope(project_name="demo", data_root=tmp_path),
+        caller=CallerContext(user_id="u1", source="session_mcp", session_id="sess-main", tool_call_id="call-1"),
+    )
+
+    assert isinstance(outcome.value, DelegateTaskCompleted)
+    assert outcome.value.status == "failed"
+    assert fake_key not in outcome.value.summary
+    assert fake_key not in (outcome.value.error or "")
+    assert outcome.value.summary.startswith("RuntimeError: ")

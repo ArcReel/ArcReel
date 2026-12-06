@@ -300,6 +300,21 @@ class WakeupDeliveryCoordinator:
             )
         return await self._reconcile_deliveries(deliveries, is_startup=False)
 
+    def schedule_session_reconcile(self, session_id: str) -> None:
+        """Reconcile a resumed session in the background.
+
+        Never awaited inline: delivery takes the session's admission lock, which is not reentrant.
+        """
+        self._schedule(self._reconcile_session_safe(session_id), name=f"wakeup-reconcile-{session_id}")
+
+    async def _reconcile_session_safe(self, session_id: str) -> None:
+        try:
+            await self.reconcile_session(session_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("会话恢复对账唤醒投递失败 session_id=%s", session_id)
+
     async def _reconcile_deliveries(
         self,
         deliveries: list[WakeupDeliveryRecord],

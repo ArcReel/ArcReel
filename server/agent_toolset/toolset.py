@@ -59,23 +59,32 @@ MIGRATION_BLOCKED_TOOL_IDS: frozenset[str] = frozenset(
     if isinstance(declaration, ToolDeclaration) and isinstance(declaration.migration, Blocked)
 )
 
+
+def is_session_allowed(declaration: AgentToolDeclaration) -> bool:
+    """会话级 MCP 是否挂载该工具：项目作用域工具一律挂载，无作用域工具按 ``session_policy`` 准入。"""
+    return not isinstance(declaration, UnscopedToolDeclaration) or declaration.session_policy == "allow"
+
+
+def is_review_allowed(declaration: AgentToolDeclaration) -> bool:
+    """``role="review"`` 子会话是否挂载该工具：仅会话可用的只读工具。"""
+    return declaration.read_only and is_session_allowed(declaration)
+
+
 READ_ONLY_TOOL_IDS: frozenset[str] = frozenset(
     declaration.name for declaration in AGENT_TOOLSET if declaration.read_only
 )
 
 SESSION_ALLOWED_TOOL_IDS: frozenset[str] = frozenset(
-    declaration.name
-    for declaration in AGENT_TOOLSET
-    if not isinstance(declaration, UnscopedToolDeclaration) or declaration.session_policy == "allow"
+    declaration.name for declaration in AGENT_TOOLSET if is_session_allowed(declaration)
 )
 
 SESSION_DENIED_UNSCOPED_TOOL_IDS: frozenset[str] = frozenset(
-    declaration.name
-    for declaration in AGENT_TOOLSET
-    if isinstance(declaration, UnscopedToolDeclaration) and declaration.session_policy != "allow"
+    declaration.name for declaration in AGENT_TOOLSET if not is_session_allowed(declaration)
 )
 
-REVIEW_ROLE_TOOL_IDS: frozenset[str] = READ_ONLY_TOOL_IDS & SESSION_ALLOWED_TOOL_IDS
+REVIEW_ROLE_TOOL_IDS: frozenset[str] = frozenset(
+    declaration.name for declaration in AGENT_TOOLSET if is_review_allowed(declaration)
+)
 
 if len(set(ARCREEL_MCP_TOOL_IDS)) != len(ARCREEL_MCP_TOOL_IDS):
     raise RuntimeError("Agent 工具集中存在重名声明")
@@ -91,4 +100,6 @@ __all__ = [
     "REVIEW_ROLE_TOOL_IDS",
     "SESSION_ALLOWED_TOOL_IDS",
     "SESSION_DENIED_UNSCOPED_TOOL_IDS",
+    "is_review_allowed",
+    "is_session_allowed",
 ]

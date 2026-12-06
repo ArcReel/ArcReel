@@ -271,6 +271,9 @@ async def test_text_task_service_registration_is_cleaned_when_batch_read_fails()
         async def enqueue_task(self, **_kwargs):
             return {"task_id": "task-1", "deduped": False}
 
+        async def mark_generation_batch_submitted(self, **_kwargs):
+            return None
+
         async def get_generation_batch(self, **_kwargs):
             raise RuntimeError("database unavailable")
 
@@ -312,6 +315,9 @@ async def test_mcp_dedupe_does_not_remove_embedded_text_task_registration() -> N
 
         async def enqueue_task(self, **_kwargs):
             return {"task_id": "task-shared", "deduped": True}
+
+        async def mark_generation_batch_submitted(self, **_kwargs):
+            return None
 
         async def get_generation_batch(self, **_kwargs):
             return {"batch_id": "batch-2", "done": False}

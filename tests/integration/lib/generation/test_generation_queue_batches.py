@@ -9,6 +9,7 @@ from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactKey, ArtifactStatus
+from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.task import BatchTask, GenerationBatch
 from lib.db.models.user import User
 from lib.generation.generation_batch import (
@@ -16,7 +17,12 @@ from lib.generation.generation_batch import (
     GenerationBatchRequestedItem,
     GenerationBatchRequestSnapshot,
 )
-from lib.generation.generation_queue import ActiveTaskRequestConflict, GenerationBatchNotFound, GenerationQueue
+from lib.generation.generation_queue import (
+    ActiveTaskRequestConflict,
+    GenerationBatchNotFound,
+    GenerationQueue,
+    cleanup_fresh_generation_batch,
+)
 from lib.generation.generation_result import (
     GenerationAction,
     GenerationItemResult,
@@ -453,6 +459,62 @@ async def test_text_dedup_rejects_different_request_facts(batch_queue: Generatio
             resource_id="episode-1",
             payload={"episode": 1, "instructions": "different"},
         )
+
+
+async def test_interrupted_submission_with_enqueued_members_settles_and_reaches_terminal(
+    batch_queue: GenerationQueue,
+) -> None:
+    """提交中途被中断（如用户停止内嵌轮次）时，已入队成员的批次不再永久停在 submitting。"""
+    batch_id = await batch_queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=_snapshot("E1S01", "E1S02"),
+        blocked=[],
+        source="embedded",
+    )
+    task = await _enqueue(batch_queue, batch_id, "E1S01")
+
+    await cleanup_fresh_generation_batch(
+        batch_queue,
+        project_name="demo",
+        batch_id=batch_id,
+        user_id=DEFAULT_USER_ID,
+        failure=asyncio.CancelledError(),
+    )
+
+    settled = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
+    assert settled.submission_state == "submitted"
+    assert settled.done is False
+    assert await batch_queue.claim_next_task("image") is not None
+    await batch_queue.mark_task_succeeded(task["task_id"], {"file_path": "storyboards/E1S01.png"})
+
+    terminal = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
+    assert terminal.done is True
+    assert [(member.unit_id, member.status) for member in terminal.members] == [
+        ("E1S01", "succeeded"),
+        ("E1S02", "failed"),
+    ]
+
+
+async def test_interrupted_submission_without_members_is_deleted(batch_queue: GenerationQueue) -> None:
+    batch_id = await batch_queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=_snapshot("E1S01"),
+        blocked=[],
+        source="embedded",
+    )
+
+    await cleanup_fresh_generation_batch(
+        batch_queue,
+        project_name="demo",
+        batch_id=batch_id,
+        user_id=DEFAULT_USER_ID,
+        failure=asyncio.CancelledError(),
+    )
+
+    with pytest.raises(GenerationBatchNotFound):
+        await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
 
 
 async def test_unassociated_requested_member_is_a_durable_enqueue_failure(

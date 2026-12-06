@@ -788,6 +788,31 @@ async def test_generate_videos_episode_scope_reference_duration_confirm_enqueues
     assert [s.resource_id for s in enqueued] == ["E1U1"]
 
 
+@pytest.mark.parametrize("source", ["mcp", "session_mcp"])
+async def test_generate_videos_reference_route_returns_batch_handle_for_non_embedded_callers(
+    fake_ctx: ToolHarness, monkeypatch, source: str
+) -> None:
+    """参考生视频对外部 /mcp 与会话级回环 MCP 同样非阻塞，返回同一份持久化批次句柄。"""
+    from lib.db.base import DEFAULT_USER_ID
+    from lib.script.reference_video.duration_slots import UP, DurationSlot
+    from server.tool_runtime import CallerContext
+
+    use_reference_route(fake_ctx)
+    fake_ctx.pm.script_payload = reference_video_script()
+    fake_ctx.caller = CallerContext(user_id=DEFAULT_USER_ID, source=source, session_id="session-1")
+
+    def fake_precheck(ctx, unit):
+        return DurationSlot(seconds=8, total_seconds=5, adjustment=UP)
+
+    use_reference_projection(monkeypatch, fake_reference_projection(fake_precheck))
+
+    out = await run_generate_videos(fake_ctx, _EPISODE_1, confirmed_request_duration_seconds=8)
+
+    assert isinstance(out.value, GenerationBatchReadModel), out
+    assert out.value.submission_state == "submitted"
+    assert [(item.unit_id, item.status) for item in out.value.members] == [("E1U1", "queued")]
+
+
 async def test_generate_videos_episode_scope_confirms_two_tiers_in_one_batch(
     fake_ctx: ToolHarness, monkeypatch
 ) -> None:

@@ -24,6 +24,7 @@ from tests.integration.server.agent_tool_support import ToolHarness, run_declare
     ("caller", "author"),
     [
         (CallerContext(user_id=DEFAULT_USER_ID, source="embedded"), "arcreel_agent"),
+        (CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", session_id="s1"), "arcreel_agent"),
         (CallerContext(user_id=DEFAULT_USER_ID, source="mcp"), "external_agent"),
     ],
 )

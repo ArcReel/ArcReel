@@ -529,3 +529,21 @@ async def test_shutdown_stops_session_replay_at_current_entry(entry_service):
         assert (await anext(stream)).event == "entry"
         service.session_manager.stop_streams()
         assert await anext(stream, None) is None
+
+
+async def test_opening_session_stream_schedules_wakeup_reconcile_in_background(entry_service):
+    """会话恢复（打开 entry 流）在订阅就绪后后台对账终态唤醒，不在流内 await 会话锁。"""
+    service, store = entry_service
+    scheduled: list[str] = []
+
+    class _RecordingCoordinator:
+        def schedule_session_reconcile(self, session_id: str) -> None:
+            scheduled.append(session_id)
+
+    service.wakeup_coordinator = _RecordingCoordinator()
+    await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}])
+    async with contextlib.aclosing(service.stream_entry_events(SESSION_ID)) as stream:
+        assert (await anext(stream)).event == "entry"
+        service.session_manager.stop_streams()
+
+    assert scheduled == [SESSION_ID]

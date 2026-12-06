@@ -171,7 +171,7 @@ class TimelineManageResult:
 
 
 def _author(caller: CallerContext) -> RevisionAuthor:
-    kind = "arcreel_agent" if caller.source == "embedded" else "external_agent"
+    kind = "arcreel_agent" if caller.source in ("embedded", "session_mcp") else "external_agent"
     return RevisionAuthor(kind=kind, user_id=caller.user_id)
 
 

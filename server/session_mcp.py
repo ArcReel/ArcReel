@@ -66,6 +66,8 @@ from server.agent_toolset.toolset import (
     REVIEW_ROLE_TOOL_IDS,
     SESSION_ALLOWED_TOOL_IDS,
     SESSION_DENIED_UNSCOPED_TOOL_IDS,
+    is_review_allowed,
+    is_session_allowed,
 )
 from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
@@ -340,12 +342,8 @@ def build_session_mcp_server(
 ) -> Server:
     """Build the low-level MCP ``Server`` whose tools & scope resolve dynamically per bearer token."""
     declared = {d.name: d for d in declarations}
-    session_allowed = {
-        name: d
-        for name, d in declared.items()
-        if not isinstance(d, UnscopedToolDeclaration) or d.session_policy == "allow"
-    }
-    review_allowed = {name: d for name, d in session_allowed.items() if d.read_only}
+    session_allowed = {name: d for name, d in declared.items() if is_session_allowed(d)}
+    review_allowed = {name: d for name, d in declared.items() if is_review_allowed(d)}
     main_tools = [_declaration_to_mcp_tool(d) for d in session_allowed.values()]
     general_tools = list(main_tools)
     if orchestrator is not None:
