@@ -14,9 +14,12 @@ Covers:
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from typing import Any
 
 import pytest
+from sqlalchemy import event as sa_event
+from sqlalchemy import exc as sa_exc
 
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_batch import (
@@ -313,7 +316,7 @@ async def test_startup_and_session_recovery_reconcile_unconsumed_terminal_batche
     assert len(dispatcher.envelopes) == 2
 
 
-async def test_startup_reconcile_isolates_one_failing_delivery_and_keeps_it_for_retry(db_factory) -> None:
+async def test_startup_reconcile_isolates_one_failing_delivery_and_keeps_it_for_retry(db_engine, db_factory) -> None:
     """一条投递对账失败时，其余会话照常对账；失败的那条保持 pending，下次对账重试。"""
     queue = GenerationQueue(session_factory=db_factory)
     meta_store = SessionMetaStore(session_factory=db_factory)
@@ -331,19 +334,18 @@ async def test_startup_reconcile_isolates_one_failing_delivery_and_keeps_it_for_
         )
         await queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
 
-    class _FlakyMetaStore(SessionMetaStore):
-        failing = True
+    broken_reads = {"enabled": True}
 
-        async def get(self, session_id: str):
-            if self.failing and session_id == "sess-broken":
-                raise OSError("database is locked")
-            return await super().get(session_id)
+    def _fail_broken_session_read(conn, cursor, statement, parameters, context, executemany) -> None:
+        params = parameters.values() if isinstance(parameters, dict) else parameters or ()
+        if broken_reads["enabled"] and "agent_sessions" in statement and "sess-broken" in params:
+            raise sa_exc.OperationalError(statement, parameters, sqlite3.OperationalError("database is locked"))
 
-    flaky_meta = _FlakyMetaStore(session_factory=db_factory)
+    sa_event.listen(db_engine.sync_engine, "before_cursor_execute", _fail_broken_session_read)
     dispatcher = _RecordingDispatcher()
     coordinator = WakeupDeliveryCoordinator(
         queue=queue,
-        meta_store=flaky_meta,
+        meta_store=meta_store,
         session_locks=KeyedLocks(),
         event_log_store=event_log_store,
         dispatcher=dispatcher,
@@ -355,7 +357,7 @@ async def test_startup_reconcile_isolates_one_failing_delivery_and_keeps_it_for_
     assert counts["acknowledged"] == 1
     assert [env.origin_session_id for env in dispatcher.envelopes] == ["sess-healthy"]
 
-    flaky_meta.failing = False
+    broken_reads["enabled"] = False
     retry = await coordinator.reconcile_on_startup()
     assert retry["acknowledged"] == 1
     assert [env.origin_session_id for env in dispatcher.envelopes] == ["sess-healthy", "sess-broken"]
