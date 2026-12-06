@@ -131,6 +131,7 @@ MESSAGES = {
     "gap_list_separator": ", ",
     "gap_multiple_separator": "; ",
     "generation_input_multiple_gaps": "Generation inputs have multiple gaps: {details}",
+    "generation_input_gaps_omitted": "{summary} ({count} more omitted)",
     "reference_capability_changed": "The declared capability is {declared}, but hydrated assets require {hydrated}; repair the assets and try again",
     "reference_images_clamped": "The {count} reference images exceed the {max_count} image limit for {provider}/{model}; the request will use the first {max_count}",
     "reference_capability_unavailable": "Could not resolve {capability} video capabilities; check the provider and model configuration",

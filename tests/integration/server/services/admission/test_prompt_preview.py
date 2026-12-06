@@ -612,6 +612,11 @@ class TestPromptPreviewTool:
         assert preview["gaps"] == [{"code": "reference_asset_missing", "asset_type": "product", "name": "保温杯"}]
         assert preview["unavailable"] == "商品「保温杯」缺少可用参考图片；请先生成资产图（商品也可上传商品原图）"
 
+        pm.script = script
+        item_preview = await prompt_preview.preview_item_prompts("demo", "episode_1.json", "E1U01", projects=pm)
+        assert item_preview.video.unavailable == "reference_asset_missing"
+        assert item_preview.video.unavailable_params["gaps"] == preview["gaps"]
+
     async def test_reference_project_reads_units_despite_residual_storyboard_items(
         self, tmp_path, monkeypatch, set_video_request_facts
     ):

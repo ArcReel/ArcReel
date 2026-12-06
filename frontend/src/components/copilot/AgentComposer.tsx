@@ -29,7 +29,7 @@ import { AgentSessionConfigBar } from "./AgentSessionConfigBar";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { turnImageAttachments, turnPlainText } from "./chat/utils";
 import { QueuedMessageTray } from "./QueuedMessageTray";
-import { SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
+import { isCommittedSlashCommand, SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
 
 export interface AgentComposerHandle {
   send: () => void;
@@ -63,8 +63,7 @@ function findSlashToken(value: string, cursor: number, skills: readonly SkillInf
   const atBoundary = pos === 0 || /\s/.test(before[pos - 1]);
   const filter = before.slice(pos + 1);
   if (!atBoundary || /^\s|[\r\n]/.test(filter)) return null;
-  const firstSpace = filter.search(/\s/);
-  if (firstSpace >= 0 && skills.some((skill) => skill.name === filter.slice(0, firstSpace))) return null;
+  if (isCommittedSlashCommand(filter, skills)) return null;
   const suffix = value.slice(cursor).match(/^\S* ?/);
   return { pos, end: cursor + (suffix?.[0].length ?? 0), filter };
 }

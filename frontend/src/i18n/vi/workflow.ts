@@ -103,7 +103,7 @@ export default {
   'action_hint_batch_and_agent': '"Tạo…" mở hộp thoại xác nhận hàng loạt trước khi tính phí; "Nhờ Agent hỗ trợ" chỉ điền sẵn vào ô chat, chưa phát sinh phí ngay.',
   'action_hint_ai_and_agent': '"Nhờ Agent hỗ trợ" chỉ điền sẵn vào ô chat, chưa phát sinh phí ngay; chạy trực tiếp bằng AI sẽ gửi tác vụ tạo.',
   'action_hint_edit_and_agent': '"Nhờ Agent hỗ trợ dựng" chỉ điền sẵn vào ô chat; "Tạo dòng thời gian dựng" tạo trực tiếp theo kịch bản, không tốn phí mô hình.',
-  'action_hint_agent_only': 'Nhấn chỉ điền sẵn vào ô chat; tác vụ chỉ bắt đầu sau khi bạn gửi.',
+  'action_hint_agent_only': '"Nhờ Agent hỗ trợ" chỉ điền sẵn vào ô chat; tác vụ chỉ bắt đầu sau khi bạn gửi.',
   'act_go_confirm': 'Đi xác nhận',
   'act_go_plan_script': 'Đến lập kế hoạch kịch bản',
   'act_provide_source': 'Bổ sung nguyên văn tập',

@@ -192,6 +192,22 @@ def render_generation_input_error(
         grouped.setdefault(code, []).append(text)
     if not grouped or next(iter(grouped)) != key:
         return translate(key, **params)
+    omitted = params.get("gaps_omitted")
+    omitted_count = omitted if type(omitted) is int and omitted > 0 else 0
+    if (
+        omitted_count > 0
+        and len(grouped) == 1
+        and key in _GENERATION_INPUT_LIST_CODES
+        and isinstance(params.get("missing_text"), str)
+        and params["missing_text"].strip()
+    ):
+        missing_text = params["missing_text"]
+        message = (
+            "reference_asset_missing_with_product"
+            if key == "reference_asset_missing" and (missing_product_image or "product: " in missing_text)
+            else key
+        )
+        return translate(message, missing_text=missing_text)
     list_sep = translate("gap_list_separator")
     details = []
     for code, targets in grouped.items():
@@ -204,9 +220,14 @@ def render_generation_input_error(
                 else code
             )
             details.append(translate(message, missing_text=list_sep.join(targets)))
-    if len(details) == 1:
-        return details[0]
-    return translate("generation_input_multiple_gaps", details=translate("gap_multiple_separator").join(details))
+    summary = (
+        details[0]
+        if len(details) == 1
+        else translate("generation_input_multiple_gaps", details=translate("gap_multiple_separator").join(details))
+    )
+    if omitted_count > 0:
+        return translate("generation_input_gaps_omitted", summary=summary, count=omitted_count)
+    return summary
 
 
 def translate_or(key: str, fallback: str, locale: str = DEFAULT_LOCALE, **kwargs: Any) -> str:

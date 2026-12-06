@@ -129,6 +129,7 @@ MESSAGES = {
     "gap_list_separator": "、",
     "gap_multiple_separator": "；",
     "generation_input_multiple_gaps": "生成输入有多处缺口：{details}",
+    "generation_input_gaps_omitted": "{summary}（另省略 {count} 项）",
     "reference_capability_changed": "声明任务类型为 {declared}，实际素材水合后为 {hydrated}；请修复素材后重试",
     "reference_images_clamped": "参考图数量 {count} 超出 {provider}/{model} 上限 {max_count}，请求将使用前 {max_count} 张",
     "reference_capability_unavailable": "无法解析 {capability} 视频能力，请检查供应商与模型配置",

@@ -25,21 +25,24 @@ const SKILLS: SkillInfo[] = [
   skill("video-workflow", "LLM workflow trigger", "clapperboard"),
 ];
 
-function renderComposer() {
-  return render(
-    <AgentComposer
-      disabled={false}
-      running={false}
-      sending={false}
-      placeholder="输入消息"
-      onSend={vi.fn().mockResolvedValue(true)}
-      onInterrupt={vi.fn()}
-      onWithdrawQueued={vi.fn().mockResolvedValue(undefined)}
-      onResendQueued={vi.fn().mockResolvedValue(undefined)}
-      onSendQueuedNow={vi.fn().mockResolvedValue(undefined)}
-      onSwitchConfig={vi.fn().mockResolvedValue(true)}
-    />,
-  );
+function renderComposer(onSend = vi.fn().mockResolvedValue(true)) {
+  return {
+    onSend,
+    ...render(
+      <AgentComposer
+        disabled={false}
+        running={false}
+        sending={false}
+        placeholder="输入消息"
+        onSend={onSend}
+        onInterrupt={vi.fn()}
+        onWithdrawQueued={vi.fn().mockResolvedValue(undefined)}
+        onResendQueued={vi.fn().mockResolvedValue(undefined)}
+        onSendQueuedNow={vi.fn().mockResolvedValue(undefined)}
+        onSwitchConfig={vi.fn().mockResolvedValue(true)}
+      />,
+    ),
+  };
 }
 
 describe("SlashCommandMenu & AgentComposer slash interaction", () => {
@@ -132,4 +135,40 @@ describe("SlashCommandMenu & AgentComposer slash interaction", () => {
       await waitFor(() => expect(screen.queryByRole("option")).not.toBeInTheDocument());
     },
   );
+
+  it("keeps a committed slash command closed and submits on Enter after skills load asynchronously", async () => {
+    useAssistantStore.setState({ skills: [] });
+    const { onSend } = renderComposer();
+    const input = screen.getByPlaceholderText("输入消息");
+
+    fireEvent.change(input, { target: { value: "/edit-video ", selectionStart: 12 } });
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+
+    act(() => {
+      useAssistantStore.setState({ skills: SKILLS });
+    });
+
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("/edit-video", undefined);
+  });
+
+  it("opens multi-word slash search once skills finish loading asynchronously", async () => {
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+    useAssistantStore.setState({ skills: [] });
+    renderComposer();
+    const input = screen.getByPlaceholderText("输入消息");
+
+    fireEvent.change(input, { target: { value: "/Video creation", selectionStart: 15 } });
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+
+    act(() => {
+      useAssistantStore.setState({ skills: SKILLS });
+    });
+
+    const options = await screen.findAllByRole("option");
+    expect(options[0]).toHaveTextContent("/video-workflow");
+  });
 });

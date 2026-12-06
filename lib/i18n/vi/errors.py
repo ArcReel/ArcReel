@@ -131,6 +131,7 @@ MESSAGES = {
     "gap_list_separator": ", ",
     "gap_multiple_separator": "; ",
     "generation_input_multiple_gaps": "Dữ liệu đầu vào tạo ảnh có nhiều phần còn thiếu: {details}",
+    "generation_input_gaps_omitted": "{summary} (đã lược bớt thêm {count} mục)",
     "reference_capability_changed": "Khả năng đã khai báo là {declared}, nhưng tài nguyên thực tế yêu cầu {hydrated}; hãy sửa tài nguyên rồi thử lại",
     "reference_images_clamped": "Số lượng {count} ảnh tham chiếu vượt giới hạn {max_count} của {provider}/{model}; yêu cầu sẽ dùng {max_count} ảnh đầu tiên",
     "reference_capability_unavailable": "Không thể phân giải khả năng video {capability}; hãy kiểm tra cấu hình nhà cung cấp và mô hình",

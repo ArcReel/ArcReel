@@ -508,7 +508,7 @@ export function PresentationPlayer({
         </div>
       )}
 
-      <div className="absolute inset-x-2 top-1 flex items-center gap-1 overflow-x-auto whitespace-nowrap *:shrink-0 @min-[480px]/player:top-2 @min-[480px]/player:flex-wrap @min-[480px]/player:gap-1.5 @min-[480px]/player:overflow-visible">
+      <div className="absolute inset-x-2 top-1 flex items-center gap-1 overflow-x-auto whitespace-nowrap *:shrink-0 @max-[480px]/player:scroll-fade-x @min-[480px]/player:top-2 @min-[480px]/player:flex-wrap @min-[480px]/player:gap-1.5 @min-[480px]/player:overflow-visible">
         <span className="rounded-sm bg-black/70 px-1.5 py-0.5 text-xs font-medium text-white/85">
           {t(`presentation_selection_${presentation.selection}`)}
         </span>

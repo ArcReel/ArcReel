@@ -364,6 +364,39 @@ class TestBoundReason:
         assert rendered is not None
         assert "Character-0-" in rendered
         assert "Product" in rendered
+        assert str(parsed[1]["gaps_omitted"]) in rendered
+
+    @pytest.mark.parametrize("locale", ["zh", "en", "ru", "vi"])
+    def test_bounded_single_code_gaps_preserve_all_missing_targets(self, locale):
+        gaps = [
+            {"code": "reference_asset_missing", "asset_type": "character", "name": f"Char-{index:02d}"}
+            for index in range(24)
+        ]
+        missing_text = ", ".join(f"character: Char-{index:02d}" for index in range(24))
+        reason = encode_failure("reference_asset_missing", missing_text=missing_text, gaps=gaps)
+
+        bounded = bound_reason(reason, 2000)
+
+        assert len(bounded) <= 2000
+        parsed = parse_failure(bounded)
+        assert parsed is not None
+        assert parsed[1]["gaps_omitted"] == 23
+        rendered = render_failure(bounded, _translator(locale), make_display_names(locale))
+        assert rendered is not None
+        assert "Char-00" in rendered
+        assert "Char-23" in rendered
+
+    @pytest.mark.parametrize("locale", ["zh", "en", "ru", "vi"])
+    def test_bounded_single_code_gaps_without_missing_text_report_omitted_count(self, locale):
+        encoded = encode_failure(
+            "reference_asset_missing",
+            gaps=[{"code": "reference_asset_missing", "asset_type": "character", "name": "Char-00"}],
+            gaps_omitted=23,
+        )
+        rendered = render_failure(encoded, _translator(locale), make_display_names(locale))
+        assert rendered is not None
+        assert "Char-00" in rendered
+        assert "23" in rendered
 
 
 class TestPassthrough:

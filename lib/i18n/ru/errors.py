@@ -131,6 +131,7 @@ MESSAGES = {
     "gap_list_separator": ", ",
     "gap_multiple_separator": "; ",
     "generation_input_multiple_gaps": "Во входных данных генерации есть несколько пробелов: {details}",
+    "generation_input_gaps_omitted": "{summary} (пропущено ещё {count})",
     "reference_capability_changed": "Объявленная возможность — {declared}, но после подготовки материалов требуется {hydrated}. Исправьте материалы и повторите попытку",
     "reference_images_clamped": "Число референсов {count} превышает лимит {max_count} изображений для {provider}/{model}; в запросе будут использованы первые {max_count}",
     "reference_capability_unavailable": "Не удалось определить видеовозможности {capability}. Проверьте конфигурацию провайдера и модели",

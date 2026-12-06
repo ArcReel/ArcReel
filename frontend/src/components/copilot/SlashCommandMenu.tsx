@@ -57,11 +57,16 @@ function skillDescription(t: TFunction, skill: SkillInfo): string {
   return typeof value === "string" && value.length > 0 ? value : skill.description;
 }
 
+export function isCommittedSlashCommand(filter: string, skills: readonly SkillInfo[]): boolean {
+  const firstSpace = filter.search(/\s/);
+  return firstSpace >= 0 && skills.some((skill) => skill.name === filter.slice(0, firstSpace));
+}
+
 export function useSlashCommands(filter: string | null): SkillInfo[] {
   const { t } = useTranslation("dashboard");
   const skills = useAssistantStore((s) => s.skills);
   return useMemo(() => {
-    if (filter === null) return [];
+    if (filter === null || isCommittedSlashCommand(filter, skills)) return [];
     const query = filter.trim().toLowerCase();
     const ordered = sortSlashSkills(skills);
     if (!query) return ordered;

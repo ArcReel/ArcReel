@@ -28,7 +28,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_ROOT = REPO_ROOT / "agent_runtime_profile" / ".claude" / "skills"
 I18N_ROOT = REPO_ROOT / "frontend" / "src" / "i18n"
 DASHBOARD_TS = "frontend/src/i18n/{locale}/dashboard.ts"
-registry = re.search(r"export const SUPPORTED_LANGUAGES\s*=\s*(\[[^\]]*\])", (I18N_ROOT / "index.ts").read_text())
+registry = re.search(
+    r"export const SUPPORTED_LANGUAGES\s*=\s*(\[[^\]]*\])",
+    (I18N_ROOT / "index.ts").read_text(encoding="utf-8"),
+)
 assert registry, "frontend SUPPORTED_LANGUAGES registry missing"
 LOCALES = ast.literal_eval(registry.group(1))
 

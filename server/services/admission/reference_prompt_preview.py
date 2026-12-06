@@ -33,8 +33,12 @@ def reference_prompt_preview_facts(
     }
     blockers = [problem for problem in projection.blocking_problems if problem.code != DURATION_CONFIRMATION_CODE]
     if blockers:
-        result["unavailable"] = blockers[0].code
-        result["unavailable_params"] = blockers[0].parameters()
+        code = blockers[0].code
+        params = dict(blockers[0].parameters())
+        if gaps := generation_input_gaps(code, params):
+            params["gaps"] = gaps
+        result["unavailable"] = code
+        result["unavailable_params"] = params
         return result
     request_facts = projection.request_facts
     if request_facts is None:
@@ -89,9 +93,8 @@ def render_reference_prompt_preview(
     if result["unavailable"] is not None:
         code = result["unavailable"]
         result["unavailable_code"] = code
-        if gaps := generation_input_gaps(code, params):
+        if isinstance(gaps := params.get("gaps"), list):
             result["gaps"] = gaps
-            params = {**params, "gaps": gaps}
         result["unavailable"] = render_generation_input_error(code, params, translate, names)
     result["warnings"] = [
         render_message(warning["key"], warning["params"], translate, names) for warning in result["warnings"]

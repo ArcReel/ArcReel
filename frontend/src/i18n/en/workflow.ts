@@ -101,7 +101,7 @@ export default {
   'action_hint_batch_and_agent': '"Generate…" opens batch confirmation before billing; "Ask Agent for help" only prefills the chat input without immediate billing.',
   'action_hint_ai_and_agent': '"Ask Agent for help" only prefills the chat input without immediate billing; running with AI submits a generation task.',
   'action_hint_edit_and_agent': '"Ask Agent to edit" only prefills the chat input; "New edit timeline" creates one directly from the script with no model charge.',
-  'action_hint_agent_only': 'Clicking only prefills the chat input; nothing runs until you send it.',
+  'action_hint_agent_only': '"Ask Agent for help" only prefills the chat input; nothing runs until you send it.',
   'act_go_confirm': 'Review',
   'act_go_plan_script': 'Go to script planning',
   'act_provide_source': 'Add episode source',
