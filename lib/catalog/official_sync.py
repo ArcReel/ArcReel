@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import (
     CATALOG_FILENAME,
@@ -40,6 +40,7 @@ from lib.catalog import query as catalog
 from lib.catalog.composition import retain_entries
 from lib.config.repository import SystemSettingRepository
 from lib.db.base import utc_now
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.catalog_official_sync import CatalogOfficialSync
 from lib.infra.httpx_shared import get_http_client
 from lib.infra.task_cancel import raise_if_cancel_absorbed
@@ -53,7 +54,6 @@ CATALOG_URL = f"{_REPO_RAW}/{CATALOG_FILENAME}"
 
 SYNC_INTERVAL_SECONDS = 24 * 60 * 60
 _MANIFEST_MAX_BYTES = 64 * 1024
-#: 远高于数据文件的实际体积，给数据增长留足余量；发版工作流抓取出厂快照用同一上限。
 _CATALOG_MAX_BYTES = 8 * 1024 * 1024
 _FETCH_DEADLINE_SECONDS = 60.0
 _ERROR_MAX_CHARS = 1000
@@ -68,13 +68,11 @@ class SyncStatus:
     last_error: str | None = None
 
 
-# 进程内的同步状态，与官方同步表一致；诊断信息在线程里同步读取，不查库。单元素列表当信箱。
 _status: list[SyncStatus] = [SyncStatus()]
 
 
 def _status_of(row: CatalogOfficialSync) -> SyncStatus:
     at = row.last_success_at
-    # SQLite 读回的时间不带时区，存的都是 UTC
     return SyncStatus(at.replace(tzinfo=UTC) if at is not None and at.tzinfo is None else at, row.last_error)
 
 
@@ -129,7 +127,7 @@ async def _fetch(client: httpx.AsyncClient, url: str, max_bytes: int, proxy_pref
 
 
 async def _record(
-    session_factory: async_sessionmaker[AsyncSession], *, error: str | None, applied: tuple[str, bytes] | None = None
+    session_factory: AsyncSessionFactory, *, error: str | None, applied: tuple[str, bytes] | None = None
 ) -> None:
     async with session_factory() as session:
         row = await session.get(CatalogOfficialSync, _ROW_ID)
@@ -146,7 +144,7 @@ async def _record(
 
 
 async def sync_once(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     http_client: Callable[[], httpx.AsyncClient] = get_http_client,
     on_applied: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
@@ -163,20 +161,18 @@ async def sync_once(
         content = await _fetch(http_client(), CATALOG_URL, _CATALOG_MAX_BYTES, proxy_prefix)
         data, stored = await asyncio.to_thread(_with_retained, manifest, content, current)
     except (MarketTransportError, MarketPayloadTooLargeError, ValueError) as exc:
-        # CatalogFormatError 是 ValueError 的子类：整份数据无法解析时拒收这一次
         logger.info("官方同步检查失败，等下一轮：%s", exc)
         await _record(session_factory, error=str(exc)[:_ERROR_MAX_CHARS] or type(exc).__name__)
         return
     await _record(session_factory, error=None, applied=(data.dataset_version, stored))
     catalog.install_synced_data(data)
-    # 回调在首次让出事件循环前失效缓存，避免按旧数据构造的实例写回新缓存。
     if on_applied is not None:
         await on_applied()
     logger.info("官方同步已应用数据集 %s", data.dataset_version)
 
 
 async def _sync_loop(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     http_client: Callable[[], httpx.AsyncClient],
     on_applied: Callable[[], Awaitable[None]] | None,
 ) -> None:
@@ -185,7 +181,6 @@ async def _sync_loop(
             await sync_once(session_factory, http_client, on_applied)
         except Exception as exc:
             logger.warning("官方同步异常，等下一轮", exc_info=True)
-            # 只更新进程内状态：异常可能就出在数据库上。诊断信息照样能看到这次失败
             _status[0] = replace(_status[0], last_error=(str(exc) or type(exc).__name__)[:_ERROR_MAX_CHARS])
         # 抓取建立连接时，关停的取消可能被 anyio 吞掉、这一轮照常跑完；在这里生效，免得带着取消请求睡满一整天
         raise_if_cancel_absorbed()
@@ -193,7 +188,7 @@ async def _sync_loop(
 
 
 def start_official_sync(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     http_client: Callable[[], httpx.AsyncClient] = get_http_client,
     on_applied: Callable[[], Awaitable[None]] | None = None,
 ) -> asyncio.Task[None] | None:

@@ -7,12 +7,33 @@ from tests.integration.server.routers.projects_router_support import (
     build_projects_client,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class TestProjectsRouter:
+    @pytest.mark.parametrize("field", ["default_duration", "episode_target_duration", "target_duration"])
+    @pytest.mark.parametrize("value", [True, False, 120.0])
+    def test_patch_rejects_non_integer_durations(self, tmp_path, monkeypatch, field, value):
+        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
+        with client:
+            response = client.patch("/api/v1/projects/ready", json={field: value})
+            assert response.status_code == 422
+            (error,) = response.json()["detail"]
+            assert error["loc"] == ["body", field]
+            assert "duration must be an integer" in error["msg"]
+
+    def test_patch_rejects_boolean_narration_speed(self, tmp_path, monkeypatch):
+        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
+        with client:
+            response = client.patch("/api/v1/projects/ready", json={"narration_speed": True})
+            assert response.status_code == 422
+            (error,) = response.json()["detail"]
+            assert error["loc"] == ["body", "narration_speed"]
+            assert "must be a number" in error["msg"]
+
     def test_update_project_with_style_template_id_expands_and_clears_image(self, tmp_path, monkeypatch):
         """PATCH style_template_id：写入 id + 展开 prompt 到 style，并清掉 style_image/description。"""
         fake_pm = _FakePM(tmp_path)
-        # 预置一个带参考图的项目
         fake_pm.project_data["ready"]["style_image"] = "style_reference.png"
         fake_pm.project_data["ready"]["style_description"] = "old desc"
 
@@ -115,10 +136,9 @@ class TestProjectsRouter:
     @pytest.mark.parametrize(
         ("patch", "status"),
         [
-            ({"narration_delivery": "use_tts"}, 422),
-            # 只写供应商的 TTS 模型在写边界即被拒（docs/adr/0099）
+            ({"narration_voice": "Cherry"}, 422),
             ({"narration_delivery": "use_tts", "audio_backend": "dashscope", "narration_voice": "Cherry"}, 400),
-            ({"narration_delivery": "use_tts", "audio_backend": "dashscope/qwen3-tts-flash"}, 422),
+            ({"audio_backend": None, "narration_voice": "Cherry"}, 422),
             ({"narration_delivery": None}, 422),
         ],
     )
@@ -132,7 +152,7 @@ class TestProjectsRouter:
             assert "narration_delivery" not in fake_pm.project_data["ready"]
             assert "audio_backend" not in fake_pm.project_data["ready"]
 
-    def test_tts_project_cannot_clear_model_or_voice(self, tmp_path, monkeypatch):
+    def test_tts_project_clears_model_and_voice_together(self, tmp_path, monkeypatch):
         fake_pm = _FakePM(tmp_path)
         fake_pm.project_data["ready"].update(
             narration_delivery="use_tts",
@@ -141,10 +161,13 @@ class TestProjectsRouter:
         )
         client = build_projects_client(monkeypatch, fake_pm)
         with client:
-            assert client.patch("/api/v1/projects/ready", json={"audio_backend": None}).status_code == 422
             assert client.patch("/api/v1/projects/ready", json={"narration_voice": "  "}).status_code == 422
             assert fake_pm.project_data["ready"]["audio_backend"] == "dashscope/qwen3-tts-flash"
             assert fake_pm.project_data["ready"]["narration_voice"] == "Cherry"
+
+            assert client.patch("/api/v1/projects/ready", json={"audio_backend": None}).status_code == 200
+            assert "narration_voice" not in fake_pm.project_data["ready"]
+            assert "audio_backend" not in fake_pm.project_data["ready"]
 
     def test_update_project_clears_tts_speed(self, tmp_path, monkeypatch):
         """语速 null = 不向供应商传语速，从快照中移除，不回落全局默认。"""
@@ -294,7 +317,6 @@ class TestProjectsRouter:
 
             rejected = client.patch("/api/v1/projects/ready", json={"default_image_backend": "no-slash"})
             assert rejected.status_code == 400
-            # 校验在写盘闭包内抛出，若 router 的兜底分支不透传领域异常会退化成 500
             assert rejected.json()["diagnostic"] == "field: default_image_backend"
 
             wrong_media = client.patch(
@@ -332,7 +354,6 @@ class TestProjectsRouter:
             assert "text_backend_complex" not in data
             assert "default_text_backend" not in data
 
-            # 非法 backend 值被 400 拒绝
             rejected = client.patch(
                 "/api/v1/projects/ready",
                 json={"text_backend_complex": "no-slash"},
@@ -355,7 +376,6 @@ class TestProjectsRouter:
         fake_pm.project_data["ready"]["generation_mode"] = "storyboard"
         client = build_projects_client(monkeypatch, fake_pm)
         with client:
-            # 宫格开关创建后可随时切换
             on = client.patch("/api/v1/projects/ready", json={"grid_storyboard": True})
             assert on.status_code == 200
             assert fake_pm.project_data["ready"]["grid_storyboard"] is True
@@ -364,7 +384,6 @@ class TestProjectsRouter:
             assert off.status_code == 200
             assert fake_pm.project_data["ready"]["grid_storyboard"] is False
 
-            # 生成模式创建即定：项目 PATCH 模型结构上无 generation_mode，出现即被静默丢弃、不写盘
             route = client.patch("/api/v1/projects/ready", json={"generation_mode": "reference_video"})
             assert route.status_code == 200
             assert fake_pm.project_data["ready"]["generation_mode"] == "storyboard"

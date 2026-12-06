@@ -2,62 +2,16 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
-from lib.backends.providers import PROVIDER_DASHSCOPE, PROVIDER_OPENAI
+from lib.backends.providers import PROVIDER_DASHSCOPE
 from tests.catalog_support import builtin_price
-from tests.fakes import captured_openai_clients
-
-
-def _text_response(content: str = "ok", in_tok: int = 10, out_tok: int = 5) -> MagicMock:
-    usage = MagicMock()
-    usage.prompt_tokens = in_tok
-    usage.completion_tokens = out_tok
-    message = MagicMock()
-    message.content = content
-    choice = MagicMock()
-    choice.message = message
-    choice.finish_reason = "stop"
-    response = MagicMock()
-    response.choices = [choice]
-    response.usage = usage
-    return response
-
-
-class TestTextProviderBilling:
-    """隐患 3 回归：dashscope 文本复用 OpenAI 后端必须以 'dashscope' 记账，否则计费命中 USD。"""
-
-    def test_provider_name_override(self):
-        with captured_openai_clients():
-            from lib.backends.text_backends.openai import OpenAITextBackend
-
-            b = OpenAITextBackend(api_key="k", model="qwen-plus", provider_name="dashscope")
-            assert b.name == "dashscope"
-
-    async def test_result_provider_is_dashscope(self):
-        mock_client = AsyncMock()
-        mock_client.chat.completions.create = AsyncMock(return_value=_text_response("hi"))
-        with captured_openai_clients(mock_client):
-            from lib.backends.text_backends.base import TextGenerationRequest
-            from lib.backends.text_backends.openai import OpenAITextBackend
-
-            b = OpenAITextBackend(api_key="k", model="qwen-plus", provider_name="dashscope")
-            result = await b.generate(TextGenerationRequest(prompt="x"))
-        assert result.provider == "dashscope"
-        assert result.model == "qwen-plus"
-
-    def test_default_provider_still_openai(self):
-        with captured_openai_clients():
-            from lib.backends.text_backends.openai import OpenAITextBackend
-
-            assert OpenAITextBackend(api_key="k").name == PROVIDER_OPENAI
 
 
 class TestCatalogPricing:
     def test_text_cny(self):
-        # qwen-plus 按单次请求的输入量分档，10 万输入落在首档：输入 0.8、输出 2 元/百万 token。
         amount, cur = builtin_price(
             PROVIDER_DASHSCOPE,
             "qwen-plus",
@@ -111,7 +65,7 @@ class TestCustomEndpointDispatch:
 
     def test_dashscope_async_video(self):
         from lib.custom_provider.backends import CustomVideoBackend
-        from lib.custom_provider.factory import create_custom_backend
+        from tests.custom_backend_support import create_custom_backend
 
         result = create_custom_backend(
             provider=self._provider(), model_id="happyhorse-1.0-r2v", endpoint="dashscope-reference-video"

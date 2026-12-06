@@ -20,11 +20,13 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db.base import utc_now
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset_library import ProviderAssetLink
+from lib.db.models.external_image_lease import ExternalImageLease
 from lib.db.models.object_storage import ObjectStorageConnection, RelayObject
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.material.formal_objects import connection_change_lock
@@ -33,15 +35,10 @@ from lib.object_storage.connection import config_from_connection
 
 logger = logging.getLogger(__name__)
 
-#: 中转副本的对象 key 前缀，与正式素材对象分开。
 RELAY_PREFIX = "arcreel-relay/"
-#: 签发给供应商的下载地址有效期。供应商文档没有给出取图时限，取一天覆盖排队；TOS 预签名上限为 7 天。
 RELAY_URL_TTL = timedelta(hours=24)
-#: 入库任务有定论后副本的最短保留时间（自副本写入起算）。
 RELAY_MIN_RETENTION = timedelta(hours=1)
-#: 下载地址过期之后再保留的时间。
 RELAY_EXPIRED_GRACE = timedelta(hours=1)
-#: 没有签发下载地址的副本的保留时间。
 RELAY_UNSIGNED_GRACE = timedelta(minutes=30)
 
 _RETRY_BASE = timedelta(minutes=5)
@@ -56,7 +53,6 @@ def relay_object_key(suffix: str, *, now: datetime | None = None) -> str:
 
 
 def _retry_delay(attempts: int) -> timedelta:
-    # 指数先封顶再乘：重试次数累积多了，timedelta 乘法会溢出，min 来不及截断
     return min(_RETRY_BASE * (2 ** min(max(attempts - 1, 0), 16)), _RETRY_CAP)
 
 
@@ -91,7 +87,7 @@ def signed_content_retained_until(
 
 
 async def record_relay_object(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     connection: ObjectStorageConnection,
     object_key: str,
     *,
@@ -113,9 +109,7 @@ async def record_relay_object(
         return relay.id
 
 
-async def mark_relay_signed(
-    session_factory: async_sessionmaker[AsyncSession], relay_id: int, expires_at: datetime
-) -> None:
+async def mark_relay_signed(session_factory: AsyncSessionFactory, relay_id: int, expires_at: datetime) -> None:
     async with session_factory() as session:
         relay = await session.get(RelayObject, relay_id)
         if relay is not None:
@@ -132,10 +126,72 @@ def _same_connection(relay: RelayObject, connection: ObjectStorageConnection | N
     )
 
 
-async def sweep_relay_objects(session_factory: async_sessionmaker[AsyncSession], *, now: datetime | None = None) -> int:
+def external_lease_deletable_at(
+    lease: ExternalImageLease,
+    link: ProviderAssetLink | None = None,
+) -> datetime:
+    """统一外部取图租约的最早可清理时间（沿用 ADR 0111 / ADR 0131 保留口径）。"""
+    created = _aware(lease.created_at)
+    if lease.signed_at is None or lease.expires_at is None:
+        return created + RELAY_UNSIGNED_GRACE
+    signed_at = _aware(lease.signed_at)
+    expires_at = _aware(lease.expires_at)
+    expired = expires_at + RELAY_EXPIRED_GRACE
+    if lease.outcome in ("rejected", "settled"):
+        outcome_time = _aware(lease.outcome_at) if lease.outcome_at else signed_at
+        return min(max(signed_at + RELAY_MIN_RETENTION, outcome_time), expired)
+    if lease.outcome == "ambiguous":
+        return expired
+    if lease.holder_kind == "ingest" and link is not None and link.state in _SETTLED_STATES:
+        settled = _aware(link.settled_at) if link.settled_at else signed_at
+        return min(max(signed_at + RELAY_MIN_RETENTION, settled), expired)
+    return expired
+
+
+def _relay_deletable_at_with_lease(
+    relay: RelayObject,
+    link: ProviderAssetLink | None,
+    lease: ExternalImageLease | None,
+) -> datetime:
+    if lease is None:
+        return relay_deletable_at(relay, link)
+    return external_lease_deletable_at(lease, link)
+
+
+async def _lease_for_relay(session: AsyncSession, relay_id: int) -> ExternalImageLease | None:
+    stmt = (
+        select(ExternalImageLease)
+        .where(
+            ExternalImageLease.relay_object_id == relay_id,
+            ExternalImageLease.state.in_(("preparing", "active")),
+        )
+        .order_by(ExternalImageLease.id.desc())
+        .limit(1)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def _has_other_active_s3_lease(session: AsyncSession, relay: RelayObject) -> bool:
+    stmt = (
+        select(func.count())
+        .select_from(ExternalImageLease)
+        .where(
+            ExternalImageLease.mode == "s3_relay",
+            ExternalImageLease.connection_id == relay.connection_id,
+            ExternalImageLease.bucket == relay.bucket,
+            ExternalImageLease.object_key == relay.object_key,
+            ExternalImageLease.state.in_(("preparing", "active")),
+            (ExternalImageLease.relay_object_id.is_(None)) | (ExternalImageLease.relay_object_id != relay.id),
+        )
+    )
+    return int((await session.execute(stmt)).scalar_one()) > 0
+
+
+async def sweep_relay_objects(session_factory: AsyncSessionFactory, *, now: datetime | None = None) -> int:
     """删除保留期已过的中转副本，返回本轮删除的数量。失败的记下原因，按退避时间重试。
 
     连接锁按对象持有，与连接处置和入库上传串行，慢桶不会让等待连接锁的一方排到整轮结束。
+    删除前再次复核关联租约与其他同对象活跃租约，防止早先扫描误删新签发对象。
     """
     now = now or utc_now()
     deleted = 0
@@ -144,16 +200,37 @@ async def sweep_relay_objects(session_factory: async_sessionmaker[AsyncSession],
             relay = await session.get(RelayObject, relay_id)
             if relay is None or relay.state != "retained":
                 continue
+            lease = await _lease_for_relay(session, relay.id)
+            link = await session.get(ProviderAssetLink, relay.link_id) if relay.link_id is not None else None
+            if _relay_deletable_at_with_lease(relay, link, lease) > now:
+                continue
+            if await _has_other_active_s3_lease(session, relay):
+                continue
             connection = await ObjectStorageConnectionRepository(session).get()
             if connection is None or not _same_connection(relay, connection):
+                if lease is not None:
+                    lease.state = "abandoned"
+                    lease.cleaned_at = now
+                    lease.updated_at = now
                 await session.delete(relay)
+            elif connection.relocating and connection.relocate_delete_remote is False:
+                continue
             else:
-                deleted += await _delete_relay(relay, connection, now)
+                removed = await _delete_relay(relay, connection, now)
+                if lease is not None:
+                    lease.cleanup_attempts = relay.delete_attempts
+                    lease.last_error = relay.last_error
+                    lease.next_attempt_at = relay.next_attempt_at
+                    lease.updated_at = now
+                    if removed:
+                        lease.state = "cleaned"
+                        lease.cleaned_at = now
+                deleted += int(removed)
             await session.commit()
     return deleted
 
 
-async def _due_relay_ids(session_factory: async_sessionmaker[AsyncSession], now: datetime) -> list[int]:
+async def _due_relay_ids(session_factory: AsyncSessionFactory, now: datetime) -> list[int]:
     async with connection_change_lock(), session_factory() as session:
         stmt = select(RelayObject).where(RelayObject.state == "retained").order_by(RelayObject.id)
         due: list[int] = []
@@ -161,7 +238,8 @@ async def _due_relay_ids(session_factory: async_sessionmaker[AsyncSession], now:
             if relay.next_attempt_at is not None and _aware(relay.next_attempt_at) > now:
                 continue
             link = await session.get(ProviderAssetLink, relay.link_id) if relay.link_id is not None else None
-            if relay_deletable_at(relay, link) <= now:
+            lease = await _lease_for_relay(session, relay.id)
+            if _relay_deletable_at_with_lease(relay, link, lease) <= now:
                 due.append(relay.id)
         return due
 

@@ -23,6 +23,8 @@ from server.routers import assistant
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_translator
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 PROJECT = "demo"
 PREFIX = f"/api/v1/projects/{PROJECT}/assistant"
 ORIGIN = "origin-session"
@@ -74,7 +76,6 @@ class TestRewriteContract:
 
         assert response.status_code == 200
         payload = response.json()
-        # 与发送端点同构：status + session_id + 权威 entry；session_id 是新分支。
         assert payload["status"] == "accepted"
         assert payload["session_id"] == "branch-session"
         assert payload["origin_session_id"] == ORIGIN

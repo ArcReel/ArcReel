@@ -1,25 +1,17 @@
 import { box, viewport, waitForEntrance, clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Locator, Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
-import { FIXED_NOW, recorded } from "../support/recorded.ts";
+import { FIXED_NOW } from "../support/recorded.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
+import { recordedDemoScript, workspaceOverride } from "../support/workspace-override.ts";
 
-// 集页剪辑视图：播放器在左、详情栏在右，轨道横跨底部；整个视图不滚动，只有详情栏滚动。以及出片对话框。
 const EDIT_PATH = "/app/projects/demo/episodes/1?view=edit";
-// 项目事件流是 SSE，没有录制；按不可重试的状态拒绝，页面停在录制的项目数据上。
 const API: ApiOverrides = {
   "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
 };
 
+const recordedScript = recordedDemoScript().script;
 
-interface RecordedProject {
-  project: Record<string, unknown>;
-  scripts: Record<string, Record<string, unknown>>;
-}
-
-const recordedProject = recorded<RecordedProject>("project-demo.json");
-
-// 压力变体：多条长名称的剪辑时间线，36 个片段约 2 分半，旁白、长字幕、两段 BGM、40 多条问题与 30 个未使用的视频单元。
 const TIMELINE_ID = "tl-00000006";
 const unit = (index: number) => `E1S${String(index + 1).padStart(2, "0")}`;
 
@@ -153,34 +145,29 @@ function finalCut(status: "current" | "stale" | "missing", narration = "without_
 
 const NO_TASKS = { status: 200, body: { items: [], total: 0, page: 1, page_size: 20 } };
 const TIMELINE_BASE = `/api/v1/projects/demo/edit-timelines/${TIMELINE_ID}`;
-// 播放器装载当前片段的源视频，开始播放后再预载下一段；套件不回放媒体文件，按不存在处理。
 const videoMissing = (index: number) => ({
   [`GET /api/v1/files/demo/videos/scene_${unit(index)}.mp4?v=1`]: { status: 404, body: { detail: "页面级套件不回放媒体" } },
 });
 
-// 片段按视频单元在本集的当前位置指称：剧本放进时间线用到的 36 个与未使用的 30 个。
-const project: RecordedProject = {
-  ...recordedProject,
-  scripts: {
-    "episode_1.json": {
-      ...recordedProject.scripts["episode_1.json"],
-      segments: Array.from({ length: 66 }, (_, index) => ({
-        segment_id: unit(index),
-        episode: 1,
-        duration_seconds: 4,
-        segment_break: false,
-        novel_text: `第 ${index + 1} 段原文。`,
-        characters_in_segment: [],
-        image_prompt: null,
-        video_prompt: null,
-      })),
-    },
+const EDIT_SCRIPTS = {
+  "episode_1.json": {
+    ...recordedScript,
+    segments: Array.from({ length: 66 }, (_, index) => ({
+      segment_id: unit(index),
+      episode: 1,
+      duration_seconds: 4,
+      segment_break: false,
+      novel_text: `第 ${index + 1} 段原文。`,
+      characters_in_segment: [],
+      image_prompt: null,
+      video_prompt: null,
+    })),
   },
 };
 
 const TIMELINE: ApiOverrides = {
   ...API,
-  "GET /api/v1/projects/demo": { status: 200, body: project },
+  ...workspaceOverride({}, { scripts: EDIT_SCRIPTS }),
   "GET /api/v1/projects/demo/edit-timelines?episode=1": { status: 200, body: { timelines } },
   [`GET ${TIMELINE_BASE}`]: { status: 200, body: readout },
   [`GET ${TIMELINE_BASE}/preview-media`]: { status: 200, body: previewMedia },
@@ -188,7 +175,6 @@ const TIMELINE: ApiOverrides = {
   ...videoMissing(1),
   "GET /api/v1/files/demo/bgm/bgm-0001.mp3": { status: 404, body: { detail: "页面级套件不回放媒体" } },
   "GET /api/v1/files/demo/bgm/bgm-0002.mp3": { status: 404, body: { detail: "页面级套件不回放媒体" } },
-  // 出片对话框：成片过时，剪映草稿尚未生成；没有在途任务。
   [`GET ${TIMELINE_BASE}/final-cut?narration=without_narration&subtitles=burned_subtitles`]: {
     status: 200,
     body: finalCut("stale"),
@@ -203,13 +189,9 @@ const TIMELINE: ApiOverrides = {
   "GET /api/v1/tasks?project_name=demo&status=queued&task_type=render_jianying_draft": NO_TASKS,
 };
 
-// TTS 配音项目：出片对话框多出旁白版本，剪映草稿时最高。
 const TTS_TIMELINE: ApiOverrides = {
   ...TIMELINE,
-  "GET /api/v1/projects/demo": {
-    status: 200,
-    body: { ...project, project: { ...project.project, narration_delivery: "use_tts" } },
-  },
+  ...workspaceOverride({ narration_delivery: "use_tts" }, { scripts: EDIT_SCRIPTS }),
   [`GET ${TIMELINE_BASE}/final-cut?narration=with_narration&subtitles=burned_subtitles`]: {
     status: 200,
     body: finalCut("current", "with_narration"),
@@ -230,9 +212,7 @@ const renderDialog = (page: Page) => page.getByRole("dialog", { name: /^出片 �
 
 
 
-/** 弹层带入场动画，量尺寸、跑 axe 之前等它停下；进行中的转圈等循环动画不等。 */
 
-/** 紧凑档 Agent 面板盖在画布右侧，详情栏与页头行尾的出片按钮在它底下：先收起再操作。 */
 
 async function timelineReady(page: Page) {
   await editView(page).waitFor();
@@ -246,7 +226,6 @@ async function openRenderDialog(page: Page) {
   await expect(renderDialog(page).getByTestId("edit-render-artifact-status")).toBeVisible();
 }
 
-/** 主操作完整落在视口内。 */
 async function expectInViewport(page: Page, target: Locator) {
   const rect = await box(target);
   const { width, height } = viewport(page);
@@ -274,15 +253,15 @@ defineRegionScenarios("剪辑视图", [
     name: "播放器、详情栏与四条轨道同屏，只有详情栏滚动",
     path: EDIT_PATH,
     api: TIMELINE,
+    viewports: "both",
+    a11y: true,
     ready: timelineReady,
     act: async (page) => {
       await clearAgentOverlay(page);
-      // 选中带长说明的片段，详情栏撑到超高
       await page.getByTestId("edit-clip-c1").click();
       await expect(page.getByTestId("edit-clip-inspector")).toContainText("开场保留巡夜人");
       await expect(timelineTabs(page).getByRole("tab", { name: timelineNames[5] })).toHaveAttribute("aria-selected", "true");
 
-      // 四条轨道完整落在视口内，轨道组的底边不超出视图
       const { height } = viewport(page);
       const group = await box(tracks(page));
       expect(group.y + group.height).toBeLessThanOrEqual(height);
@@ -290,15 +269,14 @@ defineRegionScenarios("剪辑视图", [
       expect(group.y + group.height).toBeLessThanOrEqual(view.y + view.height);
       await expect(page.getByTestId("edit-bgm-b2")).toBeAttached();
 
-      // 详情栏内容超高时自己滚动，播放器不被压没
       const scrollable = await details(page).evaluate((el) => el.scrollHeight > el.clientHeight);
       expect(scrollable).toBe(true);
       expect((await box(player(page))).height).toBeGreaterThan(0);
     },
-    screenshot: { name: "edit-view", target: editView },
   },
   {
     name: "出片对话框：成片过时，以重新渲染为主动作",
+    viewports: "both",
     path: EDIT_PATH,
     api: TIMELINE,
     ready: timelineReady,
@@ -307,16 +285,16 @@ defineRegionScenarios("剪辑视图", [
       await expect(renderDialog(page)).toContainText("已落后于剪辑时间线");
       await expectInViewport(page, renderDialog(page).getByRole("button", { name: "重新渲染" }));
     },
-    screenshot: { name: "edit-render-dialog", target: renderDialog },
   },
   {
     name: "出片对话框：TTS 配音项目的剪映草稿选项最多，主操作仍在视口内",
     path: EDIT_PATH,
     api: TTS_TIMELINE,
+    viewports: "both",
+    a11y: true,
     ready: timelineReady,
     act: async (page) => {
       await openRenderDialog(page);
-      // 原生单选框藏在卡片里，点卡片上的名称
       await renderDialog(page).getByText("剪映草稿", { exact: true }).click();
       await expect(renderDialog(page).getByRole("radiogroup", { name: "剪映版本" })).toBeVisible();
       await expect(renderDialog(page).getByRole("radiogroup", { name: "旁白版本" })).toBeVisible();

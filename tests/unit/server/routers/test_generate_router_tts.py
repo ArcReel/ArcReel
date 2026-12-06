@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -14,6 +15,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import generate
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_generation_queue, use_project_manager
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class _FakeQueue:
@@ -30,7 +33,6 @@ class _FakeQueue:
 class _FakePM:
     def __init__(self, project_path: Path):
         self.project_path = project_path
-        # 生产项目一律处于当前 schema，剧本一律在 episodes 账本里绑定。
         self.project: dict[str, Any] = {
             "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
             "episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}],
@@ -159,7 +161,6 @@ class TestGenerateTtsSingle:
             assert call["script_file"] == "episode_1.json"
             assert call["payload"]["script_file"] == "episode_1.json"
             assert call["source"] == "webui"
-            # 入队的供应商取自项目的 TTS 快照
             assert call["provider_id"] == "dashscope"
 
     def test_regenerate_allowed_when_audio_exists(self, tmp_path, monkeypatch):
@@ -267,7 +268,12 @@ class TestGenerateTtsSingle:
         call = fake_queue.calls[0]
         assert call["resource_id"] == "E1U1"
         assert call["task_type"] == "tts"
-        assert call["payload"] == {"prompt": None, "script_file": "episode_1.json"}
+        assert call["payload"]["tts_settings"] == {
+            "audio_backend": "dashscope/qwen3-tts-flash",
+            "narration_voice": "Cherry",
+            "narration_speed": None,
+        }
+        assert call["payload"]["script_file"] == "episode_1.json"
 
     def test_character_owned_unit_cannot_generate_narrator_tts(self, tmp_path, monkeypatch):
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
@@ -357,7 +363,6 @@ class TestGenerateTtsBatch:
     def test_batch_maps_each_missing_segment_to_the_task_it_enqueued(self, tmp_path, monkeypatch):
         """逐段映射：每个 segment_id 指向它自己那次入队拿到的 task_id。"""
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        # 让 E1S02 也缺旁白，凑出两段入队，映射才有可分辨的对应关系
         fake_pm.script["segments"][1]["generated_assets"] = {}
         fake_queue = _FakeQueue()
         client = _client(monkeypatch, fake_pm, fake_queue)
@@ -566,7 +571,6 @@ class TestTtsDedupedPassthrough:
 
     def test_batch_partial_hit_reports_deduped_false(self, tmp_path, monkeypatch):
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        # 让 E1S02 也缺旁白：两段入队，其中一段命中既有任务 → 仍新建了任务，不算 deduped
         fake_pm.script["segments"][1]["generated_assets"] = {}
         client = _client(monkeypatch, fake_pm, _FakeFirstHitQueue())
 

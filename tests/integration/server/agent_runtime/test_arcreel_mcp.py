@@ -18,16 +18,10 @@ from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 from tests.fakes import FakeSDKClient, result_frame, system_frame, use_sdk_client
 
-# ---------------------------------------------------------------------------
-# build_arcreel_mcp_server
-# ---------------------------------------------------------------------------
-
 
 def test_build_arcreel_mcp_server_contains_all_tools(tmp_path: Path) -> None:
     srv = build_arcreel_mcp_server(project_name="demo", data_root=tmp_path)
     assert srv["name"] == "arcreel"
-    # SDK exposes the registered tools on srv["instance"]; we just sanity-check
-    # the type returned matches the spec contract.
     assert "instance" in srv
 
 
@@ -61,7 +55,7 @@ async def test_session_entry_tools_share_the_session_projects_root(tmp_path: Pat
     assert (projects.get_project_path("demo") / "source" / "novel.txt").read_text(encoding="utf-8") == "hello"
 
 
-async def test_create_project_writes_tts_snapshot(tmp_path: Path) -> None:
+async def test_create_project_inherits_or_writes_complete_tts_override(tmp_path: Path) -> None:
     projects = ProjectManager(tmp_path / "projects")
     server = build_arcreel_mcp_server(project_name="demo", data_root=projects.data_root)["instance"]
 
@@ -76,6 +70,10 @@ async def test_create_project_writes_tts_snapshot(tmp_path: Path) -> None:
             "narration_speed": None,
         },
     )
+    inherited = await _call(server, "create_project", {"name": "inherit", "narration_delivery": "use_tts"})
+    assert not inherited.isError
+    assert {"audio_backend", "narration_voice", "narration_speed"}.isdisjoint(projects.load_project("inherit"))
+
     rejected = await _call(
         server,
         "create_project",
@@ -114,6 +112,10 @@ def test_retired_tool_names_are_not_registered() -> None:
         "split_segment",
         "open_script_plan_for_edit",
         "validate_and_promote_draft",
+        "open_draft",
+        "patch_draft",
+        "promote_draft",
+        "discard_draft",
         "get_episode_script_revision",
     }.isdisjoint(ARCREEL_MCP_TOOL_IDS)
 
@@ -122,6 +124,9 @@ def test_retired_tool_names_are_not_registered() -> None:
 async def test_timeline_revision_records_the_agent_author(
     tmp_path: Path, file_db_factory, resume: bool, monkeypatch
 ) -> None:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(tmp_path / "data")
     projects.create_project("demo")
     projects.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -160,7 +165,11 @@ async def test_timeline_revision_records_the_agent_author(
         config = servers["arcreel"]
         assert "type" in config
         assert config["type"] == "sdk"
-        created = await _call(config["instance"], "create_timeline", {"from": "script", "episode": 1, "name": "完整版"})
+        created = await _call(
+            config["instance"],
+            "manage_timeline",
+            {"action": "create", "from": "script", "episode": 1, "name": "完整版"},
+        )
         assert created.isError is False
         [summary] = await EditTimelineService(projects).list_timelines("demo", episode=1)
         assert summary.updated_by.kind == "arcreel_agent"

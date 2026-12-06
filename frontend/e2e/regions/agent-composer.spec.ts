@@ -4,8 +4,6 @@ import { defineRegionScenarios } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 import { idleSessionApi } from "../support/assistant-session.ts";
 
-// Agent 面板输入区：Agent 提问时的问卷、待办进度行、排队消息托盘、会话历史与删除确认、斜杠命令菜单、
-// 输入框里的图片附件。会话、提问与排队消息都是手写的压力数据：长标题、长选项、多条会话、多条排队消息。
 const EPISODE_PATH = "/app/projects/demo/episodes/1";
 const SESSIONS_PATH = "/api/v1/projects/demo/assistant/sessions";
 const PANEL_WIDTH_KEY = "arcreel_assistant_panel_width";
@@ -13,7 +11,6 @@ const ASK_SESSION_ID = "session-ask";
 const IDLE_SESSION_ID = "session-0";
 const QUEUE_SESSION_ID = "session-queue";
 
-// 160×96 的双色方格 PNG，缩略图里看得出是一张图。
 const IMAGE_DATA =
   "iVBORw0KGgoAAAANSUhEUgAAAKAAAABgCAIAAAAVRe7OAAAA+UlEQVR42u3bQQ0AIAwDwKnihQI08EAVeidjYVxSA+29G3vdkox5SvJb3wAMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwbcCtjQvfsCBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAED7gVsaA9/wIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwM/0TQmWp5SVOq3vAAAAAElFTkSuQmCC";
 
@@ -66,7 +63,6 @@ function buildEntries(): Entry[] {
   return entries;
 }
 
-// Agent 的提问：一道单选、一道多选，选项带长说明。
 const QUESTION = {
   question_id: "q-opening",
   questions: [
@@ -103,7 +99,6 @@ function buildStream(): string {
   return lines.join("\n");
 }
 
-// 回复进行中连发 20 条：长短交替，长的占满两行截断。
 const QUEUED_MESSAGES = Array.from({ length: 20 }, (_, index) => ({
   id: `queued-${index + 1}`,
   content: [
@@ -119,7 +114,6 @@ const QUEUED_MESSAGES = Array.from({ length: 20 }, (_, index) => ({
   state: "queued",
 }));
 
-/** running 会话：时间线从 entry 流回放，开场的排队消息快照里有 20 条消息；`withQuestion` 时 Agent 同时在提问。 */
 function buildQueueStream(withQuestion = false): string {
   const lines = ["retry: 30000", ""];
   for (const entry of buildEntries()) {
@@ -142,7 +136,6 @@ function session(id: string, title: string, status: string, updatedAt: string) {
   return { id, project_name: "demo", title, status, created_at: "2026-01-01T05:00:00.000Z", updated_at: updatedAt };
 }
 
-// 项目事件流是 SSE，没有录制；按不可重试的状态拒绝，页面停在录制的项目数据上。
 const EVENTS_STREAM: ApiOverrides = {
   "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
 };
@@ -235,16 +228,15 @@ async function openHistory(page: Page) {
 defineRegionScenarios("Agent 输入区", [
   {
     name: "Agent 提问时问卷占用输入框的位置，待办进度显示在它上方",
+    a11y: true,
     path: EPISODE_PATH,
     api: ASK_API,
     ready: questionReady,
     act: async (page) => {
       await expect(agentInput(page)).toBeHidden();
       await expect(questionnaire(page).getByRole("radio", { name: /雨夜城墙远景/ })).toBeVisible();
-      // Agent 自带的「其他」由自由输入框代替
       await expect(questionnaire(page).getByRole("radio", { name: "其他" })).toHaveCount(0);
     },
-    screenshot: { name: "agent-composer-question", target: agentPanel },
   },
   {
     name: "面板最窄 320px 时，问卷与待办进度同时出现，上方仍能看到消息",
@@ -288,6 +280,7 @@ defineRegionScenarios("Agent 输入区", [
   },
   {
     name: "Agent 提问期间排队 20 条消息：托盘与问卷都在面板内，托盘里没有立即发送",
+    viewports: "both",
     path: EPISODE_PATH,
     api: QUEUE_ASK_API,
     ready: async (page) => {
@@ -315,7 +308,6 @@ defineRegionScenarios("Agent 输入区", [
         "true",
       );
     },
-    screenshot: { name: "agent-composer-history", target: agentPanel },
   },
   {
     name: "搜索会话没有匹配时说明原因",
@@ -330,6 +322,7 @@ defineRegionScenarios("Agent 输入区", [
   },
   {
     name: "删除会话前确认",
+    a11y: true,
     path: EPISODE_PATH,
     api: HISTORY_API,
     ready: historyReady,
@@ -355,7 +348,6 @@ defineRegionScenarios("Agent 输入区", [
       await waitForEntrance(menu);
       await expect(agentInput(page)).toHaveAttribute("aria-expanded", "true");
     },
-    screenshot: { name: "agent-composer-slash", target: agentPanel },
   },
   {
     name: "附加 5 张图片并写入长文本",
@@ -371,6 +363,40 @@ defineRegionScenarios("Agent 输入区", [
       await agentInput(page).fill(`${LONG_PARAGRAPH}\n${LONG_PARAGRAPH}`);
       await expect(page.getByRole("button", { name: "附加图片" })).toHaveCount(0);
     },
-    screenshot: { name: "agent-composer-attachments", target: agentPanel },
+  },
+  {
+    name: "上下文窗口进度圆环在对话栏展示，悬浮显示已用与剩余比例及 token 数（320px 响应式）",
+    a11y: true,
+    path: EPISODE_PATH,
+    api: {
+      ...HISTORY_API,
+      [`GET ${SESSIONS_PATH}/${IDLE_SESSION_ID}`]: {
+        status: 200,
+        body: {
+          session: {
+            ...HISTORY_SESSIONS[0],
+            model: "claude-sonnet-4-6",
+            context_usage: {
+              source: "sdk_context_usage",
+              model: "claude-sonnet-4-6",
+              used_tokens: 180_000,
+              max_tokens: 475_000,
+              percentage: 37.89,
+            },
+          },
+        },
+      },
+    },
+    ready: historyReady,
+    act: async (page) => {
+      await withPanelWidth(page, 320, historyReady);
+      const trigger = page.getByTestId("agent-context-usage-trigger");
+      await expect(trigger).toBeInViewport();
+      await trigger.hover();
+      const tooltip = page.getByTestId("agent-context-usage-tooltip");
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText("38% 已用（剩余 62%）");
+      await expect(tooltip).toContainText("已用 180k / 共 475k");
+    },
   },
 ]);

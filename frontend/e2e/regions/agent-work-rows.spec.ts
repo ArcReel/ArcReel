@@ -1,12 +1,10 @@
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
-import { expect, type ApiOverrides } from "../support/test.ts";
+import { RECORDED_ACCESS_TOKEN } from "../support/recorded.ts";
+import { expect, test, type ApiOverrides } from "../support/test.ts";
 import { idleSessionApi } from "../support/assistant-session.ts";
-import { recorded } from "../support/recorded.ts";
+import { recordedDemoScript, workspaceOverride } from "../support/workspace-override.ts";
 
-// Agent 面板的工序行：ArcReel 工具的显示名与摘要、失败与运行中的收起状态、长结果的截断与
-// 「显示全部」、子智能体的子时间线与结论。会话是手写的压力数据：长命令、长结果、长错误、
-// 多条目的子时间线。
 const EPISODE_PATH = "/app/projects/demo/episodes/1";
 const SESSION_ID = "session-work-rows";
 const SESSIONS_PATH = "/api/v1/projects/demo/assistant/sessions";
@@ -75,7 +73,6 @@ function buildEntries(): Entry[] {
   toolUse("skill", "Skill", { skill: "review-footage", args: "第 1 集全部视频单元" });
   toolResult("skill", "Launching skill: review-footage");
 
-  // 子智能体：内部消息带 parent_tool_use_id，归进锚点 tool_use 的子时间线
   toolUse("agent", "Agent", { subagent_type: "review-footage", description: "审阅第 1 集的视频单元", prompt: "逐个看联系表" });
   push({
     type: "user",
@@ -97,7 +94,6 @@ function buildEntries(): Entry[] {
     "审阅结论：\n\n- E1S03 与 E1S02 人物站位相反，建议重新生成 E1S03。\n- E1S05 的光线偏暖，与雨夜基调不一致。",
   );
 
-  // 没有锚点的后台任务
   push({ type: "system", subtype: "task_started", task_id: "task-1", description: "批量生成分镜图" });
   push({
     type: "system",
@@ -120,7 +116,6 @@ function buildEntries(): Entry[] {
     message_id: "m-reply",
     content: [{ type: "text", text: "分镜图已入队，审片发现 E1S03 需要重新生成，剪辑时间线也已经换上新版本。" }],
   });
-  // 还没有结果的工具：会话没有终结，显示为运行中
   toolUse("pending", "mcp__arcreel__generate_videos", {
     script: "episode_1.json",
     target: { scope: "selected", ids: ["E1S03"] },
@@ -137,13 +132,8 @@ const SESSION = {
   updated_at: "2026-01-01T07:00:00.000Z",
 };
 
-interface RecordedProject {
-  project: Record<string, unknown>;
-  scripts: Record<string, Record<string, unknown>>;
-}
-const project = recorded<RecordedProject>("project-demo.json");
+const recordedScript = recordedDemoScript().script;
 
-// 工序行按条目在本集的当前位置指称分镜；剧本放进会话里提到的六个分镜。
 const segments = Array.from({ length: 6 }, (_, i) => ({
   segment_id: `E1S0${i + 1}`,
   episode: 1,
@@ -156,12 +146,8 @@ const segments = Array.from({ length: 6 }, (_, i) => ({
 }));
 
 const API: ApiOverrides = {
-  // 项目事件流是 SSE，没有录制；按不可重试的状态拒绝，页面停在替换后的项目数据上。
   "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
-  "GET /api/v1/projects/demo": {
-    status: 200,
-    body: { ...project, scripts: { "episode_1.json": { ...project.scripts["episode_1.json"], segments } } },
-  },
+  ...workspaceOverride({}, { scripts: { "episode_1.json": { ...recordedScript, segments } } }),
   [`GET ${SESSIONS_PATH}`]: { status: 200, body: { sessions: [SESSION] } },
   [`GET ${SESSIONS_PATH}/${SESSION_ID}`]: { status: 200, body: { session: SESSION } },
   ...idleSessionApi(SESSIONS_PATH, SESSION_ID, buildEntries()),
@@ -184,7 +170,6 @@ async function withPanelWidth(page: Page, width: number) {
   await expect.poll(async () => (await agentPanel(page).boundingBox())?.width).toBeCloseTo(width, 0);
 }
 
-/** 展开区里没有任何元素自己滚动：长文本截断后整段由消息区滚动。 */
 async function expectNoInnerScroll(page: Page, rowName: RegExp) {
   const trigger = row(page, rowName);
   const panelId = await trigger.getAttribute("aria-controls");
@@ -201,6 +186,7 @@ async function expectNoInnerScroll(page: Page, rowName: RegExp) {
 defineRegionScenarios("Agent 工序行", [
   {
     name: "工序行默认收起：工具显示本地化名称与摘要，失败与运行中在收起状态即可辨认",
+    a11y: true,
     path: EPISODE_PATH,
     api: API,
     ready: rowsReady,
@@ -208,10 +194,8 @@ defineRegionScenarios("Agent 工序行", [
       await expect(row(page, /读取文件.*失败/)).toHaveAttribute("aria-expanded", "false");
       await expect(row(page, /生成视频.*第一集 · 3.*运行中/)).toBeVisible();
       await expect(row(page, /修改剪辑时间线.*压低开场原声/)).toBeVisible();
-      // 原始英文工具名不出现在界面上
       await expect(transcript(page).getByText(/mcp__arcreel__/)).toHaveCount(0);
     },
-    screenshot: { name: "agent-work-rows-collapsed", target: agentPanel },
   },
   {
     name: "展开长结果：只显示前 10 行，「显示全部」后整段展开，不产生内层滚动",
@@ -248,6 +232,37 @@ defineRegionScenarios("Agent 工序行", [
       await expect(transcript(page).getByText("子智能体结论")).toBeVisible();
       await expect(transcript(page).getByText(/建议重新生成 E1S03/)).toBeVisible();
     },
-    screenshot: { name: "agent-work-rows-subagent", target: agentPanel },
   },
 ]);
+
+test("概览页旧聊天遇到冷索引，事件流重连后显示当前集内位置", async ({ page, api }) => {
+  api.override(API);
+  await page.addInitScript((token) => localStorage.setItem("arcreel_auth_token", token), RECORDED_ACCESS_TOKEN);
+  const scriptReads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/projects/demo/scripts/")) scriptReads.push(request.url());
+  });
+  let ready = false;
+  let connections = 0;
+  let coldLookup = () => {};
+  const lookedUp = new Promise<void>((resolve) => { coldLookup = resolve; });
+  await page.route("**/projects/demo/item-locations", async (route) => {
+    const { item_ids: ids } = route.request().postDataJSON() as { item_ids: string[] };
+    const items = ids.map((id) => ({ item_id: id, episode: 1, position: ready ? 9 : null, status: ready ? "found" : "unloaded" }));
+    await route.fulfill({ json: { items } });
+    if (ids.includes("E1S03")) coldLookup();
+  });
+  await page.route("**/projects/demo/events/stream", async (route) => {
+    connections += 1;
+    if (connections > 2) return route.fulfill({ status: 404, json: {} });
+    if (connections === 2) {
+      await lookedUp;
+      ready = true;
+    }
+    await route.fulfill({ contentType: "text/event-stream", body: 'retry: 100\nevent: snapshot\ndata: {"fingerprint":"same"}\n\n' });
+  });
+  await page.goto("/app/projects/demo");
+  await expect(row(page, /生成视频.*第一集 · 9.*运行中/)).toBeVisible({ timeout: 15000 });
+  expect(connections).toBeGreaterThanOrEqual(2);
+  expect(scriptReads).toEqual([]);
+});

@@ -50,6 +50,34 @@ function mockResponse(options: JsonResponseOptions = {}): Response {
 }
 
 describe("API", () => {
+  it("serializes object storage connection identity and acknowledged losses", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const root = "/api/v1/object-storage/connection";
+    const run = { mode: "delete" as const, expected_connection_id: 17, delete_remote_objects: false };
+    const save = { expected_connection_id: 17, region: "region", bucket: "bucket", endpoint: "https://storage.example" };
+    const create = { ...save, expected_connection_id: null };
+    await API.saveObjectStorageConnection(create);
+    await API.saveObjectStorageConnection(save);
+    await API.deleteObjectStorageConnection(false, { expectedConnectionId: 17, resetNewImageTarget: true });
+    await API.cancelObjectStorageRelocation(17);
+    await API.runObjectStorageRelocation(run);
+    await API.forceDisconnectObjectStorage(17, ["holder:item:path:digest"]);
+    const requests = fetchMock.mock.calls.map(([url, init]) => ({
+      url, method: init?.method, body: init?.body && JSON.parse(String(init.body)),
+    }));
+    expect(requests).toEqual([
+      { url: root, method: "PUT", body: create },
+      { url: root, method: "PUT", body: save },
+      { url: `${root}?delete_remote_objects=false&expected_connection_id=17&reset_new_image_target=true`, method: "DELETE", body: undefined },
+      { url: `${root}/relocation/cancel`, method: "POST", body: { expected_connection_id: 17 } },
+      { url: `${root}/relocation/run`, method: "POST", body: run },
+      { url: `${root}/relocation/force-disconnect`, method: "POST", body: {
+        confirm: true, expected_connection_id: 17, acknowledged_unrecoverable_keys: ["holder:item:path:digest"],
+      } },
+    ]);
+  });
+
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -103,8 +131,6 @@ describe("API", () => {
     });
 
     it("surfaces the product-language summary and keeps technical detail in a separate diagnostic", async () => {
-      // 校验失败的错误反馈：使用者读到的是产品语言摘要，字段名 / schema 只挂在
-      // diagnostic 上，不拼进 message——拼进去就等于把技术细节推给使用者。
       const fetchMock = vi.fn().mockResolvedValue(
         mockResponse({
           ok: false,
@@ -140,8 +166,6 @@ describe("API", () => {
     });
 
     it("keeps the backend message of a structured error envelope", async () => {
-      // 结构化错误信封带 code 等字段，只按字符串取字会把已翻译的说明整段丢掉，
-      // 用户只看到一句「请求失败」。
       const fetchMock = vi.fn().mockResolvedValue(
         mockResponse({
           ok: false,
@@ -214,7 +238,6 @@ describe("API", () => {
     });
 
     it("preserves and presents a structured speech admission blocker", async () => {
-      // 文案按单元在本集里的当前位置称呼：E1U2 排在第 2 位。
       useProjectsStore.setState({
         currentScripts: { "episode_1.json": { episode: 1, video_units: [{ unit_id: "E1U5" }, { unit_id: "E1U2" }] } as never },
       });
@@ -292,13 +315,13 @@ describe("API", () => {
         unit_id: "E1U1",
         problems: [
           {
-            code: "reference_images_clamped",
-            blocking: false,
+            code: "video_reference_images_exceeded",
+            blocking: true,
             unit_id: "E1U1",
             locations: [{ path: ["references"], line: null }],
-            params: { count: 4, max_count: 3 },
+            params: { count: 4, limit: 3, names: "张三", model: "m" },
             action: "review_reference_selection",
-            message: "参考图片将被裁剪",
+            message: "请减少参考图",
           },
           {
             code: "reference_asset_missing",
@@ -317,7 +340,7 @@ describe("API", () => {
 
       const call = API.precheckReferenceVideoDuration("demo", 1, "E1U1");
       await expect(call).rejects.toBeInstanceOf(ReferenceProjectionError);
-      await expect(call).rejects.toMatchObject({ message: "参考图缺失", projection });
+      await expect(call).rejects.toMatchObject({ message: "请减少参考图", projection });
     });
 
     it("clears auth and redirects on unauthorized responses", async () => {
@@ -330,7 +353,6 @@ describe("API", () => {
       );
       vi.stubGlobal("fetch", fetchMock);
       const clearTokenMock = vi.spyOn(await import("@/utils/auth"), "clearToken");
-      // /app（无尾斜杠）不属于 /app/ 受保护页面，重定向不应附带 from。
       const location = { href: "", pathname: "/app", search: "", hash: "" };
       vi.stubGlobal("location", location);
 
@@ -364,7 +386,6 @@ describe("API", () => {
         resolution: "1080p",
         usesReferenceImages: true,
       });
-      // null 分辨率 = 表单里显式选了「自动」，发空串让服务端不回退到已保存档位
       await API.getVideoCapabilities("demo", { resolution: null, usesReferenceImages: false });
       await API.getModelVideoCapabilities("ark/seedance");
       await API.getModelVideoCapabilities("ark/seedance", { resolution: "720p" });
@@ -391,6 +412,11 @@ describe("API", () => {
       await API.createProject({ title: "Demo", generation_mode: "storyboard" });
       await API.createProject({ title: "Untitled", generation_mode: "reference_video" });
       await API.getProject("a b");
+      await API.getWorkspace("a b");
+      await API.getWorkspace("a b", { episodes: [3, 1, 3] });
+      await API.getWorkspace("a b", { includeEpisodes: false });
+      await API.locateItems("demo", ["E1S01", "E2S03"]);
+      await API.getAssetSheetStatus("demo", { include: "derivative_references" });
       await API.updateProject("demo", { style: "Anime" });
       await API.deleteProject("demo");
 
@@ -429,7 +455,6 @@ describe("API", () => {
       await API.updateSystemConfig({ default_image_backend: "vertex" });
       await API.getEpisodesView("demo");
       await API.adoptSourceFile("demo", "旧 稿.txt", { target: "episode", episode: 2 });
-      await API.deleteDraft("demo", 1, "script_plan");
       await API.generateOverview("demo");
       await API.updateOverview("demo", { synopsis: "new" });
 
@@ -452,6 +477,18 @@ describe("API", () => {
         body: JSON.stringify({ title: "Untitled", generation_mode: "reference_video" }),
       });
       expect(requestSpy).toHaveBeenCalledWith("/projects/a%20b", { signal: undefined });
+      expect(requestSpy).toHaveBeenCalledWith("/projects/a%20b/workspace?episodes=1&episodes=3", { signal: undefined });
+      expect(requestSpy).toHaveBeenCalledWith("/projects/a%20b/workspace?include_episodes=false", { signal: undefined });
+      expect(requestSpy).toHaveBeenCalledWith("/projects/a%20b/workspace", { signal: undefined });
+      expect(requestSpy).toHaveBeenCalledWith("/projects/demo/item-locations", {
+        method: "POST",
+        body: JSON.stringify({ item_ids: ["E1S01", "E2S03"] }),
+        signal: undefined,
+      });
+      expect(requestSpy).toHaveBeenCalledWith(
+        "/projects/demo/asset-sheets/status?include=derivative_references",
+        { signal: undefined },
+      );
       expect(requestSpy).toHaveBeenCalledWith("/projects/demo", {
         method: "PATCH",
         body: JSON.stringify({ style: "Anime" }),
@@ -509,6 +546,7 @@ describe("API", () => {
       });
       expect(requestSpy).toHaveBeenCalledWith(
         "/projects/demo/scripts/episode%201.json",
+        { signal: undefined },
       );
       expect(requestSpy).toHaveBeenCalledWith("/projects/demo/script-edits", {
         method: "POST",
@@ -660,7 +698,9 @@ describe("API", () => {
         .spyOn(API, "request")
         .mockResolvedValue({ success: true } as never);
 
-      await API.getTask("task id");
+      const { signal } = new AbortController();
+      await API.getTask("task id", { signal });
+      await API.getActiveTasks("demo", { signal });
       await API.listTasks({
         projectName: "demo",
         status: "running",
@@ -668,7 +708,7 @@ describe("API", () => {
         source: "webui",
         page: 2,
         pageSize: 10,
-      });
+      }, { signal });
       await API.listProjectTasks("demo", {
         status: "failed",
         taskType: "image",
@@ -676,7 +716,7 @@ describe("API", () => {
         page: 3,
         pageSize: 20,
       });
-      await API.getTaskStats("demo");
+      await API.getTaskStats("demo", { signal });
       await API.getVersions("demo", "storyboards", "seg-1");
       await API.restoreVersion("demo", "storyboards", "seg-1", 3);
 
@@ -689,14 +729,16 @@ describe("API", () => {
       await API.listAssistantSkills("demo");
       await API.deleteAssistantSession("demo", "session-1");
 
-      expect(requestSpy).toHaveBeenCalledWith("/tasks/task%20id");
+      expect(requestSpy).toHaveBeenCalledWith("/tasks/task%20id", { signal });
+      expect(requestSpy).toHaveBeenCalledWith("/tasks/active?project_name=demo", { signal });
       expect(requestSpy).toHaveBeenCalledWith(
         "/tasks?project_name=demo&status=running&task_type=video&source=webui&page=2&page_size=10",
+        { signal },
       );
       expect(requestSpy).toHaveBeenCalledWith(
         "/projects/demo/tasks?status=failed&task_type=image&source=agent&page=3&page_size=20",
       );
-      expect(requestSpy).toHaveBeenCalledWith("/tasks/stats?project_name=demo");
+      expect(requestSpy).toHaveBeenCalledWith("/tasks/stats?project_name=demo", { signal });
       expect(requestSpy).toHaveBeenCalledWith(
         "/projects/demo/assistant/sessions?status=running",
         { signal: undefined },
@@ -779,7 +821,6 @@ describe("API", () => {
           },
         ],
       };
-      // 三个封装都用含空格项目名，断言 encodeURIComponent 在各自路径上生效（编码丢失即失败）。
       await API.getScriptReview("a b", 1);
       await API.saveScriptReviewContent("a b", 2, content);
       await API.saveScriptReviewContent("a b", 2, content, "fp 1");
@@ -793,7 +834,6 @@ describe("API", () => {
         method: "PUT",
         body: JSON.stringify(content),
       });
-      // 基线指纹经 query 传递（编码后），供服务端做并发编辑冲突比对
       expect(requestSpy).toHaveBeenCalledWith(
         "/projects/a%20b/episodes/2/script-review/content?base_fingerprint=fp%201",
         {
@@ -919,6 +959,18 @@ describe("API", () => {
       await expect(API.uploadFile("demo", "source", file)).rejects.toThrow("上传失败");
     });
 
+    it.each(["character", "character_audio_ref"])("reports asset occupancy for %s uploads", async (uploadType) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          mockResponse({ ok: false, status: 409, jsonData: { code: "asset_resource_busy", detail: "server fallback" } }),
+        ),
+      );
+
+      await expect(API.uploadFile("demo", uploadType, new File(["content"], "asset"), "Alice"))
+        .rejects.toMatchObject({ status: 409, message: i18n.t("errors:asset_resource_busy") });
+    });
+
     it("uploads shot media via multipart form and returns fingerprints", async () => {
       const fetchMock = vi.fn().mockResolvedValue(
         mockResponse({
@@ -985,14 +1037,10 @@ describe("API", () => {
       );
     });
 
-    it("handles source and draft text APIs", async () => {
+    it("handles source text APIs", async () => {
       const fetchMock = vi
         .fn()
         .mockResolvedValueOnce(mockResponse({ textData: "source content" }))
-        .mockResolvedValueOnce(
-          mockResponse({ jsonData: { success: true }, statusText: "OK" }),
-        )
-        .mockResolvedValueOnce(mockResponse({ textData: "draft content" }))
         .mockResolvedValueOnce(
           mockResponse({ jsonData: { success: true }, statusText: "OK" }),
         );
@@ -1004,11 +1052,6 @@ describe("API", () => {
       await expect(API.deleteSourceFile("demo", "source.txt")).resolves.toEqual({
         success: true,
       });
-      await expect(API.getDraftContent("demo", 1, "script_plan")).resolves.toBe("draft content");
-      await expect(API.saveDraft("demo", 1, "script_plan", "draft")).resolves.toEqual({
-        success: true,
-      });
-
       expect(fetchMock).toHaveBeenNthCalledWith(
         2,
         "/api/v1/projects/demo/source/source.txt",
@@ -1329,8 +1372,10 @@ describe("API", () => {
       const onSnapshot = vi.fn();
       const onChanges = vi.fn();
       const onProjectDeleted = vi.fn();
+      const onTaskProgress = vi.fn();
+      const progress = { task_id: "id", phase: "waiting", seq: 1, model: "m" };
 
-      const handle = API.openProjectEventStream({ projectName: "my project", onSnapshot, onChanges, onProjectDeleted });
+      const handle = API.openProjectEventStream({ projectName: "my project", onSnapshot, onChanges, onTaskProgress, onProjectDeleted });
       await flushStream();
 
       expect(fake.latest.url).toBe("/api/v1/projects/my%20project/events/stream");
@@ -1340,6 +1385,7 @@ describe("API", () => {
 
       fake.latest.emit("snapshot", { fingerprint: "f1" });
       fake.latest.emit("changes", { fingerprint: "f2", changes: [] });
+      fake.latest.emit("task_progress", progress);
       fake.latest.emit("project_deleted", { project_name: "my project" });
       fake.latest.write("event: changes\ndata: not json\n\n");
       await flushStream();
@@ -1347,6 +1393,7 @@ describe("API", () => {
       expect(onSnapshot).toHaveBeenCalledWith({ fingerprint: "f1" });
       expect(onChanges).toHaveBeenCalledTimes(1);
       expect(onChanges).toHaveBeenCalledWith({ fingerprint: "f2", changes: [] });
+      expect(onTaskProgress).toHaveBeenCalledWith(progress);
       expect(onProjectDeleted).toHaveBeenCalledWith({ project_name: "my project" });
       handle.close();
     });
@@ -1407,8 +1454,6 @@ describe("API", () => {
       expect(fake.connections).toHaveLength(2);
       expect(fake.latest.headers.get("Last-Event-ID")).toBe("5");
 
-      // 凭证失效：与普通请求一致，清 token 并回登录页，不再重连。
-      // 第二条连接没送到事件就断流，退避涨到 2s（只有收到事件才归零）。
       fake.latest.end();
       await flushStream();
       await vi.advanceTimersByTimeAsync(2000);
@@ -1448,6 +1493,17 @@ describe("API", () => {
   });
 
   describe("addAssetFromProject", () => {
+    it("shows an asset occupancy conflict in the interface language", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(mockResponse({
+        ok: false,
+        status: 409,
+        jsonData: { code: "asset_resource_busy", detail: "server fallback" },
+      })));
+      await expect(API.addAssetFromProject({
+        project_name: "demo", resource_type: "character", resource_id: "王",
+      })).rejects.toMatchObject({ status: 409, message: i18n.t("errors:asset_resource_busy") });
+    });
+
     it("POSTs /api/v1/assets/from-project", async () => {
       const fetchMock = vi.fn().mockResolvedValue(
         mockResponse({ jsonData: { asset: { id: "x", type: "character", name: "王", description: "", voice_style: "", image_path: null, source_project: "demo", updated_at: null } } }),
@@ -1670,7 +1726,6 @@ describe("uploadFile (source) onConflict", () => {
     (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
       new Response(JSON.stringify({ detail: {} }), { status: 409 }),
     );
-    // 避免前端手搓 suggested_name 冒充后端语义：detail 不完整时应直接报协议异常
     const call = API.uploadFile("p", "source", new File(["x"], "a.txt"));
     await expect(call).rejects.not.toBeInstanceOf(ConflictError);
     await expect(call).rejects.toThrow("a.txt");
@@ -1817,7 +1872,6 @@ describe("character derivative endpoints", () => {
     await API.getVersions("demo", "character_derivatives", "阿岚/战斗装");
     await API.restoreVersion("demo", "character_derivatives", "阿岚/战斗装", 2);
 
-    // 衍生的 resource id 是 `本体/衍生`，整体编码进单段路径会被后端当成一个名字。
     expect(fetchMock.mock.calls[0][0]).toBe(
       "/api/v1/projects/demo/versions/character-derivative/%E9%98%BF%E5%B2%9A/%E6%88%98%E6%96%97%E8%A3%85",
     );

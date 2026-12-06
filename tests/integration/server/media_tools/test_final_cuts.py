@@ -41,7 +41,10 @@ async def _timeline(timeline_project: ProjectManager) -> str:
 
 
 @pytest.fixture
-async def render_queue(file_db_factory, timeline_project: ProjectManager) -> GenerationQueue:
+async def render_queue(file_db_factory, timeline_project: ProjectManager, monkeypatch) -> GenerationQueue:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     return GenerationQueue(session_factory=file_db_factory, project_manager=timeline_project)
 
 
@@ -126,7 +129,6 @@ async def test_external_agent_gets_a_batch_handle_to_poll(
     assert isinstance(outcome.value, GenerationBatchReadModel)
     assert outcome.value.operation == "render_final_cut"
     [member] = outcome.value.members
-    # 省略的选项按项目补齐：后期配音项目不带旁白，字幕默认烧入。
     assert member.unit_id == f"{timeline_id}.without_narration.burned_subtitles"
 
 

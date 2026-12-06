@@ -35,13 +35,15 @@ def _seed_stale_project(projects_root: Path) -> tuple[Path, Path]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
 async def test_startup_migrates_projects_and_reaps_stale_backups(tmp_path, monkeypatch):
     data_root = tmp_path / "data"
     project_dir, stale_backup = _seed_stale_project(DataRootLayout(data_root).projects_dir)
 
-    # 数据目录指向 tmp：迁移与备份回收都照真实跑，落点是本用例种下的项目。
+    from tests.fakes import use_project_manager
+
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    monkeypatch.setattr("lib.project.project_manager.get_project_manager", lambda: ProjectManager(data_root))
+    use_project_manager(monkeypatch, ProjectManager(data_root))
     stub_lifespan_dependencies(monkeypatch)
     monkeypatch.setattr(app_module, "migrate_local_transcripts_to_store", _noop_async)
 
@@ -57,6 +59,7 @@ async def test_startup_migrates_projects_and_reaps_stale_backups(tmp_path, monke
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
 async def test_data_root_layout_migration_runs_before_every_project_walk(tmp_path, monkeypatch):
     data_root = tmp_path / "data"
     staged_project, stale_backup = _seed_stale_project(tmp_path / "staged")

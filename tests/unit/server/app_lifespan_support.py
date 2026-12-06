@@ -13,11 +13,17 @@ async def _noop_async(*args, **kwargs):
 
 class _FakeWorker:
     def __init__(self):
+        from lib.generation.text_progress import TaskProgressTable
+
+        self.text_progress = TaskProgressTable()
         self.started = False
         self.stopped = False
 
     async def start(self):
         self.started = True
+
+    def stop_admission(self):
+        pass
 
     async def stop(self):
         self.stopped = True

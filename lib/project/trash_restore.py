@@ -19,9 +19,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
-import re
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping
@@ -31,10 +31,19 @@ from pathlib import Path
 from typing import Any
 
 from lib.artifacts.formal_write import project_metadata_lock
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.infra.api_errors import BadRequestError, ConflictError
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.json_io import atomic_write_json
+from lib.infra.project_write_journal import is_history_database_name
+from lib.material.project_media import (
+    list_unversioned_media_locators,
+    project_media_path_occupied,
+    restore_unversioned_media_locator,
+)
+from lib.material.storage import MediaLocator
 from lib.project import project_trash
+from lib.project.project_migrations.backups import is_migration_copy_name
 from lib.project.project_migrations.runner import migrate_project_dir
 from lib.project.project_trash import RestoredFile, RestoreResult, TrashRecord
 from lib.script.source_loader.migration import migrate_project_source_encoding
@@ -43,10 +52,7 @@ __all__ = ["Landing", "Restoration", "RestoreBlocked", "TakeRule", "restore_stru
 
 logger = logging.getLogger(__name__)
 
-#: 迁移步可能就地改写文本文件；这些后缀复制进临时项目，其余（媒体）用硬链接，免得大文件复制一遍。
 _COPIED_SUFFIXES = frozenset({".json", ".md", ".txt"})
-#: 迁移步留下的备份（``<名>.bak.v<N>-<ts>``）与规整时搁置的副本（``.kept.``），不是被删的文件。
-_MIGRATION_COPY_RE = re.compile(r"\.(?:bak|kept)\.v\d+-\d+")
 
 
 class RestoreBlocked(ConflictError):
@@ -60,16 +66,47 @@ class Landing:
         self.project_dir = project_dir
         self.restored: list[RestoredFile] = []
         self._created: list[Path] = []
+        self._created_locators: list[str] = []
 
     def free(self, rel: str) -> bool:
-        target = self.project_dir / rel
-        return not (target.exists() or target.is_symlink())
+        try:
+            return not project_media_path_occupied(self.project_dir, rel)
+        except ValueError:
+            target = self.project_dir / rel
+            return not (target.exists() or target.is_symlink())
 
     def place(self, staged: Path, rel: str, *, original: str) -> None:
         """把临时项目里的 ``staged`` 移到当前项目的 ``rel``；``rel`` 必须空闲。"""
         target = self._target(rel)
+        from lib.infra.project_write_journal import track_write
+
+        track_write(target)
         os.replace(staged, target)
         self._done(target, rel, original)
+
+    def place_media(
+        self,
+        staged_file: Path | None,
+        rel: str,
+        *,
+        original: str,
+        locator: MediaLocator | None = None,
+    ) -> None:
+        """加回一份无版本媒体：有本地文件时先落盘，再恢复其 ``media_locator``；缓存已清理的远端文件直接恢复定位。"""
+        if staged_file is not None and staged_file.is_file() and not staged_file.is_symlink():
+            self.place(staged_file, rel, original=original)
+            if locator is not None:
+                restore_unversioned_media_locator(self.project_dir, rel, locator, local_file=self.project_dir / rel)
+                self._created_locators.append(rel)
+            return
+        if locator is None or locator.stored is None:
+            raise FileNotFoundError(rel)
+        project_trash.check_restore_target(self.project_dir, rel)
+        if not self.free(rel):
+            raise FileExistsError(rel)
+        restore_unversioned_media_locator(self.project_dir, rel, locator)
+        self._created_locators.append(rel)
+        self.restored.append(RestoredFile(original, rel))
 
     def write_json(self, rel: str, data: Any, *, original: str) -> None:
         target = self._target(rel)
@@ -77,9 +114,14 @@ class Landing:
         self._done(target, rel, original)
 
     def rollback(self) -> None:
+        if self._created_locators:
+            store = SQLiteHistory(self.project_dir)
+            if store.is_enabled():
+                for rel in reversed(self._created_locators):
+                    with suppress(OSError, ValueError):
+                        store.delete_media_locator(rel)
         for path in reversed(self._created):
             if path.is_dir() and not path.is_symlink():
-                # 新建的目录也撤掉：留下的空目录会让重试按身份冲突处理。期间被别处写进内容的目录留着。
                 with suppress(OSError):
                     path.rmdir()  # hard-delete: rollback -- 只删本次新建且仍为空的目录
             else:
@@ -114,12 +156,10 @@ class Restoration:
     after: Callable[[], None] = field(default=lambda: None)
 
 
-#: ``(当前项目目录, 迁移后的临时项目目录, 对象描述) -> Restoration``；对象已不在临时项目里时抛 ``trash_restore_failed``。
 TakeRule = Callable[[Path, Path, Mapping[str, Any]], Restoration]
 
 
 def _rules() -> Mapping[str, TakeRule]:
-    # 各对象的取出与落地规则依赖本模块的 Landing / Restoration，顶层导入会成环。
     from lib.edit_timeline.trash import EDIT_TIMELINE_KIND, take_edit_timeline
     from lib.episode.episode_trash import EPISODE_KIND, take_episode
     from lib.episode.source_trash import SOURCE_FILE_KIND, take_source_file
@@ -149,32 +189,27 @@ def restore_structural(project_dir: Path, record: TrashRecord) -> RestoreResult:
         raise BadRequestError("trash_restore_unsupported")
     record_dir = project_trash.trash_dir(project_dir) / record.id
     with tempfile.TemporaryDirectory(prefix=".restore-", dir=record_dir.parent) as tmp:
-        # 临时项目按数据根布局摆放，落地规则可以在其中用 ProjectManager 走领域流程（如资产换名的改名级联）。
         staged = DataRootLayout(Path(tmp)).projects_dir / project_dir.name
         with project_metadata_lock(project_dir):
-            # 铺设期间记录不能被彻底删除或被另一次恢复拿走。
             _require_unchanged(project_dir, record)
             _stage(record_dir, staged)
         try:
             migrate_project_source_encoding(staged)
-            migrate_project_dir(staged)
+            migrate_project_dir(staged, restoring_snapshot=True)
+            _seed_staged_media_locators(staged, record)
             restoration = rule(project_dir, staged, record.object)
         except RestoreBlocked:
             raise
         except Exception as exc:
             if isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError):
-                # 读写故障排除后重试就能按原结构恢复，降级会消耗记录、丢掉结构。文件缺失是永久状态，重试也不会成功，照常降级。
                 raise
-            if not record.files:
-                # 只存在于结构里的对象降级后什么都加回不了，消耗记录就丢了它：记录保留，之后可以重试。
+            if not record.files and not record.media_locators:
                 logger.warning("删除记录 %s 无法按原结构恢复，记录保留", record.id, exc_info=True)
                 raise ConflictError("trash_restore_unsupported") from exc
-            # 失败原因记在日志里；创作者看到的是降级结果。
             logger.warning("删除记录 %s 无法按原结构恢复，降级为只恢复文件", record.id, exc_info=True)
             return _restore_files_only(project_dir, record, staged)
         landing = Landing(project_dir)
         with restoration.locks(), project_metadata_lock(project_dir):
-            # 迁移期间锁已释放：并发的另一次恢复或到期清理可能已拿走记录，此时落地会留下没有记录的对象。
             _require_unchanged(project_dir, record)
             try:
                 landed = restoration.land(landing)
@@ -186,9 +221,48 @@ def restore_structural(project_dir: Path, record: TrashRecord) -> RestoreResult:
     return RestoreResult(landed or record.object, landing.restored)
 
 
+def _seed_staged_media_locators(staged: Path, record: TrashRecord) -> None:
+    """将删除记录携带的无版本媒体定位写入临时项目 SQLite，供后续取出与改名规则统一消费。"""
+    locators = [parsed for raw in record.media_locators if (parsed := MediaLocator.from_record(raw)) is not None]
+    if not locators:
+        return
+    store = SQLiteHistory(staged)
+    if not store.is_enabled():
+        legacy = staged / "versions" / "versions.json"
+        if legacy.is_file() and not legacy.is_symlink():
+            data = json.loads(legacy.read_text(encoding="utf-8"))
+            store.create(data if isinstance(data, dict) else {})
+            legacy.unlink()  # hard-delete: temp -- 临时恢复项目内已转为 SQLite 的版本快照
+        else:
+            store.create({})
+    for locator in locators:
+        store.put_media_locator(
+            locator.path,
+            digest=locator.digest,
+            extension=locator.extension,
+            stored=locator.stored,
+            content_id=locator.content_id,
+            updated_at=locator.updated_at,
+        )
+
+
 def _restore_files_only(project_dir: Path, record: TrashRecord, staged: Path) -> RestoreResult:
-    """降级：临时项目里被删的非结构文件按它们此刻的路径加回，记录里的结构文件留着只能下载。"""
-    files = [(staged / rel, rel) for rel in _non_structure_files(staged)]
+    """降级：临时项目里被删的非结构文件与无版本远端定位按它们此刻的路径加回，记录里的结构文件留着只能下载。"""
+    disk_rels = _non_structure_files(staged)
+    staged_locators = {loc.path: loc for loc in list_unversioned_media_locators(staged)}
+    seen_content_ids = {loc.content_id for loc in staged_locators.values()}
+    for raw in record.media_locators:
+        parsed = MediaLocator.from_record(raw)
+        if (
+            parsed is None
+            or parsed.content_id in seen_content_ids
+            or parsed.path in staged_locators
+            or project_trash.is_structure_file(parsed.path)
+        ):
+            continue
+        staged_locators[parsed.path] = parsed
+        seen_content_ids.add(parsed.content_id)
+    files = [(staged / rel, rel) for rel in disk_rels]
     kept = tuple(rel for rel in record.files if project_trash.is_structure_file(rel))
 
     def settle() -> None:
@@ -199,14 +273,19 @@ def _restore_files_only(project_dir: Path, record: TrashRecord, staged: Path) ->
 
     with project_metadata_lock(project_dir):
         _require_unchanged(project_dir, record)
-        restored = project_trash.land_files(project_dir, files, record.object, then=settle)
+        restored = project_trash.land_files(
+            project_dir,
+            files,
+            record.object,
+            then=settle,
+            media_locators=staged_locators,
+        )
     return RestoreResult(record.object, restored, degraded=True, download_only=kept)
 
 
 def _require_unchanged(project_dir: Path, record: TrashRecord) -> None:
     """记录仍在、且仍是这次恢复读到的样子；调用方持有项目锁。不在时抛 ``trash_record_not_found``。"""
     if project_trash.require_record(project_dir, record.id) != record:
-        # 记录唯一的改写是并发的另一次降级恢复把它改成只能下载。
         raise ConflictError("trash_restore_download_only", id=record.id)
 
 
@@ -219,14 +298,15 @@ def _non_structure_files(staged: Path) -> list[str]:
     for dirpath, dirnames, filenames in os.walk(staged):
         top = Path(dirpath) == staged
         dirnames[:] = sorted(
-            name for name in dirnames if not (top and name.startswith(".")) and not _MIGRATION_COPY_RE.search(name)
+            name for name in dirnames if not (top and name.startswith(".")) and not is_migration_copy_name(name)
         )
         for name in sorted(filenames):
             path = Path(dirpath) / name
             rel = path.relative_to(staged).as_posix()
             if (
                 (top and name.startswith("."))
-                or _MIGRATION_COPY_RE.search(name)
+                or (path.parent == staged / "versions" and is_history_database_name(name))
+                or is_migration_copy_name(name)
                 or path.is_symlink()
                 or not path.is_file()
                 or project_trash.is_structure_file(rel)
@@ -251,5 +331,5 @@ def _link_or_copy(source: str, target: str) -> None:
             os.link(source, target)
             return
         except OSError:
-            pass  # 文件系统不支持硬链接：退回复制
+            pass
     shutil.copy2(source, target)

@@ -81,6 +81,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -99,7 +100,6 @@ from lib.artifacts.artifact_manifest import (
 from lib.artifacts.artifact_planner import ArtifactTargetStatePlan, TargetStatePlanner
 from lib.artifacts.artifact_version_provenance import (
     VIDEO_CURRENCY_DURATION_FIELD,
-    parse_typed_audio_settings,
     parse_typed_media_version_target,
 )
 from lib.artifacts.formal_write import project_metadata_lock
@@ -114,7 +114,6 @@ from lib.episode.episode_ids import episode_ids_on_disk, raise_episode_id_high_w
 from lib.episode.episode_ledger import (
     SOURCE_FINGERPRINTS_KEY,
     SOURCE_TEXT_SUFFIXES,
-    discover_episode_files,
     has_downstream_products,
     is_derived_episode_name,
     normalize_source_text,
@@ -137,6 +136,7 @@ from lib.infra.json_io import atomic_write_json
 from lib.infra.path_safety import try_safe_join
 from lib.project.project_migration_report import ArtifactBackfillOutcome
 from lib.project.project_migrations.backups import ensure_versioned_backup
+from lib.project.project_migrations.legacy_audio import V1_AUDIO_RULES, legacy_narrated_duration, read_v1_audio_target
 from lib.project.project_schema import parse_project_schema_version
 from lib.script.script_skeleton import SKELETONS
 from lib.speech.narration_config import (
@@ -145,7 +145,7 @@ from lib.speech.narration_config import (
     TTS_SPEED_FIELD,
     USE_TTS,
     TtsSynthesisSettings,
-    tts_snapshot_fields,
+    tts_group_fields,
 )
 from lib.speech.speech_artifact_provenance import (
     RenditionVariant,
@@ -158,10 +158,8 @@ from lib.speech.speech_presentation import presentation_artifact_paths
 
 TARGET_SCHEMA_VERSION = 16
 
-#: 按项目名查任务与调用记录里出现过的最大集 ID（没有记录为 0）。数据库在项目目录之外，由应用装配处注入。
 RecordedEpisodeIds = Callable[[str], int]
 
-#: 剧本条目上退役的转场字段名。历史事实，写死在这一步。
 _TRANSITION_FIELD = "transition_to_next"
 
 
@@ -175,11 +173,6 @@ def _load_object(path: Path) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-# ---------------------------------------------------------------------------
-# 子步：视频时效与旁白下限解耦
-# ---------------------------------------------------------------------------
-
-
 def _plan_before_rewrite(project_dir: Path, view: Mapping[str, Any]) -> ArtifactTargetStatePlan:
     """改前目标态。在本步任何写入之前规划，兼作只读预检：输入损坏时项目目录不被改动。
 
@@ -189,6 +182,8 @@ def _plan_before_rewrite(project_dir: Path, view: Mapping[str, Any]) -> Artifact
     project_bytes = (project_dir / "project.json").read_bytes()
     plan = TargetStatePlanner(
         project_dir,
+        duration_override=legacy_narrated_duration,
+        audio_rules=V1_AUDIO_RULES,
         project_bytes=json.dumps(view).encode(),
         allow_stale_formal_targets=True,
         legacy_audio_entries=ProjectArtifactManifestAdapter(project_dir).snapshot_entries(),
@@ -200,7 +195,11 @@ def _plan_before_rewrite(project_dir: Path, view: Mapping[str, Any]) -> Artifact
 def _plan_after_rewrite(project_dir: Path, migrated: Mapping[str, Any]) -> ArtifactTargetStatePlan:
     project_bytes = (project_dir / "project.json").read_bytes()
     after = TargetStatePlanner(
-        project_dir, project_bytes=json.dumps(migrated).encode(), allow_stale_formal_targets=True
+        project_dir,
+        duration_override=legacy_narrated_duration,
+        audio_rules=V1_AUDIO_RULES,
+        project_bytes=json.dumps(migrated).encode(),
+        allow_stale_formal_targets=True,
     ).plan()
     assert_artifact_target_state_plan_unchanged(project_dir, after, expected_project_bytes=project_bytes)
     return after
@@ -259,11 +258,6 @@ def _rebase_video_duration_entries(
         raise RuntimeError("artifact manifest changed while rebasing video duration entries")
 
 
-# ---------------------------------------------------------------------------
-# 子步：上传的分镜图与视频按上传字节登记
-# ---------------------------------------------------------------------------
-
-#: 可上传、且由选中的上传版本决定依据的产物种类与它们的版本资源类型。
 _UPLOAD_RESOURCE_TYPES: Mapping[ArtifactKind, tuple[str, ...]] = {
     ArtifactKind.EPISODE_STORYBOARD: ("storyboards",),
     ArtifactKind.EPISODE_VIDEO: ("videos", "reference_videos"),
@@ -282,7 +276,12 @@ def _uploaded_basis_digest(project_dir: Path, kind: ArtifactKind, artifact_path:
 
 def _register_uploaded_media(project_dir: Path, migrated: Mapping[str, Any]) -> None:
     project_bytes = (project_dir / "project.json").read_bytes()
-    target = TargetStatePlanner(project_dir, project_bytes=json.dumps(migrated).encode()).plan()
+    target = TargetStatePlanner(
+        project_dir,
+        duration_override=legacy_narrated_duration,
+        audio_rules=V1_AUDIO_RULES,
+        project_bytes=json.dumps(migrated).encode(),
+    ).plan()
     assert_artifact_target_state_plan_unchanged(project_dir, target, expected_project_bytes=project_bytes)
     versions = _load_object(project_dir / "versions" / "versions.json") or {}
     adapter = ProjectArtifactManifestAdapter(project_dir)
@@ -312,11 +311,6 @@ def _register_uploaded_media(project_dir: Path, migrated: Mapping[str, Any]) -> 
 def _history(versions: Mapping[str, Any], resource_type: str, resource_id: str) -> object:
     bucket = versions.get(resource_type)
     return bucket.get(resource_id) if isinstance(bucket, Mapping) else None
-
-
-# ---------------------------------------------------------------------------
-# 子步：集 ID 与播出顺序分离
-# ---------------------------------------------------------------------------
 
 
 def _with_episode_id_high_water(
@@ -355,11 +349,6 @@ def _rebase_script_plan_entries(
         raise RuntimeError("artifact manifest changed while rebasing script plan entries")
 
 
-# ---------------------------------------------------------------------------
-# 子步：集原文与整本源文文件显式登记
-# ---------------------------------------------------------------------------
-
-
 def _legacy_whole_source_paths(project_dir: Path) -> list[Path]:
     """旧口径下的整本源文：直接位于 ``source/`` 下、非点 / 下划线前缀的普通 .txt / .md 文件，集文件不算，按文件名排序。"""
     source_dir = project_dir / "source"
@@ -376,7 +365,23 @@ def _legacy_whole_source_paths(project_dir: Path) -> list[Path]:
     ]
 
 
-def _legacy_origin(entry: Mapping[str, Any], episode_files: Mapping[int, Path], has_whole_source: bool) -> str:
+_LEGACY_EPISODE_FILE_RE = re.compile(r"episode_0*([1-9][0-9]*)\.txt")
+
+
+def _legacy_episode_file_nums(project_dir: Path) -> set[int]:
+    """旧口径下 ``source/`` 中可读的集文件集号（含补零别名，供 v15→v16 登记后由 v21→v22 统一改名）。"""
+    source_dir = project_dir / "source"
+    if source_dir.is_symlink() or source_dir.is_junction() or not source_dir.is_dir():
+        return set()
+    nums: set[int] = set()
+    for path in sorted(source_dir.iterdir()):
+        match = _LEGACY_EPISODE_FILE_RE.fullmatch(path.name)
+        if match and path.is_file():
+            nums.add(int(match.group(1)))
+    return nums
+
+
+def _legacy_origin(entry: Mapping[str, Any], episode_files: set[int], has_whole_source: bool) -> str:
     if parse_source_range(entry) is not None:
         return SourceOrigin.WHOLE_SOURCE.value
     episode = parse_positive_episode_num(entry.get("episode"))
@@ -391,7 +396,7 @@ def _with_explicit_episode_sources(
     """补记集原文来源、整本源文清单，删除规划游标；返回迁移后的项目与待写快照的规范化全文。"""
     migrated = dict(project)
     whole_source = _legacy_whole_source_paths(project_dir)
-    episode_files = discover_episode_files(project_dir)
+    episode_files = _legacy_episode_file_nums(project_dir)
 
     raw_episodes = project.get("episodes")
     if isinstance(raw_episodes, list):
@@ -441,11 +446,6 @@ def _with_explicit_episode_sources(
     return migrated, snapshot_texts
 
 
-# ---------------------------------------------------------------------------
-# 子步：源文件类型随源文件记录
-# ---------------------------------------------------------------------------
-
-
 def _with_source_kinds(project: Mapping[str, Any]) -> dict[str, Any]:
     """剧情演绎项目按项目级类型给整本源文文件与自带原文的集补记类型；删去项目级字段。"""
     migrated = dict(project)
@@ -474,11 +474,6 @@ def _with_source_kinds(project: Mapping[str, Any]) -> dict[str, Any]:
             for entry in raw_episodes
         ]
     return migrated
-
-
-# ---------------------------------------------------------------------------
-# 子步：转场移出脚本
-# ---------------------------------------------------------------------------
 
 
 def _bound_scripts(project_dir: Path, project: Mapping[str, Any]) -> list[Path]:
@@ -515,7 +510,6 @@ def _drop_script_transitions(project_dir: Path, project: Mapping[str, Any]) -> N
 class _PresentationRewrite:
     path: Path
     key: ArtifactKey
-    #: 文件改写前记录的旧依据登记与改写后的当前依据登记。
     legacy: ArtifactManifestEntry
     current: ArtifactManifestEntry
     content: dict[str, Any]
@@ -612,11 +606,6 @@ def _move_transitions_out_of_scripts(project_dir: Path, project: Mapping[str, An
     _rebase_presentations(project_dir)
 
 
-# ---------------------------------------------------------------------------
-# 子步：旁白交付方式成为项目配置
-# ---------------------------------------------------------------------------
-
-
 def _selected_version_record(
     versions: Mapping[str, Any], resource_type: str, resource_id: str
 ) -> dict[str, Any] | None:
@@ -652,12 +641,11 @@ def _latest_registered_tts_settings(project_dir: Path) -> TtsSynthesisSettings |
         if record is None:
             continue
         try:
-            target = parse_typed_media_version_target("audio", record)
-            settings = parse_typed_audio_settings(record)
+            target = read_v1_audio_target(record)
         except (TypeError, ValueError):
             continue
         if target.episode == episode:
-            candidates.append((target.created_at or "", episode, resource_id, settings))
+            candidates.append((target.created_at or "", episode, resource_id, target.settings))
     if not candidates:
         return None
     return max(candidates, key=lambda candidate: candidate[:3])[3]
@@ -669,13 +657,10 @@ def _narration_delivery_fields(project_dir: Path, project: Mapping[str, Any]) ->
     settings = _latest_registered_tts_settings(project_dir)
     if settings is None:
         return {**project, NARRATION_DELIVERY_FIELD: POST_PRODUCTION}
-    migrated = {**project, NARRATION_DELIVERY_FIELD: USE_TTS, **tts_snapshot_fields(settings)}
+    migrated = {**project, NARRATION_DELIVERY_FIELD: USE_TTS, **tts_group_fields(settings)}
     if settings.speed is None:
         del migrated[TTS_SPEED_FIELD]
     return migrated
-
-
-# ---------------------------------------------------------------------------
 
 
 def _without_asset_inventory_marker(project: Mapping[str, Any]) -> dict[str, Any]:
@@ -690,11 +675,6 @@ def _without_asset_inventory_marker(project: Mapping[str, Any]) -> dict[str, Any
         else:
             migrated.pop("workflow")
     return migrated
-
-
-# ---------------------------------------------------------------------------
-# 子步：项目列表的「已完成」与制作状态同一口径
-# ---------------------------------------------------------------------------
 
 
 def _with_source_remaining(project_dir: Path, project: Mapping[str, Any]) -> dict[str, Any]:
@@ -741,7 +721,12 @@ def migrate_v15_to_v16(
         _rebase_video_duration_entries(project_dir, before, after)
         _rebase_script_plan_entries(project_dir, before, after)
         _register_uploaded_media(project_dir, migrated_project)
-        target = TargetStatePlanner(project_dir, project_bytes=json.dumps(migrated_project).encode()).plan()
+        target = TargetStatePlanner(
+            project_dir,
+            duration_override=legacy_narrated_duration,
+            audio_rules=V1_AUDIO_RULES,
+            project_bytes=json.dumps(migrated_project).encode(),
+        ).plan()
         sync_source_snapshots(project_dir, migrated_project, snapshot_texts)
         atomic_write_json(project_file, migrated_project)
         return ArtifactBackfillOutcome.from_entries(

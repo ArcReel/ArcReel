@@ -12,7 +12,7 @@ from server.error_handlers import register_error_handlers
 from server.routers import ad_script
 from tests.auth_deps import AUTH_DEPENDENCIES
 
-pytestmark = pytest.mark.usefixtures("video_request_facts")
+pytestmark = pytest.mark.usefixtures("video_request_facts", "bound_db_factory")
 
 
 @pytest.fixture

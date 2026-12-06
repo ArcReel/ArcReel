@@ -19,6 +19,7 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationResult,
 )
 from lib.backends.gemini_shared import GEMINI_DEFAULT_VIDEO_MODEL, VERTEX_SCOPES
+from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
 from tests.http_capture import PathPrefixRewrite, capture_http
 from tests.unit.lib.backends.write_cancel_gate import GatedWritePath, WriteGate, cancel_during_write
@@ -86,64 +87,59 @@ def gemini_backend(mock_rate_limiter):
             api_key="test-key",
             rate_limiter=mock_rate_limiter,
         )
-        # 构造期 genai.Client 的调用记录留在这里，_client 随后换成裸替身供各用例自行布置
         b._test_genai = genai_mock
         b._client = MagicMock()
         b._client.aio = MagicMock()
-        # 成片取件默认按 SDK 形态把内容流式写进 destination；个别用例改写 side_effect 模拟失败
         b._client.files.download.side_effect = _stream_to_destination()
         yield b
-
-
-# ── 属性测试 ──────────────────────────────────────────────
 
 
 class TestGeminiVideoBackendProperties:
     def test_name(self, gemini_backend):
         assert gemini_backend.name == "gemini-aistudio"
-        # aistudio 模式：api_key 原样交给 genai.Client，未给 base_url 则不带 http_options
-        gemini_backend._test_genai.Client.assert_called_once_with(api_key="test-key", http_options=None)
+        gemini_backend._test_genai.Client.assert_called_once_with(
+            vertexai=False,
+            api_key="test-key",
+            http_options={
+                "retry_options": {"attempts": 1},
+                "base_url": "https://generativelanguage.googleapis.com/",
+            },
+        )
 
     def test_video_capabilities_aistudio(self, gemini_backend):
         caps = gemini_backend.video_capabilities
         assert caps.last_frame is True
-        # 通道实现了参考图且不设上限；Veo 各型号的上限（Lite 为 0）来自条目
         assert caps.max_reference_images is None
-        # 未传 video_model 时落到默认视频型号
         assert gemini_backend.model == GEMINI_DEFAULT_VIDEO_MODEL
 
     def test_vertex_backend_constructs_from_credentials_file(self, mock_rate_limiter, tmp_path):
-        # 准备 mock vertex 凭证文件
         creds_file = tmp_path / "vertex_credentials.json"
         creds_file.write_text('{"project_id": "test-project"}')
 
         with (
             patch("google.genai") as genai_mock,
             patch("google.genai.types"),
-            patch(
-                "lib.backends.video_backends.gemini.resolve_vertex_credentials_path",
-                return_value=creds_file,
-            ),
             captured_vertex_credentials() as from_service_account_file,
         ):
             from lib.backends.video_backends.gemini import GeminiVideoBackend
 
             b = GeminiVideoBackend(
                 backend_type="vertex",
+                credentials_path=str(creds_file),
                 rate_limiter=mock_rate_limiter,
             )
             assert b.name == "gemini-vertex"
-            # 凭证从服务账号文件按 Vertex scopes 加载；client 以 vertexai 模式 + 凭证文件里的 project_id 构造
             from_service_account_file.assert_called_once_with(str(creds_file), scopes=VERTEX_SCOPES)
             genai_mock.Client.assert_called_once_with(
                 vertexai=True,
                 project="test-project",
                 location="global",
                 credentials=from_service_account_file.return_value,
+                http_options={
+                    "retry_options": {"attempts": 1},
+                    "base_url": "https://aiplatform.googleapis.com/",
+                },
             )
-
-
-# ── 生成测试 ──────────────────────────────────────────────
 
 
 def _make_done_operation(video_uri="gs://bucket/video.mp4"):
@@ -227,12 +223,12 @@ class TestGeminiVideoBackendGenerate:
         assert result.video_uri == "gs://bucket/video.mp4"
         assert result.video_path == output
         assert result.duration_seconds == 8
-        # aistudio 模式的成片恒带音轨
         assert result.generate_audio is True
 
-        # 确认调用了 API
         gemini_backend._client.aio.models.generate_videos.assert_awaited_once()
-        # 成片经 files.download(destination=...) 流式落盘，最终产物在 output_path，不留 .part
+        assert (
+            gemini_backend._client.aio.models.generate_videos.call_args.kwargs["model"] == "veo-3.1-fast-generate-001"
+        )
         assert output.read_bytes() == b"aistudio-bytes"
         assert not output.with_name("out.mp4.part").exists()
         gemini_backend._client.files.download.assert_called_once()
@@ -243,7 +239,7 @@ class TestGeminiVideoBackendGenerate:
     async def test_generate_image_to_video(self, gemini_backend, tmp_path):
         output = tmp_path / "out.mp4"
         frame = tmp_path / "frame.png"
-        frame.write_bytes(b"fake-png-data")
+        frame.write_bytes(image_bytes())
 
         mock_op = _make_done_operation(video_uri=None)
         gemini_backend._client.aio.models.generate_videos = AsyncMock(return_value=mock_op)
@@ -280,7 +276,6 @@ class TestGeminiVideoBackendGenerate:
             result = await gemini_backend.generate(request)
 
         assert result.provider == "gemini"
-        # 轮询以 submit 返回的 operation 对象查询状态
         gemini_backend._client.aio.operations.get.assert_awaited_once_with(pending_op)
 
     async def test_generate_empty_result_raises(self, gemini_backend, tmp_path):
@@ -319,7 +314,6 @@ class TestGeminiVideoBackendGenerate:
             output_path=output,
         )
 
-        # 错误消息携带 operation.error 的内容，与空结果分支的文案区分开
         with pytest.raises(RuntimeError, match="视频生成失败: Something went wrong"):
             await gemini_backend.generate(request)
 
@@ -369,7 +363,6 @@ class TestGeminiRetryBehavior:
         done_op = _make_done_operation()
 
         gemini_backend._client.aio.models.generate_videos = AsyncMock(return_value=pending_op)
-        # 第一次轮询抛 ConnectionError，第二次返回完成
         gemini_backend._client.aio.operations.get = AsyncMock(
             side_effect=[ConnectionError("connection reset"), done_op]
         )
@@ -379,19 +372,18 @@ class TestGeminiRetryBehavior:
             result = await gemini_backend.generate(request)
 
         assert result.provider == "gemini"
-        # 关键断言：任务只创建了一次
         gemini_backend._client.aio.models.generate_videos.assert_awaited_once()
-        # 轮询调用了两次（一次失败 + 一次成功）
         assert gemini_backend._client.aio.operations.get.await_count == 2
 
     async def test_create_retries_on_transient_error(self, gemini_backend, tmp_path):
-        """任务创建阶段的瞬态错误应由 @with_retry_async 重试。"""
+        """任务创建阶段确定未送达的建连错误应由共享提交重试机制重试。"""
+        import httpx
+
         output = tmp_path / "out.mp4"
 
         done_op = _make_done_operation()
-        # 第一次创建抛 ConnectionError，第二次成功
         gemini_backend._client.aio.models.generate_videos = AsyncMock(
-            side_effect=[ConnectionError("connection reset"), done_op]
+            side_effect=[httpx.ConnectError("connection refused"), done_op]
         )
 
         request = VideoGenerationRequest(prompt="test", output_path=output)
@@ -401,7 +393,6 @@ class TestGeminiRetryBehavior:
             result = await gemini_backend.generate(request)
 
         assert result.provider == "gemini"
-        # 创建调用了两次（一次失败 + 一次成功）
         assert gemini_backend._client.aio.models.generate_videos.await_count == 2
 
     async def test_poll_non_retryable_error_propagates(self, gemini_backend, tmp_path):
@@ -418,43 +409,8 @@ class TestGeminiRetryBehavior:
         with pytest.raises(ValueError, match="invalid response"), bounded_poll_clock():
             await gemini_backend.generate(request)
 
-        # 创建只调用一次
         gemini_backend._client.aio.models.generate_videos.assert_awaited_once()
-        # 轮询只尝试一次就抛出
         assert gemini_backend._client.aio.operations.get.await_count == 1
-
-
-# ── _prepare_image_param 测试 ─────────────────────────────
-
-
-class TestPrepareImageParam:
-    def test_none_returns_none(self, gemini_backend):
-        assert gemini_backend._prepare_image_param(None) is None
-
-    def test_path_reads_file(self, gemini_backend, tmp_path):
-        img_file = tmp_path / "test.jpg"
-        img_file.write_bytes(b"\xff\xd8\xff\xe0")  # JPEG magic
-
-        result = gemini_backend._prepare_image_param(img_file)
-        # 文件原始字节与按 .jpg 后缀映射的 mime 交给 types.Image
-        assert result is gemini_backend._types.Image.return_value
-        gemini_backend._types.Image.assert_called_once_with(image_bytes=b"\xff\xd8\xff\xe0", mime_type="image/jpeg")
-
-    def test_pil_image(self, gemini_backend):
-        from io import BytesIO
-
-        from PIL import Image as PILImage
-
-        img = PILImage.new("RGB", (10, 10), color="red")
-        result = gemini_backend._prepare_image_param(img)
-        # PIL 图像编码为 PNG 字节，mime 为 image/png
-        assert result is gemini_backend._types.Image.return_value
-        image_kwargs = gemini_backend._types.Image.call_args.kwargs
-        assert image_kwargs["mime_type"] == "image/png"
-        assert PILImage.open(BytesIO(image_kwargs["image_bytes"])).format == "PNG"
-
-
-# ── _download_video 测试 ──────────────────────────────────
 
 
 class TestDownloadVideo:
@@ -480,11 +436,9 @@ class TestDownloadVideo:
 
         assert output.read_bytes() == b"aistudio-bytes"
         assert list(tmp_path.iterdir()) == [output]
-        # 成片由 SDK 按 destination 直写磁盘，不经 video_ref.save() 从内存落盘
         ref.save.assert_not_called()
 
     async def test_cancelled_download_settles_the_write_before_propagating(self, gemini_backend, tmp_path):
-        # 线程里写 .part 再替换成片：取消若先于写盘传播，调用方清理完成片后线程才落盘
         output = tmp_path / "video.mp4"
         started = threading.Event()
         release = threading.Event()
@@ -510,7 +464,6 @@ class TestDownloadVideo:
         assert list(tmp_path.iterdir()) == [output]
 
     def test_aistudio_download_carries_sdk_io_timeout(self, gemini_backend, tmp_path):
-        # SDK 缺省不设超时：每次取件经 http_options 带上 I/O 超时
         output = tmp_path / "video.mp4"
 
         gemini_backend._download_video(MagicMock(), output, deadline=_far_deadline())
@@ -519,11 +472,10 @@ class TestDownloadVideo:
         assert 0 < timeout_ms <= 120_000
 
     async def test_slow_download_ends_within_artifact_budget(self, gemini_backend, tmp_path):
-        # 取消要等线程写完，外层 asyncio.timeout 管不住一直在慢速出数据的下载；线程须自己守住同一份预算
         output = tmp_path / "video.mp4"
 
         def trickle(*, file, destination, config):
-            for _ in range(200):  # 不守期限时约 10s 才结束
+            for _ in range(200):
                 destination.write(b"x")
                 time.sleep(0.05)
 
@@ -563,7 +515,6 @@ class TestDownloadVideo:
         assert list(tmp_path.iterdir()) == []
 
     def test_aistudio_download_failure_keeps_existing_video(self, gemini_backend, tmp_path):
-        # 重新生成时旧成片已在 output_path：下载中断不得把它破坏
         output = tmp_path / "video.mp4"
         output.write_bytes(b"previous-video")
         gemini_backend._client = SimpleNamespace(
@@ -632,7 +583,6 @@ class TestDownloadVideo:
 
         assert output.read_bytes() == b"uri-video"
         assert list(tmp_path.iterdir()) == [output]
-        # 连接停滞由 urlopen 的 I/O 超时结束
         assert urlopen.call_args.args == ("https://example.com/video.mp4",)
         assert 0 < urlopen.call_args.kwargs["timeout"] <= 120
 
@@ -646,7 +596,6 @@ class TestDownloadVideo:
         mock_ref.video_bytes = None
         mock_ref.uri = "https://example.com/video.mp4"
 
-        # 连接提前关闭：正文短于 Content-Length，按截断报错
         truncated = _FakeUrlResponse(b"partial", content_length=1024)
 
         with (
@@ -664,7 +613,7 @@ class TestDownloadVideo:
         gemini_backend._backend_type = "vertex"
         output = tmp_path / "video.mp4"
 
-        mock_ref = MagicMock(spec=[])  # no attributes
+        mock_ref = MagicMock(spec=[])
 
         with pytest.raises(RuntimeError, match="无法获取视频数据"):
             gemini_backend._download_video(mock_ref, output, deadline=_far_deadline())
@@ -679,7 +628,6 @@ class TestGeminiResumeVideo:
     """resume_video 路径：只有按 job_id 查询 operation 得到的 404 归 ResumeExpiredError。"""
 
     async def test_mid_poll_not_found_classified_as_resume_expired(self, gemini_backend, tmp_path):
-        # 初次 operations.get 返回 pending 让 poll 进入循环；poll_fn 中抛 NOT_FOUND
         pending_op = MagicMock()
         pending_op.done = False
         get_calls = {"n": 0}
@@ -691,7 +639,6 @@ class TestGeminiResumeVideo:
             raise _sdk_error(404, "NOT_FOUND", "Operation not found")
 
         gemini_backend._client.aio.operations.get = AsyncMock(side_effect=_fake_get)
-        # GenerateVideosOperation.model_validate 用 MagicMock，返回任意对象即可
         gemini_backend._types.GenerateVideosOperation.model_validate = MagicMock(return_value=pending_op)
 
         request = VideoGenerationRequest(prompt="x", output_path=tmp_path / "out.mp4")
@@ -700,8 +647,6 @@ class TestGeminiResumeVideo:
         assert ei.value.job_id == "op-xyz"
 
     async def test_mid_poll_not_found_is_not_retried_when_message_carries_status_digits(self, gemini_backend, tmp_path):
-        # SDK 异常文本带整份响应，operation 名里的数字串可能含 "500" / "429"：轮询重试按状态码判定，
-        # 404 不因这些子串被当成瞬态错误重试
         pending_op = MagicMock()
         pending_op.done = False
         get_calls = {"n": 0}
@@ -734,6 +679,17 @@ class TestGeminiResumeVideo:
         assert result.generate_audio is True
         assert GeminiVideoBackend.metered_usage(gemini_backend.model, request, result).dimensions["audio"] is True
 
+    async def test_initial_get_retries_transient_failure(self, gemini_backend, tmp_path):
+        get = AsyncMock(side_effect=[_sdk_error(503, "UNAVAILABLE", "busy"), _make_done_operation()])
+        gemini_backend._client.aio.operations.get = get
+        request = VideoGenerationRequest(prompt="x", output_path=tmp_path / "out.mp4")
+
+        with bounded_poll_clock():
+            result = await gemini_backend.resume_video("op-transient", request)
+
+        assert get.await_count == 2
+        assert result.video_path.read_bytes() == b"aistudio-bytes"
+
     async def test_initial_get_not_found_classified_as_resume_expired(self, gemini_backend, tmp_path):
         gemini_backend._client.aio.operations.get = AsyncMock(
             side_effect=_sdk_error(404, "NOT_FOUND", "Operation not found")
@@ -746,7 +702,6 @@ class TestGeminiResumeVideo:
             await gemini_backend.resume_video("op-not-found", request)
 
         assert ei.value.provider == "gemini"
-        # 用 job_id 重建未完成的 operation，再以重建对象向远端查询
         gemini_backend._types.GenerateVideosOperation.model_validate.assert_called_once_with(
             {"name": "op-not-found", "done": False}
         )
@@ -755,9 +710,7 @@ class TestGeminiResumeVideo:
     @pytest.mark.parametrize(
         "error",
         [
-            # INVALID_ARGUMENT 表达入参不合法（如非法 operation 格式），不是 operation 不存在
             _sdk_error(400, "INVALID_ARGUMENT", "malformed operation name"),
-            # 非 SDK 状态码的异常，文本里出现 "not found" / "expired" 也不代表 operation 已被回收
             RuntimeError("operation not found"),
             RuntimeError("resource expired after 24h"),
         ],
@@ -773,7 +726,6 @@ class TestGeminiResumeVideo:
         assert ei.value is error
 
     async def test_completed_operation_error_mentioning_not_found_is_not_expired(self, gemini_backend, tmp_path):
-        # operation 已查到且完成，只是生成失败：失败原因文本与 operation 存续无关
         failed_op = MagicMock()
         failed_op.done = True
         failed_op.response = None
@@ -787,7 +739,6 @@ class TestGeminiResumeVideo:
         assert not isinstance(ei.value, ResumeExpiredError)
 
     async def test_vertex_artifact_404_propagates_as_download_failure(self, gemini_backend, tmp_path):
-        # 远端任务已成功（operation 完成且带成片 URI），取件时产物 URL 返回 404
         gemini_backend._backend_type = "vertex"
         video_uri = "https://storage.googleapis.com/bucket/video.mp4"
         done_op = _make_done_operation(video_uri=video_uri)
@@ -806,7 +757,6 @@ class TestGeminiResumeVideo:
         assert not request.output_path.exists()
 
     async def test_aistudio_artifact_404_propagates_as_download_failure(self, gemini_backend, tmp_path):
-        # 远端任务已成功，取件时 SDK 的 files.download 返回 404：取件失败不是 operation 过期
         gemini_backend._client.aio.operations.get = AsyncMock(return_value=_make_done_operation())
         not_found = _sdk_error(404, "NOT_FOUND", "File not found")
         gemini_backend._client.files.download.side_effect = not_found
@@ -828,11 +778,9 @@ class TestGeminiSubmittedBaseUrlReplay:
         with captured_provider_job_ids() as persisted:
             await gemini_backend.generate(request)
 
-        # 未配置 base_url：落 SDK 缺省域名，之后改配中转站时续跑仍回到官方域名
         assert persisted[0]["base_url"] == "https://generativelanguage.googleapis.com/"
 
     async def test_resume_polls_and_downloads_from_submitted_base_url(self, gemini_backend, tmp_path):
-        # 提交时域名为中转站 A，续跑前配置已改回缺省：凭据沿用当下这套，轮询与取件都走 A
         replay_client = MagicMock()
         replay_client.aio.operations.get = AsyncMock(return_value=_make_done_operation())
         replay_client.aio.aclose = AsyncMock()
@@ -847,7 +795,9 @@ class TestGeminiSubmittedBaseUrlReplay:
             await gemini_backend.resume_video("op-a", request)
 
         genai_mock.Client.assert_called_once_with(
-            api_key="test-key", http_options={"base_url": "https://relay-a.example.com/"}
+            vertexai=False,
+            api_key="test-key",
+            http_options={"base_url": "https://relay-a.example.com/", "retry_options": {"attempts": 1}},
         )
         assert request.output_path.read_bytes() == b"from-relay-a"
         gemini_backend._client.files.download.assert_not_called()
@@ -871,5 +821,427 @@ class TestGeminiSubmittedBaseUrlReplay:
 
         assert layer.seen
         assert all(url.startswith("https://relay-a.example.com/") for url in layer.seen)
-        # 回放实例的同步与异步通道各关一次；SDK 不关外部传入的客户端
         assert layer.closed == 2
+
+
+async def test_unreadable_start_frame_prevents_generation(tmp_path, gemini_backend):
+    from arcreel_market_core.video_backend_contract import VideoCapabilityError
+    from tests.http_capture import capture_http
+
+    backend = gemini_backend
+    submit = AsyncMock()
+    backend._client.aio.models.generate_videos = submit
+    with capture_http() as router, pytest.raises(VideoCapabilityError) as caught:
+        await backend.generate(
+            VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", start_image=tmp_path / "missing.png")
+        )
+    assert caught.value.code == "video_start_image_unreadable"
+    assert caught.value.params["name"] == "missing.png"
+    assert not router.calls
+    submit.assert_not_awaited()
+
+
+class TestVertexVeo31Fast4KContract:
+    """Vertex veo-3.1-fast-generate-001 补齐 4K 输出能力与有声/无声计价后的确定性回归验证。"""
+
+    @staticmethod
+    def _catalog():
+        from arcreel_catalog_core import (
+            BuiltinProviderListing,
+            BuiltinProviderModel,
+            CatalogData,
+            CatalogEntry,
+        )
+        from arcreel_catalog_core.model import DurationConstraints, Meter, PriceRow, PriceTable, VideoFacts
+
+        entry = CatalogEntry(
+            maker="google",
+            name="veo-3.1-fast-generate-001",
+            media_type="video",
+            display_name="Veo 3.1 Fast",
+            facts=VideoFacts(
+                durations=(4, 6, 8),
+                resolutions=("720p", "1080p", "4k"),
+                duration_constraints=DurationConstraints(
+                    by_resolution={"1080p": (8,), "4k": (8,)},
+                    with_reference_images=(8,),
+                ),
+                max_reference_images=3,
+                text_to_video=True,
+                first_frame=True,
+                last_frame=True,
+                reference_audio=False,
+            ),
+            price=PriceTable(
+                currency="USD",
+                meters=(
+                    Meter(
+                        meter="output_seconds",
+                        dims=("resolution", "audio"),
+                        rows=(
+                            PriceRow(when={"resolution": "720p", "audio": True}, price=0.1),
+                            PriceRow(when={"resolution": "720p", "audio": False}, price=0.08),
+                            PriceRow(when={"resolution": "1080p", "audio": True}, price=0.12),
+                            PriceRow(when={"resolution": "1080p", "audio": False}, price=0.1),
+                            PriceRow(when={"resolution": "4k", "audio": True}, price=0.3),
+                            PriceRow(when={"resolution": "4k", "audio": False}, price=0.25),
+                        ),
+                        defaults={"resolution": "720p", "audio": True},
+                    ),
+                ),
+            ),
+        )
+        return CatalogData(
+            dataset_version="2026-11-28T00:00:00Z",
+            entries=(entry,),
+            builtin_providers={
+                "gemini-vertex": BuiltinProviderListing(
+                    models=(
+                        BuiltinProviderModel(
+                            api_model_name="veo-3.1-fast-generate-001",
+                            entry="google/veo-3.1-fast-generate-001",
+                            endpoint="gemini-vertex-video",
+                        ),
+                    )
+                )
+            },
+        )
+
+    def test_4k_capability_and_duration_constraints(self, monkeypatch: pytest.MonkeyPatch):
+        from lib.backends.backend_assembly.specs import builtin_video_capabilities_for_model
+        from lib.catalog import query as catalog
+        from lib.config.resolver import constrain_durations
+        from tests.catalog_support import install_catalog
+
+        install_catalog(monkeypatch, self._catalog())
+        info = catalog.get_model("gemini-vertex", "veo-3.1-fast-generate-001", media_type="video")
+        assert info is not None
+        assert info.resolutions == ["720p", "1080p", "4k"]
+        assert info.duration_resolution_constraints == {"1080p": [8], "4k": [8]}
+        assert constrain_durations("gemini-vertex", "veo-3.1-fast-generate-001", [4, 6, 8], resolution="4k") == [8]
+        assert constrain_durations("gemini-vertex", "veo-3.1-fast-generate-001", [4, 6, 8], resolution="1080p") == [8]
+        assert constrain_durations("gemini-vertex", "veo-3.1-fast-generate-001", [4, 6, 8], resolution="720p") == [
+            4,
+            6,
+            8,
+        ]
+        assert constrain_durations(
+            "gemini-vertex",
+            "veo-3.1-fast-generate-001",
+            [4, 6, 8],
+            resolution="720p",
+            uses_reference_images=True,
+        ) == [8]
+
+        caps = builtin_video_capabilities_for_model("gemini-vertex", "veo-3.1-fast-generate-001")
+        assert caps.audio_track == "controllable"
+        assert caps.max_reference_images == 3
+        assert (caps.text_to_video, caps.first_frame, caps.last_frame) == (True, True, True)
+        assert caps.reference_audio_mode == "none"
+
+    @pytest.mark.parametrize(
+        ("resolution", "generate_audio", "seconds", "expected_usd"),
+        [
+            ("4k", True, 8, 2.4),
+            ("4k", False, 8, 2.0),
+            ("1080p", True, 8, 0.96),
+            ("1080p", False, 8, 0.8),
+            ("720p", True, 4, 0.4),
+            ("720p", False, 4, 0.32),
+        ],
+    )
+    def test_4k_pricing_with_and_without_audio(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+        resolution: str,
+        generate_audio: bool,
+        seconds: int,
+        expected_usd: float,
+    ):
+        from lib.backends.video_backends.gemini import VertexVideoBackend
+        from lib.billing.catalog_pricing import price_builtin_call
+        from lib.billing.metering import Priced
+        from tests.catalog_support import install_catalog
+
+        install_catalog(monkeypatch, self._catalog())
+        req = VideoGenerationRequest(
+            prompt="p",
+            output_path=tmp_path / "out.mp4",
+            duration_seconds=seconds,
+            resolution=resolution,
+            generate_audio=generate_audio,
+        )
+        usage = VertexVideoBackend.metered_usage("veo-3.1-fast-generate-001", req)
+        cost = price_builtin_call(
+            provider="gemini-vertex",
+            model="veo-3.1-fast-generate-001",
+            media_type="video",
+            requests=(usage,),
+            provider_multiplier=1.0,
+        )
+        assert isinstance(cost, Priced), cost
+        assert cost.currency == "USD"
+        assert cost.amount == pytest.approx(expected_usd)
+
+    @pytest.mark.parametrize("generate_audio", [True, False])
+    async def test_vertex_4k_request_passes_resolution_and_audio_switch(
+        self, mock_rate_limiter, tmp_path, generate_audio: bool
+    ):
+        creds_file = tmp_path / "vertex_credentials.json"
+        creds_file.write_text('{"project_id": "test-project"}', encoding="utf-8")
+        captured: dict[str, object] = {}
+
+        class _FakeTypes:
+            @staticmethod
+            def GenerateVideosConfig(**kwargs):
+                captured["config"] = kwargs
+                return kwargs
+
+            @staticmethod
+            def GenerateVideosSource(**kwargs):
+                captured["source"] = kwargs
+                return kwargs
+
+        class _FakeModels:
+            @staticmethod
+            async def generate_videos(*, model, source, config):
+                captured["model"] = model
+                captured["source"] = source
+                captured["config_passed"] = config
+                return _make_done_operation()
+
+        fake_client = SimpleNamespace(aio=SimpleNamespace(models=_FakeModels()))
+
+        with (
+            patch("google.genai") as genai_mock,
+            patch("google.genai.types", new=_FakeTypes),
+            captured_vertex_credentials(),
+        ):
+            genai_mock.Client.return_value = fake_client
+            from lib.backends.video_backends.gemini import VertexVideoBackend
+
+            backend = VertexVideoBackend(
+                backend_type="vertex",
+                credentials_path=str(creds_file),
+                video_model="veo-3.1-fast-generate-001",
+                rate_limiter=mock_rate_limiter,
+            )
+            req = VideoGenerationRequest(
+                prompt="p",
+                output_path=tmp_path / "out.mp4",
+                aspect_ratio="16:9",
+                duration_seconds=8,
+                resolution="4k",
+                generate_audio=generate_audio,
+            )
+            result = await backend.generate(req)
+
+        assert captured["model"] == "veo-3.1-fast-generate-001"
+        assert captured["source"] == {"prompt": "p", "image": None}
+        assert captured["config"] == {
+            "aspect_ratio": "16:9",
+            "duration_seconds": "8",
+            "resolution": "4k",
+            "generate_audio": generate_audio,
+        }
+        assert captured["config_passed"] == captured["config"]
+        assert result.generate_audio is generate_audio
+        assert result.video_path.read_bytes() == b"fake-video-bytes"
+
+
+class TestGeminiSubmitRetryBoundary:
+    """Gemini SDK 视频创建提交边界：真实 google-genai Client 验证实际出站 POST 次数。"""
+
+    @staticmethod
+    def _real_backend(rate_limiter: _RecordingRateLimiter):
+        from lib.backends.video_backends.gemini import GeminiVideoBackend
+
+        return GeminiVideoBackend(
+            api_key="test-key",
+            base_url="https://relay-a.example.com",
+            rate_limiter=rate_limiter,
+            transport_layer=PathPrefixRewrite("/", "/"),
+        )
+
+    @staticmethod
+    def _done_operation_json(op_name: str = "models/veo-3.1-fast-generate-001/operations/op-1") -> dict:
+        return {
+            "name": op_name,
+            "done": True,
+            "response": {
+                "generateVideoResponse": {
+                    "generatedSamples": [
+                        {"video": {"uri": "https://relay-a.example.com/v1beta/files/vid1:download?alt=media"}}
+                    ]
+                }
+            },
+        }
+
+    @pytest.mark.parametrize("status", [502, 504])
+    async def test_gateway_status_retries_single_layer_budget_without_sdk_stacking(
+        self, mock_rate_limiter, tmp_path, status: int
+    ):
+        import httpx
+
+        backend = self._real_backend(mock_rate_limiter)
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(
+                "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+            ).mock(return_value=httpx.Response(status, json={"error": {"code": status, "message": "gateway"}}))
+
+            with pytest.raises(genai_errors.ServerError):
+                await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert create.call_count == 3
+
+    @pytest.mark.parametrize(
+        "transport_exc_factory",
+        [
+            lambda: __import__("httpx").ReadTimeout("read timed out"),
+            lambda: __import__("httpx").RemoteProtocolError("server disconnected"),
+        ],
+        ids=["read-timeout", "remote-disconnect"],
+    )
+    async def test_transport_error_retries_single_layer_budget(
+        self, mock_rate_limiter, tmp_path, transport_exc_factory
+    ):
+        import httpx
+
+        from lib.billing.call_failure import CallErrorCode, classify_call_failure
+
+        transport_exc = transport_exc_factory()
+        backend = self._real_backend(mock_rate_limiter)
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(
+                "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+            ).mock(side_effect=transport_exc)
+
+            with pytest.raises((httpx.ReadTimeout, httpx.RemoteProtocolError)) as ei:
+                await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert create.call_count == 3
+        if type(transport_exc).__name__ == "ReadTimeout":
+            assert classify_call_failure(ei.value).error_code == CallErrorCode.TIMEOUT
+
+    @pytest.mark.parametrize(
+        "first_failure_factory",
+        [
+            lambda: __import__("httpx").ConnectError("refused"),
+            lambda: __import__("httpx").ConnectTimeout("connect timed out"),
+            lambda: __import__("httpx").ReadTimeout("read timed out"),
+            lambda: __import__("httpx").Response(408, json={"error": {"code": 408, "message": "timeout"}}),
+            lambda: __import__("httpx").Response(409, json={"error": {"code": 409, "message": "conflict"}}),
+            lambda: __import__("httpx").Response(429, json={"error": {"code": 429, "message": "quota"}}),
+            lambda: __import__("httpx").Response(500, json={"error": {"code": 500, "message": "internal"}}),
+            lambda: __import__("httpx").Response(502, json={"error": {"code": 502, "message": "bad gateway"}}),
+            lambda: __import__("httpx").Response(503, json={"error": {"code": 503, "message": "unavailable"}}),
+            lambda: __import__("httpx").Response(504, json={"error": {"code": 504, "message": "gateway timeout"}}),
+        ],
+        ids=["connect-error", "connect-timeout", "read-timeout", "408", "409", "429", "500", "502", "503", "504"],
+    )
+    async def test_retryable_submit_errors_retry_and_succeed(self, mock_rate_limiter, tmp_path, first_failure_factory):
+        import httpx
+
+        backend = self._real_backend(mock_rate_limiter)
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(
+                "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+            ).mock(side_effect=[first_failure_factory(), httpx.Response(200, json=self._done_operation_json())])
+            router.get("https://relay-a.example.com/v1beta/files/vid1:download?alt=media").mock(
+                return_value=httpx.Response(200, content=b"veo-bytes")
+            )
+
+            result = await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert create.call_count == 2
+        assert result.video_path.read_bytes() == b"veo-bytes"
+
+    async def test_retryable_submit_exhausts_single_layer_budget_without_sdk_stacking(
+        self, mock_rate_limiter, tmp_path
+    ):
+        import httpx
+
+        backend = self._real_backend(mock_rate_limiter)
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(
+                "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+            ).mock(return_value=httpx.Response(503, json={"error": {"code": 503, "message": "unavailable"}}))
+
+            with pytest.raises(genai_errors.ServerError):
+                await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert create.call_count == 3
+
+    @pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+    async def test_deterministic_4xx_sends_single_post(self, mock_rate_limiter, tmp_path, status: int):
+        import httpx
+
+        backend = self._real_backend(mock_rate_limiter)
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(
+                "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+            ).mock(return_value=httpx.Response(status, json={"error": {"code": status, "message": "rejected"}}))
+
+            with pytest.raises(genai_errors.ClientError) as ei:
+                await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert create.call_count == 1
+        assert ei.value.code == status
+
+    async def test_poll_still_retries_gateway_and_read_timeout_without_recreating(self, mock_rate_limiter, tmp_path):
+        import httpx
+
+        backend = self._real_backend(mock_rate_limiter)
+        op_name = "models/veo-3.1-fast-generate-001/operations/op-poll"
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(
+                "https://relay-a.example.com/v1beta/models/veo-3.1-fast-generate-001:predictLongRunning"
+            ).mock(return_value=httpx.Response(200, json={"name": op_name, "done": False}))
+            poll = router.get(f"https://relay-a.example.com/v1beta/{op_name}").mock(
+                side_effect=[
+                    httpx.Response(502, json={"error": {"code": 502, "message": "bad gateway"}}),
+                    httpx.ReadTimeout("poll timeout"),
+                    httpx.Response(200, json=self._done_operation_json(op_name)),
+                ]
+            )
+            router.get("https://relay-a.example.com/v1beta/files/vid1:download?alt=media").mock(
+                return_value=httpx.Response(200, content=b"veo-bytes")
+            )
+
+            result = await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert create.call_count == 1
+        assert poll.call_count == 3
+        assert result.video_path.read_bytes() == b"veo-bytes"
+
+    async def test_default_aiohttp_transport_disables_sdk_implicit_retry_on_server_disconnect(
+        self, mock_rate_limiter, tmp_path
+    ):
+        """未注入 transport_layer 时 google-genai 走 aiohttp；关闭 SDK 隐式重试后只在共享层重试至多 3 次。"""
+        import importlib
+
+        from lib.backends.video_backends.gemini import GeminiVideoBackend
+
+        aiohttp_mod = importlib.import_module("aiohttp")
+        calls = 0
+
+        class _FakeAiohttpSession:
+            async def request(self, *args, **kwargs):
+                nonlocal calls
+                calls += 1
+                raise aiohttp_mod.ServerDisconnectedError("server closed connection")
+
+        backend = GeminiVideoBackend(
+            api_key="test-key",
+            base_url="https://relay-a.example.com",
+            rate_limiter=mock_rate_limiter,
+        )
+        backend._client._api_client._http_options.aiohttp_client = _FakeAiohttpSession()
+        try:
+            with bounded_poll_clock(), pytest.raises(aiohttp_mod.ServerDisconnectedError):
+                await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+        finally:
+            backend._client.close()
+
+        assert calls == 3

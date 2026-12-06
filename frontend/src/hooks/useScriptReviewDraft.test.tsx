@@ -1,8 +1,9 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API } from "@/api";
+import { API, ApiRequestError } from "@/api";
 import { useScriptReviewDraft } from "@/hooks/useScriptReviewDraft";
 import { useAppStore } from "@/stores/app-store";
+import { useCapabilitiesStore } from "@/stores/capabilities-store";
 import type { DramaNormalizedScript, ScriptReviewState } from "@/types";
 
 function reviewState(overrides: Partial<ScriptReviewState> = {}): ScriptReviewState {
@@ -12,7 +13,8 @@ function reviewState(overrides: Partial<ScriptReviewState> = {}): ScriptReviewSt
     status: "pending_review",
     fingerprint: "fp1",
     confirmed_at: null,
-    quarantine: null,
+    blocking_issues: [],
+    soft_violations: [],
     supported_durations: null,
     duration_tiers: null,
     episode_target_duration: null,
@@ -59,7 +61,6 @@ function deferredGet() {
   };
   return {
     impl,
-    /** 让这次拉取返回内容；已被 abort 时 promise 已 reject，此处即无效果。 */
     respond: (state: ScriptReviewState) => settle(state),
     get signal() {
       return captured;
@@ -107,12 +108,10 @@ describe("useScriptReviewDraft", () => {
     });
     expect(result.current.dirty).toBe(true);
 
-    // agent 改了 script_plan → 外部刷新把服务端态换成新版，但用户草稿仍基于旧版
     act(() => {
       useAppStore.getState().invalidateEntities(["draft:episode_1_script_plan"]);
     });
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-    // 未保存编辑在外部刷新后保留，不被服务端内容覆盖
     expect(result.current.draft?.scenes[0].utterances[0].text).toBe("我的本地编辑");
 
     await act(async () => {
@@ -120,7 +119,6 @@ describe("useScriptReviewDraft", () => {
     });
 
     expect(save).toHaveBeenCalledTimes(1);
-    // 提交草稿所基于的 fp1，服务端才能判出冲突；提交刷新后的 fp2 会让 OCC 放行、静默覆盖 agent 的修改
     expect(save.mock.calls[0][3]).toBe("fp1");
   });
 
@@ -137,7 +135,6 @@ describe("useScriptReviewDraft", () => {
     await act(async () => {
       await result.current.save();
     });
-    // 采纳保存回显后草稿与服务端一致，脏标记复位
     expect(result.current.dirty).toBe(false);
 
     act(() => {
@@ -165,7 +162,6 @@ describe("useScriptReviewDraft", () => {
     const { result } = renderDraft();
     await waitFor(() => expect(result.current.draft).not.toBeNull());
 
-    // 外部刷新发出 GET，它在用户保存完成前都不 resolve——读到的是保存前的旧内容
     act(() => {
       useAppStore.getState().invalidateEntities(["draft:episode_1_script_plan"]);
     });
@@ -178,8 +174,6 @@ describe("useScriptReviewDraft", () => {
       await result.current.save();
     });
 
-    // 采纳保存回显时该 GET 被作废；此刻服务端才回旧内容，作废后它不再回写：
-    // 否则草稿回退、基线指纹退回 fp1，下次保存撞 OCC
     expect(pull.signal?.aborted).toBe(true);
     await act(async () => {
       pull.respond(reviewState());
@@ -213,8 +207,7 @@ describe("useScriptReviewDraft", () => {
     act(() => {
       result.current.setDraft((prev) => (prev ? editFirstUtterance(prev, "我的本地编辑") : prev));
     });
-    // 保存在途时 agent 改了 script_plan，外部刷新发出 GET；它与保存的先后无法在客户端判定，一律作废
-    let saving: Promise<void>;
+    let saving: Promise<boolean>;
     act(() => {
       saving = result.current.save();
     });
@@ -228,13 +221,11 @@ describe("useScriptReviewDraft", () => {
       await saving;
     });
 
-    // 该刷新读库早于保存落库，此刻返回的是保存前的旧内容——作废后不得回写
     expect(refresh.signal?.aborted).toBe(true);
     await act(async () => {
       refresh.respond(reviewState());
       await Promise.resolve();
     });
-    // 作废的那次刷新由采纳后补发的一轮拉取补回，agent 的修改不丢
     await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(result.current.draft?.scenes[0].utterances[0].text).toBe("agent 改写的台词"));
     save.mockResolvedValue(agentEdited);
@@ -242,5 +233,94 @@ describe("useScriptReviewDraft", () => {
       await result.current.save();
     });
     expect(save.mock.calls[1][3]).toBe("fp3");
+  });
+
+  it("refreshes on script_plan invalidation, marks outdated when dirty, and preserves unsaved edits on 409 conflict", async () => {
+    const agentEdited = reviewState({ fingerprint: "fp2" });
+    (agentEdited.content as DramaNormalizedScript).scenes[0].utterances[0].text = "agent 增量修改后的台词";
+    const get = vi
+      .spyOn(API, "getScriptReview")
+      .mockResolvedValueOnce(reviewState())
+      .mockResolvedValueOnce(agentEdited)
+      .mockResolvedValue(agentEdited);
+    vi.spyOn(API, "saveScriptReviewContent").mockRejectedValueOnce(
+      new ApiRequestError("脚本规划在编辑期间已被其他编辑方修改", { code: "revision_conflict" }, 409),
+    );
+
+    const { result } = renderDraft();
+    await waitFor(() => expect(result.current.draft).not.toBeNull());
+    expect(result.current.outdated).toBe(false);
+
+    act(() => {
+      result.current.setDraft((prev) => (prev ? editFirstUtterance(prev, "我的本地编辑") : prev));
+    });
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(result.current.outdated).toBe(true);
+    expect(result.current.draft?.scenes[0].utterances[0].text).toBe("我的本地编辑");
+    expect(useAppStore.getState().toast?.tone).toBe("warning");
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(result.current.draft?.scenes[0].utterances[0].text).toBe("我的本地编辑");
+
+    act(() => {
+      result.current.reloadLatest();
+    });
+
+    await waitFor(() => expect(result.current.draft?.scenes[0].utterances[0].text).toBe("agent 增量修改后的台词"));
+    expect(result.current.outdated).toBe(false);
+    expect(result.current.dirty).toBe(false);
+  });
+
+  it("adopts remaining blocking issues on save and skips confirm if dirty save still has blocking issues", async () => {
+    const issue = { code: "source_text_empty", label: "scene E1S01", message: "原文为空", line: null, item_index: 0 };
+    vi.spyOn(API, "getScriptReview").mockResolvedValue(reviewState());
+    vi.spyOn(API, "saveScriptReviewContent").mockResolvedValue(
+      reviewState({ fingerprint: "fp2", blocking_issues: [issue] }),
+    );
+    const confirm = vi.spyOn(API, "confirmScriptReview");
+
+    const { result } = renderDraft();
+    await waitFor(() => expect(result.current.draft).not.toBeNull());
+
+    act(() => {
+      result.current.setDraft((prev) => (prev ? editFirstUtterance(prev, "改了一半") : prev));
+    });
+
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.confirm();
+    });
+
+    expect(ok).toBe(false);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(result.current.state?.blocking_issues).toEqual([issue]);
+    expect(useAppStore.getState().toast?.text).toContain("1 项确认阻断项");
+  });
+
+  it("re-fetches review state when video model capabilities are invalidated", async () => {
+    const capabilityIssue = {
+      code: "video_capability_unavailable",
+      label: "",
+      message: "视频模型能力不可用",
+      line: null,
+      item_index: null,
+    };
+    const get = vi
+      .spyOn(API, "getScriptReview")
+      .mockResolvedValueOnce(reviewState({ blocking_issues: [capabilityIssue] }))
+      .mockResolvedValueOnce(reviewState({ blocking_issues: [] }));
+
+    const { result } = renderDraft();
+    await waitFor(() => expect(result.current.state?.blocking_issues).toEqual([capabilityIssue]));
+
+    act(() => {
+      useCapabilitiesStore.getState().invalidate();
+    });
+
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.state?.blocking_issues).toEqual([]));
   });
 });

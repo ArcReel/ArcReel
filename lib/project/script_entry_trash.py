@@ -22,6 +22,7 @@ from lib.artifacts.formal_write import formal_write_transaction
 from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_trash import require_live_episode
 from lib.infra.api_errors import ConflictError
+from lib.material.storage import MediaLocator
 from lib.project.project_change_hints import emit_project_change_hint
 from lib.project.project_manager import ProjectManager
 from lib.project.script_entry_cleanup import (
@@ -29,6 +30,7 @@ from lib.project.script_entry_cleanup import (
     SCRIPT_ENTRY_KIND,
     entry_derived_paths,
     entry_files,
+    entry_media_locators,
     entry_media_paths,
 )
 from lib.project.trash_restore import Landing, Restoration
@@ -36,7 +38,6 @@ from lib.script.script_editor import ScriptEditError, new_item_id, resolve_items
 
 __all__ = ["SCRIPT_ENTRY_KIND", "take_script_entry"]
 
-#: ``ArtifactKey.episode_resource_artifacts`` 里随媒体加回的前三项：分镜图、视频、配音。
 _MEDIA_ARTIFACT_COUNT = 3
 
 
@@ -54,21 +55,22 @@ def take_script_entry(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -
     entry: dict[str, Any] = items[index]
     previous = items[index - 1].get(id_field) if index > 0 and isinstance(items[index - 1], dict) else None
     files, _history = entry_files(staged, episode, entry_id)
-    # 随媒体加回的产物（分镜图、视频、配音）的登记；字幕与呈现不加回，登记也不带。
+    media_locators = {locator.path: locator for locator in entry_media_locators(staged, entry_id)}
     media_keys = ArtifactKey.episode_resource_artifacts(episode, entry_id)[:_MEDIA_ARTIFACT_COUNT]
     staged_claims = ProjectArtifactManifestAdapter(staged).snapshot_entries()
     claims = {key: staged_claims[key] for key in media_keys if key in staged_claims}
     projects = ProjectManager.for_project_dir(project_dir)
     versions = VersionManager(project_dir)
-    # 此处按取不出对象降级（集已彻底删除）或拒绝（集在回收站里）；落地时在锁内再核对一次。
     require_live_episode(project_dir, episode, entry_id)
     landed: dict[str, str] = {}
+    restored_position = 0
     landed_paths: dict[str, str] = {}
 
     def land(landing: Landing) -> Mapping[str, Any]:
         require_live_episode(project_dir, episode, entry_id)
 
         def insert(script: dict) -> None:
+            nonlocal restored_position
             current, current_id_field, current_kind = resolve_items(script)
             if current_kind != kind or current_id_field != id_field:
                 raise _failed(entry_id)
@@ -86,24 +88,30 @@ def take_script_entry(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -
 
             floor = projects.item_id_floor(projects.load_project(project_dir.name), script, episode)
             new_id = _new_id(script, kind, id_field, free, floor)
-            placed, relink = _rename(staged, episode, entry_id, new_id, files)
+            placed, relink = _rename(staged, episode, entry_id, new_id, files, media_locators)
             landed_paths.update(relink)
             for source, rel in placed.items():
-                landing.place(staged / source, rel, original=source)
+                staged_file = (
+                    staged / source if (staged / source).is_file() and not (staged / source).is_symlink() else None
+                )
+                locator = media_locators.get(source)
+                if locator is not None:
+                    landing.place_media(staged_file, rel, original=source, locator=locator)
+                elif staged_file is not None:
+                    landing.place(staged_file, rel, original=source)
             history = VersionManager(staged).resource_records((t, new_id) for t in ENTRY_MEDIA_RESOURCE_TYPES)
             versions.attach_resources(history)
             restored = _relinked(entry, relink) | {id_field: new_id}
             ids = [item.get(id_field) if isinstance(item, dict) else None for item in current]
             position = ids.index(previous) + 1 if previous in ids else (0 if previous is None else len(current))
             script[kind] = [*current[:position], restored, *current[position:]]
+            restored_position = position + 1
             landed["id"] = new_id
 
         script_path = project_dir / "scripts" / script_file
         with formal_write_transaction(script_path, project_dir / ProjectManager.PROJECT_FILE, versions.versions_file):
             projects.update_script_locked(project_dir.name, script_file, insert)
             if claims:
-                # 登记随新编号补录：依据摘要取自删除前（迁移后）的清单，照常按产物时效判定，
-                # 新编号下的输入与删除前不同的读为过期。
                 renamed_keys = dict(
                     zip(media_keys, ArtifactKey.episode_resource_artifacts(episode, landed["id"]), strict=False)
                 )
@@ -116,7 +124,7 @@ def take_script_entry(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -
                         for key, claim in claims.items()
                     },
                 )
-        return {**obj, "id": landed["id"]}
+        return {**obj, "id": landed["id"], "item_id": landed["id"], "position": restored_position}
 
     return Restoration(
         land=land,
@@ -136,7 +144,12 @@ def _new_id(script: dict, kind: str, id_field: str, free: Callable[[str], bool],
 
 
 def _rename(
-    staged: Path, episode: int, old_id: str, new_id: str, files: list[str]
+    staged: Path,
+    episode: int,
+    old_id: str,
+    new_id: str,
+    files: list[str],
+    media_locators: Mapping[str, MediaLocator],
 ) -> tuple[dict[str, str], dict[str, str]]:
     """返回 ``(要加回的文件：临时项目内路径 → 落点, 条目字段里要改指的路径)``。
 
@@ -144,15 +157,14 @@ def _rename(
     文件不在的也改，免得指向旧编号。
     """
     staged_versions = VersionManager(staged)
-    # 快照是删除时的整个项目：新编号当时可能属于另一个条目，它的历史不随这条记录回来，先从临时项目摘掉。
     staged_versions.detach_resources((resource_type, new_id) for resource_type in ENTRY_MEDIA_RESOURCE_TYPES)
     for resource_type in ENTRY_MEDIA_RESOURCE_TYPES:
-        # 在临时项目里改名：快照文件与版本记录一起换成新编号，随后整段加回。
         staged_versions.rename_resource(resource_type, old_id, new_id)
     renamed = dict(zip(entry_media_paths(old_id), entry_media_paths(new_id), strict=True))
     new_files, _history = entry_files(staged, episode, new_id)
     snapshots = {rel: rel for rel in new_files if rel.startswith("versions/")}
-    return {rel: renamed[rel] for rel in files if rel in renamed} | snapshots, renamed
+    media_sources = list(dict.fromkeys([*files, *media_locators]))
+    return {rel: renamed[rel] for rel in media_sources if rel in renamed} | snapshots, renamed
 
 
 def _relinked(entry: Mapping[str, Any], relink: Mapping[str, str]) -> dict[str, Any]:
@@ -160,7 +172,6 @@ def _relinked(entry: Mapping[str, Any], relink: Mapping[str, str]) -> dict[str, 
     restored = json.loads(json.dumps(entry))
     assets = restored.get("generated_assets")
     if relink and isinstance(assets, dict):
-        # 宫格记录的成员仍是旧编号：留着宫格字段，产物规划会因找不到宫格目标而跳过这张分镜图。
         assets.update(grid_id=None, grid_cell_index=None)
     for holder in (restored, assets if isinstance(assets, dict) else {}):
         for key, value in holder.items():

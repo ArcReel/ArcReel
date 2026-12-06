@@ -20,6 +20,7 @@ from lib.artifacts.artifact_activation import (
     resolve_artifact_episode,
 )
 from lib.artifacts.artifact_manifest import ArtifactKey
+from lib.catalog.errors import ModelNotInCatalogError
 from lib.generation.generation_queue_client import TaskSpec
 from lib.generation.generation_result import (
     GenerationAction,
@@ -32,12 +33,14 @@ from lib.generation.generation_result import (
     record_batch_outcomes,
     select_generation_targets,
 )
+from lib.i18n import _ as i18n_message
+from lib.infra.api_errors import UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.resource_paths import resource_relative_path
 from lib.script.script_editor import resolve_items
 from lib.script.script_models import get_generated_assets, resolve_content_mode
 from lib.script.script_skeleton import ensure_route_skeleton
-from lib.speech.narration_config import NarrationConfigError, require_project_tts_generation
+from lib.speech.narration_config import NarrationConfigError, tts_group_fields
 from lib.speech.narration_delivery import canonical_narration_text
 from lib.speech.speech_composition import SpeechAdmission, SpeechMode, admit_script_unit
 from server.media_tools.context import (
@@ -49,7 +52,15 @@ from server.media_tools.context import (
     tool_error,
     tool_problem,
 )
-from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolRequest, submit_media_generation
+from server.tool_runtime import (
+    CallerContext,
+    ProjectScope,
+    Services,
+    ToolOutcome,
+    ToolRequest,
+    model_not_in_catalog_problem,
+    submit_media_generation,
+)
 
 _OPERATION = "generate_narration_audio"
 
@@ -155,9 +166,13 @@ async def generate_narration_audio(
 
         script, project = await run_sync_transaction(load_inputs)
         try:
-            require_project_tts_generation(project)
+            settings = await services.capabilities.resolve_tts_synthesis_settings(project)
         except NarrationConfigError as exc:
             return tool_problem(_NARRATION_CONFIG_DETAILS[exc.code], code=exc.code)
+        except ModelNotInCatalogError as exc:
+            return ToolOutcome(problem=model_not_in_catalog_problem(exc))
+        except UnprocessableError as exc:
+            return tool_problem(i18n_message(exc.key, "zh", **exc.params), code=exc.key)
         content_mode = resolve_content_mode(script, project)
         ensure_route_skeleton(script, content_mode, project.get("generation_mode"))
         items, id_field, kind = resolve_items(script)
@@ -173,7 +188,6 @@ async def generate_narration_audio(
         )
 
         def select_targets() -> tuple[ArtifactCurrencyResolver, GenerationSelection, dict[str, GenerationProblem]]:
-            # 建产物时效判定器、按文件内容判定时效都是同步文件读写与哈希
             resolver = active_artifact_currency_resolver(
                 services.projects.get_project_path(scope.project_name), project
             )
@@ -216,6 +230,7 @@ async def generate_narration_audio(
                 media_type="audio",
                 resource_id=state.unit_id,
                 prompt=None,
+                extra_payload={"tts_settings": tts_group_fields(settings)},
                 script_file=script_filename,
                 unit_id=state.unit_id,
                 source=caller.source,

@@ -31,6 +31,7 @@ from lib.workflow.workflow_state import WorkflowStateService
 from tests.fakes import failing_manifest_replace
 from tests.legacy_project_shapes import (
     advance_project_schema,
+    read_version_history,
     without_version_content_digests,
     write_legacy_drama_storyboard_project,
     write_legacy_presentation_project,
@@ -59,26 +60,26 @@ async def test_schema_17_renamed_model_references_resolve_to_successors(db_facto
         **legacy,
         "default_image_backend": "gemini-aistudio/gemini-3.1-flash-image",
         "image_provider_i2i": "gemini-vertex/gemini-3-pro-image",
-        # 已下线而没有后继的模型原样保留，运行时报错由用户重新选择
         "video_backend": "openai/sora-2",
-        # 按旧 ID 存的分辨率跟到后继 ID 下；后继 ID 已有设置时以它为准，旧键原样留下
         "model_settings": {
             "gemini-aistudio/gemini-3.1-flash-image": {"resolution": "4K"},
             "gemini-vertex/gemini-3-pro-image-preview": {"resolution": "2K"},
             "gemini-vertex/gemini-3-pro-image": {"resolution": "1K"},
         },
-        # v18→v19 记下本集用过的最大分镜号（样本剧本到 E1S02）
         "episodes": [{**entry, "item_id_high_water": 2} for entry in legacy["episodes"]],
         "schema_version": CURRENT_SCHEMA_VERSION,
     }
     migrated = _read_json(project_dir / "project.json")
+    from lib.config.resolver import project_resolution
+    from lib.video_runtime.image_resolution import ImageRuntime
+
     resolver = ConfigResolver(db_factory)
-    t2i = await resolver.resolve_image_backend(migrated, None, generation_type="t2i")
-    i2i = await resolver.resolve_image_backend(migrated, None, generation_type="i2i")
+    t2i, t2i_default = await ImageRuntime(resolver).read_identity(migrated, "t2i")
+    i2i, i2i_default = await ImageRuntime(resolver).read_identity(migrated, "i2i")
     assert (t2i.provider_id, t2i.model_id) == ("gemini-aistudio", "gemini-3.1-flash-image")
     assert (i2i.provider_id, i2i.model_id) == ("gemini-vertex", "gemini-3-pro-image")
-    assert await resolver.resolve_resolution(migrated, t2i.provider_id, t2i.model_id) == "4K"
-    assert await resolver.resolve_resolution(migrated, i2i.provider_id, i2i.model_id) == "1K"
+    assert (project_resolution(migrated, t2i.provider_id, t2i.model_id) or t2i_default) == "4K"
+    assert (project_resolution(migrated, i2i.provider_id, i2i.model_id) or i2i_default) == "1K"
 
 
 @pytest.mark.parametrize(
@@ -403,7 +404,7 @@ def _media_currency(project_dir: Path) -> tuple[Any, ...]:
 
 
 def _selected_record(project_dir: Path, resource_type: str, resource_id: str) -> dict[str, Any]:
-    resource = _read_json(project_dir / "versions" / "versions.json")[resource_type][resource_id]
+    resource = read_version_history(project_dir)[resource_type][resource_id]
     (record,) = [record for record in resource["versions"] if record["version"] == resource["current_version"]]
     return record
 
@@ -432,7 +433,6 @@ def test_stock_videos_and_narration_audio_get_content_digests_across_the_whole_c
         _assert_content_recorded(project_dir, ArtifactKey.episode_audio(1, unit_id), "audio")
     videos, groups = _media_currency(project_dir)
     assert (videos.total, videos.available, videos.stale) == (2, 2, 0)
-    # 项目 TTS 设置取最后一条配音的设置，第一条配音本就 stale，补录不改变它。
     assert groups["audio"] == (["E1S2"], ["E1S1"], [])
 
 
@@ -447,7 +447,8 @@ def _strip_content_digests(project_dir: Path) -> None:
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
     versions_path = project_dir / "versions" / "versions.json"
     versions_path.write_text(
-        json.dumps(without_version_content_digests(_read_json(versions_path)), ensure_ascii=False), encoding="utf-8"
+        json.dumps(without_version_content_digests(read_version_history(project_dir)), ensure_ascii=False),
+        encoding="utf-8",
     )
 
 

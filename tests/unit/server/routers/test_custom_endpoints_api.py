@@ -22,10 +22,6 @@ from server.routers import custom_endpoints, custom_providers, system_config
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import comfyui_api_workflow, comfyui_endpoint_definition, custom_endpoint_definition
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
 
 @pytest.fixture
 def endpoints_app(db_engine, set_error_handler_sessions) -> FastAPI:
@@ -99,11 +95,6 @@ def _create(client: TestClient, definition: dict[str, Any]) -> dict[str, Any]:
     resp = client.post("/api/v1/custom-endpoints", json=definition)
     assert resp.status_code == 201, resp.text
     return resp.json()
-
-
-# ---------------------------------------------------------------------------
-# 生命周期
-# ---------------------------------------------------------------------------
 
 
 class TestCreate:
@@ -274,11 +265,6 @@ class TestDelete:
         assert resp.status_code == 404
 
 
-# ---------------------------------------------------------------------------
-# 保存前确认
-# ---------------------------------------------------------------------------
-
-
 class TestValidate:
     def test_valid_definition_reports_no_errors(self, endpoints_client: TestClient):
         resp = endpoints_client.post("/api/v1/custom-endpoints/validate", json=custom_endpoint_definition())
@@ -357,6 +343,25 @@ class TestValidateMinAppVersion:
         assert body["min_app_version"] == {"required": required, "current": "0.30.0", "satisfied": satisfied}
         assert body["errors"] == [], "版本门槛只是提示，不拦导入"
 
+    def test_url_encoding_definition_with_min_app_version_reports_unsatisfied_but_validates_schema(
+        self, endpoints_client: TestClient
+    ):
+        definition = custom_endpoint_definition(
+            inputs={"first_frame": {"source": "start_image", "encoding": "url"}},
+            capabilities={"first_frame": True},
+        )
+        definition["submit"]["body"] = {
+            "model": "{{ model }}",
+            "prompt": "{{ prompt }}",
+            "image_url": "{{ inputs.first_frame }}",
+        }
+        definition["meta"]["min_app_version"] = "0.39.0"
+
+        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=definition).json()
+
+        assert body["errors"] == []
+        assert body["min_app_version"] == {"required": "0.39.0", "current": "0.30.0", "satisfied": False}
+
     def test_unreadable_app_version_skips_the_comparison(self, endpoints_app: FastAPI):
         def _broken() -> str:
             raise OSError("pyproject missing")
@@ -407,11 +412,6 @@ class TestValidateDuplicates:
         ).json()
 
         assert body["duplicates"] == []
-
-
-# ---------------------------------------------------------------------------
-# 目录
-# ---------------------------------------------------------------------------
 
 
 class TestComfyuiEndpoint:
@@ -609,7 +609,6 @@ class TestEndpointCatalog:
         assert descriptor["source"] == "custom"
         assert descriptor["kind"] == "declarative"
         assert descriptor["display_name"] == "示例端点"
-        # 声明式端点（随版与用户自定义同此约定）的显示名写在定义里，没有可翻译的 key
         assert descriptor["display_name_key"] == ""
 
     def test_builtin_descriptors_declare_their_source(self, endpoints_client: TestClient):

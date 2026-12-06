@@ -10,6 +10,8 @@ from tests.integration.server.routers.projects_router_support import (
     build_projects_client,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class TestProjectsRouter:
     def test_create_project_with_style_template_id_expands_prompt(self, tmp_path, monkeypatch):
@@ -179,7 +181,6 @@ class TestProjectsRouter:
                 },
             )
             assert resp.status_code == 200
-            # 关键保证：退役字段不得落进 project.json，否则解析链会忽略它、静默错配供应商
             assert "image_backend" not in fake_pm.project_data["legacy-1"]
 
     def test_create_project_empty_model_fields_not_written(self, tmp_path, monkeypatch):
@@ -275,7 +276,7 @@ class TestProjectsRouter:
                     "generation_mode": "storyboard",
                     "title": "Bad Backend",
                     "name": "bad-bk",
-                    "video_backend": "garbage",  # 无 "/"，且不在 PROVIDER_REGISTRY
+                    "video_backend": "garbage",
                 },
             )
             assert resp.status_code == 400
@@ -283,21 +284,18 @@ class TestProjectsRouter:
     def test_create_requires_binary_generation_mode(self, tmp_path, monkeypatch):
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
         with client:
-            # 缺失 generation_mode：必填无默认值，不被悄悄锁进某种生成模式
             missing = client.post(
                 "/api/v1/projects",
                 json={"name": "no-mode", "title": "X", "content_mode": "narration"},
             )
             assert missing.status_code == 422
 
-            # 旧三值 grid 不再是合法创建值
             legacy_grid = client.post(
                 "/api/v1/projects",
                 json={"name": "old-grid", "title": "X", "content_mode": "narration", "generation_mode": "grid"},
             )
             assert legacy_grid.status_code == 422
 
-            # 两种生成模式均可创建
             for mode in ("storyboard", "reference_video"):
                 created = client.post(
                     "/api/v1/projects",
@@ -309,7 +307,6 @@ class TestProjectsRouter:
     def test_create_persists_grid_storyboard(self, tmp_path, monkeypatch):
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
         with client:
-            # 缺省 false 也落盘为显式值
             default_off = client.post(
                 "/api/v1/projects",
                 json={"name": "grid-off", "title": "X", "generation_mode": "storyboard"},
@@ -342,7 +339,7 @@ class TestProjectCreationNarrationDelivery:
         assert data["narration_delivery"] == "post_production"
         assert "audio_backend" not in data
 
-    def test_tts_prefills_snapshot_from_global_defaults(self, tmp_path, monkeypatch, db_factory):
+    def test_tts_inherits_complete_global_group(self, tmp_path, monkeypatch, db_factory):
         async def _seed():
             async with db_factory() as session:
                 svc = ConfigService(session)
@@ -354,13 +351,11 @@ class TestProjectCreationNarrationDelivery:
         asyncio.run(_seed())
         fake_pm = _FakePM(tmp_path)
         with build_projects_client(monkeypatch, fake_pm, session_factory=db_factory) as client:
-            resp = self._create(client, narration_delivery="use_tts", narration_voice="Cherry")
+            resp = self._create(client, narration_delivery="use_tts")
             assert resp.status_code == 200
         data = fake_pm.project_data["n-1"]
         assert data["narration_delivery"] == "use_tts"
-        assert data["audio_backend"] == "dashscope/qwen3-tts-flash"
-        assert data["narration_voice"] == "Cherry"
-        assert data["narration_speed"] == 1.1
+        assert {"audio_backend", "narration_voice", "narration_speed"}.isdisjoint(data)
 
     def test_tts_without_model_is_rejected(self, tmp_path, monkeypatch):
         fake_pm = _FakePM(tmp_path)

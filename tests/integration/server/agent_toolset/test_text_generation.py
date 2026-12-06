@@ -14,12 +14,13 @@ from lib.artifacts.artifact_activation import register_current_artifact
 from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
 from lib.backends.providers import CallPurpose
 from lib.backends.text_backends.base import TextOutputTruncatedError
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.generation.generation_result import GenerationAction
 from lib.generation.video_request_facts import VideoRequestFactsFailure
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.script import script_review
 from server.agent_toolset.envelope import json_value
-from server.agent_toolset.orientation import GET_VIDEO_CAPABILITIES
+from server.agent_toolset.orientation import GET_MODEL_CAPABILITIES
 from server.text_generation import TextGenerationRequest, _parse_normalized_content
 from server.tool_runtime import (
     GenerateScriptPlanRequest,
@@ -39,32 +40,75 @@ from tests.integration.server.agent_tool_support import (
     use_fake_caps,
 )
 
-# ---------------------------------------------------------------------------
-# get_video_capabilities
-# ---------------------------------------------------------------------------
-
 
 def _as_json(value: Any) -> Any:
     """Agent 收到的 JSON 形态（如 int 键变为字符串）。"""
     return json.loads(json.dumps(value, ensure_ascii=False))
 
 
-async def test_get_video_capabilities_happy(fake_ctx: ToolHarness, video_request_facts) -> None:
+async def test_get_image_capabilities_reports_each_selected_lane(fake_ctx, monkeypatch):
+    from types import SimpleNamespace
+
+    async def lane(project_name, project, path, bucket):
+        assert project_name == fake_ctx.project_name
+        return SimpleNamespace(
+            backend_model=f"{bucket}-model",
+            provider_model=SimpleNamespace(provider_id="local"),
+            max_reference_images=0 if bucket == "t2i" else None,
+        )
+
+    monkeypatch.setattr("server.tool_runtime.project_image_lane", lane)
+    outcome = await run_declared_tool("get_model_capabilities", fake_ctx, {"media_type": "image"})
+    assert outcome.problem is None
+    assert outcome.value == {
+        "media_type": "image",
+        "image": {
+            "t2i": {"provider": "local", "model": "t2i-model", "max_reference_images": 0},
+            "i2i": {"provider": "local", "model": "i2i-model", "max_reference_images": None},
+        },
+    }
+
+
+async def test_get_image_capabilities_reports_model_missing_from_catalog_with_provider_guidance(fake_ctx, monkeypatch):
+    """模型已不在供应商清单时沿用任务失败的稳定码与「去配置供应商」指引，不塌成通用的解析失败。"""
+    from types import SimpleNamespace
+
+    from lib.catalog.errors import ModelNotInCatalogError
+
+    async def lane(project_name, project, path, bucket):
+        if bucket == "i2i":
+            raise ModelNotInCatalogError(provider_id="gemini-aistudio", model_id="retired-image", media_type="image")
+        return SimpleNamespace(
+            backend_model="t2i-model", provider_model=SimpleNamespace(provider_id="local"), max_reference_images=None
+        )
+
+    monkeypatch.setattr("server.tool_runtime.project_image_lane", lane)
+    outcome = await run_declared_tool("get_model_capabilities", fake_ctx, {"media_type": "image"})
+    assert outcome.problem is None
+    assert outcome.value["image"]["t2i"] == {"provider": "local", "model": "t2i-model", "max_reference_images": None}
+    problem = outcome.value["image"]["i2i"]["problem"]
+    assert problem["code"] == "model_not_in_provider_catalog"
+    assert problem["action"] == GenerationAction.CONFIGURE_PROVIDER
+    assert problem["params"] == {"provider": "gemini-aistudio", "model": "retired-image"}
+
+
+async def test_get_video_capabilities_happy(fake_ctx: ToolHarness, set_video_request_facts) -> None:
+    set_video_request_facts(make_video_request_facts(provider_id="fake", model_id="fake-video"))
     use_fake_caps(fake_ctx, provider_id="fake", supported_durations=[4, 6, 8])
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is None
     assert out.value is not None
-    assert out.value["provider_id"] == "fake"
+    assert out.value["video"]["provider_id"] == "fake"
 
 
 async def test_get_video_capabilities_resolves_by_project(fake_ctx: ToolHarness, video_request_facts) -> None:
     """能力按项目生成模式解析：工具不收集号，集号入参作为多余参数被拒、不触发解析。"""
     resolver = use_fake_caps(fake_ctx, provider_id="fake", supported_durations=[4, 6, 8])
-    assert (await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})).problem is None
-    rejected = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {"episode_id": 3})
+    assert (await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})).problem is None
+    rejected = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"episode_id": 3})
     assert rejected.problem is not None
     assert rejected.problem.code == "invalid_request"
-    assert resolver.generation_type_calls == [None]
+    assert resolver.generation_type_calls == ["i2v"]
 
 
 async def test_get_video_capabilities_annotates_reference_unit_tiers(
@@ -87,9 +131,9 @@ async def test_get_video_capabilities_annotates_reference_unit_tiers(
         supported_durations=[4, 6, 8],
         generation_mode="reference_video",
     )
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is None, out
-    payload = _as_json(out.value)
+    payload = _as_json(out.value)["video"]
     assert payload["reference_unit_durations"] == {
         "with_references": [8],
         "with_references_endpoint_fixed": False,
@@ -105,7 +149,6 @@ async def test_get_video_capabilities_annotates_reference_unit_tiers(
         },
         "units": {},
     }
-    # 全集原样保留：它是型号声明，不是生效档位
     assert payload["supported_durations"] == [4, 6, 8]
 
 
@@ -132,8 +175,8 @@ async def test_get_video_capabilities_reports_both_successful_buckets(
         generation_mode="reference_video",
     )
 
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
-    payload = _as_json(out.value)
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
+    payload = _as_json(out.value)["video"]
 
     assert payload["reference_unit_durations"] == {
         "with_references": [8],
@@ -164,9 +207,9 @@ async def test_get_video_capabilities_reports_endpoint_fixed_per_bucket(
         }
     )
     fake_ctx.config_resolver = ConfigResolver(db_factory)
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is None, out
-    payload = _as_json(out.value)
+    payload = _as_json(out.value)["video"]
     tiers = payload["reference_unit_durations"]
     assert tiers["with_references_endpoint_fixed"] is (fixed_bucket == "r2v")
     assert tiers["without_references_endpoint_fixed"] is (fixed_bucket == "i2v")
@@ -192,20 +235,24 @@ async def test_get_video_capabilities_skips_tiers_off_episode_reference_path(
         generation_mode=generation_mode,
         content_mode=content_mode,
     )
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
-    payload = _as_json(out.value)
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
+    payload = _as_json(out.value)["video"]
     assert "reference_unit_durations" not in payload
 
 
-async def test_get_video_capabilities_shares_rest_resolution_entry(fake_ctx: ToolHarness, video_request_facts) -> None:
-    """Agent 工具把闭包项目交给 ``ConfigResolver.video_capabilities_for_project``。
-
-    解析器不按项目名回到全局项目目录，非默认 projects_root 的会话也读取闭包里的项目。
-    """
+async def test_get_video_capabilities_shares_rest_resolution_entry(
+    fake_ctx: ToolHarness, set_video_request_facts
+) -> None:
+    """Agent 工具把闭包项目交给单次解析入口，不按项目名回到全局项目目录。"""
+    set_video_request_facts(
+        make_video_request_facts(
+            provider_id="kling", model_id="kling-v3-omni", supported_durations=(5,), allowed_durations=(5,)
+        )
+    )
     resolver = use_fake_caps(fake_ctx, provider_id="kling", model="kling-v3-omni", supported_durations=[5])
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is None, out
-    assert _as_json(out.value)["model"] == "kling-v3-omni"
+    assert _as_json(out.value)["video"]["model"] == "kling-v3-omni"
     assert resolver.project_payloads == [fake_ctx.pm.project_payload]
 
 
@@ -221,9 +268,9 @@ async def test_get_video_capabilities_duration_constraints_come_from_request_fac
     use_fake_caps(
         fake_ctx, provider_id="gemini-aistudio", model="veo-3.1-generate-preview", supported_durations=[4, 6, 8]
     )
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is None, out
-    payload = _as_json(out.value)
+    payload = _as_json(out.value)["video"]
     assert payload["duration_constraints"] == {
         "resolution": "1080p",
         "uses_reference_images": False,
@@ -244,8 +291,7 @@ async def test_get_video_capabilities_reports_request_facts_failure(
     use_fake_caps(
         fake_ctx, provider_id="gemini-aistudio", model="veo-3.1-generate-preview", supported_durations=[4, 6, 8]
     )
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
-    assert out.problem is not None
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is not None
     problem = out.problem.model_dump()
     assert problem["code"] == "video_supported_durations_incompatible"
@@ -256,7 +302,7 @@ async def test_get_video_capabilities_reports_request_facts_failure(
 
 async def test_get_video_capabilities_error(fake_ctx: ToolHarness) -> None:
     use_fake_caps(fake_ctx, error=FileNotFoundError("missing project.json"))
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert out.problem is not None
 
 
@@ -390,7 +436,6 @@ async def test_generate_episode_script_writes_to_default_project_scripts(fake_ct
     _prepare_script_admission(fake_ctx.project_path)
     out = await run_declared_tool("generate_episode_script", fake_ctx, {"episode_id": 1})
     assert out.problem is None
-    # handler 不传 output_path —— ScriptGenerator 自己决定写到哪里
     assert "output_path" not in captured["calls"]
     assert "scripts/episode_1.json" in said(out)
     assert str(project_path) not in said(out)
@@ -665,7 +710,6 @@ async def test_generate_episode_script_unit_rejected_before_the_model_is_an_inpu
     (fake_ctx.project_path / "project.json").write_text(
         json.dumps(fake_ctx.pm.project_payload, ensure_ascii=False), encoding="utf-8"
     )
-    # 在时间线上改短时长后台词念不完：第 2 个单元在调用文本模型前被拦下。
     long_line = "他站在门口足足看了半晌才缓缓开口说出这句迟到了整整十年的道歉与告别" * 2
     scripts = fake_ctx.project_path / "scripts"
     scripts.mkdir(parents=True, exist_ok=True)
@@ -700,7 +744,6 @@ async def test_generate_episode_script_unit_rejected_before_the_model_is_an_inpu
         "prompt_authoring_dialogue_overload",
         GenerationAction.FIX_INPUT.value,
     )
-    # 按界面上的位置称呼单元（视频单元 2），参数原样透出供 Agent 转述。
     assert {key: problem["params"][key] for key in ("unit_id", "position", "duration_seconds")} == {
         "unit_id": "E1U04",
         "position": 2,
@@ -823,9 +866,9 @@ def test_parse_normalized_content_uses_dynamic_duration_schema() -> None:
     """_parse_normalized_content 复用按 supported_durations 构造的动态 schema：合法 duration 经模型
     校验并补全默认字段；超出枚举的 duration 触发 fail-loud（抛 ValueError），而非被静态模型(ge=1,le=60)
     静默放行、也不降级保留未校验内容写盘。"""
-    from lib.script.script_models import build_drama_normalized_script_model
+    from lib.script.script_models import build_drama_script_plan_model
 
-    model = build_drama_normalized_script_model([4, 6, 8])
+    model = build_drama_script_plan_model([4, 6, 8])
     base_scene = {
         "scene_id": "E1S01",
         "duration_seconds": 8,
@@ -834,12 +877,10 @@ def test_parse_normalized_content_uses_dynamic_duration_schema() -> None:
     }
 
     valid = _parse_normalized_content(json.dumps({"title": "t", "scenes": [base_scene]}), model)
-    # 合法 duration → 模型校验通过，补全 DramaSceneContent 默认字段（source_text 默认空串）
     assert valid["scenes"][0]["duration_seconds"] == 8
     assert valid["scenes"][0]["source_text"] == ""
 
-    bad = {**base_scene, "duration_seconds": 5}  # 5 不在 supported_durations
-    # 超出枚举 → 动态 schema 校验失败 → fail-loud 抛 ValueError，不把未校验内容当成正式 script_plan 落盘
+    bad = {**base_scene, "duration_seconds": 5}
     with pytest.raises(ValueError, match="script_plan 规范化内容结构校验失败"):
         _parse_normalized_content(json.dumps({"title": "t", "scenes": [bad]}), model)
 
@@ -946,7 +987,6 @@ async def test_normalize_drama_script_wires_target_language(fake_ctx: ToolHarnes
     """normalize 把项目 source_language 透传为 build_normalize_prompt 的 target_language——
     非中文项目的 script_plan 输出语言据此切换，而非恒退默认中文。"""
 
-    # 工具经 ctx.pm.load_project 取项目；source_language 是输出语言的唯一真相源
     fake_ctx.pm.project_payload["source_language"] = "English"
     project_path = fake_ctx.project_path
     src = project_path / "source"
@@ -982,30 +1022,29 @@ async def test_normalize_drama_script_rejects_empty_scenes(
 
     out = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1})
     assert out.problem is not None
-    # 空 scenes 不写盘，避免生成阶段才必然失败
     assert not (project_path / "drafts" / "episode_1" / "script_plan_normalized_script.json").exists()
 
 
 async def test_normalize_drama_script_injects_episode_into_prompt(fake_ctx: ToolHarness, video_request_facts) -> None:
-    """工具必须把 episode 注入 build_normalize_prompt，避免 LLM 写错 E\\d+ 前缀。"""
+    """规划提示词保留集号，条目 ID 由服务端生成。"""
 
     project_path = fake_ctx.project_path
     src = project_path / "source"
     src.mkdir(parents=True)
-    (src / "chapter2.txt").write_text("第二集开场", encoding="utf-8")
+    fake_ctx.pm.project_payload["episodes"].append({"episode": 2, "source_origin": "own"})
+    (src / "episode_2.txt").write_text("第二集开场", encoding="utf-8")
 
     out = await run_declared_tool(
-        "generate_script_plan", fake_ctx, {"episode_id": 2, "dry_run": True, "source": "source/chapter2.txt"}
+        "generate_script_plan", fake_ctx, {"episode_id": 2, "dry_run": True, "source": "source/episode_2.txt"}
     )
     assert out.problem is None, out
     prompt_text = said(out)
-    assert "E2S01" in prompt_text
-    assert "第 2 集" in prompt_text or "E2S{两位序号}" in prompt_text
-    assert "E1S01" not in prompt_text
+    assert "第 2 集" in prompt_text
+    assert "**scene_id**" not in prompt_text
 
 
 async def test_normalize_drama_script_injects_episode_outline(fake_ctx: ToolHarness, video_request_facts) -> None:
-    """分集大纲（故事节点 / 钩子）随 script_plan 注入 normalize prompt（见 ADR 0041）。"""
+    """分集大纲（故事节点 / 钩子）随 script_plan 注入 normalize prompt（见 ADR 0080）。"""
 
     project_path = fake_ctx.project_path
     src = project_path / "source"
@@ -1039,6 +1078,7 @@ async def test_normalize_drama_script_passes_project_name_to_backend(
     src = project_path / "source"
     src.mkdir(parents=True)
     (src / "episode_1.txt").write_text("从前有座山", encoding="utf-8")
+    fake_ctx.pm.mirror_to_disk()
 
     captured: dict[str, Any] = {}
 
@@ -1047,15 +1087,14 @@ async def test_normalize_drama_script_passes_project_name_to_backend(
 
         async def generate(self, _request, project_name=None):
             captured["generate_project_name"] = project_name
+            captured["response_schema"] = _request.response_schema
 
             class _R:
-                # script_plan 产出结构化 JSON（DramaNormalizedScript），非 markdown 表
                 text = json.dumps(
                     {
                         "title": "第一集",
                         "scenes": [
                             {
-                                "scene_id": "E1S01",
                                 "duration_seconds": 4,
                                 "segment_break": False,
                                 "characters_in_scene": [],
@@ -1095,6 +1134,12 @@ async def test_normalize_drama_script_passes_project_name_to_backend(
     )
     assert "drafts/episode_1/script_plan_normalized_script.json" in said(out)
     assert str(project_path) not in said(out)
+    schema = captured["response_schema"].model_json_schema()
+    array = schema["properties"]["scenes"]
+    assert array["minItems"] == 1
+    assert "scene_id" not in schema["$defs"][array["items"]["$ref"].split("/")[-1]]["properties"]
+    saved = json.loads((project_path / "drafts/episode_1/script_plan_normalized_script.json").read_text())
+    assert saved["scenes"][0]["scene_id"] == "E1S02"
 
 
 async def test_normalize_drama_script_registers_the_frozen_explicit_source_basis(
@@ -1114,7 +1159,7 @@ async def test_normalize_drama_script_registers_the_frozen_explicit_source_basis
     fake_ctx.pm.project_payload = project
     project_file = fake_ctx.project_path / "project.json"
     project_file.write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
-    source_path = fake_ctx.project_path / "source" / "selected.txt"
+    source_path = fake_ctx.project_path / "source" / "episode_1.txt"
     source_path.parent.mkdir(parents=True)
     frozen_source = "被显式选中的生成原文"
     source_path.write_text(frozen_source, encoding="utf-8")
@@ -1122,7 +1167,6 @@ async def test_normalize_drama_script_registers_the_frozen_explicit_source_basis
 
     class _Generator:
         async def generate(self, _request, project_name=None):
-            # 等待供应商期间的改写来自别的写方，不在被测调用的事件循环上。
             await asyncio.to_thread(source_path.write_text, "等待供应商期间改过的原文", encoding="utf-8")
             latest = {**project, "source_language": "English"}
             fake_ctx.pm.project_payload = latest
@@ -1161,7 +1205,7 @@ async def test_normalize_drama_script_registers_the_frozen_explicit_source_basis
     result = await run_declared_tool(
         "generate_script_plan",
         fake_ctx,
-        {"episode_id": 1, "source": "source/selected.txt"},
+        {"episode_id": 1, "source": "source/episode_1.txt"},
     )
 
     assert result.problem is None, result
@@ -1185,20 +1229,23 @@ async def test_normalize_drama_script_preserves_legacy_request_basis_when_manife
         "source_kind": "novel",
         "source_language": "中文",
         "overview": {},
-        "episodes": [{"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json"}],
+        "episodes": [
+            {"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json", "source_origin": "own"}
+        ],
     }
     fake_ctx.pm.project_payload = project
     project_file = fake_ctx.project_path / "project.json"
     project_file.write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
     source_dir = fake_ctx.project_path / "source"
     source_dir.mkdir(parents=True)
-    selected_source = source_dir / "selected.txt"
+    selected_source = source_dir / "episode_1.txt"
     selected_source.write_text("实际发送给供应商的原文", encoding="utf-8")
-    (source_dir / "episode_1.txt").write_text("激活器可重建的另一份原文", encoding="utf-8")
+
     expected = build_script_plan_basis("实际发送给供应商的原文", episode=1, project=project)
 
     class _Generator:
         async def generate(self, _request, project_name=None):
+            await asyncio.to_thread(selected_source.write_text, "激活器可重建的另一份原文", encoding="utf-8")
             activated = {**project, "schema_version": 8}
             fake_ctx.pm.project_payload = activated
             await asyncio.to_thread(
@@ -1235,9 +1282,8 @@ async def test_normalize_drama_script_preserves_legacy_request_basis_when_manife
 
     use_text_generator(monkeypatch, fake_create)
 
-    # 升级前的旧项目：工具入口按迁移裁决拒绝，这里直接调 handler 观察生成本身保留的请求依据。
     result = await generate_script_plan(
-        ToolRequest(GenerateScriptPlanRequest(episode_id=1, source="source/selected.txt")),
+        ToolRequest(GenerateScriptPlanRequest(episode_id=1, source="source/episode_1.txt")),
         fake_ctx.scope,
         fake_ctx.caller,
         fake_ctx.services,
@@ -1258,6 +1304,7 @@ async def test_normalize_drama_script_marks_mixed_machine_candidate_before_revie
     source_dir = project_path / "source"
     source_dir.mkdir(parents=True)
     (source_dir / "episode_1.txt").write_text("从前有座山", encoding="utf-8")
+    fake_ctx.pm.mirror_to_disk()
 
     class _FakeGenerator:
         project_json: ClassVar[dict[str, Any]] = {}
@@ -1334,7 +1381,7 @@ async def test_normalize_drama_script_rejects_an_empty_explicit_source(fake_ctx:
     out = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1, "source": "", "dry_run": True})
 
     assert out.problem is not None
-    assert "源文件路径不能为空" in problem_of(out).detail
+    assert "本集规范集原文路径" in problem_of(out).detail
 
 
 async def test_normalize_drama_script_treats_a_default_source_symlink_escape_as_no_episode_source(
@@ -1349,7 +1396,7 @@ async def test_normalize_drama_script_treats_a_default_source_symlink_escape_as_
     out = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1, "dry_run": True})
 
     problem = problem_of(out)
-    assert problem.params == {"operation": "prepare_script_plan", "reason": "episode_source_missing"}
+    assert "无法读取非空原文" in problem.detail
     assert "项目外内容" not in problem.detail
     assert "source/episode_1.txt" in problem.detail
 
@@ -1368,7 +1415,7 @@ async def test_normalize_drama_script_refuses_when_the_episode_derived_source_is
     assert out.problem is not None
     detail = problem_of(out).detail
     assert "source/episode_1.txt" in detail
-    assert "plan_episodes" in detail
+    assert "恢复本集原文" in detail
 
 
 async def test_normalize_drama_script_injects_instructions(fake_ctx: ToolHarness, video_request_facts) -> None:
@@ -1466,10 +1513,10 @@ async def test_get_video_capabilities_annotates_each_formal_unit(
     )
     fake_ctx.pm.mirror_to_disk()
 
-    out = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    out = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
 
     assert out.problem is None, out
-    units = _as_json(out.value)["reference_unit_durations"]["units"]
+    units = _as_json(out.value)["video"]["reference_unit_durations"]["units"]
     assert set(units) == {"E1U1", "E1U2"}
     assert (units["E1U1"]["declared_capability"], units["E1U1"]["hydrated_capability"]) == ("r2v", "i2v")
     assert units["E1U1"]["unavailable_references"] == [{"type": "character", "name": "张三"}]
@@ -1481,10 +1528,6 @@ async def test_get_video_capabilities_annotates_each_formal_unit(
     assert units["E1U2"]["hydrated_capability"] == "i2v"
     assert units["E1U2"]["problems"] == []
 
-
-# ---------------------------------------------------------------------------
-# 输出截断：脚本规划与提示词编写落到同一个问题码
-# ---------------------------------------------------------------------------
 
 _TRUNCATION_PARAMS = {"provider_id": "custom-3", "model": "my-llm", "custom_model": True}
 
@@ -1528,6 +1571,25 @@ async def test_generate_script_plan_truncation_offers_the_way_out(
     assert "my-llm" in problem.detail
 
 
+@pytest.mark.parametrize("prepare", [nr_source, rv_source, _drama_source], ids=["narration", "reference", "drama"])
+async def test_script_plan_unsupported_reasoning_guides_reconfiguration(
+    fake_ctx: ToolHarness, monkeypatch, video_request_facts, prepare
+) -> None:
+    prepare(fake_ctx)
+    exc = UnsupportedReasoningEffortError(effort="high", endpoint="openai-chat", supported=("low",))
+
+    async def reject_model(*args, **kwargs):
+        raise exc
+
+    use_text_generator(monkeypatch, reject_model)
+    problem = problem_of(await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1}))
+    assert (problem.code, problem.action, problem.params) == (
+        exc.code,
+        GenerationAction.CONFIGURE_DEFAULT_MODEL,
+        exc.params,
+    )
+
+
 async def test_generate_episode_script_truncation_offers_the_way_out(fake_ctx: ToolHarness, monkeypatch) -> None:
 
     project_path = fake_ctx.project_path
@@ -1565,9 +1627,9 @@ async def test_agent_capability_query_returns_both_end_frame_tiers(fake_ctx, db_
     )
     fake_ctx.pm.project_payload["video_provider_i2v"] = "gemini-vertex/veo-3.1-generate-001"
     fake_ctx.config_resolver = ConfigResolver(db_factory)
-    outcome = await run_declared_tool(GET_VIDEO_CAPABILITIES, fake_ctx, {})
+    outcome = await run_declared_tool(GET_MODEL_CAPABILITIES, fake_ctx, {"media_type": "video"})
     assert outcome.problem is None, outcome.problem
-    payload = _as_json(outcome.value)
+    payload = _as_json(outcome.value)["video"]
     assert payload["end_frame_unit_durations"] == {
         "without_end_frame": [4, 6, 8],
         "with_end_frame": [4, 6],

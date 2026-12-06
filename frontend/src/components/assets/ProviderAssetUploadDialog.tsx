@@ -33,7 +33,6 @@ import { errMsg } from "@/utils/async";
 import { dismissOnEscape, dismissOnFocusLeave, keepFocusInside } from "@/utils/inline-confirm";
 import { cn } from "cn";
 
-/** 有入库任务仍在推进时的轮询间隔。 */
 export const LINK_POLL_INTERVAL_MS = 4000;
 
 const IN_FLIGHT: ReadonlySet<ProviderAssetLinkState> = new Set(["pending", "submitting", "processing", "uncertain"]);
@@ -56,15 +55,10 @@ export interface ProviderAssetUploadDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectName: string;
-  /** 版本历史里的资源类型，如 `characters`。 */
   resourceType: string;
   resourceId: string;
 }
 
-/**
- * 上传到供应商素材库：展示图片当前选中版本在各素材库账号里的关联与入库状态，发起上传、解除关联与刷新。
- * 上传立即返回入库任务，供应商审核期间按状态轮询，关闭对话框不影响后台入库。
- */
 export function ProviderAssetUploadDialog({
   open,
   onOpenChange,
@@ -91,7 +85,6 @@ export function ProviderAssetUploadDialog({
   );
 }
 
-// 范围由服务端按云账号身份、站点、区域与项目计算：账号记录换成另一个云账号的 Access Key 后，旧关联不再属于它
 function sameScope(link: ProviderAssetLink, account: ProviderAssetLinkAccount): boolean {
   return link.scope_key === account.scope_key;
 }
@@ -113,7 +106,6 @@ function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAss
         setState({ status: "ready", panel });
       } catch (error) {
         if (controller.signal.aborted) return;
-        // 轮询中的失败保留已显示的状态，下一轮再取；首次加载失败才换成错误提示
         setState((current) => initial ? { status: "error", error } : { ...current });
       }
     },
@@ -125,7 +117,6 @@ function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAss
     return () => controllerRef.current?.abort();
   }, [fetchPanel]);
 
-  // 有入库任务仍由后台推进时轮询，全部有定论或停止自动查询后不再请求
   const polling = state.status === "ready" && state.panel.links.some((link) => IN_FLIGHT.has(link.state) && link.polling);
   useEffect(() => {
     if (!polling) return;
@@ -152,8 +143,13 @@ function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAss
   }
 
   const { panel } = state;
-  const settingsLink = (
+  const assetLibrarySettingsLink = (
     <Button variant="outline" size="sm" render={<Link href={`~${settingsSectionPath("asset-library")}`} />}>
+      {t("provider_asset_open_settings")}
+    </Button>
+  );
+  const mediaStorageSettingsLink = (
+    <Button variant="outline" size="sm" render={<Link href={`~${settingsSectionPath("media-storage")}`} />}>
       {t("provider_asset_open_settings")}
     </Button>
   );
@@ -171,23 +167,24 @@ function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAss
       <DialogBody>
         <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-4 py-8 text-center">
           <p className="text-sm text-muted-foreground">{t("provider_asset_upload_no_account")}</p>
-          {settingsLink}
+          {assetLibrarySettingsLink}
         </div>
       </DialogBody>
     );
   }
 
   const orphanLinks = panel.links.filter((link) => !panel.accounts.some((account) => sameScope(link, account)));
+  const canUpload = panel.external_image_url_ready ?? panel.object_storage_configured;
   return (
     <DialogBody>
       <div className="flex flex-col gap-3">
         <p className="text-sm text-muted-foreground">
           {t("provider_asset_upload_version", { version: panel.content_version.version })}
         </p>
-        {!panel.object_storage_configured && (
+        {!canUpload && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2">
             <p className="text-sm">{t("provider_asset_upload_no_storage")}</p>
-            {settingsLink}
+            {mediaStorageSettingsLink}
           </div>
         )}
         <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
@@ -202,7 +199,7 @@ function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAss
               site={account.site}
               accountId={account.id}
               link={panel.links.find((link) => sameScope(link, account)) ?? null}
-              canUpload={panel.object_storage_configured}
+              canUpload={canUpload}
               onChanged={() => void fetchPanel(false)}
             />
           ))}
@@ -234,14 +231,12 @@ interface LinkRowProps {
   title: string;
   subtitle: string;
   site: ProviderAssetLink["site"];
-  /** 可以向它上传的账号；账号范围已变的历史关联为 null。 */
   accountId: number | null;
   link: ProviderAssetLink | null;
   canUpload: boolean;
   onChanged: () => void;
 }
 
-/** 关联状态的说明；供应商给出的失败原文（错误码与消息）单独返回，折叠在详情里。 */
 function linkDetail(
   link: ProviderAssetLink,
   t: (key: string, options?: Record<string, unknown>) => string,
@@ -373,7 +368,6 @@ function LinkSummary({ title, subtitle, link }: { title: string; subtitle: strin
   );
 }
 
-/** 「解除关联」的行内确认：确认态焦点落在「取消」上，取消或 Esc 退出时焦点交还触发按钮，焦点离开确认区域也退出。 */
 function UnlinkControl({ busy, onConfirm }: { busy: boolean; onConfirm: () => void }) {
   const { t } = useTranslation(["assets", "common"]);
   const [confirming, setConfirming] = useState(false);

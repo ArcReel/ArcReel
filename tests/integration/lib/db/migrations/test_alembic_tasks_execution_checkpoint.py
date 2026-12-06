@@ -21,9 +21,8 @@ def _columns(db_path: Path) -> set[str]:
     return {row[1] for row in rows}
 
 
-def test_upgrade_adds_nullable_execution_checkpoint_without_backfill(alembic_cfg) -> None:
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, DOWN_REVISION)
+def test_upgrade_adds_nullable_execution_checkpoint_without_backfill(alembic_at) -> None:
+    cfg, db_path = alembic_at(DOWN_REVISION)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     with engine.begin() as conn:
         conn.execute(
@@ -46,9 +45,8 @@ def test_upgrade_adds_nullable_execution_checkpoint_without_backfill(alembic_cfg
     engine.dispose()
 
 
-def test_downgrade_drops_execution_checkpoint_and_preserves_active_dedupe_index(alembic_cfg) -> None:
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, REVISION)
+def test_downgrade_drops_execution_checkpoint_and_preserves_active_dedupe_index(alembic_at) -> None:
+    cfg, db_path = alembic_at(REVISION)
     command.downgrade(cfg, DOWN_REVISION)
 
     assert "execution_checkpoint_json" not in _columns(db_path)

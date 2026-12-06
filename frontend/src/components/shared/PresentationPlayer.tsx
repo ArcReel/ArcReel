@@ -23,17 +23,11 @@ interface PresentationPlayerProps {
   audioVersion?: number;
   posterPath?: string | null;
   initialVariant?: PresentationVariant;
-  /**
-   * 载入后从该时间（秒，单元视频自身的时间轴）开始播放；超出可播放范围时夹到范围内。
-   * 同一个 `requestId` 只生效一次，换一个 `requestId` 就再定位一次。浏览器拦截自动播放时停在该位置等用户点播放。
-   */
   startAt?: { seconds: number; requestId: string };
-  /** `startAt` 生效后回调，参数为该请求的 `requestId`。 */
   onStartApplied?: (requestId: string) => void;
   className?: string;
 }
 
-/** 起始位置离可播放范围末尾至少留出这么多，免得一播放就撞上边界停住。 */
 const START_END_MARGIN_SECONDS = 0.05;
 /** 播放头在有效终点的容差范围内时，点播放从呈现起点重播。 */
 const BOUNDARY_EPSILON_SECONDS = 0.001;
@@ -246,7 +240,6 @@ export function PresentationPlayer({
     const apply = () => {
       appliedStartRef.current = startAt.requestId;
       video.currentTime = target;
-      // 播放器可能在可滚动栏里的折叠位置之下，先滚到可见处。
       video.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
       void video.play().catch(() => undefined);
       onStartApplied?.(startAt.requestId);
@@ -257,7 +250,6 @@ export function PresentationPlayer({
     }
     video.addEventListener("loadedmetadata", apply, { once: true });
     return () => video.removeEventListener("loadedmetadata", apply);
-    // 视频元素在 presentation 就绪后才挂载，所以载入结果变化时要重跑。
   }, [startAt, presentation, onStartApplied]);
 
   const presentationBounds = useMemo(() => {
@@ -373,7 +365,6 @@ export function PresentationPlayer({
     }
   };
 
-  // 播放器各状态都固定深色：叠在画面上的状态色和控件按深色取值
   if (loading && !presentation) {
     return (
       <div className={`dark grid h-full w-full place-items-center bg-black/35 ${className}`}>
@@ -469,11 +460,6 @@ export function PresentationPlayer({
         <span className="rounded-sm bg-black/70 px-1.5 py-0.5 text-xs font-medium text-white/85">
           {t(`presentation_selection_${presentation.selection}`)}
         </span>
-        {presentation.provenance === "unavailable" && (
-          <span className="rounded-sm bg-black/70 px-1.5 py-0.5 text-xs font-medium text-warn">
-            {t("presentation_provenance_unavailable")}
-          </span>
-        )}
         {presentation.currency && (
           <span
             className={`rounded-sm bg-black/70 px-1.5 py-0.5 text-xs font-medium ${

@@ -33,6 +33,15 @@ from fastapi.sse import ServerSentEvent
 from lib.agent.agent_profile import agent_profile_dir
 from lib.agent.profile_frontmatter import FrontmatterError, parse_profile_metadata
 from lib.agent.profile_manifest import VALID_CONTENT_MODES
+from lib.agent.session_config import (
+    AgentSessionConfig,
+    MissingAgentCredentialError,
+    evaluate_agent_model_capability,
+    resolve_agent_session_defaults,
+    resolve_switch_target,
+)
+from lib.config.repository import SystemSettingRepository
+from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
 from lib.i18n import DEFAULT_LOCALE
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
@@ -45,6 +54,7 @@ from server.agent_runtime.event_log import (
 )
 from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.models import (
+    ContextUsageSnapshot,
     Heartbeat,
     LiveMessage,
     SessionMeta,
@@ -59,7 +69,7 @@ from server.agent_runtime.session_branch import (
     SessionBranchError,
     SessionBranchService,
 )
-from server.agent_runtime.session_manager import SessionManager
+from server.agent_runtime.session_manager import SessionBusyError, SessionManager
 from server.agent_runtime.session_store import SessionMetaStore
 
 
@@ -99,8 +109,6 @@ class AssistantService:
 
         self.pm = ProjectManager(self.data_root)
         self.meta_store = SessionMetaStore()
-        # 会话事件日志：UI 时间线唯一读源。store 与 SessionManager 共享同一实例，
-        # live 写入点（entry pipeline）与读取端（REST / SSE / 懒生成）落同一张表。
         self.event_log_store = EventLogStore()
         self.session_manager = SessionManager(
             project_root=self.project_root,
@@ -108,9 +116,6 @@ class AssistantService:
             data_root=self.data_root,
             event_log_store=self.event_log_store,
         )
-        # Shared with SessionManager (lazy-cached there) so reads via the
-        # adapter and writes via SDK options use the same per-user namespace.
-        # None when ARCREEL_SDK_SESSION_STORE=off.
         self._session_store = self.session_manager._build_session_store()
         self.transcript_adapter = SdkTranscriptAdapter(store=self._session_store)
         self.event_log = EventLogService(self.event_log_store, self.transcript_adapter)
@@ -122,19 +127,10 @@ class AssistantService:
         )
         self._startup_lock = asyncio.Lock()
         self._startup_done = False
-        # 新会话幂等映射：client_key 唯一索引按 (session_id, client_key) 分区，
-        # 覆盖不到 session_id 尚不存在的新会话受理——响应丢失后的重试若再走
-        # 新会话分支会重复建会话、重复执行同一 prompt。进程内 LRU 为快路径，
-        # 重启 / 淘汰后由事件日志的跨会话查询兜底（_find_accepted_new_session）。
         self._new_session_client_keys: OrderedDict[str, str] = OrderedDict()
         self._new_session_client_keys_max = 256
-        # 同一 client_key 的并发新建请求在此串行化，避免在途窗口内重复建会话
         self._new_session_locks = KeyedLocks()
-        # 同一（原会话, client_key）的并发改写请求在此串行化：分叉的幂等预检读的是
-        # 原会话的 superseded 指针，在途窗口内不串行会让两个请求各自分叉一次。
         self._rewrite_locks = KeyedLocks()
-        # 已有会话的消息受理锁：发送与改写互斥。改写从排队检查持有到分支发布，期间到达的发送
-        # 等它结束后看到原会话已被取代，不会排进一个即将被取代的会话。
         self._admission_locks = KeyedLocks()
         self.stream_heartbeat_seconds = int(os.environ.get("ASSISTANT_STREAM_HEARTBEAT_SECONDS", "20"))
 
@@ -157,8 +153,6 @@ class AssistantService:
             await self._interrupt_stale_running_sessions()
             self._startup_done = True
 
-    # ==================== Session CRUD ====================
-
     async def _interrupt_stale_running_sessions(self) -> None:
         """On service restart, stale running sessions cannot safely resume."""
         interrupted_count = await self.meta_store.interrupt_running_sessions()
@@ -167,6 +161,98 @@ class AssistantService:
                 "服务启动时中断遗留运行中会话 count=%s",
                 interrupted_count,
             )
+
+    def _db_session_factory(self):
+        return getattr(self.meta_store, "_session_factory", None)
+
+    async def _ensure_session_config_initialized(self, meta: SessionMeta) -> SessionMeta:
+        """缺少配置字段的历史老会话首次恢复时按当前可解析默认初始化一次，不回写新会话默认。"""
+        if meta.credential_id is not None or meta.model is not None or meta.reasoning_effort is not None:
+            return meta
+        factory = self._db_session_factory()
+        if factory is None or not hasattr(self.meta_store, "update_config"):
+            return meta
+        sessions_map = getattr(self.session_manager, "sessions", None)
+        resident = sessions_map.get(meta.id) if isinstance(sessions_map, dict) else None
+        if resident is not None and (
+            getattr(resident, "status", None) == "running"
+            or getattr(resident, "queued_messages", None)
+            or getattr(resident, "pending_questions", None)
+        ):
+            return meta
+        async with factory() as db:
+            defaults, _cap, _cred = await resolve_agent_session_defaults(db)
+        if defaults.is_uninitialized:
+            return meta
+        updated = await self.meta_store.update_config(
+            meta.id,
+            credential_id=defaults.credential_id,
+            model=defaults.model,
+            reasoning_effort=defaults.reasoning_effort,
+            clear_context_usage=True,
+            only_if_uninitialized=True,
+        )
+        if not updated:
+            return await self.meta_store.get(meta.id) or meta
+        resident = sessions_map.get(meta.id) if isinstance(sessions_map, dict) else None
+        if (
+            resident is not None
+            and getattr(resident, "status", None) != "running"
+            and not getattr(resident, "queued_messages", None)
+            and not getattr(resident, "pending_questions", None)
+            and (
+                getattr(resident, "credential_id", None) != defaults.credential_id
+                or getattr(resident, "model", None) != defaults.model
+                or getattr(resident, "reasoning_effort", None) != defaults.reasoning_effort
+            )
+        ):
+            await self.session_manager.close_session(meta.id, reason="session config initialized")
+        return meta.model_copy(
+            update={
+                "credential_id": defaults.credential_id,
+                "model": defaults.model,
+                "reasoning_effort": defaults.reasoning_effort,
+                "context_usage": None,
+            }
+        )
+
+    async def _require_session_credential_exists(self, meta: SessionMeta) -> None:
+        """若会话绑定了凭证但凭证已被删除，立即阻断发送并引导用户重选。"""
+        if meta.credential_id is None:
+            return
+        factory = self._db_session_factory()
+        if factory is None:
+            return
+        async with factory() as db:
+            cred = await AgentCredentialRepository(db).get(meta.credential_id)
+        if cred is None:
+            raise MissingAgentCredentialError(meta.credential_id)
+
+    async def _enrich_sessions(self, sessions: list[SessionMeta]) -> list[SessionMeta]:
+        if not sessions:
+            return sessions
+        factory = self._db_session_factory()
+        if factory is None:
+            return sessions
+        async with factory() as db:
+            creds = {c.id: c for c in await AgentCredentialRepository(db).list_for_user()}
+            settings = await SystemSettingRepository(db).get_all()
+        enriched: list[SessionMeta] = []
+        for meta in sessions:
+            cred = creds.get(meta.credential_id) if meta.credential_id is not None else None
+            missing = meta.credential_id is not None and cred is None
+            cap = evaluate_agent_model_capability(None if missing else cred, None if missing else meta.model, settings)
+            enriched.append(
+                meta.model_copy(
+                    update={
+                        "credential_missing": missing,
+                        "reasoning_efforts_known": False if missing else cap.reasoning_efforts_known,
+                        "allowed_reasoning_efforts": list(cap.allowed_reasoning_efforts),
+                        "hide_reasoning_effort": False if missing else cap.hide_reasoning_effort,
+                    }
+                )
+            )
+        return enriched
 
     async def list_sessions(
         self,
@@ -178,7 +264,7 @@ class AssistantService:
         """List sessions, injecting SDK summary as title when available."""
         sessions = await self.meta_store.list(project_name=project_name, status=status, limit=limit, offset=offset)
         if not sessions or not project_name:
-            return sessions
+            return await self._enrich_sessions(sessions)
 
         project_cwd = str(self.layout.projects_dir / project_name)
         sdk_sessions: list[Any] = []
@@ -191,7 +277,7 @@ class AssistantService:
                     "SDK list_sessions_from_store failed, titles will be empty",
                     exc_info=True,
                 )
-                return sessions
+                return await self._enrich_sessions(sessions)
         elif sdk_list_sessions is not None:
             try:
                 sdk_sessions = await asyncio.to_thread(
@@ -199,21 +285,29 @@ class AssistantService:
                 )
             except Exception:
                 logger.warning("SDK list_sessions failed, titles will be empty", exc_info=True)
-                return sessions
+                return await self._enrich_sessions(sessions)
         else:
-            return sessions
+            return await self._enrich_sessions(sessions)
 
         summary_map = {s.session_id: s.summary for s in sdk_sessions}
-        return [SessionMeta(**{**s.model_dump(), "title": summary_map.get(s.id, s.title)}) for s in sessions]
+        titled = [s.model_copy(update={"title": summary_map.get(s.id, s.title)}) for s in sessions]
+        return await self._enrich_sessions(titled)
 
     async def get_session(self, session_id: str) -> SessionMeta | None:
         """Get session by ID."""
         meta = await self.meta_store.get(session_id)
-        if meta and session_id in self.session_manager.sessions:
-            # Update status from live session
+        if meta is None:
+            return None
+        if meta.credential_id is None and meta.model is None and meta.reasoning_effort is None:
+            async with self._admission_locks.lock_for(session_id):
+                meta = await self.meta_store.get(session_id)
+                if meta is None:
+                    return None
+                meta = await self._ensure_session_config_initialized(meta)
+        if session_id in self.session_manager.sessions:
             managed = self.session_manager.sessions[session_id]
-            meta = SessionMeta(**{**meta.model_dump(), "status": managed.status})
-        return meta
+            meta = meta.model_copy(update={"status": managed.status})
+        return (await self._enrich_sessions([meta]))[0]
 
     async def delete_session(self, session_id: str) -> bool:
         """Delete session and cleanup."""
@@ -248,9 +342,10 @@ class AssistantService:
         except Exception:
             logger.warning("删除会话事件日志失败 session_id=%s", session_id, exc_info=True)
 
-        return await self.meta_store.delete(session_id)
-
-    # ==================== Messages ====================
+        deleted = await self.meta_store.delete(session_id)
+        async with self._admission_locks.lock_for(session_id):
+            self.session_manager.forget_config_revision(session_id)
+        return deleted
 
     def _prepare_content(
         self,
@@ -282,6 +377,12 @@ class AssistantService:
         images: list["ImageAttachment"] | None = None,
         locale: str = DEFAULT_LOCALE,
         client_key: str | None = None,
+        credential_id_provided: bool = False,
+        credential_id: int | None = None,
+        model_provided: bool = False,
+        model: str | None = None,
+        reasoning_effort_provided: bool = False,
+        reasoning_effort: str | None = None,
     ) -> dict[str, Any]:
         """Unified send: create new session or send to existing one.
 
@@ -290,10 +391,9 @@ class AssistantService:
         （``entry``）。已被改写取代的会话不再受理消息（``SessionSupersededError``）。新会话：首条消息
         写入日志后才返回，响应携带权威条目。前端不渲染任何本地合成消息。
         """
-        await asyncio.to_thread(self.pm.get_project_path, project_name)  # Validate project
+        await asyncio.to_thread(self.pm.get_project_path, project_name)
 
         if session_id:
-            # Existing session
             async with self._admission_locks.lock_for(session_id):
                 meta = await self.meta_store.get(session_id)
                 if meta is None:
@@ -304,8 +404,13 @@ class AssistantService:
                     raise SessionSupersededError(
                         f"session {session_id} has already been superseded by {meta.superseded_by}"
                     )
+                if client_key is not None and hasattr(self.session_manager, "find_accepted_message"):
+                    existing_accepted = await self.session_manager.find_accepted_message(session_id, client_key)
+                    if existing_accepted is not None:
+                        return self._accepted_response(session_id, existing_accepted)
+                meta = await self._ensure_session_config_initialized(meta)
+                await self._require_session_credential_exists(meta)
                 prompt = self._prepare_content(content, images)
-                # 旧会话懒生成先行：保证本条消息排在重放重建的历史之后。
                 await self.event_log.ensure_backfilled(
                     session_id, await self._aresolve_project_cwd_safe(meta.project_name)
                 )
@@ -318,23 +423,43 @@ class AssistantService:
                     client_key=client_key,
                 )
             return self._accepted_response(session_id, accepted)
-        # New session
         if not client_key:
-            return await self._create_new_session(project_name, content, images, locale, client_key)
+            return await self._create_new_session(
+                project_name,
+                content,
+                images,
+                locale,
+                client_key,
+                credential_id_provided=credential_id_provided,
+                credential_id=credential_id,
+                model_provided=model_provided,
+                model=model,
+                reasoning_effort_provided=reasoning_effort_provided,
+                reasoning_effort=reasoning_effort,
+            )
 
         existing = await self._find_accepted_new_session(client_key, project_name)
         if existing is not None:
             return existing
 
-        # 同一 client_key 的并发请求在此串行化：send_new_session 在途期间
-        # 后来者等锁而非各自建会话，避免重复执行同一 prompt。
         lock = self._new_session_locks.lock_for(client_key)
         async with lock:
-            # 双重检查：等锁期间先行者可能已完成同一 client_key 的建会话。
             existing = await self._find_accepted_new_session(client_key, project_name)
             if existing is not None:
                 return existing
-            result = await self._create_new_session(project_name, content, images, locale, client_key)
+            result = await self._create_new_session(
+                project_name,
+                content,
+                images,
+                locale,
+                client_key,
+                credential_id_provided=credential_id_provided,
+                credential_id=credential_id,
+                model_provided=model_provided,
+                model=model,
+                reasoning_effort_provided=reasoning_effort_provided,
+                reasoning_effort=reasoning_effort,
+            )
             self._record_new_session_client_key(client_key, result["session_id"])
             return result
 
@@ -349,40 +474,19 @@ class AssistantService:
         路径口径一致，均在返回前做归属校验。"""
         mapped_session_id = self._new_session_client_keys.get(client_key)
         if mapped_session_id is not None:
-            # 幂等重试：首次受理已建会话并投递，返回同一会话的权威条目。
             entry = await self.event_log_store.find_by_client_key(mapped_session_id, client_key)
             if entry is None:
-                # 映射指向的会话条目已不存在（如会话已被删除）：映射已失效，
-                # 清掉后继续向下探测，避免返回指向已删除会话的幽灵 "accepted"
-                # 响应——调用方会据此连接一个不存在的会话，消息静默丢失。上一行
-                # await 期间该 key 可能已被其他并发请求写入更新的映射；仅当当前
-                # 值仍是本次读到的旧值时才清，避免清掉并发写入的新映射（DB 兜底
-                # 查询本身按 client_key 定位一定命中同一权威会话，误删只是白跑
-                # 一次查询，但仍以精确条件避免这层不必要的抖动）。
                 if self._new_session_client_keys.get(client_key) == mapped_session_id:
                     self._new_session_client_keys.pop(client_key, None)
             elif await self._new_session_matches_project(mapped_session_id, project_name):
-                # 命中即刷新 LRU 位置：否则被频繁重试命中的 key 仍按插入
-                # 顺序（而非访问顺序）淘汰，退化成 FIFO。上一行 await 期间
-                # 该 key 可能已被其他并发请求的淘汰逻辑移除，直接
-                # move_to_end 对不存在的键会抛 KeyError；复用
-                # _record_new_session_client_key 的赋值语义（不存在则插入，
-                # 存在则原地更新）再显式挪到最近使用端，两种情形都安全。
                 self._record_new_session_client_key(client_key, mapped_session_id)
                 return {"status": "accepted", "session_id": mapped_session_id, "entry": entry, "queued_message": None}
-            # else：映射命中的会话属于其他项目 → 视为未命中，落到 DB 兜底 / 新建
-            # 路径。不清映射：它对原项目仍有效；后续在当前项目新建会话时由
-            # _record_new_session_client_key 以本项目 session 覆盖同一 client_key。
         recovered = await self.event_log_store.find_new_session_by_client_key(client_key)
         if recovered is None:
             return None
         session_id, entry = recovered
         if not await self._new_session_matches_project(session_id, project_name):
-            # 兜底命中的会话属于其他项目 → 视为未命中，走当前项目新建路径。
             return None
-        # 上一行 await 期间该 key 可能已被其他并发请求记入新映射；仅当当前
-        # 无映射或已是同一 session_id 时才写入，避免用本次查到的（较旧）
-        # session_id 覆盖并发写入的映射。
         if self._new_session_client_keys.get(client_key) in (None, session_id):
             self._record_new_session_client_key(client_key, session_id)
         return {"status": "accepted", "session_id": session_id, "entry": entry, "queued_message": None}
@@ -400,6 +504,35 @@ class AssistantService:
         while len(self._new_session_client_keys) > self._new_session_client_keys_max:
             self._new_session_client_keys.popitem(last=False)
 
+    async def _resolve_new_session_config(
+        self,
+        *,
+        credential_id_provided: bool,
+        credential_id: int | None,
+        model_provided: bool,
+        model: str | None,
+        reasoning_effort_provided: bool,
+        reasoning_effort: str | None,
+    ) -> AgentSessionConfig:
+        factory = self._db_session_factory()
+        if factory is None:
+            return AgentSessionConfig(credential_id=credential_id, model=model)
+        async with factory() as db:
+            defaults, _cap, _cred = await resolve_agent_session_defaults(db)
+            if not (credential_id_provided or model_provided or reasoning_effort_provided):
+                return defaults
+            resolved = await resolve_switch_target(
+                db,
+                defaults,
+                credential_id_provided=credential_id_provided,
+                credential_id=credential_id,
+                model_provided=model_provided,
+                model=model,
+                reasoning_effort_provided=reasoning_effort_provided,
+                reasoning_effort=reasoning_effort,
+            )
+            return resolved.config
+
     async def _create_new_session(
         self,
         project_name: str,
@@ -407,15 +540,33 @@ class AssistantService:
         images: list["ImageAttachment"] | None,
         locale: str,
         client_key: str | None,
+        *,
+        credential_id_provided: bool = False,
+        credential_id: int | None = None,
+        model_provided: bool = False,
+        model: str | None = None,
+        reasoning_effort_provided: bool = False,
+        reasoning_effort: str | None = None,
     ) -> dict[str, Any]:
         """实际创建新会话并投递首条消息，不涉及 client_key 幂等映射记账。"""
         prompt = self._prepare_content(content, images)
+        config = await self._resolve_new_session_config(
+            credential_id_provided=credential_id_provided,
+            credential_id=credential_id,
+            model_provided=model_provided,
+            model=model,
+            reasoning_effort_provided=reasoning_effort_provided,
+            reasoning_effort=reasoning_effort,
+        )
         new_sdk_session_id = await self.session_manager.send_new_session(
             project_name,
             prompt,
             locale=locale,
             user_entry=self._build_user_log_entry(prompt),
             client_key=client_key,
+            credential_id=config.credential_id,
+            model=config.model,
+            reasoning_effort=config.reasoning_effort,
         )
         managed = self.session_manager.sessions.get(new_sdk_session_id)
         entry = managed.initial_user_log_entry if managed is not None else None
@@ -432,10 +583,6 @@ class AssistantService:
             "queued_message": accepted.get("queued_message"),
         }
 
-    # ==================== 消息改写（分支会话编排） ====================
-
-    # 等待运行中轮次中断到终态的上限与轮询间隔：终态由 inbox 任务收到 SDK 的
-    # result 消息后推导，没有可等的 event，只能观察状态。
     _INTERRUPT_SETTLE_TIMEOUT = 30.0
     _INTERRUPT_SETTLE_POLL = 0.05
 
@@ -460,7 +607,7 @@ class AssistantService:
         响应与发送端点同构：``client_key`` 为请求侧幂等键，重试不产生第二个分支
         会话；改写后的消息在新会话里先是排队消息（``queued_message``），被接纳后落进新会话的日志。
         """
-        await asyncio.to_thread(self.pm.get_project_path, project_name)  # Validate project
+        await asyncio.to_thread(self.pm.get_project_path, project_name)
         if not client_key:
             return await self._rewrite_message_once(
                 project_name,
@@ -502,15 +649,12 @@ class AssistantService:
                 "message rewrite requires the DB transcript store (ARCREEL_SDK_SESSION_STORE=db)"
             )
 
-        # 原会话已被取代：同一 client_key 的重试在新分支里认领自己的权威条目，
-        # 其余情形是对一个已作废分支发起的改写，明确拒绝而非再分叉一次。
         if meta.superseded_by is not None:
             replay = await self._replay_rewrite(meta.superseded_by, client_key)
             if replay is not None:
                 return replay
             raise SessionSupersededError(f"session {session_id} has already been superseded by {meta.superseded_by}")
 
-        # 内容校验先于任何有副作用的步骤：空消息不该中断运行中的轮次。
         prompt = self._prepare_content(content, images)
 
         project_cwd = await self._aresolve_project_cwd_safe(meta.project_name)
@@ -518,13 +662,21 @@ class AssistantService:
         if anchor is None:
             raise RewriteAnchorError(f"anchor {anchor_entry_uuid} is not a user message of session {session_id}")
 
-        # 问答优先：未决问答卡片存在时不改写。卡片只活在内存里（回答经 future
-        # 交回运行中的轮次），会话被驱逐或进程重启后卡片已随之取消，冷会话没有
-        # 可回答的问答，读内存即读真相。
         if await self.session_manager.get_pending_questions_snapshot(session_id):
             raise PendingQuestionError(f"session {session_id} has pending questions")
-        # 排队检查到分支发布之间不受理新消息：中断只停当前轮，排队消息会接着执行，分支里也不会有它们
         async with self._admission_locks.lock_for(session_id):
+            meta = await self.meta_store.get(session_id)
+            if meta is None or meta.project_name != project_name:
+                raise FileNotFoundError(f"session not found: {session_id}")
+            if meta.superseded_by is not None:
+                replay = await self._replay_rewrite(meta.superseded_by, client_key)
+                if replay is not None:
+                    return replay
+                raise SessionSupersededError(
+                    f"session {session_id} has already been superseded by {meta.superseded_by}"
+                )
+            meta = await self._ensure_session_config_initialized(meta)
+            await self._require_session_credential_exists(meta)
             if self.session_manager.get_queued_messages_snapshot(session_id):
                 raise QueuedMessagesPendingError(f"session {session_id} has queued messages")
 
@@ -532,14 +684,9 @@ class AssistantService:
 
             branched = await self._branch_or_reject(session_id, anchor_entry_uuid)
         new_session_id = branched.session_id
-        # 分支一旦发布（superseded 指针已指向新会话），其后每一步都在补偿范围内：
-        # 中途失败若不撤回，原会话被隐藏、新会话又没收到改写后的消息，重试还会
-        # 撞上「已被取代」。send_message 抛出时不留下排队消息，也没有写入任何条目
-        # （条目在 Agent 接纳时才写），因此整体撤回不丢数据。
         try:
             new_meta = await self.meta_store.get(new_session_id)
             if branched.resumable:
-                # 懒生成先行：改写后的消息要排在复制来的前缀历史之后。
                 await self.event_log.ensure_backfilled(new_session_id, project_cwd)
             accepted = await self.session_manager.send_message(
                 new_session_id,
@@ -595,16 +742,12 @@ class AssistantService:
         try:
             return await self.session_branch.branch(session_id, anchor_entry_uuid)
         except BranchAnchorError as exc:
-            # 编排层的预检放行了、切片却拒绝：解析出的 uuid 在 transcript 里查无
-            # 此条（锚点是运行中轮次刚发出、SDK 尚未回放的那条），或该条目载有
-            # tool_result。都是调用方能改正的坏请求，与「分叉失败」区分开。
             raise RewriteAnchorError(
                 f"anchor {anchor_entry_uuid} is not a forkable user message of session {session_id}"
             ) from exc
         except SessionBranchError as exc:
             meta = await self.meta_store.get(session_id)
             if meta is not None and meta.superseded_by is not None:
-                # 预检与分叉之间输给了另一次改写（指针的条件更新只让一个赢）。
                 raise SessionSupersededError(
                     f"session {session_id} has already been superseded by {meta.superseded_by}"
                 ) from exc
@@ -618,8 +761,6 @@ class AssistantService:
         except Exception:
             logger.exception("关闭未完成分支会话失败 session_id=%s", new_session_id)
         try:
-            # 分叉本身不写事件日志，但派发路径可能已经写过；与 delete_session
-            # 同口径连日志一起清，避免撤回后留下无主条目。
             await self.event_log_store.delete_session(new_session_id)
         except Exception:
             logger.exception("删除未完成分支会话事件日志失败 session_id=%s", new_session_id)
@@ -667,7 +808,6 @@ class AssistantService:
         meta = await self.meta_store.get(session_id)
         if meta is None or meta.project_name != project_name:
             raise FileNotFoundError(f"session not found: {session_id}")
-        # 与发送共用受理锁：发送重建连接期间「未发送」消息暂离会话，撤回等连接建好后再找它
         async with self._admission_locks.lock_for(session_id):
             outcome, queued = await self.session_manager.withdraw_queued_message(session_id, message_id, intent)
         return {
@@ -681,13 +821,116 @@ class AssistantService:
         self, project_name: str, session_id: str, message_id: str, *, locale: str = DEFAULT_LOCALE
     ) -> dict[str, Any]:
         """把一条「未发送」消息重新交给 CLI，必要时先复活会话；响应带回这条排队消息。"""
-        # 与发送、改写共用受理锁：复活会话与送入 CLI 不与它们交错
         async with self._admission_locks.lock_for(session_id):
             meta = await self.meta_store.get(session_id)
             if meta is None or meta.project_name != project_name:
                 raise FileNotFoundError(f"session not found: {session_id}")
+            meta = await self._ensure_session_config_initialized(meta)
+            await self._require_session_credential_exists(meta)
             queued = await self.session_manager.resend_queued_message(session_id, message_id, meta=meta, locale=locale)
         return {"session_id": session_id, "id": message_id, "queued_message": queued.to_payload()}
+
+    async def update_session_config(
+        self,
+        project_name: str,
+        session_id: str,
+        *,
+        credential_id_provided: bool = False,
+        credential_id: int | None = None,
+        model_provided: bool = False,
+        model: str | None = None,
+        reasoning_effort_provided: bool = False,
+        reasoning_effort: str | None = None,
+        locale: str = DEFAULT_LOCALE,
+    ) -> dict[str, Any]:
+        """空闲串行切换会话的凭证、主对话模型与推理强度，并同步更新后续新会话默认配置。"""
+        await asyncio.to_thread(self.pm.get_project_path, project_name)
+        async with self._admission_locks.lock_for(session_id):
+            meta = await self.meta_store.get(session_id)
+            if meta is None or meta.project_name != project_name:
+                raise FileNotFoundError(f"session not found: {session_id}")
+            if meta.superseded_by is not None:
+                raise SessionSupersededError(
+                    f"session {session_id} has already been superseded by {meta.superseded_by}"
+                )
+            live_status = await self.session_manager.get_status(session_id) or meta.status
+            if live_status == "running":
+                raise SessionBusyError(f"session {session_id} is running")
+            if self.session_manager.get_queued_messages_snapshot(session_id):
+                raise SessionBusyError(f"session {session_id} has queued messages")
+            if await self.session_manager.get_pending_questions_snapshot(session_id):
+                raise SessionBusyError(f"session {session_id} has pending questions")
+
+            meta = await self._ensure_session_config_initialized(meta)
+            factory = self._db_session_factory()
+            assert factory is not None
+            async with factory() as db:
+                resolved = await resolve_switch_target(
+                    db,
+                    AgentSessionConfig(
+                        credential_id=meta.credential_id,
+                        model=meta.model,
+                        reasoning_effort=meta.reasoning_effort,
+                    ),
+                    credential_id_provided=credential_id_provided,
+                    credential_id=credential_id,
+                    model_provided=model_provided,
+                    model=model,
+                    reasoning_effort_provided=reasoning_effort_provided,
+                    reasoning_effort=reasoning_effort,
+                )
+
+            extra_broadcast = {
+                "credential_missing": False,
+                "reasoning_efforts_known": resolved.capability.reasoning_efforts_known,
+                "allowed_reasoning_efforts": list(resolved.capability.allowed_reasoning_efforts),
+                "hide_reasoning_effort": resolved.capability.hide_reasoning_effort,
+            }
+            switch_mode = await self.session_manager.switch_session_config(
+                session_id,
+                meta,
+                target_credential_id=resolved.config.credential_id,
+                target_model=resolved.config.model,
+                target_reasoning_effort=resolved.config.reasoning_effort,
+                locale=locale,
+                extra_broadcast=extra_broadcast,
+                defaults=resolved.config,
+            )
+            config_epoch = self.session_manager.config_epoch
+            config_revision = self.session_manager.config_revision(session_id)
+
+        try:
+            updated = await self.get_session(session_id)
+        except Exception:
+            logger.warning("配置切换已提交，但回读会话元数据失败，回退至已提交快照 session_id=%s", session_id)
+            updated = None
+        if updated is None:
+            model_or_cred_changed = (
+                resolved.config.credential_id != meta.credential_id or resolved.config.model != meta.model
+            )
+            updated = meta.model_copy(
+                update={
+                    "credential_id": resolved.config.credential_id,
+                    "model": resolved.config.model,
+                    "reasoning_effort": resolved.config.reasoning_effort,
+                    "credential_missing": False,
+                    "reasoning_efforts_known": resolved.capability.reasoning_efforts_known,
+                    "allowed_reasoning_efforts": list(resolved.capability.allowed_reasoning_efforts),
+                    "hide_reasoning_effort": resolved.capability.hide_reasoning_effort,
+                    "context_usage": None if model_or_cred_changed else meta.context_usage,
+                }
+            )
+        return {
+            "session": updated.model_dump(),
+            "switch_mode": switch_mode,
+            "config_epoch": config_epoch,
+            "config_revision": config_revision,
+            "reasoning_efforts_known": resolved.capability.reasoning_efforts_known,
+            "allowed_reasoning_efforts": list(resolved.capability.allowed_reasoning_efforts),
+            "hide_reasoning_effort": resolved.capability.hide_reasoning_effort,
+            "reasoning_effort_reset": resolved.reasoning_effort_reset,
+            "reasoning_effort_reset_from": resolved.reasoning_effort_reset_from,
+        }
 
     async def send_queued_message_now(self, project_name: str, session_id: str, message_id: str) -> dict[str, Any]:
         """立即发送一条排队消息：Agent 打断当前轮先处理它。
@@ -698,9 +941,19 @@ class AssistantService:
         meta = await self.meta_store.get(session_id)
         if meta is None or meta.project_name != project_name:
             raise FileNotFoundError(f"session not found: {session_id}")
-        # 同撤回：不与发送重建连接交错；对「未发送」消息还会自己重建连接，与重新发送一样串行
         async with self._admission_locks.lock_for(session_id):
-            outcome = await self.session_manager.send_queued_message_now(session_id, message_id)
+
+            async def _prepare_redelivery() -> SessionMeta:
+                fresh_meta = await self.meta_store.get(session_id)
+                if fresh_meta is None or fresh_meta.project_name != project_name:
+                    raise FileNotFoundError(f"session not found: {session_id}")
+                initialized = await self._ensure_session_config_initialized(fresh_meta)
+                await self._require_session_credential_exists(initialized)
+                return initialized
+
+            outcome = await self.session_manager.send_queued_message_now(
+                session_id, message_id, before_deliver=_prepare_redelivery
+            )
         return {"session_id": session_id, "id": message_id, "outcome": outcome}
 
     async def interrupt_session(self, session_id: str, *, meta: SessionMeta | None = None) -> dict[str, Any]:
@@ -715,8 +968,6 @@ class AssistantService:
             "session_id": session_id,
             "session_status": session_status,
         }
-
-    # ==================== 会话事件日志（UI 时间线唯一读源） ====================
 
     async def list_session_entries(
         self,
@@ -756,11 +1007,15 @@ class AssistantService:
 
         生命周期跟随会话面板：开场依次下发 ``entry``×N（cursor 之后的存量）、
         ``draft``（流式累积态 + rev 过滤门槛）、``queue``（排队消息快照）、``question``×N
-        （未决问题）和当前 ``status``，之后直播 entry / delta / 排队消息变化（``queue_upsert`` /
-        ``queue_remove``，立即发送重排托盘时再发一次 ``queue``）/ question / status。``status`` 只更新
-        状态、不关流；流只在客户端离开（或订阅者被溢出移除，即重连信号）时结束。
+        （未决问题）、当前 ``status``、``session_config`` 与 ``context_usage``，之后直播
+        entry / delta / 排队消息变化（``queue_upsert`` / ``queue_remove``，立即发送重排托盘时
+        再发一次 ``queue``）/ question / status / session_config / context_usage。``status`` 只更新
+        状态、不关流；客户端离开、订阅队列溢出或服务停机时结束。
         会话不常驻时同样建流等待，之后由发送复活的会话照常推送。
         """
+        stopped = self.session_manager.streams_stopped
+        if stopped.is_set():
+            return
         if meta is None:
             meta = await self.meta_store.get(session_id)
             if meta is None:
@@ -774,15 +1029,26 @@ class AssistantService:
             ready = await anext(stream, None)
             if not isinstance(ready, SubscriptionReady):
                 return
-            # 订阅已先行建立（无缝隙）；订阅与库读之间重复投递的条目由 seq
-            # 门槛过滤——身份比对，非内容比对。
-            for entry in await self.event_log.list_entries(session_id, project_cwd, after_seq=last_seq):
+            history = asyncio.create_task(self.event_log.list_entries(session_id, project_cwd, after_seq=last_seq))
+            stopping = asyncio.create_task(stopped.wait())
+            try:
+                await asyncio.wait((history, stopping), return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                history.cancel()
+                stopping.cancel()
+                await asyncio.gather(history, stopping, return_exceptions=True)
+            if stopped.is_set():
+                return
+            for entry in history.result():
+                if stopped.is_set():
+                    return
                 last_seq = max(last_seq, self._entry_seq(entry))
                 yield self._entry_sse_event(entry)
 
+            if stopped.is_set():
+                return
             yield self._draft_sse_event(session_id)
 
-            # 快照与订阅之间重复投递的增量按排队消息 id 幂等应用，订阅先行保证最终一致
             yield self._sse_event(
                 "queue",
                 {"session_id": session_id, "messages": self.session_manager.get_queued_messages_snapshot(session_id)},
@@ -791,17 +1057,55 @@ class AssistantService:
             for question in await self.session_manager.get_pending_questions_snapshot(session_id):
                 yield self._sse_event("question", {**question, "session_id": session_id})
 
-            status: SessionStatus = await self.session_manager.get_status(session_id) or meta.status
+            async with self._admission_locks.lock_for(session_id):
+                fresh_meta = await self.meta_store.get(session_id) or meta
+                config_epoch = getattr(self.session_manager, "config_epoch", None)
+                config_revision = self.session_manager.config_revision(session_id)
+                sessions_map = getattr(self.session_manager, "sessions", None)
+                usage_getter = getattr(self.session_manager, "get_context_usage_snapshot", None)
+                raw_initial_usage = (
+                    usage_getter(session_id)
+                    if callable(usage_getter) and isinstance(sessions_map, dict) and session_id in sessions_map
+                    else fresh_meta.context_usage
+                )
+            enriched_meta = (await self._enrich_sessions([fresh_meta]))[0]
+
+            status: SessionStatus = await self.session_manager.get_status(session_id) or enriched_meta.status
             yield self._sse_event("status", self._build_status_event_payload(status=status, session_id=session_id))
 
-            # result 只代表一轮结束，不推状态：会话离开 running 以 CLI 报 idle 为准，由 inbox
-            # 在本轮条目全部广播之后发出 runtime_status。
+            yield self._sse_event(
+                "session_config",
+                {
+                    "session_id": session_id,
+                    "config_epoch": config_epoch,
+                    "config_revision": config_revision,
+                    "credential_id": enriched_meta.credential_id,
+                    "model": enriched_meta.model,
+                    "reasoning_effort": enriched_meta.reasoning_effort,
+                    "credential_missing": enriched_meta.credential_missing,
+                    "reasoning_efforts_known": enriched_meta.reasoning_efforts_known,
+                    "allowed_reasoning_efforts": list(enriched_meta.allowed_reasoning_efforts),
+                    "hide_reasoning_effort": enriched_meta.hide_reasoning_effort,
+                },
+            )
+
+            yield self._sse_event(
+                "context_usage",
+                {
+                    "session_id": session_id,
+                    "context_usage": (
+                        raw_initial_usage.model_dump(mode="json")
+                        if isinstance(raw_initial_usage, ContextUsageSnapshot)
+                        else None
+                    ),
+                },
+            )
+
             async for stream_event in stream:
                 if request is not None and await request.is_disconnected():
                     break
 
                 if isinstance(stream_event, Heartbeat):
-                    # 驱逐等不经广播的状态变化由心跳对齐。
                     live_status = await self.session_manager.get_status(session_id) or status
                     if live_status != status:
                         status = live_status
@@ -819,8 +1123,6 @@ class AssistantService:
                     msg_type in ("log_entry", "log_delta", "ask_user_question", "queued_message")
                     and status != "running"
                 ):
-                    # 发送、自主轮次都先切 running 再产出这些消息（发送登记排队消息与切 running 同步完成）：
-                    # 先推 running，新一轮的内容与排队消息不落在旧终态之下。
                     live_status = await self.session_manager.get_status(session_id) or status
                     if live_status == "running":
                         status = live_status
@@ -842,11 +1144,9 @@ class AssistantService:
 
                 if msg_type == "queued_message":
                     if message.get("op") == "remove":
-                        # 按用户撤回移出时带上意图（``withdrawn``）与编辑时退回输入框的内容（``message``）
                         removed = {k: v for k, v in message.items() if k in ("id", "withdrawn", "message")}
                         yield self._sse_event("queue_remove", {"session_id": session_id, **removed})
                     elif message.get("op") == "reorder":
-                        # 立即发送把消息排到最前：重播整份快照，客户端按它重排托盘
                         yield self._sse_event("queue", {"session_id": session_id, "messages": message.get("messages")})
                     else:
                         yield self._sse_event(
@@ -859,6 +1159,14 @@ class AssistantService:
                         "question",
                         await self._with_session_metadata(copy.deepcopy(message), session_id=session_id),
                     )
+                    continue
+
+                if msg_type == "session_config":
+                    yield self._sse_event("session_config", {k: v for k, v in message.items() if k != "type"})
+                    continue
+
+                if msg_type == "context_usage":
+                    yield self._sse_event("context_usage", {k: v for k, v in message.items() if k != "type"})
                     continue
 
                 if msg_type == "runtime_status":
@@ -967,7 +1275,7 @@ class AssistantService:
             "is_error": is_error,
             "session_id": session_id,
         }
-        api_error_status = message.get("api_error_status")  # SDK 0.1.76+
+        api_error_status = message.get("api_error_status")
         if api_error_status is not None:
             payload["api_error_status"] = api_error_status
         return payload
@@ -984,20 +1292,10 @@ class AssistantService:
         normalized.pop("sdk_session_id", None)
         return normalized
 
-    # ==================== Lifecycle ====================
-
     async def shutdown(self) -> None:
         """Shutdown service gracefully."""
         await self.session_manager.shutdown_gracefully()
 
-    # ==================== Skills ====================
-
-    # Lucide icon hint for each user-invocable skill. The display name is
-    # **not** stored here — the frontend resolves it from i18n
-    # ``dashboard:skill_name_<id>`` (single source of truth for skill labels
-    # lives in ``frontend/src/i18n/{zh,en,vi}/dashboard.ts``).
-    # ``tests/unit/test_frontend_skill_i18n.py`` cross-checks SKILL.md against
-    # those keys so adding a user-invocable skill without translations fails CI.
     _SKILL_ICONS: ClassVar[dict[str, str]] = {
         "video-workflow": "clapperboard",
         "generate-storyboard": "images",
@@ -1065,14 +1363,6 @@ class AssistantService:
 
     @staticmethod
     def _resolve_skill_entry_file(skill_dir: Path) -> Path | None:
-        # profile 端的 content_mode 变体（SKILL.narration.md / SKILL.drama.md）只在 sync
-        # 进项目目录时才会被物化为 SKILL.md；列表接口直接扫 profile 时必须自己识别变体，
-        # 否则 video-workflow 这类 variant-only skill 永远拿不到。
-        #
-        # 查找契约与 tests/unit/test_frontend_skill_i18n.py:_find_skill_md 保持一致：
-        # 用 is_file 严格筛文件、按 sorted(VALID_CONTENT_MODES) 显式枚举有效模式、
-        # 校验 common/variant 互斥、变体完整，且所有变体的 name/user-invocable 一致。
-        # 非法形态 warning 后返回 None，避免列表随机暴露某个 mode 的破损配置。
         variants = [skill_dir / f"SKILL.{mode}.md" for mode in sorted(VALID_CONTENT_MODES)]
         existing = [v for v in variants if v.is_file()]
         common = skill_dir / "SKILL.md"
@@ -1126,8 +1416,6 @@ class AssistantService:
                 "user_invocable": metadata.user_invocable,
             }
 
-        # Keep legacy body-only Skills readable; shipped profile files are required
-        # to have YAML frontmatter by the static profile lint.
         name = fallback_name
         description = ""
         user_invocable = True

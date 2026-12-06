@@ -51,22 +51,20 @@ from lib.asset_library.control_plane import ProviderAssetDetail
 from lib.db.base import utc_now
 from lib.db.models.asset_library import AssetLibraryAccount, ProviderAssetLink
 from lib.db.repositories.asset_library_repo import AssetLibraryRepository
-from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, UnprocessableError
+from lib.material.external_image_supply import get_external_image_supply_status
+from lib.material.formal_objects import ObjectStorageRelocatingError
 from lib.material.storage import ContentVersion, LocalMaterialStorage
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 
 LinkState = Literal["pending", "submitting", "processing", "active", "failed", "uncertain"]
 
-#: 还没有定论、后台仍会推进或查询的状态。
 IN_FLIGHT_STATES: frozenset[str] = frozenset({"pending", "submitting", "processing", "uncertain"})
 
-#: 可以上传到供应商素材库的图片资源类型：资产图与角色衍生图。
 UPLOADABLE_RESOURCE_TYPES: frozenset[str] = frozenset(
     {"characters", "scenes", "props", "products", CHARACTER_DERIVATIVE_RESOURCE_TYPE}
 )
 
-#: 入库请求里素材名称的上限（供应商限制 64 个字符）。
 _NAME_LIMIT = 64
 
 
@@ -198,7 +196,10 @@ async def request_upload(
     account = await AssetLibraryRepository(session).get_account(account_id)
     if account is None:
         raise NotFoundError("asset_library_account_not_found")
-    if await ObjectStorageConnectionRepository(session).get() is None:
+    supply = await get_external_image_supply_status(session)
+    if not supply.available:
+        if supply.blocked_reason == "object_storage_relocating":
+            raise ObjectStorageRelocatingError()
         raise UnprocessableError("provider_asset_upload_needs_object_storage")
     content_version = target.content_version
     if content_version.id is None or content_version.digest is None:
@@ -401,7 +402,6 @@ async def copy_usable_links(
     return copies
 
 
-#: 归档导入的关联不经本实例的任何账号记录提交或查询，账号记录 ID 记为 0；账号记录 ID 从 1 起，不会与它相等。
 ARCHIVED_LINK_ACCOUNT_ID = 0
 
 _ARCHIVED_ORIGINS = frozenset({"upload", "import"})
@@ -590,7 +590,7 @@ async def adopt_archived_links(
         try:
             await _insert_selected(session, copy)
         except ConflictError:
-            continue  # 包里同一内容版本在同一范围有两条关联：先写入的一条为准
+            continue
         adopted.append(copy)
     return adopted
 

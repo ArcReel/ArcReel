@@ -88,13 +88,11 @@ class TestVideoGenerationRequestNewFields:
 class TestGrokVideoCapabilities:
     def test_no_start_frame_overlay_field(self):
         """Grok 同时下发 image_url 与 reference_image_urls，但字段已收敛，不再单独声明该组合能力。"""
-        from unittest.mock import patch
-
         from lib.backends.video_backends.grok import GrokVideoBackend
+        from tests.fakes import captured_grok_clients
 
-        with patch("lib.backends.video_backends.grok.create_grok_client"):
+        with captured_grok_clients("lib.backends.video_backends.grok"):
             caps = GrokVideoBackend(api_key="test-key").video_capabilities
-        # 通道实现了参考图且不设上限，各型号的上限来自条目
         assert caps.max_reference_images is None
         assert not hasattr(caps, "reference_images_with_start_frame")
 
@@ -108,12 +106,10 @@ class TestVideoCapabilitiesForModel:
         from lib.backends.backend_assembly.specs import builtin_video_capabilities_for_model
         from lib.backends.video_backends.ark import Seedance2VideoBackend
 
-        # 不构造实例（即不构造 Ark SDK client、不需 api_key）即可取得通道声明：不设参考图上限
         assert (
             Seedance2VideoBackend.video_capabilities_for_model("doubao-seedance-2-0-260128").max_reference_images
             is None
         )
-        # 生效上限来自条目
         assert builtin_video_capabilities_for_model("ark", "doubao-seedance-2-0-260128").max_reference_images == 9
 
     def test_vidu_returns_seven(self):
@@ -137,7 +133,6 @@ class TestVideoCapabilitiesForModel:
         ("model", "expected"),
         [
             ("MiniMax-Hailuo-2.3", True),
-            # Fast 仅图生视频：这条收窄由 minimax-hailuo-v1-fast 定义里必需的首帧输入承担。
             ("MiniMax-Hailuo-2.3-Fast", False),
             ("MiniMax-H3", True),
         ],
@@ -217,35 +212,6 @@ class TestVideoAudioTrack:
         from lib.config.resolver import VideoGenerationType
 
         assert get_args(VideoRoute) == get_args(VideoGenerationType)
-
-    def test_registry_lookup_matches_backend_declaration(self):
-        """lib.config 侧的派生查询与 backend 声明同值——展示层与入队预检读的就是这一份。"""
-        from lib.backends.backend_assembly.specs import builtin_video_capabilities_for_model
-        from lib.catalog import query as catalog
-        from lib.config.registry import PROVIDER_REGISTRY
-        from lib.config.resolver import builtin_video_audio_track
-
-        video_models = [
-            (provider_id, model_id)
-            for provider_id in PROVIDER_REGISTRY
-            for model_id, info in catalog.list_models(provider_id).items()
-            if info.media_type == "video"
-        ]
-        assert video_models
-        for provider_id, model_id in video_models:
-            caps = builtin_video_capabilities_for_model(provider_id, model_id)
-            for route in ("i2v", "r2v"):
-                assert builtin_video_audio_track(provider_id, model_id, generation_type=route) == (
-                    caps.audio_track_for_route(route).value
-                ), (provider_id, model_id, route)
-
-    def test_lookup_returns_none_without_signal(self):
-        """非视频 model / 未知供应商没有逐模型声明，返回 None 交调用方按无信号不收紧处理。"""
-        from lib.config.resolver import builtin_video_audio_track
-
-        assert builtin_video_audio_track("dashscope", "wan2.7-image", generation_type="i2v") is None
-        assert builtin_video_audio_track("custom-1", "whatever", generation_type="i2v") is None
-        assert builtin_video_audio_track("kling", "not-a-registered-model", generation_type="i2v") is None
 
 
 class TestVideoCapabilitySingleSourceOfTruth:

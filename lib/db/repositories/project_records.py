@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db.base import utc_now
@@ -22,8 +22,6 @@ from lib.db.models.session import AgentSession
 from lib.db.models.task import GenerationBatch, Task
 
 _DELETED_MARKER = "#deleted-"
-#: 按项目名关联项目的记录。供应商素材关联按项目里的内容版本身份键控，同名新项目的同一身份不能继承它。
-#: 正式对象引用随项目改挂：已删除项目仍可恢复，它的引用继续保留对象，彻底删除时按墓碑名撤下。
 _PROJECT_KEYED_MODELS = (Task, GenerationBatch, ApiCall, AgentSession, ProviderAssetLink, FormalObjectRef)
 _DELETED_NAME_RE = re.compile(r"^([A-Za-z0-9-]+)#deleted-(\d{8}T\d{6}Z)$")
 
@@ -58,20 +56,25 @@ async def retire_project_records(session: AsyncSession, project_name: str) -> tu
     """
     now = utc_now()
     tombstone = _deleted_project_name(project_name, now)
-    await session.execute(
+    queued = Task.status == "queued"
+    retired_tasks = await session.execute(
         update(Task)
-        .where(Task.project_name == project_name, Task.status == "queued")
-        .values(status="cancelled", cancelled_by="user", finished_at=now, updated_at=now)
+        .where(Task.project_name == project_name)
+        .values(
+            project_name=tombstone,
+            status=case((queued, "cancelled"), else_=Task.status),
+            cancelled_by=case((queued, "user"), else_=Task.cancelled_by),
+            finished_at=case((queued, now), else_=Task.finished_at),
+            updated_at=case((queued, now), else_=Task.updated_at),
+        )
+        .returning(Task.task_id, Task.status)
     )
-    # 在取消排队任务之后读：与之并发的认领要么已把任务翻成 running，要么只能看到它已取消。
-    running = await session.execute(
-        select(Task.task_id).where(Task.project_name == project_name, Task.status == "running")
-    )
-    running_task_ids = list(running.scalars())
+    running_task_ids = [task_id for task_id, status in retired_tasks if status == "running"]
     for model in _PROJECT_KEYED_MODELS:
+        if model is Task:
+            continue
         stmt = update(model).where(model.project_name == project_name)
         if model is FormalObjectRef:
-            # 进行中提交的占用留在项目名下：覆盖导入先在项目名下提交新图片、再收尾旧项目，结算按项目名记新项目的引用
             stmt = stmt.where(FormalObjectRef.state != "pending")
         await session.execute(stmt.values(project_name=tombstone))
     return tombstone, running_task_ids

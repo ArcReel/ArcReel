@@ -12,7 +12,7 @@ from alembic import command
 
 
 def _upgrade_with(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
     rows: list[dict[str, object]],
 ) -> dict[tuple[str, str], str | None]:
@@ -20,9 +20,8 @@ def _upgrade_with(
 
     更早的迁移会预置官方收录模型的状态行，只读回本用例写入的。
     """
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_builtin_model_endpoint.py")
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:
@@ -47,13 +46,12 @@ def _upgrade_with(
 
 
 def test_user_added_models_keep_the_channel_they_used_before_upgrade(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
     endpoints = _upgrade_with(
-        alembic_cfg,
+        alembic_at,
         migration_revisions,
         [
-            # 靠条目绑定识别为 H3 的不透明 ID：升级前内置 MiniMax 只按 API 模型名选通道，走的是海螺 2.3 的请求结构
             {
                 "provider_id": "minimax",
                 "model_id": "acme-video-pro",
@@ -65,7 +63,6 @@ def test_user_added_models_keep_the_channel_they_used_before_upgrade(
             {"provider_id": "ark", "model_id": "doubao-seedance-x", "media_type": "video"},
             {"provider_id": "grok", "model_id": "grok-imagine-image-2", "media_type": "image"},
             {"provider_id": "openai", "model_id": "gpt-5.9", "media_type": "text"},
-            # 官方收录模型的启用状态行：端点跟随官方，不记
             {"provider_id": "minimax", "model_id": "MiniMax-H3", "user_added": False},
         ],
     )
@@ -82,11 +79,10 @@ def test_user_added_models_keep_the_channel_they_used_before_upgrade(
 
 
 def test_downgrade_drops_the_endpoint_column(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_builtin_model_endpoint.py")
-    command.upgrade(cfg, revision)
+    cfg, db_path = alembic_at(revision)
     command.downgrade(cfg, parent)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:

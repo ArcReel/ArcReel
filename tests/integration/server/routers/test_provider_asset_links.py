@@ -12,11 +12,10 @@ import json
 import logging
 import threading
 from collections.abc import Generator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -27,7 +26,6 @@ from mcp import types
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from tos.exceptions import TosServerError
 
 from lib.artifacts import version_manager
 from lib.asset_library import importing, ingest, links
@@ -43,7 +41,9 @@ from lib.db.models.object_storage import FormalObjectRef, RelayObject
 from lib.db.repositories.asset_library_repo import AssetLibraryRepository
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
+from lib.generation.generation_queue import GenerationQueue
 from lib.infra.async_thread import run_sync_transaction
+from lib.infra.logging_config import _install_httpx_url_redaction
 from lib.material.formal_objects import MATERIAL_STORAGE_TARGET_SETTING, formal_object_key
 from lib.material.work_files import cleanup_work_cache
 from lib.project.asset_types import DERIVATIVES_FIELD
@@ -69,47 +69,50 @@ from server.services.project.provider_asset_import import import_provider_asset
 from server.services.project.workflow_planner import WorkflowPlanner
 from server.tool_runtime import CallerContext, ProjectScope, Services
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import bind_session_factory, use_object_storage_sdk, use_project_manager, use_upload_claim_registration
+from tests.fakes import (
+    bind_session_factory,
+    s3_client_error,
+    use_object_storage_sdk,
+    use_project_manager,
+    use_upload_claim_registration,
+)
 from tests.http_capture import capture_http, request_json
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 
 VOLC_HOST = "https://ark.cn-beijing.volcengineapi.com/"
 SK = "TEST-CONTROLPLANE-SECRET-0003"
-TOS_SK = "TEST-TOS-SECRET-0003"
+TOS_SK = "TEST-S3-SECRET-0003"
 LINKS = "/api/v1/projects/demo/provider-asset-links"
 
 
-class MemoryTos:
-    """TOS SDK 客户端替身：对象存在内存里，可以让写入或删除失败。"""
+class MemoryS3:
+    """S3 SDK 客户端替身：对象存在内存里，可以让写入或删除失败。"""
 
     def __init__(self, bucket_state: dict[str, Any]) -> None:
         self.state = bucket_state
 
-    def put_object(self, *, bucket: str, key: str, content: bytes, content_type: str | None = None):
+    def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
         if self.state["fail_put"]:
-            raise _server_error(503, "ServiceUnavailable")
-        self.state["objects"][(bucket, key)] = content
-        return SimpleNamespace(etag="etag")
+            raise s3_client_error(503, "ServiceUnavailable")
+        self.state["objects"][(Bucket, Key)] = Body
+        return {"ETag": "etag"}
 
-    def head_object(self, *, bucket: str, key: str):
-        if (bucket, key) not in self.state["objects"]:
-            raise _server_error(404, "NoSuchKey")
-        return SimpleNamespace(content_length=len(self.state["objects"][(bucket, key)]), etag="etag")
+    def head_object(self, *, Bucket: str, Key: str):
+        if (Bucket, Key) not in self.state["objects"]:
+            raise s3_client_error(404, "NoSuchKey")
+        return {"ContentLength": len(self.state["objects"][(Bucket, Key)]), "ETag": "etag"}
 
-    def pre_signed_url(self, *, bucket: str, key: str, expires: int, **_kwargs):
-        self.state["presigned"].append((key, expires))
-        return SimpleNamespace(signed_url=f"https://{bucket}.tos.example/{key}?X-Tos-Signature=sig", signed_header={})
+    def generate_presigned_url(self, _client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
+        bucket, key = Params["Bucket"], Params["Key"]
+        self.state["presigned"].append((key, ExpiresIn))
+        return f"https://{bucket}.tos.example/{key}?X-Amz-Signature=sig"
 
-    def delete_object(self, *, bucket: str, key: str):
-        self.state["delete_calls"].append(key)
+    def delete_object(self, *, Bucket: str, Key: str):
+        self.state["delete_calls"].append(Key)
         if self.state["fail_delete"]:
-            raise _server_error(500, "InternalError")
-        self.state["objects"].pop((bucket, key), None)
-
-
-def _server_error(status: int, code: str) -> TosServerError:
-    resp = SimpleNamespace(request_id="req-1", headers={}, status=status)
-    return TosServerError(resp, "failed", code, "host", "/bucket")
+            raise s3_client_error(500, "InternalError")
+        self.state["objects"].pop((Bucket, Key), None)
+        return {}
 
 
 @pytest.fixture
@@ -121,7 +124,7 @@ def bucket(monkeypatch) -> dict[str, Any]:
         "fail_put": False,
         "fail_delete": False,
     }
-    use_object_storage_sdk(monkeypatch, lambda config: MemoryTos(state))
+    use_object_storage_sdk(monkeypatch, lambda config: MemoryS3(state))
     return state
 
 
@@ -160,8 +163,10 @@ class ControlPlane:
 
 
 @pytest.fixture
-def sessions(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(db_engine, expire_on_commit=False)
+def sessions(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> async_sessionmaker[AsyncSession]:
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    bind_session_factory(monkeypatch, factory)
+    return factory
 
 
 @pytest.fixture
@@ -204,11 +209,12 @@ async def _configure(sessions: async_sessionmaker[AsyncSession], *, object_stora
     async with sessions() as session:
         if object_storage:
             await ObjectStorageConnectionRepository(session).save(
-                kind="tos",
+                kind="s3",
                 region="cn-beijing",
-                endpoint="tos-cn-beijing.volces.com",
+                endpoint="https://tos-s3-cn-beijing.volces.com",
                 bucket="relay-bucket",
-                access_key_id="TEST-TOS-AK-0003",
+                addressing_style="virtual",
+                access_key_id="TEST-S3-AK-0003",
                 secret_access_key=TOS_SK,
             )
         account = await AssetLibraryRepository(session).create_account(
@@ -272,10 +278,8 @@ async def test_upload_reaches_active_link_bound_to_the_frozen_version(api, sessi
     assert job["state"] == "pending"
     assert job["usable"] is False
     assert job["content_version_id"] == version_a["id"]
-    # 取得素材 ID 之前，选定的入库任务已可查询
     assert [link["state"] for link in _panel(api)["links"]] == ["pending"]
 
-    # 入库期间改选到 B：B 不继承 A 的入库任务
     _upload_sheet(api, image_b)
     panel_b = _panel(api)
     assert panel_b["content_version"]["id"] != version_a["id"]
@@ -287,7 +291,6 @@ async def test_upload_reaches_active_link_bound_to_the_frozen_version(api, sessi
     t0 = utc_now()
     await _run(sessions, control, t0)
 
-    # 中转上传的是提交时冻结的 A，不是此刻选中的 B
     assert list(bucket["objects"].values()) == [image_a]
     (relay_key, expires) = bucket["presigned"][0]
     assert relay_key.startswith("arcreel-relay/")
@@ -303,7 +306,6 @@ async def test_upload_reaches_active_link_bound_to_the_frozen_version(api, sessi
     link = await _link(sessions, job["id"])
     assert (link.state, link.provider_asset_id) == ("processing", "asset-20261103-a")
 
-    # 刚取得素材 ID：中转副本不能删
     await _run(sessions, control, t0 + timedelta(minutes=1))
     assert (await _link(sessions, job["id"])).state == "processing"
     assert bucket["delete_calls"] == []
@@ -312,9 +314,8 @@ async def test_upload_reaches_active_link_bound_to_the_frozen_version(api, sessi
     link = await _link(sessions, job["id"])
     assert link.state == "active"
     assert link.selected is True
-    assert bucket["delete_calls"] == []  # 定论后仍保留到最短保留期
+    assert bucket["delete_calls"] == []
 
-    # 生成侧按内容版本与调用范围查到 A 的可用关联；B 没有
     async with sessions() as session:
         account = await AssetLibraryRepository(session).get_account(account_id)
         assert account is not None
@@ -327,22 +328,20 @@ async def test_upload_reaches_active_link_bound_to_the_frozen_version(api, sessi
     assert found_a.id == job["id"]
     assert found_b is None
 
-    # 切回 A：面板显示 A 仍可用的关联
     resp = api.post("/api/v1/projects/demo/versions/characters/Alice/restore/1")
     assert resp.status_code == 200, resp.text
     [shown] = _panel(api)["links"]
     assert (shown["id"], shown["state"], shown["usable"]) == (job["id"], "active", True)
     assert shown["provider_asset_id"] == "asset-20261103-a"
 
-    # 最短保留期过后实际清理中转副本，正式图片与版本快照不受影响
     await _run(sessions, control, t0 + timedelta(hours=2))
     assert bucket["delete_calls"] == [relay_key]
     assert bucket["objects"] == {}
     [relay] = await _relays(sessions)
     assert relay.state == "deleted"
     assert _panel(api)["content_version"]["id"] == version_a["id"]
-    # 签名地址与控制面密钥不进日志
-    assert "X-Tos-Signature" not in caplog.text
+    assert "X-Amz-Signature" not in caplog.text
+    assert create[0]["URL"] not in caplog.text
     assert SK not in caplog.text
 
 
@@ -370,7 +369,6 @@ async def test_formal_object_is_presigned_directly_and_never_swept_as_relay(api,
     assert (await _link(sessions, job["id"])).state == "active"
     assert bucket["delete_calls"] == []
     assert list(bucket["objects"]) == [("relay-bucket", formal_key)]
-    # 保留期过后入库任务撤下自己的引用，项目仍在使用，对象保留
     assert await _holders(sessions) == {("demo", "active")}
 
 
@@ -419,7 +417,6 @@ async def test_processing_ingest_keeps_its_signed_formal_object_after_the_source
         assert bucket["delete_calls"] == [formal_key]
         return
 
-    # 地址过期再过宽限期，供应商已无法取图：撤下入库任务的引用，对象失去全部引用后回收
     await _run(sessions, control, t0 + ingest.RELAY_URL_TTL + timedelta(hours=1, minutes=1))
     assert await _holders(sessions) == set()
     assert bucket["delete_calls"] == [formal_key]
@@ -437,9 +434,6 @@ async def test_relay_read_of_a_remote_version_is_not_evicted_between_fetch_and_r
         await session.commit()
     _upload_sheet(api, solid_png_bytes((90, 30, 60), size=(400, 400)))
 
-    async def _unavailable(*_args: Any, **_kwargs: Any) -> bool:
-        return False  # 正式对象此刻不能签名，入库回落中转副本
-
     fetch = ingest.ensure_content_version_file
     cleanups: list[Any] = []
 
@@ -448,7 +442,13 @@ async def test_relay_read_of_a_remote_version_is_not_evicted_between_fetch_and_r
         cleanups.append(await cleanup_work_cache(project.projects_dir, min_idle=timedelta(0), session_factory=sessions))
         return path
 
-    monkeypatch.setattr(ingest, "add_reference", _unavailable)
+    issue = ingest.issue_external_image_url
+
+    async def _issue_without_formal_locator(*args: Any, **kwargs: Any):
+        kwargs["source"] = replace(kwargs["source"], formal_locator=None)
+        return await issue(*args, **kwargs)
+
+    monkeypatch.setattr(ingest, "issue_external_image_url", _issue_without_formal_locator)
     monkeypatch.setattr(ingest, "ensure_content_version_file", _fetch_then_cleanup)
     job = _start_upload(api, account_id)
     await _run(sessions, ControlPlane(), utc_now())
@@ -466,7 +466,6 @@ async def test_unlink_releases_only_the_relation_and_late_result_does_not_restor
     _upload_sheet(api, solid_png_bytes((1, 2, 3), size=(400, 400)))
     job = _start_upload(api, account_id)
 
-    # 同一范围已有选定任务时不能重复上传
     resp = api.post(LINKS, json={"resource_type": "characters", "resource_id": "Alice", "account_id": account_id})
     assert resp.status_code == 409
 
@@ -476,16 +475,13 @@ async def test_unlink_releases_only_the_relation_and_late_result_does_not_restor
     assert api.delete(f"{LINKS}/{job['id']}").status_code == 204
     assert _panel(api)["links"] == []
 
-    # 迟到的可用结果只更新事实，不恢复关系
     await _run(sessions, control, t0 + timedelta(minutes=1))
     link = await _link(sessions, job["id"])
     assert (link.state, link.selected) == ("active", False)
     assert _panel(api)["links"] == []
-    # 解除关联不删除供应商素材，也不删 ArcReel 图片
     assert control.actions("DeleteAsset") == []
     assert _panel(api)["content_version"] is not None
 
-    # 解除后可以重新上传，得到新的入库任务
     again = _start_upload(api, account_id)
     assert again["id"] != job["id"]
 
@@ -537,7 +533,6 @@ async def test_uncertain_submission_is_recovered_by_name_without_recreating(api,
     panel = _panel(api)["links"][0]
     assert (panel["state"], panel["usable"]) == ("uncertain", False)
 
-    # 下一轮按提交时的名称查回素材 ID，不再发 CreateAsset
     control.listed_assets = [
         {"Id": "asset-recovered", "Name": link.submit_name, "Status": "Processing"},
         {"Id": "asset-other", "Name": f"{link.submit_name}-copy", "Status": "Active"},
@@ -621,13 +616,11 @@ async def test_reconfirmed_binding_after_key_change_does_not_select_the_old_acco
             await selected_link(session, project_name="demo", content_version_id=content_version_id, scope=scope_b)
             is None
         )
-        # 旧关联不删除、不改写，仍属于原账号身份的范围
         kept = await selected_link(session, project_name="demo", content_version_id=content_version_id, scope=scope_a)
     assert kept is not None
     assert kept.id == job["id"]
     assert scope_of(kept) == scope_a
 
-    # 面板把旧关联单列为另一范围，账号行可以为新身份重新上传
     panel = _panel(api)
     [shown] = panel["links"]
     [account] = panel["accounts"]
@@ -680,14 +673,12 @@ async def test_provider_rejection_keeps_reason_and_relay_is_cleaned_with_retry(a
     assert shown["error_code"] == "InputImageSensitiveContentDetected"
     assert shown["error_message"] == "image rejected"
 
-    # 删除失败保留定位与原因，退避后重试成功
     bucket["fail_delete"] = True
     await _run(sessions, control, t0 + timedelta(hours=2))
     [relay] = await _relays(sessions)
     assert (relay.state, relay.last_error, relay.delete_attempts) == ("retained", "provider:InternalError", 1)
     await _run(sessions, control, t0 + timedelta(hours=2, minutes=1))
-    assert len(bucket["delete_calls"]) == 1  # 退避期内不重试
-    # 删除重试次数累积很多后，退避仍停在上限，不因溢出中断整轮处理
+    assert len(bucket["delete_calls"]) == 1
     async with sessions() as session:
         stored = await session.get(RelayObject, relay.id)
         assert stored is not None
@@ -804,9 +795,12 @@ async def test_connection_change_clears_relay_and_fails_processing_ingest(api, s
     changed = api.put(
         "/api/v1/object-storage/connection",
         json={
+            "kind": "s3",
             "region": "cn-beijing",
-            "endpoint": "tos-cn-beijing.volces.com",
+            "endpoint": "https://tos-s3-cn-beijing.volces.com",
             "bucket": "another-bucket",
+            "access_key_id": "TEST-S3-AK-NEW",
+            "secret_access_key": "TEST-S3-SECRET-NEW",
         },
     )
     assert changed.status_code == 200, changed.text
@@ -860,15 +854,17 @@ async def test_connection_disposal_waits_for_relay_upload_and_clears_its_records
     release = threading.Event()
     loop = asyncio.get_running_loop()
 
-    class PausedTos(MemoryTos):
+    class PausedS3(MemoryS3):
         def put_object(self, **kwargs):
             result = super().put_object(**kwargs)
             loop.call_soon_threadsafe(entered.set)
             assert release.wait(timeout=10), "test did not release the upload"
             return result
 
-    use_object_storage_sdk(monkeypatch, lambda config: PausedTos(bucket))
-    shared_lock = ingest.connection_change_lock()
+    use_object_storage_sdk(monkeypatch, lambda config: PausedS3(bucket))
+    from lib.material.formal_objects import connection_change_lock
+
+    shared_lock = connection_change_lock()
 
     acquire = shared_lock.acquire
 
@@ -910,8 +906,6 @@ async def test_upload_requires_an_image_and_object_storage(api, sessions, bucket
     assert "对象存储" in resp.json()["detail"]
     assert _panel(api)["links"] == []
 
-
-# ── 从素材库选择已有图片 ─────────────────────────────────────────────
 
 ASSET_URL = "https://ark-asset.cn-beijing.volcengine.example/asset-20261103-b.png"
 ASSET_SIGNATURE = "X-Tos-Signature=TEST-SIGNATURE-0003"
@@ -960,11 +954,14 @@ async def _all_links(sessions) -> list[ProviderAssetLink]:
 
 @pytest.mark.parametrize("large_original", [False, True])
 async def test_import_saves_provider_image_as_uploaded_version_with_active_link(
-    api, sessions, project, public_dns, caplog, large_original
+    api, sessions, project, public_dns, caplog, monkeypatch, large_original
 ):
     """导入闭环：取回素材原图保存为成品新版本，关联属于这个版本且可用；切回旧版本不继承关联。"""
+    httpx_logger = logging.getLogger("httpx")
+    monkeypatch.setattr(httpx_logger, "filters", httpx_logger.filters.copy())
+    _install_httpx_url_redaction()
     caplog.set_level(logging.INFO)
-    account_id = await _configure(sessions, object_storage=False)  # 导入不经对象存储中转
+    account_id = await _configure(sessions, object_storage=False)
     image_a = solid_png_bytes((200, 10, 10), size=(400, 400))
     image_b = solid_png_bytes((10, 10, 200), size=(400, 400))
     if large_original:
@@ -982,12 +979,10 @@ async def test_import_saves_provider_image_as_uploaded_version_with_active_link(
         resp = _import(api, account_id)
     assert resp.status_code == 201, resp.text
     body = resp.json()
-    # 只按 GetAsset 返回的地址取图，查询带账号的供应商项目
     assert [b["ProjectName"] for b in control.actions("GetAsset")] == ["film"]
     assert download.call_count == 1
     assert ASSET_SIGNATURE in str(download.calls.last.request.url)
 
-    # 正式内容是素材原图，按手动上传成品记入版本历史
     sheet = project.get_project_path("demo") / "characters" / "Alice.png"
     assert sheet.read_bytes() == image_b
     history = _versions(api)
@@ -996,7 +991,6 @@ async def test_import_saves_provider_image_as_uploaded_version_with_active_link(
     assert record["source"] == "manual_upload"
     assert record["content_version_id"] == body["content_version"]["id"] != version_a["id"]
 
-    # 关联属于新内容版本，保留账号范围，可用于生成
     link = body["link"]
     assert (link["state"], link["usable"], link["provider_asset_id"]) == ("active", True, "asset-20261103-b")
     assert (link["site"], link["region"], link["provider_project_name"]) == ("volcengine", "cn-beijing", "film")
@@ -1012,13 +1006,11 @@ async def test_import_saves_provider_image_as_uploaded_version_with_active_link(
     assert found is not None
     assert found.id == link["id"]
 
-    # 切回 A：A 没有关联；再切回导入的版本，关联仍在
     assert api.post("/api/v1/projects/demo/versions/characters/Alice/restore/1").status_code == 200
     assert _panel(api)["links"] == []
     assert api.post("/api/v1/projects/demo/versions/characters/Alice/restore/2").status_code == 200
     assert [shown["id"] for shown in _panel(api)["links"]] == [link["id"]]
 
-    # 签名地址与控制面密钥不进响应与日志
     assert ASSET_SIGNATURE not in resp.text
     assert "TEST-SIGNATURE" not in caplog.text
     assert SK not in caplog.text
@@ -1198,10 +1190,6 @@ async def test_import_follows_the_storage_choice_and_keeps_the_original_bytes(
     assert [kept.id for kept in await _all_links(sessions)] == [link.id]
 
 
-# ── 角色衍生图 ───────────────────────────────────────────────────────
-# 衍生图走自己的手动上传成品路径（规范路径固定为 .png），关联编排与资产图共用；
-# 这里只覆盖衍生特有的部分：落盘与版本、PNG 封装下的原像素保真、关联可用与解除，以及提交钩子的回滚。
-
 DERIVATIVE = {"resource_type": "character_derivatives", "resource_id": "Alice/战斗装"}
 DERIVATIVE_SHEET = Path("characters") / "derivatives" / "Alice" / "战斗装.png"
 
@@ -1270,7 +1258,6 @@ async def test_derivative_import_saves_original_pixels_as_uploaded_version_with_
     assert resp.status_code == 201, resp.text
     body = resp.json()
 
-    # 衍生规范路径是 .png：PNG 原样保存，JPEG 只换封装，像素与素材一致
     saved = (project.get_project_path("demo") / DERIVATIVE_SHEET).read_bytes()
     if original_format == "png":
         assert saved == original
@@ -1288,7 +1275,6 @@ async def test_derivative_import_saves_original_pixels_as_uploaded_version_with_
     assert [shown["id"] for shown in _derivative_panel(api)["links"]] == [link["id"]]
     assert ASSET_SIGNATURE not in resp.text
 
-    # 切回旧版本不继承关联；回到导入的版本后解除，只解除关系，图片仍在
     assert api.post("/api/v1/projects/demo/versions/character-derivative/Alice/战斗装/restore/1").status_code == 200
     assert _derivative_panel(api)["links"] == []
     assert api.post("/api/v1/projects/demo/versions/character-derivative/Alice/战斗装/restore/2").status_code == 200
@@ -1375,11 +1361,6 @@ async def test_derivative_import_failing_after_link_keeps_selected_version_and_n
     assert await _all_links(sessions) == []
 
 
-# ── Agent 工具 ───────────────────────────────────────────────────────
-# 工具经两宿主的真实 adapter 调用，与 Web 共用同一组关联记录；领域规则已由上面的 Web 用例覆盖，
-# 这里只验证明确指令、立即返回、两宿主结果一致，以及结果里不带密钥与签名。
-
-
 @pytest.fixture
 def agent_services(project, sessions) -> Services:
     return Services(
@@ -1434,7 +1415,6 @@ async def test_agent_uploads_only_on_explicit_request_and_shares_the_web_links(a
     _upload_sheet(api, solid_png_bytes((200, 10, 10), size=(400, 400)))
     target = {"resource_type": "character", "resource_id": "Alice", "account_id": account_id}
 
-    # 没有用户明确要求（例如只是生成被拒）时，入口拒绝，不创建入库任务
     refused, refused_json = await _embedded(agent_services, "upload_to_provider_asset_library", target)
     assert refused.isError is True
     assert refused_json["problem"]["code"] == "invalid_request"
@@ -1445,11 +1425,9 @@ async def test_agent_uploads_only_on_explicit_request_and_shares_the_web_links(a
     )
     assert started.isError is False
     job = started_json["provider_asset_link"]
-    # 不等待供应商：后台尚未推进，返回的是待上传的任务
     assert (job["state"], job["usable"], job["polling"]) == ("pending", False, True)
     assert [link["id"] for link in _panel(api)["links"]] == [job["id"]]
 
-    # 同一范围重复上传：沿用领域层的冲突判断与错误码
     again = await _remote(agent_services, "upload_to_provider_asset_library", {**target, "user_requested": True})
     assert again.isError is True
     assert again.structuredContent is not None
@@ -1457,17 +1435,17 @@ async def test_agent_uploads_only_on_explicit_request_and_shares_the_web_links(a
 
     control = ControlPlane(asset_status=[{"Status": "Active", "Name": "x", "AssetType": "Image"}])
     t0 = utc_now()
-    query = {"resource_type": "character", "resource_id": "Alice"}
+    query = {"view": "links", "resource_type": "character", "resource_id": "Alice"}
     await _run(sessions, control, t0)
-    _, processing = await _embedded(agent_services, "get_provider_asset_links", query)
-    assert [link["state"] for link in processing["provider_asset_links"]["links"]] == ["processing"]
+    _, processing = await _embedded(agent_services, "query_provider_assets", query)
+    assert [link["state"] for link in processing["provider_assets"]["links"]] == ["processing"]
     await _run(sessions, control, t0 + timedelta(minutes=10))
 
-    embedded, embedded_json = await _embedded(agent_services, "get_provider_asset_links", query)
-    remote = await _remote(agent_services, "get_provider_asset_links", query)
+    embedded, embedded_json = await _embedded(agent_services, "query_provider_assets", query)
+    remote = await _remote(agent_services, "query_provider_assets", query)
     assert embedded.isError is remote.isError is False
     assert embedded_json == remote.structuredContent
-    panel = embedded_json["provider_asset_links"]
+    panel = {k: v for k, v in embedded_json["provider_assets"].items() if k != "view"}
     assert panel == _panel(api)
     [shown] = panel["links"]
     assert (shown["id"], shown["state"], shown["usable"]) == (job["id"], "active", True)
@@ -1481,7 +1459,6 @@ async def test_agent_uploads_only_on_explicit_request_and_shares_the_web_links(a
     assert _panel(api)["content_version"] is not None
     assert control.actions("DeleteAsset") == []
 
-    # 工具结果不带控制面密钥、对象存储密钥或签名地址
     for result in (started, again, embedded, remote, released):
         text = _tool_text(result)
         assert SK not in text
@@ -1503,7 +1480,7 @@ async def test_agent_selects_an_existing_library_image_as_a_new_version(api, ses
         router.post(VOLC_HOST).mock(side_effect=control)
         router.get(ASSET_URL).mock(return_value=httpx.Response(200, content=image_b))
         listed, listed_json = await _embedded(
-            agent_services, "list_provider_library_assets", {"account_id": account_id}
+            agent_services, "query_provider_assets", {"view": "library", "account_id": account_id}
         )
         selected, selected_json = await _embedded(
             agent_services,
@@ -1517,7 +1494,7 @@ async def test_agent_selects_an_existing_library_image_as_a_new_version(api, ses
         )
 
     assert listed.isError is False
-    assert [item["id"] for item in listed_json["provider_library_assets"]["items"]] == ["asset-20261103-b"]
+    assert [item["id"] for item in listed_json["provider_assets"]["items"]] == ["asset-20261103-b"]
     assert selected.isError is False
     chosen = selected_json["provider_asset_selection"]
     assert chosen["content_version"]["version"] == 2
@@ -1560,7 +1537,6 @@ async def test_agent_selects_a_library_image_for_a_character_derivative(
     assert "TEST-SIGNATURE" not in _tool_text(selected)
 
 
-#: 前端按码给出本地化原因的码表，前端测试核对同一份文件。
 _LOCAL_FAILURES_CONTRACT = (
     Path(__file__).resolve().parents[4]
     / "frontend"
@@ -1573,3 +1549,48 @@ _LOCAL_FAILURES_CONTRACT = (
 
 def test_local_failure_codes_match_the_frontend_contract():
     assert sorted(ingest.LOCAL_FAILURE_CODES) == json.loads(_LOCAL_FAILURES_CONTRACT.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    ("is_derivative", "enqueue_during_download"),
+    [(False, False), (True, False), (False, True)],
+    ids=["asset-sheet", "derivative-sheet", "enqueued-during-download"],
+)
+async def test_provider_image_import_preserves_the_busy_target(
+    api, sessions, project, public_dns, derivative, is_derivative, enqueue_during_download
+):
+    account_id = await _configure(sessions, object_storage=False)
+    original = solid_png_bytes((80, 30, 10), size=(400, 400))
+    if is_derivative:
+        _upload_derivative(api, original)
+        import_image, history = _import_derivative, _derivative_versions
+        sheet = project.get_project_path("demo") / DERIVATIVE_SHEET
+    else:
+        _upload_sheet(api, original)
+        import_image, history = _import, _versions
+        sheet = project.get_project_path("demo") / "characters" / "Alice.png"
+    before = sheet.read_bytes(), history(api), project.load_project("demo")
+    queue = GenerationQueue(project_manager=project, session_factory=sessions)
+
+    async def enqueue_conflict() -> None:
+        await queue.enqueue_task(
+            project_name="demo", task_type="character", resource_id="Alice", media_type="image", provider_id="test"
+        )
+
+    if not enqueue_during_download:
+        await enqueue_conflict()
+
+    async def download_asset(_request: httpx.Request) -> httpx.Response:
+        if enqueue_during_download:
+            await enqueue_conflict()
+        return httpx.Response(200, content=solid_png_bytes((10, 40, 80), size=(400, 400)))
+
+    with capture_http() as router:
+        router.post(VOLC_HOST).mock(side_effect=ControlPlane(asset_status=[_active_image()]))
+        router.get(ASSET_URL).mock(side_effect=download_asset)
+        response = await asyncio.to_thread(import_image, api, account_id)
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "asset_resource_busy"
+    assert (sheet.read_bytes(), history(api), project.load_project("demo")) == before
+    assert await _all_links(sessions) == []

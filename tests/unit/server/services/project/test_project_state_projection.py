@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD
-from lib.script.draft_quarantine import QUARANTINE_KIND_PROMPT_AUTHORING
 from lib.script.script_skeleton import (
     SKELETON_ANCHOR_TYPES,
     SKELETON_ENTITY_TYPES,
@@ -17,14 +16,13 @@ from server.services.project.project_state_projection import (
     ProjectState,
     build_snapshot,
     diff_snapshots,
-    draft_state_key,
+    script_plan_state_key,
 )
 
 _DERIVATIVE_SPECS = [spec for spec in ASSET_SPECS.values() if spec.supports_derivatives]
 
 _FRONTEND_SRC = Path(__file__).resolve().parents[5] / "frontend" / "src"
 
-# 各骨架种类在数据形状上的取证写法：content_mode 与条目数组键共同决定 resolve_script_kind 的判别。
 _KIND_CONTENT_MODES = {
     "segments": "narration",
     "scenes": "drama",
@@ -78,7 +76,6 @@ def _triples(changes: list[dict]) -> list[tuple]:
 def test_asset_lifecycle_follows_the_asset_type_registry(spec):
     empty = ProjectState(project=_project(), scripts={})
     added = ProjectState(project=_project(**{spec.bucket_key: {"甲": {"description": "d"}}}), scripts={})
-    # 任意字段的变化都算更新，包括资产类型表未声明、由系统戳写的字段。
     edited = ProjectState(
         project=_project(**{spec.bucket_key: {"甲": {"description": "d", "system_stamped_at": "t1"}}}),
         scripts={},
@@ -124,7 +121,6 @@ def test_derivatives_are_separate_events_addressed_by_owner_slash_name(spec):
     focus = {"pane": spec.bucket_key, "anchor_type": spec.asset_type, "anchor_id": "甲"}
     label_key = f"named_entity_{spec.asset_type}_derivative"
 
-    # 本体条目比对时排除衍生表：衍生的增删改不连带报本体更新。
     [created] = _diff(bare, added)
     assert _triples([created]) == [(spec.asset_type, "created", "甲/战甲")]
     assert (created["label_key"], created["label_params"], created["focus"]) == (label_key, {"id": "甲/战甲"}, focus)
@@ -154,7 +150,6 @@ def test_script_item_lifecycle_follows_the_skeleton_registry(kind):
     [deleted] = _diff(base, state([]))
     assert (deleted["action"], deleted["focus"]) == ("deleted", None)
 
-    # 条目正文取整条：任意字段的编辑都算更新。
     for field, value in (("note", "备注"), ("needs_replan", True), ("utterances", [{"kind": "voiceover"}])):
         [updated] = _diff(base, state([_item(kind, "X1", **{field: value})]))
         assert (updated["action"], updated["focus"]) == ("updated", focus), field
@@ -168,7 +163,6 @@ def test_script_item_lifecycle_follows_the_skeleton_registry(kind):
     video["generated_assets"]["video_clip"] = "videos/X1.mp4"
     assert _triples(_diff(state([storyboard]), state([video]))) == [(SKELETON_ENTITY_TYPES[kind], "video_ready", "X1")]
 
-    # generated_assets 的其余变化归显式事件，快照差分不报。
     status_only = copy.deepcopy(video)
     status_only["generated_assets"]["status"] = "completed"
     assert _diff(state([video]), state([status_only])) == []
@@ -184,7 +178,6 @@ def test_residual_item_array_of_another_skeleton_does_not_vote():
             project=_project(), scripts={"episode_1.json": _script("shots", [shot], video_units=[unit])}
         )
 
-    # 残留数组的产物回写既不报条目事件，也不当作剧本层字段报集更新；当前骨架照常报就绪。
     changes = _diff(state(None, None), state("videos/E1S01.mp4", "videos/E1U01.mp4"))
 
     assert _triples(changes) == [("shot", "video_ready", "E1S01")]
@@ -225,7 +218,6 @@ def test_episode_entries_are_compared_whole():
     assert _triples([updated]) == [("episode", "updated", "1")]
 
     assert _triples(_diff(state([first, second]), state([first]))) == [("episode", "deleted", "2")]
-    # episodes 为 null 的项目照常成快照
     assert _triples(_diff(state(None), state([first]))) == [("episode", "created", "1")]
 
 
@@ -241,9 +233,7 @@ def test_script_level_changes_report_their_episode_once():
     assert _triples([script_only]) == [("episode", "updated", "1")]
     assert (script_only["script_file"], script_only["episode"]) == ("scripts/episode_1.json", 1)
 
-    # 同一次写入同时改了集条目与剧本层字段：同一集只报一条。
     assert _triples(_diff(state("旧"), state("新", "改名"))) == [("episode", "updated", "1")]
-    # 剧本文件首次生成或被删除，集条目不变：报所属集更新，不逐条报条目增删。
     assert _triples(_diff(state(None), state("新"))) == [("episode", "updated", "1")]
     assert _triples(_diff(state("旧"), state(None))) == [("episode", "updated", "1")]
 
@@ -263,19 +253,31 @@ def test_metadata_changes_are_not_project_events():
     assert diff_snapshots(previous, current) == []
 
 
-def test_prompt_authoring_draft_lifecycle_is_reported_under_its_own_identity():
-    """只有草稿出现需要创作者处理；内容变化与消失（采用或丢弃）只驱动面板刷新。"""
-    key = draft_state_key(1, QUARANTINE_KIND_PROMPT_AUTHORING)
+def test_formal_script_plan_lifecycle_reports_lightweight_refresh_events():
+    """正式脚本规划的新增、原子修改与删除都产出 script_plan 事件，驱动内容确认页实时刷新。"""
+    key = script_plan_state_key(1, "script_plan_normalized_script.json")
     states = [{}, {key: "digest-a"}, {key: "digest-b"}, {}]
-    snapshots = [build_snapshot(ProjectState(project=_project(), scripts={}, drafts=drafts)) for drafts in states]
+    snapshots = [build_snapshot(ProjectState(project=_project(), scripts={}, script_plans=plans)) for plans in states]
 
     changes = [diff_snapshots(before, after) for before, after in itertools.pairwise(snapshots)]
 
     assert [
-        [(c["entity_type"], c["action"], c["entity_id"], c["doc_type"], c["important"]) for c in batch]
+        [(c["entity_type"], c["action"], c["entity_id"], c["episode"], c["important"]) for c in batch]
         for batch in changes
     ] == [
-        [("draft", "created", "episode_1_prompt_authoring", "reference_prompt_authoring", True)],
-        [("draft", "updated", "episode_1_prompt_authoring", "reference_prompt_authoring", False)],
-        [("draft", "deleted", "episode_1_prompt_authoring", "reference_prompt_authoring", False)],
+        [("script_plan", "created", "episode_1", 1, False)],
+        [("script_plan", "updated", "episode_1", 1, False)],
+        [("script_plan", "deleted", "episode_1", 1, False)],
     ]
+
+
+def test_item_locations_use_snapshot_for_bare_ids_and_incomplete_coverage():
+    from server.services.project.project_state_projection import locate_items
+
+    project = _project(episodes=[{"episode": i, "script_file": f"scripts/{i}.json"} for i in (1, 2, 3)])
+    scripts = {f"{i}.json": _script("segments", [_item("segments", f"E{i}S01")], episode=i) for i in (1, 2)}
+    snap = build_snapshot(ProjectState(project, scripts))
+    found, ambiguous, unloaded, deleted = locate_items(snap, ["E2S01", "S01", "E3S01", "E1S09"])
+    assert found == {"episode": 2, "item_id": "E2S01", "position": 1, "status": "found"}
+    assert [r["status"] for r in (ambiguous, unloaded, deleted)] == ["ambiguous", "unloaded", "deleted"]
+    assert locate_items(None, ["S01"])[0]["status"] == "unloaded"

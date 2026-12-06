@@ -12,6 +12,7 @@ so the two cannot reach different conclusions about the same project.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -25,6 +26,7 @@ from lib.artifacts.artifact_activation import (
     resolve_usable_storyboard_video_inputs,
 )
 from lib.artifacts.artifact_manifest import ArtifactKey
+from lib.artifacts.generation_input import PROMPT_PENDING_CODE
 from lib.config.resolver import ConfigResolver, video_bucket_for_generation_mode
 from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
@@ -45,16 +47,14 @@ from lib.generation.generation_result import (
     GenerationTargetState,
     artifact_state_problem,
     observe_artifact_status,
-    select_generation_targets,
+    select_observed_targets,
 )
 from lib.generation.video_request_facts import (
-    CONFIGURED_VIDEO_IDENTITY,
     VideoRequestCostFacts,
     VideoRequestFacts,
     VideoRequestFactsError,
     VideoRequestFactsFailure,
     end_frame_duration_failure,
-    evaluate_video_request_facts,
 )
 from lib.prompts.prompt_utils import (
     is_structured_video_prompt,
@@ -65,15 +65,19 @@ from lib.references.reference_catalog import build_reference_catalog
 from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
 from lib.script.reference_video.provider_asset_links import configured_asset_link_check
 from lib.script.reference_video.request_projection import (
+    MemoizedReferenceAssets,
     ProjectionProblem,
+    ReferenceExpansionCache,
     ReferenceRequestOptions,
     ReferenceUnitRequestProjection,
     configured_reference_request_facts,
     project_reference_unit_request,
+    resolve_reference_assets,
 )
-from lib.script.script_models import get_generated_assets
+from lib.script.script_models import get_generated_assets, is_pending_authoring
 from lib.script.storyboard_sequence import StoryboardImageUnavailable
 from lib.speech.speech_composition import SpeechAdmission, SpeechAdmissionError, require_script_unit_admitted
+from lib.video_runtime.resolution import read_video_facts_pair, read_video_request_facts
 from server.services.admission.cost_estimation import quote_video_request
 from server.services.admission.reference_admission import reference_admission_problems
 from server.services.tasks.video_caps import (
@@ -195,8 +199,6 @@ def screen_script_entries(
     }
     named = set(requested_ids) if requested_ids is not None else None
     if named is not None:
-        # 点名的 ID 也占着记名空间：调用方点了一个剧本里没有的名字时，上游还会为它记一条
-        # 「不存在」，诊断名与它同名同样会把两条并成一条。
         taken |= named
     for index, entry in enumerate(entries):
         detail: str | None = None
@@ -248,8 +250,6 @@ def storyboard_item_aliases(item: dict[str, Any], id_field: str) -> set[str]:
     点名都要指到同一个条目，否则同一个名字在不同入口指向不同条目。
     """
 
-    # 先按类型过滤再进集合：脏剧本里的 list / dict 别名不可哈希，直接建集合会抛 TypeError，
-    # 逐目标的拒绝契约就塌成一句通用报错。
     aliases = (item.get(id_field), item.get("scene_id"))
     return {alias.strip() for alias in aliases if isinstance(alias, str) and alias.strip()}
 
@@ -286,8 +286,6 @@ def screen_storyboard_items(
     }
     named = set(requested_ids) if requested_ids is not None else None
     if named is not None:
-        # 点名的 ID 也占着记名空间：点到剧本里没有的名字时上游还会记一条「不存在」，
-        # 诊断名与它同名会把两条并成一条。
         taken |= named
     refused_names: set[str] = set()
     for index, item in enumerate(items):
@@ -314,8 +312,6 @@ def screen_storyboard_items(
                     )
                 )
             elif isinstance(item, dict):
-                # 点名点中的正好是这个脏条目：按点名的写法给结论，否则调用方只收到一句
-                # 「不存在」，而这个名字在剧本里明明有条目。
                 for name in sorted(storyboard_item_aliases(item, id_field) & named):
                     if name in refused_names:
                         continue
@@ -347,10 +343,6 @@ def screen_storyboard_items(
     if named is None:
         return clean, tickets
 
-    # 点名可以用规范 ID，也可以用 ``scene_id`` 别名，两者在剧本里可以不同；执行期按规范 ID
-    # 定位目标。因此一个名字指到几个条目，要把「直接被它寻址的条目」连同「与之共用规范 ID
-    # 的兄弟」一起数：只按名字数会漏掉别名不同、规范 ID 相同的那种，各入口按各自的查法分别
-    # 选中头一个或末一个，同一次点名在不同入口做的是不同条目。
     by_canonical: dict[str, list[dict[str, Any]]] = {}
     for item, item_id in addressable:
         by_canonical.setdefault(item_id, []).append(item)
@@ -382,6 +374,7 @@ def resolve_reference_batch_targets(
     project: dict[str, Any],
     project_path: Path,
     episode: int,
+    resolver: ArtifactCurrencyResolver | None = None,
 ) -> tuple[list[dict[str, Any]], GenerationSelection, dict[str, GenerationTargetState]]:
     """Resolve one request's stable target set before anything is evaluated.
 
@@ -391,16 +384,38 @@ def resolve_reference_batch_targets(
     re-bill. Named ids are taken as given and always regenerate.
     """
 
-    resolver = active_artifact_currency_resolver(project_path, project)
+    if resolver is None:
+        resolver = active_artifact_currency_resolver(project_path, project)
     states = video_target_states(units, "unit_id", episode=episode, resolver=resolver)
-    selection = select_generation_targets(
-        candidates=[state.candidate for state in states.values()],
-        requested_ids=requested_ids,
-        resolver=resolver,
-    )
+    selection = select_observed_targets(states.values(), requested_ids)
     target_ids = set(selection.target_ids)
     targets = [unit for unit in units if isinstance(unit, dict) and str(unit.get("unit_id") or "") in target_ids]
     return targets, selection, states
+
+
+class PromptPendingAuthoringError(ValueError):
+    """条目仍标记为待编写，不能构造视频生成请求。"""
+
+    def __init__(self, unit_id: str) -> None:
+        self.unit_id = unit_id
+        super().__init__(f"单元 {unit_id} 的提示词待编写，请先完成提示词编写后再生成")
+
+
+def prompt_pending_problem(unit_id: str) -> GenerationProblem:
+    """条目仍处于待编写状态时的统一阻断问题。"""
+
+    return GenerationProblem(
+        code=PROMPT_PENDING_CODE,
+        detail=f"单元 {unit_id} 的提示词待编写，请先完成提示词编写后再生成",
+        action=GenerationAction.FIX_INPUT,
+        params={"segment_id": unit_id},
+    )
+
+
+def prompt_pending_ticket(unit_id: str) -> UnitAdmissionTicket:
+    """条目仍处于待编写状态时的准入拒绝票。"""
+
+    return UnitAdmissionTicket(unit_id=unit_id, problems=(prompt_pending_problem(unit_id),))
 
 
 def reference_unit_task_spec(unit: object, script_file: str) -> TaskSpec:
@@ -409,18 +424,15 @@ def reference_unit_task_spec(unit: object, script_file: str) -> TaskSpec:
     不能各自维护一份、由此产生分歧（如预检放行了入队会拒绝的空提示词 unit）。
     """
 
-    # 用 .get 归一化：缺失 unit_id 的坏数据（Agent 可裸写 script JSON）会被 from_request
-    # 当作空 resource_id 拒绝，而不是在此抛 KeyError 中断整批。
     if not isinstance(unit, dict):
         raise ValueError("unit 必须是对象")
     unit_id = str(unit.get("unit_id") or "")
+    if is_pending_authoring(unit):
+        raise PromptPendingAuthoringError(unit_id)
     if unit.get("needs_replan") is True:
         require_script_unit_admitted("video_units", unit)
     text = unit.get("text")
     if not isinstance(text, str):
-        # 容器校验落在入队校验这一处：脏值（导入 / Agent 裸写 script 产生的 dict、数字）
-        # 不拦就会在下游拼接提示词时抛出 TypeError，把整批打成 500，而不是让这个 unit
-        # 带着自己的问题码进入准入结论。
         raise ValueError(f"text 必须是字符串，当前为 {type(text).__name__}")
     if not text.strip():
         raise ValueError("正文为空")
@@ -577,6 +589,7 @@ async def admit_reference_video_batch(
     user_id: str = DEFAULT_USER_ID,
     queue: GenerationQueue | None = None,
     config_resolver: ConfigResolver | None = None,
+    currency_resolver: ArtifactCurrencyResolver | None = None,
 ) -> BatchAdmission:
     """Evaluate every reference unit of one request against the current state.
 
@@ -592,7 +605,6 @@ async def admit_reference_video_batch(
 
     resolver = config_resolver or ConfigResolver(async_session_factory)
     request_facts_lookup = configured_reference_request_facts(project, resolver)
-    # 整批共用一份供应商素材关联核对：每个执行模型只装配一次调用通道。
     asset_links = configured_asset_link_check(project_path=project_path, resolver=resolver)
     unit_ids = [str(unit.get("unit_id") or "") for unit in units if str(unit.get("unit_id") or "")]
     conflicts = await _active_conflicts(
@@ -606,13 +618,16 @@ async def admit_reference_video_batch(
 
     tickets: list[UnitAdmissionTicket] = list(extra_tickets)
     seen_ids: set[str] = set()
-    # 整批单元共用一份可用性判定，在同一份清单快照上判定；首个需要投影的单元才构造，构造失败下个单元重试。
-    shared_assets = functools.cache(lambda: CurrentReferenceAssets(project_path, project))
+    expansion = None
+
+    @functools.cache
+    def shared_assets() -> MemoizedReferenceAssets:
+        current = CurrentReferenceAssets(project_path, project, resolver=currency_resolver)
+        current.preload([resolve_reference_assets(project, project_path, unit, expansion=expansion) for unit in units])
+        return MemoizedReferenceAssets(current)
+
     for index, unit in enumerate(units):
         unit_id = str(unit.get("unit_id") or "")
-        # 脏数据（缺 unit_id、同一个 id 出现多次）不能被悄悄丢出目标集合：剩下的健康 unit
-        # 会独自入队并计费，正是这道门要防的部分成批。缺 id 的按诊断 id 记名报告，重复的
-        # 拒收副本，两者都让整批停在这里由用户去修剧本。
         if not unit_id:
             tickets.append(
                 refused_ticket(
@@ -640,6 +655,8 @@ async def admit_reference_video_batch(
         if spec_check is not None:
             try:
                 spec_check(unit)
+            except PromptPendingAuthoringError as exc:
+                problems.append(prompt_pending_problem(exc.unit_id or unit_id))
             except SpeechAdmissionError as exc:
                 problems.append(_speech_problem(exc))
             except ValueError as exc:
@@ -654,6 +671,8 @@ async def admit_reference_video_batch(
             tickets.append(UnitAdmissionTicket(unit_id=unit_id, problems=tuple(problems)))
             continue
 
+        if expansion is None:
+            expansion = await asyncio.to_thread(ReferenceExpansionCache, project, project_path)
         unit_options = request_options_for_unit(request_options, unit_id, confirmed_request_durations)
         try:
             projection = await project_reference_unit_request(
@@ -664,6 +683,7 @@ async def admit_reference_video_batch(
                 project_path=project_path,
                 options=unit_options,
                 resolver=resolver,
+                expansion=expansion,
                 shared_assets=shared_assets,
                 asset_links=asset_links,
             )
@@ -673,8 +693,6 @@ async def admit_reference_video_batch(
             )
             continue
         except ValueError as exc:
-            # 投影读的是剧本上的值（如 duration_seconds）：脏值在这里抛出去会让整个请求塌成
-            # 一句通用错误，其余 unit 的结论无从得知。按逐 unit 的可入队性问题如实报告。
             tickets.append(
                 refused_ticket(
                     unit_id,
@@ -710,6 +728,43 @@ async def _reference_ticket(projection: ReferenceUnitRequestProjection) -> UnitA
     )
 
 
+async def _storyboard_external_url_slots(
+    project: dict[str, Any], config_resolver: ConfigResolver | None
+) -> frozenset[str]:
+    """查询分镜图生视频当前模型会在哪些图片槽位使用外部图片 URL；装配不出时返回空集。"""
+    from lib.video_runtime.assembly import video_spec_uses_image_url
+    from lib.video_runtime.resolution import VideoRuntime
+
+    resolver = config_resolver or ConfigResolver(async_session_factory)
+    bucket = video_bucket_for_generation_mode(project.get("generation_mode"))
+    try:
+        target = await VideoRuntime(resolver).bucket(project, bucket)
+    except Exception:
+        return frozenset()
+    return frozenset(slot for slot in ("start_image", "end_image") if video_spec_uses_image_url(target.spec, slot))
+
+
+async def _check_external_image_supply_problem(config_resolver: ConfigResolver | None) -> GenerationProblem | None:
+    """校验外部图片 URL 供给是否就绪；不可用或收敛阻断时折成阻断问题。"""
+    from lib.material.external_image_supply import (
+        ExternalImageSupplyUnavailableError,
+        ensure_external_image_supply_ready,
+    )
+    from lib.material.formal_objects import ObjectStorageRelocatingError
+
+    resolver = config_resolver or ConfigResolver(async_session_factory)
+    try:
+        async with resolver._open_session() as (session, _):
+            await ensure_external_image_supply_ready(session)
+    except (ExternalImageSupplyUnavailableError, ObjectStorageRelocatingError) as exc:
+        return GenerationProblem(
+            code=exc.key,
+            detail=exc.key,
+            action=GenerationAction.CONFIGURE_PROVIDER,
+        )
+    return None
+
+
 async def admit_storyboard_video_batch(
     *,
     project_name: str,
@@ -723,6 +778,7 @@ async def admit_storyboard_video_batch(
     queue: GenerationQueue | None = None,
     config_resolver: ConfigResolver | None = None,
     video_request_facts: VideoRequestFacts | VideoRequestFactsFailure | None = None,
+    end_frame_facts: VideoRequestFacts | VideoRequestFactsFailure | None = None,
 ) -> BatchAdmission:
     """Evaluate every storyboard unit of one request against the current state.
 
@@ -741,28 +797,28 @@ async def admit_storyboard_video_batch(
         user_id=user_id,
         queue=queue,
     )
-    generation_type = video_bucket_for_generation_mode(project.get("generation_mode"))
     catalog = build_reference_catalog(project)
-    if items and video_request_facts is None:
-        video_request_facts = await evaluate_video_request_facts(
+    has_end_frame = any(item.get("end_frame_image") for _, item in items)
+    if items and (video_request_facts is None or (has_end_frame and end_frame_facts is None)):
+        video_request_facts, end_frame_facts = await storyboard_video_request_facts(
             project,
-            route="storyboard",
-            generation_type=generation_type,
-            identity=CONFIGURED_VIDEO_IDENTITY,
-            resolver=config_resolver or ConfigResolver(async_session_factory),
-        )
-
-    end_frame_facts = None
-    if any(item.get("end_frame_image") for _, item in items):
-        end_frame_facts = await evaluate_video_request_facts(
-            project,
-            route="storyboard",
-            generation_type=generation_type,
-            identity=CONFIGURED_VIDEO_IDENTITY,
-            resolver=config_resolver or ConfigResolver(async_session_factory),
-            uses_end_frame=True,
+            config_resolver,
+            has_end_frame=has_end_frame,
+            base=video_request_facts,
         )
     tickets: list[UnitAdmissionTicket] = list(extra_tickets)
+    external_url_slots = (
+        await _storyboard_external_url_slots(project, config_resolver)
+        if items and not isinstance(video_request_facts, VideoRequestFactsFailure)
+        else frozenset()
+    )
+    external_url_problem: GenerationProblem | None = None
+    if external_url_slots and any(
+        "start_image" in external_url_slots or (bool(item.get("end_frame_image")) and "end_image" in external_url_slots)
+        for _, item in items
+    ):
+        external_url_problem = await _check_external_image_supply_problem(config_resolver)
+
     for resource_id, item in items:
         if resource_id in conflicts:
             tickets.append(
@@ -771,7 +827,6 @@ async def admit_storyboard_video_batch(
             continue
         reference_problems = reference_admission_problems(admit_storyboard_item(catalog, item), unit_id=resource_id)
         if isinstance(video_request_facts, VideoRequestFactsFailure):
-            # 事实失败与引用缺口同属这一目标的已知问题，一次报全：用户改完模型配置不该再撞见引用缺口。
             tickets.append(
                 UnitAdmissionTicket(
                     unit_id=resource_id,
@@ -791,7 +846,13 @@ async def admit_storyboard_video_batch(
             )
         )
         problems = (_facts_failure_problem(failure, resource_id),) if failure is not None else ()
-        tickets.append(UnitAdmissionTicket(unit_id=resource_id, problems=(*problems, *reference_problems)))
+        needs_url = "start_image" in external_url_slots or (
+            bool(item.get("end_frame_image")) and "end_image" in external_url_slots
+        )
+        url_problems = (external_url_problem,) if (external_url_problem is not None and needs_url) else ()
+        tickets.append(
+            UnitAdmissionTicket(unit_id=resource_id, problems=(*problems, *reference_problems, *url_problems))
+        )
 
     return BatchAdmission(
         operation=operation,
@@ -830,8 +891,6 @@ def storyboard_video_prompt(
     if not isinstance(prompt, (dict, str)):
         item_id = item.get("segment_id") or item.get("scene_id")
         raise TypeError(f"分镜 video_prompt 类型无效（期望 str 或 dict）: {item_id}")
-    # 与执行路径共用 render_storyboard_video_prompt：入队快照与实发文本同构，反向约束尾词
-    # 由该出口统一追加（执行期对已带尾词的字符串幂等）。
     return render_storyboard_video_prompt(prompt, item, content_mode=content_mode, voice_characters=voice_characters)
 
 
@@ -922,11 +981,13 @@ def build_storyboard_video_specs(
         if item_id in skip_set:
             continue
 
+        if is_pending_authoring(item):
+            refused.append(prompt_pending_ticket(item_id))
+            continue
+
         try:
             require_script_unit_admitted(skeleton_kind, item)
         except SpeechAdmissionError as exc:
-            # 逐 ID 契约与既有 speech_admission 载荷并存：前者说「这个 ID 没做成、
-            # 下一步做什么」，后者带着准入自己的完整定位信息。
             refused.append(speech_admission_ticket(str(item_id), exc))
             continue
 
@@ -940,7 +1001,6 @@ def build_storyboard_video_specs(
                 resolver=resolver,
             )
         except (OSError, ValueError) as exc:
-            # 分镜图本身不可用是最常见的一种，给出下一步该跑什么，而不是只报路径。
             advice = "，请先运行 generate_storyboards" if isinstance(exc, StoryboardImageUnavailable) else ""
             refused.append(
                 refused_ticket(
@@ -965,17 +1025,11 @@ def build_storyboard_video_specs(
             )
             continue
 
-        # duration 是能力维度，留待执行层在 provider 解析后校验（见 ADR-0001）；
-        # 原样透传调用方显式指定的值，不在入队侧做 int() 截断式归一化（否则会把
-        # 本应被执行层拒绝的非法值静默修正）。缺省由执行层按 caps 收口默认。
         extra_payload: dict[str, Any] = {}
         duration = item.get("duration_seconds")
         if duration is not None:
             extra_payload["duration_seconds"] = duration
 
-        # 构造 TaskSpec 本身也是可入队性判定（空提示词等，``TaskSpecValidationError``
-        # 是 ValueError 子类）：不接住就会让一个坏条目把整批打成一句通用报错，
-        # 其余条目的结论无从得知。
         try:
             spec = TaskSpec.from_request(
                 task_type="video",
@@ -1000,17 +1054,28 @@ def build_storyboard_video_specs(
 
 
 async def storyboard_video_request_facts(
-    project: dict[str, Any], config_resolver: ConfigResolver | None = None
-) -> VideoRequestFacts | VideoRequestFactsFailure:
-    """分镜图生视频按项目当前配置的视频请求事实：准入与报价读同一份。"""
-
-    return await evaluate_video_request_facts(
-        project,
-        route="storyboard",
-        generation_type=video_bucket_for_generation_mode(project.get("generation_mode")),
-        identity=CONFIGURED_VIDEO_IDENTITY,
-        resolver=config_resolver or ConfigResolver(async_session_factory),
+    project: dict[str, Any],
+    config_resolver: ConfigResolver | None,
+    *,
+    has_end_frame: bool,
+    base: VideoRequestFacts | VideoRequestFactsFailure | None = None,
+) -> tuple[VideoRequestFacts | VideoRequestFactsFailure, VideoRequestFacts | VideoRequestFactsFailure | None]:
+    resolver = config_resolver or ConfigResolver(async_session_factory)
+    bucket = video_bucket_for_generation_mode(project.get("generation_mode"))
+    if base is None:
+        return await read_video_facts_pair(
+            project, route="storyboard", generation_type=bucket, resolver=resolver, include_end_frame=has_end_frame
+        )
+    if isinstance(base, VideoRequestFactsFailure):
+        return base, base if has_end_frame else None
+    end = (
+        await read_video_request_facts(
+            project, route="storyboard", generation_type=bucket, resolver=resolver, uses_end_frame=True
+        )
+        if has_end_frame
+        else None
     )
+    return base, end
 
 
 async def admit_storyboard_video_request(
@@ -1028,6 +1093,7 @@ async def admit_storyboard_video_request(
     queue: GenerationQueue | None = None,
     config_resolver: ConfigResolver | None = None,
     video_request_facts: VideoRequestFacts | VideoRequestFactsFailure | None = None,
+    end_frame_facts: VideoRequestFacts | VideoRequestFactsFailure | None = None,
 ) -> BatchAdmission:
     """Admit one Storyboard-mode request from the specs it would actually enqueue.
 
@@ -1045,9 +1111,11 @@ async def admit_storyboard_video_request(
         if item is None:
             raise ValueError(f"找不到待生成条目: {spec.resource_id}")
         targets.append((spec.resource_id, item))
-    request_facts = (
-        (video_request_facts or await storyboard_video_request_facts(project, config_resolver)) if specs else None
-    )
+    request_facts = video_request_facts
+    if specs and request_facts is None:
+        request_facts, end_frame_facts = await storyboard_video_request_facts(
+            project, config_resolver, has_end_frame=any(item.get("end_frame_image") for _, item in targets)
+        )
     conflict = await audio_switch_conflict(project, request_facts=request_facts) if specs else None
     admission = await admit_storyboard_video_batch(
         project_name=project_name,
@@ -1061,11 +1129,10 @@ async def admit_storyboard_video_request(
         queue=queue,
         config_resolver=config_resolver,
         video_request_facts=request_facts,
+        end_frame_facts=end_frame_facts,
     )
     if conflict is None:
         return admission
-    # 音频开关冲突与投影侧的缺口写进同一批票：短路返回只会报出这一条，用户改完配置
-    # 重试才撞见下一个已知缺口，正是这道门要免掉的逐条试探。
     target_ids = {spec.resource_id for spec in specs}
     return replace(
         admission,
@@ -1077,6 +1144,7 @@ async def admit_storyboard_video_request(
 
 
 __all__ = [
+    "PromptPendingAuthoringError",
     "active_task_problem",
     "admit_reference_video_batch",
     "admit_storyboard_video_batch",
@@ -1084,6 +1152,9 @@ __all__ = [
     "artifact_state_tickets",
     "audio_switch_conflict",
     "build_storyboard_video_specs",
+    "is_pending_authoring",
+    "prompt_pending_problem",
+    "prompt_pending_ticket",
     "reference_unit_task_spec",
     "request_options_for_unit",
     "resolve_reference_batch_targets",

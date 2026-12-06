@@ -14,8 +14,6 @@ from collections.abc import Buffer, Callable
 from pathlib import Path
 from typing import Any, BinaryIO, ClassVar
 
-from PIL import Image
-
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import (
     ResumeExpiredError,
@@ -31,42 +29,50 @@ from lib.backends.backend_runtime import (
     faststart_video_artifact,
     is_retryable_http_status,
     poll_with_retry,
+    read_video_images,
     should_retry_poll,
+    submit_sdk,
     with_artifact_retry,
 )
+from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.gemini_shared import (
     GEMINI_DEFAULT_VIDEO_MODEL,
-    VERTEX_SCOPES,
+    GEMINI_TRANSPORT_ERRORS,
+    OFFICIAL_GOOGLE_AISTUDIO_BASE_URL,
     RateLimiter,
-    gemini_http_options,
+    aclose_gemini_client,
+    create_gemini_client,
     get_shared_rate_limiter,
+    load_vertex_credentials,
     resolve_gemini_api_key,
 )
 from lib.backends.providers import PROVIDER_GEMINI
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.metering import video_usage
 from lib.backends.video_backends.name_family import EntryBoundCapabilities
+from lib.backends.video_capabilities import VideoEndpointCapabilities, audio_protocol
 from lib.billing.metering import Usage
-from lib.config.system_config import resolve_vertex_credentials_path
+from lib.capabilities.kernel import Endpoint
 from lib.config.url_utils import normalize_base_url
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
+from lib.infra.retry import retry_async
 
 logger = logging.getLogger(__name__)
 
-#: 成片下载单次网络读写的 I/O 超时，与 ``download_video`` 的缺省一致：连接或读取停滞超过它即抛错，交给重试预算。
 _DOWNLOAD_IO_TIMEOUT_SECONDS = 120.0
 _DOWNLOAD_CHUNK_BYTES = 1024 * 1024
-#: 未配置 base_url 时 google-genai 发往的 AI Studio 域名（SDK 缺省值），续跑回放据此比对提交域名。
-_AISTUDIO_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/"
 
 
-class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
-    """Gemini (Veo) 视频生成后端。"""
+class GeminiVideoBackend(
+    UrlImageInputMixin, VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin
+):
+    """Gemini (Veo) 视频生成后端（内联字节输入，不支持外部图片 URL）。"""
 
     audio_track: ClassVar[VideoAudioMode] = VideoAudioMode.ALWAYS_ON
     default_backend_type: ClassVar[str] = "aistudio"
+    default_model: ClassVar[str] = GEMINI_DEFAULT_VIDEO_MODEL
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(
         self,
@@ -79,7 +85,6 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
         credentials_path: str | None = None,
         transport_layer: TransportLayer | None = None,
     ):
-        from google import genai as _genai
         from google.genai import types as _types
 
         self._types = _types
@@ -90,48 +95,26 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
         self._api_key: str | None = None
         self._base_url: str | None = None
         self._transport_layer = transport_layer
-        self._http_options: _types.HttpOptions | _types.HttpOptionsDict | None = None
 
-        self._video_model = video_model or GEMINI_DEFAULT_VIDEO_MODEL
+        self._video_model = video_model or self.default_model
 
         if self._backend_type == "vertex":
-            import json as json_module
-
-            from google.oauth2 import service_account
-
-            credentials_file = Path(credentials_path) if credentials_path else resolve_vertex_credentials_path()
-            if credentials_file is None:
-                raise ValueError("未找到 Vertex AI 凭证文件")
-
-            with open(credentials_file, encoding="utf-8") as f:
-                creds_data = json_module.load(f)
-            self._project_id = creds_data.get("project_id")
-
-            self._credentials = service_account.Credentials.from_service_account_file(
-                str(credentials_file), scopes=VERTEX_SCOPES
-            )
-
-            self._client = _genai.Client(
-                vertexai=True,
-                project=self._project_id,
-                location="global",
+            self._project_id, self._credentials = load_vertex_credentials(credentials_path)
+            self._client = create_gemini_client(
+                backend_type="vertex",
+                project_id=self._project_id,
                 credentials=self._credentials,
+                transport_layer=transport_layer,
             )
         else:
             self._api_key = resolve_gemini_api_key(api_key)
             self._base_url = normalize_base_url(base_url)
-            self._http_options = gemini_http_options(self._base_url, transport_layer)
-            self._client = _genai.Client(api_key=self._api_key, http_options=self._http_options)
-
-    async def _close_injected_http_clients(self) -> None:
-        # SDK 的 close/aclose 跳过外部传入的 httpx 客户端
-        options = self._http_options
-        if self._transport_layer is None or not isinstance(options, self._types.HttpOptions):
-            return
-        if options.httpx_async_client is not None:
-            await options.httpx_async_client.aclose()
-        if options.httpx_client is not None:
-            options.httpx_client.close()
+            self._client = create_gemini_client(
+                backend_type="aistudio",
+                api_key=self._api_key,
+                base_url=self._base_url,
+                transport_layer=transport_layer,
+            )
 
     @property
     def name(self) -> str:
@@ -151,10 +134,7 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
     ) -> Usage:
         """这次请求的计量（见 :mod:`lib.backends.video_backends.metering`）。
 
-        有声与否跟随实际请求：Vertex 按下发的 ``generate_audio``（含用户添加、放宽了音轨的型号）；AI Studio
-        发不出静音请求，``generate_audio=False`` 在提交前即被拒绝（见 ``generate``），能提交的都是有声请求。
-        提交前预估的请求由调用方按执行时会发出的开关构造（音轨不可控的型号按有声，见 ``VideoRequestCostFacts``）。
-        结算时以 ``result.generate_audio`` 为准（见 ``_collect_video``）。各型号按同一组请求字段计量，不按型号或条目区分。
+        计费音频档使用请求求值时的决策；AI Studio 的出账规则由供应商声明。
         """
         del model, entry
         return video_usage(
@@ -166,9 +146,12 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
         )
 
     @classmethod
-    def video_capabilities_for_model(cls, model: str, entry: CatalogEntry | None = None) -> VideoCapabilities:
-        """AI Studio 不带音轨开关；Vertex 调用端点可下发 generate_audio。"""
-        return VideoCapabilities(last_frame=True, max_reference_images=None, audio_track=cls.audio_track)
+    def describe_video_endpoint(cls, model: str, entry: CatalogEntry | None = None) -> Endpoint:
+        return Endpoint(
+            "video",
+            frozenset({"text_to_video", "first_frame", "last_frame", "reference_images"}),
+            audio=audio_protocol(cls.audio_track),
+        )
 
     @property
     def video_capabilities(self) -> VideoCapabilities:
@@ -184,14 +167,12 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
         """AI Studio 请求实际发往的域名（未配置即 SDK 缺省域名）；Vertex 域名不随用户配置变化，为 None。"""
         if self._backend_type == "vertex":
             return None
-        return self._base_url or _AISTUDIO_DEFAULT_BASE_URL
+        return self._base_url or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         """生成视频。任务创建和轮询阶段分离重试，避免瞬态错误导致重建任务。"""
-        # 请求体没有参考音频字段；能力被用户覆盖放宽时也发不出，付费前拒绝而不是静默丢弃。
         if request.reference_audio_files:
             raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._video_model)
-        # AI Studio 请求体没有音轨开关，同理拒绝静音请求；续跑（resume_video）的任务已提交，不在此列。
         if (
             not request.generate_audio
             and self._backend_type != "vertex"
@@ -203,11 +184,7 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
         operation = await self._create_task(request)
         op_name = getattr(operation, "name", None)
         if not op_name:
-            # fail-fast：缺 operation.name 意味着 submit 成功但无法持久化 provider_job_id，
-            # 一旦进程中断，孤儿处理会走 [restart_lost] 回退到重新提交路径——这正是要避免的
-            # 重复扣费场景。直接抛错让 worker finally 标 failed，比静默继续 poll 安全。
             raise RuntimeError("Gemini 提交成功但未返回 operation.name，无法持久化 provider_job_id")
-        # 一并写回本次实际请求的域名：续跑据此回放，否则在途改了 base_url 会按新域名去查旧 operation
         await self._persist_provider_job_id(request, op_name, provider=PROVIDER_GEMINI, endpoint=self._request_base_url)
         done_operation = await self._poll_until_done(operation, request)
         return await self._collect_video(done_operation, request)
@@ -236,9 +213,7 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
             try:
                 return await replay.resume_video(job_id, request)
             finally:
-                await replay._client.aio.aclose()
-                replay._client.close()
-                await replay._close_injected_http_clients()
+                await aclose_gemini_client(replay._client)
         return await self._resume_on_current_client(job_id, request)
 
     async def _resume_on_current_client(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
@@ -249,7 +224,9 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
         """
         op = self._types.GenerateVideosOperation.model_validate({"name": job_id, "done": False})
         try:
-            refreshed = await self._client.aio.operations.get(op)
+            refreshed = await retry_async(
+                lambda: self._client.aio.operations.get(op), retry_if=_should_retry_gemini_poll
+            )
             done_operation = await self._poll_until_done(refreshed, request)
         except Exception as exc:
             if _is_gemini_not_found(exc):
@@ -257,19 +234,10 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
             raise
         return await self._collect_video(done_operation, request)
 
-    @with_retry_async()
     async def _create_task(self, request: VideoGenerationRequest) -> Any:
-        """创建 Gemini 视频生成任务（带重试保护）。"""
-        # 1. 限流
-        if self._rate_limiter:
-            await self._rate_limiter.acquire_async(self._video_model)
-
-        # 2. duration 透传（由模型 supported_durations 校验，不在 backend 做桶映射）
+        """创建 Gemini 视频生成任务（按共享提交语义重试，SDK 内建/隐式重试已关闭）。"""
         duration_str = str(request.duration_seconds)
 
-        # 3. 构建配置
-        # 反向提示词不走参数通道——caller 在 request.prompt 末尾文本化注入
-        # （lib.prompts.prompt_utils.render_storyboard_video_prompt 渲染的 storyboard/video 模版），跨 backend 一致。
         config_params: dict = {
             "aspect_ratio": request.aspect_ratio,
             "duration_seconds": duration_str,
@@ -279,15 +247,17 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
         if self._backend_type == "vertex":
             config_params["generate_audio"] = request.generate_audio
 
-        # end_image → last_frame（帧插值）
-        if request.end_image is not None:
-            config_params["last_frame"] = await asyncio.to_thread(self._prepare_image_param, request.end_image)
+        loaded = await asyncio.to_thread(read_video_images, request, self._video_model)
 
-        # reference_images → reference_images（参考图列表，type=ASSET）
+        def image_param(path: Path):
+            image = loaded[Path(path)]
+            return self._types.Image(image_bytes=image.content, mime_type=image.mime)
+
+        if request.end_image is not None:
+            config_params["last_frame"] = image_param(request.end_image)
+
         if request.reference_images:
-            prepared_refs = await asyncio.gather(
-                *[asyncio.to_thread(self._prepare_image_param, img) for img in request.reference_images]
-            )
+            prepared_refs = [image_param(path) for path in request.reference_images]
             config_params["reference_images"] = [
                 self._types.VideoGenerationReferenceImage(
                     image=prepared,
@@ -298,13 +268,10 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
 
         config = self._types.GenerateVideosConfig(**config_params)
 
-        # 4. 准备 source（prompt + 可选起始帧）
-        image_param = (
-            await asyncio.to_thread(self._prepare_image_param, request.start_image) if request.start_image else None
+        source = self._types.GenerateVideosSource(
+            prompt=request.prompt, image=image_param(request.start_image) if request.start_image else None
         )
-        source = self._types.GenerateVideosSource(prompt=request.prompt, image=image_param)
 
-        # 5. 调用 API
         logger.info(
             "调用 %s 视频 SDK payload=%s",
             self.name,
@@ -318,7 +285,17 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
                 }
             ),
         )
-        operation = await self._client.aio.models.generate_videos(model=self._video_model, source=source, config=config)
+
+        async def _submit_once() -> Any:
+            if self._rate_limiter:
+                await self._rate_limiter.acquire_async(self._video_model)
+            return await self._client.aio.models.generate_videos(model=self._video_model, source=source, config=config)
+
+        operation = await submit_sdk(
+            _submit_once,
+            on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
+            transport_errors=GEMINI_TRANSPORT_ERRORS,
+        )
         op_name = getattr(operation, "name", "unknown")
         logger.info("视频生成已提交, operation=%s", op_name)
         return operation
@@ -330,10 +307,9 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
 
         if not operation.done:
             operation = await poll_with_retry(
-                # SDK 通过 operation.name 查询状态并返回新对象，闭包捕获初始 operation 即可
                 poll_fn=lambda: self._client.aio.operations.get(operation),
                 is_done=lambda op: op.done,
-                is_failed=lambda op: None,  # Gemini 在轮询完成后检查失败
+                is_failed=lambda op: None,
                 max_wait=request.poll_timeout_seconds,
                 label="Gemini",
                 retry_if=_should_retry_gemini_poll,
@@ -361,7 +337,6 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
                 raise RuntimeError(f"视频生成失败: {error_detail}")
             raise RuntimeError("视频生成失败: API 返回空结果")
 
-        # 提取并下载视频
         generated_video = operation.response.generated_videos[0]
         video_ref = generated_video.video
         video_uri = video_ref.uri if video_ref else None
@@ -381,53 +356,21 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
             .output_audio(request.generate_audio),
         )
 
-    # ------------------------------------------------------------------
-    # 内部辅助方法（从 GeminiClient 提取）
-    # ------------------------------------------------------------------
-
-    def _prepare_image_param(self, image: str | Path | Image.Image | None):
-        """准备图片参数用于 API 调用 — 提取自 GeminiClient。"""
-        if image is None:
-            return None
-
-        mime_type_png = "image/png"
-
-        if isinstance(image, (str, Path)):
-            with open(image, "rb") as f:
-                image_bytes = f.read()
-            suffix = Path(image).suffix.lower()
-            mime_types = {
-                ".png": mime_type_png,
-                ".jpg": "image/jpeg",
-                ".jpeg": "image/jpeg",
-                ".gif": "image/gif",
-                ".webp": "image/webp",
-            }
-            mime_type = mime_types.get(suffix, mime_type_png)
-            return self._types.Image(image_bytes=image_bytes, mime_type=mime_type)
-        buffer = io.BytesIO()
-        image.save(buffer, format="PNG")
-        image_bytes = buffer.getvalue()
-        return self._types.Image(image_bytes=image_bytes, mime_type=mime_type_png)
-
     async def _download_video_with_retry(self, video_ref, output_path: Path) -> None:
         """下载视频，重试走共用的产物下载预算。
 
         SDK 取件抛的不是 ``HTTPStatusError``，故退到按 ``retryable_errors`` 判定。
         """
         if self._backend_type == "vertex" and video_ref and getattr(video_ref, "video_bytes", None):
-            # 已有字节只需落盘，不进入网络取件的超时与重试预算。
             await run_noninterruptible_sync(
                 write_atomically, output_path, lambda target: target.write_bytes(video_ref.video_bytes)
             )
             return
-        # 线程里写 .part 再替换成片：取消须等这次写盘结束、结果确定后再传播，否则调用方清理后线程才落盘。
-        # 外层 asyncio.timeout 结束不了线程，线程按同一份预算的墙钟期限自行收尾。
         deadline = time.monotonic() + ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS
         await with_artifact_retry(
             lambda: run_sync_transaction(self._download_video, video_ref, output_path, deadline=deadline),
             label="Gemini",
-            retry_if=None,
+            retry_if=_should_retry_gemini_download,
             max_wait=ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS,
         )
 
@@ -449,7 +392,7 @@ class GeminiVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
             else:
                 raise RuntimeError("视频生成成功但无法获取视频数据")
         else:
-            # AI Studio 模式：files.download 带 destination 时分块直写，不把整段视频读进内存。
+
             def write(target: Path) -> None:
                 timeout_ms = int(_io_timeout(deadline) * 1000)
                 with open(target, "wb") as handle:
@@ -527,16 +470,17 @@ def write_atomically(output_path: Path, write: Callable[[Path], object]) -> None
 
 
 def _should_retry_gemini_poll(exc: Exception) -> bool:
-    """Gemini 轮询重试谓词：SDK ``APIError`` 按 HTTP 状态码判定，其余异常按幂等轮询口径。
+    """Gemini 轮询重试谓词：复用共享轮询谓词，404 视为 operation 已过期不重试。"""
+    return should_retry_poll(exc, retry_not_found=False, transport_errors=GEMINI_TRANSPORT_ERRORS)
 
-    ``str(APIError)`` 带整份响应体，operation 名里的数字串可能含 "500" / "429"，按子串兜底会把
-    404 当成瞬态错误重试到预算耗尽，续跑便认不出 operation 已被回收。
-    """
-    from google.genai import errors as genai_errors
 
-    if isinstance(exc, genai_errors.APIError):
-        return is_retryable_http_status(exc.code)
-    return should_retry_poll(exc)
+def _should_retry_gemini_download(exc: Exception) -> bool:
+    """Gemini 视频取件重试谓词：覆盖 urllib、httpx 与 SDK 状态/传输异常，确定性 4xx 快速失败。"""
+    if isinstance(exc, urllib.error.HTTPError):
+        return is_retryable_http_status(exc.code, retry_not_found=False)
+    if isinstance(exc, (urllib.error.URLError, urllib.error.ContentTooShortError)):
+        return True
+    return should_retry_poll(exc, retry_not_found=False, transport_errors=GEMINI_TRANSPORT_ERRORS)
 
 
 def _is_gemini_not_found(exc: BaseException) -> bool:

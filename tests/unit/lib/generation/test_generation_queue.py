@@ -4,6 +4,7 @@ import asyncio
 import json
 
 import pytest
+import time_machine
 
 from lib.db.models.task import Task
 from lib.db.repositories.task_repo import TaskNotCancellableError
@@ -13,7 +14,7 @@ from lib.generation.generation_queue import (
     reference_projection_for_queued_task,
 )
 from lib.generation.task_failure import encode_failure
-from tests.fakes import use_project_manager
+from tests.fakes import observe_file_lock_contention, use_project_manager
 
 
 @pytest.fixture
@@ -33,12 +34,16 @@ class TestGenerationQueue:
 
         monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "app-data"))
         reset_for_tests()
-        async with generation_admission_lock(
-            project_name="admission-demo",
-            script_file="scripts/episode_01.json",
-            resource_id="E1S01",
+        lock_contended = observe_file_lock_contention(monkeypatch)
+        async with (
+            asyncio.TaskGroup() as tasks,
+            generation_admission_lock(
+                project_name="admission-demo",
+                script_file="scripts/episode_01.json",
+                resource_id="E1S01",
+            ),
         ):
-            enqueue = asyncio.create_task(
+            enqueue = tasks.create_task(
                 queue.enqueue_task(
                     project_name="admission-demo",
                     task_type="tts",
@@ -48,10 +53,10 @@ class TestGenerationQueue:
                     provider_id="audio-provider",
                 )
             )
-            await asyncio.sleep(0.1)
+            await asyncio.wait_for(lock_contended.wait(), timeout=5)
             assert not enqueue.done()
 
-        result = await enqueue
+        result = enqueue.result()
         assert result["deduped"] is False
 
     async def test_enqueue_dedupe_claim_and_succeed(self, queue):
@@ -90,7 +95,6 @@ class TestGenerationQueue:
         assert done["status"] == "succeeded"
         assert done["result"]["file_path"] == "storyboards/scene_E1S01.png"
 
-        # 终态后允许再次入队
         second = await queue.enqueue_task(
             project_name="demo",
             task_type="storyboard",
@@ -280,28 +284,28 @@ class TestGenerationQueue:
         assert seen_options[0].to_payload() == {}
 
     async def test_worker_lease_takeover(self, queue):
-        first_ok = await queue.acquire_or_renew_worker_lease(
-            name="default",
-            owner_id="worker-a",
-            ttl_seconds=1,
-        )
-        assert first_ok
+        with time_machine.travel("2026-01-01T00:00:00Z", tick=False) as clock:
+            first_ok = await queue.acquire_or_renew_worker_lease(
+                name="default",
+                owner_id="worker-a",
+                ttl_seconds=1,
+            )
+            assert first_ok
 
-        second_ok = await queue.acquire_or_renew_worker_lease(
-            name="default",
-            owner_id="worker-b",
-            ttl_seconds=1,
-        )
-        assert not second_ok
+            second_ok = await queue.acquire_or_renew_worker_lease(
+                name="default",
+                owner_id="worker-b",
+                ttl_seconds=1,
+            )
+            assert not second_ok
 
-        await asyncio.sleep(1.2)
-
-        takeover_ok = await queue.acquire_or_renew_worker_lease(
-            name="default",
-            owner_id="worker-b",
-            ttl_seconds=1,
-        )
-        assert takeover_ok
+            clock.shift(1)
+            takeover_ok = await queue.acquire_or_renew_worker_lease(
+                name="default",
+                owner_id="worker-b",
+                ttl_seconds=1,
+            )
+            assert takeover_ok
 
     async def test_claim_next_task_respects_dependencies_without_blocking_other_heads(self, queue):
         head_one = await queue.enqueue_task(
@@ -408,8 +412,6 @@ class TestGenerationQueue:
         assert third_task is not None
         assert second_task["status"] == "failed"
         assert third_task["status"] == "failed"
-        # 每层只记直接阻塞方 task_id，reason 沿链条原样传递根因（不随层数重新嵌套）——
-        # 避免深层依赖链把上一层的完整编码串再嵌套进新一层 JSON 造成的近指数增长。
         expected_second = encode_failure(
             "cascade_blocked_dependency", dependency_task_id=first["task_id"], reason="boom"
         )
@@ -506,7 +508,6 @@ class TestGenerationQueue:
             payload={},
             script_file="ep1.json",
         )
-        # 入队的 task 此时是 queued,但 persist 不校验 status(独立 commit)
         await queue.persist_provider_job_id(enqueued["task_id"], "job-abc-123")
         task = await queue.get_task(enqueued["task_id"])
         assert task is not None
@@ -602,32 +603,37 @@ class TestGenerationQueue:
 @pytest.fixture
 def stub_enqueue_resolution(monkeypatch):
     """把入队解析链（视频 / 图片 / 音频三条）换成固定身份，返回一个可改写解析结果的 holder。"""
+    from types import SimpleNamespace
+
     from lib.config.resolver import ProviderModel
 
     holder = {"resolved": ProviderModel("custom-7", "advisory-video-model")}
 
-    class _FakeResolver:
-        def __init__(self, factory):
-            pass
+    async def _video_read_bucket(self, project, bucket, *, payload=None):
+        del self, project, bucket, payload
+        resolved = holder["resolved"]
+        return SimpleNamespace(snapshot=SimpleNamespace(provider_id=resolved.provider_id, model_id=resolved.model_id))
 
-        async def resolve_video_backend(self, project, payload, *, generation_type=None):
-            return holder["resolved"]
+    async def _image_read_identity(self, project, bucket, *, payload=None):
+        del self, project, bucket, payload
+        return holder["resolved"], None
 
-        async def resolve_image_backend(self, project, payload, *, generation_type):
-            return holder["resolved"]
-
-        async def resolve_audio_backend(self, project, payload):
-            return holder["resolved"]
+    async def _audio_read_identity(self, project, payload=None):
+        del self, project, payload
+        return holder["resolved"]
 
     class _FakeProjectManager:
         def load_project(self, project_name):
             return {}
 
         def get_project_path(self, project_name):
-            # 项目不在磁盘上：迁移守卫按「无从判定」放行
             raise FileNotFoundError(project_name)
 
-    monkeypatch.setattr("lib.config.resolver.ConfigResolver", _FakeResolver)
+    from tests.fakes import use_audio_read_identity, use_image_read_identity, use_video_read_bucket
+
+    use_video_read_bucket(monkeypatch, _video_read_bucket)
+    use_image_read_identity(monkeypatch, _image_read_identity)
+    use_audio_read_identity(monkeypatch, _audio_read_identity)
     use_project_manager(monkeypatch, _FakeProjectManager())
     return holder
 

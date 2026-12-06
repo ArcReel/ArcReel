@@ -6,10 +6,9 @@ import sqlalchemy as sa
 from alembic import command
 
 
-def test_widen_segment_id_preserves_history_and_refuses_lossy_downgrade(alembic_cfg, migration_revisions):
+def test_widen_segment_id_preserves_history_and_refuses_lossy_downgrade(alembic_at, migration_revisions):
     revision, parent = migration_revisions("*_widen_api_call_segment_id.py")
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as connection:

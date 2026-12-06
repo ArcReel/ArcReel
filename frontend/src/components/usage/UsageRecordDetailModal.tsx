@@ -5,9 +5,13 @@ import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 
 import { EpisodeItemRefView } from "@/components/shared/episode-item/EpisodeItemRef";
+import {
+  buildProjectThumbnailPreview,
+  ThumbnailPreviewButton,
+  ThumbnailPreviewGroup,
+} from "@/components/shared/ThumbnailPreview";
 import { cn } from "cn";
 
-import { API } from "@/api";
 import { providerSettingsPath } from "@/app-routes";
 import { Button } from "@/components/ui/button";
 import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-tip";
@@ -48,7 +52,6 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** 供应商模型 Sheet 的地址：自定义供应商的记录写的是 `custom-<id>`。 */
 function providerModelPath(provider: string, model: string): string {
   const custom = /^custom-(\d+)$/.exec(provider);
   return custom
@@ -56,10 +59,6 @@ function providerModelPath(provider: string, model: string): string {
     : providerSettingsPath({ preset: provider, model });
 }
 
-/**
- * 调用的模型：供应商还在供应商设置里时打开它的 Sheet；Agent 凭证、已删除的自定义供应商、不再内置的旧值与没有供应商的
- * 旧记录只显示模型名。
- */
 function ProviderModelLink({ provider, model, linkable }: { provider: string; model: string; linkable: boolean }) {
   const { t } = useTranslation("dashboard");
   if (!linkable) return model;
@@ -82,9 +81,7 @@ function Field({
 }: {
   label: string;
   value: ReactNode;
-  /** 悬停、点按标签或按 Enter/Space 时显示的说明。 */
   hint?: string;
-  /** 从属于上一行的明细（如缓存写入的两档）。 */
   indent?: boolean;
 }) {
   return (
@@ -104,7 +101,6 @@ function Field({
   );
 }
 
-/** 项目内相对路径的缩略图；文件已不存在时换成占位，历史记录也能照常打开。 */
 function Thumbnail({
   projectName,
   path,
@@ -116,6 +112,14 @@ function Thumbnail({
 }) {
   const { t } = useTranslation("dashboard");
   const [broken, setBroken] = useState(false);
+  const displayCaption = itemIdsInEpisodeText(caption ?? path);
+  const previewItem = buildProjectThumbnailPreview({
+    projectName,
+    path,
+    fingerprint: null,
+    title: displayCaption,
+    thumbWidth: 320,
+  });
   return (
     <figure className="flex w-24 flex-col gap-1">
       {broken ? (
@@ -123,13 +127,17 @@ function Thumbnail({
           {t("usage_image_missing")}
         </div>
       ) : (
-        <img
-          // 用量记录引用的图可能已被覆盖或删除，这里没有指纹可用：显式不带版本，走服务端的协商缓存
-          src={API.getFileUrl(projectName, path, null, { width: 320 })}
-          alt={itemIdsInEpisodeText(caption ?? path)}
-          onError={() => setBroken(true)}
-          className="size-24 rounded-md border border-border object-cover"
-        />
+        <ThumbnailPreviewButton
+          item={previewItem}
+          className="block size-24 overflow-hidden rounded-md border border-border hover:border-input hover:ring-2 hover:ring-ring"
+        >
+          <img
+            src={previewItem.thumbSrc}
+            alt={displayCaption}
+            onError={() => setBroken(true)}
+            className="size-full object-cover"
+          />
+        </ThumbnailPreviewButton>
       )}
       {caption && <figcaption className="truncate text-xs text-muted-foreground">{itemIdsInEpisodeText(caption)}</figcaption>}
     </figure>
@@ -238,7 +246,6 @@ function UsageGroup({ detail }: { detail: UsageRecordDetail }) {
     return <p className="text-sm text-muted-foreground">{t("usage_detail_empty")}</p>;
   }
   const hasWrite = write5m !== null || write1h !== null;
-  // 记录里的总输入含缓存读写；对外的「输入」只指没有命中也没有写入缓存的那部分。
   const uncachedInput =
     input === null ? null : Math.max(0, input - (cacheRead ?? 0) - (write5m ?? 0) - (write1h ?? 0));
   const show = (value: number | null) => (value === null ? "—" : formatTokens(value));
@@ -285,10 +292,20 @@ export function UsageRecordDetailModal({
   const phraseKey = failurePhraseKey(detail?.error_code ?? null);
   const registeredErrorKey = (value: string) =>
     [`errors:${value}`, `errors:task_fail_${value}`].find((key) => i18n.exists(key));
-  const domainKey = detail?.error_code && detail.error_params ? registeredErrorKey(detail.error_code) : undefined;
-  // 领域异常的 error_message 就是它的 key 本身，已登记的 key 不作为原文小字显示。
+  const domainKey =
+    detail?.error_code && (detail.error_params || detail.error_code === "text_wait_timeout")
+      ? registeredErrorKey(detail.error_code)
+      : undefined;
   const messageIsDomainKey = detail?.error_message ? registeredErrorKey(detail.error_message) !== undefined : false;
   const domainParams = { ...detail?.error_params };
+  const { limit, count } = domainParams;
+  if ((detail?.error_code === "image_reference_images_exceeded" || detail?.error_code === "video_reference_images_exceeded")
+    && !domainParams.names && typeof limit === "number" && typeof count === "number") {
+    domainParams.names = count === limit + 1 ? `#${count}` : `#${limit + 1}–#${count}`;
+  }
+  const previousStoryboardHint = detail?.error_code === "image_reference_images_exceeded" && domainParams.previous_storyboard
+    ? t("errors:previous_storyboard_limit_hint", domainParams)
+    : null;
   const nested = domainParams.detail;
   if (nested && typeof nested === "object" && "key" in nested && "params" in nested
     && typeof nested.key === "string" && nested.params && typeof nested.params === "object") {
@@ -353,7 +370,8 @@ export function UsageRecordDetailModal({
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-4">
+          <ThumbnailPreviewGroup side="top">
+            <div className="flex flex-col gap-4">
             {loading && <p className="text-sm text-muted-foreground">{t("common:loading")}</p>}
             {failed && <p className="text-sm text-destructive">{t("dashboard:usage_load_failed")}</p>}
 
@@ -363,13 +381,15 @@ export function UsageRecordDetailModal({
                   <Group title={t("dashboard:usage_detail_group_failure")}>
                     <div className="flex flex-col gap-1 rounded-md border border-destructive/20 bg-destructive/10 p-3">
                       <p className="text-sm text-destructive">
-                        {phraseKey
-                          ? t(`dashboard:${phraseKey}`)
-                          : domainKey
-                            ? t(domainKey, domainParams)
-                            : (detail.error_message ?? t("dashboard:usage_detail_empty"))}
+                        {detail.error_code === "text_wait_timeout" && domainKey
+                          ? t(domainKey)
+                          : phraseKey
+                            ? t(`dashboard:${phraseKey}`)
+                            : domainKey
+                              ? [t(domainKey, domainParams), previousStoryboardHint].filter(Boolean).join(" ")
+                              : (detail.error_message ?? t("dashboard:usage_detail_empty"))}
                       </p>
-                      {phraseKey && detail.error_message && !messageIsDomainKey && (
+                      {phraseKey && detail.error_code !== "text_wait_timeout" && detail.error_message && !messageIsDomainKey && (
                         <p className="num text-xs break-words text-muted-foreground">{detail.error_message}</p>
                       )}
                       {typeof retryAfter === "number" && (
@@ -484,7 +504,8 @@ export function UsageRecordDetailModal({
                 </section>
               </>
             )}
-          </div>
+            </div>
+          </ThumbnailPreviewGroup>
         </DialogBody>
       </DialogContent>
     </Dialog>

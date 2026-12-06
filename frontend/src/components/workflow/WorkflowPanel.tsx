@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ListChecks } from "lucide-react";
 import { useLocation } from "wouter";
 import { API } from "@/api";
 import {
-  draftRepairResourceId,
   enqueueAdScript,
-  enqueueDraftRepair,
   enqueuePromptAuthoring,
   promptAuthoringResourceId,
 } from "@/actions/generation";
@@ -26,22 +24,19 @@ import { StoryboardBatchDialog } from "@/components/canvas/timeline/StoryboardBa
 import { createScriptEditTimeline } from "@/components/canvas/edit-render/create-script-timeline";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { promptAuthoringHandoffText } from "@/components/canvas/shared/prompt-authoring-handoff";
-import { DiscardDraftDialog } from "@/components/shared/DraftStatus";
-import { draftFallbackText, draftFixRequestText } from "@/components/shared/draft-text";
 import { prefillAssistant } from "@/components/shared/prefill-assistant";
-import { diagnosticCode } from "@/hooks/useDraftEditor";
 import { useEpisodeLedger } from "@/hooks/useEpisodeLedger";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useAdScriptStore } from "@/stores/ad-script-store";
 import { useAppStore } from "@/stores/app-store";
 import { useEpisodeSurfaceStore } from "@/stores/episode-surface-store";
-import { useProjectsStore } from "@/stores/projects-store";
+import { episodeScriptRevisionKey, useProjectsStore } from "@/stores/projects-store";
 import { useScriptPlanStore } from "@/stores/script-plan-store";
-import { isResourceBusy, useTasksStore } from "@/stores/tasks-store";
+import { isResourceBusy, selectWorkflowEpisodeTaskSignal, useTasksStore } from "@/stores/tasks-store";
 import { useWorkflowStore } from "@/stores/workflow-store";
 import type { ProjectData, StoryboardBatchKind } from "@/types";
 import type { EpisodeEditOverview } from "@/types/edit-timeline";
-import type { DraftDocType } from "@/types/reference-video";
+import type { WorkflowPlan } from "@/types/workflow";
 import { errMsg } from "@/utils/async";
 import { episodeAgentRef, episodeItemAgentRef, itemPositionLabel } from "@/utils/episode-display";
 import { episodeItemKind, findEpisodeItem } from "@/utils/episode-item";
@@ -56,13 +51,6 @@ import { StepListRow } from "./StepListRow";
 import { blockerViews, nextStepForAction } from "./problem-views";
 import { buildStepList, type StepAct } from "./step-list";
 
-/**
- * 任务指纹变化到发起重新求解之间的合并窗口（毫秒）。
- *
- * 一批任务入队/开跑/落地时状态是逐条跳的，每跳一次就求解一次计划，等于为同一批生成
- * 打出十几个 `POST /workflow-plan`。窗口内的连续跳变合并成一次；窗口取值只需盖住同一
- * 轮轮询写回引起的连锁跳变，不该长到让面板明显滞后于任务列表。
- */
 const PLAN_REFRESH_DEBOUNCE_MS = 250;
 
 const ASSET_ROUTES: [keyof ProjectData, string][] = [
@@ -72,7 +60,6 @@ const ASSET_ROUTES: [keyof ProjectData, string][] = [
   ["products", WORKSPACE_ROUTE_PRODUCTS],
 ];
 
-/** 资产名（衍生为「本体/衍生」）所在类型的画廊路由。 */
 function assetRouteIn(project: ProjectData | null, name: string): string | null {
   if (!project) return null;
   const owner = name.split("/", 1)[0];
@@ -83,10 +70,46 @@ function assetRouteIn(project: ProjectData | null, name: string): string | null 
   return null;
 }
 
-/**
- * 本集的剪辑概况，随计划刷新一起重取：剪辑时间线的写入与成片任务都会让计划刷新。
- * 计划里本集没有剪辑时间线时不请求。取不到时为 null，剪辑行退回只按计划陈述条数。
- */
+function addAssetAliases(set: Set<string>, raw: string): void {
+  const trimmed = raw.trim();
+  if (!trimmed) return;
+  set.add(trimmed);
+  const slash = trimmed.indexOf("/");
+  if (slash > 0) {
+    const rest = trimmed.slice(slash + 1);
+    if (rest) set.add(rest);
+    const secondSlash = rest.indexOf("/");
+    if (secondSlash > 0) set.add(rest.slice(0, secondSlash));
+  }
+}
+
+function extractReferencedAssets(plan: WorkflowPlan | null): ReadonlySet<string> | null {
+  if (!plan) return null;
+  const sheets = plan.status.artifacts.asset_sheets;
+  const content = plan.status.content;
+  const hasExplicitSheetReport = sheets !== undefined;
+  const contentLists = content
+    ? [
+        ...content.referenced_assets_without_sheet,
+        ...content.referenced_asset_sheets_stale,
+        ...content.referenced_assets_without_description,
+      ]
+    : [];
+  if (!hasExplicitSheetReport && contentLists.length === 0) return null;
+  const names = new Set<string>();
+  for (const name of contentLists) addAssetAliases(names, name);
+  for (const collection of Object.values(sheets ?? {})) {
+    for (const id of [...(collection.current_ids ?? []), ...(collection.stale_ids ?? []), ...(collection.missing_ids ?? [])]) {
+      addAssetAliases(names, id);
+    }
+  }
+  return names;
+}
+
+function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
 function useEditOverview(projectName: string, episodeId: number | null, refetchOn: unknown, timelineCount: number) {
   const [overview, setOverview] = useState<{ key: string; value: EpisodeEditOverview } | null>(null);
   const key = `${projectName}::${episodeId ?? ""}`;
@@ -108,7 +131,6 @@ const CLOSES_POPOVER = new Set<StepAct["intent"]["type"]>([
   "open_author_prompts",
   "open_script_plan",
   "open_ad_script",
-  "open_script_plan_over_draft",
   "asset_batch",
   "storyboard_batch",
   "show_surface",
@@ -116,34 +138,14 @@ const CLOSES_POPOVER = new Set<StepAct["intent"]["type"]>([
   "route",
 ]);
 
-interface PendingDiscard {
-  docType: DraftDocType;
-  revision: string | null;
-  agentOwned: boolean;
-  fallbackText: string;
-}
-
 interface Props {
   projectName: string;
   episode: number | null;
-  /** 跳到画布上的该单元。 */
   onViewUnit?: (unitId: string) => void;
-  /** 显式重生某一步的指定单元。 */
   onRegenerate?: (stepId: string, unitIds: string[]) => void;
-  /** 打开范围为全部待编写的「编写提示词」；本集还没有正式脚本时不传。 */
   onAuthorPrompts?: () => void;
 }
 
-/**
- * 集页的制作进度（步骤清单），挂在集页页头第一行的行尾。
- *
- * 它投影后端给出的制作状态：每行一类内容的现状，建议的下一步就地展开在所属行，入口按
- * 「交给 Agent」为主、直接 AI 调用为次。界面不自行推断下一步；准入不满足的入口照常显示，
- * 悬停说明原因。过期、缺描述这类提醒只挂在对应行。
- *
- * 页头只放一枚入口：制作进度 · 一句话现状 · 阻断数；点开是非模态弹层，弹层是唯一的滚动区。
- * 计划的刷新也由它驱动，页头的批量补齐按钮读同一份计划。
- */
 export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, onAuthorPrompts }: Props) {
   const { t, i18n } = useTranslation(["workflow", "dashboard", "assets"]);
   const alertId = useId();
@@ -155,8 +157,6 @@ export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, 
   );
   const [instructionDraft, setInstructionDraft] = useState<{ key: string; value: string } | null>(null);
   const [running, setRunning] = useState(false);
-  const [pendingDiscard, setPendingDiscard] = useState<PendingDiscard | null>(null);
-  const [discarding, setDiscarding] = useState(false);
 
   const plan = useWorkflowStore((s) => s.plan);
   const planKey = useWorkflowStore((s) => s.planKey);
@@ -170,39 +170,88 @@ export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, 
   const scripts = useProjectsStore((s) => s.currentScripts);
   const ledger = useEpisodeLedger();
 
-  // 项目快照修订号与任务指纹是两条既有的变更信号：前者随 project.json / 剧本写入递增
-  // （SSE 项目事件驱动），后者随任务轮询变化。计划同时依赖这两类事实，故两者都进依赖。
-  //
-  // 任务指纹只取当前项目的任务：任务列表在「不按项目过滤」的作用域下是全局的，别的项目
-  // 跑生成同样会让指纹变，本项目的计划却不会因此改变——不过滤就等于替别人的进度重求解。
-  const snapshotRevision = useProjectsStore((s) => s.projectSnapshotRevisions[projectName] ?? 0);
-  const taskFingerprint = useTasksStore((s) =>
-    s.tasks
-      .filter((task) => task.project_name === projectName)
-      .map((task) => `${task.task_id}:${task.status}`)
-      .join("|"),
-  );
-  const settledTaskFingerprint = useDebouncedValue(taskFingerprint, PLAN_REFRESH_DEBOUNCE_MS);
-
-  useEffect(() => {
-    if (!projectName) return;
-    void refreshPlan(projectName, episode);
-  }, [
-    projectName,
-    episode,
-    snapshotRevision,
-    settledTaskFingerprint,
-    confirmedDurations,
-    refreshPlan,
-  ]);
-
-  useEffect(() => () => resetTarget(), [resetTarget]);
-
   const currentKey = `${projectName}::${episode ?? ""}`;
-  // 计划属于另一个目标时不拿它陈述当前目标——切集途中的旧事实比没有事实更糟。
   const shown = planKey === currentKey ? plan : null;
   const episodeId = shown?.status.target?.episode ?? episode;
   const episodeMeta = projectData?.episodes?.find((entry) => entry.episode === episodeId);
+  const referencedAssets = useMemo(() => extractReferencedAssets(shown), [shown]);
+
+  const workspaceRevision = useProjectsStore((s) =>
+    episode != null
+      ? (s.projectWideRevisions[projectName] ?? 0) +
+        (s.episodeRevisions[episodeScriptRevisionKey(projectName, episode)] ?? 0)
+      : (s.projectSnapshotRevisions[projectName] ?? 0),
+  );
+  const taskSignal = useTasksStore((s) =>
+    selectWorkflowEpisodeTaskSignal(s, projectName, episode, {
+      referencedAssets,
+      scriptFile: episodeMeta?.script_file ?? null,
+    }),
+  );
+  const liveSignal = `${workspaceRevision}::${taskSignal}`;
+  const settledLiveSignal = useDebouncedValue(liveSignal, PLAN_REFRESH_DEBOUNCE_MS);
+  const liveSignalRef = useRef(liveSignal);
+  useEffect(() => {
+    liveSignalRef.current = liveSignal;
+  }, [liveSignal]);
+
+  const lastRequestedRef = useRef<{
+    key: string;
+    signal: string;
+    confirmedDurations: Record<string, number>;
+  } | null>(null);
+  const pendingVisibleRefreshRef = useRef(false);
+
+  useEffect(() => {
+    if (!projectName) return;
+    if (isDocumentHidden()) {
+      pendingVisibleRefreshRef.current = true;
+      return;
+    }
+    pendingVisibleRefreshRef.current = false;
+    lastRequestedRef.current = {
+      key: currentKey,
+      signal: liveSignalRef.current,
+      confirmedDurations,
+    };
+    void refreshPlan(projectName, episode);
+  }, [projectName, episode, currentKey, confirmedDurations, refreshPlan]);
+
+  useEffect(() => {
+    if (!projectName) return;
+    const prev = lastRequestedRef.current;
+    if (liveSignalRef.current !== settledLiveSignal || (prev?.key === currentKey && prev.signal === settledLiveSignal)) return;
+    if (isDocumentHidden()) {
+      pendingVisibleRefreshRef.current = true;
+      return;
+    }
+    pendingVisibleRefreshRef.current = false;
+    lastRequestedRef.current = {
+      key: currentKey,
+      signal: settledLiveSignal,
+      confirmedDurations,
+    };
+    void refreshPlan(projectName, episode);
+  }, [projectName, episode, currentKey, settledLiveSignal, confirmedDurations, refreshPlan]);
+
+  useEffect(() => {
+    if (!projectName || typeof document === "undefined") return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible" || !pendingVisibleRefreshRef.current) return;
+      pendingVisibleRefreshRef.current = false;
+      lastRequestedRef.current = {
+        key: currentKey,
+        signal: liveSignalRef.current,
+        confirmedDurations,
+      };
+      void refreshPlan(projectName, episode);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [projectName, episode, currentKey, confirmedDurations, refreshPlan]);
+
+  useEffect(() => () => resetTarget(), [resetTarget]);
+
   const episodeRef = episodeId != null ? episodeAgentRef(ledger, episodeId, t) : "";
   const timelineIds = shown?.status.artifacts.edit_timelines?.timeline_ids;
   const editOverview = useEditOverview(projectName, episodeId ?? null, shown, Array.isArray(timelineIds) ? timelineIds.length : 0);
@@ -251,7 +300,6 @@ export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, 
     async (act: StepAct) => {
       if (episodeId == null) return;
       const intent = act.intent;
-      // 交给 Agent、打开对话框或跳走的入口收起弹层，焦点和视线都在别处；就地执行的入口留着弹层看结果。
       if (CLOSES_POPOVER.has(intent.type)) setOpen(false);
       switch (intent.type) {
         case "agent":
@@ -265,9 +313,6 @@ export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, 
           return;
         case "open_ad_script":
           useAdScriptStore.getState().open({ projectName, episode: episodeId, regenerate: intent.regenerate });
-          return;
-        case "open_script_plan_over_draft":
-          useScriptPlanStore.getState().open({ projectName, episode: episodeId, replaces: "draft" });
           return;
         case "asset_batch":
           setAssetBatchEpisode(intent.episodeId);
@@ -328,7 +373,6 @@ export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, 
             break;
           case "create_edit_timeline": {
             const { created, refreshed } = await createScriptEditTimeline(projectName, episodeId, t);
-            // 刷新失败时已提示，不同时报告成功
             if (refreshed === "success") {
               pushToast(t("workflow:edit_timeline_created", { name: created.timeline.name }), "success");
             }
@@ -337,33 +381,9 @@ export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, 
           }
           case "start_blank_script":
             await API.startBlankScript(projectName, episodeId);
-            await refreshAfterWrite(projectName, t);
+            await refreshAfterWrite(projectName, t, { scope: { episodes: [episodeId] } });
             void refreshPlan(projectName, episode);
             break;
-          case "draft_to_agent": {
-            const draft = await API.getEpisodeDraft(projectName, episodeId, intent.docType);
-            prefillAssistant(withInstruction(draftFixRequestText(t, episodeRef, intent.docType, draft.violations)));
-            break;
-          }
-          case "repair_draft": {
-            if (isResourceBusy("text_draft_repair", projectName, draftRepairResourceId(episodeId, intent.docType))) {
-              pushToast(t("dashboard:draft_repair_busy"), "error");
-              break;
-            }
-            const draft = await API.getEpisodeDraft(projectName, episodeId, intent.docType);
-            await enqueueDraftRepair(projectName, episodeId, intent.docType, draft.revision ?? "", instruction.trim() || null);
-            break;
-          }
-          case "discard_draft": {
-            const draft = await API.getEpisodeDraft(projectName, episodeId, intent.docType);
-            setPendingDiscard({
-              docType: intent.docType,
-              revision: draft.revision,
-              agentOwned: draft.editable_by === "agent",
-              fallbackText: draftFallbackText(t, intent.docType, draft.formal_exists),
-            });
-            break;
-          }
           default:
             break;
         }
@@ -387,25 +407,6 @@ export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, 
     [onViewUnit],
   );
 
-  const confirmDiscard = async () => {
-    if (!pendingDiscard || episodeId == null) return;
-    setDiscarding(true);
-    try {
-      await API.discardEpisodeDraft(projectName, episodeId, pendingDiscard.docType, pendingDiscard.revision);
-      pushToast(t("dashboard:draft_discarded_toast"), "success");
-    } catch (err) {
-      pushToast(
-        diagnosticCode(err) === "revision_conflict" ? t("dashboard:draft_conflict_toast") : errMsg(err),
-        diagnosticCode(err) === "revision_conflict" ? "warning" : "error",
-      );
-    } finally {
-      setDiscarding(false);
-      setPendingDiscard(null);
-      void refreshPlan(projectName, episode);
-    }
-  };
-
-  // 计划没能投影成步骤清单（项目整体不可用、目标集绑定损坏）时，只复述后端给的下一步。
   const headline = view
     ? view.summary
     : shown
@@ -431,7 +432,6 @@ export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, 
             </Badge>
           )}
         </PopoverTrigger>
-        {/* 非模态，贴着页头向下展开：不挤压画布，空间不够时收矮、弹层内部滚动，不翻到侧面盖住 Agent 面板。 */}
         <PopoverContent
           align="end"
           collisionAvoidance={{ side: "none" }}
@@ -460,8 +460,6 @@ export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, 
             </p>
           )}
 
-          {/* 顶部只陈述项目整体的阻断与内容的数据问题。项目级的计划提示（数据升级失败）与阻断是同一件事，
-              不再列一遍；各步骤的提示与下一步只在所属行展开。 */}
           {blockers.length > 0 && (
             <Alert variant="destructive">
               <AlertTitle id={alertId}>{t("blockers_title", { count: blockers.length })}</AlertTitle>
@@ -512,16 +510,6 @@ export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, 
           episode={storyboardBatch.episodeId}
           kind={storyboardBatch.kind}
           onClose={() => setStoryboardBatch(null)}
-        />
-      )}
-      {pendingDiscard && (
-        <DiscardDraftDialog
-          open
-          agentOwned={pendingDiscard.agentOwned}
-          fallbackText={pendingDiscard.fallbackText}
-          loading={discarding}
-          onConfirm={() => void confirmDiscard()}
-          onCancel={() => setPendingDiscard(null)}
         />
       )}
     </>

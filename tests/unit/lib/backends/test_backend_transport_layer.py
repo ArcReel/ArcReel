@@ -22,9 +22,10 @@ from lib.backends.audio_backends.minimax import MiniMaxAudioBackend
 from lib.backends.audio_backends.openai import OpenAIAudioBackend
 from lib.backends.image_backends.ark import ArkImageBackend
 from lib.backends.image_backends.base import ImageGenerationRequest
-from lib.backends.image_backends.dashscope import DashScopeImageBackend
+from lib.backends.image_backends.dashscope import DashScopeImageBackend, DashScopeViduImageBackend
 from lib.backends.image_backends.gemini import GeminiImageBackend
 from lib.backends.image_backends.kling import KlingImageBackend
+from lib.backends.image_backends.kling_model_path import KlingModelPathImageBackend
 from lib.backends.image_backends.minimax import MiniMaxH3ImageBackend, MiniMaxImageBackend
 from lib.backends.image_backends.openai import OpenAIImageBackend
 from lib.backends.image_backends.openai_chat import OpenAIChatImageBackend
@@ -36,7 +37,7 @@ from lib.backends.text_backends.openai import OpenAITextBackend
 from lib.backends.text_backends.openai_responses import OpenAIResponsesTextBackend
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.ark import Seedance2VideoBackend
-from lib.backends.video_backends.dashscope import DashScopeVideoBackend
+from lib.backends.video_backends.dashscope import DashScopePixVerseVideoBackend, DashScopeVideoBackend
 from lib.backends.video_backends.gemini import GeminiVideoBackend
 from lib.backends.video_backends.kling import KlingVideoBackend
 from lib.backends.video_backends.kling_model_path import KlingModelPathVideoBackend
@@ -62,8 +63,8 @@ def _video(tmp_path: Path) -> VideoGenerationRequest:
     return VideoGenerationRequest(prompt="一只猫走过屋顶", output_path=tmp_path / "out.mp4", duration_seconds=5)
 
 
-def _speech(tmp_path: Path) -> AudioSynthesisRequest:
-    return AudioSynthesisRequest(text="你好", output_path=tmp_path / "out.wav", voice="Cherry")
+def _speech(tmp_path: Path, voice: str = "Cherry") -> AudioSynthesisRequest:
+    return AudioSynthesisRequest(text="你好", output_path=tmp_path / "out.wav", voice=voice)
 
 
 _CALLS: dict[str, Call] = {
@@ -91,6 +92,9 @@ _CALLS: dict[str, Call] = {
     "dashscope-qwen-image": lambda layer, tmp_path: DashScopeImageBackend(
         api_key="k", base_url=BASE, transport_layer=layer
     ).generate(_image(tmp_path)),
+    "dashscope-vidu-image": lambda layer, tmp_path: DashScopeViduImageBackend(
+        api_key="k", base_url=BASE, transport_layer=layer
+    ).generate(_image(tmp_path)),
     "minimax-image": lambda layer, tmp_path: MiniMaxImageBackend(
         api_key="k", base_url=BASE, transport_layer=layer
     ).generate(_image(tmp_path)),
@@ -102,6 +106,9 @@ _CALLS: dict[str, Call] = {
     ).generate(_image(tmp_path)),
     "kling-image": lambda layer, tmp_path: KlingImageBackend(
         auth_mode="bearer", api_key="k", base_url=f"{BASE}/v1", transport_layer=layer
+    ).generate(_image(tmp_path)),
+    "kling-image-model-path": lambda layer, tmp_path: KlingModelPathImageBackend(
+        api_key="k", base_url=BASE, transport_layer=layer
     ).generate(_image(tmp_path)),
     "openrouter-images": lambda layer, tmp_path: OpenRouterImageBackend(
         api_key="k", base_url=f"{BASE}/api/v1", transport_layer=layer
@@ -120,7 +127,7 @@ _CALLS: dict[str, Call] = {
     ).synthesize(_speech(tmp_path)),
     "gemini-tts": lambda layer, tmp_path: GeminiAudioBackend(
         api_key="k", base_url=BASE, transport_layer=layer
-    ).synthesize(_speech(tmp_path)),
+    ).synthesize(_speech(tmp_path, "Kore")),
     "openai-video": lambda layer, tmp_path: OpenAIVideoBackend(
         api_key="k", model="sora-2", base_url=f"{BASE}/v1", transport_layer=layer
     ).generate(_video(tmp_path)),
@@ -134,6 +141,9 @@ _CALLS: dict[str, Call] = {
         api_key="k", base_url=f"{BASE}/ent/v2", transport_layer=layer
     ).generate(_video(tmp_path)),
     "dashscope-video": lambda layer, tmp_path: DashScopeVideoBackend(
+        api_key="k", base_url=BASE, transport_layer=layer
+    ).generate(_video(tmp_path)),
+    "dashscope-pixverse-video": lambda layer, tmp_path: DashScopePixVerseVideoBackend(
         api_key="k", base_url=BASE, transport_layer=layer
     ).generate(_video(tmp_path)),
     "kling-video-pro-silent": lambda layer, tmp_path: KlingVideoBackend(
@@ -152,7 +162,6 @@ async def test_requests_leave_on_the_path_rewritten_by_the_injected_layer(call: 
         rewritten = router.route(host="relay.example", path__startswith="/rewritten/").mock(
             return_value=httpx.Response(400, json={"error": {"message": "stop here"}})
         )
-        # 回包一律拒绝，各调用通道怎样报错不在本用例范围内，只看请求怎样发出
         with contextlib.suppress(Exception):
             await call(layer, tmp_path)
 

@@ -1,7 +1,6 @@
 import type enWorkflow from "@/i18n/en/workflow";
 
 export default {
-  // ---- 面板外壳 ----
   'panel_title': '制作进度',
   'panel_blocker_count_one': '{{count}} 处需要修复',
   'panel_blocker_count_other': '{{count}} 处需要修复',
@@ -14,7 +13,6 @@ export default {
   'technical_detail': '技术细节',
   'next_step': '下一步：{{step}}',
 
-  // ---- 步骤清单 ----
   'next_label': '下一步',
   'alternatives_lead': '或者',
   'summary_row': '{{title}}：{{status}}',
@@ -45,8 +43,6 @@ export default {
   'status_plan_confirmed': '已确认',
   'status_plan_pending_review': '已规划，待确认',
   'status_plan_not_used': '没有脚本规划',
-  'status_draft_repair': '待修复草稿',
-  'status_draft_agent': 'Agent 有一份未完成的修改',
   'status_items_storyboard_one': '{{count}} 个分镜',
   'status_items_storyboard_other': '{{count}} 个分镜',
   'status_items_unit_one': '{{count}} 个视频单元',
@@ -100,7 +96,6 @@ export default {
   'act_author_prompts': 'AI 编写',
   'act_asset_batch_one': '生成 {{count}} 张资产图',
   'act_asset_batch_other': '生成 {{count}} 张资产图',
-  'act_edit_draft': '手动修改',
   'act_go_confirm': '去确认',
   'act_go_plan_script': '去规划脚本',
   'act_provide_source': '补充集原文',
@@ -112,8 +107,6 @@ export default {
   'act_view_products': '查看商品',
   'act_view_source': '查看原文',
   'act_open_settings': '去设置',
-  'next_title_resolve_draft_repair': '修复草稿',
-  'next_title_resolve_draft_agent': '处理 Agent 未完成的修改',
   'next_title_prepare_script_plan': 'AI 规划脚本',
   'next_title_start_blank_script': '从空白开始',
   'next_title_provide_episode_source': '补充集原文',
@@ -130,9 +123,6 @@ export default {
   'next_title_generate_videos': '生成视频',
   'next_title_create_edit_timeline': '剪辑',
   'next_title_wait_for_task': '等待生成完成',
-  'next_detail_resolve_draft_repair': 'AI 产出的内容有不符合要求的地方。修好之前，正式内容保持原样。',
-  'next_detail_resolve_draft_agent': '这份修改只能由 Agent 完成；也可以丢弃，回到原来的内容。',
-  'next_detail_resolve_draft_unknown': '本集有一份草稿待处理。',
   'next_detail_prepare_script_plan': '按本集原文规划脚本，规划完成后需要内容确认。',
   'next_detail_start_blank_script_storyboard': '建一份空的正式脚本，再逐个添加分镜。',
   'next_detail_start_blank_script_unit': '建一份空的正式脚本，再逐个添加视频单元。',
@@ -176,7 +166,6 @@ export default {
   'refusal_formal_script_missing': '需要先有正式脚本',
   'refusal_formal_script_exists': '本集已有正式脚本',
   'refusal_no_pending_authoring': '没有待编写的条目',
-  'refusal_prompt_authoring_draft_pending': '需要先处理提示词编写草稿',
   'refusal_ad_brief_and_products_missing': '需要先填写创作灵感或添加商品',
   'refusal_no_available_video': '需要先生成视频',
   'edit_timeline_default_name': '完整版',
@@ -185,7 +174,6 @@ export default {
   'refusal_operation_not_applicable': '这类项目不适用',
   'refusal_unknown': '暂时不能执行',
 
-  // ---- 已过时但可用的产物 ----
   'stale_title_one': '{{count}} 件产物比当前内容旧',
   'stale_title_other': '{{count}} 件产物比当前内容旧',
   'stale_still_usable': '这些文件仍然保留，可以在画布上查看，也照常参与本集成片。保留不花钱，重新生成会再次向供应商计费。',
@@ -196,7 +184,6 @@ export default {
   'stale_regenerate_all_one': '重新生成这 {{count}} 件',
   'stale_regenerate_all_other': '重新生成全部 {{count}} 件',
 
-  // ---- 任务与 provider checkpoint ----
   'tasks_title_one': '{{count}} 次尝试进行中',
   'tasks_title_other': '{{count}} 次尝试进行中',
   'task_type_storyboard': '分镜图',
@@ -209,7 +196,6 @@ export default {
   'task_type_text_drama_script_plan': '脚本规划',
   'task_type_text_narration_script_plan': '脚本规划',
   'task_type_text_reference_script_plan': '脚本规划',
-  'task_type_text_draft_repair': '草稿修复',
   'task_type_character': '角色',
   'task_type_scene': '场景',
   'task_type_prop': '道具',
@@ -224,7 +210,6 @@ export default {
   'task_status_interrupted': '已中断',
   'checkpoint_submitted': '已提交给供应商，重试可能再次计费。',
 
-  // ---- 整批准入判定 ----
   'admission_blocked_intro': '这一批一个任务也没有创建，没有产生费用。修好下面这些再发一次即可。',
   'admission_withheld_title_one': '{{count}} 个单元本身没问题，随本批一起未提交：',
   'admission_withheld_title_other': '{{count}} 个单元本身没问题，随本批一起未提交：',
@@ -244,7 +229,6 @@ export default {
   'duration_seconds': '{{value}} 秒',
   'unit_request_tier': '申请 {{request}}',
 
-  // ---- 下一步动作短语 ----
   'action_unknown': '按 Agent 给出的指引继续',
   'action_none': '暂时无需操作',
   'action_retry': '稍后重试',
@@ -261,7 +245,6 @@ export default {
   'action_repair_project_data': '请 Agent 修复损坏的项目文件',
   'action_collect_project_input': '补齐故事原文与项目设置',
   'action_create_episode': '新建一集',
-  'action_resolve_draft': '处理本集的草稿',
   'action_start_blank_script': '从空白开始写正式脚本',
   'action_provide_episode_source': '补充本集原文',
   'action_add_script_items': '添加分镜',
@@ -281,10 +264,10 @@ export default {
   'action_create_edit_timeline': '新建剪辑时间线并交给 Agent 剪辑',
   'action_retry_project_migration': '修复报告的项目文件后重试数据升级',
 
-  // ---- 问题摘要 ----
   'problem_generation_unit_not_found': '脚本里已经没有这个单元了。',
   'problem_generation_unit_input_unusable': '这个单元缺少生成所需的输入。',
   'problem_generation_unit_request_invalid': '这个单元的请求参数不合法。',
+  'problem_script_prompt_pending': '这个单元的提示词尚未编写，请先完成提示词编写。',
   'problem_generation_artifact_state_unavailable': '这个单元已有的产物读不出来。',
   'problem_generation_enqueue_failed': '这个单元没能入队。',
   'problem_generation_enqueue_interrupted': '入队中断，这个单元本次没建任务；已建的照常跑。',

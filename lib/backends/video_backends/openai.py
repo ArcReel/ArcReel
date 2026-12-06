@@ -5,17 +5,17 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
+from types import EllipsisType
+from typing import ClassVar
 
 from openai import AsyncOpenAI
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.aspect_size import VIDEO_TIER_SHORT_EDGE, parse_aspect_ratio, resolution_to_short_edge
 from arcreel_market_core.video_backend_contract import (
-    IMAGE_MIME_TYPES,
     TERMINAL_PROVIDER_STATUSES,
     ProviderJobStatus,
     ResumeExpiredError,
-    VideoAudioMode,
     VideoCapabilities,
     VideoCapabilityError,
     VideoGenerationRequest,
@@ -26,33 +26,33 @@ from lib.backends.backend_runtime import (
     ProviderJobIdPersistenceMixin,
     faststart_video_artifact,
     poll_with_retry,
+    read_video_images,
+    should_retry_poll,
+    submit_sdk,
     with_artifact_retry,
 )
-from lib.backends.openai_shared import OPENAI_RETRYABLE_ERRORS, create_openai_client
+from lib.backends.external_image_inputs import UrlImageInputMixin
+from lib.backends.input_limits import excess_image_names
+from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS, create_openai_client
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.metering import video_usage
 from lib.backends.video_backends.name_family import (
     EntryBoundCapabilities,
 )
+from lib.backends.video_capabilities import VideoEndpointCapabilities
 from lib.billing.metering import Usage
+from lib.capabilities.kernel import AudioProtocol, Endpoint
 from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
-# Sora 的 input_reference 只收单个文件，首帧与参考图共用这一槽位；能力声明与提交前检查都读它。
 _INPUT_REFERENCE_SLOTS = 1
 
 
-# 端点接受两组 size；各型号可用的分辨率记录在条目上。
-# SDK 的 VideoSize Literal 滞后（只列 720/1024 档、漏 1080），以官方模型页为准；
-# 合法档不含 1024x1792 / 1792x1024（4:7，违背比例优先，1080p 精确档已覆盖该用途）。
-# 非任意 WxH，只能吸附合法档：比例优先选档，分辨率档只决定 720p vs 1080p 子集（清晰度其次）。
 _SORA_SIZES_720P: tuple[str, ...] = ("720x1280", "1280x720")
 _SORA_SIZES_1080P: tuple[str, ...] = ("1080x1920", "1920x1080")
-# 向后兼容的并集导出（外部/测试引用「全部合法档」）。
 _SORA_LEGAL_SIZES: tuple[str, ...] = _SORA_SIZES_720P + _SORA_SIZES_1080P
 _SORA_1080P_MIN_SHORT = 1080
 
@@ -87,24 +87,24 @@ def _video_error_message(video: object) -> str:
     for value in candidates:
         if isinstance(value, str) and value.strip():
             return value.strip()
-        # 数字错误码（网关常见的裸 HTTP 码）也是原因，别因为不是字符串就丢掉
         if isinstance(value, int) and not isinstance(value, bool):
             return str(value)
-    # 认不出的形态说不出原因就说 unknown：把对象自身的 repr 写进任务面板等于没说
     return "unknown"
 
 
-def _resolve_size(model: str, resolution: str | None, aspect_ratio: str, *, entry: CatalogEntry | None = None) -> str:
+def _resolve_size(
+    model: str, resolution: str | None, aspect_ratio: str, *, entry: CatalogEntry | EllipsisType | None
+) -> str:
     """按条目上的分辨率与端点合法尺寸吸附，比例优先；未收录时只受端点约束。"""
     aw, ah = parse_aspect_ratio(aspect_ratio)
     target = aw / ah
     short = resolution_to_short_edge(resolution, tier_map=VIDEO_TIER_SHORT_EDGE)
-    # 按条目里的分辨率上限取合法短边档，再选最近档（等距取更高档），避免把
-    # short=1000 这类自定义分辨率值无故降到 720p（floor 会误降，最近档不会）。
     from lib.backends.video_capabilities import entry_video_facts
     from lib.catalog import query as catalog
 
-    facts = entry_video_facts(entry or catalog.find_entry(model, media_type="video"))
+    facts = entry_video_facts(
+        catalog.find_entry(model, media_type="video") if isinstance(entry, EllipsisType) else entry
+    )
     ceiling = max(
         (resolution_to_short_edge(r, tier_map=VIDEO_TIER_SHORT_EDGE) for r in facts.resolutions), default=1080
     )
@@ -112,7 +112,6 @@ def _resolve_size(model: str, resolution: str | None, aspect_ratio: str, *, entr
     achieved_short = min(supported_shorts, key=lambda s: (abs(s - short), -s))
     legal = _SORA_SIZES_1080P if achieved_short == _SORA_1080P_MIN_SHORT else _SORA_SIZES_720P
     if short > achieved_short:
-        # 请求高于条目或端点的最高档时，封顶并提示清晰度让位
         logger.warning(
             "OpenAI video: model=%s 无法满足分辨率请求 %s（短边 %d），输出封顶到 %dp 档（清晰度让位比例）",
             model,
@@ -123,11 +122,9 @@ def _resolve_size(model: str, resolution: str | None, aspect_ratio: str, *, entr
 
     def _score(size: str) -> tuple[float, int]:
         w, h = (int(x) for x in size.split("x"))
-        return abs(w / h - target), -(w * h)  # 比例差小优先；并列取像素更多
+        return abs(w / h - target), -(w * h)
 
     chosen = min(legal, key=_score)
-    # 9:16 / 16:9 精确命中；其它比例（如 1:1 / 21:9）sora 无对应档，吸附后比例必然偏差，
-    # 与上游协议无关地告警，避免静默产出错比例视频（图片路径同样在超界时告警）。
     cw, ch = (int(x) for x in chosen.split("x"))
     if abs(cw / ch - target) > 0.01:
         logger.warning(
@@ -135,13 +132,16 @@ def _resolve_size(model: str, resolution: str | None, aspect_ratio: str, *, entr
             aspect_ratio,
             chosen,
         )
-    # 后置不变量：只返回 sora 合法档全集内的尺寸，防止未来改档逻辑时静默产出非法 size。
     assert chosen in _SORA_LEGAL_SIZES, f"_resolve_size produced illegal sora size: {chosen}"
     return chosen
 
 
-class OpenAIVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
-    """OpenAI Sora 视频生成后端。"""
+class OpenAIVideoBackend(
+    UrlImageInputMixin, VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin
+):
+    """OpenAI Sora 视频生成后端（multipart 字节上传，不支持外部图片 URL）。"""
+
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(
         self,
@@ -164,23 +164,23 @@ class OpenAIVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
     def model(self) -> str:
         return self._model
 
-    @staticmethod
-    def video_capabilities_for_model(model: str, entry: CatalogEntry | None = None) -> VideoCapabilities:
-        """Sora 调用通道的声明（通道事实）—— 纯计算，不构造 SDK client（无需 api_key）。
-
-        input_reference 为单张首帧图，参考图与首帧共享这一个槽位，通道一次只能承载 1 张；不收尾帧与参考音频。
-        各型号接受哪些输入记在模型条目上，与本声明两侧求值（``lib.backends.video_capabilities``，docs/adr/0104）。
-        instance property 委托至此，保持 backend 为单一真相源。
-
-        音轨恒有声：Sora 成片自带音轨，``generate`` 组装的 kwargs 里没有音轨开关字段，用户的
-        关闭意图无处可下发。
-        """
-        del model, entry
-        return VideoCapabilities(max_reference_images=_INPUT_REFERENCE_SLOTS, audio_track=VideoAudioMode.ALWAYS_ON)
+    @classmethod
+    def describe_video_endpoint(cls, model: str, entry: CatalogEntry | None = None) -> Endpoint:
+        return Endpoint(
+            "video",
+            frozenset({"text_to_video", "first_frame", "reference_images"}),
+            audio=AudioProtocol.NO_SWITCH,
+            limits={"max_reference_images": _INPUT_REFERENCE_SLOTS},
+            exclusive_inputs=(frozenset({"first_frame", "reference_images"}),),
+        )
 
     @property
     def video_capabilities(self) -> VideoCapabilities:
         return self.video_capabilities_for_model(self._model, self._catalog_entry)
+
+    @property
+    def catalog_entry(self) -> CatalogEntry | None:
+        return self._request_entry(self._model)
 
     @property
     def _request_base_url(self) -> str:
@@ -205,7 +205,7 @@ class OpenAIVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
         request: VideoGenerationRequest,
         result: VideoGenerationResult | None = None,
         *,
-        entry: CatalogEntry | None = None,
+        entry: CatalogEntry | EllipsisType | None = ...,
     ) -> Usage:
         """这次请求的计量（见 :mod:`lib.backends.video_backends.metering`）。
 
@@ -229,16 +229,19 @@ class OpenAIVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
             .has_audio_track
         ):
             raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
-        # Sora 请求体没有尾帧与参考音频字段；能力被用户覆盖放宽时也发不出，付费前拒绝而不是静默丢弃。
         if request.end_image:
             raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
         if request.reference_audio_files:
             raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
-        # 首帧与参考图合计超过槽位时，超出部分会被丢弃或被上游拒绝，付费前拒绝。
         input_count = bool(request.start_image) + len(request.reference_images or [])
         if input_count > _INPUT_REFERENCE_SLOTS:
             raise VideoCapabilityError(
                 "video_reference_images_exceeded",
+                names=excess_image_names(
+                    _INPUT_REFERENCE_SLOTS,
+                    input_count,
+                    ([request.start_image] if request.start_image else []) + (request.reference_images or []),
+                ),
                 provider=self.name,
                 model=self._model,
                 limit=_INPUT_REFERENCE_SLOTS,
@@ -249,15 +252,13 @@ class OpenAIVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
             "model": self._model,
             "seconds": str(request.duration_seconds),
         }
-        # 始终下传合法 size 以锁定比例（sora 固定档，不传则上游用自家默认比例）
         kwargs["size"] = _resolve_size(
             self._model,
             request.resolution,
             request.aspect_ratio,
-            entry=self._catalog_entry,
+            entry=self.catalog_entry,
         )
 
-        # 收集所有参考图（start_image + reference_images）：存在性检查与读图都是阻塞 I/O，整体卸载到线程
         refs = await asyncio.to_thread(_encode_input_references, request, self._model)
         if refs:
             (kwargs["input_reference"],) = refs
@@ -265,17 +266,12 @@ class OpenAIVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
         logger.info("OpenAI 视频生成开始: model=%s, seconds=%s", self._model, kwargs["seconds"])
         logger.info("调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
 
-        video = await self._create_video(**kwargs)
-        # submit 成功立即持久化 job_id；持久化失败抛 → finally mark_failed。
-        # 非 worker 路径（grid / 直生 / 测试）request.task_id 为 None，统一点内跳过持久化。
-        # 一并写回本次实际请求的域名：续跑据此回放，否则在途改了 base_url 会按新域名去查旧任务。
+        video = await self._create_video(request, **kwargs)
         await self._persist_provider_job_id(
             request, video.id, provider=PROVIDER_OPENAI, endpoint=self._request_base_url
         )
         final = await self._poll_until_complete(self._client, video.id, request.poll_timeout_seconds)
 
-        # generate 路径下 expired 是「provider 异常 / 输入参数过期」类失败，
-        # 抛 RuntimeError 让 worker mark_failed（不带 [resume_expired] 前缀）。
         if _video_status(final) is ProviderJobStatus.EXPIRED:
             raise RuntimeError(f"OpenAI Sora job expired during generate: {final.id}")
 
@@ -291,8 +287,6 @@ class OpenAIVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
                 raise ResumeExpiredError(job_id=job_id, provider=PROVIDER_OPENAI) from exc
             raise
 
-        # resume 路径下 expired = provider 端已忘 / 输入资产过期，归类
-        # [resume_expired] 让 worker 错误前缀化、不再尝试重启自愈
         if _video_status(final) is ProviderJobStatus.EXPIRED:
             raise ResumeExpiredError(
                 job_id=job_id,
@@ -326,10 +320,13 @@ class OpenAIVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
             task_id=final.id,
         )
 
-    @with_retry_async(retryable_errors=OPENAI_RETRYABLE_ERRORS)
-    async def _create_video(self, **kwargs):
-        """仅创建视频任务（带重试）；轮询交由 _poll_until_complete 自管。"""
-        return await self._client.videos.create(**kwargs)
+    async def _create_video(self, request: VideoGenerationRequest, **kwargs):
+        """仅创建视频任务（经共享提交执行器单层重试）；SDK 内建重试已关闭，轮询交由 _poll_until_complete 自管。"""
+        return await submit_sdk(
+            lambda: self._client.videos.create(**kwargs),
+            on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
+            transport_errors=OPENAI_TRANSPORT_ERRORS,
+        )
 
     async def _poll_until_complete(self, client: AsyncOpenAI, video_id: str, poll_timeout_seconds: int):
         """轮询任务直到状态归一到终态。
@@ -337,12 +334,6 @@ class OpenAIVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
         不复用 SDK 的 client.videos.poll：它仅识别 in_progress/queued/completed/failed，
         对接返回非标状态（如 NOT_START）的 OpenAI 兼容网关时会提前退出，导致下载未就绪任务。
         """
-        # is_done 是纯谓词：成功 / 失败 / 过期三档都视为「已终态」让 poll 返回。
-        # caller (generate / resume_video) 拿到 result 后再分流：
-        #   - succeeded → 下载
-        #   - failed    → is_failed 已抛 RuntimeError
-        #   - expired   → 在 caller 处按 generate vs resume 上下文抛 RuntimeError / ResumeExpiredError
-        # 关键不变量：is_failed 不识别 expired，避免覆盖 caller 分流。
         return await poll_with_retry(
             poll_fn=lambda: client.videos.retrieve(video_id),
             is_done=lambda v: _video_status(v) in TERMINAL_PROVIDER_STATUSES,
@@ -352,7 +343,7 @@ class OpenAIVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
                 else None
             ),
             max_wait=poll_timeout_seconds,
-            retryable_errors=OPENAI_RETRYABLE_ERRORS,
+            retry_if=_should_retry_openai_poll,
             label="OpenAI",
             on_progress=lambda v, elapsed: logger.info(
                 "OpenAI 视频生成中... 状态: %s, 已等待 %d 秒", v.status, int(elapsed)
@@ -362,35 +353,23 @@ class OpenAIVideoBackend(EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
     async def _download_content_with_retry(self, client: AsyncOpenAI, video_id: str):
         """单独重试内容下载，避免因下载失败重新触发视频生成。
 
-        SDK 取件抛的不是 ``HTTPStatusError``，故退到按 ``OPENAI_RETRYABLE_ERRORS`` 判定，
-        终止条件仍是共用的产物下载预算。
+        SDK 内建重试已关闭，由共用的产物下载预算按状态码与传输错误统一重试。
         """
         return await with_artifact_retry(
             lambda: client.videos.download_content(video_id),
             label="OpenAI",
-            retry_if=None,
-            retryable_errors=OPENAI_RETRYABLE_ERRORS,
+            retry_if=_should_retry_openai_poll,
         )
 
 
-def _encode_start_image(image_path: Path) -> tuple[str, bytes, str]:
-    mime = IMAGE_MIME_TYPES.get(image_path.suffix.lower(), "image/png")
-    return (image_path.name, image_path.read_bytes(), mime)
+def _should_retry_openai_poll(exc: Exception) -> bool:
+    return should_retry_poll(exc, retry_not_found=False, transport_errors=OPENAI_TRANSPORT_ERRORS)
 
 
 def _encode_input_references(request: VideoGenerationRequest, model: str) -> list[tuple[str, bytes, str]]:
-    """缺失的首帧 / 参考图不静默跳过：跳过后照常出片计费，却没用上用户给的图。"""
-    ref_paths: list[Path] = []
-    if request.start_image:
-        start_path = Path(request.start_image)
-        if not start_path.is_file():
-            raise VideoCapabilityError("video_start_image_unreadable", model=model, name=start_path.name)
-        ref_paths.append(start_path)
-    missing = [p.name for p in request.reference_images or [] if not p.is_file()]
-    if missing:
-        raise VideoCapabilityError("video_reference_images_unreadable", model=model, names=", ".join(missing))
-    ref_paths.extend(request.reference_images or [])
-    return [_encode_start_image(p) for p in ref_paths]
+    images = read_video_images(request, model)
+    paths = ([request.start_image] if request.start_image else []) + list(request.reference_images or [])
+    return [images[Path(p)].multipart() for p in paths]
 
 
 def _is_openai_not_found(exc: BaseException) -> bool:

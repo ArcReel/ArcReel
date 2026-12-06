@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types";
 import type { CapabilityKey, CapabilityOverrides, ProviderModelCapabilities } from "@/types";
 import { DurationParseError, compactRangeFormat, parseDurationInput } from "@/utils/duration_format";
 import {
@@ -21,8 +22,8 @@ import {
 } from "./capabilityValues";
 import { DURATION_ERROR_KEY } from "./durationErrors";
 
-/** 数值维度：`nullable` 的留空表示未收录，`min` 是允许的最小值。 */
-const NUMBER_KEYS: Partial<Record<CapabilityKey, { min: number; nullable: boolean; float?: boolean }>> = {
+type NumericCapability = { min: number; nullable: boolean; float?: boolean };
+const NUMBER_KEYS: Partial<Record<CapabilityKey, NumericCapability>> = {
   max_output_tokens: { min: 1, nullable: false },
   max_reference_images: { min: 0, nullable: false },
   max_reference_audio_count: { min: 0, nullable: false },
@@ -38,34 +39,25 @@ interface Props {
   capabilities: ProviderModelCapabilities;
   value: CapabilityOverrides;
   onChange: (next: CapabilityOverrides) => void;
-  /** 某个维度的输入是否可以保存；输入不合法时保存栏拦下保存。 */
   onValidityChange: (key: string, valid: boolean) => void;
 }
 
-/**
- * 「这个供应商支持的参数」：每个维度一行。可以修改的维度显示原值与「修改」，修改后整维替换并可编辑，「恢复」即去掉
- * 这一维的覆盖；不能修改的维度（官方收录的模型的全部维度等）只读显示生效值。原值是没有修改时运行时
- * 采用的值（模型条目与调用通道两侧求值的结果），两侧都没有声明的数值显示「未收录」。可选时长下方紧跟时长联动约束。
- */
 export function ProviderCapabilityOverrides({ capabilities, value, onChange, onValidityChange }: Props) {
   const { t } = useTranslation("dashboard");
 
   const set = (key: CapabilityKey, next: unknown) => {
     const draft: Record<string, unknown> = { ...value };
-    // 「恢复」卸载这一维的编辑器，编辑器里没改对的输入在卸载时自己收回「不合法」
     if (next === undefined) {
       delete draft[key];
     } else {
       draft[key] = next;
     }
-    // 去掉的分辨率不再出现在时长联动约束里
     if (key === "resolutions" && Array.isArray(next) && draft.duration_constraints) {
       draft.duration_constraints = withoutDroppedResolutions(draft.duration_constraints, next as string[]);
     }
     onChange(draft);
   };
 
-  // 时长联动约束按分辨率填写：分辨率取修改后的值，没有约束时取约束里已有的分辨率
   const effectiveResolutions = (() => {
     const resolutions = "resolutions" in value ? value.resolutions : capabilities.base.resolutions;
     if (Array.isArray(resolutions)) return resolutions as string[];
@@ -78,21 +70,29 @@ export function ProviderCapabilityOverrides({ capabilities, value, onChange, onV
     <ul className="flex flex-col divide-y divide-border/60 rounded-lg border border-border">
       {capabilities.displayed.map((key) => {
         const label = t(`pm_cap_${key}`);
-        if (!editable.has(key)) {
+        const protocol = key === "audio_switch_controllable" || key === "reference_route_audio_switch_controllable";
+        if (protocol || !editable.has(key)) {
+          const effective = key in capabilities.effective ? capabilities.effective[key] : capabilities.base[key];
+          const text = protocol
+            ? t(effective ? "pm_cap_value_supported" : "pm_cap_value_unsupported")
+            : key === "durations" && capabilities.base.duration_fixed
+              ? t("supported_durations_fixed_placeholder")
+              : capabilityValueText(t, key, effective);
           return (
             <li key={key} className={cn("flex items-center gap-2 px-3 py-2", key === "duration_constraints" && "pl-6")}>
               <span className="w-36 shrink-0 text-sm">{label}</span>
               <span className="min-w-0 flex-1">
                 <TruncatedText
                   className="text-sm text-subtle-foreground"
-                  text={capabilityValueText(t, key, key in capabilities.effective ? capabilities.effective[key] : capabilities.base[key])}
+                  text={text}
                 />
               </span>
             </li>
           );
         }
         const overridden = key in value;
-        const base = capabilities.base[key];
+        const inherits = key === "reference_route_has_audio_track" && !overridden;
+        const base = inherits ? value.has_audio_track ?? capabilities.base.has_audio_track : capabilities.base[key];
         return (
           <li
             key={key}
@@ -106,7 +106,7 @@ export function ProviderCapabilityOverrides({ capabilities, value, onChange, onV
                   overridden ? "text-muted-foreground line-through" : "text-subtle-foreground",
                 )}
               >
-                {capabilityValueText(t, key, base)}
+                {inherits ? t("pm_cap_inherit_audio", { value: capabilityValueText(t, key, base) }) : capabilityValueText(t, key, base)}
               </span>
               {overridden ? (
                 <Button variant="ghost" size="xs" aria-label={t("pm_cap_restore_named", { name: label })} onClick={() => set(key, undefined)}>
@@ -128,6 +128,7 @@ export function ProviderCapabilityOverrides({ capabilities, value, onChange, onV
                 dimension={key}
                 label={label}
                 value={value[key]}
+                expressibleReasoningEfforts={capabilities.expressible_reasoning_efforts}
                 resolutions={effectiveResolutions}
                 hint={
                   capabilities.media_type === "image" && key === "max_reference_images"
@@ -145,11 +146,10 @@ export function ProviderCapabilityOverrides({ capabilities, value, onChange, onV
   );
 }
 
-/** 点「修改」时的起始值：原值；未收录的维度给一个可直接编辑的起点。 */
 function initialOverride(key: CapabilityKey, base: unknown): unknown {
   if (base !== null && base !== undefined) return structuredClone(base);
   if (BOOL_KEYS.has(key)) return true;
-  if (key === "resolutions") return [];
+  if (key === "resolutions" || key === "reasoning_efforts") return [];
   if (key === "duration_constraints") return { by_resolution: {}, with_reference_images: [] };
   const numeric = NUMBER_KEYS[key];
   if (numeric) return numeric.nullable ? null : numeric.min;
@@ -158,23 +158,42 @@ function initialOverride(key: CapabilityKey, base: unknown): unknown {
 
 interface EditorProps {
   dimension: CapabilityKey;
+  expressibleReasoningEfforts?: readonly ReasoningEffort[];
   label: string;
   value: unknown;
   resolutions: string[];
-  /** 数值输入下方的提示，给出时替换该维度的默认提示（如图片参考图上限的 0 与图生图的关系）。 */
   hint?: string;
   onChange: (next: unknown) => void;
   onValidityChange: (valid: boolean) => void;
 }
 
-/**
- * 一个能力维度的取值编辑器，「这个供应商支持的参数」与「模型信息」共用。文本输入只在挂载时取 `value` 作初值，
- * 外部改了取值（放弃修改、采用官方值）时由调用方换 `key` 重新挂载；卸载的文本输入不再拦着保存。
- */
-export function CapabilityValueEditor({ dimension, label, value, resolutions, hint, onChange, onValidityChange }: EditorProps) {
+function ReasoningEffortsEditor({
+  label, value, onChange, expressibleReasoningEfforts = ALL_REASONING_EFFORTS,
+}: Pick<EditorProps, "label" | "value" | "onChange" | "expressibleReasoningEfforts">) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <div className="flex flex-col gap-1">
+      <ToggleGroup multiple aria-label={label} variant="outline" size="sm" className="flex-wrap"
+        value={Array.isArray(value) ? value : []}
+        onValueChange={(next) => onChange(ALL_REASONING_EFFORTS.filter((effort) => next.includes(effort)))}
+      >
+        {expressibleReasoningEfforts.map((effort) => (
+          <ToggleGroupItem key={effort} value={effort}>{t(`pm_cap_reasoning_effort_${effort}`)}</ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <p className="text-xs text-muted-foreground">{t("pm_cap_reasoning_efforts_hint")}</p>
+    </div>
+  );
+}
+
+export function CapabilityValueEditor({ dimension, label, value, resolutions, expressibleReasoningEfforts, hint, onChange, onValidityChange }: EditorProps) {
   const { t } = useTranslation("dashboard");
   const editLabel = t("pm_cap_edit_named", { name: label });
 
+  if (dimension === "reasoning_efforts") {
+    return <ReasoningEffortsEditor label={editLabel} value={value} onChange={onChange}
+      expressibleReasoningEfforts={expressibleReasoningEfforts} />;
+  }
   if (BOOL_KEYS.has(dimension)) {
     return (
       <ToggleGroup
@@ -186,19 +205,18 @@ export function CapabilityValueEditor({ dimension, label, value, resolutions, hi
           if (next[0]) onChange(next[0] === "on");
         }}
       >
-        <ToggleGroupItem value="on">{t("pm_cap_value_supported")}</ToggleGroupItem>
-        <ToggleGroupItem value="off">{t("pm_cap_value_unsupported")}</ToggleGroupItem>
+        <ToggleGroupItem value="on">{capabilityValueText(t, dimension, true)}</ToggleGroupItem>
+        <ToggleGroupItem value="off">{capabilityValueText(t, dimension, false)}</ToggleGroupItem>
       </ToggleGroup>
     );
   }
   const options = ENUM_OPTIONS[dimension];
   if (options) {
-    const prefix = dimension === "reference_audio_mode" ? "audio_mode" : "audio_track";
     return (
       <Select<string>
         value={String(value)}
         onValueChange={(next) => next && onChange(next)}
-        items={options.map((option) => ({ value: option, label: t(`pm_cap_option_${prefix}_${option}`) }))}
+        items={options.map((option) => ({ value: option, label: t(`pm_cap_option_audio_mode_${option}`) }))}
       >
         <SelectTrigger aria-label={editLabel} className="w-56">
           <SelectValue />
@@ -206,7 +224,7 @@ export function CapabilityValueEditor({ dimension, label, value, resolutions, hi
         <SelectContent>
           {options.map((option) => (
             <SelectItem key={option} value={option}>
-              {t(`pm_cap_option_${prefix}_${option}`)}
+              {t(`pm_cap_option_audio_mode_${option}`)}
             </SelectItem>
           ))}
         </SelectContent>
@@ -253,8 +271,20 @@ export function CapabilityValueEditor({ dimension, label, value, resolutions, hi
   const numeric = NUMBER_KEYS[dimension];
   if (!numeric) return null;
   return (
+    <NumericCapabilityEditor
+      label={editLabel} value={value} numeric={numeric} hint={hint}
+      onChange={onChange} onValidityChange={onValidityChange}
+    />
+  );
+}
+
+function NumericCapabilityEditor({
+  label, value, numeric, hint, onChange, onValidityChange,
+}: Pick<EditorProps, "label" | "value" | "hint" | "onChange" | "onValidityChange"> & { numeric: NumericCapability }) {
+  const { t } = useTranslation("dashboard");
+  return (
     <ParsedInput
-      label={editLabel}
+      label={label}
       initial={value === null || value === undefined ? "" : scalarText(value)}
       inputMode={numeric.float ? "decimal" : "numeric"}
       hint={hint ?? (numeric.nullable ? t("pm_cap_empty_unrecorded_hint") : undefined)}
@@ -294,10 +324,6 @@ interface ParsedInputProps {
   onValidityChange: (valid: boolean) => void;
 }
 
-/**
- * 文本输入：每次输入都解析，合法时写回修改，不合法时就地提示并让保存栏拦下保存。
- * 卸载时收回自己报的「不合法」：换一代重新挂载、约束行随分辨率删除后，没改对的旧输入不再拦着保存。
- */
 function ParsedInput({ label, initial, hint, inputMode, parse, onChange, onValidityChange }: ParsedInputProps) {
   const [text, setText] = useState(initial);
   const [error, setError] = useState<string | null>(null);
@@ -342,10 +368,8 @@ interface ConstraintsEditorProps {
   onValidityChange: (valid: boolean) => void;
 }
 
-/** 时长联动约束：每个分辨率一行可选时长，另有「使用参考图时」与「使用尾帧时」两行；留空表示这一行不限定时长。 */
 function ConstraintsEditor({ value, resolutions, onChange, onValidityChange }: ConstraintsEditorProps) {
   const { t } = useTranslation("dashboard");
-  // 各行输入是否合法只用来汇总成整维的合法性，不参与渲染
   const invalid = useRef(new Set<string>());
   const markValid = (row: string, valid: boolean) => {
     if (valid) invalid.current.delete(row);

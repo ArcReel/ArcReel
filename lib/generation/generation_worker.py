@@ -24,6 +24,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy import update
@@ -51,13 +52,20 @@ from lib.generation.generation_queue import (
     get_generation_queue,
     resolve_video_execution_for_queued_task,
 )
+from lib.generation.generation_result import QueuedGenerationError
 from lib.generation.render_lane import RENDER_LANE_CONCURRENCY, RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID
 from lib.generation.restart_recovery import InterruptedCallSettler, RestartRecovery
-from lib.generation.task_failure import encode_failure
+from lib.generation.task_failure import encode_failure, parse_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
+from lib.generation.task_ownership import TaskLease, TaskOwnership
+from lib.generation.task_writes import TaskWrites
+from lib.generation.text_progress import TaskProgressTable
+from lib.generation.text_task_lifecycle import TextTaskLifecycle
 from lib.generation.video_resume import ResumeExecutor, VideoResumeRunner, fail_task_of_deleted_project
+from lib.infra.async_thread import run_noninterruptible_async
 from lib.project.project_manager import get_project_manager
 from lib.project.task_project_claim import TaskProjectClaim, claim_task_project
+from lib.video_runtime.text import observe_text_provider
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -74,17 +82,15 @@ class TaskExecutor(Protocol):
     不一致时在调用供应商之前抛 ``DispatchProviderChanged``。
     """
 
-    def __call__(self, task: dict[str, Any], *, claimed_provider_id: str) -> Awaitable[dict[str, Any]]: ...
+    def __call__(self, task: dict[str, Any], *, claimed_provider_id: str | None) -> Awaitable[dict[str, Any]]: ...
 
 
 logger = logging.getLogger(__name__)
 
-# Lease 丢失超过 ``lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT`` 才认为是真切换 owner
-# （另一个 worker 进程曾持过 lease 且写入了新 orphan），需要重扫；短 flap（续约抖动）
-# 不触发。lease_ttl 默认 10s → 阈值 30s。常量化便于单测注入与调参。
 _ORPHAN_RESCAN_LEASE_LOST_MULT = 3
+_TEXT_INFLIGHT_LIMIT = 16
+_TEXT_CLAIM_LIMIT = 4
 
-# Default provider used when a task payload does not specify one.
 DEFAULT_PROVIDER = "gemini-aistudio"
 
 
@@ -99,7 +105,6 @@ def _read_int_env(name: str, default: int, minimum: int = 1) -> int:
     return max(minimum, value)
 
 
-#: ComfyUI 协议供应商每条 lane 的缺省并发：一台 ComfyUI 服务后面通常只有一张显卡。
 COMFYUI_LANE_DEFAULT = 1
 
 
@@ -130,8 +135,8 @@ class CapacityTable:
     占用台账不受影响。``get`` 三态语义区分"已知但不支持（0）"与"provider 未知（懒默认）"。
     """
 
-    _limits: dict[str, dict[str, int]]  # provider_id → {media_type → 上限}
-    _defaults: dict[str, int]  # {"image": 5, "video": 3, "audio": 10}，未知 provider 懒默认
+    _limits: dict[str, dict[str, int]]
+    _defaults: dict[str, int]
 
     def get(self, provider_id: str, media_type: str) -> int:
         """返回 ``(provider, media)`` 的并发上限。
@@ -193,7 +198,6 @@ class CapacityTable:
         image_max = _read_int_env("IMAGE_MAX_WORKERS", 5, minimum=1)
         video_max = _read_int_env("VIDEO_MAX_WORKERS", 3, minimum=1)
         audio_max = _read_int_env("AUDIO_MAX_WORKERS", 10, minimum=1)
-        # 无用户配置的装载路径：每条 lane 取声明默认（若有）→ 否则全局默认
         limits = {
             pid: cls._lane_limits(
                 catalog.provider_media_types(pid),
@@ -209,7 +213,6 @@ class CapacityTable:
                 "image": image_max,
                 "video": video_max,
                 "audio": audio_max,
-                "text": 1,
                 RENDER_MEDIA_TYPE: RENDER_LANE_CONCURRENCY,
             },
         )
@@ -227,8 +230,6 @@ class CapacityTable:
             all_configs = await svc.get_all_provider_configs()
             for provider_id, meta in PROVIDER_REGISTRY.items():
                 config = all_configs.get(provider_id, {})
-                # 用户未配某条 lane 时，_parse_lane_max 回退到此处给的 default——
-                # 即声明默认（若有）→ 否则全局默认；用户配了则解析值覆盖之
                 image_max = _parse_lane_max(
                     config, "image_max_workers", cls._lane_default(meta, "image", default_image), provider_id
                 )
@@ -238,18 +239,15 @@ class CapacityTable:
                 audio_max = _parse_lane_max(
                     config, "audio_max_workers", cls._lane_default(meta, "audio", default_audio), provider_id
                 )
-                # _lane_limits 统一负责"不支持的 lane → 0"，三个装载路径共用同一投影点
                 limits[provider_id] = cls._lane_limits(
                     catalog.provider_media_types(provider_id), image_max, video_max, audio_max
                 )
 
             repo = CustomProviderRepository(session)
             get_custom_endpoint = CustomEndpointRepository(session).get
-            # 同一端点可能挂在多行乃至多个供应商上，媒体类型按端点键缓存，整张表只读一次库。
             media_type_by_endpoint: dict[str, str] = {}
             for provider, models in await repo.list_providers_with_models():
-                pid = provider.provider_id  # "custom-{id}"
-                # 模型行可以挂 ce- 端点，媒体类型写在它那份定义里，只能解析 spec 取。
+                pid = provider.provider_id
                 media_types: set[str] = set()
                 for m in models:
                     if not m.is_enabled:
@@ -259,14 +257,10 @@ class CapacityTable:
                         try:
                             media_type = (await resolve_endpoint_spec(m.endpoint, get_custom_endpoint)).media_type
                         except ValueError:
-                            # 端点已不在：该行发起生成必然失败，不凭它开 lane，也不作废整张表的刷新。
                             logger.warning("无法解析模型 endpoint，容量表跳过该行: endpoint=%r", m.endpoint)
                             continue
                         media_type_by_endpoint[m.endpoint] = media_type
                     media_types.add(media_type)
-                # 自定义供应商不在内置注册表，无声明默认层 → 两层回退：列有值取列值，
-                # 列为 NULL 取协议默认（见 _custom_lane_default）。投影仍交给 _lane_limits
-                # 统一处理不支持的 lane。
                 image_max = cls._custom_lane_default(provider, provider.image_max_workers, default_image)
                 video_max = cls._custom_lane_default(provider, provider.video_max_workers, default_video)
                 audio_max = cls._custom_lane_default(provider, provider.audio_max_workers, default_audio)
@@ -279,7 +273,6 @@ class CapacityTable:
                 "image": default_image,
                 "video": default_video,
                 "audio": default_audio,
-                "text": 1,
                 RENDER_MEDIA_TYPE: RENDER_LANE_CONCURRENCY,
             },
         )
@@ -305,7 +298,7 @@ class SlotTable:
     不写 DB、不解析 provider、不决定孤儿策略、不碰状态机守卫。
 
     ``capacity`` 的 ``0`` 只有一个含义——该 lane 不受支持，是内部哨兵值。用户契约面的
-    并发上限是「≥1 的整数或留空」，``0`` 不可由用户输入抵达（见 ``docs/adr/0043``）。
+    并发上限是「≥1 的整数或留空」，``0`` 不可由用户输入抵达（见 ``docs/adr/0042``）。
 
     **空 bucket 不残留（by design）**：``release`` / ``drain_finished`` 移除最后一个
     占用时一并删掉该 ``(provider,media)`` bucket，保证 ``occupied_providers`` 永不
@@ -393,7 +386,7 @@ async def _extract_provider(task: dict[str, Any]) -> str:
     """Extract a provider_id from a claimed task, used **only** for rate-limit slot routing.
 
     图片、音频、视频任务只在排队记录缺失（或记录的 provider 已不支持该媒体类型）时调用一次，
-    结果写回记录；文本与渲染通道的 provider 固定，每次认领都调用。
+    结果写回记录；本地渲染使用固定槽位。
 
     这是解析链的薄投影：按 media lane（``media_type``）派发到 ``resolve_video_backend`` /
     ``resolve_image_backend``，取 ``.provider_id``。image 任务按 ``generation_type="t2i"`` 取一个
@@ -410,20 +403,12 @@ async def _extract_provider(task: dict[str, Any]) -> str:
     raw_payload = task.get("payload")
     payload = raw_payload if isinstance(raw_payload, dict) else {}
     if task.get("task_type") == "reference_video" and isinstance(task.get("script_file"), str):
-        # Task.script_file is the immutable queue coordinate. The payload copy is retained only for old/direct
-        # callers and must not be able to redirect claim-time current-state projection to a different script.
         payload = {**payload, "script_file": task["script_file"]}
-    # 以 media lane 区分 video / audio / image：reference_video 等 task_type 同属 video lane。
-    is_text = task.get("media_type") == "text"
     is_video = task.get("media_type") == "video" or task.get("task_type") in ("video", "reference_video")
     is_audio = task.get("media_type") == "audio" or task.get("task_type") == "tts"
-    if is_text:
-        return "text"
     if task.get("media_type") == RENDER_MEDIA_TYPE:
         return RENDER_PROVIDER_ID
 
-    # 整体兜底：含项目加载（队列里可能残留指向已删除/不可读项目的任务，load_project 会抛
-    # FileNotFoundError）在内的任何失败都回退 DEFAULT_PROVIDER，绝不冒泡阻断认领循环（见 docstring）。
     try:
         project: dict | None = None
         if project_name:
@@ -440,10 +425,14 @@ async def _extract_provider(task: dict[str, Any]) -> str:
                 resource_id=task.get("resource_id"),
             )
         elif is_audio:
-            resolved = await resolver.resolve_audio_backend(project, payload)
+            from lib.video_runtime.audio import AudioRuntime
+
+            resolved = await AudioRuntime(resolver).read_identity(project, payload)
         else:
+            from lib.video_runtime.image_resolution import ImageRuntime
+
             generation_type = "i2i" if task.get("task_type") in I2I_ONLY_TASK_TYPES else "t2i"
-            resolved = await resolver.resolve_image_backend(project, payload, generation_type=generation_type)
+            resolved, _ = await ImageRuntime(resolver).read_identity(project, generation_type, payload=payload)
     except ModelNotInCatalogError as exc:
         return exc.provider_id
     except Exception:
@@ -452,8 +441,12 @@ async def _extract_provider(task: dict[str, Any]) -> str:
     return resolved.provider_id or DEFAULT_PROVIDER
 
 
+class WorkerStoppingError(Exception):
+    pass
+
+
 class GenerationWorker:
-    """Queue worker with per-provider image/video/audio/text lanes, the local render lane and single-active lease."""
+    """Queue worker with per-provider media lanes, process-wide text and render lanes and single-active lease."""
 
     def __init__(
         self,
@@ -464,20 +457,19 @@ class GenerationWorker:
         provider_projection: ProviderProjection = _extract_provider,
         lanes: tuple[str, ...] = ("image", "video", "audio", "text", RENDER_MEDIA_TYPE),
         *,
+        write_backoff: Callable[[float], Awaitable[None]] = asyncio.sleep,
         executor: TaskExecutor,
         resume_executor: ResumeExecutor,
         settle_interrupted_calls: InterruptedCallSettler | None = None,
     ):
         self.queue = queue or get_generation_queue()
-        # 按项目现状推算 provider：只用于没有记录的存量任务、provider 固定的文本与渲染通道，以及重启自愈。
+        self.text_progress = TaskProgressTable()
         self._provider_projection = provider_projection
         self._executor = executor
         self._lanes = lanes
         self.lease_name = lease_name
         self.owner_id = f"worker-{uuid.uuid4().hex[:10]}"
 
-        # 容量表（上限，用户配置驱动）与占用台账（运行时记账）分离：前者是配置真相，
-        # reload 只换它的数字；后者承载 inflight/pending，占用容器引用恒定不被重建。
         self._capacity: CapacityTable = capacity or CapacityTable.from_env()
         self._slots: SlotTable = slots or SlotTable()
         logger.info("Worker 初始容量表: %s", self._capacity._limits)
@@ -490,35 +482,33 @@ class GenerationWorker:
         self._stop_event = asyncio.Event()
         self._wake_event = asyncio.Event()
         self._owns_lease = False
-        # 一次性扫描开关：单 lease 互斥架构下，进程一旦扫过 orphan 就不再重扫；
-        # 配合 _lease_lost_monotonic 阈值在「真切换 owner」时清零、「短 flap」不清零。
         self._orphan_handled_once: bool = False
-        # 本 worker 的构造时刻：早于 web 层开始接受请求。首次收口只收口在此之前发起的无任务
-        # 调用行——之后发起的还在本进程里跑；后续重扫发生在进程存活期间，无任务行一律不碰。
         self._constructed_at = datetime.now(UTC)
         self._startup_settled: bool = False
         self._lease_lost_monotonic: float | None = None
 
+        self._ownership = TaskOwnership()
+        self._writes = TaskWrites(self.queue, write_backoff)
+        self._call_settlement_lock = asyncio.Lock()
+        self._handoffs: set[asyncio.Task] = set()
         self._resume = VideoResumeRunner(
+            writes=self._writes,
             queue=self.queue,
             resume_executor=resume_executor,
             provider_projection=provider_projection,
         )
         self._recovery = RestartRecovery(
+            ownership=self._ownership,
+            request_rescan=self._request_rescan,
+            writes=self._writes,
             queue=self.queue,
             capacity=self._capacity,
             slots=self._slots,
             stop_event=self._stop_event,
-            reload_limits=lambda: self.reload_limits(),
             provider_projection=provider_projection,
             resume=self._resume,
-            # 启动收口入口（记账层的公开方法）。默认走队列同一处落库接线。
             settle_interrupted_calls=settle_interrupted_calls or self._settle_interrupted_calls_via_ledger,
         )
-
-    # ------------------------------------------------------------------
-    # Capacity management
-    # ------------------------------------------------------------------
 
     async def reload_limits(self) -> None:
         """Reload per-provider concurrency limits from DB into the CapacityTable.
@@ -539,38 +529,36 @@ class GenerationWorker:
             self._capacity.replace(new._limits)
             logger.info("已更新供应商容量表: %s", self._capacity._limits)
 
-    # ------------------------------------------------------------------
-    # Lifecycle
-    # ------------------------------------------------------------------
-
     async def start(self) -> None:
         if self._main_task and not self._main_task.done():
             return
         await self.reload_limits()
-        self._stop_event.clear()
         self._wake_event.clear()
         self._main_task = asyncio.create_task(self._run_loop(), name="generation-worker")
 
-    async def stop(self) -> None:
+    def stop_admission(self) -> None:
         self._stop_event.set()
         self.wake()
+
+    async def stop(self) -> None:
+        self.stop_admission()
         if self._main_task:
             await self._main_task
             self._main_task = None
+        else:
+            await self._wait_inflight_completion()
+
+    def _request_rescan(self) -> None:
+        self._orphan_handled_once = False
 
     def wake(self) -> None:
         """Wake the local worker without changing cross-process polling."""
         self._wake_event.set()
 
     async def _wait_for_wake(self, timeout: float) -> None:  # noqa: ASYNC109 -- 本地唤醒的等待上限，由 asyncio.wait_for 实现；仓库无 trio/anyio cancel scope
-        # No local wake is normal; cross-process work is discovered on the polling timeout.
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._wake_event.wait(), timeout=timeout)
         self._wake_event.clear()
-
-    # ------------------------------------------------------------------
-    # Main loop
-    # ------------------------------------------------------------------
 
     async def _run_loop(self) -> None:
         try:
@@ -578,16 +566,10 @@ class GenerationWorker:
                 try:
                     await self._run_cycle()
                 except Exception:
-                    # 一轮里任何一步（续约 lease、收尾、认领）抛错都不能让主循环退出：退出会在 finally 里
-                    # 释放 lease，进程里再没有 worker，所有入队请求都报 worker offline，直到重启进程。
-                    # 典型来源是负载高峰时连接池取连接超时，等一个心跳间隔重试即可恢复。
                     logger.exception("worker 主循环本轮出错，%.1fs 后重试", self.heartbeat_interval)
-                    # 出错那一轮可能留下 running 行：认领后、登记进槽位前抛错的任务不在本进程槽位里；
-                    # 续约连续出错期间另一进程可能接过 lease 后崩溃。下一次持有 lease 时重扫孤儿收口它们，
-                    # 本进程槽位里的任务由 handle_orphans 排除。_startup_settled 不动：进程存活期间的
-                    # 重扫只收口绑定了任务的调用行。
                     self._orphan_handled_once = False
-                    await self._wait_for_wake(self.heartbeat_interval)
+                    if not self._stop_event.is_set():
+                        await self._wait_for_wake(self.heartbeat_interval)
 
             await self._wait_inflight_completion()
         finally:
@@ -611,8 +593,6 @@ class GenerationWorker:
 
         await self._drain_finished_tasks()
 
-        # Lease 状态变化跟踪：首次失去 lease 时打点；重夺 lease 后判断
-        # 「真切换 owner」（>= 3× ttl）→ 重置开关；「续约 flap」（< 3× ttl）→ 保持。
         if had_lease and not self._owns_lease and self._lease_lost_monotonic is None:
             self._lease_lost_monotonic = time.monotonic()
         if self._owns_lease and self._lease_lost_monotonic is not None:
@@ -627,18 +607,14 @@ class GenerationWorker:
                 self._orphan_handled_once = False
             self._lease_lost_monotonic = None
 
-        # 一次性扫描：进程持 lease 后只扫一次 orphan；后续主循环不再重扫。
-        # 单 lease 互斥保证不会与另一个 worker 同时扫；跨进程接管由上述阈值兜底。
         if self._owns_lease and not self._orphan_handled_once:
-            await self._recovery.handle_orphans()
-            # 首次收口是进程启动：构造时刻之前发起的无任务 pending 行（文本调用、端点试跑）
-            # 没人接续，一并翻终态。lease 长时间丢失触发的重扫发生在进程存活期间，无任务行
-            # 可能正在本进程里跑，只收口绑定了任务的行。
-            await self._recovery.settle_interrupted_calls(
-                taskless_started_before=None if self._startup_settled else self._constructed_at
-            )
-            self._startup_settled = True
             self._orphan_handled_once = True
+            await self._recovery.handle_orphans()
+            async with self._call_settlement_lock:
+                await self._recovery.settle_interrupted_calls(
+                    taskless_started_before=None if self._startup_settled else self._constructed_at
+                )
+            self._startup_settled = True
 
         if not self._owns_lease:
             await self._wait_for_wake(self.heartbeat_interval)
@@ -646,6 +622,8 @@ class GenerationWorker:
 
         claimed_any = await self._claim_tasks()
 
+        if self._stop_event.is_set():
+            return
         if claimed_any:
             await asyncio.sleep(0.05)
         else:
@@ -676,84 +654,108 @@ class GenerationWorker:
         槽位归属只看排队时记录的 provider，认领时不按项目现状推算，池满时一个认领周期的开销
         因此与排队任务数无关。排队期间项目改了供应商，由执行入口核对出漂移、改写记录并原位
         回队，新供应商在下一次认领时才占槽。没有记录的存量任务在认领时推算一次并写回。
-        文本与渲染通道的 provider 固定，照常推算。
+        文本任务共享进程槽，单轮限量认领。
         """
         claimed_any = False
 
+        text_claimed = 0
         for media_type in self._lanes:
-            while True:
-                # 每轮重算池满集合：刚 claim 的任务可能让某 provider 进入满状态
-                pool_full = self._pool_full_providers(media_type)
-                task = await self.queue.claim_next_task(media_type=media_type, pool_full_providers=pool_full)
+            while not self._stop_event.is_set():
+                if media_type == "text":
+                    if text_claimed >= _TEXT_CLAIM_LIMIT or not self._slots.has_room(
+                        "text", "text", _TEXT_INFLIGHT_LIMIT
+                    ):
+                        break
+                    pool_full = frozenset()
+                else:
+                    pool_full = self._pool_full_providers(media_type)
+                task = await self.queue.claim_next_task(
+                    media_type=media_type,
+                    pool_full_providers=pool_full,
+                    owned_task_ids=self._ownership.owned_task_ids(),
+                )
                 if not task:
                     break
 
-                provider_id, recorded = await self._slot_provider(task, media_type)
-                cap = self._capacity.get(provider_id, media_type)
+                lease = self._ownership.try_acquire(task["task_id"])
+                if lease is None:
+                    lease = await self._ownership.acquire(task["task_id"])
+                transferred = False
+                project_name = task.get("project_name")
+                try:
+                    if self._stop_event.is_set():
+                        await self._requeue_single_task(task["task_id"], project_name=project_name)
+                        return claimed_any
+                    if media_type == "text":
+                        provider_id = "text"
+                        text_claimed += 1
+                    else:
+                        provider_id, recorded = await self._slot_provider(task, media_type)
+                        cap = self._capacity.get(provider_id, media_type)
+                        if self._stop_event.is_set():
+                            await self._requeue_single_task(task["task_id"], project_name=project_name)
+                            return claimed_any
 
-                if cap <= 0:
-                    # 供应商不支持此媒体类型（容量 ≤ 0），直接失败（与 has_room 守卫一致）
-                    logger.warning(
-                        "供应商 %s 不支持 %s 生成，任务 %s 标记失败",
-                        provider_id,
-                        media_type,
-                        task["task_id"],
-                    )
-                    await self.queue.mark_task_failed(
-                        task["task_id"],
-                        encode_failure(
-                            "provider_unsupported_media",
-                            provider_id=provider_id,
-                            media_type=media_type,
-                        ),
-                    )
+                        if cap <= 0:
+                            logger.warning(
+                                "供应商 %s 不支持 %s 生成，任务 %s 标记失败",
+                                provider_id,
+                                media_type,
+                                task["task_id"],
+                            )
+                            await self._writes.failed(
+                                task["task_id"],
+                                encode_failure(
+                                    "provider_unsupported_media",
+                                    provider_id=provider_id,
+                                    media_type=media_type,
+                                ),
+                            )
+                            claimed_any = True
+                            continue
+
+                        if not self._slots.has_room(provider_id, media_type, cap):
+                            logger.info(
+                                "供应商 %s 的 %s 池满，task %s 回队等待下一 cycle",
+                                provider_id,
+                                media_type,
+                                task["task_id"],
+                            )
+                            if not recorded:
+                                recorded = await self._record_provider(task["task_id"], provider_id)
+                            await self._requeue_single_task(task["task_id"], project_name=project_name)
+                            if recorded:
+                                continue
+                            break
+
                     claimed_any = True
-                    continue
-
-                if not self._slots.has_room(provider_id, media_type, cap):
-                    # 认领后推算出的 provider 躲过了 SQL 过滤（NULL 存量任务等）且池满
-                    # → 回队等下个 cycle（FIFO 顺序由 queued_at 维持）。
-                    # 绝不能 mark_failed：NULL 不等于"无效任务"，这条路径必须保持可重试。
-                    logger.info(
-                        "供应商 %s 的 %s 池满，task %s 回队等待下一 cycle",
-                        provider_id,
-                        media_type,
-                        task["task_id"],
-                    )
-                    # 回队前把推算出的 provider 写回记录，下一轮 SQL 黑名单就能过滤它，
-                    # 不会每个 cycle 重复 claim → requeue。写回失败只损失过滤精度。
-                    if not recorded:
-                        recorded = await self._record_provider(task["task_id"], provider_id)
-                    await self._requeue_single_task(task["task_id"])
-                    if recorded:
-                        # 记录已指向池满 provider，下一轮 SQL 排除它，继续找其它 provider 的可运行任务。
-                        continue
-                    break
-
-                # Dispatch：登记占用（INFLIGHT），bucket 由 register 自动创建
-                claimed_any = True
-                self._slots.register(
-                    provider_id,
-                    media_type,
-                    task["task_id"],
-                    asyncio.create_task(
+                    execution = asyncio.create_task(
                         self._process_task(task, claimed_provider_id=provider_id),
                         name=f"generation-{media_type}-{task['task_id']}",
-                    ),
-                )
-                if media_type in ("text", RENDER_MEDIA_TYPE):
-                    break
+                    )
+                    self._slots.register(provider_id, media_type, task["task_id"], execution)
+                    execution.add_done_callback(partial(self._execution_done, lease))
+                    transferred = True
+                    if media_type == RENDER_MEDIA_TYPE:
+                        break
+                finally:
+                    if not transferred:
+                        lease.release()
 
         return claimed_any
+
+    def _execution_done(self, lease: TaskLease, task: asyncio.Task) -> None:
+        lease.release()
+        if not task.cancelled() and task.exception() is not None:
+            self._request_rescan()
 
     async def _slot_provider(self, task: dict[str, Any], media_type: str) -> tuple[str, bool]:
         """任务的槽位归属：返回 ``(provider_id, 任务行是否已记录该 provider)``。
 
         有记录且该 provider 支持此媒体类型时直接用记录。没有记录的存量任务，或记录的 provider
-        已不支持此媒体类型时，按项目现状推算一次并写回，之后的认领不再推算。文本与渲染通道的
-        provider 固定，照常推算，不写回。
+        已不支持此媒体类型时，按项目现状推算一次并写回，之后的认领不再推算。本地渲染使用固定槽位。
         """
-        if media_type in ("text", RENDER_MEDIA_TYPE):
+        if media_type == RENDER_MEDIA_TYPE:
             return await self._provider_projection(task), False
         recorded = task.get("provider_id")
         if isinstance(recorded, str) and recorded and self._capacity.get(recorded, media_type) > 0:
@@ -770,7 +772,7 @@ class GenerationWorker:
             return False
         return True
 
-    async def _requeue_single_task(self, task_id: str) -> bool:
+    async def _requeue_single_task(self, task_id: str, *, project_name: str | None = None) -> bool:
         """Put a claimed (running) task back to queued status.
 
         池满任务通常在 claim 阶段被 ``pool_full_providers`` SQL 过滤排除；认领后推算出的
@@ -779,12 +781,14 @@ class GenerationWorker:
         provider 漂移时也复用同一条 guarded UPDATE，并根据返回值决定能否安全退出当前执行槽。
         回队不改 ``queued_at``，任务保留原排队位置。
         """
-        try:
-            async with safe_session_factory() as session:
+
+        async def write() -> bool:
+            statement = update(Task).where(Task.task_id == task_id, Task.status == "running")
+            if project_name is not None:
+                statement = statement.where(Task.project_name == project_name)
+            async with self.queue.session_factory() as session:
                 result = await session.execute(
-                    update(Task)
-                    .where(Task.task_id == task_id, Task.status == "running")
-                    .values(
+                    statement.values(
                         status="queued",
                         started_at=None,
                         updated_at=datetime.now(UTC),
@@ -793,28 +797,23 @@ class GenerationWorker:
                 affected = rowcount(result)
                 await session.commit()
             if affected == 0:
-                logger.info("回队任务 %s 未命中 running 状态", task_id)
+                logger.info("任务 %s 不再符合回队条件", task_id)
                 return False
             logger.debug("回队任务 %s (供应商池已满)", task_id)
             return True
-        except Exception:
-            logger.warning("回队任务 %s 失败", task_id, exc_info=True)
-            return False
 
-    # ------------------------------------------------------------------
-    # Task lifecycle
-    # ------------------------------------------------------------------
+        requeued = await self._writes.retry(task_id, write)
+        if (
+            not requeued
+            and project_name is not None
+            and await self._writes.running_project_changed(task_id, project_name)
+        ):
+            await self._writes.failed(task_id, encode_failure("project_deleted_during_task"))
+        return requeued
 
     async def _drain_finished_tasks(self) -> None:
         for task_id, finished_task in self._slots.drain_finished():
-            # 同步判定取消/异常：drain_finished() 只返回 done() 的 task，无需 await。
-            # 不 await 就没有挂起点，自然不会误吞针对 _run_loop 自身的取消信号。
             if finished_task.cancelled():
-                # 子任务被进程级原因打断。正常路径 _process_task 已落终态并 re-raise；
-                # 但打断可能落在 _process_task 进入 try 之前（协程尚未开始执行），那一刻
-                # 子任务来不及落终态。drain 端兜底——
-                # SQL 守卫只放行 queued / running，已落终态则 0 rows 无副作用，避免任务
-                # 永久停在 running 被重启自愈反复拉起。
                 try:
                     await self.queue.mark_task_interrupted(task_id)
                 except Exception:
@@ -826,7 +825,8 @@ class GenerationWorker:
                 logger.debug("已处理的任务异常已在 _process_task 中记录")
 
     async def _wait_inflight_completion(self) -> None:
-        # shutdown：先等重启自愈的 dispatcher 派完最后一批 sub-task，再等所有 active task。
+        if self._handoffs:
+            await asyncio.gather(*self._handoffs, return_exceptions=True)
         await self._recovery.wait_dispatchers()
 
         active_tasks = self._slots.all_active_tasks()
@@ -848,109 +848,164 @@ class GenerationWorker:
         """
         task_id = task["task_id"]
         with claim_task_project(task_id, task.get("project_name")) as claim:
-            await self._run_claimed_task(task, claim, claimed_provider_id=claimed_provider_id)
+            if task.get("media_type") == "text":
+                lifecycle = TextTaskLifecycle(task, self.queue, self._writes)
+                lifecycle.log("running")
+                with (
+                    observe_text_provider(lifecycle.record_provider),
+                    self.text_progress.track(task["project_name"], task_id, task["task_type"]),
+                ):
+                    await self._run_claimed_task(task, claim, claimed_provider_id=None, lifecycle=lifecycle)
+            else:
+                await self._run_claimed_task(task, claim, claimed_provider_id=claimed_provider_id)
 
     async def _run_claimed_task(
-        self, task: dict[str, Any], claim: TaskProjectClaim, *, claimed_provider_id: str
+        self,
+        task: dict[str, Any],
+        claim: TaskProjectClaim,
+        *,
+        claimed_provider_id: str | None,
+        lifecycle: TextTaskLifecycle | None = None,
     ) -> None:
         task_id = task["task_id"]
         task_type = task.get("task_type", "unknown")
         provider_id = claimed_provider_id
-        logger.info("开始处理任务 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
+        if lifecycle is None:
+            logger.info("开始处理任务 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
 
         try:
             if task_type in ("video", "reference_video"):
-                # 派发时把当下的全局轮询超时写进任务字典，执行器与续跑执行器都从这里读。
                 task["video_poll_timeout_seconds"] = await read_video_poll_timeout_seconds()
             result = await self._executor(task, claimed_provider_id=provider_id)
         except asyncio.CancelledError:
-            # 进程级打断：用户取消不会打到执行中的任务。
-            await asyncio.shield(self.queue.mark_task_interrupted(task_id))
+            await run_noninterruptible_async(self.queue.mark_task_interrupted(task_id))
+            if lifecycle:
+                lifecycle.log("cancelled", "interrupted")
             raise
-        except DispatchProviderChanged as exc:
+        except Exception as exc:
             if claim.revoked:
-                await fail_task_of_deleted_project(self.queue, task)
+                await fail_task_of_deleted_project(self._writes, task)
+                if lifecycle:
+                    lifecycle.log("failed", "project_deleted_during_task")
                 return
-            # 执行入口按项目现状解析 provider；若已从认领时的槽漂移，
-            # 不得占着旧槽提交到新 provider。刷新 advisory 列并回队，让下一 cycle 在新槽
-            # 完成容量校验后再执行。此处尚未调用 provider，不会造成重复扣费。
-            try:
-                await asyncio.shield(self.queue.persist_execution_provider_id(task_id, exc.actual_provider_id))
-            except Exception:
-                logger.warning(
-                    "执行 provider 漂移后的投影刷新失败 task_id=%s provider=%s",
-                    task_id,
-                    exc.actual_provider_id,
-                    exc_info=True,
-                )
-            requeued = await asyncio.shield(self._requeue_single_task(task_id))
-            if not requeued:
-                logger.error(
-                    "任务 %s 执行 provider 从 %s 变为 %s，但回队失败",
-                    task_id,
-                    exc.claimed_provider_id,
-                    exc.actual_provider_id,
-                )
-                await asyncio.shield(
-                    self.queue.mark_task_failed(
-                        task_id,
-                        encode_failure(
-                            "dispatch_provider_requeue_failed",
-                            claimed_provider_id=exc.claimed_provider_id,
-                            actual_provider_id=exc.actual_provider_id,
-                        ),
-                    )
-                )
+            if isinstance(exc, DispatchProviderChanged) and lifecycle is None:
+                await self._requeue_changed_provider(task, claim, exc)
                 return
-            logger.info(
-                "任务 %s 执行 provider 从 %s 变为 %s，已回队等待新槽",
+            reason = encode_task_failure_message(exc)
+            if lifecycle is None:
+                logger.exception("任务失败 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
+            affected = await run_noninterruptible_async(self._writes.failed(task_id, reason))
+            if lifecycle and affected:
+                if isinstance(exc, QueuedGenerationError):
+                    lifecycle.log("failed", exc.code)
+                else:
+                    parsed = parse_failure(reason)
+                    lifecycle.log("failed", parsed[0] if parsed else "unclassified")
+            return
+
+        written = await run_noninterruptible_async(self._writes.succeeded(task_id, result, claim=claim))
+        if written is None:
+            await fail_task_of_deleted_project(self._writes, task)
+            if lifecycle:
+                lifecycle.log("failed", "project_deleted_during_task")
+            return
+        if lifecycle:
+            if written:
+                lifecycle.log("succeeded")
+            return
+        logger.info("任务完成 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
+
+    async def _requeue_changed_provider(
+        self, task: dict[str, Any], claim: TaskProjectClaim, exc: DispatchProviderChanged
+    ) -> None:
+        task_id = task["task_id"]
+        try:
+            await run_noninterruptible_async(self.queue.persist_execution_provider_id(task_id, exc.actual_provider_id))
+        except Exception:
+            logger.warning(
+                "执行 provider 漂移后的投影刷新失败 task_id=%s provider=%s",
+                task_id,
+                exc.actual_provider_id,
+                exc_info=True,
+            )
+        try:
+            requeued = await run_noninterruptible_async(
+                self._requeue_single_task(task_id, project_name=claim.project_name)
+            )
+        except Exception:
+            logger.exception("执行 provider 漂移后回队异常 task_id=%s", task_id)
+            requeued = False
+        if not requeued:
+            if claim.revoked:
+                await fail_task_of_deleted_project(self._writes, task)
+                return
+            logger.error(
+                "任务 %s 执行 provider 从 %s 变为 %s，但回队失败",
                 task_id,
                 exc.claimed_provider_id,
                 exc.actual_provider_id,
             )
+            await run_noninterruptible_async(
+                self._writes.failed(
+                    task_id,
+                    encode_failure(
+                        "dispatch_provider_requeue_failed",
+                        claimed_provider_id=exc.claimed_provider_id,
+                        actual_provider_id=exc.actual_provider_id,
+                    ),
+                )
+            )
             return
-        except Exception as exc:
-            if claim.revoked:
-                await fail_task_of_deleted_project(self.queue, task)
-                return
-            logger.exception("任务失败 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
-            await asyncio.shield(self.queue.mark_task_failed(task_id, encode_task_failure_message(exc)))
-            return
-
-        if claim.revoked:
-            await fail_task_of_deleted_project(self.queue, task)
-            return
-        try:
-            await asyncio.shield(self.queue.mark_task_succeeded(task_id, result))
-        except asyncio.CancelledError:
-            # mark_succeeded 期间被进程级打断：shield 让 inner 跑完；inner 已落 succeeded 时
-            # 兜底命中终态返回 0 rows，无副作用。
-            await asyncio.shield(self.queue.mark_task_interrupted(task_id))
-            raise
-        except Exception:
-            # mark_succeeded 自身抛错（DB 超时 / OperationalError）：上层 _drain_finished_tasks
-            # 只吞掉异常 debug 日志，stack trace 会丢失，因此在这里显式 logger.exception 保留现场。
-            logger.exception("标记任务成功失败 %s", task_id)
-            raise
-        logger.info("任务完成 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
-
-    # ------------------------------------------------------------------
-    # Restart recovery
-    # ------------------------------------------------------------------
+        logger.info(
+            "任务 %s 执行 provider 从 %s 变为 %s，已回队等待新槽",
+            task_id,
+            exc.claimed_provider_id,
+            exc.actual_provider_id,
+        )
 
     async def _settle_interrupted_calls_via_ledger(self, *, taskless_started_before: datetime | None) -> int:
-        # 与队列共用同一处 session factory：任务行与它的调用行必须落在同一个库里。
         ledger = Ledger(session_factory=self.queue.session_factory)
         return await ledger.settle_interrupted_calls(taskless_started_before=taskless_started_before)
 
-    async def read_video_poll_timeout_seconds(self) -> int:
-        """派发前解析全局轮询超时。
+    async def retry_artifact_download(self, task_id: str) -> dict[str, Any]:
+        if self._stop_event.is_set():
+            raise WorkerStoppingError
 
-        调用方在翻任务状态之前先取它：状态一旦提交就没有回滚点，派发侧此后再抛错任务就永久
-        停在 running 上无人接手（与 ``provider_id`` 同为资格条件，见 ``retry_artifact_download``）。
-        """
-        return await read_video_poll_timeout_seconds()
+        async def handoff() -> dict[str, Any]:
+            poll_timeout_seconds = await read_video_poll_timeout_seconds()
+            if self._stop_event.is_set():
+                raise WorkerStoppingError
+            lease = self._ownership.try_acquire(task_id)
+            if lease is None:
+                row = await self.queue.get_task(task_id)
+                if row is None or row["status"] != "failed":
+                    raise ValueError("task is not eligible for download retry")
+                lease = await self._ownership.acquire(task_id)
+            transferred = False
+            try:
+                async with self._call_settlement_lock:
+                    if self._stop_event.is_set():
+                        raise WorkerStoppingError
+                    task = await self.queue.retry_artifact_download(task_id)
+                self._recovery.retry_artifact_download(task, poll_timeout_seconds=poll_timeout_seconds, lease=lease)
+                transferred = True
+                return task
+            except WorkerStoppingError:
+                raise
+            except Exception:
+                self._request_rescan()
+                raise
+            finally:
+                if not transferred:
+                    lease.release()
 
-    async def retry_artifact_download(self, task: dict[str, Any], *, poll_timeout_seconds: int) -> None:
-        """按原 provider job 派发一次下载恢复，不重新提交供应商任务。"""
-        await self._recovery.retry_artifact_download(task, poll_timeout_seconds=poll_timeout_seconds)
+        pending = asyncio.create_task(handoff(), name=f"retry-handoff-{task_id}")
+        self._handoffs.add(pending)
+
+        def completed(done: asyncio.Task) -> None:
+            self._handoffs.discard(done)
+            if not done.cancelled():
+                done.exception()
+
+        pending.add_done_callback(completed)
+        return await asyncio.shield(pending)

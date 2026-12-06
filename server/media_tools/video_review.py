@@ -25,7 +25,7 @@ from lib.video_review.contact_sheet import MAX_SHOT_FRAMES, ContactSheet, Contac
 from lib.video_review.signals import SignalDetectionError, VideoSignals, signals_for
 from server.agent_toolset.declaration import ToolImage
 from server.media_tools.context import tool_error, tool_problem
-from server.media_tools.video_versions import project_video_unit_ids
+from server.media_tools.resource_versions import project_video_unit_ids
 from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolRequest
 
 _OPERATION = "inspect_video_units"
@@ -72,7 +72,6 @@ class InspectedUnit:
     signals: VideoSignals | None = None
     signals_cached: bool = False
     detail: str | None = None
-    #: 该单元现有的全部视频版本号，用来发现还没看过的候选版本。
     available_versions: tuple[int, ...] = ()
 
     @property

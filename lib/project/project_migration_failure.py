@@ -114,17 +114,18 @@ def _project_relative(record: MigrationFailureRecord, project_dir: Path) -> Migr
     )
 
 
-def _readable_schema_version(project_dir: Path) -> int | None:
+def _readable_schema_version(project_dir: Path, data: dict | None) -> int | None:
     """Return the project's schema version, or ``None`` when it cannot be read.
 
     A directory without a parseable ``project.json`` is not a project this guard
     can rule on; whoever resolved the name owns that verdict.
     """
 
-    try:
-        data = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return None
+    if data is None:
+        try:
+            data = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            return None
     if not isinstance(data, dict):
         return None
     try:
@@ -140,8 +141,6 @@ def pending_migration_record(schema_version: int) -> MigrationFailureRecord:
         f"project schema v{schema_version} has not been upgraded to "
         f"v{CURRENT_PROJECT_SCHEMA_VERSION}; produced artifacts cannot be read until it is"
     )
-    # 该项目没有失败过的尝试，``failed_at`` 就留空：这个字段会原样透给用户与 Agent，
-    # 填一个当下时刻等于伪造一次从未发生的失败。
     return MigrationFailureRecord(
         schema_version=schema_version,
         failed_at="",
@@ -150,7 +149,7 @@ def pending_migration_record(schema_version: int) -> MigrationFailureRecord:
     )
 
 
-def load_migration_verdict(project_dir: Path) -> MigrationFailureRecord | None:
+def load_migration_verdict(project_dir: Path, *, project: dict | None = None) -> MigrationFailureRecord | None:
     """Return the blocking verdict for a project — recorded failure or still pending.
 
     A recorded failure wins: it names the exact inputs the chain refused. Absent
@@ -162,7 +161,7 @@ def load_migration_verdict(project_dir: Path) -> MigrationFailureRecord | None:
     recorded = load_migration_failure(project_dir)
     if recorded is not None:
         return recorded
-    version = _readable_schema_version(project_dir)
+    version = _readable_schema_version(project_dir, project)
     if version is None or version >= CURRENT_PROJECT_SCHEMA_VERSION:
         return None
     return pending_migration_record(version)
@@ -263,9 +262,6 @@ def _write_atomically(path: Path, record: MigrationFailureRecord) -> None:
             handle.write(payload)
         os.replace(tmp_name, path)
     except OSError as exc:
-        # Without the record on disk the project is not blocked anywhere, so a
-        # failed write is louder than the migration failure it was recording:
-        # generation stays open on data the migration already refused.
         logger.error("无法写入迁移失败记录，该项目不会被阻断：%s（%s）", path, exc)
         Path(tmp_name).unlink(missing_ok=True)  # hard-delete: temp -- 原子写的临时文件
         raise

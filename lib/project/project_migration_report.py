@@ -10,7 +10,7 @@ is informational and never blocks anything, unlike the migration verdict
 so the production status can surface it without a database round trip.
 
 The migration runner writes it when a chain finishes. A chain that fails after
-adjusting files writes an incomplete report holding those adjustments only, so
+adjusting files writes an incomplete report holding those adjustments, so
 the retry that finishes the chain still reports them; an incomplete report is
 never shown. A chain that fails only after committing the current schema is not
 rerun, so the runner completes its report when it finds the project current. Archive import adds its placeholder adjustments to the staged
@@ -98,6 +98,10 @@ def skipped_artifact_identity(key: ArtifactKey) -> SkippedArtifactIdentity:
 
 
 MigrationAdjustmentCode = Literal[
+    "episode_source_canonicalized",
+    "episode_source_alias_preserved",
+    "history_conflict_preserved",
+    "retired_draft_trashed",
     "draft_name_conflict_resolved",
     "duplicate_episode_entry_removed",
     "shared_script_binding_split",
@@ -213,6 +217,16 @@ def _utc_now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _merge_adjustments(
+    previous: Sequence[MigrationAdjustment], additional: Sequence[MigrationAdjustment]
+) -> list[MigrationAdjustment]:
+    merged = list(previous)
+    for item in additional:
+        if item not in merged:
+            merged.append(item)
+    return merged
+
+
 def build_migration_report(
     outcome: ArtifactBackfillOutcome | None,
     *,
@@ -220,7 +234,19 @@ def build_migration_report(
     to_schema_version: int,
     adjusted: Sequence[MigrationAdjustment] = (),
     complete: bool = True,
+    previous: MigrationReport | None = None,
 ) -> MigrationReport:
+    if outcome is None and previous is not None:
+        return previous.model_copy(
+            update={
+                "migrated_at": _utc_now(),
+                "from_schema_version": min(from_schema_version, previous.from_schema_version),
+                "to_schema_version": to_schema_version,
+                "complete": complete,
+                "acknowledged_at": None,
+                "adjusted": _merge_adjustments(previous.adjusted, adjusted),
+            }
+        )
     return MigrationReport(
         migrated_at=_utc_now(),
         from_schema_version=from_schema_version,
@@ -232,7 +258,6 @@ def build_migration_report(
     )
 
 
-#: 以剧本条目 id 为资源 id 的产物种类：条目需要重新规划时，它们不进报告。
 _UNIT_ARTIFACT_KINDS = frozenset(
     {ArtifactKind.EPISODE_STORYBOARD.value, ArtifactKind.EPISODE_VIDEO.value, ArtifactKind.EPISODE_AUDIO.value}
 )
@@ -261,7 +286,6 @@ def _units_needing_replan(project_dir: Path) -> frozenset[tuple[int, str]]:
         except (OSError, ValueError):
             continue
         if not isinstance(script, dict):
-            # 根不是对象的剧本同样读不出：迁移链失败时这里正为它写未完成的报告，不能盖过链本身的失败。
             continue
         try:
             items, id_field, _kind = resolve_items(script)
@@ -386,7 +410,6 @@ def extend_migration_report(
     earlier report does not cover them.
     """
 
-    # 依据算不出的跳过不给用户看，并进来也会在写盘时去掉；先滤掉，免得它让已确认的报告重新出现。
     skipped = [item for item in skipped if item.category is not None]
     report = load_migration_report(project_dir)
     if report is None:
@@ -397,10 +420,7 @@ def extend_migration_report(
             from_schema_version=CURRENT_PROJECT_SCHEMA_VERSION,
             to_schema_version=CURRENT_PROJECT_SCHEMA_VERSION,
         )
-    merged_adjusted = list(report.adjusted)
-    for item in adjusted:
-        if item not in merged_adjusted:
-            merged_adjusted.append(item)
+    merged_adjusted = _merge_adjustments(report.adjusted, adjusted)
     merged_skipped = list(merge_skipped(report.skipped, skipped))
     if merged_adjusted == report.adjusted and merged_skipped == report.skipped:
         return

@@ -48,11 +48,12 @@ from lib.artifacts.visual_artifact_provenance import (
 )
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migrations import CURRENT_SCHEMA_VERSION, MIGRATORS
+from lib.project.project_migrations.legacy_audio import legacy_audio_basis
 from lib.project.project_migrations.runner import cleanup_stale_backups, migrate_project_dir
 from lib.project.project_migrations.v7_to_v8_artifact_manifest import migrate_v7_to_v8
 from lib.script.grid.layout import grid_aspect_ratio_for
 from lib.script.grid.models import GridGeneration, build_frame_chain
-from lib.speech.narration_delivery import TtsSynthesisSettings, build_narration_audio_basis_from_canonical_text
+from lib.speech.narration_delivery import TtsSynthesisSettings
 from lib.speech.speech_artifact_provenance import (
     RenditionVariant,
     SelectedMediaEvidence,
@@ -444,8 +445,6 @@ def test_schema8_archive_activation_reconstructs_only_self_proving_presentation_
     presentation_file = project_dir / presentation_entry.artifact_path
     before_artifacts = (subtitle_file.read_bytes(), presentation_file.read_bytes())
 
-    # Official archives retain the visible typed artifacts and managed version
-    # snapshot, but deliberately filter the hidden Manifest sidecar.
     (project_dir / MANIFEST_FILENAME).unlink()
 
     assert ensure_imported_artifact_target_state(project_dir) == ()
@@ -577,10 +576,11 @@ def test_formal_script_plan_write_serializes_with_schema_last_activation(tmp_pat
     writer_done = Event()
     failures: list[BaseException] = []
 
-    # 迁移链以一次清单激活收尾，它才是落当前版本的那一步；前面几步先走完，
-    # 等锁的写入方在它放行后看到的就是迁移完成的状态，与启动扫描先迁完再对外服务同口径。
     for version in range(ARTIFACT_MANIFEST_SCHEMA_VERSION - 1, CURRENT_SCHEMA_VERSION - 1):
         MIGRATORS[version](project_dir)
+    versions = VersionManager(project_dir)
+    if not versions.sqlite.is_enabled():
+        versions.enable_sqlite_history()
 
     def _pause_before_schema(project_dir_arg: Path, project: Mapping[str, Any]) -> None:
         activation_ready.set()
@@ -638,7 +638,6 @@ def test_formal_script_plan_transaction_holds_the_project_lock_through_the_write
     from lib.script.script_review import formal_script_plan_write_transaction
 
     project_dir, _project_data, _script_plan, _script = _project(tmp_path)
-    # 正式写事务要登记产物清单，只在已迁移到 v8 的项目上成立。
     assert artifact_activation.activate_artifact_target_state(project_dir, bump_schema=True) is True
     migrate_project_dir(project_dir)
     formal_path = project_dir / "drafts" / "episode_1" / "script_plan_segments.json"
@@ -909,8 +908,6 @@ def test_v7_schema_commit_failure_leaves_complete_manifest_retryable(tmp_path: P
     def fail_schema(*_args: object, **_kwargs: object) -> None:
         raise OSError("injected schema failure")
 
-    # migrate_v7_to_v8 只是 activate_artifact_target_state 的一行委托（另有用例守这层委托），
-    # 失败注入直接对着被委托的入口下，不必为此给迁移函数加一层转发参数。
     with pytest.raises(OSError, match="injected schema failure"):
         artifact_activation.activate_artifact_target_state(project_dir, bump_schema=True, commit_schema=fail_schema)
 
@@ -955,7 +952,6 @@ def test_v7_schema_promotion_does_not_overwrite_a_concurrent_project_writer(tmp_
         artifact_activation._ensure_activation_backup(source, stamp=stamp, from_version=7)
         if source == project_path:
             writer_released.set()
-            # 写入方此刻必须还卡在项目锁上：拿得到锁就说明 activation 的临界区没罩住提升。
             assert not writer_finished.wait(timeout=0.2)
 
     writer = Thread(target=_update_project)
@@ -999,7 +995,6 @@ def test_v7_activation_rolls_back_when_inputs_drift_inside_the_critical_section(
             project_dir, bump_schema=True, backup_file=_drift_project_after_backup
         )
 
-    # 漂移写入原样留存，schema 未被快照里的旧值覆盖；清单回到激活前的「不存在」
     landed = _read_json(project_path)
     assert landed["title"] == "Drifted inside the lock"
     assert landed["schema_version"] == 7
@@ -1282,10 +1277,12 @@ def test_v7_activation_retry_refreshes_matching_backups_before_startup_cleanup(
 
 
 def test_workflow_uses_the_activation_asset_identity_for_legacy_whitespace(tmp_path: Path) -> None:
-    project_dir, project, _script_plan, _script = _project(tmp_path)
+    project_dir, project, _script_plan, script = _project(tmp_path)
     raw_name = "  阿离  "
     project["characters"] = {raw_name: project["characters"]["阿离"]}
+    script["segments"][0].update({"novel_text": "雨夜", "duration_seconds": 4, "characters_in_segment": [raw_name]})
     _write_json(project_dir / "project.json", project)
+    _write_json(project_dir / "scripts" / "episode_1.json", script)
 
     migrate_project_dir(project_dir)
 
@@ -1384,7 +1381,7 @@ def test_v7_activation_uses_only_selected_complete_typed_media_facts(tmp_path: P
     typed_audio = project_dir / "audio" / "segment_E1U4.wav"
     typed_audio.write_bytes(b"typed")
     settings = TtsSynthesisSettings("dashscope", "qwen3-tts-flash", "Cherry", None)
-    audio_basis = build_narration_audio_basis_from_canonical_text("新旁白", settings)
+    audio_basis = legacy_audio_basis("新旁白", settings)
     audio_descriptor = ArtifactBasisDescriptor.from_basis(audio_basis)
     versions.add_version(
         "audio",
@@ -1404,7 +1401,7 @@ def test_v7_activation_uses_only_selected_complete_typed_media_facts(tmp_path: P
 
     forged_audio = project_dir / "audio" / "segment_E1U5.wav"
     forged_audio.write_bytes(b"forged")
-    forged_basis = build_narration_audio_basis_from_canonical_text("伪造快照旁白", settings)
+    forged_basis = legacy_audio_basis("伪造快照旁白", settings)
     forged_descriptor = ArtifactBasisDescriptor.from_basis(forged_basis)
     versions.add_version(
         "audio",
@@ -1441,7 +1438,10 @@ def test_v7_activation_uses_only_selected_complete_typed_media_facts(tmp_path: P
     )
     assert ArtifactKey.episode_video(1, "E1U2").encode() not in entries
     assert ArtifactKey.episode_audio(1, "E1U3").encode() not in entries
-    assert entries[ArtifactKey.episode_audio(1, "E1U4").encode()]["basis_digest"] == audio_descriptor.digest
+    assert (
+        entries[ArtifactKey.episode_audio(1, "E1U4").encode()]["basis_digest"]
+        == ArtifactBasis.build("narration-delivery/tts-audio", kind_version=2, inputs={"text": "新旁白"}).digest
+    )
     assert ArtifactKey.episode_audio(1, "E1U5").encode() not in entries
 
     resolver = ArtifactCurrencyResolver(project_dir)

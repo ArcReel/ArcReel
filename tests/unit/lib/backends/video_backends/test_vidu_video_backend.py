@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from base64 import b64encode
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from arcreel_market_core.video_backend_contract import VideoCapabilityError, VideoGenerationRequest
-from lib.backends.backend_assembly.specs import _VIDU_PROFILES, request_profile_endpoint_for_name
+from lib.backends.endpoint_prefill import _VIDU_PROFILES, request_profile_endpoint_for_name
 from lib.backends.providers import PROVIDER_VIDU
 from lib.backends.video_backends.vidu import (
     DEFAULT_MODEL,
@@ -17,6 +18,7 @@ from lib.backends.video_backends.vidu import (
     _coerce_duration,
 )
 from lib.catalog import query as catalog
+from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock
 
 
@@ -47,8 +49,6 @@ class TestBackendBasics:
         assert backend.video_capabilities.max_reference_images == 7
 
     def test_entry_narrows_the_channel_for_non_reference2video_model(self):
-        # 通道实现了四个端点；viduq3-pro 的条目记录不接受参考图（显式 0），两侧求值后参考生视频不开，
-        # 展示层不声称支持参考图，执行时带参考图被拒。
         from lib.backends.backend_assembly.specs import builtin_video_capabilities_for_model
 
         assert (
@@ -103,7 +103,7 @@ class TestEndpointSelection:
     def test_start_image_picks_img2video(self, tmp_path: Path, video_output_path: Path):
         backend = self._backend()
         start = tmp_path / "start.png"
-        start.write_bytes(b"x")
+        start.write_bytes(image_bytes())
         req = VideoGenerationRequest(prompt="x", output_path=video_output_path, start_image=start)
         assert backend._select_endpoint(req) == "/img2video"
 
@@ -111,7 +111,7 @@ class TestEndpointSelection:
         backend = self._backend()
         start, end = tmp_path / "s.png", tmp_path / "e.png"
         for p in (start, end):
-            p.write_bytes(b"x")
+            p.write_bytes(image_bytes())
         req = VideoGenerationRequest(prompt="x", output_path=video_output_path, start_image=start, end_image=end)
         assert backend._select_endpoint(req) == "/start-end2video"
 
@@ -119,7 +119,7 @@ class TestEndpointSelection:
         """有 refs 时即使带 start_image 也应走 reference2video（依实现：refs 先判）。"""
         backend = self._backend()
         ref = tmp_path / "ref.png"
-        ref.write_bytes(b"x")
+        ref.write_bytes(image_bytes())
         req = VideoGenerationRequest(prompt="x", output_path=video_output_path, reference_images=[ref])
         assert backend._select_endpoint(req) == "/reference2video"
 
@@ -129,7 +129,6 @@ class TestCoerceDuration:
         assert _coerce_duration(_profile("viduq3-turbo").endpoint, "/text2video", 8) == 8
 
     def test_q3_turbo_text2video_clamps_to_nearest(self):
-        # range 1..16；超过 16 应取 16
         assert _coerce_duration(_profile("viduq3-turbo").endpoint, "/text2video", 30) == 16
 
     def test_vidu2_0_img2video_only_4_or_8(self):
@@ -145,17 +144,14 @@ class TestCoerceDuration:
         assert _coerce_duration(_profile("viduq1").endpoint, "/text2video", 10) == 5
 
     def test_q3_reference2video_min_3(self):
-        # range 3..16；请求 1 → 取最近 3
         assert _coerce_duration(_profile("viduq3").endpoint, "/reference2video", 1) == 3
 
     @pytest.mark.parametrize("model", ["viduq2-pro", "viduq2-turbo", "viduq2-pro-fast"])
     @pytest.mark.parametrize("seconds", [9, 10])
     def test_q2_start_end2video_keeps_9_and_10_seconds(self, model: str, seconds: int):
-        # 官方首尾帧时长 1–10 秒（viduq2-pro、viduq2-turbo、viduq2-pro-fast 同此），9、10 秒原样发出
         assert _coerce_duration(_profile(model).endpoint, "/start-end2video", seconds) == seconds
 
     def test_unknown_combination_passthrough(self):
-        # 表里无项时不强校（透传 / 兜底 5）
         assert _coerce_duration(_profile("unknown-model").endpoint, "/img2video", 9) == 9
         assert _coerce_duration(_profile("unknown-model").endpoint, "/img2video", None) == 5
 
@@ -163,8 +159,7 @@ class TestCoerceDuration:
 class TestBuildRequest:
     """_build_request 是核心串联函数：endpoint 选择 + duration/resolution/aspect_ratio/audio 字段拼装。"""
 
-    @patch("lib.backends.video_backends.vidu.image_to_data_uri")
-    def test_text2video_body_minimal(self, mock_data_uri, video_output_path: Path):
+    def test_text2video_body_minimal(self, video_output_path: Path):
         backend = _profile("viduq3-turbo")(api_key="test-key", model="viduq3-turbo")
         req = VideoGenerationRequest(
             prompt="hello",
@@ -181,9 +176,7 @@ class TestBuildRequest:
         assert body["duration"] == 8
         assert body["resolution"] == "720p"
         assert body["aspect_ratio"] == "9:16"
-        # q3 默认透传 audio
         assert body["audio"] is True
-        # text2video 不携带 images
         assert "images" not in body
 
     @pytest.mark.parametrize(
@@ -211,31 +204,28 @@ class TestBuildRequest:
 
         assert ViduVideoBackend.metered_usage("viduq1", request).dimensions["resolution"] == "720p"
 
-    @patch("lib.backends.video_backends.vidu.image_to_data_uri", new=MagicMock(return_value="data:image/png;base64,XX"))
     def test_img2video_passes_one_image_no_aspect_ratio(self, tmp_path: Path, video_output_path: Path):
         start = tmp_path / "s.png"
-        start.write_bytes(b"x")
+        start.write_bytes(image_bytes())
 
         backend = _profile("viduq3-turbo")(api_key="test-key", model="viduq3-turbo")
         req = VideoGenerationRequest(
             prompt="x",
             output_path=video_output_path,
             start_image=start,
-            aspect_ratio="9:16",  # 应被丢弃
+            aspect_ratio="9:16",
             duration_seconds=5,
         )
         endpoint, body = backend._build_request(req)
 
         assert endpoint == "/img2video"
-        assert body["images"] == ["data:image/png;base64,XX"]
-        # img2video 不接受 aspect_ratio
+        assert body["images"] == ["data:image/png;base64," + b64encode(image_bytes()).decode()]
         assert "aspect_ratio" not in body
 
-    @patch("lib.backends.video_backends.vidu.image_to_data_uri", new=MagicMock(return_value="data:image/png;base64,XX"))
     def test_reference2video_with_q3_turbo(self, tmp_path: Path, video_output_path: Path):
         ref1, ref2 = tmp_path / "r1.png", tmp_path / "r2.png"
         for p in (ref1, ref2):
-            p.write_bytes(b"x")
+            p.write_bytes(image_bytes())
 
         backend = _profile("viduq3-turbo")(api_key="test-key", model="viduq3-turbo")
         req = VideoGenerationRequest(
@@ -249,13 +239,10 @@ class TestBuildRequest:
 
         assert endpoint == "/reference2video"
         assert len(body["images"]) == 2
-        # reference2video 接受 aspect_ratio
         assert body["aspect_ratio"] == "9:16"
-        # range 3..16，5 透传
         assert body["duration"] == 5
 
     def test_non_q3_model_does_not_send_audio(self, video_output_path: Path):
-        # 型号接不接受文生视频由执行闸门按两侧求值判定；请求构造只管形态：非 q3 型号不带音轨开关
         backend = _profile("vidu2.0")(api_key="test-key", model="vidu2.0")
         req = VideoGenerationRequest(prompt="x", output_path=video_output_path, duration_seconds=4)
         endpoint, body = backend._build_request(req)
@@ -269,7 +256,7 @@ class TestUnsendableInputsRejected:
     @staticmethod
     def _image(tmp_path: Path, name: str) -> Path:
         p = tmp_path / name
-        p.write_bytes(b"x")
+        p.write_bytes(image_bytes())
         return p
 
     @pytest.mark.parametrize("frame", ["start_image", "end_image"])
@@ -290,7 +277,7 @@ class TestUnsendableInputsRejected:
         with pytest.raises(VideoCapabilityError) as exc:
             _profile("viduq3-turbo")(api_key="test-key", model="viduq3-turbo")._build_request(req)
         assert exc.value.code == "video_reference_images_exceeded"
-        assert exc.value.params == {"model": "viduq3-turbo", "limit": 7, "count": 8}
+        assert exc.value.params == {"names": "r7.png", "model": "viduq3-turbo", "limit": 7, "count": 8}
 
     def test_end_frame_without_start_frame(self, tmp_path: Path, video_output_path: Path):
         req = VideoGenerationRequest(
@@ -326,7 +313,7 @@ class TestPromptLength:
     def test_reference2video_over_limit_raises(self, video_output_path: Path):
         backend = _profile("viduq3-turbo")(api_key="k", model="viduq3-turbo")
         req = VideoGenerationRequest(
-            prompt="字" * 2001,
+            prompt="字" * 5001,
             output_path=video_output_path,
             duration_seconds=8,
             reference_images=[Path("a.png")],
@@ -338,37 +325,40 @@ class TestPromptLength:
         assert exc.value.params == {
             "provider": PROVIDER_VIDU,
             "model": "viduq3-turbo",
-            "limit": 2000,
-            "count": 2001,
+            "limit": 5000,
+            "count": 5001,
         }
 
-    @patch("lib.backends.video_backends.vidu.image_to_data_uri", new=MagicMock(return_value="data:image/png;base64,XX"))
     def test_reference2video_at_limit_passes_untruncated(self, video_output_path: Path):
         backend = _profile("viduq3-turbo")(api_key="k", model="viduq3-turbo")
-        prompt = "字" * 2000
+        prompt = "字" * 5000
+        ref = video_output_path.with_suffix(".png")
+        ref.write_bytes(image_bytes())
         req = VideoGenerationRequest(
             prompt=prompt,
             output_path=video_output_path,
             duration_seconds=8,
-            reference_images=[Path("a.png")],
+            reference_images=[ref],
         )
-        _endpoint, body = backend._build_request(req)
+        endpoint, body = backend._build_request(req)
 
+        assert endpoint == "/reference2video"
         assert body["prompt"] == prompt
 
     def test_text2video_allows_longer_than_reference_limit(self, video_output_path: Path):
         """端点上限按端点各算：t2v 的 5000 不受 /reference2video 的 2000 牵连。"""
-        backend = _profile("viduq3-turbo")(api_key="k", model="viduq3-turbo")
+        backend = _profile("viduq2")(api_key="k", model="viduq2")
         req = VideoGenerationRequest(prompt="字" * 3000, output_path=video_output_path, duration_seconds=8)
-        _endpoint, body = backend._build_request(req)
+        endpoint, body = backend._build_request(req)
 
+        assert endpoint == "/text2video"
         assert len(body["prompt"]) == 3000
 
 
 class TestRegistryBackendConsistency:
     """目录里 vidu 视频条目的模型事实与 backend 执行期表须无分歧（两侧同一份官方文档核实）。
 
-    时长表是 docs/adr/0018 允许的端点级例外，两侧只要求子集。
+    时长表是 docs/adr/0104 允许的端点级例外，两侧只要求子集。
     """
 
     def _vidu2_model_info(self) -> catalog.CatalogModel:
@@ -396,7 +386,7 @@ class TestRegistryBackendConsistency:
     def test_durations_within_endpoint_rules(self, name: str):
         """目录时长须落在端点级时长表内，否则 _coerce_duration 会把用户选的时长静默改成最近值。
 
-        端点级校正是 docs/adr/0018 允许的例外，两侧只要求子集，不要求相等。
+        端点级校正是 docs/adr/0104 允许的例外，两侧只要求子集，不要求相等。
         """
         model_info = catalog.get_model("vidu", name, media_type="video")
         if model_info is None:
@@ -405,7 +395,6 @@ class TestRegistryBackendConsistency:
             d for (m, ep), ds in _DURATION_RULES.items() if m == name and ep != "/reference2video" for d in ds
         }
         reference = set(_DURATION_RULES.get((name, "/reference2video"), []))
-        # 只走参考生视频的型号，可选时长就是参考生视频端点的时长。
         allowed = non_reference or reference
         extra = set(model_info.supported_durations) - allowed
         assert not extra, f"目录 vidu/{name} 的 supported_durations 含端点时长表外的 {sorted(extra)}"
@@ -438,31 +427,24 @@ class TestCreateTask413:
         with pytest.raises(httpx.HTTPStatusError) as ei:
             await backend._create_task(client, "/text2video", {"model": "viduq3-turbo", "prompt": "x", "duration": 8})
         assert ei.value.response.status_code == 413
-        # 413 非 retryable → fail-fast 单次
         assert client.post.call_count == 1
 
 
-class TestCreateTaskAmbiguity:
-    """create 阶段按「请求是否确定送达」收窄重试，避免重复建任务 + 重复计费。"""
+class TestCreateTaskRetry:
+    """create 阶段遵循单层共享提交重试策略（最多 3 次）。"""
 
-    async def test_read_timeout_fails_fast_with_manual_retry_hint(self):
+    async def test_read_timeout_retries_up_to_three_attempts(self):
         from unittest.mock import AsyncMock
 
         import httpx
-
-        from lib.backends.http_status_errors import AmbiguousSubmitError
 
         client = AsyncMock()
         client.post = AsyncMock(side_effect=httpx.ReadTimeout("read timed out"))
 
         backend = _profile("viduq3-turbo")(api_key="k", model="viduq3-turbo")
-        with (
-            bounded_poll_clock(),
-            pytest.raises(AmbiguousSubmitError, match="手动重试"),
-        ):
+        with bounded_poll_clock(), pytest.raises(httpx.ReadTimeout):
             await backend._create_task(client, "/text2video", {"model": "viduq3-turbo", "prompt": "x", "duration": 8})
-        # 歧义态：请求可能已送达，不重试
-        assert client.post.call_count == 1
+        assert client.post.call_count == 3
 
     async def test_connect_error_retries(self):
         from unittest.mock import AsyncMock, MagicMock
@@ -481,7 +463,6 @@ class TestCreateTaskAmbiguity:
                 client, "/text2video", {"model": "viduq3-turbo", "prompt": "x", "duration": 8}
             )
         assert data["task_id"] == "vidu-conn"
-        # ConnectError 请求确定未送达，应重试
         assert client.post.call_count == 3
 
 
@@ -496,7 +477,7 @@ class TestQ4Endpoint:
     def _files(tmp_path: Path, suffix: str, count: int) -> list[Path]:
         paths = [tmp_path / f"f{i}{suffix}" for i in range(count)]
         for p in paths:
-            p.write_bytes(b"x")
+            p.write_bytes(image_bytes() if suffix == ".png" else b"audio")
         return paths
 
     def test_prefilled_for_viduq4_preview(self):
@@ -530,7 +511,6 @@ class TestQ4Endpoint:
         assert _coerce_duration(endpoint, "/img2video", requested) == sent
         assert _coerce_duration(endpoint, "/reference2video", requested) == sent
 
-    @patch("lib.backends.video_backends.vidu.image_to_data_uri", new=MagicMock(return_value="data:image/png;base64,XX"))
     def test_reference2video_accepts_15_images_and_long_prompt(self, tmp_path: Path, video_output_path: Path):
         req = VideoGenerationRequest(
             prompt="字" * 20000,
@@ -542,7 +522,6 @@ class TestQ4Endpoint:
         assert endpoint == "/reference2video"
         assert len(body["images"]) == 15
         assert len(body["prompt"]) == 20000
-        # 默认请求有声：音轨开关随端点发出
         assert body["audio"] is True
         assert "sounds" not in body
 
@@ -553,7 +532,7 @@ class TestQ4Endpoint:
         with pytest.raises(VideoCapabilityError) as exc:
             self._backend()._build_request(req)
         assert exc.value.code == "video_reference_images_exceeded"
-        assert exc.value.params == {"model": "viduq4-preview", "limit": 15, "count": 16}
+        assert exc.value.params == {"names": "f15.png", "model": "viduq4-preview", "limit": 15, "count": 16}
 
     def test_rejects_prompt_over_20000(self, tmp_path: Path, video_output_path: Path):
         req = VideoGenerationRequest(
@@ -564,7 +543,6 @@ class TestQ4Endpoint:
         assert exc.value.code == "video_prompt_too_long"
         assert exc.value.params["limit"] == 20000
 
-    @patch("lib.backends.video_backends.vidu.image_to_data_uri", new=MagicMock(return_value="data:image/png;base64,XX"))
     def test_reference2video_sends_sounds_in_order(self, tmp_path: Path, video_output_path: Path):
         audio = [tmp_path / f"voice{i}.mp3" for i in range(3)]
         for i, p in enumerate(audio):
@@ -576,7 +554,6 @@ class TestQ4Endpoint:
             reference_audio_files=audio,
         )
         _endpoint, body = self._backend()._build_request(req)
-        # 官方示例的内容类型字符串是 data:video/mp3
         assert body["sounds"] == [
             "data:video/mp3;base64,AA==",
             "data:video/mp3;base64,AQ==",
@@ -607,7 +584,6 @@ class TestQ4Endpoint:
         assert exc.value.code == "video_reference_audio_format_unsupported"
 
     def test_img2video_rejects_sounds(self, tmp_path: Path, video_output_path: Path):
-        # 只有参考生视频接口收 sounds；图生视频带参考音频在提交前拒绝，不静默丢弃
         req = VideoGenerationRequest(
             prompt="x",
             output_path=video_output_path,
@@ -646,7 +622,7 @@ class TestQ3ReferenceOnlyModels:
     def _files(tmp_path: Path, suffix: str, count: int) -> list[Path]:
         paths = [tmp_path / f"f{i}{suffix}" for i in range(count)]
         for p in paths:
-            p.write_bytes(b"x")
+            p.write_bytes(image_bytes() if suffix == ".png" else b"audio")
         return paths
 
     @pytest.mark.parametrize(("model", "endpoint"), sorted(_Q3_REFERENCE_ONLY.items()))
@@ -688,7 +664,7 @@ class TestQ3ReferenceOnlyModels:
             "resolution": "1080p",
             "audio": False,
             "aspect_ratio": "9:16",
-            "images": ["data:image/png;base64,eA=="] * 7,
+            "images": ["data:image/png;base64," + b64encode(image_bytes()).decode()] * 7,
         }
 
     @pytest.mark.parametrize("model", ["viduq3-mix", "viduq3-ad"])
@@ -711,7 +687,7 @@ class TestQ3ReferenceOnlyModels:
             "duration": 15,
             "resolution": "720p",
             "aspect_ratio": "4:3",
-            "images": ["data:image/png;base64,eA=="] * 2,
+            "images": ["data:image/png;base64," + b64encode(image_bytes()).decode()] * 2,
         }
 
     def test_mix_rejects_muted_request_before_submit(self, tmp_path: Path, video_output_path: Path):
@@ -737,7 +713,6 @@ class TestQ3ReferenceOnlyModels:
         [
             ("vidu-video-q3-drama", False, False),
             ("vidu-video-q3-drama", True, True),
-            # Mix 没有开关、音画同出：关闭意图到不了供应商，成片与计量照实记为有声
             ("vidu-video-q3-mix", False, True),
             ("vidu-video-q3-mix", True, True),
             ("vidu-video-q3-ad", True, False),
@@ -853,7 +828,7 @@ class TestQ3ReferenceOnlyModels:
         with pytest.raises(VideoCapabilityError) as exc:
             self._backend(model)._build_request(req)
         assert exc.value.code == "video_reference_images_exceeded"
-        assert exc.value.params == {"model": model, "limit": 7, "count": 8}
+        assert exc.value.params == {"names": "f7.png", "model": model, "limit": 7, "count": 8}
 
     @pytest.mark.parametrize("model", sorted(_Q3_REFERENCE_ONLY))
     def test_prompt_limit_is_20000(self, model: str, tmp_path: Path, video_output_path: Path):
@@ -883,7 +858,7 @@ class TestQ3ReferenceOnlyModels:
         assert body["duration"] == 16
         assert body["audio"] is True
         assert body["aspect_ratio"] == "21:9"
-        assert body["images"] == ["data:image/png;base64,eA=="]
+        assert body["images"] == ["data:image/png;base64," + b64encode(image_bytes()).decode()]
         assert backend.video_capabilities.max_prompt_chars == 2000
 
 
@@ -899,9 +874,11 @@ class TestQ3ReferenceOnlyModelsInCatalog:
             CatalogEntry,
             endpoint_version_floor,
         )
-        from arcreel_catalog_core.model import DurationConstraints, VideoFacts
+        from arcreel_catalog_core.model import DurationConstraints, Meter, PriceRow, PriceTable, VideoFacts
 
-        def entry(name: str, durations: range, *, reference_audio: bool) -> CatalogEntry:
+        def entry(
+            name: str, durations: range, *, reference_audio: bool, price: PriceTable | None = None
+        ) -> CatalogEntry:
             values = tuple(durations)
             return CatalogEntry(
                 maker="shengshu",
@@ -919,11 +896,26 @@ class TestQ3ReferenceOnlyModelsInCatalog:
                     reference_audio=reference_audio,
                     max_reference_audio_count=3 if reference_audio else None,
                 ),
+                price=price,
             )
 
+        mix_price = PriceTable(
+            currency="CNY",
+            meters=(
+                Meter(
+                    meter="output_seconds",
+                    dims=("resolution",),
+                    rows=(
+                        PriceRow(when={"resolution": "720p"}, price=0.75),
+                        PriceRow(when={"resolution": "1080p"}, price=0.90625),
+                    ),
+                    defaults={"resolution": "720p"},
+                ),
+            ),
+        )
         entries = (
             entry("viduq3-drama", range(2, 17), reference_audio=True),
-            entry("viduq3-mix", range(3, 16), reference_audio=False),
+            entry("viduq3-mix", range(3, 16), reference_audio=False, price=mix_price),
             entry("viduq3-ad", range(3, 16), reference_audio=False),
         )
         models = tuple(
@@ -952,7 +944,8 @@ class TestQ3ReferenceOnlyModelsInCatalog:
     def test_only_reference_to_video_is_open(
         self, monkeypatch: pytest.MonkeyPatch, model: str, endpoint: str, audio_track: str, reference_audio: int
     ):
-        from lib.backends.backend_assembly.specs import builtin_model_endpoint, builtin_video_capabilities_for_model
+        from lib.backends.backend_assembly.specs import builtin_video_capabilities_for_model
+        from lib.backends.builtin_endpoints import builtin_model_endpoint
         from tests.catalog_support import install_catalog
 
         install_catalog(monkeypatch, self._catalog(), app_version="0.37.1")
@@ -990,3 +983,65 @@ class TestQ3ReferenceOnlyModelsInCatalog:
         table = set(_profile(model).endpoint.durations["/reference2video"])
         assert set(info.supported_durations) <= table
         assert set(info.reference_image_durations or []) <= table
+
+    @pytest.mark.parametrize(
+        ("resolution", "requested_seconds", "billed_seconds", "expected_cny"),
+        [
+            ("720p", 5, 5, 3.75),
+            ("1080p", 5, 5, 4.53125),
+            (None, 5, 5, 3.75),
+            ("720p", 2, 3, 2.25),
+            ("1080p", 16, 15, 13.59375),
+        ],
+    )
+    def test_viduq3_mix_pricing_matches_official_api_rates_and_duration_contract(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        resolution: str | None,
+        requested_seconds: int,
+        billed_seconds: int,
+        expected_cny: float,
+    ):
+        """Vidu Q3 Mix 按中国区官方 API 费率（720p ¥0.75/s、1080p ¥0.90625/s）计价，并保持 3–15s 时长契约。"""
+        from lib.billing.catalog_pricing import price_builtin_call
+        from lib.billing.metering import Priced
+        from tests.catalog_support import install_catalog
+
+        install_catalog(monkeypatch, self._catalog(), app_version="0.37.1")
+        ref = tmp_path / "ref.png"
+        ref.write_bytes(b"fake")
+        req = VideoGenerationRequest(
+            prompt="p",
+            output_path=tmp_path / "out.mp4",
+            duration_seconds=requested_seconds,
+            resolution=resolution,
+            reference_images=[ref],
+        )
+        usage = _profile("viduq3-mix").metered_usage("viduq3-mix", req)
+        assert usage.quantities["output_seconds"] == billed_seconds
+
+        cost = price_builtin_call(
+            provider="vidu",
+            model="viduq3-mix",
+            media_type="video",
+            requests=(usage,),
+            provider_multiplier=1.0,
+        )
+        assert isinstance(cost, Priced), cost
+        assert cost.currency == "CNY"
+        assert cost.amount == pytest.approx(expected_cny)
+
+
+async def test_unreadable_start_frame_prevents_generation(tmp_path):
+    from arcreel_market_core.video_backend_contract import VideoCapabilityError
+    from tests.http_capture import capture_http
+
+    backend = _profile("viduq3-pro")(api_key="test", model="viduq3-pro")
+    with capture_http() as router, pytest.raises(VideoCapabilityError) as caught:
+        await backend.generate(
+            VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", start_image=tmp_path / "missing.png")
+        )
+    assert caught.value.code == "video_start_image_unreadable"
+    assert caught.value.params["name"] == "missing.png"
+    assert not router.calls

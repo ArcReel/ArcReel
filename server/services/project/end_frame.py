@@ -6,46 +6,14 @@
 只存该固定相对路径。源图与快照就此彻底解耦——源图重生成、版本回滚、删除都动不到
 已定尾帧，结构上不存在悬空引用。
 
-设置写快照文件 + 写字段、清除把快照文件移进项目回收站 + 置空字段，各自整段落在同一把剧本锁
-（`ProjectManager.locked_script`）临界区内完成，与对方互斥——不会出现一方写完文件、
-对方抢在字段写回前把文件删掉的交错，结构上杜绝悬空引用。临界区内因目标分镜
-mid-flight 被删除而失败时跳过整段写回，不留半截状态。
-
-`locked_script` 在锁内完成剧本持久化，校验/落盘异常向调用方传出前锁已释放，故文件
-系统副作用（写快照 / 删快照）不能靠锁外的 try/except 直接回滚——那样回滚本身会跟同
-一间隙内另一个成功落盘的并发请求打架。补偿改为重新过锁并按「本分镜的操作代次是否仍是
-失败前那一次」做条件回滚（见 `_restore_after_persist_failure`），只撤销自己的效果、不
-覆盖旁人已落盘的成果。代次而非文件内容——内容比对有退化值问题：并发的另一次清除同样会
-让文件落到「不存在」，与「无人接手」的期望内容（None）无法区分，会把并发清除的结果误判
-为无人接手，回滚出不该存在的孤儿文件。代次在临界区内随每次进入自增，无论那次操作最终
-成功与否，只要有人在本次失败到回滚重新过锁之间进入过临界区，代次必然前移，据此可靠判定
-是否跳过。孤儿快照文件（如进程在文件写完、锁释放前被杀）仍可能残留，无害，与 storyboards
-现状一致，不做清理机制。
-
-代次键须按 `ProjectManager.normalize_script_filename` 归一化剧本文件名——`episode_1.json`
-与 `scripts/episode_1.json` 是同一剧本的合法别名，不归一的话两个别名各自生成一把代次键，
-用不同别名操作同一分镜的并发请求就互相看不见。归一化调用 `ProjectManager` 的公开入口而非
-在本文件复刻其内部规则，避免上游改动（如支持新别名形式）时两处静默漂移、代次键重新分裂。
-
-回滚基线（`old_bytes`）须在取得剧本锁之后、mutation 之前读取，不能在锁外预读——锁外预读的话，
-若本次操作前还有一次并发写入抢先成功落盘，读到的就是比"操作前"更早的陈旧内容，失败时会用
-它覆盖那次已成功的写入，即便代次判定本身没有问题。
-
-标记"可补偿"（`entered`）须在基线读取*成功之后*才置位，不能在读之前——读之前置位的话，
-读基线本身失败（权限 / 临时 IO 错误）时 `old_bytes` 仍是初始的 `None`，补偿会把"读失败"
-误判成"目标文件原本不存在"，进而 unlink 一个从未被本次操作触碰过的既有快照。
-
-操作代次的推进（`_advance_shot_generation`）须放在分镜匹配成功、紧邻首次文件 mutation
-之前，不能在此之前就推进——提前推进的话，一次因分镜未找到而空手退出的请求也会让代次
-前移，导致同一时间段内另一个真正持久化失败、正在等待重新过锁补偿的请求，把这次空手
-退出误判成"已被接管、自身状态自洽"而跳过回滚，把它自己失败前的半截效果留在磁盘上。
+设置与清除先在剧本锁内修改字段，再在项目锁内提交剧本和媒体。媒体提交与回收站在
+同一项目事务内记录文件及定位的变更，失败时在释放项目锁前回滚。
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -53,34 +21,21 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.infra.image_utils import normalize_storyboard_upload
 from lib.infra.json_io import domain_error_on_value_error
 from lib.infra.path_safety import PathTraversalError, safe_join
+from lib.material.formal_objects import formal_commit, reconcile_and_collect, reconcile_project_references
+from lib.material.project_media import (
+    commit_unversioned_media_bytes,
+    ensure_project_media_store,
+    get_unversioned_media_locator,
+)
 from lib.material.work_files import local_work_files
 from lib.project.media_trash import trash_end_frame
-from lib.project.project_change_hints import project_change_source
+from lib.project.project_change_hints import ProjectChangeSource, project_change_source
 from lib.project.project_manager import ProjectManager, get_project_manager, is_reference_video_project
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE, resource_relative_path
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
-from server.services.currency.upload_finalize import UPLOAD_IMAGE_MAX_BYTES, write_bytes_atomic
+from server.services.currency.upload_finalize import UPLOAD_IMAGE_MAX_BYTES
 
 logger = logging.getLogger(__name__)
-
-_ShotKey = tuple[str, str, str]
-_generation_lock = threading.Lock()
-_shot_generations: dict[_ShotKey, int] = {}
-
-
-def _current_shot_generation(key: _ShotKey) -> int:
-    with _generation_lock:
-        return _shot_generations.get(key, 0)
-
-
-def _advance_shot_generation(key: _ShotKey) -> int:
-    """推进该分镜的操作代次，返回新值。在临界区内、mutation 之前调用——无论后续
-    是否失败，都代表「一次操作进入过临界区」，供失败一方的补偿回滚据此判断有无被接手。
-    """
-    with _generation_lock:
-        generation = _shot_generations.get(key, 0) + 1
-        _shot_generations[key] = generation
-        return generation
 
 
 class EndFrameError(Exception):
@@ -93,7 +48,13 @@ class EndFrameError(Exception):
         self.params = params
 
 
-def _locate_shot(project_name: str, script_file: str, shot_id: str) -> Path:
+def _locate_shot(
+    project_name: str,
+    script_file: str,
+    shot_id: str,
+    *,
+    projects: ProjectManager | None = None,
+) -> Path:
     """校验该分镜可设尾帧，返回项目绝对路径；不可设时抛领域错误。
 
     参考生视频路径无首尾帧概念，一律拒绝。该判定按 project.json 的生成模式
@@ -101,7 +62,7 @@ def _locate_shot(project_name: str, script_file: str, shot_id: str) -> Path:
     剧本骨架不携带该戳（见 ``script_generator``），只看剧本会放过「ad + 参考生视频」组合，让用户
     设下一个生成时永不被消费的尾帧。各创作类型共用这一口径。
     """
-    manager = get_project_manager()
+    manager = projects or get_project_manager()
     try:
         project_path = manager.get_project_path(project_name)
     except FileNotFoundError as exc:
@@ -109,8 +70,6 @@ def _locate_shot(project_name: str, script_file: str, shot_id: str) -> Path:
     except ValueError as exc:
         raise EndFrameError("invalid_project_name", status_code=400, name=project_name) from exc
 
-    # 剧本文件损坏（JSON 语法错误或非 UTF-8 字节）不能误判为「非法 script_file」，
-    # 交由 _translated_errors 的兜底分支收口为 500
     with domain_error_on_value_error(
         lambda _exc: EndFrameError("invalid_script_file", status_code=400, name=script_file),
         extra_passthrough=(UnicodeDecodeError,),
@@ -140,138 +99,88 @@ def _snapshot_target(project_path: Path, shot_id: str) -> tuple[Path, str]:
     return target, relative
 
 
-class _RollbackDone(Exception):
-    """哨兵：标记补偿分支已跑完，用于跳过 `locked_script` 退出时的正常剧本写回。
-
-    `locked_script` 基于 `@contextmanager`：`with` 体内无论正常落出还是 `return`，生成器都
-    会在 `yield` 之后继续跑 `_write_script_unlocked`。补偿只改快照文件，从不读改 `script`，
-    正常落出会触发一次多余落盘（附带更新 `metadata["updated_at"]`、触发项目同步与变更事件，
-    失败时还会被这里的 `except Exception` 误记成"回滚失败"）。抛这个哨兵异常换生成器在
-    `yield` 处直接重新抛出，绕过写回；下面的 `except _RollbackDone: pass` 吞掉它。
-    """
-
-
-def _restore_after_persist_failure(
-    manager: ProjectManager,
-    project_name: str,
-    script_file: str,
-    target: Path,
-    old_bytes: bytes | None,
-    key: _ShotKey,
-    expected_generation: int,
-) -> None:
-    """剧本持久化失败后的补偿：在新的一次剧本锁临界区内条件回滚快照文件。
-
-    补偿本身必须重新过锁——`locked_script` 在锁内完成持久化，异常向上传播前锁已释放，
-    若在锁外直接按调用方持有的旧字节回写，会跟同一间隙内另一个成功落盘的并发请求打架。
-    回滚前用 `expected_generation` 复核该分镜的操作代次是否仍是本次失败前那一次：仍是
-    则说明这段时间无人进入过临界区，安全回滚；已前移则说明并发操作已经接管（不论其
-    自身成败），当前状态可能已自洽，回滚只会用陈旧字节覆盖它的成果，直接跳过。
-    """
-    try:
-        with manager.locked_script(project_name, script_file):
-            if _current_shot_generation(key) != expected_generation:
-                raise _RollbackDone
-            if old_bytes is not None:
-                write_bytes_atomic(old_bytes, target)
-            else:
-                target.unlink(missing_ok=True)  # hard-delete: rollback -- 设置尾帧失败时移除本次新建的快照
-            raise _RollbackDone
-    except _RollbackDone:
-        pass
-    except Exception:
-        logger.exception(
-            "尾帧快照回滚失败：project=%s script=%s target=%s（原持久化异常见上一条 traceback）",
-            project_name,
-            script_file,
-            target,
-        )
+def _set_field(script: dict, shot_id: str, value: str | None) -> None:
+    items, id_field, _, _, _ = get_storyboard_items(script)
+    matched = find_storyboard_item(items, id_field, shot_id)
+    if matched is None:
+        raise EndFrameError("segment_not_found", status_code=404, id=shot_id)
+    matched[0]["end_frame_image"] = value
 
 
 def _write_snapshot_and_field(
     project_name: str,
     script_file: str,
     shot_id: str,
-    target: Path,
     png_bytes: bytes,
     relative: str,
-) -> None:
-    """在剧本锁临界区内完成「写快照文件 + 写字段」，与清除操作互斥。
+    *,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
+) -> bool:
+    """在剧本锁与项目锁临界区内完成「写字段 + 正式提交尾帧媒体」，与清除操作互斥。
 
-    剧本持久化失败（校验/落盘异常）时把快照文件还原成操作前状态——否则字段写入
-    虽被回滚，快照文件的旧内容已被静默替换，调用方收到失败响应却看不出内容已丢失。
-    读旧字节须在取得剧本锁之后、写入之前——锁外预读的话，若排在本次操作之前还有一次
-    并发写入抢先成功落盘，预读到的就是比"操作前"更早的陈旧内容，失败时会用它把那次
-    已成功的写入覆盖掉。
+    返回本次覆盖是否替换了原有的远端尾帧定位（供调用方在正式提交结算后回收零引用旧对象）。
     """
-    manager = get_project_manager()
-    key = (project_name, ProjectManager.normalize_script_filename(script_file), shot_id)
-    generation = 0
-    old_bytes: bytes | None = None
-    entered = False
-    try:
-        with project_change_source("webui"), manager.locked_script(project_name, script_file) as script:
-            old_bytes = target.read_bytes() if target.exists() else None
-            items, id_field, _, _, _ = get_storyboard_items(script)
-            matched = find_storyboard_item(items, id_field, shot_id)
-            if matched is None:
-                raise EndFrameError("segment_not_found", status_code=404, id=shot_id)
-            generation = _advance_shot_generation(key)
-            entered = True
-            write_bytes_atomic(png_bytes, target)
-            matched[0]["end_frame_image"] = relative
-    except EndFrameError:
-        raise
-    except BaseException:
-        if entered:
-            _restore_after_persist_failure(manager, project_name, script_file, target, old_bytes, key, generation)
-        raise
+    manager = projects or get_project_manager()
+    project_path = manager.get_project_path(project_name)
+    replaced_remote = False
+
+    def prepare_commit(_script: dict) -> Callable[[Path], None]:
+        nonlocal replaced_remote
+        previous = get_unversioned_media_locator(project_path, relative)
+        replaced_remote = previous is not None and previous.stored is not None
+
+        def commit_media(_output: Path) -> None:
+            commit_unversioned_media_bytes(project_path, relative, png_bytes, extension=".png")
+
+        return commit_media
+
+    ensure_project_media_store(project_path)
+    with (
+        project_change_source(change_source),
+        manager.locked_script(project_name, script_file, prepare_on_commit=prepare_commit) as script,
+    ):
+        _set_field(script, shot_id, relative)
+    return replaced_remote
 
 
-def _clear_snapshot_and_field(project_name: str, script_file: str, shot_id: str, target: Path) -> None:
-    """在剧本锁临界区内完成「置空字段 + 把快照文件移进项目回收站」，与设置操作互斥。
+def _clear_snapshot_and_field(
+    project_name: str,
+    script_file: str,
+    shot_id: str,
+    target: Path,
+    *,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
+) -> bool:
+    """在剧本锁临界区内完成「置空字段 + 把尾帧移进项目回收站」，与设置操作互斥。
 
-    快照文件在剧本写回之后才移进回收站，剧本持久化失败时它仍在原处；补偿照旧按代次
-    条件回写，保证字段回滚后不指向缺失的文件。读旧字节须在取得剧本锁之后，理由同
-    `_write_snapshot_and_field`。
+    同时核对磁盘文件与 ``media_locator``：即便远端尾帧的本地工作缓存已清理，清除时仍正常移入
+    项目回收站并携带远端定位元数据。返回本次是否移除了远端尾帧定位。
     """
-    manager = get_project_manager()
-    key = (project_name, ProjectManager.normalize_script_filename(script_file), shot_id)
-    generation = 0
-    old_bytes: bytes | None = None
-    entered = False
-    trash = False
+    manager = projects or get_project_manager()
+    project_path = manager.get_project_path(project_name)
+    relative = resource_relative_path(END_FRAME_RESOURCE_TYPE, shot_id)
+    had_remote = False
 
     def prepare_trash(script: dict) -> Callable[[Path], None] | None:
-        # 删除记录在剧本写回之后、同一把项目锁内建立：任一步失败时剧本回滚、快照留在原处。
-        if not trash:
+        nonlocal had_remote
+        locator = get_unversioned_media_locator(project_path, relative)
+        had_remote = locator is not None and locator.stored is not None
+        if locator is None and (not target.is_file() or target.is_symlink()):
             return None
 
         def record(_output: Path) -> None:
-            trash_end_frame(manager.get_project_path(project_name), key[1], shot_id, script)
+            trash_end_frame(project_path, ProjectManager.normalize_script_filename(script_file), shot_id, script)
 
         return record
 
-    try:
-        with (
-            project_change_source("webui"),
-            manager.locked_script(project_name, script_file, prepare_on_commit=prepare_trash) as script,
-        ):
-            old_bytes = target.read_bytes() if target.exists() else None
-            items, id_field, _, _, _ = get_storyboard_items(script)
-            matched = find_storyboard_item(items, id_field, shot_id)
-            if matched is None:
-                raise EndFrameError("segment_not_found", status_code=404, id=shot_id)
-            generation = _advance_shot_generation(key)
-            entered = True
-            matched[0]["end_frame_image"] = None
-            trash = target.is_file() and not target.is_symlink()
-    except EndFrameError:
-        raise
-    except BaseException:
-        if entered:
-            _restore_after_persist_failure(manager, project_name, script_file, target, old_bytes, key, generation)
-        raise
+    with (
+        project_change_source(change_source),
+        manager.locked_script(project_name, script_file, prepare_on_commit=prepare_trash) as script,
+    ):
+        _set_field(script, shot_id, None)
+    return had_remote
 
 
 def read_project_image(project_path: Path, source_path: str) -> bytes:
@@ -308,21 +217,37 @@ async def _apply_snapshot(
     script_file: str,
     shot_id: str,
     content: bytes,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
 ) -> str:
     """两条设置通道的共同落点：归一为 PNG → 写固定路径 → 写回字段，返回相对路径。
 
     换图即原地覆盖同一路径：字段值不变，前端靠资产指纹 cache-bust。
     """
-    target, relative = _snapshot_target(project_path, shot_id)
+    _, relative = _snapshot_target(project_path, shot_id)
 
     try:
         png_bytes = await asyncio.to_thread(normalize_storyboard_upload, content)
     except ValueError as exc:
         raise EndFrameError("invalid_image_file") from exc
 
-    await run_sync_transaction(
-        _write_snapshot_and_field, project_name, script_file, shot_id, target, png_bytes, relative
-    )
+    async with formal_commit(project_name):
+        replaced_remote = await run_sync_transaction(
+            lambda: _write_snapshot_and_field(
+                project_name,
+                script_file,
+                shot_id,
+                png_bytes,
+                relative,
+                projects=projects,
+                change_source=change_source,
+            )
+        )
+    if replaced_remote:
+        try:
+            await reconcile_and_collect(project_name, project_path)
+        except Exception:
+            logger.warning("替换远端尾帧后回收旧正式对象失败 project=%s", project_name, exc_info=True)
     return relative
 
 
@@ -332,15 +257,21 @@ async def set_end_frame_from_bytes(
     script_file: str,
     shot_id: str,
     content: bytes,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
 ) -> str:
     """上传通道：把上传的图片字节落成该分镜的尾帧快照。"""
-    project_path = await run_sync_transaction(_locate_shot, project_name, script_file, shot_id)
+    project_path = await run_sync_transaction(
+        lambda: _locate_shot(project_name, script_file, shot_id, projects=projects)
+    )
     return await _apply_snapshot(
         project_path=project_path,
         project_name=project_name,
         script_file=script_file,
         shot_id=shot_id,
         content=content,
+        projects=projects,
+        change_source=change_source,
     )
 
 
@@ -350,12 +281,17 @@ async def set_end_frame_from_project_image(
     script_file: str,
     shot_id: str,
     source_path: str,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
 ) -> str:
-    """项目内选图通道：读源图字节后走与上传完全相同的归一 + 快照落点。
+    """项目内选图通道：读源图字节后走与上传完全相同的归一 + 正式提交落点。
 
-    源图是缓存已清理的远端内容版本时，读取前先从对象存储取回并校验摘要；尾帧快照本身始终保存在本地。
+    源图是缓存已清理的远端内容版本或无版本图片时，读取前先从对象存储取回并校验摘要；
+    新尾帧按实例「新增图片保存位置」经正式提交保存到本地或对象存储。
     """
-    project_path = await run_sync_transaction(_locate_shot, project_name, script_file, shot_id)
+    project_path = await run_sync_transaction(
+        lambda: _locate_shot(project_name, script_file, shot_id, projects=projects)
+    )
     async with local_work_files(project_path, [source_path.strip().replace("\\", "/")]):
         content = await asyncio.to_thread(read_project_image, project_path, source_path)
     return await _apply_snapshot(
@@ -364,11 +300,36 @@ async def set_end_frame_from_project_image(
         script_file=script_file,
         shot_id=shot_id,
         content=content,
+        projects=projects,
+        change_source=change_source,
     )
 
 
-async def clear_end_frame(*, project_name: str, script_file: str, shot_id: str) -> None:
-    """清除分镜尾帧：在同一剧本锁临界区内把字段置空并把快照文件移进项目回收站，与设置操作互斥。"""
-    project_path = await run_sync_transaction(_locate_shot, project_name, script_file, shot_id)
+async def clear_end_frame(
+    *,
+    project_name: str,
+    script_file: str,
+    shot_id: str,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
+) -> None:
+    """清除分镜尾帧：在同一剧本锁临界区内把字段置空并把快照文件与定位移进项目回收站，与设置操作互斥。"""
+    project_path = await run_sync_transaction(
+        lambda: _locate_shot(project_name, script_file, shot_id, projects=projects)
+    )
     target, _ = _snapshot_target(project_path, shot_id)
-    await run_sync_transaction(_clear_snapshot_and_field, project_name, script_file, shot_id, target)
+    had_remote = await run_sync_transaction(
+        lambda: _clear_snapshot_and_field(
+            project_name,
+            script_file,
+            shot_id,
+            target,
+            projects=projects,
+            change_source=change_source,
+        )
+    )
+    if had_remote:
+        try:
+            await reconcile_project_references(project_name, project_path)
+        except Exception:
+            logger.warning("尾帧移入回收站后重算正式对象引用失败 project=%s", project_name, exc_info=True)

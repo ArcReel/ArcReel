@@ -142,9 +142,12 @@ class TestMergeIntoAsset:
         drafts = pm.get_project_path(PROJECT) / "drafts"
         (drafts / "episode_1").mkdir(parents=True)
         atomic_write_json(
-            drafts / "episode_1" / NARRATION_SCRIPT_PLAN_QUARANTINE_FILENAME,
+            drafts / "episode_1" / "script_plan_segments.json",
             {"segments": [{"segment_id": "E1S01", "characters_in_segment": ["老王"]}]},
         )
+        legacy_invalid = drafts / "episode_1" / NARRATION_SCRIPT_PLAN_QUARANTINE_FILENAME
+        legacy_payload = {"segments": [{"segment_id": "E1S01", "characters_in_segment": ["老王"]}]}
+        atomic_write_json(legacy_invalid, legacy_payload)
         (drafts / "episode_2").mkdir(parents=True)
         atomic_write_json(
             drafts / "episode_2" / "script_plan_reference_units.json",
@@ -157,7 +160,7 @@ class TestMergeIntoAsset:
         assert preview.dry_run is True
         assert preview.aliases_added == ("老王", "王叔")
         assert preview.episodes == (
-            AssetMergeEpisodeImpact(episode=1, script=1, draft=1, prompt_text=1, speaker=1),
+            AssetMergeEpisodeImpact(episode=1, script=1, script_plan=1, prompt_text=1, speaker=1),
             AssetMergeEpisodeImpact(episode=2, prompt_text=3),
         )
         assert pm.load_project(PROJECT) == project_before
@@ -167,8 +170,9 @@ class TestMergeIntoAsset:
 
         assert executed.dry_run is False
         assert (executed.episodes, executed.aliases_added) == (preview.episodes, preview.aliases_added)
-        draft = load_json_or_none(drafts / "episode_1" / NARRATION_SCRIPT_PLAN_QUARANTINE_FILENAME)
-        assert draft == {"segments": [{"segment_id": "E1S01", "characters_in_segment": ["王建国"]}]}
+        plan = load_json_or_none(drafts / "episode_1" / "script_plan_segments.json")
+        assert plan == {"segments": [{"segment_id": "E1S01", "characters_in_segment": ["王建国"]}]}
+        assert load_json_or_none(legacy_invalid) == legacy_payload
 
 
 def _write_confirmed_plan(pm: ProjectManager, plan: dict[str, Any]) -> Path:
@@ -227,7 +231,7 @@ class TestMergeKeepsScriptPlanConfirmation:
         pm.merge_asset(PROJECT, "characters", "老王", "王建国")
 
         impact = next(item for item in preview.episodes if item.episode == 1)
-        assert impact.script_plan == 2  # 引用数组一处 + 并入目标一处
+        assert impact.script_plan == 2
         plan = load_json_or_none(path)
         assert plan is not None
         resolution = resolve_new_assets(pm.load_project(PROJECT), plan["new_assets"])
@@ -566,7 +570,6 @@ class TestMergeWithProducedArtifacts:
     def test_the_report_counts_exactly_the_artifacts_the_merge_outdates(self, produced: ProjectManager) -> None:
         preview = produced.merge_asset(PROJECT, "characters", "老王", "王建国", dry_run=True)
 
-        # E1S03 引用的衍生「战损」连图迁到王建国名下：分镜图依据只记图，不记名字，它保持现行。
         assert [(item.episode, item.storyboards, item.videos) for item in preview.episodes] == [(1, 1, 0), (2, 0, 2)]
 
         produced.merge_asset(PROJECT, "characters", "老王", "王建国")
@@ -582,7 +585,7 @@ class TestMergeWithProducedArtifacts:
             for unit_id in ("E2U1", "E2U2", "E2U3")
         }
         assert storyboards == {"E1S01": False, "E1S02": True, "E1S03": True}
-        assert videos == {"E2U1": False, "E2U2": True, "E2U3": False}  # E2U3 只换了说话人
+        assert videos == {"E2U1": False, "E2U2": True, "E2U3": False}
 
     @pytest.mark.parametrize("uploaded", [False, True])
     def test_a_selected_uploaded_video_is_not_counted_as_outdated(
@@ -687,7 +690,7 @@ class TestMergeWithProducedArtifacts:
         preview = produced.merge_asset(PROJECT, "characters", "老王", "王建国", dry_run=True)
         produced.merge_asset(PROJECT, "characters", "老王", "王建国")
 
-        assert (preview.episodes[0].episode, preview.episodes[0].storyboards) == (1, 1)  # 只有 E1S01
+        assert (preview.episodes[0].episode, preview.episodes[0].storyboards) == (1, 1)
         assert self._grid_currency(produced) == (True, True)
         record = load_json_or_none(produced.get_project_path(PROJECT) / "grids" / f"{self._GRID_ID}.json")
         assert record["reference_images"] == [
@@ -842,7 +845,7 @@ class TestMergeWithProducedArtifacts:
         moved = ArtifactCurrencyResolver(project_dir).compare(
             derivative_artifact_key("王建国", "战损"), artifact_path="characters/derivatives/王建国/战损.png"
         )
-        assert moved.status is ArtifactStatus.STALE  # 登记随图迁来，本体换了，图待重新生成
+        assert moved.status is ArtifactStatus.STALE
         adapter = ProjectArtifactManifestAdapter(project_dir)
         assert adapter.get_entry(derivative_artifact_key("老王", "便装")) is None
         assert adapter.get_entry(derivative_artifact_key("老王", "战损")) is None

@@ -9,8 +9,8 @@ import shutil
 import stat
 import tempfile
 import zipfile
-from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
-from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
+from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mapping
+from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
@@ -18,14 +18,13 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, NoReturn, Protocol
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from arcreel_market_core.validation_messages import MessageRef, ValidationMessage
 from lib.artifacts.artifact_activation import (
     ensure_imported_artifact_target_state,
     snapshot_preserved_artifact_manifest,
     stage_preserved_artifact_claims,
     take_migrated_artifact_claims,
+    verified_legacy_json_claims,
 )
 from lib.artifacts.artifact_manifest import (
     ArtifactKey,
@@ -37,6 +36,7 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.rendered_artifact import RENDERS_DIRNAME
+from lib.artifacts.sqlite_history import ResourceBatch, SQLiteHistory
 from lib.artifacts.version_manager import VersionManager, selected_manual_upload_snapshot
 from lib.asset_library.links import (
     UPLOADABLE_RESOURCE_TYPES,
@@ -48,32 +48,43 @@ from lib.asset_library.links import (
 from lib.catalog import query as catalog
 from lib.config import pre_upgrade_recommendations
 from lib.config.resolver import VideoGenerationType, project_video_backend_ids
+from lib.db.engine import AsyncSessionFactory
 from lib.episode.episode_ledger import parse_positive_episode_num
 from lib.infra.api_errors import BadGatewayError
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async
 from lib.infra.content_digest import digest_stream, sha256_file
 from lib.infra.json_io import load_json
 from lib.infra.path_safety import PathTraversalError, safe_join, try_safe_join
+from lib.infra.project_write_journal import is_history_database_name
 from lib.infra.validation_messages import ValidationResult, default_translate
 from lib.material.formal_objects import (
     ObjectContentStorage,
     RemoteSaveFailedError,
     iter_version_records,
+    stores_extension_remotely,
     stores_remotely,
 )
-from lib.material.storage import CONTENT_DIGEST, CONTENT_VERSION_ID, STORAGE, ObjectLocator, new_content_version_id
+from lib.material.project_media import commit_unversioned_media_file
+from lib.material.storage import (
+    CONTENT_DIGEST,
+    CONTENT_VERSION_ID,
+    STORAGE,
+    ObjectLocator,
+    new_content_version_id,
+    normalize_media_extension,
+    normalize_project_media_path,
+)
 from lib.material.work_files import (
     MaterialFetchFailedError,
     RemoteWorkFile,
     held_work_files,
     locked_remote_work_files,
-    remote_work_files,
 )
 from lib.project import deleted_projects
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, build_asset_entry, normalize_asset_name
 from lib.project.data_validator import DataValidator
 from lib.project.project_change_hints import emit_project_change_hint
-from lib.project.project_manager import ProjectManager
+from lib.project.project_manager import ProjectManager, project_names_lock
 from lib.project.project_migration_failure import ProjectMigrationError, migration_failure_details
 from lib.project.project_migration_report import (
     MigrationAdjustment,
@@ -81,6 +92,7 @@ from lib.project.project_migration_report import (
     extend_migration_report,
     visible_migration_report,
 )
+from lib.project.project_migrations.backups import is_migration_copy_name
 from lib.project.project_migrations.runner import migrate_project_dir
 from lib.project.project_migrations.v1_to_v2_normalize_providers import (
     migrate_project_dict as normalize_legacy_providers,
@@ -92,7 +104,13 @@ from lib.project.project_migrations.v19_to_v20_bare_provider_models import (
 from lib.project.project_migrations.v19_to_v20_bare_provider_models import (
     migrate_project_dict as freeze_bare_provider_models,
 )
-from lib.project.project_schema import project_schema_is_current
+from lib.project.project_schema import (
+    SQLITE_HISTORY_SCHEMA_VERSION,
+    parse_project_schema_version,
+    parse_supported_project_schema_version,
+    project_schema_is_current,
+    project_schema_uses_sqlite_history,
+)
 from lib.project.resource_paths import (
     CHARACTER_DERIVATIVE_RESOURCE_TYPE,
     END_FRAME_RESOURCE_TYPE,
@@ -108,7 +126,6 @@ from lib.script.script_skeleton import SKELETONS, resolve_declared_kind, resolve
 from lib.script.source_loader.migration import migrate_project_source_encoding
 from server.services.project.project_retirement import RetireProject
 
-#: 归档导入的正式提交：收目标项目名，产出这次导入保存图片用的对象存储（目标实例存本地时为 ``None``）。
 FormalCommit = Callable[[str], AbstractContextManager[ObjectContentStorage | None]]
 
 
@@ -127,7 +144,7 @@ class ProviderAssetLinkArchive(Protocol):
 @dataclass(frozen=True)
 class _LinkArchiveOnLoop:
     bridge: EventLoopBridge
-    session_factory: async_sessionmaker[AsyncSession]
+    session_factory: AsyncSessionFactory
 
     def export(self, project_name: str, content_digests: dict[str, str]) -> list[ArchivedLink]:
         return self.bridge.run(self._export(project_name, content_digests))
@@ -147,7 +164,7 @@ class _LinkArchiveOnLoop:
 
 
 def provider_asset_link_archive_on(
-    bridge: EventLoopBridge, session_factory: async_sessionmaker[AsyncSession]
+    bridge: EventLoopBridge, session_factory: AsyncSessionFactory
 ) -> ProviderAssetLinkArchive:
     """给工作线程里的导出与导入用的关联读写：投回 ``bridge`` 的事件循环执行，只能在工作线程里使用。"""
     return _LinkArchiveOnLoop(bridge, session_factory)
@@ -160,9 +177,7 @@ def _no_bare_provider_models(provider_id: str, media_type: str) -> str | None:
     return None
 
 
-def import_recommendations_on(
-    bridge: EventLoopBridge, session_factory: async_sessionmaker[AsyncSession]
-) -> ImportRecommendations:
+def import_recommendations_on(bridge: EventLoopBridge, session_factory: AsyncSessionFactory) -> ImportRecommendations:
     """导入这一刻的推荐模型（当前目录、当前版本、去掉停用的），补全归档里只写了内置供应商的模型字段。
 
     投回 ``bridge`` 的事件循环查停用状态，只能在工作线程里使用。
@@ -181,7 +196,6 @@ def import_recommendations_on(
 logger = logging.getLogger(__name__)
 
 ARCHIVE_MANIFEST_NAME = "arcreel-export.json"
-#: 归档信封里随带的供应商素材关联（``ArchivedLink.to_payload`` 的列表）；没有可带的关联时不写这个字段。
 ARCHIVED_LINKS_KEY = "provider_asset_links"
 ARCHIVE_FORMAT_VERSION = 2
 ARCHIVE_SCRIPT_SCHEMA_VERSION = 2
@@ -204,16 +218,12 @@ class CurrentExportVersionRetention(Enum):
     """每个资源保留选中的记录与快照：导入激活凭它独立核验 typed media 的依据，手动上传的视频也凭它认领。"""
 
     MANUAL_UPLOAD = "manual_upload"
-    """只保留选中记录是手动上传的资源：规划器凭这条记录与快照按上传本身判定时效。"""
+    """保留选中的手动上传记录及快照。分镜图与资产图的规划器凭这两项证据按上传字节判定时效。"""
 
 
-#: 仅当前版本导出对每一类资源版本历史的保留口径，覆盖 ``RESOURCE_TYPES`` 的全部类型。
-#: 资产图（``ASSET_SPECS`` 的各个桶）与角色衍生资产图由规划器按选中的手动上传记录判定
-#: 时效，因此保留上传证据。凡是时效判定读取选中手动上传记录的类型，都须归为
-#: ``MANUAL_UPLOAD`` 或 ``SELECTED``。
 CURRENT_EXPORT_VERSION_RETENTION: Mapping[str, CurrentExportVersionRetention] = MappingProxyType(
     {
-        "storyboards": CurrentExportVersionRetention.NONE,
+        "storyboards": CurrentExportVersionRetention.MANUAL_UPLOAD,
         END_FRAME_RESOURCE_TYPE: CurrentExportVersionRetention.NONE,
         "grids": CurrentExportVersionRetention.NONE,
         CHARACTER_DERIVATIVE_RESOURCE_TYPE: CurrentExportVersionRetention.MANUAL_UPLOAD,
@@ -311,8 +321,6 @@ class ArchiveDiagnostics:
         *,
         location: str | None = None,
     ) -> None:
-        # 判重按默认语言渲染文本比对：同 key 不同 params 是不同诊断，须各自保留；
-        # params 可能含列表 / 集合等不可哈希值，渲染结果是稳定且可哈希的等价指纹。
         key = (bucket, code, message.render(default_translate), location)
         if key in self._seen:
             return
@@ -429,7 +437,6 @@ def _registry_supported_durations(project: dict[str, Any]) -> list[int] | None:
 
 
 class ProjectArchiveService:
-    # 渲染产物（成片等）随时可从项目内容重新渲染，不进归档；它们的清单条目也一并剔除，导入后读 missing。
     _ARCHIVE_EXCLUDED_ROOTS = frozenset({RENDERS_DIRNAME})
     _ROOT_VISIBLE_ENTRIES = frozenset(DataValidator.ALLOWED_ROOT_ENTRIES - _ARCHIVE_EXCLUDED_ROOTS)
     _AGENT_RUNTIME_EXCLUDES = frozenset({".claude", "CLAUDE.md"})
@@ -459,7 +466,6 @@ class ProjectArchiveService:
         self._formal_commit = formal_commit
         self._provider_asset_links = provider_asset_links
         self._import_recommendations = import_recommendations
-        # 每次导入开始时取一次，修复与迁移用同一份
         self._bare_provider_models: BareProviderModels | None = None
         self.validator = DataValidator(projects_dir=str(project_manager.projects_dir))
 
@@ -485,31 +491,25 @@ class ProjectArchiveService:
         if not self.project_manager.project_exists(project_name):
             return Path(), []
         project_dir = self.project_manager.get_project_path(project_name)
-        versions = self._load_json_file(project_dir / "versions" / "versions.json") or {}
-        exported = self._exported_work_files(locked_remote_work_files(project_dir), versions, scope)
-        return project_dir, [work_file.path for work_file in exported]
+        return project_dir, [item.path for item in self._exported_work_files(project_dir, scope)]
 
-    def _exported_work_files(
-        self, work_files: list[RemoteWorkFile], versions: dict[str, Any], scope: str
-    ) -> list[RemoteWorkFile]:
-        """归档要带的远端内容版本工作文件：完整归档是全部，仅当前版本是正式文件加上保留的版本快照。"""
-        if scope == "full":
+    def _exported_work_files(self, project_dir: Path, scope: str) -> list[RemoteWorkFile]:
+        work_files = locked_remote_work_files(project_dir)
+        if scope == "full" or not work_files:
             return work_files
+        history = SQLiteHistory(project_dir)
+        keys = {(item.resource_type, item.resource_id) for item in work_files if item.source != "media_locator"}
+        versions = history.resources(keys) if history.is_enabled() else self._load_versions_payload(project_dir)
         _, retained = self._current_export_versions(versions)
-        return [work_file for work_file in work_files if work_file.formal or work_file.path in retained]
+        return [item for item in work_files if item.formal or item.path in retained]
 
     def _verify_remote_content(self, snapshot_dir: Path, scope: str) -> None:
-        """快照里须有归档要带的每个远端内容版本的真实内容；缺失或与摘要不符时不产出归档。
-
-        版本快照位置按记录的摘要校验；正式文件只要求在场，内容以盘上为准，与本地内容版本的导出一致。
-        """
-        versions = self._load_json_file(snapshot_dir / "versions" / "versions.json") or {}
-        project = self._load_json_file(snapshot_dir / self.project_manager.PROJECT_FILE) or {}
-        for work_file in self._exported_work_files(remote_work_files(versions, project), versions, scope):
+        """校验快照中远端版本与无版本远端图片的内容摘要，并确认正式文件在场。"""
+        for work_file in self._exported_work_files(snapshot_dir, scope):
             path = snapshot_dir / work_file.path
             if not path.is_file():
                 raise MaterialFetchFailedError("work_file_missing")
-            if not work_file.formal and sha256_file(path) != work_file.digest:
+            if (not work_file.formal or work_file.source == "media_locator") and sha256_file(path) != work_file.digest:
                 raise MaterialFetchFailedError("content_mismatch")
 
     @staticmethod
@@ -600,16 +600,19 @@ class ProjectArchiveService:
         """
         if self._provider_asset_links is None:
             return []
-        versions = self._load_json_file(snapshot_dir / "versions" / "versions.json") or {}
-        if scope == "current":
-            versions, _ = self._current_export_versions(versions)
-        content_digests = {
-            record[CONTENT_VERSION_ID]: record[CONTENT_DIGEST]
-            for resource_type, _resource_id, record in iter_version_records(versions)
-            if resource_type in UPLOADABLE_RESOURCE_TYPES
-            and isinstance(record.get(CONTENT_VERSION_ID), str)
-            and isinstance(record.get(CONTENT_DIGEST), str)
-        }
+        history = SQLiteHistory(snapshot_dir)
+        if history.is_enabled():
+            batches = history.iter_resources()
+        else:
+            batches = iter([self._load_versions_payload(snapshot_dir)])
+        content_digests = {}
+        for versions in batches:
+            if scope == "current":
+                versions, _ = self._current_export_versions(versions)
+            for resource_type, _resource_id, record in iter_version_records(versions):
+                identity, digest = record.get(CONTENT_VERSION_ID), record.get(CONTENT_DIGEST)
+                if resource_type in UPLOADABLE_RESOURCE_TYPES and isinstance(identity, str) and isinstance(digest, str):
+                    content_digests[identity] = digest
         return self._provider_asset_links.export(project_name, content_digests) if content_digests else []
 
     def _verified_archived_links(
@@ -622,7 +625,7 @@ class ProjectArchiveService:
         raw = (manifest or {}).get(ARCHIVED_LINKS_KEY)
         if self._provider_asset_links is None or not isinstance(raw, list) or not raw:
             return []
-        versions = self._load_json_file(project_dir / "versions" / "versions.json") or {}
+        versions = self._load_versions_payload(project_dir) or {}
         records: dict[str, tuple[str, str, dict[str, Any]]] = {}
         for resource_type, resource_id, record in iter_version_records(versions):
             content_version_id = record.get(CONTENT_VERSION_ID)
@@ -761,18 +764,21 @@ class ProjectArchiveService:
                         staging_dir,
                     )
 
-                    # 版本历史先于修复与迁移收口：后续步骤读取 versions.json 时只见到已校验的快照路径。
+                    try:
+                        preserved_manifest = (
+                            decode_artifact_manifest_payload(manifest["artifact_manifest"])
+                            if isinstance(manifest, dict) and "artifact_manifest" in manifest
+                            else None
+                        )
+                        verified_json = (
+                            verified_legacy_json_claims(staging_dir, preserved_manifest)
+                            if preserved_manifest is not None
+                            else frozenset()
+                        )
+                    except _ARTIFACT_ACTIVATION_ERRORS as exc:
+                        self._raise_artifact_activation_validation_error(ArchiveDiagnostics(), exc)
                     self._confine_version_history(staging_dir)
                     diagnostics = self._repair_project_tree(staging_dir)
-                    # 在校验前对 staging 副本跑完整迁移链（归一化 legacy provider 名 / 拆分 image_backend /
-                    # 生成模式重编码）：启动期 run_project_migrations 只覆盖启动时已存在的项目，启动后导入的
-                    # 旧归档需在此补跑，否则解析链不再读 legacy 字段会让该项目静默回退全局默认，且校验器按
-                    # 最新 schema 形态断言（如 generation_mode 必填二值），未迁移的旧归档会被误拒。放在安装
-                    # **前** → 迁移若抛错，staging 临时目录随 TemporaryDirectory 丢弃、不会留下半迁移的脏项目
-                    # 目录，无需回滚已落盘安装。
-                    # 编码迁移先于 schema 迁移：源文一律先归到 UTF-8，之后所有按 UTF-8 读源文的
-                    # 链路才有统一的输入。转换失败 = 文件本身不可解码（任何路径都读不出），浮成
-                    # 导入 warning 而非中止——局部损坏文件不应阻断整个项目导入。
                     encoding_summary = migrate_project_source_encoding(staging_dir)
                     for failed_name in encoding_summary.failed:
                         diagnostics.add(
@@ -780,33 +786,31 @@ class ProjectArchiveService:
                             "source_encoding_unconverted",
                             ValidationMessage("arch_source_encoding_unconverted", {"name": failed_name}),
                         )
-                    # Artifact Manifest 是 hidden sidecar，不进入归档成员。官方导出把完整
-                    # claim snapshot 放进 visible archive envelope；旧的手工归档没有该字段，
-                    # 仍走 self-proving reconstruction。迁移前先把信封里的 claim 落成暂存清单，
-                    # 迁移链像原地升级一样平移它们（如 v18→v19 改写分镜图与宫格的依据口径），
-                    # 激活时再按内容证据恢复。
                     try:
-                        preserved_manifest = (
-                            decode_artifact_manifest_payload(manifest["artifact_manifest"])
-                            if isinstance(manifest, dict) and "artifact_manifest" in manifest
-                            else None
-                        )
                         staged = preserved_manifest is not None and stage_preserved_artifact_claims(
                             staging_dir, preserved_manifest
                         )
                     except _ARTIFACT_ACTIVATION_ERRORS as exc:
                         self._raise_artifact_activation_validation_error(diagnostics, exc)
                     try:
+                        staged_version = parse_supported_project_schema_version(
+                            self._load_project_file(staging_dir / "project.json")
+                        )
+                        if project_schema_uses_sqlite_history(staged_version):
+                            source = staging_dir / "versions/versions.json"
+                            SQLiteHistory(staging_dir).create(SQLiteHistory.read_exchange(source))
+                            source.unlink()  # hard-delete: temp -- exchange payload in import staging
                         migrate_project_dir(staging_dir, bare_provider_models=self._bare_provider_models)
                     except Exception as exc:
                         self._raise_migration_validation_error(diagnostics, exc)
+                    self._repair_unit_mentions_tree(staging_dir, diagnostics)
                     if preserved_manifest is not None and staged:
                         try:
-                            preserved_manifest = take_migrated_artifact_claims(staging_dir, preserved_manifest)
+                            preserved_manifest = take_migrated_artifact_claims(
+                                staging_dir, preserved_manifest, verified_json=verified_json
+                            )
                         except _ARTIFACT_ACTIVATION_ERRORS as exc:
                             self._raise_artifact_activation_validation_error(diagnostics, exc)
-                    # 提及自愈跑在迁移之后：存量归档的正文是迁移折出来的，早跑读不到正文。
-                    self._repair_unit_mentions_tree(staging_dir, diagnostics)
                     diagnostics.extend_validation(self.validator.validate_project_tree(staging_dir))
                     if diagnostics.blocking:
                         raise ProjectArchiveValidationError(
@@ -815,7 +819,6 @@ class ProjectArchiveService:
                             warnings=diagnostics.warning_messages(),
                             diagnostics=diagnostics,
                         )
-                    # 有无信封的两条路径均在 staging 一次性提交。
                     try:
                         import_skipped = ensure_imported_artifact_target_state(
                             staging_dir,
@@ -824,9 +827,6 @@ class ProjectArchiveService:
                     except _ARTIFACT_ACTIVATION_ERRORS as exc:
                         self._raise_artifact_activation_validation_error(diagnostics, exc)
 
-                    # 修复期补的占位、导入激活没能登记的产物与迁移链的结果一起进报告，不分归档的
-                    # schema 版本：导入前请用户确认一次（ADR 0098）。占位从诊断移进报告，导入成功
-                    # 后的诊断不再重复列出。
                     extend_migration_report(
                         staging_dir,
                         adjusted=_take_placeholder_adjustments(diagnostics),
@@ -843,11 +843,9 @@ class ProjectArchiveService:
                                 extra={
                                     "confirmation_required": True,
                                     "migration_report": report.model_dump(mode="json"),
-                                    # 报告按集 ID 指称；确认窗据此显示集名。
                                     "episodes": self._ledger_titles(staging_dir),
                                 },
                             )
-                        # 用户已在导入前确认过报告，项目页不再提示同一份。
                         acknowledge_migration_report(staging_dir)
 
                     project = self._load_project_file(staging_dir / self.project_manager.PROJECT_FILE)
@@ -857,38 +855,39 @@ class ProjectArchiveService:
                         root_parts=root_parts,
                         uploaded_filename=uploaded_filename,
                     )
-                    target_name, conflict_resolution = self._resolve_conflict(
-                        target_name,
-                        project_title=str(project.get("title") or "").strip(),
-                        conflict_policy=conflict_policy,
-                    )
-
                     self._ensure_standard_subdirs(staging_dir)
-                    # 安装会把暂存目录移走：先按包内的真实内容核对随带的关联，安装后再写入。
-                    archived_links = self._verified_archived_links(staging_dir, manifest, target_name)
-
-                    commit = (
-                        self._formal_commit(target_name)
-                        if self._formal_commit is not None and self._has_importable_images(staging_dir)
-                        else nullcontext(None)
-                    )
-                    with commit as storage:
-                        if storage is not None:
-                            # 仅当前版本的包裁掉了生成图片的版本记录：先补登成内容版本，才能按目标存储保存。
-                            self._track_current_images(staging_dir)
-                            # 安装前保存：保存失败时什么也没安装，本次新建的对象由结算补偿删除。
-                            try:
-                                self._store_imported_images(staging_dir, storage)
-                            except RemoteSaveFailedError as exc:
-                                # 新导入没有「原来的版本」：按导入的结果说明，没有写入任何项目
-                                raise BadGatewayError("archive_import_remote_save_failed", **exc.params) from exc
-                            storage.track(self.project_manager.projects_dir / target_name)
-                        self._install_project_dir(
-                            staging_dir,
+                    with (
+                        self._prepare_project_dir(staging_dir, target_name) as prepared_dir,
+                        project_names_lock(self.project_manager.layout),
+                    ):
+                        target_name, conflict_resolution = self._resolve_conflict(
                             target_name,
-                            overwrite=(conflict_policy == "overwrite"),
+                            project_title=str(project.get("title") or "").strip(),
+                            conflict_policy=conflict_policy,
                         )
-                    # 覆盖导入时旧项目的关联已随收尾改挂墓碑名，新写入的只属于导入的项目。
+
+                        archived_links = self._verified_archived_links(prepared_dir, manifest, target_name)
+
+                        commit = (
+                            self._formal_commit(target_name)
+                            if self._formal_commit is not None and self._has_importable_images(prepared_dir)
+                            else nullcontext(None)
+                        )
+                        with commit as storage:
+                            if storage is not None:
+                                self._track_current_images(prepared_dir)
+                                try:
+                                    self._store_imported_images(prepared_dir, storage)
+                                except RemoteSaveFailedError as exc:
+                                    raise BadGatewayError("archive_import_remote_save_failed", **exc.params) from exc
+                                storage.track(self.project_manager.projects_dir / target_name)
+                            target_dir = self.project_manager.projects_dir / target_name
+                            if conflict_resolution == "overwritten" and target_dir.exists():
+                                self._replace_project_dir(prepared_dir, target_dir)
+                            else:
+                                if conflict_resolution == "overwritten":
+                                    conflict_resolution = "none"
+                                prepared_dir.rename(target_dir)
                     self._restore_archived_links(archived_links, diagnostics)
 
                     imported_project = self.project_manager.load_project(target_name)
@@ -929,11 +928,9 @@ class ProjectArchiveService:
                 self._write_json_file(snapshot_versions_path, snapshot_versions)
 
             diagnostics = self._repair_project_tree(snapshot_dir)
-            # 源项目已在当前 schema 上，正文就位，与导入路径共用同一遍提及自愈。
             self._repair_unit_mentions_tree(snapshot_dir, diagnostics)
             diagnostics.extend_validation(self.validator.validate_project_tree(snapshot_dir))
 
-            # 从源目录收集非标准顶层条目，记录到诊断中（即使已被过滤不导出）
             excluded_entries = self._collect_pass_through_entries(source_dir)
             for entry in excluded_entries:
                 diagnostics.add(
@@ -952,7 +949,6 @@ class ProjectArchiveService:
                     snapshot_preserved_artifact_manifest(
                         snapshot_dir,
                         source_manifest_entries,
-                        # 仅当前版本的包只带选中版本的快照（CURRENT_EXPORT_VERSION_RETENTION）
                         ships_unselected_versions=scope == "full",
                     )
                 )
@@ -960,8 +956,6 @@ class ProjectArchiveService:
                 project_name,
                 snapshot_project,
                 scope=scope,
-                # 归档内的诊断快照是随包分发的数据，按默认语言渲染——导入方与导出方的语言未必相同，
-                # 面向请求的渲染只发生在 router 边界。
                 diagnostics=diagnostics.to_export_payload(),
                 pass_through_entries=excluded_entries,
                 artifact_manifest=artifact_manifest,
@@ -1016,14 +1010,29 @@ class ProjectArchiveService:
         scope: str,
     ) -> None:
         is_current = scope == "current"
-        trimmed_versions: dict[str, Any] | None = None
-        retained_version_files: frozenset[str] = frozenset()
-        if is_current:
+        retained_version_files: set[str] | frozenset[str] = set()
+        store = SQLiteHistory(snapshot_dir)
+        if store.is_enabled():
+            retained: set[str] = set()
+
+            def transform(payload: dict) -> dict:
+                if is_current:
+                    payload, paths = self._current_export_versions(payload)
+                    retained.update(paths)
+                self._drop_remote_locators(payload)
+                return payload
+
+            store.export_json(store.path.with_name("versions.json"), transform)
+            retained_version_files = retained
+        elif is_current:
             versions_path = snapshot_dir / "versions" / "versions.json"
             payload = self._load_json_file(versions_path) if versions_path.is_file() else None
             trimmed_versions, retained_version_files = self._current_export_versions(
                 payload if isinstance(payload, dict) else {}
             )
+            if versions_path.is_file():
+                with versions_path.open("w", encoding="utf-8") as stream:
+                    json.dump(trimmed_versions, stream, ensure_ascii=False)
 
         for current_dir, dirnames, filenames in os.walk(snapshot_dir):
             current_path = Path(current_dir)
@@ -1050,6 +1059,7 @@ class ProjectArchiveService:
                 name
                 for name in sorted(filenames)
                 if not name.startswith(".")
+                and not (relative_dir.parts == ("versions",) and is_history_database_name(name))
                 and not (current_path / name).is_symlink()
                 and not (is_root and name in self._AGENT_RUNTIME_EXCLUDES)
             ]
@@ -1070,18 +1080,6 @@ class ProjectArchiveService:
             for filename in visible_files:
                 source_path = current_path / filename
                 archive_name = Path(project_name, relative_dir, filename).as_posix()
-
-                if is_current and relative_dir.parts == ("versions",) and filename == "versions.json":
-                    assert trimmed_versions is not None
-                    archive.writestr(
-                        archive_name,
-                        json.dumps(
-                            trimmed_versions,
-                            ensure_ascii=False,
-                            indent=2,
-                        ),
-                    )
-                    continue
 
                 archive.write(source_path, arcname=archive_name)
 
@@ -1130,17 +1128,14 @@ class ProjectArchiveService:
                     records = resource_info.get("versions", [])
                     if not isinstance(records, list):
                         continue
-                    if current_ver is not None:
-                        records = [
-                            record
-                            for record in records
-                            if isinstance(record, dict) and record.get("version") == current_ver
-                        ]
-                        resource_info["versions"] = records
-                    if (
-                        len(records) == 1
-                        and isinstance(records[0], dict)
-                        and VersionManager.is_managed_snapshot_path(resource_type, records[0].get("file"))
+                    records = [
+                        record
+                        for record in records
+                        if current_ver is not None and isinstance(record, dict) and record.get("version") == current_ver
+                    ]
+                    resource_info["versions"] = records
+                    if len(records) == 1 and VersionManager.is_managed_snapshot_path(
+                        resource_type, records[0].get("file")
                     ):
                         snapshots.add(records[0]["file"])
         return trimmed, frozenset(snapshots)
@@ -1165,14 +1160,26 @@ class ProjectArchiveService:
                 if target_dir.exists():
                     shutil.rmtree(target_dir)  # hard-delete: temp -- 导出用的目录快照
                 try:
+                    history = SQLiteHistory(source_dir)
+                    history_before = history.revision() if history.is_enabled() else None
                     manifest_before = self._source_manifest_entries(source_dir)
                     copied = self._copy_visible_tree(source_dir, target_dir)
+                    copied_history: bytes | None = None
+                    if history.is_enabled():
+                        target_history = SQLiteHistory(target_dir)
+                        history.backup_to(target_history)
+                        copied_history = target_history.revision()
                     source_after = self._visible_tree_signature(source_dir)
                     manifest_after = self._source_manifest_entries(source_dir)
+                    history_after = history.revision() if history.is_enabled() else None
                 except FileNotFoundError as exc:
                     last_missing = exc
                     continue
-            if manifest_before == manifest_after and source_after == copied:
+            if (
+                manifest_before == manifest_after
+                and source_after == copied
+                and history_before == history_after == copied_history
+            ):
                 return manifest_before
         if target_dir.exists():
             shutil.rmtree(target_dir)  # hard-delete: temp -- 导出用的目录快照
@@ -1193,6 +1200,11 @@ class ProjectArchiveService:
         project = self._load_json_file(source_dir / self.project_manager.PROJECT_FILE)
         if not isinstance(project, dict) or not project_schema_is_current(project):
             return None
+        if (
+            parse_project_schema_version(project) >= SQLITE_HISTORY_SCHEMA_VERSION
+            and not SQLiteHistory(source_dir).is_enabled()
+        ):
+            raise ArtifactManifestError("missing v21 version history: versions/history.sqlite3")
         return {
             key: entry
             for key, entry in ProjectArtifactManifestAdapter(source_dir).snapshot_entries().items()
@@ -1210,24 +1222,25 @@ class ProjectArchiveService:
         return tuple(signature)
 
     def _iter_visible_tree(self, root: Path) -> Iterator[tuple[Path, Path, tuple[str, ...]]]:
+        history = SQLiteHistory(root)
+        retired_exchange = history.path.with_name("versions.json") if history.is_enabled() else None
         for current_dir, dirnames, filenames in os.walk(root):
             current_path = Path(current_dir)
             is_root = current_path == root
-            dirnames[:] = [
-                name
-                for name in sorted(dirnames)
-                if not name.startswith(".")
-                and not (current_path / name).is_symlink()
-                and not (is_root and name in self._AGENT_RUNTIME_EXCLUDES)
-                and not (is_root and name not in self._ROOT_VISIBLE_ENTRIES)
-            ]
+
+            def _visible_entry(name: str, *, current_path: Path = current_path, is_root: bool = is_root) -> bool:
+                return (
+                    not name.startswith(".")
+                    and not (current_path / name).is_symlink()
+                    and not (is_root and name in self._AGENT_RUNTIME_EXCLUDES)
+                    and not (current_path == history.path.parent and is_history_database_name(name))
+                    and not is_migration_copy_name(name)
+                    and not (is_root and name not in self._ROOT_VISIBLE_ENTRIES)
+                )
+
+            dirnames[:] = [name for name in sorted(dirnames) if _visible_entry(name)]
             visible_files = tuple(
-                name
-                for name in sorted(filenames)
-                if not name.startswith(".")
-                and not (current_path / name).is_symlink()
-                and not (is_root and name in self._AGENT_RUNTIME_EXCLUDES)
-                and not (is_root and name not in self._ROOT_VISIBLE_ENTRIES)
+                name for name in sorted(filenames) if _visible_entry(name) and current_path / name != retired_exchange
             )
             yield current_path, current_path.relative_to(root), visible_files
 
@@ -1273,7 +1286,8 @@ class ProjectArchiveService:
             return diagnostics
 
         basename_index = self._build_basename_index(project_dir)
-        versions_payload = self._load_versions_payload(project_dir)
+        history = SQLiteHistory(project_dir)
+        versions_payload = history if history.is_enabled() else self._load_versions_payload(project_dir)
         project_changed = False
 
         style_image_rel = project.get("style_image") or "style_reference.png"
@@ -1313,8 +1327,6 @@ class ProjectArchiveService:
                     diagnostics=diagnostics,
                 ):
                     project_changed = True
-                # reference_audio 不像 reference_image 强制统一扩展名（不转码），扩展名从
-                # 现有字段值推导，与上传落盘约定（characters/refs_audio/{name}<ext>）一致
                 audio_raw = char_data.get("reference_audio")
                 audio_ext = Path(audio_raw).suffix if isinstance(audio_raw, str) and audio_raw.strip() else ""
                 if self._repair_path_to_canonical(
@@ -1367,6 +1379,53 @@ class ProjectArchiveService:
         project_scenes = {name for name, payload in (scenes or {}).items() if isinstance(payload, dict)}
         project_props = {name for name, payload in (props or {}).items() if isinstance(payload, dict)}
         products = project.get("products")
+        if isinstance(products, dict):
+            for product_name, product_data in products.items():
+                if not isinstance(product_data, dict):
+                    continue
+                if self._repair_path_to_canonical(
+                    project_dir,
+                    product_data,
+                    field_name="product_sheet",
+                    canonical_rel=f"products/{product_name}.png",
+                    location=f"products[{product_name}].product_sheet",
+                    diagnostics=diagnostics,
+                    resource_type="products",
+                    resource_id=product_name,
+                    versions_payload=versions_payload,
+                ):
+                    project_changed = True
+                ref_images = product_data.get("reference_images")
+                if isinstance(ref_images, list):
+                    for idx, raw_ref in enumerate(ref_images):
+                        if not isinstance(raw_ref, str) or not raw_ref.strip():
+                            continue
+                        normalized_ref = raw_ref.strip().replace("\\", "/")
+                        if "/" not in normalized_ref:
+                            candidate = f"products/refs/{normalized_ref}"
+                            resolved_candidate = try_safe_join(project_dir, candidate)
+                            if (
+                                resolved_candidate is not None
+                                and resolved_candidate.is_file()
+                                and not resolved_candidate.is_symlink()
+                            ):
+                                ref_images[idx] = candidate
+                                project_changed = True
+                                diagnostics.add(
+                                    "auto_fixed",
+                                    "canonical_path_normalized",
+                                    ValidationMessage(
+                                        "arch_canonical_path_normalized",
+                                        {
+                                            "location": f"products[{product_name}].reference_images[{idx}]",
+                                            "path": candidate,
+                                        },
+                                    ),
+                                    location=f"products[{product_name}].reference_images[{idx}]",
+                                )
+                        elif normalized_ref != raw_ref:
+                            ref_images[idx] = normalized_ref
+                            project_changed = True
         project_products = {name for name, payload in (products or {}).items() if isinstance(payload, dict)}
 
         episodes = project.get("episodes")
@@ -1407,10 +1466,6 @@ class ProjectArchiveService:
                 script_path = project_dir / script_path_rel
                 if not script_path.exists():
                     if parse_positive_episode_num(episode_meta.get("episode")) is not None:
-                        # 账本条目的 script_file 是前瞻性契约（剧本生成时回填真实值），
-                        # 拆分先于剧本存在是设计内状态，不阻断归档往返；ledger_status 不
-                        # 参与判定——v2→v3 迁移不再回填该字段，老项目升级后的条目可能永远
-                        # 没有 ledger_status，形状合法即视为正常账本条目
                         diagnostics.add(
                             "warnings",
                             "missing_script_file",
@@ -1476,7 +1531,7 @@ class ProjectArchiveService:
         project_scenes: set[str],
         project_props: set[str],
         project_products: set[str],
-        versions_payload: dict[str, Any],
+        versions_payload: SQLiteHistory | dict[str, Any],
         diagnostics: ArchiveDiagnostics,
         basename_index: dict[str, list[str]],
     ) -> tuple[bool, bool]:
@@ -1494,7 +1549,6 @@ class ProjectArchiveService:
                 location=f"{script_path_rel}:novel.source_file",
             )
 
-        # 剥离废弃的 episode 级聚合字段
         for deprecated_field in ("characters_in_episode", "clues_in_episode"):
             if deprecated_field in script_payload:
                 script_payload.pop(deprecated_field)
@@ -1506,22 +1560,14 @@ class ProjectArchiveService:
                     location=f"{script_path_rel}:{deprecated_field}",
                 )
 
-        # 剧本戳 → 项目声明的回退链保留；链尾 narration 终兜底删除——项目级 content_mode
-        # 必填且被校验，两处皆缺（或非字符串脏值）即数据损坏，直接 fail-loud，不静默落 drama。
-        # 不用 str(...) 归一：会把缺失的 None 变成字面量 "None" 字符串，既让 reference 分支拿到
-        # 假值绕过 fail-loud，又使非 reference 分支的报错语义失真。
         raw_content_mode = script_payload.get("content_mode") or project_payload.get("content_mode")
         if not isinstance(raw_content_mode, str):
             raise ValueError(f"未知或缺失 content_mode: {raw_content_mode!r}")
         content_mode = raw_content_mode
         generation_mode = project_payload.get("generation_mode")
 
-        # 修复分流按规范解析的骨架种类走：所有参考生视频都使用 video_units，storyboard
-        # 分镜图生视频按创作类型使用 segments/scenes/shots。
         kind = resolve_declared_kind(content_mode, generation_mode)
 
-        # video_units 骨架用 references 组织资产，结构与
-        # storyboard 骨架的 characters/scenes/props 不同，单独走专用修复分支。
         if kind == "video_units":
             units_changed = self._repair_video_units_payload(
                 project_dir,
@@ -1534,11 +1580,9 @@ class ProjectArchiveService:
             )
             return script_changed or units_changed, project_changed
 
-        # storyboard 骨架（segments/scenes/shots，含 ad 的 shots）逐条补全字段与资产回填。
         items_key = kind
         raw_items, id_field, _kind = resolve_kind_items(script_payload, kind=kind)
         chars_field = SKELETONS[kind].chars_field
-        # storyboard 骨架必有 chars_field；video_units 已在上分支返回。
         assert chars_field is not None
 
         if not isinstance(raw_items, list):
@@ -1657,7 +1701,6 @@ class ProjectArchiveService:
                 for key in missing_keys:
                     assets[key] = template[key]
                 changed = True
-                # 补全值非 None 的才报诊断，避免 no-op 补全产生噪音
                 non_null_keys = sorted(k for k in missing_keys if template[k] is not None)
                 if non_null_keys:
                     diagnostics.add(
@@ -1670,8 +1713,6 @@ class ProjectArchiveService:
                         location=f"{location_prefix}.generated_assets",
                     )
         else:
-            # None = 字段缺失，其余非 dict = 外部编辑损坏（list/str 等）；两者同样重置为模板结构，
-            # 只在诊断上区分，让导入方知道是补齐还是丢弃了脏数据。
             if assets is None:
                 code = "missing_generated_assets"
                 message = ValidationMessage("arch_missing_generated_assets", {"label": label, "index": index})
@@ -1709,7 +1750,6 @@ class ProjectArchiveService:
         project_payload.setdefault("characters", {})
         if not isinstance(project_payload.get("characters"), dict):
             return False
-        # 占位角色不带描述：描述是生成资产图的输入，由用户补写或直接上传资产图。
         project_payload["characters"][character_name] = {"description": ""}
         project_characters.add(character_name)
         diagnostics.add(
@@ -1756,7 +1796,7 @@ class ProjectArchiveService:
         script_payload: dict[str, Any],
         project_payload: dict[str, Any],
         content_mode: str,
-        versions_payload: dict[str, Any],
+        versions_payload: SQLiteHistory | dict[str, Any],
         diagnostics: ArchiveDiagnostics,
     ) -> bool:
         """修复 参考生视频剧本的 video_units，返回 script_changed。
@@ -1771,18 +1811,6 @@ class ProjectArchiveService:
         if not isinstance(raw_units, list):
             return False
 
-        # 存量归档可能仍是收编前的形状（时长挂在 shots 上、unit 缺 duration_seconds）：
-        # 下游的结构校验（DataValidator）要求 unit 级 duration_seconds 落在结构区间内，
-        # 修复须先跑这道迁移再校验——本方法在 validate_project_tree 之前执行、写回结果
-        # 由调用方按 script_changed 落盘，与其它字段修复共用同一次写盘。
-        # 档位表按归档自带 project.json 的自报身份查 registry 声明的全集（无 DB 访问——导入跑在
-        # to_thread 里，且此刻自定义供应商的凭证/能力可能尚未导入本机，无法求值视频请求事实）。
-        # 查不到（未声明型号、或自定义供应商不在 registry）时为 None，退回结构区间 clamp；档位
-        # 偏移由之后的预检 / 执行取档承担。
-        # provider 先在副本上归一化：本方法跑在 migrate_project_dir 之前，存量归档里可能还是
-        # legacy 别名（如 gemini/…），registry 查不到会让档位解析落空，而迁移幂等、归一化之后
-        # 再无机会取档。只写了供应商的旧值同样先按导入这一刻的推荐补上模型（v19→v20 的同一改写），否则查不到档位。
-        # 两步都是纯函数且幂等，不影响随后的正式迁移。
         normalized_project = freeze_bare_provider_models(
             normalize_legacy_providers(project_payload),
             self._bare_provider_models or installed_bare_provider_models() or _no_bare_provider_models,
@@ -1792,7 +1820,6 @@ class ProjectArchiveService:
         )
         changed = migrated
         for message in migration_warnings:
-            # 迁移消息本身不含剧本路径，出处经 location 携带（消息模板因此对各调用链复用）。
             diagnostics.add(
                 "warnings",
                 "reference_video_duration_migrated",
@@ -1821,7 +1848,6 @@ class ProjectArchiveService:
             if not (isinstance(assets, dict) and resource_id):
                 continue
 
-            # video_clip 有版本历史，可从 versions/ 回溯物化当前文件
             if self._repair_path_to_canonical(
                 project_dir,
                 assets,
@@ -1835,7 +1861,6 @@ class ProjectArchiveService:
             ):
                 changed = True
 
-            # 缩略图无版本历史：只在原引用读不到且 canonical 文件存在时改指 canonical
             if self._repair_path_to_canonical(
                 project_dir,
                 assets,
@@ -1934,8 +1959,6 @@ class ProjectArchiveService:
             return False
 
         project_changed = False
-        # 说话人先补：``extract_mentions`` 按设计剔除了发声记号内的 speaker 位（说话人不进参考图），
-        # 只出现在 ``{}`` 前的角色因此不在提及列表里，补占位必须另取一遍说话人。
         for speaker in dialogue_speakers(text):
             name = asset_name_comparison_key(speaker)
             if _resolve_existing_asset(name, project_characters) in project_characters:
@@ -1975,7 +1998,7 @@ class ProjectArchiveService:
         diagnostics: ArchiveDiagnostics,
         resource_type: str | None = None,
         resource_id: str | None = None,
-        versions_payload: dict[str, Any] | None = None,
+        versions_payload: SQLiteHistory | dict[str, Any] | None = None,
     ) -> bool:
         raw_value = payload.get(field_name)
         if not isinstance(raw_value, str) or not raw_value.strip():
@@ -1986,7 +2009,6 @@ class ProjectArchiveService:
         resolved_raw = self._resolve_existing_relative(project_dir, normalized_value)
 
         if canonical_path.exists():
-            # 有效的原引用优先，规范落点可能属于另一字段的不同内容。
             if resolved_raw and resolved_raw != canonical_rel:
                 return False
             if normalized_value != canonical_rel:
@@ -2051,11 +2073,13 @@ class ProjectArchiveService:
     def _resolve_version_file(
         self,
         project_dir: Path,
-        versions_payload: dict[str, Any],
+        versions_payload: SQLiteHistory | dict[str, Any],
         *,
         resource_type: str,
         resource_id: str,
     ) -> str | None:
+        if isinstance(versions_payload, SQLiteHistory):
+            versions_payload = versions_payload.resources([(resource_type, resource_id)])
         type_payload = versions_payload.get(resource_type, {})
         resource_info = type_payload.get(resource_id) if isinstance(type_payload, dict) else None
         if isinstance(resource_info, dict):
@@ -2144,7 +2168,9 @@ class ProjectArchiveService:
             if not item.is_file() or item.is_symlink():
                 continue
             relative = item.relative_to(project_dir)
-            if self._is_hidden_path(relative):
+            if self._is_hidden_path(relative) or (
+                relative.parts[:-1] == ("versions",) and is_history_database_name(item.name)
+            ):
                 continue
             index.setdefault(item.name, []).append(relative.as_posix())
         return index
@@ -2160,13 +2186,34 @@ class ProjectArchiveService:
         """
 
         versions_path = project_dir / "versions" / "versions.json"
-        if not versions_path.is_file():
-            return
+
+        def _raise_malformed_history(cause: BaseException | None = None) -> NoReturn:
+            raise ProjectArchiveValidationError(
+                ValidationMessage("arch_import_validation_failed"),
+                errors=[ValidationMessage("arch_version_history_malformed", {"location": "versions/versions.json"})],
+            ) from cause
+
         payload = self._load_json_file(versions_path)
         if not isinstance(payload, dict):
+            project = self._load_json_file(project_dir / "project.json")
+            raw_version = project.get("schema_version") if isinstance(project, dict) else None
+            if versions_path.exists() or (type(raw_version) is int and raw_version >= SQLITE_HISTORY_SCHEMA_VERSION):
+                _raise_malformed_history()
             return
 
         unknown = [key for key in payload if key not in VersionManager.RESOURCE_TYPES]
+        if unknown:
+            try:
+                staged_version = parse_supported_project_schema_version(
+                    self._load_project_file(project_dir / "project.json")
+                )
+            except ValueError as exc:
+                self._raise_migration_validation_error(ArchiveDiagnostics(), exc)
+            if project_schema_uses_sqlite_history(staged_version):
+                try:
+                    SQLiteHistory.read_exchange(versions_path)
+                except ValueError as exc:
+                    _raise_malformed_history(exc)
         for key in unknown:
             records = sum(len(history) for _, history in self._iter_version_histories(payload.pop(key)))
             logger.info("导入包的版本历史含未知资源类型桶 %r（%d 条版本记录），已剔除", key, records)
@@ -2187,16 +2234,17 @@ class ProjectArchiveService:
                     errors.append(ValidationMessage("arch_version_snapshot_path_unmanaged", {"location": location}))
         if errors:
             raise ProjectArchiveValidationError(ValidationMessage("arch_import_validation_failed"), errors=errors)
-        # 包里的远端定位一律去掉：导入的图片只凭包里的真实内容，按目标实例的全局设置重新保存。
         dropped_locators = self._drop_remote_locators(payload)
         if unknown or dropped_locators:
             self._write_json_file(versions_path, payload)
 
     def _importable_image_records(self, project_dir: Path) -> tuple[dict[str, Any], list[tuple[dict[str, Any], Path]]]:
         """暂存目录的版本历史，以及其中可保存到对象存储的图片版本记录与快照文件。"""
-        payload = self._load_json_file(project_dir / "versions" / "versions.json")
-        if not isinstance(payload, dict):
-            return {}, []
+        store = SQLiteHistory(project_dir)
+        if store.is_enabled():
+            payload = store.resources(key for key in store.resource_keys() if stores_remotely(key[0]))
+        else:
+            payload = self._load_versions_payload(project_dir)
         records = []
         for resource_type, _resource_id, record in iter_version_records(payload):
             if not stores_remotely(resource_type) or not isinstance(record.get("file"), str):
@@ -2207,16 +2255,103 @@ class ProjectArchiveService:
         return payload, records
 
     def _has_importable_images(self, project_dir: Path) -> bool:
-        return bool(self._importable_image_records(project_dir)[1] or self._untracked_current_images(project_dir))
+        return bool(
+            self._importable_image_records(project_dir)[1]
+            or self._untracked_current_images(project_dir)
+            or self._importable_unversioned_images(project_dir)
+        )
+
+    def _importable_unversioned_images(self, project_dir: Path) -> list[tuple[str, Path]]:
+        """暂存目录里 4 类在用无版本图片：风格参考图、角色原图、商品原图列表与分镜尾帧。"""
+        project = self._load_json_file(project_dir / self.project_manager.PROJECT_FILE)
+        if not isinstance(project, dict):
+            return []
+
+        store = SQLiteHistory(project_dir)
+        versioned_keys = store.resource_keys() if store.is_enabled() else set()
+        seen: set[str] = set()
+        result: list[tuple[str, Path]] = []
+
+        def _collect(raw_value: object, *, default_dir: str | None = None) -> None:
+            if not isinstance(raw_value, str) or not raw_value.strip():
+                return
+            resolved_rel = self._resolve_existing_relative(project_dir, raw_value, default_dir=default_dir)
+            if resolved_rel is None:
+                return
+            try:
+                normalized_rel = normalize_project_media_path(resolved_rel)
+            except ValueError:
+                return
+            if normalized_rel in seen:
+                return
+            path = try_safe_join(project_dir, normalized_rel)
+            if path is None or not path.is_file() or path.is_symlink():
+                return
+            if not stores_extension_remotely(path.suffix):
+                return
+            resource = resource_of_path(normalized_rel)
+            if resource is not None and (resource[0] != END_FRAME_RESOURCE_TYPE or resource in versioned_keys):
+                return
+            seen.add(normalized_rel)
+            result.append((normalized_rel, path))
+
+        _collect(project.get("style_image"))
+
+        characters = project.get("characters")
+        if isinstance(characters, dict):
+            for _char_name, char_data in sorted(characters.items()):
+                if isinstance(char_data, dict):
+                    _collect(char_data.get("reference_image"), default_dir="characters/refs")
+
+        products = project.get("products")
+        if isinstance(products, dict):
+            for _prod_name, prod_data in sorted(products.items()):
+                if not isinstance(prod_data, dict):
+                    continue
+                ref_images = prod_data.get("reference_images")
+                if isinstance(ref_images, list):
+                    for ref_img in ref_images:
+                        _collect(ref_img, default_dir="products/refs")
+
+        episodes = project.get("episodes")
+        if isinstance(episodes, list):
+            for episode_meta in episodes:
+                if not isinstance(episode_meta, dict):
+                    continue
+                script_file = episode_meta.get("script_file")
+                if not isinstance(script_file, str) or not script_file.strip():
+                    continue
+                script_path = try_safe_join(project_dir, script_file)
+                if script_path is None or not script_path.is_file():
+                    continue
+                script_payload = self._load_json_file(script_path)
+                if not isinstance(script_payload, dict):
+                    continue
+                raw_content_mode = script_payload.get("content_mode") or project.get("content_mode")
+                if not isinstance(raw_content_mode, str):
+                    continue
+                try:
+                    kind = resolve_declared_kind(raw_content_mode, project.get("generation_mode"))
+                except ValueError:
+                    continue
+                if kind == "video_units":
+                    continue
+                raw_items, _id_field, _kind = resolve_kind_items(script_payload, kind=kind)
+                if not isinstance(raw_items, list):
+                    continue
+                for item in raw_items:
+                    if isinstance(item, dict):
+                        _collect(item.get("end_frame_image"), default_dir="end_frames")
+
+        return result
 
     def _untracked_current_images(self, project_dir: Path) -> list[tuple[str, str, Path]]:
         """暂存目录里没有版本记录的当前正式图片：``(资源类型, 资源 ID, 文件)``。
 
-        仅当前版本的包按 ``CURRENT_EXPORT_VERSION_RETENTION`` 裁掉生成图片的版本记录，只带当前正式文件。
+        生成图片的当前正式文件可随仅当前版本的包导入，版本记录按 ``CURRENT_EXPORT_VERSION_RETENTION`` 裁剪。
         资产图以 project.json 的资产图字段为准，其余图片取规范路径。尾帧不经存储选择，不在其列。
         """
-        payload = self._load_json_file(project_dir / "versions" / "versions.json")
-        payload = payload if isinstance(payload, dict) else {}
+        payload = self._load_versions_payload(project_dir)
         project = self._load_json_file(project_dir / self.project_manager.PROJECT_FILE)
         project = project if isinstance(project, dict) else {}
 
@@ -2260,10 +2395,10 @@ class ProjectArchiveService:
             versions.ensure_current_tracked(resource_type, resource_id, path, prompt="")
 
     def _store_imported_images(self, project_dir: Path, storage: ObjectContentStorage) -> None:
-        """把暂存目录里的图片版本保存为目标实例的正式对象，并在版本记录上写下定位。
+        """把暂存目录里的版本化与无版本图片保存为目标实例的正式对象，并写入对应定位表。
 
         早于内容版本身份的记录先补写身份与摘要（同 ``VersionManager.ensure_content_version``）。快照内容与记录的
-        摘要不符时这条版本照旧本地保存，与导入到本地的结果一致。同字节的版本共用一个对象，只保存一次。
+        摘要不符时这条版本照旧本地保存，与导入到本地的结果一致。同字节同规范扩展名的图片共用一个对象，只保存一次。
         """
         payload, records = self._importable_image_records(project_dir)
         stored: dict[tuple[str, str], ObjectLocator] = {}
@@ -2275,12 +2410,31 @@ class ProjectArchiveService:
                 record[CONTENT_DIGEST] = digest
             if record[CONTENT_DIGEST] != digest:
                 continue
-            key = (digest, snapshot.suffix.lower())
+            normalized_ext = normalize_media_extension(snapshot.suffix)
+            key = (digest, normalized_ext)
             if key not in stored:
-                stored[key] = storage.store(snapshot, digest)
+                stored[key] = storage.store(snapshot, digest, extension=normalized_ext)
             record[STORAGE] = stored[key].to_record()
         if records:
-            self._write_json_file(project_dir / "versions" / "versions.json", payload)
+            if isinstance(payload, ResourceBatch):
+                SQLiteHistory(project_dir).save(payload)
+            else:
+                self._write_json_file(project_dir / "versions" / "versions.json", payload)
+
+        for rel_path, source_path in self._importable_unversioned_images(project_dir):
+            digest = sha256_file(source_path)
+            normalized_ext = normalize_media_extension(source_path.suffix)
+            key = (digest, normalized_ext)
+            if key not in stored:
+                stored[key] = storage.store(source_path, digest, extension=normalized_ext)
+            commit_unversioned_media_file(
+                project_dir,
+                rel_path,
+                source_path,
+                extension=normalized_ext,
+                retain_stored=stored[key],
+                retain_digest=digest,
+            )
 
     @staticmethod
     def _iter_version_histories(bucket: object) -> Iterator[tuple[str, list[Any]]]:
@@ -2297,6 +2451,9 @@ class ProjectArchiveService:
                 yield str(resource_id), history
 
     def _load_versions_payload(self, project_dir: Path) -> dict[str, Any]:
+        history = SQLiteHistory(project_dir)
+        if history.is_enabled():
+            return history.snapshot()
         versions_path = project_dir / "versions" / "versions.json"
         payload = self._load_json_file(versions_path)
         if payload is None:
@@ -2531,7 +2688,9 @@ class ProjectArchiveService:
                 continue
             if relative_parts == (ARCHIVE_MANIFEST_NAME,):
                 continue
-            if self._is_hidden_member(relative_parts):
+            if (
+                relative_parts[:-1] == ("versions",) and is_history_database_name(relative_parts[-1])
+            ) or self._is_hidden_member(relative_parts):
                 continue
 
             try:
@@ -2618,24 +2777,13 @@ class ProjectArchiveService:
         for subdir in self.project_manager.SUBDIRS:
             (project_dir / subdir).mkdir(parents=True, exist_ok=True)
 
-    def _install_project_dir(
-        self,
-        staging_dir: Path,
-        project_name: str,
-        *,
-        overwrite: bool,
-    ) -> None:
-        target_dir = self.project_manager.projects_dir / project_name
-        prepared_dir = target_dir.with_name(f".import-staging-{target_dir.name}-{secrets.token_hex(4)}")
-
+    @contextmanager
+    def _prepare_project_dir(self, staging_dir: Path, project_name: str) -> Generator[Path]:
+        prepared_dir = self.project_manager.projects_dir / f".import-staging-{project_name}-{secrets.token_hex(4)}"
         try:
             shutil.move(str(staging_dir), str(prepared_dir))
-            # profile sync 是安装的一部分，在项目目录旁做完：它失败时现有项目与其记录都还没动过。
             self.project_manager.sync_agent_profile(prepared_dir)
-            if overwrite and target_dir.exists():
-                self._replace_project_dir(prepared_dir, target_dir)
-            else:
-                prepared_dir.rename(target_dir)
+            yield prepared_dir
         finally:
             if prepared_dir.exists():
                 shutil.rmtree(prepared_dir, ignore_errors=True)  # hard-delete: temp -- 导入暂存目录

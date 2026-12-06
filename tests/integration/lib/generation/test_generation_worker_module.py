@@ -16,7 +16,7 @@ from lib.generation.generation_worker import (
 from lib.project.task_project_claim import revoke_task_project_claims
 from lib.script.script_editor import ScriptEditError
 from tests.factories import activate_reference_project
-from tests.fakes import bind_safe_session_factory, bind_session_factory
+from tests.fakes import bind_session_factory
 from tests.integration.lib.generation.worker_support import (
     FakeWorkerQueue,
     capacity_table,
@@ -55,10 +55,10 @@ async def patch_empty_db(db_factory, monkeypatch):
     它们读真实 dev 库，本机一旦配了其它 ready 供应商，回退断言就被污染。
     """
     bind_session_factory(monkeypatch, db_factory)
-    monkeypatch.setattr("lib.generation.generation_worker.async_session_factory", db_factory)
     return db_factory
 
 
+@pytest.mark.usefixtures("worker_db")
 class TestExtractProvider:
     """_extract_provider 是解析链的薄投影：按 task_type 派发，取 .provider_id。"""
 
@@ -164,7 +164,7 @@ class TestExtractProvider:
         )
         for target in (
             "lib.generation.generation_worker.get_project_manager",
-            "lib.config.resolver.get_project_manager",
+            "lib.project.project_manager.get_project_manager",
         ):
             monkeypatch.setattr(target, pm_cls)
         task = {
@@ -199,7 +199,7 @@ class TestExtractProvider:
         )
         for target in (
             "lib.generation.generation_worker.get_project_manager",
-            "lib.config.resolver.get_project_manager",
+            "lib.project.project_manager.get_project_manager",
         ):
             monkeypatch.setattr(target, pm_cls)
         task = {
@@ -225,7 +225,7 @@ class TestExtractProvider:
         pm_cls = type("PM", (), {"load_project": lambda self, name: project, "load_script": _load_script})
         for target in (
             "lib.generation.generation_worker.get_project_manager",
-            "lib.config.resolver.get_project_manager",
+            "lib.project.project_manager.get_project_manager",
         ):
             monkeypatch.setattr(target, pm_cls)
         task = {
@@ -248,39 +248,44 @@ class TestExtractProvider:
 
         for target in (
             "lib.generation.generation_worker.get_project_manager",
-            "lib.config.resolver.get_project_manager",
+            "lib.project.project_manager.get_project_manager",
         ):
             monkeypatch.setattr(target, _raising_pm)
         task = {"payload": {}, "project_name": "deleted-proj", "task_type": "video"}
         assert await _extract_provider(task) == DEFAULT_PROVIDER
 
 
+@pytest.mark.usefixtures("worker_db")
 class TestExtractProviderAlignsWithExecution:
     """M5 投影对齐：worker 取到的 provider_id 与执行层解析在同一 project/payload 下一致。"""
 
     async def test_image_alignment(self, monkeypatch):
         from lib.config.resolver import ConfigResolver
         from lib.db import async_session_factory
+        from lib.video_runtime.image_resolution import ImageRuntime
 
         project = {"image_provider_t2i": "openai/gen-1", "image_provider_i2i": "openai/edit-1"}
         use_worker_project(monkeypatch, project)
         task = {"payload": {}, "project_name": "demo", "task_type": "storyboard"}
 
         worker_provider = await _extract_provider(task)
-        resolved = await ConfigResolver(async_session_factory).resolve_image_backend(project, {}, generation_type="t2i")
+        resolved, _ = await ImageRuntime(ConfigResolver(async_session_factory)).read_identity(
+            project, "t2i", payload={}
+        )
         assert worker_provider == resolved.provider_id == "openai"
 
     async def test_video_alignment(self, monkeypatch):
         from lib.config.resolver import ConfigResolver
         from lib.db import async_session_factory
+        from lib.video_runtime.resolution import VideoRuntime
 
         project = {"video_backend": "ark/doubao-seedance-2-0-260128"}
         use_worker_project(monkeypatch, project)
         task = {"payload": {}, "project_name": "demo", "task_type": "video"}
 
         worker_provider = await _extract_provider(task)
-        resolved = await ConfigResolver(async_session_factory).resolve_video_backend(project, {}, generation_type="i2v")
-        assert worker_provider == resolved.provider_id == "ark"
+        read = await VideoRuntime(ConfigResolver(async_session_factory)).read_bucket(project, "i2v", payload={})
+        assert worker_provider == read.snapshot.provider_id == "ark"
 
 
 class TestExecuteTaskPollTimeout:
@@ -293,7 +298,7 @@ class TestExecuteTaskPollTimeout:
             async with db_factory() as session:
                 yield session
 
-        bind_safe_session_factory(monkeypatch, _safe_session_factory)
+        bind_session_factory(monkeypatch, _safe_session_factory)
         return db_factory
 
     @staticmethod
@@ -342,6 +347,7 @@ class TestExecuteTaskPollTimeout:
         assert "video_poll_timeout_seconds" not in captured
 
 
+@pytest.mark.usefixtures("worker_db")
 class TestGenerationWorker:
     @pytest.mark.asyncio
     async def test_process_task_success_and_failure(self, monkeypatch):
@@ -424,21 +430,34 @@ class TestGenerationWorker:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("failed_rows", [1, 0])
+    @pytest.mark.parametrize("requeue_write_failed", [False, True])
     async def test_process_reference_task_closes_terminal_state_when_provider_requeue_fails(
-        self, monkeypatch, worker_db, failed_rows: int
+        self, monkeypatch, worker_db, failed_rows: int, requeue_write_failed: bool
     ):
         from lib.generation.generation_queue import DispatchProviderChanged
 
-        queue = FakeWorkerQueue(failed_rows=failed_rows)
+        class Queue(FakeWorkerQueue):
+            @property
+            def session_factory(self):
+                if requeue_write_failed:
+                    raise OSError("queue write unavailable")
+                return super().session_factory
+
+        async def no_wait(_delay):
+            pass
+
+        queue = Queue(failed_rows=failed_rows)
         worker = GenerationWorker(
-            queue=queue, executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
+            queue=queue,
+            executor=stub_executors.execute,
+            resume_executor=stub_executors.execute_resume,
+            write_backoff=no_wait,
         )
 
         async def _changed(_task, *, claimed_provider_id):
             raise DispatchProviderChanged(claimed_provider_id=claimed_provider_id, actual_provider_id="minimax")
 
         monkeypatch.setattr(stub_executors, "generation", _changed)
-        # 库里没有这行 running 记录，回队的 guarded UPDATE 命中 0 行——回队失败正是本用例的前提
 
         await worker._process_task(
             {"task_id": "ref-provider-changed", "task_type": "reference_video"},
@@ -452,7 +471,6 @@ class TestGenerationWorker:
                 '[dispatch_provider_requeue_failed] {"actual_provider_id": "minimax", "claimed_provider_id": "ark"}',
             )
         ]
-        # 终态写入命中 0 行时任务保持原状，不被改判为打断
         assert queue.interrupted == []
 
     @pytest.mark.asyncio
@@ -474,7 +492,7 @@ class TestGenerationWorker:
         async def _session_factory():
             yield _Session()
 
-        bind_safe_session_factory(monkeypatch, _session_factory)
+        bind_session_factory(monkeypatch, _session_factory)
 
         assert (
             await GenerationWorker(
@@ -488,14 +506,15 @@ class TestGenerationWorker:
         def _session_factory() -> contextlib.AbstractAsyncContextManager[object]:
             raise RuntimeError("database unavailable")
 
-        bind_safe_session_factory(monkeypatch, _session_factory)
+        bind_session_factory(monkeypatch, _session_factory)
 
-        assert (
+        with pytest.raises(RuntimeError, match="database unavailable"):
             await GenerationWorker(
-                queue=FakeWorkerQueue(), executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
+                queue=FakeWorkerQueue(),
+                executor=stub_executors.execute,
+                resume_executor=stub_executors.execute_resume,
+                write_backoff=lambda _: asyncio.sleep(0),
             )._requeue_single_task("running")
-            is False
-        )
 
     @pytest.mark.asyncio
     async def test_process_task_script_edit_error_encodes_key_and_params(self, monkeypatch):
@@ -528,18 +547,32 @@ class TestGenerationWorker:
             '[script_edit_items_not_list] {"kind": "segments", "type_name": "dict"}',
         )
 
-    async def test_task_whose_project_was_deleted_after_its_last_write_does_not_succeed(self, monkeypatch):
-        """执行器已写完、返回之前项目才被删除：产物随项目目录一起删掉了，任务不能报成功。"""
-        queue = FakeWorkerQueue()
-        worker = GenerationWorker(
-            queue=queue, executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
-        )
+    @pytest.mark.parametrize("during_backoff", [False, True])
+    async def test_task_whose_project_was_deleted_after_its_last_write_does_not_succeed(self, during_backoff):
+        """执行器产出后删除项目，任务不能在首次写库或重试时再报成功。"""
 
-        async def _project_deleted_before_return(task, **_kwargs):
-            revoke_task_project_claims([task["task_id"]])
+        class Queue(FakeWorkerQueue):
+            async def mark_task_succeeded(self, task_id, result, **kwargs):
+                if during_backoff and not revoked:
+                    raise OSError("database busy")
+                return await super().mark_task_succeeded(task_id, result, **kwargs)
+
+        revoked = False
+
+        async def backoff(_delay):
+            nonlocal revoked
+            revoke_task_project_claims(["t_deleted"])
+            revoked = True
+
+        async def execute(task, **_kwargs):
+            if not during_backoff:
+                revoke_task_project_claims([task["task_id"]])
             return {"ok": True}
 
-        monkeypatch.setattr(stub_executors, "generation", _project_deleted_before_return)
+        queue = Queue()
+        worker = GenerationWorker(
+            queue=queue, executor=execute, resume_executor=stub_executors.execute_resume, write_backoff=backoff
+        )
         await worker._process_task({"task_id": "t_deleted", "project_name": "demo"}, claimed_provider_id="test")
         assert queue.succeeded == []
         assert queue.failed == [("t_deleted", "[project_deleted_during_task]")]
@@ -616,7 +649,6 @@ class TestGenerationWorker:
     @pytest.mark.parametrize("outcome", ["succeeded", "failed"])
     async def test_process_task_zero_row_terminal_write_leaves_task_untouched(self, worker_db, outcome: str):
         """终态写入命中 0 行（任务已不在 running）：该写入不生效，任务不被改判为 cancelled。"""
-        # 行处于 queued：终态写入的守卫只放行 running，而打断兜底会把 queued 翻成 cancelled
         await seed_running_task(worker_db, "t0rows", status="queued", started_at=None)
 
         async def _execute(_task, *, claimed_provider_id):
@@ -637,13 +669,25 @@ class TestGenerationWorker:
     @pytest.mark.asyncio
     async def test_stop_waits_for_running_task_to_finish_as_succeeded(self, concurrent_session_factory, monkeypatch):
         """服务关停不取消在跑任务：stop 等它跑完，任务落 succeeded；关停期间一直是 running。"""
-        bind_safe_session_factory(monkeypatch, concurrent_session_factory)
+        bind_session_factory(monkeypatch, concurrent_session_factory)
         worker_db = concurrent_session_factory
-        await seed_running_task(worker_db, "shutdown-run", task_type="storyboard", media_type="image")
+        await seed_running_task(
+            worker_db, "shutdown-run", task_type="storyboard", media_type="image", status="queued", provider_id="ark"
+        )
         started = asyncio.Event()
+        draining = asyncio.Event()
         release = asyncio.Event()
 
         async def _execute(_task, *, claimed_provider_id):
+            execution = asyncio.current_task()
+            assert execution is not None
+            add_done_callback = execution.add_done_callback
+
+            def observe_drain(callback, **kwargs):
+                add_done_callback(callback, **kwargs)
+                draining.set()
+
+            monkeypatch.setattr(execution, "add_done_callback", observe_drain)
             started.set()
             await release.wait()
             return {"ok": True}
@@ -656,43 +700,18 @@ class TestGenerationWorker:
         )
         worker.heartbeat_interval = 0.01
         worker.poll_interval = 0.01
-        running = asyncio.create_task(
-            worker._process_task({"task_id": "shutdown-run", "media_type": "image"}, claimed_provider_id="test"),
-            name="generation-image-shutdown-run",
-        )
-        worker._slots.register("test", "image", "shutdown-run", running)
-
-        # 探针占用：关停对全部在跑执行体挂完成回调时置位，标志 stop 已进入「等在跑任务」
-        awaiting_inflight = asyncio.Event()
-
-        class _InflightProbe(asyncio.Future):
-            def add_done_callback(self, fn, *, context=None):
-                awaiting_inflight.set()
-                super().add_done_callback(fn, context=context)
-
-        probe = _InflightProbe()
-        worker._slots.register("probe", "video", "stop-probe", probe)
-
         await worker.start()
-        await started.wait()
-        assert await task_status(worker_db, "shutdown-run") == "running"
-
+        await asyncio.wait_for(started.wait(), timeout=3)
+        worker.stop_admission()
         stopping = asyncio.create_task(worker.stop())
-        probe_hit = asyncio.create_task(awaiting_inflight.wait())
-        await asyncio.wait({stopping, probe_hit}, return_when=asyncio.FIRST_COMPLETED)
-
-        assert probe_hit.done(), "stop 必须等在跑任务跑完"
-        assert not stopping.done(), "stop 必须等在跑任务跑完"
-        assert not running.done(), "stop 不得打断在跑任务"
-
-        probe.set_result(None)
-        release.set()
-        await asyncio.wait_for(running, timeout=2.0)
-        await asyncio.wait_for(stopping, timeout=2.0)
-
-        assert not running.cancelled()
+        try:
+            await asyncio.wait_for(draining.wait(), timeout=3)
+            assert await task_status(worker_db, "shutdown-run") == "running"
+            assert not stopping.done()
+        finally:
+            release.set()
+            await asyncio.wait_for(stopping, timeout=3)
         assert await task_status(worker_db, "shutdown-run") == "succeeded"
-        assert worker._main_task is None
 
     @pytest.mark.asyncio
     async def test_drain_finished_tasks_absorbs_cancelled_error(self):
@@ -707,14 +726,13 @@ class TestGenerationWorker:
 
         t = asyncio.create_task(_long())
         t.cancel()
-        await asyncio.gather(t, return_exceptions=True)  # 驱动到 done(cancelled)，吞掉取消结果
+        await asyncio.gather(t, return_exceptions=True)
         assert t.cancelled()
         worker._slots.register("test", "video", "tid", t)
 
         # 同步判定 .cancelled()：不 await，不抛 CancelledError，task 已被 drain 移除。
         await worker._drain_finished_tasks()
         assert worker._slots.occupied("test", "video") == 0
-        # 子任务来不及自落终态时，drain 端兜底落终态。
         assert queue.interrupted == ["tid"]
 
     @pytest.mark.asyncio
@@ -737,7 +755,7 @@ class TestGenerationWorker:
         worker._slots.register("test", "image", "ok", ok_t)
         worker._slots.register("test", "video", "boom", boom_t)
 
-        await worker._drain_finished_tasks()  # 不抛
+        await worker._drain_finished_tasks()
         assert worker._slots.occupied("test", "image") == 0
         assert worker._slots.occupied("test", "video") == 0
         assert queue.interrupted == []
@@ -760,11 +778,10 @@ class TestGenerationWorker:
 
         t = asyncio.create_task(_long())
         t.cancel()
-        await asyncio.gather(t, return_exceptions=True)  # 驱动到 done(cancelled)，吞掉取消结果
+        await asyncio.gather(t, return_exceptions=True)
         assert t.cancelled()
         worker._slots.register("test", "video", "tid", t)
 
-        # 兜底抛错被 except 吞掉，drain 不抛、task 仍被移除
         await worker._drain_finished_tasks()
         assert worker._slots.occupied("test", "video") == 0
 
@@ -790,14 +807,12 @@ class TestGenerationWorker:
             name="generation-video-tid",
         )
         worker._slots.register("test", "video", "tid", t)
-        t.cancel()  # 协程还没被调度过，打断落在 try 之前
+        t.cancel()
 
         await worker.start()
         await asyncio.wait_for(queue.claim_after_interruption.wait(), timeout=2.0)
 
-        # _process_task 没机会落终态（打断在 try 之前）→ drain 端兜底
         assert queue.interrupted == ["tid"]
-        # 主循环仍存活
         assert worker._main_task is not None
         assert not worker._main_task.done()
 
@@ -817,7 +832,7 @@ class TestGenerationWorker:
 
         async def _block(_task, **_kwargs):
             started.set()
-            await asyncio.sleep(10)  # 模拟长时间运行的生成任务
+            await asyncio.sleep(10)
 
         monkeypatch.setattr(stub_executors, "generation", _block)
 
@@ -828,14 +843,12 @@ class TestGenerationWorker:
         worker._slots.register("test", "video", "tid", t)
 
         await worker.start()
-        await started.wait()  # 确保 _process_task 已进入 execute（_extract_provider 已完成）
+        await started.wait()
 
         t.cancel()
         await asyncio.wait_for(queue.claim_after_interruption.wait(), timeout=2.0)
 
-        # _process_task 自落终态后 drain 端再兜底一次，守卫保证第二次无副作用
         assert set(queue.interrupted) == {"tid"}
-        # 主循环吸收 CancelledError 后仍存活
         assert worker._main_task is not None
         assert not worker._main_task.done()
 
@@ -901,24 +914,21 @@ class TestGenerationWorker:
             running.append(t)
 
         await worker.start()
-        await all_entered.wait()  # 等三个任务都进入 execute
+        await all_entered.wait()
 
         for t in running:
             t.cancel()
         await asyncio.gather(*running, return_exceptions=True)
 
-        # 主循环存活 + 三个任务都落终态
         assert worker._main_task is not None
         assert not worker._main_task.done()
         assert set(vid_ids) <= set(queue.interrupted)
 
-        # 打断后仍能 claim 并 dispatch 新任务
         queue.allow_new = True
         await asyncio.wait_for(fresh_started.wait(), timeout=2.0)
         assert queue.new_dispatched is True
         assert "fresh-img" in worker._slots.active_task_ids()
 
-        # 收尾：放行 fresh-img 后正常停机
         release.set()
         await asyncio.wait_for(worker.stop(), timeout=2.0)
         assert queue.released
@@ -993,7 +1003,6 @@ class TestGenerationWorker:
                 if not self._pending:
                     return None
                 task = self._pending.pop()
-                # 认领即把行改成 running：之后的孤儿扫描会在库里看到它。
                 self._orphans.append({**task, "status": "running"})
                 return task
 
@@ -1040,77 +1049,6 @@ class TestGenerationWorker:
         assert queue.orphan_scans >= 2, "出错后下一次持有 lease 时应重扫孤儿"
         assert [tid for tid, _ in queue.failed] == ["img-stuck"]
         assert "[restart_lost_image]" in queue.failed[0][1]
-
-    @pytest.mark.asyncio
-    async def test_orphan_rescan_after_cycle_error_skips_tasks_still_active_in_slots(self):
-        """出错后的重扫排除本进程槽位里仍在执行的任务：不标失败，也不重复接续。"""
-
-        class _FlakyLeaseQueue(FakeWorkerQueue):
-            def __init__(self):
-                super().__init__()
-                self.renewals = 0
-                self.orphan_scans = 0
-                self.rescanned = asyncio.Event()
-
-            async def acquire_or_renew_worker_lease(self, name, owner_id, ttl_seconds):
-                self.renewals += 1
-                if self.renewals == 2:
-                    raise TimeoutError("QueuePool limit reached")
-                return True
-
-            async def list_orphan_tasks_on_start(self):
-                self.orphan_scans += 1
-                if self.orphan_scans >= 2:
-                    self.rescanned.set()
-                return self._orphans
-
-        async def _settle(*, taskless_started_before: datetime | None) -> int:
-            return 0
-
-        queue = _FlakyLeaseQueue()
-        worker = GenerationWorker(
-            queue=queue,
-            capacity=capacity_table({"test": {"image": 1, "video": 1}}),
-            provider_projection=_fixed_projection,
-            executor=stub_executors.execute,
-            resume_executor=stub_executors.execute_resume,
-            settle_interrupted_calls=_settle,
-        )
-        worker.heartbeat_interval = 0.01
-        worker.poll_interval = 0.01
-
-        dispatched: list[Any] = []
-
-        async def _spy_dispatch(resumable_by_provider):
-            dispatched.append(resumable_by_provider)
-
-        worker._recovery.dispatch_resumable = _spy_dispatch
-
-        # 本进程正在执行的两条任务：库里同样是 running。
-        busy = asyncio.get_running_loop().create_future()
-        worker._slots.register("test", "image", "img-busy", busy)
-        worker._slots.register("test", "video", "vid-busy", busy)
-        queue._orphans = [
-            {"task_id": "img-busy", "status": "running", "task_type": "gen_image", "media_type": "image"},
-            {
-                "task_id": "vid-busy",
-                "status": "running",
-                "task_type": "video",
-                "media_type": "video",
-                "provider_id": "test",
-                "provider_job_id": "job-1",
-            },
-        ]
-
-        await worker.start()
-        try:
-            await asyncio.wait_for(queue.rescanned.wait(), timeout=2.0)
-        finally:
-            busy.set_result(None)
-            await worker.stop()
-
-        assert queue.failed == []
-        assert dispatched == []
 
     @pytest.mark.asyncio
     async def test_claim_tasks_dispatches_to_correct_pool(self, monkeypatch):
@@ -1163,12 +1101,8 @@ class TestGenerationWorker:
         assert worker._slots.occupied("ark", "video") == 1
         assert worker._slots.active_task_ids() == {"img1", "vid1"}
 
-        # Wait for tasks to complete
         await asyncio.gather(*worker._slots.all_active_tasks(), return_exceptions=True)
 
-    # ------------------------------------------------------------------
-    # _pool_full_providers
-    # ------------------------------------------------------------------
     def test_pool_full_providers_sources_from_occupancy_with_cap_guard(self):
         """池满黑名单源 = 有占用的 provider；cap==0 守卫短路降级 lane 的在跑占用。
 
@@ -1185,15 +1119,14 @@ class TestGenerationWorker:
             queue=FakeWorkerQueue(),
             capacity=capacity_table(
                 {
-                    "full": {"image": 1, "video": 0},  # cap=1 占 1 → 满
-                    "roomy": {"image": 2, "video": 0},  # cap=2 占 1 → 有空
-                    "downgraded": {"image": 0, "video": 0},  # 占 1 但 cap=0（被 reload 降级）
+                    "full": {"image": 1, "video": 0},
+                    "roomy": {"image": 2, "video": 0},
+                    "downgraded": {"image": 0, "video": 0},
                 }
             ),
             executor=stub_executors.execute,
             resume_executor=stub_executors.execute_resume,
         )
-        # 三个 provider 在 image lane 都有占用 → 都会进入 occupied_providers，都到达守卫
         worker._slots.register("full", "image", "t-full", dummy)
         worker._slots.register("roomy", "image", "t-roomy", dummy)
         worker._slots.register("downgraded", "image", "t-down", dummy)
@@ -1201,12 +1134,8 @@ class TestGenerationWorker:
         full_image = worker._pool_full_providers("image")
         assert "full" in full_image, "cap>0 且占满应进黑名单"
         assert "roomy" not in full_image, "cap>0 但有空不进黑名单"
-        # 关键：守卫真正被执行——downgraded 有占用 → 到达 cap>0 守卫 → 短路排除。
-        # 若直译旧测（无占用的 cap==0 provider），它根本不在 occupied_providers 里，
-        # 守卫一行都不会跑，测试会"假通过"。
         assert "downgraded" not in full_image, "cap==0 守卫必须短路，不让降级 lane 进黑名单"
 
-        # video lane 无任何占用 → 黑名单为空（无占用就不可能"满"）
         assert worker._pool_full_providers("video") == frozenset()
         loop.close()
 
@@ -1248,7 +1177,6 @@ async def _task_row(factory, task_id: str) -> dict[str, Any]:
         return {"status": row.status, "provider_id": row.provider_id, "queued_at": row.queued_at}
 
 
-# (media_type, task_type)：图片、音频、视频三种媒体类型的代表任务；视频再覆盖参考生视频。
 _MEDIA_TASKS = [
     pytest.param("image", "storyboard", id="image"),
     pytest.param("audio", "tts", id="audio"),
@@ -1425,7 +1353,6 @@ class TestClaimByRecordedProvider:
         await _seed_queued(
             worker_db, "task-edited", media_type=media_type, task_type=task_type, provider_id="ark", order=1
         )
-        # 排在它后面、已记录新供应商的任务：回队后被编辑的任务仍排在它前面，先占到新槽。
         await _seed_queued(
             worker_db, "task-later", media_type=media_type, task_type=task_type, provider_id="grok", order=2
         )
@@ -1467,7 +1394,6 @@ class TestOrphanOnceAndLeaseFlap:
         async def _spy_scan():
             scan_count.append(1)
 
-        # 替换孤儿扫描入口为 spy，便于精确断言扫描次数
         worker._recovery.handle_orphans = _spy_scan
         return worker, queue, scan_count
 
@@ -1477,7 +1403,6 @@ class TestOrphanOnceAndLeaseFlap:
         worker._owns_lease = True
         worker._orphan_handled_once = False
 
-        # 模拟主循环里那段守卫
         if worker._owns_lease and not worker._orphan_handled_once:
             await worker._recovery.handle_orphans()
             worker._orphan_handled_once = True
@@ -1504,22 +1429,18 @@ class TestOrphanOnceAndLeaseFlap:
         worker, _, scan_count = self._build_worker()
         worker.lease_ttl = 10.0
 
-        # 首次获得 lease 扫一次
         worker._owns_lease = True
         await worker._recovery.handle_orphans()
         worker._orphan_handled_once = True
 
-        # 模拟丢 lease 1 秒后又夺回（短 flap）
         import time as _time
 
         worker._lease_lost_monotonic = _time.monotonic() - 1.0
-        # 应用 _run_loop 中的逻辑片段
         lost_duration = _time.monotonic() - worker._lease_lost_monotonic
         if lost_duration > worker.lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT:
             worker._orphan_handled_once = False
         worker._lease_lost_monotonic = None
 
-        # flap 时长远小于 30s，仍是 handled_once
         assert worker._orphan_handled_once is True
         if worker._owns_lease and not worker._orphan_handled_once:
             await worker._recovery.handle_orphans()
@@ -1537,7 +1458,6 @@ class TestOrphanOnceAndLeaseFlap:
 
         import time as _time
 
-        # lost = 15s（介于 ttl=10s 与 3×ttl=30s 之间）
         worker._lease_lost_monotonic = _time.monotonic() - 15.0
         lost_duration = _time.monotonic() - worker._lease_lost_monotonic
         if lost_duration > worker.lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT:
@@ -1561,7 +1481,6 @@ class TestOrphanOnceAndLeaseFlap:
 
         import time as _time
 
-        # lost = 40s > 30s 阈值，认为另一进程曾持过 lease
         worker._lease_lost_monotonic = _time.monotonic() - 40.0
         lost_duration = _time.monotonic() - worker._lease_lost_monotonic
         if lost_duration > worker.lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT:
@@ -1575,6 +1494,7 @@ class TestOrphanOnceAndLeaseFlap:
         assert len(scan_count) == 2, "lost 超过 3×ttl 应重扫一次"
 
 
+@pytest.mark.usefixtures("worker_db")
 class TestStartupInterruptedCallSettlement:
     """启动收口挂在孤儿处理旁：同一 lease 内只跑一次，且跑在孤儿处理之后。"""
 
@@ -1643,16 +1563,20 @@ class TestStartupInterruptedCallSettlement:
             resume_executor=stub_executors.execute_resume,
         )
         after = datetime.now(UTC)
-        await self._run_until_settled(worker, queue)
-        assert len(seen) == 1
-        assert seen[0] is not None
-        assert before <= seen[0] <= after
-
-        # lease 丢失超过阈值后的重扫：进程仍存活，无任务身份的行可能正在本进程里跑。
-        worker._orphan_handled_once = False
-        queue._cycles = 0
-        queue.cycled.clear()
-        await self._run_until_settled(worker, queue)
+        worker.poll_interval = 0.01
+        await worker.start()
+        try:
+            await asyncio.wait_for(queue.cycled.wait(), timeout=5)
+            assert len(seen) == 1
+            assert seen[0] is not None
+            assert before <= seen[0] <= after
+            worker._request_rescan()
+            queue._cycles = 0
+            queue.cycled.clear()
+            worker.wake()
+            await asyncio.wait_for(queue.cycled.wait(), timeout=5)
+        finally:
+            await worker.stop()
         assert seen[1:] == [None]
 
     @pytest.mark.asyncio
@@ -1676,3 +1600,258 @@ class TestStartupInterruptedCallSettlement:
         async with worker_db() as session:
             row = await session.get(ApiCall, call_id)
         assert (row.status, row.error_code) == ("failed", "interrupted")
+
+
+@pytest.mark.parametrize("retired", [False, True])
+async def test_shutdown_during_claim_returns_unstarted_task(concurrent_session_factory, retired):
+    from lib.db.repositories.project_records import retire_project_records
+    from lib.generation.generation_queue import GenerationQueue
+
+    claimed = asyncio.Event()
+    release = asyncio.Event()
+
+    class Queue(GenerationQueue):
+        async def claim_next_task(self, media_type, **kwargs):
+            if claimed.is_set():
+                return None
+            claimed.set()
+            await release.wait()
+            return {"task_id": "claimed", "provider_id": "ark", "project_name": "demo"}
+
+    worker_db = concurrent_session_factory
+    queue = Queue(session_factory=worker_db)
+    await seed_running_task(worker_db, "claimed")
+    submissions = []
+
+    async def execute(task, **_kwargs):
+        submissions.append(task["task_id"])
+        return {}
+
+    worker = GenerationWorker(
+        queue=queue, lanes=("image",), executor=execute, resume_executor=stub_executors.execute_resume
+    )
+    cycle = asyncio.create_task(worker._claim_tasks())
+    async with asyncio.timeout(3):
+        try:
+            await claimed.wait()
+            if retired:
+                async with worker_db() as session:
+                    await retire_project_records(session, "demo")
+                    await session.commit()
+            worker.stop_admission()
+        finally:
+            release.set()
+            await cycle
+    row = await queue.get_task("claimed")
+    assert row["status"] == ("failed" if retired else "queued")
+    if retired:
+        assert row["error_message"] == "[project_deleted_during_task]"
+    assert submissions == []
+
+
+async def test_retiring_project_cancels_queued_tasks_with_existing_tombstone(concurrent_session_factory, monkeypatch):
+    from lib.db.repositories.project_records import retire_project_records
+
+    now = datetime(2026, 11, 24, 9, tzinfo=UTC)
+    monkeypatch.setattr("lib.db.repositories.project_records.utc_now", lambda: now)
+    await seed_running_task(concurrent_session_factory, "old", project_name="demo#deleted-20261124T090000Z")
+    await seed_running_task(concurrent_session_factory, "new", status="queued", started_at=None)
+
+    async with concurrent_session_factory() as session:
+        _, running = await retire_project_records(session, "demo")
+        await session.commit()
+
+    assert running == []
+    assert await task_status(concurrent_session_factory, "old") == "running"
+    assert await task_status(concurrent_session_factory, "new") == "cancelled"
+
+
+async def test_requeue_with_lost_commit_response_cannot_be_claimed_while_older_owner_retries(
+    concurrent_session_factory, monkeypatch
+):
+    from lib.generation.generation_queue import DispatchProviderChanged, GenerationQueue
+
+    backoff_entered = asyncio.Event()
+    release_backoff = asyncio.Event()
+    claim_checked = asyncio.Event()
+    lost_response = False
+    probing = False
+    calls = []
+
+    @contextlib.asynccontextmanager
+    async def requeue_session():
+        async with concurrent_session_factory() as session:
+            commit = session.commit
+
+            async def commit_with_lost_response():
+                nonlocal lost_response
+                await commit()
+                if not lost_response:
+                    lost_response = True
+                    raise OSError("database connection lost after commit")
+
+            monkeypatch.setattr(session, "commit", commit_with_lost_response)
+            yield session
+
+    class Queue(GenerationQueue):
+        original_claimed = False
+
+        @property
+        def session_factory(self):
+            return requeue_session
+
+        async def claim_next_task(self, media_type, **kwargs):
+            if self.original_claimed and not probing:
+                return None
+            row = await super().claim_next_task(media_type, **kwargs)
+            self.original_claimed = True
+            if probing:
+                claim_checked.set()
+            return row
+
+    async def backoff(_delay):
+        backoff_entered.set()
+        await release_backoff.wait()
+
+    async def execute(task, *, claimed_provider_id):
+        calls.append((task["task_id"], claimed_provider_id))
+        if claimed_provider_id == "ark":
+            raise DispatchProviderChanged(claimed_provider_id="ark", actual_provider_id="grok")
+        return {"ok": True}
+
+    factory = concurrent_session_factory
+    await _seed_queued(factory, "video", media_type="image", task_type="storyboard", provider_id="ark", order=1)
+    worker = GenerationWorker(
+        queue=Queue(session_factory=factory),
+        capacity=capacity_table({"ark": {"image": 1}, "grok": {"image": 1}}),
+        executor=execute,
+        resume_executor=stub_executors.execute_resume,
+        lanes=("image",),
+        write_backoff=backoff,
+    )
+    async with asyncio.timeout(5):
+        await worker._claim_tasks()
+        await backoff_entered.wait()
+        probing = True
+        claim = asyncio.create_task(worker._claim_tasks())
+        try:
+            await claim_checked.wait()
+            assert await task_status(factory, "video") == "queued"
+        finally:
+            release_backoff.set()
+            await claim
+            await worker._wait_inflight_completion()
+        await worker._claim_tasks()
+        await worker._wait_inflight_completion()
+    assert calls == [("video", "ark"), ("video", "grok")]
+    assert await task_status(factory, "video") == "succeeded"
+
+
+@pytest.mark.parametrize("outcome", ["succeeded", "failed", "exhausted"])
+async def test_terminal_write_retries_keep_claim_until_recovery(worker_db, outcome):
+    from lib.generation.generation_queue import GenerationQueue
+
+    backoff_entered = asyncio.Event()
+    release = asyncio.Event()
+    writes_allowed = False
+    executions = []
+
+    class Queue(GenerationQueue):
+        async def mark_task_succeeded(self, task_id, result, **kwargs):
+            if not writes_allowed or outcome == "exhausted":
+                raise TimeoutError("database busy")
+            return await super().mark_task_succeeded(task_id, result, **kwargs)
+
+        async def mark_task_failed(self, task_id, error_message):
+            if not writes_allowed:
+                raise TimeoutError("database busy")
+            return await super().mark_task_failed(task_id, error_message)
+
+    async def backoff(_delay):
+        backoff_entered.set()
+        await release.wait()
+
+    async def execute(task, *, claimed_provider_id):
+        executions.append(task["task_id"])
+        if outcome == "failed":
+            raise ValueError("invalid output")
+        return {"ok": True}
+
+    await _seed_queued(worker_db, "write", task_type="storyboard", media_type="image", provider_id="ark", order=0)
+    worker = GenerationWorker(
+        queue=Queue(session_factory=worker_db),
+        executor=execute,
+        resume_executor=stub_executors.execute_resume,
+        lanes=("image",),
+        write_backoff=backoff,
+    )
+    async with asyncio.timeout(5):
+        await worker._claim_tasks()
+        await backoff_entered.wait()
+        await worker._recovery.handle_orphans()
+        assert await task_status(worker_db, "write") == "running"
+        writes_allowed = True
+        release.set()
+        await worker._wait_inflight_completion()
+        if outcome == "exhausted":
+            assert await task_status(worker_db, "write") == "running"
+            await worker._recovery.handle_orphans()
+        assert await task_status(worker_db, "write") == ("succeeded" if outcome == "succeeded" else "failed")
+    assert executions == ["write"]
+
+
+@pytest.mark.parametrize(
+    ("fault", "expected"), [("transient", "queued"), ("exhausted", "failed"), ("already_failed", "failed")]
+)
+async def test_pool_full_requeue_recovers_without_submission(worker_db, fault, expected):
+    from lib.generation.generation_queue import GenerationQueue
+
+    allow_write = False
+    submitted = []
+
+    class Queue(GenerationQueue):
+        @property
+        def session_factory(self):
+            def open_session():
+                if not allow_write:
+                    raise TimeoutError("database busy")
+                return worker_db()
+
+            return open_session
+
+    queue = Queue(session_factory=worker_db)
+
+    async def backoff(_delay):
+        nonlocal allow_write
+        allow_write = fault != "exhausted"
+        if fault == "already_failed":
+            await queue.mark_task_failed("full", "concurrently failed")
+
+    async def execute(task, *, claimed_provider_id):
+        submitted.append(task["task_id"])
+        return {}
+
+    worker = GenerationWorker(
+        queue=queue,
+        executor=execute,
+        resume_executor=stub_executors.execute_resume,
+        provider_projection=_fixed_projection,
+        lanes=("image",),
+        capacity=capacity_table({"test": {"image": 1}}),
+        write_backoff=backoff,
+    )
+    await _seed_queued(worker_db, "full", task_type="storyboard", media_type="image", provider_id=None, order=0)
+    occupied = asyncio.get_running_loop().create_future()
+    worker._slots.register("test", "image", "in-progress", occupied)
+    try:
+        if fault == "exhausted":
+            with pytest.raises(TimeoutError):
+                await worker._claim_tasks()
+            assert await task_status(worker_db, "full") == "running"
+            await worker._recovery.handle_orphans()
+        else:
+            await worker._claim_tasks()
+    finally:
+        occupied.set_result(None)
+    assert await task_status(worker_db, "full") == expected
+    assert submitted == []

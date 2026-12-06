@@ -18,8 +18,15 @@ from lib.final_cut.errors import FinalCutError
 from lib.final_cut.service import FinalCutService
 from lib.infra.ffmpeg import ffmpeg_executable
 from lib.project.project_manager import ProjectManager
+from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
 from server.services.presentation.timeline_units import TimelineUnitMaterials
-from tests.integration.server.services.presentation.timeline_render_support import edited_timeline, setup_project
+from tests.integration.server.services.presentation.timeline_render_support import (
+    _install_narration,
+    edited_timeline,
+    mark_uploaded_video,
+    narration_segment,
+    setup_project,
+)
 
 _WIDTH, _HEIGHT = 1080, 1920
 _SAMPLE_RATE = 8000
@@ -68,7 +75,6 @@ async def test_burned_and_clean_final_cuts_are_separate_artifacts_and_only_one_s
         assert (rendered.version, rendered.acceptance.expected_duration) == (1, 3.0)
         status = await service.status("demo", timeline_id, narration=rendered.narration, subtitles=rendered.subtitles)
         assert status.status is ArtifactStatus.CURRENT
-    # 不带旁白版本的字幕按源素材时间显示：0.5 秒处是 S01 的「旁白一句」，烧在画面下方。
     upper, lower = _bright_pixels(project_path / burned.artifact_path, 0.5)
     assert (upper, lower > 500) == (0, True)
     assert _bright_pixels(project_path / clean.artifact_path, 0.5) == (0, 0)
@@ -78,19 +84,18 @@ async def test_narrated_final_cut_mixes_each_narration_from_its_carrying_clip_an
     tmp_path: Path,
 ) -> None:
     pm, project_path = setup_project(tmp_path)
+    mark_uploaded_video(project_path, "E1S02")
     timeline_id = await edited_timeline(pm)
     service = _service(pm)
 
     narrated = await service.render("demo", timeline_id, narration="with_narration", subtitles="no_subtitles")
     silent = await service.render("demo", timeline_id, narration="without_narration", subtitles="no_subtitles")
 
-    # S02 的 2 秒旁白从 1.5 秒起、超出 3 秒的时间线末尾：如实渲染，随成片截止，时长仍与剪辑时间线一致。
     assert [(issue.code, issue.params.get("cause")) for issue in narrated.warnings] == [
         ("narration_overrun", "timeline_end")
     ]
     assert narrated.acceptance.audio_duration == narrated.acceptance.expected_duration == 3.0
     narrated_path = project_path / narrated.artifact_path
-    # S01 的 1.2 秒旁白从 0 秒起，S02 的旁白从 c2 的起点 1.5 秒起，中间留空。
     assert _peak(narrated_path, 0.1, 1.1) > 3000
     assert _peak(narrated_path, 1.27, 1.43) < 300
     assert _peak(narrated_path, 1.6, 2.9) > 3000
@@ -111,3 +116,23 @@ async def test_a_corrupted_narration_snapshot_names_the_unit_and_version(tmp_pat
 
     assert caught.value.code == "final_cut_narration_version_corrupted"
     assert (caught.value.params["unit_id"], caught.value.params["version"]) == (unit_id, record["version"])
+
+
+@pytest.mark.parametrize("edit", ["script", "narration"])
+async def test_upload_material_edits_age_both_narrated_exports(tmp_path: Path, edit: str) -> None:
+    pm, project_path = setup_project(tmp_path)
+    mark_uploaded_video(project_path, "E1S02")
+    timeline_id = await edited_timeline(pm)
+    cuts = _service(pm)
+    drafts = TimelineJianyingDraftService(pm)
+    await cuts.render("demo", timeline_id, narration="with_narration", subtitles="burned_subtitles")
+    await drafts.render("demo", timeline_id, narration="with_narration")
+    if edit == "script":
+        with pm.locked_script("demo", "episode_1.json", validate=False) as script:
+            script["segments"][1]["novel_text"] = "新的旁白"
+    else:
+        _install_narration(project_path, narration_segment("E1S02", "第二段"), 1.4)
+    cut = await cuts.status("demo", timeline_id, narration="with_narration", subtitles="burned_subtitles")
+    draft = await drafts.status("demo", timeline_id, narration="with_narration")
+    assert cut.status is ArtifactStatus.STALE
+    assert draft.status is ArtifactStatus.STALE

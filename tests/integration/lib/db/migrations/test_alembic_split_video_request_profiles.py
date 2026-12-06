@@ -69,11 +69,10 @@ def _endpoints(conn: sa.Connection) -> dict[tuple[str, str], str | None]:
 
 
 def test_split_request_profiles_preserves_existing_behavior_and_downgrades(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_split_video_request_profiles.py")
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:
@@ -134,7 +133,6 @@ def test_split_request_profiles_preserves_existing_behavior_and_downgrades(
         ("kling", "builtin-kling"): "kling-video-audio",
         ("grok", "builtin-grok"): "grok-video-mixed",
     }
-    # 升级前 vidu2.0 的 img2video 把 12 秒校正为 8 秒，且不发送音轨开关；绑定不透明 ID 同样保持。
     backend = VIDU_BACKENDS[upgraded[("custom", "opaque-vidu")]]
     request = VideoGenerationRequest(
         prompt="test", output_path=Path("out.mp4"), duration_seconds=12, start_image=Path("in.png")

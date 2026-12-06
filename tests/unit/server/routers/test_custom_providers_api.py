@@ -39,20 +39,10 @@ def _example_template_definition() -> dict[str, Any]:
     return json.loads(_EXAMPLE_TEMPLATE_PATH.read_text(encoding="utf-8"))
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def custom_providers_client(custom_providers_app) -> Generator[TestClient, None, None]:
     with TestClient(custom_providers_app) as c:
         yield c
-
-
-# ---------------------------------------------------------------------------
-# Provider CRUD
-# ---------------------------------------------------------------------------
 
 
 class TestCreateProvider:
@@ -110,7 +100,6 @@ class TestCreateProvider:
         assert body["display_name"] == "Test Provider"
         assert body["discovery_format"] == "openai"
         assert body["base_url"] == "https://api.example.com/v1"
-        # api_key must be masked
         assert "sk-test-key-12345678" not in body["api_key_masked"]
         assert body["api_key_masked"].startswith("sk-t")
         assert len(body["models"]) == 1
@@ -165,7 +154,6 @@ class TestListProviders:
         assert resp.json() == {"providers": []}
 
     def test_lists_created_providers(self, custom_providers_client: TestClient):
-        # Create two providers
         custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -200,71 +188,8 @@ class TestEndpointCatalog:
         assert resp.status_code == 200
         body = resp.json()
         keys = {e["key"] for e in body["endpoints"]}
-        assert keys == {
-            "openai-chat",
-            "openai-responses",
-            "gemini-generate",
-            "anthropic-messages",
-            "openai-images",
-            "openai-images-generations",
-            "openai-images-edits",
-            "openai-chat-image",
-            "openrouter-images",
-            "gemini-image",
-            "openai-video",
-            "newapi-video",
-            "v2-video-generations",
-            "ark-seedance-1",
-            "ark-seedance-2",
-            "ark-seedance-2-5",
-            "ark-seedream-3",
-            "ark-seedream-4",
-            "vidu-video-q3-turbo",
-            "vidu-video-generic",
-            "vidu-video-q3-pro",
-            "vidu-video-q3-fast",
-            "vidu-video-q3-reference",
-            "vidu-video-q3-drama",
-            "vidu-video-q3-mix",
-            "vidu-video-q3-ad",
-            "vidu-video-q2",
-            "vidu-video-q2-pro",
-            "vidu-video-q2-fast",
-            "vidu-video-q1",
-            "vidu-video-q1-classic",
-            "vidu-video-2",
-            "vidu-video-q4",
-            "openrouter-video",
-            "xai-video",
-            "dashscope-qwen-image",
-            "dashscope-wan-image",
-            "dashscope-qwen-image-edit",
-            "dashscope-video",
-            "dashscope-always-on-video",
-            "dashscope-reference-video",
-            "dashscope-reference-voice-video",
-            "dashscope-wan3-video",
-            "minimax-image",
-            "minimax-h3-image",
-            "minimax-hailuo-v1",
-            "minimax-hailuo-v1-fast",
-            "minimax-s2v-01",
-            "minimax-h3",
-            "kling-image",
-            "kling-image-single",
-            "kling-video-pro-silent",
-            "kling-video-pro-audio",
-            "kling-video-audio",
-            "kling-video-silent",
-            "kling-video-model-path",
-            "gemini-video",
-            "gemini-interactions-video",
-            "openai-tts",
-            "dashscope-tts",
-            "dashscope-speech-synthesizer",
-            "minimax-tts",
-            "gemini-tts",
-        }
+        assert keys == set(ENDPOINT_REGISTRY)
+        assert "dashscope-chat" in keys
 
     def test_descriptor_shape(self, custom_providers_client: TestClient):
         resp = custom_providers_client.get("/api/v1/custom-providers/endpoints")
@@ -287,6 +212,7 @@ class TestEndpointCatalog:
                 "duration_frame_rate_missing",
                 "duration_tier_empty",
                 "native_resolution",
+                "image_url_input_supported",
                 "requests",
             }
             assert entry["request_method"] == "POST"
@@ -318,7 +244,6 @@ class TestEndpointCatalog:
         assert by_key["kling-video-pro-silent"]["end_image_capable"] is True
         assert by_key["openai-chat"]["end_image_capable"] is False
         assert by_key["openai-images"]["end_image_capable"] is False
-        # 与注册表保持同源，不在响应层另立一份判断
         for key, spec in ENDPOINT_REGISTRY.items():
             assert by_key[key]["end_image_capable"] is spec.end_image_capable
 
@@ -466,18 +391,12 @@ class TestDeleteProvider:
         resp = custom_providers_client.delete(f"/api/v1/custom-providers/{pid}")
         assert resp.status_code == 204
 
-        # Verify it's gone
         get_resp = custom_providers_client.get(f"/api/v1/custom-providers/{pid}")
         assert get_resp.status_code == 404
 
     def test_returns_404_for_nonexistent(self, custom_providers_client: TestClient):
         resp = custom_providers_client.delete("/api/v1/custom-providers/9999")
         assert resp.status_code == 404
-
-
-# ---------------------------------------------------------------------------
-# Discover models (mock)
-# ---------------------------------------------------------------------------
 
 
 class TestDiscoverModels:
@@ -548,7 +467,6 @@ class TestDiscoverModels:
             )
         assert resp.status_code == 200
         assert resp.json()["models"][0]["model_id"] == "gemini-2.0-flash"
-        # 确认 discovery_format 透传
         assert mock_discover.call_args.kwargs["discovery_format"] == "google"
 
     def test_discover_rejects_credential_bearing_base_url(self, custom_providers_client: TestClient):
@@ -624,10 +542,10 @@ class TestDiscoverModels:
         assert resp.status_code == 502
 
 
-class TestDiscoverModelsByStoredProvider:
-    """编辑已保存供应商时，前端无法重新提交明文 api_key，需用 stored 凭证调用 by-id 端点。"""
+class TestDiscoverModelsByStoredProviderRemoved:
+    """已保存自定义供应商的模型发现统一收口到 /api/v1/providers/{provider_id}/models/discover。"""
 
-    def _create(self, custom_providers_client: TestClient) -> int:
+    def test_duplicate_by_id_route_returns_404(self, custom_providers_client: TestClient):
         resp = custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -637,52 +555,8 @@ class TestDiscoverModelsByStoredProvider:
                 "api_key": "sk-stored-discover-1234",
             },
         )
-        return resp.json()["id"]
-
-    def test_uses_stored_credentials(self, custom_providers_client: TestClient):
-        """by-id discover 应把 stored discovery_format/base_url/api_key 透传到 discover_models。"""
-        pid = self._create(custom_providers_client)
-        fake_models = [
-            {
-                "model_id": "gpt-4",
-                "display_name": "gpt-4",
-                "endpoint": "openai-chat",
-                "is_default": True,
-                "is_enabled": True,
-            }
-        ]
-        with patch(
-            "lib.custom_provider.discovery.discover_models",
-            new_callable=AsyncMock,
-            return_value=fake_models,
-        ) as mock_discover:
-            resp = custom_providers_client.post(f"/api/v1/custom-providers/{pid}/discover")
-        assert resp.status_code == 200
-        assert resp.json()["models"][0]["model_id"] == "gpt-4"
-        # 验证 stored 凭证被透传（明文 api_key，不是 mask 后的）
-        kwargs = mock_discover.call_args.kwargs
-        assert kwargs["discovery_format"] == "openai"
-        assert kwargs["base_url"] == "https://api.example.com/v1"
-        assert kwargs["api_key"] == "sk-stored-discover-1234"
-
-    def test_returns_404_for_nonexistent(self, custom_providers_client: TestClient):
-        resp = custom_providers_client.post("/api/v1/custom-providers/9999/discover")
-        assert resp.status_code == 404
-
-    def test_upstream_failure_returns_502(self, custom_providers_client: TestClient):
-        pid = self._create(custom_providers_client)
-        with patch(
-            "lib.custom_provider.discovery.discover_models",
-            new_callable=AsyncMock,
-            side_effect=RuntimeError("Connection refused"),
-        ):
-            resp = custom_providers_client.post(f"/api/v1/custom-providers/{pid}/discover")
-        assert resp.status_code == 502
-
-
-# ---------------------------------------------------------------------------
-# Connection test (mock)
-# ---------------------------------------------------------------------------
+        pid = resp.json()["id"]
+        assert custom_providers_client.post(f"/api/v1/custom-providers/{pid}/discover").status_code == 404
 
 
 def _openai_models_page(count: int) -> dict[str, object]:
@@ -696,9 +570,11 @@ def _google_models_page(count: int) -> dict[str, object]:
 
 
 class TestConnectionTest:
-    def test_openai_success(self, custom_providers_client: TestClient):
+    def test_openai_success_first_page_only_and_empty_page(self, custom_providers_client: TestClient):
         with capture_http(assert_all_called=True) as http:
-            http.get("https://api.example.com/v1/models").respond(json=_openai_models_page(5))
+            route = http.get("https://api.example.com/v1/models").respond(
+                json={**_openai_models_page(0), "has_more": True, "last_id": "cursor-1"}
+            )
             resp = custom_providers_client.post(
                 "/api/v1/custom-providers/test",
                 json={
@@ -707,14 +583,24 @@ class TestConnectionTest:
                     "api_key": "sk-conn-test",
                 },
             )
+        assert route.call_count == 1
+        assert only_request(route).headers["authorization"] == "Bearer sk-conn-test"
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is True
-        assert body["model_count"] == 5
+        assert body["operation"] == "list_models"
+        assert isinstance(body["latency_ms"], int)
+        assert body["error_code"] is None
+        assert "model_count" not in body
+        assert "available_models" not in body
 
-    def test_google_success(self, custom_providers_client: TestClient):
+    def test_google_success_first_page_only_without_following_next_page_token(
+        self, custom_providers_client: TestClient
+    ):
         with capture_http(assert_all_called=True) as http:
-            http.get("https://api.example.com/v1beta/models").respond(json=_google_models_page(10))
+            route = http.get("https://api.example.com/v1beta/models").respond(
+                json={**_google_models_page(2), "nextPageToken": "page-2-token"}
+            )
             resp = custom_providers_client.post(
                 "/api/v1/custom-providers/test",
                 json={
@@ -723,31 +609,35 @@ class TestConnectionTest:
                     "api_key": "AIza-test",
                 },
             )
+        assert route.call_count == 1
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is True
-        assert body["model_count"] == 10
+        assert body["operation"] == "list_models"
+        assert isinstance(body["latency_ms"], int)
+        assert body["error_code"] is None
+        assert "model_count" not in body
 
-    def test_openai_format_probes_openai_endpoint(self, custom_providers_client: TestClient):
-        """discovery_format=openai 走 OpenAI 探测：出站落在 /models 且带 Bearer 凭证。"""
+    def test_openai_empty_api_key_omits_authorization_header(
+        self, custom_providers_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-env-should-not-leak")
         with capture_http(assert_all_called=True) as http:
-            route = http.get("https://openai.example.com/v1/models").respond(json=_openai_models_page(42))
+            route = http.get("https://local.example.invalid/v1/models").respond(json=_openai_models_page(1))
             resp = custom_providers_client.post(
                 "/api/v1/custom-providers/test",
                 json={
                     "discovery_format": "openai",
-                    "base_url": "https://openai.example.com/v1",
-                    "api_key": "sk-openai-conn",
+                    "base_url": "https://local.example.invalid",
+                    "api_key": "",
                 },
             )
         assert resp.status_code == 200
-        body = resp.json()
-        assert body["success"] is True
-        assert body["model_count"] == 42
-        assert only_request(route).headers["authorization"] == "Bearer sk-openai-conn"
+        assert resp.json()["success"] is True
+        assert "authorization" not in only_request(route).headers
 
-    def test_unsupported_format_returns_false(self, custom_providers_client: TestClient):
-        """不支持的 discovery_format 应返回 success=False。"""
+    def test_unsupported_format_returns_structured_unsupported(self, custom_providers_client: TestClient):
+        """不支持的 discovery_format 返回 success=False 与 error_code=unsupported。"""
         resp = custom_providers_client.post(
             "/api/v1/custom-providers/test",
             json={
@@ -759,9 +649,11 @@ class TestConnectionTest:
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is False
+        assert body["operation"] is None
+        assert body["error_code"] == "unsupported"
 
-    def test_connection_failure(self, custom_providers_client: TestClient):
-        """探测抛错时端点软失败：仍返回 200，success=False 且带上游错误摘要。"""
+    def test_connection_failure_returns_network_error(self, custom_providers_client: TestClient):
+        """网络失败软返回 200 + success=False + error_code=network_error。"""
         with capture_http(assert_all_called=True) as http:
             http.get("https://api.example.com/v1/models").mock(side_effect=httpx.ConnectError("Connection refused"))
             resp = custom_providers_client.post(
@@ -775,12 +667,29 @@ class TestConnectionTest:
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is False
-        assert "Connection error" in body["message"]
+        assert body["operation"] == "list_models"
+        assert body["error_code"] == "network_error"
+        assert isinstance(body["latency_ms"], int)
+        assert body["message"]
 
+    def test_stored_provider_check_uses_saved_credentials_and_returns_404_when_missing(
+        self, custom_providers_client: TestClient
+    ):
+        missing_resp = custom_providers_client.post("/api/v1/custom-providers/9999/test")
+        assert missing_resp.status_code == 404
 
-# ---------------------------------------------------------------------------
-# 供应商整表写入、删除与引用清理
-# ---------------------------------------------------------------------------
+        created = custom_providers_client.post("/api/v1/custom-providers", json=_PROVIDER_PAYLOAD).json()
+        with capture_http(assert_all_called=True) as http:
+            route = http.get("https://api.example.com/v1/models").respond(status_code=403, json={"error": "forbidden"})
+            resp = custom_providers_client.post(f"/api/v1/custom-providers/{created['id']}/test")
+        assert only_request(route).headers["authorization"] == "Bearer sk-regression-1234"
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is False
+        assert body["operation"] == "list_models"
+        assert body["error_code"] == "permission_denied"
+        assert "列出模型" in body["message"]
+
 
 _PROVIDER_PAYLOAD = {
     "display_name": "Regression Test",
@@ -812,27 +721,22 @@ class TestDeleteProviderCleansGlobalSettings:
     async def test_global_settings_cleaned_on_delete(
         self, custom_providers_client: TestClient, db_session: AsyncSession
     ):
-        # 创建供应商
         resp = custom_providers_client.post("/api/v1/custom-providers", json=_PROVIDER_PAYLOAD)
         pid = resp.json()["id"]
 
-        # 模拟全局配置引用该供应商
         svc = ConfigService(db_session)
         await svc.set_setting("default_text_backend", f"custom-{pid}/gpt-4o")
         await svc.set_setting("default_image_backend", f"custom-{pid}/dall-e-3")
         await svc.set_setting("default_audio_backend", f"custom-{pid}/tts-1")
-        await svc.set_setting("default_video_backend", "gemini-aistudio/veo-3")  # 不应被清理
+        await svc.set_setting("default_video_backend", "gemini-aistudio/veo-3")
         await db_session.commit()
 
-        # 项目级清理走真实实现，隔离数据根下项目列表为空 → 只剩全局设置的清理
         del_resp = custom_providers_client.delete(f"/api/v1/custom-providers/{pid}")
         assert del_resp.status_code == 204
 
-        # 验证引用被清理
         assert await svc.get_setting("default_text_backend", "") == ""
         assert await svc.get_setting("default_image_backend", "") == ""
         assert await svc.get_setting("default_audio_backend", "") == ""
-        # 不相关的设置应保留
         assert await svc.get_setting("default_video_backend", "") == "gemini-aistudio/veo-3"
 
 
@@ -844,7 +748,6 @@ class TestDeleteProviderCleansProjectRefs:
         pid = resp.json()["id"]
         prefix = f"custom-{pid}/"
 
-        # 模拟 ProjectManager
         mock_pm = MagicMock()
         mock_pm.list_projects.return_value = ["project-a"]
         project_data = {"text_backend_complex": f"{prefix}gpt-4o", "title": "Test"}
@@ -854,18 +757,16 @@ class TestDeleteProviderCleansProjectRefs:
         del_resp = custom_providers_client.delete(f"/api/v1/custom-providers/{pid}")
         assert del_resp.status_code == 204
 
-        # 验证 update_project 被调用来清理引用
         mock_pm.update_project.assert_called_once()
         call_args = mock_pm.update_project.call_args
         assert call_args[0][0] == "project-a"
-        # 执行 mutate_fn 验证清理逻辑：覆盖项目级媒体覆盖键（与全局设置键名不同）
         mutate_fn = call_args[0][1]
         test_proj = {
             "text_backend_complex": f"{prefix}gpt-4o",
             "default_text_backend": f"{prefix}gpt-4o-mini",
             "video_backend": f"{prefix}sora-2",
             "audio_backend": f"{prefix}tts-1",
-            "image_provider_t2i": "gemini-aistudio/gemini-3.1-flash-image-preview",  # 非本 provider，保留
+            "image_provider_t2i": "gemini-aistudio/gemini-3.1-flash-image-preview",
             "title": "Test",
         }
         mutate_fn(test_proj)
@@ -873,8 +774,8 @@ class TestDeleteProviderCleansProjectRefs:
         assert "default_text_backend" not in test_proj
         assert "video_backend" not in test_proj
         assert "audio_backend" not in test_proj
-        assert test_proj["image_provider_t2i"].startswith("gemini-aistudio/")  # 其他供应商引用保留
-        assert test_proj["title"] == "Test"  # 无关字段保留
+        assert test_proj["image_provider_t2i"].startswith("gemini-aistudio/")
+        assert test_proj["title"] == "Test"
 
 
 class TestFullUpdateCleansStaleModelRefs:
@@ -889,13 +790,10 @@ class TestFullUpdateCleansStaleModelRefs:
         svc = ConfigService(db_session)
         await svc.set_setting("default_text_backend", f"custom-{pid}/gpt-4o")
         await svc.set_setting("default_image_backend", f"custom-{pid}/dall-e-3")
-        # 另一个供应商下的同名 model_id
         await svc.set_setting("text_backend_simple", f"custom-{other_pid}/gpt-4o")
-        # 视频桶键的悬空引用由解析闸报错兜底，写入侧不级联清理
         await svc.set_setting("default_video_backend_i2v", f"custom-{pid}/gpt-4o")
         await db_session.commit()
 
-        # 保存时移除 gpt-4o，保留 dall-e-3
         resp = custom_providers_client.put(
             f"/api/v1/custom-providers/{pid}",
             json={
@@ -1140,7 +1038,6 @@ class TestConcurrencyFields:
             },
         )
         pid = create_resp.json()["id"]
-        # PUT 不带 image_max_workers → 视为 null（权威清除）；video 覆盖为 9
         resp = custom_providers_client.put(
             f"/api/v1/custom-providers/{pid}",
             json={
@@ -1164,7 +1061,6 @@ class TestValidateBackendValueCustomPrefix:
         from lib.infra.api_errors import BadRequestError
         from server.routers._validators import validate_backend_value
 
-        # custom- 前缀不在 PROVIDER_REGISTRY 中，仍须放行（逐模型能力由供应商 API 把关）
         with pytest.raises(BadRequestError):
             validate_backend_value("custom3/gpt-4o", "default_text_backend")
         assert validate_backend_value("custom-3/gpt-4o", "default_text_backend") is None
@@ -1176,7 +1072,6 @@ class TestValidateBackendValueCustomPrefix:
         with pytest.raises(BadRequestError) as exc_info:
             validate_backend_value("nonexistent/model", "default_text_backend")
         assert exc_info.value.status_code == 400
-        # 字段名只进诊断信息，不进面向使用者的摘要
         assert exc_info.value.diagnostic == "field: default_text_backend"
 
 
@@ -1367,7 +1262,6 @@ class TestResolutionField:
         assert resp.status_code == 201
         pid = resp.json()["id"]
 
-        # 读取，确认 resolution 返回
         resp = custom_providers_client.get(f"/api/v1/custom-providers/{pid}")
         assert resp.status_code == 200
         models = resp.json()["models"]
@@ -1402,7 +1296,6 @@ class TestResolutionField:
 
     def test_full_update_clears_resolution_to_null(self, custom_providers_client: TestClient):
         """PUT /{provider_id} 整表保存时省略 resolution 即清为 null。"""
-        # 先创建带 resolution 的 provider
         resp = custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -1424,7 +1317,6 @@ class TestResolutionField:
         assert resp.status_code == 201
         pid = resp.json()["id"]
 
-        # 替换模型列表，resolution 省略即为 null
         resp = custom_providers_client.put(
             f"/api/v1/custom-providers/{pid}",
             json={
@@ -1442,15 +1334,9 @@ class TestResolutionField:
         )
         assert resp.status_code == 200
 
-        # 读取验证为 null
         resp = custom_providers_client.get(f"/api/v1/custom-providers/{pid}")
         assert resp.status_code == 200
         assert resp.json()["models"][0]["resolution"] is None
-
-
-# ---------------------------------------------------------------------------
-# 新增 422 校验用例
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -1464,7 +1350,7 @@ async def test_create_provider_with_unknown_endpoint_returns_422(custom_provider
             {
                 "model_id": "claude-4",
                 "display_name": "Claude 4",
-                "endpoint": "acme-unknown",  # 非法
+                "endpoint": "acme-unknown",
                 "is_default": False,
                 "is_enabled": True,
             }
@@ -1479,7 +1365,7 @@ async def test_create_provider_with_unknown_endpoint_returns_422(custom_provider
 async def test_create_provider_unknown_discovery_format_returns_422(custom_providers_client):
     payload = {
         "display_name": "X",
-        "discovery_format": "newapi",  # 已被剔除
+        "discovery_format": "newapi",
         "base_url": "https://x",
         "api_key": "k",
         "models": [],
@@ -1510,7 +1396,7 @@ async def test_default_conflict_grouped_by_endpoint_media(custom_providers_clien
                 "endpoint": "gemini-generate",
                 "is_default": True,
                 "is_enabled": True,
-            },  # 都是 text → 冲突
+            },
         ],
     }
     resp = custom_providers_client.post("/api/v1/custom-providers", json=payload)
@@ -1721,11 +1607,6 @@ def test_check_unique_defaults_text_still_media_type_exclusive():
         _check_unique_defaults(models, _builtin_specs(models), t)
 
 
-# ---------------------------------------------------------------------------
-# Anthropic discovery (Agent 配置专用)
-# ---------------------------------------------------------------------------
-
-
 class TestDiscoverAnthropic:
     def test_explicit_credentials(self, custom_providers_client: TestClient):
         """显式传入 base_url + api_key，调用 _run_discover('anthropic', ...)。"""
@@ -1744,7 +1625,6 @@ class TestDiscoverAnthropic:
 
         assert resp.status_code == 200
         assert [m["model_id"] for m in resp.json()["models"]] == ["claude-x"]
-        # 发现格式固定为 anthropic，凭据透传
         kwargs = mock_discover.call_args.kwargs
         assert kwargs["discovery_format"] == "anthropic"
         assert kwargs["base_url"] == "https://example.com"
@@ -1779,9 +1659,7 @@ class TestDiscoverAnthropic:
     @pytest.mark.parametrize(
         ("stored_base_url", "expected_discovery_base"),
         [
-            # 预设默认值不算覆盖：模型列表按预设目录的 discovery_url 取
             ("https://api.deepseek.com/anthropic", "https://api.deepseek.com"),
-            # 用户覆盖过的 base_url 按存储值发现
             ("https://proxy.internal/anthropic", "https://proxy.internal/anthropic"),
         ],
     )
@@ -1836,7 +1714,6 @@ class TestDiscoverAnthropic:
         """请求未带 api_key 且 DB 也没有 → 400。"""
         resp = custom_providers_client.post("/api/v1/custom-providers/discover-anthropic", json={})
         assert resp.status_code == 400
-        # i18n 默认 zh
         assert "API Key" in resp.json()["detail"]
 
     async def test_whitespace_only_api_key_falls_back_to_stored(
@@ -1866,7 +1743,6 @@ class TestDiscoverAnthropic:
             )
 
         assert resp.status_code == 200
-        # 上游收到的是 stored key，不是请求里的空白字符
         assert mock_discover.call_args.kwargs["api_key"] == "sk-stored"
 
 
@@ -2055,3 +1931,42 @@ class TestQualitiesField:
             custom_providers_client, [{"model_id": "gpt-image-2", "endpoint": "openai-images", "is_default": True}]
         )
         assert models["gpt-image-2"]["qualities"] == []
+
+
+class TestCustomDiscoveryConfigValidation:
+    def test_draft_discover_invalid_base_url_returns_localized_422(self, custom_providers_client: TestClient):
+        resp = custom_providers_client.post(
+            "/api/v1/custom-providers/discover",
+            json={"discovery_format": "openai", "base_url": "localhost:8000", "api_key": "sk-test"},
+            headers={"Accept-Language": "zh-CN"},
+        )
+        assert resp.status_code == 422
+        detail = resp.json()["detail"]
+        assert "connectivity_error_invalid_endpoint" not in detail
+        assert "地址" in detail
+
+    async def test_saved_provider_with_empty_base_url_is_rejected_consistently(
+        self, custom_providers_client: TestClient, db_session: AsyncSession
+    ):
+        from fastapi import HTTPException
+
+        from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+        from server.routers.custom_providers import discover_custom_provider_models
+
+        provider = await CustomProviderRepository(db_session).create_provider(
+            display_name="Empty URL",
+            discovery_format="openai",
+            base_url="",
+            api_key="sk-test",
+        )
+        await db_session.commit()
+
+        check_resp = custom_providers_client.post(f"/api/v1/custom-providers/{provider.id}/test")
+        assert check_resp.status_code == 200
+        assert check_resp.json()["success"] is False
+        assert check_resp.json()["error_code"] == "invalid_endpoint"
+
+        with pytest.raises(HTTPException) as exc_info:
+            await discover_custom_provider_models(db_session, provider.id, lambda key, **_kw: key)
+        assert exc_info.value.status_code == 422
+        assert exc_info.value.detail == "connectivity_error_invalid_endpoint"

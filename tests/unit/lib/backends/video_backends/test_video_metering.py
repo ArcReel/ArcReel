@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest, VideoGenerationResult
-from lib.backends.backend_assembly.specs import builtin_video_metered_usage
 from lib.backends.video_backends.agnes import AgnesVideoBackend
 from lib.backends.video_backends.ark import (
     ArkVideoBackend,
@@ -24,6 +23,7 @@ from lib.billing.catalog_pricing import price_builtin_call
 from lib.billing.metering import Priced, Unpriced, UnpricedReason
 from lib.catalog import query as catalog
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
+from lib.video_runtime.builtin import builtin_video_metered_usage
 
 
 def _request(**fields: object) -> VideoGenerationRequest:
@@ -74,7 +74,6 @@ class TestVideoUsage:
         )
 
         assert usage.quantities["output_seconds"] == billed
-        # 时长档按发出的请求取，不随回报的秒数变
         assert usage.dimensions["duration"] == 8
 
     def test_settlement_takes_reported_audio_flag(self) -> None:
@@ -94,11 +93,16 @@ class TestArkVideoTokens:
             (Seedance2VideoBackend, "720p", "16:9", 5, 5 * 1280 * 720 * 24 / 1024),
             (Seedance2VideoBackend, "1080p", "9:16", 8, 8 * 1080 * 1920 * 24 / 1024),
             (Seedance2VideoBackend, "4k", "16:9", 5, 5 * 3840 * 2160 * 24 / 1024),
-            # 不发送分辨率时方舟按 720p 生成
             (Seedance2VideoBackend, None, "1:1", 4, 4 * 960 * 960 * 24 / 1024),
-            # 2.5 的 480p 横竖屏像素与 2.0 不同
             (Seedance25VideoBackend, "480p", "16:9", 5, 5 * 854 * 480 * 24 / 1024),
             (Seedance25VideoBackend, "480p", "9:16", 5, 5 * 480 * 854 * 24 / 1024),
+            (Seedance25VideoBackend, "4k", "16:9", 5, 972_000),
+            (Seedance25VideoBackend, "4K", "16:9", 5, 972_000),
+            (Seedance25VideoBackend, "4k", "4:3", 5, 5 * 3326 * 2494 * 24 / 1024),
+            (Seedance25VideoBackend, "4k", "1:1", 5, 5 * 2880 * 2880 * 24 / 1024),
+            (Seedance25VideoBackend, "4k", "3:4", 5, 5 * 2494 * 3326 * 24 / 1024),
+            (Seedance25VideoBackend, "4k", "9:16", 5, 5 * 2160 * 3840 * 24 / 1024),
+            (Seedance25VideoBackend, "4k", "21:9", 5, 5 * 4398 * 1886 * 24 / 1024),
         ],
     )
     def test_official_formula(
@@ -111,11 +115,9 @@ class TestArkVideoTokens:
     @pytest.mark.parametrize(
         ("backend", "resolution", "ratio"),
         [
-            # 宽高比交给上游自适应，像素数不可知
             (Seedance2VideoBackend, "720p", "adaptive"),
-            # 2.5 没有 4k 档
-            (Seedance25VideoBackend, "4k", "16:9"),
-            # 1.x 端点不按视频 token 计量
+            (Seedance25VideoBackend, "4k", "adaptive"),
+            (Seedance25VideoBackend, "8k", "16:9"),
             (Seedance1VideoBackend, "720p", "16:9"),
         ],
     )
@@ -171,7 +173,6 @@ class TestSeedanceSelectableResolutions:
         [
             ("ark", "doubao-seedance-2-0-260128", ["480p", "720p", "1080p", "4k"]),
             ("ark", "doubao-seedance-2-5-260628", ["480p", "720p", "1080p"]),
-            # agent plan 共用同一条目，套餐未纳入 2.5
             ("ark-agent-plan", "doubao-seedance-2.0", ["480p", "720p", "1080p", "4k"]),
         ],
     )
@@ -194,6 +195,245 @@ class TestSeedanceSelectableResolutions:
             )
             assert isinstance(cost, Priced), f"{provider}/{model} 的 {resolution} 算不出价格"
             assert cost.amount > 0
+
+
+class TestSeedance254KContract:
+    """Seedance 2.5 4K 契约：官方普通版支持 4K 且按 31 元/M 估算，Flash 与 Agent Plan 不扩大范围与未确认报价。"""
+
+    @staticmethod
+    def _catalog():
+        from arcreel_catalog_core import (
+            BuiltinProviderListing,
+            BuiltinProviderModel,
+            CatalogData,
+            CatalogEntry,
+            Meter,
+            PriceRow,
+            PriceTable,
+            VideoFacts,
+        )
+
+        seedance_25 = CatalogEntry(
+            maker="bytedance",
+            name="doubao-seedance-2.5",
+            media_type="video",
+            display_name="Seedance 2.5",
+            aliases=("doubao-seedance-2-5-260628",),
+            facts=VideoFacts(
+                durations=tuple(range(4, 31)),
+                resolutions=("480p", "720p", "1080p", "4k"),
+                max_reference_images=30,
+                text_to_video=True,
+                first_frame=True,
+                last_frame=True,
+                reference_audio=True,
+                max_reference_audio_count=10,
+                max_reference_audio_total_seconds=30.0,
+            ),
+            price=PriceTable(
+                currency="CNY",
+                meters=(
+                    Meter(
+                        meter="video_tokens",
+                        dims=("resolution", "input_video"),
+                        rows=(
+                            PriceRow(when={"resolution": "480p", "input_video": False}, price=70.0),
+                            PriceRow(when={"resolution": "480p", "input_video": True}, price=42.0),
+                            PriceRow(when={"resolution": "720p", "input_video": False}, price=70.0),
+                            PriceRow(when={"resolution": "720p", "input_video": True}, price=42.0),
+                            PriceRow(when={"resolution": "1080p", "input_video": False}, price=77.0),
+                            PriceRow(when={"resolution": "1080p", "input_video": True}, price=46.0),
+                            PriceRow(when={"resolution": "4k", "input_video": False}, price=31.0),
+                            PriceRow(when={"resolution": "4k", "input_video": True}, price=19.0),
+                        ),
+                        defaults={"resolution": "720p", "input_video": False},
+                    ),
+                ),
+            ),
+        )
+        seedance_25_flash = CatalogEntry(
+            maker="bytedance",
+            name="doubao-seedance-2.5-flash",
+            media_type="video",
+            display_name="Seedance 2.5 Flash",
+            aliases=("doubao-seedance-2-5-flash-261115",),
+            facts=VideoFacts(
+                durations=tuple(range(4, 16)),
+                resolutions=("480p", "720p"),
+                max_reference_images=9,
+                text_to_video=True,
+                first_frame=True,
+                last_frame=True,
+            ),
+        )
+        seedance_20_mini = CatalogEntry(
+            maker="bytedance",
+            name="doubao-seedance-2.0-mini",
+            media_type="video",
+            display_name="Seedance 2.0 Mini",
+            aliases=("doubao-seedance-2-0-mini-260615",),
+            facts=VideoFacts(durations=(4, 5), resolutions=("480p", "720p")),
+        )
+        return CatalogData(
+            dataset_version="2026-11-28T14:00:00Z",
+            entries=(seedance_25, seedance_25_flash, seedance_20_mini),
+            builtin_providers={
+                "ark": BuiltinProviderListing(
+                    models=(
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-2-0-mini-260615",
+                            entry="bytedance/doubao-seedance-2.0-mini",
+                            endpoint="ark-seedance-2",
+                        ),
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-2-5-260628",
+                            entry="bytedance/doubao-seedance-2.5",
+                            endpoint="ark-seedance-2-5",
+                        ),
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-2-5-flash-261115",
+                            entry="bytedance/doubao-seedance-2.5-flash",
+                            endpoint="ark-seedance-2-5",
+                        ),
+                    ),
+                    defaults={"video": "doubao-seedance-2-0-mini-260615"},
+                ),
+                "ark-agent-plan": BuiltinProviderListing(
+                    models=(
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-2.0-mini",
+                            entry="bytedance/doubao-seedance-2.0-mini",
+                            endpoint="ark-seedance-2",
+                        ),
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-2.5",
+                            entry="bytedance/doubao-seedance-2.5",
+                            endpoint="ark-seedance-2-5",
+                            resolutions=("480p", "720p", "1080p"),
+                        ),
+                    ),
+                    defaults={"video": "doubao-seedance-2.0-mini"},
+                ),
+            },
+        )
+
+    def test_official_4k_estimate_and_actual_settlement(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from tests.catalog_support import install_catalog
+
+        install_catalog(monkeypatch, self._catalog())
+
+        regular = catalog.get_model("ark", "doubao-seedance-2-5-260628")
+        assert regular is not None
+        assert regular.resolutions == ["480p", "720p", "1080p", "4k"]
+        assert regular.default is False
+        assert catalog.default_model("ark", "video") == "doubao-seedance-2-0-mini-260615"
+
+        flash = catalog.get_model("ark", "doubao-seedance-2-5-flash-261115")
+        assert flash is not None
+        assert flash.resolutions == ["480p", "720p"]
+
+        request = _request(duration_seconds=5, resolution="4k", aspect_ratio="16:9")
+        estimated_usage = builtin_video_metered_usage("ark", "doubao-seedance-2-5-260628", request)
+        assert estimated_usage.quantities["video_tokens"] == pytest.approx(972_000)
+        assert estimated_usage.dimensions["resolution"] == "4k"
+
+        estimated_cost = price_builtin_call(
+            provider="ark",
+            model="doubao-seedance-2-5-260628",
+            media_type="video",
+            requests=(estimated_usage,),
+            provider_multiplier=1.0,
+            estimate=True,
+        )
+        assert isinstance(estimated_cost, Priced)
+        assert estimated_cost.currency == "CNY"
+        assert estimated_cost.amount == pytest.approx(30.132)
+
+        settled_usage = builtin_video_metered_usage(
+            "ark",
+            "doubao-seedance-2-5-260628",
+            request,
+            _result(duration_seconds=5, usage_tokens=1_000_000),
+        )
+        assert settled_usage.quantities["video_tokens"] == 1_000_000
+        settled_cost = price_builtin_call(
+            provider="ark",
+            model="doubao-seedance-2-5-260628",
+            media_type="video",
+            requests=(settled_usage,),
+            provider_multiplier=1.0,
+            estimate=False,
+        )
+        assert isinstance(settled_cost, Priced)
+        assert settled_cost.amount == pytest.approx(31.0)
+
+        missing_usage = builtin_video_metered_usage(
+            "ark", "doubao-seedance-2-5-260628", request, _result(duration_seconds=5)
+        )
+        assert "video_tokens" not in missing_usage.quantities
+
+    def test_agent_plan_keeps_confirmed_resolutions_in_catalog_runtime_and_pricing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from lib.backends.backend_assembly.specs import builtin_video_snapshot
+        from lib.billing.metering import Unpriced, UnpricedReason
+        from lib.custom_provider.capability_view import builtin_capability_view
+        from tests.catalog_support import install_catalog
+
+        install_catalog(monkeypatch, self._catalog())
+
+        ap_model = catalog.get_model("ark-agent-plan", "doubao-seedance-2.5")
+        assert ap_model is not None
+        assert ap_model.resolutions == ["480p", "720p", "1080p"]
+        assert catalog.default_model("ark-agent-plan", "video") == "doubao-seedance-2.0-mini"
+
+        ap_runtime = builtin_video_snapshot("ark-agent-plan", "doubao-seedance-2.5")
+        assert ap_runtime.effective["resolutions"] == ("480p", "720p", "1080p")
+
+        ap_view = builtin_capability_view(
+            "ark-agent-plan", "doubao-seedance-2.5", base_model=ap_model, official=True, overrides={}
+        )
+        assert ap_view.effective["resolutions"] == ["480p", "720p", "1080p"]
+
+        ark_runtime = builtin_video_snapshot("ark", "doubao-seedance-2-5-260628")
+        assert ark_runtime.effective["resolutions"] == ("480p", "720p", "1080p", "4k")
+
+        usage_4k = builtin_video_metered_usage(
+            "ark-agent-plan", "doubao-seedance-2.5", _request(duration_seconds=5, resolution="4k", aspect_ratio="16:9")
+        )
+        assert price_builtin_call(
+            provider="ark-agent-plan",
+            model="doubao-seedance-2.5",
+            media_type="video",
+            requests=(usage_4k,),
+            provider_multiplier=1.0,
+            estimate=True,
+        ) == Unpriced(UnpricedReason.MISSING_RATE)
+        zero_mult_cost = price_builtin_call(
+            provider="ark-agent-plan",
+            model="doubao-seedance-2.5",
+            media_type="video",
+            requests=(usage_4k,),
+            provider_multiplier=0.0,
+            estimate=True,
+        )
+        assert zero_mult_cost == Priced(0.0, "CNY")
+
+        usage_1080p = builtin_video_metered_usage(
+            "ark-agent-plan",
+            "doubao-seedance-2.5",
+            _request(duration_seconds=5, resolution="1080p", aspect_ratio="16:9"),
+        )
+        cost_1080p = price_builtin_call(
+            provider="ark-agent-plan",
+            model="doubao-seedance-2.5",
+            media_type="video",
+            requests=(usage_1080p,),
+            provider_multiplier=1.0,
+            estimate=True,
+        )
+        assert isinstance(cost_1080p, Priced)
+        assert cost_1080p.amount > 0
 
 
 class TestKlingMetering:

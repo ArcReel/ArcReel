@@ -1,6 +1,6 @@
 """Host-neutral media generation tool definitions and handlers."""
 
-from server.media_tools.assets import generate_assets, list_pending_assets
+from server.media_tools.assets import generate_assets, get_asset_sheet_status
 from server.media_tools.grid import generate_grid, split_grids
 from server.media_tools.image_edits import edit_images
 from server.media_tools.narration_audio import generate_narration_audio
@@ -14,6 +14,6 @@ __all__ = [
     "generate_narration_audio",
     "generate_storyboards",
     "generate_videos",
-    "list_pending_assets",
+    "get_asset_sheet_status",
     "split_grids",
 ]

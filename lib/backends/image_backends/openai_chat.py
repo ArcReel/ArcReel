@@ -18,29 +18,26 @@ from typing import Any, ClassVar
 from openai.types.chat import ChatCompletion, ChatCompletionContentPartImageParam, ChatCompletionContentPartParam
 
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE
-from lib.backends.backend_runtime import with_artifact_retry
+from lib.backends.backend_runtime import read_reference_images, submit_sdk, with_artifact_retry
+from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
+    BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
-    ImageCapabilityError,
     ImageGenerationRequest,
     ImageGenerationResult,
     ImageRequestFacts,
     download_image_to_path,
-    image_to_base64_data_uri,
     per_image_usage,
 )
-from lib.backends.openai_shared import OPENAI_RETRYABLE_ERRORS, create_openai_client
+from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS, create_openai_client
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
 from lib.infra.async_thread import run_noninterruptible_sync
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
-#: image_config.image_size 只下传档位词（1K / 2K / 4K …）；自定义 WxH 没有对应取值，不下传。
 _IMAGE_SIZE_TIERS = {k.lower(): k for k in IMAGE_TIER_SHORT_EDGE}
-#: content 里内联的 Markdown 图片：``![alt](url)``，url 可以是 data URI 或 http(s) 地址。
 _MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(\s*([^)\s]+)\s*\)")
 
 
@@ -69,7 +66,6 @@ def _extract_image_url(message: Any) -> str | None:
 
 async def _save_image(url: str, output_path: Path) -> None:
     if not url.startswith("data:"):
-        # 取件失败只在下载层重试，不回退到重跑已计费的出图请求
         await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="Chat Completions 图像")
         return
 
@@ -81,11 +77,12 @@ async def _save_image(url: str, output_path: Path) -> None:
     await run_noninterruptible_sync(_decode_and_save)
 
 
-class OpenAIChatImageBackend:
+class OpenAIChatImageBackend(UrlImageInputMixin):
     """经 Chat Completions 出图，支持文生图与图生图。"""
 
-    # 同一个协议背后挂的是各家模型，通道本身不限张数，上限取条目，未收录时交由上游裁决。
+    CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     def __init__(
         self,
@@ -110,7 +107,7 @@ class OpenAIChatImageBackend:
 
     @property
     def capabilities(self) -> set[ImageCapability]:
-        return {ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}
+        return set(self.CHANNEL_CAPABILITIES)
 
     async def reference_image_limit(self) -> int | None:
         return self.CHANNEL_REFERENCE_LIMIT
@@ -126,18 +123,26 @@ class OpenAIChatImageBackend:
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         content: list[ChatCompletionContentPartParam] = [{"type": "text", "text": request.prompt}]
-        content.extend(await asyncio.to_thread(self._reference_parts, request))
-        response = await self._complete(content, request)
-        message = response.choices[0].message if response.choices else None
-        url = _extract_image_url(message) if message is not None else None
-        if not url:
-            raise RuntimeError(
-                f"Chat Completions 出图响应中没有图片 (model={self._model})，可能触发内容安全过滤或模型不支持出图"
-            )
-        await _save_image(url, request.output_path)
-        logger.info("Chat Completions 出图完成: %s", request.output_path)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if request.reference_images and self.image_input_uses_url("reference_images"):
+                for ref in request.reference_images:
+                    url = await url_session.issue_url(Path(ref.path))
+                    content.append({"type": "image_url", "image_url": {"url": url}})
+            else:
+                content.extend(await asyncio.to_thread(self._reference_parts, request))
+            url_session.mark_submitting()
+            response = await self._complete(content, request)
+            url_session.mark_submitted()
+            url_session.mark_settled()
+            message = response.choices[0].message if response.choices else None
+            url = _extract_image_url(message) if message is not None else None
+            if not url:
+                raise RuntimeError(
+                    f"Chat Completions 出图响应中没有图片 (model={self._model})，可能触发内容安全过滤或模型不支持出图"
+                )
+            await _save_image(url, request.output_path)
+            logger.info("Chat Completions 出图完成: %s", request.output_path)
 
-        # 按现有字段上报总输入与总输出（读侧把两类相加，见 usage_repo）。
         usage = response.usage
         return ImageGenerationResult(
             image_path=request.output_path,
@@ -155,32 +160,21 @@ class OpenAIChatImageBackend:
             image_output_tokens=usage.completion_tokens if usage is not None else None,
         )
 
-    @with_retry_async(retryable_errors=OPENAI_RETRYABLE_ERRORS)
     async def _complete(
         self, content: list[ChatCompletionContentPartParam], request: ImageGenerationRequest
     ) -> ChatCompletion:
-        return await self._client.chat.completions.create(
-            model=self._model,
-            messages=[{"role": "user", "content": content}],
-            modalities=["image", "text"],  # type: ignore[list-item]  # SDK 类型只列 text / audio
-            extra_body={"image_config": _image_config(request)},
+        return await submit_sdk(
+            lambda: self._client.chat.completions.create(
+                model=self._model,
+                messages=[{"role": "user", "content": content}],
+                modalities=["image", "text"],  # type: ignore[list-item]  # SDK 类型只列 text / audio
+                extra_body={"image_config": _image_config(request)},
+            ),
+            transport_errors=OPENAI_TRANSPORT_ERRORS,
         )
 
     def _reference_parts(self, request: ImageGenerationRequest) -> list[ChatCompletionContentPartImageParam]:
-        parts: list[ChatCompletionContentPartImageParam] = []
-        for ref in request.reference_images:
-            ref_path = Path(ref.path)
-            try:
-                data_uri = image_to_base64_data_uri(ref_path)
-            except FileNotFoundError:
-                logger.warning("参考图不存在，跳过: %s", ref_path)
-                continue
-            parts.append({"type": "image_url", "image_url": {"url": data_uri}})
-        if request.reference_images and not parts:
-            # 用户提交的是图生图却没有一张可用素材：报错而不是悄悄降级成文生图
-            raise ImageCapabilityError(
-                "image_endpoint_mismatch_no_i2i",
-                model=self._model,
-                detail="all reference images failed to open",
-            )
-        return parts
+        return [
+            {"type": "image_url", "image_url": {"url": image.data_uri()}}
+            for image in read_reference_images((ref.path for ref in request.reference_images), self.model)
+        ]

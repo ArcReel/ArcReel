@@ -48,6 +48,7 @@ from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json
 from lib.project.project_migration_report import ArtifactBackfillOutcome, MigrationSkippedArtifact
 from lib.project.project_migrations.backups import ensure_versioned_backup
+from lib.project.project_migrations.legacy_audio import V1_AUDIO_RULES, legacy_narrated_duration
 from lib.project.project_schema import parse_project_schema_version
 from lib.prompts.prompt_style import normalize_style_value
 from lib.prompts.style_templates import resolve_template_prompt
@@ -57,15 +58,12 @@ TARGET_SCHEMA_VERSION = 14
 _GRID_MEMBER_KIND = "artifact-visual/grid-member"
 _REFERENCE_VIDEO_VISUAL_KIND = "artifact-visual/video-reference"
 
-#: 更早的风格枚举值 → 当前风格模版 id。只有本迁移读它：解析一次、展开快照后该值不再出现。
 LEGACY_STYLE_MAP: dict[str, str] = {
     "Photographic": "live_premium_drama",
     "Anime": "anim_kyoto",
     "3D Animation": "anim_3d_cg",
 }
 
-#: 风格值开头的「画风：」前缀（全角/半角冒号）。``anim_arcane`` 的「油画三渲二画风：」不以
-#: 「画风」起头，因而不在此匹配之列——它的「画风」是复合词的一部分，不是可删前缀。
 _STYLE_PREFIX_RE = re.compile(r"^画风[：:]\s*")
 
 
@@ -110,7 +108,13 @@ def _plan(project_dir: Path, project: Mapping[str, Any], *, allow_stale: bool) -
     目标来裁决，放行过期目标不会让本就过期的条目混进来。
     """
     project_bytes = json.dumps(project, ensure_ascii=False).encode("utf-8")
-    planner = TargetStatePlanner(project_dir, project_bytes=project_bytes, allow_stale_formal_targets=allow_stale)
+    planner = TargetStatePlanner(
+        project_dir,
+        duration_override=legacy_narrated_duration,
+        audio_rules=V1_AUDIO_RULES,
+        project_bytes=project_bytes,
+        allow_stale_formal_targets=allow_stale,
+    )
     plan = planner.plan()
     return _Planned(plan=plan, bases=dict(planner.bases))
 
@@ -183,7 +187,6 @@ def _migrated_video_facts(
 @dataclass(frozen=True, slots=True)
 class _VersionRewrite:
     changed: bool
-    #: 选中版本记录与清单登记对不上、无法一并改写的条目：不改写登记，留给读时判过期。
     withdrawn: tuple[ArtifactKey, ...]
 
 
@@ -296,7 +299,6 @@ def migrate_v13_to_v14(project_dir: Path) -> ArtifactBackfillOutcome | None:
     migrated["schema_version"] = TARGET_SCHEMA_VERSION
     description = normalize_style_value(data.get("style_description"))
     if migrated.get("style") == data.get("style") and not description:
-        # 风格值已归一、描述为空的项目依据逐字不变：升级不该为它们付出完整目标态规划的代价。
         atomic_write_json(pj, migrated)
         return None
 

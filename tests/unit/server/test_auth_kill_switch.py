@@ -27,7 +27,7 @@ class TestIsAuthEnabled:
     @pytest.mark.parametrize(
         ("raw", "expected"),
         [
-            (None, True),  # 未设置 → 默认开启（向后兼容）
+            (None, True),
             ("true", True),
             ("True", True),
             ("TRUE", True),
@@ -40,8 +40,8 @@ class TestIsAuthEnabled:
             ("0", False),
             ("no", False),
             ("off", False),
-            ("", True),  # 空串视为未配置 → 回退默认（开启），fail-closed
-            ("  ", True),  # 仅空白同上
+            ("", True),
+            ("  ", True),
             ("  false  ", False),
         ],
     )
@@ -142,16 +142,15 @@ class TestGetCurrentUserKillSwitch:
 
 
 class TestLoginRouteKillSwitch:
-    @pytest.mark.asyncio
-    async def test_disabled_login_succeeds_with_any_password(self):
+    def test_disabled_login_succeeds_with_any_password(self):
         """端到端：AUTH_ENABLED=false 时 /auth/token 接受任意凭据。"""
         from fastapi.testclient import TestClient
 
         from server.app import app
 
         env = {"AUTH_ENABLED": "false"}
-        with patch.dict(os.environ, env), TestClient(app) as client:
-            response = client.post(
+        with patch.dict(os.environ, env):
+            response = TestClient(app).post(
                 "/api/v1/auth/token",
                 data={"username": "anyone", "password": "wrong"},
             )

@@ -97,6 +97,7 @@ class TestCustomProviderModelTable:
             "resolution",
             "capability_overrides",
             "path_overrides",
+            "image_input_mode",
             "created_at",
             "updated_at",
         }

@@ -40,6 +40,8 @@ from tests.legacy_project_shapes import (
     add_legacy_manual_uploads,
     advance_project_schema,
     legacy_transition_presentation_basis,
+    read_version_history,
+    use_legacy_history,
     without_version_content_digests,
     write_legacy_ad_reference_video_project,
     write_legacy_episode_id_remnants_project,
@@ -214,7 +216,6 @@ def test_report_describes_the_completed_chain_and_keeps_legacy_audio_skips(tmp_p
     }
     status = WorkflowStateService(ProjectManager(tmp_path)).get_status(project_dir.name, 1)
     assert status.migration_report == report
-    # 旧音频的选中版本记录没有 TTS 设置，不被登记，项目判为后期配音
     assert _read_json(project_dir / "project.json")["narration_delivery"] == "post_production"
 
 
@@ -252,7 +253,9 @@ async def test_project_with_registered_tts_audio_becomes_tts_and_its_audio_stays
         await service.set_setting("narration_voice", "Cherry")
         await service.set_setting("narration_speed", "0.8")
         await session.commit()
-    defaults, voice, speed = await ConfigResolver(db_factory).default_narration_tts()
+    from lib.video_runtime.audio import default_narration_tts
+
+    defaults, voice, speed = await default_narration_tts(ConfigResolver(db_factory))
     assert (defaults.model_id, voice, speed) == ("qwen-tts-latest", "Cherry", 0.8)
     assert _read_json(project_dir / "project.json") == project
     assert await _tts_status(project_dir, "E1S1") is ArtifactStatus.CURRENT
@@ -277,9 +280,9 @@ async def test_project_with_registered_tts_audio_becomes_tts_and_its_audio_stays
         assert (summary.episodes[0].videos.available, summary.episodes[0].videos.stale) == (2, 0)
 
     manager.update_project(project_dir.name, lambda value: value.update(narration_voice="Cherry"))
-    assert await _tts_status(project_dir, "E1S1") is ArtifactStatus.STALE
+    assert await _tts_status(project_dir, "E1S1") is ArtifactStatus.CURRENT
     status = WorkflowStateService(manager).get_status(project_dir.name, 1)
-    assert status.artifacts["audio"]["stale_ids"] == ["E1S1", "E1S2"]
+    assert status.artifacts["audio"]["current_ids"] == ["E1S1", "E1S2"]
     manager.update_project(project_dir.name, lambda value: value.update(narration_voice="Ethan"))
     assert await _tts_status(project_dir, "E1S1") is ArtifactStatus.CURRENT
 
@@ -300,7 +303,6 @@ async def test_tts_snapshot_takes_the_most_recently_generated_audio_settings(tmp
     project = _read_json(project_dir / "project.json")
     assert project["narration_delivery"] == "use_tts"
     assert (project["audio_backend"], project["narration_voice"]) == ("openai/tts-1", "alloy")
-    # 快照不设语速：旧项目里「跟随全局默认」的语速字段不再保留
     assert "narration_speed" not in project
     assert await _tts_status(project_dir, "E1S2") is ArtifactStatus.CURRENT
     assert await _tts_status(project_dir, "E1S1") is ArtifactStatus.STALE
@@ -327,7 +329,11 @@ async def test_upgrade_preserves_paid_videos_raised_by_tts_but_does_not_refresh_
         _write_json(script_path, script)
     advance_project_schema(project_dir, to_version=schema_version)
     adapter = ProjectArtifactManifestAdapter(project_dir)
-    legacy_target = TargetStatePlanner(project_dir).plan()
+    from lib.project.project_migrations.legacy_audio import V1_AUDIO_RULES, legacy_narrated_duration
+
+    legacy_target = TargetStatePlanner(
+        project_dir, duration_override=legacy_narrated_duration, audio_rules=V1_AUDIO_RULES
+    ).plan()
     for unit_id in ("E1S1", "E1S2"):
         key = ArtifactKey.episode_video(1, unit_id)
         assert adapter.get_entry(key) == legacy_target.entries[key]
@@ -346,7 +352,7 @@ async def test_upgrade_preserves_paid_videos_raised_by_tts_but_does_not_refresh_
     assert status.artifacts["videos"]["current_ids"] == ["E1S1"]
     assert status.artifacts["videos"]["stale_ids"] == ["E1S2"]
     assert adapter.get_entry(ArtifactKey.episode_video(1, "E1S2")) == stale_entry
-    after = without_version_content_digests(_read_json(versions_path))
+    after = without_version_content_digests(read_version_history(project_dir))
     selected = after["videos"]["E1S1"]["versions"][0]
     assert selected == {**before["videos"]["E1S1"]["versions"][0], VIDEO_CURRENCY_DURATION_FIELD: 4}
     assert after["videos"]["E1S2"] == before["videos"]["E1S2"]
@@ -387,7 +393,6 @@ def test_project_without_registered_narration_audio_becomes_post_production(tmp_
         "whole_source_files": [{"source_file": "source/1-7-0227.txt"}],
         "narration_delivery": "post_production",
         EPISODE_ID_HIGH_WATER_KEY: 1,
-        # 整本源文还没有切出集
         "source_remaining": True,
         "schema_version": 16,
     }
@@ -428,7 +433,7 @@ def test_upgrade_does_not_refresh_a_raised_video_whose_narration_is_not_current(
     migrate_project_dir(project_dir)
 
     assert adapter.get_entry(key) == entry
-    assert without_version_content_digests(_read_json(versions_path))["videos"] == versions["videos"]
+    assert without_version_content_digests(read_version_history(project_dir))["videos"] == versions["videos"]
     status = WorkflowStateService(ProjectManager(tmp_path)).get_status(project_dir.name, 1)
     assert status.artifacts["videos"]["stale_ids"] == ["E1S1"]
     assert status.artifacts["videos"]["current_ids"] == []
@@ -448,7 +453,7 @@ def test_raised_video_duration_rebase_can_resume_before_project_version_commit(
     project_bytes = project_path.read_bytes()
     adapter = ProjectArtifactManifestAdapter(project_dir)
     old_entries = adapter.snapshot_entries()
-    migrate_project_dir(project_dir)
+    advance_project_schema(project_dir, to_version=16)
     new_entries = adapter.snapshot_entries()
     versions_path = project_dir / "versions" / "versions.json"
     new_versions = versions_path.read_bytes()
@@ -456,10 +461,11 @@ def test_raised_video_duration_rebase_can_resume_before_project_version_commit(
     project_path.write_bytes(project_bytes)
     if not manifest_committed:
         adapter.replace_entries_atomically(old_entries)
-    assert migrate_project_dir(project_dir) is True
+    advance_project_schema(project_dir, to_version=16)
 
     assert adapter.snapshot_entries() == new_entries
     assert versions_path.read_bytes() == new_versions
+    migrate_project_dir(project_dir)
     status = WorkflowStateService(ProjectManager(tmp_path)).get_status(project_dir.name, 1)
     assert status.artifacts["videos"]["current_ids"] == ["E1S1"]
 
@@ -470,7 +476,6 @@ async def test_current_presentation_and_subtitle_stay_current_and_preview_rebuil
     project_dir = _v15_legacy_presentation(tmp_path)
     legacy = _read_json(project_dir / _PRESENTATION_PATH)
     adapter = ProjectArtifactManifestAdapter(project_dir)
-    # v15 的读法：登记等于按实时转场算出的旧依据，即为时新。
     assert adapter.get_entry(_PRESENTATION_KEY) == ArtifactManifestEntry(
         _PRESENTATION_PATH, _legacy_digest_of(legacy, transition="fade")
     )
@@ -540,6 +545,7 @@ def test_rerun_after_the_manifest_was_rebased_but_the_file_was_not(tmp_path: Pat
     migrated_bytes = (project_dir / _PRESENTATION_PATH).read_bytes()
     entries = ProjectArtifactManifestAdapter(project_dir).snapshot_entries()
 
+    use_legacy_history(project_dir)
     (project_dir / _PRESENTATION_PATH).write_bytes(legacy_bytes)
     (project_dir / "project.json").write_bytes(project_bytes)
     migrate_v15_to_v16(project_dir)
@@ -619,11 +625,6 @@ def test_the_whole_chain_registers_uploads_made_before_the_manifest(tmp_path: Pa
         _status(project_dir, ArtifactKey.episode_storyboard(1, "E1S2"), "storyboards/scene_E1S2.png")
         is ArtifactStatus.CURRENT
     )
-
-
-# ---------------------------------------------------------------------------
-# 集 ID 与播出顺序分离
-# ---------------------------------------------------------------------------
 
 
 def test_high_water_covers_ledger_disk_remnants_and_recorded_ids(tmp_path: Path) -> None:
@@ -777,7 +778,6 @@ def test_episode_file_without_a_ledger_entry_becomes_an_own_source_episode(tmp_p
     assert status.content.episode_source == "present"
     assert status.content.source_remaining is True
     assert status.operations["prepare_script_plan"].state == "admitted"
-    # 项目列表不读源文，读迁移记下的结论：与制作状态一致，已有的集全部完成也不算项目完成
     assert project["source_remaining"] is True
     assert WorkflowStateService(pm).get_project_summary(project_dir.name, currency="registered").source_remaining
 

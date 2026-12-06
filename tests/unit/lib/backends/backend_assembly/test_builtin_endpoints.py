@@ -10,17 +10,12 @@ import pytest
 from arcreel_catalog_core import BuiltinProviderListing
 from lib.backends.backend_assembly import specs
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
-from lib.backends.backend_assembly.specs import (
-    PROVIDER_ENDPOINTS,
-    ProviderEndpoints,
-    builtin_model_spec,
-    declared_builtin_video_capabilities,
-    infer_builtin_endpoint,
-    validate_endpoint_declarations,
-)
+from lib.backends.backend_assembly.specs import builtin_model_spec, declared_builtin_video_capabilities
+from lib.backends.builtin_endpoints import PROVIDER_ENDPOINTS, ProviderEndpoints
+from lib.backends.endpoint_prefill import infer_builtin_endpoint
 from lib.catalog import query as catalog
 from lib.config.registry import PROVIDER_REGISTRY
-from lib.custom_provider.endpoints import ENDPOINT_REGISTRY
+from lib.video_runtime.builtin import build_builtin_backend
 
 
 @pytest.fixture
@@ -35,7 +30,8 @@ def _install(*models: catalog.UserAddedModel) -> None:
 
 def _built_endpoint_and_text_to_video(provider_id: str, model_id: str):
     spec = builtin_model_spec(provider_id, "video", model_id)
-    backend = spec.build_backend(
+    backend = build_builtin_backend(
+        spec,
         LoadedConfig(
             credentials={"api_key": "sk-test"}, provider_meta=PROVIDER_REGISTRY[provider_id], rate_limiter=None
         ),
@@ -51,7 +47,6 @@ class TestDeclarations:
             for media_type in catalog.provider_media_types(provider_id):
                 declared = PROVIDER_ENDPOINTS[(provider_id, media_type)]
                 assert declared.default in declared.endpoints
-        validate_endpoint_declarations()
 
     def test_a_default_outside_the_options_is_rejected(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setitem(
@@ -61,21 +56,6 @@ class TestDeclarations:
         )
         with pytest.raises(ValueError, match="default endpoint 'kling-video-pro-silent'"):
             specs._validate_provider_specs()
-
-    def test_an_endpoint_of_another_media_type_is_rejected(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.setitem(
-            PROVIDER_ENDPOINTS,
-            ("ark", "video"),
-            ProviderEndpoints("ark", "video", ("ark-seedance-2", "ark-seedream-4"), "ark-seedance-2"),
-        )
-        with pytest.raises(ValueError, match="'ark-seedream-4'"):
-            validate_endpoint_declarations()
-
-    def test_shared_endpoint_names_are_builtin_endpoints_of_the_registry(self):
-        for declared in PROVIDER_ENDPOINTS.values():
-            for endpoint in declared.endpoints:
-                if endpoint not in specs.PROVIDER_ONLY_ENDPOINTS:
-                    assert ENDPOINT_REGISTRY[endpoint].source == "builtin"
 
 
 class TestAssemblyFollowsTheEndpoint:
@@ -113,7 +93,6 @@ class TestAssemblyFollowsTheEndpoint:
         _install(catalog.UserAddedModel("minimax", "acme-video", "video", endpoint="minimax-hailuo-v1-fast"))
 
         assert _built_endpoint_and_text_to_video("minimax", "acme-video") == ("minimax-hailuo-v1-fast", False)
-        # Fast 只接受图生视频：通道能力随端点变，与模型名无关
         assert declared_builtin_video_capabilities("minimax", "acme-video").text_to_video is False
 
     def test_the_same_endpoint_declares_the_same_capabilities_whatever_the_model_name(self, user_added: None):
@@ -170,7 +149,6 @@ class TestPrefill:
             ("minimax", "image", "MiniMax-H3-Image-Highspeed", "minimax-h3-image"),
             ("minimax", "image", "image-01-live", "minimax-image"),
             ("minimax", "image", "acme-image", "minimax-image"),
-            # 名字推出的是别的供应商的端点：落回这个供应商的默认端点
             ("grok", "video", "grok-imagine-video-2", "grok-video-classic"),
             ("grok", "video", "grok-imagine-video", "grok-video-classic"),
             ("vidu", "video", "viduq2", "vidu-video-q2"),
@@ -180,20 +158,27 @@ class TestPrefill:
             ("vidu", "video", "viduq3-mix", "vidu-video-q3-mix"),
             ("vidu", "video", "viduq3-ad", "vidu-video-q3-ad"),
             ("kling", "video", "kling-v2-6", "kling-video-pro-audio"),
-            # 只在新版 API 上提供的型号
             ("kling", "video", "kling-4.0", "kling-video-model-path"),
             ("kling", "video", "kling-4.0-flash", "kling-video-model-path"),
             ("kling", "video", "kling-3.0-turbo", "kling-video-model-path"),
+            ("kling", "image", "kling-4.0", "kling-image-model-path"),
+            ("kling", "image", "kling-4.0-image", "kling-image-model-path"),
+            ("kling", "image", "kling-image-4.0", "kling-image-model-path"),
+            ("kling", "image", "kling-image-o1", "kling-image"),
             ("ark", "image", "kling-image-o2", "ark-seedream-4"),
             ("ark", "video", "doubao-seedance-2-5-260628", "ark-seedance-2-5"),
             ("ark-agent-plan", "video", "doubao-seedance-2.0-mini", "ark-seedance-2"),
             ("ark", "video", "doubao-seedance-1-5-pro-251215", "ark-seedance-1"),
             ("ark", "video", "ep-20261104-opaque", "ark-seedance-2"),
-            # 百炼语音：qwen-audio-*-tts 走 SpeechSynthesizer，其余落回默认的 multimodal 端点
             ("dashscope", "audio", "qwen-audio-3.1-tts-flash", "dashscope-speech-synthesizer"),
             ("dashscope", "audio", "qwen-audio-3.0-tts-plus", "dashscope-speech-synthesizer"),
             ("dashscope", "audio", "qwen3-tts-flash", "dashscope-tts"),
             ("dashscope", "audio", "cosyvoice-v3", "dashscope-tts"),
+            ("dashscope", "video", "pixverse/pixverse-v6-max-t2v", "dashscope-pixverse-video"),
+            ("dashscope", "video", "pixverse/pixverse-v6-max-it2v", "dashscope-pixverse-video"),
+            ("dashscope", "video", "pixverse/pixverse-v6-t2v", "dashscope-always-on-video"),
+            ("dashscope", "video", "pixverse/pixverse-v5.6-t2v", "dashscope-always-on-video"),
+            ("dashscope", "video", "pixverse/pixverse-c1-t2v", "dashscope-always-on-video"),
             ("gemini-aistudio", "video", "gemini-omni-1.1-flash", "gemini-interactions-video"),
             ("gemini-aistudio", "video", "gemini-omni-1.2-flash", "gemini-interactions-video"),
             ("gemini-vertex", "video", "gemini-omni-1.2-flash", "gemini-vertex-interactions-video"),
@@ -216,6 +201,9 @@ class TestPrefill:
         ("dashscope", "wan2.7-image-pro", "dashscope-wan-image"),
         ("dashscope", "qwen-image-edit-plus", "dashscope-qwen-image-edit"),
         ("dashscope", "qwen-image-2.0", "dashscope-qwen-image"),
+        ("dashscope", "vidu/viduq3.1-fast_reference2image", "dashscope-vidu-image"),
+        ("dashscope", "vidu/vidu-image_reference2image", "dashscope-qwen-image"),
+        ("dashscope", "vidu/vidu-i2.5-fos_reference2image", "dashscope-qwen-image"),
         ("agnes", "agnes-image-2.5-flash", "agnes-image-tier"),
         ("agnes", "agnes-image-2.1-flash", "agnes-image-pixels"),
     ],

@@ -8,8 +8,9 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from fastapi import Request
+from pydantic import BaseModel
 
-from lib.episode.episode_ids import episode_display_name
+from lib.episode.episode_ids import episode_display_name, item_id_episode
 from lib.project.project_manager import get_project_manager
 
 _EPISODE_REF = re.compile(r"(?:集（id=(\d+)）|(?:episode|tập) \(id=(\d+)\))", re.IGNORECASE)
@@ -39,23 +40,36 @@ def present_episode_diagnostics(value: Any, project: Mapping[str, Any], translat
     if isinstance(value, str):
         return render_episode_text(value, project, translate)
     if isinstance(value, list):
-        return [
-            present_episode_diagnostics(item, project, translate) if isinstance(item, (dict, list)) else item
-            for item in value
-        ]
-    if isinstance(value, dict):
-        presented = dict(value)
-        for key, item in value.items():
+        changes = {}
+        for index, item in enumerate(value):
+            if isinstance(item, (BaseModel, dict, list)):
+                result = present_episode_diagnostics(item, project, translate)
+                if result is not item:
+                    changes[index] = result
+        if changes:
+            return [changes.get(index, item) for index, item in enumerate(value)]
+    if isinstance(value, (dict, BaseModel)):
+        fields = (
+            value.items()
+            if isinstance(value, dict)
+            else ((name, getattr(value, name)) for name in type(value).model_fields)
+        )
+        updates = {}
+        for key, item in fields:
             if key in _TEXT_FIELDS and isinstance(item, str):
-                presented[key] = render_episode_text(item, project, translate)
+                result = render_episode_text(item, project, translate)
+                if result != item:
+                    updates[key] = result
             elif key == "warnings" and isinstance(item, list):
-                presented[key] = [
-                    render_episode_text(warning, project, translate) if isinstance(warning, str) else warning
-                    for warning in item
-                ]
-            elif key not in _DATA_FIELDS and isinstance(item, (dict, list)):
-                presented[key] = present_episode_diagnostics(item, project, translate)
-        return presented
+                warnings = [render_episode_text(w, project, translate) if isinstance(w, str) else w for w in item]
+                if warnings != item:
+                    updates[key] = warnings
+            elif key not in _DATA_FIELDS and isinstance(item, (BaseModel, dict, list)):
+                result = present_episode_diagnostics(item, project, translate)
+                if result is not item:
+                    updates[key] = result
+        if updates:
+            return value.model_copy(update=updates) if isinstance(value, BaseModel) else {**value, **updates}
     return value
 
 
@@ -71,3 +85,30 @@ async def present_request_diagnostics(value: Any, request: Request, translate: C
     except (OSError, ValueError):
         project = {}
     return present_episode_diagnostics(value, project, translate)
+
+
+def item_location(request: Request, params: dict[str, Any]) -> dict[str, Any]:
+    item_id = params.get("item_id") or params.get("unit_id") or params.get("resource_id")
+    if not isinstance(item_id, str) or (episode := item_id_episode(item_id)) is None:
+        return {}
+    service = getattr(request.app.state, "project_event_service", None)
+    name = request.path_params.get("project_name") or request.path_params.get("name")
+    location = service.locate_items(name, [item_id])[0] if service and name else {}
+    position = params.get("position")
+    return {
+        "episode": episode,
+        "item_id": item_id,
+        "position": position if isinstance(position, int) else location.get("position"),
+        "location_status": "found" if isinstance(position, int) else location.get("status", "unloaded"),
+    }
+
+
+def with_problem_locations(request: Request, detail: Any) -> Any:
+    if isinstance(detail, dict):
+        detail = {**detail, **item_location(request, detail)}
+        if isinstance(detail.get("problems"), list):
+            detail["problems"] = [
+                {**problem, **item_location(request, problem)} if isinstance(problem, dict) else problem
+                for problem in detail["problems"]
+            ]
+    return detail

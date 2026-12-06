@@ -1,4 +1,6 @@
 MESSAGES = {
+    "asset_resource_busy": "Tài sản này có tác vụ đang chờ hoặc đang chạy. Hãy thử lại khi tác vụ hoàn tất.",
+    "apply_failed_resource_busy": "Không thể ghi đè tài nguyên trong dự án khi tác vụ của tài nguyên đang chờ hoặc đang chạy. Hãy thử lại khi tác vụ hoàn tất.",
     "episode_position_name": "Tập {position}",
     "episode_unlisted_name": "Tập chưa đặt tên",
     "episode_script_name": "Kịch bản của “{name}”",
@@ -9,7 +11,6 @@ MESSAGES = {
     "operation_formal_script_missing": "{where} chưa có kịch bản chính thức; hãy xác nhận kế hoạch hoặc tự viết kịch bản trước khi soạn prompt",
     "operation_formal_script_exists": "{where} đã có kịch bản chính thức. Muốn thay thế toàn bộ, hãy tạo lại một cách rõ ràng và xác nhận ghi đè. Soạn prompt chỉ bổ sung các mục đang chờ",
     "operation_no_pending_authoring": "{where} không có mục chờ soạn",
-    "operation_prompt_authoring_draft_pending": "{where} có bản nháp soạn prompt cần xử lý nên chưa thể soạn prompt",
     "operation_ad_brief_and_products_missing": "Hãy thêm ý tưởng sáng tạo hoặc ít nhất một sản phẩm trước khi AI tạo kịch bản quảng cáo/phim ngắn",
     "operation_no_available_video": "{where} chưa có video khả dụng để dựng; hãy tạo video trước",
     "operation_refused": "Hiện chưa thể thực hiện thao tác này",
@@ -20,10 +21,6 @@ MESSAGES = {
     "operation_redo_episode": "Lập lại kế hoạch kịch bản và xác nhận lại trước khi tạo lại tập.",
     "operation_admission_unavailable": "Không thể đọc điều kiện thực hiện thao tác cho tập (id={episode})",
     "ad_script_rejected": "Kịch bản do AI tạo không hợp lệ nên chưa được ghi thành kịch bản chính thức và chưa đăng ký tài sản nào: {details}. Hãy bổ sung chỉ dẫn rồi tạo lại",
-    "operation_draft_repair_envelope": "Sửa cấu trúc bản nháp, rồi gọi {tool} để kiểm tra và áp dụng.",
-    "operation_draft_repair_violations": "Sửa content tại các vị trí violations trong bản nháp, rồi gọi {tool} để áp dụng.",
-    "operation_draft_finish": "Bản nháp này có thể chỉnh sửa; giữ các thay đổi hiện có, rồi gọi {tool} để kiểm tra và áp dụng.",
-    "operation_draft_action": "Bản nháp: {path}. {action}",
     "operation_episode_source_location": "Vị trí nguồn của tập: {path}; plan_episodes tạo nguồn cho các tập đã lập kế hoạch.",
     "project_migration_failed": "Dự án '{name}' chưa hoàn tất nâng cấp dữ liệu nên không thể tạo nội dung. Lý do: {reason}. Hãy sửa trong cuộc trò chuyện với tác nhân AI rồi thử nâng cấp lại",
     "project_not_found": "Dự án '{name}' không tồn tại hoặc chưa được khởi tạo",
@@ -53,6 +50,7 @@ MESSAGES = {
     "prompt_preview_invalid": "Không thể kết xuất lời nhắc, hãy kiểm tra định dạng",
     "prompt_preview_pending": "Lời nhắc của phân cảnh này đang chờ tạo: để Agent viết, hoặc tự điền trong trình soạn",
     "script_prompt_pending": "Lời nhắc của phân cảnh '{segment_id}' đang chờ tạo; hãy để Agent viết hoặc tự điền trước khi tạo",
+    "style_upload_superseded": "Đã tải lên ảnh phong cách mới hơn. Kết quả phân tích này đã bị loại bỏ.",
     "script_conversion_conflict": "Kịch bản chính thức đã bị bên khác sửa trong lúc chuyển đổi, lần này không ghi đè; hãy tải lại rồi thử lại",
     "scene_not_found": "Cảnh '{id}' không tồn tại",
     "segment_not_found": "Đoạn '{id}' không tồn tại",
@@ -73,9 +71,10 @@ MESSAGES = {
     "invalid_encoding": "Lỗi mã hóa tệp, vui lòng dùng tệp văn bản mã hóa UTF-8",
     "unauthorized": "Tên đăng nhập hoặc mật khẩu không đúng",
     "task_not_found": "Tác vụ '{id}' không tồn tại",
+    "task_lookup_too_many_ids": "Mỗi yêu cầu chỉ được tra cứu tối đa {limit} ID tác vụ",
     "task_running_not_cancellable": "Tác vụ '{id}' đã bắt đầu chạy nên không thể hủy; tác vụ sẽ chạy đến khi hoàn tất và giữ lại kết quả",
     "task_retry_download_unavailable": "Tác vụ '{id}' hiện không thể thử tải lại",
-    # Lý do tác vụ thất bại (GenerationWorker lưu mã lỗi + tham số; tasks API kết xuất theo ngôn ngữ khi đọc)
+    "task_retry_download_server_stopping": "Máy chủ đang tắt. Hãy thử tải xuống lại sau khi máy chủ khởi động lại.",
     "task_fail_provider_unsupported_media": "Nhà cung cấp {provider_id} không hỗ trợ tạo {media_type}",
     "task_fail_provider_rejected": "Nhà cung cấp đã từ chối yêu cầu tạo này (HTTP {status})",
     "task_fail_dispatch_provider_requeue_failed": "Nhà cung cấp tác vụ đã đổi từ {claimed_provider_id} sang {actual_provider_id}, nhưng không thể đưa tác vụ trở lại hàng đợi để nhận khe mới; vui lòng thử lại",
@@ -89,7 +88,7 @@ MESSAGES = {
     "task_fail_restart_lost_checkpoint_no_job_id": "Tác vụ đã vượt qua ranh giới gửi nhưng chưa lưu mã tác vụ của nhà cung cấp và không thể tự động thử lại vì có nguy cơ tính phí trùng",
     "task_fail_execution_identity_unrecoverable": "Không thể khôi phục danh tính gửi của tác vụ: {detail}",
     "task_fail_resume_unsupported_provider": "Nhà cung cấp {provider_id} không hỗ trợ tiếp tục tác vụ; vui lòng thử lại thủ công để tránh bị tính phí trùng",
-    "task_fail_resume_unsupported_capacity_zero": "Nhà cung cấp {provider_id} có dung lượng video bằng 0 và không thể tiếp tục tác vụ; vui lòng thử lại thủ công",
+    "task_fail_resume_unsupported_capacity_zero": "Tác vụ này đã không thể tiếp tục vì khi đó nhà cung cấp {provider_id} có dung lượng video bằng 0",
     "task_fail_resume_unsupported_detail": "Không thể tiếp tục tác vụ: {detail}",
     "task_fail_resume_expired_detail": "Thông tin tiếp tục tác vụ đã hết hạn: {detail}",
     "task_fail_resume_endpoint_changed_detail": (
@@ -109,6 +108,7 @@ MESSAGES = {
     "task_fail_comfyui_output_missing": "ComfyUI đã chạy xong nhưng node thành phẩm {nodes} không tạo ra tệp nào; hãy kiểm tra liên kết node của nó và chuỗi tạo thành phẩm của workflow",
     "task_fail_image_output_missing": "Mô hình {model} không trả về ảnh, có thể do bộ lọc an toàn nội dung; hãy điều chỉnh prompt hoặc ảnh tham chiếu rồi thử lại",
     "task_fail_image_output_format_unsupported": "Mô hình {model} trả về ảnh định dạng {media_type} không thể chuyển sang PNG; hãy dùng mô hình xuất ảnh raster",
+    "task_fail_image_task_expired": "Tác vụ tạo ảnh bất đồng bộ của mô hình {model} đã hết hạn nên không thể lấy kết quả; hãy tạo lại",
     "task_fail_comfyui_output_type_mismatch": "ComfyUI tạo ra {filename}, không phải loại tệp mà endpoint này cần xuất (cần {expected}); hãy trỏ liên kết node thành phẩm tới node xuất thành phẩm cuối cùng, hoặc đổi node lưu đó sang định dạng được hỗ trợ (với SaveVideo, hãy chọn h264-mp4)",
     "task_fail_comfyui_output_container_mismatch": "Nội dung của {filename} do ComfyUI tạo ra không phải container mà endpoint này cần xuất (cần {expected}); hãy đổi node lưu sang định dạng được hỗ trợ (với SaveVideo, hãy chọn h264-mp4)",
     "task_fail_artifact_download_failed": "Đã tạo video nhưng tải tệp xuống thất bại; hãy thử tải lại: {detail}",
@@ -182,6 +182,8 @@ MESSAGES = {
     "text_default_model_not_set": "Chưa đặt mô hình văn bản mặc định: hãy chọn trong Cài đặt → Mô hình mặc định; nếu chưa cấu hình nhà cung cấp nào, hãy thêm trong Cài đặt → Nhà cung cấp trước",
     "audio_default_model_not_set": "Chưa đặt mô hình lồng tiếng thuyết minh mặc định: hãy chọn trong Cài đặt → Mô hình mặc định; nếu chưa cấu hình nhà cung cấp hỗ trợ chuyển văn bản thành giọng nói, hãy thêm trong Cài đặt → Nhà cung cấp trước",
     "narration_tts_model_invalid": "Mô hình TTS đã chọn không khả dụng; hãy chọn mô hình của nhà cung cấp tổng hợp giọng nói",
+    "narration_tts_clear_conflict": "Khi xóa mô hình thuyết minh, hãy xóa cả giọng nói và tốc độ",
+    "narration_tts_voice_invalid": "Chọn giọng nói mà mô hình TTS này hỗ trợ",
     "narration_tts_voice_required": "Khi chọn lồng tiếng TTS, cần nhập giọng đọc thuyết minh",
     "narration_tts_speed_invalid": "Tốc độ giọng đọc phải là số dương",
     "narration_tts_speed_out_of_range": "Mô hình TTS đã chọn hỗ trợ tốc độ giọng đọc từ {minimum} đến {maximum}, giá trị hiện tại là {speed}. Hãy thay đổi hoặc xóa tốc độ giọng đọc",
@@ -209,7 +211,6 @@ MESSAGES = {
     "scene_task_submitted": "Đã gửi tác vụ tạo hình tài sản cảnh cho '{name}'",
     "prop_task_submitted": "Đã gửi tác vụ tạo hình tài sản đạo cụ cho '{name}'",
     "product_task_submitted": "Đã gửi tác vụ tạo hình tài sản hàng hóa cho '{name}'",
-    # Files
     "file_not_found": "Tệp không tồn tại: {path}",
     "forbidden_access": "Cấm truy cập tệp ngoài thư mục dự án",
     "invalid_upload_type": "Loại tải lên không hợp lệ: {upload_type}",
@@ -225,7 +226,6 @@ MESSAGES = {
     "bgm_silent": "Nhạc nền này gần như không có tiếng nên không đo được độ lớn âm thanh. Hãy tải lên tệp âm thanh có tiếng",
     "bgm_ffmpeg_unavailable": "ffmpeg đi kèm hiện không dùng được nên không đo được độ lớn âm thanh của nhạc nền; tạm thời chưa thể tải nhạc nền lên",
     "vision_model_required": "Mô hình văn bản {provider}/{model} không hỗ trợ đầu vào hình ảnh (vision) nên không thể thực hiện tác vụ {task}; vui lòng chọn mô hình văn bản hỗ trợ vision cho cấp đơn giản hoặc mô hình mặc định trong cài đặt",
-    "draft_generation_invalid": "Kết quả có {count} vi phạm và đã được lưu thành bản nháp. Hãy sửa bản nháp hoặc nhờ AI sửa.",
     "internal_server_error": "Lỗi máy chủ nội bộ, vui lòng thử lại sau",
     "asset_field_must_be_string": "giá trị trường này phải là văn bản",
     "asset_field_must_be_string_list": "giá trị trường này phải là danh sách văn bản",
@@ -234,27 +234,9 @@ MESSAGES = {
     "asset_reference_file_not_owned": "Ảnh tham chiếu và âm thanh tham chiếu của “{name}” chỉ được dùng tệp mang tên của chính nó. Hãy tải lên riêng cho nó",
     "invalid_asset_type": "Loại tài nguyên phải là character / scene / prop",
     "invalid_asset_filename": "Tên tệp không được chứa ký tự phân tách đường dẫn hoặc ..",
-    "invalid_draft_stage": "Giai đoạn bản nháp không hợp lệ: {stage}",
-    "draft_file_not_found": "Tệp bản nháp không tồn tại",
-    "draft_invalid_json": "Bản nháp kế hoạch kịch bản có cấu trúc không hợp lệ; vui lòng kiểm tra và thử lại",
-    "draft_not_found": "Tập (id={episode}) không có bản nháp này; có thể nó đã được áp dụng hoặc bị hủy",
-    "draft_revision_conflict": "Bản nháp đã thay đổi trong lúc bạn chỉnh sửa nên thao tác chưa được áp dụng; hãy xem nội dung mới nhất rồi thử lại",
-    "draft_formal_revision_conflict": (
-        "Nội dung chính thức đã thay đổi sau khi bản nháp được tạo nên lần lưu này chưa được áp dụng; "
-        "hãy hủy bản nháp hoặc giao cho tác nhân hợp nhất"
-    ),
-    "draft_agent_owned": "Tác nhân đang sửa nội dung này; hãy giao cho tác nhân hoàn tất hoặc hủy bản sửa này",
     "blank_script_formal_exists": "Tập này đã có kịch bản chính thức nên không thể bắt đầu từ trang trống. Hãy sửa trực tiếp trên dòng thời gian",
-    "draft_doc_type_not_applicable": "Loại bản nháp này không áp dụng cho dự án hiện tại",
-    "draft_save_failed": "Bản nháp đã được lưu nhưng chưa kiểm tra xong; vui lòng thử lại sau",
-    "draft_formal_unit_dialogue_overload": "Bản nháp đã được lưu nhưng chưa được áp dụng: đơn vị video {position} trong kịch bản cần khoảng {spoken_seconds} giây để đọc hết lời thoại, vượt quá thời lượng {duration_seconds} giây của đơn vị. Hãy kéo dài đơn vị này trên dòng thời gian, tách nó ra hoặc rút gọn lời thoại, rồi lưu lại bản nháp",
-    "draft_formal_unit_duration_off_tier": "Bản nháp đã được lưu nhưng chưa được áp dụng: đơn vị video {position} trong kịch bản dài {duration_seconds} giây, không thuộc các mức thời lượng mà mô hình video hiện tại hỗ trợ (có thể chọn: {tiers} giây). Hãy đổi thời lượng của đơn vị này trên dòng thời gian sang một mức hợp lệ, rồi lưu lại bản nháp",
-    "draft_formal_unit_invalid": "Bản nháp đã được lưu nhưng chưa được áp dụng: nội dung của đơn vị video {position} trong kịch bản không đáp ứng yêu cầu viết prompt. Hãy sửa nội dung hoặc thời lượng của đơn vị này trên dòng thời gian, rồi lưu lại bản nháp",
-    "draft_repair_failed": "AI chưa sửa xong, bản nháp không thay đổi. Hãy thử lại, tự sửa hoặc giao cho Agent",
-    "draft_repair_task_active": "AI đang sửa bản nháp này. Hãy thử lại sau khi hoàn tất",
     "script_review_not_applicable": "Tập này không áp dụng xác nhận nội dung (chế độ này không tạo ra kết quả kế hoạch kịch bản để xác nhận)",
     "script_review_no_script_plan": "Chưa có kết quả kế hoạch kịch bản để xác nhận; vui lòng hoàn tất kế hoạch kịch bản trước",
-    "script_review_quarantined": ("Tập này có bản nháp cần xử lý; hãy sửa hoặc hủy bản nháp trước khi xác nhận"),
     "script_review_conflict": (
         "Bản nháp kế hoạch kịch bản đã bị người chỉnh sửa khác thay đổi trong lúc bạn đang chỉnh sửa; lần lưu này chưa được áp dụng. "
         "Hãy tải lại để xem nội dung mới nhất, hợp nhất thay đổi của bạn rồi lưu lại"
@@ -264,13 +246,13 @@ MESSAGES = {
     "script_review_overwrite_required": "Tập này đã có kịch bản chính thức. Xác nhận sẽ thay thế toàn bộ. Hãy xem danh sách mất mát, đồng ý ghi đè rồi thử lại",
     "script_overwrite_separator": ", ",
     "script_overwrite_summary": "Tập này đã có kịch bản chính thức. Xác nhận sẽ thay thế toàn bộ: {count} mục kịch bản hiện có bị xóa, lời thoại và prompt đã sửa tay trên dòng thời gian cũng bị bỏ.",
-    "script_overwrite_loss": "Các mục cũ được chuyển vào thùng rác dự án và giữ trong 30 ngày, cùng với: {items}.",
+    "script_overwrite_loss": "Lần ghi đè này sẽ xóa: {items}.",
     "script_overwrite_loss_storyboard": "{count} ảnh phân cảnh",
     "script_overwrite_loss_video": "{count} video",
     "script_overwrite_loss_narration_audio": "{count} đoạn lồng tiếng",
     "script_overwrite_loss_end_frame": "{count} khung hình cuối",
     "script_overwrite_loss_grid": "{count} phân cảnh thuộc lưới (liên quan {grids} ảnh ghép, các ảnh ghép này mất đăng ký)",
-    "script_overwrite_history": "Lịch sử phiên bản của sản phẩm thuộc các mục cũ cũng được chuyển vào thùng rác dự án, các mục trong kịch bản mới không kế thừa lịch sử cũ. Trong 30 ngày có thể khôi phục các mục cũ từ thùng rác dự án trong chế độ xem «Tệp».",
+    "script_overwrite_history": "Kịch bản chính thức trước khi ghi đè cùng các tệp tư liệu hiện tại và lịch sử thực tế bị xóa sẽ được lưu trong thùng rác dự án (giữ 30 ngày). Bạn có thể tải xuống từng tệp theo đường dẫn gốc trong chế độ xem «Tệp», rồi tải ảnh phân cảnh và video lên mục tiêu đã chọn trong không gian làm việc để dùng lại thủ công; kịch bản mới không kế thừa lịch sử phiên bản cũ, cũng không tự động đặt lại các mục hay quan hệ cũ.",
     "script_overwrite_entries": "Các mục kịch bản sẽ bị xóa: {entries}",
     "script_overwrite_entry": "{id} ({kinds})",
     "script_overwrite_kind_storyboard": "ảnh phân cảnh",
@@ -300,6 +282,9 @@ MESSAGES = {
     "episode_planning_refused": "Không thể gửi yêu cầu lập kế hoạch phân tập: {reason}",
     "episode_planning_no_cut_point": "Không tìm thấy điểm cắt có mạch truyện trọn vẹn trong đoạn văn bản nguồn này. Hãy cắt đoạn này thủ công rồi tiếp tục lập kế hoạch bằng AI",
     "episode_planning_failed": "Đã xảy ra lỗi. Hãy thử lại, hoặc giao cho Agent nếu vẫn thất bại",
+    "submit_ambiguous": "Kết nối bị gián đoạn hoặc đã hết thời gian chờ phản hồi. Nhà cung cấp có thể đã nhận được yêu cầu tạo tác vụ. Hãy kiểm tra trạng thái tác vụ và lịch sử tính phí của nhà cung cấp trước khi thử lại thủ công.",
+    "submit_gateway_ambiguous": "Cổng kết nối trả về HTTP {status}. Nhà cung cấp có thể đã tiếp nhận yêu cầu. Hãy kiểm tra trạng thái tác vụ và lịch sử tính phí của nhà cung cấp trước khi thử lại thủ công.",
+    "text_wait_timeout": "Hệ thống đã ngừng chờ, nhưng nhà cung cấp vẫn có thể hoàn tất yêu cầu và tính phí. Hãy kiểm tra kết quả trước khi thử lại",
     "text_output_truncated": "Đầu ra của mô hình văn bản {model} vượt quá độ dài đầu ra tối đa nên không đầy đủ",
     "script_review_conversion_refused": "Kế hoạch kịch bản chưa thể chuyển thành kịch bản chính thức nên chưa được xác nhận; hãy kiểm tra thời lượng phân cảnh, lời thoại và trạng thái kế hoạch kịch bản rồi thử lại",
     "script_review_duration_off_tier": "Đơn vị video {position} trong kế hoạch kịch bản dài {duration_seconds} giây, không thuộc các mức thời lượng mà mô hình video hiện tại hỗ trợ (có thể chọn: {tiers} giây), nên chưa được xác nhận. Hãy đổi thời lượng của đơn vị này sang một mức hợp lệ rồi xác nhận lại",
@@ -310,17 +295,12 @@ MESSAGES = {
         "của tập khác nên xác nhận chưa hoàn tất — ghi vào đó sẽ dựng lại kịch bản của tập kia; hãy trỏ script_file "
         "của tập này về đúng kịch bản của nó rồi thử lại"
     ),
-    "script_review_quarantine_unreadable": (
-        "Tệp bản nháp cần sửa đã hỏng hoặc sai định dạng, không thể đọc được; hãy hủy bản nháp rồi tạo lại"
-    ),
-    # Source loader
     "source_unsupported_format": "Định dạng nguồn không hỗ trợ: {ext} (hỗ trợ: .txt / .md / .docx / .epub / .pdf)",
     "source_name_reserved": "Tên tệp dạng episode_N.txt được dành cho tệp nguyên văn của tập; hãy đổi tên tệp trước khi tải lên làm toàn bộ văn bản nguồn",
     "source_decode_failed": "Không giải mã được tệp nguồn '{filename}' (đã thử: {tried})",
     "source_corrupt_file": "Tệp nguồn '{filename}' không thể phân tích: {reason}",
     "source_too_large": "Tệp nguồn '{filename}' quá lớn ({size_mb} MB > {limit_mb} MB)",
     "source_conflict": "Tệp nguồn '{existing}' đã tồn tại; gợi ý đổi tên: '{suggested}'",
-    # Providers
     "unknown_provider": "Nhà cung cấp không xác định: {value}",
     "max_workers_must_be_positive_integer": "{field} phải là số nguyên dương, đã nhận: {value}",
     "credentials_not_found": "Không tìm thấy thông tin xác thực",
@@ -329,15 +309,42 @@ MESSAGES = {
     "vertex_json_invalid": "Tệp thông tin xác thực JSON không hợp lệ",
     "vertex_json_missing_project_id": "Tệp thông tin xác thực thiếu project_id",
     "connectivity_check_ok": "Kết nối được",
-    "connectivity_check_timeout": "Kiểm tra kết nối quá hạn, vui lòng kiểm tra mạng hoặc cấu hình API",
+    "connectivity_check_timeout": "Kiểm tra kết nối quá hạn. Hãy kiểm tra mạng, proxy hoặc địa chỉ API",
     "connectivity_check_failed": "Kiểm tra kết nối thất bại: {err_msg}",
     "connectivity_check_unsupported": "Nhà cung cấp {provider_id} hiện chưa hỗ trợ kiểm tra kết nối",
+    "connectivity_op_list_models": "Liệt kê mô hình",
+    "connectivity_op_list_tasks": "Liệt kê tác vụ",
+    "connectivity_op_query_task": "Truy vấn tác vụ",
+    "connectivity_op_account_costs": "Kiểm tra số dư tài khoản",
+    "connectivity_op_system_stats": "Đọc trạng thái hệ thống",
+    "connectivity_op_unknown": "Kiểm tra kết nối",
+    "connectivity_error_auth_failed": "Xác thực thất bại: khóa không hợp lệ hoặc đã hết hạn. Hãy kiểm tra lại cấu hình khóa",
+    "connectivity_error_permission_denied": 'Không đủ quyền: khóa này không được phép thực hiện thao tác chỉ đọc "{operation}". Hãy kiểm tra quyền khóa hoặc vai trò IAM',
+    "connectivity_error_rate_limited": "Đã chạm giới hạn tần suất từ máy chủ đích. Hãy thử lại sau hoặc kiểm tra hạn mức tài khoản",
+    "connectivity_error_invalid_config": "Cấu hình thông tin xác thực cục bộ chưa đầy đủ hoặc không hợp lệ. Hãy kiểm tra lại các trường khóa",
+    "connectivity_error_vertex_file_missing": "Không tìm thấy tệp thông tin xác thực Vertex AI. Hãy tải lại tệp JSON tài khoản dịch vụ",
+    "connectivity_error_invalid_endpoint": "Địa chỉ điểm cuối không hợp lệ. Hãy nhập đầy đủ URL bắt đầu bằng http:// hoặc https://",
+    "connectivity_error_disallowed_endpoint": "Địa chỉ đích không nằm trong phạm vi được phép. Hãy kiểm tra lại địa chỉ API",
+    "connectivity_error_endpoint_not_found": 'Điểm cuối không khả dụng (HTTP {status_code}). Hãy kiểm tra địa chỉ API hoặc xác nhận dịch vụ hỗ trợ "{operation}"',
+    "connectivity_error_invalid_response": "Máy chủ trả về phản hồi không mong đợi và không thể phân tích. Hãy kiểm tra địa chỉ API và giao thức",
+    "connectivity_error_network": "Không thể kết nối tới dịch vụ đích. Hãy kiểm tra mạng, cài đặt proxy hoặc địa chỉ API",
+    "model_test_ok": "Kết nối bình thường",
+    "model_test_text_ok_truncated": "Kết nối bình thường (mô hình suy luận đã phản hồi bình thường và chạm giới hạn token tối thiểu trước khi xuất văn bản hiển thị)",
+    "model_test_failed": "Kiểm tra mô hình thất bại: {err_msg}",
+    "model_test_error_permission_denied": "Không đủ quyền: khóa này không được phép gọi mô hình này. Hãy kiểm tra quyền khóa, hạn mức hoặc vai trò IAM",
+    "model_test_error_invalid_endpoint": "Mô hình hoặc điểm cuối không khả dụng. Hãy kiểm tra ID mô hình, địa chỉ API và cấu hình điểm cuối",
+    "model_test_model_discontinued": "Mô hình này đã ngừng hoạt động và không thể kiểm tra",
+    "model_test_model_disabled": "Mô hình này đang bị tắt. Hãy bật mô hình trước khi kiểm tra",
+    "model_test_version_gated": "Mô hình này yêu cầu ArcReel >= {version}, không thể kiểm tra trên phiên bản hiện tại",
+    "model_test_unsupported_endpoint": 'Điểm cuối "{endpoint}" không tồn tại hoặc chưa hỗ trợ kiểm tra kết nối',
+    "model_test_unsupported_no_backend": "Mô hình này hiện chưa có backend kiểm tra khả dụng",
+    "model_test_audio_no_voice": "Không thể xác định giọng đọc khả dụng cho mô hình âm thanh này",
+    "model_test_use_trial_run": "Mô hình ảnh và video kiểm tra kết nối qua điểm cuối chạy thử",
     "missing_credentials": "Thiếu cấu hình thông tin xác thực, vui lòng thêm khóa trước",
     "credential_group_ambiguous": (
         "Lần gửi này chứa các trường thuộc nhiều nhóm thông tin xác thực loại trừ lẫn nhau, không "
         "thể xác định muốn chuyển sang nhóm nào. Vui lòng chỉ điền một nhóm."
     ),
-    # Assistant
     "assistant_image_too_large": "Mỗi ảnh gốc không được lớn hơn 5 MB",
     "assistant_images_total_too_large": "Tổng dung lượng ảnh không được lớn hơn 7,5 MB",
     "session_not_found": "Phiên '{session_id}' không tồn tại",
@@ -347,7 +354,6 @@ MESSAGES = {
     "agent_startup_failed_title": "Khởi động agent thất bại",
     "interface_offline": "Giao diện này đã ngừng hoạt động, vui lòng dùng giao diện được khuyến nghị",
     "answers_required": "answers không được để trống",
-    # Custom Providers
     "model_id_required": "Phải cung cấp model_id cho các mô hình đã bật",
     "duplicate_model_id": "model_id trùng lặp: {model_id}",
     "default_model_conflict": "Mỗi media_type chỉ có tối đa một mô hình mặc định. Xung đột: {conflict}",
@@ -374,7 +380,6 @@ MESSAGES = {
     "custom_endpoint_not_found": "Endpoint không tồn tại",
     "custom_endpoint_definition_invalid": "Định nghĩa endpoint không qua được kiểm tra, hãy sửa các lỗi được báo rồi thử lại",
     "custom_endpoint_referenced_by_models": "Endpoint này đang được {count} mô hình sử dụng, hãy gỡ các tham chiếu đó trước khi xóa",
-    # ---- Chợ ----
     "market_source_not_found": "Nguồn chợ không tồn tại",
     "market_source_official_undeletable": "Không thể xóa nguồn chợ chính thức, nhưng có thể tắt",
     "market_source_duplicate": "Nguồn chợ này đã được thêm",
@@ -397,7 +402,6 @@ MESSAGES = {
     "market_entry_icon_not_found": "Mục chợ này không có biểu tượng",
     "market_entry_fetch_failed": "Không thể tải tệp của mục từ nguồn chợ ({reason})",
     "market_entry_asset_invalid": "Tệp của mục do nguồn chợ cung cấp không dùng được ({reason})",
-    # ---- Kiểm thử endpoint ----
     "endpoint_test_payload_required": "Thiếu trường payload: khi tải tệp lên, hãy đặt JSON của yêu cầu vào trường biểu mẫu payload",
     "endpoint_test_payload_invalid": "Không phân tích được nội dung yêu cầu, hãy kiểm tra định dạng JSON và kiểu dữ liệu",
     "endpoint_test_asset_too_large": "Tệp {name} vượt quá giới hạn {limit_mb} MB",
@@ -412,7 +416,8 @@ MESSAGES = {
     "endpoint_test_model_unavailable": "Mô hình này đã bị tắt, hoặc endpoint của nó không hỗ trợ kiểm tra kết nối",
     "endpoint_test_provider_base_url_required": "Điểm cuối của mô hình này cần địa chỉ API; hãy điền base_url cho nhà cung cấp trước",
     "model_not_found": "Không tìm thấy mô hình",
-    "trial_run_already_running": "Đã có một lần chạy thử đang diễn ra, hãy đợi nó kết thúc hoặc hủy trước",
+    "trial_run_already_running": "Mục tiêu này đã có một lần chạy thử đang diễn ra, hãy đợi nó kết thúc hoặc hủy trước",
+    "trial_run_concurrency_limit": "Đã đạt giới hạn tối đa {limit} lần chạy thử đồng thời, hãy đợi một lần kết thúc hoặc hủy trước",
     "trial_run_not_found": "Không tìm thấy bản ghi chạy thử hoặc bản ghi đã hết hạn",
     "usage_record_not_found": "Không tìm thấy bản ghi sử dụng",
     "usage_session_not_found": "Không tìm thấy phiên Agent",
@@ -423,6 +428,10 @@ MESSAGES = {
     "trial_run_artifact_not_found": "Lần chạy thử này không có sản phẩm để phát",
     "at_least_one_field_required": "Phải cung cấp ít nhất một trường để cập nhật",
     "discovery_failed": "Phát hiện mô hình thất bại: {err_msg}",
+    "discovery_partial_region_failed": (
+        "Không thể lấy mô hình từ khu vực {location}; đang hiển thị mô hình từ các khu vực còn lại ({detail}). "
+        "Xuất hiện trong danh sách khu vực không đồng nghĩa có thể gọi trực tiếp từ khu vực chạy mặc định."
+    ),
     "anthropic_discovery_no_key": "API Key chưa được cấu hình, không thể phát hiện mô hình",
     "unknown_endpoint": "Endpoint không xác định: {endpoint}",
     "endpoint_definition_not_found": "Endpoint {endpoint} không có định nghĩa khai báo",
@@ -467,6 +476,9 @@ MESSAGES = {
         "Endpoint {endpoint} của mô hình {model_id} không gửi âm thanh tham chiếu; "
         "không thể ghi đè reference_audio_mode thành direct"
     ),
+    "capability_override_reasoning_effort_unsupported": (
+        "Endpoint {endpoint} của mô hình {model_id} không thể biểu đạt một hoặc nhiều mức reasoning_efforts"
+    ),
     "capability_override_audio_pair_incoherent": (
         "Mô hình {model_id} phải có max_reference_audio_count lớn hơn 0 khi hỗ trợ âm thanh tham chiếu; "
         "hãy ghi đè reference_audio_mode thành none để tắt tham chiếu giọng nói"
@@ -478,7 +490,6 @@ MESSAGES = {
         "Endpoint {endpoint} của mô hình {model_id} không hỗ trợ tạo khung hình cuối; "
         "không thể ghi đè last_frame thành true"
     ),
-    # Projects
     "unknown_style_template": "Mẫu phong cách không xác định: {template_id}",
     "ad_only_field": "{field} chỉ khả dụng cho dự án quảng cáo/video ngắn (content_mode=ad)",
     "ad_no_default_duration": "Dự án quảng cáo/video ngắn không hỗ trợ thời lượng mặc định; thời lượng cảnh quay được lên kế hoạch theo tổng thời lượng mục tiêu",
@@ -489,7 +500,6 @@ MESSAGES = {
     "project_deleted": "Đã chuyển dự án '{name}' vào dự án đã xóa. Bạn có thể khôi phục trong 30 ngày",
     "scene_updated": "Đã cập nhật cảnh '{scene_id}'",
     "segment_updated": "Đã cập nhật đoạn '{segment_id}'",
-    # Characters / Scenes / Props
     "character_already_exists": "Nhân vật '{name}' đã tồn tại",
     "character_deleted": "Đã xóa nhân vật '{name}'",
     "project_scene_already_exists": "Cảnh '{name}' đã tồn tại",
@@ -505,18 +515,13 @@ MESSAGES = {
         "Tên {requested_type} '{name}' đã được {existing_type} '{existing_name}' sử dụng. "
         "Nhân vật, cảnh, đạo cụ và hàng hóa trong cùng dự án phải có tên duy nhất"
     ),
-    # API Keys
     "jwt_auth_required": "API Key không được phép thực hiện thao tác này, vui lòng dùng xác thực JWT",
     "api_key_name_exists": "Tên '{name}' đã tồn tại",
     "api_key_not_found": "Không tìm thấy API Key {key_id}",
-    # Agent Chat
     "session_project_mismatch": "Phiên '{session_id}' thuộc dự án '{session_project}', không khớp với dự án yêu cầu '{request_project}'",
-    # Cost Estimation
     "cost_estimation_failed": "Ước tính chi phí thất bại, vui lòng thử lại sau",
-    # Validators
     "invalid_backend_format": "Định dạng lựa chọn mô hình không hợp lệ; sử dụng provider/model",
     "backend_media_type_mismatch": "Loại mô hình không khớp: mục này cần mô hình {expected}, nhưng {provider}/{model} là mô hình {actual}",
-    # Versions
     "unsupported_resource_type": "Loại tài nguyên không hỗ trợ: {resource_type}",
     "invalid_resource_id": "ID tài nguyên không hợp lệ: {resource_id}",
     "resource_id_required": "ID tài nguyên không được để trống",
@@ -524,7 +529,6 @@ MESSAGES = {
     "end_frame_source_not_found": "Không tìm thấy ảnh nguồn cho khung hình cuối: {path}",
     "end_frame_source_too_large": "Ảnh khung hình cuối vượt quá giới hạn dung lượng ({max_mb} MB): {path}",
     "end_frame_reference_video_unsupported": "Chế độ video tham chiếu không có khái niệm khung hình đầu/cuối, không hỗ trợ đặt khung hình cuối",
-    # Reference Video
     "ref_missing_asset": "Tham chiếu đến {type} '{name}' không có trong thư viện tài nguyên dự án, vui lòng tạo trước",
     "ref_duration_exceeded": "Kịch bản dài {total}s, vượt mức thời lượng lớn nhất của {model}; đã tạo ở {duration}s nên video ngắn hơn kịch bản",
     "ref_duration_rounded_up": "Kịch bản dài {total}s, không thuộc các mức thời lượng của {model}; đã tạo ở {duration}s nên video dài hơn kịch bản",
@@ -532,7 +536,6 @@ MESSAGES = {
     "ref_too_many_images": "Số lượng ảnh tham chiếu {count} vượt giới hạn {max_count} của {model}, đã giữ {max_count} ảnh đầu tiên",
     "ref_payload_too_large": "Dữ liệu ảnh tham chiếu vượt giới hạn của nhà cung cấp, đã thử lại với mức nén bổ sung",
     "ref_payload_floor_exceeded": "Ảnh tham chiếu quá lớn hoặc quá nhiều; ngay cả khi nén ở mức chất lượng thấp nhất vẫn vượt giới hạn kích thước yêu cầu của nhà cung cấp. Vui lòng giảm số lượng ảnh tham chiếu hoặc độ phân giải rồi thử lại",
-    # 兼容键：只用于读取历史任务结果，新代码不再产出（改用 ref_single_ref_only）。
     "ref_sora_single_ref": "Mô hình này chỉ nhận một ảnh tham chiếu, đã dùng ảnh đầu tiên",
     "ref_single_ref_only": "{model} chỉ nhận một ảnh tham chiếu, đã dùng ảnh đầu tiên",
     "ref_episode_not_found": "Không tìm thấy tập (id={episode})",
@@ -541,7 +544,6 @@ MESSAGES = {
     "ref_unit_needs_replan": "Đơn vị video này có vấn đề về người phát ngôn hoặc di chuyển; hãy lập kế hoạch lại trước khi tạo",
     "ref_script_missing": "Tệp kịch bản gắn với tập này không tồn tại",
     "ref_script_rebound": "Liên kết kịch bản của tập này đã thay đổi, vui lòng thử lại",
-    # Xem trước phân tích kịch bản phân cảnh: hiển thị các trường hợp giảm cấp
     "ref_warn_unregistered_mention": (
         "@[{name}] chưa được đăng ký trong hàng hóa/nhân vật/bối cảnh/đạo cụ: sẽ không kèm ảnh tham chiếu, "
         "hãy kiểm tra tên hoặc tạo tài sản trước"
@@ -584,19 +586,16 @@ MESSAGES = {
         "không có hiệu lực, lời thoại chỉ dùng làm gợi ý cho prompt; video hoàn chỉnh có tiếng hay không "
         "tùy thuộc vào mô hình đã chọn"
     ),
-    # Mô tả khung hình phân cảnh nhắc tới @[tên] chưa gắn với ảnh tham chiếu
     "storyboard_warn_mention_unbound": (
         "Mô tả khung hình của {unit_id} nhắc tới @[{name}], nhưng tên này chưa được đăng ký là tài sản hoặc "
         "không nằm trong các trường tham chiếu của phân cảnh đó: sẽ không được đánh số thành ảnh N mà gửi "
         "nguyên tên"
     ),
-    # Episode meta
     "episode_not_found": "Không tìm thấy tập (id={episode}) hoặc tập chưa có tệp kịch bản",
     "storyboard_batch_script_invalid": "Không thể dùng kịch bản chính thức của tập {episode} để tạo hàng loạt phân cảnh: cấu trúc kịch bản không khớp với chế độ tạo của dự án, hoặc kịch bản chưa gắn với tập này",
     "episode_source_empty": "Nguyên văn của tập không được để trống",
     "episode_source_derived": "Tập này được cắt từ toàn bộ văn bản nguồn; nguyên văn của tập do lập kế hoạch phân tập tạo ra, không thể sửa tại đây",
     "episode_source_symlink": "Tệp nguyên văn của tập này là liên kết tượng trưng, không thể ghi",
-    # Phân tập thủ công
     "manual_split_episode_not_found": "Tập này không còn trong danh sách tập. Hãy làm mới rồi thử lại",
     "manual_split_episode_not_placed": "Nguyên văn của tập này không nằm trong toàn bộ văn bản nguồn nên không thể điều chỉnh ranh giới trên nguyên văn",
     "manual_split_source_file_not_found": "Toàn bộ văn bản nguồn không có tệp này, hoặc không đọc được tệp",
@@ -645,7 +644,6 @@ MESSAGES = {
     "episode_replan_adopt_moved_item": "{name} → Tập {new}",
     "episode_replan_delete_heading": "Nếu chọn «Xóa luôn», các tập sau sẽ được chuyển cùng sản phẩm vào thùng rác dự án và giữ trong 30 ngày:",
     "episode_replan_delete_item": "{name}: {items}",
-    # Thay đổi tệp của toàn bộ văn bản nguồn
     "source_file_change_source_file_not_found": "Tệp này không có trong toàn bộ văn bản nguồn. Hãy làm mới rồi thử lại",
     "source_file_change_source_file_unreadable": "Không đọc được tệp này hoặc tệp không phải văn bản UTF-8; chỉ có thể xóa",
     "source_file_change_source_changed": "Tệp này đã bị sửa bên ngoài ArcReel. Chưa thể thay thế, chỉnh sửa hay đổi thứ tự cho đến khi sổ phân tập được cập nhật; vẫn có thể xóa",
@@ -673,26 +671,29 @@ MESSAGES = {
     "source_name_not_whole_source": "Tên tệp bắt đầu bằng dấu gạch dưới hoặc có dạng episode_N.txt không thể thêm vào toàn bộ văn bản nguồn; hãy dùng {filename} làm nguyên văn của một tập hoặc xóa tệp",
     "about_update_check_failed": "Kiểm tra cập nhật thất bại, vui lòng thử lại sau",
     "about_version_read_failed": "Không đọc được phiên bản ứng dụng",
-    # Image Capability
     "image_endpoint_mismatch_no_i2i": "Mô hình {model} chỉ hỗ trợ text-to-image (không có /v1/images/edits); hãy bỏ ảnh tham chiếu hoặc chọn mô hình hỗ trợ chỉnh sửa ảnh",
     "image_endpoint_mismatch_no_t2i": "Mô hình {model} chỉ hỗ trợ image-to-image (cần ảnh tham chiếu); hãy cung cấp ảnh tham chiếu hoặc chọn mô hình hỗ trợ text-to-image",
     "image_seedream_edits_unavailable": "Endpoint gọi hiện tại của mô hình {model} không hỗ trợ tạo ảnh có ảnh tham chiếu; hãy đổi thành «Seedream (1K) / Seedream (2K)» trong cài đặt mô hình rồi thử lại",
+    "image_kling_api_key_required": "Mô hình {model} chỉ hỗ trợ xác thực bằng API Key (không hỗ trợ Access Key / Secret Key JWT); hãy điền API Key của Kling trong trang cấu hình hệ thống rồi thử lại",
     "image_capability_missing_i2i": "{provider}/{model} không hỗ trợ image-to-image; hãy cấu hình mô hình mặc định có hỗ trợ chỉnh sửa ảnh",
     "image_capability_missing_t2i": "{provider}/{model} không hỗ trợ text-to-image; hãy cấu hình mô hình mặc định có hỗ trợ text-to-image",
     "image_dashscope_4k_t2i_only": "Mô hình {model}: đầu ra 4K chỉ được wan2.7-image-pro hỗ trợ cho text-to-image; hãy dùng 2K hoặc thấp hơn",
     "image_reference_images_unreadable": "Mô hình {model} có ảnh tham chiếu bị thiếu hoặc không đọc được; đã hủy tạo: {names}; hãy kiểm tra đường dẫn ảnh tham chiếu",
+    "image_reference_image_format_unsupported": "Mô hình {model} không hỗ trợ định dạng của ảnh tham chiếu {name} (chỉ hỗ trợ {supported}); hãy chuyển đổi định dạng rồi thử lại",
+    "image_reference_image_aspect_ratio_out_of_range": "Mô hình {model} yêu cầu tỷ lệ khung hình của ảnh tham chiếu {name} nằm trong khoảng {min_ratio}–{max_ratio}; hãy cắt hoặc thay ảnh",
+    "image_reference_images_total_size_exceeded": "Mô hình {model} giới hạn tổng dung lượng tất cả ảnh tham chiếu tối đa {max_mb} MB; hãy nén ảnh hoặc giảm số lượng ảnh tham chiếu",
     "image_resolution_not_supported": "Mô hình {model} không hỗ trợ độ phân giải {resolution} (chỉ hỗ trợ {supported}); hãy chọn một độ phân giải được hỗ trợ",
     "image_aspect_ratio_not_supported": "Mô hình {model} không hỗ trợ tỷ lệ khung hình {aspect_ratio} (chỉ hỗ trợ {supported}); hãy chọn một tỷ lệ được hỗ trợ",
-    "image_reference_images_exceeded": "Mô hình {model} hỗ trợ tối đa {limit} ảnh tham chiếu nhưng yêu cầu này có {count}; chưa gửi yêu cầu tạo; hãy tạo lại",
-    # Image Edit
+    "image_reference_images_exceeded": "Mô hình {model} nhận tối đa {limit} ảnh tham chiếu. Yêu cầu có {count} ảnh. Ảnh vượt giới hạn: {names}. Hãy giảm số tài sản hoặc lượt nhắc, chia cảnh hoặc chọn mô hình có giới hạn cao hơn.",
+    "previous_storyboard_limit_hint": "Để bỏ ảnh phân cảnh trước {previous_storyboard}, hãy đặt cảnh này làm điểm ngắt chương.",
     "image_edit_resource_type_invalid": "Loại tài nguyên '{resource_type}' không hỗ trợ chỉnh sửa ảnh",
     "image_edit_instruction_required": "Chỉ dẫn chỉnh sửa không được để trống",
     "image_edit_script_file_required": "Cần cung cấp script_file khi chỉnh sửa ảnh phân cảnh",
     "image_edit_no_current_image": "'{id}' chưa có ảnh hiện tại để chỉnh sửa; hãy tạo hoặc tải lên trước",
     "image_edit_i2i_unavailable": "Chưa cấu hình nhà cung cấp ảnh hỗ trợ image-to-image (i2i); hãy cấu hình trong Cài đặt trước",
     "image_edit_task_submitted": "Đã gửi tác vụ chỉnh sửa ảnh cho '{id}'",
-    # Video Capability
     "video_duration_invalid": "Thời lượng video {duration} không phải là số giây nguyên hợp lệ",
+    "video_kling_api_key_required": "Mô hình {model} chỉ hỗ trợ xác thực bằng API Key (không hỗ trợ Access Key / Secret Key JWT); hãy điền API Key của Kling trong trang cấu hình hệ thống rồi thử lại",
     "video_duration_not_supported": "Thời lượng video {duration}s không nằm trong các thời lượng mà mô hình này hỗ trợ ({supported})",
     "video_end_frame_durations_incompatible": "Không có thời lượng video với khung hình cuối phù hợp với cấu hình hiện tại. Đổi cấu hình video hoặc bỏ khung hình cuối.",
     "video_duration_end_frame_not_supported": "Thời lượng {duration}s không khả dụng khi có khung hình cuối; khả dụng: {supported}. Đổi thời lượng hoặc bỏ khung hình cuối.",
@@ -701,9 +702,9 @@ MESSAGES = {
     "video_capability_missing_r2v": "{provider}/{model} không hỗ trợ tạo video theo tham chiếu; hãy chỉ định mô hình hỗ trợ tính năng này cho mục tạo video theo tham chiếu trong Cài đặt, hoặc đổi mô hình video mặc định",
     "video_capability_reference_unavailable": "Mô hình video đã cấu hình {provider}/{model} không còn khả dụng (mô hình bị xóa, năng lực đã thay đổi hoặc nhà cung cấp bị gỡ bỏ); hãy chọn lại mô hình video trong Cài đặt",
     "model_not_in_provider_catalog": "{provider}/{model}: mô hình này không có trong danh sách mô hình của nhà cung cấp; hãy chọn lại mô hình trong Cài đặt",
-    "model_discontinued": "{provider}/{model}: mô hình này đã ngừng hoạt động từ {shutdown_date}; mô hình thay thế chính thức là {successor}. Hãy chọn lại mô hình trong Cài đặt",
+    "model_discontinued": "{provider}/{model}: mô hình này đã ngừng hoạt động từ {shutdown_date}; mô hình thay thế được đề xuất là {successor}. Hãy chọn lại mô hình trong Cài đặt",
     "model_discontinued_no_successor": "{provider}/{model}: mô hình này đã ngừng hoạt động từ {shutdown_date}; hãy chọn lại mô hình trong Cài đặt",
-    "model_discontinued_undated": "{provider}/{model}: mô hình này đã ngừng hoạt động; mô hình thay thế chính thức là {successor}. Hãy chọn lại mô hình trong Cài đặt",
+    "model_discontinued_undated": "{provider}/{model}: mô hình này đã ngừng hoạt động; mô hình thay thế được đề xuất là {successor}. Hãy chọn lại mô hình trong Cài đặt",
     "model_discontinued_undated_no_successor": "{provider}/{model}: mô hình này đã ngừng hoạt động; hãy chọn lại mô hình trong Cài đặt",
     "video_resolution_not_supported": "Mô hình {model} không hỗ trợ độ phân giải {resolution} (chỉ hỗ trợ {supported}); hãy chọn một độ phân giải được hỗ trợ",
     "video_aspect_ratio_not_supported": "Mô hình {model} không hỗ trợ tỷ lệ khung hình {aspect_ratio} (chỉ hỗ trợ {supported}); hãy chọn một tỷ lệ được hỗ trợ",
@@ -711,9 +712,12 @@ MESSAGES = {
     "video_reference_images_required": "Mô hình {model} cần ít nhất một ảnh tham chiếu; hãy cung cấp ảnh tham chiếu",
     "video_reference_images_unreadable": "Mô hình {model} có ảnh tham chiếu bị thiếu hoặc không đọc được; đã hủy tạo: {names}; hãy kiểm tra đường dẫn ảnh tham chiếu",
     "video_reference_images_unsupported": "Mô hình {model} không hỗ trợ ảnh tham chiếu đa chủ thể; hãy bỏ ảnh tham chiếu hoặc chuyển sang mô hình có hỗ trợ tạo video từ ảnh tham chiếu",
-    "video_reference_images_exceeded": "Mô hình {model} hỗ trợ tối đa {limit} ảnh tham chiếu nhưng nhận được {count}; hãy giảm số lượng ảnh tham chiếu",
+    "video_reference_images_exceeded": "Mô hình {model} nhận tối đa {limit} ảnh tham chiếu. Yêu cầu có {count} ảnh. Ảnh vượt giới hạn: {names}. Hãy giảm số tài sản hoặc lượt nhắc, chia cảnh hoặc chọn mô hình có giới hạn cao hơn.",
     "video_reference_images_with_frames_unsupported": "Mô hình {model} không thể dùng ảnh/âm thanh tham chiếu cùng với khung hình đầu/cuối; hãy chọn một trong hai",
     "video_start_image_unreadable": "Ảnh khung hình đầu của mô hình {model} không đọc được; đã hủy tạo: {name}; hãy kiểm tra đường dẫn ảnh khung hình đầu",
+    "video_start_image_format_unsupported": "Mô hình {model} không hỗ trợ định dạng của ảnh khung hình đầu {name} (chỉ hỗ trợ {supported}); hãy chuyển đổi định dạng rồi thử lại",
+    "video_start_image_too_large": "Mô hình {model} giới hạn dung lượng ảnh khung hình đầu {name} tối đa {max_mb} MB; hãy nén ảnh rồi thử lại",
+    "video_start_image_dimensions_exceeded": "Mô hình {model} giới hạn mỗi cạnh của ảnh khung hình đầu {name} tối đa {max_edge} px (hiện {width}×{height}); hãy thu nhỏ ảnh rồi thử lại",
     "video_end_image_unreadable": "Ảnh khung hình cuối của mô hình {model} không đọc được; đã hủy tạo: {name}; hãy kiểm tra đường dẫn ảnh khung hình cuối",
     "video_end_image_requires_start_image": "Mô hình {model} không hỗ trợ khung hình cuối độc lập; hãy cung cấp thêm khung hình đầu (chế độ khung đầu+cuối) hoặc bỏ khung hình cuối",
     "video_last_frame_requires_pro": "{provider}/{model} chỉ hỗ trợ khung đầu+cuối ở gói pro; hãy chuyển sang gói pro hoặc bỏ khung hình cuối",
@@ -729,7 +733,6 @@ MESSAGES = {
     "video_prompt_too_long": "{provider}/{model} chỉ chấp nhận câu lệnh tối đa {limit} ký tự nhưng nhận được {count}; phần vượt quá sẽ bị nhà cung cấp cắt bỏ âm thầm nên đã hủy tạo. Hãy rút ngắn câu lệnh",
     "video_request_conflicts_with_active_task": "Đơn vị '{resource_id}' đã có tác vụ video đang xử lý với thời lượng yêu cầu đã xác nhận khác; hãy đợi tác vụ hoàn tất rồi thử lại (tác vụ còn đang xếp hàng có thể hủy trước).",
     "audio_restore_conflicts_with_active_task": "Đơn vị '{resource_id}' đang tạo âm thanh thuyết minh; hãy đợi hoàn tất trước khi chuyển phiên bản âm thanh (tác vụ còn đang xếp hàng có thể hủy trước).",
-    # Agent credentials
     "agent_preset_unknown": "Nhà cung cấp đặt sẵn không xác định: {preset_id}",
     "agent_base_url_required_custom": "Cấu hình tuỳ chỉnh yêu cầu base_url",
     "agent_api_key_required": "Hãy nhập api_key hoặc chọn nhà cung cấp tùy chỉnh để nhập",
@@ -770,7 +773,6 @@ MESSAGES = {
     "project_config_invalid": "Cấu hình dự án không hợp lệ; hãy kiểm tra tham số và thử lại",
     "invalid_discovery_format": "Định dạng khám phá mô hình không được hỗ trợ: {discovery_format}",
     "request_invalid": "Yêu cầu không hợp lệ, vui lòng kiểm tra và thử lại",
-    # Ký ức Agent
     "memory_invalid_filename": "Tên tệp ký ức '{filename}' không hợp lệ: chỉ cho phép tệp .md ở thư mục gốc",
     "memory_file_not_found": "Tệp ký ức '{filename}' không tồn tại",
     "memory_file_too_large": "Tệp ký ức '{filename}' vượt quá giới hạn kích thước (tối đa {limit_kib} KiB)",
@@ -781,7 +783,6 @@ MESSAGES = {
     "market_entry_already_installed": "Mục này đã được cài đặt; chọn điểm cuối của nó để cập nhật",
     "market_endpoint_already_installed": "Điểm cuối này có bản ghi cài đặt khác và không thể ghi đè",
     "market_overwrite_target_not_duplicate": "Chỉ có thể ghi đè điểm cuối có cùng tác giả và tên với mục này",
-    # Dịch vụ chính thức
     "official_service_disabled": "Dịch vụ chính thức đã bị tắt",
     "official_service_unavailable": "Hiện không thể kết nối dịch vụ chính thức, vui lòng thử lại sau",
     "market_entry_rating_not_installed": "Cài đặt mục này để đánh giá",
@@ -813,7 +814,6 @@ MESSAGES = {
     "official_service_error_github_unavailable": "Dịch vụ chính thức hiện không kết nối được GitHub, vui lòng thử lại sau",
     "official_service_error_submissions_unconfigured": "Dịch vụ chính thức chưa mở nhận bài gửi",
     "official_service_error_submission_not_found": "Không tìm thấy bài gửi này",
-    # Edit timeline
     "edit_timeline_not_found": "Không tìm thấy dòng thời gian dựng '{timeline_id}'",
     "edit_timeline_revision_not_found": "Dòng thời gian dựng '{timeline_id}' không có phiên bản sửa {revision} (phiên bản mới nhất là {latest_revision})",
     "edit_timeline_name_conflict": "Tập (id={episode}) đã có dòng thời gian dựng tên '{name}'",
@@ -823,7 +823,6 @@ MESSAGES = {
     "edit_timeline_invalid": "Tệp dòng thời gian dựng bị hỏng, không đọc được: {file}",
     "edit_timeline_revision_unchanged": "Phiên bản sửa {revision} có nội dung giống phiên bản mới nhất, nên không cần khôi phục",
     "edit_timeline_render_in_progress": "Dòng thời gian dựng này có tác vụ kết xuất bản dựng hoàn chỉnh hoặc bản nháp Jianying đang chờ hoặc đang chạy ({task_id}); hãy xóa sau khi tác vụ kết thúc",
-    # Final cut
     "final_cut_narration_unavailable": "Chỉ dự án lồng tiếng TTS mới kết xuất được video thành phẩm có lời dẫn",
     "final_cut_presentation_unavailable": "Âm thanh lời dẫn hoặc phụ đề của đơn vị video {unit_id} không thể dùng trong video thành phẩm; hãy kiểm tra âm thanh lời dẫn rồi kết xuất lại",
     "final_cut_blocked": "Dòng thời gian dựng có vấn đề chặn việc kết xuất video thành phẩm, ở các đơn vị video: {units}. Hãy xử lý các vấn đề này rồi gửi kết xuất lại",
@@ -834,7 +833,6 @@ MESSAGES = {
     "final_cut_render_failed": "Kết xuất video thành phẩm thất bại, vui lòng thử lại",
     "final_cut_acceptance_failed": "Video thành phẩm vừa kết xuất không đạt kiểm tra, vui lòng thử lại",
     "final_cut_render_in_progress": "Dòng thời gian dựng này đã có một tác vụ kết xuất với tham số khác đang chờ hoặc đang chạy ({task_id}); hãy gửi lại sau khi tác vụ đó kết thúc",
-    # Jianying draft
     "jianying_draft_narration_unavailable": "Chỉ dự án lồng tiếng TTS mới xuất được bản nháp Jianying có lời dẫn",
     "jianying_draft_blocked": "Dòng thời gian dựng có vấn đề chặn việc xuất bản nháp Jianying, ở các đơn vị video: {units}. Hãy xử lý các vấn đề này rồi gửi xuất lại",
     "jianying_draft_empty": "Dòng thời gian dựng không có đoạn nào để xuất",
@@ -844,7 +842,6 @@ MESSAGES = {
     "jianying_draft_presentation_unavailable": "Tư liệu của đơn vị video {unit_id} không thể dùng trong bản nháp Jianying; hãy kiểm tra video và âm thanh lời dẫn rồi xuất lại",
     "jianying_draft_hold_frame_unavailable": "Không thể trích khung hình tại điểm kết thúc của đoạn {clip_id}, nên bản nháp Jianying chưa được xuất; vui lòng thử lại",
     "jianying_draft_acceptance_failed": "Bản nháp Jianying vừa tạo không đạt kiểm tra; vui lòng thử lại",
-    # Quản lý tập
     "episode_manage_episode_not_found": "Tập này không còn trong danh sách tập. Hãy làm mới rồi thử lại",
     "episode_manage_ledger_invalid": "Sổ phân tập có định dạng bất thường nên không thể điều chỉnh tập",
     "episode_manage_cut_order_locked": "Các tập cắt từ toàn bộ văn bản nguồn giữ theo thứ tự văn bản nguồn, không thể đổi chỗ cho nhau",
@@ -881,19 +878,40 @@ MESSAGES = {
     "trash_restore_needs_episode": "Tập «{name}» chứa mục này cũng đã bị xóa nên chỉ có thể khôi phục cùng tập: hãy khôi phục tập từ thùng rác dự án trước, rồi khôi phục bản ghi này",
     "trash_restore_needs_episode_untitled": "Tập {episode} chứa mục này cũng đã bị xóa nên chỉ có thể khôi phục cùng tập: hãy khôi phục tập từ thùng rác dự án trước, rồi khôi phục bản ghi này",
     "trash_restore_needs_character": "Nhân vật «{name}» chứa mục này cũng đã bị xóa nên chỉ có thể khôi phục cùng nhân vật: hãy khôi phục nhân vật từ thùng rác dự án trước, rồi khôi phục bản ghi này",
-    "trash_restore_download_only": "Không thể khôi phục bản ghi xóa này nữa; các tệp cấu trúc trong đó chỉ có thể tải xuống",
+    "trash_restore_download_only": "Bản ghi xóa này không hỗ trợ khôi phục trực tiếp; chỉ có thể tải xuống từng tệp trong đó",
     "trash_restore_target_blocked": "Không thể khôi phục về {path}: một thư mục trên đường dẫn đã bị thay bằng liên kết",
     "object_storage_fields_required": "Cần nhập khu vực, endpoint và tên bucket",
-    "object_storage_s3_endpoint_unsupported": "Đây là endpoint tương thích S3 của TOS. Hãy dùng endpoint TOS, ví dụ tos-cn-beijing.volces.com",
+    "object_storage_invalid_config": "Cấu hình lưu trữ đối tượng không hợp lệ. Hãy kiểm tra endpoint, khu vực và kiểu định địa chỉ rồi thử lại",
     "object_storage_keys_required": "Lần lưu đầu tiên cần nhập Access Key ID và Secret Access Key",
+    "object_storage_target_keys_required": "Khi đổi bucket hoặc endpoint, cần nhập Access Key ID và Secret Access Key cho mục tiêu mới",
+    "object_storage_force_disconnect_list_changed": "Danh sách tệp không thể khôi phục đã thay đổi. Hãy kiểm tra lại trước khi xác nhận.",
+    "object_storage_relocation_target_unchanged": "Đích lưu trữ không thay đổi. Hãy cập nhật khóa hoặc kiểu địa chỉ trong cài đặt kết nối.",
+    "object_storage_relocation_delete_mode_locked": "Không thể đổi tùy chọn dọn dẹp bucket cũ trong quá trình di chuyển.",
+    "object_storage_connection_changed": "Kết nối kho lưu trữ đã thay đổi. Hãy tải lại trang và kiểm tra cấu hình trước khi thử lại.",
     "object_storage_not_configured": "Chưa cấu hình lưu trữ đối tượng",
     "object_storage_test_auth_failed": "Lưu trữ đối tượng từ chối khóa truy cập. Hãy kiểm tra Access Key ID và Secret Access Key rồi thử lại",
     "object_storage_test_denied": "Khóa truy cập không có quyền với bucket này. Hãy cấp quyền trong bảng điều khiển lưu trữ đối tượng rồi thử lại",
+    "object_storage_probe_object_not_found": "Không đọc được đối tượng kiểm tra tạm thời vừa ghi. Đối tượng có thể đã bị xóa. Hãy kiểm tra tính nhất quán của kho lưu trữ, quyền truy cập và chính sách vòng đời",
     "object_storage_test_bucket_not_found": "Không tìm thấy bucket. Hãy kiểm tra tên bucket, khu vực và endpoint có khớp nhau không",
     "object_storage_test_unreachable": "Không thể kết nối lưu trữ đối tượng. Hãy kiểm tra endpoint và mạng rồi thử lại",
     "object_storage_test_failed": "Lưu trữ đối tượng trả về lỗi nên kiểm tra kết nối không đạt",
-    "object_storage_connection_in_use": "Kết nối này còn {count} đối tượng ảnh đang được dùng hoặc đang lưu nên không thể đổi bucket, endpoint, vùng hay xóa kết nối; bạn vẫn có thể cập nhật khóa truy cập",
-    "material_storage_object_storage_missing": 'Ảnh mới được đặt để lưu vào lưu trữ đối tượng nhưng chưa cấu hình kết nối lưu trữ đối tượng. Hãy cấu hình kết nối trong mục Thư viện tư liệu và lưu trữ của phần cài đặt, hoặc đặt "Nơi lưu ảnh mới" về cục bộ',
+    "object_storage_probe_put_denied": "Khóa truy cập không có quyền ghi đối tượng vào tiền tố được quản lý. Hãy cấp quyền PutObject trong bảng điều khiển lưu trữ đối tượng rồi thử lại",
+    "object_storage_probe_head_denied": "Khóa truy cập không có quyền đọc siêu dữ liệu đối tượng. Hãy cấp quyền HeadObject / GetObject trong bảng điều khiển lưu trữ đối tượng rồi thử lại",
+    "object_storage_probe_presigned_denied": "Tải xuống GET có chữ ký trước không đăng nhập bị từ chối. Hãy kiểm tra kiểu định địa chỉ, khu vực, quyền GetObject và chính sách bucket rồi thử lại",
+    "object_storage_probe_delete_denied": "Khóa truy cập không có quyền xóa đối tượng. Hãy cấp quyền DeleteObject trong bảng điều khiển lưu trữ đối tượng và xóa thủ công đối tượng dò còn sót lại",
+    "object_storage_probe_metadata_mismatch": "Kích thước đối tượng trả về từ siêu dữ liệu không khớp với dữ liệu dò đã ghi. Hãy kiểm tra proxy hoặc cài đặt tương thích S3 rồi thử lại",
+    "object_storage_probe_digest_mismatch": "Mã băm SHA-256 tải xuống qua GET có chữ ký trước không khớp với dữ liệu dò đã ghi. Hãy kiểm tra việc ghi đè qua proxy hoặc tương thích S3 rồi thử lại",
+    "object_storage_connection_in_use": "Kết nối này còn {count} đối tượng ảnh đang được dùng hoặc đang lưu. Hãy hội tụ ảnh đang dùng về cục bộ trước khi đổi hoặc xóa kết nối; bạn vẫn có thể cập nhật khóa truy cập",
+    "object_storage_relocating": "Kết nối lưu trữ đối tượng đang hội tụ về cục bộ. Ghi mới từ xa, đổi đích và xóa trực tiếp tạm dừng cho đến khi hoàn tất hoặc hủy",
+    "object_storage_relocation_in_progress": "Quá trình hội tụ lưu trữ đối tượng về cục bộ đang chạy. Vui lòng đợi lượt hiện tại hoàn tất",
+    "object_storage_relocation_corrupted_trash": "Bản ghi thùng rác {record_id} trong dự án {project} bị hỏng nên không thể xác minh liệu có ảnh ở bucket cũ hay không. Hãy kiểm tra hoặc xóa bản ghi đó rồi thử lại",
+    "object_storage_relocation_in_flight_uploads": "Vẫn còn ảnh đang tải lên lưu trữ đối tượng. Vui lòng đợi tải xong rồi thử lại",
+    "object_storage_relocation_disk_full": "Không đủ dung lượng đĩa cục bộ để tải các ảnh còn lại. Các tệp đã chuyển về cục bộ và kết nối cũ vẫn nguyên vẹn; hãy giải phóng dung lượng rồi thử lại",
+    "object_storage_relocation_io_error": "Không thể ghi tệp cục bộ khi tải các ảnh còn lại. Kiểm tra quyền ghi đĩa rồi thử lại",
+    "object_storage_relocation_remaining_references": "Vẫn còn tham chiếu tới bucket cũ chưa chuyển xong. Hãy thử lại để hoàn tất",
+    "object_storage_relocation_digest_mismatch": "Mã băm của ảnh tải về không khớp với bản ghi. Kiểm tra tính toàn vẹn của đối tượng trong bucket rồi thử lại, hoặc dùng ngắt kết nối bắt buộc",
+    "object_storage_force_disconnect_confirm_required": "Cần xác nhận rõ ràng trước khi ngắt kết nối bắt buộc",
+    "material_storage_object_storage_missing": 'Ảnh mới được đặt để lưu vào lưu trữ đối tượng nhưng chưa cấu hình kết nối lưu trữ đối tượng. Hãy cấu hình kết nối trong mục Lưu trữ phương tiện của phần cài đặt, hoặc đặt "Nơi lưu ảnh mới" về cục bộ',
     "material_storage_target_needs_connection": "Hãy cấu hình kết nối lưu trữ đối tượng trước khi lưu ảnh mới vào lưu trữ đối tượng",
     "object_storage_connection_is_new_image_target": 'Ảnh mới đang được lưu vào lưu trữ đối tượng này nên không thể xóa kết nối. Hãy đặt "Nơi lưu ảnh mới" về cục bộ trước rồi xóa kết nối',
     "material_remote_save_failed": "Không lưu được ảnh vào lưu trữ đối tượng, phiên bản trước vẫn được giữ. Hãy kiểm tra kết nối lưu trữ đối tượng rồi thử lại",
@@ -906,7 +924,7 @@ MESSAGES = {
     "asset_library_keys_required": "Cần nhập Access Key ID và Secret Access Key",
     "asset_library_credential_not_found": "Khóa suy luận không tồn tại, có thể đã bị xóa; hãy làm mới rồi thử lại",
     "asset_library_binding_not_found": "Khóa suy luận này chưa liên kết với tài khoản thư viện tư liệu",
-    "asset_library_request_auth_failed": "Thư viện tư liệu từ chối khóa control plane. Hãy kiểm tra Access Key ID và Secret Access Key trong mục Thư viện tư liệu và lưu trữ của Cài đặt",
+    "asset_library_request_auth_failed": "Thư viện tư liệu từ chối khóa control plane. Hãy kiểm tra Access Key ID và Secret Access Key trong mục Thư viện tư liệu nhà cung cấp của Cài đặt",
     "asset_library_request_denied": "Khóa control plane không có quyền thư viện tư liệu. Hãy cấp quyền trong bảng điều khiển của nhà cung cấp rồi thử lại",
     "asset_library_request_throttled": "Yêu cầu tới thư viện tư liệu quá dày. Hãy thử lại sau",
     "asset_library_request_unreachable": "Không thể kết nối thư viện tư liệu. Hãy kiểm tra mạng rồi thử lại",
@@ -919,10 +937,34 @@ MESSAGES = {
     "provider_asset_import_download_failed": "Không lấy được nội dung ảnh của tư liệu này nên chưa nhập. Hãy thử lại sau hoặc kiểm tra trên bảng điều khiển của nhà cung cấp rằng tư liệu vẫn còn",
     "provider_asset_import_too_large": "Ảnh tư liệu lớn hơn {max_mb} MB nên chưa được nhập",
     "provider_asset_import_invalid_image": "Nội dung tư liệu không phải ảnh PNG, JPEG hoặc WebP hợp lệ nên chưa được nhập",
-    "provider_asset_upload_needs_object_storage": "Tải lên thư viện tư liệu cần đi qua lưu trữ đối tượng của bạn. Cấu hình lưu trữ đối tượng trong mục Thư viện tư liệu và lưu trữ của Cài đặt rồi thử lại",
+    "provider_asset_upload_needs_object_storage": "Tải lên thư viện tư liệu cần một URL ảnh có thể truy xuất từ bên ngoài. Hãy cấu hình lưu trữ đối tượng hoặc địa chỉ công khai của instance trong mục Lưu trữ phương tiện của Cài đặt rồi thử lại",
+    "external_image_supply_unavailable": "Chưa cấu hình nguồn cấp URL ảnh bên ngoài. Hãy cấu hình kết nối lưu trữ đối tượng hoặc nhập địa chỉ công khai của instance trong mục Lưu trữ phương tiện của Cài đặt",
+    "external_image_content_digest_mismatch": "Mã băm của ảnh đã đóng băng không khớp với bản ghi nên không thể cấp URL tải bên ngoài",
+    "public_base_url_invalid": "Địa chỉ công khai của instance không hợp lệ. Hãy nhập đầy đủ http:// hoặc https:// và không chứa thông tin đăng nhập, chuỗi truy vấn, phân đoạn (#) hay đoạn đường dẫn . / ..",
+    "public_base_url_required_for_test": "Hãy nhập địa chỉ công khai của instance trước khi kiểm tra khả năng truy cập",
+    "public_base_url_probe_self_check_passed": "Tự kiểm tra instance thành công: instance ArcReel này đã phản hồi đúng đường dẫn xác minh cố định. Việc nhà cung cấp mô hình hoặc thư viện tư liệu có truy cập được từ internet công khai hay không vẫn phụ thuộc vào định tuyến, reverse proxy và chứng chỉ HTTPS",
+    "public_base_url_probe_redirect_blocked": "Địa chỉ trả về chuyển hướng HTTP và kiểm tra đã chặn tự động chuyển hướng. Hãy nhập trực tiếp địa chỉ chuẩn cuối cùng (ví dụ https://...) rồi thử lại",
+    "public_base_url_probe_timeout": "Hết thời gian chờ khi truy cập đường dẫn xác minh cố định. Hãy kiểm tra DNS, tường lửa và reverse proxy rồi thử lại",
+    "public_base_url_probe_unreachable": "Không thể kết nối tới đường dẫn xác minh cố định. Hãy kiểm tra địa chỉ, cổng, chứng chỉ TLS và kết nối mạng rồi thử lại",
+    "public_base_url_probe_http_error": "Đường dẫn xác minh cố định trả về mã trạng thái HTTP bất thường. Hãy kiểm tra reverse proxy đã chuyển tiếp /api/v1/external-image-relay/ tới instance này chưa",
+    "public_base_url_probe_response_too_large": "Phản hồi vượt quá giới hạn kích thước an toàn và không khớp điểm cuối xác minh của ArcReel. Hãy xác nhận địa chỉ trỏ đúng instance này",
+    "public_base_url_probe_mismatch": "Phản hồi không khớp với instance ArcReel đang chạy này. Hãy xác nhận địa chỉ trỏ trực tiếp tới instance này",
     "provider_asset_link_processing": "Ảnh {index} ({name}) vẫn đang được nhập vào thư viện tư liệu của nhà cung cấp nên chưa thể tạo. Hãy tạo khi tư liệu đã sẵn sàng, hoặc gỡ liên kết trong mục Tải lên thư viện tư liệu nhà cung cấp trên thẻ tư liệu để gửi ảnh thường",
     "provider_asset_link_failed": "Ảnh {index} ({name}) nhập vào thư viện tư liệu của nhà cung cấp thất bại ({error_code}) nên không thể tạo. Gỡ liên kết trong mục Tải lên thư viện tư liệu nhà cung cấp trên thẻ tư liệu rồi tải lên lại, hoặc gỡ liên kết để gửi ảnh thường",
     "provider_input_image_rejected": "Nhà cung cấp không duyệt ảnh đầu vào của yêu cầu này ({error_code}). Bạn có thể tải các ảnh tư liệu liên quan lên thư viện tư liệu của nhà cung cấp rồi tạo lại khi tư liệu đã sẵn sàng",
     "provider_input_image_rejected_at": "Nhà cung cấp không duyệt ảnh {index} ({name}) ({error_code}). Bạn có thể tải ảnh này lên thư viện tư liệu của nhà cung cấp từ thẻ tư liệu rồi tạo lại khi tư liệu đã sẵn sàng",
     "provider_input_asset_rejected_at": "Nhà cung cấp từ chối ảnh {index} ({name}) được gửi dưới dạng tư liệu trong thư viện ({error_code}). Kiểm tra tư liệu trong bảng điều khiển của nhà cung cấp, hoặc gỡ liên kết và dùng ảnh khác",
+    "image_input_mode_url_unsupported": "Điểm cuối hiện tại không hỗ trợ truyền ảnh đầu vào bằng URL ảnh bên ngoài",
+    "image_input_mode_invalid": "Giá trị phương thức truyền ảnh không hợp lệ ({value}); chỉ hỗ trợ default hoặc url",
+    "text_model_test_accepted": "Điểm cuối này đã chấp nhận yêu cầu",
+    "text_model_test_timeout": "Yêu cầu thử nghiệm đã hết thời gian chờ. Hãy kiểm tra kết nối mạng, địa chỉ điểm cuối hoặc độ trễ máy chủ rồi thử lại",
+    "text_model_test_failed": "Yêu cầu văn bản thất bại. Hãy kiểm tra kết nối với nhà cung cấp và mô hình đã chọn rồi thử lại.",
+    "reasoning_effort_unsupported_with_allowed": "{target} ({endpoint}) không hỗ trợ mức suy luận {effort}. Hãy chọn một mức có sẵn: {allowed}.",
+    "reasoning_effort_unsupported_none": "{target} ({endpoint}) không hỗ trợ chỉ định mức suy luận {effort}. Hãy chọn Mặc định (không đặt).",
+    "reasoning_effort_invalid": "Mức suy luận “{value}” không hợp lệ. Hãy chọn một mức trong danh sách.",
+    "agent_session_credential_deleted": "Nhà cung cấp Agent gắn với phiên này đã bị xóa. Hãy chọn lại nhà cung cấp trên thanh nhập trước khi gửi.",
+    "agent_session_busy_switch_blocked": "Không thể đổi cấu hình phiên khi đang chạy hoặc còn tin nhắn trong hàng đợi. Hãy đợi phiên rảnh rồi thử lại.",
+    "agent_reasoning_effort_unsupported_with_allowed": "Mô hình {model} không hỗ trợ mức suy luận {effort}. Hãy chọn một mức có sẵn: {allowed}.",
+    "agent_reasoning_effort_unsupported_none": "Mô hình {model} không hỗ trợ chỉ định mức suy luận {effort}. Hãy chọn Mặc định (không đặt).",
+    "agent_session_config_switch_failed": "Không thể áp dụng thay đổi cấu hình phiên. Cấu hình trước đó đã được giữ nguyên.",
 }

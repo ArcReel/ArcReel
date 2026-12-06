@@ -8,8 +8,8 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from lib.generation.generation_result import GenerationAction, GenerationProblem
+from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
 from lib.project.asset_types import ASSET_SPECS
-from lib.script.draft_quarantine import QUARANTINE_KIND_PROMPT_AUTHORING
 from lib.workflow.workflow_rules import WorkflowStepRule, workflow_rule
 from lib.workflow.workflow_state import (
     INVALID_EDIT_TIMELINES_CODE,
@@ -75,7 +75,6 @@ class WorkflowProblem(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
-#: 不作为文案参数下发的 params 键：单元 ID 已提为 ``unit_id``，发声准入载荷是逐字段定位用的原始结构。
 _UNLOCALIZABLE_PARAMS = frozenset({"unit_id", "speech_admission"})
 
 
@@ -153,7 +152,7 @@ class WorkflowPlan(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal[2] = 2
+    schema_version: Literal[3] = 3
     status: WorkflowStatus
     steps: list[WorkflowPlanStep]
     blockers: list[WorkflowBlocker]
@@ -173,19 +172,9 @@ _ARTIFACT_BY_STEP: dict[str, str] = {
     "edit": "edit_timelines",
 }
 
-#: 草稿 AI 修复的任务类型；资源 ID 见 :func:`draft_repair_resource_id`。
-TEXT_DRAFT_REPAIR_TASK_TYPE = "text_draft_repair"
-_PROMPT_AUTHORING_DRAFT_DOC_TYPE = "reference_prompt_authoring"
-#: 分集规划的两个占用槽。Agent 的单批规划与 Web 逐窗串联的首窗占前一个；串联时，执行中的窗口
-#: 在请求模型前把下一窗排进另一个槽，两槽交替，停止规划即取消排队中的那一窗。
 EPISODE_PLANNING_SLOT = "episode-planning"
 EPISODE_PLANNING_NEXT_SLOT = "episode-planning-next"
 EPISODE_PLANNING_SLOTS = (EPISODE_PLANNING_SLOT, EPISODE_PLANNING_NEXT_SLOT)
-
-
-def draft_repair_resource_id(episode: int, doc_type: str) -> str:
-    """AI 修复任务的占用槽：一份草稿一个，同一集的脚本规划草稿与提示词编写草稿互不占用。"""
-    return f"episode-{episode}-{doc_type}"
 
 
 _TASK_STEP: dict[str, str] = {
@@ -195,6 +184,7 @@ _TASK_STEP: dict[str, str] = {
     "text_reference_script_plan": "script_plan_content",
     "text_episode_script": "final_script",
     **dict.fromkeys(ASSET_SPECS, "asset_sheets"),
+    DERIVATIVE_TASK_TYPE: "asset_sheets",
     "storyboard": "storyboard",
     "grid": "storyboard",
     "video": "video",
@@ -203,14 +193,9 @@ _TASK_STEP: dict[str, str] = {
 
 
 def _task_step(observation: WorkflowTaskObservation) -> str | None:
-    """任务归入的步骤：草稿 AI 修复按草稿归入脚本规划或正式脚本（提示词编写草稿），其余按任务类型。"""
-    if observation.task_type == TEXT_DRAFT_REPAIR_TASK_TYPE:
-        prompt_authoring = observation.unit_id.endswith(f"-{_PROMPT_AUTHORING_DRAFT_DOC_TYPE}")
-        return "final_script" if prompt_authoring else "script_plan_content"
     return _TASK_STEP.get(observation.task_type)
 
 
-#: 建议下一步归属的步骤：步骤顺序只用于呈现，下一步挂在它所属内容的那一步上。
 _ACTION_STEP: dict[WorkflowActionType, str] = {
     WorkflowActionType.COLLECT_PROJECT_INPUT: "project_input",
     WorkflowActionType.RETRY_PROJECT_MIGRATION: "project_input",
@@ -237,12 +222,6 @@ _ACTION_STEP: dict[WorkflowActionType, str] = {
 def _owner_step(status: WorkflowStatus) -> str:
     """建议下一步所属的步骤 id；没有动作时按陈述了问题的那类内容归属。"""
     action = status.next_action
-    if action.type is WorkflowActionType.RESOLVE_DRAFT:
-        return (
-            "final_script"
-            if action.args.get("draft_kind") == QUARANTINE_KIND_PROMPT_AUTHORING
-            else "script_plan_review"
-        )
     if action.type is not WorkflowActionType.NONE:
         return _ACTION_STEP.get(action.type, "project_input")
     if workflow_finished(status):
@@ -408,7 +387,6 @@ def build_workflow_plan(
 
     for step_rule in rules:
         artifact_key = _ARTIFACT_BY_STEP.get(step_rule.id)
-        # 走完的工作流没有下一步可挂：完成的「剪辑」一步不带动作。
         owns = step_rule.id == owner and not complete
         step = WorkflowPlanStep(
             id=step_rule.id,
@@ -461,7 +439,6 @@ def build_workflow_plan(
     elif structure_problems:
         next_action = _structure_action(structure_problems, script_revision=script_revision)
     elif active_tasks:
-        # ponytail: fixed five-minute remote observation window; replace with per-task ETA only if providers expose it.
         batch_ids = list(dict.fromkeys(task.batch_id for task in active_tasks if task.batch_id is not None))
         next_action = WorkflowNextAction(
             type=WorkflowActionType.WAIT_FOR_TASK,

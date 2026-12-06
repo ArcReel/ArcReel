@@ -11,14 +11,11 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import Any, Literal, Self
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from lib.artifacts.artifact_activation import active_artifact_currency_resolver
-from lib.artifacts.artifact_manifest import ArtifactManifestError
 from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
 from lib.generation.generation_queue import get_generation_queue
@@ -32,7 +29,7 @@ from server.services.admission.asset_sheet_batch import (
     AssetBatchEpisodeNotFound,
     AssetSheetBatchPlan,
     AssetSheetScope,
-    asset_sheet_statuses,
+    collect_asset_sheet_statuses,
     load_asset_sheet_batch_plan,
     submit_asset_sheet_batch,
 )
@@ -40,13 +37,10 @@ from server.services.admission.cost_estimation import estimate_image_batch_cost
 from server.services.currency.asset_regeneration_impact import asset_regeneration_impact
 from server.services.tasks.formal_image_commit import get_aspect_ratio
 
-logger = logging.getLogger(__name__)
-
 router = APIRouter()
 
 AssetType = Literal["character", "scene", "prop", "product"]
 
-#: 资产不存在时的文案 key；场景沿用历史前缀 ``project_scene_*``。
 _NOT_FOUND_KEYS: dict[str, str] = {
     "character": "character_not_found",
     "scene": "project_scene_not_found",
@@ -106,19 +100,17 @@ async def _plan(project_name: str, request: AssetSheetBatchRequest, user_id: str
 
 
 @router.get("/projects/{project_name}/asset-sheets/status")
-async def get_asset_sheet_status(project_name: str):
+async def get_asset_sheet_status(project_name: str, include: Literal["derivative_references"] | None = None):
     def _sync() -> list[dict[str, Any]]:
-        manager = get_project_manager()
         try:
-            project = manager.load_project(project_name)
+            _units, rows = collect_asset_sheet_statuses(
+                get_project_manager(),
+                project_name,
+                include_derivative_references=include is not None,
+            )
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
-        try:
-            resolver = active_artifact_currency_resolver(manager.get_project_path(project_name), project)
-        except ArtifactManifestError:
-            logger.exception("asset sheet status: artifact manifest unreadable for project %s", project_name)
-            resolver = None
-        return asset_sheet_statuses(project, resolver)
+        return rows
 
     return {"assets": await asyncio.to_thread(_sync)}
 

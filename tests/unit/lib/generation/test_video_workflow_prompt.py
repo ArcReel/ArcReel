@@ -22,26 +22,20 @@ from lib.generation.generation_result import (
 )
 from lib.workflow.workflow_rules import WORKFLOW_RULES
 from lib.workflow.workflow_state import WorkflowActionType, WorkflowTarget
+from server.agent_runtime.agent_access_policy import AgentAccessPolicy
 from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 
 REPO = Path(__file__).resolve().parents[4]
 PROFILE = REPO / "agent_runtime_profile"
 SKILL_DIR = PROFILE / ".claude" / "skills" / "video-workflow"
-REFERENCES = PROFILE / ".claude" / "references"
+WORKFLOW_SKILL = SKILL_DIR / "SKILL.md"
+REFERENCES = SKILL_DIR / "references"
 WORKFLOW_PLAN_REFERENCE = REFERENCES / "workflow-plan.md"
 GENERATION_RESULTS_REFERENCE = REFERENCES / "generation-results.md"
 VIDEO_SKILL = PROFILE / ".claude" / "skills" / "generate-video" / "SKILL.md"
-DISTRIBUTED_VIDEO_WORKFLOW = REPO / "skills" / "video-workflow" / "SKILL.md"
 
-WORKFLOW_VARIANTS = ("SKILL.narration.md", "SKILL.drama.md", "SKILL.ad.md")
-EPISODIC_VARIANTS = ("SKILL.narration.md", "SKILL.drama.md")
-
-# ``next_action.type`` 的闭集就是 ``WorkflowActionType``：编排动作、计划注入的动作与
-# ``GenerationAction``（整批准入判定被拒时原样交回）都在其中。从枚举导出而不是手抄，新增成员
-# 时这份契约测试会直接红。
 CONTROLLED_ACTIONS = tuple(action.value for action in WorkflowActionType)
 
-#: 视频生成不再读旁白交付后删掉的问题码；档案里留着它们会让 Agent 按不存在的结论行事。
 RETIRED_NARRATED_VIDEO_CODES = (
     "tts_duration_endpoint_fixed",
     "video_shorter_than_tts",
@@ -57,37 +51,56 @@ RETIRED_NARRATED_VIDEO_CODES = (
 )
 
 
-def _skill(filename: str) -> str:
-    return (SKILL_DIR / filename).read_text(encoding="utf-8")
+def _workflow_skill() -> str:
+    return WORKFLOW_SKILL.read_text(encoding="utf-8")
 
 
 def _reference(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-# ------------------------------------------------- 计划是步骤适用性的唯一真相源
-
-
-@pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
-def test_variants_route_through_the_registered_plan_tool(filename: str) -> None:
-    content = _skill(filename)
+def test_workflow_skill_routes_through_the_registered_plan_tool() -> None:
+    content = _workflow_skill()
 
     assert "get_workflow_plan" in ARCREEL_MCP_TOOL_IDS
     assert "mcp__arcreel__get_workflow_plan" in content
     assert "mcp__arcreel__get_workflow_status" not in content
 
 
-@pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
-def test_variants_do_not_name_the_preprocessor_subagents_themselves(filename: str) -> None:
-    """脚本规划子智能体由计划的 ``next_action.args.preprocessor`` 指名，档案侧不得再推一遍。"""
+RETIRED_ORCHESTRATION_SUBAGENTS = (
+    "normalize-drama-script",
+    "split-narration-segments",
+    "split-reference-video-units",
+    "create-episode-script",
+    "generate-assets",
+)
 
-    content = _skill(filename)
+
+def test_retired_orchestration_subagents_and_preprocessor_are_absent_from_profile() -> None:
+    """5 个编排型专用子智能体已彻底撤除，仅保留只读视觉评审壳；档案与规则不得残留旧名或 preprocessor。"""
+
+    agent_files = sorted(path.stem for path in (PROFILE / ".claude" / "agents").glob("*.md"))
+    assert set(agent_files) == set(AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS)
+    for retired in RETIRED_ORCHESTRATION_SUBAGENTS:
+        assert not (PROFILE / ".claude" / "agents" / f"{retired}.md").exists()
 
     for rule in WORKFLOW_RULES.values():
-        if rule.preprocessor is not None:
-            assert rule.preprocessor not in content, (
-                f"{filename} 硬编码了脚本规划子智能体 {rule.preprocessor}；应改读 next_action.args.preprocessor"
-            )
+        assert not hasattr(rule, "preprocessor")
+
+    content = "\n".join(
+        path.read_text(encoding="utf-8") for path in PROFILE.rglob("*") if path.suffix in {".json", ".md", ".py"}
+    )
+    for forbidden in (
+        "normalize-drama-script",
+        "split-narration-segments",
+        "split-reference-video-units",
+        "create-episode-script",
+        "preprocessor",
+        "dispatch `generate-assets`",
+        "generate-assets 子智能体",
+        ".claude/agents/generate-assets.md",
+    ):
+        assert forbidden not in content, f"档案仍残留已撤除子智能体或 preprocessor 引用: {forbidden}"
 
 
 def test_plan_reference_covers_every_controlled_action() -> None:
@@ -101,7 +114,13 @@ def test_plan_reference_names_only_registered_mcp_tools() -> None:
     content = _reference(WORKFLOW_PLAN_REFERENCE)
 
     assert "mcp__arcreel__get_workflow_plan" in content
-    for tool_id in ("plan_episodes", "reset_episode_planning", "patch_episode_script"):
+    for tool_id in (
+        "plan_episodes",
+        "reset_episode_planning",
+        "patch_episode_script",
+        "manage_episode",
+        "retry_task_download",
+    ):
         assert tool_id in ARCREEL_MCP_TOOL_IDS
         assert f"mcp__arcreel__{tool_id}" in content
 
@@ -111,9 +130,6 @@ def test_plan_reference_documents_every_target_field() -> None:
 
     for field in WorkflowTarget.model_fields:
         assert f"`{field}`" in content
-
-
-# ------------------------------------------------------------------- 旁白交付
 
 
 def test_profile_no_longer_routes_a_per_request_delivery_choice() -> None:
@@ -127,8 +143,8 @@ def test_profile_no_longer_routes_a_per_request_delivery_choice() -> None:
 def test_edit_step_names_the_registered_timeline_tool() -> None:
     content = _reference(WORKFLOW_PLAN_REFERENCE)
 
-    assert "create_timeline" in ARCREEL_MCP_TOOL_IDS
-    assert "mcp__arcreel__create_timeline" in content
+    assert "manage_timeline" in ARCREEL_MCP_TOOL_IDS
+    assert "mcp__arcreel__manage_timeline" in content
 
 
 def _forbids_force(line: str) -> bool:
@@ -144,16 +160,13 @@ def test_generate_video_waits_on_the_durable_batch_without_forcing_completed_tar
 
     assert "get_generation_batch" in content
     assert "poll_after_seconds" in content
-    # 「在途不自动 force」是费用防线：在途任务刚完成时再 force，会对同一目标再付一次费。
-    # 只锁关键词：「在途」那一行里每个点名 force 的分句都须带否定词，
-    # 避免「自动 force；不必等待」或「在途时自动 force；其他情况不要 force」被当成禁止重做。
     assert any("在途" in line and _forbids_force(line) for line in content.splitlines()), (
         "generate-video skill 未写明已有在途任务时不自动 force 重做"
     )
 
 
 def test_preexisting_tasks_use_bounded_plan_polling() -> None:
-    content = _reference(DISTRIBUTED_VIDEO_WORKFLOW)
+    content = _workflow_skill()
 
     assert "wait_for_task" in content
     assert "max_poll_attempts" in content
@@ -171,9 +184,6 @@ def test_profile_names_no_retired_narrated_video_code() -> None:
         assert code not in content, f"档案仍提到已删除的问题码 {code}"
 
 
-# ------------------------------------------------------------------- 整批准入判定
-
-
 def test_plan_reference_covers_every_admission_decision() -> None:
     content = _reference(WORKFLOW_PLAN_REFERENCE)
 
@@ -182,16 +192,12 @@ def test_plan_reference_covers_every_admission_decision() -> None:
     assert GenerationProblemCode.BATCH_ADMISSION_WITHHELD.value in content
 
 
-@pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
-def test_variants_name_the_admitted_decision(filename: str) -> None:
-    assert BatchAdmissionDecision.ADMITTED.value in _skill(filename)
+def test_workflow_skill_names_the_admitted_decision() -> None:
+    assert BatchAdmissionDecision.ADMITTED.value in _workflow_skill()
 
 
 def test_video_skill_names_the_duration_confirmation_code() -> None:
     assert DURATION_CONFIRMATION_CODE in VIDEO_SKILL.read_text(encoding="utf-8")
-
-
-# ----------------------------------------------------------------- 产物状态轴
 
 
 def test_generation_results_reference_covers_every_item_state() -> None:
@@ -201,20 +207,15 @@ def test_generation_results_reference_covers_every_item_state() -> None:
         assert state.value in content
 
 
-@pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
-def test_variants_name_the_per_id_outcome_states(filename: str) -> None:
-    content = _skill(filename)
+def test_workflow_skill_names_the_per_id_outcome_states() -> None:
+    content = _workflow_skill()
 
     for state in (GenerationItemState.SUCCEEDED, GenerationItemState.FAILED, GenerationItemState.BLOCKED):
         assert state.value in content
 
 
-# ---------------------------------------------------- 各变体落点的工具名覆盖
-
-
-@pytest.mark.parametrize("filename", EPISODIC_VARIANTS)
-def test_episodic_variants_name_the_registered_recovery_tools(filename: str) -> None:
-    content = _skill(filename)
+def test_workflow_skill_names_the_registered_recovery_tools() -> None:
+    content = _workflow_skill()
 
     for tool_id in (
         "generate_videos",
@@ -227,17 +228,8 @@ def test_episodic_variants_name_the_registered_recovery_tools(filename: str) -> 
         assert f"mcp__arcreel__{tool_id}" in content
 
 
-def test_ad_variant_names_the_registered_video_tools() -> None:
-    content = _skill("SKILL.ad.md")
-
-    for tool_id in ("generate_videos",):
-        assert tool_id in ARCREEL_MCP_TOOL_IDS
-        assert f"mcp__arcreel__{tool_id}" in content
-
-
-@pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
-def test_workflow_variants_force_explicit_video_targets(filename: str) -> None:
-    content = _skill(filename)
+def test_workflow_skill_forces_explicit_video_targets() -> None:
+    content = _workflow_skill()
     selected = content.index('"scope": "selected", "ids": requested_ids')
 
     assert '"force": true' in content[selected : selected + 180]
@@ -259,27 +251,26 @@ def test_profile_has_no_retired_video_tools_or_batch_resume_guidance() -> None:
     assert ".checkpoint_" not in content
 
 
-# ------------------------------------ Profile 物化：每个模式都拿到工作流 skill
-
-
 @pytest.mark.parametrize("mode", sorted(VALID_CONTENT_MODES))
-def test_every_content_mode_materializes_the_video_workflow_skill(mode: str) -> None:
+def test_every_content_mode_materializes_the_unified_video_workflow_skill(mode: str) -> None:
     mapping = resolve_profile_files_for_mode(PROFILE, mode)
 
-    assert mapping[".claude/skills/video-workflow/SKILL.md"] == f".claude/skills/video-workflow/SKILL.{mode}.md"
-    assert mapping[".claude/references/workflow-plan.md"] == ".claude/references/workflow-plan.md"
+    assert mapping[".claude/skills/video-workflow/SKILL.md"] == ".claude/skills/video-workflow/SKILL.md"
+    assert (
+        mapping[".claude/skills/video-workflow/references/workflow-plan.md"]
+        == ".claude/skills/video-workflow/references/workflow-plan.md"
+    )
     assert mapping["CLAUDE.md"] == f"CLAUDE.{mode}.md"
     assert not any(logical.startswith(".claude/skills/manga-workflow/") for logical in mapping)
 
 
-@pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
-def test_asset_sheet_step_generates_by_episode_id(filename: str) -> None:
+def test_asset_sheet_step_generates_by_episode_id() -> None:
     """「本集引用的资产」由服务端按集算：工作流只按 episode_id 调一次，不在提示词里拼名单。"""
 
-    content = _skill(filename)
+    content = _workflow_skill()
     calls = re.findall(r"mcp__arcreel__generate_assets\((\{[^}]*\})\)", content)
 
-    assert calls, f"{filename} 没有 generate_assets 调用模板，断言失去意义"
+    assert calls, "video-workflow SKILL.md 没有 generate_assets 调用模板，断言失去意义"
     for call in calls:
         assert '"episode_id"' in call
         assert '"names"' not in call

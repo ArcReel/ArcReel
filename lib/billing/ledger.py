@@ -35,6 +35,7 @@ import asyncio
 import logging
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import datetime
 from typing import Any, assert_never
 
@@ -42,19 +43,18 @@ from arcreel_catalog_core import CJK_DOUBLE_METER
 from lib.agent.credential_tiers import AgentPricing
 from lib.backends.providers import CallPurpose, CallStatus, CallType
 from lib.billing.call_failure import CallFailure, classify_call_failure
-from lib.billing.metering import Usage, token_usage
+from lib.billing.metering import RequestTokens, Usage, token_usage
 from lib.db import safe_session_factory
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.usage_repo import AgentModelCall, SettlementInput, UsageRepository
+from lib.infra.logging_utils import redact_diagnostic_text, sanitize_diagnostic_payload
 from lib.project.project_change_hints import emit_project_change_batch
 
 logger = logging.getLogger(__name__)
 
-#: 记账结算的项目变更条目：entity_type 与项目实体、任务终态都区分开。
 USAGE_RECORD_ENTITY_TYPE = "usage_record"
 USAGE_RECORD_ACTION = "recorded"
 
-#: 结算事件的发布口。生产默认是项目变更批次总线（与任务终态事件同一条 SSE），测试注入替身。
 ProjectChangePublisher = Callable[[str, Sequence[dict[str, Any]]], None]
 
 
@@ -69,7 +69,6 @@ def build_usage_record_change(call_id: int, status: CallStatus) -> dict[str, Any
         "entity_type": USAGE_RECORD_ENTITY_TYPE,
         "action": USAGE_RECORD_ACTION,
         "entity_id": str(call_id),
-        # label 不进通知文案（important=False），仅作日志/调试可读标识。
         "label": str(call_id),
         "focus": None,
         "important": False,
@@ -100,7 +99,6 @@ def _settlement_from_result(call_type: CallType, result: Any, *, usage: Usage | 
             image_output_tokens=result.image_output_tokens,
             text_input_tokens=result.text_input_tokens,
             text_output_tokens=result.text_output_tokens,
-            # 调用通道按用量契约上报（自定义供应商的包装层在被包装的通道不报时按通用口径补上）。
             usage=(result.usage,) if result.usage is not None else (),
         )
     if call_type == "audio":
@@ -111,7 +109,6 @@ def _settlement_from_result(call_type: CallType, result: Any, *, usage: Usage | 
         )
         billed_characters = result.billed_characters
         if billed_characters is not None:
-            # 供应商回报的计费字符数优先于按文本统计的字符数。
             quantities[CJK_DOUBLE_METER] = billed_characters
         return SettlementInput(
             usage_tokens=len(result.text) if billed_characters is None else billed_characters,
@@ -120,35 +117,49 @@ def _settlement_from_result(call_type: CallType, result: Any, *, usage: Usage | 
             usage=(Usage(quantities=quantities, text=result.text if billed_characters is None else None),),
         )
     if call_type == "video":
+        billed_audio = usage.dimensions.get("audio") if usage is not None else None
         return SettlementInput(
             usage_tokens=result.usage_tokens,
-            generate_audio=result.generate_audio,
+            generate_audio=billed_audio if isinstance(billed_audio, bool) else result.generate_audio,
             billed_duration_seconds=result.duration_seconds,
             usage=(usage,) if usage is not None else (),
         )
     if call_type == "text":
-        return SettlementInput(
-            input_tokens=result.input_tokens,
-            output_tokens=result.output_tokens,
-            cache_read_tokens=result.cache_read_tokens,
-            cache_write_5m_tokens=result.cache_write_5m_tokens,
-            cache_write_1h_tokens=result.cache_write_1h_tokens,
-            # 没有任何计量（未追踪）时仍按一次零用量的请求计价。
-            usage=tuple(
-                Usage(
-                    quantities=token_usage(
-                        input_tokens=request.input_tokens,
-                        output_tokens=request.output_tokens,
-                        cache_read_tokens=request.cache_read_tokens,
-                        cache_write_5m_tokens=request.cache_write_5m_tokens,
-                        cache_write_1h_tokens=request.cache_write_1h_tokens,
-                    )
-                )
-                for request in result.request_tokens()
-            )
-            or (Usage(),),
-        )
+        return _text_settlement(result.request_tokens())
     assert_never(call_type)
+
+
+def _text_settlement(requests: Sequence[RequestTokens]) -> SettlementInput:
+    totals: dict[str, int] = {}
+    usage = []
+    for request in requests:
+        values = asdict(request)
+        usage.append(Usage(quantities=token_usage(**values)))
+        for name, value in values.items():
+            if value is not None:
+                totals[name] = totals.get(name, 0) + value
+    return SettlementInput(
+        input_tokens=totals.get("input_tokens"),
+        output_tokens=totals.get("output_tokens"),
+        cache_read_tokens=totals.get("cache_read_tokens"),
+        cache_write_5m_tokens=totals.get("cache_write_5m_tokens"),
+        cache_write_1h_tokens=totals.get("cache_write_1h_tokens"),
+        usage=tuple(usage) or (Usage(),),
+    )
+
+
+def _sanitize_failure(failure: CallFailure) -> CallFailure:
+    """持久化账本失败字段前统一脱敏，防止预签名查询串或回源 token 落入 api_calls。"""
+    sanitized_params = (
+        sanitize_diagnostic_payload(failure.error_params, redact_text=redact_diagnostic_text)
+        if failure.error_params is not None
+        else None
+    )
+    return CallFailure(
+        error_code=failure.error_code,
+        error_params=sanitized_params,
+        error_message=redact_diagnostic_text(failure.error_message),
+    )
 
 
 class LedgerCall:
@@ -157,7 +168,11 @@ class LedgerCall:
     def __init__(self, call_id: int, *, call_type: CallType) -> None:
         self.call_id = call_id
         self._call_type: CallType = call_type
+        self._text_requests: list[RequestTokens] = []
         self._settlement: SettlementInput | None = None
+
+    def record_request(self, tokens: RequestTokens) -> None:
+        self._text_requests.append(tokens)
 
     def success(self, result: Any, *, usage: Usage | None = None) -> None:
         """声明成功并递交 backend 结果对象；union 分发在此完成，结算在括号退出时执行。
@@ -234,15 +249,11 @@ class Ledger:
         try:
             yield call
         except asyncio.CancelledError:
-            # 用户取消：零费用结算为 cancelled 后原样重抛，不留 pending 也不计入失败率。
-            # （CancelledError 在 3.11+ 继承 BaseException 天然不进 except Exception，此处显式
-            #  声明为契约，而非依赖隐式继承副作用。）
             if await self._finish_cancelled(call_id):
                 self._emit_recorded(project_name, call_id, CallStatus.CANCELLED)
             raise
         except Exception as exc:
-            # 自动翻 failed（错误信息截断由仓储承担）后原样重抛。
-            if await self._finish_failed(call_id, exc):
+            if await self._finish_failed(call_id, exc, call._text_requests):
                 self._emit_recorded(project_name, call_id, CallStatus.FAILED)
             raise
         else:
@@ -251,13 +262,10 @@ class Ledger:
             try:
                 await self._finish_success(call_id, call._settlement, output_path=output_path)
             except asyncio.CancelledError:
-                # 取消打在成功结算的写入上：结果已经拿到、费用已经产生，写入在护盾内落地后
-                # 事件照发，取消再继续传播——这条调用是真实花费，不能按零费用取消结算。
                 self._emit_recorded(project_name, call_id, CallStatus.SUCCESS)
                 raise
             except Exception as exc:
-                # 成功结算写入本身失败：不留永久 pending，尝试翻 failed 后原样重抛。
-                if await self._finish_failed(call_id, exc):
+                if await self._finish_failed(call_id, exc, call._text_requests):
                     self._emit_recorded(project_name, call_id, CallStatus.FAILED)
                 raise
             self._emit_recorded(project_name, call_id, CallStatus.SUCCESS)
@@ -403,7 +411,7 @@ class Ledger:
                 call_id, status=CallStatus.SUCCESS, settlement=settlement, output_path=output_path
             )
 
-    async def _finish_failed(self, call_id: int, exc: BaseException) -> bool:
+    async def _finish_failed(self, call_id: int, exc: BaseException, requests: Sequence[RequestTokens]) -> bool:
         """翻 failed；返回是否真的写进去了（写失败时不发事件）。
 
         记账失败不吞原异常：写入失败仅记日志，原异常继续冒泡。分类也在 try 内：它读的是异常
@@ -411,21 +419,24 @@ class Ledger:
         """
         try:
             failure = classify_call_failure(exc)
-            await self._settle(self._write_failed(call_id, failure))
+            await self._settle(
+                self._write_failed(call_id, failure, _text_settlement(requests) if requests else SettlementInput())
+            )
         except Exception:
             logger.exception("ledger 失败分支记账写入自身失败 call_id=%s（原异常照常重抛）", call_id)
             return False
         return True
 
-    async def _write_failed(self, call_id: int, failure: CallFailure) -> None:
+    async def _write_failed(self, call_id: int, failure: CallFailure, settlement: SettlementInput) -> None:
+        safe = _sanitize_failure(failure)
         async with self._session_factory() as session:
             await UsageRepository(session).finish_call(
                 call_id,
                 status=CallStatus.FAILED,
-                settlement=SettlementInput(),
-                error_message=failure.error_message,
-                error_code=failure.error_code,
-                error_params=failure.error_params,
+                settlement=settlement,
+                error_message=safe.error_message,
+                error_code=safe.error_code,
+                error_params=safe.error_params,
             )
 
     async def _finish_cancelled(self, call_id: int) -> bool:
@@ -450,17 +461,17 @@ class Ledger:
     async def _finalize(
         self, *, call_id: int, status: CallStatus, settlement: SettlementInput, failure: CallFailure | None = None
     ) -> int:
+        safe = None if failure is None else _sanitize_failure(failure)
         async with self._session_factory() as session:
             repo = UsageRepository(session)
             affected = await repo.finalize_pending_by_call_id(
                 call_id=call_id,
                 status=status,
                 settlement=settlement,
-                error_message=None if failure is None else failure.error_message,
-                error_code=None if failure is None else failure.error_code,
-                error_params=None if failure is None else failure.error_params,
+                error_message=None if safe is None else safe.error_message,
+                error_code=None if safe is None else safe.error_code,
+                error_params=None if safe is None else safe.error_params,
             )
-            # 事件要带项目名，而 resume 链路只有 call_id；幂等命中 0 行时不查也不发。
             project_name = await repo.get_call_project_name(call_id) if affected else ""
         self._emit_recorded(project_name, call_id, status)
         return affected

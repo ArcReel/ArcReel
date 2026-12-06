@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Annotated
 
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,8 +14,20 @@ from lib.db import get_async_session
 from lib.infra.api_errors import BadRequestError
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_guard import assert_project_migration_ok
+from server.services.project.coalesce import RequestCoalescer
 
 _READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+async def project_reads(request: Request) -> RequestCoalescer:
+    reads = getattr(request.app.state, "project_reads", None)
+    if reads is None or reads.is_closed:
+        reads = RequestCoalescer(asyncio.get_running_loop())
+        request.app.state.project_reads = reads
+    return reads
+
+
+ProjectReads = Annotated[RequestCoalescer, Depends(project_reads)]
 
 
 def get_config_service(
@@ -23,7 +36,7 @@ def get_config_service(
     return ConfigService(session)
 
 
-def _project_name_param(connection: HTTPConnection) -> str | None:
+def _project_name_key(connection: HTTPConnection) -> str | None:
     """The path parameter that names the project, if the matched route has one.
 
     ``{project_name}`` always names a project. ``{name}`` does only directly under
@@ -32,10 +45,10 @@ def _project_name_param(connection: HTTPConnection) -> str | None:
 
     params = connection.path_params
     if "project_name" in params:
-        return params["project_name"]
+        return "project_name"
     route_path = getattr(connection.scope.get("route"), "path", "")
     if "/projects/{name}/" in f"{route_path}/":
-        return params.get("name")
+        return "name" if "name" in params else None
     return None
 
 
@@ -47,11 +60,12 @@ async def require_valid_project_name(connection: HTTPConnection) -> None:
     inside. Routes without a project path parameter pass through.
     """
 
-    name = _project_name_param(connection)
-    if name is None:
+    key = _project_name_key(connection)
+    if key is None:
         return
+    name = connection.path_params[key]
     try:
-        ProjectManager.normalize_project_name(name)
+        connection.path_params[key] = ProjectManager.normalize_project_name(name)
     except ValueError as exc:
         raise BadRequestError("invalid_project_name", name=name) from exc
 
@@ -73,7 +87,7 @@ async def require_project_migration_ok(request: Request) -> None:
 
     if request.method in _READ_ONLY_METHODS:
         return
-    name = _project_name_param(request)
-    if not name:
+    key = _project_name_key(request)
+    if key is None:
         raise RuntimeError(f"require_project_migration_ok 挂在了没有项目路径参数的路由上：{request.url.path}")
-    await asyncio.to_thread(assert_project_migration_ok, name)
+    await asyncio.to_thread(assert_project_migration_ok, request.path_params[key])

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from lib.infra.path_safety import PathTraversalError
 from lib.project.project_migration_report import MigrationAdjustment
 from lib.project.project_migrations.v6_to_v7_ad_reference_video_units import migrate_v6_to_v7
 from lib.script.reference_video.text_parser import extract_mentions
@@ -116,7 +117,6 @@ def test_existing_index_preserves_identity_boundaries_assets_and_content(tmp_pat
     unit = migrated["video_units"][0]
     assert unit["duration_seconds"] == 8
     assert unit["generated_assets"] == assets
-    # 引用不再落盘：正文里的 `@[名称]` 记号按旧字段顺序写入，读时派生。
     text = unit["text"]
     assert extract_mentions(text)[:4] == ["咖啡", "演员", "厨房", "杯子"]
     assert text.index("缓慢转动") < text.index("醒来的第一口")
@@ -231,7 +231,6 @@ def test_nonempty_zero_duration_unit_remains_readable_and_requires_replan(tmp_pa
     unit = migrated["video_units"][0]
     assert unit["duration_seconds"] == 1
     assert unit["needs_replan"] is True
-    # 两个成员镜头的画面文本都留在同一段正文里。
     assert unit["text"].count("演员端起咖啡") == 2
 
 
@@ -339,6 +338,25 @@ def test_a_duplicate_legacy_unit_id_is_renumbered_and_its_media_stays_with_the_f
     ]
 
 
+def test_parent_alias_does_not_allow_an_outside_script(tmp_path: Path) -> None:
+    project_dir = _project(tmp_path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(project_dir.parent, target_is_directory=True)
+    outside = tmp_path / "outside.json"
+    _write_json(outside, _script(units=[]))
+    original = outside.read_bytes()
+    project_file = project_dir / "project.json"
+    project = _read_json(project_file)
+    project["episodes"][0]["script_file"] = "../outside.json"
+    _write_json(project_file, project)
+
+    with pytest.raises(PathTraversalError):
+        migrate_v6_to_v7(alias / project_dir.name)
+
+    assert _read_json(project_file)["schema_version"] == 6
+    assert outside.read_bytes() == original
+
+
 def test_a_duplicate_shot_id_keeps_the_later_shot_in_a_unit_of_its_own(tmp_path: Path) -> None:
     project_dir = _project(tmp_path)
     script = _script(units=[{"unit_id": "E1U1", "shot_ids": ["E1S1"], "generated_assets": {}}])
@@ -397,7 +415,6 @@ def test_empty_legacy_members_become_replan_shell_and_same_name_uses_product_pri
     empty, collision = _read_json(project_dir / "scripts/episode_1.json")["video_units"][:2]
     assert (empty["text"], empty["duration_seconds"], empty["needs_replan"]) == ("", 0, True)
     assert empty["generated_assets"] == {"video_uri": "provider://job"}
-    # 同名的商品与角色只写一个 `@[同名]` 记号，类型归属交读时派生（商品优先）。
     assert collision["text"].count("@[同名]") == 1
     assert extract_mentions(collision["text"])[0] == "同名"
 

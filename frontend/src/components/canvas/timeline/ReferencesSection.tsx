@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Edit3, MapPin, Plus, Puzzle, User } from "lucide-react";
+import { cn } from "cn";
 import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-tip";
 import { TooltipIconButton } from "./TooltipIconButton";
+import { ThumbnailPreviewGroup } from "@/components/shared/ThumbnailPreview";
 import { AvatarStack } from "@/components/canvas/timeline/AvatarStack";
 import { ClueStack } from "@/components/canvas/timeline/ClueStack";
 import {
@@ -24,7 +26,6 @@ interface ReferencesSectionProps {
   onSave: (patch: Record<string, string[]>) => void | Promise<void>;
   disabled?: boolean;
   disabledHint?: string;
-  /** 内容确认页：本集新增项，非「不登记」的项与已登记资产一起作候选。 */
   newAssets?: readonly PlanNewAsset[];
 }
 
@@ -36,7 +37,6 @@ function countMissing(names: string[], dict: Record<string, unknown>): number {
   return n;
 }
 
-/** 角色引用可以是 `本体/衍生`：这种名字不在角色表顶层，未登记须按形态判定。 */
 function countMissingCharacters(names: string[], characters: Record<string, Character>): number {
   let n = 0;
   for (const name of names) if (resolveCharacterForm(characters, name) === undefined) n += 1;
@@ -56,7 +56,6 @@ export function ReferencesSection({
 }: ReferencesSectionProps) {
   const { t } = useTranslation("dashboard");
   const project = useProjectsStore((s) => s.currentProjectData);
-  // 用 useMemo 把 `?? {}` fallback 物化成稳定引用，避免 hook deps 每次重算
   const candidates = useMemo(
     () =>
       planReferenceCandidates(
@@ -78,9 +77,7 @@ export function ReferencesSection({
   const isEmpty = totalCount === 0;
 
   const totalStale = useMemo(() => {
-    // project 未加载完时字典为空，会把所有已引用名都误判为 stale；此时跳过计算
     if (!project) return 0;
-    // 「不登记」的新增项确认时从引用中移出，不算失效引用。
     const listed = (names: string[], skipped: ReadonlySet<string>) => names.filter((name) => !skipped.has(name));
     return (
       countMissingCharacters(listed(characterNames, skippedNames.character), characters) +
@@ -188,60 +185,72 @@ export function ReferencesSection({
         </TooltipIconButton>
       </div>
 
-      <button
-        type="button"
-        onClick={openModal}
-        disabled={disabled}
-        title={disabled ? disabledHint : undefined}
-        className="focus-ring flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border/50 bg-muted/30 px-3 py-2 text-left transition-colors hover:border-input disabled:cursor-not-allowed"
-      >
-        {characterNames.length > 0 && (
-          <Group
-            icon={<User className="size-3" aria-hidden="true" />}
-            label={t("references_badge_character")}
-            count={characterNames.length}
-          >
-            <AvatarStack
-              names={characterNames}
-              characters={characters}
-              projectName={projectName}
-              maxShow={4}
-            />
-          </Group>
-        )}
-        {sceneNames.length > 0 && (
-          <Group
-            icon={<MapPin className="size-3" aria-hidden="true" />}
-            label={t("references_badge_scene")}
-            count={sceneNames.length}
-          >
-            <ClueStack
-              sceneNames={sceneNames}
-              propNames={[]}
-              scenes={scenes}
-              props={props}
-              projectName={projectName}
-              maxShow={4}
-            />
-          </Group>
-        )}
-        {propNames.length > 0 && (
-          <Group
-            icon={<Puzzle className="size-3" aria-hidden="true" />}
-            label={t("references_badge_prop")}
-            count={propNames.length}
-          >
-            <ClueStack
-              sceneNames={[]}
-              propNames={propNames}
-              scenes={scenes}
-              props={props}
-              projectName={projectName}
-              maxShow={4}
-            />
-          </Group>
-        )}
-      </button>
+      <ThumbnailPreviewGroup side="top">
+        <div
+          title={disabled ? disabledHint : undefined}
+          className={cn(
+            "relative flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border/50 bg-muted/30 px-3 py-2 text-left transition-colors",
+            disabled ? "cursor-not-allowed" : "hover:border-input",
+          )}
+        >
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-hidden="true"
+            onClick={openModal}
+            disabled={disabled}
+            className="absolute inset-0 rounded-lg disabled:cursor-not-allowed"
+          />
+          <div className="pointer-events-none relative flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            {characterNames.length > 0 && (
+              <Group
+                icon={<User className="size-3" aria-hidden="true" />}
+                label={t("references_badge_character")}
+                count={characterNames.length}
+              >
+                <AvatarStack
+                  names={characterNames}
+                  characters={characters}
+                  projectName={projectName}
+                  maxShow={4}
+                />
+              </Group>
+            )}
+            {sceneNames.length > 0 && (
+              <Group
+                icon={<MapPin className="size-3" aria-hidden="true" />}
+                label={t("references_badge_scene")}
+                count={sceneNames.length}
+              >
+                <ClueStack
+                  sceneNames={sceneNames}
+                  propNames={[]}
+                  scenes={scenes}
+                  props={props}
+                  projectName={projectName}
+                  maxShow={4}
+                />
+              </Group>
+            )}
+            {propNames.length > 0 && (
+              <Group
+                icon={<Puzzle className="size-3" aria-hidden="true" />}
+                label={t("references_badge_prop")}
+                count={propNames.length}
+              >
+                <ClueStack
+                  sceneNames={[]}
+                  propNames={propNames}
+                  scenes={scenes}
+                  props={props}
+                  projectName={projectName}
+                  maxShow={4}
+                />
+              </Group>
+            )}
+          </div>
+        </div>
+      </ThumbnailPreviewGroup>
 
       {modal}
     </section>

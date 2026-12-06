@@ -19,15 +19,17 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.catalog.errors import ModelNotInCatalogError
+from lib.generation.asset_admission import AssetResourceBusy
 from lib.generation.generation_queue import ActiveTaskRequestConflict
 from lib.generation.generation_queue_client import TaskSpecValidationError
 from lib.generation.task_failure import failure_message_key
 from lib.i18n import render_generation_input_error, render_message
-from lib.infra.api_errors import ApiError
+from lib.infra.api_errors import ApiError, UnprocessableError
 from lib.script.script_editor import ScriptEditError
 from server.i18n import get_translator, request_display_names
-from server.services.project.episode_display import present_request_diagnostics
+from server.services.project.episode_display import item_location, present_request_diagnostics, with_problem_locations
 
 logger = logging.getLogger(__name__)
 
@@ -93,14 +95,18 @@ def register_error_handlers(
         _t = get_translator(request)
         names = await request_display_names(request)
         content: dict[str, object] = {"detail": render_generation_input_error(exc.key, exc.params, _t, names)}
+        if isinstance(exc, AssetResourceBusy):
+            content["code"] = exc.key
         if exc.diagnostic is not None:
             content["diagnostic"] = exc.diagnostic
+        content.update(item_location(request, exc.params))
         content = await present_request_diagnostics(content, request, _t)
         return JSONResponse(status_code=exc.status_code, content=content)
 
     @app.exception_handler(HTTPException)
     async def _handle_http_error(request: Request, exc: HTTPException) -> JSONResponse:
         detail = await present_request_diagnostics(exc.detail, request, get_translator(request))
+        detail = with_problem_locations(request, detail)
         return JSONResponse(status_code=exc.status_code, content={"detail": detail}, headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
@@ -120,9 +126,14 @@ def register_error_handlers(
         detail = await present_request_diagnostics(render_message(exc.code, exc.params, _t, names), request, _t)
         return JSONResponse(status_code=400, content={"detail": detail})
 
+    @app.exception_handler(UnsupportedReasoningEffortError)
+    async def _handle_unsupported_reasoning_effort(
+        request: Request, exc: UnsupportedReasoningEffortError
+    ) -> JSONResponse:
+        return await _handle_api_error(request, UnprocessableError(exc.code, **exc.params))
+
     @app.exception_handler(ModelNotInCatalogError)
     async def _handle_model_not_in_catalog(request: Request, exc: ModelNotInCatalogError) -> JSONResponse:
-        # 设置或项目里引用的内置模型已下线或不在供应商的模型清单中：提示用户重新选择，不当作服务器错误
         _t = get_translator(request)
         names = await request_display_names(request)
         message = render_message(failure_message_key(exc.code, exc.params), exc.params, _t, names)
@@ -145,14 +156,12 @@ def register_error_handlers(
 
     @app.exception_handler(ScriptEditError)
     async def _handle_script_edit_error(request: Request, exc: ScriptEditError) -> JSONResponse:
-        # 脏脚本（分镜数组键损坏等）→ 4xx 客户端错误
         _t = get_translator(request)
         detail = await present_request_diagnostics(script_edit_detail(exc, _t), request, _t)
         return JSONResponse(status_code=400, content={"detail": detail})
 
     @app.exception_handler(FileNotFoundError)
     async def _handle_file_not_found(request: Request, exc: FileNotFoundError) -> JSONResponse:
-        # 不回传 str(exc)：load_script 等异常消息含服务器绝对路径，只进日志
         logger.warning("资源不存在: %s %s (%s)", request.method, request.url.path, exc)
         _t = get_translator(request)
         return JSONResponse(status_code=404, content={"detail": _t("resource_not_found")})

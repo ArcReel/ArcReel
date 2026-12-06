@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass
@@ -16,37 +15,35 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AfterValidator, BaseModel, Field, ValidationError, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.endpoint_definition import COMFYUI_KIND
 from arcreel_market_core.video_backend_contract import (
-    ReferenceAudioMode,
     VideoAudioMode,
-    audio_capability_pair_is_coherent,
 )
-from lib.backends.artifact_download_guard import artifact_http_client
-from lib.backends.http_status_errors import raise_for_status_redacted
+from lib.backends.connectivity import run_custom_connectivity_check
 from lib.backends.image_backends.base import ImageCapability
 from lib.backends.image_capabilities import custom_image_quality_options
+from lib.backends.video_capabilities import projected_video_capabilities
+from lib.capabilities.override_schema import LEGACY_AUDIO_KEYS, OVERRIDE_KEYS, same_override_value
 from lib.catalog.model_id import has_dot_segment
 from lib.catalog.query import binding_key, find_bound_entry
 from lib.config.model_setting_keys import PROJECT_MODEL_SETTING_KEYS
 from lib.config.repository import mask_secret
 from lib.config.resolver import VoiceConsistency, derive_voice_consistency
+from lib.config.tts import TTS_KEYS
 from lib.custom_provider import is_custom_endpoint, make_provider_id
 from lib.custom_provider.capabilities import (
-    AUDIO_OVERRIDE_KEYS,
-    AUDIO_TRACK_OVERRIDE_KEYS,
-    CHANNEL_FACT_OVERRIDE_KEYS,
+    custom_image_snapshot,
+    custom_video_snapshot,
     filter_valid_overrides,
-    resolve_audio_pair,
-    strip_incoherent_audio_overrides,
-    synthesize_video_capabilities,
-    two_sided_video_capabilities,
 )
 from lib.custom_provider.capability_view import (
     CapabilityView,
+    OverrideRejected,
     custom_capability_view,
     overridable_keys,
-    override_value_check,
+    validate_snapshot_overrides,
+    validate_text_overrides,
 )
 from lib.custom_provider.discovery_formats import endpoint_attachment_holds, is_comfyui_protocol
 from lib.custom_provider.endpoint_resolution import endpoint_spec_from_row, resolve_endpoint_spec
@@ -59,13 +56,12 @@ from lib.custom_provider.endpoints import (
     static_media_type,
 )
 from lib.custom_provider.model_facts import (
-    ALL_MODEL_FACT_OVERRIDE_KEYS,
     COMFYUI_VIDEO_OVERRIDE_KEYS,
-    comfyui_duration_override,
     matched_entry_summary,
     model_fact_overrides,
     model_fact_type_name,
     model_fact_value_matches,
+    text_capability_snapshot,
 )
 from lib.custom_provider.path_overrides import BaseUrlRule, effective_path_overrides, path_problem
 from lib.db import get_async_session
@@ -75,7 +71,9 @@ from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import BadRequestError
 from lib.infra.async_thread import run_sync_transaction
+from lib.speech.narration_config import TTS_BACKEND_FIELD, TTS_GROUP_FIELDS
 from server.i18n import Translator
+from server.routers._connectivity import ConnectivityCheckResponse, connectivity_response_from_result
 
 
 def _validate_endpoint(value: str) -> str:
@@ -85,25 +83,15 @@ def _validate_endpoint(value: str) -> str:
     return value
 
 
-# 写入路径上的 endpoint 字段统一走运行时校验，键集合自动跟随 ENDPOINT_REGISTRY；
-# 响应路径不需校验，直接 str。
 EndpointType = Annotated[str, AfterValidator(_validate_endpoint)]
 DiscoveryFormatLiteral = Literal["openai", "google", "comfyui"]
+ImageInputMode = Literal["default", "url"]
 
-# 并发上限定型字段：可空正整数（≥1）；None = 未设置 → 容量装载回退全局默认。
 MaxWorkers = Annotated[int | None, Field(default=None, ge=1)]
 
-# 开放给用户覆盖的能力维度（docs/adr/0104）：模型事实（文本的图片输入、结构化输出、最大输出 token；图片的
-# 文生图、图生图；视频的可选时长、分辨率与时长联动约束）与视频的通道事实（输入模式、参考上限、提示词长度
-# 上限、音轨形态）。每个维度整体替换、优先级最高。未列入的键即便是合法字段名也不落库。
-CAPABILITY_OVERRIDE_ALLOWLIST = CHANNEL_FACT_OVERRIDE_KEYS | ALL_MODEL_FACT_OVERRIDE_KEYS
-
-#: 音轨形态两维的系统判定不回显：自定义供应商的音轨在没有覆盖时按「无信号不收紧」处理、不参与派生
-#: （见 ``lib.config.resolver``），把调用通道的静态声明摆到设置页会让用户以为它对自定义模型生效。
-_AUDIO_TRACK_FIELDS = AUDIO_TRACK_OVERRIDE_KEYS
+CAPABILITY_OVERRIDE_ALLOWLIST = frozenset().union(*OVERRIDE_KEYS.values(), LEGACY_AUDIO_KEYS)
 
 
-#: 图片模型事实覆盖键 → 端点声明里对应的能力。
 _IMAGE_CAPABILITY_BY_OVERRIDE_KEY: dict[str, ImageCapability] = {
     "text_to_image": ImageCapability.TEXT_TO_IMAGE,
     "image_to_image": ImageCapability.IMAGE_TO_IMAGE,
@@ -124,12 +112,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/custom-providers", tags=["Custom Providers"])
 
-_CONNECTIVITY_CHECK_TIMEOUT = 15  # 秒
-
-#: ComfyUI 的连通性探针路径。零鉴权的本体上它也可匿名访问，故它同时是「地址对不对」的判据。
-_COMFYUI_SYSTEM_STATS_PATH = "/system_stats"
-
-# 全局 DB settings 中可能引用自定义供应商的键（删除 provider / 删除 model 时清理悬空引用）
 _BACKEND_SETTING_KEYS = (
     "default_video_backend",
     "default_image_backend",
@@ -141,11 +123,6 @@ _BACKEND_SETTING_KEYS = (
     "text_backend_complex",
 )
 
-# project.json 中的项目级覆盖键（与全局键名不同：resolver 按媒体读 video_backend /
-# audio_backend / image_provider_*，文本档位键与项目默认模型键与全局同名），清理项目悬空引用时用此集合。
-# 刻意不含视频桶键（video_provider_i2v / video_provider_r2v）：视频桶的悬空引用由解析闸
-# _ensure_video_bucket_capability 报错兜底，写入侧不级联清理（docs/adr/0054）；图片桶无对应能力闸，
-# 故仍在此清理
 _PROJECT_BACKEND_KEYS = (
     "video_backend",
     "audio_backend",
@@ -157,17 +134,11 @@ _PROJECT_BACKEND_KEYS = (
     "default_text_backend",
 )
 
-# 全局 DB settings 中可能引用自定义模型的全部键，模型改 ID 时据此改写引用。与 _BACKEND_SETTING_KEYS
-# 分开维护：后者界定删除时的级联清理范围，视频桶键按 ADR 0054 不在清理之列，但改 ID 仍要跟随。
 _GLOBAL_BUCKET_REFERENCE_KEYS = (
     *_BACKEND_SETTING_KEYS,
     "default_video_backend_i2v",
     "default_video_backend_r2v",
 )
-
-# ---------------------------------------------------------------------------
-# Pydantic 模型
-# ---------------------------------------------------------------------------
 
 
 class ModelInput(BaseModel):
@@ -177,11 +148,7 @@ class ModelInput(BaseModel):
     is_default: bool = False
     is_enabled: bool = True
     resolution: str | None = None
-    # 稀疏覆盖字典：模型事实维度与视频通道事实维度（docs/adr/0104）；None 或键缺席 = 跟随条目与通道声明。
-    # 保存模型列表是整体替换语义，本字段必须随列表回传，否则存量覆盖被清空。
     capability_overrides: dict[str, object] | None = None
-    # 路径覆盖：请求名 → 整条替换的路径（docs/adr/0101），与 capability_overrides 一样须随列表回传。
-    # 空字典收敛为 None。
     path_overrides: dict[str, str] | None = None
 
     @field_validator("path_overrides")
@@ -189,10 +156,9 @@ class ModelInput(BaseModel):
     def _empty_path_overrides_to_none(cls, value: dict[str, str] | None) -> dict[str, str] | None:
         return value or None
 
-    # 供应商模型倍率（docs/adr/0100），与供应商倍率相乘后作用在整笔参考费用上。
     multiplier: float = Field(default=1.0, ge=0, allow_inf_nan=False)
-    # 条目绑定（docs/adr/0105）：「模型厂商/官方模型名」；None = 按名字对应条目。与覆盖同理须随列表回传。
     entry_binding: str | None = None
+    image_input_mode: ImageInputMode | None = None
 
     @field_validator("entry_binding")
     @classmethod
@@ -243,6 +209,7 @@ class ModelInput(BaseModel):
             ):
                 overrides = {k: v for k, v in overrides.items() if k != "durations"}
             d["capability_overrides"] = overrides or None
+        d["image_input_mode"] = "url" if self.image_input_mode == "url" else None
         return d
 
 
@@ -272,16 +239,14 @@ class FullUpdateProviderRequest(BaseModel):
 
     display_name: str
     base_url: str
-    api_key: str | None = None  # None = 不修改
+    api_key: str | None = None
     models: list[ModelInput] | None = None
-    # 并发上限随 PUT 全量提交（空输入 → None → 全局默认）；None 即清除，非"不修改"。
     image_max_workers: MaxWorkers
     video_max_workers: MaxWorkers
     audio_max_workers: MaxWorkers
 
 
 class ConnectivityCheckRequest(BaseModel):
-    # 连通性检查故意接受任意字符串，由 _run_connectivity_check 软失败返回 200 + success=False。
     discovery_format: str
     base_url: str
     api_key: str
@@ -291,7 +256,6 @@ class EndpointRequestDescriptor(BaseModel):
     """调用端点发出的一条可覆盖路径的请求，与 lib.custom_provider.path_overrides.EndpointRequest 对齐。"""
 
     name: str
-    # 前端 i18n key（dashboard ns）。
     display_name_key: str
     default_path: str
     placeholders: list[str]
@@ -306,27 +270,19 @@ class ModelResponse(BaseModel):
     is_default: bool
     is_enabled: bool
     resolution: str | None = None
-    # 系统判定值（四字段全量），video endpoint 才有；非 video 或 endpoint 声明异常时为 None。
     system_capabilities: dict[str, object] | None = None
-    # 已求值的音轨视图，供全局与项目设置读取，不由前端合并覆盖。
     audio_track: VideoAudioMode | None = None
     reference_route_audio_track: VideoAudioMode | None = None
     voice_consistency: VoiceConsistency | None = None
-    # 用户覆盖（稀疏字典）；音轨生效值由上面的服务端字段提供。
     capability_overrides: dict[str, object] | None = None
-    # 生效的路径覆盖（docs/adr/0101）：端点定义里已不存在的请求名不回显，下次保存随之丢弃。
     path_overrides: dict[str, str] | None = None
-    # 当前端点可覆盖路径的请求（请求名、显示名 key、默认路径），供界面渲染请求地址。
     requests: list[EndpointRequestDescriptor] = []
-    # 供应商模型倍率与条目绑定，原样回显供整表 PUT 回传。
     multiplier: float = 1.0
     entry_binding: str | None = None
-    # 对应到的条目摘要（maker / name / media_type / display_name / priced）；对应不上条目时为 None，
-    # 这个模型的调用记为未定价。
     matched_entry: dict[str, object] | None = None
-    # 图片模型的有效画质可选值（条目的画质取值与调用端点是否接受显式画质两侧求值，见
-    # lib.backends.image_capabilities.custom_image_quality_options），按条目里的顺序；没有或端点解析不出时为空。
     qualities: list[str] = []
+    image_input_mode: ImageInputMode = "default"
+    image_url_input_supported: bool = False
 
 
 class ProviderResponse(BaseModel):
@@ -342,17 +298,8 @@ class ProviderResponse(BaseModel):
     audio_max_workers: int | None = None
 
 
-class ConnectivityCheckResponse(BaseModel):
-    success: bool
-    message: str
-    model_count: int = 0
-
-
 class DiscoverResponse(BaseModel):
     models: list[dict] = []
-    # 该协议没有可枚举的模型列表。ComfyUI 的「模型」是 workflow 里的节点选择，服务端给不出
-    # 与模型行对应的清单——回一个空列表会被读成「一个都没发现」，前端据此显示「请检查凭证」。
-    # 前端据本位用一段说明替代「发现模型」按钮。
     not_applicable: bool = False
     reason: str | None = None
 
@@ -368,71 +315,25 @@ class EndpointDescriptor(BaseModel):
     key: str
     media_type: str
     family: str
-    # 实现形态："python"（backend 代码）| "declarative"（声明式定义）| "comfyui"（workflow
-    # 与节点绑定）。前端据此决定「复制为我的 / 查看定义」是否可见（只对声明式端点成立），并
-    # 按供应商协议过滤端点选择器的选项。
     kind: str
-    # 端点来源：内置（随版发布，不可编辑删除）或用户自定义（落 custom_endpoint 表）。
-    # 前端据此分组，并只对 custom 开放编辑与删除。
     source: Literal["builtin", "custom"] = "builtin"
     display_name_key: str
-    # 声明式端点的显示名（定义里的 meta.name，专有名词不翻译）；Python 内置为 None，
-    # 由前端按 display_name_key 取 i18n 文案。两者恰有其一，前端取名时先看本字段。
     display_name: str | None = None
     request_method: str
     request_path_template: str
-    image_capabilities: list[str] | None = None  # image 类填能力字符串列表，其他为 None
-    # 该 endpoint 的执行层是否真的下传尾帧约束；仅 video 类有意义。前端据此收窄 last_frame
-    # 覆盖控件里「强制开」的可选范围——否则用户只能撞上写入侧的 422 才知道这条路不通。
+    image_capabilities: list[str] | None = None
     end_image_capable: bool = False
-    # 参数约束四项，只有 ComfyUI 端点会取非默认值（``docs/adr/0082``）：尺寸 / 时长这两维由节点
-    # 绑定决定 ArcReel 驱不驱动得了，驱动不了时对应的选择器禁用并明示；native_resolution 是不选
-    # 档位时这份 workflow 实际会出的那一档，用作分辨率选择器的空值占位。
+    image_url_input_supported: bool = False
     size_fixed: bool = False
     duration_fixed: bool = False
-    # 档位为空的第二种成因：frames 绑了却读不到帧率来源。与 duration_fixed 同为「只挑文案」的一位。
     duration_frame_rate_missing: bool = False
-    # 档位根本给不出来（frames 未绑定、绑了却没有帧率来源，或帧率有但换算不出整秒档位）：时长
-    # 这一维不由 ArcReel 驱动，模型行的档位编辑区只读、项目页的时长控件不渲染。上面两位都是它的
-    # 子集，只决定文案说「天生固定」「缺帧率来源、补一处」还是「换算不出整秒时长」。
     duration_tier_empty: bool = False
     native_resolution: str | None = None
-    # 可覆盖路径的请求（docs/adr/0101）；空列表 = 该端点不开放修改请求地址。
     requests: list[EndpointRequestDescriptor] = []
 
 
 class EndpointCatalogResponse(BaseModel):
     endpoints: list[EndpointDescriptor]
-
-
-# ---------------------------------------------------------------------------
-# 辅助函数
-# ---------------------------------------------------------------------------
-
-
-def _system_capabilities_for(
-    endpoint: str, model_id: str, endpoint_spec: EndpointSpec | None = None, entry_binding: str | None = None
-) -> dict[str, object] | None:
-    """读该 model 的判定能力（调用端点声明与模型条目两侧求值，不含能力覆盖）；非 video endpoint 返回 None。
-
-    判定失败（endpoint 已下线、注册表声明异常）时降级为 None 而非 500：列表端点要能把
-    其余模型正常呈现出来，单行判定不出来只是设置页少一段"判定值"提示。
-
-    音轨形态两维不回显（见 ``_AUDIO_TRACK_FIELDS`` 的说明）。
-    """
-    try:
-        media_type = endpoint_spec.media_type if endpoint_spec is not None else static_media_type(endpoint)
-        if media_type != "video":
-            return None
-        caps = asdict(
-            two_sided_video_capabilities(
-                endpoint=endpoint, model_id=model_id, endpoint_spec=endpoint_spec, entry_binding=entry_binding
-            )
-        )
-        return {k: v for k, v in caps.items() if k not in _AUDIO_TRACK_FIELDS}
-    except ValueError:
-        logger.warning("无法判定系统能力: endpoint=%r model_id=%r", endpoint, model_id)
-        return None
 
 
 def _effective_overrides_for_response(
@@ -442,57 +343,45 @@ def _effective_overrides_for_response(
     endpoint_spec: EndpointSpec | None = None,
     entry_binding: str | None = None,
 ) -> dict[str, object] | None:
-    """回显前按写入侧同一判定过滤，剔除执行层不会采用的键值，并收窄至开放白名单。
-
-    存量行 / 非 API 写入可能留下已不兼容的覆盖（如 endpoint 不再 end_image_capable 后的
-    last_frame=True）：原样回显会让界面显示"覆盖已生效"，但执行层其实静默忽略；且客户端
-    普通保存时把它原样回传，会被写入侧白名单拒为 422，堵住与该覆盖无关的编辑。
-
-    再经 :func:`_narrow_to_allowlist` 收窄：DB 遗留的白名单外键（同样只能来自手工改库）若原样
-    回显，与写入落库的键集合不一致，调用方需要额外知道"回显可能含脏键但写回会被剔除"。收窄与
-    写入侧走同一个函数，两处集合同源。
-
-    音频两维另经 :func:`strip_incoherent_audio_overrides`：单维合法而合起来无意义的组合
-    （direct ⊕ 上限 0）过得了 :func:`filter_valid_overrides`，执行层却会把它降到 ``none``，
-    回显原值同样落进本函数要消灭的"界面显示已生效、执行其实忽略"。
-
-    模型事实维度只回显该端点媒体类型的、值合法的那些；图片的文生图 / 图生图覆盖为开启而端点没实现时
-    同样隐去（写入侧拒绝同一组合）。ComfyUI 端点只回显视频行的可选时长覆盖，其余不接受、不回显。
-    """
     if endpoint_spec is None:
         try:
             endpoint_spec = get_endpoint_spec(endpoint)
         except ValueError:
             return None
-    if endpoint_spec.kind == COMFYUI_KIND:
-        if endpoint_spec.media_type != "video":
-            return None
-        durations = comfyui_duration_override(overrides, model_id=model_id)
-        return {"durations": durations} if durations else None
     media_type = endpoint_spec.media_type
-    filtered: dict[str, object] = {}
     if media_type == "video":
-        filtered = strip_incoherent_audio_overrides(
-            _narrow_to_allowlist(
-                filter_valid_overrides(
-                    endpoint=endpoint,
-                    model_id=model_id,
-                    overrides=overrides,
-                    endpoint_spec=endpoint_spec,
-                )
-            ),
-            endpoint=endpoint,
-            model_id=model_id,
-            endpoint_spec=endpoint_spec,
-            entry_binding=entry_binding,
+        return (
+            filter_valid_overrides(
+                endpoint=endpoint,
+                model_id=model_id,
+                overrides=overrides,
+                endpoint_spec=endpoint_spec,
+                entry_binding=entry_binding,
+            )
+            or None
         )
-    implemented = endpoint_spec.image_capabilities
-    for key, value in model_fact_overrides(overrides, media_type, model_id=model_id).items():
-        image_capability = _IMAGE_CAPABILITY_BY_OVERRIDE_KEY.get(key)
-        if image_capability is not None and value is True and image_capability not in (implemented or frozenset()):
-            continue
-        filtered[key] = value
-    return filtered or None
+    if media_type == "image":
+        try:
+            snapshot = custom_image_snapshot(
+                endpoint=endpoint,
+                model_id=model_id,
+                overrides=overrides,
+                endpoint_spec=endpoint_spec,
+                entry_binding=entry_binding,
+            )
+        except ValueError:
+            return None
+        return snapshot.override_dict() or None
+    if endpoint_spec.kind == COMFYUI_KIND:
+        return None
+    if media_type == "text":
+        return (
+            text_capability_snapshot(
+                model_id, overrides, endpoint=endpoint_spec.text_description(), entry_binding=entry_binding
+            ).override_dict()
+            or None
+        )
+    return dict(model_fact_overrides(overrides, media_type, model_id=model_id)) or None
 
 
 async def _read_endpoint_specs(
@@ -528,17 +417,30 @@ def _model_to_response(
     except ValueError:
         media_type = None
     audio_caps = None
+    system = None
+    applied = None
     if media_type == "video":
         try:
-            audio_caps = synthesize_video_capabilities(
+            snapshot = custom_video_snapshot(
                 endpoint=m.endpoint,
                 model_id=m.model_id,
                 overrides=m.capability_overrides,
                 endpoint_spec=endpoint_spec,
                 entry_binding=m.entry_binding,
             )
+            audio_caps = projected_video_capabilities(snapshot)
+            system = {
+                k: v
+                for k, v in asdict(projected_video_capabilities(snapshot, base=True)).items()
+                if k not in LEGACY_AUDIO_KEYS
+            }
+            applied = snapshot.override_dict() or None
         except ValueError:
-            logger.warning("无法判定视频音轨: endpoint=%r model_id=%r", m.endpoint, m.model_id)
+            logger.warning("无法判定视频能力: endpoint=%r model_id=%r", m.endpoint, m.model_id)
+    else:
+        applied = _effective_overrides_for_response(
+            m.endpoint, m.model_id, m.capability_overrides, endpoint_spec, m.entry_binding
+        )
     return ModelResponse(
         audio_track=audio_caps.audio_track_for_route("i2v") if audio_caps else None,
         reference_route_audio_track=audio_caps.audio_track_for_route("r2v") if audio_caps else None,
@@ -552,10 +454,8 @@ def _model_to_response(
         else None,
         path_overrides=effective_path_overrides(m.path_overrides, requests) or None,
         requests=[EndpointRequestDescriptor(**asdict(r)) for r in requests],
-        system_capabilities=_system_capabilities_for(m.endpoint, m.model_id, endpoint_spec, m.entry_binding),
-        capability_overrides=_effective_overrides_for_response(
-            m.endpoint, m.model_id, m.capability_overrides, endpoint_spec, m.entry_binding
-        ),
+        system_capabilities=system,
+        capability_overrides=applied,
         id=m.id,
         model_id=m.model_id,
         display_name=m.display_name,
@@ -573,6 +473,12 @@ def _model_to_response(
             if endpoint_spec is not None and endpoint_spec.media_type == "image"
             else []
         ),
+        image_input_mode=(
+            "url"
+            if (m.image_input_mode == "url" and endpoint_spec is not None and endpoint_spec.image_url_input_supported)
+            else "default"
+        ),
+        image_url_input_supported=bool(endpoint_spec is not None and endpoint_spec.image_url_input_supported),
     )
 
 
@@ -614,11 +520,17 @@ async def _clear_global_provider_refs(
     from lib.config.service import ConfigService
 
     svc = ConfigService(session)
+    from lib.config.repository import SystemSettingRepository
+
+    await SystemSettingRepository(session).lock_audio_group()
     prefix = f"{make_provider_id(provider_id)}/"
     for key in _BACKEND_SETTING_KEYS:
         val = await svc.get_setting(key, "")
         if val.startswith(prefix) and (model_ids is None or val[len(prefix) :] in model_ids):
             await svc.set_setting(key, "")
+            if key == TTS_KEYS[0]:
+                for tts_key in TTS_KEYS[1:]:
+                    await svc.set_setting(tts_key, "")
 
 
 async def _rename_global_provider_refs(session: AsyncSession, provider_id: int, old_id: str, new_id: str) -> None:
@@ -635,7 +547,7 @@ async def _rename_global_provider_refs(session: AsyncSession, provider_id: int, 
 
 def _mutate_all_projects(mutate: Callable[[dict], None]) -> None:
     """对每个项目的 project.json 应用 ``mutate``；读取失败或项目不可写的跳过（非致命）。"""
-    from lib.config.resolver import get_project_manager
+    from lib.project.project_manager import get_project_manager
 
     pm = get_project_manager()
     for proj_name in pm.list_projects():
@@ -664,6 +576,9 @@ def _cleanup_project_refs(prefix: str, setting_keys: tuple[str, ...], model_ids:
         for key in setting_keys:
             if _hits(p.get(key, "")):
                 p.pop(key, None)
+                if key == TTS_BACKEND_FIELD:
+                    for tts_field in TTS_GROUP_FIELDS:
+                        p.pop(tts_field, None)
         model_settings = p.get("model_settings")
         if isinstance(model_settings, dict):
             for ref in [r for r in model_settings if _hits(r)]:
@@ -724,36 +639,78 @@ def _check_capability_overrides(
     _t: Callable[..., str],
     spec: EndpointSpec | None = None,
     entry_binding: str | None = None,
-) -> None:
-    """写入侧校验：合成函数对脏值只降级不抛，合法性把关全在这里。
-
-    None 与空字典都表示"全部跟随条目与通道声明"，一律放行。键集合已由 ``ModelInput`` 收窄到开放
-    白名单内，此处按端点校验其余约束：ComfyUI 端点不接受覆盖；每个键须是该端点媒体类型的维度（通道
-    事实只有视频有）；值的形状与该维度一致；覆盖为开启的能力须是端点真的实现了的。
-    """
+    carried: Mapping[str, object] | None = None,
+    pending: CatalogEntry | None = None,
+    explicit: bool = True,
+) -> dict[str, object] | None:
     if not overrides:
-        return
+        return None
     resolved_spec = spec or get_endpoint_spec(endpoint)
     media_type = resolved_spec.media_type
-    if resolved_spec.kind == COMFYUI_KIND:
-        # ComfyUI 端点的能力只从节点绑定推导（docs/adr/0082），覆盖值在执行层没有对应物；唯一的例外是视频行的
-        # 可选时长，它是用户在 workflow 原生时长之外增删的偏好（docs/adr/0104）。
-        if not overrides.keys() <= _comfyui_override_keys(media_type):
-            raise HTTPException(
-                status_code=422,
-                detail=_t("capability_overrides_not_supported_for_comfyui", model_id=model_id),
+    if media_type in ("video", "image"):
+        try:
+            if media_type == "video":
+                snapshot = custom_video_snapshot(
+                    endpoint=endpoint,
+                    model_id=model_id,
+                    endpoint_spec=resolved_spec,
+                    entry_binding=entry_binding,
+                    pending=pending,
+                )
+            else:
+                snapshot = custom_image_snapshot(
+                    endpoint=endpoint,
+                    model_id=model_id,
+                    endpoint_spec=resolved_spec,
+                    entry_binding=entry_binding,
+                    pending=pending,
+                )
+            return validate_snapshot_overrides(
+                snapshot,
+                overrides,
+                model_id=model_id,
+                endpoint=endpoint,
+                carried=carried,
+                explicit=explicit,
             )
-        if not model_fact_value_matches("durations", overrides["durations"]):
+        except OverrideRejected as exc:
+            raise HTTPException(status_code=422, detail=_t(exc.code, **exc.params)) from exc
+        except ValueError as exc:
             raise HTTPException(
                 status_code=422,
                 detail=_t(
-                    "capability_override_invalid_value",
+                    "capability_override_not_applicable",
                     model_id=model_id,
-                    capability="durations",
-                    expected=model_fact_type_name("durations"),
+                    endpoint=endpoint,
+                    media_type=media_type,
+                    capability=str(exc),
                 ),
+            ) from exc
+    if media_type == "text" and resolved_spec.kind != COMFYUI_KIND:
+        try:
+            snapshot = text_capability_snapshot(
+                model_id,
+                endpoint=resolved_spec.text_description(),
+                entry_binding=entry_binding,
+                pending=pending,
             )
-        return
+            return validate_text_overrides(
+                snapshot,
+                overrides,
+                model_id=model_id,
+                endpoint=endpoint,
+                carried=carried,
+                explicit=explicit,
+            )
+        except OverrideRejected as exc:
+            raise HTTPException(status_code=422, detail=_t(exc.code, **exc.params)) from exc
+    if carried:
+        valid = _effective_overrides_for_response(endpoint, model_id, overrides, resolved_spec, entry_binding) or {}
+        overrides = {
+            k: v
+            for k, v in overrides.items()
+            if k in valid or k not in carried or not same_override_value(k, carried[k], v)
+        }
     applicable = overridable_keys(media_type)
     for key, value in overrides.items():
         if key not in applicable:
@@ -767,21 +724,16 @@ def _check_capability_overrides(
                     capability=key,
                 ),
             )
-        # 值类型判定复用读取侧的同一函数：两边各写一份会漂移，届时写入侧放行的值被合成
-        # 静默忽略，正是本能力覆盖链路要消灭的「界面允许、执行反悔」。
-        valid, expected_name = override_value_check(media_type, key, value)
-        if not valid:
+        if not model_fact_value_matches(key, value):
             raise HTTPException(
                 status_code=422,
                 detail=_t(
                     "capability_override_invalid_value",
                     model_id=model_id,
                     capability=key,
-                    expected=expected_name,
+                    expected=model_fact_type_name(key),
                 ),
             )
-        # 图片的文生图 / 图生图覆盖替换的是模型事实一侧，生效能力仍要与通道声明取交集：端点没实现的
-        # 能力覆盖为开启也打不开，拒在这里而不是让界面显示已开启。
         if key in _IMAGE_CAPABILITY_BY_OVERRIDE_KEY and value is True:
             implemented = resolved_spec.image_capabilities or frozenset()
             if _IMAGE_CAPABILITY_BY_OVERRIDE_KEY[key] not in implemented:
@@ -794,66 +746,30 @@ def _check_capability_overrides(
                         capability=key,
                     ),
                 )
-        # last_frame 覆盖为 True 时，endpoint 的 delegate.generate() 必须真的会读取
-        # end_image 下传尾帧约束——否则覆盖只是让合成层宣称支持，执行层仍静默生成无约束视频。
-        if key == "last_frame" and value is True and not resolved_spec.end_image_capable:
-            raise HTTPException(
-                status_code=422,
-                detail=_t(
-                    "capability_override_last_frame_unsupported",
-                    model_id=model_id,
-                    endpoint=endpoint,
-                ),
-            )
-        # 同构：把音色模式覆盖成 direct 要求 endpoint 真的会下传 reference_audio_files。
-        if (
-            key == "reference_audio_mode"
-            and value == ReferenceAudioMode.DIRECT.value
-            and not resolved_spec.reference_audio_capable
-        ):
-            raise HTTPException(
-                status_code=422,
-                detail=_t(
-                    "capability_override_reference_audio_unsupported",
-                    model_id=model_id,
-                    endpoint=endpoint,
-                ),
-            )
-
-    # 合并后不变式：两维各自合法、合起来无意义的组合（支持音色输入却限 0 段）在这里拒，
-    # 而不是留给执行期静默降级——降级后用户会拿到「最多支持 0 段」这种无从遵循的提示。
-    # 稀疏覆盖只写其中一维也能凑出该组合，故按系统判定补齐未覆盖的那一维再判。
-    if any(key in overrides for key in AUDIO_OVERRIDE_KEYS):
-        mode, count = resolve_audio_pair(
-            overrides, endpoint=endpoint, model_id=model_id, endpoint_spec=resolved_spec, entry_binding=entry_binding
-        )
-        if not audio_capability_pair_is_coherent(mode=mode, count=count):
-            raise HTTPException(
-                status_code=422,
-                detail=_t("capability_override_audio_pair_incoherent", model_id=model_id),
-            )
+    return overrides
 
 
 def _check_model_capability_overrides(
     models: list[ModelInput],
     _t: Callable[..., str],
-    specs: Mapping[str, EndpointSpec] | None = None,
+    specs: Mapping[str, EndpointSpec],
+    stored: Mapping[str, CustomProviderModel] | None = None,
+    pending: CatalogEntry | None = None,
+    explicit: bool = True,
 ) -> None:
-    """对整批模型逐个跑覆盖校验（保存模型列表的写入路径，设置页表单的覆盖编辑也走这里）。
-
-    每行都按提交上来的 ``(endpoint, 覆盖值)`` 校验：覆盖是否合法随 endpoint 变化
-    （last_frame=True 要求 endpoint 的 end_image_capable，非 video endpoint 直接拒绝非空覆盖），
-    故覆盖字典原样不动、只切 endpoint 的整表 PUT 同样要按新 endpoint 重新判定。开放白名单外的
-    键不会走到这里——``ModelInput`` 已在解析期把它们剔除。
-    """
     for m in models:
-        _check_capability_overrides(
+        row = (stored or {}).get(m.model_id)
+        carried = row.capability_overrides if row and row.endpoint != m.endpoint else None
+        m.capability_overrides = _check_capability_overrides(
             m.capability_overrides,
             m.endpoint,
             m.model_id,
             _t,
-            None if specs is None else specs[m.endpoint],
+            specs[m.endpoint],
             m.entry_binding,
+            carried if isinstance(carried, Mapping) else None,
+            pending,
+            explicit,
         )
 
 
@@ -898,6 +814,37 @@ def _drop_rebound_path_overrides(m: ModelInput, stored: CustomProviderModel | No
     original = stored.path_overrides or {}
     kept = {name: path for name, path in m.path_overrides.items() if original.get(name) != path}
     return m.model_copy(update={"path_overrides": kept or None})
+
+
+def _drop_rebound_image_input_mode(
+    m: ModelInput,
+    stored: CustomProviderModel | None,
+    spec: EndpointSpec,
+    *,
+    explicit: bool = False,
+) -> ModelInput:
+    """更换到不支持外部图片 URL 的调用端点时，若调用方未显式要求开启 URL 传图则自动回到默认。"""
+    if (
+        explicit
+        or stored is None
+        or stored.endpoint == m.endpoint
+        or stored.image_input_mode != "url"
+        or m.image_input_mode != "url"
+        or spec.image_url_input_supported
+    ):
+        return m
+    return m.model_copy(update={"image_input_mode": None})
+
+
+def _check_model_image_input_mode(
+    models: list[ModelInput],
+    specs: Mapping[str, EndpointSpec],
+    _t: Callable[..., str],
+) -> None:
+    """校验模型级图片传入方式：不支持外部图片 URL 的调用端点禁止设为 ``"url"``。"""
+    for m in models:
+        if m.image_input_mode == "url" and not specs[m.endpoint].image_url_input_supported:
+            raise HTTPException(status_code=422, detail=_t("image_input_mode_url_unsupported"))
 
 
 def _check_protocol_constraints(
@@ -980,14 +927,11 @@ def _check_unique_defaults(models: list[ModelInput], specs: dict[str, EndpointSp
 
     duplicates: dict[str, list[str]] = {mt: ids for mt, ids in text_video_defaults.items() if len(ids) > 1}
 
-    # image：按 capability 反向索引，任一槽位有 >1 个默认即视为冲突（O(n) 替代 O(n²) 两两 caps 求交）
     cap_to_ids: dict[ImageCapability, list[str]] = {}
     for mid, caps in image_defaults:
         for c in caps:
             cap_to_ids.setdefault(c, []).append(mid)
     conflict_ids = [mid for ids in cap_to_ids.values() if len(ids) > 1 for mid in ids]
-    # 能力集为空即「这个端点没说自己能做什么」：它与任何一个 image 默认都分不开，只要还有别的
-    # image 默认就算冲突。放两个进去保存期看着没事，取默认模型时会一次查出两行、在生成期炸掉。
     if len(image_defaults) > 1 and any(not caps for _mid, caps in image_defaults):
         conflict_ids = [mid for mid, _caps in image_defaults]
     if conflict_ids:
@@ -1011,11 +955,6 @@ async def invalidate_provider_caches(request: Request) -> None:
         await worker.reload_limits()
 
 
-# ---------------------------------------------------------------------------
-# 单个模型（供应商模型 Sheet 经 server/routers/provider_models.py 调用）
-# ---------------------------------------------------------------------------
-
-#: 供应商模型 Sheet 可以保存的自定义供应商模型字段。
 CUSTOM_MODEL_SETTING_FIELDS = frozenset(
     {
         "model_id",
@@ -1027,6 +966,7 @@ CUSTOM_MODEL_SETTING_FIELDS = frozenset(
         "path_overrides",
         "multiplier",
         "entry_binding",
+        "image_input_mode",
     }
 )
 
@@ -1043,6 +983,7 @@ def _row_to_input(row: CustomProviderModel, changes: Mapping[str, object] | None
         "path_overrides": row.path_overrides,
         "multiplier": row.multiplier,
         "entry_binding": row.entry_binding,
+        "image_input_mode": row.image_input_mode,
     }
     data.update(changes or {})
     return ModelInput.model_validate(data)
@@ -1066,6 +1007,8 @@ async def update_custom_model(
     model_id: str,
     changes: Mapping[str, object],
     _t: Callable[..., str],
+    *,
+    pending: CatalogEntry | None = None,
 ) -> CustomProviderModel:
     """保存一个自定义供应商模型的供应商设置，不提交事务；返回保存后的模型行。
 
@@ -1094,7 +1037,6 @@ async def update_custom_model(
     try:
         target = _row_to_input(row, patch)
     except ValidationError as exc:
-        # 请求模型已校验倍率等取值，这里只剩调用端点与条目绑定的形状会被拒
         raise _model_input_rejected(exc, patch.get("endpoint"), patch.get("entry_binding"), _t) from exc
     if not target.model_id:
         raise HTTPException(status_code=422, detail=_t("model_id_required"))
@@ -1108,9 +1050,13 @@ async def update_custom_model(
 
     specs = await _resolve_model_endpoint_specs(session, [target], _t)
     target = _drop_rebound_path_overrides(target, row)
+    target = _drop_rebound_image_input_mode(target, row, specs[target.endpoint], explicit="image_input_mode" in patch)
     _check_protocol_constraints([target], provider.discovery_format, specs, _t)
-    _check_model_capability_overrides([target], _t, specs)
+    _check_model_capability_overrides(
+        [target], _t, specs, {target.model_id: row}, pending, explicit="capability_overrides" in patch
+    )
     _check_model_path_overrides([target], specs, _t)
+    _check_model_image_input_mode([target], specs, _t)
     if target.is_default:
         default_rows = [r for r in others if r.is_default]
         default_specs = await _read_endpoint_specs(session, default_rows)
@@ -1224,7 +1170,6 @@ async def add_custom_model(
 
     specs = await _resolve_model_endpoint_specs(session, [target], _t)
     _check_protocol_constraints([target], provider.discovery_format, specs, _t)
-    # 关联的条目要在目录里、且与调用端点同媒体类型；对不上的关联读取与计费时都会被忽略
     if entry_binding and find_bound_entry(entry_binding, specs[target.endpoint].media_type) is None:
         raise HTTPException(status_code=422, detail=_t("provider_model_binding_not_found", binding=entry_binding))
     default_rows = [r for r in rows if r.is_default]
@@ -1255,6 +1200,8 @@ class CustomModelSettings:
     path_overrides: dict[str, str] | None
     requests: list[EndpointRequestDescriptor]
     capabilities: CapabilityView | None
+    image_input_mode: ImageInputMode = "default"
+    image_url_input_supported: bool = False
 
 
 async def custom_model_settings(session: AsyncSession, row: CustomProviderModel) -> CustomModelSettings:
@@ -1263,6 +1210,7 @@ async def custom_model_settings(session: AsyncSession, row: CustomProviderModel)
     spec = specs.get(row.endpoint)
     if spec is None:
         return CustomModelSettings(row.endpoint, row.resolution, None, [], None)
+    image_url_supported = spec.image_url_input_supported
     return CustomModelSettings(
         endpoint=row.endpoint,
         resolution=row.resolution,
@@ -1273,17 +1221,16 @@ async def custom_model_settings(session: AsyncSession, row: CustomProviderModel)
             endpoint=row.endpoint,
             spec=spec,
             raw_overrides=row.capability_overrides,
-            applied_overrides=_effective_overrides_for_response(
+            applied_overrides=None
+            if spec.media_type in ("video", "text")
+            else _effective_overrides_for_response(
                 row.endpoint, row.model_id, row.capability_overrides, spec, row.entry_binding
             ),
             entry_binding=row.entry_binding,
         ),
+        image_input_mode="url" if (row.image_input_mode == "url" and image_url_supported) else "default",
+        image_url_input_supported=image_url_supported,
     )
-
-
-# ---------------------------------------------------------------------------
-# Provider CRUD
-# ---------------------------------------------------------------------------
 
 
 @router.get("")
@@ -1357,6 +1304,7 @@ async def create_provider(
         _check_protocol_constraints(body.models, body.discovery_format, specs, _t)
         _check_model_capability_overrides(body.models, _t, specs)
         _check_model_path_overrides(body.models, specs, _t)
+        _check_model_image_input_mode(body.models, specs, _t)
     repo = CustomProviderRepository(session)
     model_dicts = [m.to_db_dict(specs[m.endpoint]) for m in body.models] if body.models else None
     provider = await repo.create_provider(
@@ -1448,9 +1396,6 @@ async def full_update_provider(
     ``models`` 不传时只更新元数据与并发上限，模型原样不动。
     """
     repo = CustomProviderRepository(session)
-    # 协议是创建时定下、之后不可改的，故读库里这一行而非请求体。取行排在写入之前：协议约束要
-    # 先于覆盖校验判定，comfyui 行才拿得到「该协议不支持覆盖」这条专用文案，而不是被通用的
-    # 「endpoint 不支持尾帧」抢先拒掉。
     provider = await repo.get_provider(provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))
@@ -1462,14 +1407,21 @@ async def full_update_provider(
         _check_duplicate_model_ids(body.models, _t)
         specs = await _resolve_model_endpoint_specs(session, body.models, _t)
         _check_unique_defaults(body.models, specs, _t)
-        models = [_drop_rebound_path_overrides(m, stored_models.get(m.model_id)) for m in body.models]
+        models = [
+            _drop_rebound_image_input_mode(
+                _drop_rebound_path_overrides(m, stored_models.get(m.model_id)),
+                stored_models.get(m.model_id),
+                specs[m.endpoint],
+            )
+            for m in body.models
+        ]
         _check_protocol_constraints(models, provider.discovery_format, specs, _t)
-        _check_model_capability_overrides(models, _t, specs)
+        _check_model_capability_overrides(models, _t, specs, stored_models)
         _check_model_path_overrides(models, specs, _t)
+        _check_model_image_input_mode(models, specs, _t)
     kwargs: dict = {
         "display_name": body.display_name,
         "base_url": body.base_url,
-        # PUT 为并发上限的权威来源：始终写入（含 None 清除），不做"仅非空更新"
         "image_max_workers": body.image_max_workers,
         "video_max_workers": body.video_max_workers,
         "audio_max_workers": body.audio_max_workers,
@@ -1512,13 +1464,7 @@ async def delete_provider(
     await _clear_global_provider_refs(session, provider_id)
     await session.commit()
     await invalidate_provider_caches(request)
-    # 清理引用该 provider 的项目级配置（同步文件 I/O，放到线程池避免阻塞事件循环）
     await run_sync_transaction(_cleanup_project_refs, prefix, _PROJECT_BACKEND_KEYS)
-
-
-# ---------------------------------------------------------------------------
-# 无状态操作
-# ---------------------------------------------------------------------------
 
 
 @router.post("/discover")
@@ -1561,20 +1507,9 @@ async def discover_anthropic_models_endpoint(
         try:
             base_url = validate_anthropic_base_url(base_url)
         except InvalidAnthropicBaseUrlError as exc:
-            # 文案固定，不回显输入：地址里可能带着用户误填的 api_key
             raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
 
     return await _run_discover("anthropic", base_url, api_key, _t)
-
-
-@router.post("/{provider_id}/discover")
-async def discover_models_by_id(
-    provider_id: int,
-    _t: Translator,
-    session: AsyncSession = Depends(get_async_session),
-):
-    """使用已存储凭证发现指定供应商的可用模型。"""
-    return await discover_custom_provider_models(session, provider_id, _t)
 
 
 async def discover_custom_provider_models(
@@ -1584,28 +1519,34 @@ async def discover_custom_provider_models(
     provider = await CustomProviderRepository(session).get_provider(provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))
+    if not is_comfyui_protocol(provider.discovery_format) and not (provider.base_url or "").strip():
+        raise HTTPException(status_code=422, detail=_t("connectivity_error_invalid_endpoint"))
     return await _run_discover(provider.discovery_format, provider.base_url, provider.api_key, _t)
 
 
-@router.post("/test")
+@router.post("/test", response_model=ConnectivityCheckResponse)
 async def check_connectivity(
     body: ConnectivityCheckRequest,
     _t: Translator,
-):
+) -> ConnectivityCheckResponse:
     """连通性检查：验证 discovery_format + base_url + api_key 是否可达。免费探针，不证明任何模型可生成。"""
-    return await _run_connectivity_check(body.discovery_format, body.base_url, body.api_key, _t)
+    return connectivity_response_from_result(
+        await run_custom_connectivity_check(body.discovery_format, body.base_url, body.api_key, _t)
+    )
 
 
-@router.post("/{provider_id}/test")
+@router.post("/{provider_id}/test", response_model=ConnectivityCheckResponse)
 async def check_connectivity_by_id(
     provider_id: int, _t: Translator, session: AsyncSession = Depends(get_async_session)
-):
+) -> ConnectivityCheckResponse:
     """用已存储凭证对指定供应商做连通性检查。"""
     repo = CustomProviderRepository(session)
     provider = await repo.get_provider(provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))
-    return await _run_connectivity_check(provider.discovery_format, provider.base_url, provider.api_key, _t)
+    return connectivity_response_from_result(
+        await run_custom_connectivity_check(provider.discovery_format, provider.base_url, provider.api_key, _t)
+    )
 
 
 def _credential_discovery_base(cred: Any) -> str | None:
@@ -1632,11 +1573,11 @@ async def _run_discover(
     discover_models_fn: Callable[..., Awaitable[list[dict]]] | None = None,
 ) -> DiscoverResponse:
     """共用的模型发现逻辑（明文凭证 / 已存储凭证两条入口共用）。"""
+    from lib.backends.probe_clients import ProbeConfigError
     from lib.config.url_utils import InvalidAnthropicBaseUrlError
     from lib.custom_provider.discovery import UnsupportedDiscoveryFormatError, discover_models
 
     if is_comfyui_protocol(discovery_format):
-        # 结构化的「不适用」而非 422：这不是一次失败的发现，是该协议本就没有这一步。
         return DiscoverResponse(not_applicable=True, reason=_t("discovery_not_applicable_comfyui"))
     try:
         discover = discover_models_fn or discover_models
@@ -1645,150 +1586,16 @@ async def _run_discover(
             base_url=base_url or None,
             api_key=api_key,
         )
-        # 含点段的 ID 添加会被拒，不放进可添加列表
         return DiscoverResponse(models=[m for m in models if not has_dot_segment(str(m.get("model_id", "")))])
     except UnsupportedDiscoveryFormatError as exc:
         raise BadRequestError("invalid_discovery_format", discovery_format=discovery_format) from exc
     except InvalidAnthropicBaseUrlError as exc:
-        # 入口校验拒绝的地址不是上游故障：与 /discover-anthropic 同样 422，文案不回显输入。
         raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
+    except ProbeConfigError as exc:
+        raise HTTPException(status_code=422, detail=_t(exc.code, **exc.params)) from exc
     except Exception as exc:
         err_msg = str(exc)
         if len(err_msg) > 200:
             err_msg = err_msg[:200] + "..."
         logger.warning("模型发现失败: %s", err_msg)
         raise HTTPException(status_code=502, detail=_t("discovery_failed", err_msg=err_msg)) from exc
-
-
-async def _run_connectivity_check(
-    discovery_format: str,
-    base_url: str,
-    api_key: str,
-    _t: Callable[..., str],
-    *,
-    openai_probe: Callable[[str, str, Callable[..., str]], ConnectivityCheckResponse] | None = None,
-    google_probe: Callable[[str, str, Callable[..., str]], ConnectivityCheckResponse] | None = None,
-) -> ConnectivityCheckResponse:
-    """共用的连通性检查逻辑：明文凭证与已存储凭证两条入口共用。"""
-    try:
-        if discovery_format == "openai":
-            result = await asyncio.wait_for(
-                asyncio.to_thread(openai_probe or _check_openai, base_url, api_key, _t),
-                timeout=_CONNECTIVITY_CHECK_TIMEOUT,
-            )
-        elif discovery_format == "google":
-            result = await asyncio.wait_for(
-                asyncio.to_thread(google_probe or _check_google, base_url, api_key, _t),
-                timeout=_CONNECTIVITY_CHECK_TIMEOUT,
-            )
-        elif is_comfyui_protocol(discovery_format):
-            # 不进 to_thread：ComfyUI 探针走 httpx 直调，本就是协程，另外两条是同步 SDK 调用。
-            result = await asyncio.wait_for(
-                _check_comfyui(base_url, api_key, _t),
-                timeout=_CONNECTIVITY_CHECK_TIMEOUT,
-            )
-        else:
-            return ConnectivityCheckResponse(
-                success=False,
-                message=_t("connectivity_check_unsupported_format", discovery_format=discovery_format),
-            )
-        return result
-    except TimeoutError:
-        return ConnectivityCheckResponse(
-            success=False,
-            message=_t("connectivity_check_timeout"),
-        )
-    except Exception as exc:
-        err_msg = str(exc)
-        if len(err_msg) > 200:
-            err_msg = err_msg[:200] + "..."
-        logger.warning("连通性检查失败 [%s]: %s", discovery_format, err_msg)
-        return ConnectivityCheckResponse(
-            success=False,
-            message=_t("connectivity_check_failed", err_msg=err_msg),
-        )
-
-
-def _check_openai(
-    base_url: str,
-    api_key: str,
-    _t: Callable[..., str],
-    *,
-    client_factory: Callable[..., Any] | None = None,
-) -> ConnectivityCheckResponse:
-    """通过 models.list() 验证 OpenAI 兼容 API。"""
-    from openai import OpenAI
-
-    from lib.config.url_utils import ensure_openai_base_url
-
-    client = (client_factory or OpenAI)(api_key=api_key, base_url=ensure_openai_base_url(base_url))
-    models = client.models.list()
-    count = sum(1 for _ in models)
-    return ConnectivityCheckResponse(
-        success=True,
-        message=_t("connectivity_check_ok"),
-        model_count=count,
-    )
-
-
-def _check_google(
-    base_url: str,
-    api_key: str,
-    _t: Callable[..., str],
-    *,
-    client_factory: Callable[..., Any] | None = None,
-) -> ConnectivityCheckResponse:
-    """通过 models.list() 验证 Google genai API。"""
-    from google import genai
-
-    from lib.config.url_utils import ensure_google_base_url
-
-    effective_url = ensure_google_base_url(base_url)
-    http_options: genai.types.HttpOptionsDict | None = {"base_url": effective_url} if effective_url else None
-    client = (client_factory or genai.Client)(api_key=api_key, http_options=http_options)
-    pager = client.models.list()
-    count = sum(1 for _ in pager)
-    return ConnectivityCheckResponse(
-        success=True,
-        message=_t("connectivity_check_ok"),
-        model_count=count,
-    )
-
-
-def _comfyui_probe_headers(api_key: str) -> dict[str, str]:
-    """ComfyUI 探针的请求头：``api_key`` 作 Bearer 裸打，留空则完全不带凭证。
-
-    端点定义里的 ``auth`` 节在此不渲染（``docs/adr/0081``）：那是端点级的凭据模板，供应商级
-    探针拿不到，也不该替某一个端点猜。用自定义请求头做反向代理鉴权的部署因此可能探不通，
-    前端为此标注「以测试连接为准」。
-    """
-    return {"Authorization": f"Bearer {api_key}"} if api_key else {}
-
-
-async def _check_comfyui(
-    base_url: str,
-    api_key: str,
-    _t: Callable[..., str],
-) -> ConnectivityCheckResponse:
-    """通过 ``GET {base_url}/system_stats`` 验证 ComfyUI 可达，并回显 ``comfyui_version``。
-
-    ``model_count`` 不填：ComfyUI 没有可枚举的模型列表，填 0 会被读成「一个模型都没有」。
-
-    出站目的地经 ``artifact_http_client`` 校验，与该协议的提交 / 轮询 / 产物下载同一道闸：
-    链路本地与云元数据地址一律拒绝，环回与私网放行（自建 ComfyUI 合法地跑在其中）。被拒按
-    ``_run_connectivity_check`` 的失败出口回显，与上游不可达同一形态。
-    """
-    url = base_url.strip().rstrip("/") + _COMFYUI_SYSTEM_STATS_PATH
-    async with artifact_http_client(timeout=_CONNECTIVITY_CHECK_TIMEOUT) as client:
-        resp = await client.get(url, headers=_comfyui_probe_headers(api_key))
-    raise_for_status_redacted(resp)
-    payload = resp.json()
-    system = payload.get("system") if isinstance(payload, dict) else None
-    version = system.get("comfyui_version") if isinstance(system, dict) else None
-    # 版本缺失仍算可达：老版本与部分代理不回这一字段，据此判失败会把能用的部署拦在外面。
-    message = (
-        _t("connectivity_check_comfyui_ok", version=str(version))
-        if version
-        else _t("connectivity_check_comfyui_ok_unknown_version")
-    )
-    return ConnectivityCheckResponse(success=True, message=message)

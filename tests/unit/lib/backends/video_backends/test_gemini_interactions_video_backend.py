@@ -24,6 +24,7 @@ from lib.backends.video_backends.gemini_interactions import (
     GeminiInteractionsVideoBackend,
     VertexInteractionsVideoBackend,
 )
+from tests.factories import image_bytes
 from tests.fakes import MP4_BYTES, bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
 from tests.http_capture import capture_http, request_json
 
@@ -70,7 +71,7 @@ def _request_fields(tmp_path: Path, inputs: dict[str, Any]) -> dict[str, Any]:
 
     def file_of(name: str) -> Path:
         path = tmp_path / name
-        path.write_bytes(Path(name).stem.encode())
+        path.write_bytes(image_bytes(sum(Path(name).stem.encode())))
         return path
 
     fields: dict[str, Any] = {}
@@ -89,6 +90,55 @@ def _b64(content: bytes) -> str:
 
 
 class TestSubmit:
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            httpx.ReadTimeout("read timed out"),
+            httpx.Response(408, json={"error": {"message": "timeout"}}),
+            httpx.Response(409, json={"error": {"message": "conflict"}}),
+            httpx.Response(429, json={"error": {"message": "quota"}}),
+            httpx.Response(500, json={"error": {"message": "internal"}}),
+            httpx.Response(502, json={"error": {"message": "bad gateway"}}),
+            httpx.Response(503, json={"error": {"message": "unavailable"}}),
+            httpx.Response(504, json={"error": {"message": "gateway timeout"}}),
+        ],
+        ids=["read-timeout", "408", "409", "429", "500", "502", "503", "504"],
+    )
+    async def test_retryable_submission_recovers_after_one_failure(self, tmp_path, failure):
+        request = VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4")
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(AISTUDIO_INTERACTIONS).mock(
+                side_effect=[failure, httpx.Response(200, json=_completed())]
+            )
+            await _aistudio().generate(request)
+        assert create.call_count == 2
+        assert request.output_path.read_bytes() == MP4_BYTES
+
+    @pytest.mark.parametrize(
+        "failure",
+        [httpx.ConnectError("refused"), httpx.Response(429, json={"error": {"message": "quota"}})],
+        ids=["connect-error", "429"],
+    )
+    async def test_unaccepted_submission_retries(self, tmp_path, failure):
+        request = VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4")
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(AISTUDIO_INTERACTIONS).mock(
+                side_effect=[failure, httpx.Response(200, json=_completed())]
+            )
+            await _aistudio().generate(request)
+        assert create.call_count == 2
+        assert request.output_path.read_bytes() == MP4_BYTES
+
+    async def test_persistent_rate_limit_exhausts_only_shared_submit_budget(self, tmp_path: Path):
+        from google.genai._gaos.lib.compat_errors import RateLimitError
+
+        request = VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4")
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(AISTUDIO_INTERACTIONS).respond(429, json={"error": {"message": "quota"}})
+            with pytest.raises(RateLimitError):
+                await _aistudio().generate(request)
+        assert create.call_count == 3
+
     @pytest.mark.parametrize("model", [MODEL, "gemini-omni-1.2-flash"])
     @pytest.mark.parametrize(
         ("inputs", "task", "images"),
@@ -141,7 +191,7 @@ class TestSubmit:
         }
         [step] = body["input"]
         assert step["content"] == [
-            *({"type": "image", "data": _b64(image), "mime_type": "image/png"} for image in images),
+            *({"type": "image", "data": _b64(image_bytes(sum(image))), "mime_type": "image/png"} for image in images),
             {"type": "text", "text": "一只猫走过屋顶"},
         ]
 
@@ -246,7 +296,11 @@ class TestResume:
         with capture_http() as router, bounded_poll_clock():
             create = router.post(AISTUDIO_INTERACTIONS).respond(500)
             router.get(f"{AISTUDIO_INTERACTIONS}/int-9").mock(
-                side_effect=[httpx.Response(200, json=_running("int-9")), httpx.Response(200, json=_completed("int-9"))]
+                side_effect=[
+                    httpx.ReadTimeout("read timed out"),
+                    httpx.Response(200, json=_running("int-9")),
+                    httpx.Response(200, json=_completed("int-9")),
+                ]
             )
             result = await _aistudio().resume_video("int-9", request)
 
@@ -302,15 +356,128 @@ class TestVertex:
 
             credentials.refresh.side_effect = refresh
             backend = VertexInteractionsVideoBackend(
-                credentials_path=str(credentials_file), rate_limiter=_NoopRateLimiter(), video_model=MODEL
+                credentials_path=str(credentials_file), rate_limiter=_NoopRateLimiter()
             )
             with capture_http() as router:
                 create = router.post(VERTEX_INTERACTIONS).respond(200, json=_completed())
                 result = await backend.generate(request)
 
         assert create.calls.last.request.headers["authorization"] == "Bearer fresh-token"
+        assert request_json(create.calls.last.request)["model"] == "gemini-omni-1.2-flash"
         assert request.output_path.read_bytes() == MP4_BYTES
         assert result.generate_audio is True
+
+    async def test_vertex_omni_assembly_enforces_end_frame_duration_and_video_token_metering(
+        self, db_factory, tmp_path: Path, credentials_file: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        from dataclasses import replace
+
+        from arcreel_catalog_core import BuiltinProviderModel, parse_entry
+        from lib.catalog import query as catalog
+        from lib.config.resolver import ConfigResolver, ProviderModel
+        from lib.config.service import ConfigService
+        from lib.generation.video_request_facts import (
+            VideoRequestFacts,
+            end_frame_duration_failure,
+        )
+        from lib.video_runtime.assembly import assemble_video
+        from lib.video_runtime.builtin import builtin_video_metered_usage
+        from lib.video_runtime.resolution import VideoRuntime, read_video_request_facts
+        from tests.catalog_support import install_catalog
+
+        provider = "gemini-vertex"
+        model = "gemini-omni-1.2-flash"
+        omni_entry = parse_entry(
+            {
+                "maker": "google",
+                "name": model,
+                "media_type": "video",
+                "display_name": "Gemini Omni 1.2 Flash",
+                "facts": {
+                    "durations": list(range(3, 16)),
+                    "resolutions": ["360p", "720p", "1080p", "4k"],
+                    "duration_constraints": {"with_end_frame": list(range(3, 11))},
+                    "max_reference_images": 6,
+                    "text_to_video": True,
+                    "first_frame": True,
+                    "last_frame": True,
+                    "reference_audio": False,
+                },
+                "price": {
+                    "currency": "USD",
+                    "meters": [{"meter": "video_tokens", "dims": [], "rows": [{"when": {}, "price": 12.0}]}],
+                },
+            }
+        )
+        base = catalog.factory_snapshot()
+        vertex_listing = base.builtin_providers[provider]
+        updated_listing = replace(
+            vertex_listing,
+            models=(
+                *vertex_listing.models,
+                BuiltinProviderModel(
+                    api_model_name=model,
+                    entry=omni_entry.key.ref,
+                    endpoint="gemini-vertex-interactions-video",
+                    min_app_version="0.35.1",
+                ),
+            ),
+            defaults={**vertex_listing.defaults, "video": model},
+        )
+        install_catalog(
+            monkeypatch,
+            replace(
+                base,
+                entries=(*base.entries, omni_entry),
+                builtin_providers={**base.builtin_providers, provider: updated_listing},
+            ),
+        )
+
+        start, end = tmp_path / "start.png", tmp_path / "end.png"
+        start.write_bytes(image_bytes(1))
+        end.write_bytes(image_bytes(2))
+        async with db_factory() as session:
+            await ConfigService(session).set_provider_config(provider, "credentials_path", str(credentials_file))
+            await session.commit()
+
+        resolver = ConfigResolver(db_factory)
+        with captured_vertex_credentials() as load:
+            load.return_value.token = "test-token"
+            load.return_value.valid = True
+            load.return_value.quota_project_id = None
+            target = await VideoRuntime(resolver).materialized(ProviderModel(provider, model))
+            backend = await assemble_video(target.spec)
+
+        assert isinstance(backend, VertexInteractionsVideoBackend)
+        facts = await read_video_request_facts(
+            {"video_provider_i2v": f"{provider}/{backend.model}"},
+            route="storyboard",
+            generation_type="i2v",
+            resolver=resolver,
+            uses_end_frame=True,
+        )
+        assert isinstance(facts, VideoRequestFacts)
+        assert facts.supported_durations == tuple(range(3, 16))
+        assert facts.allowed_durations == tuple(range(3, 11))
+        failure = end_frame_duration_failure(facts, 11)
+        assert failure is not None
+        assert failure.code == "video_duration_end_frame_not_supported"
+
+        request = VideoGenerationRequest(
+            prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=10, start_image=start, end_image=end
+        )
+        with capture_http() as router:
+            submit = router.post(VERTEX_INTERACTIONS).respond(200, json=_completed(tokens=42000))
+            result = await backend.generate(request)
+
+        body = request_json(submit.calls.last.request)
+        assert body["model"] == model
+        assert body["generation_config"]["video_config"]["task"] == "image_to_video"
+        assert body["response_format"]["duration"] == "10s"
+        assert [part["type"] for part in body["input"][0]["content"]] == ["image", "image", "text"]
+        assert request.output_path.read_bytes() == MP4_BYTES
+        assert builtin_video_metered_usage(provider, model, request).quantities["video_tokens"] == 57920
+        assert builtin_video_metered_usage(provider, model, request, result).quantities["video_tokens"] == 42000
 
 
 class TestDeclarations:
@@ -320,7 +487,6 @@ class TestDeclarations:
 
         assert caps.audio_track is VideoAudioMode.ALWAYS_ON
         assert (caps.text_to_video, caps.first_frame, caps.last_frame) == (True, True, True)
-        # 参考图张数是模型事实，通道不限
         assert caps.max_reference_images is None
 
     def test_frames_and_audio_track_follow_both_the_entry_and_the_channel(self):
@@ -361,3 +527,17 @@ class TestDeclarations:
         usage = GeminiInteractionsVideoBackend.metered_usage(MODEL, request, result)
 
         assert usage.quantities["video_tokens"] == 40000
+
+
+async def test_unreadable_start_frame_prevents_generation(tmp_path):
+    from arcreel_market_core.video_backend_contract import VideoCapabilityError
+    from tests.http_capture import capture_http
+
+    backend = _aistudio()
+    with capture_http() as router, pytest.raises(VideoCapabilityError) as caught:
+        await backend.generate(
+            VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", start_image=tmp_path / "missing.png")
+        )
+    assert caught.value.code == "video_start_image_unreadable"
+    assert caught.value.params["name"] == "missing.png"
+    assert not router.calls

@@ -1,10 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ReferencesSection } from "./ReferencesSection";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectData } from "@/types";
 
-/** 出场资产摘要行：头像堆按引用名取形态，未登记计数是那个引用名登记了没有。 */
 
 const PROJECT = {
   title: "p",
@@ -59,5 +59,24 @@ describe("ReferencesSection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "1 项失效" }));
     expect(await screen.findByRole("dialog")).toHaveAccessibleDescription("此引用已失效，点击可移除");
+  });
+
+  it("opens fullscreen original image when clicking a RefThumbnail without opening the edit modal, and has no nested buttons", async () => {
+    const user = userEvent.setup();
+    const { container } = renderSection(["阿岚", "阿岚/战斗装"]);
+
+    expect(container.querySelector("button button")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "查看「阿岚」的大图" }));
+    const viewer = await screen.findByRole("dialog", { name: "阿岚" });
+    expect(within(viewer).getByRole("img", { name: "阿岚" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/demo/characters/阿岚.png",
+    );
+    expect(screen.queryByRole("dialog", { name: "编辑引用" })).not.toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "编辑引用" }));
+    expect(await screen.findByRole("dialog", { name: "编辑引用" })).toBeInTheDocument();
   });
 });

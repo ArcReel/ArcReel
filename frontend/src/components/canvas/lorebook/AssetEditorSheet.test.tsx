@@ -1,3 +1,4 @@
+import { seedTaskState, seedTasks } from "@/test/task-state";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -9,9 +10,8 @@ import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { useAppStore } from "@/stores/app-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import { useTasksStore } from "@/stores/tasks-store";
 import { createDeferred } from "@/test/deferred";
-import { makeTask } from "@/test/factories";
+import { makeTask, makeWorkspaceResponse } from "@/test/factories";
 import type { AssetSheetStatusRow, AssetSheetType, ProjectData } from "@/types";
 import { AssetGallery } from "./AssetGallery";
 import type { GalleryAssetSource } from "./gallery-model";
@@ -68,6 +68,7 @@ function Harness({
       assets={assets}
       readOnly={readOnly}
       onGenerate={onGenerate as (name: string) => void}
+      libraryPreview={() => ({ description: "", voiceStyle: "", sheetPath: null, hasReferenceAudio: false, derivativeCount: 0 })}
     />
   );
 }
@@ -89,7 +90,6 @@ async function openAsset(user: ReturnType<typeof userEvent.setup>, name: string)
   return screen.findByRole("dialog", { name });
 }
 
-/** 服务端改写一份数据：后续刷新拿到的就是它。 */
 function patchServer(type: AssetSheetType, name: string, patch: Record<string, unknown>) {
   const bucket = server[BUCKET[type]] as unknown as Record<string, Record<string, unknown>>;
   bucket[name] = { ...bucket[name], ...patch };
@@ -101,8 +101,8 @@ describe("资产详情 Sheet", () => {
     server = makeProject();
     useAppStore.setState(useAppStore.getInitialState(), true);
     useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: structuredClone(server) });
-    vi.spyOn(API, "getProject").mockImplementation(() =>
-      Promise.resolve({ project: structuredClone(server), scripts: {} }),
+    vi.spyOn(API, "getWorkspace").mockImplementation(() =>
+      Promise.resolve(makeWorkspaceResponse(structuredClone(server))),
     );
     vi.spyOn(API, "getAssetSheetStatus").mockResolvedValue({
       assets: [row("character", "林夕"), row("character", "苏白")],
@@ -115,7 +115,7 @@ describe("资产详情 Sheet", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    useTasksStore.setState({ tasks: [], optimisticActive: new Set() });
+    seedTaskState({ tasks: [], optimisticMarks: new Map() });
     useConfigStatusStore.setState({ availableMediaTypes: [] });
     useProjectsStore.setState(useProjectsStore.getInitialState(), true);
   });
@@ -163,19 +163,25 @@ describe("资产详情 Sheet", () => {
     const user = userEvent.setup();
     renderGallery();
     const sheet = await openAsset(user, "林夕");
-    act(() => useTasksStore.setState({ tasks: [makeTask({ project_name: "demo", task_type: "character_derivative", resource_id: "林夕/战斗装", status: "running" })] }));
+    act(() => seedTaskState({ tasks: [makeTask({ project_name: "demo", task_type: "character_derivative", resource_id: "林夕/战斗装", status: "running" })] }));
     expect(within(sheet).getByRole("button", { name: "重命名" })).toBeDisabled();
     expect(within(sheet).getByRole("button", { name: "重新生成资产图" })).toBeDisabled();
     expect(within(sheet).getByRole("button", { name: "上传原图", hidden: true })).toBeDisabled();
+    await user.click(within(sheet).getByRole("button", { name: "添加别名" }));
+    await user.type(await screen.findByRole("textbox", { name: "别名" }), "刀客");
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    expect(await within(sheet).findByText("刀客")).toBeInTheDocument();
   });
 
-  it("rechecks occupancy before confirming a TTS sample and shares the confirmation write with the sheet", async () => {
+  it("generates and confirms a TTS sample during image generation and shares the confirmation write with the sheet", async () => {
     const user = userEvent.setup();
     const pending = createDeferred<{ success: boolean; path: string; url: string }>();
     useConfigStatusStore.setState({ availableMediaTypes: ["audio"] });
     vi.spyOn(API, "getAudioBackendVoices").mockResolvedValue({ configured: true, provider_id: "dashscope", model: "tts", voices: [{ id: "Cherry", label: "芊悦" }] });
     vi.spyOn(API, "generateCharacterVoiceSample").mockResolvedValue({ success: true, task_id: "sample-1", deduped: false, message: "" });
     const confirmSample = vi.spyOn(API, "confirmCharacterVoiceSample").mockReturnValue(pending.promise);
+    const running = makeTask({ task_id: "image-1", project_name: "demo", task_type: "character", resource_id: "林夕", status: "running" });
+    seedTasks([running]);
     renderGallery();
     const sheet = await openAsset(user, "林夕");
     await user.click(within(sheet).getByRole("button", { name: "可选：参考音频" }));
@@ -185,20 +191,44 @@ describe("资产详情 Sheet", () => {
     await user.click(within(dialog).getByRole("button", { name: "生成" }));
     await waitFor(() => expect(API.generateCharacterVoiceSample).toHaveBeenCalled());
     const succeeded = makeTask({ task_id: "sample-1", project_name: "demo", task_type: "voice_sample", resource_id: "林夕", status: "succeeded", result: { file_path: "audio/sample.wav" } });
-    act(() => useTasksStore.getState().setTasks([succeeded]));
+    act(() => seedTasks([succeeded, running]));
     const confirm = await within(dialog).findByRole("button", { name: "确认并保存" });
-    const running = makeTask({ project_name: "demo", task_type: "character", resource_id: "林夕", status: "running" });
-    act(() => useTasksStore.getState().setTasks([succeeded, running]));
-    expect(confirm).toBeDisabled();
+    expect(confirm).toBeEnabled();
     await user.click(confirm);
-    expect(confirmSample).not.toHaveBeenCalled();
-    act(() => useTasksStore.getState().setTasks([succeeded]));
-    await user.click(confirm);
+    expect(confirmSample).toHaveBeenCalledWith("demo", "林夕", "sample-1");
+    act(() => seedTasks([succeeded]));
     expect(within(sheet).getByRole("button", { name: "重命名", hidden: true })).toBeDisabled();
     await user.keyboard("{Escape}");
     expect(screen.getByRole("dialog", { name: "生成语音参考样本" })).toBeInTheDocument();
     await act(() => pending.resolve({ success: true, path: "characters/refs_audio/林夕.wav", url: "/audio.wav" }));
     expect(within(sheet).getByRole("button", { name: "重命名" })).toBeEnabled();
+  });
+
+  it("blocks whole-asset actions during voice sampling but still submits an image edit", async () => {
+    const user = userEvent.setup();
+    server = makeProject({ characters: { "Café": { description: "Hero", character_sheet: "characters/Café.png" } } });
+    useProjectsStore.setState({ currentProjectData: structuredClone(server) });
+    const edit = vi.spyOn(API, "editImage").mockResolvedValue({ success: true, task_id: "edit-1", deduped: false, message: "" });
+    seedTasks([makeTask({
+      task_id: "voice-1", project_name: "demo", task_type: "voice_sample", media_type: "audio",
+      resource_id: "Cafe\u0301", status: "running",
+    })]);
+    renderGallery();
+    const sheet = await openAsset(user, "Café");
+    expect(within(sheet).getByRole("button", { name: "重命名" })).toBeDisabled();
+    expect(within(sheet).getByRole("button", { name: "重新生成资产图" })).toBeEnabled();
+    await user.click(within(sheet).getByRole("button", { name: "关闭" }));
+
+    await user.click(screen.getByRole("button", { name: "「Café」的更多操作" }));
+    expect(await screen.findByRole("menuitem", { name: "并入…" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: "删除" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: "加入资产库" })).not.toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("menuitem", { name: "局部修改" }));
+    const dialog = await screen.findByRole("dialog", { name: "局部修改" });
+    await user.type(within(dialog).getByRole("textbox", { name: "编辑指令" }), "戴上帽子");
+    await user.click(within(dialog).getByRole("button", { name: "提交编辑" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "局部修改" })).not.toBeInTheDocument());
+    expect(edit).toHaveBeenCalledOnce();
   });
 
   it("asks before switching to the next asset with unsaved changes, then saves and switches", async () => {
@@ -235,7 +265,6 @@ describe("资产详情 Sheet", () => {
 
   it("confirms the knock-on impact before saving and generating, and saves nothing when cancelled", async () => {
     const user = userEvent.setup();
-    // 服务端此刻仍判资产图为最新；改了描述，保存后它就会过期
     vi.spyOn(API, "getAssetRegenerationImpact").mockResolvedValue({
       stale: false,
       storyboards: 2,
@@ -276,7 +305,7 @@ describe("资产详情 Sheet", () => {
     const confirm = await screen.findByRole("alertdialog", { name: "重新生成这张资产图？" });
     await user.click(await within(confirm).findByRole("button", { name: "重新生成" }));
     await waitFor(() => expect(API.updateCharacter).toHaveBeenCalled());
-    act(() => useTasksStore.getState().setTasks([
+    act(() => seedTasks([
       makeTask({ project_name: "demo", task_type: "character", resource_id: "林夕", status: "running" }),
     ]));
     await act(() => saving.resolve({ success: true }));
@@ -325,7 +354,7 @@ describe("资产详情 Sheet", () => {
     renderGallery();
     const sheet = await openAsset(user, "林夕");
     await user.type(within(sheet).getByRole("textbox", { name: "描述" }), "，佩剑");
-    vi.mocked(API.getProject).mockRejectedValue(new Error("网络错误"));
+    vi.mocked(API.getWorkspace).mockRejectedValue(new Error("网络错误"));
 
     await user.click(within(sheet).getByRole("button", { name: "保存" }));
 
@@ -479,7 +508,7 @@ describe("资产详情 Sheet", () => {
     await user.type(within(form).getByRole("textbox", { name: "名称" }), "阿青");
     await user.click(within(form).getByRole("button", { name: "创建" }));
     await waitFor(() => expect(useAppStore.getState().toast?.action).toBeDefined());
-    vi.mocked(API.getProject).mockRejectedValue(new Error("网络错误"));
+    vi.mocked(API.getWorkspace).mockRejectedValue(new Error("网络错误"));
     useAppStore.getState().toast?.action?.onClick();
 
     await waitFor(() =>
@@ -493,7 +522,7 @@ describe("资产详情 Sheet", () => {
   it("says the asset was created when refreshing the project afterwards fails", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "addCharacter").mockResolvedValue({ success: true });
-    vi.mocked(API.getProject).mockRejectedValue(new Error("网络错误"));
+    vi.mocked(API.getWorkspace).mockRejectedValue(new Error("网络错误"));
     renderGallery();
 
     await user.click(screen.getByRole("button", { name: "添加角色" }));
@@ -542,7 +571,6 @@ describe("资产详情 Sheet", () => {
 
     await act(async () => creating.reject(new Error("网络错误")));
     expect(await within(form).findByRole("alert")).toHaveTextContent("网络错误");
-    // 请求结算后关闭请求重新生效：表单有未保存内容，经离开拦截询问
     await user.keyboard("{Escape}");
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
   });
@@ -567,7 +595,6 @@ describe("资产详情 Sheet", () => {
     const sheet = await openAsset(user, "林夕");
     await user.type(within(sheet).getByRole("textbox", { name: "描述" }), "，佩剑");
 
-    // Agent 删除了这个角色，推送后的项目数据里已经没有它
     const { 林夕: _removed, ...rest } = server.characters;
     server.characters = rest;
     act(() => useProjectsStore.setState({ currentProjectData: structuredClone(server) }));
@@ -643,7 +670,6 @@ describe("资产详情 Sheet", () => {
     await screen.findByRole("dialog", { name: "林汐" });
     await waitFor(() => expect(useProjectsStore.getState().currentProjectData?.characters).toHaveProperty("林汐"));
 
-    // 之后 Agent 删除了林汐，又新建了一个同名旧名「林夕」：与正在查看的林汐无关
     const { 林汐: _removed, ...rest } = server.characters;
     server.characters = { ...rest, 林夕: { description: "新来的说书人" } };
     act(() => useProjectsStore.setState({ currentProjectData: structuredClone(server) }));
@@ -686,7 +712,7 @@ describe("资产详情 Sheet", () => {
     vi.spyOn(API, "uploadFile").mockResolvedValue({ success: true });
     renderGallery();
     const sheet = await openAsset(user, "苏白");
-    vi.mocked(API.getProject).mockRejectedValue(new Error("网络错误"));
+    vi.mocked(API.getWorkspace).mockRejectedValue(new Error("网络错误"));
 
     await user.upload(within(sheet).getByLabelText("上传原图"), new File(["png"], "ref.png", { type: "image/png" }));
 
@@ -698,12 +724,12 @@ describe("资产详情 Sheet", () => {
     vi.spyOn(API, "uploadFile").mockRejectedValue(new Error("文件过大"));
     renderGallery();
     const sheet = await openAsset(user, "苏白");
-    vi.mocked(API.getProject).mockClear();
+    vi.mocked(API.getWorkspace).mockClear();
 
     await user.upload(within(sheet).getByLabelText("上传原图"), new File(["png"], "ref.png", { type: "image/png" }));
 
     await waitFor(() => expect(useAppStore.getState().toast).toMatchObject({ text: "文件过大", tone: "error" }));
-    expect(API.getProject).not.toHaveBeenCalled();
+    expect(API.getWorkspace).not.toHaveBeenCalled();
   });
 
   it("collapses reference audio while the project binds voices by prompt", async () => {
@@ -717,7 +743,7 @@ describe("资产详情 Sheet", () => {
     expect(within(sheet).getByText(/参考音频不会生效/)).toBeInTheDocument();
   });
 
-  it("confirms before deleting reference audio and disables the deletion once the character became busy", async () => {
+  it("confirms before deleting reference audio and disables the deletion once a voice sample starts", async () => {
     const user = userEvent.setup();
     server = makeProject({ character_voice_binding: "reference_audio" });
     server.characters.林夕.reference_audio = "characters/refs_audio/林夕.wav";
@@ -728,16 +754,15 @@ describe("资产详情 Sheet", () => {
 
     await user.click(within(sheet).getByRole("button", { name: "删除音频样本" }));
     const confirm = await screen.findByRole("alertdialog", { name: "删除参考音频？" });
-    // 打开确认框之后，角色被 Agent 入队占用
     act(() =>
-      useTasksStore.setState({
-        tasks: [makeTask({ project_name: "demo", task_type: "character", media_type: "image", resource_id: "林夕", status: "running" })],
+      seedTaskState({
+        tasks: [makeTask({ project_name: "demo", task_type: "voice_sample", media_type: "audio", resource_id: "林夕", status: "running" })],
       }),
     );
     expect(within(confirm).getByRole("button", { name: "删除" })).toBeDisabled();
     expect(remove).not.toHaveBeenCalled();
 
-    act(() => useTasksStore.setState({ tasks: [] }));
+    act(() => seedTaskState({ tasks: [] }));
     await user.click(within(confirm).getByRole("button", { name: "删除" }));
     await waitFor(() => expect(remove).toHaveBeenCalledWith("demo", "林夕"));
   });

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Annotated, Any, Literal, assert_never, cast
 
@@ -27,11 +27,16 @@ from arcreel_catalog_core import (
     CatalogEntry,
     ImageFacts,
     MediaType,
+    PriceTable,
     TextFacts,
     VideoFacts,
     dump_entry,
 )
-from lib.backends.backend_assembly.specs import PROVIDER_ONLY_ENDPOINTS, builtin_model_endpoint
+from lib.backends.backend_assembly.specs import builtin_endpoint_supports_image_url
+from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS, builtin_model_endpoint
+from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception, safe_error_summary
+from lib.backends.probe_clients import DEFAULT_DISCOVERY_TIMEOUT_SECONDS
+from lib.billing.ledger import Ledger
 from lib.billing.multipliers import get_provider_multiplier
 from lib.catalog import builtin_discovery, builtin_models
 from lib.catalog import query as catalog
@@ -49,6 +54,7 @@ from lib.catalog.user_entries import (
 )
 from lib.config.model_setting_keys import GLOBAL_MODEL_SETTING_KEYS
 from lib.config.registry import PROVIDER_REGISTRY
+from lib.config.resolver import ConfigResolver
 from lib.config.service import ConfigService
 from lib.custom_provider import is_custom_provider, make_provider_id, parse_provider_id
 from lib.custom_provider.capability_view import (
@@ -63,12 +69,13 @@ from lib.custom_provider.duration_presets import infer_supported_durations
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.custom_provider.endpoints import get_endpoint_spec
 from lib.custom_provider.model_facts import entry_summary, model_entry
-from lib.db import get_async_session
+from lib.db import async_session_factory, get_async_session
 from lib.db.models.custom_provider import CustomProviderModel
 from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from lib.video_runtime.model_test import run_saved_model_test
 from server.i18n import Translator
 from server.routers.catalog import NewEntryBody, build_new_entry
 from server.routers.custom_providers import (
@@ -93,7 +100,7 @@ ModelFlag = Literal["discontinued", "retiring", "unpriced", "modified"]
 
 
 class LifecycleResponse(BaseModel):
-    """供应商模型所对应条目在今天的生命周期（UTC 日期）：状态、关停日期与官方后继（「模型厂商/官方模型名」）。
+    """供应商模型所对应条目在今天的生命周期（UTC 日期）：状态、关停日期与推荐替代模型（「模型厂商/官方模型名」）。
 
     对应不上条目的模型为 ``available``，两个日期字段为 ``null``。
     """
@@ -162,6 +169,35 @@ class ProviderModelEnabledUpdate(BaseModel):
     enabled: bool
 
 
+class ProviderModelTestRequest(BaseModel):
+    """保存态单模型连接测试请求。"""
+
+    model_id: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class ProviderModelTestResponse(BaseModel):
+    """保存态单模型连接测试响应（与凭证连通性诊断共用 ``ConnectivityErrorCode`` 体系）。"""
+
+    success: bool
+    media_type: MediaType | None = None
+    latency_ms: int | None = None
+    error_code: ConnectivityErrorCode | None = None
+    message: str
+    truncated: bool = False
+    response_preview: str | None = None
+    api_call_id: int | None = None
+
+
+def get_model_test_config_resolver() -> ConfigResolver:
+    """模型连接测试的配置解析器注入口，便于测试覆盖。"""
+    return ConfigResolver(async_session_factory)
+
+
+def get_model_test_ledger() -> Ledger:
+    """模型连接测试的记账注入口，便于测试覆盖。"""
+    return Ledger()
+
+
 class AddProviderModelRequest(BaseModel):
     """按 ID 添加：``media_type`` 用来区分两栖模型，以及给对应不上条目的模型指定媒体类型；``entry_binding`` 是
     用户为它指定的条目（「模型厂商/官方模型名」）。``endpoint`` 是新模型的调用端点，不给时按名字推断
@@ -197,12 +233,21 @@ class DiscoveredModelItem(BaseModel):
     max_output_tokens: int | None = None
 
 
+class DiscoveryWarning(BaseModel):
+    """多区域模型发现时的部分失败告警。"""
+
+    location: str
+    error_code: ConnectivityErrorCode
+    message: str
+
+
 class DiscoverProviderModelsResponse(BaseModel):
     """获取模型的结果。``not_applicable`` 为真时这个供应商没有模型列表接口，``reason`` 说明原因。"""
 
     models: list[DiscoveredModelItem] = []
     not_applicable: bool = False
     reason: str | None = None
+    warnings: list[DiscoveryWarning] = Field(default_factory=list)
 
 
 class AddProviderModelResponse(BaseModel):
@@ -218,6 +263,7 @@ class CapabilityViewResponse(BaseModel):
     按界面顺序，不在 ``editable`` 里的只读。"""
 
     media_type: str
+    expressible_reasoning_efforts: list[str] = Field(default_factory=list)
     editable: list[str]
     displayed: list[str]
     base: dict[str, Any]
@@ -271,6 +317,7 @@ class EndpointOption(BaseModel):
     key: str
     display_name_key: str
     display_name: str | None = None
+    image_url_input_supported: bool = False
 
 
 class ProviderModelDetail(BaseModel):
@@ -281,6 +328,8 @@ class ProviderModelDetail(BaseModel):
     - ``entry``：对应到的条目；对应不上时为 ``null``，调用费用记为未定价。
     - ``entry_binding``：用户指定的条目绑定（「模型厂商/官方模型名」）；没有绑定、按名字对应时为 ``null``。官方收录的
       模型没有绑定。
+    - ``image_input_mode``：图片传入方式本地偏好（``"default"`` 跟随端点默认，``"url"`` 通过外部图片 URL 传入）；
+      仅当 ``image_url_input_supported`` 为真时允许切换。
     - 自定义供应商的模型另有 ``endpoint``、``resolution``、``path_overrides`` 与 ``requests``（调用端点可覆盖路径的
       请求）；内置供应商为空。
     - 内置供应商下用户添加的模型另有 ``endpoint``（挂接的内置调用端点）与 ``endpoint_options``（这个供应商在该媒体类型下
@@ -298,6 +347,8 @@ class ProviderModelDetail(BaseModel):
     path_overrides: dict[str, str] | None = None
     requests: list[EndpointRequestDescriptor] = []
     endpoint_options: list[EndpointOption] = []
+    image_input_mode: Literal["default", "url"] = "default"
+    image_url_input_supported: bool = False
 
 
 class EntryUpdate(BaseModel):
@@ -336,6 +387,7 @@ class ProviderModelSettingsUpdate(BaseModel):
     entry: EntryUpdate | None = None
     entry_binding: str | None = None
     new_entry: NewEntryBody | None = None
+    image_input_mode: Literal["default", "url"] | None = None
 
 
 class ProjectReference(BaseModel):
@@ -370,7 +422,11 @@ async def reload_user_added_models(session: AsyncSession) -> None:
                 entry_binding=row.entry_binding,
                 fallback_durations=tuple(infer_supported_durations(row.model_id)) if row.media_type == "video" else (),
                 capability_overrides=user_added_runtime_overrides(
-                    row.media_type, row.capability_overrides, model_id=row.model_id
+                    row.media_type,
+                    row.capability_overrides,
+                    model_id=row.model_id,
+                    provider_id=row.provider_id,
+                    endpoint=row.endpoint,
                 ),
                 endpoint=row.endpoint,
             )
@@ -380,13 +436,18 @@ async def reload_user_added_models(session: AsyncSession) -> None:
     )
 
 
-def _flags(entry: CatalogEntry | None, multiplier: float, state: Lifecycle) -> list[ModelFlag]:
+def _flags(
+    entry: CatalogEntry | None,
+    *,
+    priced: bool,
+    multiplier: float,
+    state: Lifecycle,
+) -> list[ModelFlag]:
     flags: list[ModelFlag] = []
     if state.status == "discontinued":
         flags.append("discontinued")
     elif state.status == "retiring":
         flags.append("retiring")
-    priced = entry is not None and entry.price is not None and entry.price.is_priceable
     if not priced and multiplier != 0:
         flags.append("unpriced")
     if entry is not None and catalog.entry_source(entry.key) == "modified":
@@ -398,8 +459,8 @@ def _lifecycle(state: Lifecycle) -> LifecycleResponse:
     return LifecycleResponse(status=state.status, shutdown_date=state.shutdown_date, successor=state.successor)
 
 
-def _price(entry: CatalogEntry | None) -> PriceSummaryResponse | None:
-    summary = summarize_price(entry.price, entry.media_type) if entry is not None else None
+def _price(price: PriceTable | None, media_type: MediaType) -> PriceSummaryResponse | None:
+    summary = summarize_price(price, media_type)
     if summary is None:
         return None
     return PriceSummaryResponse(
@@ -419,16 +480,23 @@ def _builtin_item(item: builtin_models.BuiltinModelItem, provider_multiplier: fl
 def _builtin_view_item(
     view: catalog.ProviderModelView, provider_multiplier: float, *, enabled: bool, is_default: bool
 ) -> ProviderModelItem:
+    media_type = cast("MediaType", view.model.media_type)
+    price = _price(view.price, media_type)
     return ProviderModelItem(
         model_id=view.model_id,
         api_model_name=view.api_model_name,
         display_name=view.entry.display_name if view.entry is not None else None,
-        media_type=cast("MediaType", view.model.media_type),
+        media_type=media_type,
         enabled=enabled,
         is_default=is_default,
         official=view.official,
-        flags=_flags(view.entry, provider_multiplier * view.multiplier, view.lifecycle),
-        price=_price(view.entry),
+        flags=_flags(
+            view.entry,
+            priced=price is not None,
+            multiplier=provider_multiplier * view.multiplier,
+            state=view.lifecycle,
+        ),
+        price=price,
         lifecycle=_lifecycle(view.lifecycle),
         min_app_version=view.min_app_version,
         min_app_version_satisfied=view.min_app_version_satisfied,
@@ -443,7 +511,6 @@ async def _custom_items(session: AsyncSession, provider_id: str, db_id: int) -> 
         try:
             media_type = (await resolve_endpoint_spec(row.endpoint, endpoint_repo.get)).media_type
         except ValueError:
-            # 调用端点已被删除：这一行调用不了，也无从归组，不在列表里出现；修复经自定义供应商表单。
             logger.warning("自定义供应商 %s 的模型 %s 的调用端点 %s 不存在", provider_id, row.model_id, row.endpoint)
             continue
         if media_type in MEDIA_TYPES:
@@ -457,17 +524,17 @@ def _custom_item(row: CustomProviderModel, media_type: MediaType, provider_multi
     )
     display_name = row.display_name.strip() if row.display_name and row.display_name.strip() != row.model_id else None
     state = entry_lifecycle(entry)
+    price = _price(entry.price if entry is not None else None, media_type)
     return ProviderModelItem(
         model_id=row.model_id,
         api_model_name=row.model_id,
         display_name=display_name or (entry.display_name if entry is not None else None),
         media_type=media_type,
         enabled=row.is_enabled,
-        # 与内置供应商一致：列表里的默认标记是实际生效的默认，停用或下线后不再标出（默认模型解析同样跳过它）
         is_default=row.is_enabled and row.is_default and not state.discontinued,
         official=False,
-        flags=_flags(entry, provider_multiplier * row.multiplier, state),
-        price=_price(entry),
+        flags=_flags(entry, priced=price is not None, multiplier=provider_multiplier * row.multiplier, state=state),
+        price=price,
         lifecycle=_lifecycle(state),
         endpoint=row.endpoint,
     )
@@ -627,8 +694,7 @@ async def add_provider_model(
     )
 
 
-#: 内置供应商获取模型时等待模型列表接口的上限。
-_DISCOVERY_TIMEOUT_SECONDS = 30
+_DISCOVERY_TIMEOUT_SECONDS = DEFAULT_DISCOVERY_TIMEOUT_SECONDS
 
 
 @router.post("/{provider_id}/models/discover", response_model=DiscoverProviderModelsResponse)
@@ -657,20 +723,67 @@ async def discover_provider_models(
     if config is None:
         raise HTTPException(status_code=422, detail=_t("missing_credentials"))
     try:
-        model_ids = await asyncio.wait_for(
-            asyncio.to_thread(builtin_discovery.list_model_ids, provider_id, config),
-            timeout=_DISCOVERY_TIMEOUT_SECONDS,
+        result = await asyncio.wait_for(
+            asyncio.to_thread(
+                builtin_discovery.discover_model_ids,
+                provider_id,
+                config,
+                timeout=_DISCOVERY_TIMEOUT_SECONDS,
+            ),
+            timeout=_DISCOVERY_TIMEOUT_SECONDS + 2.0,
         )
     except builtin_discovery.BuiltinDiscoveryConfigError as exc:
-        raise HTTPException(status_code=422, detail=_t(exc.code, **exc.params)) from exc
+        _, detail = classify_probe_exception(exc, operation="list_models", _t=_t)
+        raise HTTPException(status_code=422, detail=detail) from exc
     except Exception as exc:
-        err_msg = str(exc) or type(exc).__name__
-        if len(err_msg) > 200:
-            err_msg = err_msg[:200] + "..."
+        err_msg = safe_error_summary(exc)
         logger.warning("获取模型失败 [%s]: %s", provider_id, err_msg)
         raise HTTPException(status_code=502, detail=_t("discovery_failed", err_msg=err_msg)) from exc
+    warnings: list[DiscoveryWarning] = []
+    for failure in result.region_failures:
+        error_code, detail = classify_probe_exception(failure.error, operation="list_models", _t=_t)
+        warnings.append(
+            DiscoveryWarning(
+                location=failure.location,
+                error_code=error_code,
+                message=_t("discovery_partial_region_failed", location=failure.location, detail=detail),
+            )
+        )
     return DiscoverProviderModelsResponse(
-        models=[_discovered_builtin_item(m) for m in builtin_discovery.classify_model_ids(provider_id, model_ids)]
+        models=[
+            _discovered_builtin_item(m) for m in builtin_discovery.classify_model_ids(provider_id, result.model_ids)
+        ],
+        warnings=warnings,
+    )
+
+
+@router.post("/{provider_id}/models/test", response_model=ProviderModelTestResponse)
+async def run_provider_model_test(
+    provider_id: str,
+    body: ProviderModelTestRequest,
+    _t: Translator,
+    session: AsyncSession = Depends(get_async_session),
+    resolver: ConfigResolver = Depends(get_model_test_config_resolver),
+    ledger: Ledger = Depends(get_model_test_ledger),
+) -> ProviderModelTestResponse:
+    """对已保存的单个模型执行连接测试（文本轻量探测、音频轻量探测与不支持兜底）。"""
+    result = await run_saved_model_test(
+        provider_id,
+        body.model_id.strip(),
+        session,
+        resolver,
+        _t,
+        ledger=ledger,
+    )
+    return ProviderModelTestResponse(
+        success=result.success,
+        media_type=result.media_type,
+        latency_ms=result.latency_ms,
+        error_code=result.error_code,
+        message=result.message,
+        truncated=result.truncated,
+        response_preview=result.response_preview,
+        api_call_id=result.api_call_id,
     )
 
 
@@ -680,7 +793,6 @@ async def _builtin_discovery_config(session: AsyncSession, provider_id: str) -> 
     if cred is None:
         return None
     config = await ConfigService(session).get_provider_config(provider_id)
-    # 叠加凭证时会探测 Vertex 凭证文件是否存在，放进线程
     await asyncio.to_thread(cred.overlay_config, config)
     if not config.get("base_url") and (meta := PROVIDER_REGISTRY.get(provider_id)) and meta.default_base_url:
         config["base_url"] = meta.default_base_url
@@ -734,6 +846,7 @@ def _capabilities_response(view: CapabilityView | None, media_type: str) -> Capa
     return CapabilityViewResponse(
         media_type=view.media_type,
         editable=list(view.editable),
+        expressible_reasoning_efforts=list(view.expressible_reasoning_efforts),
         displayed=list(view.displayed),
         base=view.base,
         overrides=view.overrides,
@@ -749,6 +862,7 @@ def _facts_json(entry: CatalogEntry) -> dict[str, Any]:
                 "image_input": facts.image_input,
                 "structured_output": facts.structured_output,
                 "max_output_tokens": facts.max_output_tokens,
+                "reasoning_efforts": None if facts.reasoning_efforts is None else list(facts.reasoning_efforts),
             }
         case ImageFacts():
             return {
@@ -861,6 +975,10 @@ async def _builtin_detail(
         overrides=view.capability_overrides,
     )
     media_type = view.model.media_type
+    resolved_endpoint = _user_added_endpoint(provider_id, media_type, model_id)
+    image_url_supported = resolved_endpoint is not None and builtin_endpoint_supports_image_url(
+        provider_id, media_type, resolved_endpoint
+    )
     return ProviderModelDetail(
         model=_builtin_item(item, provider_multiplier),
         multiplier=None if view.official else view.multiplier,
@@ -868,12 +986,17 @@ async def _builtin_detail(
         entry=await _entry_info(session, view.entry, provider_id),
         entry_binding=await _builtin_binding(session, provider_id, model_id, official=view.official),
         capabilities=_capabilities_response(capabilities, media_type),
-        endpoint=None if view.official else _user_added_endpoint(provider_id, media_type, model_id),
+        endpoint=None if view.official else resolved_endpoint,
         endpoint_options=(
             []
             if view.official
-            else [_endpoint_option(e) for e in builtin_models.endpoint_options(provider_id, media_type)]
+            else [
+                _endpoint_option(provider_id, media_type, e)
+                for e in builtin_models.endpoint_options(provider_id, media_type)
+            ]
         ),
+        image_input_mode="url" if (item.image_input_mode == "url" and image_url_supported) else "default",
+        image_url_input_supported=image_url_supported,
     )
 
 
@@ -884,12 +1007,22 @@ def _user_added_endpoint(provider_id: str, media_type: str, model_id: str) -> st
         return None
 
 
-def _endpoint_option(endpoint: str) -> EndpointOption:
+def _endpoint_option(provider_id: str, media_type: str, endpoint: str) -> EndpointOption:
     """内置调用端点的界面名：与自定义供应商共用的端点取端点注册表的文案，只属于内置供应商的端点按端点名取 i18n key。"""
+    supported = builtin_endpoint_supports_image_url(provider_id, media_type, endpoint)
     if endpoint in PROVIDER_ONLY_ENDPOINTS:
-        return EndpointOption(key=endpoint, display_name_key=f"endpoint_{endpoint.replace('-', '_')}_display")
+        return EndpointOption(
+            key=endpoint,
+            display_name_key=f"endpoint_{endpoint.replace('-', '_')}_display",
+            image_url_input_supported=supported,
+        )
     spec = get_endpoint_spec(endpoint)
-    return EndpointOption(key=endpoint, display_name_key=spec.display_name_key, display_name=spec.display_name)
+    return EndpointOption(
+        key=endpoint,
+        display_name_key=spec.display_name_key,
+        display_name=spec.display_name,
+        image_url_input_supported=supported,
+    )
 
 
 async def _custom_detail(
@@ -911,6 +1044,8 @@ async def _custom_detail(
         resolution=settings.resolution,
         path_overrides=settings.path_overrides,
         requests=settings.requests,
+        image_input_mode=settings.image_input_mode,
+        image_url_input_supported=settings.image_url_input_supported,
     )
 
 
@@ -930,7 +1065,17 @@ async def get_provider_model(
 
 
 _BUILTIN_SETTING_FIELDS = frozenset(
-    {"enabled", "model_id", "endpoint", "multiplier", "capability_overrides", "entry", "entry_binding", "new_entry"}
+    {
+        "enabled",
+        "model_id",
+        "endpoint",
+        "multiplier",
+        "capability_overrides",
+        "entry",
+        "entry_binding",
+        "new_entry",
+        "image_input_mode",
+    }
 )
 
 
@@ -951,8 +1096,8 @@ async def _current_entry(session: AsyncSession, provider_id: str, model_id: str,
 
 async def _save_entry(
     session: AsyncSession, provider_id: str, model_id: str, update: EntryUpdate, _t: Translator
-) -> bool:
-    """把「模型信息」的修改存为条目的用户副本；返回是否写入（与当前条目相同时不写，条目照旧跟随官方）。"""
+) -> CatalogEntry | None:
+    """把「模型信息」的修改存为条目的用户副本；返回本次写入的条目供同一事务校验能力覆盖。"""
     current = await _current_entry(session, provider_id, model_id, _t)
     if current is None or (current.maker, current.name, current.media_type) != (
         update.maker,
@@ -970,9 +1115,9 @@ async def _save_entry(
     except EntryEditRejected as exc:
         raise HTTPException(status_code=422, detail=_t(exc.code, **exc.params)) from exc
     if entry == current:
-        return False
+        return None
     await save_user_entry(session, entry)
-    return True
+    return entry
 
 
 @dataclass(frozen=True)
@@ -1017,6 +1162,7 @@ async def _save_builtin_settings(
     body: ProviderModelSettingsUpdate,
     binding: _BindingChange | None,
     _t: Translator,
+    pending: CatalogEntry | None,
 ) -> str:
     fields = body.model_fields_set
     if unsupported := sorted(fields - _BUILTIN_SETTING_FIELDS):
@@ -1025,24 +1171,57 @@ async def _save_builtin_settings(
             detail=_t("provider_model_setting_not_applicable", model=model_id, setting=unsupported[0]),
         )
     kwargs: dict[str, Any] = {}
-    if "capability_overrides" in fields:
-        item = next(
+    need_item = "capability_overrides" in fields or body.endpoint is not None or "image_input_mode" in fields
+    item = (
+        next(
             (i for i in await builtin_models.list_builtin_models(session, provider_id) if i.view.model_id == model_id),
             None,
         )
+        if need_item
+        else None
+    )
+    if "capability_overrides" in fields or body.endpoint is not None:
         if item is not None and not item.view.official:
-            try:
-                kwargs["capability_overrides"] = check_user_added_overrides(
-                    provider_id,
-                    model_id,
-                    item.view.model.media_type,
-                    body.capability_overrides,
-                    endpoint=_endpoint_in_options(provider_id, item.view.model.media_type, body.endpoint),
-                )
-            except OverrideRejected as exc:
-                raise HTTPException(status_code=422, detail=_t(exc.code, **exc.params)) from exc
-        else:
+            media = item.view.model.media_type
+            endpoint = _endpoint_in_options(provider_id, media, body.endpoint)
+            rebound = (
+                media == "video"
+                and endpoint is not None
+                and endpoint != (item.view.endpoint or builtin_model_endpoint(provider_id, media, model_id))
+            )
+            if rebound or "capability_overrides" in fields:
+                explicit = "capability_overrides" in fields
+                carried = item.view.capability_overrides if rebound and not explicit else None
+                view = item.view
+                target = (body.model_id or model_id).strip()
+                if media == "video" and (binding is not None or pending or target != model_id):
+                    row = await BuiltinProviderModelRepository(session).get(provider_id, model_id)
+                    ref = binding.ref if binding else row.entry_binding if row else None
+                    view = replace(view, entry=model_entry(target, media, ref, pending=pending))
+                try:
+                    kwargs["capability_overrides"] = check_user_added_overrides(
+                        provider_id,
+                        target,
+                        view,
+                        body.capability_overrides if explicit else carried,
+                        endpoint=endpoint or view.endpoint,
+                        carried=carried,
+                        explicit=explicit,
+                    )
+                except OverrideRejected as exc:
+                    raise HTTPException(status_code=422, detail=_t(exc.code, **exc.params)) from exc
+        elif "capability_overrides" in fields:
             kwargs["capability_overrides"] = body.capability_overrides
+    if item is not None and ("image_input_mode" in fields or body.endpoint is not None):
+        media = item.view.model.media_type
+        target_endpoint = _endpoint_in_options(provider_id, media, body.endpoint) or _user_added_endpoint(
+            provider_id, media, model_id
+        )
+        kwargs["image_url_supported"] = target_endpoint is not None and builtin_endpoint_supports_image_url(
+            provider_id, media, target_endpoint
+        )
+    if "image_input_mode" in fields:
+        kwargs["image_input_mode"] = body.image_input_mode
     if binding is not None:
         kwargs["entry_binding"] = binding.ref
     try:
@@ -1077,9 +1256,9 @@ async def update_provider_model(
     """保存供应商模型 Sheet 的供应商设置与模型信息，一次请求原子保存；返回保存后的 Sheet 内容。"""
     if not is_custom_provider(provider_id):
         _require_builtin(provider_id, _t)
-    # 先按保存前的对应关系写条目副本：Sheet 读到的就是这个条目，同一请求里改模型 ID 不影响改哪个条目
-    entry_saved = body.entry is not None and await _save_entry(session, provider_id, model_id, body.entry, _t)
+    entry_saved = await _save_entry(session, provider_id, model_id, body.entry, _t) if body.entry else None
     binding = _plan_binding(body, _t)
+    pending = binding.created if binding and binding.created else entry_saved
     if is_custom_provider(provider_id):
         db_id = await _custom_db_id(session, provider_id, _t)
         renames = {"enabled": "is_enabled"}
@@ -1090,9 +1269,8 @@ async def update_provider_model(
         }
         if binding is not None:
             changes["entry_binding"] = binding.ref
-        row = await update_custom_model(session, db_id, model_id, changes, _t)
+        row = await update_custom_model(session, db_id, model_id, changes, _t, pending=pending)
         saved_model_id = row.model_id
-        # 换调用端点可能换了媒体类型：没改绑定时也按新的媒体类型核对原绑定
         if binding is None and "endpoint" in changes and row.entry_binding:
             binding = _BindingChange(ref=row.entry_binding, created=None)
         if binding is not None:
@@ -1104,7 +1282,7 @@ async def update_provider_model(
         await invalidate_provider_caches(request)
         await rename_project_model_refs(db_id, model_id, saved_model_id)
         return await _custom_detail(session, provider_id, db_id, saved_model_id, _t)
-    saved_model_id = await _save_builtin_settings(session, provider_id, model_id, body, binding, _t)
+    saved_model_id = await _save_builtin_settings(session, provider_id, model_id, body, binding, _t, pending)
     await session.commit()
     if entry_saved or (binding is not None and binding.created is not None):
         await reload_user_entries(session)

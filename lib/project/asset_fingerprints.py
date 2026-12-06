@@ -1,9 +1,8 @@
 """资产文件指纹计算 — 基于 mtime 的内容寻址缓存支持"""
 
 from pathlib import Path
+from stat import S_ISREG
 
-# 扫描的媒体子目录：与公开媒体端点（``server.routers.files.PUBLIC_MEDIA_DIRS``）对齐，
-# 只差 ``renders/``——成片按版本键定址，不参与 cache-bust。
 _MEDIA_SUBDIRS = (
     "storyboards",
     "end_frames",
@@ -19,12 +18,8 @@ _MEDIA_SUBDIRS = (
     "bgm",
 )
 
-# 根目录下的已知媒体文件（如风格参考图）
 _ROOT_MEDIA_SUFFIXES = frozenset((".png", ".jpg", ".jpeg", ".webp", ".mp4"))
 
-#: 版本快照桶的目录名。快照落在项目根的 ``versions/{subdir}/``（见
-#: ``lib.project.resource_paths.version_snapshot_dir``），本就不在 ``_MEDIA_SUBDIRS`` 里；这条跳过
-#: 管的是媒体子目录内的同名目录。快照按版本号定址、不参与 cache-bust，扫到只是白算。
 _VERSIONS_DIR = "versions"
 
 
@@ -42,7 +37,7 @@ def _scan_media_tree(prefix: str, dir_path: Path, fingerprints: dict[str, int]) 
             _scan_media_tree(f"{prefix}/{entry.name}", entry, fingerprints)
 
 
-def compute_asset_fingerprints(project_path: Path) -> dict[str, int]:
+def compute_asset_fingerprints(project_path: Path, paths: set[str] | None = None) -> dict[str, int]:
     """
     扫描项目目录下所有媒体文件，返回 {相对路径: mtime_ns_int} 映射。
 
@@ -51,14 +46,35 @@ def compute_asset_fingerprints(project_path: Path) -> dict[str, int]:
     """
     fingerprints: dict[str, int] = {}
 
+    if paths is not None:
+        root = project_path.resolve()
+        for name in paths:
+            relative = Path(name)
+            if (
+                not relative.parts
+                or relative.parts[0] not in _MEDIA_SUBDIRS
+                or ".." in relative.parts
+                or _VERSIONS_DIR in relative.parts
+            ):
+                continue
+            file = root / relative
+            try:
+                if file.parent.resolve(strict=True) != file.parent or not file.resolve(strict=True).is_relative_to(
+                    root
+                ):
+                    continue
+                metadata = file.stat()
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if S_ISREG(metadata.st_mode):
+                fingerprints[name] = metadata.st_mtime_ns
+        return fingerprints
+
     for subdir in _MEDIA_SUBDIRS:
         dir_path = project_path / subdir
-        # 软链在这一层与树内各层同口径跳过：`is_dir()` 跟随软链，媒体子目录自身是软链时
-        # 会把链接目标的文件写成本项目的指纹键并遍历整棵外部目录。
         if dir_path.is_dir() and not dir_path.is_symlink():
             _scan_media_tree(subdir, dir_path, fingerprints)
 
-    # 根目录下的媒体文件（如 style_reference.png）
     for f in project_path.iterdir():
         if f.is_file() and f.suffix.lower() in _ROOT_MEDIA_SUFFIXES:
             fingerprints[f.name] = f.stat().st_mtime_ns

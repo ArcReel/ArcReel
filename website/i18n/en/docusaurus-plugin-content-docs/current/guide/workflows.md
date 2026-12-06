@@ -2,7 +2,6 @@
 id: workflows
 title: Workflows and Modes
 sidebar_position: 2
-update_docs: full
 ---
 
 # Workflows and Modes {#workflows}
@@ -11,17 +10,20 @@ ArcReel supports multiple content sources and video generation methods. This pag
 
 ## 1. Two Dimensions to Choose Separately {#two-dimensions}
 
-When creating a project, distinguish between:
+Choose a **content mode** and a **generation route** when creating the project. The content mode determines the script structure. The route determines whether video starts from storyboard images or other references. Both choices are fixed after creation. Grids are an image-generation option within Storyboard to Video.
 
-1. **Content Mode**: determines how the script is organized;
-2. **Generation mode**: determines whether video production is organized around storyboard images or reference images such as asset images. Storyboard to video can optionally generate images as multi-grid storyboards.
+Projects based on source text also need a [content source](#content-sources). A Drama project can mark each source as a novel or screenplay.
 
-They can be combined. For example:
+### Mode Selection Table {#mode-selection-table}
 
-- Drama + Storyboard to video;
-- Drama + Reference to video;
-- Narration/Commentary + Storyboard to video;
-- Ad / Short Video + Reference to video.
+| Goal | Content Mode | Generation Route |
+|---|---|---|
+| Novel recap or narration-led video | Narration/Commentary | Start with Storyboard to Video to check each frame |
+| Continuous plot, character dialogue, or a complete screenplay | Drama | Choose Storyboard to Video to control the starting frame, or Reference to Video to send character and other asset sheets directly |
+| Product demo or short video with a target duration | Ad / Short Video | Choose based on which images the model accepts and test product fidelity with real source images |
+| Design several shots in the same sequence together | Narration/Commentary or Drama | Storyboard to Video with grids enabled |
+
+Before creating the project, check the model's supported inputs in [Model Settings](./providers.md#model-settings).
 
 ## 2. Content Sources {#content-sources}
 
@@ -286,22 +288,19 @@ Instead of using an ordinary storyboard as the sole input, the workflow directly
 - Projects where identity consistency is the priority;
 - Projects that want fewer intermediate storyboard steps.
 
-## 5. Mode Selection Table {#mode-selection-table}
 
-| Requirement | Recommended Content Mode | Recommended Generation Mode |
-|---|---|---|
-| Novel recaps and narration-led content | Narration/Commentary | Storyboard to video |
-| Continuous narratives and character dialogue | Drama | Storyboard to video (with multi-grid storyboards) or Reference to video |
-| A complete existing screenplay | Drama | Storyboard to video |
-| Merchandise structure must remain stable | Ad / Short Video | Prefer Reference to video |
-| Strong cross-shot consistency requirements | Narration/Commentary or Drama | Storyboard to video (with multi-grid storyboards) |
-| First ArcReel trial | Any | Storyboard to video |
-| Limited provider support | Any | Storyboard to video |
-| An established library of high-quality character assets | Drama | Reference to video |
 
-## 6. Standard Production Stages {#production-stages}
+## 5. Standard Production Stages {#production-stages}
 
-Regardless of the selected mode, retain the following stages.
+Use these stages to plan review and production. In Narration or Drama, confirm the script plan before generating visuals. An Ad / Short Video project generates the formal script directly. Review that script and its product references before generation.
+
+When generating a script plan for Narration or Drama, the model uses the duration tiers supported by the current video model, and ArcReel assigns the storyboard IDs. For reference-to-video plans, ArcReel converts full-width braces in the model output to ASCII braces so it can recognize dialogue and voice-over markers.
+
+ArcReel saves a structurally valid first script plan and lists any issues that block confirmation in the generation result. You can save edits in Content Review and confirm once every blocking issue is resolved. If a plan already exists, a regenerated plan must pass validation before it can replace it. After a failed regeneration, you can still edit an unconfirmed plan in Content Review. A confirmed plan stays read-only. Edit the formal script to make further changes.
+
+While running, long-text tasks (episode planning, script planning, and prompt authoring) display their real-time phase (waiting for the model, receiving generated characters or thinking, or retrying) and elapsed time. If waiting exceeds 15 seconds, the workspace reminds you that long-text generation typically takes tens of seconds to a few minutes and you can switch to other pages while it runs. On the single-episode script planning start panel, when the episode source (including unsaved edits) exceeds 15,000 characters, ArcReel shows a non-blocking suggestion to split it with episode planning first while still letting you submit directly.
+
+You can ask an agent to make targeted edits to an unconfirmed script plan. Both the built-in agent and external agents connected over MCP can read the current revision with `get_script_plan_content` and submit edits with `patch_script_plan`. The result includes the current issues that block confirmation. After content review, agents use `patch_episode_script` to edit the formal script.
 
 ### Stage 1: Project Goals {#stage-project-goal}
 
@@ -315,6 +314,8 @@ Define:
 - Budget limit;
 - Whether narration is needed;
 - Whether further editing in Jianying is needed.
+
+You can change the project language while the overview is being generated. Saving the overview preserves any language change you saved during generation.
 
 ### Stage 2: Content Structure {#stage-content-structure}
 
@@ -347,6 +348,12 @@ Confirm:
 - Merchandise;
 - Style references.
 
+You can upload a replacement style reference while analysis is in progress. Only the latest upload can update the reference image and style description. Both are saved when its analysis succeeds.
+
+When a batch of asset sheets finishes, the project sends one summary notification. The summary counts any unavailable results separately. You can switch projects and return to receive the summary for a batch that was still running. After a browser refresh, the project shows tasks in progress again. Summaries for batches submitted before the refresh are no longer sent.
+
+When you generate reference audio with TTS in the character details, you can play the voice sample and confirm to save it when it is ready. If the dialog says the sample is no longer available, generate a new one or close the dialog.
+
 #### Character derivative sheets {#derivative-sheets}
 
 A character's other persistent looks, such as a costume change or a transformation, are registered as derivatives and viewed and edited in the "Derivatives" block of the character details. A derivative sheet comes from one of two sources:
@@ -356,11 +363,13 @@ A character's other persistent looks, such as a costume change or a transformati
 
 Both generated and uploaded derivative sheets go into the version history, and you can switch between them at any time. After switching back to a generated version, staleness is judged again from the base sheet and the appearance change. The appearance change still applies after an upload: the character's appearance in storyboard and video prompts is the base description plus the appearance change.
 
+When a generation or image edit task for a base sheet is queued or running, its derivative sheets must wait, and vice versa. Different derivatives can be generated and edited independently. You can generate and save voice samples and edit asset aliases while a sheet task is active. You can still work on sheets while a voice sample task is active. Wait for the sample task to finish before renaming, deleting, or merging the character.
+
 #### Merge assets registered twice {#merge-assets}
 
 When the same person, place, or object is registered as two assets (for example, "Old Wang" and "Wang Jianguo"), open the menu on one of the asset cards, choose **Merge into…**, and pick the asset of the same type to keep. Only characters, scenes, and props can be merged.
 
-After the merge, references in every episode's script plan, final script, drafts, and prompt text point to the kept asset, and the merged asset's name and aliases become aliases of the kept asset. Derivatives of a merged character move to the kept character; a derivative with the same name as one the kept character already has (ignoring case) merges into the existing one, and its references point to the existing derivative. The kept asset's description, sheet, and other settings do not change.
+After the merge, references in every episode's script plan, final script, and prompt text point to the kept asset, and the merged asset's name and aliases become aliases of the kept asset. Derivatives of a merged character move to the kept character; a derivative with the same name as one the kept character already has (ignoring case) merges into the existing one, and its references point to the existing derivative. The kept asset's description, sheet, and other settings do not change.
 
 For characters, you can also choose **Derivative**: the merged character becomes a derivative of the kept character, keeping its description, and the derivative sheet needs generating. If the kept character already has a derivative with the same name (ignoring case), no new one is created: the merge goes into the existing derivative, whose description and sheet do not change. Visual references point to that derivative, dialogue speakers change to the kept character, and the merged character's name is not recorded as an alias.
 
@@ -368,7 +377,7 @@ The merged asset's description, sheet and version history, voice settings, refer
 
 #### Delete assets {#delete-assets}
 
-Open the menu on an asset card and choose **Delete**. Before you confirm, the dialog checks references in every episode's script plan, final script, drafts, and prompt text:
+Open the menu on an asset card and choose **Delete**. Before you confirm, the dialog checks references in every episode's script plan, final script, and prompt text:
 
 - If the asset is referenced, the dialog says which episodes reference it and how many times. Deleting doesn't rewrite those references, so shots that reference the asset will be blocked at generation. To keep the references, choose **Merge instead…** to [merge it into another asset of the same type](#merge-assets). Products can't be merged, so they don't have this button.
 - If nothing references the asset, the dialog only says the asset moves to the project trash.
@@ -407,6 +416,8 @@ ArcReel determines an artifact's state from the direct inputs used to generate i
 
 By default, batch generation fills only missing items; both current and stale artifacts are preserved. After changing a prompt, character, narration, or another input, explicitly regenerate the affected shots if you want to refresh existing results. A same-named file in the project directory is not, by itself, a formal artifact. The project must retain either the artifact reference in its script or a verifiable version record.
 
+In both Storyboard and Reference-to-Video modes, open **Versions** to switch between uploaded and generated videos. An uploaded version stays current when you change the prompt, as long as the video file is unchanged. After you switch back to a generated version, ArcReel checks its freshness against the inputs used to generate it.
+
 ### Stage 6: Quality Control and Export {#stage-qa-and-export}
 
 Check:
@@ -421,9 +432,9 @@ Check:
 - Final resolution;
 - Whether the Jianying export can be opened.
 
-## 7. Review Gates {#review-gates}
+## 6. Review Gates {#review-gates}
 
-ArcReel's advantage is not “skipping review,” but placing review where the cost of rework is lower.
+Reviewing the work earlier keeps the cost of revisions lower.
 
 | Review Point | What to Do When It Fails | What Not to Do |
 |---|---|---|
@@ -434,7 +445,7 @@ ArcReel's advantage is not “skipping review,” but placing review where the c
 | Narration audition | Correct the voice, pace, and text | Generate every audio track at once |
 | Final video preview | Adjust the order, duration, and transitions | Publish an unchecked version immediately |
 
-## 8. Consistency Practices {#consistency-practices}
+## 7. Consistency Practices {#consistency-practices}
 
 ### Characters {#consistency-characters}
 
@@ -457,7 +468,7 @@ ArcReel's advantage is not “skipping review,” but placing review where the c
 - Do not let the model invent important text, Logo details, or structures;
 - When details drift, redo the affected shot first instead of concealing the problem with later shots.
 
-## 9. Cost-Control Practices {#cost-control-practices}
+## 8. Cost-Control Practices {#cost-control-practices}
 
 - Start with low-cost samples, then move to high-quality batch production;
 - Use high-quality models for character design and key cover images;
@@ -468,7 +479,7 @@ ArcReel's advantage is not “skipping review,” but placing review where the c
 - Do not submit an entire episode while the model configuration is uncertain;
 - Save reusable character and scene assets.
 
-## 10. Definition of Done {#definition-of-done}
+## 9. Definition of Done {#definition-of-done}
 
 An episode or short video is complete only when it meets at least the following conditions:
 

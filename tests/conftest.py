@@ -23,70 +23,33 @@ import asyncio
 import atexit
 import functools
 import ipaddress
+import itertools
 import json
 import os
 import shutil
 import socket
-import sys
+import sqlite3
 import tempfile
+import threading
 import uuid as _uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
 
 import pytest
-
-# pytest 收集期解析命令行位置参数、并对缺失项抛 UsageError 的同一入口；
-# 下方 `pytest_sessionstart` 复用它，使会话启动期的校验与收集期同源。
 from _pytest.main import resolve_collection_argument
-from sqlalchemy import event, pool, text
+from sqlalchemy import create_mock_engine, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from tests.memory_db_guard import install_shared_connection_write_guard
 
-# `lib.db.engine` 的模块级 engine 在 import 期就按 `DATABASE_URL` 绑定，进程内不再重建，
-# 所以覆写必须发生在下方任何会传染到该模块的 import 之前。未显式指定时它落在仓库根的
-# `projects/arcreel.db`：一份文件被 xdist 的多个 worker 共用，且 schema 只由某个先跑到
-# 的用例顺带建出——用例间因此存在隐式顺序依赖。钉到本进程独占的临时库上，schema 由
-# `shared_db_schema` 显式建立。DATABASE_URL 已由外部给定（postgres-compat job、
-# 逐个用例 monkeypatch 的 alembic 用例）时不介入。
-#
-# xdist 的 worker 从 controller 继承 environ，会连这里写下的 URL 一起带过去；
-# `_OWNED_DB_MARKER` 让 worker 认出「这是测试自己铸的、不是外部给的」，各自另铸一份，
-# 从而每个进程都独占一个库。
-_OWNED_DB_MARKER = "ARCREEL_TEST_OWNED_DB"
-_OWNED_TEST_DB_DIR: str | None = None
-_OWNED_TEST_DB_OWNER_PID = os.getpid()
-
-
-def _remove_owned_test_db_dir() -> None:
-    """只在铸造临时库的进程里回收它。
-
-    atexit 登记表随 fork 复制到子进程。mutmut 按 mutant fork 出的 pytest 会话若走了
-    正常退出路径而非 ``os._exit``，会带着父进程的登记表跑一遍；不设 pid 守卫时它会
-    删掉所有并行子进程共用的库，之后每个子进程的会话级 DB fixture 都报错。
-    """
-    if _OWNED_TEST_DB_DIR is None or os.getpid() != _OWNED_TEST_DB_OWNER_PID:
-        return
-    shutil.rmtree(_OWNED_TEST_DB_DIR, ignore_errors=True)
-
-
-if not os.environ.get("DATABASE_URL", "").strip() or os.environ.get(_OWNED_DB_MARKER) == "1":
-    _OWNED_TEST_DB_DIR = tempfile.mkdtemp(prefix="arcreel-test-db-")
-    os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_OWNED_TEST_DB_DIR}/arcreel.db"
-    os.environ[_OWNED_DB_MARKER] = "1"
-    # 回收挂在 atexit 而非 fixture teardown 上：`--collect-only`（CI 的分类 marker 闸门）
-    # 与收集期中断都只 import conftest、不跑 fixture。
-    atexit.register(_remove_owned_test_db_dir)
-
-# 数据根与 Claude SDK 配置目录同理：默认值是仓库根下的 `projects/` 与用户的 `~/.claude`，
-# 布局迁移会在其上挪目录、改会话目录。收集期 import `server.app` 就会建出 Assistant 服务
-# 单例并按当时的数据根固定下来，所以须在任何 import 之前钉到本进程独占的临时目录；
-# 每个用例再由 `isolated_data_root` 换成各自的空数据根。
 _OWNED_TEST_HOME_DIR = tempfile.mkdtemp(prefix="arcreel-test-home-")
+_OWNED_TEST_HOME_OWNER_PID = os.getpid()
 os.environ["ARCREEL_DATA_DIR"] = str(Path(_OWNED_TEST_HOME_DIR) / "data")
+os.environ["HYPOTHESIS_STORAGE_DIRECTORY"] = str(Path(_OWNED_TEST_HOME_DIR) / "hypothesis")
 os.environ["CLAUDE_CONFIG_DIR"] = str(Path(_OWNED_TEST_HOME_DIR) / "claude-config")
 os.environ.pop("AI_ANIME_PROJECTS", None)
 
@@ -110,23 +73,34 @@ if not os.environ.get("AUTH_PASSWORD"):
 
 
 def _remove_owned_test_home_dir() -> None:
-    """只在创建临时目录的进程里回收（pid 守卫的理由同 ``_remove_owned_test_db_dir``）。"""
-    if os.getpid() == _OWNED_TEST_DB_OWNER_PID:
+    """fork 子进程继承 atexit 回调，只有创建者进程可回收临时主目录。"""
+    if os.getpid() == _OWNED_TEST_HOME_OWNER_PID:
         shutil.rmtree(_OWNED_TEST_HOME_DIR, ignore_errors=True)
 
 
 atexit.register(_remove_owned_test_home_dir)
 
-import lib.generation.generation_queue as generation_queue_module
 from lib.db.base import Base
-from lib.db.engine import register_sqlite_functions
-from lib.generation.video_request_facts import VideoRequestFacts, VideoRequestFactsFailure
-from server.agent_runtime.session_manager import SessionManager
-from server.agent_runtime.session_store import SessionMetaStore
+from lib.db.engine import register_sqlite_functions, set_default_database_access_guard
 
-# 事件循环阻塞护栏：同步与异步用例全程启用，豁免清单外的阻塞调用让用例失败，见 tests/blocking_guard。
-# 挂起诊断：设了 ARCREEL_TEST_HANG_DUMP_DIR 时，进程长时间无进展就转储全部线程的调用栈，见 tests/hang_watchdog.py。
-pytest_plugins = ["tests.blocking_guard", "tests.hang_watchdog"]
+
+def _fail_on_unbound_default_database(caller: str) -> None:
+    """未显式绑定测试库却触达默认引擎/会话工厂时直接 fail-fast（BaseException 穿透 except Exception）。"""
+    pytest.fail(
+        f"Unbound default database access via {caller}() during tests. "
+        "Bind an explicit test database via bind_session_factory(...) / bind_runtime_database(...) "
+        "or isolate the database dependency."
+    )
+
+
+set_default_database_access_guard(_fail_on_unbound_default_database)
+
+if TYPE_CHECKING:
+    from lib.generation.video_request_facts import VideoRequestFacts, VideoRequestFactsFailure
+    from server.agent_runtime.session_manager import SessionManager
+    from server.agent_runtime.session_store import SessionMetaStore
+
+pytest_plugins = ["tests.blocking_guard", "tests.hang_watchdog", "tests.invariant_profiles"]
 
 
 @pytest.fixture
@@ -137,12 +111,17 @@ def set_admission_video_request_facts(
     from server.services.admission import video_batch_admission
 
     def configure(facts: VideoRequestFacts | VideoRequestFactsFailure) -> None:
-        monkeypatch.setattr(video_batch_admission, "evaluate_video_request_facts", AsyncMock(return_value=facts))
+        monkeypatch.setattr(video_batch_admission, "read_video_request_facts", AsyncMock(return_value=facts))
+
+        async def pair(_project, *, include_end_frame=False, **_kwargs):
+            return facts, facts if include_end_frame else None
+
+        monkeypatch.setattr(video_batch_admission, "read_video_facts_pair", AsyncMock(side_effect=pair))
 
     return configure
 
 
-VideoRequestFactsResult = VideoRequestFacts | VideoRequestFactsFailure
+type VideoRequestFactsResult = VideoRequestFacts | VideoRequestFactsFailure
 
 
 @pytest.fixture
@@ -154,23 +133,49 @@ def set_video_request_facts(
     传单个结果时所有桶同一份；传按任务类型桶（``"i2v"`` / ``"r2v"``）索引的映射时按桶作答，
     供两桶配置不同的消费方用例。
     """
+    from lib.generation import video_request_facts as facts_mod
     from lib.script import script_generator
     from lib.script.reference_video import request_projection
+    from lib.video_runtime import resolution as video_resolution
     from server.services.admission import cost_estimation
     from server.services.tasks import video_caps
 
     def configure(facts: VideoRequestFactsResult | Mapping[str, VideoRequestFactsResult]) -> None:
-        if isinstance(facts, Mapping):
-            by_bucket = dict(facts)
+        by_bucket = dict(facts) if isinstance(facts, Mapping) else None
 
-            async def evaluate(_project, *, generation_type, **_kwargs):
+        def _pick(generation_type: str) -> VideoRequestFactsResult:
+            if by_bucket is not None:
                 return by_bucket[generation_type]
+            assert not isinstance(facts, Mapping)
+            return facts
 
-            fake = AsyncMock(side_effect=evaluate)
-        else:
-            fake = AsyncMock(return_value=facts)
-        for consumer in (script_generator, request_projection, cost_estimation, video_caps):
-            monkeypatch.setattr(consumer, "evaluate_video_request_facts", fake)
+        async def evaluate(_project, *, generation_type="i2v", **_kwargs):
+            return _pick(generation_type)
+
+        async def evaluate_pair(_project, *, generation_type="i2v", include_end_frame=False, **_kwargs):
+            result = _pick(generation_type)
+            return result, result if include_end_frame else None
+
+        def sync_evaluate(_snapshot, _project, *, generation_type="i2v", **_kwargs):
+            return _pick(generation_type)
+
+        fake = AsyncMock(side_effect=evaluate) if by_bucket is not None else AsyncMock(return_value=facts)
+        fake_pair = AsyncMock(side_effect=evaluate_pair)
+        for consumer in (video_resolution, script_generator, request_projection, video_caps):
+            monkeypatch.setattr(consumer, "read_video_request_facts", fake)
+        monkeypatch.setattr(cost_estimation, "read_video_facts_pair", fake_pair)
+        monkeypatch.setattr(facts_mod, "snapshot_video_request_facts", sync_evaluate)
+
+        orig_read_bucket = video_resolution.VideoRuntime.read_bucket
+
+        async def _read_bucket(self, project, bucket, *, payload=None):
+            if hasattr(self.resolver, "fake_video_read_snapshot"):
+                return self.resolver.fake_video_read_snapshot(project, bucket)
+            return await orig_read_bucket(self, project, bucket, payload=payload)
+
+        from tests.fakes import use_video_read_bucket
+
+        use_video_read_bucket(monkeypatch, _read_bucket)
 
     return configure
 
@@ -188,51 +193,40 @@ def set_error_handler_sessions(monkeypatch: pytest.MonkeyPatch) -> Callable[[asy
     """让 app 级错误处理器加载显示名目录时用测试给定的会话工厂。
 
     错误处理器拿不到依赖注入，自开会话（见 ``server.i18n.request_display_names``），
-    ``dependency_overrides[get_async_session]`` 管不到它。
+    ``dependency_overrides[get_async_session]`` 管不到它；经运行期单点绑定接缝统一切换。
     """
-    from server import i18n
+    from tests.fakes import bind_session_factory
 
     def configure(sessions: async_sessionmaker[AsyncSession]) -> None:
-        monkeypatch.setattr(i18n, "async_session_factory", sessions)
+        bind_session_factory(monkeypatch, sessions)
 
     return configure
 
 
-def _discard_pooled_connections_in_forked_child() -> None:
-    """fork 出的子进程丢弃模块级 engine 池里从父进程继承的连接。
-
-    aiosqlite 每个连接由一条专属工作线程驱动，fork 只复制调用线程，子进程里池中
-    连接的工作线程不存在，经它发出的任何查询都永远等不到结果。``close=False``
-    只丢引用不关连接，父进程那份连接不受影响。mutmut 按 mutant fork 跑测试，
-    子进程首个走 ``lib.db.engine`` 的用例会就此挂到超时。父进程从未 import 过
-    该模块时池中无连接可丢，也不在子进程里触发 engine 创建。
-    """
-    engine_module = sys.modules.get("lib.db.engine")
-    if engine_module is None:
-        return
-    engine_module.async_engine.sync_engine.dispose(close=False)
+_TEST_FAILED_KEY = pytest.StashKey[bool]()
+_DATA_ROOT_KEY = pytest.StashKey[Path]()
+_DATA_ROOT_COUNTER = itertools.count()
 
 
-_fork_hook_registered = False
-
-
-@pytest.fixture(scope="session", autouse=True)
-def discard_pooled_connections_after_fork() -> None:
-    """把 ``_discard_pooled_connections_in_forked_child`` 挂到本进程的 fork 钩子上。
-
-    钩子是进程级、不可注销的；mutmut 会在同一父进程里连开几个 pytest 会话再按 mutant
-    fork，故只注册一次。
-    """
-    global _fork_hook_registered
-    if _fork_hook_registered or not hasattr(os, "register_at_fork"):
-        return
-    os.register_at_fork(after_in_child=_discard_pooled_connections_in_forked_child)
-    _fork_hook_registered = True
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[object]):
+    report = yield
+    if report.failed:
+        item.stash[_TEST_FAILED_KEY] = True
+    if report.when == "teardown":
+        data_root = item.stash.get(_DATA_ROOT_KEY, None)
+        if data_root is not None and not item.stash.get(_TEST_FAILED_KEY, False) and data_root.exists():
+            shutil.rmtree(data_root, ignore_errors=True)
+    return report
 
 
 @pytest.fixture(autouse=True)
-def isolated_data_root(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
-    """每个用例默认使用一个空的临时数据根。
+def isolated_data_root(
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """每个用例默认使用一个逻辑独占的临时数据根，按需由生产代码创建并在通过时回收。
 
     ``app_data_dir()`` 与 ``get_project_manager()`` 在进程内缓存，用例前后都清掉，
     用例自己 setenv ``ARCREEL_DATA_DIR`` 后首次调用即按新值解析。会 import 应用模块的
@@ -241,28 +235,16 @@ def isolated_data_root(tmp_path_factory: pytest.TempPathFactory, monkeypatch: py
     from lib.infra.app_data_dir import reset_for_tests
     from lib.project.project_manager import reset_project_manager_for_tests
 
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path_factory.mktemp("data-root")))
+    data_root = tmp_path_factory.getbasetemp() / f"data-root-{next(_DATA_ROOT_COUNTER)}"
+    request.node.stash[_DATA_ROOT_KEY] = data_root
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
     reset_for_tests()
     reset_project_manager_for_tests()
-    yield
-    reset_for_tests()
-    reset_project_manager_for_tests()
-
-
-@pytest.fixture(autouse=True)
-def stub_sandbox_check(isolated_data_root, monkeypatch, request):
-    """Mock ``check_sandbox_available`` 返回 True，避免测试机不满足真实 bwrap probe。
-
-    GitHub Actions Ubuntu 24.04 runner 上 ``apparmor_restrict_unprivileged_userns=1``
-    会让 ``server.app.check_sandbox_available`` 的 bwrap probe 启动失败，连带
-    把任何走 FastAPI lifespan 的测试（TestClient / lifespan / startup hook 集成测试）
-    全部拖崩。测试本不该依赖 host 能跑非特权 user namespace；该函数本身的契约
-    由 ``tests/unit/server/test_startup_assertions.py`` 独立覆盖（用更精细的 subprocess.run
-    stub）— 那个文件需要走真实函数，故按文件名跳过此 autouse stub。
-    """
-    if request.path.name == "test_startup_assertions.py":
-        return
-    monkeypatch.setattr("server.app.check_sandbox_available", lambda: True)
+    try:
+        yield
+    finally:
+        reset_for_tests()
+        reset_project_manager_for_tests()
 
 
 _TEST_CATALOG_FILE = Path(__file__).parent / "fixtures" / "catalog.json"
@@ -310,32 +292,15 @@ def installed_bare_provider_models():
     v19_to_v20.install_bare_provider_models(previous)
 
 
-@pytest.fixture(autouse=True)
-def offline_official_catalog_sync(isolated_data_root, monkeypatch):
-    """应用 lifespan 启动的模型目录官方同步换成不发请求的空任务。
-
-    真实 lifespan 会立刻向目录数据仓库的 raw 地址取清单文件，用例结果随之依赖外网与网络时序：
-    断网时抓取立即失败、在后台写同步表并改进程内的同步状态，联网时又可能卡在建连上拖住关停。
-    这里只换 lifespan 引用的入口，autouse 让以后新增的 lifespan 用例同样不外发；空任务照常由
-    ``stop_official_sync`` 取消。同步本身的行为由 ``tests/integration/lib/catalog/test_official_sync.py``
-    直接调用 ``lib.catalog.official_sync`` 覆盖，不受影响。
-    """
+@pytest.fixture
+def app_lifespan_stubs(isolated_data_root, monkeypatch):
+    """真实应用 lifespan 用例跳过宿主沙箱探测，用可取消的空循环替代后台轮询。"""
+    import server.app as app_module
+    from lib.asset_library import ingest
+    from lib.material import maintenance
 
     def start_offline(*args, **kwargs) -> asyncio.Task[bool]:
         return asyncio.get_running_loop().create_task(asyncio.Event().wait(), name="catalog-official-sync-offline")
-
-    monkeypatch.setattr("server.app.start_official_sync", start_offline)
-
-
-@pytest.fixture(autouse=True)
-def idle_asset_library_ingest(monkeypatch):
-    """应用 lifespan 启动的素材库入库循环换成不访问数据库与网络的空循环。
-
-    真实循环启动时即查询入库任务表并按间隔轮询，lifespan 用例的数据库与关停时序会随之变化。入库循环本身由
-    ``tests/unit/lib/asset_library`` 与 ``tests/unit/server/routers/test_provider_asset_links_api.py`` 直接调用
-    ``lib.asset_library.ingest.run_once`` 覆盖。
-    """
-    from lib.asset_library import ingest
 
     class _IdleRunner(ingest.AssetIngestRunner):
         async def _loop(self) -> None:
@@ -346,59 +311,151 @@ def idle_asset_library_ingest(monkeypatch):
         runner.start()
         return runner
 
-    monkeypatch.setattr("server.app.start_asset_ingest", start_idle)
-
-
-@pytest.fixture(autouse=True)
-def idle_material_maintenance(monkeypatch):
-    """应用 lifespan 启动的远端素材维护循环换成空循环，理由同 ``idle_asset_library_ingest``。
-
-    结算、补偿删除与工作文件清理由 ``tests/integration/server/routers/test_remote_material_storage.py``
-    直接调用 ``lib.material`` 的入口覆盖。
-    """
-    from lib.material import maintenance
-
     class _IdleMaintenance(maintenance.MaterialMaintenance):
         async def _loop(self) -> None:
             await asyncio.Event().wait()
 
-    def start_idle(
+    def start_idle_maintenance(
         session_factory, projects_dir, deleted_projects_dir=None, data_root=None
     ) -> maintenance.MaterialMaintenance:
         runner = _IdleMaintenance(session_factory, projects_dir, deleted_projects_dir, data_root)
         runner.start()
         return runner
 
-    monkeypatch.setattr("server.app.start_material_maintenance", start_idle)
+    monkeypatch.setattr(app_module, "check_sandbox_available", lambda: True)
+    monkeypatch.setattr(app_module, "start_official_sync", start_offline)
+    monkeypatch.setattr(app_module, "start_asset_ingest", start_idle)
+    monkeypatch.setattr(app_module, "start_material_maintenance", start_idle_maintenance)
 
 
 #: 测试内主机名统一解析到的地址（TEST-NET-3，公网段、不可路由）。
 _OFFLINE_DNS_ADDRESS = "203.0.113.10"
 
 
+def _is_localhost(host: str | bytes) -> bool:
+    return host.lower() in ("localhost", b"localhost")
+
+
+def _parse_ip(host: str | bytes) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(host.decode() if isinstance(host, bytes) else host)
+    except ValueError:
+        return None
+
+
+def _is_loopback_host(host: object) -> bool:
+    if not isinstance(host, (str, bytes)):
+        return False
+    if _is_localhost(host):
+        return True
+    ip = _parse_ip(host)
+    return ip is not None and ip.is_loopback
+
+
+def _block_outbound_network(address: object) -> None:
+    raise AssertionError(
+        f"Non-loopback network blocked for {address!r}. "
+        "Use a network test double or a loopback server. Put live external requests in tests/e2e/."
+    )
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item: pytest.Item):
+    """Guard Python socket calls across the entire test, including fixture setup and teardown."""
+    if item.get_closest_marker("e2e") is not None:
+        return (yield)
+
+    unix_socket_family = getattr(socket, "AF_UNIX", None)
+
+    def check_destination(sock: socket.socket, address: object) -> None:
+        if sock.family == unix_socket_family:
+            return
+        if isinstance(address, tuple) and address and _is_loopback_host(address[0]):
+            return
+        _block_outbound_network(address)
+
+    def guard_connect(connect):
+        def checked_connect(sock, address, /):
+            check_destination(sock, address)
+            return connect(sock, address)
+
+        return checked_connect
+
+    sendto = socket.socket.sendto
+    getaddrinfo = socket.getaddrinfo
+    gethostbyname = socket.gethostbyname
+    getnameinfo = socket.getnameinfo
+
+    def checked_sendto(sock, data, *args):
+        if args:
+            check_destination(sock, args[-1])
+        return sendto(sock, data, *args)
+
+    def checked_getaddrinfo(host, port, *args, **kwargs):
+        if host is not None and not _is_localhost(host) and _parse_ip(host) is None:
+            _block_outbound_network(host)
+        return getaddrinfo(host, port, *args, **kwargs)
+
+    def checked_gethostbyname(host, /):
+        if not _is_localhost(host) and not isinstance(_parse_ip(host), ipaddress.IPv4Address):
+            _block_outbound_network(host)
+        return gethostbyname(host)
+
+    def guard_host_lookup(lookup):
+        def checked_lookup(host, /):
+            if not _is_loopback_host(host):
+                _block_outbound_network(host)
+            return lookup(host)
+
+        return checked_lookup
+
+    def checked_getnameinfo(address, flags, /):
+        numeric_flags = socket.NI_NUMERICHOST | socket.NI_NUMERICSERV
+        if flags & numeric_flags != numeric_flags and not (
+            isinstance(address, tuple) and address and _is_loopback_host(address[0])
+        ):
+            _block_outbound_network(address)
+        return getnameinfo(address, flags)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(socket.socket, "connect", guard_connect(socket.socket.connect))
+        patch.setattr(socket.socket, "connect_ex", guard_connect(socket.socket.connect_ex))
+        patch.setattr(socket.socket, "sendto", checked_sendto)
+        patch.setattr(socket, "getaddrinfo", checked_getaddrinfo)
+        patch.setattr(socket, "gethostbyname", checked_gethostbyname)
+        patch.setattr(socket, "gethostbyname_ex", guard_host_lookup(socket.gethostbyname_ex))
+        patch.setattr(socket, "gethostbyaddr", guard_host_lookup(socket.gethostbyaddr))
+        patch.setattr(socket, "getnameinfo", checked_getnameinfo)
+        if hasattr(socket.socket, "sendmsg"):
+            sendmsg = socket.socket.sendmsg
+
+            def checked_sendmsg(sock, buffers, ancdata=(), flags=0, address=None, /):
+                if address is not None:
+                    check_destination(sock, address)
+                return sendmsg(sock, buffers, ancdata, flags, address)
+
+            patch.setattr(socket.socket, "sendmsg", checked_sendmsg)
+        return (yield)
+
+
 @pytest.fixture(autouse=True)
-def offline_dns(monkeypatch):
+def offline_dns(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
     """事件循环的 ``getaddrinfo`` 对主机名一律回 ``_OFFLINE_DNS_ADDRESS``，不发真实 DNS 查询。
 
     产物下载入口在每次请求前解析目标主机；出站流量由 respx 在 transport 层拦截，解析这一步
     却会落到本机解析器上。IP 字面量与 ``localhost``（本地数据库、测试服务器）仍走真实解析。
     """
+    if request.node.get_closest_marker("e2e") is not None:
+        return
+
     real_getaddrinfo = asyncio.base_events.BaseEventLoop.getaddrinfo
 
     async def getaddrinfo(self, host, port, *args, **kwargs):
-        if host is None or host == "localhost" or _is_ip_literal(host):
+        if host is None or _is_localhost(host) or _parse_ip(host) is not None:
             return await real_getaddrinfo(self, host, port, *args, **kwargs)
         return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (_OFFLINE_DNS_ADDRESS, port or 0))]
 
     monkeypatch.setattr(asyncio.base_events.BaseEventLoop, "getaddrinfo", getaddrinfo)
-
-
-def _is_ip_literal(host: str | bytes) -> bool:
-    try:
-        ipaddress.ip_address(host.decode() if isinstance(host, bytes) else host)
-    except ValueError:
-        return False
-    return True
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -435,32 +492,6 @@ def fd_count():
         return -1
 
     return _count
-
-
-# ---------------------------------------------------------------------------
-# Shared database fixtures
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="session", autouse=True)
-def shared_db_schema():
-    """把模块级 engine 所指的库迁到 head，使任何用例都能直接用它。
-
-    只对本 conftest 自建的临时库执行：外部给定 DATABASE_URL 时（postgres-compat job）
-    schema 由该 job 的 alembic 步骤负责。走 alembic 而非 ``create_all``，因为
-    ``lib.db.init_db()`` 对「有表无 alembic_version」的库会先 stamp base 再 upgrade，
-    预置的 create_all schema 会让它重复建表。
-    """
-    if _OWNED_TEST_DB_DIR is None:
-        return
-
-    from alembic.config import Config
-
-    from alembic import command
-
-    cfg = Config()
-    cfg.set_main_option("script_location", str(Path(__file__).parent.parent / "alembic"))
-    command.upgrade(cfg, "head")
 
 
 def _pg_url_from_env() -> str | None:
@@ -503,6 +534,39 @@ def _register_models() -> None:
     register_db_models()
 
 
+@functools.cache
+def _sqlite_schema_ddl() -> str:
+    """仅缓存 ORM 生成的 SQLite 建表语句，每例在自己的空库中执行。"""
+    _register_models()
+    statements: list[str] = []
+
+    def collect(statement, _parameters):
+        statements.append(str(statement.compile(dialect=compiler.dialect)))
+
+    compiler = create_mock_engine("sqlite+aiosqlite://", collect)
+    Base.metadata.create_all(compiler, checkfirst=False)
+    return ";\n".join(statements) + ";"
+
+
+_SQLITE_TEMPLATE_LOCK = threading.Lock()
+_SQLITE_TEMPLATE_PATH: Path | None = None
+
+
+def _worker_sqlite_template() -> Path:
+    """为当前 pytest worker 预建一份空表结构 SQLite 模板库，关闭后仅作只读复制源。"""
+    global _SQLITE_TEMPLATE_PATH
+    with _SQLITE_TEMPLATE_LOCK:
+        if _SQLITE_TEMPLATE_PATH is None:
+            template_path = Path(_OWNED_TEST_HOME_DIR) / "sqlite-schema-template.sqlite3"
+            conn = sqlite3.connect(template_path)
+            try:
+                conn.executescript("BEGIN;\n" + _sqlite_schema_ddl() + "\nCOMMIT;")
+            finally:
+                conn.close()
+            _SQLITE_TEMPLATE_PATH = template_path
+        return _SQLITE_TEMPLATE_PATH
+
+
 @asynccontextmanager
 async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None = None) -> AsyncGenerator[AsyncEngine]:
     """DB fixture 的 engine 构造点，唯一例外是 `async_session` 的 PostgreSQL 分支。
@@ -510,14 +574,14 @@ async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None
     那条分支绑定 CI job 已 `alembic upgrade head` 建好的 public schema，隔离原语是外层
     事务 + SAVEPOINT，与这里的 per-test schema + `create_all` 不同，故自建 engine。
 
-    ``dialect_aware`` 且 ``DATABASE_URL`` 指向 PG 时建 per-test schema 并按 search_path
-    建表、播种 FK 依赖的 user 行，退出时 ``DROP SCHEMA CASCADE``——方言相关代码路径
-    （partial unique index + ON CONFLICT、SELECT ... FOR UPDATE）由此被真实覆盖。
+    ``dialect_aware`` 且 ``DATABASE_URL`` 指向 PG 时先完成方言分流：建 per-test schema
+    并按 search_path 建表、播种 FK 依赖的 user 行，退出时 ``DROP SCHEMA CASCADE``——
+    方言相关代码路径（partial unique index + ON CONFLICT、SELECT ... FOR UPDATE）由此被真实覆盖。
 
-    其余情况建 SQLite：``file_path`` 为 None 时用内存库；给了路径则用 NullPool 文件库，
-    供必须绕开 StaticPool 串行化的并发用例。内存库挂 ``tests.memory_db_guard`` 的并发写检查：
-    多个任务同时写库时用例失败，提示改用对应的文件库夹具。``dialect_aware=False`` 固定走 SQLite，
-    postgres-compat job 里也不改道——unit 档用例不该被拉去跑 PG。
+    其余情况建 SQLite：``file_path`` 为 None 时用内存库并挂 ``tests.memory_db_guard``
+    的并发写检查；给了路径则从 worker 级只读空库模板复制起步，使用对齐生产的标准异步队列连接池
+    （用例结束统一 dispose）与 ``PRAGMA synchronous=OFF``，供必须绕开 StaticPool 串行化的并发用例。
+    ``dialect_aware=False`` 固定走 SQLite，postgres-compat job 里也不改道——unit 档用例不该被拉去跑 PG。
     """
     pg_url = _pg_url_from_env() if dialect_aware else None
     if pg_url:
@@ -528,7 +592,6 @@ async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None
         async with engine.begin() as conn:
             _register_models()
             await conn.run_sync(Base.metadata.create_all)
-        # PG enforces FK constraints (SQLite tests run with PRAGMA foreign_keys=OFF).
         await _seed_pg_users(engine)
         try:
             yield engine
@@ -546,7 +609,9 @@ async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None
             engine, file_fixture="concurrent_session_factory" if dialect_aware else "file_db_factory"
         )
     else:
-        engine = create_async_engine(f"sqlite+aiosqlite:///{file_path}", poolclass=pool.NullPool)
+        template = await asyncio.to_thread(_worker_sqlite_template)
+        await asyncio.to_thread(shutil.copyfile, template, file_path)
+        engine = create_async_engine(f"sqlite+aiosqlite:///{file_path}")
 
     @event.listens_for(engine.sync_engine, "connect")
     def _set_sqlite_pragma(dbapi_conn, _record):
@@ -554,20 +619,34 @@ async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None
         if file_path is None:
             return
         cursor = dbapi_conn.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=OFF")
         cursor.execute("PRAGMA foreign_keys=OFF")
         cursor.close()
 
-    async with engine.begin() as conn:
-        _register_models()
-        await conn.run_sync(Base.metadata.create_all)
     try:
+        if file_path is None:
+            async with engine.connect() as conn:
+                raw = await conn.get_raw_connection()
+                await raw.driver_connection.executescript("BEGIN;\n" + _sqlite_schema_ddl() + "\nCOMMIT;")
         yield engine
     finally:
         await engine.dispose()
     if write_guard is not None:
         write_guard.raise_if_violated()
+
+
+@pytest.fixture(scope="module")
+async def example_database():
+    """每个生成样例从 worker 级空库模板复制起步，避免每次重新建表。"""
+
+    @asynccontextmanager
+    async def open_database(path: Path):
+        async with make_test_engine(dialect_aware=False, file_path=path) as engine:
+            yield async_sessionmaker(engine, expire_on_commit=False)
+
+    return open_database
 
 
 @pytest.fixture
@@ -587,7 +666,7 @@ async def db_session(db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
 
 @pytest.fixture
 async def file_db_factory(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """文件 SQLite + NullPool 的 factory —— 需要独立连接的并发用例用它。
+    """文件 SQLite（标准异步队列连接池）的 factory —— 需要独立连接的并发用例用它。
 
     与 ``file_session_factory`` 的差别只在不带 `uses_db`：unit 档的并发用例
     不该被拉进 postgres-compat 选集。
@@ -603,13 +682,25 @@ async def db_factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]
 
 
 @pytest.fixture
+def bound_db_factory(
+    db_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> async_sessionmaker[AsyncSession]:
+    """将内存 SQLite ``db_factory`` 单点绑定到运行期默认会话工厂（不注入 ``uses_db``）。"""
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, db_factory)
+    return db_factory
+
+
+@pytest.fixture
 async def custom_providers_app_session_factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     """``custom_providers_app`` 绑定的 session factory；用例也直接用它预置端点与模型行。"""
     return async_sessionmaker(db_engine, expire_on_commit=False)
 
 
 @pytest.fixture
-def custom_providers_app(custom_providers_app_session_factory):
+def custom_providers_app(custom_providers_app_session_factory, monkeypatch: pytest.MonkeyPatch):
     """只挂自定义供应商路由、绑内存库、以管理员身份免鉴权的 FastAPI 应用。
 
     三个测试文件（协议无关的 CRUD、能力覆盖、ComfyUI 协议）按行为域分文件，共用的是同一个
@@ -623,7 +714,9 @@ def custom_providers_app(custom_providers_app_session_factory):
     from server.error_handlers import register_error_handlers
     from server.routers import custom_providers
     from tests.auth_deps import AUTH_DEPENDENCIES
+    from tests.fakes import bind_session_factory
 
+    bind_session_factory(monkeypatch, custom_providers_app_session_factory)
     app = FastAPI()
 
     async def _override_session():
@@ -653,7 +746,7 @@ async def concurrent_session_factory(tmp_path: Path) -> AsyncIterator[async_sess
 
 @pytest.fixture
 async def file_session_factory(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """File-backed SQLite with NullPool — each connection is independent.
+    """File-backed SQLite with the standard async queue pool — each concurrent session gets an independent connection.
 
     Required for concurrency tests that must NOT serialize via StaticPool
     (which is the default for ``sqlite+aiosqlite:///:memory:``).
@@ -665,43 +758,45 @@ async def file_session_factory(tmp_path: Path) -> AsyncIterator[async_sessionmak
         yield async_sessionmaker(engine, expire_on_commit=False)
 
 
-# ---------------------------------------------------------------------------
-# SessionManager family (used by 3+ test files)
-# ---------------------------------------------------------------------------
+@pytest.fixture
+async def meta_store(file_db_factory: async_sessionmaker[AsyncSession]) -> SessionMetaStore:
+    """Create an async SessionMetaStore backed by an isolated file SQLite pool."""
+    from server.agent_runtime.session_store import SessionMetaStore
+
+    return SessionMetaStore(session_factory=file_db_factory)
 
 
 @pytest.fixture
-async def meta_store(db_factory: async_sessionmaker[AsyncSession]) -> SessionMetaStore:
-    """Create an async SessionMetaStore backed by in-memory SQLite."""
-    return SessionMetaStore(session_factory=db_factory)
-
-
-@pytest.fixture
-async def session_manager(tmp_path: Path, meta_store: SessionMetaStore) -> SessionManager:
+async def session_manager(
+    tmp_path: Path,
+    meta_store: SessionMetaStore,
+    file_db_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> SessionManager:
     """Create a SessionManager wired to *tmp_path* and *meta_store*."""
+    from server.agent_runtime.session_manager import SessionManager
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     return SessionManager(
         project_root=tmp_path,
         meta_store=meta_store,
     )
 
 
-# ---------------------------------------------------------------------------
-# 收集期钩子：档位 marker 注入与边界校验
-# ---------------------------------------------------------------------------
-
-
 TESTS_ROOT = Path(__file__).parent
 CLASSIFICATION_MARKS = ("unit", "integration", "e2e")
 
 
-def _tier_from_path(item: pytest.Item) -> str | None:
-    """用例所在的档位目录名（`tests/unit|integration|e2e/…` 的第一段）。"""
-    try:
-        rel = Path(str(item.path)).relative_to(TESTS_ROOT)
-    except ValueError:
-        return None
-    head = rel.parts[0] if rel.parts else ""
-    return head if head in CLASSIFICATION_MARKS else None
+@functools.cache
+def _tier_from_path(path: Path) -> str | None:
+    """用例所在的档位目录名（`tests/unit|integration|e2e/…` 的第一段）；子包测试归入 `unit`。"""
+    if path.is_relative_to(TESTS_ROOT.parent / "packages/arcreel-catalog-core/tests"):
+        return "unit"
+    if path.is_relative_to(TESTS_ROOT):
+        tier = path.relative_to(TESTS_ROOT).parts[0]
+        return tier if tier in CLASSIFICATION_MARKS else None
+    return None
 
 
 def _validate_selection_args(config: pytest.Config) -> None:
@@ -740,11 +835,10 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     分类 marker 由用例所在的 `tests/unit|integration|e2e/` 段决定，不手写。
     `uses_db` 只在用例消费本 conftest 的方言敏感 fixture（`async_session` /
     `session_factory` / `concurrent_session_factory` / `file_session_factory`）时注入；用例在本地覆写同名 fixture
-    为硬编码 SQLite engine 时不注入，使 postgres-compat job 保持真实的方言信号，
-    而不是把只跑 SQLite 的代码算进 `postgres` 覆盖率标记。
+    为硬编码 SQLite engine 时不注入，使 postgres-compat job 只运行真正走方言敏感连接的用例。
     """
     for item in items:
-        tier = _tier_from_path(item)
+        tier = _tier_from_path(item.path)
         if tier is not None:
             item.add_marker(getattr(pytest.mark, tier))
 
@@ -872,16 +966,10 @@ async def async_session():
             await engine.dispose()
         return
 
-    # SQLite in-memory — engine is throwaway, ORM-driven schema.
     async with make_test_engine(dialect_aware=False) as engine:
         factory = async_sessionmaker(engine, expire_on_commit=False)
         async with factory() as session:
             yield session
-
-
-# ---------------------------------------------------------------------------
-# GenerationQueue family (used by 2+ test files)
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -890,15 +978,12 @@ async def generation_queue(db_factory: async_sessionmaker[AsyncSession]):
 
     Automatically resets the module singleton on teardown.
     """
+    import lib.generation.generation_queue as generation_queue_module
+
     queue = generation_queue_module.GenerationQueue(session_factory=db_factory)
     generation_queue_module._QUEUE_INSTANCE = queue
     yield queue
     generation_queue_module._QUEUE_INSTANCE = None
-
-
-# ---------------------------------------------------------------------------
-# Polling / retry clock (used by 2+ test files)
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -911,11 +996,6 @@ def poll_clock():
 
     with bounded_poll_clock():
         yield
-
-
-# ---------------------------------------------------------------------------
-# Edit timeline projects (final cut and Jianying draft tests)
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture

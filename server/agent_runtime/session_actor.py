@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Any, Literal, assert_never
@@ -31,17 +31,15 @@ async def _single_message(message: dict[str, Any]) -> AsyncIterator[dict[str, An
 
 @dataclass
 class SessionCommand:
-    type: Literal["query", "interrupt", "cancel", "disconnect"]
-    # query 送入 CLI 的用户消息帧（带服务端分配的 uuid）
+    type: Literal["query", "interrupt", "cancel", "set_model", "get_context_usage", "disconnect"]
     message: dict[str, Any] | None = None
-    # cancel 要从 CLI 队列撤回的消息 uuid（送入时携带的那个）
     message_uuid: str | None = None
-    # cancel 的结果：True 表示已从 CLI 队列撤回，False 表示 CLI 已取走或从未收到这条消息
+    model: str | None = None
     cancelled: bool | None = None
+    context_usage: dict[str, Any] | None = None
+    max_wait_seconds: float | None = None
     session_id: str = "default"
-    # disconnect 之前先中断当前轮：会话仍在 running 时由会话层置位
     interrupt_first: bool = False
-    # 命令处理完毕：query 已写入 CLI 输入流（不代表 CLI 已开始处理它），或 interrupt / cancel / disconnect 已执行
     done: asyncio.Event = field(default_factory=asyncio.Event)
     error: BaseException | None = None
 
@@ -96,8 +94,6 @@ class _MessagePump:
             try:
                 frame = await anext(frames)
             except StopAsyncIteration:
-                # 退出 actor 让会话层收到退出通知、按终态收尾；留着等命令的话，
-                # 后续 query 会送进已经没有 CLI 的 client。
                 raise MessageStreamClosed("SDK message stream closed") from None
             item = sdk_frames.parse_frame(frame)
             if item is not None:
@@ -116,12 +112,13 @@ class SessionActor:
         client_factory: ClientFactory,
         on_message: OnMessage,
         on_command_lifecycle: OnCommandLifecycle | None = None,
+        *,
+        disconnect_interrupt_timeout: float = 3.0,
     ):
         self._client_factory = client_factory
         self._on_message = on_message
-        # CLI 报告的用户消息去向（排队、被并入轮次、撤回等），与 on_message 按帧序在 actor task 内交付；
-        # 未提供时丢弃。
         self._on_command_lifecycle = on_command_lifecycle
+        self._disconnect_interrupt_timeout = disconnect_interrupt_timeout
         self._cmd_queue: asyncio.Queue[SessionCommand] = asyncio.Queue()
         self._task: asyncio.Task | None = None
         self._started: asyncio.Event = asyncio.Event()
@@ -153,7 +150,6 @@ class SessionActor:
             self._fatal = exc
             raise
         finally:
-            # 正常 / 异常退出都 drain 残留命令，避免调用方挂死
             self._drain_pending_commands(self._closed_error())
 
     def _closed_error(self) -> BaseException:
@@ -197,14 +193,13 @@ class SessionActor:
                     continue
                 cmd, cmd_task = cmd_task.result(), None
                 if await self._dispatch(client, cmd):
-                    return  # 触发 __aexit__，同 task disconnect
+                    return
         finally:
             pump.cancel()
             if cmd_task is not None:
                 if not cmd_task.done():
                     cmd_task.cancel()
                 elif not cmd_task.cancelled() and cmd_task.exception() is None:
-                    # 与消息流异常同轮取出、尚未处理的命令：不释放会让调用方挂死
                     cmd_task.result().complete(self._closed_error())
 
     async def _dispatch(self, client: Any, cmd: SessionCommand) -> bool:
@@ -217,7 +212,9 @@ class SessionActor:
         try:
             if cmd.type == "disconnect":
                 if cmd.interrupt_first:
-                    await client.interrupt()
+                    with contextlib.suppress(TimeoutError):
+                        async with asyncio.timeout(self._disconnect_interrupt_timeout):
+                            await client.interrupt()
             elif cmd.type == "interrupt":
                 await client.interrupt()
             elif cmd.type == "query":
@@ -225,6 +222,10 @@ class SessionActor:
                 await client.query(_single_message(cmd.message), session_id=cmd.session_id)
             elif cmd.type == "cancel":
                 await self._cancel_message(client, cmd)
+            elif cmd.type == "set_model":
+                await self._set_model(client, cmd)
+            elif cmd.type == "get_context_usage":
+                await self._get_context_usage(client, cmd)
             else:
                 assert_never(cmd.type)
         except BaseException as exc:
@@ -234,6 +235,33 @@ class SessionActor:
         if not cmd.done.is_set():
             cmd.complete()
         return cmd.type == "disconnect"
+
+    @staticmethod
+    async def _set_model(client: Any, cmd: SessionCommand) -> None:
+        """热切主对话模型失败只回报给调用方：消息流仍在，旧状态保持不变。"""
+        try:
+            await client.set_model(cmd.model)
+        except Exception as exc:
+            cmd.complete(exc)
+
+    @staticmethod
+    async def _get_context_usage(client: Any, cmd: SessionCommand) -> None:
+        """查询 SDK 上下文窗口用量失败或超时只回报给调用方：不影响消息流与会话存活。"""
+        if cmd.done.is_set():
+            return
+        getter: Any = getattr(client, "get_context_usage", None)
+        if getter is None:
+            cmd.context_usage = None
+            return
+        try:
+            if cmd.max_wait_seconds is not None:
+                async with asyncio.timeout(cmd.max_wait_seconds):
+                    raw = await getter()
+            else:
+                raw = await getter()
+            cmd.context_usage = dict(raw) if isinstance(raw, Mapping) else None
+        except Exception as exc:
+            cmd.complete(exc)
 
     @staticmethod
     async def _cancel_message(client: Any, cmd: SessionCommand) -> None:
@@ -259,8 +287,6 @@ class SessionActor:
             if not cmd.done.is_set():
                 cmd.complete(exc)
 
-    # --- Public accessors (avoid leaking _task to callers) -----------------
-
     @property
     def task(self) -> asyncio.Task | None:
         """Underlying actor task; None before start()."""
@@ -272,11 +298,14 @@ class SessionActor:
             self._task.add_done_callback(callback)
 
     async def wait(self) -> None:
-        """Await actor task completion, swallowing any raised exception."""
-        if self._task is None:
+        """Wait for the actor without cancelling it when the waiter is cancelled."""
+        task = self._task
+        if task is None:
             return
-        with contextlib.suppress(BaseException):
-            _ = await self._task  # result intentionally discarded; await 的等待副作用才是意图
+        if not task.done():
+            await asyncio.wait({task})
+        if not task.cancelled():
+            _ = task.exception()
 
     async def cancel_and_wait(self) -> None:
         """Cancel the actor task and wait for it to finish."""
@@ -284,4 +313,4 @@ class SessionActor:
             return
         self._task.cancel()
         with contextlib.suppress(BaseException):
-            _ = await self._task  # result intentionally discarded
+            _ = await self._task

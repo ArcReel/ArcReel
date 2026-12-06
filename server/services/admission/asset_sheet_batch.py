@@ -1,4 +1,4 @@
-"""资产图批量生成：Web 集层 / 画廊入口与 Agent 的 ``list_pending_assets`` / ``generate_assets`` 共用的服务命令。
+"""资产图批量生成：Web 集层 / 画廊入口与 Agent 的 ``get_asset_sheet_status`` / ``generate_assets`` 共用的服务命令。
 
 一次请求按范围选出目标：
 
@@ -18,12 +18,15 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, active_artifact_currency_resolver
-from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
+from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestError, ArtifactStatus
+from lib.backends.image_errors import ImageCapabilityError
 from lib.generation.generation_batch import GenerationBatchReadModel, build_generation_batch_admission
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_queue_client import EnqueuedTask, TaskSpec, submit_generation_batch
@@ -50,10 +53,14 @@ from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, reso
 from lib.project.episode_asset_references import ReferencedAsset, episode_referenced_assets
 from lib.project.project_manager import ProjectManager, find_episode
 from lib.prompts.prompt_builders import build_character_derivative_prompt
+from lib.references.reference_catalog import derivative_reference
+from lib.script.script_references import payload_reference_names
+from server.services.admission.image_references import check_asset_image_limit, limit_problem, reference_image_limit
+
+logger = logging.getLogger(__name__)
 
 ASSET_BATCH_OPERATION = "generate_assets"
 
-#: 缺描述的两种拒绝码：本体与衍生各一，与单张生成入口拒绝时同码。
 ASSET_DESCRIPTION_REQUIRED = "asset_description_required"
 DERIVATIVE_DESCRIPTION_REQUIRED = "derivative_description_required"
 DERIVATIVE_OWNER_SHEET_MISSING = "derivative_owner_sheet_missing"
@@ -89,7 +96,6 @@ class AssetSheetScope:
 
     asset_type: str | None = None
     episode_id: int | None = None
-    #: 点名的资产名（衍生写作 ``本体/衍生``）；必须配合 ``asset_type``。
     names: tuple[str, ...] | None = None
 
 
@@ -98,13 +104,9 @@ class AssetSheetUnit:
     """一张可生成的资产图：本体资产图或一套衍生的资产图。"""
 
     asset_type: str
-    #: 落盘真名；衍生为 ``本体/衍生``。
     name: str
-    #: 衍生所属本体的落盘真名；本体为 ``None``。
     owner: str | None
-    #: 去掉两端空白后的描述；衍生是外观变化描述。未填写为 ``None``。
     description: str | None
-    #: 是否声明了原图：声明了原图的资产图按图生图生成。
     has_originals: bool
     candidate: GenerationCandidate
 
@@ -232,12 +234,9 @@ class AssetSheetBatchPlan:
     """一次资产图批量生成的规划结果：要提交的目标、逐项拒绝与复用、批内依赖。"""
 
     selection: GenerationSelectionMode
-    #: 要提交的目标，本体在前、衍生在后。
     targets: tuple[GenerationTargetState, ...]
     units: Mapping[str, AssetSheetUnit]
-    #: 衍生单元 → 同批内的本体单元。
     dependencies: Mapping[str, str]
-    #: 目标里已有活动任务的单元：提交时并入原任务，不再计费。
     generating: frozenset[str]
     preflight: GenerationBatchResult
     states: Mapping[str, GenerationTargetState] = field(default_factory=dict)
@@ -300,6 +299,8 @@ def plan_asset_sheet_batch(
     scope: AssetSheetScope,
     *,
     referenced: frozenset[ReferencedAsset] | None = None,
+    project_path: Path | None = None,
+    image_limit: tuple[int | None, str] = (None, ""),
 ) -> AssetSheetBatchPlan:
     """按范围选出这一批的目标并逐项判准入；集范围由调用方传入本集引用的资产。"""
 
@@ -356,6 +357,20 @@ def plan_asset_sheet_batch(
                 artifact_status=state.status,
             )
             continue
+        if project_path is not None and unit.image_to_image:
+            try:
+                check_asset_image_limit(
+                    project, project_path, unit.asset_type, unit.name, owner=unit.owner, limit=image_limit
+                )
+            except ImageCapabilityError as exc:
+                builder.block(
+                    unit.unit_id,
+                    problem=limit_problem(exc),
+                    artifact_key=state.artifact_key,
+                    artifact_path=state.artifact_path,
+                    artifact_status=state.status,
+                )
+                continue
         owner_unit_id = unit.owner_unit_id
         if owner_unit_id is not None and owner_unit_id not in accepted_ids:
             owner_status = _owner_status(project, resolver, unit)
@@ -470,7 +485,17 @@ async def load_asset_sheet_batch_plan(
         return project, resolver, referenced
 
     project, resolver, referenced = await asyncio.to_thread(_read)
-    draft = await asyncio.to_thread(plan_asset_sheet_batch, project, resolver, scope, referenced=referenced)
+    project_path = await asyncio.to_thread(projects.get_project_path, project_name)
+    limit = await reference_image_limit(project_name, project, project_path)
+    draft = await asyncio.to_thread(
+        plan_asset_sheet_batch,
+        project,
+        resolver,
+        scope,
+        referenced=referenced,
+        project_path=project_path,
+        image_limit=limit,
+    )
     active = await active_asset_unit_ids(
         queue,
         project_name=project_name,
@@ -480,7 +505,12 @@ async def load_asset_sheet_batch_plan(
     return project, replace(draft, generating=active)
 
 
-def asset_sheet_statuses(project: Mapping[str, Any], resolver: ArtifactCurrencyResolver | None) -> list[dict[str, Any]]:
+def asset_sheet_statuses(
+    project: Mapping[str, Any],
+    resolver: ArtifactCurrencyResolver | None,
+    *,
+    units: Sequence[AssetSheetUnit] | None = None,
+) -> list[dict[str, Any]]:
     """项目里每张资产图（含衍生）的产物清单状态与是否缺描述，供卡片状态与画廊筛选。
 
     状态只取产物清单的判定：登记了文件却读不到的判 missing（待生成），``blocked`` 是清单本身
@@ -488,7 +518,7 @@ def asset_sheet_statuses(project: Mapping[str, Any], resolver: ArtifactCurrencyR
     """
 
     rows: list[dict[str, Any]] = []
-    for unit in project_asset_sheet_units(project):
+    for unit in project_asset_sheet_units(project) if units is None else units:
         status, _blocker = (
             (ArtifactStatus.BLOCKED, None)
             if resolver is None
@@ -511,6 +541,52 @@ def asset_sheet_statuses(project: Mapping[str, Any], resolver: ArtifactCurrencyR
             }
         )
     return rows
+
+
+def collect_asset_sheet_statuses(
+    projects: ProjectManager,
+    project_name: str,
+    *,
+    asset_type: str | None = None,
+    episode_id: int | None = None,
+    include_derivative_references: bool = False,
+) -> tuple[list[AssetSheetUnit], list[dict[str, Any]]]:
+    """统一读取项目（或指定集/类型）资产图状态与可选衍生引用标记，供 Web 路由与 Agent 工具共用。
+
+    产物清单不可读时（:class:`ArtifactManifestError`）不抛错，按契约将各资产报告为 ``blocked``；
+    ``include_derivative_references=True`` 时保留三态 ``referenced``（已引用 / 确认未引用 / 剧本未读全为 ``None``）。
+    """
+
+    project = projects.load_project(project_name)
+    units = project_asset_sheet_units(project, asset_type)
+    if episode_id is not None:
+        referenced = episode_referenced_assets(project, load_episode_script(projects, project_name, episode_id))
+        wanted = _referenced_unit_ids(referenced)
+        units = [unit for unit in units if unit.unit_id in wanted]
+
+    try:
+        resolver = active_artifact_currency_resolver(projects.get_project_path(project_name), project)
+    except ArtifactManifestError:
+        logger.exception("asset sheet status: artifact manifest unreadable for project %s", project_name)
+        resolver = None
+
+    rows = asset_sheet_statuses(project, resolver, units=units)
+    if include_derivative_references:
+        ref_names: set[str] = set()
+        complete = True
+        for entry in project.get("episodes", []):
+            if filename := entry.get("script_file"):
+                try:
+                    ref_names.update(payload_reference_names(projects.load_script_readonly(project_name, filename)))
+                except (OSError, ValueError):
+                    complete = False
+        for row in rows:
+            if derivative := row["derivative"]:
+                ref = derivative_reference(
+                    asset_name_comparison_key(row["name"]), asset_name_comparison_key(derivative)
+                )
+                row["referenced"] = True if ref in ref_names else False if complete else None
+    return units, rows
 
 
 async def submit_asset_sheet_batch(
@@ -553,6 +629,7 @@ __all__ = [
     "asset_name_of",
     "asset_sheet_statuses",
     "asset_unit_id",
+    "collect_asset_sheet_statuses",
     "load_asset_sheet_batch_plan",
     "load_episode_script",
     "plan_asset_sheet_batch",

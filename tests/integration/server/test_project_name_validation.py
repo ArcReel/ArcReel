@@ -35,7 +35,8 @@ _PROJECT_ROUTES = _project_routes()
 
 
 @pytest.fixture
-def app_client(tmp_path, monkeypatch):
+def app_client(tmp_path, monkeypatch, bound_db_factory):
+    del bound_db_factory
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path))
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     try:

@@ -1,8 +1,19 @@
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from lib.agent.session_config import (
+    InvalidAgentReasoningEffortError,
+    MissingAgentCredentialError,
+    UnsupportedAgentReasoningEffortError,
+)
 from server.agent_runtime.service import SessionSupersededError
-from server.agent_runtime.session_manager import SessionCapacityError, UnrecordedMessageError
+from server.agent_runtime.session_manager import (
+    SessionBusyError,
+    SessionCapacityError,
+    SessionConfigSwitchError,
+    UnrecordedMessageError,
+)
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.i18n import get_translator
@@ -10,18 +21,40 @@ from server.routers import assistant
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_session_meta, make_translator
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 PROJECT = "demo"
 PREFIX = f"/api/v1/projects/{PROJECT}/assistant"
 
 
 class _FakeService:
     def __init__(self):
+        self.config_fields = None
         self.sessions = {
             "session-1": make_session_meta(id="session-1", project_name=PROJECT),
             "bad": make_session_meta(id="bad", project_name=PROJECT),
         }
 
-    async def send_or_create(self, project_name, content, session_id=None, images=None, locale=None, client_key=None):
+    async def send_or_create(
+        self,
+        project_name,
+        content,
+        session_id=None,
+        images=None,
+        locale=None,
+        client_key=None,
+        credential_id_provided=False,
+        model_provided=False,
+        reasoning_effort_provided=False,
+        credential_id=None,
+        model=None,
+        reasoning_effort=None,
+    ):
+        self.config_fields = (
+            (credential_id_provided, credential_id),
+            (model_provided, model),
+            (reasoning_effort_provided, reasoning_effort),
+        )
         if project_name == "missing":
             raise FileNotFoundError(project_name)
         if project_name == "at-capacity":
@@ -30,10 +63,55 @@ class _FakeService:
             raise SessionSupersededError(session_id)
         if session_id == "unrecorded":
             raise UnrecordedMessageError(session_id)
+        if session_id == "missing-cred":
+            raise MissingAgentCredentialError(99)
         if not content.strip() and not images:
             raise ValueError("空消息")
         returned_id = session_id or "sdk-new-session"
         return {"status": "accepted", "session_id": returned_id}
+
+    async def update_session_config(
+        self,
+        project_name,
+        session_id,
+        *,
+        credential_id_provided=False,
+        credential_id=None,
+        model_provided=False,
+        model=None,
+        reasoning_effort_provided=False,
+        reasoning_effort=None,
+        locale=None,
+    ):
+        self.config_fields = (
+            (credential_id_provided, credential_id),
+            (model_provided, model),
+            (reasoning_effort_provided, reasoning_effort),
+        )
+        if project_name != PROJECT or session_id not in self.sessions:
+            raise FileNotFoundError(session_id)
+        if session_id == "busy":
+            raise SessionBusyError(session_id)
+        if credential_id == 999:
+            raise MissingAgentCredentialError(999)
+        if reasoning_effort == "ultra":
+            raise InvalidAgentReasoningEffortError("ultra")
+        if reasoning_effort == "max":
+            raise UnsupportedAgentReasoningEffortError(effort="max", model="known-model", allowed=("low", "medium"))
+        if model == "boom":
+            raise SessionConfigSwitchError("switch failed: api_key=secret-value")
+        return {
+            "session": make_session_meta(
+                id=session_id,
+                project_name=PROJECT,
+                credential_id=credential_id or 1,
+                model=model or "claude-sonnet-4-6",
+                reasoning_effort=reasoning_effort,
+            ),
+            "switch_mode": "hot",
+            "reasoning_effort_reset": False,
+            "previous_reasoning_effort": None,
+        }
 
     async def list_sessions(self, **kwargs):
         return [make_session_meta(id="session-1", project_name=kwargs.get("project_name") or "demo")]
@@ -85,12 +163,10 @@ def _client(monkeypatch):
 class TestAssistantRouter:
     def test_full_endpoints_and_errors(self, monkeypatch):
         with _client(monkeypatch) as client:
-            # POST /sessions/send — new session (no session_id)
             send_new = client.post(f"{PREFIX}/sessions/send", json={"content": "hello"})
             assert send_new.status_code == 200
             assert send_new.json()["session_id"] == "sdk-new-session"
 
-            # POST /sessions/send — existing session
             send_existing = client.post(
                 f"{PREFIX}/sessions/send",
                 json={"content": "hello", "session_id": "session-1"},
@@ -98,32 +174,27 @@ class TestAssistantRouter:
             assert send_existing.status_code == 200
             assert send_existing.json()["session_id"] == "session-1"
 
-            # POST /sessions/send — missing project → 404
             send_missing_project = client.post(
                 "/api/v1/projects/missing/assistant/sessions/send",
                 json={"content": "hello"},
             )
             assert send_missing_project.status_code == 404
 
-            # POST /sessions/send — empty content → 400
             send_empty = client.post(f"{PREFIX}/sessions/send", json={"content": "   "})
             assert send_empty.status_code == 400
 
-            # POST /sessions/send — 并发槽位占满 → 503
             send_at_capacity = client.post(
                 "/api/v1/projects/at-capacity/assistant/sessions/send",
                 json={"content": "hello"},
             )
             assert send_at_capacity.status_code == 503
 
-            # POST /sessions/send — 会话已被改写取代 → 409
             send_superseded = client.post(
                 f"{PREFIX}/sessions/send",
                 json={"content": "hello", "session_id": "superseded"},
             )
             assert send_superseded.status_code == 409
 
-            # POST /sessions/send — 同键重试命中已接纳却没写入日志的消息 → 409，不再送入
             send_unrecorded = client.post(
                 f"{PREFIX}/sessions/send",
                 json={"content": "hello", "session_id": "unrecorded", "client_key": "ck-1"},
@@ -219,7 +290,6 @@ class TestAssistantRouter:
     def test_ownership_validation_wrong_project(self, monkeypatch):
         """Accessing a session through the wrong project should return 404."""
         with _client(monkeypatch) as client:
-            # session-1 belongs to project "demo", accessing via "other" should 404
             get_wrong = client.get("/api/v1/projects/other/assistant/sessions/session-1")
             assert get_wrong.status_code == 404
 
@@ -234,3 +304,66 @@ class TestAssistantRouter:
                 json={"answers": {"Q": "A"}},
             )
             assert answer_wrong.status_code == 404
+
+            patch_wrong = client.patch(
+                "/api/v1/projects/other/assistant/sessions/session-1/config",
+                json={"model": "m1"},
+            )
+            assert patch_wrong.status_code == 404
+
+    def test_config_fields_preserve_omission_null_and_values(self, monkeypatch):
+        with _client(monkeypatch) as client:
+            fake = _FakeService()
+            monkeypatch.setattr(assistant, "get_assistant_service", lambda: fake)
+            cases: list[dict] = [
+                {},
+                dict.fromkeys(("credential_id", "model", "reasoning_effort")),
+                {"credential_id": 2, "model": "m", "reasoning_effort": "high"},
+            ]
+            for fields in cases:
+                expected = tuple(
+                    (key in fields, fields.get(key)) for key in ("credential_id", "model", "reasoning_effort")
+                )
+                assert client.post(f"{PREFIX}/sessions/send", json={"content": "hi", **fields}).status_code == 200
+                assert fake.config_fields == expected
+                fake.config_fields = None
+                assert client.patch(f"{PREFIX}/sessions/session-1/config", json=fields).status_code == 200
+                assert fake.config_fields == expected
+
+    def test_patch_session_config_and_error_mapping(self, monkeypatch):
+        with _client(monkeypatch) as client:
+            ok = client.patch(
+                f"{PREFIX}/sessions/session-1/config",
+                json={"credential_id": 2, "model": "claude-opus-4-6", "reasoning_effort": "high"},
+            )
+            assert ok.status_code == 200
+            body = ok.json()
+            assert body["switch_mode"] == "hot"
+            assert body["session"]["model"] == "claude-opus-4-6"
+            assert body["session"]["reasoning_effort"] == "high"
+
+            busy_fake = _FakeService()
+            busy_fake.sessions["busy"] = make_session_meta(id="busy", project_name=PROJECT)
+            monkeypatch.setattr(assistant, "get_assistant_service", lambda: busy_fake)
+
+            assert client.patch(f"{PREFIX}/sessions/busy/config", json={"model": "m1"}).status_code == 409
+            assert client.patch(f"{PREFIX}/sessions/session-1/config", json={"credential_id": 999}).status_code == 404
+            assert (
+                client.patch(f"{PREFIX}/sessions/session-1/config", json={"reasoning_effort": "ultra"}).status_code
+                == 422
+            )
+            assert (
+                client.patch(f"{PREFIX}/sessions/session-1/config", json={"reasoning_effort": "max"}).status_code == 422
+            )
+            failed = client.patch(f"{PREFIX}/sessions/session-1/config", json={"model": "boom"})
+            assert failed.status_code == 502
+            detail = failed.json()["detail"]
+            assert detail["code"] == "agent_session_config_switch_failed"
+            assert detail["message"]
+            assert "switch failed" not in detail["message"]
+            assert "switch failed" in detail["raw_detail"]
+            assert "secret-value" not in detail["raw_detail"]
+            assert (
+                client.post(f"{PREFIX}/sessions/send", json={"content": "hi", "session_id": "missing-cred"}).status_code
+                == 409
+            )

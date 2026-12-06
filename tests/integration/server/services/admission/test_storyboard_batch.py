@@ -14,6 +14,7 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.generation.batch_admission import BatchAdmissionDecision
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.video_request_facts import VideoRequestCostFacts
+from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager
 from server.services.admission.cost_estimation import load_video_price_source, quote_video_request_from_price
 from server.services.admission.storyboard_batch import (
@@ -29,6 +30,7 @@ from server.services.admission.storyboard_batch import (
     submit_storyboard_video_batch,
 )
 from tests.factories import make_video_request_facts
+from tests.fakes import bind_session_factory
 
 PROJECT = "demo"
 
@@ -42,7 +44,17 @@ def board_projects(tmp_path: Path) -> ProjectManager:
 
 
 @pytest.fixture
-async def board_queue(session_factory, board_projects: ProjectManager) -> GenerationQueue:
+async def zero_reference_model(board_projects, session_factory, configure_storyboard_image_model):
+    model_key, model_id = await configure_storyboard_image_model(session_factory, limit=0)
+    board_projects.update_project(PROJECT, lambda project: project.update(image_provider_i2i=model_key))
+    return model_id
+
+
+@pytest.fixture
+async def board_queue(
+    session_factory, board_projects: ProjectManager, monkeypatch: pytest.MonkeyPatch
+) -> GenerationQueue:
+    bind_session_factory(monkeypatch, session_factory)
     generation_queue = GenerationQueue(session_factory=session_factory, project_manager=board_projects)
     await generation_queue.acquire_or_renew_worker_lease(name="default", owner_id="worker-a", ttl_seconds=60)
     return generation_queue
@@ -156,8 +168,30 @@ async def test_image_batch_targets_segments_without_a_usable_storyboard(
         BatchSkip("E1S04", BatchSkipReason.MISSING_PROMPT),
         BatchSkip("E1S05", BatchSkipReason.REFERENCE_UNAVAILABLE),
     )
-    # E1S03 接在上一张分镜图之后，走图生图；章节切分点另起一链，没有参考图时走文生图。
     assert dict(plan.lanes) == {"E1S03": "i2i", "E1S06": "t2i"}
+
+
+async def test_image_batch_counts_planned_previous_storyboard_and_submits_other_shots(
+    board_projects, board_queue, zero_reference_model
+):
+    _write_episode(board_projects, [_segment("E1S01"), _segment("E1S02"), _segment("E1S03", segment_break=True)])
+    _, plan = await load_storyboard_image_batch_plan(
+        board_projects, board_queue, project_name=PROJECT, episode_id=1, user_id=DEFAULT_USER_ID
+    )
+    assert plan.new_task_ids == ["E1S01", "E1S03"]
+    problem = next(item.problem for item in plan.preflight.items if item.unit_id == "E1S02")
+    assert problem.code == "image_reference_images_exceeded"
+    assert problem.params == {
+        "model": zero_reference_model,
+        "limit": 0,
+        "count": 1,
+        "names": "E1S01",
+        "previous_storyboard": "E1S01",
+    }
+    _, enqueued, _ = await submit_storyboard_image_batch(
+        plan, project_name=PROJECT, queue=board_queue, source="webui", user_id=DEFAULT_USER_ID
+    )
+    assert [task.resource_id for task in enqueued] == ["E1S01", "E1S03"]
 
 
 async def test_image_batch_reports_a_segment_already_generating_and_submits_the_rest(
@@ -189,6 +223,93 @@ async def test_image_batch_reports_a_segment_already_generating_and_submits_the_
     assert {task.resource_id for task in enqueued} == {"E1S01", "E1S02", "E1S03"}
     assert next(task for task in enqueued if task.resource_id == "E1S01").deduped
     assert [member.unit_id for member in batch.members] == ["E1S01", "E1S02", "E1S03"]
+
+
+async def test_image_batch_counts_active_previous_even_when_it_cannot_join_the_batch(
+    board_projects, board_queue, zero_reference_model
+):
+    _write_episode(board_projects, [_segment("E1S01", image_prompt=None), _segment("E1S02")])
+    await board_queue.enqueue_task(
+        project_name=PROJECT,
+        task_type="storyboard",
+        media_type="image",
+        resource_id="E1S01",
+        payload={"prompt": "村口黄昏"},
+        script_file="episode_1.json",
+        source="webui",
+        user_id=DEFAULT_USER_ID,
+    )
+
+    _, plan = await load_storyboard_image_batch_plan(
+        board_projects, board_queue, project_name=PROJECT, episode_id=1, user_id=DEFAULT_USER_ID
+    )
+
+    assert plan.task_specs(source="webui") == []
+    problem = next(item.problem for item in plan.preflight.items if item.unit_id == "E1S02")
+    assert problem is not None
+    assert problem.code == "image_reference_images_exceeded"
+    assert problem.params == {
+        "model": zero_reference_model,
+        "limit": 0,
+        "count": 1,
+        "names": "E1S01",
+        "previous_storyboard": "E1S01",
+    }
+
+
+@pytest.mark.parametrize("finish_before_query", [True, False], ids=["before-probe", "after-probe"])
+async def test_image_batch_counts_previous_that_finishes_during_queue_probe(
+    board_projects, board_queue, monkeypatch, finish_before_query, zero_reference_model
+):
+    target = _segment("E1S02")
+    _write_episode(board_projects, [_segment("E1S01"), target])
+    previous = await board_queue.enqueue_task(
+        project_name=PROJECT,
+        task_type="storyboard",
+        media_type="image",
+        resource_id="E1S01",
+        payload={"prompt": "村口黄昏"},
+        script_file="episode_1.json",
+        source="webui",
+        user_id=DEFAULT_USER_ID,
+    )
+    assert await board_queue.claim_next_task("image")
+    original_probe = board_queue.get_active_tasks_for_resources
+
+    def commit_previous():
+        first = _with_storyboard(board_projects, "E1S01")
+        _write_episode(board_projects, [first, target])
+        _claim_storyboards(board_projects, "E1S01")
+
+    async def finish_previous():
+        await run_sync_transaction(commit_previous)
+        assert await board_queue.mark_task_succeeded(previous["task_id"], {"file_path": "storyboards/scene_E1S01.png"})
+
+    async def probe(**kwargs):
+        if finish_before_query:
+            await finish_previous()
+        active = await original_probe(**kwargs)
+        if not finish_before_query:
+            await finish_previous()
+        return active
+
+    monkeypatch.setattr(board_queue, "get_active_tasks_for_resources", probe)
+    _, plan = await load_storyboard_image_batch_plan(
+        board_projects, board_queue, project_name=PROJECT, episode_id=1, user_id=DEFAULT_USER_ID
+    )
+
+    assert plan.task_specs(source="webui") == []
+    assert [item.unit_id for item in plan.preflight.skipped] == ["E1S01"]
+    problem = next(item.problem for item in plan.preflight.items if item.unit_id == "E1S02")
+    assert problem is not None
+    assert problem.code == "image_reference_images_exceeded"
+    assert problem.params == {
+        "model": zero_reference_model,
+        "limit": 0,
+        "count": 1,
+        "names": "E1S01",
+        "previous_storyboard": "E1S01",
+    }
 
 
 async def test_image_batch_rejects_an_unknown_episode_and_a_reference_project(
@@ -294,7 +415,6 @@ async def test_video_batch_is_refused_whole_when_one_target_fails_admission(
     gap = _with_storyboard(board_projects, "E1S02")
     _write_episode(board_projects, [healthy, gap])
     _claim_storyboards(board_projects, "E1S01", "E1S02")
-    # 分镜图生成之后才补的引用：Alice 还没有资产图，这一条的视频不能提交。
     with board_projects.locked_script(PROJECT, "episode_1.json") as script:
         script["segments"][1]["characters_in_segment"] = ["Alice"]
 
@@ -442,3 +562,41 @@ async def test_video_batch_cost_counts_targets_whose_converted_meter_has_no_esti
     assert priced.unpriced_count == 0
     assert priced.total.get("CNY", 0) > 0
     assert (estimated.total, estimated.unpriced_count) == ({}, 2)
+
+
+async def test_video_batch_blocks_pending_authoring_even_when_video_prompt_is_non_empty(
+    board_projects: ProjectManager, board_queue: GenerationQueue
+) -> None:
+    """分镜图生视频批量规划中，pending_authoring=True 的分镜即使 video_prompt 非空也硬阻断整批。"""
+
+    healthy = _with_storyboard(board_projects, "E1S01")
+    pending = _with_storyboard(board_projects, "E1S02")
+    pending["video_prompt"] = "碰巧非空的视频提示词"
+    pending["pending_authoring"] = True
+    _write_episode(board_projects, [healthy, pending])
+    _claim_storyboards(board_projects, "E1S01", "E1S02")
+
+    plan = await load_storyboard_video_batch_plan(
+        board_projects,
+        board_queue,
+        project_name=PROJECT,
+        episode_id=1,
+        user_id=DEFAULT_USER_ID,
+        video_request_facts=make_video_request_facts(),
+    )
+
+    assert plan.admission.decision is BatchAdmissionDecision.BLOCKED
+    refused = {unit.unit_id: [problem.code for problem in unit.problems] for unit in plan.admission.tickets}
+    assert refused["E1S02"] == ["script_prompt_pending"]
+    with pytest.raises(ValueError, match="整批准入未通过"):
+        await submit_storyboard_video_batch(
+            plan, project_name=PROJECT, queue=board_queue, source="webui", user_id=DEFAULT_USER_ID
+        )
+    tasks = await board_queue.get_active_tasks_for_resources(
+        project_name=PROJECT,
+        task_type="video",
+        resource_ids=["E1S01", "E1S02"],
+        script_file="episode_1.json",
+        user_id=DEFAULT_USER_ID,
+    )
+    assert tasks == []

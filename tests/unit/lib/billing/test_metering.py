@@ -22,7 +22,6 @@ _PER_SECOND = _table(_flat("output_seconds", 0.5))
 def test_meter_kinds_are_declared_in_the_vocabulary() -> None:
     kinds = {name: spec.kind for name, spec in METERS.items()}
     assert {kinds[name] for name in ("uncached_input_tokens", "output_tokens", "cache_read_tokens")} == {"token"}
-    # 视频 token 由秒数换算而来，但按 Seedance 的计价轴算作计数类；字符数同属计数类
     assert {
         kinds[name]
         for name in (
@@ -41,13 +40,6 @@ def test_count_meter_missing_from_table_is_not_charged() -> None:
     usage = Usage(quantities={"output_seconds": 8, "requests": 1, "input_images": 3, "input_video_seconds": 0})
 
     assert price_usage(_PER_SECOND, usage, multiplier=1.0) == Priced(4.0, "USD")
-
-
-def test_token_meter_missing_from_table_is_unpriced() -> None:
-    table = _table(_flat("uncached_input_tokens", 1.0), _flat("output_tokens", 2.0))
-    usage = Usage(quantities={"uncached_input_tokens": 1000, "output_tokens": 1000, "cache_read_tokens": 500})
-
-    assert price_usage(table, usage, multiplier=1.0) == Unpriced(UnpricedReason.MISSING_RATE)
 
 
 def test_zero_token_usage_missing_from_table_is_not_unpriced() -> None:

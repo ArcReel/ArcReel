@@ -10,15 +10,11 @@ import { totalBreakdown } from "@/utils/cost-format";
 
 interface EpisodeCardProps {
   ep: EpisodeMeta;
-  /** 在播出顺序（episodes[] 排列）中的位置，从 1 起；徽标显示它而不是集 ID。 */
   position: number;
   active: boolean;
   onClick: () => void;
-  /** ad 项目隐藏集语义：徽标不显示播出位置，改用场记板图标。 */
   showEpisodeBadge?: boolean;
-  /** ep.title 为空时的兜底显示文本（ad 项目用项目标题）。 */
   fallbackTitle?: string;
-  /** 项目生成模式：决定条目数报「分镜数」还是「视频单元数」。必填，漏接线时类型报错而不是静默显示错名词。 */
   route: GenerationRoute;
 }
 
@@ -38,9 +34,6 @@ const STATUS_LABEL_KEY: Record<string, string> = {
   missing: "dashboard:episode_status_idea",
 };
 
-/**
- * 侧栏的集卡片：左边是播出位置，中间是集名、状态与进度，右边是实际费用。当前打开的集带底色。
- */
 export function EpisodeCard({
   ep,
   position,
@@ -54,8 +47,6 @@ export function EpisodeCard({
   const status = ep.status ?? "draft";
   const statusLabel = t(STATUS_LABEL_KEY[status] ?? STATUS_LABEL_KEY.draft);
 
-  // 进度按视频产物的可用数算——可用 = current ∪ stale，与工作台同一份计数。
-  // 视频总数为 0（尚未成脚本）时退回剧本条目数，只用于显示"这集有几件内容"。
   const videoTotal = ep.videos?.total ?? 0;
   const itemCount = ep.item_count ?? 0;
   const totalShots = videoTotal || itemCount;
@@ -63,9 +54,7 @@ export function EpisodeCard({
   const progress = videoTotal > 0 ? Math.round((availableVideos / videoTotal) * 100) : 0;
   const showProgress = videoTotal > 0 && (active || progress > 0);
 
-  // stale 是可用产物，不进缺口计数：单独报一个数说明有几件可以考虑重生。
-  // 汇总该集全部产物类型，与大厅卡片上那一行同口径。
-  const staleCount = (ep.storyboards?.stale ?? 0) + (ep.videos?.stale ?? 0);
+  const needsReplanCount = ep.needs_replan ?? 0;
 
   const episodeCost = useCostStore((s) => s.getEpisodeCost(ep.episode));
   const spentBreakdown = episodeCost ? totalBreakdown(episodeCost.totals.actual) : null;
@@ -103,10 +92,12 @@ export function EpisodeCard({
           className={cn("text-sm", active ? "font-medium text-foreground" : "text-subtle-foreground")}
         />
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1">
-            <span aria-hidden className={cn("size-1.5 rounded-full", STATUS_DOT[status] ?? STATUS_DOT.draft)} />
-            {statusLabel}
-          </span>
+          {ep.status && (
+            <span className="inline-flex items-center gap-1">
+              <span aria-hidden className={cn("size-1.5 rounded-full", STATUS_DOT[status] ?? STATUS_DOT.draft)} />
+              {statusLabel}
+            </span>
+          )}
           {totalShots > 0 && (
             <span className="num">
               {videoTotal > 0 ? (
@@ -122,11 +113,11 @@ export function EpisodeCard({
               {durLabel ? ` · ${durLabel}` : ""}
             </span>
           )}
-          {staleCount > 0 && (
+          {needsReplanCount > 0 && (
             <span className="num inline-flex items-center gap-1 text-warn">
               <span aria-hidden className="size-1.5 rounded-full bg-warn" />
-              <span aria-hidden>{staleCount}</span>
-              <span className="sr-only">{t("episode_stale_artifacts", { count: staleCount })}</span>
+              <span aria-hidden>{needsReplanCount}</span>
+              <span className="sr-only">{t("episode_needs_replan_units", { count: needsReplanCount })}</span>
             </span>
           )}
         </span>

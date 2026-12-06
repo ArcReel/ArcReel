@@ -25,18 +25,15 @@ type ConflictPolicy = "skip" | "overwrite" | "rename";
 
 const CONFLICT_POLICIES: readonly ConflictPolicy[] = ["skip", "rename", "overwrite"];
 
-/** 后端按条目返回的失败原因，未知原因落到通用文案。 */
 const FAILURE_KEYS: Record<string, string> = {
   not_found: "apply_failed_not_found",
   image_missing: "apply_failed_image_missing",
   audio_missing: "apply_failed_audio_missing",
   invalid_name: "apply_failed_invalid_name",
   project_name_conflict: "apply_failed_name_conflict",
+  resource_busy: "errors:apply_failed_resource_busy",
 };
 
-/**
- * 把资产库里的一个资产复制到某个项目。项目里已有同名资产时，按所选方式跳过、另起新名或覆盖。
- */
 export function ApplyToProjectDialog({ asset, onClose }: { asset: Asset | null; onClose: () => void }) {
   const [applying, setApplying] = useState(false);
   const [shown, setShown] = useState(asset);
@@ -46,7 +43,6 @@ export function ApplyToProjectDialog({ asset, onClose }: { asset: Asset | null; 
     <Dialog
       open={asset !== null}
       onOpenChange={(next) => {
-        // 请求在途时不响应 Esc 与遮罩点击，避免结果还没回来对话框先消失
         if (!next && !applying) onClose();
       }}
     >

@@ -11,23 +11,21 @@ Grok (xAI) 共享工具模块
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from lib.infra.retry import BASE_RETRYABLE_ERRORS, should_retry
 
-# gRPC 瞬态状态码（等价于 HTTP 429/500/502/503/504）
 _GRPC_RETRYABLE_CODES: set | None = None
-# gRPC 确定性拒绝 → 等价 HTTP 状态码（按 gRPC 官方 HTTP 映射）。改输入或凭证前重试无益。
 _GRPC_REJECTION_STATUS: dict | None = None
 
 try:
     import grpc
 
     _GRPC_RETRYABLE_CODES = {
-        grpc.StatusCode.UNAVAILABLE,  # 503 — 连接中断 / Socket closed
-        grpc.StatusCode.DEADLINE_EXCEEDED,  # 504 — 超时
-        grpc.StatusCode.RESOURCE_EXHAUSTED,  # 429 — 限流
-        grpc.StatusCode.ABORTED,  # 冲突重试
+        grpc.StatusCode.UNAVAILABLE,
+        grpc.StatusCode.DEADLINE_EXCEEDED,
+        grpc.StatusCode.RESOURCE_EXHAUSTED,
+        grpc.StatusCode.ABORTED,
     }
     _GRPC_REJECTION_STATUS = {
         grpc.StatusCode.INVALID_ARGUMENT: 400,
@@ -38,7 +36,7 @@ try:
         grpc.StatusCode.NOT_FOUND: 404,
     }
 except ImportError:
-    pass  # grpc is optional; fall back to pattern-based retry below
+    pass
 
 if TYPE_CHECKING:
     import xai_sdk
@@ -54,7 +52,7 @@ def grok_should_retry(exc: Exception) -> bool:
             if isinstance(exc, AioRpcError):
                 return exc.code() in _GRPC_RETRYABLE_CODES
         except ImportError:
-            pass  # grpc available at module level but aio submodule missing; fall through
+            pass
     return should_retry(exc, BASE_RETRYABLE_ERRORS)
 
 
@@ -96,18 +94,45 @@ class LazyGrokClient:
     ``asyncio.to_thread`` 的工作线程里构造（见 ``lib.backends.backend_assembly.assembler``）。backend 只在
     async 生成方法里访问这三个子客户端，此时位于事件循环线程，通道也随之绑定到实际使用它的事件循环。
     API Key 在构造时校验，缺失仍立即报错。
+
+    gRPC 通道一律显式传入 ``("grpc.enable_retries", 0)`` 关闭底层自动重试，确保生成调用只在共享提交执行器
+    （``submit_sdk``）或文本流式运行时保留唯一一层重试。
     """
 
-    def __init__(self, *, api_key: str | None) -> None:
+    def __init__(
+        self,
+        *,
+        api_key: str | None,
+        api_host: str | None = None,
+        use_insecure_channel: bool = False,
+    ) -> None:
         self._api_key = resolve_grok_api_key(api_key)
+        self._api_host = api_host
+        self._use_insecure_channel = use_insecure_channel
         self._sdk_client: xai_sdk.AsyncClient | None = None
 
     def _sdk(self) -> xai_sdk.AsyncClient:
         if self._sdk_client is None:
             import xai_sdk
 
-            self._sdk_client = xai_sdk.AsyncClient(api_key=self._api_key)
+            kwargs: dict[str, Any] = {
+                "api_key": self._api_key,
+                "channel_options": [("grpc.enable_retries", 0)],
+            }
+            if self._api_host is not None:
+                kwargs["api_host"] = self._api_host
+            if self._use_insecure_channel:
+                kwargs["use_insecure_channel"] = True
+            self._sdk_client = xai_sdk.AsyncClient(**kwargs)
         return self._sdk_client
+
+    async def close(self) -> None:
+        if self._sdk_client is not None:
+            await self._sdk_client.close()
+            self._sdk_client = None
+
+    async def wait_connected(self) -> None:
+        await self._sdk()._api_channel.channel_ready()
 
     @property
     def chat(self) -> chat.Client:
@@ -122,6 +147,11 @@ class LazyGrokClient:
         return self._sdk().video
 
 
-def create_grok_client(*, api_key: str | None = None) -> LazyGrokClient:
-    """创建 xAI 客户端，统一校验和构造；SDK 客户端推迟到首次使用时创建，backend 可在任意线程构造。"""
-    return LazyGrokClient(api_key=api_key)
+def create_grok_client(
+    *,
+    api_key: str | None = None,
+    api_host: str | None = None,
+    use_insecure_channel: bool = False,
+) -> LazyGrokClient:
+    """创建 xAI 客户端，统一校验、构造并关闭 gRPC 内建重试；SDK 客户端推迟到首次使用时创建。"""
+    return LazyGrokClient(api_key=api_key, api_host=api_host, use_insecure_channel=use_insecure_channel)

@@ -6,32 +6,47 @@ Single-file fakes stay in their respective test modules.
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import functools
+import importlib
+import inspect
 import itertools
 import json
+import os
+import sqlite3
 import tempfile
 import threading
 from collections.abc import AsyncIterator, Callable, Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from instructor.core import InstructorRetryException
+import portalocker
 
 if TYPE_CHECKING:
+    import pytest
+
     from lib.artifacts.version_manager import PaidVersionCommit
     from lib.generation.media_generator import MediaGenerator
 
 
 _NO_SDK_MESSAGES: tuple[dict[str, Any], ...] = ()
-# close_stream 注入的流终止标记：读到它之后原始帧流结束，再次读取也立即结束
 _STREAM_EOF = object()
 
 #: 带真实文件头的产物替身字节。取件路径按文件头判容器（见
 #: ``lib.custom_provider.comfyui.artifacts.container_matches``），裸占位字节会被判容器不符。
 MP4_BYTES = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00mp4-bytes"
 PNG_BYTES = b"\x89PNG\r\n\x1a\npng-bytes"
+
+
+def intercept_sqlite_connect(monkeypatch: pytest.MonkeyPatch, replacement: Callable[..., sqlite3.Connection]) -> None:
+    monkeypatch.setattr(sqlite3, "connect", replacement)
+
+
+def intercept_file_replace(monkeypatch: pytest.MonkeyPatch, replacement: Callable[..., None]) -> None:
+    monkeypatch.setattr(os, "replace", replacement)
 
 
 @contextmanager
@@ -83,7 +98,6 @@ class FakeProjectAssetMutationMixin:
         raise NotImplementedError
 
     def get_project_path(self, project_name: str) -> Path:
-        # 替身默认没有项目目录：给一个不存在的位置，新建资产时查项目回收站得到空。
         return Path("/nonexistent-arcreel-fake-projects") / project_name
 
     def update_asset_entry(
@@ -227,15 +241,12 @@ class FakeTextGenerator:
     ``generate`` 抛出，模拟供应商调用失败。
     """
 
-    #: 与 ``TextGenerator.max_output_tokens`` 同名：未登记最大输出长度时的生效上限。
-    max_output_tokens = 64000
-    #: 与 ``TextGenerator.model`` 同名：调用方写进元数据的模型名。
+    planning_output_budget = 64000
     model = "fake-text"
 
     def __init__(self, *responses: str | BaseException):
         self._responses = list(responses)
         self.requests: list[Any] = []
-        #: 每次调用传入的 ``require_complete``，与 ``requests`` 一一对应。
         self.require_complete: list[bool] = []
 
     async def create(self, _task_type: object, _project_name: str | None = None, **_kwargs: Any) -> FakeTextGenerator:
@@ -423,17 +434,23 @@ class FakeSDKClient:
         interrupt_frame: dict[str, Any] | None = None,
         control_responses: Mapping[str, _ControlResponse] | None = None,
         connect_error: Exception | None = None,
+        set_model_error: Exception | None = None,
+        context_usage: dict[str, Any] | Exception | Callable[[], dict[str, Any] | None] | None = None,
     ):
         self._initial_frames = list(frames) if frames else []
         self._interrupt_frame = interrupt_frame
         self._control_responses: dict[str, _ControlResponse] = dict(control_responses or {})
         self._connect_error = connect_error
+        self._set_model_error = set_model_error
+        self._context_usage = context_usage
         self._frames: asyncio.Queue[Any] = asyncio.Queue()
         self._query = _FakeQuery(self)
         self.method_tasks: dict[str, list[asyncio.Task]] = {}
         self.sent_queries: list = []
         self.sent_messages: list[dict[str, Any]] = []
         self.control_requests: list[dict[str, Any]] = []
+        self.set_model_calls: list[str | None] = []
+        self.context_usage_calls: int = 0
         self.interrupted = False
         self.disconnected = False
         self._stream_closed = False
@@ -460,7 +477,6 @@ class FakeSDKClient:
             async for message in prompt:
                 self.sent_messages.append(message)
                 self.sent_queries.append(message["message"]["content"])
-        # 与真实 CLI 一致：首轮回复在收到 prompt 之后才产出
         for frame in self._initial_frames:
             await self._frames.put(frame(self) if callable(frame) else frame)
         self._initial_frames.clear()
@@ -470,6 +486,25 @@ class FakeSDKClient:
         self.interrupted = True
         if self._interrupt_frame is not None:
             await self._frames.put(self._interrupt_frame)
+
+    async def set_model(self, model: str | None = None) -> None:
+        self._record("set_model")
+        self.set_model_calls.append(model)
+        if self._set_model_error is not None:
+            raise self._set_model_error
+
+    async def get_context_usage(self) -> dict[str, Any] | None:
+        self._record("get_context_usage")
+        self.context_usage_calls += 1
+        source = self._context_usage
+        if isinstance(source, Exception):
+            raise source
+        if callable(source):
+            result = source()
+            if inspect.isawaitable(result):
+                return await result
+            return result
+        return source
 
     def push_frame(self, frame: ScriptedFrame) -> None:
         """测试辅助：运行中让 CLI 发出一条原始帧。"""
@@ -483,7 +518,6 @@ class FakeSDKClient:
         """测试辅助：模拟 CLI 退出，已发出的帧读完后原始帧流终止。"""
         self._frames.put_nowait(_STREAM_EOF)
 
-    # 向后兼容：保留原方法签名（旧测试仍使用 `await client.connect()` / `await client.disconnect()`）
     async def connect(self) -> None:
         self._record("connect")
         if self._connect_error is not None:
@@ -526,7 +560,6 @@ async def build_managed_with_actor(
         m = managed_ref[0]
         if m is None:
             return
-        # 与生产回调一致：actor 交来 SDK 消息，会话层处理其序列化后的 dict
         msg = message_to_dict(raw_msg)
         if on_message_hook is not None:
             on_message_hook(m, msg)
@@ -676,7 +709,7 @@ class FakeConfigResolver:
         generation_type_errors: Mapping[str, BaseException] | None = None,
         error: BaseException | None = None,
         generate_audio_error: BaseException | None = None,
-        image_backend: tuple[str, str] = ("fake", "fake-image"),
+        image_backend: tuple[str, str] = ("gemini-aistudio", "gemini-3-pro-image"),
         image_backend_error: BaseException | None = None,
         reference_payload_limits: tuple[int, int] | None = None,
         image_resolution: str = "1080p",
@@ -712,6 +745,11 @@ class FakeConfigResolver:
         self.generate_audio_project_names: list[str | None] = []
         self.reference_limits_calls: list[str | None] = []
 
+    @asynccontextmanager
+    async def session(self, *, snapshot_settings: bool = False):
+        del snapshot_settings
+        yield self
+
     def caps_for(self, generation_type: str | None = None) -> dict[str, Any]:
         """该桶的能力 dict（与生产返回同形），供用例直接对照期望。"""
         caps = dict(self._base)
@@ -729,16 +767,37 @@ class FakeConfigResolver:
         self.project_payloads.append(project)
         return self._resolve(generation_type)
 
+    def fake_video_read_snapshot(self, project: dict[str, Any] | None, generation_type: str | None = None) -> Any:
+        from lib.capabilities.kernel import AudioProtocol, Endpoint, resolve
+        from lib.video_runtime.resolution import VideoReadSnapshot
+
+        if project is not None:
+            self.project_payloads.append(project)
+        caps = self._resolve(generation_type)
+        durations = tuple(caps.get("supported_durations") or ())
+        endpoint = Endpoint(
+            "video",
+            slots=frozenset({"text_to_video", "first_frame", "last_frame", "reference_images"}),
+            audio=AudioProtocol.SWITCH,
+            defaults={"durations": durations},
+        )
+        snapshot = resolve(
+            endpoint,
+            facts={"durations": durations},
+            provider_id=str(caps.get("provider_id", "fake")),
+            model_id=str(caps.get("model", "fake-video")),
+        )
+        return VideoReadSnapshot(snapshot=snapshot, requested_audio=bool(caps.get("requested_generate_audio", True)))
+
     async def resolve_resolution(self, project: dict[str, Any], provider_id: str, model_id: str) -> str:
         del project, provider_id, model_id
         return self._image_resolution
 
-    async def resolve_image_backend(
+    async def configured_image_identity(
         self,
         project: dict[str, Any] | None,
-        payload: dict[str, Any] | None = None,
-        *,
-        generation_type: str | None = None,
+        payload: dict[str, Any] | None,
+        generation_type: str,
     ) -> Any:
         """解析图像供应商；``image_backend_error`` 给「项目槽位解析不出可用供应商」那条路径。"""
         from lib.config.resolver import ProviderModel
@@ -786,26 +845,6 @@ class FakeConfigResolver:
         if bucket_error is not None:
             raise bucket_error
         return self.caps_for(generation_type)
-
-
-def instructor_api_call_exhausted(cause: Exception) -> InstructorRetryException:
-    """构造「API 调用失败」形态的 Instructor 异常，供结构化输出降级链的判据测试使用。
-
-    API 调用本身抛的异常（参数被拒、瞬态 5xx、连接错误）会中断档内重试循环、被包成
-    ``InstructorRetryException``，原异常只挂在 ``__cause__`` 上。降级链的判据要认的正是这个
-    形态，拿裸 API 异常做桩会测出生产里不存在的路径。此处 ``failed_attempts`` 为空表示这一档
-    一次都没走到解析；先解析失败若干次再折在 API 上的混合形态由测试模块自行构造。形态本身由
-    ``TestInstructorExceptionShape`` 对真实 Instructor 钉住。
-    """
-    exc = InstructorRetryException(
-        str(cause),
-        last_completion=None,
-        n_attempts=1,
-        total_usage=0,
-        failed_attempts=[],
-    )
-    exc.__cause__ = cause
-    return exc
 
 
 class _SteppingClock:
@@ -895,6 +934,22 @@ def captured_ark_clients(module: str, client: Any = None) -> Generator[list[dict
 
 
 @contextmanager
+def captured_grok_clients(module: str, client: Any = None) -> Generator[list[dict[str, Any]]]:
+    """create_grok_client 的记录器：收下建客户端的参数，回给定（或空）客户端替身。"""
+    from unittest.mock import MagicMock
+
+    created: list[dict[str, Any]] = []
+    instance = MagicMock() if client is None else client
+
+    def _create(**kwargs: Any) -> Any:
+        created.append(kwargs)
+        return instance
+
+    with patch(f"{module}.create_grok_client", _create):
+        yield created
+
+
+@contextmanager
 def captured_openai_clients(client: Any = None) -> Generator[list[dict[str, Any]]]:
     """AsyncOpenAI 构造的记录器：收下建客户端的参数，回给定（或空）客户端替身。
 
@@ -922,60 +977,6 @@ def patched_genai_client(client: Any = None, *, error: Exception | None = None) 
         if client is not None:
             factory.return_value = client
         yield factory
-
-
-@contextmanager
-def patched_instructor_from_openai(patched: Any = None, **patch_kwargs: Any) -> Generator[Any]:
-    """在 SDK 边界替换 ``instructor.from_openai``，yield 该替身，供测试断言传给 ``from_openai`` 的参数。
-
-    *patched* 是 ``from_openai`` 返回的 instructor 客户端；省略时返回默认替身。
-    其余关键字参数（``return_value`` / ``side_effect``）原样交给 ``patch``。
-    """
-    with patch("instructor.from_openai", **patch_kwargs) as from_openai:
-        if patched is not None:
-            from_openai.return_value = patched
-        yield from_openai
-
-
-@contextmanager
-def captured_backend_construction() -> Generator[list[dict[str, Any]]]:
-    """四个后端 registry 的构造记录器：工厂换成只记参数的哑后端，不建 SDK 客户端。
-
-    装配层（``ProviderSpec.build_backend``、``lib.backends.text_backends.factory``）的产出就是
-    「往哪个 media registry、用什么后端名、什么构造参数建后端」，真实后端要凭证要网络。
-    按名逐个换工厂（保留键集合，``get_registered_backends`` 的读者不受影响），记录列表让
-    断言落在构造参数本身；未注册名照旧由 ``create_backend`` fail-loud。
-    """
-    from lib.backends.audio_backends import registry as audio_registry
-    from lib.backends.image_backends import registry as image_registry
-    from lib.backends.text_backends import registry as text_registry
-    from lib.backends.video_backends import registry as video_registry
-
-    records: list[dict[str, Any]] = []
-    factories: dict[str, dict[str, Any]] = {
-        "text": text_registry._BACKEND_FACTORIES,
-        "image": image_registry._BACKEND_FACTORIES,
-        "video": video_registry._BACKEND_FACTORIES,
-        "audio": audio_registry._BACKEND_FACTORIES,
-    }
-
-    def _recorder(media: str, name: str) -> Callable[..., Any]:
-        def _build(**kwargs: Any) -> Any:
-            records.append({"media": media, "backend": name, "kwargs": kwargs})
-            return object()
-
-        return _build
-
-    saved = {media: dict(table) for media, table in factories.items()}
-    for media, table in factories.items():
-        for name in list(table):
-            table[name] = _recorder(media, name)
-    try:
-        yield records
-    finally:
-        for media, table in factories.items():
-            table.clear()
-            table.update(saved[media])
 
 
 class _BlockingFileReadGate:
@@ -1072,18 +1073,6 @@ async def refuse_resume_execution(task: dict[str, Any], *, job_id: str) -> dict[
     raise AssertionError(f"unexpected resume execution: {task.get('task_id')}")
 
 
-def bind_safe_session_factory(monkeypatch, factory) -> None:
-    """把生成 worker 自开 session 用的 ``safe_session_factory`` 指向给定的 session 工厂。
-
-    worker 的 ``_requeue_single_task`` 与 ``CapacityTable.from_db`` 经模块级导入的这个名字绕开注入的
-    队列自己开 session，派发时读全局轮询超时的 ``lib.config.service.read_video_poll_timeout_seconds``
-    则在函数内晚导入 ``lib.db`` 上的全局名字，两处一起换。工厂由调用方给，可以是真库的
-    ``async_sessionmaker``，也可以是只出一个假 session 的上下文管理器。
-    """
-    monkeypatch.setattr("lib.db.safe_session_factory", factory)
-    monkeypatch.setattr("lib.generation.generation_worker.safe_session_factory", factory)
-
-
 class HangingProcess:
     """永不自行退出的子进程替身（asyncio Process 形状）；可配置是否响应 terminate。"""
 
@@ -1130,42 +1119,69 @@ def use_private_tempdir(monkeypatch, root: Path) -> Path:
     return root
 
 
+def observe_file_lock_contention(monkeypatch) -> asyncio.Event:
+    contended = asyncio.Event()
+    lock = portalocker.lock
+
+    def observe_lock_attempt(handle, flags):
+        try:
+            lock(handle, flags)
+        except portalocker.AlreadyLocked:
+            contended.set()
+            raise
+
+    monkeypatch.setattr(portalocker, "lock", observe_lock_attempt)
+    return contended
+
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+@functools.cache
+def _project_manager_consumers() -> tuple[tuple[str, str], ...]:
+    """发现 ``lib/`` 与 ``server/`` 中所有在顶层导入 ``get_project_manager`` 的模块与绑定名。"""
+    consumers: list[tuple[str, str]] = []
+    for root in ("lib", "server"):
+        for path in sorted((_REPO_ROOT / root).rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            if "get_project_manager" not in text:
+                continue
+            tree = ast.parse(text, filename=str(path))
+            parts = path.relative_to(_REPO_ROOT).with_suffix("").parts
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            module_name = ".".join(parts)
+            if module_name == "lib.project.project_manager":
+                continue
+            for node in tree.body:
+                if not isinstance(node, ast.ImportFrom):
+                    continue
+                consumers.extend(
+                    (module_name, alias.asname or alias.name)
+                    for alias in node.names
+                    if alias.name == "get_project_manager"
+                )
+    return tuple(consumers)
+
+
 def use_project_manager(monkeypatch, pm: Any) -> None:
     """让读 ``get_project_manager()`` 的项目入口、路由与任务执行模块都拿到 *pm*。
 
     生产里这些模块共用同一个进程级单例；用例按同一形状把替身装到所有调用方，而不是只换被测
     模块那一处。真实 ``ProjectManager`` 与只实现用到方法的替身都可以传。
+
+    替换 ``lib.project.project_manager`` 前先预导入并替换 ``lib/`` 与 ``server/`` 中全部顶层
+    导入方，最后再替换源模块，避免任何未导入模块在替换窗口内首次导入时把替身永久写入原值。
     """
-    for_pm = lambda: pm  # noqa: E731 -- 同一个工厂装到下列每个调用方
-    monkeypatch.setattr("lib.asset_library.ingest.get_project_manager", for_pm)
-    monkeypatch.setattr("lib.config.resolver.get_project_manager", for_pm)
-    monkeypatch.setattr("lib.project.project_migration_guard.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.asset_sheets.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.assets.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.characters.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.derivative_uploads.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.episode_drafts.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.file_view.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.files.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.generate.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.grids.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.object_storage.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.products.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.projects.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.provider_asset_links.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.project_migration.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.project_trash.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.reference_videos.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.shot_uploads.get_project_manager", for_pm)
-    monkeypatch.setattr("server.routers.versions.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.currency.upload_finalize.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.grid.grid_split.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.project.end_frame.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.project.provider_asset_import.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.tasks.generation_context.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.tasks.generation_tasks.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.tasks.image_edit_tasks.get_project_manager", for_pm)
-    monkeypatch.setattr("server.services.tasks.reference_video_tasks.get_project_manager", for_pm)
+
+    def _for_pm() -> Any:
+        return pm
+
+    consumers = [(importlib.import_module(name), attr) for name, attr in _project_manager_consumers()]
+    source = importlib.import_module("lib.project.project_manager")
+    for module, attr in consumers:
+        monkeypatch.setattr(module, attr, _for_pm)
+    monkeypatch.setattr(source, "get_project_manager", _for_pm)
 
 
 def use_generation_context(monkeypatch, resolve: Callable[..., Any]) -> None:
@@ -1189,6 +1205,11 @@ def use_generation_context(monkeypatch, resolve: Callable[..., Any]) -> None:
     monkeypatch.setattr("server.services.tasks.reference_video_tasks.resolve_generation_context", _resolve)
 
 
+def use_image_admission_context(monkeypatch, resolve: Callable[..., Any]) -> None:
+    """图片预览和入队预检解析图片 lane 时，用同一个 *resolve* 替身。"""
+    monkeypatch.setattr("server.services.admission.image_references.resolve_generation_context", resolve)
+
+
 def use_video_thumbnail_extractor(monkeypatch, extract: Callable[..., Any]) -> None:
     """视频任务与参考视频任务的缩略图抽帧都换成 *extract*，用例不调真实 ffmpeg。"""
     monkeypatch.setattr("server.services.tasks.generation_tasks.extract_video_thumbnail", extract)
@@ -1200,40 +1221,54 @@ def use_text_generator(monkeypatch, create: Callable[..., Any]) -> None:
     monkeypatch.setattr("lib.backends.text_generator.TextGenerator.create", create)
 
 
-def use_text_backend_sessions(monkeypatch, factory) -> None:
-    """文本 backend 工厂经 *factory* 解析真实模型配置，不替换模型解析器。"""
-    monkeypatch.setattr("lib.backends.text_backends.factory.async_session_factory", factory)
+class _MonkeypatchFinalizer:
+    """Run *callback* in LIFO order when ``pytest.MonkeyPatch.undo()`` tears down."""
+
+    def __init__(self, callback: Callable[[], None]) -> None:
+        self._callback = callback
+        self._armed = False
+
+    @property
+    def armed(self) -> bool:
+        return self._armed
+
+    @armed.setter
+    def armed(self, value: bool) -> None:
+        if self._armed and not value:
+            self._callback()
+        self._armed = value
 
 
-def bind_session_factory(monkeypatch, factory) -> None:
-    """把 ``lib.db.async_session_factory`` 指向给定的 session 工厂（通常是 conftest 的 ``db_factory``）。
+def bind_session_factory(monkeypatch: pytest.MonkeyPatch, factory: Any, *, engine: Any = None) -> None:
+    """把运行期数据库单点绑定到 *factory*（及可选 *engine*），测试结束时自动还原。
 
-    只对在函数内晚导入 ``from lib.db import async_session_factory`` 的生产代码生效；模块顶部绑定了
-    这个名字的模块要另外替换。
+    经 ``lib.db.engine.set_runtime_database`` 切换模块级运行期绑定，所有顶层导入与晚导入的
+    ``async_session_factory`` / ``safe_session_factory`` / ``get_async_session``
+    （含裸线程池提交与同步包装器）统一指向该测试库。
     """
-    monkeypatch.setattr("lib.db.async_session_factory", factory)
+    from lib.db.engine import RuntimeDatabaseBinding, set_runtime_database
 
-
-def use_projects_session_factory(monkeypatch, factory) -> None:
-    """项目路由开数据库会话改用 *factory*。
-
-    ``server.routers.projects`` 在模块顶部绑定了 ``async_session_factory``（归档导入的收尾与正式提交、配置解析都经它），
-    :func:`bind_session_factory` 替换不到。
-    """
-    monkeypatch.setattr("server.routers.projects.async_session_factory", factory)
-
-
-def use_assets_router_sessions(monkeypatch, factory) -> None:
-    """全局资产库路由经 *factory* 开数据库会话：它在模块顶部绑定了 ``async_session_factory``。"""
-    monkeypatch.setattr("server.routers.assets.async_session_factory", factory)
+    previous = set_runtime_database(RuntimeDatabaseBinding(engine=engine, session_factory=factory))
+    finalizer = _MonkeypatchFinalizer(lambda: set_runtime_database(previous))
+    monkeypatch.setattr(finalizer, "armed", True)
 
 
 def use_object_storage_sdk(monkeypatch, factory: Callable[..., Any]) -> None:
-    """对象存储的网络边界：``create_sdk_client`` 改调 *factory*（收 ``ObjectStorageConfig``，返回 TOS SDK 客户端替身）。
+    """对象存储的网络边界：``create_sdk_client`` 改调 *factory*（收 ``ObjectStorageConfig``，返回 S3 SDK 客户端替身）。
 
-    TOS SDK 基于 requests，不经 httpx，respx 拦不到；所有对象存取都经这一处构造客户端。
+    boto3 / botocore 基于 urllib3，不经 httpx，respx 拦不到；所有对象存取都经这一处构造客户端。
     """
     monkeypatch.setattr("lib.object_storage.client.create_sdk_client", factory)
+
+
+def s3_client_error(status: int, code: str, message: str = "failed", operation: str = "S3Operation") -> Any:
+    """构造与 botocore 一致的 ``ClientError``，供各对象存储测试复用。"""
+    from botocore.exceptions import ClientError
+
+    return ClientError(
+        {"Error": {"Code": code, "Message": message}, "ResponseMetadata": {"HTTPStatusCode": status}},
+        operation,
+    )
 
 
 def use_sdk_client(monkeypatch, factory: Callable[..., Any]) -> None:
@@ -1273,12 +1308,7 @@ def use_active_tasks_lookup(monkeypatch, lookup: Callable[..., Any]) -> None:
     monkeypatch.setattr("server.services.admission.video_batch_admission.get_active_tasks_for_resources", lookup)
 
 
-def use_project_json_write(monkeypatch, write: Callable[..., Any]) -> None:
-    """``ProjectManager`` 的 JSON 文件系统写入边界改调 *write*。"""
-    monkeypatch.setattr("lib.project.project_manager.atomic_write_json", write)
-
-
-def fail_project_json_write(monkeypatch, project_file: Path) -> None:
+def fail_project_json_write(monkeypatch, project_file: Path, *, after_write: bool = False) -> None:
     """``ProjectManager`` 写 *project_file* 时抛 ``OSError("injected project write failure")``，其余文件照常写。
 
     文件系统边界上的失败注入：用来验证 project.json 写失败时清单与磁盘文件保持一致。
@@ -1289,21 +1319,52 @@ def fail_project_json_write(monkeypatch, project_file: Path) -> None:
 
     def _fail_project_write(path, data):
         if path == project_file:
+            if after_write:
+                real_write(path, data)
             raise OSError("injected project write failure")
         return real_write(path, data)
 
-    use_project_json_write(monkeypatch, _fail_project_write)
+    monkeypatch.setattr(project_manager_module, "atomic_write_json", _fail_project_write)
 
 
 def use_generation_queue(monkeypatch, queue: Any) -> None:
-    """生成与参考视频路由的 ``get_generation_queue()`` 都返回 *queue*（入队替身）。"""
+    """生成、资产图批量与参考视频路由的 ``get_generation_queue()`` 都返回 *queue*（入队替身）。"""
+    monkeypatch.setattr("server.routers.asset_sheets.get_generation_queue", lambda: queue)
     monkeypatch.setattr("server.routers.generate.get_generation_queue", lambda: queue)
     monkeypatch.setattr("server.routers.reference_videos.get_generation_queue", lambda: queue)
 
 
-def use_backend_assembler(monkeypatch, assemble: Callable[..., Any]) -> None:
-    """生成上下文解析时组装后端改调 *assemble*：其余解析（配置、项目、DB）走真实实现，只换掉供应商后端。"""
-    monkeypatch.setattr("server.services.tasks.generation_context.assemble_backend", assemble)
+def use_video_read_bucket(monkeypatch, handler: Callable[..., Any]) -> None:
+    """将 ``VideoRuntime.read_bucket`` 替换为 *handler*。"""
+    from lib.video_runtime.resolution import VideoRuntime
+
+    monkeypatch.setattr(VideoRuntime, "read_bucket", handler)
+
+
+def use_image_read_bucket(monkeypatch, handler: Callable[..., Any]) -> None:
+    """将 ``ImageRuntime.read_bucket`` 替换为 *handler*。"""
+    from lib.video_runtime.image_resolution import ImageRuntime
+
+    monkeypatch.setattr(ImageRuntime, "read_bucket", handler)
+
+
+def use_image_read_identity(monkeypatch, handler: Callable[..., Any]) -> None:
+    """将 ``ImageRuntime.read_identity`` 替换为 *handler*。"""
+    from lib.video_runtime.image_resolution import ImageRuntime
+
+    monkeypatch.setattr(ImageRuntime, "read_identity", handler)
+
+
+def use_audio_read_identity(monkeypatch, handler: Callable[..., Any]) -> None:
+    """将 ``AudioRuntime.read_identity`` 替换为 *handler*。"""
+    from lib.video_runtime.audio import AudioRuntime
+
+    monkeypatch.setattr(AudioRuntime, "read_identity", handler)
+
+
+def use_image_assembler(monkeypatch, assemble: Callable[..., Any]) -> None:
+    """生成上下文解析时图片装配改调 *assemble*：配置、快照与预检走真实实现，只换掉图片后端构造。"""
+    monkeypatch.setattr("server.services.tasks.generation_context.assemble_image", assemble)
 
 
 async def stage_and_commit(commit_formal_output, staged: Path, current: Path, content: bytes, metadata: dict) -> int:

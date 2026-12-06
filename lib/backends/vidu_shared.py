@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 
 import httpx
@@ -24,21 +25,19 @@ from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.data_uri import image_to_data_uri as _image_to_data_uri
 from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.transport_layer import TransportLayer
+from lib.infra.logging_utils import redact_diagnostic_text
 from lib.infra.retry import BASE_RETRYABLE_ERRORS
 
 logger = logging.getLogger(__name__)
 
 VIDU_BASE_URL = "https://api.vidu.cn/ent/v2"
 
-# 仅重试瞬态网络错误：HTTPError 涵盖 HTTPStatusError，会让 401/404 等业务错误持续
-# 重试到超时浪费 API 配额；这里只取 NetworkError + TimeoutException。
 VIDU_RETRYABLE_ERRORS: tuple[type[Exception], ...] = (
     *BASE_RETRYABLE_ERRORS,
     httpx.NetworkError,
     httpx.TimeoutException,
 )
 
-# Vidu 文档限制单次请求体 ≤ 20MB；base64 自带 ~33% 膨胀，留 2MB 余量给非 images 字段。
 VIDU_MAX_BODY_BYTES = 18 * 1024 * 1024
 
 _IMAGE_MIME_TYPES: dict[str, str] = {
@@ -80,7 +79,6 @@ def image_to_data_uri(image_path: Path) -> str:
     return _image_to_data_uri(image_path, _IMAGE_MIME_TYPES)
 
 
-# 日志输出仅允许的字段白名单（避免 CodeQL 担心 body 里其他字段含敏感数据）。
 _SAFE_LOG_KEYS: frozenset[str] = frozenset(
     {"model", "duration", "resolution", "aspect_ratio", "seed", "audio", "off_peak"}
 )
@@ -110,7 +108,6 @@ def assert_vidu_body_size(body: dict) -> None:
         )
 
 
-# 终态状态枚举
 _DONE_STATE = "success"
 _FAILED_STATE = "failed"
 
@@ -144,10 +141,15 @@ def extract_vidu_url(payload: dict) -> str:
     return url
 
 
-# ---------------------------------------------------------------------------
-# 连接测试（fork-only，原住在 server/routers/providers.py，抽出以降低 router 侵入）
-# ---------------------------------------------------------------------------
-def test_vidu_connection(config: dict[str, str]) -> None:
+class ViduProbeStatusError(RuntimeError):
+    """Vidu 连通性探针收到非预期 HTTP 状态码；保留 ``status_code`` 供统一诊断层分类。"""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def probe_vidu_connection(config: Mapping[str, str], *, timeout_seconds: float = 10.0) -> None:
     """通过查询不存在的 task id 验证 Vidu API Key。
 
     Vidu 无 list-models 端点，借助 ``GET /tasks/<bogus>/creations`` 校验认证。
@@ -157,14 +159,21 @@ def test_vidu_connection(config: dict[str, str]) -> None:
     采用白名单：凭证有效时返回 404（task 不存在）；401/403 视为凭证无效；
     其他状态码（含 5xx）一律视为不可判定，抛错避免误判成功。
     """
+    from lib.backends.probe_clients import validate_probe_base_url
+
     api_key = resolve_vidu_api_key(config.get("api_key"))
-    base_url = (config.get("base_url") or VIDU_BASE_URL).rstrip("/")
+    base_url = validate_probe_base_url((config.get("base_url") or VIDU_BASE_URL).strip()).rstrip("/")
     headers = {"Authorization": f"Token {api_key}"}
-    # 用一个语法上合法但极不可能存在的数字 id（避开整数解析失败的 400 CODEC）
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=timeout_seconds) as client:
         resp = client.get(f"{base_url}/tasks/0/creations", headers=headers)
     if resp.status_code == 404:
         return
     if resp.status_code in (401, 403):
-        raise RuntimeError(f"HTTP {resp.status_code}: 凭证无效")
-    raise RuntimeError(f"HTTP {resp.status_code}: 连接测试无法判定（{resp.text[:200]}）")
+        raise ViduProbeStatusError(resp.status_code, f"HTTP {resp.status_code}: 凭证无效")
+    body_preview = redact_diagnostic_text(resp.text)[:200]
+    raise ViduProbeStatusError(resp.status_code, f"HTTP {resp.status_code}: 连接测试无法判定（{body_preview}）")
+
+
+def test_vidu_connection(config: Mapping[str, str]) -> None:
+    """兼容旧调用入口，委托给 :func:`probe_vidu_connection`。"""
+    probe_vidu_connection(config)

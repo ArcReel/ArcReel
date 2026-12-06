@@ -1,15 +1,13 @@
-/**
- * 入队动作层测试：spy API 静态方法 + 真实 zustand store，
- * 验证「乐观打标（请求发出前）→ API 调用 → 兑现/回滚 → toast → 返回值归一化」的固定封装，
- * 以及 deduped=true 统一 info 提示与失败回滚。
- *
- * 占用一律按 selector 断言而非比对标记 key 的字面量——key 编码是 store 内部实现。
- */
+import { createDeferred } from "@/test/deferred";
+import { seedTaskState, seedTasks } from "@/test/task-state";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
+import { useItemLocationsStore } from "@/stores/item-locations-store";
+import { useProjectsStore } from "@/stores/projects-store";
 import {
+  defaultTaskStats,
   selectActiveResourceIds,
   selectHasActiveTaskForScriptFile,
   useTasksStore,
@@ -18,6 +16,7 @@ import {
 import {
   enqueueAssetSheetBatch,
   enqueueCharacter,
+  enqueueCharacterVoiceSample,
   enqueueEpisodeNarration,
   enqueueGrid,
   enqueueGridRegenerate,
@@ -38,34 +37,34 @@ import { makeTask } from "@/test/factories";
 
 const SINGLE_OK = { success: true, task_id: "t1", deduped: false, message: "ok" };
 
-/** 该资源是否被占用（真实任务行或乐观标记）。 */
 function occupied(projectName: string, resourceKind: ResourceKind, resourceId: string): boolean {
-  const { tasks, optimisticActive } = useTasksStore.getState();
-  return selectActiveResourceIds(tasks, resourceKind, projectName, optimisticActive).has(resourceId);
+  const state = useTasksStore.getState();
+  return selectActiveResourceIds(state, resourceKind, projectName).has(resourceId);
 }
 
-/** 该剧集在指定 taskType 下是否被占用。 */
 function scriptFileOccupied(projectName: string, taskType: string, scriptFile: string): boolean {
-  const { tasks, optimisticActiveScriptFile } = useTasksStore.getState();
+  const state = useTasksStore.getState();
   return selectHasActiveTaskForScriptFile(
-    tasks,
+    state,
     taskType,
     scriptFile,
     projectName,
-    optimisticActiveScriptFile,
   );
 }
 
 function markCounts(): { resource: number; scriptFile: number } {
   const s = useTasksStore.getState();
-  return { resource: s.optimisticActive.size, scriptFile: s.optimisticActiveScriptFile.size };
+  const marks = [...s.optimisticMarks.values()];
+  return {
+    resource: marks.filter((mark) => mark.target.kind === "resource").length,
+    scriptFile: marks.filter((mark) => mark.target.kind === "script").length,
+  };
 }
 
 beforeEach(() => {
-  useTasksStore.setState({
+  seedTaskState({
     tasks: [],
-    optimisticActive: new Set(),
-    optimisticActiveScriptFile: new Set(),
+    optimisticMarks: new Map(),
   });
   useAppStore.setState({ toast: null });
 });
@@ -85,7 +84,6 @@ describe("enqueueStoryboard", () => {
   });
 
   it("请求发出前就完成打标，往返窗口内资源即被判为占用", async () => {
-    // 打标若等到 API 返回才落，这段往返里资源判定为空闲，各调用方就得自备在途 ref
     let release: (v: typeof SINGLE_OK) => void = () => {};
     vi.spyOn(API, "generateStoryboard").mockReturnValue(
       new Promise<typeof SINGLE_OK>((resolve) => {
@@ -124,8 +122,6 @@ describe("enqueueStoryboard", () => {
   });
 
   it("响应体形状意外时同样回滚，不留下永不清除的在途标记", async () => {
-    // 在途标记不被任何轮询写回清除，故兑现前的异常路径（如 204 让 API.request 返回
-    // undefined、随后取 task_id 抛 TypeError）也必须回滚，否则资源锁死到刷新为止。
     vi.spyOn(API, "generateStoryboard").mockResolvedValue(
       undefined as unknown as Awaited<ReturnType<typeof API.generateStoryboard>>,
     );
@@ -134,6 +130,31 @@ describe("enqueueStoryboard", () => {
 
     expect(occupied("demo", "storyboard", "seg-1")).toBe(false);
     expect(markCounts().resource).toBe(0);
+  });
+
+  it("跨集条目在未加载该集剧本时通过 item-locations 展示人类可读位置", async () => {
+    useItemLocationsStore.getState().reset(null);
+    useProjectsStore.setState({
+      currentProjectName: "demo",
+      currentProjectData: {
+        title: "Demo",
+        content_mode: "narration",
+        style: "",
+        characters: {},
+        episodes: [{ episode: 2, title: "雨夜", script_file: "scripts/episode_2.json" }],
+      },
+      currentScripts: {},
+    });
+    vi.spyOn(API, "generateStoryboard").mockResolvedValue(SINGLE_OK);
+    const lookup = createDeferred<Awaited<ReturnType<typeof API.locateItems>>>();
+    const locateSpy = vi.spyOn(API, "locateItems").mockReturnValue(lookup.promise);
+    const result = await enqueueStoryboard("demo", "E2S03", "img prompt", "episode_2.json");
+
+    expect(result.taskIds).toEqual([SINGLE_OK.task_id]);
+    expect(useAppStore.getState().toast?.text).toContain("雨夜 · S03");
+    expect(locateSpy).toHaveBeenCalledWith("demo", ["E2S03"], expect.anything());
+    lookup.resolve({ items: [{ episode: 2, item_id: "E2S03", position: 3, status: "found" }] });
+    await vi.waitFor(() => expect(useAppStore.getState().toast?.text).toContain("雨夜 · 3"));
   });
 });
 
@@ -166,6 +187,13 @@ describe("单资源入队动作的乐观标记 kind / taskType", () => {
       run: () => enqueueCharacter("demo", "Hero"),
       method: "generateCharacter" as const,
       kind: "character" as const,
+      resourceId: "Hero",
+    },
+    {
+      label: "voice sample",
+      run: () => enqueueCharacterVoiceSample("demo", "Hero", "试听", "Cherry"),
+      method: "generateCharacterVoiceSample" as const,
+      kind: "voice_sample" as const,
       resourceId: "Hero",
     },
     {
@@ -225,7 +253,6 @@ describe("enqueueEpisodeNarration", () => {
 
     expect(occupied("demo", "tts", "E1S01")).toBe(true);
     expect(occupied("demo", "tts", "E1S02")).toBe(true);
-    // 服务端跳过的段（已有旁白 / 无原文）不在映射里，不能被标成生成中
     expect(occupied("demo", "tts", "E1S03")).toBe(false);
     expect(markCounts()).toEqual({ resource: 2, scriptFile: 0 });
     expect(useAppStore.getState().toast?.text).toBe(
@@ -234,8 +261,6 @@ describe("enqueueEpisodeNarration", () => {
     expect(res).toEqual({ taskIds: ["t1", "t2"], deduped: false });
   });
 
-  // 每段的标记只等它自己的任务行：等全批落库时，任务列表快照只留最新若干行，
-  // 早的行可能再不出现，那些段会一直显示成生成中。
   it("每段的标记只等自己的任务行", async () => {
     vi.spyOn(API, "generateEpisodeNarrationAudio").mockResolvedValue({
       success: true,
@@ -247,16 +272,13 @@ describe("enqueueEpisodeNarration", () => {
 
     await enqueueEpisodeNarration("demo", "episode_1.json");
 
-    // 只有 E1S01 的任务行落库：它让位，E1S02 仍占用。
-    useTasksStore.getState().setTasks([
-      {
-        task_id: "t1",
-        project_name: "demo",
-        task_type: "tts",
-        resource_id: "E1S01",
-        status: "completed",
-      },
-    ] as never);
+    seedTasks([makeTask({
+      task_id: "t1",
+      project_name: "demo",
+      task_type: "tts",
+      resource_id: "E1S01",
+      status: "succeeded",
+    })]);
 
     expect(occupied("demo", "tts", "E1S01")).toBe(false);
     expect(occupied("demo", "tts", "E1S02")).toBe(true);
@@ -291,7 +313,6 @@ describe("enqueueImageEdit", () => {
       scriptFile: "episode_1.json",
     });
 
-    // 编辑任务与目标资源的生成任务同槽：按 storyboard 归槽而非 image_edit
     expect(occupied("demo", "storyboard", "seg-1")).toBe(true);
     expect(useAppStore.getState().toast?.text).toBe("已提交图片编辑");
     expect(res).toEqual({ taskIds: ["t1"], deduped: false });
@@ -318,8 +339,6 @@ describe("enqueueGrid", () => {
     expect(res).toEqual({ taskIds: ["t1"], deduped: false });
   });
 
-  // 每张宫格的标记只等它自己的任务行，理由与参考视频批量同：等全批落库会让早的宫格
-  // 因任务快照裁剪而一直显示成生成中。
   it("每张宫格的标记只等自己的任务行", async () => {
     vi.spyOn(API, "generateGrid").mockResolvedValue({
       success: true,
@@ -333,16 +352,13 @@ describe("enqueueGrid", () => {
 
     await enqueueGrid("demo", 1, "episode_1.json");
 
-    // 只有 g1 的任务行落库：它让位，g2 仍占用。
-    useTasksStore.getState().setTasks([
-      {
-        task_id: "t1",
-        project_name: "demo",
-        task_type: "grid",
-        resource_id: "g1",
-        status: "completed",
-      },
-    ] as never);
+    seedTasks([makeTask({
+      task_id: "t1",
+      project_name: "demo",
+      task_type: "grid",
+      resource_id: "g1",
+      status: "succeeded",
+    })]);
 
     expect(occupied("demo", "grid", "g1")).toBe(false);
     expect(occupied("demo", "grid", "g2")).toBe(true);
@@ -423,7 +439,6 @@ describe("enqueueScriptPlan", () => {
 });
 
 describe("enqueuePromptAuthoring", () => {
-  /** 入队时任务列表正在跟踪本项目：编写入口都在工作室内，刷新范围即当前项目。 */
   beforeEach(() => {
     useTasksStore.setState({ refreshScope: { projectName: "demo" } });
   });
@@ -437,7 +452,7 @@ describe("enqueuePromptAuthoring", () => {
     status: "succeeded" | "failed" = "succeeded",
     taskId = "t-author",
   ): void {
-    useTasksStore.setState({
+    seedTaskState({
       tasks: [
         makeTask({
           task_id: taskId,
@@ -474,7 +489,6 @@ describe("enqueuePromptAuthoring", () => {
     useAppStore.setState({ toast: null });
     finish(result, status);
     expect(useAppStore.getState().toast).toBeNull();
-    // 本次任务已结束，监听器随之退订：后续同项目的空操作任务行不归它管。
     finish({ message: "没有待编写的条目", no_pending_authoring: true }, "succeeded", "t-other");
     expect(useAppStore.getState().toast).toBeNull();
   });
@@ -489,6 +503,43 @@ describe("enqueuePromptAuthoring", () => {
     finish({ message: "没有待编写的条目", no_pending_authoring: true });
 
     expect(useAppStore.getState().toast).toBeNull();
+  });
+
+  it("有成员结果不可用时继续等待其他成员，收尾后释放全部跟踪", async () => {
+    const missingId = "t-missing";
+    const noopId = "t-noop";
+    vi.spyOn(API, "authorPrompts").mockResolvedValue({
+      batch: {
+        batch_id: "b1",
+        members: [{ unit_id: "part-1", task_id: missingId }, { unit_id: "part-2", task_id: noopId }],
+      },
+    });
+    vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
+    vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
+    vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: defaultTaskStats });
+    vi.spyOn(API, "lookupTasks")
+      .mockResolvedValueOnce({
+        items: [makeTask({ task_id: noopId, project_name: "demo", status: "running" })],
+        missing_ids: [missingId],
+      })
+      .mockResolvedValueOnce({
+        items: [makeTask({
+          task_id: noopId, project_name: "demo", status: "succeeded", result: { no_pending_authoring: true },
+        })],
+        missing_ids: [],
+      });
+
+    await enqueuePromptAuthoring("demo", 1, { entry_ids: null, rewrite: false });
+    await useTasksStore.getState().refreshTasks();
+
+    expect(useAppStore.getState().toast?.text).toBe(i18n.t("dashboard:prompt_authoring_queued"));
+    expect(useTasksStore.getState().tracked.has(missingId)).toBe(false);
+    expect(useTasksStore.getState().tracked.get(noopId)?.status).toBe("pending");
+
+    await useTasksStore.getState().refreshTasks();
+
+    expect(useAppStore.getState().toast?.text).toBe(i18n.t("dashboard:prompt_authoring_nothing_pending"));
+    expect(useTasksStore.getState().tracked.has(noopId)).toBe(false);
   });
 
   it("任务结束后停止跟踪：同一任务行再次刷新不重复提示", async () => {
@@ -568,8 +619,6 @@ describe("enqueueReferenceVideoBatch", () => {
     expect(res.decision).toBe("admitted");
   });
 
-  // 每个单元的标记只等它自己的任务行：等全批落库时，任务列表快照只留最新若干行，
-  // 早的行可能再不出现，那些单元会一直显示成生成中。
   it("admitted 时每个单元的标记只等自己的任务行", async () => {
     vi.spyOn(API, "generateReferenceVideoBatch").mockResolvedValue({
       ...ADMISSION,
@@ -582,23 +631,18 @@ describe("enqueueReferenceVideoBatch", () => {
       unit_ids: ["E1U1", "E1U2"],
     });
 
-    // 只有 E1U1 的任务行落库：它让位，E1U2 仍占用。
-    useTasksStore.getState().setTasks([
-      {
-        task_id: "t1",
-        project_name: "demo",
-        task_type: "reference_video",
-        resource_id: "E1U1",
-        status: "completed",
-      },
-    ] as never);
+    seedTasks([makeTask({
+      task_id: "t1",
+      project_name: "demo",
+      task_type: "reference_video",
+      resource_id: "E1U1",
+      status: "succeeded",
+    })]);
 
     expect(occupied("demo", "reference_video", "E1U1")).toBe(false);
     expect(occupied("demo", "reference_video", "E1U2")).toBe(true);
   });
 
-  // 入队中断不撤销已建的任务：建成的单元继续占用等自己的任务行，没轮到的单元让位，
-  // 并且用户要听到「少了几个」，否则只看到成功提示会以为整批都在跑。
   it("入队中断时只保留已建任务的占用标记并提示未创建的单元", async () => {
     vi.spyOn(API, "generateReferenceVideoBatch").mockResolvedValue({
       ...ADMISSION,
@@ -625,9 +669,7 @@ describe("enqueueReferenceVideoBatch", () => {
     );
   });
 
-  // 首个目标就没入队时一个任务也没建：只报中断，不要再来一句「已提交 0 个」。
   it("入队在首个目标处中断时不弹已提交提示", async () => {
-    // 断言的是「弹了几句」，故收集全部 toast：store 只留最后一句，光看它无法发现多出来的那句。
     const realPushToast = useAppStore.getState().pushToast;
     type ToastTone = Parameters<typeof realPushToast>[1];
     const pushed: Array<{ text: string; tone: ToastTone }> = [];
@@ -672,8 +714,6 @@ describe("enqueueReferenceVideoBatch", () => {
     expect(occupied("demo", "reference_video", "E1U2")).toBe(false);
   });
 
-  // confirmation_required / blocked 一个任务也没建：占用标记必须整批回滚，
-  // 否则界面会把没入队的单元显示成生成中，直到刷新页面。
   it.each(["confirmation_required", "blocked"] as const)(
     "%s 时回滚占用标记且不弹入队提示",
     async (decision) => {

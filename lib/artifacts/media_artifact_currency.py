@@ -3,9 +3,7 @@
 The selected version freezes execution-only dependency shape (duration tiers,
 reference clamping, and voice-style speakers).  Current currency reprojects only
 durable project/script inputs through that frozen shape; it never consults
-whichever provider configuration happens to be active later.  From schema 16 the
-project's TTS snapshot is such a durable input; earlier schemas have no snapshot
-and reproject narration audio through the version's execution-frozen settings.
+whichever provider configuration happens to be active later.
 """
 
 from __future__ import annotations
@@ -13,20 +11,21 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from lib.artifacts.artifact_manifest import (
     ArtifactBasis,
     ArtifactBasisDescriptor,
     ArtifactKey,
     ArtifactManifestEntry,
-    ProjectArtifactManifestAdapter,
     compose_video_artifact_basis,
 )
-from lib.artifacts.artifact_version_provenance import parse_typed_audio_settings, parse_typed_media_version_target
+from lib.artifacts.artifact_version_provenance import (
+    TypedMediaVersionTarget,
+    read_audio_target,
+)
 from lib.artifacts.generation_input import PROMPT_PENDING_CODE
 from lib.artifacts.input_gap import InputGap, add_absent_inputs, project_basis_records_gaps
-from lib.artifacts.version_manager import VersionManager
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.artifacts.visual_artifact_provenance import (
@@ -37,12 +36,10 @@ from lib.artifacts.visual_artifact_provenance import (
 from lib.material.work_files import material_file_present
 from lib.project.asset_types import asset_name_comparison_key
 from lib.project.project_manager import ProjectManager, resolve_episode_script_binding
-from lib.project.project_schema import parse_project_schema_version
-from lib.project.resource_paths import resource_relative_path
 from lib.references.reference_admission import SHEET_MISSING_CODE
 from lib.script.reference_video.duration_slots import resolve_duration_slot
 from lib.script.reference_video.prompt_render import resolve_reference_audio_paths
-from lib.script.reference_video.request_projection import (
+from lib.script.reference_video.reference_assets import (
     FilesystemReferenceAssets,
     clamp_reference_assets,
     hydrate_reference_assets,
@@ -57,7 +54,6 @@ from lib.script.storyboard_sequence import (
     resolve_storyboard_video_image,
 )
 from lib.speech.character_voice import character_voice_binding
-from lib.speech.narration_config import PROJECT_TTS_SNAPSHOT_SCHEMA_VERSION, project_tts_settings
 from lib.speech.narration_delivery import build_narration_audio_basis
 from lib.speech.speech_artifact_provenance import (
     build_blocked_video_speech_basis,
@@ -67,7 +63,6 @@ from lib.speech.speech_artifact_provenance import (
 )
 from lib.speech.speech_composition import SpeechPreparation, admit_script_unit
 
-#: 视频依据里缺席项的缺口码，沿用视频生成入口拒绝时的同一码。
 STORYBOARD_UNAVAILABLE_CODE = "generate_storyboard_first"
 END_FRAME_UNAVAILABLE_CODE = "invalid_end_frame_image_path"
 DURATION_UNSUPPORTED_CODE = "video_duration_not_supported"
@@ -81,26 +76,33 @@ def build_current_audio_artifact_basis(
     skeleton_kind: str,
     version_record: Mapping[str, Any],
 ) -> ArtifactBasisDescriptor | None:
-    """Reproject current narration text through the project's current TTS settings.
-
-    A current-schema project without a complete TTS snapshot has no current basis.
-    """
-
     try:
-        target = parse_typed_media_version_target("audio", version_record)
-        if parse_project_schema_version(project) >= PROJECT_TTS_SNAPSHOT_SCHEMA_VERSION:
-            settings = project_tts_settings(project)
-            if settings is None:
-                return None
-        else:
-            settings = parse_typed_audio_settings(version_record)
-        admission = admit_script_unit(skeleton_kind, item)
-        current = ArtifactBasisDescriptor.from_basis(build_narration_audio_basis(admission.preparation, settings))
+        read_audio_target(version_record)
+        preparation = admit_script_unit(skeleton_kind, item).preparation
+        return ArtifactBasisDescriptor.from_basis(build_narration_audio_basis(preparation))
     except (TypeError, ValueError):
         return None
-    if target.basis.kind != current.kind:
-        return None
-    return current
+
+
+class AudioBasisRules(Protocol):
+    def read(self, record: Mapping[str, Any]) -> TypedMediaVersionTarget: ...
+
+    def project(
+        self,
+        *,
+        project: Mapping[str, Any],
+        item: Mapping[str, Any],
+        skeleton_kind: str,
+        version_record: Mapping[str, Any],
+    ) -> ArtifactBasisDescriptor | None: ...
+
+
+class _CurrentAudioBasisRules:
+    read = staticmethod(read_audio_target)
+    project = staticmethod(build_current_audio_artifact_basis)
+
+
+CURRENT_AUDIO_RULES: AudioBasisRules = _CurrentAudioBasisRules()
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,9 +211,6 @@ def _admitted_speech_basis(
     shape: VideoExecutionShape,
 ) -> ArtifactBasis:
 
-    # 角色声音绑定方式属于交付内容（ADR 0062 的分界线：这一位改变用户拿到的成品）：项目切回提示词
-    # 软约束后，已挂过参考音频的成片不再对得上当前设置，投影里因此不再重放那批音频，条目随之判
-    # stale。反向切换不触发——那批成片本就没挂过音频，参考音频档下渲染出的画面与声明与它们一致。
     replay_audio = character_voice_binding(project) == "reference_audio"
     available_audio = resolve_reference_audio_paths(project, project_path) if replay_audio else {}
     selected_audio = {
@@ -242,7 +241,6 @@ def _storyboard_visual_basis(
     gaps: list[InputGap] = []
     if prompt is None and record_gaps:
         gaps.append(InputGap(PROMPT_PENDING_CODE, name=resource_id))
-    # 两帧分开解析：分镜图缺失时尾帧照样是这条视频的输入，只有真读不到的那一帧记为缺席。
     storyboard = _video_frame_input(
         resolve_storyboard_video_image,
         StoryboardImageUnavailable,
@@ -301,10 +299,25 @@ def _can_open(path: Path) -> bool:
         with path.open("rb"):
             return True
     except FileNotFoundError:
-        # 缓存已清理的远端内容版本仍可取回，按记录的摘要参与依据
         return material_file_present(path)
     except OSError:
         return False
+
+
+class VideoDurationOverride(Protocol):
+    def __call__(
+        self,
+        *,
+        project_path: Path,
+        project: Mapping[str, Any],
+        item: Mapping[str, Any],
+        skeleton_kind: str,
+        resource_id: str,
+        episode: int,
+        record: Mapping[str, Any],
+        tiers: tuple[int, ...],
+        audio_entries: Mapping[ArtifactKey, ArtifactManifestEntry] | None,
+    ) -> ArtifactBasis | None: ...
 
 
 def build_current_video_artifact_basis(
@@ -315,6 +328,8 @@ def build_current_video_artifact_basis(
     resource_type: str,
     resource_id: str,
     version_metadata: Mapping[str, Any],
+    item_index: int | None = None,
+    duration_override: VideoDurationOverride | None = None,
     legacy_audio_entries: Mapping[ArtifactKey, ArtifactManifestEntry] | None = None,
 ) -> ArtifactBasisDescriptor | None:
     """Rebuild current video inputs using only frozen execution dependency shape."""
@@ -337,13 +352,17 @@ def build_current_video_artifact_basis(
         return None
 
     items, id_field, kind = resolve_items(script)
-    item = next(
-        (
-            candidate
-            for candidate in items
-            if isinstance(candidate, dict) and str(candidate.get(id_field)) == resource_id
-        ),
-        None,
+    item = (
+        items[item_index]
+        if item_index is not None
+        else next(
+            (
+                candidate
+                for candidate in items
+                if isinstance(candidate, dict) and str(candidate.get(id_field)) == resource_id
+            ),
+            None,
+        )
     )
     if item is None:
         return None
@@ -359,8 +378,8 @@ def build_current_video_artifact_basis(
             shape=shape,
             record_gaps=project_basis_records_gaps(project),
         )
-        if parse_project_schema_version(project) < 16:
-            legacy_duration = _legacy_narrated_duration(
+        if duration_override is not None:
+            legacy_duration = duration_override(
                 project_path=project_path,
                 project=project,
                 item=item,
@@ -376,64 +395,6 @@ def build_current_video_artifact_basis(
     except (KeyError, OSError, TypeError, ValueError):
         return None
     return ArtifactBasisDescriptor.from_basis(components.compose())
-
-
-def _legacy_narrated_duration(
-    *,
-    project_path: Path,
-    project: Mapping[str, Any],
-    item: Mapping[str, Any],
-    skeleton_kind: str,
-    resource_id: str,
-    episode: int,
-    record: Mapping[str, Any],
-    tiers: tuple[int, ...],
-    audio_entries: Mapping[ArtifactKey, ArtifactManifestEntry] | None,
-) -> ArtifactBasis | None:
-    """schema < 16 的迁移读法：只有已登记且时新的选中配音会抬升旧视频基准。"""
-
-    narration = record.get("execution_narration")
-    if not isinstance(narration, Mapping) or narration.get("delivery") != "use_tts":
-        return None
-    history = VersionManager(project_path).get_versions("audio", resource_id)
-    selected = next((entry for entry in history["versions"] if entry.get("is_current")), None)
-    if not isinstance(selected, Mapping):
-        return None
-    try:
-        target = parse_typed_media_version_target("audio", selected)
-        current = build_current_audio_artifact_basis(
-            project=project, item=item, skeleton_kind=skeleton_kind, version_record=selected
-        )
-    except (TypeError, ValueError):
-        return None
-    actual = selected.get("tts_actual_duration_seconds")
-    planned = item.get("duration_seconds")
-    if type(planned) is not int or planned <= 0:
-        planned = project.get("default_duration")
-    path = resource_relative_path("audio", resource_id)
-    key = ArtifactKey.episode_audio(episode, resource_id)
-    entry = (
-        audio_entries.get(key)
-        if audio_entries is not None
-        else ProjectArtifactManifestAdapter(project_path).get_entry(key)
-    )
-    if (
-        target.episode != episode
-        or resolve_episode_script_binding(project, episode, target.script_file) is None
-        or current != target.basis
-        or entry != ArtifactManifestEntry(path, target.basis.digest)
-        or not (project_path / path).is_file()
-        or isinstance(actual, bool)
-        or not isinstance(actual, int | float)
-        or actual <= 0
-        or type(planned) is not int
-        or planned <= 0
-    ):
-        return None
-    slot = resolve_duration_slot(max(planned, actual), tiers)
-    if max(planned, actual) > slot.seconds:
-        raise ValueError("legacy narration duration exceeds the paid tiers")
-    return build_video_duration_basis(slot.seconds)
 
 
 def _current_duration_tier_basis(
@@ -487,6 +448,8 @@ def _execution_reference_audio_speakers(value: object) -> tuple[str, ...] | None
 
 
 __all__ = [
+    "CURRENT_AUDIO_RULES",
+    "AudioBasisRules",
     "VideoBasisComponents",
     "VideoExecutionShape",
     "build_current_audio_artifact_basis",

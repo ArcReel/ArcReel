@@ -2,7 +2,7 @@
 
 结构化结果只有一份：成功为 ``{domain_key: 值}``（声明带 ``projection`` 时由它给出），失败为
 ``{"problem": {code, detail, action?, params?}}``。
-文本块为「摘要（如有）+ 这份结构化结果的 JSON」；内嵌宿主把文本块写进 content，远程宿主另把
+文本块为「摘要（如有）+ 这份结构化结果的 JSON」；内嵌宿主把文本块写进 content，远程宿主和声明了输出模型的内嵌工具另把
 结构化结果写进 ``structuredContent``。声明带 ``images`` 时，图片作为 MCP 图片内容块排在文本块之后，
 两宿主相同。
 """
@@ -13,9 +13,22 @@ import json
 from dataclasses import asdict, dataclass, is_dataclass
 from typing import Any
 
+from lib.infra.logging_utils import redact_url_credentials
 from lib.project.project_migration_failure import MIGRATION_FAILURE_CODE
 from server.agent_toolset.declaration import AgentToolDeclaration, ToolDeclaration, ToolImage
 from server.tool_runtime import ToolOutcome, ToolProblem
+
+
+def _redact_urls_deep(value: Any) -> Any:
+    """确保 Agent 工具输出（结构化与文本）绝不泄露预签名查询串或公网回源 token。"""
+    if isinstance(value, str):
+        return redact_url_credentials(value)
+    if isinstance(value, dict):
+        return {k: _redact_urls_deep(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_urls_deep(item) for item in value]
+    return value
+
 
 _PROBLEM_SUMMARIES: dict[str, str] = {
     MIGRATION_FAILURE_CODE: (
@@ -69,6 +82,9 @@ def encode_outcome(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any])
         is_error = scoped.is_error(value) if scoped is not None and scoped.is_error is not None else False
         if scoped is not None and scoped.images is not None:
             images = tuple(scoped.images(value))
+    structured = _redact_urls_deep(structured)
+    if summary is not None:
+        summary = redact_url_credentials(summary)
     encoded = json.dumps(structured, ensure_ascii=False)
     return ToolEnvelope(
         structured=structured,

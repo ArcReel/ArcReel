@@ -76,7 +76,6 @@ class PresentationBundleService:
             return bundle_path
 
         try:
-            # 取消时先等打包线程收尾，再删掉临时目录，不留下写到一半或无人认领的压缩包。
             return await run_sync_transaction(_export)
         except BaseException:
             for temp_dir in temp_dirs:
@@ -107,14 +106,11 @@ class PresentationBundleService:
                 "presentation.json",
                 json.dumps(result.to_dict(), ensure_ascii=False, indent=2) + "\n",
             )
-            if subtitle_value is not None:
-                if subtitle_webvtt is None:
-                    raise RuntimeError("presentation subtitle projections disagree")
-                archive.writestr(
-                    "subtitles.json",
-                    json.dumps(subtitle_value, ensure_ascii=False, indent=2) + "\n",
-                )
-                archive.writestr("subtitles.vtt", subtitle_webvtt)
+            archive.writestr(
+                "subtitles.json",
+                json.dumps(subtitle_value, ensure_ascii=False, indent=2) + "\n",
+            )
+            archive.writestr("subtitles.vtt", subtitle_webvtt)
 
 
 def _selected_path(project_path: Path, relative_path: str) -> Path:

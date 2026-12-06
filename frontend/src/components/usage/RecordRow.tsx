@@ -1,11 +1,15 @@
 import type { ReactNode } from "react";
+import { LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
 import { EpisodeItemRefView } from "@/components/shared/episode-item/EpisodeItemRef";
+import { TaskElapsedReadout } from "@/components/shared/TaskElapsedReadout";
+import { TextTaskLongWaitHint, TextTaskPhaseLabel } from "@/components/shared/TextTaskProgress";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import { useNowTick } from "@/hooks/useNowTick";
+import { isActiveStatus, useTasksStore } from "@/stores/tasks-store";
 import { formatCurrencyAmount } from "@/utils/cost-format";
 import { formatShortDateTime } from "@/utils/date-format";
 import {
@@ -22,23 +26,14 @@ import type { UsageRecordView } from "./usage-record-view";
 
 export interface RecordRowProps {
   record: UsageRecordView;
-  /** `table` 是设置页记录表的一行；`compact` 供顶栏悬浮层复用，两行排布且不显示项目。 */
   layout: "table" | "compact";
-  /** 供应商 id → 显示名，查不到回退 id。 */
   providerLabel: (provider: string | null) => string;
-  /** 记录的项目显示名；只有表格布局在显示项目列时用到。 */
   projectLabel?: (record: UsageRecordView) => string;
-  /** 筛选已固定某个项目时隐藏项目列，避免整列重复同一个值。 */
   showProject?: boolean;
   onOpenDetail?: (recordId: number) => void;
-  /** 行尾的额外动作（取消、重试下载），取代默认的「详情」。 */
   trailing?: ReactNode;
 }
 
-/**
- * 目标：分镜或视频单元以位置角标与缩略图开头、不截断，后面的集名与正文摘录在放不下时截断；
- * 宫格这类条目以集内 ID 开头；其余记录只写用途。
- */
 export function TargetLabel({ record, focusable = true }: { record: UsageRecordView; focusable?: boolean }) {
   const { t } = useTranslation("dashboard");
   const { item, prefix, name } = targetParts(record.segmentId, record.segmentRef, record.purpose, t);
@@ -65,7 +60,35 @@ export function TargetLabel({ record, focusable = true }: { record: UsageRecordV
   );
 }
 
-/** 状态只放状态与失败短语；没有短语的失败只写「失败」，原始报错在详情里看。 */
+function ActiveTextStatusLabel({ taskId }: { taskId: string }) {
+  const { t } = useTranslation("dashboard");
+  const task = useTasksStore((s) => s.rowsById.get(taskId));
+  const progress = useTasksStore((s) => s.progressById.get(taskId));
+  if (!task || !isActiveStatus(task.status)) {
+    return (
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT_CLASSES.pending)} />
+        <span className={cn("shrink-0 whitespace-nowrap", STATUS_TEXT_CLASSES.pending)}>
+          {t(STATUS_LABEL_KEYS.pending)}
+        </span>
+      </span>
+    );
+  }
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="flex min-w-0 items-center gap-1.5">
+        <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary" />
+        <TextTaskPhaseLabel
+          progress={task.status === "running" ? progress : undefined}
+          fallback={t(task.status === "queued" ? "queued_status" : "generating_status")}
+          className="wrap-anywhere text-primary"
+        />
+      </span>
+      <TextTaskLongWaitHint task={task} />
+    </span>
+  );
+}
+
 function StatusLabel({
   record,
   showPhrase,
@@ -76,6 +99,9 @@ function StatusLabel({
   focusable?: boolean;
 }) {
   const { t } = useTranslation("dashboard");
+  if (record.status === "pending" && record.mediaType === "text" && record.taskId !== null) {
+    return <ActiveTextStatusLabel taskId={record.taskId} />;
+  }
   const phraseKey = record.status === "failed" && showPhrase ? failurePhraseKey(record.errorCode) : null;
   return (
     <span className="flex min-w-0 items-center gap-1.5">
@@ -88,10 +114,11 @@ function StatusLabel({
   );
 }
 
-/** 进行中行订阅秒级时钟；已定格的耗时是静态文本，不为它每秒重渲染。 */
 function ElapsedCell({ record }: { record: UsageRecordView }) {
   const { t } = useTranslation("dashboard");
   const now = useNowTick();
+  const task = useTasksStore((s) => (record.taskId ? s.rowsById.get(record.taskId) : undefined));
+  if (task) return <TaskElapsedReadout task={task} />;
   return <>{elapsedSince(record.startedAt, now, t)}</>;
 }
 
@@ -100,7 +127,6 @@ function DurationLabel({ record }: { record: UsageRecordView }) {
   return record.status === "pending" ? <ElapsedCell record={record} /> : <>{formatDurationMs(record.durationMs, t)}</>;
 }
 
-/** 进行中的调用还没结算，显示破折号；未定价与 0 元是两件事，分别显示「未定价」和 0。 */
 function costText(record: UsageRecordView, unpricedLabel: string): string {
   if (record.status === "pending") return "—";
   if (record.costAmount === null) return unpricedLabel;
@@ -130,7 +156,6 @@ export function RecordRow({
   const canOpen = recordId !== null && onOpenDetail !== undefined;
 
   if (layout === "compact") {
-    // 可打开详情时整行是按钮，行内截断的文字不再单独进入 Tab 顺序。
     const focusable = !canOpen;
     const body = (
       <>

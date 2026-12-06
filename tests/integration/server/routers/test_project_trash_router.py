@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import unicodedata
 from datetime import timedelta
@@ -23,6 +24,8 @@ from server.routers import file_view
 from server.routers import project_trash as trash_router
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import use_project_manager
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 FILES = "/api/v1/projects/demo/file-view"
 TRASH = "/api/v1/projects/demo/trash"
@@ -76,7 +79,6 @@ def _records(trash_client) -> list[dict]:
 
 
 def test_deleting_a_referenced_file_is_rejected(trash_client, trash_project_dir):
-    # 未纳入整本源文的源文件同样拒绝：它交给分集视图处理
     for path in ("storyboards/scene_E1S01.png", "project.json", "scripts/episode_1.json", "source/extra.txt"):
         response = trash_client.delete(FILES, params={"path": path})
         assert response.status_code == 409, path
@@ -159,12 +161,19 @@ def test_storage_roles_protect_case_aliases(trash_client, trash_project_dir, sto
 
 
 def test_workflow_draft_cannot_be_deleted_from_file_view(trash_client, trash_project_dir):
-    from lib.episode.episode_paths import episode_drafts_dir
-    from lib.script.draft_quarantine import QUARANTINE_FILENAMES
+    from lib.episode.episode_paths import (
+        REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME,
+        SCRIPT_PLAN_FILENAMES,
+        episode_drafts_dir,
+    )
 
     directory = episode_drafts_dir(trash_project_dir, 1)
     directory.mkdir(parents=True)
-    for filename in QUARANTINE_FILENAMES:
+    for filename in (
+        SCRIPT_PLAN_FILENAMES["drama"],
+        SCRIPT_PLAN_FILENAMES["narration"],
+        REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME,
+    ):
         draft = directory / filename
         draft.write_text("{}", encoding="utf-8")
         response = trash_client.delete(FILES, params={"path": draft.relative_to(trash_project_dir).as_posix()})
@@ -233,7 +242,6 @@ def test_a_multi_file_record_is_restored_whole_or_not_at_all(trash_client, trash
     (trash_project_dir / "extras/b.txt").write_text("b", encoding="utf-8")
     with project_metadata_lock(trash_project_dir):
         record = project_trash.record_deletion(trash_project_dir, {"kind": "bundle"}, ["notes.txt", "extras/b.txt"])
-    # 删除之后途经目录被换成符号链接：第二个文件无处可落
     (tmp_path / "outside").mkdir()
     (trash_project_dir / "extras").rmdir()
     (trash_project_dir / "extras").symlink_to(tmp_path / "outside")
@@ -360,11 +368,67 @@ def test_history_version_moves_to_trash_and_restores_into_version_history(trash_
     assert history["current_version"] == latest["version"]
     back = next(v for v in history["versions"] if v["file"] == restored["path"])
     assert back["prompt"] == "old prompt"
-    # 原版本的元数据（生成依据等）随版本加回，否则视频、音频版本加回后无法选回。
     assert back["aspect_ratio"] == "9:16"
     assert back["created_at"] == old["created_at"]
-    # 加回的是同一个内容版本：身份沿用，摘要与加回的字节一致。
     assert back["content_version_id"] == old["content_version_id"]
     assert back["content_digest"] == old["content_digest"]
     assert (trash_project_dir / back["file"]).read_bytes() == b"in-use"
     assert current.read_bytes() == b"in-use v2"
+
+
+async def test_overwrite_holds_evicted_version_until_purge(trash_client, trash_project_dir, db_engine, monkeypatch):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
+    from lib.material import formal_objects
+    from lib.material.storage import ObjectLocator
+    from lib.project.script_entry_cleanup import archive_script_overwrite
+
+    root = trash_project_dir
+    rel = "scripts/episode_1.json"
+    image = "storyboards/scene_E1S01.png"
+    content = (root / image).read_bytes()
+    versions = VersionManager(root)
+    versions.add_version("storyboards", "E1S01", "old", source_file=root / image)
+    history = versions.resource_records([("storyboards", "E1S01")])
+    version = history["storyboards"]["E1S01"]["versions"][0]
+    from tests.fakes import bind_session_factory, use_object_storage_sdk
+    from tests.integration.server.routers.test_remote_material_storage import CONNECTION, MemoryBucket
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    bind_session_factory(monkeypatch, factory)
+    async with factory() as session:
+        connection = await ObjectStorageConnectionRepository(session).save(kind="s3", **CONNECTION)
+        await session.commit()
+    locator = ObjectLocator(connection_id=connection.id, bucket=connection.bucket, key="original")
+    bucket = MemoryBucket()
+    bucket.objects[(locator.bucket, locator.key)] = content
+    use_object_storage_sdk(monkeypatch, lambda config: bucket)
+    version.update(
+        storage=locator.to_record(),
+        content_version_id="test-version",
+        content_digest=hashlib.sha256(content).hexdigest(),
+    )
+    versions.detach_resources([("storyboards", "E1S01")])
+    versions.attach_resources(history)
+    (root / image).unlink()
+    (root / version["file"]).unlink()
+
+    with project_metadata_lock(root):
+        archive_script_overwrite(root, 1, "episode_1.json", ["E1S01"], {rel: (root / rel).read_bytes()}, None)
+    [record] = _records(trash_client)
+    endpoint = f"{TRASH}/{record['id']}"
+    assert record["download_only"]
+    assert trash_client.post(endpoint + "/restore").status_code == 409
+    uses = {}
+    formal_objects._trash_uses(root, uses)
+    assert uses == {(locator.connection_id, locator.bucket, locator.key): {("test-version", "trashed")}}
+
+    for path in (image, version["file"]):
+        response = trash_client.get(endpoint + "/files", params={"path": path})
+        assert response.status_code == 200
+        assert response.content == content
+    project_trash.purge(root, record["id"])
+    uses = {}
+    formal_objects._trash_uses(root, uses)
+    assert not uses

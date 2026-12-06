@@ -42,11 +42,11 @@ from .vocabulary import (
     DIMENSIONS,
     MEDIA_TYPES,
     METERS,
+    REASONING_EFFORTS,
     MediaType,
     is_valid_dimension_value,
 )
 
-#: 数据集版本是 UTC 时间戳，定长，字符串顺序即时间顺序。
 DATASET_VERSION_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _CONTEXT_TIER = "context_tier"
@@ -95,7 +95,7 @@ _ENTRY_FIELDS = frozenset(
     }
 )
 _FACT_FIELDS: Mapping[MediaType, frozenset[str]] = {
-    "text": frozenset({"image_input", "structured_output", "max_output_tokens"}),
+    "text": frozenset({"image_input", "structured_output", "max_output_tokens", "reasoning_efforts"}),
     "image": frozenset(
         {
             "text_to_image",
@@ -130,7 +130,7 @@ _METER_FIELDS = frozenset({"meter", "dims", "rows", "defaults", "free_allowance"
 _ROW_FIELDS = frozenset({"when", "price"})
 _LISTING_FIELDS = frozenset({"models", "defaults"})
 _PROVIDER_MODEL_FIELDS = frozenset(
-    {"api_model_name", "entry", "media_type", "multiplier", "min_app_version", "endpoint"}
+    {"api_model_name", "entry", "media_type", "multiplier", "min_app_version", "endpoint", "resolutions"}
 )
 
 
@@ -155,8 +155,6 @@ class CatalogReader:
 
     def flag(self, path: str, code: str, detail: str) -> None:
         self.strict.append(CatalogIssue(path, code, detail))
-
-    # ---- 基础取值 ----
 
     def obj(self, value: object, path: str) -> dict[str, object]:
         if isinstance(value, dict):
@@ -262,6 +260,16 @@ class CatalogReader:
                 self.reject(f"{path}[{index}]", "invalid_text", "应为非空字符串")
         return tuple(result)
 
+    def optional_reasoning_efforts(self, raw: Mapping[str, object], key: str, path: str) -> tuple[str, ...] | None:
+        if raw.get(key) is None:
+            return None
+        field_path = _at(path, key)
+        values = self.texts(raw[key], field_path)
+        for index, value in enumerate(values):
+            if value not in REASONING_EFFORTS:
+                self.flag(f"{field_path}[{index}]", "unknown_reasoning_effort", "不认识的推理强度档位")
+        return values
+
     def durations(self, value: object, path: str) -> tuple[int, ...]:
         result: list[int] = []
         for index, item in enumerate(self.items(value, path)):
@@ -272,8 +280,6 @@ class CatalogReader:
             else:
                 self.reject(f"{path}[{index}]", "invalid_positive_int", "应为正整数秒")
         return tuple(result)
-
-    # ---- 目录数据 ----
 
     def catalog(self, raw: object) -> CatalogData:
         data = self.obj(raw, "")
@@ -359,6 +365,7 @@ class CatalogReader:
                     image_input=self.flag_value(data, "image_input", path),
                     structured_output=self.flag_value(data, "structured_output", path),
                     max_output_tokens=self.positive_int(data, "max_output_tokens", path),
+                    reasoning_efforts=self.optional_reasoning_efforts(data, "reasoning_efforts", path),
                 )
             case "image":
                 output_token_bases = self.output_token_bases(
@@ -483,8 +490,6 @@ class CatalogReader:
         if any(value not in durations for value in values):
             self.flag(path, "constraint_outside_facts", "约束中的时长不在可选时长内")
 
-    # ---- 价目表 ----
-
     def price_table(self, raw: object, media_type: MediaType, path: str) -> PriceTable:
         data = self.obj(raw, path)
         self.known_fields(data, path, _PRICE_FIELDS)
@@ -575,7 +580,7 @@ class CatalogReader:
         by_casefold = {resolution.casefold(): resolution for resolution in resolutions}
         for meter_index, meter in enumerate(price.meters):
             if "resolution" not in meter.dims:
-                continue  # 未声明的维度已报 dimension_not_declared
+                continue
             meter_path = _at(path, f"meters[{meter_index}]")
             selections = [(_at(meter_path, f"rows[{i}].when"), row.when) for i, row in enumerate(meter.rows)]
             selections.append((_at(meter_path, "defaults"), meter.defaults))
@@ -609,8 +614,6 @@ class CatalogReader:
             elif dim in DIMENSIONS and not is_valid_dimension_value(dim, value):
                 self.flag(_at(path, dim), "invalid_dimension_value", "选择维度的取值不合法")
 
-    # ---- 内置供应商清单 ----
-
     def listing(self, raw: object, path: str) -> BuiltinProviderListing:
         data = self.obj(raw, path)
         self.known_fields(data, path, _LISTING_FIELDS)
@@ -636,6 +639,9 @@ class CatalogReader:
         min_app_version = self.optional_text(data, "min_app_version", path)
         if min_app_version and not is_app_version(min_app_version):
             self.flag(_at(path, "min_app_version"), "invalid_app_version", "应为形如 0.34.0 的应用版本")
+        resolutions = (
+            self.texts(data["resolutions"], _at(path, "resolutions")) if data.get("resolutions") is not None else None
+        )
         return BuiltinProviderModel(
             api_model_name=api_model_name,
             entry=entry,
@@ -643,9 +649,8 @@ class CatalogReader:
             multiplier=multiplier,
             min_app_version=min_app_version,
             endpoint=self.optional_text(data, "endpoint", path),
+            resolutions=resolutions,
         )
-
-    # ---- 跨条目的构建侧检查 ----
 
     def check_entry_identities(self, entries: tuple[CatalogEntry, ...]) -> None:
         """条目身份唯一；同一媒体类型内，官方模型名与模型别名归一化后只能属于一个条目。"""
@@ -690,6 +695,7 @@ class CatalogReader:
                     unresolved.add(model.api_model_name)
                     continue
                 self.check_endpoint(provider_id, model, entry, model_path)
+                self.check_provider_resolutions(model, entry, model_path)
                 declared = BUILTIN_ENDPOINTS.get(model.endpoint) if model.endpoint is not None else None
                 if (
                     declared is not None
@@ -713,7 +719,7 @@ class CatalogReader:
                 default_entry = listed.get((api_model_name, media_type))
                 if default_entry is None:
                     if api_model_name in unresolved:
-                        continue  # 引用问题已在清单条目上报告
+                        continue
                     self.flag(default_path, "unknown_default_model", "默认模型不在这个供应商这一媒体类型的清单中")
                 elif default_entry.discontinued:
                     self.flag(default_path, "default_model_discontinued", "默认模型已下线")
@@ -737,6 +743,22 @@ class CatalogReader:
             options = provider_endpoint_options(provider_id, entry.media_type)
             if options is None or model.endpoint not in options.endpoints:
                 self.flag(path, "endpoint_not_selectable", "这个调用端点不在该供应商这一媒体类型的可选端点里")
+
+    def check_provider_resolutions(self, model: BuiltinProviderModel, entry: CatalogEntry, path: str) -> None:
+        """供应商模型收窄分辨率时，所列档位必须来自所引用条目的可选分辨率。"""
+        if model.resolutions is None:
+            return
+        res_path = _at(path, "resolutions")
+        if not isinstance(entry.facts, ImageFacts | VideoFacts):
+            self.flag(res_path, "resolutions_not_applicable", "只有图片或视频模型才能限定可选分辨率")
+            return
+        if not model.resolutions:
+            self.flag(res_path, "empty_provider_resolutions", "可选分辨率不能为空")
+            return
+        allowed = set(entry.facts.resolutions)
+        for index, resolution in enumerate(model.resolutions):
+            if resolution not in allowed:
+                self.flag(f"{res_path}[{index}]", "unknown_provider_resolution", "分辨率不在所引用条目的可选分辨率中")
 
     def listed_entry(self, data: CatalogData, model: BuiltinProviderModel, path: str) -> CatalogEntry | None:
         if model.media_type is not None and model.media_type not in MEDIA_TYPES:
@@ -773,9 +795,6 @@ def _overlaps(a: Mapping[str, object], b: Mapping[str, object]) -> bool:
 
 def _same_value(a: object, b: object) -> bool:
     return type(a) is type(b) and a == b
-
-
-# ---- 公开入口 ----
 
 
 def parse_catalog(raw: object) -> CatalogData:

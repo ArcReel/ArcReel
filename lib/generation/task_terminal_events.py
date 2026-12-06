@@ -18,10 +18,8 @@ from lib.project.project_change_hints import emit_project_change_batch
 
 logger = logging.getLogger(__name__)
 
-#: 任务生命周期末端状态。与前端 ``isTerminalStatus`` 同口径。
 TERMINAL_TASK_STATUSES: frozenset[str] = frozenset({"succeeded", "failed", "cancelled"})
 
-#: 任务终态变更的 entity_type，与项目实体变更区分开。
 TASK_ENTITY_TYPE = "task"
 
 _STATUS_ACTIONS: dict[str, str] = {
@@ -41,17 +39,19 @@ def build_task_terminal_change(event: dict[str, Any]) -> dict[str, Any] | None:
     if not task_id:
         return None
 
-    return {
+    change: dict[str, Any] = {
         "entity_type": TASK_ENTITY_TYPE,
         "action": action,
         "entity_id": task_id,
-        # label 不进通知文案（important=False），仅作日志/调试可读标识。
         "label": task_id,
         "focus": None,
         "important": False,
-        # 前端据此判定哪类画布需要重拉（当前只有 reference_video 用到）。
         "task_type": str(event.get("task_type") or ""),
     }
+    episode = event.get("episode")
+    if type(episode) is int and episode >= 1:
+        change["episode"] = episode
+    return change
 
 
 def emit_task_terminal_events(events: Iterable[dict[str, Any]]) -> None:

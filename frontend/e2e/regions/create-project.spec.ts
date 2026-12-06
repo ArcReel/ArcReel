@@ -4,15 +4,12 @@ import { loadRecordedResponses } from "../support/recorded.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 
-// 新建项目向导：固定高度的 Dialog，三步共用一个滚动区，底部按钮不随步骤移动。
-// 向导从项目大厅顶栏打开；大厅本身的布局由大厅区域负责，这里只截向导。
 
 const RECORDED = loadRecordedResponses();
 const LOBBY = "/app/projects";
 
 const LONG_TITLE = "重生之皇后威武：一部关于宫廷权谋、家族兴衰与命运抗争的超长篇古装剧情改编作品（第一季）";
 
-// 压力变体：可选模型很多、供应商名与模型名都很长，并配置了全局默认，第二步的模型通道全部展开。
 function manyModels(): ApiOverrides {
   const config = RECORDED.get("GET /api/v1/system/config")!.body as {
     settings: Record<string, unknown>;
@@ -22,6 +19,10 @@ function manyModels(): ApiOverrides {
     Array.from({ length: 24 }, (_, i) => `custom-12/${kind}-model-${i + 1}-with-a-rather-long-identifier-preview`);
   const [video, image, text, audio] = ["video", "image", "text", "audio"].map(ids);
   return {
+    "GET /api/v1/system/global-narration-settings": {
+      status: 200,
+      body: { audio_backend: audio[0], narration_voice: "studio-narrator", narration_speed: 1.1 },
+    },
     "GET /api/v1/system/config": {
       status: 200,
       body: {
@@ -72,7 +73,6 @@ async function goNext(page: Page) {
   await nextButton(page).click();
 }
 
-/** 滚到正文最底部，确认最后一块内容可达，标题与底部按钮仍完整可见。 */
 async function expectBodyScrollsToEnd(page: Page, last: Locator) {
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
@@ -80,7 +80,6 @@ async function expectBodyScrollsToEnd(page: Page, last: Locator) {
   await expect(nextButton(page)).toBeInViewport({ ratio: 1 });
 }
 
-/** 截图前把正文滚回顶部，基线只记录每一步的首屏。 */
 async function scrollBodyToTop(page: Page) {
   await wizard(page)
     .locator('[data-slot="dialog-body"]')
@@ -90,6 +89,7 @@ async function scrollBodyToTop(page: Page) {
 defineRegionScenarios("新建项目向导", [
   {
     name: "第一步未填写时列出缺少的必填项，正文可滚到生成方式",
+    a11y: true,
     path: LOBBY,
     ready: lobbyReady,
     act: async (page) => {
@@ -100,10 +100,10 @@ defineRegionScenarios("新建项目向导", [
       await expectBodyScrollsToEnd(page, dialog.getByRole("radio", { name: /参考生视频/ }).locator(".."));
       await scrollBodyToTop(page);
     },
-    screenshot: { name: "create-project-basics", target: wizard },
   },
   {
     name: "第一步填满并展开宫格分镜后，正文仍可滚到底",
+    viewports: "both",
     path: LOBBY,
     ready: lobbyReady,
     act: async (page) => {
@@ -133,7 +133,6 @@ defineRegionScenarios("新建项目向导", [
         await expect(dialog.getByRole("listitem").filter({ hasText: step })).toHaveAttribute("aria-current", "step");
         expect(await dialog.boundingBox()).toEqual(frame);
         expect(await dialog.getByRole("button", { name: "取消" }).boundingBox()).toEqual(cancel);
-        // 「下一步」与「创建项目」宽度不同，比较右边缘与纵向位置
         const box = await nextButton(page).boundingBox();
         expect(box && next).toBeTruthy();
         expect(box!.x + box!.width).toBeCloseTo(next!.x + next!.width, 0);
@@ -154,9 +153,9 @@ defineRegionScenarios("新建项目向导", [
       await goNext(page);
       const dialog = wizard(page);
       await dialog.getByRole("radio", { name: "TTS 配音" }).check({ force: true });
-      await expectBodyScrollsToEnd(page, dialog.getByLabel("配音语速（可选）"));
+      await expect(dialog.getByRole("radio", { name: "跟随全局" })).toBeChecked();
+      await expectBodyScrollsToEnd(page, dialog.getByText("1.1", { exact: true }));
     },
-    screenshot: { name: "create-project-generation", target: wizard },
   },
   {
     name: "第二步打开模型下拉，弹层留在视口内",
@@ -186,10 +185,10 @@ defineRegionScenarios("新建项目向导", [
       await expect(dialog.getByText("请修正：目标总时长")).toBeVisible();
       await expect(nextButton(page)).toBeDisabled();
     },
-    screenshot: { name: "create-project-ad-duration", target: wizard },
   },
   {
     name: "风格步骤只有一个滚动容器，模版网格可滚到底",
+    a11y: true,
     path: LOBBY,
     ready: lobbyReady,
     act: async (page) => {
@@ -213,7 +212,6 @@ defineRegionScenarios("新建项目向导", [
       await expectBodyScrollsToEnd(page, cards.last());
       await scrollBodyToTop(page);
     },
-    screenshot: { name: "create-project-style", target: wizard },
   },
   {
     name: "自定义风格上传后往返步骤，参考图预览仍有效",

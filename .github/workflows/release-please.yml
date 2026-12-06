@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
 
-# 串行执行，较新提交的运行最后写入 Release PR，不被较早的运行覆盖；不取消在途运行，避免打断打 tag
 concurrency:
   group: release-please
   cancel-in-progress: false
@@ -18,7 +17,7 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
           client-id: ${{ secrets.RELEASE_PLEASE_APP_CLIENT_ID }}
@@ -34,9 +33,6 @@ jobs:
           config-file: .release-please-config.json
           manifest-file: .release-please-manifest.json
 
-      # Release PR 里 pyproject.toml 的 version 被 release-please 改动后，
-      # uv.lock 仍指向旧版本。checkout release PR 分支，跑一次 uv lock，把
-      # 同步 commit 推回该分支，保持 lock 与 source version 一致。
       - name: Checkout release PR branch
         if: ${{ steps.release.outputs.pr }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,8 +45,10 @@ jobs:
 
       - name: Set up uv
         if: ${{ steps.release.outputs.pr }}
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           # 本 job 持有可写 token 并向 release PR 分支推送提交，恢复的缓存条目会带着
           # 该写权限执行，故不启用缓存
           enable-cache: false
@@ -84,8 +82,7 @@ jobs:
         run: |
           snapshot=lib/catalog/snapshot
           fetched="$(mktemp -d)"
-          # 仅 https（含重定向）、限体积与耗时；体积上限与实例官方同步（lib/catalog/official_sync.py）一致
-          fetch() { # $1 文件名 $2 体积上限（字节）
+          fetch() {
             curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
               --max-filesize "$2" --max-time 30 --retry 2 -o "$fetched/$1" "$CATALOG_BASE_URL/$1"
           }

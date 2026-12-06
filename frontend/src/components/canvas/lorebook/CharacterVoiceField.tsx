@@ -24,13 +24,12 @@ import type { CharacterVoiceBinding } from "@/types";
 import { errMsg } from "@/utils/async";
 import { buildEntityRevisionKey } from "@/utils/project-changes";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
-import { rejectIfAssetBusy } from "./assetBusyGuard";
+import { rejectIfAssetBusy, useAssetBusy } from "./assetBusyGuard";
 import { useTrackWrite } from "./useAssetWrites";
 import { VoiceSampleButton } from "./VoiceSampleButton";
 
 const AUDIO_ACCEPT = ".wav,.mp3";
 
-/** mm:ss；无法确定时长（尚未加载完 metadata）时占位 --:--。 */
 function formatAudioDuration(seconds: number | null): string {
   if (seconds == null || !Number.isFinite(seconds)) return "--:--";
   const total = Math.round(seconds);
@@ -39,7 +38,6 @@ function formatAudioDuration(seconds: number | null): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-/** 参考音频的试听条。换音源时由调用方以 key 重建，播放进度不残留。 */
 function AudioPlayer({ src }: { src: string }) {
   const { t } = useTranslation(["dashboard", "assets"]);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -90,20 +88,14 @@ function AudioPlayer({ src }: { src: string }) {
 interface CharacterVoiceFieldProps {
   projectName: string;
   name: string;
-  /** 声音风格属于编辑单元的字段，由调用方持有。 */
   voiceStyle: string;
   onVoiceStyleChange: (value: string) => void;
   referenceAudio: string | undefined;
   voiceBinding: CharacterVoiceBinding;
   readOnly?: boolean;
-  /** 详情里其它写入或生成占用中：上传、删除与生成样本一起禁用。 */
   busy?: boolean;
 }
 
-/**
- * 角色的「声音」：声音风格进入未保存修改；参考音频的上传、删除与 TTS 生成样本立即执行。
- * 项目用提示词约束角色声音时参考音频不生效，折叠起来并说明怎样才生效。
- */
 export function CharacterVoiceField({
   projectName,
   name,
@@ -122,18 +114,25 @@ export function CharacterVoiceField({
   const [deleting, setDeleting] = useState(false);
   const track = useTrackWrite();
   const audioFp = useProjectsStore((s) => (referenceAudio ? s.getAssetFingerprint(referenceAudio) : null));
-  // 同扩展名替换（如 wav 换 wav）路径不变，靠指纹才能感知内容已更新
   const audioUrl = referenceAudio ? API.getFileUrl(projectName, referenceAudio, audioFp) : null;
-  const disabled = busy || uploading || deleting;
+  const localBusy = busy || uploading || deleting;
+  const voiceBusy = useAssetBusy("voice", "character", projectName, name);
+  const disabled = localBusy || voiceBusy;
 
   const refresh = () =>
     track(refreshAfterWrite(projectName, t, { invalidateKeys: [buildEntityRevisionKey("character", name)] }));
+
+  const openFilePicker = () => {
+    if (!localBusy && !rejectIfAssetBusy("voice", "character", projectName, name, t, "dashboard:voice_sample_resource_busy")) {
+      inputRef.current?.click();
+    }
+  };
 
   const upload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file || disabled) return;
-    if (rejectIfAssetBusy("character", projectName, name, t, "assets:gallery_busy_hint")) return;
+    if (rejectIfAssetBusy("voice", "character", projectName, name, t, "dashboard:voice_sample_resource_busy")) return;
     setUploading(true);
     try {
       await track(API.uploadFile(projectName, "character_audio_ref", file, name));
@@ -145,15 +144,14 @@ export function CharacterVoiceField({
     }
   };
 
-  // 打开确认框与确认删除时都复核占用态
   const requestDelete = () => {
-    if (disabled || rejectIfAssetBusy("character", projectName, name, t, "assets:delete_audio_busy_hint")) return;
+    if (disabled || rejectIfAssetBusy("voice", "character", projectName, name, t, "assets:delete_audio_busy_hint")) return;
     setConfirmingDelete(true);
   };
 
   const executeDelete = async () => {
     if (disabled) return;
-    if (rejectIfAssetBusy("character", projectName, name, t, "assets:delete_audio_busy_hint")) {
+    if (rejectIfAssetBusy("voice", "character", projectName, name, t, "assets:delete_audio_busy_hint")) {
       setConfirmingDelete(false);
       return;
     }
@@ -179,7 +177,7 @@ export function CharacterVoiceField({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                onClick={() => inputRef.current?.click()}
+                onClick={openFilePicker}
                 disabled={disabled}
                 aria-label={t("assets:reference_audio_replace")}
               >
@@ -203,7 +201,7 @@ export function CharacterVoiceField({
         <>
           <button
             type="button"
-            onClick={() => inputRef.current?.click()}
+            onClick={openFilePicker}
             disabled={disabled}
             className="focus-ring flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-border px-3 py-3 text-sm text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -216,7 +214,13 @@ export function CharacterVoiceField({
       {readOnly ? null : (
         <>
           <div>
-            <VoiceSampleButton projectName={projectName} characterName={name} busy={disabled} onSaved={refresh} />
+            <VoiceSampleButton
+              key={JSON.stringify([projectName, name])}
+              projectName={projectName}
+              characterName={name}
+              busy={localBusy}
+              onSaved={refresh}
+            />
           </div>
           <input
             ref={inputRef}

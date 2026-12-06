@@ -78,17 +78,14 @@ describe("VersionTimeMachine", () => {
 
     expect(API.getVersions).not.toHaveBeenCalled();
 
-    // Open the panel
     fireEvent.click(screen.getByRole("button", { name: /版本/ }));
 
-    // Click v1 pill to preview
     expect(await screen.findByRole("button", { name: "v1" })).toBeInTheDocument();
     expect(API.getVersions).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "v1" }));
     expect(await screen.findByAltText("版本 v1 预览")).toBeInTheDocument();
     expect(screen.getByText("old prompt")).toBeInTheDocument();
 
-    // Click restore button in header
     fireEvent.click(screen.getByRole("button", { name: /切换到此版本/ }));
 
     await waitFor(() => {
@@ -101,7 +98,6 @@ describe("VersionTimeMachine", () => {
       expect(onRestore).toHaveBeenCalledWith(1);
       expect(API.getVersions).toHaveBeenCalledTimes(2);
     });
-    // 切换结果体现在「当前」标记上，成功不弹提示
     expect(await screen.findByText("当前 v1")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /切换到此版本/ })).not.toBeInTheDocument();
     expect(useAppStore.getState().toast).toBeNull();
@@ -138,14 +134,12 @@ describe("VersionTimeMachine", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "v1" }));
     expect(screen.getByAltText("版本 v1 预览")).toBeInTheDocument();
-    // 别处（如 Agent）生成了新版本：预览选中不沿用到新的版本列表
     act(() => useProjectsStore.getState().updateAssetFingerprints({ "products/Cup.png": 2 }));
     expect(screen.queryByAltText("版本 v1 预览")).not.toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole("button", { name: "v1" }));
     fireEvent.click(screen.getByRole("button", { name: "切换到此版本" }));
     await waitFor(() => expect(API.restoreVersion).toHaveBeenCalledWith("demo", "products", "Cup", 1));
-    // 恢复本身换了指纹，刚恢复的版本仍保持选中
     await waitFor(() => expect(useProjectsStore.getState().assetFingerprints["products/Cup.png"]).toBe(3));
     expect(await screen.findByAltText("版本 v1 预览")).toBeInTheDocument();
     useProjectsStore.setState({ assetFingerprints: {} });
@@ -207,7 +201,6 @@ describe("VersionTimeMachine", () => {
     fireEvent.click(screen.getByRole("button", { name: /版本/ }));
     expect(await screen.findByRole("button", { name: "v1" })).toBeInTheDocument();
 
-    // Click v1 pill to preview
     fireEvent.click(screen.getByRole("button", { name: "v1" }));
 
     const previewImage = await screen.findByAltText("版本 v1 预览");
@@ -354,7 +347,7 @@ describe("VersionTimeMachine", () => {
     expect(presentation).not.toHaveBeenCalled();
   });
 
-  it("previews manual-upload history through the shared raw presentation seam", async () => {
+  it("previews and restores manual-upload history with the selected presentation", async () => {
     vi.spyOn(API, "getVersions").mockResolvedValue({
       resource_type: "videos",
       resource_id: "E1S01",
@@ -366,16 +359,17 @@ describe("VersionTimeMachine", () => {
           created_at: "2026-02-01T00:00:00Z",
           file_size: 10,
           is_current: false,
-          restorable: false,
+          restorable: true,
           presentation_available: true,
           source: "manual_upload",
           file_url: "/api/v1/files/demo/versions/videos/E1S01_v1.mp4",
         },
       ],
     });
+    const restore = vi.spyOn(API, "restoreVersion").mockResolvedValue({ success: true });
     const presentation = vi.spyOn(API, "getPresentation").mockResolvedValue({
       schema_version: 1,
-      provenance: "unavailable",
+      provenance: "verified",
       episode: 1,
       resource_type: "videos",
       script_file: "episode_1.json",
@@ -384,15 +378,15 @@ describe("VersionTimeMachine", () => {
       persisted: false,
       unit_id: "E1S01",
       variant: "post_production",
-      speech_mode: null,
+      speech_mode: "silent",
       selection: "history",
-      currency: null,
+      currency: "current",
       video: {
         artifact_path: "versions/videos/E1S01_v1.mp4",
         version: 1,
         selection: "history",
-        currency: null,
-        basis: null,
+        currency: "current",
+        basis: { kind: "artifact-video/upload", kind_version: 1, digest: `sha256-v1:${"b".repeat(64)}` },
         content_digest: `sha256-v1:${"a".repeat(64)}`,
         actual_duration_seconds: 4,
         start_microseconds: 0,
@@ -402,14 +396,13 @@ describe("VersionTimeMachine", () => {
       },
       narration_audio: null,
       subtitles: [],
-      subtitle_basis: null,
-      presentation_basis: null,
-      timing: null,
-      subtitles_adjustable: false,
-      subtitles_webvtt: null,
+      subtitle_basis: { kind: "artifact-subtitle", kind_version: 1, digest: `sha256-v1:${"b".repeat(64)}` },
+      presentation_basis: { kind: "artifact-presentation", kind_version: 1, digest: `sha256-v1:${"b".repeat(64)}` },
+      timing: "mechanical",
+      subtitles_adjustable: true,
+      subtitles_webvtt: "WEBVTT\n",
     });
 
-    // 预览的可访问名称按本集位置称呼分镜：E1S01 排在第 2 位
     useProjectsStore.setState({
       currentScripts: {
         "episode_1.json": {
@@ -434,8 +427,11 @@ describe("VersionTimeMachine", () => {
       "E1S01",
       expect.objectContaining({ videoVersion: 1 }),
     );
-    expect(screen.getByText("来源不可用")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /切换到此版本/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("来源不可用")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /切换到此版本/ }));
+    await waitFor(() => {
+      expect(restore).toHaveBeenCalledWith("demo", "videos", "E1S01", 1);
+    });
   });
 
   it("disables version restore while the resource is busy (image_edit in flight)", async () => {
@@ -486,9 +482,6 @@ describe("VersionTimeMachine", () => {
     expect(restoreSpy).not.toHaveBeenCalled();
   });
 
-  // busy 是渲染快照：版本面板打开着的这段时间里 Agent 入队、批量入口或轮询落库都可能
-  // 占用该资源，新 prop 冲刷到按钮之前的一次点击仍会发出恢复请求，与在跑的任务并发写
-  // 同一个资源文件。故提交处理器里再做一次新鲜读。
   it("恢复提交时刻复核占用态，命中即拒绝并提示", async () => {
     vi.spyOn(API, "getVersions").mockResolvedValue({
       resource_type: "storyboards",
@@ -515,7 +508,6 @@ describe("VersionTimeMachine", () => {
       ],
     });
     const restoreSpy = vi.spyOn(API, "restoreVersion").mockResolvedValue({ success: true });
-    // 渲染期空闲（busy 缺省为 false，按钮可点），提交时刻已被别的入口占用
     const checkBusy = vi.fn().mockReturnValue(true);
 
     render(
@@ -681,7 +673,6 @@ describe("VersionTimeMachine", () => {
       list.mockClear();
       fireEvent.click(screen.getByRole("button", { name: "v1：移入项目回收站？" }));
       await waitFor(() => expect(useAppStore.getState().toast?.text).toBe("无法删除 v1：boom"));
-      // 列表可能已过期（别处切换了当前版本）：重拉，但不闪成加载态、焦点仍在图标上
       await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
       expect(screen.getByRole("button", { name: "v1" })).toBeInTheDocument();
       await waitFor(() => expect(screen.getByRole("button", { name: "将 v1 移入项目回收站" })).toHaveFocus());
@@ -706,7 +697,7 @@ describe("VersionTimeMachine", () => {
       const remove = vi.spyOn(API, "deleteFileViewEntry").mockResolvedValue(deleted);
       renderOpen({ busy: true });
       const hints = await screen.findAllByRole("button", { name: "生成或编辑进行中，暂无法删除版本" });
-      expect(hints).toHaveLength(2); // v1、v3；当前版本 v2 的原因优先说「当前版本」
+      expect(hints).toHaveLength(2);
       expect(hints[0]).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(hints[0]);
       expect(screen.queryByRole("button", { name: /移入项目回收站？/ })).not.toBeInTheDocument();

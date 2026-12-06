@@ -8,6 +8,7 @@ import {
   WORKSPACE_ROUTE_PROPS,
   WORKSPACE_ROUTE_SCENES,
 } from "@/app-routes";
+import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectData } from "@/types";
 
 const ASSET_KINDS = [
@@ -17,10 +18,10 @@ const ASSET_KINDS = [
   { key: "product", labelKey: "overview_asset_product", route: WORKSPACE_ROUTE_PRODUCTS },
 ] as const;
 
-/** 资产图完成度一行：每类「已有 / 总数」链接到对应画廊，有过期时追加过期数。商品只在广告项目出现。 */
 export function AssetProgressLine({ data }: { data: ProjectData }) {
   const { t } = useTranslation("dashboard");
-  const assets = data.status?.assets;
+  const previewAssets = useProjectsStore((s) => s.previewAssets);
+  const assets = data.status?.assets ?? previewAssets;
   if (!assets) return null;
   const kinds = ASSET_KINDS.filter((kind) => kind.key !== "product" || data.content_mode === "ad");
 
@@ -28,7 +29,7 @@ export function AssetProgressLine({ data }: { data: ProjectData }) {
     <div className="flex flex-wrap items-baseline gap-x-1 gap-y-1 text-sm">
       <span className="mr-2 text-muted-foreground">{t("overview_assets_label")}</span>
       {kinds.map((kind, index) => {
-        const count = assets[kind.key] ?? { total: 0, available: 0, stale: 0 };
+        const count = assets[kind.key] ?? { total: 0, available: 0 };
         return (
           <Fragment key={kind.key}>
             {index > 0 ? (
@@ -41,12 +42,6 @@ export function AssetProgressLine({ data }: { data: ProjectData }) {
               className="focus-ring rounded-sm px-1 text-subtle-foreground hover:text-foreground hover:underline"
             >
               {t(kind.labelKey)} <span className="num">{count.available}/{count.total}</span>
-              {count.stale > 0 ? (
-                <>
-                  {" "}
-                  <span className="text-warn">{t("overview_asset_stale", { count: count.stale })}</span>
-                </>
-              ) : null}
             </Link>
           </Fragment>
         );

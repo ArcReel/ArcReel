@@ -1,3 +1,4 @@
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -6,6 +7,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import scenes
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import FakeProjectAssetMutationMixin, use_project_manager
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class _FakePM(FakeProjectAssetMutationMixin):
@@ -74,14 +77,12 @@ class TestScenesRouter:
     def test_error_mapping(self, monkeypatch):
         fake_pm = _FakePM()
         with _client(monkeypatch, fake_pm) as client:
-            # 重复名 → 409
             dup_resp = client.post(
                 "/api/v1/projects/demo/scenes",
                 json={"name": "祠堂", "description": ""},
             )
             assert dup_resp.status_code == 409
 
-            # 不存在的场景 → 404
             missing_resp = client.patch(
                 "/api/v1/projects/demo/scenes/不存在",
                 json={"description": "x"},
@@ -111,7 +112,6 @@ class TestScenesRouterDoesNotCollideWithProjects:
         app = FastAPI()
         register_error_handlers(app)
         app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-        # 与 server/app.py 同序：projects 先 include
         app.include_router(projects_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
         app.include_router(scenes.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
 

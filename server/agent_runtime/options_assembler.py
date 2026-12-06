@@ -11,6 +11,7 @@ policy，装配天职是开会话时现场读 DB / 扫盘则允许 I/O 归本类
 """
 
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from arcreel_catalog_core import ReasoningEffort
 from lib.agent.agent_memory_index import INDEX_FILENAME, truncate_memory_index
 from lib.agent.agent_memory_paths import is_valid_memory_user_id, project_memory_dir
 from lib.agent.agent_session_store import (
@@ -27,6 +29,7 @@ from lib.agent.agent_session_store import (
 )
 from lib.agent.agent_session_store.store import DbSessionStore
 from lib.agent.credential_tiers import AgentPricing
+from lib.agent.session_config import sdk_reasoning_options
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.engine import async_session_factory as default_async_session_factory
 from lib.i18n import DEFAULT_LOCALE, LOCALE_LANGUAGE_MAP
@@ -55,7 +58,7 @@ CLI_STDOUT_MAX_BUFFER_BYTES = 32 * 1024 * 1024
 class AgentEnv(dict[str, str]):
     """注入 ``ClaudeAgentOptions.env`` 的环境变量，并带着注入凭证的计价依据快照。
 
-    记账按会话连接时注入的凭证及其当时的倍率与档位绑定计价（docs/adr/0017、docs/adr/0102），快照随 env 一起交给
+    记账按会话连接时注入的凭证及其当时的倍率与档位绑定计价（docs/adr/0027、docs/adr/0102），快照随 env 一起交给
     会话层；没有生效凭证、env 回退到系统设置时为默认值。
     """
 
@@ -70,10 +73,14 @@ def agent_pricing_of(options: object) -> AgentPricing:
     return env.agent_pricing if isinstance(env, AgentEnv) else AgentPricing()
 
 
-async def load_provider_env_overrides() -> dict[str, str]:
+async def load_provider_env_overrides(
+    *,
+    credential_id: int | None = None,
+    main_model: str | None = None,
+) -> dict[str, str]:
     """构造 options.env 注入字典，返回 :class:`AgentEnv`。
 
-    - ANTHROPIC_* 从 DB active credential 取真值
+    - ANTHROPIC_* 从指定凭证（或默认 active credential）取真值，``main_model`` 仅覆盖主对话模型
     - 其他 provider env 全部空值覆盖（防御性兜底）
 
     环境变量名单以 ``env_keys`` 为单一真相源；SDK 子进程只认 env 认证，父进程环境
@@ -84,7 +91,10 @@ async def load_provider_env_overrides() -> dict[str, str]:
     from lib.db import async_session_factory
 
     async with async_session_factory() as session:
-        anthropic = await build_anthropic_env(session)
+        if credential_id is None and main_model is None:
+            anthropic = await build_anthropic_env(session)
+        else:
+            anthropic = await build_anthropic_env(session, credential_id=credential_id, main_model=main_model)
 
     result = AgentEnv(anthropic.env, agent_pricing=anthropic.pricing)
     for key in OTHER_PROVIDER_ENV_KEYS:
@@ -137,15 +147,30 @@ class OptionsAssembler:
         self._provider_env_loader = provider_env_loader
         self._session_factory_provider = session_factory_provider or (lambda: None)
         self._user_id_provider = user_id_provider or (lambda: DEFAULT_USER_ID)
-        # session store 单例缓存：每个 assembler 一份，避免每次 build 都新建 store。
         self._cached_session_store: DbSessionStore | None = None
         self._session_store_resolved = False
 
-    async def build_provider_env_overrides(self) -> dict[str, str]:
+    async def build_provider_env_overrides(
+        self,
+        *,
+        credential_id: int | None = None,
+        main_model: str | None = None,
+    ) -> dict[str, str]:
         """DB 凭证注入入口。默认走模块级 ``load_provider_env_overrides``（现取 module
         global 以便测试 patch）；构造时注入 ``provider_env_loader`` 则改用注入源。"""
-        loader = self._provider_env_loader or load_provider_env_overrides
-        return await loader()
+        loader: Any = self._provider_env_loader or load_provider_env_overrides
+        params = inspect.signature(loader).parameters
+        kwargs: dict[str, Any] = {}
+        accepts_varkw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if credential_id is not None and ("credential_id" in params or accepts_varkw):
+            kwargs["credential_id"] = credential_id
+        if main_model is not None and ("main_model" in params or accepts_varkw):
+            kwargs["main_model"] = main_model
+        result = await loader(**kwargs)
+        explicit_main = (main_model or "").strip()
+        if explicit_main and isinstance(result, dict):
+            result["ANTHROPIC_MODEL"] = explicit_main
+        return result
 
     async def _build_append_prompt(self, project_name: str, locale: str = DEFAULT_LOCALE) -> str:
         """Build the append portion for SystemPromptPreset.
@@ -279,6 +304,9 @@ class OptionsAssembler:
         locale: str = DEFAULT_LOCALE,
         stderr: Callable[[str], None] | None = None,
         session_id: str | None = None,
+        credential_id: int | None = None,
+        model: str | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> Any:
         """Build ClaudeAgentOptions for a session.
 
@@ -298,10 +326,6 @@ class OptionsAssembler:
 
         project_cwd = await asyncio.to_thread(self._resolve_project_cwd, project_name)
 
-        # Build PreToolUse hooks — file access control MUST use hooks because
-        # Read/Glob/Grep are matched by allow rules (step 4 in the SDK
-        # permission chain) before reaching can_use_tool (step 5).  Hooks
-        # (step 1) fire for ALL tool calls and can override allow rules.
         hooks: dict[HookEvent, list[HookMatcher]] | None = None
         hook_callbacks: list[Any] = [
             self._subagent_tool_hook,
@@ -312,8 +336,6 @@ class OptionsAssembler:
             # can_use_tool.
             hook_callbacks.insert(0, self._keep_stream_open_hook)
 
-        # Shared dict: PreToolUse saves file backup, PostToolUse restores
-        # on corruption.  Keyed by tool_use_id.
         json_backups: dict[str, tuple[Path, str]] = {}
 
         hooks = {
@@ -341,12 +363,10 @@ class OptionsAssembler:
             ],
         }
 
-        provider_env = await self.build_provider_env_overrides()
+        provider_env = await self.build_provider_env_overrides(credential_id=credential_id, main_model=model)
         provider_env.update(
             {
                 "ARCREEL_EMBEDDED_AGENT": "1",
-                # 订阅 session_state_changed 帧：后台子智能体结束后 CLI 还欠一轮时持续报 running，
-                # 与 SDK 判定 run 是否结束的依据相同；会话层据此决定能否断开 CLI。
                 "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
                 "ARCREEL_API_BASE": (os.environ.get("ARCREEL_API_BASE") or "http://127.0.0.1:1241/api/v1").rstrip("/"),
                 "ARCREEL_API_TOKEN": (
@@ -359,38 +379,31 @@ class OptionsAssembler:
         user_id = self._user_id_provider()
 
         def _build_sandbox_and_mcp_server() -> tuple[dict[str, Any], McpSdkServerConfig]:
-            # 两者都会扫盘/建目录（sandbox 敏感路径解析、MCP 服务的 ProjectManager），合并一次卸到线程。
             sandbox = policy.build_sandbox_settings(project_cwd)
-            # 内置 ArcReel in-process MCP server — handler 跑在主进程，绕过 sandbox。
             server = build_arcreel_mcp_server(project_name=project_name, data_root=self.data_root, user_id=user_id)
             return sandbox, server
 
         sandbox_typed, arcreel_server = await asyncio.to_thread(_build_sandbox_and_mcp_server)
 
-        # Windows 回退：sandbox 关闭时 Bash 系列被剥离出 allowed_tools，
-        # 让 _can_use_tool 接管 prefix 白名单匹配。
         allowed_tools = policy.filter_allowed_tools(self._allowed_tools)
-        # 通配符让后续新增 tool 不必同步改 allowed_tools。
         allowed_tools.append("mcp__arcreel__*")
+
+        cli_model = (model or "").strip() or None
+        thinking_opt, effort_opt = sdk_reasoning_options(reasoning_effort)
 
         return ClaudeAgentOptions(
             cwd=str(project_cwd),
             setting_sources=self._setting_sources,
-            # 项目记忆：把原生 auto memory 的目录从「按 git 仓库根派生」重定向到项目目录内，
-            # 否则同一台机器上所有 ArcReel 项目与开发者的交互会话共用一份 MEMORY.md。
-            # 走 JSON 串而非物化 settings 文件：路径按会话变化，落盘会与 profile manifest 的
-            # 「未改内置文件」判定打架（ADR 0074）。settings 落 flag settings 层，优先级高于
-            # 项目 .claude/settings.json；SDK 随后把 ``sandbox`` 并进同一份 JSON。
-            # 不显式设 autoMemoryEnabled：原生默认即开启。
             settings=json.dumps({"autoMemoryDirectory": str(project_memory_dir(project_cwd))}),
             allowed_tools=allowed_tools,
             max_turns=self._max_turns_provider(),
+            model=cli_model,
+            thinking=thinking_opt,  # type: ignore[arg-type]  # ThinkingConfigDisabled 字面量 dict 符合 SDK 类型契约
+            effort=effort_opt,
             system_prompt=SystemPromptPreset(
                 type="preset",
                 preset="claude_code",
                 append=await self._build_append_prompt(project_name, locale=locale),
-                # 会话首轮记录系统提示，之后每轮（含 resume）原样沿用：记忆等动态段的变化
-                # 不再打断 prompt cache。代价是 append 在会话内固定，resume 不会按新 locale 重建。
                 snapshot=True,
             ),
             include_partial_messages=True,
@@ -499,7 +512,6 @@ class OptionsAssembler:
                     file_path,
                     tool_name,
                     project_cwd,
-                    # 与 policy 同为现取：user_id 决定用户记忆目录，随会话所属用户变化。
                     user_id=self._user_id_provider(),
                 )
                 if not allowed:
@@ -547,14 +559,12 @@ class OptionsAssembler:
             if not file_path or not file_path.endswith(".json"):
                 return {}
 
-            # --- Reject curly/smart quotes that would corrupt JSON ---
-            _CURLY_QUOTES = "“”„‟"  # ""„‟
+            _CURLY_QUOTES = "“”„‟"
 
             def _has_curly_quotes(text: str) -> bool:
                 """Return True if *text* contains Unicode curly/smart quotes."""
                 return any(ch in _CURLY_QUOTES for ch in text)
 
-            # --- Simulate the result without touching the file ---
             simulated: str | None = None
 
             if tool_name == "Write":
@@ -610,12 +620,10 @@ class OptionsAssembler:
                     )
                     return {}
 
-                # Save backup for PostToolUse restore on corruption
                 if json_backups is not None and _tool_use_id:
                     json_backups[_tool_use_id] = (resolved, current)
 
                 if old_string not in current:
-                    # Edit tool will fail on its own; no need to intervene.
                     logger.info(
                         "JSON 校验 hook: tool=Edit file=%s skip=old_string未匹配 old_len=%d new_len=%d file_len=%d",
                         file_path,
@@ -717,7 +725,6 @@ class OptionsAssembler:
             if not file_path or not file_path.endswith(".json"):
                 return {}
 
-            # Pop the backup regardless of outcome to avoid memory leaks
             backup = json_backups.pop(tool_use_id, None) if tool_use_id else None
 
             try:
@@ -734,7 +741,6 @@ class OptionsAssembler:
                 )
                 return {}
             except json.JSONDecodeError as exc:
-                # File is corrupt — restore from backup if available
                 restored = False
                 if backup:
                     backup_path, backup_content = backup

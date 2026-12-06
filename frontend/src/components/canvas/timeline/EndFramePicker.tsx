@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Loader2, Upload } from "lucide-react";
+import { Check, Loader2, Upload, ZoomIn } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { AspectFrame } from "@/components/canvas/shared/AspectFrame";
 import { UPLOAD_IMAGE_ACCEPT } from "@/components/canvas/shared/UploadIconButton";
+import {
+  buildProjectThumbnailPreview,
+  ThumbnailHoverTrigger,
+  ThumbnailPreviewGroup,
+  useThumbnailPreviewFullscreen,
+} from "@/components/shared/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,14 +26,12 @@ import { getScriptItems, type EditorContentMode } from "@/utils/script-shape";
 import { stripScriptsPrefix } from "@/utils/task-target";
 import { itemPositionLabel } from "@/utils/episode-display";
 
-/** 可选的项目内图片：path 是项目内相对路径，交给 /end-frame/select 做快照复制。 */
 interface PickableImage {
   path: string;
   label: string;
 }
 
 interface ImageGroup {
-  /** 分组标题（已翻译） */
   title: string;
   images: PickableImage[];
 }
@@ -38,23 +42,12 @@ interface EndFramePickerProps {
   contentMode: EditorContentMode;
   aspectRatio: "9:16" | "16:9";
   onClose: () => void;
-  /** 选定项目内图片：交由父级调用设置 API（父级负责提交时刻的占用复核）。 */
   onPickProjectImage: (sourcePath: string) => void;
-  /** 选定本地文件上传：同上。 */
   onPickUpload: (file: File) => void;
-  /** 设置请求在途：禁用确认，避免重复提交。 */
   submitting?: boolean;
-  /** 弹窗打开后占用态发生变化（如本分镜被入队）：与提交在途一并禁用写入通道。 */
   disabled?: boolean;
 }
 
-/**
- * 尾帧选图器：单选，两条通道同一落点。
- *
- * 通道一是项目内图片按来源分组平铺（本集分镜图 / 本集宫格切图），
- * 选定后走 `/end-frame/select` 按相对路径快照复制；通道二是 header 的上传入口，
- * 走 `/end-frame/upload`。两者都不建立对源图的引用，源图后续变动不影响尾帧。
- */
 export function EndFramePicker({
   projectName,
   scriptFile,
@@ -74,8 +67,6 @@ export function EndFramePicker({
   const script = useProjectsStore((s) => s.currentScripts[scriptFile]);
   const [gridImages, setGridImages] = useState<PickableImage[]>([]);
 
-  // 宫格切图不在 store 里，弹窗打开时拉一次。取消走 AbortSignal：
-  // 弹窗在响应到达前被关闭时，不再往已卸载组件写 state。
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -101,7 +92,6 @@ export function EndFramePicker({
       })
       .catch(() => {
         if (signal.aborted) return;
-        // 宫格取不到不阻断选图：其余分组仍可用，空分组自然不渲染。
         setGridImages([]);
       });
     return () => {
@@ -126,7 +116,6 @@ export function EndFramePicker({
     <Dialog
       open
       onOpenChange={(open) => {
-        // 设置请求在途时忽略关闭：结果回来前关掉，成功与失败都无处落脚。
         if (!open && !submitting) onClose();
       }}
     >
@@ -156,29 +145,31 @@ export function EndFramePicker({
           {groups.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">{t("end_frame_picker_empty")}</p>
           ) : (
-            <div className="flex flex-col gap-4">
-              {groups.map((grp) => (
-                <section key={grp.title} className="flex flex-col gap-2">
-                  <h3 className="text-sm font-medium text-foreground">
-                    {grp.title}
-                    <span className="num ml-1.5 font-normal text-muted-foreground">{grp.images.length}</span>
-                  </h3>
-                  <ul className="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-2">
-                    {grp.images.map((img) => (
-                      <li key={img.path} className="flex min-w-0">
-                        <PickerCell
-                          projectName={projectName}
-                          image={img}
-                          aspectRatio={aspectRatio}
-                          selected={selected?.path === img.path}
-                          onToggle={() => setSelected((prev) => (prev?.path === img.path ? null : img))}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
-            </div>
+            <ThumbnailPreviewGroup side="top">
+              <div className="flex flex-col gap-4">
+                {groups.map((grp) => (
+                  <section key={grp.title} className="flex flex-col gap-2">
+                    <h3 className="text-sm font-medium text-foreground">
+                      {grp.title}
+                      <span className="num ml-1.5 font-normal text-muted-foreground">{grp.images.length}</span>
+                    </h3>
+                    <ul className="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-2">
+                      {grp.images.map((img) => (
+                        <li key={img.path} className="flex min-w-0">
+                          <PickerCell
+                            projectName={projectName}
+                            image={img}
+                            aspectRatio={aspectRatio}
+                            selected={selected?.path === img.path}
+                            onToggle={() => setSelected((prev) => (prev?.path === img.path ? null : img))}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            </ThumbnailPreviewGroup>
           )}
         </DialogBody>
 
@@ -208,38 +199,64 @@ interface PickerCellProps {
 }
 
 function PickerCell({ projectName, image, aspectRatio, selected, onToggle }: PickerCellProps) {
+  const { t } = useTranslation("dashboard");
   const fp = useProjectsStore((s) => s.getAssetFingerprint(image.path));
+  const openFullscreen = useThumbnailPreviewFullscreen();
+  const previewItem = buildProjectThumbnailPreview({
+    projectName,
+    path: image.path,
+    fingerprint: fp,
+    title: image.label,
+    thumbWidth: 320,
+  });
+
   return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      onClick={onToggle}
+    <div
       className={cn(
-        "focus-ring relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card text-left transition-colors duration-fast",
+        "group relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card transition-colors duration-fast",
         selected ? "border-primary" : "border-border hover:border-input",
       )}
     >
-      <AspectFrame ratio={aspectRatio}>
-        <img
-          src={API.getFileUrl(projectName, image.path, fp, { width: 320 })}
-          alt=""
-          loading="lazy"
-          className="h-full w-full object-cover"
+      <button
+        type="button"
+        aria-pressed={selected}
+        onClick={onToggle}
+        className="focus-ring flex min-w-0 flex-1 flex-col text-left"
+      >
+        <ThumbnailHoverTrigger item={previewItem} className="block w-full">
+          <AspectFrame ratio={aspectRatio}>
+            <img
+              src={previewItem.thumbSrc}
+              alt=""
+              loading="lazy"
+              className="h-full w-full object-cover"
+            />
+          </AspectFrame>
+        </ThumbnailHoverTrigger>
+        <TruncatedText
+          text={image.label}
+          focusable={false}
+          className="px-1.5 py-1 text-xs font-medium text-subtle-foreground"
         />
-      </AspectFrame>
-      <TruncatedText
-        text={image.label}
-        focusable={false}
-        className="px-1.5 py-1 text-xs font-medium text-subtle-foreground"
-      />
+      </button>
       {selected && (
         <span
           aria-hidden
-          className="absolute top-1.5 right-1.5 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground"
+          className="pointer-events-none absolute top-1.5 left-1.5 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground"
         >
           <Check className="size-3" strokeWidth={3} />
         </span>
       )}
-    </button>
+      <div className="absolute top-1.5 right-1.5 opacity-0 transition-opacity duration-fast group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
+        <Button
+          variant="secondary"
+          size="icon-xs"
+          onClick={() => openFullscreen?.(previewItem)}
+          aria-label={t("image_fullscreen_preview", { name: image.label })}
+        >
+          <ZoomIn aria-hidden />
+        </Button>
+      </div>
+    </div>
   );
 }

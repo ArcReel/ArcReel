@@ -25,7 +25,7 @@ from server.error_handlers import register_error_handlers
 from server.routers import edit_timelines
 from server.routers import project_trash as trash_router
 from tests.auth_deps import override_auth
-from tests.factories import install_current_video, make_test_clip
+from tests.factories import install_current_video, install_uploaded_video, make_test_clip
 from tests.fakes import use_project_manager
 
 AGENT = RevisionAuthor(kind="arcreel_agent")
@@ -35,6 +35,10 @@ AGENT = RevisionAuthor(kind="arcreel_agent")
 async def timeline_client(
     file_db_factory, timeline_project: ProjectManager, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[AsyncClient]:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
+    install_uploaded_video(timeline_project.get_project_path("demo"), "reference_videos", "E1U1", seconds=0.5)
     use_project_manager(monkeypatch, timeline_project)
     app = FastAPI()
     register_error_handlers(app)
@@ -241,7 +245,6 @@ async def test_a_deleted_timeline_comes_back_from_the_trash_with_its_final_cut(
     assert (await timeline_client.get(_url(timeline_id))).status_code == 200
     assert (project_dir / rendered.artifact_path).is_file()
     assert adapter.get_entry(key) == claim
-    # 临时项目迁移得出的项目级状态不带回
     assert (project_dir / "project.json").read_bytes() == project_json
     assert (await timeline_client.get("/api/v1/projects/demo/trash")).json()["records"] == []
     rerendered = await final_cut.render("demo", timeline_id, narration="without_narration", subtitles="no_subtitles")
@@ -321,7 +324,6 @@ async def test_a_failed_timeline_restore_leaves_the_project_and_the_record_as_th
     project_dir = timeline_project.get_project_path("demo")
     assert (await timeline_client.delete(_url(timeline_id))).status_code == 204
     record = await _only_trash_record(timeline_client)
-    # 文档能落回，渲染文件的途经目录却被换成了符号链接
     (tmp_path / "outside").mkdir()
     (project_dir / "renders" / "episode_1").rmdir()
     (project_dir / "renders" / "episode_1").symlink_to(tmp_path / "outside")

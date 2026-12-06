@@ -2,13 +2,10 @@ import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 
-// 全局设置的「外部 Agent 接入」与「访问令牌」：步骤页、创建令牌对话框（含一次性展示的完整令牌）、
-// 多条长名称令牌的列表与吊销确认。
 
 const EXTERNAL_AGENT = "/app/settings?section=external-agent";
 const ACCESS_TOKENS = "/app/settings?section=access-tokens";
 
-// 压力变体：令牌多、名称长，永久、已过期、未过期与从未使用混在一起（固定时间是 2026-01-01）。
 const MANY_TOKENS: ApiOverrides = {
   "GET /api/v1/api-keys": {
     status: 200,
@@ -48,7 +45,6 @@ const CREATED_TOKEN: ApiOverrides = {
   },
 };
 
-// 吊销失败的原因很长：说明在只读的对话框正文里折行，超出可用高度后由正文滚动。
 const REVOKE_FAILED: ApiOverrides = {
   ...MANY_TOKENS,
   "DELETE /api/v1/api-keys/2": {
@@ -74,6 +70,8 @@ async function openCreateDialog(page: Page) {
 defineRegionScenarios("外部 Agent 接入与访问令牌", [
   {
     name: "外部 Agent 接入按三步展示，滚到底时给 AI Agent 的提示词与复制按钮可达",
+    viewports: "both",
+    a11y: true,
     path: EXTERNAL_AGENT,
     ready: externalAgentReady,
     act: async (page) => {
@@ -81,20 +79,18 @@ defineRegionScenarios("外部 Agent 接入与访问令牌", [
       await main.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
       await expect(page.getByRole("button", { name: "复制提示词" })).toBeInViewport({ ratio: 1 });
     },
-    screenshot: { name: "external-agent", target: (page) => page.getByRole("main"), showsOrigin: true },
   },
   {
     name: "第三步打开创建访问令牌对话框，表单与按钮留在视口内",
+    a11y: true,
     path: EXTERNAL_AGENT,
     ready: externalAgentReady,
     act: async (page) => {
       await openCreateDialog(page);
       const dialog = page.getByRole("dialog", { name: "创建访问令牌" });
       await expect(dialog).toBeInViewport({ ratio: 1 });
-      // 打开时焦点落在名称输入框，回车即可提交
       await expect(dialog.getByRole("textbox", { name: "名称" })).toBeFocused();
     },
-    screenshot: { name: "access-token-create", target: (page) => page.getByRole("dialog") },
   },
   {
     name: "创建成功后对话框一次性展示完整令牌，长令牌折行不撑出视口",
@@ -110,10 +106,10 @@ defineRegionScenarios("外部 Agent 接入与访问令牌", [
       await expect(created.getByRole("button", { name: "复制访问令牌" })).toBeVisible();
       await expect(created).toBeInViewport({ ratio: 1 });
     },
-    screenshot: { name: "access-token-created", target: (page) => page.getByRole("dialog") },
   },
   {
     name: "访问令牌多且名称长时，列表在外壳主体里滚动到底，吊销按钮可达",
+    viewports: "both",
     path: ACCESS_TOKENS,
     api: MANY_TOKENS,
     ready: async (page) => {
@@ -134,8 +130,6 @@ defineRegionScenarios("外部 Agent 接入与访问令牌", [
       await settingsReady(page);
       await page.getByRole("table", { name: "访问令牌列表" }).waitFor();
     },
-    // 只截令牌表：分区顶部的配置问题横幅不属于本区域，不进本区域的基线
-    screenshot: { name: "access-tokens", target: (page) => page.getByRole("table", { name: "访问令牌列表" }) },
   },
   {
     name: "吊销确认对话框打开时，焦点在取消上且按钮留在视口内",

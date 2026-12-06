@@ -1,8 +1,7 @@
 ---
 id: files-and-trash
 title: File View and Project Trash
-sidebar_position: 7
-update_docs: fact-check
+sidebar_position: 8
 ---
 
 # File View and Project Trash {#files-and-trash}
@@ -36,21 +35,18 @@ While a generated result is being saved or rolled back, that resource's past ver
 ## Where deletions go {#where-deletions-go}
 
 - Deleting project content is no longer a hard delete. The confirmation dialogs for deleting an episode, deleting an asset, removing a storyboard, deleting a source file, deleting an edit timeline, and similar operations all state that the content moves to the project trash and is kept for 30 days.
-- Older versions produced by regeneration or editing stay in the version history and do not go to the project trash. The project trash holds only content that was deleted on purpose.
-- The project trash is the **Project trash** section under **Files** in the workspace. Each deletion record shows the object, the deletion time, who started it (you or the Agent), and the space it uses. The object is shown by type and name, for example Episode "title", Source file "name", or Planning draft of episode N; file records show the path. Shots, video units, and end frames are shown by their position and opening text at deletion, for example "Shot title · 5: opening text…", so several records from the same episode can be told apart.
+- Older versions produced by regeneration or editing stay in the version history and do not go to the project trash. When an older project is upgraded, its retired drafts also move to the project trash.
+- The project trash is the **Project trash** section under **Files** in the workspace. Each deletion record shows the object, the deletion time, its source (you, the Agent, or a project upgrade), and the space it uses. The object is shown by type and name, for example Episode "title", Source file "name", or Planning draft of episode N; file records show the path. Shots, video units, and end frames are shown by their position and opening text at deletion, for example "Shot title · 5: opening text…", so several records from the same episode can be told apart.
 - The project trash is not project content: it does not appear in the file tree, and a project ZIP does not include it.
 
 ## Deleting and restoring each type of object {#objects}
 
 ### General restore rules {#restore-rules}
 
-- A restore only adds. The restored object comes back as new content: it does not overwrite existing content and does not merge with it. If its original name or number is taken, it comes back under a new name or number. The few cases where it cannot be put back are covered later in this section.
-- If the original name or number is free, it is reused. If it is already taken, the object comes back under a new name or number. Storyboards and video units are the exception: they always come back under a new number. The notification after the restore states the new name or number.
-- Restored artifacts are checked for freshness as usual: if their inputs changed after the deletion, they show as stale and need regenerating.
-- Content you just restored can be deleted again and goes back to the project trash.
-- If the same deletion record is restored several times at once, only one restore takes effect, and the later requests report that the record no longer exists.
-- If there is no free place to put the object back, nothing is restored this time and the deletion record is kept. Free up the place and try again, or download the files in the record.
-- Deletion records created before an ArcReel upgrade can still be restored after the upgrade.
+- A restore adds content. ArcReel uses the original name or number when available and assigns a new one when it is taken. Storyboards and video units always get a new number. The restore notice identifies any change.
+- ArcReel checks restored artifacts for freshness. If their inputs changed, they can show as stale. You can delete restored content again.
+- When ArcReel cannot put an object back, it keeps the deletion record. Follow the notice to restore the parent object or free the destination, or download the files from the record. See the object-specific behavior below.
+- A full restore removes the deletion record from the project trash. If ArcReel [restores only files](#degraded), it keeps the deletion record so you can download the remaining structure files. Deletion records from earlier versions can also be restored.
 
 ### Files and past versions {#files-and-versions}
 
@@ -78,7 +74,7 @@ A derivative that was deleted on its own needs its character to still exist. If 
 
 ### Restoring after an asset merge {#after-merge}
 
-During a merge, references to the merged asset in every episode's script plan, final script, drafts, and prompt text are already rewritten to point to the kept asset. The merged asset's description, sheet and version history, voice settings, reference image, and reference audio move to the project trash as one deletion record.
+During a merge, references to the merged asset in every episode's script plan, final script, and prompt text are already rewritten to point to the kept asset. The merged asset's description, sheet and version history, voice settings, reference image, and reference audio move to the project trash as one deletion record.
 
 When you restore the merged asset, the system only adds:
 
@@ -91,7 +87,7 @@ When you restore the merged asset, the system only adds:
 
 When you remove a storyboard or a video unit in the storyboard detail or the reference-to-video workbench, it becomes one deletion record together with its storyboard image, end frame, video, voice-over, thumbnails, subtitles, presentation, and version history. An entry without any media still becomes a record.
 
-When a content confirmation or a full regeneration overwrites the final script, the entries in the old script also become deletion records.
+Confirming a script plan for the first time does not write to the project trash. When content confirmation or a full regeneration overwrites an existing final script, ArcReel saves one record for that overwrite containing the pre-overwrite formal script and any removed current or past media files. You can identify each file by its original path in the project trash and download it individually; storyboard images and videos can be uploaded manually to a chosen target in the workspace, while the formal script cannot be uploaded directly for reuse, and old entries and relationships are not put back automatically. Actively removing an individual storyboard or video unit still uses direct restore as described below.
 
 A restored entry returns to its original episode and is inserted after its original previous entry. If it was first, it goes back to the front; if the previous entry is gone, it is placed at the end of the episode. When several adjacent entries were removed in one batch, restore them in their original order so the position is closest to what it was before the deletion.
 
@@ -108,7 +104,7 @@ If the episode, storyboard, or character they belong to no longer exists, these 
 ### Source files and planning drafts {#sources-and-drafts}
 
 - Source files: when you delete a source file in the **Episodes** view, or upload a file with the same name to replace an old one, the source text and its original upload become one deletion record. A restored source file always comes back as a source file that is not part of the whole source. You decide in the **Episodes** view whether to add it to the whole source, use it as an episode's source, or delete it, so a restore never changes how episode sources are cut. If the original path is taken, the source file and its original upload are renamed together to `name (n)`.
-- Planning drafts: when you discard a draft that awaits fixes or can be edited, discard an unconfirmed script plan, or choose **Start from blank**, the discarded draft becomes a deletion record. A restore needs the episode it belongs to to still exist. If the original path is free, the draft returns there and the script plan's artifact registration is restored with it. If the path already holds a file, the draft is restored as `name (n)`, as an unreferenced file without registration.
+- Planning drafts: when you discard an unconfirmed script plan or choose **Start from blank**, the discarded script plan becomes a deletion record. A restore needs the episode it belongs to to still exist. If the original path is free, the script plan returns there and its artifact registration is restored with it. If the path already holds a file, it is restored as `name (n)`, as an unreferenced file without registration.
 
 ### Edit timelines {#edit-timelines}
 
@@ -142,7 +138,7 @@ If a read or write error such as insufficient disk space or missing permissions 
 
 ## Retention, permanent deletion, and emptying {#retention-and-purge}
 
-Deletion records are kept for 30 days, counted from the deletion time, and are cleared automatically afterwards. Cleanup runs when the application starts and periodically while it runs. To keep files in the project trash, restore them before they expire.
+Deletion records are kept for 30 days, counted from the deletion time, and are cleared automatically afterwards. Cleanup runs when the application starts and periodically while it runs. To keep files in the project trash, restore them before they expire; for records that can only be downloaded, such as script overwrite records, download the files individually before they expire.
 
 In the **Project trash** section you can permanently delete a single record or empty the project trash. Neither can be undone, both need a second confirmation, and only you can do them in the interface.
 
@@ -152,12 +148,12 @@ The project trash is stored under `.arcreel/trash/` in the project directory. A 
 
 When you delete a whole project, it moves to **Deleted projects** on the project list page, together with its own project trash, and is kept for 30 days. Its queued tasks are cancelled. When you overwrite an existing project with an archive, the overwritten old project also goes to **Deleted projects**.
 
-In **Deleted projects** in the project list header you can restore a project as a whole, which brings it back as it was before the deletion, or delete it permanently after a second confirmation. If a new project already uses the original name, the project is restored under a new name with a suffix. Deleted projects are cleared automatically after they expire.
+In **Deleted projects** in the project list header you can restore a project as a whole, which brings it back as it was before the deletion, or delete it permanently after a second confirmation. If a new project claims the original name first, the restored project gets a suffix. This also applies while the new project is still being created. Deleted projects are cleared automatically after they expire.
 
 ## What the Agent can delete and restore {#agent}
 
 - The Agent cannot directly delete or overwrite media files or the version history. It cannot change these directories with write, edit, or shell commands, so it can only delete through the project trash.
 - When you explicitly ask it to delete an unreferenced file or a past version that is not current, the Agent can move it to the project trash. A referenced file is refused, and the Agent asks you to handle it in the screen that owns it.
-- The Agent's own structural operations also go to the project trash: removing storyboards or video units, overwriting the final script, merging assets, replacing source files, and discarding drafts. The origin of these records is shown as the Agent.
-- In a conversation you can ask the Agent to list deletion records, confirm with you which one to restore, and restore it. The result states whether the object came back under a new name or number, whether the restore fell back to files only, and which files can only be downloaded.
+- The Agent's own structural operations also go to the project trash: removing storyboards or video units, overwriting the final script, merging assets, and replacing source files. The origin of these records is shown as the Agent.
+- In a conversation you can ask the Agent to list deletion records, confirm with you which one to restore, and restore it. The result states whether the object came back under a new name or number, whether the restore fell back to files only, and which files can only be downloaded. A record created by overwriting a formal script cannot be restored directly; download its files individually by original path from the project trash in the **Files** view.
 - Only you can permanently delete or empty the project trash, in the interface. The Agent has neither capability.

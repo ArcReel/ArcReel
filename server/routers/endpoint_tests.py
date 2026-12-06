@@ -22,7 +22,7 @@ import tempfile
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -36,10 +36,13 @@ from starlette.datastructures import FormData, UploadFile
 
 from arcreel_market_core.endpoint_definition import AssetData, DefinitionDiagnostics, validate_definition
 from arcreel_market_core.video_backend_contract import VideoCapabilityError
-from lib.backends.backend_assembly.specs import builtin_declarative_video_diagnostics
+from lib.backends.connectivity import ConnectivityErrorCode
+from lib.backends.image_errors import ImageCapabilityError
 from lib.catalog import query as catalog
+from lib.catalog.errors import ModelNotInCatalogError
+from lib.catalog.lifecycle import entry_lifecycle
 from lib.config.registry import PROVIDER_REGISTRY, ProviderMeta
-from lib.config.resolver import ConfigResolver
+from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.custom_provider.comfyui.failures import ComfyuiError
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
@@ -56,17 +59,19 @@ from lib.custom_provider.endpoint_test import (
     TrialRunManager,
     TrialRunTarget,
     artifact_media_type,
+    build_default_trial_inputs,
     check_response,
-    model_ref_target,
     parse_response_body,
     stage_report_payload,
     support_for_kind,
     supports_test_mode,
     trial_run_manager,
 )
-from lib.custom_provider.path_overrides import NO_PATH_OVERRIDES, PathOverrides, effective_path_overrides
+from lib.custom_provider.model_facts import model_entry
+from lib.custom_provider.path_overrides import NO_PATH_OVERRIDES, PathOverrides
 from lib.db import async_session_factory, get_async_session
 from lib.db.models.custom_provider import CustomProvider
+from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.generation_result import problem_from_task_failure
@@ -74,18 +79,20 @@ from lib.generation.task_failure import encode_failure, parse_failure, render_fa
 from lib.i18n.display_names import DisplayNames
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
+from lib.video_runtime.assembly import VideoAssemblySpec, assemble_video
+from lib.video_runtime.builtin import builtin_declarative_credentials
+from lib.video_runtime.image_assembly import assemble_image
+from lib.video_runtime.image_resolution import builtin_image_spec, custom_image_spec
+from lib.video_runtime.model_test import has_usable_builtin_credentials
+from lib.video_runtime.resolution import builtin_video_spec, custom_video_spec
 from server.i18n import DisplayNamesCatalog, Translator
 
 logger = logging.getLogger(__name__)
 
-#: 单个素材文件的上限。测试用的首帧 / 参考图与真实生成同量级，与参考音频上限取同一档。
 MAX_ASSET_BYTES = 15 * 1024 * 1024
 
-#: 单次请求的素材文件总数上限：覆盖最重的合法组合（H3 的 9 参考图 + 首尾帧 + 3 段音频）仍有余量。
 MAX_ASSET_FILES = 16
 
-#: 能跑测试连接的端点媒体类型。模型行这条入口据此拒掉文本 / 音频档的行——那些行被派发到
-#: 视频或图像端点上只会付费打给另一个模型。
 _TESTABLE_MEDIA_TYPES = frozenset({"video", "image"})
 
 router = APIRouter(tags=["Custom Endpoints"])
@@ -99,11 +106,6 @@ def get_trial_run_manager() -> TrialRunManager:
 def get_config_resolver() -> ConfigResolver:
     """``model_ref`` 装配 backend 用的配置解析器——它自开 session，与请求那条不共享事务。"""
     return ConfigResolver(async_session_factory)
-
-
-# ---------------------------------------------------------------------------
-# 请求 / 响应模型
-# ---------------------------------------------------------------------------
 
 
 class TestParametersInput(BaseModel):
@@ -151,14 +153,13 @@ class PreviewRequestInput(BaseModel):
 class CheckResponseInput(BaseModel):
     definition: Any
     stage: Literal["submit", "poll", "result"]
-    #: 供应商响应体原样。字符串按 JSON 试解析，解析不了就按原始字符串验证。
     response_body: Any = None
 
 
 class TrialRunInput(BaseModel):
     definition: Any = None
     model_ref: ModelRefInput | None = None
-    parameters: TestParametersInput
+    parameters: TestParametersInput | None = None
     credentials: TestCredentialsInput | None = None
 
 
@@ -187,7 +188,6 @@ class TrialRunResponse(BaseModel):
     status: str
     provider: str
     model: str
-    #: 这一笔产的是视频还是图像；读侧据此决定产物按播放器还是按图展示。
     media_type: str = "video"
     created_at: float
     finished_at: float | None = None
@@ -202,16 +202,10 @@ class TrialRunResponse(BaseModel):
     video_url: str | None = None
     duration_seconds: int | None = None
     error: str | None = None
-    #: ``error`` 背后那个稳定失败码。读侧据它分流：失败码有对照表与排查方向可给，裸异常文本没有。
     error_code: str | None = None
-    #: 这条失败码该让用户去做什么（``GenerationAction``），与生成失败在项目页给出的是同一份判定。
+    diagnostic_error_code: ConnectivityErrorCode | None = None
     error_action: str | None = None
     has_artifact: bool = False
-
-
-# ---------------------------------------------------------------------------
-# 共用：请求解析与定义闸门
-# ---------------------------------------------------------------------------
 
 
 async def _parse_body[T: BaseModel](request: Request, model: type[T]) -> tuple[T, EndpointTestAssets]:
@@ -246,20 +240,19 @@ def _validated[T: BaseModel](model: type[T], payload: object) -> T:
 
 
 async def _read_assets(form: FormData) -> EndpointTestAssets:
-    # 件数上限按表单里的全部文件数判，不只数已登记的字段：换个字段名塞进来的文件同样已被
-    # 解析、缓冲或落进临时盘，只数认得的字段等于给出一个换个 key 就绕开的上限。
     if sum(1 for _name, item in form.multi_items() if isinstance(item, UploadFile)) > MAX_ASSET_FILES:
         raise BadRequestError("endpoint_test_too_many_assets", limit=MAX_ASSET_FILES)
     by_source: dict[str, AssetData | Sequence[AssetData] | None] = {}
+    filenames: dict[str, list[str]] = {}
     for source, is_list in ASSET_SOURCES.items():
         uploads = [item for item in form.getlist(source) if isinstance(item, UploadFile)]
         loaded = [await _read_upload(upload) for upload in uploads]
         by_source[source] = loaded if is_list else (loaded[0] if loaded else None)
-    return EndpointTestAssets(by_source=by_source)
+        filenames[source] = [PureWindowsPath(upload.filename or "").name for upload in uploads]
+    return EndpointTestAssets(by_source=by_source, filenames=filenames)
 
 
 async def _read_upload(upload: UploadFile) -> AssetData:
-    # 只读到上限 +1 字节：超限件不整块载入内存就能判超。
     content = await upload.read(MAX_ASSET_BYTES + 1)
     if len(content) > MAX_ASSET_BYTES:
         raise BadRequestError(
@@ -311,11 +304,8 @@ async def _resolve_credentials(
         return None
     if body_credentials.provider_id:
         if body_credentials.base_url or body_credentials.api_key:
-            # 混合两种来源时静默取其一，付费请求会打到调用方没明确选择的计费目标上。
             raise BadRequestError("endpoint_test_credentials_ambiguous")
         provider = await _custom_provider(body_credentials.provider_id, session)
-        # 库里的行存了空值时与内联缺字段同判：缺的凭证要在请求线程上露头，而不是等后台任务
-        # 渲染出一个空鉴权请求才失败。
         if (require_base_url and not provider.base_url) or (require_api_key and not provider.api_key):
             return None
         return EndpointTestCredentials(base_url=provider.base_url or "", api_key=provider.api_key or "")
@@ -358,11 +348,6 @@ async def _custom_provider(provider_id: str, session: AsyncSession) -> CustomPro
     return provider
 
 
-# ---------------------------------------------------------------------------
-# 预览请求 / 验证响应
-# ---------------------------------------------------------------------------
-
-
 @router.post("/preview-request")
 async def preview_endpoint_request(
     request: Request,
@@ -382,9 +367,7 @@ async def preview_endpoint_request(
         preview = support.preview(definition, body.parameters.to_parameters(), credentials=credentials, assets=assets)
     except EndpointTestDefinitionError as exc:
         raise _invalid(exc.diagnostics, _t) from exc
-    except (ComfyuiError, VideoCapabilityError) as exc:
-        # 构造期的 ComfyUI 失败（如参考图少于格子数、改图的级联触到产物节点、参考音频多于绑定段数）不是定义有错，而是
-        # 这份定义配上这组参数渲染不出请求。用失败码本身的三语文案说明，不另写一套措辞。
+    except (ComfyuiError, ImageCapabilityError, VideoCapabilityError) as exc:
         raise BadRequestError(
             "endpoint_test_preview_failed", detail=render_failure(encode_failure(exc.code, **exc.params), _t, names)
         ) from exc
@@ -410,11 +393,6 @@ async def check_endpoint_response(
     return stage_report_payload(report)
 
 
-# ---------------------------------------------------------------------------
-# 测试连接
-# ---------------------------------------------------------------------------
-
-
 @router.post("/trial-runs", status_code=201)
 async def start_trial_run(
     request: Request,
@@ -427,19 +405,21 @@ async def start_trial_run(
     """真实提交一次生成并轮询到终态，**会产生费用**。接口不设确认参数——明示计费归调用方。
 
     定义内联或 ``model_ref`` 二选一：后者按模型行解析端点与凭证，内置与自定义走同一资源、同一
-    结果体、同一记账。每用户同时只允许一个。
+    结果体、同一记账。每用户同时最多允许 3 个不同目标并发，同一目标不允许重复并发。
     """
     body, assets = await _parse_body(request, TrialRunInput)
-    parameters = body.parameters.to_parameters()
     if body.model_ref is not None and body.definition is not None:
-        # 两种目标形态并存时静默取其一会让付费请求打到调用方没选中的那个目标上。
         raise BadRequestError("endpoint_test_definition_and_model_ref_exclusive")
     if body.model_ref is not None:
         target, credentials, definition, path_overrides = await _model_ref_target(body.model_ref, session, resolver, _t)
-        # 结果体记录的模型与实际执行、记账的必须是同一个：model_ref 路径以模型行为准，
-        # 覆盖 parameters 里独立携带的 model。
-        parameters = replace(parameters, model=body.model_ref.model_id)
+        if body.parameters is None:
+            parameters, assets = build_default_trial_inputs(target, assets)
+        else:
+            parameters = replace(body.parameters.to_parameters(), model=body.model_ref.model_id)
     elif body.definition is not None:
+        if body.parameters is None:
+            raise BadRequestError("endpoint_test_payload_invalid")
+        parameters = body.parameters.to_parameters()
         path_overrides = NO_PATH_OVERRIDES
         definition = _accepted_definition(body.definition, _t, mode=EndpointTestMode.TRIAL_RUN)
         support = _support(definition)
@@ -452,22 +432,23 @@ async def start_trial_run(
         raise BadRequestError("endpoint_test_definition_or_model_ref_required")
 
     preview_payload = _preview_payload(definition, parameters, credentials, assets, _t, path_overrides)
-    # 临时目录在线程里建好就登记进来：取消落在落素材那一程时返回值会丢，靠它回收。
     staged: list[Path] = []
     try:
-        persisted = await run_sync_transaction(_stage_assets, assets, staged)
+        persisted, sources = await run_sync_transaction(_stage_assets, assets, staged)
         run = await manager.start(
             target,
             parameters,
             assets=persisted,
+            asset_sources=sources,
             staging=staged[0],
             request_preview=preview_payload,
         )
     except TrialRunBusyError as exc:
         await run_sync_transaction(_remove_staging, staged)
+        if exc.reason == "limit_reached":
+            raise ConflictError("trial_run_concurrency_limit", limit=exc.limit) from exc
         raise ConflictError("trial_run_already_running") from exc
     except BaseException:
-        # manager 接手前失败（落素材、建结果目录）时临时目录还没有主人，留在盘上没人会回来删。
         await run_sync_transaction(_remove_staging, staged)
         raise
     return _run_response(run, _t, names)
@@ -516,11 +497,6 @@ async def get_trial_run_artifact(
     return FileResponse(path, media_type=media_type)
 
 
-# ---------------------------------------------------------------------------
-# 辅助
-# ---------------------------------------------------------------------------
-
-
 def _previewed(section: Any) -> PreviewedRequestResponse:
     return PreviewedRequestResponse(method=section.method, url=section.url, headers=section.headers, body=section.body)
 
@@ -541,15 +517,9 @@ def _run_response(run: TrialRun, translate: Translator, names: DisplayNames) -> 
     return TrialRunResponse(**payload)
 
 
-def _has_usable_credentials(meta: ProviderMeta, config: Mapping[str, str]) -> bool:
-    """凭证够不够装配用。分组语义与凭证表单一致：声明了 credential_groups 按二选一，否则
-    required ∩ secret 全部必填；两者都给不出非空分组（如走文件上传的 vertex）时不在此设闸。"""
-    groups = [
-        group
-        for group in (meta.credential_groups or [[key for key in meta.required_keys if key in meta.secret_keys]])
-        if group
-    ]
-    return not groups or any(all(config.get(key) for key in group) for group in groups)
+def _has_usable_credentials(meta: ProviderMeta, config: Mapping[str, str | None]) -> bool:
+    """凭证够不够装配用。"""
+    return has_usable_builtin_credentials(meta, config)
 
 
 async def _model_ref_target(
@@ -562,45 +532,98 @@ async def _model_ref_target(
 
     自定义供应商的模型行还带出它生效的路径覆盖（``docs/adr/0101``），渲染请求段与真发一致。
     """
+
+    def video_target(spec: VideoAssemblySpec, definition, entry):
+        async def build():
+            catalog.reject_discontinued_entry(model_ref.provider_id, model_ref.model_id, "video", entry)
+            return await assemble_video(spec)
+
+        return TrialRunTarget(
+            model_ref.provider_id,
+            model_ref.model_id,
+            build,
+            definition,
+            snapshot=spec.snapshot,
+            dedup_key=("model_ref", model_ref.provider_id, model_ref.model_id),
+        )
+
     if not is_custom_provider(model_ref.provider_id):
-        # 内置供应商同样要先核模型行：未登记的 model 会让装配层落到该供应商的默认视频模型，
-        # 已登记的非视频 model（如文本档）则会被派发到视频端点——两种都会付费打给另一个模型。
-        info = catalog.get_model(model_ref.provider_id, model_ref.model_id)
-        if info is None:
+        if model_ref.provider_id not in PROVIDER_REGISTRY:
+            raise NotFoundError("provider_not_found")
+        identity = ProviderModel(model_ref.provider_id, model_ref.model_id)
+        view = catalog.provider_model_view(identity.provider_id, identity.model_id)
+        if view is None:
+            gated = next(
+                (v for v in catalog.version_gated_models(identity.provider_id) if v.model_id == identity.model_id),
+                None,
+            )
+            if gated is not None:
+                raise BadRequestError("model_test_version_gated", version=gated.min_app_version or "").with_diagnostic(
+                    {"error_code": "unsupported"}
+                )
             raise NotFoundError("model_not_found")
-        if info.media_type != "video":
+        if view.lifecycle.discontinued:
+            raise BadRequestError("model_test_model_discontinued").with_diagnostic({"error_code": "unsupported"})
+        state_row = await BuiltinProviderModelRepository(session).get(identity.provider_id, identity.model_id)
+        if state_row is not None and not state_row.enabled:
             raise BadRequestError("endpoint_test_model_unavailable")
-        # 凭证也在请求线程上核：装配层缺凭证时抛的是各 backend 自己写的中文句子，而它跑在
-        # 脱离请求的后台任务里，会原样进结果体的 error 字段。
-        config = await resolver.provider_config(model_ref.provider_id)
-        if not _has_usable_credentials(PROVIDER_REGISTRY[model_ref.provider_id], config):
-            raise BadRequestError("missing_credentials")
-        # 内置模型行走声明式装配时，诊断两段（渲染请求、逐阶段提取）与提交前渲染闸照给：
-        # 定义与凭证回落取装配同一份，Python backend 实现的行两段留空。
-        definition = None
-        credentials = None
-        diagnostics = builtin_declarative_video_diagnostics(model_ref.provider_id, model_ref.model_id, config)
-        if diagnostics is not None:
-            builtin_definition, base_url, api_key = diagnostics
-            definition = _accepted_definition(dict(builtin_definition), _t, mode=EndpointTestMode.TRIAL_RUN)
-            credentials = EndpointTestCredentials(base_url=base_url, api_key=api_key)
-        target = model_ref_target(model_ref.provider_id, model_ref.model_id, resolver=resolver, definition=definition)
-        return target, credentials, definition, NO_PATH_OVERRIDES
+        if view.model.media_type == "video":
+            try:
+                builtin = await builtin_video_spec(resolver, identity, submitted=True)
+            except ModelNotInCatalogError as exc:
+                raise BadRequestError("endpoint_test_model_unavailable") from exc
+            config = builtin.config.credentials
+            if not _has_usable_credentials(PROVIDER_REGISTRY[model_ref.provider_id], config):
+                raise BadRequestError("missing_credentials")
+            definition = None
+            credentials = None
+            if builtin.definition is not None:
+                definition = _accepted_definition(dict(builtin.definition), _t, mode=EndpointTestMode.TRIAL_RUN)
+                decl_base_url, decl_api_key = builtin_declarative_credentials(builtin.config)
+                credentials = EndpointTestCredentials(base_url=decl_base_url, api_key=decl_api_key)
+            return video_target(builtin, definition, builtin.entry), credentials, definition, NO_PATH_OVERRIDES
+        if view.model.media_type == "image":
+            try:
+                builtin_img = await builtin_image_spec(resolver, identity)
+            except (ModelNotInCatalogError, ValueError) as exc:
+                raise BadRequestError("endpoint_test_model_unavailable") from exc
+            config = builtin_img.config.credentials
+            if not _has_usable_credentials(PROVIDER_REGISTRY[model_ref.provider_id], config):
+                raise BadRequestError("missing_credentials")
+            entry = view.entry
+
+            async def build_builtin_image():
+                catalog.reject_discontinued_entry(model_ref.provider_id, model_ref.model_id, "image", entry)
+                return await assemble_image(builtin_img)
+
+            img_target = TrialRunTarget(
+                model_ref.provider_id,
+                model_ref.model_id,
+                build_builtin_image,
+                None,
+                media_type="image",
+                snapshot=builtin_img.snapshot,
+                dedup_key=("model_ref", model_ref.provider_id, model_ref.model_id),
+            )
+            return img_target, None, None, NO_PATH_OVERRIDES
+        raise BadRequestError("endpoint_test_model_unavailable")
     provider = await _custom_provider(model_ref.provider_id, session)
     model = await CustomProviderRepository(session).get_model_by_ids(provider.id, model_ref.model_id)
     if model is None:
         raise NotFoundError("model_not_found")
-    # 只查存在不够：已禁用或非视频端点的行会让装配层回退到该供应商的默认视频模型——
-    # 付费测试打到并计费给另一个模型，而结果体仍标着请求的那一行。
     try:
         endpoint_spec = await resolve_endpoint_spec(model.endpoint, CustomEndpointRepository(session).get)
     except ValueError:
         endpoint_spec = None
     if not model.is_enabled or endpoint_spec is None or endpoint_spec.media_type not in _TESTABLE_MEDIA_TYPES:
         raise BadRequestError("endpoint_test_model_unavailable")
-    # 凭证配置错误在请求线程上就能判，按翻译过的 400 拒掉：缺 base_url 时装配层只会抛一句
-    # 不可翻译的中文，且落在脱离请求的后台任务里、原样进结果体的 error 字段；缺 api_key 时
-    # 请求会带着空鉴权头发出去，付费打一个注定被拒的调用。
+    entry = (
+        None
+        if endpoint_spec.kind == "comfyui"
+        else model_entry(model.model_id, endpoint_spec.media_type, model.entry_binding)
+    )
+    if entry_lifecycle(entry).discontinued:
+        raise BadRequestError("model_test_model_discontinued").with_diagnostic({"error_code": "unsupported"})
     if endpoint_spec.definition is not None:
         require_base_url, require_api_key = _support(endpoint_spec.definition).credential_needs(
             endpoint_spec.definition
@@ -611,18 +634,28 @@ async def _model_ref_target(
             raise BadRequestError("missing_credentials")
     definition = None
     if endpoint_spec.definition is not None:
-        # 内置声明式端点（newapi-video / v2 / minimax 系）与 ce-* 一样有定义：结果体的渲染请求、
-        # 逐阶段提取与提交前渲染闸按同一条路给出，不因定义随版发布而缺一段诊断。
         definition = _accepted_definition(dict(endpoint_spec.definition), _t, mode=EndpointTestMode.TRIAL_RUN)
     credentials = EndpointTestCredentials(base_url=provider.base_url, api_key=provider.api_key)
-    target = model_ref_target(
+    if endpoint_spec.media_type == "video":
+        spec = custom_video_spec(provider, model, endpoint_spec, entry)
+        return video_target(spec, definition, spec.entry), credentials, definition, spec.paths
+
+    image_spec = custom_image_spec(provider, model, endpoint_spec, entry)
+
+    async def build_image():
+        catalog.reject_discontinued_entry(model_ref.provider_id, model_ref.model_id, "image", entry)
+        return await assemble_image(image_spec)
+
+    target = TrialRunTarget(
         model_ref.provider_id,
         model_ref.model_id,
-        resolver=resolver,
-        definition=definition,
-        media_type=endpoint_spec.media_type,
+        build_image,
+        definition,
+        media_type="image",
+        snapshot=image_spec.snapshot,
+        dedup_key=("model_ref", model_ref.provider_id, model_ref.model_id),
     )
-    return target, credentials, definition, effective_path_overrides(model.path_overrides, endpoint_spec.requests)
+    return target, credentials, definition, image_spec.paths
 
 
 def _preview_payload(
@@ -668,10 +701,19 @@ def _locate_artifact(manager: TrialRunManager, run_id: str) -> tuple[Path, str] 
     return None if path is None else (path, artifact_media_type(path))
 
 
-def _stage_assets(assets: EndpointTestAssets, staged: list[Path]) -> dict[str, Path | list[Path] | None]:
+def _stage_assets(
+    assets: EndpointTestAssets, staged: list[Path]
+) -> tuple[dict[str, Path | list[Path] | None], dict[Path, Path]]:
     staging = Path(tempfile.mkdtemp(prefix="arcreel-trial-run-"))
     staged.append(staging)
-    return _persist_assets(assets, staging)
+    persisted = _persist_assets(assets, staging)
+    sources = {}
+    for source in ("start_image", "end_image", "reference_images"):
+        value = persisted[source]
+        paths = value if isinstance(value, list) else ([value] if value is not None else [])
+        for path, name in zip(paths, assets.filenames.get(source, ()), strict=False):
+            sources[path] = Path(name)
+    return persisted, sources
 
 
 def _remove_staging(staged: list[Path]) -> None:

@@ -12,6 +12,7 @@ import {
   AttachmentTitle,
   AttachmentTrigger,
 } from "@/components/ui/attachment";
+import { InlineWarning } from "@/components/shared/InlineWarning";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
@@ -22,40 +23,33 @@ import {
   type AttachedImage,
 } from "@/hooks/useImageAttachments";
 import { useAssistantStore } from "@/stores/assistant-store";
-import type { ContentBlock, QueuedMessageWithdrawal } from "@/types";
+import type { AgentSessionConfigPatch, ContentBlock, QueuedMessageWithdrawal } from "@/types";
 import { voidCall } from "@/utils/async";
+import { AgentSessionConfigBar } from "./AgentSessionConfigBar";
+import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { turnImageAttachments, turnPlainText } from "./chat/utils";
 import { QueuedMessageTray } from "./QueuedMessageTray";
 import { SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
 
 export interface AgentComposerHandle {
-  /** 把输入框里的内容再发一次（启动失败后的「重试」）。 */
   send: () => void;
 }
 
 interface AgentComposerProps {
   ref?: Ref<AgentComposerHandle>;
-  /** 等待回答或发送请求在途时锁定输入。 */
   disabled: boolean;
-  /** 运行中且输入为空：发送按钮换成「停止」；有内容时仍是发送。 */
   running: boolean;
-  /** 发送请求在途：发送按钮转圈。 */
   sending: boolean;
   placeholder: string;
-  /** 提问占用输入框位置时隐藏输入框；仍保持挂载，已输入的文字与附件不丢。排队消息托盘照常显示。 */
   hidden?: boolean;
-  /** 发送消息；受理后清掉已发出的文字与附件，未受理时保留供重试。 */
   onSend: (text: string, images?: AttachedImage[]) => Promise<boolean>;
   onInterrupt: () => void;
-  /** 编辑或删除一条排队消息；编辑撤回成功时内容经 store 的 composerAppends 退回输入框。 */
   onWithdrawQueued: (id: string, intent: QueuedMessageWithdrawal) => Promise<void>;
-  /** 重新发送一条「未发送」消息。 */
   onResendQueued: (id: string) => Promise<void>;
-  /** 立即发送一条排队消息。 */
   onSendQueuedNow: (id: string) => Promise<void>;
+  onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
 }
 
-/** 光标左侧以「/」开头、尚未输入空格的一段文字：返回「/」的位置与其后的筛选词。 */
 function findSlashToken(value: string, cursor: number): { pos: number; filter: string } | null {
   const before = value.slice(0, cursor);
   const pos = before.lastIndexOf("/");
@@ -66,7 +60,6 @@ function findSlashToken(value: string, cursor: number): { pos: number; filter: s
   return { pos, filter };
 }
 
-/** 发送受理后去掉已发出的文字。发送途中编辑退回的内容追加在它后面，保留下来。 */
 function withoutSubmittedText(current: string, submitted: string): string {
   const sent = submitted.trimEnd();
   if (!current.startsWith(sent)) return current;
@@ -74,11 +67,6 @@ function withoutSubmittedText(current: string, submitted: string): string {
   return rest.trim() ? rest.trimStart() : "";
 }
 
-// ---------------------------------------------------------------------------
-// AgentComposer — Agent 面板底部的输入框。
-// 排队消息托盘在输入框正上方；图片附件在输入框顶行，可逐个移除；输入「/」时
-// 技能菜单浮在输入框上方。回复进行中也可以发送，发送与停止共用一个按钮。
-// ---------------------------------------------------------------------------
 
 export function AgentComposer({
   ref,
@@ -92,6 +80,7 @@ export function AgentComposer({
   onWithdrawQueued,
   onResendQueued,
   onSendQueuedNow,
+  onSwitchConfig,
 }: AgentComposerProps) {
   const { t } = useTranslation("dashboard");
   const groupRef = useRef<HTMLDivElement>(null);
@@ -101,6 +90,7 @@ export function AgentComposer({
   const [text, setText] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const [slash, setSlash] = useState<{ pos: number; filter: string } | null>(null);
   const [slashActive, setSlashActive] = useState<string | undefined>();
@@ -124,11 +114,17 @@ export function AgentComposer({
     invalidatePendingTranscodes,
   } = useImageAttachments();
   const hasQueuedMessages = useAssistantStore((s) => s.queuedMessages.length > 0);
+  const currentSessionId = useAssistantStore((s) => s.currentSessionId);
+  const sessionConfig = useAssistantStore((s) => s.sessionConfig);
+  const contextUsage = useAssistantStore((s) => s.contextUsage);
+  const switchingConfig = useAssistantStore((s) => s.switchingConfig);
+  const credentialMissing = Boolean(sessionConfig?.credential_missing);
+  const switchBlocked = disabled || running || hasQueuedMessages;
+  const switchDisabled = switchBlocked || switchingConfig;
   const attachDisabled = disabled || isReading || images.length >= MAX_ATTACHED_IMAGES;
   const hasContent = text.trim().length > 0 || images.length > 0;
-  // 退回的排队消息可能让图片超过上限：全部保留，移除多出的才能发送
   const tooManyImages = images.length > MAX_ATTACHED_IMAGES;
-  const canSend = !disabled && !isReading && hasContent && !tooManyImages;
+  const canSend = !disabled && !switchingConfig && !credentialMissing && !isReading && hasContent && !tooManyImages;
   const previewImage = previewIndex === null ? undefined : images[previewIndex];
 
   const send = useCallback(() => {
@@ -140,7 +136,6 @@ export function AgentComposer({
     voidCall(
       onSend(submittedText.trim(), submittedImages.length > 0 ? submittedImages : undefined).then((accepted) => {
         if (!accepted) return;
-        // 只清掉这次发出的文字与图片：发送途中编辑退回的内容不在这次发送里，留给用户再发
         setText((current) => withoutSubmittedText(current, submittedText));
         removeImages(submittedImages.map((image) => image.id));
       }),
@@ -149,22 +144,18 @@ export function AgentComposer({
 
   useImperativeHandle(ref, () => ({ send }), [send]);
 
-  // 外部投递的一次性预填（如分集空态的入口经 store.input 投递）：覆盖输入框后清空 store 字段，避免重复预填
   useEffect(() => {
     return useAssistantStore.subscribe((state, prev) => {
       if (!state.input || state.input === prev.input) return;
       setText(state.input);
       setSlash(null);
-      // 延后到微任务清空，避免在 zustand 订阅通知期间嵌套 dispatch
       void Promise.resolve().then(() => {
         useAssistantStore.getState().setInput("");
       });
-      // 面板可能同帧刚被打开（inert 尚未移除），等一帧再聚焦
       requestAnimationFrame(() => textareaRef.current?.focus());
     });
   }, []);
 
-  // 编辑排队消息退回的内容：文字接在已有文字之后另起一行，图片接在已有附件之后，都不覆盖
   useEffect(() => {
     const appendAll = (appends: ContentBlock[][]) => {
       for (const content of appends) {
@@ -176,7 +167,6 @@ export function AgentComposer({
     appendAll(useAssistantStore.getState().takeComposerAppends());
     return useAssistantStore.subscribe((state, prev) => {
       if (state.composerAppends.length === 0 || state.composerAppends === prev.composerAppends) return;
-      // 延后到微任务取走，避免在 zustand 订阅通知期间嵌套 dispatch
       void Promise.resolve().then(() => {
         appendAll(useAssistantStore.getState().takeComposerAppends());
         requestAnimationFrame(() => textareaRef.current?.focus());
@@ -199,7 +189,6 @@ export function AgentComposer({
   );
 
   const moveSlashActive = (step: number) => {
-    // 还没移动过时菜单高亮的是第一项
     const from = Math.max(0, slashSkills.findIndex((skill) => skill.name === slashActive));
     setSlashActive(slashSkills[(from + step + slashSkills.length) % slashSkills.length].name);
   };
@@ -219,7 +208,6 @@ export function AgentComposer({
         return;
       }
       if (event.key === "Escape") {
-        // 只关菜单；阻止默认行为，外壳不会因这次 Esc 收起面板
         event.preventDefault();
         setSlash(null);
         return;
@@ -275,14 +263,27 @@ export function AgentComposer({
         questionPending={Boolean(hidden)}
         editDisabled={sending}
       />
-      {/* 问卷替换的只是输入框：托盘在外，提问期间仍可编辑、删除排队消息 */}
       <div hidden={hidden}>
+        {credentialMissing && (
+          <div className="mb-2" data-testid="agent-credential-missing-banner">
+            <InlineWarning
+              message={t("agent_credential_missing_banner")}
+              action={
+                switchDisabled
+                  ? undefined
+                  : {
+                      label: t("agent_credential_missing_action"),
+                      onClick: () => setPickerOpen(true),
+                    }
+              }
+            />
+          </div>
+        )}
         {(attachError || tooManyImages) && (
           <p role="alert" className="mb-2 text-xs text-destructive">
             {tooManyImages ? t("composer_too_many_images_hint", { count: MAX_ATTACHED_IMAGES }) : attachError}
           </p>
         )}
-        {/* 拖入图片时整个输入框高亮；高亮画在外层，不改输入框原语的样式 */}
         <div
           className={cn("rounded-lg transition-shadow duration-fast", isDragOver && "ring-2 ring-primary")}
           onDragOver={handleDragOver}
@@ -318,7 +319,6 @@ export function AgentComposer({
                 </AttachmentGroup>
               </InputGroupAddon>
             )}
-            {/* 随内容撑高，上限是 Agent 面板高度的 40%，超出后在框内滚动 */}
             <InputGroupTextarea
               ref={textareaRef}
               role="combobox"
@@ -346,6 +346,7 @@ export function AgentComposer({
             <InputGroupAddon align="block-end">
               <InputGroupButton
                 size="icon-sm"
+                className="shrink-0"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={attachDisabled}
                 aria-label={
@@ -356,16 +357,26 @@ export function AgentComposer({
               >
                 <Paperclip aria-hidden />
               </InputGroupButton>
+              <AgentSessionConfigBar
+                sessionConfig={sessionConfig}
+                hasExistingSession={currentSessionId !== null}
+                disabled={switchBlocked}
+                switching={switchingConfig}
+                pickerOpen={pickerOpen}
+                onPickerOpenChange={setPickerOpen}
+                onSwitchConfig={onSwitchConfig}
+              />
+              <ContextUsageIndicator contextUsage={contextUsage} />
               {sending ? (
-                <Button size="icon-sm" className="ml-auto" disabled aria-label={t("send_message_pending")}>
+                <Button size="icon-sm" className="ml-auto shrink-0" disabled aria-label={t("send_message_pending")}>
                   <Loader2 aria-hidden className="animate-spin" />
                 </Button>
               ) : running && !hasContent ? (
-                <Button variant="outline" size="icon-sm" className="ml-auto" onClick={onInterrupt} aria-label={t("stop_session")}>
+                <Button variant="outline" size="icon-sm" className="ml-auto shrink-0" onClick={onInterrupt} aria-label={t("stop_session")}>
                   <Square aria-hidden />
                 </Button>
               ) : (
-                <Button size="icon-sm" className="ml-auto" onClick={send} disabled={!canSend} aria-label={t("send_message")}>
+                <Button size="icon-sm" className="ml-auto shrink-0" onClick={send} disabled={!canSend} aria-label={t("send_message")}>
                   <ArrowUp aria-hidden />
                 </Button>
               )}
@@ -403,7 +414,6 @@ export function AgentComposer({
           <DialogHeader>
             <DialogTitle>{t("chat_image_attachment", { index: (previewIndex ?? 0) + 1 })}</DialogTitle>
           </DialogHeader>
-          {/* 原图超高时只有这里滚动，内部没有可聚焦元素，键盘靠它自身聚焦后滚动 */}
           <DialogBody tabIndex={0} role="region" aria-label={t("chat_image_attachment", { index: (previewIndex ?? 0) + 1 })}>
             {previewImage && <img src={previewImage.dataUrl} alt="" className="mx-auto block h-auto max-w-full rounded-md" />}
           </DialogBody>

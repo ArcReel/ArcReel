@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
@@ -21,7 +21,6 @@ const script = {
       video_prompt: "",
       generated_assets: { storyboard_image: "storyboards/E1S01_v1.png" },
     },
-    // 没有分镜图的分镜不进选项
     { segment_id: "E1S02", novel_text: "", image_prompt: "", video_prompt: "" },
   ],
 } as unknown as EpisodeScript;
@@ -84,7 +83,6 @@ function renderPicker(props: Partial<Parameters<typeof EndFramePicker>[0]> = {})
 
 beforeEach(() => {
   vi.spyOn(API, "listGrids").mockResolvedValue([
-    // 带 scripts/ 前缀也应归入本集（任务行与 episode 元数据前缀不一致）
     grid(`scripts/${SCRIPT}`, "grids/g1_cell_0.png"),
     grid("episode_2.json", "grids/g2_cell_0.png"),
   ]);
@@ -110,10 +108,8 @@ describe("EndFramePicker 项目内通道", () => {
     await findByText("本集分镜切图");
     expect(getByText("本集分镜图")).toBeInTheDocument();
 
-    // 无分镜图的分镜不出现
     expect(queryByRole("button", { name: /^分镜 2$/ })).not.toBeInTheDocument();
 
-    // 角色/场景分组已移除：即使 currentProjectData 里有对应素材也不展示
     expect(queryByText("角色")).not.toBeInTheDocument();
     expect(queryByText("场景")).not.toBeInTheDocument();
   });
@@ -121,8 +117,8 @@ describe("EndFramePicker 项目内通道", () => {
   it("宫格切图只取本集、且跳过未切出图的格子", async () => {
     const { findByRole, queryByRole } = renderPicker();
 
-    expect(await findByRole("button", { name: /grid_4 第 1 格/ })).toBeInTheDocument();
-    expect(queryByRole("button", { name: /grid_4 第 2 格/ })).not.toBeInTheDocument();
+    expect(await findByRole("button", { name: /^grid_4 第 1 格$/ })).toBeInTheDocument();
+    expect(queryByRole("button", { name: /^grid_4 第 2 格$/ })).not.toBeInTheDocument();
   });
 
   it("选中后确认，把项目内相对路径交回父级", async () => {
@@ -147,7 +143,6 @@ describe("EndFramePicker 项目内通道", () => {
 describe("EndFramePicker 上传通道", () => {
   it("选定文件后交回父级（与项目内通道同一落点）", async () => {
     const onPickUpload = vi.fn();
-    // Dialog 走 portal，file input 不在 render 的 container 子树内
     const { baseElement, findByText } = renderPicker({ onPickUpload });
     await findByText("本集分镜图");
 
@@ -210,5 +205,23 @@ describe("EndFramePicker 上传通道", () => {
     await waitFor(() => {
       expect(queryByText("本集分镜切图")).not.toBeInTheDocument();
     });
+  });
+
+  it("点击卡片角落放大按钮打开原图全屏，不切换选中态且无嵌套按钮", async () => {
+    const user = userEvent.setup();
+    const { findByRole, getByRole } = renderPicker();
+
+    const cell = await findByRole("button", { name: /^分镜 1$/ });
+    const pickerDialog = getByRole("dialog", { name: "选择尾帧" });
+    expect(pickerDialog.querySelector("button button")).toBeNull();
+    expect(cell).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(within(pickerDialog).getByRole("button", { name: "查看「分镜 1」的大图" }));
+    const viewer = await screen.findByRole("dialog", { name: "分镜 1" });
+    expect(within(viewer).getByRole("img", { name: "分镜 1" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/demo/storyboards/E1S01_v1.png",
+    );
+    expect(cell).toHaveAttribute("aria-pressed", "false");
   });
 });

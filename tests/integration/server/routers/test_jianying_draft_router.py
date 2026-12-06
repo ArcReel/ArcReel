@@ -35,7 +35,12 @@ async def _timeline(timeline_project: ProjectManager) -> str:
 
 
 @pytest.fixture
-async def draft_client(file_db_factory, timeline_project: ProjectManager) -> AsyncIterator[AsyncClient]:
+async def draft_client(
+    file_db_factory, timeline_project: ProjectManager, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[AsyncClient]:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     app = FastAPI()
     register_error_handlers(app)
     override_auth(app)
@@ -74,7 +79,6 @@ async def test_submit_queues_an_export_and_the_registered_draft_downloads_for_th
         operations=[SetReason(op="set_reason", clip="c1", reason="保留开场")],
         author=RevisionAuthor(kind="arcreel_agent"),
     )
-    # 省略 revision 的请求按提交时的最新修订入队：时间线前进后不再去重到旧修订的任务。
     conflicting = await draft_client.post(url)
     before = await draft_client.get(url)
     not_exported = await draft_client.get(download, params=_download_params(token))

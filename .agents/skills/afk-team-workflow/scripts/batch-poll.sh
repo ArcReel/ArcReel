@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# Expand an AFK batch and project the issue dependency graph. This is a planning
-# snapshot only; stage progress lives in the remote stage branch and PR.
-# Scope is a Spec's sub-issues (--spec), an explicit issue list (--issues), or the
-# discovered loose issues (--ready: open, labelled ready-for-agent, unassigned and not
-# a sub-issue of any parent).
-# stdout: {generated_for, issues: [{number, title, state, state_reason, labels,
-# assignees, blocked_by, blockers_completed}], initial_frontier: [number]}.
-# initial_frontier is only the mechanical open/unassigned/blockers projection;
-# the team-lead applies triage labels and issue semantics.
 
 set -euo pipefail
 
@@ -47,9 +38,14 @@ if [[ -n "$SPEC" && ! "$SPEC" =~ ^[0-9]+$ ]]; then
 fi
 command -v gh >/dev/null 2>&1 || { echo "BATCH_POLL_ERROR: gh CLI not found on PATH" >&2; exit 3; }
 command -v jq >/dev/null 2>&1 || { echo "BATCH_POLL_ERROR: jq not found on PATH" >&2; exit 3; }
+command -v python3 >/dev/null 2>&1 || { echo "BATCH_POLL_ERROR: python3 not found on PATH" >&2; exit 3; }
+
+cleanup_tmp_dir() {
+  python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$1"
+}
 
 TASK_TMP_DIR=$(mktemp -d)
-trap 'rm -rf "$TASK_TMP_DIR"' EXIT
+trap 'cleanup_tmp_dir "$TASK_TMP_DIR"' EXIT
 
 OWNER_REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>"$TASK_TMP_DIR/repo.err") || {
   echo "BATCH_POLL_ERROR: gh repo view failed" >&2
@@ -84,20 +80,8 @@ else
       exit 0
     }
   fi
-  issue_numbers=""
-  seen=" "
-  while IFS= read -r token; do
-    [[ -n "$token" ]] || continue
-    [[ "$token" =~ ^[0-9]+$ ]] || {
-      echo "BATCH_POLL_ERROR: --issues has a non-numeric token: $token" >&2
-      exit 2
-    }
-    case "$seen" in *" $token "*) continue ;; esac
-    seen="$seen$token "
-    issue_numbers="$issue_numbers$token "
-  done < <(echo "$ISSUES_CSV" | tr ',' '\n' | tr -d ' \t')
-  issue_numbers="${issue_numbers% }"
-  [[ -n "$issue_numbers" ]] || { echo "BATCH_POLL_ERROR: --issues had no numbers" >&2; exit 2; }
+  parse_issue_csv "BATCH_POLL_ERROR" "--issues" "$ISSUES_CSV" || exit $?
+  issue_numbers="$PARSED_ISSUE_NUMBERS"
 
   if [[ -n "$READY" ]]; then
     GENERATED_FOR='{"ready":true}'
@@ -118,8 +102,6 @@ else
   jq -s '.' "$TASK_TMP_DIR/issues.jsonl" >"$TASK_TMP_DIR/issues.json"
 fi
 
-# Project the canonical native graph. The body fallback accepts the legacy-format
-# `## Blocked by` section when native dependencies are unavailable.
 : >"$TASK_TMP_DIR/native.jsonl"
 for issue in $(jq -r '.[].number' "$TASK_TMP_DIR/issues.json"); do
   if gh api "repos/${OWNER_REPO}/issues/${issue}/dependencies/blocked_by" --paginate --slurp \

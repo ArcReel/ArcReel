@@ -7,7 +7,7 @@ import pytest
 from openai import APITimeoutError, BadRequestError, RateLimitError
 
 from arcreel_market_core.video_backend_contract import VideoCapabilityError
-from lib.backends.http_status_errors import AmbiguousSubmitError, ArtifactDownloadError
+from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
 
 _REQUEST = httpx.Request("POST", "https://provider.example/v1/videos")
@@ -45,7 +45,6 @@ class TestRateLimited:
         assert failure.error_params == {"retry_after_seconds": 5}
 
     def test_status_code_on_the_exception_itself_is_recognised(self) -> None:
-        # google 系（api_core.ResourceExhausted / genai.APIError）把状态码挂在异常自身。
         class _ResourceExhausted(Exception):
             code = 429
 
@@ -76,7 +75,6 @@ class TestContentPolicy:
 
 class TestTimeout:
     def test_poll_timeout_error_is_recognised(self) -> None:
-        # 视频轮询耗尽预算抛的就是内置 TimeoutError（asyncio.TimeoutError 是其别名）。
         failure = classify_call_failure(TimeoutError("任务超时（600秒）"))
 
         assert failure.error_code == CallErrorCode.TIMEOUT
@@ -88,22 +86,6 @@ class TestTimeout:
         failure = classify_call_failure(httpx.ReadTimeout("read timed out"))
 
         assert failure.error_code == CallErrorCode.TIMEOUT
-
-    def test_timeout_wrapped_by_an_ambiguous_submit_is_still_a_timeout(self) -> None:
-        """提交阶段的歧义态包装自身不可分类；根因超时在它包住的那一层，原文仍取外层。"""
-        exc = AmbiguousSubmitError(provider="veo")
-        exc.__cause__ = httpx.ReadTimeout("read timed out")
-
-        failure = classify_call_failure(exc)
-
-        assert failure.error_code == CallErrorCode.TIMEOUT
-        assert failure.error_message == str(exc)
-
-    def test_unclassifiable_chain_stays_unclassified(self) -> None:
-        exc = AmbiguousSubmitError(provider="veo")
-        exc.__cause__ = httpx.RemoteProtocolError("peer closed connection")
-
-        assert classify_call_failure(exc).error_code is None
 
     def test_openai_timeout_is_recognised(self) -> None:
         failure = classify_call_failure(APITimeoutError(request=_REQUEST))
@@ -160,7 +142,6 @@ class TestDownloadFailed:
         assert failure.error_params == {"detail": "no status"}
 
     def test_download_wins_over_the_timeout_that_caused_it(self) -> None:
-        # 取件耗尽的根因常是一次超时，但对用户而言这是可重试取件的「下载失败」。
         exc = ArtifactDownloadError(detail="read timed out")
         exc.__cause__ = httpx.ReadTimeout("read timed out")
 
@@ -178,7 +159,6 @@ class TestUnclassified:
         assert failure.error_message == "API 未返回图片"
 
     def test_failure_text_keeps_only_itself(self) -> None:
-        # 派发前判死的续跑出口手上只有一段原文，没有可判类型与属性的异常对象。
         failure = classify_call_failure("provider ark has no video capacity")
 
         assert failure.error_code is None
@@ -205,7 +185,6 @@ class TestDomainParams:
 
     @pytest.mark.parametrize("value", [float("nan"), float("inf")], ids=["nan", "inf"])
     def test_non_finite_params_keep_the_original_failure(self, value: float) -> None:
-        # NaN / Infinity 不是 JSON 原生值，PostgreSQL 的 JSON 列拒收，失败结算会写不进去。
         failure = classify_call_failure(VideoCapabilityError(code="video_duration_invalid", duration=value))
 
         assert failure.error_message == "video_duration_invalid"

@@ -1,26 +1,17 @@
 import { box, clearAgentOverlay, waitForEntrance } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
-import { defineRegionScenarios } from "../support/scenarios.ts";
-import { recorded } from "../support/recorded.ts";
+import { defineRegionScenarios, defineViewportContracts } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
+import { workspaceOverride } from "../support/workspace-override.ts";
 
-// 参考生视频项目的「视频单元」视图：单元列表（窄画布下是图标栏）、文稿编辑器与成片预览三栏。
 const UNITS_PATH = "/app/projects/demo/episodes/1?view=board";
 const UNITS_API = "/api/v1/projects/demo/reference-videos/episodes/1/units";
-
-
-interface RecordedProject {
-  project: Record<string, unknown>;
-}
-
-const project = recorded<RecordedProject>("project-demo.json");
 
 const unitId = (n: number) => `E1U${n}`;
 const LONG_LINE =
   "@[林夕] 推开旧城茶馆二楼临街的雕花木窗，雨后的石板路泛着青光，巡夜人提着那盏蒙着油纸的旧马灯从箭楼下慢慢走过，灯影在湿漉漉的墙面上晃来晃去。";
 
-// 压力数据：14 个单元，正文多行且有长句；第 1 个单元需重新规划，并带参考图分裂的阻断提示。
-const UNITS = Array.from({ length: 14 }, (_, i) => ({
+const LONG_UNIT_LIST = Array.from({ length: 24 }, (_, i) => ({
   unit_id: unitId(i + 1),
   text: [
     `镜头 ${i + 1}：${LONG_LINE}`,
@@ -31,6 +22,7 @@ const UNITS = Array.from({ length: 14 }, (_, i) => ({
   note: null,
   ...(i === 0 ? { needs_replan: true } : {}),
 }));
+const UNITS = LONG_UNIT_LIST.slice(0, 14);
 
 function capability(id: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -50,8 +42,8 @@ function capability(id: string, overrides: Record<string, unknown> = {}) {
   };
 }
 
-const CAPABILITIES = Object.fromEntries(
-  UNITS.map((unit, i) => [
+function unitsResponse(units: typeof UNITS) {
+  const unitCapabilities = Object.fromEntries(units.map((unit, i) => [
     unit.unit_id,
     i === 0
       ? capability(unit.unit_id, {
@@ -70,10 +62,10 @@ const CAPABILITIES = Object.fromEntries(
           ],
         })
       : capability(unit.unit_id),
-  ]),
-);
+  ]));
+  return { status: 200, body: { units, unit_capabilities: unitCapabilities } };
+}
 
-/** 把单元移到 afterId 之后（null 移到最前）后的列表。 */
 function movedUnits(id: string, afterId: string | null) {
   const rest = UNITS.filter((unit) => unit.unit_id !== id);
   const moving = UNITS.find((unit) => unit.unit_id === id)!;
@@ -82,21 +74,14 @@ function movedUnits(id: string, afterId: string | null) {
 }
 
 const API: ApiOverrides = {
-  // 项目事件流是 SSE，没有录制；按不可重试的状态拒绝，页面停在替换后的数据上。
   "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
-  "GET /api/v1/projects/demo": {
-    status: 200,
-    body: { ...project, project: { ...project.project, generation_mode: "reference_video" } },
-  },
-  [`GET ${UNITS_API}`]: { status: 200, body: { units: UNITS, unit_capabilities: CAPABILITIES } },
-  "GET /api/v1/projects/demo/episodes/1/drafts": { status: 200, body: { episode: 1, drafts: [] } },
+  ...workspaceOverride({ generation_mode: "reference_video" }),
+  [`GET ${UNITS_API}`]: unitsResponse(UNITS),
   [`POST ${UNITS_API}/E1U2/move`]: { status: 200, body: { units: movedUnits("E1U2", null) } },
 };
 
-// 文稿编辑器的高度下限（12rem）。
 const EDITOR_MIN_HEIGHT = 192;
 
-const workbench = (page: Page) => page.getByRole("tabpanel", { name: "视频单元" });
 const editor = (page: Page) => page.getByRole("combobox", { name: "视频单元提示词" });
 const previewFrame = (page: Page) => page.getByTestId("reference-preview-frame");
 
@@ -106,18 +91,14 @@ async function workbenchReady(page: Page) {
   await editor(page).waitFor();
 }
 
-/** 紧凑档 Agent 面板盖在画布右侧：先收起再点画布右侧的控件。 */
 
-/** 窄画布下只有图标栏；单元的预览叠在编辑器同一格，经「视频」子页签切换。 */
 async function showPreview(page: Page) {
   const previewTab = page.getByRole("tab", { name: "视频", exact: true });
   if (await previewTab.isVisible()) await previewTab.click();
 }
 
-/** 编辑器与预览都不低于高度下限：编辑器 12rem，竖屏画框高 min(55dvh, 栏宽 × 16/9)。 */
 async function expectHeightFloors(page: Page) {
   const viewport = page.viewportSize()!;
-  // 量编辑框（含边框），输入框本身在边框之内
   expect((await box(editor(page).locator(".."))).height).toBeGreaterThanOrEqual(EDITOR_MIN_HEIGHT);
   await showPreview(page);
   const frame = await box(previewFrame(page));
@@ -129,10 +110,26 @@ async function expectHeightFloors(page: Page) {
 }
 
 defineRegionScenarios("参考视频工作台", [
+  ...["", "&t=2.5"].map((time) => ({
+    name: `直接打开视频单元链接后，目标单元进入列表视口（${time ? "带时间点" : "无时间点"}）`,
+    path: `${UNITS_PATH}&unit=E1U24${time}&from=agent`,
+    api: { ...API, [`GET ${UNITS_API}`]: unitsResponse(LONG_UNIT_LIST) },
+    viewports: "both" as const,
+    ready: async (page: Page) => {
+      await expect(page).toHaveURL(`${UNITS_PATH}&from=agent`);
+    },
+    act: async (page: Page) => {
+      const selected = page.getByRole("list", { name: "视频单元" }).locator('button[aria-current="true"]');
+      await expect(selected).toHaveAccessibleName(/视频单元 24/);
+      await expect(selected).toBeInViewport({ ratio: 1 });
+    },
+  })),
   {
     name: "单元列表、文稿编辑器与竖屏预览，选中单元带重新规划与参考图分裂提示",
     path: UNITS_PATH,
     api: API,
+    viewports: "both",
+    a11y: true,
     ready: workbenchReady,
     act: async (page) => {
       await expect(page.getByRole("tab", { name: "视频单元" })).toHaveAttribute("aria-selected", "true");
@@ -141,24 +138,6 @@ defineRegionScenarios("参考视频工作台", [
       await expect(editor(page)).toHaveValue(UNITS[0].text);
       await expectHeightFloors(page);
       await expect(previewFrame(page)).toHaveAttribute("data-aspect", "9:16");
-    },
-    screenshot: { name: "reference-workbench", target: workbench },
-  },
-  {
-    name: "1440×700 与 1280×720 下编辑器与预览不低于高度下限",
-    path: UNITS_PATH,
-    api: API,
-    ready: workbenchReady,
-    act: async (page) => {
-      const original = page.viewportSize()!;
-      for (const size of [
-        { width: 1440, height: 700 },
-        { width: 1280, height: 720 },
-      ]) {
-        await page.setViewportSize(size);
-        await expectHeightFloors(page);
-      }
-      await page.setViewportSize(original);
     },
   },
   {
@@ -178,9 +157,9 @@ defineRegionScenarios("参考视频工作台", [
     name: "聚焦把手后用键盘把单元移到最前",
     path: UNITS_PATH,
     api: API,
+    viewports: "both",
     ready: workbenchReady,
     act: async (page) => {
-      // 窄画布下列表收成图标栏，从图标栏展开完整列表再排序
       const handle = page.getByRole("button", { name: "调整「视频单元 2」的顺序" });
       if (!(await handle.isVisible())) {
         await clearAgentOverlay(page);
@@ -198,7 +177,6 @@ defineRegionScenarios("参考视频工作台", [
       await expect(page.getByText("「视频单元 2」移到第 1 项，共 14 项。")).toBeAttached();
       await page.keyboard.press("Space");
       expect((await moved).postDataJSON()).toEqual({ after_unit_id: null });
-      // 移到最前后它成了视频单元 1：编号跟着位置走，正文跟着单元走
       const first = page.getByRole("list", { name: "视频单元" }).getByRole("listitem").first();
       await expect(first.getByRole("img", { name: "视频单元 1" })).toBeVisible();
       await expect(first).toContainText("镜头 2：");
@@ -208,6 +186,7 @@ defineRegionScenarios("参考视频工作台", [
     name: "移除单元前的确认弹层",
     path: UNITS_PATH,
     api: API,
+    a11y: true,
     ready: workbenchReady,
     act: async (page) => {
       await clearAgentOverlay(page);
@@ -216,6 +195,24 @@ defineRegionScenarios("参考视频工作台", [
       await expect(dialog.getByText("移除视频单元 1？")).toBeVisible();
       await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
     },
-    screenshot: { name: "reference-workbench-remove", target: (page) => page.getByRole("alertdialog") },
+  },
+]);
+
+defineViewportContracts("参考视频工作台", [
+  {
+    name: "1440×700 下编辑器与预览不低于高度下限",
+    viewport: { width: 1440, height: 700 },
+    path: UNITS_PATH,
+    api: API,
+    ready: workbenchReady,
+    act: expectHeightFloors,
+  },
+  {
+    name: "1280×720 下编辑器与预览不低于高度下限",
+    viewport: { width: 1280, height: 720 },
+    path: UNITS_PATH,
+    api: API,
+    ready: workbenchReady,
+    act: expectHeightFloors,
   },
 ]);

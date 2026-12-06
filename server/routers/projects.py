@@ -19,28 +19,30 @@ import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi import Path as FastAPIPath
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 from pydantic import ValidationError as PydanticValidationError
-
-# fastapi 只 re-export 复数的 BackgroundTasks，单数版本只能取 starlette。
 from starlette.background import BackgroundTask
 
 logger = logging.getLogger(__name__)
 
 from lib.agent.agent_session_store import default_sdk_config_dir
 from lib.agent.profile_manifest import ContentMode
+from lib.backends.http_status_errors import TextWaitTimeout
 from lib.backends.text_backends.base import TextOutputTruncatedError
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import (
     ConfigResolver,
     NoAvailableProviderError,
     VideoBucketCapabilityError,
     caps_generation_mode,
+    normalize_project_text_reasoning_effort,
     video_bucket_for_generation_mode,
 )
 from lib.db import async_session_factory
@@ -51,14 +53,13 @@ from lib.episode.episode_source_commands import (
     set_episode_source_text,
 )
 from lib.episode.episode_target_duration import (
-    EPISODE_TARGET_DURATION_FIELD,
     MAX_EPISODE_TARGET_DURATION,
     MIN_EPISODE_TARGET_DURATION,
     is_valid_episode_target_duration,
 )
 from lib.episode.source_kinds import SourceKind
 from lib.generation.task_failure import failure_message_key
-from lib.generation.video_request_facts import ResolutionOverride, VideoRequestFactsError, planning_durations
+from lib.generation.video_request_facts import ResolutionOverride, VideoRequestFactsError
 from lib.i18n import render_generation_input_error, render_message
 from lib.infra.api_errors import ApiError, BadRequestError, ConflictError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import (
@@ -67,8 +68,10 @@ from lib.infra.async_thread import (
     run_noninterruptible_sync,
     run_sync_transaction,
 )
+from lib.infra.content_digest import file_identity, file_version
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.json_io import domain_error_on_value_error
+from lib.infra.path_safety import safe_join
 from lib.material.formal_objects import formal_commit_on, release_holder
 from lib.project import deleted_projects
 from lib.project.asset_fingerprints import compute_asset_fingerprints
@@ -80,31 +83,29 @@ from lib.script.blank_script import BlankScriptError, start_blank_script
 from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEditor, blank_item_after, script_revision
 from lib.script.script_editor import resolve_items
 from lib.script.script_references import annotate_derivative_references
-from lib.speech.character_voice import PROJECT_FIELD as CHARACTER_VOICE_BINDING_FIELD
-from lib.speech.character_voice import VALID_CHARACTER_VOICE_BINDINGS
 from lib.speech.narration_config import (
-    NARRATION_DELIVERY_FIELD,
     POST_PRODUCTION,
     TTS_BACKEND_FIELD,
     TTS_SPEED_FIELD,
     TTS_VOICE_FIELD,
     NarrationConfigError,
     NarrationDelivery,
-    validate_project_narration_config,
 )
 from lib.speech.speech_rate import MAX_SPEECH_RATE_UPS, MIN_SPEECH_RATE_UPS, SPEECH_RATE_FIELD, is_valid_speech_rate
 from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
 from lib.workflow.workflow_state import (
-    EpisodeNextStep,
+    EpisodeNextSteps,
+    EpisodeProductionStatus,
+    EpisodeScriptStatus,
+    EpisodesSummary,
     ProjectSummary,
     WorkflowRequestError,
     WorkflowStateService,
     WorkflowStatus,
 )
 from server.auth import CurrentUser, create_download_token, reject_embedded_agent, verify_download_token
-from server.dependencies import require_project_migration_ok
-from server.i18n import DisplayNamesCatalog, Locale, Translator
-from server.routers._coalesce import RequestCoalescer
+from server.dependencies import ProjectReads, require_project_migration_ok
+from server.i18n import DisplayNamesCatalog, Translator
 from server.routers._episode_source_errors import episode_source_http_error
 from server.routers._script_edits import (
     execute_current_script_edit,
@@ -114,13 +115,11 @@ from server.routers._script_edits import (
 from server.routers._validators import split_video_backend_query, validate_backend_value
 from server.services.admission.prompt_preview import ScriptItemNotFound, preview_item_prompts
 from server.services.project import workflow_planner as workflow_plan_service
-from server.services.project.episode_display import present_episode_diagnostics
+from server.services.project.episode_display import present_episode_diagnostics, with_problem_locations
 from server.services.project.episode_id_records import recorded_episode_ids_on
 from server.services.project.narration_settings import (
     NarrationSettingsInput,
     new_project_narration_fields,
-    validate_tts_backend,
-    validate_tts_speed,
 )
 from server.services.project.project_activity import project_last_activity_at
 from server.services.project.project_archive import (
@@ -131,24 +130,12 @@ from server.services.project.project_archive import (
 )
 from server.services.project.project_cover import resolve_project_cover
 from server.services.project.project_retirement import restore_retired_project, retire_project_on, retiring_project
-from server.services.tasks.video_caps import (
-    annotate_end_frame_tiers,
-    capability_request_facts,
-    duration_constraints_payload,
-)
+from server.services.tasks.video_caps import resolve_project_video_capabilities
 from server.tool_runtime import truncation_problem
 
 router = APIRouter()
 
-# 自带认证端点：浏览器原生下载导航带不了 Authorization header，
-# 端点内 verify_download_token 校验短时效下载 token，注册时不挂 Bearer 依赖。
 self_auth_router = APIRouter()
-
-_project_detail_coalescer = RequestCoalescer()
-
-
-def get_project_detail_coalescer() -> RequestCoalescer:
-    return _project_detail_coalescer
 
 
 def get_workflow_state_service() -> WorkflowStateService:
@@ -195,8 +182,6 @@ def _merge_episode_summaries(project: dict[str, Any], summary: ProjectSummary) -
 
 
 async def get_archive_service() -> ProjectArchiveService:
-    # 在事件循环上构造：导出与导入跑在工作线程里，经捕获的事件循环收尾覆盖掉的现有项目、把导入的图片按全局设置保存，
-    # 并读写归档随带的供应商素材关联。
     bridge = EventLoopBridge.capture()
     return ProjectArchiveService(
         get_project_manager(),
@@ -222,8 +207,6 @@ def get_script_batch_editor_factory() -> Callable[[Any], ScriptBatchEditor]:
 ScriptBatchEditorFactoryDep = Annotated[Callable[[Any], ScriptBatchEditor], Depends(get_script_batch_editor_factory)]
 
 
-# 项目级模型字段：创建时逐一校验并写入 project.json，PATCH 时另加 audio_backend。
-# 值形如 provider/model 或裸 provider，空值 = 清除该层、回退下一层。
 _PROJECT_BACKEND_FIELDS = (
     "video_backend",
     "video_provider_i2v",
@@ -235,6 +218,29 @@ _PROJECT_BACKEND_FIELDS = (
     "text_backend_complex",
     "default_text_backend",
 )
+
+_PROJECT_TEXT_REASONING_FIELDS = (
+    "text_reasoning_effort_simple",
+    "text_reasoning_effort_complex",
+)
+
+_PROJECT_TEXT_VALIDATION_FIELDS = frozenset(
+    {
+        "default_text_backend",
+        "text_backend_simple",
+        "text_backend_complex",
+        *_PROJECT_TEXT_REASONING_FIELDS,
+    }
+)
+
+
+async def _validate_project_text_reasoning(project: dict) -> None:
+    from lib.config.service import ConfigService
+    from server.routers._validators import validate_text_tier_reasoning_efforts
+
+    async with async_session_factory() as session:
+        settings = await ConfigService(session).get_all_settings()
+        await validate_text_tier_reasoning_efforts(session, settings=settings, project=project)
 
 
 def _reject_bool_speech_rate(value: object) -> object:
@@ -248,7 +254,6 @@ def _reject_bool_speech_rate(value: object) -> object:
     return value
 
 
-#: 创建 / PATCH 请求上的口播语速估算字段类型，两个模型共用同一把布尔守卫。
 SpeechRateOverride = Annotated[float | None, BeforeValidator(_reject_bool_speech_rate)]
 
 
@@ -287,44 +292,29 @@ def _validated_speech_rate(value: float, _t: Translator) -> float:
 class CreateProjectRequest(BaseModel):
     name: str | None = None
     title: str | None = None
-    style: str | None = ""  # 保留但不再是用户入口
+    style: str | None = ""
     content_mode: ContentMode | None = "narration"
     aspect_ratio: str | None = "9:16"
     default_duration: int | None = None
-    # 单集目标时长（秒）：可选软偏好，非 ad 项目适用；区间校验在 _validated_episode_target_duration。
     episode_target_duration: int | None = None
-    # 仅 content_mode=ad：目标总时长（秒）。UI 给四档（15/30/60/90，默认 60），
-    # 数据层不硬枚举，任意正整数合法。
     target_duration: int | None = Field(default=None, gt=0)
-    # 仅 content_mode=ad：创作诉求短文本（可空，不走 source_loader）
     brief: str | None = None
-    # 生成模式：创建时必须显式选择 storyboard 或 reference_video；缺失或旧 grid 值由
-    # Pydantic 校验返回 422。创建后不可更改（PATCH 模型结构上无此字段）。
     generation_mode: Literal["storyboard", "reference_video"]
-    # 宫格分镜开关：只改变分镜图的生产方式，不是独立生成模式；仅 storyboard 生成模式有意义，
-    # 创建后可经项目 PATCH 随时切换。ad 项目拒绝开启。
     grid_storyboard: bool = False
-    # 口播语速估算（阅读单位 / 秒）项目级覆盖：空 = 回退 lib.speech.speech_rate 的语言默认。
-    # 与 TTS 的 narration_speed（供应商配音倍率）无关，两者不联动。
     speech_rate_units_per_second: SpeechRateOverride = None
     style_template_id: str | None = None
     video_backend: str | None = None
-    # 视频任务类型桶（docs/adr/0054）项目级覆盖：i2v = 图生视频 / 宫格，r2v = 参考生视频；
-    # 空值 = 回退项目默认（video_backend）与全局层
     video_provider_i2v: str | None = None
     video_provider_r2v: str | None = None
-    # 图片任务类型桶（docs/adr/0054）项目级覆盖 + 项目默认模型：t2i = 文生图，i2i = 图生图；
-    # 桶为空 = 回退项目默认（default_image_backend）与全局层
     image_provider_t2i: str | None = None
     image_provider_i2i: str | None = None
     default_image_backend: str | None = None
-    # 文本任务档位（docs/adr/0051）项目级覆盖 + 项目默认模型；空值 = 继承全局
     text_backend_simple: str | None = None
     text_backend_complex: str | None = None
     default_text_backend: str | None = None
+    text_reasoning_effort_simple: str | None = None
+    text_reasoning_effort_complex: str | None = None
     model_settings: dict[str, dict[str, str | None]] | None = None
-    # 旁白交付方式（docs/adr/0089）：必填的项目配置，缺省后期配音。选 TTS 配音时省略的模型、音色、
-    # 配音语速以全局默认预填；写入后成为项目快照，不再继承全局默认。显式 null 语速 = 不传语速。
     narration_delivery: NarrationDelivery = POST_PRODUCTION
     audio_backend: str | None = None
     narration_voice: str | None = None
@@ -339,18 +329,23 @@ class EpisodePatch(BaseModel):
     script_file: str | None = None
 
 
+def _reject_invalid_duration_type(value: object) -> object:
+    if isinstance(value, (bool, float)):
+        raise ValueError("duration must be an integer")
+    return value
+
+
+PatchDuration = Annotated[int | None, BeforeValidator(_reject_invalid_duration_type)]
+
+
 class UpdateProjectRequest(BaseModel):
     title: str | None = None
     style: str | None = None
     aspect_ratio: str | None = None
-    default_duration: int | None = None
-    # 单集目标时长（秒）：显式 null 清除该偏好；ad 项目对字段出现本身即拒绝
-    episode_target_duration: int | None = None
-    # 仅 ad 项目：目标总时长（秒），任意正整数合法，不可清空
-    target_duration: int | None = Field(default=None, gt=0)
-    # 仅 ad 项目：创作诉求短文本；显式 null 清为空字符串
+    default_duration: PatchDuration = Field(default=None, gt=0)
+    episode_target_duration: PatchDuration = None
+    target_duration: PatchDuration = Field(default=None, gt=0)
     brief: str | None = None
-    # 生成模式创建即定、不可变，PATCH 结构上无 generation_mode 字段；宫格开关随时可切
     grid_storyboard: bool | None = None
     video_backend: str | None = None
     video_provider_i2v: str | None = None
@@ -359,61 +354,21 @@ class UpdateProjectRequest(BaseModel):
     image_provider_i2i: str | None = None
     default_image_backend: str | None = None
     video_generate_audio: bool | None = None
-    # 角色声音绑定方式：prompt（默认，voice_style 提示词软约束）/ reference_audio（挂角色参考音频）
     character_voice_binding: str | None = None
-    # 旁白交付方式（docs/adr/0089）：随时可改，不让任何已有产物过期；不可清空
     narration_delivery: NarrationDelivery | None = None
-    # 旁白配音（TTS）快照：模型（provider/model）/ 音色 / 配音语速，不继承全局默认。
-    # TTS 配音项目的模型与音色不可清空；语速 null = 不向供应商传语速
     audio_backend: str | None = None
     narration_voice: str | None = None
-    narration_speed: float | None = None
-    # 口播语速估算（阅读单位 / 秒）项目级覆盖；null = 清除、回退语言默认
+    narration_speed: SpeechRateOverride = None
     speech_rate_units_per_second: SpeechRateOverride = None
-    # 文本任务档位（docs/adr/0051）项目级覆盖 + 项目默认模型；空值 = 清除、继承全局
     text_backend_simple: str | None = None
     text_backend_complex: str | None = None
     default_text_backend: str | None = None
+    text_reasoning_effort_simple: str | None = None
+    text_reasoning_effort_complex: str | None = None
     style_template_id: str | None = None
     clear_style_image: bool | None = None
     episodes: list[EpisodePatch] | None = None
     model_settings: dict[str, dict[str, str | None]] | None = None
-
-
-def _apply_narration_patch(project: dict, req: UpdateProjectRequest) -> None:
-    """写入旁白交付方式与 TTS 快照；改完后 TTS 配音项目仍须带完整快照，否则整次 PATCH 422。
-
-    交付方式不进产物的生成依据：切换交付方式不让已有产物过期，改为后期配音时 TTS 快照保留。
-    """
-
-    fields = req.model_fields_set
-    try:
-        if "narration_delivery" in fields:
-            if req.narration_delivery is None:
-                raise NarrationConfigError("narration_delivery_required")
-            project[NARRATION_DELIVERY_FIELD] = req.narration_delivery
-        if TTS_BACKEND_FIELD in fields:
-            if req.audio_backend:
-                validate_backend_value(req.audio_backend, TTS_BACKEND_FIELD)
-                project[TTS_BACKEND_FIELD] = validate_tts_backend(req.audio_backend)
-            else:
-                project.pop(TTS_BACKEND_FIELD, None)
-        # 音色是照供应商文档填的字符串 id；空串 = 清除
-        if TTS_VOICE_FIELD in fields:
-            voice = (req.narration_voice or "").strip()
-            if voice:
-                project[TTS_VOICE_FIELD] = voice
-            else:
-                project.pop(TTS_VOICE_FIELD, None)
-        # 配音语速只做正有限数卫生校验，取值范围由各供应商约束
-        if TTS_SPEED_FIELD in fields:
-            if req.narration_speed is None:
-                project.pop(TTS_SPEED_FIELD, None)
-            else:
-                project[TTS_SPEED_FIELD] = validate_tts_speed(req.narration_speed)
-        validate_project_narration_config(project)
-    except NarrationConfigError as exc:
-        raise UnprocessableError(exc.code) from exc
 
 
 def _cleanup_temp_file(path: str) -> None:
@@ -436,11 +391,8 @@ async def import_project_archive(
     导入包升级时有调整或没能带入的内容时，未带 ``confirm_report`` 的请求以 409 返回
     ``confirmation_required`` 与 ``migration_report``，不留下任何项目数据；用户确认后带上它重新提交。
     """
-    # 临时文件一建好就登记路径，取消或失败时 finally 仍能清理
     upload_paths: list[str] = []
     try:
-        # 使用底层 SpooledTemporaryFile 的同步句柄，建临时文件与整个写循环 offload 到线程，
-        # 避免 async 读取 + 同步写入的混合模式阻塞事件循环
         raw_file = file.file
 
         def _write_upload() -> str:
@@ -486,7 +438,6 @@ async def import_project_archive(
             },
         )
     except ApiError:
-        # 导入的图片按全局设置保存到对象存储失败（502）或未配置连接（409）：带明确原因返回，项目没有安装。
         raise
     except Exception:
         logger.exception("请求处理失败")
@@ -546,7 +497,6 @@ async def export_project_archive(
     if scope not in ("full", "current"):
         raise HTTPException(status_code=422, detail=_t("scope_invalid"))
 
-    # 验证 download_token
     import jwt as pyjwt
 
     try:
@@ -558,8 +508,6 @@ async def export_project_archive(
     except pyjwt.InvalidTokenError as exc:
         raise HTTPException(status_code=401, detail=_t("download_token_invalid")) from exc
 
-    # zip 一落盘就登记：打包进行中被取消时返回值随之丢弃，finally 按登记回收；
-    # 交给 FileResponse 之后由响应的后台任务回收。
     archive_paths: list[Path] = []
 
     def _export() -> tuple[Path, str]:
@@ -569,7 +517,6 @@ async def export_project_archive(
 
     handed_off = False
     try:
-        # 归档带远端图片的真实内容：先取回被清理的工作文件，打包期间登记使用。
         async with archive_service.export_materials_held(name, scope=scope):
             archive_path, download_name = await run_sync_transaction(_export)
         response = FileResponse(
@@ -606,13 +553,8 @@ async def list_projects(summaries: WorkflowStateServiceDep, _t: Translator):
         last_activity: dict[str, datetime] = {}
         for name in manager.list_projects():
             try:
-                # 列举之后被删除的项目不再列出
                 if manager.project_exists(name):
                     project = manager.load_project(name)
-                    # 一次性预加载每集剧本，喂给 cover + status 两路下游，去除重复 JSON I/O。
-                    # key 为 episode['script_file'] 原值（match resolve_project_cover /
-                    # 项目摘要投影对 key 的期望）。任何一集加载失败都不影响列表：
-                    # 仅跳过入 map，下游消费者自然按"缺失"路径兜底。
                     preloaded_scripts: dict[str, dict] = {}
                     for ep in project.get("episodes") or []:
                         script_file = ep.get("script_file")
@@ -621,9 +563,6 @@ async def list_projects(summaries: WorkflowStateServiceDep, _t: Translator):
                         try:
                             preloaded_scripts[script_file] = manager.load_script(name, script_file)
                         except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as load_err:
-                            # 与 resolve_project_cover / 项目摘要投影对齐：I/O 缺失 +
-                            # JSON/schema 解析失败 → 跳过此集，继续预加载其他集；
-                            # 非预期异常（RuntimeError/MemoryError 等）让其冒泡到外层 try，走 basic info 兜底行。
                             logger.debug(
                                 "list_projects 预加载剧本失败 project=%s script=%s err=%s",
                                 name,
@@ -631,14 +570,8 @@ async def list_projects(summaries: WorkflowStateServiceDep, _t: Translator):
                                 load_err,
                             )
 
-                    # 封面走 resolve_project_cover fallback 链：
-                    # video_thumbnail → storyboard_image → scene_sheet → character_sheet
-                    # —— 同时覆盖分镜图生视频（含宫格装配）与参考生视频。
                     thumbnail = resolve_project_cover(manager, name, project, preloaded_scripts=preloaded_scripts)
 
-                    # 阶段与产物计数一律来自项目摘要投影（读时计算，产物口径取产物清单）。
-                    # 列表只看清单登记与文件在场：逐件比对规范状态要哈希每个项目的
-                    # 全部分镜图与引用图，N 个项目的列表付不起这个代价。
                     status = _project_status_payload(
                         summaries.get_project_summary(
                             name,
@@ -659,8 +592,6 @@ async def list_projects(summaries: WorkflowStateServiceDep, _t: Translator):
                     projects.append(
                         {
                             "name": name,
-                            # title 缺失/为 None/类型异常时统一归一为空串,前端 i18n
-                            # 兜底显示「未命名项目」,确保接口契约始终返回 str。
                             "title": raw_title if isinstance(raw_title, str) else "",
                             "style": project.get("style", ""),
                             "style_template_id": project.get("style_template_id"),
@@ -671,13 +602,11 @@ async def list_projects(summaries: WorkflowStateServiceDep, _t: Translator):
                         }
                     )
             except Exception as e:
-                # 出错时返回基本信息
                 logger.warning("加载项目 '%s' 元数据失败: %s", name, e)
                 projects.append(
                     {"name": name, "title": "", "style": "", "thumbnail": None, "status": {}, "last_activity_at": None}
                 )
 
-        # 没有活动时间的项目排在最后，彼此保持按名字的列举顺序。
         projects.sort(key=lambda p: last_activity.get(p["name"], _NO_ACTIVITY), reverse=True)
         return {"projects": projects}
 
@@ -705,6 +634,25 @@ async def create_project(
         except NarrationConfigError as exc:
             raise UnprocessableError(exc.code) from exc
 
+        normalized_reasoning: dict[str, str] = {}
+        for field_name in _PROJECT_TEXT_REASONING_FIELDS:
+            if field_name in req.model_fields_set:
+                try:
+                    normalized = normalize_project_text_reasoning_effort(getattr(req, field_name))
+                except ValueError as exc:
+                    raise UnprocessableError("reasoning_effort_invalid", value=getattr(req, field_name)) from exc
+                if normalized is not None:
+                    normalized_reasoning[field_name] = normalized
+
+        if req.model_fields_set & _PROJECT_TEXT_VALIDATION_FIELDS:
+            candidate_project: dict[str, object] = {
+                field: value
+                for field in ("default_text_backend", "text_backend_simple", "text_backend_complex")
+                if (value := getattr(req, field))
+            }
+            candidate_project.update(normalized_reasoning)
+            await _validate_project_text_reasoning(candidate_project)
+
         def _sync():
             manager = get_project_manager()
             title = (req.title or "").strip()
@@ -722,8 +670,6 @@ async def create_project(
                     )
                 style_prompt = resolve_template_prompt(req.style_template_id)
 
-            # 模式专属字段互斥：target_duration/brief 仅 ad 可用；
-            # ad 不暴露 default_duration、不开放宫格分镜
             content_mode = req.content_mode or "narration"
             if content_mode == "ad":
                 if req.default_duration is not None:
@@ -738,59 +684,57 @@ async def create_project(
                 if req.brief is not None:
                     raise HTTPException(status_code=400, detail=_t("ad_only_field", field="brief"))
 
-            # 与 update 路径对称：校验所有 backend 字段
             for field_name in _PROJECT_BACKEND_FIELDS:
                 value = getattr(req, field_name)
                 if value:
                     validate_backend_value(value, field_name)
 
-            # 口播语速估算：可选，未填则不落盘（缺省即回退 lib.speech.speech_rate 的语言默认）。
-            # 在 create_project 之前判，越界请求不留下半成品项目目录。
             speech_rate = (
                 None
                 if req.speech_rate_units_per_second is None
                 else _validated_speech_rate(req.speech_rate_units_per_second, _t)
             )
-            # 单集目标时长：同理在 create_project 之前判，越界请求不留下半成品项目目录。
             episode_target_duration = (
                 None
                 if req.episode_target_duration is None
                 else _validated_episode_target_duration(req.episode_target_duration, _t)
             )
 
-            try:
-                manager.create_project(project_name, content_mode=req.content_mode or "narration")
-            except FileExistsError as exc:
-                raise HTTPException(status_code=400, detail=_t("project_exists", name=project_name)) from exc
             extras = {field: value for field in _PROJECT_BACKEND_FIELDS if (value := getattr(req, field))}
+            extras.update(normalized_reasoning)
             if req.model_settings is not None:
                 extras["model_settings"] = req.model_settings
-            # 生成模式与宫格开关并入 extras 一次性写入，避免 create 后再 load-save 的额外 RMW；
-            # 两字段恒写显式值（grid_storyboard 默认 false 也落盘），新项目即 v5 完整形态
             extras["generation_mode"] = req.generation_mode
             extras["grid_storyboard"] = req.grid_storyboard
             if speech_rate is not None:
                 extras[SPEECH_RATE_FIELD] = speech_rate
-            with project_change_source("webui"):
-                project = manager.create_project_metadata(
-                    project_name,
-                    title or manual_name,
-                    style_prompt,
-                    req.content_mode,
-                    aspect_ratio=req.aspect_ratio,
-                    default_duration=req.default_duration,
-                    episode_target_duration=episode_target_duration,
-                    style_template_id=req.style_template_id,
-                    extras=extras or None,
-                    target_duration=req.target_duration,
-                    brief=req.brief,
-                    narration=narration_fields,
-                )
+            try:
+                with (
+                    manager.creating_project(project_name, content_mode=req.content_mode or "narration", publish=False),
+                    project_change_source("webui"),
+                ):
+                    project = manager.create_project_metadata(
+                        project_name,
+                        title or manual_name,
+                        style_prompt,
+                        req.content_mode,
+                        aspect_ratio=req.aspect_ratio,
+                        default_duration=req.default_duration,
+                        episode_target_duration=episode_target_duration,
+                        style_template_id=req.style_template_id,
+                        extras=extras or None,
+                        target_duration=req.target_duration,
+                        brief=req.brief,
+                        narration=narration_fields,
+                    )
+            except FileExistsError as exc:
+                raise HTTPException(status_code=400, detail=_t("project_exists", name=project_name)) from exc
             return {"success": True, "name": project_name, "project": project}
 
         return await run_sync_transaction(_sync)
+    except ModelNotInCatalogError:
+        raise
     except ValueError as e:
-        # 项目名 / duration / brief 等配置校验失败，str(e) 只进日志
         logger.warning("创建项目参数错误: name=%s (%s)", req.name or req.title, e)
         raise BadRequestError("project_config_invalid") from e
     except (HTTPException, ApiError):
@@ -839,46 +783,22 @@ async def get_video_capabilities(
         if video_backend:
             provider_id, model_id = split_video_backend_query(video_backend)
             project = {**project, f"video_provider_{generation_type}": f"{provider_id}/{model_id}"}
-            await resolver.resolve_video_backend(project, None, generation_type=generation_type)
-            caps = await resolver.video_capabilities_for_model(
-                provider_id, model_id, project, generation_type=generation_type
-            )
-            if (caps["provider_id"], caps["model"]) != (provider_id, model_id):
-                raise BadRequestError("video_capability_reference_unavailable", provider=provider_id, model=model_id)
-        else:
-            caps = await resolver.video_capabilities_for_project(project, generation_type=generation_type)
-        request_facts = await capability_request_facts(
+        return await resolve_project_video_capabilities(
             project,
             generation_type=generation_type,
             config_resolver=resolver,
             resolution_override=resolution_override,
+            include_planning=True,
         )
-        caps["duration_constraints"] = duration_constraints_payload(request_facts)
-        # 内容确认页的时长按剧本规划档位选与判：确认转换用的是同一份 planning_durations。
-        caps["duration_constraints"]["planning"] = planning_durations(request_facts)
-        await annotate_end_frame_tiers(
-            caps,
-            project,
-            generation_type=generation_type,
-            config_resolver=resolver,
-            without_end_frame=request_facts,
-            resolution_override=resolution_override,
-        )
-        return caps
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
     except VideoBucketCapabilityError as exc:
-        # 任务类型桶解析闸的报错自带 errors 目录 key 与渲染参数，转成结构化 400 让用户看到修复指引，
-        # 不被下面的通用 422 文案吞掉（ValueError 子类，须先于其捕获）
         raise BadRequestError(exc.code, **exc.params) from exc
     except VideoRequestFactsError as exc:
-        # 视频请求事实的问题码即 errors 目录 key（ValueError 子类，须先于其捕获）
         raise UnprocessableError(exc.code, **exc.params) from exc
     except ModelNotInCatalogError:
-        # 引用的模型不在供应商清单中：交 app 级 handler 返回要求重新选择模型的 400（ValueError 子类，须先于其捕获）
         raise
     except ValueError as exc:
-        # 异常原文只进日志：str(exc) 混英文技术细节，直接插进翻译文案会让 en/vi 界面混入未译原文
         logger.warning("项目 '%s' 视频模型能力解析失败: %s", name, exc)
         raise HTTPException(
             status_code=422,
@@ -890,115 +810,271 @@ async def get_video_capabilities(
 async def get_workflow_status(
     name: str,
     _t: Translator,
+    current_user: CurrentUser,
+    reads: ProjectReads,
     episode: Annotated[int | None, Query(ge=1)] = None,
 ):
     """Return the authenticated, server-authoritative project workflow status."""
 
     try:
         manager = get_project_manager()
-        status = await asyncio.to_thread(WorkflowStateService(manager).get_status, name, episode)
-        project = await asyncio.to_thread(manager.load_project, name)
-        return WorkflowStatus.model_validate(present_episode_diagnostics(status.model_dump(mode="json"), project, _t))
+        read = await reads.run(
+            ("workflow-status-v3", id(manager), name, current_user.id, current_user.role, episode),
+            lambda: asyncio.to_thread(WorkflowStateService(manager).read_status, name, episode),
+        )
+        return present_episode_diagnostics(read.value, read.require_project(), _t)
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
     except WorkflowRequestError as exc:
         raise BadRequestError("request_invalid") from exc
 
 
-class EpisodeNextSteps(BaseModel):
-    episodes: list[EpisodeNextStep]
-
-
 @router.get("/projects/{name}/workflow-status/episodes", response_model=EpisodeNextSteps)
-async def get_episode_next_steps(name: str, _t: Translator):
-    """账本顺序中每一集建议的下一步，供项目层的逐集清单使用。"""
+async def get_episode_next_steps(
+    name: str,
+    _t: Translator,
+    reads: ProjectReads,
+    current_user: CurrentUser,
+    episodes: Annotated[list[int] | None, Query()] = None,
+    cursor: str | None = None,
+):
+    """按账本顺序返回最多 32 集。可重复传 episodes 指定集号，或传上一页的 next_cursor 续读。已完成集的 next_action 为 null。"""
 
     try:
         manager = get_project_manager()
-        steps = await asyncio.to_thread(WorkflowStateService(manager).get_episode_next_steps, name)
-        if not steps:
-            # 项目整体不可用时没有逐集下一步，也不再读一次项目。
-            return EpisodeNextSteps(episodes=[])
-        project = await asyncio.to_thread(manager.load_project, name)
+        read = await reads.run(
+            (
+                "workflow-episodes-v3",
+                id(manager),
+                name,
+                current_user.id,
+                current_user.role,
+                tuple(sorted(episodes)) if episodes is not None else None,
+                cursor,
+            ),
+            lambda: asyncio.to_thread(WorkflowStateService(manager).read_episode_next_steps, name, episodes, cursor),
+        )
+        return present_episode_diagnostics(read.value, read.require_project(), _t)
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    return EpisodeNextSteps.model_validate(
-        present_episode_diagnostics(EpisodeNextSteps(episodes=steps).model_dump(mode="json"), project, _t)
-    )
+    except WorkflowRequestError as exc:
+        raise BadRequestError("request_invalid") from exc
 
 
 @router.post("/projects/{name}/workflow-plan", response_model=WorkflowPlan)
-async def get_workflow_plan(name: str, request: WorkflowPlanRequest, current_user: CurrentUser, _t: Translator):
+async def get_workflow_plan(
+    name: str, request: WorkflowPlanRequest, current_user: CurrentUser, _t: Translator, reads: ProjectReads
+):
     """Return the side-effect-free plan for one transient workflow request."""
 
     try:
         manager = get_project_manager()
-        plan = await workflow_plan_service.get_workflow_planner(manager).get_plan(
+        read = await workflow_plan_service.get_workflow_planner(manager, reads).read_plan(
             name,
             request,
             user_id=current_user.id,
+            visibility=current_user.role,
         )
-        project = await asyncio.to_thread(manager.load_project, name)
-        return WorkflowPlan.model_validate(present_episode_diagnostics(plan.model_dump(mode="json"), project, _t))
+        return present_episode_diagnostics(read.value, read.require_project(), _t)
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
     except WorkflowRequestError as exc:
         raise BadRequestError("request_invalid") from exc
+
+
+class RegisteredCount(BaseModel):
+    total: int
+    available: int
+
+
+class WorkspaceEpisode(BaseModel):
+    episode: int
+    script_status: EpisodeScriptStatus
+    status: EpisodeProductionStatus
+    item_count: int
+    duration_seconds: int
+    needs_replan: int
+    videos: RegisteredCount
+    storyboards: RegisteredCount
+
+
+class WorkspaceSummary(BaseModel):
+    currency: Literal["registered"] = "registered"
+    needs_repair: bool
+    repair_reason: str | None
+    assets: dict[str, RegisteredCount]
+    episodes_summary: EpisodesSummary | None = None
+    episodes: list[WorkspaceEpisode]
+    source_remaining: bool
+
+
+class WorkspaceResponse(BaseModel):
+    project: dict[str, Any]
+    summary: WorkspaceSummary
+    asset_fingerprints: dict[str, int]
+
+
+def _overview_media_paths(project: dict[str, Any]) -> set[str]:
+    if project.get("content_mode") != "ad":
+        return set()
+    products = project.get("products")
+    if not isinstance(products, dict):
+        return set()
+    paths: set[str] = set()
+    for item in products.values():
+        if not isinstance(item, dict):
+            continue
+        sheet = item.get("product_sheet")
+        if isinstance(sheet, str) and sheet:
+            paths.add(sheet)
+            continue
+        refs = item.get("reference_images")
+        if isinstance(refs, list) and refs and isinstance(refs[0], str) and refs[0]:
+            paths.add(refs[0])
+    return paths
+
+
+@router.get("/projects/{name}/workspace", response_model=WorkspaceResponse)
+async def get_workspace(
+    name: str,
+    _t: Translator,
+    summaries: WorkflowStateServiceDep,
+    current_user: CurrentUser,
+    coalescer: ProjectReads,
+    episodes: Annotated[list[int] | None, Query()] = None,
+    include_episodes: Annotated[bool, Query()] = True,
+):
+    if not include_episodes and episodes is not None:
+        raise BadRequestError("request_invalid")
+    manager = get_project_manager()
+
+    def read():
+        try:
+            project = manager.load_project(name)
+        except FileNotFoundError as exc:
+            raise NotFoundError("project_not_found", name=name) from exc
+        start = perf_counter()
+        if episodes is not None:
+            media_paths: set[str] | None = set()
+        elif not include_episodes:
+            media_paths = _overview_media_paths(project)
+        else:
+            media_paths = None
+        try:
+            summary = summaries.get_project_summary(
+                name,
+                project=project,
+                currency="registered",
+                workspace=True,
+                episode_numbers=episodes,
+                include_episodes=include_episodes,
+                media_paths=media_paths,
+            )
+        except WorkflowRequestError as exc:
+            raise BadRequestError("request_invalid") from exc
+        summarized = perf_counter()
+        fingerprints = compute_asset_fingerprints(manager.get_project_path(name), media_paths)
+        scanned = perf_counter()
+        return (
+            project,
+            WorkspaceSummary.model_validate(summary, from_attributes=True),
+            fingerprints,
+            summarized - start,
+            scanned - summarized,
+        )
+
+    key = (
+        "workspace",
+        "registered",
+        1,
+        id(manager),
+        name,
+        current_user.id,
+        current_user.role,
+        None if episodes is None else tuple(sorted(episodes)),
+        include_episodes,
+    )
+    project, data, fingerprints, summary_time, fingerprint_time = await coalescer.run(
+        key, lambda: run_sync_transaction(read)
+    )
+
+    def present():
+        start = perf_counter()
+        summary = data.model_dump()
+        if episodes is not None or not include_episodes:
+            summary["episodes_summary"] = None
+        if data.repair_reason:
+            summary["repair_reason"] = present_episode_diagnostics(data.repair_reason, project, _t)
+        response = JSONResponse({"project": project, "summary": summary, "asset_fingerprints": fingerprints})
+        logger.info(
+            "workspace %s summary=%.4fs fingerprints=%.4fs serialization=%.4fs",
+            name,
+            summary_time,
+            fingerprint_time,
+            perf_counter() - start,
+        )
+        return response
+
+    return await run_sync_transaction(present)
 
 
 @router.get("/projects/{name}")
 async def get_project(
     name: str,
     _t: Translator,
-    locale: Locale,
     summaries: WorkflowStateServiceDep,
-    coalescer: Annotated[RequestCoalescer, Depends(get_project_detail_coalescer)],
+    current_user: CurrentUser,
+    coalescer: ProjectReads,
 ):
-    """获取项目详情（含实时计算字段）。同一项目、同一语言的并发请求合流计算。"""
+    """获取项目详情（含实时计算字段）。"""
     try:
+        manager = get_project_manager()
 
         def _sync():
-            manager = get_project_manager()
             if not manager.project_exists(name):
-                raise HTTPException(status_code=404, detail=_t("project_not_found", name=name))
+                raise NotFoundError("project_not_found", name=name)
 
             project = manager.load_project(name)
 
-            # 阶段、产物计数与每集明细一律来自项目摘要投影（读时计算，不写入 JSON）
-            summary = summaries.get_project_summary(name)
-            project = _merge_episode_summaries(project, summary)
-            project["status"] = _project_status_payload(summary, project, _t)
-
+            preloaded: dict[str, dict[str, Any] | None] = {}
+            summary = summaries.get_project_summary(name, project=project, detail_scripts=preloaded)
             scripts = {}
             for ep in project.get("episodes", []):
-                script_file = ep.get("script_file", "")
-                if script_file:
+                script_file = ep.get("script_file")
+                if not script_file:
+                    continue
+                if script_file not in preloaded:
                     try:
-                        script = manager.load_script(name, script_file)
-                        key = (
-                            script_file.replace("scripts/", "", 1)
-                            if script_file.startswith("scripts/")
-                            else script_file
-                        )
-                        scripts[key] = script
+                        preloaded[script_file] = manager.load_script(name, script_file)
                     except FileNotFoundError:
-                        logger.debug("剧本文件不存在，跳过: %s/%s", name, script_file)
-
-            # 衍生的「被引用」状态随读取返回、不落盘（见 docs/adr/0072）：脚本已在上面读齐，
-            # 判定只是在同一份数据上多扫一遍。
+                        preloaded[script_file] = None
+                if (script := preloaded[script_file]) is not None:
+                    scripts[script_file.removeprefix("scripts/")] = script
+            project = _merge_episode_summaries(project, summary)
             project = annotate_derivative_references(project, scripts.values())
 
-            # 计算媒体文件指纹（用于前端内容寻址缓存）
             project_path = manager.get_project_path(name)
             fingerprints = compute_asset_fingerprints(project_path)
 
-            return {
+            return summary, {
                 "project": project,
                 "scripts": scripts,
                 "asset_fingerprints": fingerprints,
             }
 
-        return await coalescer.run((name, locale), lambda: run_sync_transaction(_sync))
+        summary, result = await coalescer.run(
+            (
+                "project-detail-verified",
+                id(manager),
+                name,
+                current_user.id,
+                current_user.role,
+                id(summaries.pm if type(summaries) is WorkflowStateService else summaries),
+            ),
+            lambda: run_sync_transaction(_sync),
+        )
+        project = result["project"]
+        return {**result, "project": {**project, "status": _project_status_payload(summary, project, _t)}}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
     except (HTTPException, ApiError):
@@ -1060,156 +1136,27 @@ async def reset_agent_profile(name: str, _t: Translator):
 @router.patch("/projects/{name}")
 async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
     """更新项目元数据"""
+    from server.services.project.project_settings_patch import patch_project_settings
+
     try:
-
-        def _sync():
-            manager = get_project_manager()
-
-            def _mutate(project: dict) -> None:
-                # 整段 read-modify-write 在单一 _project_lock 内完成，避免并发 PATCH / 任务回写丢更新
-                is_ad = project.get("content_mode") == "ad"
-                if req.title is not None:
-                    project["title"] = req.title
-                if req.style is not None:
-                    project["style"] = req.style
-                for field in _PROJECT_BACKEND_FIELDS:
-                    if field in req.model_fields_set:
-                        value = getattr(req, field)
-                        if value:
-                            validate_backend_value(value, field)
-                            project[field] = value
-                        else:
-                            project.pop(field, None)
-
-                if "video_generate_audio" in req.model_fields_set:
-                    if req.video_generate_audio is None:
-                        project.pop("video_generate_audio", None)
-                    else:
-                        project["video_generate_audio"] = req.video_generate_audio
-                # 角色声音绑定方式：枚举，null / 空串 = 清除、回落默认（提示词软约束）
-                if "character_voice_binding" in req.model_fields_set:
-                    binding = (req.character_voice_binding or "").strip()
-                    if not binding:
-                        project.pop(CHARACTER_VOICE_BINDING_FIELD, None)
-                    elif binding in VALID_CHARACTER_VOICE_BINDINGS:
-                        project[CHARACTER_VOICE_BINDING_FIELD] = binding
-                    else:
-                        raise HTTPException(status_code=422, detail=_t("character_voice_binding_invalid"))
-                _apply_narration_patch(project, req)
-                # 口播语速估算（阅读单位 / 秒）：宽松硬区间，null = 清除、回退语言默认
-                if "speech_rate_units_per_second" in req.model_fields_set:
-                    if req.speech_rate_units_per_second is None:
-                        project.pop(SPEECH_RATE_FIELD, None)
-                    else:
-                        project[SPEECH_RATE_FIELD] = _validated_speech_rate(req.speech_rate_units_per_second, _t)
-                if "aspect_ratio" in req.model_fields_set and req.aspect_ratio is not None:
-                    project["aspect_ratio"] = req.aspect_ratio
-                if "grid_storyboard" in req.model_fields_set:
-                    if is_ad and req.grid_storyboard:
-                        raise HTTPException(status_code=400, detail=_t("ad_grid_not_supported"))
-                    # null 与 false 同义：宫格关闭态落盘为显式 false，与创建路径同形态
-                    project["grid_storyboard"] = bool(req.grid_storyboard)
-                if "default_duration" in req.model_fields_set:
-                    # ad 项目对字段出现本身即拒绝（含 null）：与创建路径"禁写字段"契约一致，
-                    # 避免 null 走删除分支静默返回 200
-                    if is_ad:
-                        raise HTTPException(status_code=400, detail=_t("ad_no_default_duration"))
-                    if req.default_duration is None:
-                        project.pop("default_duration", None)
-                    else:
-                        project["default_duration"] = req.default_duration
-                if "episode_target_duration" in req.model_fields_set:
-                    # 与 default_duration 同口径：ad 项目对字段出现本身即拒绝（含 null）
-                    if is_ad:
-                        raise HTTPException(status_code=400, detail=_t("ad_no_episode_target_duration"))
-                    if req.episode_target_duration is None:
-                        project.pop(EPISODE_TARGET_DURATION_FIELD, None)
-                    else:
-                        project[EPISODE_TARGET_DURATION_FIELD] = _validated_episode_target_duration(
-                            req.episode_target_duration, _t
-                        )
-                if "target_duration" in req.model_fields_set:
-                    if not is_ad:
-                        raise HTTPException(status_code=400, detail=_t("ad_only_field", field="target_duration"))
-                    if req.target_duration is None:
-                        raise HTTPException(status_code=400, detail=_t("ad_target_duration_required"))
-                    project["target_duration"] = req.target_duration
-                if "brief" in req.model_fields_set:
-                    if not is_ad:
-                        raise HTTPException(status_code=400, detail=_t("ad_only_field", field="brief"))
-                    project["brief"] = req.brief if req.brief is not None else ""
-
-                if "style_template_id" in req.model_fields_set:
-                    if req.style_template_id is None:
-                        # 取消模版选择：同时清掉展开的 style prompt，避免遗留孤儿文本
-                        project.pop("style_template_id", None)
-                        project["style"] = ""
-                    else:
-                        if not is_known_template(req.style_template_id):
-                            raise HTTPException(
-                                status_code=400,
-                                detail=_t("unknown_style_template", template_id=req.style_template_id),
-                            )
-                        project["style_template_id"] = req.style_template_id
-                        project["style"] = resolve_template_prompt(req.style_template_id)
-                        # 强互斥:模版与参考图二选一
-                        project.pop("style_image", None)
-                        project.pop("style_description", None)
-
-                if req.clear_style_image:
-                    # 显式清除自定义参考图，用于"取消风格"流程
-                    project.pop("style_image", None)
-                    project.pop("style_description", None)
-
-                if "model_settings" in req.model_fields_set:
-                    if req.model_settings is None:
-                        project.pop("model_settings", None)
-                    else:
-                        project["model_settings"] = req.model_settings
-
-                if "episodes" in req.model_fields_set and req.episodes is not None:
-                    # 合并 episodes：保留现有 episode 的完整数据，仅更新请求中显式提供的字段。
-                    # 使用 model_fields_set（而非 exclude_none）判断字段是否显式出现，使得
-                    # 传 null 可用于清空对应字段。可写字段由 EpisodePatch 自身界定（extra="ignore"）：
-                    # 读时计算的每集统计字段不在模型上，请求里带了也进不来。title 同样不可写：
-                    # 它以剧本顶层 title 为唯一真相源，经 _apply_episode_sync 单向同步进
-                    # episodes[].title，专用端点 PATCH /episodes/{episode} 写入。
-                    existing_list = project.get("episodes", [])
-                    patch_map: dict[int, EpisodePatch] = {}
-                    for ep in req.episodes:
-                        patch_map[ep.episode] = ep  # 重复编号：后者覆盖前者
-
-                    new_episodes: list[dict] = []
-                    for existing_ep in existing_list:
-                        ep_num = existing_ep.get("episode")
-                        patch = patch_map.pop(ep_num, None)
-                        if patch is None:
-                            new_episodes.append(existing_ep)
-                            continue
-                        updated = dict(existing_ep)
-                        for field_name in patch.model_fields_set - {"episode"}:
-                            value = getattr(patch, field_name)
-                            if value is None:
-                                updated.pop(field_name, None)
-                            else:
-                                updated[field_name] = value
-                        new_episodes.append(updated)
-
-                    for unknown_ep in patch_map:
-                        logger.warning("Skipping patch for unknown episode %s", unknown_ep)
-
-                    project["episodes"] = new_episodes
-
-            with project_change_source("webui"):
-                # 单一 project 锁内完成字段更新与 episode 绑定所影响的 Manifest claim 清理；
-                # 返回升级后字段，无需二次 load_project。
-                project = manager.update_project_reconciling_episode_bindings(name, _mutate)
-                return {"success": True, "project": project}
-
-        return await run_sync_transaction(_sync)
+        patch = req.model_dump(exclude_unset=True, exclude={"episodes"})
+        episodes_patch = req.episodes if "episodes" in req.model_fields_set else None
+        result = await patch_project_settings(
+            manager=get_project_manager(),
+            project_name=name,
+            patch=patch,
+            episodes_patch=episodes_patch,
+            change_source="webui",
+            brief_null_as_empty=True,
+        )
+        return {"success": True, "project": result.project}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except (HTTPException, ApiError):
+    except (BadRequestError, UnprocessableError) as exc:
+        if exc.diagnostic is not None:
+            raise
+        raise HTTPException(status_code=exc.status_code, detail=_t(exc.key, **exc.params)) from exc
+    except (HTTPException, ApiError, ModelNotInCatalogError):
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1222,8 +1169,6 @@ async def delete_project(name: str, _t: Translator):
     try:
         manager = get_project_manager()
         project_dir = await asyncio.to_thread(manager.get_project_path, name)
-        # 收尾记录与移走目录在同一个事务里：移走或提交失败时记录回滚，目录移回原处。
-        # 排队任务不会在移走的目录上开跑，执行中的任务照常跑完但放弃落盘。
         tombstone: str | None = None
         try:
             async with retiring_project(async_session_factory, project_dir) as tombstone:
@@ -1255,7 +1200,6 @@ async def list_deleted_projects():
 @router.post("/deleted-projects/{deleted_id}/restore")
 async def restore_deleted_project(deleted_id: str):
     """整体恢复已删除项目：原名被占用时加后缀，记录改回恢复后的名字，再走启动时的迁移链"""
-    # 整段不可中断：移出途中被取消时落点随返回值丢弃，目录已回原位而记录仍挂在墓碑名下。
     project_dir = await run_noninterruptible_async(_restore_deleted_project(get_project_manager().layout, deleted_id))
     return {"name": project_dir.name}
 
@@ -1267,9 +1211,8 @@ async def _restore_deleted_project(layout: DataRootLayout, deleted_id: str) -> P
             async_session_factory, deleted_id, project_dir, sdk_config_dir=default_sdk_config_dir()
         )
     except BaseException:
-        await run_sync_transaction(project_dir.rename, layout.deleted_projects_dir / deleted_id)
+        await run_sync_transaction(deleted_projects.move_in, layout, project_dir, deleted_id)
         raise
-    # 记录先改回：迁移链按项目名查历史集 ID。
     await run_sync_transaction(
         deleted_projects.migrate_restored,
         project_dir,
@@ -1283,7 +1226,6 @@ async def purge_deleted_project(deleted_id: str):
     """彻底删除已删除项目（只开放给创作者，不给 Agent 工具）"""
     await run_sync_transaction(deleted_projects.purge, get_project_manager().layout, deleted_id)
     try:
-        # 项目已彻底删除，它的正式对象引用随之撤下；失败时维护循环在保留期过后兜底
         await release_holder(deleted_id)
     except Exception:
         logger.warning("撤下已删除项目的正式对象引用失败 deleted=%s", deleted_id, exc_info=True)
@@ -1291,12 +1233,42 @@ async def purge_deleted_project(deleted_id: str):
 
 
 @router.get("/projects/{name}/scripts/{script_file}")
-async def get_script(name: str, script_file: str, _t: Translator):
+async def get_script(name: str, script_file: str, request: Request, _t: Translator):
     """获取剧本内容"""
     try:
-        script = await run_sync_transaction(get_project_manager().load_script, name, script_file)
-        return {"script": script, "revision": script_revision(script)}
+
+        def read():
+            manager = get_project_manager()
+            version_mode = request.headers.get("X-ArcReel-Script-Version")
+            if version_mode in {"include", "only"}:
+                path = safe_join(
+                    manager.get_project_path(name) / "scripts", manager.normalize_script_filename(script_file)
+                )
+                if version_mode == "only":
+                    try:
+                        version = file_version(file_identity(path.stat()))
+                    except FileNotFoundError:
+                        version = None
+                    return JSONResponse({"file_version": version}, headers={"Cache-Control": "no-store"})
+
+                for _ in range(3):
+                    before = file_identity(path.stat())
+                    script = manager.load_script(name, script_file)
+                    if before == file_identity(path.stat()):
+                        return JSONResponse(
+                            {"script": script, "revision": script_revision(script)},
+                            headers={"X-ArcReel-Script-Version": file_version(before), "Cache-Control": "no-store"},
+                        )
+                raise HTTPException(status_code=409, detail=_t("script_conversion_conflict"))
+            script = manager.load_script(name, script_file)
+            return {"script": script, "revision": script_revision(script)}
+
+        return await run_sync_transaction(read)
     except FileNotFoundError as exc:
+        if request.headers.get("X-ArcReel-Optional-Read") == "1":
+            return JSONResponse(
+                content=None, headers={"Cache-Control": "no-store", "X-ArcReel-Script-Version": "missing"}
+            )
         raise NotFoundError("script_not_found", name=script_file) from exc
     except (HTTPException, ApiError):
         raise
@@ -1312,6 +1284,7 @@ async def get_script(name: str, script_file: str, _t: Translator):
 )
 async def edit_script_batch(
     name: str,
+    request: Request,
     command: ScriptBatchEditCommand,
     _t: Translator,
     make_script_batch_editor: ScriptBatchEditorFactoryDep,
@@ -1330,7 +1303,10 @@ async def edit_script_batch(
 
         with project_change_source("webui"):
             result = await run_sync_transaction(make_script_batch_editor(manager).execute, name, command)
-        return JSONResponse(status_code=script_batch_status(result), content=result.model_dump(mode="json"))
+        payload = result.model_dump(mode="json")
+        if not result.success:
+            payload = with_problem_locations(request, payload)
+        return JSONResponse(status_code=script_batch_status(result), content=payload)
     except FileNotFoundError as exc:
         if manager is None or not await asyncio.to_thread(manager.project_exists, name):
             raise NotFoundError("project_not_found", name=name) from exc
@@ -1374,12 +1350,21 @@ async def preview_script_item_prompts(
 
     def _side(rendered):
         return {
+            **(
+                {
+                    "reference_count": rendered.reference_count,
+                    "max_reference_images": rendered.max_reference_images,
+                    "previous_storyboard": rendered.previous_storyboard,
+                }
+                if rendered.reference_count is not None
+                else {}
+            ),
+            **({"unavailable_code": rendered.unavailable} if rendered.unavailable else {}),
             "text": rendered.text,
             "unavailable": render_generation_input_error(rendered.unavailable, rendered.unavailable_params, _t, names)
             if rendered.unavailable
             else None,
             "is_text_form": rendered.is_text_form,
-            # 渲染时产生的提示（如参考图超限裁剪）与任务结果的 warnings 同源，同样按请求语言渲染成成品文案
             "warnings": [render_message(warning["key"], warning["params"], _t, names) for warning in rendered.warnings],
         }
 
@@ -1391,7 +1376,6 @@ async def preview_script_item_prompts(
     }
 
 
-#: 可在时间线手动新增 / 移除的分镜条目形态；参考生视频单元走视频单元路由。
 _STORYBOARD_ITEM_KINDS = frozenset({"segments", "scenes", "shots"})
 
 
@@ -1409,9 +1393,7 @@ class InsertScriptItemRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     script_file: str
-    #: 新分镜插在这条分镜之后；缺省时追加到末尾，空脚本里即第一条。
     after_id: str | None = Field(default=None, min_length=1)
-    #: 旁白 / 解说分镜的正文即配音内容，新增时必填；其余形态插入空条目、忽略此字段。
     novel_text: str | None = None
 
 
@@ -1453,8 +1435,6 @@ async def insert_script_item(
                 )
             require_script_edit_result(result, operation_not_found=True)
             saved_items, _id_field, _kind = resolve_items(manager.load_script(name, req.script_file))
-            # 提交后到回读之间条目可能已被并发移除，此时 item 为 null。
-            # 批量编辑提交时由服务端发编号，blank_item_after 给的只是占位。
             inserted_id = result.affected_ids[0] if result.affected_ids else None
             inserted = next(
                 (entry for entry in saved_items if isinstance(entry, dict) and entry.get(id_field) == inserted_id),
@@ -1492,8 +1472,6 @@ async def start_episode_blank_script(name: str, episode: int):
     except BlankScriptError as exc:
         if exc.code == "episode_not_found":
             raise NotFoundError("episode_not_found", episode=episode) from exc
-        if exc.code == "draft_agent_owned":
-            raise ConflictError("draft_agent_owned") from exc
         raise ConflictError("blank_script_formal_exists").with_diagnostic(str(exc)) from exc
     return {"success": True, "script_file": script_file}
 
@@ -1544,7 +1522,6 @@ class MoveScriptItemRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     script_file: str
-    #: 移到这条分镜之后；为 null 时移到最前。
     after_id: str | None = Field(min_length=1)
 
 
@@ -1662,8 +1639,6 @@ async def update_scene(
     except FileNotFoundError as exc:
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
-        # 结构校验失败、集号错配、非法文件名都抛 ValueError（ScriptStructureValidationError
-        # 即其子类）：统一转 422 客户端错误，避免落到下面的 500 兜底。
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
     except (HTTPException, ApiError):
         raise
@@ -1677,7 +1652,6 @@ class UpdateShotRequest(BaseModel):
     updates: dict
 
 
-# ad 分镜 PATCH 白名单：shot_id（定位键）与 generated_assets（运行时状态）不可改写。
 _SHOT_UPDATABLE_FIELDS = (
     "section",
     "voiceover_text",
@@ -1701,15 +1675,12 @@ def _require_ad_script(script: dict, _t: Translator) -> list[dict]:
     if script.get("content_mode") != "ad" or "shots" not in script:
         raise HTTPException(status_code=400, detail=_t("ad_mode_required"))
     shots = script.get("shots")
-    # 非法形状 fail loud，ValueError 由路由统一转 422。
     if not isinstance(shots, list):
         raise ValueError("ad script field 'shots' must be a list")
     if not all(isinstance(s, dict) for s in shots):
         raise ValueError("ad script field 'shots' contains non-object elements")
-    # shot_id 缺失/脏类型同样拦下：否则 PATCH 按 id 定位会误报 404。
     if not all(isinstance(s.get("shot_id"), str) and s["shot_id"] for s in shots):
         raise ValueError("ad script field 'shots' contains elements missing valid 'shot_id'")
-    # shot_id 是单个分镜的身份键：重复值会让 PATCH 静默更新首个命中项
     shot_ids = [s["shot_id"] for s in shots]
     if len(set(shot_ids)) != len(shot_ids):
         raise ValueError("ad script field 'shots' contains duplicate 'shot_id' values")
@@ -1765,8 +1736,6 @@ async def update_shot(
     except FileNotFoundError as exc:
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
-        # 结构校验失败、集号错配、非法文件名都抛 ValueError（ScriptStructureValidationError
-        # 即其子类）：统一转 422 客户端错误，避免落到下面的 500 兜底。
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
     except (HTTPException, ApiError):
         raise
@@ -1801,9 +1770,7 @@ class UpdateEpisodeRequest(BaseModel):
 
 class UpdateEpisodeSourceRequest(BaseModel):
     text: str
-    #: 剧情演绎项目这一集原文的源文件类型；缺省时保留已有类型，没有记录时记为小说。其他创作类型忽略。
     source_kind: SourceKind | None = None
-    #: 已确认改类型会让本集已有的脚本规划判 stale。
     confirm: bool = False
 
 
@@ -1874,8 +1841,6 @@ async def update_segment(
     except FileNotFoundError as exc:
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
-        # 结构校验失败、集号错配、非法文件名都抛 ValueError（ScriptStructureValidationError
-        # 即其子类）：统一转 422 客户端错误，避免落到下面的 500 兜底。
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
     except (HTTPException, ApiError):
         raise
@@ -1916,7 +1881,6 @@ async def update_episode(name: str, episode: int, req: UpdateEpisodeRequest, _t:
                     manager.get_project_path(name) / "scripts" / manager.normalize_script_filename(script_file)
                 )
                 if script_path.is_file():
-                    # 剧本在两次读取之间被建出：标题改由剧本承载，请调用方重试
                     raise HTTPException(status_code=409, detail=_t("ref_script_rebound"))
                 meta = next(e for e in project["episodes"] if e.get("episode") == episode)
                 meta["title"] = title
@@ -1928,7 +1892,6 @@ async def update_episode(name: str, episode: int, req: UpdateEpisodeRequest, _t:
                 except FileNotFoundError as exc:
                     if not manager.project_exists(name):
                         raise NotFoundError("project_not_found", name=name) from exc
-                    # 这一集还没有剧本：标题记在账本条目上
                     manager.update_project(name, _retitle_ledger_entry)
                 except EpisodeScriptReboundError as exc:
                     logger.info("episode script rebound during title update: %s", exc)
@@ -1938,14 +1901,10 @@ async def update_episode(name: str, episode: int, req: UpdateEpisodeRequest, _t:
                         status_code=422, detail=_t("script_validation_failed", details=str(exc))
                     ) from exc
 
-            # 返回刚写入的值（前端保存后整体 refreshProject，不强依赖此返回）。
-            # 不再锁后二次 load_project：省一次读盘，且避免锁外读取被并发写者污染返回值。
             return {"success": True, "episode": {"episode": episode, "title": title}}
 
         return await run_sync_transaction(_sync)
     except (HTTPException, ApiError):
-        # ApiError 与 HTTPException 并列：_sync 内部抛出的 NotFoundError 不是
-        # HTTPException 子类，不并入这里会被下面的 except Exception 吞成 500
         raise
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
@@ -1990,9 +1949,6 @@ async def update_episode_source(name: str, episode: int, req: UpdateEpisodeSourc
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
-# ==================== 源文件管理 ====================
-
-
 @router.post("/projects/{name}/source", dependencies=[Depends(require_project_migration_ok)])
 async def set_project_source(
     name: Annotated[str, FastAPIPath(pattern=r"^[a-zA-Z0-9_-]+$")],
@@ -2021,7 +1977,6 @@ async def set_project_source(
     try:
         manager = get_project_manager()
 
-        # 异步读取上传文件
         raw: bytes | None = None
         original_name: str = "novel.txt"
         if file:
@@ -2034,7 +1989,6 @@ async def set_project_source(
             raw = await file.read()
         text_content: str = content or ""
 
-        # 同步文件 I/O 在线程中执行
         def _sync_write():
             if not manager.project_exists(name):
                 raise HTTPException(status_code=404, detail=_t("project_not_found", name=name))
@@ -2068,16 +2022,20 @@ async def set_project_source(
                 with project_change_source("webui"):
                     overview = await manager.generate_overview(name)
                 result["overview"] = overview
+            except TextWaitTimeout as exc:
+                result["overview"] = None
+                result["overview_error"] = _t(exc.code)
+            except UnsupportedReasoningEffortError as ov_err:
+                logger.warning("上传后概览生成失败：推理强度不受支持 (%s)", ov_err)
+                result["overview"] = None
+                result["overview_error"] = _t(ov_err.code, **ov_err.params)
             except ModelNotInCatalogError as ov_err:
-                # 文本模型已不在供应商清单中：回传「重新选择模型」指引，而非笼统的生成失败
                 logger.warning("上传后概览生成失败：模型不在清单中 (%s)", ov_err)
                 result["overview"] = None
                 result["overview_error"] = render_message(
                     failure_message_key(ov_err.code, ov_err.params), ov_err.params, _t, names
                 )
             except Exception as ov_err:
-                # 概览生成是上传的可选后续步骤，失败仅降级回传提示、不影响上传成功。
-                # 裸 str(ov_err) 可能携带服务器路径等内部细节，回传翻译后的通用文案。
                 logger.exception("上传后概览生成失败")
                 result["overview"] = None
                 result["overview_error"] = (
@@ -2097,17 +2055,12 @@ async def set_project_source(
             await file.close()
 
 
-# ==================== 项目概述管理 ====================
-
-
 @router.post("/projects/{name}/generate-overview", dependencies=[Depends(require_project_migration_ok)])
 async def generate_overview(name: str, _t: Translator):
     """使用 AI 生成项目概述"""
     try:
         await asyncio.to_thread(get_project_manager().get_project_path, name)
     except ValueError as e:
-        # 非法项目名（路径穿越等）先于生成流程拦截，避免落入下面 generate_overview()
-        # 内部供应商解析链路的 except ValueError，被误判为「未配置供应商」
         raise BadRequestError("invalid_project_name", name=name) from e
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
@@ -2118,13 +2071,10 @@ async def generate_overview(name: str, _t: Translator):
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     def _provider_not_configured(exc: ValueError) -> BadRequestError:
-        # 非法项目名已由上方预校验拦截，此处均来自供应商解析链路（未配置/无可用供应商）；str(exc) 只进日志
         logger.warning("生成概述配置错误: name=%s (%s)", name, exc)
         return BadRequestError("text_provider_not_configured")
 
     try:
-        # EmptySourceError / PydanticValidationError / ModelNotInCatalogError / NoAvailableProviderError 都是 ValueError 子类，须放行给
-        # 下方各自的处理，不能被 domain_error_on_value_error 的通用 ValueError 处理误判为「未配置供应商」
         with (
             project_change_source("webui"),
             domain_error_on_value_error(
@@ -2134,6 +2084,7 @@ async def generate_overview(name: str, _t: Translator):
                     PydanticValidationError,
                     ModelNotInCatalogError,
                     NoAvailableProviderError,
+                    UnsupportedReasoningEffortError,
                 ),
             ),
         ):
@@ -2142,12 +2093,11 @@ async def generate_overview(name: str, _t: Translator):
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
     except PydanticValidationError as exc:
-        # 模型输出未通过 schema 校验（后端降级仍失守时的最后防线），
-        # 裸 pydantic 错误串含模型原始输出片段，不透传给用户
         logger.exception("概述生成响应解析失败")
         raise HTTPException(status_code=400, detail=_t("overview_ai_response_invalid")) from exc
+    except TextWaitTimeout as exc:
+        raise ApiError(exc.code, status_code=504).with_diagnostic({"code": exc.code}) from exc
     except TextOutputTruncatedError as exc:
-        # 输出被最大输出长度截断：与各文本任务同一个问题票形状，前端据此给出登记输出长度或换模型的出路
         logger.warning("概述生成输出被截断: name=%s (%s)", name, exc)
         raise UnprocessableError(
             "text_output_truncated", provider_id=exc.provider_id or exc.provider, model=exc.model
@@ -2156,15 +2106,12 @@ async def generate_overview(name: str, _t: Translator):
         logger.warning("生成概述参数错误: name=%s (%s)", name, e)
         raise BadRequestError("overview_source_empty") from e
     except NoAvailableProviderError as exc:
-        # 没有文本默认模型：指引到默认模型设置（docs/standards/backend.md，带用户指引的异常先于宽捕获处理）
         logger.warning("生成概述缺少文本默认模型: name=%s", name)
         raise BadRequestError("text_default_model_not_set") from exc
     except json.JSONDecodeError as exc:
-        # 供应商解析链路内部会重新 load_project，project.json 损坏时不能误判为「未配置供应商」
         logger.exception("生成概述失败：项目数据损坏 name=%s", name)
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
-    except (HTTPException, ApiError, ModelNotInCatalogError):
-        # ModelNotInCatalogError：项目引用的文本模型已不在供应商清单中，交 app 级 handler 返回要求重新选择模型的 400
+    except (HTTPException, ApiError, ModelNotInCatalogError, UnsupportedReasoningEffortError):
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -2181,7 +2128,6 @@ async def update_overview(name: str, req: UpdateOverviewRequest, _t: Translator)
             captured: dict[str, Any] = {}
 
             def _mutate(project: dict) -> None:
-                # 整段 RMW 在单一 _project_lock 内完成，避免与并发生成的 overview 回写互相覆盖
                 if "overview" not in project:
                     project["overview"] = {}
                 if req.synopsis is not None:

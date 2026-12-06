@@ -42,7 +42,6 @@ class CustomModelPricing(NamedTuple):
     multiplier: float = 1.0
     entry_binding: str | None = None
     endpoint: str | None = None
-    # 模型的能力覆盖原始值：提交前预估据此补上执行时注入的那份能力，放宽的维度按实际发出的请求计量。
     capability_overrides: object | None = None
 
 
@@ -51,8 +50,6 @@ _DEFAULT_PRICING = CustomModelPricing()
 
 class CustomProviderRepository(BaseRepository):
     """自定义供应商 + 模型 CRUD。"""
-
-    # ── Provider CRUD ──────────────────────────────────────────────
 
     async def create_provider(
         self,
@@ -77,7 +74,7 @@ class CustomProviderRepository(BaseRepository):
             audio_max_workers=audio_max_workers,
         )
         self.session.add(provider)
-        await self.session.flush()  # 获取 provider.id
+        await self.session.flush()
 
         if models:
             for m in models:
@@ -119,8 +116,6 @@ class CustomProviderRepository(BaseRepository):
         )
         await self.session.execute(delete(CustomProvider).where(CustomProvider.id == provider_id))
         await self.session.flush()
-
-    # ── Model management ──────────────────────────────────────────
 
     async def list_models(self, provider_id: int) -> list[CustomProviderModel]:
         stmt = (
@@ -193,12 +188,16 @@ class CustomProviderRepository(BaseRepository):
         result = await self.session.execute(stmt)
         return list(result.scalars())
 
-    async def get_model_by_ids(self, provider_id: int, model_id: str) -> CustomProviderModel | None:
+    async def get_model_by_ids(
+        self, provider_id: int, model_id: str, *, media_type: str | None = None
+    ) -> CustomProviderModel | None:
         """根据供应商 ID 和模型 ID 获取模型。"""
         stmt = select(CustomProviderModel).where(
             CustomProviderModel.provider_id == provider_id,
             CustomProviderModel.model_id == model_id,
         )
+        if media_type is not None:
+            stmt = stmt.where(_media_type_endpoint_filter(media_type))
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -207,15 +206,11 @@ class CustomProviderRepository(BaseRepository):
 
         非自定义供应商 / 畸形 provider id / 查询异常 / 查无模型均降级为默认值，绝不抛错。
 
-        刻意不做 enabled / media_type 校验（区别于 ``lib/custom_provider/loader.load_custom_backend``
-        的模型解析回退）：记账须按实际调用的那个模型计价，与该模型当前是否启用无关；enabled / media_type
-        回退属模型解析层（loader）职责、在取数上游发生。
+        记账按实际调用的模型计价，与模型当前的启用状态无关。
         """
         if not is_custom_provider(provider):
             return _DEFAULT_PRICING
         try:
-            # SAVEPOINT 隔离：查询异常只回滚到此处，不污染调用方（如 usage_repo._settle）
-            # 随后在同一 session 上执行的结算 UPDATE/commit。
             async with self.session.begin_nested():
                 row = await self.get_model_by_ids(parse_provider_id(provider), model or "")
         except Exception:

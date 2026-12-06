@@ -7,18 +7,16 @@ import { LeaveGuardProvider, useLeaveGuard } from "@/components/shared/edit-unit
 import { useProjectEventsSSE } from "./useProjectEventsSSE";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
+import { useItemLocationsStore } from "@/stores/item-locations-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useCostStore } from "@/stores/cost-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import type { ProjectChange } from "@/types";
+import { seedTasks } from "@/test/task-state";
+import { makeTask, makeWorkspaceResponse } from "@/test/factories";
 import { createDeferred } from "@/test/deferred";
 import { FakeSseStream } from "@/test/fakeSseStream";
 
-/**
- * 把 `API.openProjectEventStream` 打桩为返回 {@link FakeSseStream} 句柄的 spy：
- * 测试直接驱动 `options` 上的回调（onSnapshot/onChanges/onProjectDeleted），
- * 不经真实 fetch 流。`options` 反映被测 hook 最近一次注册的那组回调。
- */
 function mockProjectEventStream() {
   let capturedOptions: ProjectEventStreamOptions | undefined;
   FakeSseStream.reset();
@@ -30,7 +28,6 @@ function mockProjectEventStream() {
     get options() {
       return capturedOptions;
     },
-    /** 最近一次建立的连接；断言 close 次数时用它的 `close`。 */
     get source() {
       return FakeSseStream.instances[FakeSseStream.instances.length - 1];
     },
@@ -56,21 +53,18 @@ function renderHarness(path = "/") {
   );
 }
 
-type GetProjectResult = Awaited<ReturnType<typeof API.getProject>>;
+type GetWorkspaceResult = Awaited<ReturnType<typeof API.getWorkspace>>;
 
-function makeGetProjectResult(title: string): GetProjectResult {
-  return {
-    project: {
-      title,
-      content_mode: "narration",
-      style: "Anime",
-      episodes: [],
-      characters: { hero: { description: "勇者" } },
-      scenes: { 酒馆: { description: "小镇酒馆" } },
-      props: {},
-    },
-    scripts: {},
-  };
+function makeGetWorkspaceResult(title: string): GetWorkspaceResult {
+  return makeWorkspaceResponse({
+    title,
+    content_mode: "narration",
+    style: "Anime",
+    episodes: [],
+    characters: { hero: { description: "勇者" } },
+    scenes: { 酒馆: { description: "小镇酒馆" } },
+    props: {},
+  });
 }
 
 describe("useProjectEventsSSE", () => {
@@ -78,27 +72,19 @@ describe("useProjectEventsSSE", () => {
     document.body.innerHTML = "";
     useAppStore.setState(useAppStore.getInitialState(), true);
     useProjectsStore.setState(useProjectsStore.getInitialState(), true);
+    useItemLocationsStore.getState().reset(null);
     vi.restoreAllMocks();
-    vi.spyOn(API, "getProject").mockResolvedValue({
-      project: {
+    vi.spyOn(API, "getWorkspace").mockResolvedValue(
+      makeWorkspaceResponse({
         title: "Demo",
         content_mode: "narration",
         style: "Anime",
-        episodes: [{ episode: 1, title: "第一集", script_file: "scripts/episode_1.json" }],
+        episodes: [{ episode: 1, title: "第一集", script_file: "scripts/episode_1.json", script_status: "generated" }],
         characters: { hero: { description: "勇者" } },
         scenes: {},
         props: {},
-      },
-      scripts: {
-        "episode_1.json": {
-          episode: 1,
-          title: "第一集",
-          content_mode: "narration",
-          novel: { title: "", chapter: "" },
-          segments: [],
-        },
-      },
-    });
+      }),
+    );
   });
 
   it("refreshes and navigates to the focused workspace target for remote changes", async () => {
@@ -121,7 +107,6 @@ describe("useProjectEventsSSE", () => {
               entity_type: "character",
               action: "created",
               entity_id: "hero",
-              // label 是后端默认语言兜底；通知文案应由 label_key 按界面语言渲染而来。
               label: "backend fallback",
               label_key: "named_entity_character",
               label_params: { id: "hero" },
@@ -138,7 +123,7 @@ describe("useProjectEventsSSE", () => {
     });
 
     await waitFor(() => {
-      expect(API.getProject).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
+      expect(API.getWorkspace).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
       expect(screen.getByTestId("location")).toHaveTextContent("/characters");
     });
     expect(useAppStore.getState().scrollTarget).toEqual(
@@ -233,7 +218,7 @@ describe("useProjectEventsSSE", () => {
     });
 
     await waitFor(() => {
-      expect(API.getProject).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
+      expect(API.getWorkspace).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
       expect(useAppStore.getState().scrollTarget).toEqual(
         expect.objectContaining({
           type: "reference_unit",
@@ -289,28 +274,115 @@ describe("useProjectEventsSSE", () => {
     });
 
     await waitFor(() => {
-      expect(API.getProject).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
+      expect(API.getWorkspace).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
       expect(useAppStore.getState().workspaceNotifications[0]?.target?.id).toBe("酒馆");
     });
     expect(screen.getByTestId("location")).toHaveTextContent("/");
     expect(useAppStore.getState().scrollTarget).toBeNull();
   });
 
-  it("invalidates episode draft views when a reconnect snapshot shows missed changes", () => {
-    // 草稿面板各自取数、只随 draft 事件重拉；断线期间错过的草稿变化要在重连快照时作废。
+  it("recovers active tasks on reconnect through the shared refresh", async () => {
+    const row = makeTask({ project_name: "demo" });
+    const snapshot = vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [row], truncated: false });
+    vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
+    vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: useTasksStore.getInitialState().stats });
+    useTasksStore.getState().setRefreshScope({ projectName: "demo" });
+    const stream = mockProjectEventStream();
+    renderHarness();
+    const emit = () => stream.options?.onSnapshot?.({ project_name: "demo", fingerprint: "same" } as never);
+    act(emit);
+    expect(snapshot).not.toHaveBeenCalled();
+    await act(async () => { emit(); });
+    expect(useTasksStore.getState().activeTaskIds.has(row.task_id)).toBe(true);
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    useTasksStore.getState().setRefreshScope(null);
+  });
+
+  it("invalidates episode script plan views when a reconnect snapshot shows missed changes", () => {
     useProjectsStore.setState({
-      currentProjectData: { ...makeGetProjectResult("Demo").project, episodes: [{ episode: 4, title: "雨夜" }] },
+      currentProjectData: { ...makeGetWorkspaceResult("Demo").project, episodes: [{ episode: 4, title: "雨夜" }] },
     } as never);
     const stream = mockProjectEventStream();
     renderHarness("/");
-    const revision = () => useAppStore.getState().getEntityRevision("draft:episode_4_script_plan");
+    const revision = () => useAppStore.getState().getEntityRevision("script_plan:episode_4");
 
     act(() => stream.options?.onSnapshot?.({ project_name: "demo", fingerprint: "fp-a" } as never));
     const before = revision();
     act(() => stream.options?.onSnapshot?.({ project_name: "demo", fingerprint: "fp-b" } as never));
 
     expect(revision()).toBeGreaterThan(before);
-    expect(useAppStore.getState().getEntityRevision("draft:episode_4_prompt_authoring")).toBeGreaterThan(0);
+  });
+
+  it("invalidates episode script_plan revisions when script_plan or dependency assets change", async () => {
+    useProjectsStore.setState({
+      currentProjectData: { ...makeGetWorkspaceResult("Demo").project, episodes: [{ episode: 1, title: "第一集" }] },
+    } as never);
+    const stream = mockProjectEventStream();
+    renderHarness("/");
+    const rev = () => useAppStore.getState().getEntityRevision("script_plan:episode_1");
+    const initial = rev();
+
+    act(() => {
+      stream.options?.onChanges?.({
+        project_name: "demo",
+        batch_id: "batch-sp",
+        fingerprint: "fp-sp",
+        generated_at: "2026-03-01T00:00:00Z",
+        source: "filesystem",
+        changes: [
+          {
+            entity_type: "script_plan",
+            action: "updated",
+            entity_id: "episode_1",
+            label: "第一集的脚本规划",
+            label_key: "script_plan",
+            label_params: { episode: 1 },
+            episode: 1,
+            focus: null,
+            important: false,
+          },
+        ],
+      });
+    });
+
+    const afterPatch = rev();
+    expect(afterPatch).toBeGreaterThan(initial);
+
+    act(() => {
+      stream.options?.onChanges?.({
+        project_name: "demo",
+        batch_id: "batch-char",
+        fingerprint: "fp-char",
+        generated_at: "2026-03-01T00:00:01Z",
+        source: "filesystem",
+        changes: [
+          {
+            entity_type: "character",
+            action: "created",
+            entity_id: "新角色",
+            label: "角色「新角色」",
+            label_key: "named_entity_character",
+            label_params: { id: "新角色" },
+            focus: null,
+            important: true,
+          },
+        ],
+      });
+    });
+
+    expect(rev()).toBeGreaterThan(afterPatch);
+  });
+
+  it("updates text progress without refreshing the task list", () => {
+    const row = makeTask({ task_id: "text", project_name: "demo", status: "running" });
+    seedTasks([row]);
+    const refresh = vi.spyOn(useTasksStore.getState(), "refreshTasks");
+    const stream = mockProjectEventStream();
+    renderHarness();
+    const event = { task_id: "text", phase: "waiting" as const, seq: 1, model: "m" };
+    act(() => stream.options?.onTaskProgress?.(event));
+    expect(useTasksStore.getState().progressById.get("text")).toEqual(event);
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("forwards an assistant session resuming on its own to the assistant store", () => {
@@ -328,7 +400,6 @@ describe("useProjectEventsSSE", () => {
   });
 
   it("asks the assistant to re-check its session on every snapshot, the first one included", () => {
-    // 恢复通知只推一次：订阅建立之前发出的（含首次建连前的失败重试、断线空窗）要靠快照核对
     useAssistantStore.setState(useAssistantStore.getInitialState(), true);
     const stream = mockProjectEventStream();
     renderHarness("/");
@@ -343,7 +414,6 @@ describe("useProjectEventsSSE", () => {
   });
 
   it("names an episode the Agent just created from the refreshed ledger", async () => {
-    // 事件到达时本地账本还没有这一集；通知应等刷新后按标题成文，而不是显示未命名集。
     const stream = mockProjectEventStream();
 
     renderHarness("/");
@@ -377,8 +447,7 @@ describe("useProjectEventsSSE", () => {
   });
 
   it("does not announce changes from a stale script when the refresh fails", async () => {
-    // 新建的分镜还不在旧剧本里；刷新失败时按旧剧本成文会把它写成「已删除」，此时只留同步失败告警。
-    vi.spyOn(API, "getProject").mockRejectedValue(new Error("network down"));
+    vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("network down"));
     const stream = mockProjectEventStream();
 
     renderHarness("/");
@@ -412,8 +481,210 @@ describe("useProjectEventsSSE", () => {
     expect(useAppStore.getState().workspaceNotifications.map((n) => n.text).join("\n")).not.toContain("已删除");
   });
 
-  it("shows a toast without navigation for generation completion batches", async () => {
+  it("does not navigate or scroll and clears stale focus when refresh fails with a non-null focus target", async () => {
+    vi.spyOn(API, "getWorkspace")
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce(makeGetWorkspaceResult("Recovered"));
     const stream = mockProjectEventStream();
+
+    renderHarness("/");
+    act(() => {
+      stream.options?.onChanges?.({
+        project_name: "demo",
+        batch_id: "batch-fail-focus",
+        fingerprint: "fp-fail-focus",
+        generated_at: "2026-03-01T00:00:00Z",
+        source: "filesystem",
+        changes: [
+          {
+            entity_type: "character",
+            action: "created",
+            entity_id: "hero",
+            label: "角色「hero」",
+            focus: { pane: "characters", anchor_type: "character", anchor_id: "hero" },
+            important: true,
+          },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(useAppStore.getState().toast?.tone).toBe("warning");
+    });
+    expect(useAppStore.getState().toast?.text).toContain("network down");
+    expect(screen.getByTestId("location")).toHaveTextContent("/");
+    expect(useAppStore.getState().scrollTarget).toBeNull();
+    expect(useAppStore.getState().workspaceNotifications).toHaveLength(1);
+    expect(useAppStore.getState().workspaceNotifications[0]).toEqual(
+      expect.objectContaining({ tone: "warning", target: null }),
+    );
+
+    act(() => {
+      stream.options?.onSnapshot?.({
+        project_name: "demo",
+        fingerprint: "fp-recovered",
+        generated_at: "2026-03-01T00:00:01Z",
+      });
+    });
+
+    await waitFor(() => {
+      expect(useProjectsStore.getState().currentProjectData?.title).toBe("Recovered");
+    });
+    expect(API.getWorkspace).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("location")).toHaveTextContent("/");
+    expect(useAppStore.getState().scrollTarget).toBeNull();
+  });
+
+  it("stays silent and clears stale focus when refresh is cancelled with a non-null focus target", async () => {
+    const d1 = createDeferred<GetWorkspaceResult>();
+    const getProjectSpy = vi
+      .spyOn(API, "getWorkspace")
+      .mockReturnValueOnce(d1.promise)
+      .mockResolvedValueOnce(makeGetWorkspaceResult("Recovered"));
+    const stream = mockProjectEventStream();
+
+    renderHarness("/");
+    act(() => {
+      stream.options?.onChanges?.({
+        project_name: "demo",
+        batch_id: "batch-cancel-focus",
+        fingerprint: "fp-cancel-focus",
+        generated_at: "2026-03-01T00:00:00Z",
+        source: "filesystem",
+        changes: [
+          {
+            entity_type: "character",
+            action: "created",
+            entity_id: "hero",
+            label: "角色「hero」",
+            focus: { pane: "characters", anchor_type: "character", anchor_id: "hero" },
+            important: true,
+          },
+        ],
+      });
+    });
+
+    expect(getProjectSpy).toHaveBeenCalledTimes(1);
+    act(() => {
+      useProjectsStore.getState().setCurrentProject("other", null);
+    });
+    await act(async () => {
+      d1.reject(new DOMException("aborted", "AbortError"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(useAppStore.getState().toast).toBeNull();
+    expect(screen.getByTestId("location")).toHaveTextContent("/");
+    expect(useAppStore.getState().scrollTarget).toBeNull();
+    expect(useAppStore.getState().workspaceNotifications).toHaveLength(0);
+
+    act(() => {
+      useProjectsStore.getState().setCurrentProject("demo", null);
+      stream.options?.onSnapshot?.({
+        project_name: "demo",
+        fingerprint: "fp-after-cancel",
+        generated_at: "2026-03-01T00:00:01Z",
+      });
+    });
+
+    await waitFor(() => {
+      expect(useProjectsStore.getState().currentProjectData?.title).toBe("Recovered");
+    });
+    expect(getProjectSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("location")).toHaveTextContent("/");
+    expect(useAppStore.getState().scrollTarget).toBeNull();
+  });
+
+  it("preserves a newer queued focus target when an earlier in-flight refresh fails", async () => {
+    const stream = mockProjectEventStream();
+    const d1 = createDeferred<GetWorkspaceResult>();
+    const d2 = createDeferred<GetWorkspaceResult>();
+    const getProjectSpy = vi
+      .spyOn(API, "getWorkspace")
+      .mockReturnValueOnce(d1.promise)
+      .mockReturnValueOnce(d2.promise);
+
+    renderHarness("/");
+
+    act(() => {
+      stream.options?.onChanges?.({
+        project_name: "demo",
+        batch_id: "batch-fail-1",
+        fingerprint: "fp-fail-1",
+        generated_at: "2026-03-01T00:00:00Z",
+        source: "filesystem",
+        changes: [
+          {
+            entity_type: "character",
+            action: "created",
+            entity_id: "hero",
+            label: "角色「hero」",
+            focus: { pane: "characters", anchor_type: "character", anchor_id: "hero" },
+            important: true,
+          },
+        ],
+      });
+    });
+    expect(getProjectSpy).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      stream.options?.onChanges?.({
+        project_name: "demo",
+        batch_id: "batch-ok-2",
+        fingerprint: "fp-ok-2",
+        generated_at: "2026-03-01T00:00:01Z",
+        source: "filesystem",
+        changes: [
+          {
+            entity_type: "scene",
+            action: "updated",
+            entity_id: "酒馆",
+            label: "场景「酒馆」",
+            focus: { pane: "scenes", anchor_type: "scene", anchor_id: "酒馆" },
+            important: true,
+          },
+        ],
+      });
+    });
+    expect(getProjectSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      d1.reject(new Error("first batch failed"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(useAppStore.getState().toast?.tone).toBe("warning");
+    });
+    expect(screen.getByTestId("location")).toHaveTextContent("/");
+    expect(useAppStore.getState().scrollTarget).toBeNull();
+
+    await act(async () => {
+      d2.resolve(makeGetWorkspaceResult("R2"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("location")).toHaveTextContent("/scenes");
+    });
+    expect(useAppStore.getState().scrollTarget).toEqual(
+      expect.objectContaining({
+        type: "scene",
+        id: "酒馆",
+        route: "/scenes",
+      }),
+    );
+    expect(getProjectSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])("delivers generation completion when the active episode view closes: %s", async (closeEpisode) => {
+    const stream = mockProjectEventStream();
+    const store = useProjectsStore.getState();
+    const snapshot = { script: { episode: 1, segments: [] } as never, revision: "r1" };
+    const reread = createDeferred<typeof snapshot>();
+    expect(await store.refreshProject("demo")).toBe("success");
+    vi.spyOn(API, "getScript").mockResolvedValueOnce(snapshot).mockReturnValueOnce(reread.promise);
+    expect(await store.loadEpisodeScript("demo", 1, "episode_1.json")).toBe("success");
 
     renderHarness("/episodes/1");
 
@@ -440,8 +711,13 @@ describe("useProjectEventsSSE", () => {
       );
     });
 
+    await waitFor(() => expect(API.getScript).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      if (closeEpisode) store.clearActiveEpisodeScript();
+      reread.resolve(snapshot);
+    });
     await waitFor(() => {
-      expect(API.getProject).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
+      expect(API.getWorkspace).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
       expect(useAppStore.getState().toast?.text).toBe("分镜「E1S01」的分镜图已生成");
     });
     expect(useAppStore.getState().toast?.tone).toBe("success");
@@ -510,7 +786,7 @@ describe("useProjectEventsSSE", () => {
       });
 
       await waitFor(() => {
-        expect(API.getProject).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
+        expect(API.getWorkspace).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
         expect(useAppStore.getState().toast?.text).toBe(expectedText);
       });
       expect(useAppStore.getState().toast?.tone).toBe("success");
@@ -521,8 +797,6 @@ describe("useProjectEventsSSE", () => {
   );
 
   it("ranks reference_video_ready/tts_ready alongside existing completion events, above entity changes", async () => {
-    // CHANGE_PRIORITY 中 reference_video_ready/tts_ready 排在 storyboard_ready/video_ready/grid_ready
-    // 之后：同批次多组变更时，toast 状态被逐组覆写，最终展示的应是优先级数值最大（最后处理）的一组。
     const stream = mockProjectEventStream();
 
     renderHarness("/episodes/1");
@@ -568,7 +842,7 @@ describe("useProjectEventsSSE", () => {
     });
 
     await waitFor(() => {
-      expect(API.getProject).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
+      expect(API.getWorkspace).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
       expect(useAppStore.getState().toast?.text).toBe("旁白「E1S01」已生成");
     });
   });
@@ -629,7 +903,7 @@ describe("useProjectEventsSSE", () => {
     });
 
     await waitFor(() => {
-      expect(API.getProject).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
+      expect(API.getWorkspace).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
       expect(useAppStore.getState().toast?.text).toBe("道具「玉佩」已更新");
     });
 
@@ -691,67 +965,10 @@ describe("useProjectEventsSSE", () => {
     });
 
     await waitFor(() => {
-      expect(API.getProject).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
+      expect(API.getWorkspace).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
     });
     expect(screen.getByTestId("location")).toHaveTextContent("/props");
     expect(useAppStore.getState().scrollTarget).toBeNull();
-    expect(useAppStore.getState().workspaceNotifications).toHaveLength(0);
-  });
-
-  // 草稿新建是唯一会自动导航的变更：Agent 写出的新草稿跳到对应集，用户自己在 Web 端保存的草稿留在原页。
-  function emitDraftCreated(stream: ReturnType<typeof mockProjectEventStream>, source: "webui" | "worker") {
-    act(() => {
-      stream.options?.onChanges?.({
-        project_name: "demo",
-        batch_id: `batch-draft-${source}`,
-        fingerprint: `fp-draft-${source}`,
-        generated_at: "2026-03-01T00:00:00Z",
-        source,
-        changes: [
-          {
-            entity_type: "draft",
-            action: "created",
-            entity_id: "episode_1_script_plan",
-            label: "第 1 集的剧本",
-            label_key: "draft_normalized_script",
-            label_params: { episode: 1 },
-            episode: 1,
-            focus: { pane: "episode", episode: 1 },
-            important: true,
-          },
-        ],
-      });
-    });
-  }
-
-  it("navigates to the episode when another writer creates a draft", async () => {
-    const stream = mockProjectEventStream();
-    renderHarness("/characters");
-
-    emitDraftCreated(stream, "worker");
-
-    await waitFor(() => {
-      expect(screen.getByTestId("location")).toHaveTextContent("/episodes/1");
-    });
-    await waitFor(() => {
-      expect(useAppStore.getState().toast).not.toBeNull();
-    });
-  });
-
-  it("stays put without notifications when the user's own draft save creates a draft", async () => {
-    const stream = mockProjectEventStream();
-    renderHarness("/characters");
-
-    emitDraftCreated(stream, "webui");
-
-    await waitFor(() => {
-      expect(API.getProject).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
-    });
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(screen.getByTestId("location")).toHaveTextContent("/characters");
-    expect(useAppStore.getState().toast).toBeNull();
     expect(useAppStore.getState().workspaceNotifications).toHaveLength(0);
   });
 
@@ -842,23 +1059,17 @@ describe("useProjectEventsSSE", () => {
   });
 
   it("一次不带聚焦目标的刷新（如 onSnapshot）落定时，不应抢先消费更晚一批 onChanges 排队的目标", async () => {
-    // onSnapshot 触发的 refreshProject() 不设置新的聚焦目标，落定后按旧逻辑会
-    // 无条件 flushQueuedFocus()。若它在途期间，一批带真实目标的 onChanges 已经
-    // 到达并排队（改写了 queuedFocusRef，但数据要等它自己那一轮 getProject 完成
-    // 才落库），onSnapshot 落定时若仍无条件消费 ref，会拿着尚未落库的目标提前
-    // 导航，且清空 ref 后 onChanges 那一批之后不再触发导航。
     const stream = mockProjectEventStream();
 
-    const d1 = createDeferred<GetProjectResult>();
-    const d2 = createDeferred<GetProjectResult>();
+    const d1 = createDeferred<GetWorkspaceResult>();
+    const d2 = createDeferred<GetWorkspaceResult>();
     const getProjectSpy = vi
-      .spyOn(API, "getProject")
+      .spyOn(API, "getWorkspace")
       .mockReturnValueOnce(d1.promise)
       .mockReturnValueOnce(d2.promise);
 
     renderHarness("/");
 
-    // 建立初始 fingerprint 基线（首次 onSnapshot 不触发刷新）。
     act(() => {
       stream.options?.onSnapshot?.(
         { project_name: "demo", fingerprint: "fp-a", generated_at: "2026-03-01T00:00:00Z" },
@@ -866,7 +1077,6 @@ describe("useProjectEventsSSE", () => {
     });
     expect(getProjectSpy).not.toHaveBeenCalled();
 
-    // fingerprint 变化触发一次不带聚焦目标的刷新，getProject 卡在在途（d1 未 resolve）。
     act(() => {
       stream.options?.onSnapshot?.(
         { project_name: "demo", fingerprint: "fp-b", generated_at: "2026-03-01T00:00:01Z" },
@@ -874,7 +1084,6 @@ describe("useProjectEventsSSE", () => {
     });
     expect(getProjectSpy).toHaveBeenCalledTimes(1);
 
-    // 在途期间，一批带真实聚焦目标的 onChanges 到达并排队。
     act(() => {
       stream.options?.onChanges?.(
         {
@@ -896,20 +1105,17 @@ describe("useProjectEventsSSE", () => {
         },
       );
     });
-    // 在途合并：这批只是排队，不会立即多发一次请求。
     expect(getProjectSpy).toHaveBeenCalledTimes(1);
 
-    // onSnapshot 那一轮落定：不应提前导航到 onChanges 排队的目标（/characters）。
     await act(async () => {
-      d1.resolve(makeGetProjectResult("R1"));
+      d1.resolve(makeGetWorkspaceResult("R1"));
       await Promise.resolve();
       await Promise.resolve();
     });
     expect(screen.getByTestId("location")).toHaveTextContent("/");
 
-    // onChanges 排队的那一轮落定：导航到它真正的目标，且只补发了这一次请求。
     await act(async () => {
-      d2.resolve(makeGetProjectResult("R2"));
+      d2.resolve(makeGetWorkspaceResult("R2"));
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -920,21 +1126,17 @@ describe("useProjectEventsSSE", () => {
   });
 
   it("does not navigate to a stale focus target once a later SSE batch has queued a newer one", async () => {
-    // 复现:两批 onChanges 重叠到达,第一批的 refreshProject 仍在途(getProject 未落定)时
-    // 第二批已到达并把 queuedFocusRef 改写为自己的目标。第一批落定后不应消费已被取代的
-    // ref 值提前导航;要等第二批自己那一轮落定才导航到第二批的目标。
     const stream = mockProjectEventStream();
 
-    const d1 = createDeferred<GetProjectResult>();
-    const d2 = createDeferred<GetProjectResult>();
+    const d1 = createDeferred<GetWorkspaceResult>();
+    const d2 = createDeferred<GetWorkspaceResult>();
     const getProjectSpy = vi
-      .spyOn(API, "getProject")
+      .spyOn(API, "getWorkspace")
       .mockReturnValueOnce(d1.promise)
       .mockReturnValueOnce(d2.promise);
 
     renderHarness("/");
 
-    // 第一批:聚焦角色 hero → /characters。发起后 getProject 卡在在途(d1 未 resolve)。
     act(() => {
       stream.options?.onChanges?.(
         {
@@ -958,7 +1160,6 @@ describe("useProjectEventsSSE", () => {
     });
     expect(getProjectSpy).toHaveBeenCalledTimes(1);
 
-    // 第二批在第一批仍在途时到达:聚焦场景 酒馆 → /scenes，覆盖 queuedFocusRef。
     act(() => {
       stream.options?.onChanges?.(
         {
@@ -980,20 +1181,17 @@ describe("useProjectEventsSSE", () => {
         },
       );
     });
-    // 在途合并:第二批只是排队，不会立即多发一次请求。
     expect(getProjectSpy).toHaveBeenCalledTimes(1);
 
-    // 第一轮落定：不应提前导航到已被取代的第一批目标（/characters）。
     await act(async () => {
-      d1.resolve(makeGetProjectResult("R1"));
+      d1.resolve(makeGetWorkspaceResult("R1"));
       await Promise.resolve();
       await Promise.resolve();
     });
     expect(screen.getByTestId("location")).toHaveTextContent("/");
 
-    // 排队轮（第二批）落定：导航到第二批真正的目标（/scenes），且只发了这一次补充请求。
     await act(async () => {
-      d2.resolve(makeGetProjectResult("R2"));
+      d2.resolve(makeGetWorkspaceResult("R2"));
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -1031,7 +1229,6 @@ describe("useProjectEventsSSE", () => {
       );
     });
 
-    // fingerprints 应立即（同步）写入 store，无需等待 getProject
     expect(useProjectsStore.getState().getAssetFingerprint("storyboards/scene_E1S01.png")).toBe(1710288000);
   });
 
@@ -1041,7 +1238,6 @@ describe("useProjectEventsSSE", () => {
     renderHarness("/");
     expect(stream.openSpy).toHaveBeenCalledTimes(1);
 
-    // 后端在项目删除后正常关流；断线重建由流式客户端承担，hook 关闭句柄即停止对已删项目的重连。
     act(() => {
       stream.options?.onProjectDeleted?.({ project_name: "demo" });
     });
@@ -1094,6 +1290,17 @@ describe("useProjectEventsSSE", () => {
       });
     }
 
+    it("收到提示词编写完成事件即刷新参考生视频单元列表", () => {
+      const stream = mockProjectEventStream();
+      vi.spyOn(useTasksStore.getState(), "refreshTasks").mockResolvedValue(undefined);
+      renderHarness();
+      const before = useAppStore.getState().referenceVideoUnitsRevision;
+
+      emit(stream, [taskChange({ action: "task_succeeded", task_type: "text_episode_script" })]);
+
+      expect(useAppStore.getState().referenceVideoUnitsRevision).toBeGreaterThan(before);
+    });
+
     it("收到任务终态即刷新任务列表，不等兜底轮询", async () => {
       const stream = mockProjectEventStream();
       const refreshTasksSpy = vi
@@ -1111,7 +1318,7 @@ describe("useProjectEventsSSE", () => {
       const refreshTasksSpy = vi
         .spyOn(useTasksStore.getState(), "refreshTasks")
         .mockResolvedValue(undefined);
-      const getProjectSpy = vi.spyOn(API, "getProject");
+      const getProjectSpy = vi.spyOn(API, "getWorkspace");
 
       renderHarness("/");
       emit(stream, [
@@ -1121,6 +1328,152 @@ describe("useProjectEventsSSE", () => {
 
       expect(refreshTasksSpy).toHaveBeenCalledTimes(1);
       expect(getProjectSpy).not.toHaveBeenCalled();
+    });
+
+    it("脚本规划任务成功在先读到 none 后重拉分集工作台并更新 script_status", async () => {
+      const baseProject = makeGetWorkspaceResult("Demo").project;
+      const noneWorkspace = makeWorkspaceResponse({
+        ...baseProject,
+        episodes: [{ episode: 1, title: "第一集（提前读）", script_file: "", script_status: "none" }],
+      });
+      const segmentedWorkspace = makeWorkspaceResponse({
+        ...baseProject,
+        episodes: [{ episode: 1, title: "第一集", script_file: "", script_status: "segmented" }],
+      });
+      useProjectsStore.getState().setCurrentProject("demo", {
+        ...noneWorkspace.project,
+        episodes: [{ episode: 1, title: "第一集（初始）", script_file: "", script_status: "none" }],
+      } as never);
+      const stream = mockProjectEventStream();
+      const activeTasksSpy = vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
+      vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
+      vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: useTasksStore.getInitialState().stats });
+      useTasksStore.setState(useTasksStore.getInitialState(), true);
+      useTasksStore.getState().setRefreshScope({ projectName: "demo" });
+      const getWorkspaceSpy = vi
+        .spyOn(API, "getWorkspace")
+        .mockResolvedValueOnce(noneWorkspace)
+        .mockResolvedValueOnce(segmentedWorkspace);
+
+      try {
+        renderHarness("/episodes/1");
+        const beforeRevision = useAppStore.getState().getEntityRevision("script_plan:episode_1");
+
+        emit(stream, [
+          {
+            entity_type: "episode",
+            action: "updated",
+            entity_id: "1",
+            label: "第 1 集",
+            episode: 1,
+            focus: null,
+            important: false,
+          },
+        ]);
+
+        await waitFor(() => {
+          expect(useProjectsStore.getState().currentProjectData?.episodes[0]).toMatchObject({
+            title: "第一集（提前读）",
+            script_status: "none",
+          });
+        });
+        expect(getWorkspaceSpy).toHaveBeenCalledTimes(1);
+
+        emit(stream, [
+          taskChange({ action: "task_succeeded", task_type: "text_reference_script_plan", episode: 1 }),
+        ]);
+
+        await waitFor(() => {
+          expect(useProjectsStore.getState().currentProjectData?.episodes[0].script_status).toBe("segmented");
+          expect(useTasksStore.getState().connected).toBe(true);
+        });
+        expect(getWorkspaceSpy).toHaveBeenCalledTimes(2);
+        expect(getWorkspaceSpy).toHaveBeenLastCalledWith("demo", {
+          signal: expect.any(AbortSignal),
+          episodes: [1],
+        });
+        expect(activeTasksSpy).toHaveBeenCalledTimes(1);
+        expect(useAppStore.getState().getEntityRevision("script_plan:episode_1")).toBeGreaterThan(beforeRevision);
+      } finally {
+        useTasksStore.getState().setRefreshScope(null);
+      }
+    });
+
+    it("脚本规划任务成功未附带 episode 时同样重拉当前项目的分集状态", async () => {
+      const segmentedWorkspace = makeWorkspaceResponse({
+        ...makeGetWorkspaceResult("Demo").project,
+        episodes: [{ episode: 1, title: "第一集", script_file: "", script_status: "segmented" }],
+      });
+      useProjectsStore.getState().setCurrentProject("demo", {
+        ...segmentedWorkspace.project,
+        episodes: [{ episode: 1, title: "第一集", script_file: "", script_status: "none" }],
+      } as never);
+      const stream = mockProjectEventStream();
+      const activeTasksSpy = vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
+      vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
+      vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: useTasksStore.getInitialState().stats });
+      useTasksStore.setState(useTasksStore.getInitialState(), true);
+      useTasksStore.getState().setRefreshScope({ projectName: "demo" });
+      const getWorkspaceSpy = vi.spyOn(API, "getWorkspace").mockResolvedValue(segmentedWorkspace);
+
+      try {
+        renderHarness("/episodes/1");
+        emit(stream, [taskChange({ action: "task_succeeded", task_type: "text_reference_script_plan" })]);
+
+        await waitFor(() => {
+          expect(useProjectsStore.getState().currentProjectData?.episodes[0].script_status).toBe("segmented");
+          expect(useTasksStore.getState().connected).toBe(true);
+        });
+        expect(getWorkspaceSpy).toHaveBeenCalledWith("demo", {
+          signal: expect.any(AbortSignal),
+          episodes: [1],
+        });
+        expect(activeTasksSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        useTasksStore.getState().setRefreshScope(null);
+      }
+    });
+
+    it("标签页隐藏期间收到脚本规划任务成功，恢复可见后补拉分集状态", async () => {
+      const segmentedWorkspace = makeWorkspaceResponse({
+        ...makeGetWorkspaceResult("Demo").project,
+        episodes: [{ episode: 1, title: "第一集", script_file: "", script_status: "segmented" }],
+      });
+      useProjectsStore.getState().setCurrentProject("demo", {
+        ...segmentedWorkspace.project,
+        episodes: [{ episode: 1, title: "第一集", script_file: "", script_status: "none" }],
+      } as never);
+      const stream = mockProjectEventStream();
+      const activeTasksSpy = vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
+      vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
+      vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: useTasksStore.getInitialState().stats });
+      useTasksStore.setState(useTasksStore.getInitialState(), true);
+      useTasksStore.getState().setRefreshScope({ projectName: "demo" });
+      const getWorkspaceSpy = vi.spyOn(API, "getWorkspace").mockResolvedValue(segmentedWorkspace);
+
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      try {
+        renderHarness("/episodes/1");
+        emit(stream, [
+          taskChange({ action: "task_succeeded", task_type: "text_reference_script_plan", episode: 1 }),
+        ]);
+        expect(getWorkspaceSpy).not.toHaveBeenCalled();
+        expect(activeTasksSpy).not.toHaveBeenCalled();
+
+        visibility.mockReturnValue("visible");
+        act(() => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+
+        await waitFor(() => {
+          expect(useProjectsStore.getState().currentProjectData?.episodes[0].script_status).toBe("segmented");
+          expect(useTasksStore.getState().connected).toBe(true);
+        });
+        expect(activeTasksSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        visibility.mockRestore();
+        useTasksStore.getState().setRefreshScope(null);
+      }
     });
 
     it("批次混有项目实体变更时照常重拉项目数据", async () => {
@@ -1144,7 +1497,7 @@ describe("useProjectEventsSSE", () => {
       ]);
 
       await waitFor(() => {
-        expect(API.getProject).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
+        expect(API.getWorkspace).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
       });
       expect(refreshTasksSpy).toHaveBeenCalled();
     });
@@ -1288,8 +1641,6 @@ describe("useProjectEventsSSE", () => {
     });
 
     it("任务终态不写入实体版本表（entity_id 是一次性 task_id，无人消费）", async () => {
-      // 每个终态任务的 entity_id 都是新的 task_id，若混进实体失效会在 entityRevisions
-      // 里留下永不消费、也不随切项目清空的键，长会话下无界增长。
       const stream = mockProjectEventStream();
       vi.spyOn(useTasksStore.getState(), "refreshTasks").mockResolvedValue(undefined);
 
@@ -1303,12 +1654,10 @@ describe("useProjectEventsSSE", () => {
     });
 
     it("任务终态到达不清掉前一批实体变更排队中的聚焦目标", async () => {
-      // 实体批次的 refreshProject 尚在途时，任务终态批次到达。任务变更没有可导航目标，
-      // 若让它走通用聚焦逻辑会把排队的目标改写成 null，用户丢失本该发生的自动导航。
       const stream = mockProjectEventStream();
       vi.spyOn(useTasksStore.getState(), "refreshTasks").mockResolvedValue(undefined);
-      const d1 = createDeferred<GetProjectResult>();
-      vi.spyOn(API, "getProject").mockReturnValue(d1.promise);
+      const d1 = createDeferred<GetWorkspaceResult>();
+      vi.spyOn(API, "getWorkspace").mockReturnValue(d1.promise);
 
       renderHarness("/");
 
@@ -1337,7 +1686,7 @@ describe("useProjectEventsSSE", () => {
       emit(stream, [taskChange()]);
 
       await act(async () => {
-        d1.resolve(makeGetProjectResult("R1"));
+        d1.resolve(makeGetWorkspaceResult("R1"));
         await Promise.resolve();
         await Promise.resolve();
       });
@@ -1408,6 +1757,171 @@ describe("useProjectEventsSSE", () => {
       expect(useAppStore.getState().toast).toBeNull();
       expect(useAppStore.getState().workspaceNotifications).toHaveLength(0);
       expect(screen.getByTestId("location")).toHaveTextContent("/");
+    });
+  });
+
+  describe("按集刷新、位置事实与前后台收口", () => {
+    it("第 N 集分镜变更在未打开该集时不拉剧本，并用事件自带 position 渲染通知", async () => {
+      const stream = mockProjectEventStream();
+      const getScriptSpy = vi.spyOn(API, "getScript");
+
+      renderHarness("/");
+      act(() => {
+        stream.options?.onChanges?.({
+          project_name: "demo",
+          batch_id: "batch-ep1-pos",
+          fingerprint: "fp-ep1-pos",
+          generated_at: "2026-03-01T00:00:00Z",
+          source: "worker",
+          changes: [
+            {
+              entity_type: "segment",
+              action: "storyboard_ready",
+              entity_id: "E1S02",
+              item_id: "E1S02",
+              episode: 1,
+              position: 2,
+              label: "分镜「E1S02」",
+              label_key: "skeleton_segments",
+              label_params: { id: "E1S02" },
+              focus: null,
+              important: true,
+            },
+          ],
+        });
+      });
+
+      await waitFor(() => {
+        expect(useAppStore.getState().toast?.text).toContain("第一集 · 2");
+      });
+      expect(getScriptSpy).not.toHaveBeenCalled();
+    });
+
+    it("隐藏期间立即失效位置，前台恢复失败后下次可见时补取", async () => {
+      const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+      let visibility: DocumentVisibilityState = "visible";
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => visibility,
+      });
+      try {
+        const stream = mockProjectEventStream();
+        useProjectsStore.getState().setCurrentProject("demo", {
+          ...makeGetWorkspaceResult("Demo").project,
+          episodes: [1, 2].map((episode) => ({ episode, title: String(episode), script_file: `scripts/episode_${episode}.json` })),
+        });
+        renderHarness("/");
+
+        const locate = vi.spyOn(API, "locateItems").mockResolvedValue({
+          items: [{ episode: 1, item_id: "E1S01", position: 1, status: "found" }],
+        });
+        const locations = useItemLocationsStore.getState();
+        const release = locations.registerVisible("demo", ["E1S01"]);
+        await waitFor(() => expect(locations.getLocation("demo", "E1S01")?.position).toBe(1));
+        const firstRefresh = createDeferred<GetWorkspaceResult>();
+        vi.mocked(API.getWorkspace).mockReturnValueOnce(firstRefresh.promise).mockRejectedValueOnce(new Error("503"));
+        visibility = "hidden";
+
+        const changeEpisode = (episode: number) => act(() => {
+          stream.options?.onChanges?.({
+            project_name: "demo",
+            batch_id: `batch-bg-${episode}`,
+            fingerprint: `fp-bg-${episode}`,
+            generated_at: "2026-03-01T00:00:00Z",
+            source: "filesystem",
+            changes: [
+              {
+                entity_type: "episode",
+                episode,
+                action: "updated",
+                entity_id: String(episode),
+                label: `第 ${episode} 集`,
+                focus: null,
+                important: false,
+              },
+            ],
+          });
+        });
+
+        changeEpisode(1);
+        await Promise.resolve();
+        expect(locations.getLocation("demo", "E1S01")).toBeUndefined();
+        expect(locate).toHaveBeenCalledTimes(1);
+        expect(API.getWorkspace).not.toHaveBeenCalled();
+
+        visibility = "visible";
+        act(() => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+
+        await waitFor(() => {
+          expect(API.getWorkspace).toHaveBeenCalledTimes(1);
+        });
+        expect(locate).toHaveBeenCalledTimes(2);
+        visibility = "hidden";
+        document.dispatchEvent(new Event("visibilitychange"));
+        changeEpisode(2);
+        await act(async () => { firstRefresh.reject(new Error("503")); });
+        expect(API.getWorkspace).toHaveBeenCalledTimes(1);
+        visibility = "visible";
+        document.dispatchEvent(new Event("visibilitychange"));
+        await waitFor(() => expect(API.getWorkspace).toHaveBeenCalledTimes(2));
+        expect(API.getWorkspace).toHaveBeenLastCalledWith("demo", {
+          episodes: expect.arrayContaining([1, 2]), signal: expect.any(AbortSignal),
+        });
+        act(() => {
+          stream.options?.onSnapshot?.({
+            project_name: "demo", fingerprint: "fp-bg-2", generated_at: "2026-03-01T00:01:00Z",
+          });
+        });
+        await waitFor(() => expect(API.getWorkspace).toHaveBeenCalledTimes(3));
+        expect(API.getWorkspace).toHaveBeenLastCalledWith("demo", {
+          episodes: expect.arrayContaining([1, 2]), signal: expect.any(AbortSignal),
+        });
+        release();
+      } finally {
+        if (originalVisibility) {
+          Object.defineProperty(document, "visibilityState", originalVisibility);
+        } else {
+          delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState;
+        }
+      }
+    });
+
+    it("SSE snapshot 到来后唤醒 item-locations 中处于 unloaded 的条目重查", async () => {
+      const stream = mockProjectEventStream();
+      const locateSpy = vi
+        .spyOn(API, "locateItems")
+        .mockResolvedValueOnce({
+          items: [{ episode: 2, item_id: "E2S01", position: null, status: "unloaded" }],
+        })
+        .mockResolvedValueOnce({
+          items: [{ episode: 2, item_id: "E2S01", position: 1, status: "found" }],
+        });
+
+      renderHarness("/");
+      const release = useItemLocationsStore.getState().registerVisible("demo", ["E2S01"]);
+      await waitFor(() => expect(locateSpy).toHaveBeenCalledTimes(1));
+      expect(useItemLocationsStore.getState().getLocation("demo", "E2S01")?.status).toBe("unloaded");
+
+      act(() => {
+        stream.options?.onSnapshot?.({
+          project_name: "demo",
+          fingerprint: "fp-snap-1",
+          generated_at: "2026-03-01T00:00:00Z",
+        });
+      });
+
+      await waitFor(() => {
+        expect(locateSpy).toHaveBeenCalledTimes(2);
+        expect(useItemLocationsStore.getState().getLocation("demo", "E2S01")).toEqual({
+          episode: 2,
+          item_id: "E2S01",
+          position: 1,
+          status: "found",
+        });
+      });
+      release();
     });
   });
 });

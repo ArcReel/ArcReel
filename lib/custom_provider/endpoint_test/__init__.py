@@ -10,6 +10,7 @@ HTTP 接口，两侧不会各自长出一套语义。定义的判定始终委托
 
 from .check import STAGES, FieldExtraction, PathAttempt, StageReport, check_response, parse_response_body
 from .comfyui import ComfyuiConversions, comfyui_target, preview_comfyui_request
+from .default_inputs import build_default_trial_inputs
 from .errors import EndpointTestDefinitionError
 from .inputs import (
     ASSET_SOURCES,
@@ -25,6 +26,7 @@ from .kinds import (
 from .modes import TESTABLE_KINDS, EndpointTestMode, supports_test_mode
 from .preview import PreviewedRequest, RequestPreview, preview_request
 from .trial_run import (
+    MAX_CONCURRENT_TRIAL_RUNS_PER_USER,
     MAX_POLL_RESPONSES,
     TRIAL_RUN_STAGES,
     TRIAL_RUN_TTL_SECONDS,
@@ -35,7 +37,6 @@ from .trial_run import (
     TrialRunTarget,
     artifact_media_type,
     declarative_target,
-    model_ref_target,
     provider_from_base_url,
     shutdown_trial_runs,
     stage_report_payload,
@@ -44,6 +45,7 @@ from .trial_run import (
 
 __all__ = [
     "ASSET_SOURCES",
+    "MAX_CONCURRENT_TRIAL_RUNS_PER_USER",
     "MAX_POLL_RESPONSES",
     "STAGES",
     "SUPPORTED_KINDS",
@@ -68,10 +70,10 @@ __all__ = [
     "TrialRunStatus",
     "TrialRunTarget",
     "artifact_media_type",
+    "build_default_trial_inputs",
     "check_response",
     "comfyui_target",
     "declarative_target",
-    "model_ref_target",
     "parse_response_body",
     "preview_comfyui_request",
     "preview_request",

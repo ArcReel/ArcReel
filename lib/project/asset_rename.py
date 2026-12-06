@@ -14,11 +14,15 @@
 
 from __future__ import annotations
 
+import posixpath
+import tempfile
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from lib.material.project_media import list_unversioned_media_locators
+from lib.material.storage import MediaLocator, normalize_project_media_path
 from lib.project.asset_types import (
     ASSET_SPECS,
     AssetSpec,
@@ -103,9 +107,6 @@ class AssetDeletionPreview:
     episodes: tuple[AssetEpisodeReferences, ...]
 
 
-#: 各资产类型在剧本/草稿骨架里的「名称列表」引用字段。列表内只有 str 元素才是名称引用——
-#: drama 顶层 ``scenes`` 是分镜 dict 列表，与 narration 分镜里的场景名列表同 key 不同形，
-#: 按元素类型即可区分，无需骨架特例。
 _LIST_FIELDS_BY_TYPE: dict[str, frozenset[str]] = {
     asset_type: frozenset(spec.reference_list_fields) for asset_type, spec in ASSET_SPECS.items()
 }
@@ -129,12 +130,8 @@ def rewrite_payload_references(payload: dict, asset_type: str, old_name: str, ne
     count = 0
 
     if asset_type == "character" and not split_derivative_reference(asset_name_comparison_key(old_name))[1]:
-        # 旧式剧本把角色表镜像内嵌在顶层 characters dict（update_character_sheet 写入路径），
-        # re-key 并同步其中的 sheet 路径字段，避免旧名以镜像形式残留。衍生改名不动本体的 key。
         embedded = payload.get("characters")
         if isinstance(embedded, dict):
-            # 无条件收编：胜出 key 恰好已是新名（纯改编码形式的改名）时，另一条等价 key
-            # 仍带着旧路径，不能因为胜出 key 看起来没变就跳过。计数看 key 是否真的变了。
             keys_before = list(embedded)
             entry = rekey_equivalent_entries(embedded, old_name, new_name)
             if entry is not None:
@@ -187,6 +184,14 @@ def rewrite_grid_reference_images(
     return count
 
 
+def product_ref_sequence(stem: str, name: str) -> str | None:
+    """返回按商品名命名的原图序号（保留前导零）。"""
+    base, separator, suffix = normalize_asset_name(stem).rpartition("_")
+    if separator and base == normalize_asset_name(name) and suffix.isascii() and suffix.isdigit():
+        return suffix
+    return None
+
+
 def renamed_file_stem(stem: str, old_name: str, new_name: str, *, allow_sequence: bool = False) -> str | None:
     """按「文件 stem = 资产名」不变式推导改名后的 stem；与旧名无关时返回 None。
 
@@ -200,14 +205,10 @@ def renamed_file_stem(stem: str, old_name: str, new_name: str, *, allow_sequence
 
     比对与拼接都在归一坐标系上进行——macOS 落盘的文件名可能是 NFD。
     """
-    normalized = normalize_asset_name(stem)
-    target = normalize_asset_name(old_name)
     if not allow_sequence:
-        return new_name if normalized == target else None
-    prefix = f"{target}_"
-    if normalized.startswith(prefix) and normalized[len(prefix) :].isdigit():
-        return f"{new_name}_{normalized[len(prefix) :]}"
-    return None
+        return new_name if normalize_asset_name(stem) == normalize_asset_name(old_name) else None
+    sequence = product_ref_sequence(stem, old_name)
+    return f"{new_name}_{sequence}" if sequence is not None else None
 
 
 def renamed_relpath(rel: str, old_name: str, new_name: str, *, allow_sequence: bool = False) -> str | None:
@@ -228,15 +229,13 @@ def rewrite_entry_paths(entry: dict, spec: AssetSpec, old_name: str, new_name: s
     用户手动指到别处的路径（如 ``thumbnails/旧名.png``）不动——那里的文件不在迁移范围内，
     改了字段就会把一条原本有效的引用指成空。
     """
-    base = PurePosixPath(spec.subdir)
-    migrated_dirs = {base, base / "refs", base / "refs_audio"}
-    sequenced_refs = "reference_images" in spec.extra_list_fields
+    layout = dict(_named_file_layout(spec))
 
-    def rewrite(value: str, *, sequenced_field: bool = False) -> str | None:
+    def rewrite(value: str) -> str | None:
         parent = PurePosixPath(value.replace("\\", "/")).parent
-        if parent not in migrated_dirs:
+        allow_sequence = layout.get(parent)
+        if allow_sequence is None:
             return None
-        allow_sequence = sequenced_field and sequenced_refs and parent == base / "refs"
         renamed = renamed_relpath(value, old_name, new_name, allow_sequence=allow_sequence)
         return renamed if renamed != value else None
 
@@ -252,7 +251,7 @@ def rewrite_entry_paths(entry: dict, spec: AssetSpec, old_name: str, new_name: s
     if isinstance(images, list):
         for i, value in enumerate(images):
             if isinstance(value, str) and value:
-                renamed = rewrite(value, sequenced_field=True)
+                renamed = rewrite(value)
                 if renamed is not None:
                     images[i] = renamed
                     count += 1
@@ -271,7 +270,6 @@ def _named_file_dirs(project_dir: Path, spec: AssetSpec) -> list[tuple[Path, boo
     return [(directory, allow_sequence) for directory, allow_sequence in candidates if directory.is_dir()]
 
 
-#: 资产条目里登记上传原件的路径字段（参考图、参考音频、多图序列），按名归属。
 REFERENCE_FILE_FIELDS = ("reference_image", "reference_audio", "reference_images")
 
 
@@ -300,6 +298,86 @@ def owns_named_file(spec: AssetSpec, name: str, rel: str) -> bool:
     return False
 
 
+def owns_original_image_file(spec: AssetSpec, name: str, rel: str) -> bool:
+    """项目相对路径 *rel* 是 *name* 名下 ``refs/`` 目录内的无版本原图文件（不含正式资产图）。"""
+    if not spec.original_image_fields:
+        return False
+    path = PurePosixPath(rel.replace("\\", "/"))
+    refs_dir = PurePosixPath(spec.subdir) / "refs"
+    for directory, allow_sequence in _named_file_layout(spec):
+        if directory == refs_dir and path.parent == directory:
+            return renamed_file_stem(path.stem, name, name, allow_sequence=allow_sequence) is not None
+    return False
+
+
+def _owned_original_paths(
+    spec: AssetSpec, name: str, entry: Mapping[str, object], fields: tuple[str, ...], *, retained: bool = False
+) -> set[str]:
+    paths: set[str] = set()
+    for field in fields:
+        value = entry.get(field)
+        for item in value if isinstance(value, list) else (value,):
+            if isinstance(item, str) and item:
+                path = PurePosixPath(item.replace("\\", "/")).as_posix()
+                if retained:
+                    path = posixpath.normpath(path)
+                try:
+                    path = normalize_project_media_path(path)
+                except ValueError:
+                    continue
+                if owns_original_image_file(spec, name, path):
+                    paths.add(path)
+    return paths
+
+
+def _stored_path_spelling(project_dir: Path, requested: str, known: set[str]) -> str:
+    if requested in known:
+        return requested
+    normalized = unicodedata.normalize("NFC", requested)
+    folded = normalized.casefold()
+    candidates = [rel for rel in known if unicodedata.normalize("NFC", rel).casefold() == folded]
+    if not candidates:
+        return requested
+    target = project_dir / requested
+    if target.is_symlink():
+        return requested
+    if target.exists():
+        matches = [rel for rel in candidates if (project_dir / rel).exists() and target.samefile(project_dir / rel)]
+        return matches[0] if len(matches) == 1 else requested
+    canonical = [rel for rel in candidates if unicodedata.normalize("NFC", rel) == normalized]
+    if len(canonical) == 1:
+        return canonical[0]
+    if len(candidates) != 1:
+        return requested
+    stored = candidates[0]
+    actual = project_dir / stored
+    parent = actual.parent
+    alternate = parent.with_name(parent.name.swapcase())
+    if not actual.exists() and alternate.is_dir() and alternate.samefile(parent):
+        return stored
+    return requested
+
+
+def removed_owned_original_images(
+    project_dir: Path,
+    spec: AssetSpec,
+    name: str,
+    before_entry: Mapping[str, object],
+    after_entry: Mapping[str, object],
+) -> list[str]:
+    """只清理已无原图或资产图字段引用的所属原图。"""
+    fields = (*spec.original_image_fields, spec.sheet_field)
+    before = _owned_original_paths(spec, name, before_entry, fields)
+    surviving = _owned_original_paths(spec, name, after_entry, fields, retained=True)
+    if before <= surviving:
+        return []
+    locators = {locator.path for locator in asset_media_locators_named(project_dir, spec, name)}
+    originals = {_stored_path_spelling(project_dir, path, locators) for path in before}
+    known = locators | originals
+    retained = {_stored_path_spelling(project_dir, path, known) for path in surviving}
+    return sorted(originals - retained)
+
+
 def asset_files_named(project_dir: Path, spec: AssetSpec, name: str) -> list[Path]:
     """该资产类型落盘目录里以 *name* 命名的文件（资产图、原图、参考音频），与改名迁移同一范围。"""
     return [
@@ -310,51 +388,89 @@ def asset_files_named(project_dir: Path, spec: AssetSpec, name: str) -> list[Pat
     ]
 
 
+def asset_media_locators_named(project_dir: Path, spec: AssetSpec, name: str) -> list[MediaLocator]:
+    """该项目媒体定位表中以 *name* 命名的无版本媒体定位，与 :func:`asset_files_named` 同一归属范围。"""
+    return [
+        locator
+        for locator in list_unversioned_media_locators(project_dir, prefix=f"{spec.subdir}/")
+        if owns_named_file(spec, name, locator.path)
+    ]
+
+
+def bind_original_image_paths(project_dir: Path, spec: AssetSpec, name: str, entry: dict) -> None:
+    """保存原图引用时采用定位表的实际拼写，同时保留文件系统上独立存在的同名异形文件。"""
+    fields = (*spec.original_image_fields, spec.sheet_field)
+    paths = _owned_original_paths(spec, name, entry, fields)
+    if not paths:
+        return
+    known = {locator.path for locator in asset_media_locators_named(project_dir, spec, name)}
+    spellings = {path: _stored_path_spelling(project_dir, path, known) for path in paths}
+    for field in fields:
+        value = entry.get(field)
+        if isinstance(value, list):
+            entry[field] = [spellings.get(path, path) if isinstance(path, str) else path for path in value]
+        elif isinstance(value, str):
+            entry[field] = spellings.get(value, value)
+
+
+def _rename_target_occupied(project_dir: Path, destination: Path, occupied: set[str]) -> bool:
+    relative = destination.relative_to(project_dir).as_posix()
+    if relative in occupied:
+        return True
+    folded = unicodedata.normalize("NFC", destination.name).casefold()
+    aliases = [
+        path.name
+        for rel in occupied
+        if (path := project_dir / rel).parent == destination.parent
+        and unicodedata.normalize("NFC", path.name).casefold() == folded
+    ]
+    if not aliases:
+        return False
+    parent = next(path for path in destination.parents if path.is_dir())
+    with tempfile.TemporaryDirectory(dir=parent, prefix=".rename-") as directory:
+        probe = Path(directory)
+        (probe / destination.name).touch()
+        return any((probe / name).exists() for name in aliases)
+
+
 def plan_asset_file_renames(
     project_dir: Path, spec: AssetSpec, old_name: str, new_name: str
 ) -> list[tuple[Path, Path]]:
-    """扫描该资产类型的落盘目录，规划 stem 命中旧名的文件迁移，返回 ``(src, dst)`` 列表。
+    """扫描该资产类型的落盘目录与项目媒体定位表，规划 stem 命中旧名的文件迁移，返回 ``(src, dst)`` 列表。
 
     覆盖资产图目录本级与其上传子目录（``refs`` / ``refs_audio``），版本快照另由
-    VersionManager 迁移。按目录扫描而非只信 entry 路径字段：生成中间产物可能已按旧名
-    落盘而字段未写，旧名文件不应残留。
-
-    不按文件名前缀排除隐藏文件：命中与否只由 stem 是否等于资产名决定，这已足以排除杂物
-    （``.DS_Store`` 的 stem 就是 ``.DS_Store``，原子写的临时文件形如 ``tmpXXXX.tmp``），
-    而前导点是合法资产名，一刀切跳过会让名为 ``.甲`` 的资产改名后留下失效的路径字段。
-
-    ``旧名_{序号}`` 形态只在多图序列资产（entry 带 ``reference_images``）的 ``refs``
-    子目录放行——那里的文件名由上传侧按序号机械生成，不会是别的资产的名字；其余目录
-    一律精确同名，否则兄弟资产「旧名_2」的资产图会被一并卷走。
-
-    目标已被占用时抛 :class:`AssetRenameFileCollisionError`：规划早于任何写入，因此整体
-    拒绝、不落盘。占用有两种来源，都要拦：磁盘上已有的孤儿文件，以及同批两个源文件（如
-    NFC / NFD 两种编码的同名文件）撞到同一个目标——后者若放行，第二次 ``os.replace``
-    会吃掉第一次的成果。
-
-    大小写不敏感或归一化不敏感的文件系统（APFS / NTFS）上，仅改大小写或仅改编码形式的
-    改名会让目标解析回源文件自身，那不是占用，按 ``samefile`` 豁免。
-
-    这不影响「中途失败重跑收敛」——已完成的迁移其 ``src`` 已不存在，扫描不会再把它规划进来。
+    VersionManager 迁移。同时核对磁盘文件与 ``media_locator``，保证缓存已清理的远端原图
+    在重命名时一并迁移，且目标路径被远端独存定位占用时同样拒绝碰撞。
 
     Raises:
         AssetRenameFileCollisionError: 某个迁移目标路径已被他人占用或被同批另一次迁移占用。
     """
     moves: list[tuple[Path, Path]] = []
-    planned: set[Path] = set()
-    for directory, allow_sequence in _named_file_dirs(project_dir, spec):
-        for file in sorted(directory.iterdir()):
-            if not file.is_file():
-                continue
-            new_stem = renamed_file_stem(file.stem, old_name, new_name, allow_sequence=allow_sequence)
-            if new_stem is not None and file.stem != new_stem:
-                destination = file.with_name(new_stem + file.suffix)
-                if destination in planned:
-                    raise AssetRenameFileCollisionError(destination)
-                if destination.exists() and not destination.samefile(file):
-                    raise AssetRenameFileCollisionError(destination)
-                planned.add(destination)
-                moves.append((file, destination))
+    planned: set[str] = set()
+    layout = dict(_named_file_layout(spec))
+    locators = list_unversioned_media_locators(project_dir, prefix=f"{spec.subdir}/")
+    occupied = {locator.path for locator in locators}
+    owned = {rel for rel in occupied if owns_named_file(spec, old_name, rel)}
+    sources = owned.copy()
+    for file in asset_files_named(project_dir, spec, old_name):
+        rel = file.relative_to(project_dir).as_posix()
+        sources.add(_stored_path_spelling(project_dir, rel, owned))
+
+    for rel in sorted(sources):
+        src = project_dir / rel
+        allow_sequence = layout[PurePosixPath(rel).parent]
+        new_stem = renamed_file_stem(src.stem, old_name, new_name, allow_sequence=allow_sequence)
+        if new_stem is None or src.stem == new_stem:
+            continue
+        destination = src.with_name(new_stem + src.suffix)
+        dst_rel = destination.relative_to(project_dir).as_posix()
+        if _rename_target_occupied(project_dir, destination, (occupied - {rel}) | planned):
+            raise AssetRenameFileCollisionError(destination)
+        if destination.exists() and not (src.exists() and destination.samefile(src)):
+            raise AssetRenameFileCollisionError(destination)
+        planned.add(dst_rel)
+        moves.append((src, destination))
+
     return moves
 
 
@@ -369,11 +485,15 @@ def foreign_named_file_field(
         value, current = values.get(field), entry.get(field)
         written = value if isinstance(value, list) else [value]
         kept = current if isinstance(current, list) else [current]
-        if any(
-            isinstance(item, str) and item and item not in kept and not owns_named_file(spec, name, item)
-            for item in written
-        ):
-            return field
+        for item in written:
+            if not isinstance(item, str) or not item or item in kept:
+                continue
+            try:
+                path = normalize_project_media_path(item)
+            except ValueError:
+                return field
+            if not owns_named_file(spec, name, path):
+                return field
     return None
 
 
@@ -385,10 +505,15 @@ __all__ = [
     "AssetRenameNotFoundError",
     "AssetRenameReport",
     "asset_files_named",
+    "asset_media_locators_named",
+    "bind_original_image_paths",
     "foreign_named_file_field",
     "named_file_fields",
     "owns_named_file",
+    "owns_original_image_file",
     "plan_asset_file_renames",
+    "product_ref_sequence",
+    "removed_owned_original_images",
     "renamed_file_stem",
     "renamed_relpath",
     "rewrite_entry_paths",

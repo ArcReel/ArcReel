@@ -82,8 +82,6 @@ async def test_edit_images_i2i_unavailable(fake_ctx: ToolHarness) -> None:
 
     out = await run_declared_tool("edit_images", fake_ctx, _EDIT_ZHANGSAN, batch_waiter=enqueue)
 
-    # i2i 不可用是入队前的共享前置条件，但调用方仍按逐 ID 契约读结果——每个
-    # 请求到的 ID 各记一条 blocked，而不是只回一段无法编程消费的文本。
     result = read_generation_result(out)
     assert result.blocked == ["张三"]
     item = result.items[0]
@@ -265,7 +263,6 @@ async def test_edit_images_storyboard_rejects_an_unbound_script_before_provider(
 
     assert out.problem is not None
     assert "not bound" in out.problem.detail
-    # 剧本未绑定在供应商判定之前就拒：解析器一次都没被问过
     assert resolver.image_generation_type_calls == []
     enqueue.assert_not_awaited()
 
@@ -276,7 +273,6 @@ async def test_edit_images_skips_missing_current_image(fake_ctx: ToolHarness) ->
     fake_ctx.pm.mirror_to_disk()
     enqueue = AsyncMock(return_value=([], []))
 
-    # 李四 没有 character_sheet
     out = await run_declared_tool(
         "edit_images",
         fake_ctx,
@@ -304,17 +300,16 @@ async def test_edit_images_build_specs_warnings(fake_ctx: ToolHarness) -> None:
         {
             "resource_type": "character",
             "edits": [
-                {"id": " ", "instruction": "x"},  # 空白 id
-                {"id": "张三", "instruction": "改发型"},  # 合法，唯一入队的一条
-                {"id": "张三", "instruction": "again"},  # 重复 id
-                {"id": "李四", "instruction": ""},  # 缺指令
-                {"id": "王五", "instruction": "改"},  # 资源不存在
+                {"id": " ", "instruction": "x"},
+                {"id": "张三", "instruction": "改发型"},
+                {"id": "张三", "instruction": "again"},
+                {"id": "李四", "instruction": ""},
+                {"id": "王五", "instruction": "改"},
             ],
         },
         batch_waiter=_succeed_every_spec,
     )
 
-    # 无 ID 可寻址的条目没有可报告的 unit，只能留在摘要告警里。
     assert isinstance(out.value, dict)
     summary = out.value["summary"]
     assert "缺少 id 的条目" in summary
@@ -384,7 +379,6 @@ async def test_i2i_unavailable_problem_none_when_available() -> None:
 
     resolver = fake_caps_resolver()
     assert await mod._i2i_unavailable_problem({}, config_resolver=resolver) is None
-    # 判的是 i2i 槽位，不是项目默认图像槽
     assert resolver.image_generation_type_calls == ["i2i"]
 
 
@@ -409,3 +403,140 @@ async def test_i2i_unavailable_problem_model_not_in_catalog_guides_reselect() ->
     assert problem.code == "model_not_in_provider_catalog"
     assert problem.action == "configure_provider"
     assert problem.params == {"provider": "ark", "model": "old-img"}
+
+
+async def test_edit_images_blocks_builtin_model_removed_from_catalog(
+    fake_ctx: ToolHarness,
+    concurrent_session_factory,
+) -> None:
+    from lib.config.resolver import ConfigResolver
+
+    _give_zhangsan_a_sheet(fake_ctx)
+    fake_ctx.pm.project_payload["default_image_backend"] = "ark/retired-image-model"
+    fake_ctx.config_resolver = ConfigResolver(concurrent_session_factory)
+    fake_ctx.pm.mirror_to_disk()
+    enqueue = AsyncMock(return_value=([], []))
+
+    out = await run_declared_tool("edit_images", fake_ctx, _EDIT_ZHANGSAN, batch_waiter=enqueue)
+
+    result = read_generation_result(out)
+    assert result.blocked == ["张三"]
+    problem = result.items[0].problem
+    assert problem is not None
+    assert problem.code == "model_not_in_provider_catalog"
+    assert problem.action == "configure_provider"
+    assert problem.params == {"provider": "ark", "model": "retired-image-model"}
+    enqueue.assert_not_awaited()
+
+
+async def test_edit_images_blocks_builtin_model_without_i2i_capability(
+    fake_ctx: ToolHarness,
+    concurrent_session_factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lib.catalog import query as catalog_query
+    from lib.config.resolver import ConfigResolver
+    from tests.catalog_support import install_catalog, with_entry_facts
+
+    install_catalog(
+        monkeypatch,
+        with_entry_facts(
+            catalog_query.factory_snapshot(),
+            "ark",
+            "doubao-seedream-4-5-251128",
+            image_to_image=False,
+        ),
+    )
+    _give_zhangsan_a_sheet(fake_ctx)
+    fake_ctx.pm.project_payload["default_image_backend"] = "ark/doubao-seedream-4-5-251128"
+    fake_ctx.config_resolver = ConfigResolver(concurrent_session_factory)
+    fake_ctx.pm.mirror_to_disk()
+    enqueue = AsyncMock(return_value=([], []))
+
+    out = await run_declared_tool("edit_images", fake_ctx, _EDIT_ZHANGSAN, batch_waiter=enqueue)
+
+    result = read_generation_result(out)
+    assert result.blocked == ["张三"]
+    problem = result.items[0].problem
+    assert problem is not None
+    assert problem.code == "image_capability_missing_i2i"
+    assert problem.action == "configure_provider"
+    assert problem.params == {"provider": "ark", "model": "doubao-seedream-4-5-251128"}
+    enqueue.assert_not_awaited()
+
+
+async def test_edit_images_allows_builtin_i2i_model_without_credentials(
+    fake_ctx: ToolHarness,
+    concurrent_session_factory,
+) -> None:
+    from lib.config.resolver import ConfigResolver
+
+    _give_zhangsan_a_sheet(fake_ctx)
+    fake_ctx.pm.project_payload["default_image_backend"] = "ark/doubao-seedream-4-5-251128"
+    fake_ctx.config_resolver = ConfigResolver(concurrent_session_factory)
+    fake_ctx.pm.mirror_to_disk()
+
+    out = await run_declared_tool("edit_images", fake_ctx, _EDIT_ZHANGSAN, batch_waiter=_succeed_every_spec)
+
+    assert read_generation_result(out).succeeded == ["张三"]
+
+
+async def test_edit_images_preserves_custom_provider_semantics(
+    fake_ctx: ToolHarness,
+    concurrent_session_factory,
+) -> None:
+    from lib.config.resolver import ConfigResolver
+    from lib.custom_provider import make_provider_id
+    from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
+
+    async with concurrent_session_factory() as session:
+        provider = CustomProvider(
+            display_name="Relay",
+            discovery_format="openai",
+            base_url="https://relay.example.com",
+            api_key="",
+        )
+        session.add(provider)
+        await session.flush()
+        session.add_all(
+            [
+                CustomProviderModel(
+                    provider_id=provider.id,
+                    model_id="custom-edit-model",
+                    display_name="Custom Edit",
+                    endpoint="openai-images-edits",
+                    is_default=True,
+                    is_enabled=True,
+                ),
+                CustomProviderModel(
+                    provider_id=provider.id,
+                    model_id="custom-t2i-only",
+                    display_name="Custom T2I Only",
+                    endpoint="openai-images-generations",
+                    is_default=False,
+                    is_enabled=True,
+                ),
+            ]
+        )
+        await session.commit()
+        provider_id = make_provider_id(provider.id)
+
+    _give_zhangsan_a_sheet(fake_ctx)
+    fake_ctx.config_resolver = ConfigResolver(concurrent_session_factory)
+
+    fake_ctx.pm.project_payload["image_provider_i2i"] = f"{provider_id}/custom-edit-model"
+    fake_ctx.pm.mirror_to_disk()
+    ok_out = await run_declared_tool("edit_images", fake_ctx, _EDIT_ZHANGSAN, batch_waiter=_succeed_every_spec)
+    assert read_generation_result(ok_out).succeeded == ["张三"]
+
+    fake_ctx.pm.project_payload["image_provider_i2i"] = f"{provider_id}/custom-t2i-only"
+    fake_ctx.pm.mirror_to_disk()
+    enqueue = AsyncMock(return_value=([], []))
+    blocked_out = await run_declared_tool("edit_images", fake_ctx, _EDIT_ZHANGSAN, batch_waiter=enqueue)
+    result = read_generation_result(blocked_out)
+    assert result.blocked == ["张三"]
+    problem = result.items[0].problem
+    assert problem is not None
+    assert problem.code == "image_capability_missing_i2i"
+    assert problem.params == {"provider": provider_id, "model": "custom-t2i-only"}
+    enqueue.assert_not_awaited()

@@ -54,9 +54,6 @@ def _write(directory: Path, key: str, document: object) -> Path:
     return path
 
 
-# ---------------------------------------------------------------- 遍历闸门
-
-
 @pytest.mark.parametrize("path", _shipped_definition_files(), ids=lambda p: p.name)
 def test_shipped_definition_passes_the_shared_validator(path: Path):
     diagnostics = validate_definition(json.loads(path.read_text(encoding="utf-8")))
@@ -76,9 +73,6 @@ def test_shipped_builtin_definitions_are_registered_as_declarative_endpoints():
         spec = ENDPOINT_REGISTRY[key]
         assert spec.kind == "declarative"
         assert spec.definition is not None
-
-
-# ---------------------------------------------------------------- fail-fast
 
 
 def test_invalid_definition_fails_loading(tmp_path: Path):
@@ -127,9 +121,6 @@ def test_shipped_definitions_are_authored_by_arcreel():
         assert definition["meta"]["author"] == BUILTIN_DEFINITION_AUTHOR
 
 
-# ---------------------------------------------------------------- 派生的端点元数据
-
-
 def test_declarative_spec_derives_catalog_fields():
     spec = declarative_endpoint_spec("newapi-video", _example_template())
     descriptor = endpoint_spec_to_dict(spec)
@@ -161,13 +152,17 @@ def test_migrated_builtin_endpoints_are_declarative(key: str):
     assert descriptor["display_name_key"] == ""
 
 
+def test_minimax_s2v_endpoint_does_not_suggest_a_retired_model():
+    definition = load_builtin_definitions()["minimax-s2v-01"]
+    assert not definition["meta"].get("hints", {}).get("suggested_models")
+
+
 def test_spec_kind_is_read_from_the_definition():
     """``kind`` 读定义本体，不由「有没有定义」推断——第二种 kind 的端点同样持有一份定义。"""
-    template = _example_template()
-    template["kind"] = "comfyui"
-    template["media_type"] = "video"
+    from lib.custom_provider.endpoints import comfyui_endpoint_spec
+    from tests.factories import comfyui_endpoint_definition
 
-    assert declarative_endpoint_spec("demo-video", template).kind == "comfyui"
+    assert comfyui_endpoint_spec("ce-1", comfyui_endpoint_definition()).kind == "comfyui"
 
 
 def test_unmigrated_endpoints_stay_python_in_the_catalog():

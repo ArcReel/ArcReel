@@ -2,7 +2,6 @@ import { useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, ExternalLink, MapPin, Puzzle, SearchIcon, User } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,6 +12,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import {
+  buildProjectThumbnailPreview,
+  ThumbnailPreviewButton,
+  ThumbnailPreviewGroup,
+} from "@/components/shared/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { Character, Prop, Scene } from "@/types";
@@ -34,13 +38,10 @@ interface RefRow {
   thumbPath?: string;
   description?: string;
   isStale: boolean;
-  /** 本集新增资产（内容确认时可选），确认时才登记。 */
   isNew?: boolean;
-  /** 已选的「不登记」新增项：确认时从引用中移出，不是失效引用。 */
   isSkipped?: boolean;
 }
 
-/** 内容确认页额外的候选：本集新增项按类型给出名字。 */
 export type SegmentRefsNameSets = Partial<Record<SegmentAssetKind, ReadonlySet<string>>>;
 
 export interface SegmentRefsChanges {
@@ -52,9 +53,7 @@ export interface SegmentRefsChanges {
 interface SegmentRefsEditModalProps {
   open: boolean;
   onClose: () => void;
-  /** 确定：只带改动过的类型。返回的 Promise 落定前两个按钮禁用、不响应关闭。 */
   onSave: (changes: SegmentRefsChanges) => void | Promise<void>;
-  /** 提交中：禁用按钮并忽略关闭请求；由调用方维护 */
   saving?: boolean;
   initialCharacters: string[];
   initialScenes: string[];
@@ -64,9 +63,7 @@ interface SegmentRefsEditModalProps {
   props: Record<string, Prop>;
   projectName: string;
   onManageClick?: (kind: SegmentAssetKind) => void;
-  /** 本集新增、确认时登记的名字；须同时出现在对应的资产字典里。 */
   newNames?: SegmentRefsNameSets;
-  /** 本集新增里选了「不登记」的名字：不作候选，已选时按「确认时移出」呈现。 */
   skippedNames?: SegmentRefsNameSets;
 }
 
@@ -84,7 +81,6 @@ function getSheetPath(kind: SegmentAssetKind, asset: Asset): string | undefined 
 
 const NO_NAMES: ReadonlySet<string> = new Set();
 
-/** 已选但不在候选里的名字：「不登记」的新增项按确认时移出呈现，其余是失效引用。 */
 function appendUnlisted(
   rows: RefRow[],
   kind: SegmentAssetKind,
@@ -118,10 +114,6 @@ function buildRows<A extends Asset>(
   return appendUnlisted(rows, kind, selected, (n) => n in dict, skipped);
 }
 
-/**
- * 角色行按「形态」而非「资产条目」列：`characters_in_*` 收的是引用名，衍生
- * （`本体名/衍生名`）与本体一样可选（见 `docs/adr/0072`），各带自己的资产图与变化描述。
- */
 function buildCharacterRows(
   characters: Record<string, Character>,
   selected: string[],
@@ -198,7 +190,6 @@ export function SegmentRefsEditModal({
     };
   }, [charRows, sceneRows, propRows, q]);
 
-  // stale 计数基于未过滤的完整 rows，避免搜索词把 stale 项过滤后徽标消失
   const countSelectedStale = (rows: RefRow[], set: Set<string>) =>
     rows.reduce((n, r) => (r.isStale && set.has(r.name) ? n + 1 : n), 0);
   const staleCounts = {
@@ -266,35 +257,37 @@ export function SegmentRefsEditModal({
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-5">
-            <Section
-              {...sectionProps}
-              title={t("segment_refs_badge_character")}
-              kind="character"
-              icon={<User aria-hidden className="size-3.5" />}
-              rows={filtered.character}
-              staleCount={staleCounts.character}
-              emptyText={t("segment_refs_empty_characters")}
-            />
-            <Section
-              {...sectionProps}
-              title={t("segment_refs_badge_scene")}
-              kind="scene"
-              icon={<MapPin aria-hidden className="size-3.5" />}
-              rows={filtered.scene}
-              staleCount={staleCounts.scene}
-              emptyText={t("segment_refs_empty_clues")}
-            />
-            <Section
-              {...sectionProps}
-              title={t("segment_refs_badge_prop")}
-              kind="prop"
-              icon={<Puzzle aria-hidden className="size-3.5" />}
-              rows={filtered.prop}
-              staleCount={staleCounts.prop}
-              emptyText={t("segment_refs_empty_clues")}
-            />
-          </div>
+          <ThumbnailPreviewGroup side="top">
+            <div className="flex flex-col gap-5">
+              <Section
+                {...sectionProps}
+                title={t("segment_refs_badge_character")}
+                kind="character"
+                icon={<User aria-hidden className="size-3.5" />}
+                rows={filtered.character}
+                staleCount={staleCounts.character}
+                emptyText={t("segment_refs_empty_characters")}
+              />
+              <Section
+                {...sectionProps}
+                title={t("segment_refs_badge_scene")}
+                kind="scene"
+                icon={<MapPin aria-hidden className="size-3.5" />}
+                rows={filtered.scene}
+                staleCount={staleCounts.scene}
+                emptyText={t("segment_refs_empty_clues")}
+              />
+              <Section
+                {...sectionProps}
+                title={t("segment_refs_badge_prop")}
+                kind="prop"
+                icon={<Puzzle aria-hidden className="size-3.5" />}
+                rows={filtered.prop}
+                staleCount={staleCounts.prop}
+                emptyText={t("segment_refs_empty_clues")}
+              />
+            </div>
+          </ThumbnailPreviewGroup>
         </DialogBody>
 
         <DialogFooter>
@@ -319,7 +312,6 @@ interface SectionProps {
   icon: ReactNode;
   rows: RefRow[];
   selectedSets: Record<SegmentAssetKind, Set<string>>;
-  /** 已选且失效的引用数；由 parent 基于未过滤集合计算，避免搜索过滤后徽标消失 */
   staleCount: number;
   onToggle: (kind: SegmentAssetKind, name: string) => void;
   projectName: string;
@@ -399,7 +391,6 @@ interface RowProps {
   projectName: string;
 }
 
-/** 一条候选：整行是一个切换按钮，按下即选中。失效引用与「不登记」的新增项在第二行说明。 */
 function Row({ row, selected, onToggle, projectName }: RowProps) {
   const { t } = useTranslation("dashboard");
   const sheetFp = useProjectsStore((s) =>
@@ -414,42 +405,26 @@ function Row({ row, selected, onToggle, projectName }: RowProps) {
       ? t("segment_refs_stale_hint")
       : row.description?.split("\n")[0];
 
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-pressed={selected}
-      className={cn(
-        "focus-ring flex min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
-        row.isSkipped
-          ? "border-dashed border-border"
-          : row.isStale
-            ? "border-warn/30 bg-warn/10"
-            : selected
-              ? "border-primary/40 bg-primary/12 hover:border-primary"
-              : "border-border bg-muted/30 hover:border-input hover:bg-muted/60",
-      )}
-    >
-      {showImage ? (
-        <img
-          src={API.getFileUrl(projectName, row.thumbPath!, sheetFp, { width: 160 })}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          className={cn("size-8 shrink-0 object-cover", thumbShape)}
-        />
-      ) : (
-        <span
-          aria-hidden
-          className={cn(
-            "grid size-8 shrink-0 place-items-center text-xs font-semibold",
-            thumbShape,
-            row.isStale ? "bg-warn/10 text-warn" : cn(colorForName(row.name), "text-foreground"),
-          )}
-        >
-          {referenceInitial(row.name)}
-        </span>
-      )}
+  const previewItem =
+    showImage && row.thumbPath
+      ? buildProjectThumbnailPreview({
+          projectName,
+          path: row.thumbPath,
+          fingerprint: sheetFp,
+          title: displayName,
+        })
+      : null;
+
+  const rowToneClass = row.isSkipped
+    ? "border-dashed border-border"
+    : row.isStale
+      ? "border-warn/30 bg-warn/10"
+      : selected
+        ? "border-primary/40 bg-primary/12 hover:border-primary"
+        : "border-border bg-muted/30 hover:border-input hover:bg-muted/60";
+
+  const rowBody = (
+    <>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className={cn("flex min-w-0 items-center gap-1.5 text-sm", selected ? "font-semibold" : "font-medium", row.isStale ? "text-warn" : "text-foreground")}>
           <TruncatedText text={displayName} focusable={false} className="min-w-0" />
@@ -472,6 +447,65 @@ function Row({ row, selected, onToggle, projectName }: RowProps) {
       >
         <Check className="size-3" strokeWidth={3} />
       </span>
-    </button>
+    </>
+  );
+
+  if (!previewItem) {
+    return (
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-pressed={selected}
+        className={cn(
+          "focus-ring flex min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
+          rowToneClass,
+        )}
+      >
+        <span
+          aria-hidden
+          className={cn(
+            "grid size-8 shrink-0 place-items-center text-xs font-semibold",
+            thumbShape,
+            row.isStale ? "bg-warn/10 text-warn" : cn(colorForName(row.name), "text-foreground"),
+          )}
+        >
+          {referenceInitial(row.name)}
+        </span>
+        {rowBody}
+      </button>
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "relative flex min-w-0 items-center rounded-lg border transition-colors",
+        rowToneClass,
+      )}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-pressed={selected}
+        className="focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pr-2 pl-12 text-left"
+      >
+        {rowBody}
+      </button>
+      <ThumbnailPreviewButton
+        item={previewItem}
+        className={cn(
+          "absolute left-2 size-8 shrink-0 overflow-hidden hover:ring-2 hover:ring-ring",
+          thumbShape,
+        )}
+      >
+        <img
+          src={previewItem.thumbSrc}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="size-full object-cover"
+        />
+      </ThumbnailPreviewButton>
+    </div>
   );
 }

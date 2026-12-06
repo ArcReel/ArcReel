@@ -23,6 +23,8 @@ from tests.fakes import use_generation_context, use_project_manager
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.services.tasks.generation_tasks_support import SheetGenerator, fake_resolve_ctx
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _KEY = ArtifactKey.asset_sheet("character", "Alice")
 
 
@@ -68,8 +70,8 @@ def test_sheet_uploaded_without_description_is_claimed_and_usable_as_a_reference
     assert entry is not None
     assert entry.artifact_path == sheet_path
     assert _status(project_dir, sheet_path) is ArtifactStatus.CURRENT
-    status = WorkflowStateService(pm).get_status("demo")
-    assert status.artifacts["asset_sheets"]["character"]["current_ids"] == ["Alice"]
+    summary = WorkflowStateService(pm).get_project_summary("demo")
+    assert summary.assets["character"].model_dump() == {"total": 1, "available": 1, "stale": 0}
 
     script = {
         "episode": 1,

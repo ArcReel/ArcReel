@@ -14,7 +14,7 @@ from lib.generation.generation_worker import CapacityTable, GenerationWorker
 from server.routers import providers
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.catalog_support import catalog_of, install_catalog, with_dataset_version
-from tests.fakes import bind_safe_session_factory, refuse_resume_execution
+from tests.fakes import bind_session_factory, refuse_resume_execution
 from tests.integration.server.official_sync_support import NEWER, serve_dataset, sync_as_app_starts_it
 
 
@@ -80,7 +80,6 @@ def test_other_provider_fields_are_unchanged(config_client):
         if provider == "openai":
             expected.remove("video_max_workers")
         if provider == "ark-agent-plan":
-            # 测试目录数据里的 ark-agent-plan 还没有音频模型，音频并发字段不显示，见下一条用例
             expected.remove("audio_max_workers")
         assert {field["key"] for field in response.json()["fields"]} == expected
 
@@ -108,7 +107,7 @@ def test_agent_plan_audio_concurrency_field_follows_catalog(config_client, monke
 
 def test_save_reloads_audio_capacity_and_hidden_value_survives(config_client, db_factory, monkeypatch):
     install_catalog(monkeypatch, _grok_catalog(audio=True))
-    bind_safe_session_factory(monkeypatch, db_factory)
+    bind_session_factory(monkeypatch, db_factory)
     capacity = CapacityTable.from_env()
     worker = GenerationWorker(
         capacity=capacity, executor=_unexpected_execution, resume_executor=refuse_resume_execution
@@ -121,7 +120,6 @@ def test_save_reloads_audio_capacity_and_hidden_value_survives(config_client, db
     install_catalog(monkeypatch, _grok_catalog(audio=False))
     fields = config_client.get("/api/v1/providers/grok/config").json()["fields"]
     assert "audio_max_workers" not in {field["key"] for field in fields}
-    # 保存仍可见的字段不能清除已隐藏的音频值。
     assert config_client.patch("/api/v1/providers/grok/config", json={"image_max_workers": "3"}).status_code == 204
     assert capacity.get("grok", "audio") == 0
 
@@ -136,11 +134,10 @@ def test_save_reloads_audio_capacity_and_hidden_value_survives(config_client, db
 async def test_synced_lane_shows_field_and_follows_saved_value_until_sync_removes_it(file_db_factory, monkeypatch):
     """官方同步给 grok 加上音频 lane：设置页出现并发字段，保存后 worker 按该值限流；再次同步移除：字段隐藏、容量为 0，存值留在库里。"""
     install_catalog(monkeypatch, with_dataset_version(_grok_catalog(audio=False), "2026-01-01T00:00:00Z"))
-    bind_safe_session_factory(monkeypatch, file_db_factory)
+    bind_session_factory(monkeypatch, file_db_factory)
     worker = GenerationWorker(executor=_unexpected_execution, resume_executor=refuse_resume_execution)
     await worker.reload_limits()
     app = _providers_app(file_db_factory)
-    # 保存配置的路由与同步回调重载的是同一个 worker
     app.state.generation_worker = worker
 
     def audio_capacity() -> int:

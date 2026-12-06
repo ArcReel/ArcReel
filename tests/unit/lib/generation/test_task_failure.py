@@ -5,6 +5,8 @@ import json
 import pytest
 from sqlalchemy.exc import StatementError
 
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
+from lib.generation.generation_result import GenerationAction, problem_from_task_failure
 from lib.generation.task_failure import FAILURE_CODE_KEYS, bound_reason, encode_failure, parse_failure, render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import MESSAGES
@@ -32,13 +34,34 @@ class TestEncodeFailure:
             encode_failure("totally_unknown_code")
 
     def test_every_known_code_round_trips_through_render(self):
-        # Each known code must encode and render to a non-empty, non-raw string.
         translate = _translator("en")
         for code in FAILURE_CODE_KEYS:
             encoded = encode_failure(code, provider_id="p", media_type="video", detail="boom")
             rendered = render_failure(encoded, translate, make_display_names("en"))
             assert rendered
             assert not rendered.startswith("["), f"{code} rendered to raw code: {rendered}"
+
+    @pytest.mark.parametrize("locale", ["en", "zh", "vi", "ru"])
+    @pytest.mark.parametrize("supported", [(), ("low", "medium")])
+    def test_unsupported_reasoning_effort_round_trip(self, locale, supported):
+        exc = UnsupportedReasoningEffortError(effort="high", endpoint="openai-chat", supported=supported)
+        encoded = encode_task_failure_message(exc)
+        assert parse_failure(encoded) == (exc.code, exc.params)
+        assert render_failure(encoded, _translator(locale), make_display_names(locale)) == translate_message(
+            exc.code, locale=locale, **exc.params
+        )
+
+    @pytest.mark.parametrize("locale", ["zh", "en", "ru", "vi"])
+    def test_persisted_legacy_ambiguous_submit_renders(self, locale):
+        encoded = encode_failure("submit_ambiguous")
+        assert parse_failure(encoded) == ("submit_ambiguous", {})
+        problem = problem_from_task_failure(encoded)
+        assert problem.code == "submit_ambiguous"
+        assert problem.action == GenerationAction.NONE
+        assert (
+            render_failure(encoded, _translator(locale), make_display_names(locale))
+            == MESSAGES[locale]["submit_ambiguous"]
+        )
 
     def test_parse_known_code_preserves_params(self):
         encoded = encode_failure("provider_unsupported_media", provider_id="grok", media_type="image")
@@ -100,7 +123,6 @@ class TestRenderKnownCodes:
         vi = render_failure(encoded, _translator("vi"), make_display_names("vi"))
         assert "Grok" in vi
         assert "image" in vi
-        # locales differ
         assert render_failure(encoded, _translator("zh"), make_display_names("zh")) != render_failure(
             encoded, _translator("en"), make_display_names("en")
         )
@@ -110,12 +132,11 @@ class TestRenderKnownCodes:
         [
             (
                 {"shutdown_date": "2026-11-24", "successor": "bytedance/doubao-seedream-5-0-pro"},
-                "该模型已于 2026-11-24 下线，官方建议改用 Seedream 5.0 Pro；",
+                "该模型已于 2026-11-24 下线，推荐替代模型为 Seedream 5.0 Pro；",
             ),
             ({"shutdown_date": "2026-11-24"}, "该模型已于 2026-11-24 下线；"),
-            ({"successor": "openai/gpt-5.6-sol"}, "该模型已下线，官方建议改用 GPT-5.6 Sol；"),
-            # 目录里查不到后继条目时，回退为条目引用
-            ({"successor": "acme/never-registered"}, "该模型已下线，官方建议改用 acme/never-registered；"),
+            ({"successor": "openai/gpt-5.6-sol"}, "该模型已下线，推荐替代模型为 GPT-5.6 Sol；"),
+            ({"successor": "acme/never-registered"}, "该模型已下线，推荐替代模型为 acme/never-registered；"),
             ({}, "该模型已下线；"),
         ],
     )
@@ -195,7 +216,6 @@ class TestCascadeBlockedDependency:
             for locale in ("zh", "en", "vi")
         }
         for locale, text in rendered.items():
-            # 嵌套 reason 必须跟随外层同一 locale 渲染，而不是回落到别的语言。
             assert render_failure(inner, _translator(locale), make_display_names(locale)) in text
             assert "task-1" in text
             assert "[" not in text
@@ -322,7 +342,6 @@ class TestPassthrough:
         assert render_failure(legacy, _translator("en"), make_display_names("en")) == legacy
 
     def test_legacy_bracket_prefix_with_chinese_tail_passthrough(self):
-        # Old format: [code] followed by free Chinese text (non-JSON tail).
         legacy = "[restart_lost] image 任务无法接续，需手动重试以避免重复计费"
         assert render_failure(legacy, _translator("en"), make_display_names("en")) == legacy
 
@@ -339,7 +358,6 @@ class TestPassthrough:
         assert render_failure(msg, _translator("en"), make_display_names("en")) == msg
 
     def test_detail_with_braces_does_not_break_format(self):
-        # str(exc) can contain literal braces; they must not be re-interpreted by .format.
         encoded = encode_failure("resume_unsupported_detail", detail="weird {placeholder} text")
         rendered = render_failure(encoded, _translator("en"), make_display_names("en"))
         assert "weird {placeholder} text" in rendered

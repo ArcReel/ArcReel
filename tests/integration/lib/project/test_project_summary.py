@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import builtins
 import json
 import os
 import shutil
@@ -43,6 +42,7 @@ from lib.workflow.workflow_state import WorkflowStateService
 from server.services.project.project_archive import ARCHIVE_MANIFEST_NAME, ProjectArchiveService
 from tests.factories import register_project_sources
 from tests.integration.lib.artifacts.test_content_digest_currency import _age, _count_content_reads
+from tests.integration.lib.content_read_support import observe_builtin_open
 from tests.integration.lib.episode_media_support import episodes_with_media
 from tests.integration.lib.manifest_parse_support import count_manifest_parses, count_versions_parses
 from tests.integration.lib.workflow.test_workflow_state import (
@@ -91,20 +91,28 @@ def _add_character_with_sheet(pm: ProjectManager, project_path: Path, name: str 
 
 
 def _episode_with_media(
-    pm: ProjectManager, project_path: Path, source_text: str = "完整原文", *, edit_timeline: bool = True
+    pm: ProjectManager,
+    project_path: Path,
+    source_text: str = "完整原文",
+    *,
+    edit_timeline: bool = True,
+    characters: list[str] | None = None,
 ) -> None:
     """把项目推到「一集脚本已生成、分镜与视频齐备」的状态；``edit_timeline`` 时再按脚本新建一条剪辑时间线。"""
 
     _plan_one_episode(pm, project_path, source_text)
     _write_script_plan(project_path)
     generated_assets = _complete_episode_media(project_path)
+    segment = _valid_narration_segment(generated_assets=generated_assets)
+    if characters is not None:
+        segment["characters_in_segment"] = characters
     _write_registered_script(
         project_path,
         {
             "episode": 1,
             "title": "第一集",
             "content_mode": "narration",
-            "segments": [_valid_narration_segment(generated_assets=generated_assets)],
+            "segments": [segment],
         },
     )
     _register_produced_artifacts(project_path)
@@ -172,19 +180,16 @@ def _count_artifact_opens(monkeypatch: pytest.MonkeyPatch, project_path: Path) -
         artifact_fd_reads.pop(fd, None)
         original_os_close(fd)
 
-    original_builtin_open = builtins.open
-
-    def _counted_builtin_open(file: Any, *args: Any, **kwargs: Any) -> IO[Any]:
+    def _counted_builtin_open(file: Any, _stream: IO[Any]) -> None:
         if isinstance(file, (str, Path)) and Path(file).name == "versions.json":
             counts["versions_opens"] += 1
-        return original_builtin_open(file, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", _counted_path_open)
     monkeypatch.setattr(Path, "read_bytes", _counted_read_bytes)
     monkeypatch.setattr(os, "open", _counted_os_open)
     monkeypatch.setattr(os, "read", _counted_os_read)
     monkeypatch.setattr(os, "close", _counted_os_close)
-    monkeypatch.setattr(builtins, "open", _counted_builtin_open)
+    observe_builtin_open(monkeypatch, _counted_builtin_open)
     return counts
 
 
@@ -337,7 +342,7 @@ def test_deleting_an_asset_sheet_drops_the_available_count_like_the_workbench(tm
     source_text = "完整原文"
     _write_source(pm, project_path, source_text)
     sheet = _add_character_with_sheet(pm, project_path)
-    _episode_with_media(pm, project_path, source_text)
+    _episode_with_media(pm, project_path, source_text, characters=["小明"])
     service = WorkflowStateService(pm)
 
     before = service.get_project_summary("demo")
@@ -463,7 +468,6 @@ def test_summary_never_reads_the_source_corpus(tmp_path: Path, monkeypatch: pyte
     summary = WorkflowStateService(pm).get_project_summary("demo")
 
     assert summary.episodes_summary.completed == 1
-    # 整本源文、分集原文（source/ 直下全部文件）一次不读，修订号也不算。
     assert revision_calls == []
     assert source_reads == {}
 
@@ -483,7 +487,6 @@ def test_migration_blocked_project_is_listed_as_needing_repair(tmp_path: Path) -
 
     assert summary.needs_repair is True
     assert summary.repair_reason == failure.reason
-    # 产物清单对未升级的数据不可读，一件产物都不报可用；集数照常列出，项目不从列表里消失。
     assert summary.episodes_summary.total == len(summary.episodes)
     assert all(episode.videos.available == 0 for episode in summary.episodes)
 
@@ -524,7 +527,6 @@ def test_episode_counts_match_the_workbench_on_the_same_project(tmp_path: Path) 
     _episode_with_media(pm, project_path, source_text)
     service = WorkflowStateService(pm)
 
-    # 改写该镜的画面 prompt：分镜图还在盘上、仍可用，但已比当前内容旧。
     script_path = project_path / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
     script["segments"][0]["image_prompt"] = "改过的画面描述"
@@ -541,7 +543,6 @@ def test_episode_counts_match_the_workbench_on_the_same_project(tmp_path: Path) 
             len(workbench["current_ids"]) + len(workbench["stale_ids"]) + len(workbench["missing_ids"])
         ), label
 
-    # 夹具本身要有区分力：两侧全 0 相等不构成证据。
     assert episode.storyboards.stale == 1
     assert episode.storyboards.available == 1
 
@@ -566,7 +567,6 @@ def test_registered_currency_counts_stale_artifacts_as_current(tmp_path: Path) -
 
     assert verified.assets["character"].model_dump() == {"total": 1, "available": 1, "stale": 1}
     assert registered.assets["character"].model_dump() == {"total": 1, "available": 1, "stale": 0}
-    # 分集汇总不因口径而异：可用数相同，只是不再区分新旧。
     assert registered.episodes_summary == verified.episodes_summary
 
 
@@ -580,7 +580,6 @@ def test_registered_currency_still_requires_registration_and_presence(tmp_path: 
     service = WorkflowStateService(pm)
     assert service.get_project_summary("demo", currency="registered").episodes_summary.completed == 1
 
-    # 补录之后才写入的资产图：清单里没有它。
     _add_character_with_sheet(pm, project_path, name="小红")
     (project_path / resource_relative_path("videos", "E1S01")).unlink()
 
@@ -716,7 +715,6 @@ def test_verified_summary_does_not_wait_for_a_writer_holding_the_manifest_lock(t
     with (project_path / LOCK_FILENAME).open("ab") as lock_handle:
         portalocker.lock(lock_handle, portalocker.LOCK_EX | portalocker.LOCK_NB)
         try:
-            # 旧协议下读取要拿这把锁，会在锁超时后报错；能拿到与无锁时相同的结果即说明读取不拿锁。
             summary = service.get_project_summary("demo")
         finally:
             portalocker.unlock(lock_handle)
@@ -758,7 +756,6 @@ def test_video_swapped_after_admission_is_judged_by_the_newer_observation(
     _episode_with_storyboards(pm, project_path, 1)
     key = ArtifactKey.episode_video(1, "E1S01")
     video_path = resource_relative_path("videos", "E1S01")
-    # 清单 mtime 早于登记的视频 mtime，同一时间戳内的改写无从排除，证明退化为完整比对。
     os.utime(project_path / MANIFEST_FILENAME, ns=(0, 0))
     outside = tmp_path / "outside.mp4"
     shutil.copyfile(project_path / video_path, outside)
@@ -798,7 +795,7 @@ def test_verified_versions_parses_do_not_grow_with_the_episode_count(
         assert [(episode.videos.total, episode.videos.available) for episode in summary.episodes] == [(1, 1)] * count
         parses[count] = versions_parses["parses"]
 
-    assert parses[3] == parses[1] == 1
+    assert parses[3] == parses[1] == 0
 
 
 def test_externally_replaced_upload_is_stale_but_still_available(tmp_path: Path) -> None:
@@ -867,7 +864,6 @@ def _registered_video_files(pm: ProjectManager, project_path: Path) -> tuple[Pat
     source_text = "完整原文"
     _write_source(pm, project_path, source_text)
     _episode_with_media(pm, project_path, source_text)
-    # 导入校验要求集有标题。
     pm.update_project("demo", lambda project: project["episodes"][0].update(title="第一集"))
     video = project_path / resource_relative_path("videos", "E1S01")
     versions = VersionManager(project_path).get_versions("videos", "E1S01")
@@ -919,7 +915,6 @@ def test_a_same_size_rewrite_within_the_manifest_timestamp_is_still_caught(tmp_p
     pm, project_path = _make_project(tmp_path, "narration")
     video, _snapshot = _registered_video_files(pm, project_path)
     recorded = video.stat()
-    # 摘要缓存不收刚写过的文件；这里把 mtime 拨回旧值来模拟同一时间戳，先清掉夹具留下的缓存。
     reset_file_digest_cache_for_tests()
     os.utime(project_path / MANIFEST_FILENAME, ns=(recorded.st_atime_ns, recorded.st_mtime_ns))
 
@@ -946,13 +941,13 @@ def _without_artifact_envelope(archive_path: Path, rewritten: Path) -> Path:
 def _drop_selected_video_record_digest(project_path: Path) -> None:
     """把选中的视频版本记录改成没有内容指纹的旧记录（早于版本记录指纹的版本被切回选中）。"""
 
-    path = project_path / "versions" / "versions.json"
-    versions = json.loads(path.read_text(encoding="utf-8"))
+    store = VersionManager(project_path).sqlite
+    versions = store.resources([("videos", "E1S01")])
     history = versions["videos"]["E1S01"]
     for record in history["versions"]:
         if record["version"] == history["current_version"]:
             del record["content_digest"]
-    atomic_write_json(path, versions)
+    store.save(versions)
 
 
 @pytest.mark.parametrize(
@@ -979,3 +974,118 @@ def test_an_unchanged_video_stays_current_after_export_and_import(
     imported = service.import_project_archive(archive_path, uploaded_filename="demo.zip", confirm_report=True)
 
     assert _video_counts(pm, imported.project_name) == {"total": 1, "available": 1, "stale": 0}
+
+
+def test_workspace_reuses_script_for_strict_completion(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    pm, project_path = _make_project(tmp_path, "narration")
+    _write_source(pm, project_path, "完整原文")
+    _episode_with_media(pm, project_path)
+    service = WorkflowStateService(pm)
+    reader = Mock(wraps=pm.load_script_readonly)
+    monkeypatch.setattr(pm, "load_script_readonly", reader)
+
+    def summarize():
+        reader.reset_mock()
+        summary = service.get_project_summary("demo", currency="registered", workspace=True)
+        assert reader.call_count == 1
+        return summary.episodes[0]
+
+    assert summarize().status == "completed"
+    directory = project_path / "edit_timelines" / "episode_1"
+    padded = directory.rename(directory.with_name("episode_01"))
+    assert summarize().status == "completed"
+    next(padded.glob("*.json")).write_text("{")
+    row = summarize()
+    assert row.videos.available == 1
+    assert row.status == "in_production"
+
+
+def test_workspace_summary_avoids_duplicate_artifact_checks_and_supports_overview_only(tmp_path, monkeypatch):
+    import os
+
+    from lib.workflow.workflow_state import WorkflowRequestError
+    from tests.integration.lib.content_read_support import observe_builtin_open, observe_os_fds
+
+    pm, project_path = _make_project(tmp_path, "narration")
+    _write_source(pm, project_path, "完整原文")
+    _add_character_with_sheet(pm, project_path, "小明")
+    register_current_artifact(project_path, ArtifactKey.asset_sheet("character", "小明"))
+    _episode_with_media(pm, project_path)
+    service = WorkflowStateService(pm)
+
+    script_file = project_path / "scripts" / "episode_1.json"
+    sheet_file = project_path / "characters" / "小明.png"
+    media_files = [*((project_path / "videos").glob("*")), *((project_path / "storyboards").glob("*"))]
+    assert media_files
+    tracked = {
+        "script": (script_file.stat().st_dev, script_file.stat().st_ino),
+        "sheet": (sheet_file.stat().st_dev, sheet_file.stat().st_ino),
+        **{f"media:{path.name}": (path.stat().st_dev, path.stat().st_ino) for path in media_files},
+    }
+    by_identity = {identity: label for label, identity in tracked.items()}
+    opens: dict[str, int] = dict.fromkeys(tracked, 0)
+
+    def _record_fd(fd: int) -> None:
+        info = os.fstat(fd)
+        label = by_identity.get((info.st_dev, info.st_ino))
+        if label is not None:
+            opens[label] += 1
+
+    observe_os_fds(monkeypatch, on_open=_record_fd)
+    observe_builtin_open(monkeypatch, lambda _file, stream: _record_fd(stream.fileno()))
+
+    full = service.get_project_summary("demo", currency="registered", workspace=True)
+    assert full.episodes[0].status == "completed"
+    assert opens["sheet"] == 1
+    assert all(opens[f"media:{path.name}"] == 1 for path in media_files)
+
+    for key in opens:
+        opens[key] = 0
+    overview = service.get_project_summary("demo", currency="registered", workspace=True, include_episodes=False)
+    assert overview.episodes == []
+    assert overview.assets["character"].available == 1
+    assert overview.assets["character"].total == 1
+    assert opens["sheet"] == 1
+    assert opens["script"] == 0
+    assert all(opens[f"media:{path.name}"] == 0 for path in media_files)
+
+    with pytest.raises(WorkflowRequestError):
+        service.get_project_summary(
+            "demo", currency="registered", workspace=True, episode_numbers=[1], include_episodes=False
+        )
+
+
+def test_workspace_summary_falls_back_when_timeline_index_scandir_raises(tmp_path: Path, monkeypatch) -> None:
+    """时间线目录预索引遇到 OSError 时退回单集受保护读取，不让工作区请求 500，也不误当作空目录。"""
+    import os
+
+    pm, project_path = _make_project(tmp_path, "narration")
+    _write_source(pm, project_path, "完整原文")
+    _episode_with_media(pm, project_path)
+    service = WorkflowStateService(pm)
+
+    timelines_root = project_path / "edit_timelines"
+    real_scandir = os.scandir
+    fail_once = True
+
+    def _flaky_scandir(path: str | bytes | os.PathLike[str] | os.PathLike[bytes] | int = "."):
+        nonlocal fail_once
+        if isinstance(path, (str, os.PathLike)) and Path(os.fsdecode(path)) == timelines_root and fail_once:
+            fail_once = False
+            raise FileNotFoundError(str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", _flaky_scandir)
+    summary = service.get_project_summary("demo", currency="registered", workspace=True)
+    assert summary.episodes[0].status == "completed"
+
+    def _always_fail_scandir(path: str | bytes | os.PathLike[str] | os.PathLike[bytes] | int = "."):
+        if isinstance(path, (str, os.PathLike)) and Path(os.fsdecode(path)) == timelines_root:
+            raise FileNotFoundError(str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", _always_fail_scandir)
+    degraded = service.get_project_summary("demo", currency="registered", workspace=True)
+    assert degraded.episodes[0].status == "in_production"

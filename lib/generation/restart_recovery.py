@@ -9,15 +9,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 
 from lib.artifacts.rendered_artifact import cleanup_interrupted_render_staging
+from lib.artifacts.version_manager import VersionManager
 from lib.backends.providers import PROVIDER_GROK, PROVIDER_VIDU
 from lib.config.service import read_video_poll_timeout_seconds
+from lib.db.repositories.project_records import is_deleted_project_name
 from lib.generation.render_lane import RENDER_MEDIA_TYPE
 from lib.generation.task_failure import encode_failure
-from lib.generation.video_resume import VideoResumeRunner, cleanup_video_staging
-from lib.infra.async_thread import run_sync_transaction
+from lib.generation.video_result import build_video_task_result
+from lib.generation.video_resume import VideoResumeRunner, cleanup_video_staging, fail_task_of_deleted_project
+from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.project.project_manager import get_project_manager
 from lib.script.reference_video.execution_checkpoint import VideoResumeState, classify_video_resume_state
 
@@ -27,15 +31,13 @@ if TYPE_CHECKING:
 
     from lib.generation.generation_queue import GenerationQueue
     from lib.generation.generation_worker import CapacityTable, SlotTable
+    from lib.generation.task_ownership import TaskLease, TaskOwnership
+    from lib.generation.task_writes import TaskWrites
 
     ProviderProjection = Callable[[dict[str, Any]], Awaitable[str]]
 
 logger = logging.getLogger(__name__)
 
-# 不实现 VideoBackend.resume_video 的视频 provider：孤儿扫描把它们的 running 孤儿标记为
-# [resume_unsupported] 失败，而非主动 requeue 重跑——避免对已经提交给供应商的请求二次扣费
-# （Grok 同步型无 job_id；Vidu 的 generate 内联 poll，没有独立 resume）。
-# 新增不支持 resume 的 backend 时同步在这里登记。
 NON_RESUMABLE_VIDEO_PROVIDERS = frozenset({PROVIDER_GROK, PROVIDER_VIDU})
 
 
@@ -43,6 +45,33 @@ def _cleanup_orphan_render_staging(project_name: str) -> None:
     """在工作线程里定位项目目录并清理中断渲染留下的临时文件。"""
 
     cleanup_interrupted_render_staging(get_project_manager().get_project_path(project_name))
+
+
+def _committed_video_result(task: dict[str, Any]) -> dict[str, Any] | None:
+    if task.get("task_type") not in ("video", "reference_video") or task.get("resource_id") is None:
+        return None
+    if is_deleted_project_name(task["project_name"]):
+        return None
+    try:
+        path = get_project_manager().get_project_path(task["project_name"])
+    except FileNotFoundError:
+        return None
+    resource_type = "reference_videos" if task["task_type"] == "reference_video" else "videos"
+    resource_id = str(task["resource_id"])
+    history = VersionManager(path).get_versions(resource_type, resource_id)
+    for record in reversed(history["versions"]):
+        if record.get("task_id", record.get("execution_task_id")) == task["task_id"]:
+            return build_video_task_result(
+                resource_type=resource_type,
+                resource_id=resource_id,
+                version=record["version"],
+                file_path=None if record["is_current"] else record["file"],
+                created_at=record["created_at"],
+                video_uri=record.get("video_uri"),
+                selected_current=bool(record["is_current"]),
+                warnings=record.get("warnings") or (),
+            )
+    return None
 
 
 class InterruptedCallSettler(Protocol):
@@ -63,10 +92,12 @@ class RestartRecovery:
         self,
         *,
         queue: GenerationQueue,
+        ownership: TaskOwnership,
+        writes: TaskWrites,
+        request_rescan: Callable[[], None],
         capacity: CapacityTable,
         slots: SlotTable,
         stop_event: asyncio.Event,
-        reload_limits: Callable[[], Awaitable[None]],
         provider_projection: ProviderProjection,
         resume: VideoResumeRunner,
         settle_interrupted_calls: InterruptedCallSettler,
@@ -75,30 +106,47 @@ class RestartRecovery:
         self._capacity = capacity
         self._slots = slots
         self._stop_event = stop_event
-        self._reload_limits = reload_limits
         self._provider_projection = provider_projection
         self._resume = resume
         self._settle_interrupted_calls = settle_interrupted_calls
-        # Orphan dispatcher 句柄持久化：shutdown 时 await 它跑完；lease 切换重夺时
-        # 第二次进 handle_orphans，旧句柄未 done 不能直接覆盖。
-        self.orphan_dispatcher_task: asyncio.Task | None = None
-        # 「重试下载」的派发是即发即忘的：不持强引用的话，事件循环之外无人引用该 task，
-        # 它可能在挂起点被 GC 静默回收。完成即从集合摘除。
-        self._retry_dispatch_tasks: set[asyncio.Task] = set()
+        self._ownership = ownership
+        self._writes = writes
+        self._request_rescan = request_rescan
+        self._dispatchers: set[asyncio.Task] = set()
+
+    def _track(self, dispatcher: asyncio.Task) -> None:
+        self._dispatchers.add(dispatcher)
+        dispatcher.add_done_callback(self._dispatchers.discard)
 
     async def wait_dispatchers(self) -> None:
-        """shutdown：等 dispatcher 派完最后一批 sub-task（否则 sub-task 可能在 dispatcher 退出后
-        才创建）。dispatcher 异常不能断 shutdown 链。"""
-        if self.orphan_dispatcher_task is not None and not self.orphan_dispatcher_task.done():
-            try:
-                await self.orphan_dispatcher_task
-            except Exception:
-                logger.exception("orphan dispatcher 在 shutdown 等待时异常")
+        while self._dispatchers:
+            await asyncio.gather(*self._dispatchers, return_exceptions=True)
 
-        # 「重试下载」的 dispatcher 同理：任务在派发之前就已经被翻成 running，dispatcher 还没
-        # 登记 sub-task 就退出的话，这一笔要等到下次启动的孤儿扫描才被接手。
-        if retry_dispatchers := [t for t in self._retry_dispatch_tasks if not t.done()]:
-            await asyncio.gather(*retry_dispatchers, return_exceptions=True)
+    async def _still_running(self, task_id: str) -> bool:
+        try:
+            row = await self._queue.get_task(task_id)
+        except Exception:
+            logger.warning("续跑前读取任务失败 task_id=%s", task_id, exc_info=True)
+            self._request_rescan()
+            return False
+        return row is not None and row["status"] == "running"
+
+    async def _restore_committed(self, task: dict[str, Any]) -> bool:
+        if task.get("task_type") not in ("video", "reference_video"):
+            return False
+        result = await run_sync_transaction(_committed_video_result, task)
+        if result is None:
+            return False
+        written = await run_noninterruptible_async(
+            self._writes.succeeded(task["task_id"], result, expected_project_name=task["project_name"])
+        )
+        if written is None:
+            await fail_task_of_deleted_project(self._writes, task)
+        elif written:
+            await cleanup_video_staging(task)
+        else:
+            self._request_rescan()
+        return True
 
     async def settle_interrupted_calls(self, *, taskless_started_before: datetime | None) -> None:
         """孤儿任务处理之后收口没有存活任务的 pending 调用行（与孤儿扫描共用一次性开关）。
@@ -144,152 +192,114 @@ class RestartRecovery:
             return
         logger.info("等待 lease 获取后开始扫孤儿（待处理 %d 个）", len(orphans))
 
-        # self-active 防 self-preemption：lease flap > 3×TTL 后一次性扫描开关
-        # 重置，再扫 DB running 会包含本进程仍 inflight 的 task。若不排除：
-        # - image 任务 → 错误标 [restart_lost]（任务还在跑就被标失败）
-        # - video 任务 → 启动重复 resume 流，同一 provider job 被并发 poll/finalize，
-        #   崩溃窗口可能导致 provider 端双重扣费（违反 ADR 0007 红线）
-        # active_task_ids 含 pending+inflight 全部占用，DB 扫到的同 id task 视为本进程的活。
-        self_active_task_ids = self._slots.active_task_ids()
-
         resumable_by_provider: dict[str, list[dict[str, Any]]] = {}
-
         for task in orphans:
             task_id = task["task_id"]
-            if task_id in self_active_task_ids:
-                logger.info("孤儿扫到本进程仍 active 的 task %s，跳过避免 self-preemption", task_id)
+            lease = self._ownership.try_acquire(task_id)
+            if lease is None:
                 continue
-            task_type = task.get("task_type")
-            if task.get("media_type"):
-                media_type = task["media_type"]
-            elif task_type in ("video", "reference_video"):
-                media_type = "video"
-            elif task_type == "tts":
-                media_type = "audio"
-            else:
-                media_type = "image"
-
-            # image 任务不持久化 job_id 也无 resume 入口——已提交给供应商的请求无法回收，
-            # 主动 requeue 会双重扣费。直接丢弃，等用户决定是否手动重试。
-            if media_type == "image":
-                logger.warning("孤儿 image running → [restart_lost]: %s", task_id)
-                await self._queue.mark_task_failed(
-                    task_id,
-                    encode_failure("restart_lost_image"),
-                )
-                continue
-
-            # audio（TTS）同步、不持久化 job_id、无 resume 入口——与 image 同样降级为
-            # [restart_lost]，不重新提交以免重复计费。
-            if media_type == "audio":
-                logger.warning("孤儿 audio running → [restart_lost]: %s", task_id)
-                await self._queue.mark_task_failed(
-                    task_id,
-                    encode_failure("restart_lost_audio"),
-                )
-                continue
-
-            # text 同步调用可能在线程中继续运行，但进程重启后没有可接续的 job identity；
-            # 与 image/audio 一样不自动重交，避免重复计费。
-            if media_type == "text":
-                logger.warning("孤儿 text running → [restart_lost]: %s", task_id)
-                await self._queue.mark_task_failed(task_id, encode_failure("restart_lost_text"))
-                continue
-
-            # 本地渲染不续跑；重启时清理临时文件，lease 重夺时保留本进程仍在执行的渲染。
-            # 不自动重排，由用户决定是否重新渲染。
-            if media_type == RENDER_MEDIA_TYPE:
-                logger.warning("孤儿 render running → [restart_lost]: %s", task_id)
-                if not self._slots.occupied_providers(RENDER_MEDIA_TYPE):
-                    try:
-                        await run_sync_transaction(_cleanup_orphan_render_staging, task["project_name"])
-                    except Exception:
-                        logger.warning("清理孤儿 render 临时文件失败: %s", task_id, exc_info=True)
-                await self._queue.mark_task_failed(task_id, encode_failure("restart_lost_render"))
-                continue
-
-            checkpoint = None
-            if task_type in ("video", "reference_video"):
-                resume_state, checkpoint = classify_video_resume_state(task)
-                if resume_state is not VideoResumeState.READY:
-                    if resume_state is VideoResumeState.NO_CHECKPOINT_NO_JOB:
-                        failure = encode_failure("restart_lost_no_job_id")
-                    elif resume_state is VideoResumeState.CHECKPOINT_WITHOUT_JOB:
-                        failure = encode_failure("restart_lost_checkpoint_no_job_id")
-                    else:
-                        failure = encode_failure(
-                            "execution_identity_unrecoverable",
-                            detail="missing, malformed, or mismatched video submission checkpoint",
-                        )
-                    await self._queue.mark_task_failed(task_id, failure)
-                    await cleanup_video_staging(task)
-                    continue
-
-            # video 路径：判断 provider 是否支持 resume。两种生成模式均只用不可变 checkpoint；
-            # 否则项目配置在重启前后切换时，provider 投影会按当前项目重新解析，可能把原本
-            # Grok/Vidu 孤儿误判成可 resume，或把可 resume 任务路由到错池。
-            provider_id = (
-                checkpoint.provider_id
-                if checkpoint is not None
-                else task.get("provider_id") or await self._provider_projection(task)
-            )
-            if provider_id in NON_RESUMABLE_VIDEO_PROVIDERS:
-                # Grok/Vidu 当前不实现 resume_video——原 job 已发给供应商无接续手段，
-                # 重跑会重复扣费。丢弃，由用户手动决定是否重试。
-                logger.warning(
-                    "孤儿 video running (provider=%s 不支持 resume) → [resume_unsupported]: %s",
-                    provider_id,
-                    task_id,
-                )
-                await self._queue.mark_task_failed(
-                    task_id,
-                    encode_failure("resume_unsupported_provider", provider_id=provider_id),
-                )
-                await cleanup_video_staging(task)
-                continue
-
-            job_id = task.get("provider_job_id")
-            if not job_id:
-                logger.warning("孤儿 running 无 job_id → [restart_lost]: %s", task_id)
-                await self._queue.mark_task_failed(task_id, encode_failure("restart_lost_no_job_id"))
-                await cleanup_video_staging(task)
-                continue
-
-            # 收集到 provider 桶，交给后台 dispatcher 受 pool 容量约束分批处理。
-            # 顺便把 resolve 出的 provider_id 写回 task dict，dispatcher 路由用。
-            task["provider_id"] = provider_id
-            resumable_by_provider.setdefault(provider_id, []).append(task)
+            try:
+                if await self._still_running(task_id) and not await self._restore_committed(task):
+                    provider = await self._classify_orphan(task)
+                    if provider is not None:
+                        task["provider_id"] = provider
+                        resumable_by_provider.setdefault(provider, []).append(task)
+            finally:
+                lease.release()
 
         if resumable_by_provider:
-            total = sum(len(v) for v in resumable_by_provider.values())
-            poll_timeout_seconds = await read_video_poll_timeout_seconds()
+            timeout = await read_video_poll_timeout_seconds()
             for tasks in resumable_by_provider.values():
                 for task in tasks:
-                    task["video_poll_timeout_seconds"] = poll_timeout_seconds
-            logger.info(
-                "孤儿扫描 fast path 完成：%d 个可 resume video 任务交后台分批 dispatch",
-                total,
-            )
-            # lease 重夺时旧 dispatcher 可能还在跑（典型场景：resume_video 内 poll provider
-            # 需要几分钟到 10+ 分钟）。本轮**不 await 不 cancel** 直接覆盖句柄：
-            # - 不 await：避免阻塞主循环 → liveness 问题（无法续 lease 心跳/无法响应 cancel API）
-            # - 不 cancel：cancel 会让旧 dispatcher 的 _run_one 抛 CancelledError，进入
-            #   进程级打断的兜底路径，把仍在接续的 in-flight resume 错误标为 cancelled，
-            #   且让 provider 端已扣费 job 失去归属
-            # - 直接覆盖：旧 dispatcher_task 的 sub-task 仍由占用台账（SlotTable）持有引用
-            #   + asyncio.gather 内部 callback 链持有，旧 task 不会被 GC detached
-            # - shutdown 仍能感知：worker 关停经 _slots.all_active_tasks() 等到旧 sub-task
-            if self.orphan_dispatcher_task is not None and not self.orphan_dispatcher_task.done():
-                logger.warning(
-                    "旧 orphan dispatcher 仍在运行，本轮直接覆盖句柄不等待——"
-                    "旧 sub-task 由占用台账跟踪，shutdown 时经 _slots.all_active_tasks 兜底"
-                )
-            self.orphan_dispatcher_task = asyncio.create_task(
-                self.dispatch_resumable(resumable_by_provider),
-                name="orphan-dispatcher",
-            )
+                    task["video_poll_timeout_seconds"] = timeout
+            self._track(asyncio.create_task(self.dispatch_resumable(resumable_by_provider), name="orphan-dispatcher"))
+
+    async def _classify_orphan(self, task: dict[str, Any]) -> str | None:
+        task_id = task["task_id"]
+        task_type = task.get("task_type")
+        if task.get("media_type"):
+            media_type = task["media_type"]
+        elif task_type in ("video", "reference_video"):
+            media_type = "video"
+        elif task_type == "tts":
+            media_type = "audio"
         else:
-            logger.info("孤儿扫描完成，无可 resume 任务")
+            media_type = "image"
+
+        if media_type == "image":
+            logger.warning("孤儿 image running → [restart_lost]: %s", task_id)
+            await self._writes.failed(
+                task_id,
+                encode_failure("restart_lost_image"),
+            )
+            return None
+
+        if media_type == "audio":
+            logger.warning("孤儿 audio running → [restart_lost]: %s", task_id)
+            await self._writes.failed(
+                task_id,
+                encode_failure("restart_lost_audio"),
+            )
+            return None
+
+        if media_type == "text":
+            logger.warning("孤儿 text running → [restart_lost]: %s", task_id)
+            await self._writes.failed(task_id, encode_failure("restart_lost_text"))
+            return None
+
+        if media_type == RENDER_MEDIA_TYPE:
+            logger.warning("孤儿 render running → [restart_lost]: %s", task_id)
+            if not self._slots.occupied_providers(RENDER_MEDIA_TYPE):
+                try:
+                    await run_sync_transaction(_cleanup_orphan_render_staging, task["project_name"])
+                except Exception:
+                    logger.warning("清理孤儿 render 临时文件失败: %s", task_id, exc_info=True)
+            await self._writes.failed(task_id, encode_failure("restart_lost_render"))
+            return None
+
+        checkpoint = None
+        if task_type in ("video", "reference_video"):
+            resume_state, checkpoint = classify_video_resume_state(task)
+            if resume_state is not VideoResumeState.READY:
+                if resume_state is VideoResumeState.NO_CHECKPOINT_NO_JOB:
+                    failure = encode_failure("restart_lost_no_job_id")
+                elif resume_state is VideoResumeState.CHECKPOINT_WITHOUT_JOB:
+                    failure = encode_failure("restart_lost_checkpoint_no_job_id")
+                else:
+                    failure = encode_failure(
+                        "execution_identity_unrecoverable",
+                        detail="missing, malformed, or mismatched video submission checkpoint",
+                    )
+                await self._writes.failed(task_id, failure)
+                await cleanup_video_staging(task)
+                return None
+
+        provider_id = (
+            checkpoint.provider_id
+            if checkpoint is not None
+            else task.get("provider_id") or await self._provider_projection(task)
+        )
+        if provider_id in NON_RESUMABLE_VIDEO_PROVIDERS:
+            logger.warning(
+                "孤儿 video running (provider=%s 不支持 resume) → [resume_unsupported]: %s",
+                provider_id,
+                task_id,
+            )
+            await self._writes.failed(
+                task_id,
+                encode_failure("resume_unsupported_provider", provider_id=provider_id),
+            )
+            await cleanup_video_staging(task)
+            return None
+
+        job_id = task.get("provider_job_id")
+        if not job_id:
+            logger.warning("孤儿 running 无 job_id → [restart_lost]: %s", task_id)
+            await self._writes.failed(task_id, encode_failure("restart_lost_no_job_id"))
+            await cleanup_video_staging(task)
+            return None
+
+        return provider_id
 
     async def dispatch_resumable(
         self,
@@ -316,28 +326,34 @@ class RestartRecovery:
         await asyncio.gather(*sub_tasks, return_exceptions=True)
         logger.info("孤儿后台 dispatcher 完成")
 
-    async def retry_artifact_download(self, task: dict[str, Any], *, poll_timeout_seconds: int) -> None:
-        """按原 provider job 派发一次下载恢复，不重新提交供应商任务。"""
-        provider_id = task.get("provider_id")
-        if not isinstance(provider_id, str) or not provider_id:
-            raise ValueError("retry-download task has no provider_id")
+    def retry_artifact_download(
+        self, task: dict[str, Any], *, poll_timeout_seconds: int, lease: TaskLease | None = None
+    ) -> None:
         task["video_poll_timeout_seconds"] = poll_timeout_seconds
-        dispatch = asyncio.create_task(
-            self.dispatch_resumable({provider_id: [task]}),
-            name=f"retry-download-{task['task_id']}",
+        pre_acquired = {task["task_id"]: lease} if lease is not None else None
+        self._track(
+            asyncio.create_task(
+                self.dispatch_provider_bucket(
+                    task["provider_id"],
+                    [task],
+                    accepted_retry=True,
+                    pre_acquired=pre_acquired,
+                ),
+                name=f"retry-download-{task['task_id']}",
+            )
         )
-        self._retry_dispatch_tasks.add(dispatch)
-        dispatch.add_done_callback(self._retry_dispatch_tasks.discard)
 
     async def dispatch_provider_bucket(
         self,
         provider_id: str,
         tasks: list[dict[str, Any]],
+        *,
+        accepted_retry: bool = False,
+        pre_acquired: dict[str, TaskLease] | None = None,
     ) -> None:
         """同 provider 桶并发跑 resume task，pending/inflight 用 phase 标志精确容量与 cancel 跟踪。
 
-        - ``cap <= 0``：fail-fast mark_failed[resume_unsupported]，不进 ``Semaphore(0)``
-          死锁；reload 一次兜底，避免启动期 capability 抖动误判。
+        - 新提交容量为 0 时，已提交任务在本批次内串行续查。
         - sub-task 由父协程同步预先以 PENDING 登记到占用台账——避免 ``create_task``
           异步调度还未触发时主循环 ``has_room`` 看占用=0 误判可有容量。
         - sem acquire 成功后 ``promote`` 把该占用翻成 INFLIGHT（同一 sub-task，只翻标志）；
@@ -345,66 +361,64 @@ class RestartRecovery:
         - sem 容量在 dispatch 顶部从 CapacityTable 读一次定型：reload 期间改的容量表
           不影响本批 dispatch 的并发上限。这是已知设计选择，非 bug。
         """
-        cap = self._capacity.get(provider_id, "video")
-        if cap <= 0:
-            # 启动期 reload 兜底：DB 加载可能晚于第一次 orphan 扫描。
-            try:
-                await self._reload_limits()
-            except Exception:
-                logger.warning("reload_limits 兜底失败", exc_info=True)
+        remaining = dict(pre_acquired or {})
+        try:
             cap = self._capacity.get(provider_id, "video")
-        if cap <= 0:
-            # 派发前就判死，手上没有异常对象：这一句就是这些调用行的失败原文，与 backend 抛出的
-            # 过期/换端点消息同一登记册（agent-facing 原文，不进 i18n，也没有可分类的机器码）。
-            no_capacity = f"resume unsupported: provider {provider_id} has no video capacity"
-            for t in tasks:
-                await self._queue.mark_task_failed(
-                    t["task_id"],
-                    encode_failure("resume_unsupported_capacity_zero", provider_id=provider_id),
-                )
-                await self._resume.settle_unresumable_call(t, failure=no_capacity)
-                await cleanup_video_staging(t)
-            return
+            sem = asyncio.Semaphore(max(cap, 1))
 
-        sem = asyncio.Semaphore(cap)
-
-        async def _run_one(t: dict[str, Any]) -> None:
-            task_id = t["task_id"]
-            acquired = False
-            try:
-                await sem.acquire()
-                acquired = True
-                if self._stop_event.is_set():
-                    return
-                # 占用对象恒定（SlotTable 引用不被 reload 重建），promote 直接翻 PENDING→INFLIGHT
-                self._slots.promote(provider_id, "video", task_id)
-                logger.info("已派发 resume video orphan: task_id=%s provider=%s", task_id, provider_id)
-                await self._resume.run(t)
-            except asyncio.CancelledError:
-                # 进程级打断落在三处都在这里兜底——SQL 守卫只放行 queued / running，保证幂等：
-                # 1) sem.acquire 等待期 → 续跑还没开始，必须由此落终态
-                # 2) acquired=True 后但续跑内 try 块外 → 内部落终态路径不会触发，必须由此落终态
-                # 3) 续跑内部 → 内部已落终态，此处再调命中终态行返回 0 rows，无副作用
+            async def _run_one(t: dict[str, Any]) -> None:
+                task_id = t["task_id"]
+                acquired = False
                 try:
-                    await asyncio.shield(self._queue.mark_task_interrupted(task_id))
-                    await asyncio.shield(self._resume.settle_unresumable_call(t, cancelled=True))
-                    await asyncio.shield(cleanup_video_staging(t))
+                    await sem.acquire()
+                    acquired = True
+                    if (self._stop_event.is_set() and not accepted_retry) or not await self._still_running(task_id):
+                        return
+                    if await self._restore_committed(t):
+                        return
+                    if self._stop_event.is_set() and not accepted_retry:
+                        return
+                    self._slots.promote(provider_id, "video", task_id)
+                    logger.info("已派发 resume video orphan: task_id=%s provider=%s", task_id, provider_id)
+                    await self._resume.run(t)
+                except asyncio.CancelledError:
+                    try:
+                        await run_noninterruptible_async(self._queue.mark_task_interrupted(task_id))
+                        await run_noninterruptible_async(self._resume.settle_unresumable_call(t, cancelled=True))
+                        await run_noninterruptible_async(cleanup_video_staging(t))
+                    except Exception:
+                        logger.exception("resume dispatch 打断后落终态失败 task_id=%s", task_id)
+                    raise
                 except Exception:
-                    logger.exception("resume dispatch 打断后落终态失败 task_id=%s", task_id)
-                raise
-            finally:
-                if acquired:
-                    sem.release()
-                self._slots.release(provider_id, "video", task_id)
+                    logger.exception("视频任务收尾失败 task_id=%s", task_id)
+                    self._request_rescan()
+                finally:
+                    if acquired:
+                        sem.release()
 
-        sub: list[asyncio.Task] = []
-        for t in tasks:
-            if self._stop_event.is_set():
-                break
-            # 父协程同步：先 create_task、再立即以 PENDING 登记——避免「create_task
-            # 是异步调度，has_room 在调度未发生前看占用=0 误判可有容量」的瞬时 race。
-            sub_task = asyncio.create_task(_run_one(t), name=f"resume-video-{t['task_id']}")
-            self._slots.register(provider_id, "video", t["task_id"], sub_task, pending=True)
-            sub.append(sub_task)
-        if sub:
-            await asyncio.gather(*sub, return_exceptions=True)
+            def release(lease: TaskLease, _done: asyncio.Task) -> None:
+                self._slots.release(provider_id, "video", lease.task_id)
+                lease.release()
+
+            sub: list[asyncio.Task] = []
+            for t in tasks:
+                if self._stop_event.is_set() and not accepted_retry:
+                    break
+                lease = remaining.pop(t["task_id"], None)
+                if lease is None:
+                    lease = (
+                        await self._ownership.acquire(t["task_id"])
+                        if accepted_retry
+                        else self._ownership.try_acquire(t["task_id"])
+                    )
+                if lease is None:
+                    continue
+                sub_task = asyncio.create_task(_run_one(t), name=f"resume-video-{t['task_id']}")
+                self._slots.register(provider_id, "video", t["task_id"], sub_task, pending=True)
+                sub_task.add_done_callback(partial(release, lease))
+                sub.append(sub_task)
+            if sub:
+                await asyncio.gather(*sub, return_exceptions=True)
+        finally:
+            for lease in remaining.values():
+                lease.release()

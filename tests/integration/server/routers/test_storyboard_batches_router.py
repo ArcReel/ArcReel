@@ -23,6 +23,7 @@ from lib.project.project_manager import ProjectManager
 from server.error_handlers import register_error_handlers
 from server.routers import storyboard_batches
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
+from tests.fakes import bind_session_factory
 
 PROJECT = "demo"
 BASE = f"/api/v1/projects/{PROJECT}/episodes"
@@ -58,7 +59,6 @@ async def board_client(
                     "model_id": "text-image",
                     "display_name": "Text image",
                     "endpoint": "openai-images-generations",
-                    # 按条目计价：万相 2.7 图片每张 0.2 CNY，只按出图张数计费
                     "entry_binding": "alibaba/wan2.7-image",
                 },
                 {
@@ -84,7 +84,7 @@ async def board_client(
 
     monkeypatch.setattr(storyboard_batches, "get_project_manager", lambda: board_projects)
     monkeypatch.setattr(storyboard_batches, "get_generation_queue", lambda: board_queue)
-    monkeypatch.setattr(storyboard_batches, "async_session_factory", session_factory)
+    bind_session_factory(monkeypatch, session_factory)
     app = FastAPI()
     register_error_handlers(app)
     override_auth(app)
@@ -144,7 +144,6 @@ async def test_storyboard_preview_lists_targets_skips_and_cost_without_queueing(
     body = response.json()
     assert body["targets"] == [{"unit_id": "E1S01"}, {"unit_id": "E1S02"}]
     assert body["skipped"] == [{"unit_id": "E1S03", "reason": "missing_prompt"}]
-    # 首张没有参考图走文生图（0.04），第二张接在上一张分镜图之后走图生图（0.09）。
     assert body["estimated_cost"] == {"CNY": pytest.approx(0.2 + 0.2 * 2)}
     assert body["unpriced_count"] == 0
     tasks = await board_queue.get_active_tasks_for_resources(
@@ -190,7 +189,6 @@ async def test_video_batch_without_a_video_model_is_refused_whole_with_reasons(
     assert body["targets"] == [{"unit_id": "E1S01"}]
     assert body["skipped"] == [{"unit_id": "E1S02", "reason": "missing_storyboard"}]
     assert body["admission"]["decision"] == "blocked"
-    # 没有可用的视频模型，这一个目标报不出价：不给合计，列为一项未定价
     assert body["estimated_cost"] is None
     assert body["unpriced_count"] == 1
     (unit,) = body["admission"]["units"]

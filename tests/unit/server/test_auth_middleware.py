@@ -32,10 +32,13 @@ def auth_env():
 
 
 @pytest.fixture
-def middleware_client():
+def middleware_client(app_lifespan_stubs, bound_db_factory, monkeypatch):
     """创建使用真实 app 的测试客户端。"""
     from server.app import app
+    from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
 
+    del app_lifespan_stubs, bound_db_factory
+    stub_lifespan_dependencies(monkeypatch)
     with TestClient(app, raise_server_exceptions=False) as c:
         yield c
 

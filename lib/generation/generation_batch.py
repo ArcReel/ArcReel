@@ -45,7 +45,6 @@ class GenerationBatchRequestedItem(BaseModel):
     prior_artifact_path: str | None = None
     prior_artifact_status: ArtifactStatus | None = None
     admission: dict[str, Any] = Field(default_factory=dict)
-    #: 同批内的前置成员：它的任务成功后本成员才执行，失败则本成员不提交给供应商。
     depends_on: str | None = None
 
 
@@ -71,6 +70,7 @@ class GenerationBatchRequestSnapshot(BaseModel):
     selection: GenerationSelectionMode
     requested: list[GenerationBatchRequestedItem] = Field(default_factory=list)
     skipped: list[GenerationSkippedItem] = Field(default_factory=list)
+    enqueue_problems: dict[str, GenerationProblem] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _ids_are_unique(self) -> GenerationBatchRequestSnapshot:
@@ -96,6 +96,9 @@ class GenerationBatchMember(BaseModel):
     task_id: str | None = None
     task_type: str | None = None
     status: GenerationBatchMemberStatus
+    outcome: Literal["complete", "partial"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    written_ids: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    failed_units: list[dict[str, str]] | None = Field(default=None, exclude_if=lambda value: value is None)
     deduped: bool = False
     problem: GenerationProblem | None = None
     admission: dict[str, Any] = Field(default_factory=dict)
@@ -132,7 +135,6 @@ class GenerationBatchCancelResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     cancelled: list[str] = Field(default_factory=list)
-    #: 已开始执行、不可取消的成员：照常跑完，结果照常成为产物。
     skipped_running: list[str] = Field(default_factory=list)
     skipped_terminal: list[str] = Field(default_factory=list)
 
@@ -228,6 +230,18 @@ def _failure_artifact_report(
     return artifact_key, artifact_path, artifact_status
 
 
+def _not_queued_problem(
+    requested: GenerationBatchRequestedItem,
+    snapshot: GenerationBatchRequestSnapshot,
+    tasks: Mapping[str, dict[str, Any]],
+) -> GenerationProblem:
+    return snapshot.enqueue_problems.get(requested.unit_id) or dependency_failure_problem(
+        enqueue_problem(None),
+        requested.depends_on,
+        dependency_not_queued=requested.depends_on not in tasks,
+    )
+
+
 def _terminal_result(
     operation: str,
     snapshot: GenerationBatchRequestSnapshot,
@@ -256,11 +270,7 @@ def _terminal_result(
                     artifact_status=artifact_status,
                     state=GenerationItemState.FAILED,
                     task_state=GenerationTaskState.NOT_QUEUED,
-                    problem=dependency_failure_problem(
-                        enqueue_problem(None),
-                        requested.depends_on,
-                        dependency_not_queued=requested.depends_on not in tasks,
-                    ),
+                    problem=_not_queued_problem(requested, snapshot, tasks),
                 )
             )
             continue
@@ -361,7 +371,6 @@ def _poll_after_seconds(tasks: list[dict[str, Any]], queue_depth: dict[str, int]
     bases = {"video": 10, "reference_video": 10, "grid": 8, "tts": 4}
     base = max((bases.get(str(task["task_type"]), 3) for task in active), default=3)
     depth = max((queue_depth.get(str(task["task_type"]), 0) for task in active), default=0)
-    # ponytail: coarse queue heuristic; replace with measured completion percentiles if polling load becomes material.
     return min(30, base + depth // 5)
 
 
@@ -397,15 +406,12 @@ def build_generation_batch_read_model(
                 GenerationBatchMember(
                     unit_id=unit_id,
                     status="failed",
-                    problem=dependency_failure_problem(
-                        enqueue_problem(None),
-                        requested.depends_on,
-                        dependency_not_queued=requested.depends_on not in tasks,
-                    ),
+                    problem=_not_queued_problem(requested, snapshot, tasks),
                     admission=requested.admission,
                 )
             )
             continue
+        authoring = (task.get("result") or {}) if task["task_type"] == "text_episode_script" else {}
         members.append(
             GenerationBatchMember(
                 unit_id=unit_id,
@@ -413,6 +419,9 @@ def build_generation_batch_read_model(
                 task_type=task["task_type"],
                 status=task["status"],
                 deduped=bool(task["deduped"]),
+                outcome=authoring.get("outcome"),
+                written_ids=authoring.get("written_ids"),
+                failed_units=authoring.get("failed_units"),
                 admission=requested.admission,
             )
         )

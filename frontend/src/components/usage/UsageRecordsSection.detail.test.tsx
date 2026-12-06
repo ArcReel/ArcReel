@@ -20,7 +20,6 @@ describe("UsageRecordsSection detail", () => {
     useTasksStore.setState(useTasksStore.getInitialState(), true);
     vi.restoreAllMocks();
     vi.spyOn(API, "getUsageSummary").mockResolvedValue(makeUsageSummary());
-    // 进行中区的取数不带时间范围，只有记录表的那一次返回行。
     vi.spyOn(API, "getUsageRecords").mockImplementation(async (query) =>
       query?.since === undefined
         ? { items: [], next_cursor: null, total: 0 }
@@ -48,7 +47,6 @@ describe("UsageRecordsSection detail", () => {
 
     renderUsageRecordsSection("section=usage&record=42");
 
-    // 标题以位置角标开头，后接集名与正文摘录，不露条目 ID。
     const dialog = await screen.findByRole("dialog", { name: /第 1 集 · 推门而入/ });
     expect(within(dialog).getByRole("img", { name: "分镜 3" })).toBeInTheDocument();
     expect(dialog).not.toHaveAccessibleName(/S10/);
@@ -139,7 +137,6 @@ describe("UsageRecordsSection detail", () => {
 
     const valueOf = (label: string) =>
       (dialog.getByText(label, { selector: "span, button" }).closest("div") as HTMLElement).textContent?.replace(label, "");
-    // 记录里的总输入 1000 含缓存命中 600 与缓存写入 150，「输入」只剩没缓存的 250。
     expect(valueOf("输入")).toBe("250");
     expect(valueOf("缓存命中")).toBe("600");
     expect(valueOf("缓存写入")).toBe("150");
@@ -284,7 +281,6 @@ describe("UsageRecordsSection detail", () => {
     renderUsageRecordsSection("section=usage&record=42");
     await screen.findByRole("dialog");
 
-    // 输入与产出两组都无数据：显示「无记录」而不是消失或报错。
     expect(screen.getAllByText("无记录")).toHaveLength(2);
   });
 
@@ -297,7 +293,12 @@ describe("UsageRecordsSection detail", () => {
     {
       code: "image_reference_images_exceeded",
       params: { model: "m", limit: 1, count: 2 },
-      message: "模型 m 最多支持 1 张参考图，本次请求带了 2 张，未提交生成；请重新生成",
+      message: "模型 m 最多接受 1 张参考图，本次共 2 张。超出的参考图：#2。请减少出场资产或 @ 引用、拆分镜头，或换用上限更高的模型。",
+    },
+    {
+      code: "image_reference_images_exceeded",
+      params: { model: "m", limit: 1, count: 2, names: "E1S01", previous_storyboard: "E1S01" },
+      message: "模型 m 最多接受 1 张参考图，本次共 2 张。超出的参考图：E1S01。请减少出场资产或 @ 引用、拆分镜头，或换用上限更高的模型。 将当前分镜设为章节切分点，即可不再参考上一分镜图 E1S01。",
     },
     {
       code: "video_duration_not_supported",
@@ -475,5 +476,71 @@ describe("UsageRecordsSection detail", () => {
       expect(location.history.at(-1)).toBe("/app/settings?section=usage&record=42"),
     );
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("shows the honest wait-timeout copy for text_wait_timeout even when error_params is null", async () => {
+    vi.spyOn(API, "getUsageRecord").mockResolvedValue(
+      makeUsageRecordDetail({
+        id: 42,
+        media_type: "text",
+        purpose: "script_generation",
+        segment_id: null,
+        status: "failed",
+        error_code: "text_wait_timeout",
+        error_params: null,
+        error_message: null,
+      }),
+    );
+
+    renderUsageRecordsSection("section=usage&record=42");
+    const dialog = within(await screen.findByRole("dialog"));
+
+    expect(
+      dialog.getByText("本地已停止等待，但供应商仍可能继续完成请求并计费。确认结果后再重试"),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the fullscreen original image viewer when clicking a reference thumbnail", async () => {
+    const user = userEvent.setup();
+    const detailPayload = makeUsageRecordDetail({
+      id: 42,
+      project_name: "demo",
+      media_type: "image",
+      inputs: {
+        reference_images: [{ path: "characters/hero.png", label: "主角" }],
+        reference_audio: [],
+        start_image: null,
+        end_image: null,
+        voice: null,
+        parameters: {},
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith("/api/v1/usage/records/42")) {
+          return new Response(JSON.stringify(detailPayload), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }),
+    );
+
+    try {
+      renderUsageRecordsSection("section=usage&record=42");
+      const detailDialog = await screen.findByRole("dialog");
+
+      await user.click(await within(detailDialog).findByRole("button", { name: "查看「主角」的大图" }));
+      const viewer = await screen.findByRole("dialog", { name: "主角" });
+      expect(within(viewer).getByRole("img", { name: "主角" })).toHaveAttribute(
+        "src",
+        "/api/v1/files/demo/characters/hero.png",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

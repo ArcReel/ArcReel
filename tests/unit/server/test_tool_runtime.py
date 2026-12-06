@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import ClassVar
 
 import pytest
-from pydantic import ValidationError
 
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.generation.generation_queue import ActiveTaskRequestConflict
@@ -19,13 +18,14 @@ from lib.project.project_migration_failure import ProjectMigrationError
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.workflow.workflow_plan import WorkflowPlanRequest, build_workflow_plan
 from lib.workflow.workflow_state import WorkflowStatus
-from server import draft_workflow, tool_runtime
 from server import text_generation as shared_text_generation
+from server import tool_runtime
 from server.tool_runtime import (
     CallerContext,
-    DraftLocator,
     EpisodeScriptRequest,
     GenerationBatchToolRequest,
+    ListProjectFilesRequest,
+    ModelCapabilitiesRequest,
     NoArguments,
     PatchEpisodeMetaRequest,
     PatchEpisodeScriptRequest,
@@ -33,22 +33,18 @@ from server.tool_runtime import (
     ProjectScope,
     ScriptPlanContentRequest,
     Services,
-    SourceTextRequest,
     ToolRequest,
     get_episode_script,
     get_generation_batch,
+    get_model_capabilities,
     get_project_content,
     get_script_plan_content,
-    get_source_text,
-    get_video_capabilities,
     get_workflow_plan,
     list_project_files,
-    list_source_files,
     patch_episode_meta,
     patch_episode_script,
     read_project_file,
 )
-from tests.factories import make_video_request_facts
 
 
 class _Projects:
@@ -56,6 +52,10 @@ class _Projects:
         self.project = project
         self.load_script_threads: list[int] = []
         self.project_loads = 0
+
+    def get_project_path(self, name: str) -> Path:
+        assert name == "demo"
+        return Path("/projects/demo")
 
     def load_project(self, name: str) -> dict:
         assert name == "demo"
@@ -88,10 +88,7 @@ class _Planner:
 
 
 class _Capabilities:
-    async def video_capabilities_for_project(self, project: dict, *, generation_type=None) -> dict:
-        assert project["generation_mode"] == "storyboard"
-        assert generation_type is None
-        return {"provider_id": "fake", "model": "video-1", "supported_durations": [4, 6]}
+    pass
 
 
 def _imported_modules(path: Path) -> set[str]:
@@ -152,23 +149,12 @@ async def test_workflow_plan_returns_typed_domain_outcome() -> None:
     assert outcome.value.status.target.episode == 1
 
 
-async def test_video_capabilities_returns_typed_domain_outcome(set_video_request_facts) -> None:
-    set_video_request_facts(
-        make_video_request_facts(
-            provider_id="fake", model_id="video-1", supported_durations=(4, 6), allowed_durations=(4, 6)
-        )
-    )
-    project = {"generation_mode": "storyboard", "content_mode": "drama"}
-    projects = _Projects(project)
-    outcome = await get_video_capabilities(
-        ToolRequest(None),
-        ProjectScope("demo", Path("/projects")),
-        CallerContext(user_id="u1", source="embedded"),
-        Services(projects=projects, workflow_planner=_Planner(_status()), capabilities=_Capabilities()),
-    )
+async def test_video_capabilities_returns_typed_domain_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock
 
-    assert outcome.problem is None
-    assert outcome.value == {
+    from server import tool_runtime
+
+    expected = {
         "provider_id": "fake",
         "model": "video-1",
         "supported_durations": [4, 6],
@@ -185,22 +171,40 @@ async def test_video_capabilities_returns_typed_domain_outcome(set_video_request
             "excluded": {},
         },
     }
+    monkeypatch.setattr(tool_runtime, "resolve_agent_video_capabilities", AsyncMock(return_value=dict(expected)))
+    project = {"generation_mode": "storyboard", "content_mode": "drama"}
+    projects = _Projects(project)
+    outcome = await get_model_capabilities(
+        ToolRequest(ModelCapabilitiesRequest(media_type="video")),
+        ProjectScope("demo", Path("/projects")),
+        CallerContext(user_id="u1", source="embedded"),
+        Services(projects=projects, workflow_planner=_Planner(_status()), capabilities=_Capabilities()),
+    )
+
+    assert outcome.problem is None
+    assert outcome.value == {"media_type": "video", "video": expected}
     assert projects.project_loads == 1
 
 
-async def test_video_capabilities_model_not_in_catalog_guides_reselect() -> None:
-    class _RetiredCapabilities:
-        async def video_capabilities_for_project(self, project: dict, *, generation_type=None) -> dict:
-            raise ModelNotInCatalogError(provider_id="ark", model_id="old-video", media_type="video")
+async def test_video_capabilities_model_not_in_catalog_guides_reselect(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock
 
-    outcome = await get_video_capabilities(
-        ToolRequest(None),
+    from server import tool_runtime
+
+    monkeypatch.setattr(
+        tool_runtime,
+        "resolve_agent_video_capabilities",
+        AsyncMock(side_effect=ModelNotInCatalogError(provider_id="ark", model_id="old-video", media_type="video")),
+    )
+
+    outcome = await get_model_capabilities(
+        ToolRequest(ModelCapabilitiesRequest(media_type="video")),
         ProjectScope("demo", Path("/projects")),
         CallerContext(user_id="u1", source="embedded"),
         Services(
             projects=_Projects({"generation_mode": "storyboard"}),
             workflow_planner=_Planner(_status()),
-            capabilities=_RetiredCapabilities(),
+            capabilities=_Capabilities(),
         ),
     )
 
@@ -431,7 +435,7 @@ async def test_sync_transaction_finishes_worker_before_propagating_cancellation(
     assert finished.is_set()
 
 
-@pytest.mark.parametrize("module", [shared_text_generation, draft_workflow], ids=lambda module: module.__name__)
+@pytest.mark.parametrize("module", [shared_text_generation], ids=lambda module: module.__name__)
 def test_shared_text_and_draft_handlers_stay_host_independent(module) -> None:
     path = Path(module.__file__)
     shared_imports = _imported_modules(path)
@@ -484,6 +488,7 @@ async def test_patch_episode_meta_returns_typed_domain_outcome(tmp_path: Path, m
     assert all(thread != caller_thread for thread in mutation_threads)
 
 
+@pytest.mark.usefixtures("video_request_facts")
 async def test_content_readers_return_body_and_revision_from_the_same_snapshot(tmp_path: Path, monkeypatch) -> None:
     project_dir = tmp_path / "projects" / "demo"
     (project_dir / "scripts").mkdir(parents=True)
@@ -537,10 +542,11 @@ async def test_content_readers_return_body_and_revision_from_the_same_snapshot(t
     assert script_plan.problem is None
     assert script_plan.value is not None
     assert script_plan.value.content["title"] == "第一集"
-    assert len(reader_threads) == 3
+    assert len(reader_threads) == 4
     assert all(thread != caller_thread for thread in reader_threads)
 
 
+@pytest.mark.usefixtures("video_request_facts")
 async def test_file_readers_share_a_business_file_allowlist_and_reject_symlinks(tmp_path: Path) -> None:
     project_dir = tmp_path / "projects" / "demo"
     (project_dir / "source").mkdir(parents=True)
@@ -559,12 +565,14 @@ async def test_file_readers_share_a_business_file_allowlist_and_reject_symlinks(
     services = Services(projects=projects, workflow_planner=_Planner(_status()), capabilities=_Capabilities())
     scope = ProjectScope("demo", tmp_path)
     caller = CallerContext(user_id="u1", source="mcp")
-    sources = await list_source_files(ToolRequest(NoArguments()), scope, caller, services)
-    source = await get_source_text(ToolRequest(SourceTextRequest(path="source/episode_1.txt")), scope, caller, services)
+    sources = await list_project_files(ToolRequest(ListProjectFilesRequest(scope="source")), scope, caller, services)
+    source = await read_project_file(
+        ToolRequest(ProjectFileRequest(path="source/episode_1.txt")), scope, caller, services
+    )
     script_plan = await get_script_plan_content(
         ToolRequest(ScriptPlanContentRequest(episode_id=1)), scope, caller, services
     )
-    files = await list_project_files(ToolRequest(NoArguments()), scope, caller, services)
+    files = await list_project_files(ToolRequest(ListProjectFilesRequest()), scope, caller, services)
     script = await read_project_file(
         ToolRequest(ProjectFileRequest(path="scripts/episode_1.json")), scope, caller, services
     )
@@ -581,7 +589,7 @@ async def test_file_readers_share_a_business_file_allowlist_and_reject_symlinks(
     assert sources.value is not None
     assert [entry.path for entry in sources.value.files] == ["source/episode_1.txt", "source/novel.txt"]
     assert source.value is not None
-    assert source.value.text == "第一集原文"
+    assert source.value.content == "第一集原文"
     assert script_plan.value is not None
     assert script_plan.value.content["title"] == "第一集"
     assert files.value is not None
@@ -663,17 +671,6 @@ async def test_project_file_read_rejects_oversized_regular_file(tmp_path: Path) 
     assert outcome.problem.code == "file_too_large"
 
 
-@pytest.mark.parametrize("episode", [0, -1, True, 1.5, "1"])
-def test_draft_locator_requires_a_strict_positive_episode(episode: object) -> None:
-    with pytest.raises(ValidationError, match=r"DraftLocator\nepisode"):
-        DraftLocator(episode_id=episode, doc_type="reference_script_plan")
-
-
-def test_draft_locator_rejects_unknown_document_types() -> None:
-    with pytest.raises(ValidationError, match=r"DraftLocator\ndoc_type"):
-        DraftLocator(episode_id=1, doc_type="unsupported")
-
-
 @pytest.mark.parametrize("entry_ids", [(1,), (["E1U01"],), ({"id": "E1U01"},)])
 def test_text_generation_request_rejects_non_string_entry_ids(entry_ids: tuple[object, ...]) -> None:
     """entry_ids 经队列 payload JSON 往返回来，元素类型必须真的校验。"""
@@ -684,9 +681,12 @@ def test_text_generation_request_rejects_non_string_entry_ids(entry_ids: tuple[o
 
 def test_source_language_accepts_russian() -> None:
     """source_language 白名单包含 ru，俄语项目可保存；未登记语言仍被拒。"""
-    from server.tool_runtime import _SOURCE_LANGUAGE_VALUES, _coerce_setting_value
+    from server.services.project.project_settings_patch import (
+        SOURCE_LANGUAGE_VALUES,
+        coerce_project_setting_value,
+    )
 
-    assert "ru" in _SOURCE_LANGUAGE_VALUES
-    assert _coerce_setting_value("source_language", "ru") == "ru"
+    assert "ru" in SOURCE_LANGUAGE_VALUES
+    assert coerce_project_setting_value("source_language", "ru") == "ru"
     with pytest.raises(ValueError, match="source_language"):
-        _coerce_setting_value("source_language", "klingon")
+        coerce_project_setting_value("source_language", "klingon")

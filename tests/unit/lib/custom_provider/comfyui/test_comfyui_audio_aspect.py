@@ -25,7 +25,7 @@ from lib.custom_provider.comfyui.request_builder import MediaInputs, build_workf
 from lib.custom_provider.endpoint_test import EndpointTestAssets, EndpointTestParameters, preview_comfyui_request
 from lib.custom_provider.endpoints import comfyui_endpoint_spec
 from tests.factories import comfyui_endpoint_definition
-from tests.fakes import MP4_BYTES
+from tests.fakes import MP4_BYTES, captured_provider_job_ids
 from tests.http_capture import capture_http, only_request, request_json
 
 BASE = "https://comfy.test"
@@ -133,7 +133,7 @@ async def test_uploaded_audio_bytes_and_workflow_inputs_keep_request_order(defin
     paths = [tmp_path / f"voice-{i}.wav" for i in range(count)]
     for i, path in enumerate(paths):
         await asyncio.to_thread(path.write_bytes, f"audio-payload-{i}".encode())
-    with capture_http() as router:
+    with capture_http() as router, captured_provider_job_ids():
         upload = router.post(f"{BASE}/upload/image").mock(
             side_effect=[
                 httpx.Response(200, json={"name": f"renamed-{i}.wav", "subfolder": "audio"}) for i in range(count)

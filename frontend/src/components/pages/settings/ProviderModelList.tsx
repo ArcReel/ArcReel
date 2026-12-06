@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ChevronRight, CloudDownload, Loader2, Plus } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, ChevronRight, CloudDownload, Loader2, Play, Plus, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAppStore } from "@/stores/app-store";
@@ -20,33 +21,27 @@ import { errMsg, voidCall } from "@/utils/async";
 import { AddModelDialog } from "./AddModelDialog";
 import { FetchModelsDialog, type FetchSelection } from "./FetchModelsDialog";
 import { ManualEntryDialog } from "./ManualEntryDialog";
+import { ModelTestConfirmDialog } from "./ModelTestConfirmDialog";
+import { ModelTestStatusBadge } from "./ModelTestStatusBadge";
 import { ProviderModelFlags } from "./ProviderModelFlags";
 import { MEDIA_LABEL_KEY, priceSummaryText } from "./providerModelDisplay";
 import { ProviderModelSheet, type CustomProviderContext, type OpenProviderModel } from "./ProviderModelSheet";
+import { needsBillingConfirmation, useModelConnectionTests } from "./useModelConnectionTests";
 
-// 分组顺序：文本、图片、视频、音频。
 const MEDIA_ORDER = ["text", "image", "video", "audio"] as const;
 
 type Filter = "all" | "enabled";
 
 interface Props {
-  /** 内置供应商 ID，或自定义供应商的 `custom-<id>`。 */
   providerId: string;
-  /** 供应商名称，显示在模型 Sheet 的标题下与「从『X』移除」里。 */
   providerName: string;
-  /** 自定义供应商的接口地址与模型发现协议：模型 Sheet 据此编辑调用端点与请求地址。 */
   custom?: CustomProviderContext;
-  /** 深链里的模型 ID：打开时直接打开它的 Sheet。 */
   initialModelId?: string;
-  /** 添加模型、模型 Sheet 保存或移除之后调用，供上层刷新依赖模型的内容。 */
   onModelsChanged?: () => void;
-  /** 已保存的供应商倍率。行上的「未定价」标记随倍率是否为 0 变化，倍率保存后整表重取。 */
   providerMultiplier?: number;
-  /** 供应商支持的媒体类型：手动填写模型时只提供这些类型；不给则不限。 */
   mediaTypes?: readonly string[];
 }
 
-/** 获取到的模型添加时的请求：内置供应商对上官方收录的模型即启用它，自定义供应商带调用端点。 */
 function addRequestFor({ model, mediaType, endpoint, binding }: FetchSelection, custom: boolean): AddProviderModelRequest {
   return {
     model_id: model.model_id,
@@ -56,12 +51,6 @@ function addRequestFor({ model, mediaType, endpoint, binding }: FetchSelection, 
   };
 }
 
-/**
- * 供应商详情的模型列表：按文本、图片、视频、音频分组，筛选「全部 / 已启用」。行上的启用开关点击即生效，
- * 停用时同时取消默认。上方是「获取模型」（有模型列表接口的供应商）与「添加模型」，添加后打开新模型的 Sheet。
- * 内置与自定义供应商共用；自定义供应商的行另显示调用端点。
- * 应用版本不够的官方收录模型排在各组末尾，置灰并标出所需版本：开关不可用，也不能打开 Sheet（docs/adr/0103）。
- */
 export function ProviderModelList({
   providerId,
   providerName,
@@ -78,14 +67,27 @@ export function ProviderModelList({
   const [discoverable, setDiscoverable] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [fetchOpen, setFetchOpen] = useState(false);
-  // 「添加模型」里的「手动填写」：带当时的搜索词，作为新模型的 ID 与模型名称的初值
   const [manual, setManual] = useState<{ query: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [filter, setFilter] = useState<Filter>("all");
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  const [trackedProviderId, setTrackedProviderId] = useState(providerId);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [confirmState, setConfirmState] = useState<{
+    targets: readonly ProviderModelItem[];
+    isBatch: boolean;
+    hasUnsavedChanges?: boolean;
+  } | null>(null);
+  if (trackedProviderId !== providerId) {
+    setTrackedProviderId(providerId);
+    setModels(null);
+    setLoadError(null);
+    setSelectedIds(new Set());
+    setConfirmState(null);
+  }
+  const testRunner = useModelConnectionTests(providerId);
   const headingId = useId();
-  // 打开的模型 Sheet；每次打开换一个 key，关掉再打开同一个模型时重新读取
   const sheetKeyRef = useRef(0);
   const [openModel, setOpenModel] = useState<OpenProviderModel | null>(() =>
     initialModelId ? { modelId: initialModelId, key: 0 } : null,
@@ -95,7 +97,6 @@ export function ProviderModelList({
     setOpenModel({ modelId, key: sheetKeyRef.current });
   };
 
-  // 整表重取在途时切换了开关：重取的结果可能早于这次切换，切换完成后再取一次，不让旧行盖回开关
   const listLoadingRef = useRef(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -147,27 +148,75 @@ export function ProviderModelList({
     [providerId, pushToast, t, onModelsChanged],
   );
 
-  // Sheet 保存后整表重取：设为默认会取消同组其他模型的默认，改名会换掉行的键
   const handleSheetSaved = useCallback(
     (model: ProviderModelItem, previousModelId: string) => {
       setModels((prev) => prev?.map((m) => (m.model_id === previousModelId ? model : m)) ?? prev);
-      // 改了模型 ID：Sheet 继续显示同一个模型，不重新打开
       setOpenModel((prev) => (prev && prev.modelId === previousModelId ? { ...prev, modelId: model.model_id } : prev));
+      if (previousModelId !== model.model_id) {
+        setSelectedIds((prev) => {
+          if (!prev.has(previousModelId)) return prev;
+          const next = new Set(prev);
+          next.delete(previousModelId);
+          next.add(model.model_id);
+          return next;
+        });
+      }
+      testRunner.invalidateModel(previousModelId);
+      if (model.model_id !== previousModelId) {
+        testRunner.invalidateModel(model.model_id);
+      }
       setReloadKey((k) => k + 1);
       onModelsChanged?.();
     },
-    [onModelsChanged],
+    [onModelsChanged, testRunner],
   );
+  const toggleSelected = useCallback((modelId: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(modelId);
+      else next.delete(modelId);
+      return next;
+    });
+  }, []);
+
+  const requestTest = useCallback(
+    (targets: readonly ProviderModelItem[], options: { isBatch?: boolean; hasUnsavedChanges?: boolean } = {}) => {
+      const snapshot = [...targets];
+      if (snapshot.length === 0 || testRunner.running) return;
+      if (needsBillingConfirmation(snapshot, { isBatch: options.isBatch })) {
+        setConfirmState({
+          targets: snapshot,
+          isBatch: Boolean(options.isBatch) || snapshot.length > 1,
+          hasUnsavedChanges: options.hasUnsavedChanges,
+        });
+        return;
+      }
+      voidCall(testRunner.runModels(snapshot, { isBatch: options.isBatch }));
+    },
+    [testRunner],
+  );
+
+  const selectedModels = useMemo(
+    () => (models ?? []).filter((m) => m.min_app_version_satisfied && selectedIds.has(m.model_id)),
+    [models, selectedIds],
+  );
+
   const handleSheetRemoved = useCallback(
     (modelId: string) => {
       setModels((prev) => prev?.filter((m) => m.model_id !== modelId) ?? prev);
+      setSelectedIds((prev) => {
+        if (!prev.has(modelId)) return prev;
+        const next = new Set(prev);
+        next.delete(modelId);
+        return next;
+      });
+      testRunner.invalidateModel(modelId);
       onModelsChanged?.();
     },
-    [onModelsChanged],
+    [onModelsChanged, testRunner],
   );
   const closeSheet = useCallback(() => setOpenModel(null), []);
 
-  // 添加或启用之后：整表重取（新模型可能成为默认），并打开新模型的 Sheet
   const handleAdded = useCallback(
     (model: ProviderModelItem) => {
       setModels((prev) => {
@@ -188,7 +237,6 @@ export function ProviderModelList({
     (signal: AbortSignal) => API.discoverProviderModels(providerId, { signal }),
     [providerId],
   );
-  // 已添加：自定义供应商按模型 ID；内置供应商按 API 模型名，停用的官方收录模型不算（添加即启用它）
   const isFetchedAdded = useCallback(
     (fetched: FetchedProviderModel) =>
       (models ?? []).some((m) =>
@@ -223,7 +271,6 @@ export function ProviderModelList({
     [providerId, custom, onModelsChanged, pushToast, t],
   );
 
-  // 手动填写（或选中填写时发现的同名条目）：先写入条目，再按它添加模型；模型 ID 取搜索词，没有时取模型名称
   const addWithEntry = useCallback(
     async (query: string, entry: Pick<NewCatalogEntry, "maker" | "name" | "media_type">, create?: NewCatalogEntry) => {
       try {
@@ -275,14 +322,28 @@ export function ProviderModelList({
         protocol={custom?.protocol}
         onAdd={addFetched}
       />
+      <ModelTestConfirmDialog
+        targets={confirmState?.targets ?? null}
+        hasUnsavedChanges={confirmState?.hasUnsavedChanges}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={(targets) => {
+          const isBatch = confirmState?.isBatch ?? targets.length > 1;
+          setConfirmState(null);
+          voidCall(testRunner.runModels(targets, { isBatch }));
+        }}
+      />
       <ProviderModelSheet
-      providerId={providerId}
-      providerName={providerName}
-      open={openModel}
-      custom={custom}
-      onClose={closeSheet}
-      onSaved={handleSheetSaved}
-      onRemoved={handleSheetRemoved}
+        providerId={providerId}
+        providerName={providerName}
+        open={openModel}
+        custom={custom}
+        testStates={testRunner.rowStates}
+        testingRunning={testRunner.running}
+        onRequestModelTest={(model, options) => requestTest([model], { isBatch: false, ...options })}
+        onStopModelTest={testRunner.stop}
+        onClose={closeSheet}
+        onSaved={handleSheetSaved}
+        onRemoved={handleSheetRemoved}
       />
     </>
   );
@@ -313,7 +374,6 @@ export function ProviderModelList({
     </div>
   );
 
-  // Sheet 在三种状态里处于同一位置：列表加载完成时不会被重新挂载
   const withSheet = (content: ReactNode) => (
     <>
       {content}
@@ -321,10 +381,28 @@ export function ProviderModelList({
     </>
   );
 
+  const runningControls = testRunner.running ? (
+    <div className="flex flex-wrap items-center gap-2">
+      {testRunner.batchProgress && (
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {t("pm_test_batch_progress", {
+            completed: testRunner.batchProgress.completed,
+            total: testRunner.batchProgress.total,
+          })}
+        </span>
+      )}
+      <Button size="sm" variant="outline" onClick={testRunner.stop}>
+        <Square aria-hidden data-icon="inline-start" />
+        {t("pm_test_stop")}
+      </Button>
+    </div>
+  ) : null;
+
   if (loadError) {
     return withSheet(
       <section aria-labelledby={headingId} className="flex flex-col gap-3">
         {header}
+        {runningControls}
         <div role="alert" className="flex flex-col items-start gap-2">
           <p className="text-sm text-destructive">{t("pm_load_failed", { message: loadError })}</p>
           <Button
@@ -346,6 +424,7 @@ export function ProviderModelList({
     return withSheet(
       <section aria-labelledby={headingId} className="flex flex-col gap-3">
         {header}
+        {runningControls}
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
           {t("common:loading")}
@@ -356,29 +435,79 @@ export function ProviderModelList({
 
   const enabledCount = models.filter((m) => m.enabled).length;
   const visible = filter === "enabled" ? models.filter((m) => m.enabled) : models;
+  const visibleIds = new Set(visible.map((m) => m.model_id));
+  const hiddenSelectedCount = selectedModels.filter((m) => !visibleIds.has(m.model_id)).length;
 
   return withSheet(
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       {header}
+      {models.length === 0 && runningControls}
       {models.length > 0 && (
-        <ToggleGroup
-          aria-label={t("pm_filter_label")}
-          variant="outline"
-          size="sm"
-          value={[filter]}
-          onValueChange={(next: string[]) => {
-            if (next[0]) setFilter(next[0] as Filter);
-          }}
-        >
-          <ToggleGroupItem value="all">
-            {t("pm_filter_all")}
-            <span className="text-muted-foreground tabular-nums">{models.length}</span>
-          </ToggleGroupItem>
-          <ToggleGroupItem value="enabled">
-            {t("pm_filter_enabled")}
-            <span className="text-muted-foreground tabular-nums">{enabledCount}</span>
-          </ToggleGroupItem>
-        </ToggleGroup>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ToggleGroup
+            aria-label={t("pm_filter_label")}
+            variant="outline"
+            size="sm"
+            value={[filter]}
+            onValueChange={(next: string[]) => {
+              if (next[0]) setFilter(next[0] as Filter);
+            }}
+          >
+            <ToggleGroupItem value="all">
+              {t("pm_filter_all")}
+              <span className="text-muted-foreground tabular-nums">{models.length}</span>
+            </ToggleGroupItem>
+            <ToggleGroupItem value="enabled">
+              {t("pm_filter_enabled")}
+              <span className="text-muted-foreground tabular-nums">{enabledCount}</span>
+            </ToggleGroupItem>
+          </ToggleGroup>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {testRunner.running ? (
+              <>
+                {testRunner.batchProgress && (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {t("pm_test_batch_progress", {
+                      completed: testRunner.batchProgress.completed,
+                      total: testRunner.batchProgress.total,
+                    })}
+                  </span>
+                )}
+                <Button size="sm" variant="outline" onClick={testRunner.stop}>
+                  <Square aria-hidden data-icon="inline-start" />
+                  {t("pm_test_stop")}
+                </Button>
+              </>
+            ) : (
+              <>
+                {hiddenSelectedCount > 0 && (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {t("pm_test_hidden_selected", { count: hiddenSelectedCount })}
+                  </span>
+                )}
+                {selectedModels.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setSelectedIds(new Set())}
+                  >
+                    {t("pm_test_clear_selection")}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={selectedModels.length === 0}
+                  onClick={() => requestTest(selectedModels, { isBatch: true })}
+                >
+                  <Play aria-hidden data-icon="inline-start" />
+                  {t("pm_test_selected", { count: selectedModels.length })}
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {visible.length === 0 && (
@@ -412,7 +541,6 @@ export function ProviderModelList({
                       />
                       {model.is_default && (
                         <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-primary/15 px-1.5 text-xs text-primary">
-                          {/* 内置供应商的默认模型来自官方数据，只作推荐；自定义供应商的是用户设的默认 */}
                           {t(custom ? "pm_default_badge" : "pm_recommended_badge")}
                         </span>
                       )}
@@ -431,27 +559,56 @@ export function ProviderModelList({
                     </span>
                   </span>
                 );
+                const rowTestState = testRunner.rowStates[model.model_id];
+                const rowBusy = rowTestState?.status === "running" || rowTestState?.status === "queued";
                 return (
-                  <li key={model.model_id} className="flex items-center gap-3 py-1 pr-1 pl-3">
-                    <Switch
-                      size="sm"
-                      checked={model.enabled}
-                      disabled={versionUnmet || pending.has(model.model_id)}
-                      aria-label={t("pm_enable_model", { name })}
-                      onCheckedChange={(checked) => voidCall(setEnabled(model, checked))}
-                    />
-                    {versionUnmet ? (
-                      <div className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1">{details}</div>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-haspopup="dialog"
-                        onClick={() => openSheet(model.model_id)}
-                        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left focus-ring hover:bg-muted/60"
-                      >
-                        {details}
-                        <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                      </button>
+                  <li key={model.model_id} className="flex flex-col gap-1.5 py-1 pr-2 pl-3">
+                    <div className="flex items-center gap-2.5">
+                      {!versionUnmet && (
+                        <Checkbox
+                          checked={selectedIds.has(model.model_id)}
+                          disabled={testRunner.running}
+                          aria-label={t("pm_select_model", { name })}
+                          onCheckedChange={(checked) => toggleSelected(model.model_id, checked === true)}
+                        />
+                      )}
+                      <Switch
+                        size="sm"
+                        checked={model.enabled}
+                        disabled={versionUnmet || pending.has(model.model_id)}
+                        aria-label={t("pm_enable_model", { name })}
+                        onCheckedChange={(checked) => voidCall(setEnabled(model, checked))}
+                      />
+                      {versionUnmet ? (
+                        <div className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1">{details}</div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            aria-haspopup="dialog"
+                            onClick={() => openSheet(model.model_id)}
+                            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left focus-ring hover:bg-muted/60"
+                          >
+                            {details}
+                            <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                          </button>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            className="shrink-0"
+                            disabled={testRunner.running || rowBusy}
+                            onClick={() => requestTest([model], { isBatch: false })}
+                          >
+                            {rowBusy ? (
+                              <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
+                            ) : null}
+                            {t("pm_test_row_button")}
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                    {!versionUnmet && rowTestState && rowTestState.status !== "idle" && (
+                      <ModelTestStatusBadge state={rowTestState} className="ml-6" />
                     )}
                   </li>
                 );

@@ -8,7 +8,6 @@ import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectData } from "@/types";
 import type { ReferenceVideoUnit } from "@/types/reference-video";
 
-// 形状同后端：单元只有一段正文 `text`，时长单独落在单元上。
 function mkUnit(overrides: Partial<ReferenceVideoUnit> = {}): ReferenceVideoUnit {
   return {
     unit_id: "E1U1",
@@ -75,7 +74,6 @@ afterEach(() => {
 });
 
 describe("ReferenceVideoCard", () => {
-  // 正文是唯一真相：编辑器逐字展示 `text`，不合成任何前缀。
   it("renders the unit body verbatim, multi-line included", () => {
     const unit = mkUnit({ text: "line1\nline2", duration_seconds: 8 });
     render(<ControlledCard unit={unit} />);
@@ -98,7 +96,6 @@ describe("ReferenceVideoCard", () => {
   });
 
   it("highlights inline speech marks in the editor overlay", () => {
-    // 高亮层与预览（ScriptHighlight）同口径：记号原文逐字保留，只加底色与说话人 title。
     const unit = mkUnit({ text: "门开了。@[张三]：{我来了}", duration_seconds: 3 });
     const { container } = render(<ControlledCard unit={unit} />);
     const dialogue = container.querySelector('[title="张三"]');
@@ -131,12 +128,9 @@ describe("ReferenceVideoCard", () => {
     await user.type(ta, "推门而入。@主角");
     const lastCall = onChange.mock.calls.at(-1)!;
     expect(lastCall[0]).toBe("推门而入。@主角");
-    // Card 只向上报正文：参考图在执行期从 `@[名称]` 解析，不在编辑时随行。
     expect(lastCall).toHaveLength(1);
   });
 
-  // 回归：扫 @ 时遇到中文标点（"。"/"，"等）应 break，不能把"眼@。|"的光标误识为
-  // 正在输入的 mention，否则会弹出 query="。" 的永远空 picker。
   it("does not open the picker when cursor sits after a punctuation following an orphan '@'", async () => {
     const user = userEvent.setup();
     render(
@@ -146,12 +140,10 @@ describe("ReferenceVideoCard", () => {
     await user.clear(ta);
     await user.type(ta, "眼@");
     expect(await screen.findByRole("listbox")).toBeInTheDocument();
-    // 放弃这次 mention，输入中文句号
     await user.type(ta, "。");
     await waitFor(() =>
       expect(screen.queryByRole("listbox")).not.toBeInTheDocument(),
     );
-    // 方向键左右移动光标，也不应"复活"那个悬挂的 @
     await user.keyboard("{ArrowLeft}{ArrowRight}");
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
@@ -202,7 +194,6 @@ describe("ReferenceVideoCard", () => {
   });
 
   it("offers each character form and inserts the derivative reference verbatim", async () => {
-    // 衍生是独立的引用名：候选里显示为「本体 / 衍生」，插进正文的仍是 `@[本体/衍生]`。
     useProjectsStore.setState({
       currentProjectName: "proj",
       currentProjectData: {
@@ -250,15 +241,11 @@ describe("ReferenceVideoCard", () => {
     await user.type(ta, "@");
     expect(await screen.findByRole("listbox")).toBeInTheDocument();
     ta.blur();
-    // mousedown preventDefault on options keeps the textarea focused through
-    // clicks, so genuine blurs can close the picker without a setTimeout.
-    // No artificial delay — only wait for React's state flush.
     await waitFor(() =>
       expect(screen.queryByRole("listbox")).not.toBeInTheDocument(),
     );
   });
 
-  // Backspace 两次删除：第一次高亮整个 @mention，第二次由默认 delete-selection 完成删除。
   it("first Backspace next to a mention selects it; second deletes the whole chip", async () => {
     const user = userEvent.setup();
     const unit = mkUnit({ text: "hi @主角" });
@@ -268,14 +255,12 @@ describe("ReferenceVideoCard", () => {
     ta.focus();
     ta.setSelectionRange(ta.value.length, ta.value.length);
 
-    // 第一次 Backspace：选中整个 @主角，不变更文本
     await user.keyboard("{Backspace}");
     expect(ta.value.endsWith("@主角")).toBe(true);
     expect(ta.selectionStart).toBeLessThan(ta.selectionEnd);
     const selected = ta.value.slice(ta.selectionStart, ta.selectionEnd);
     expect(selected).toBe("@主角");
 
-    // 第二次 Backspace：浏览器默认 delete-selection 行为删除整个选区
     await user.keyboard("{Backspace}");
     expect(ta.value.endsWith("@主角")).toBe(false);
     expect(ta.value).toMatch(/hi\s*$/);
@@ -305,7 +290,6 @@ describe("ReferenceVideoCard combobox ARIA", () => {
     expect(ta).toHaveAttribute("aria-expanded", "false");
     expect(ta).toHaveAttribute("aria-controls", "reference-editor-picker");
     expect(ta).toHaveAttribute("aria-autocomplete", "list");
-    // aria-label 是短名，不是长 placeholder
     expect(ta).toHaveAttribute("aria-label", "视频单元提示词");
 
     await user.clear(ta);
@@ -313,7 +297,6 @@ describe("ReferenceVideoCard combobox ARIA", () => {
     await waitFor(() => {
       expect(ta).toHaveAttribute("aria-expanded", "true");
     });
-    // activedescendant 指向第一个 option 的 id（初始 activeIndex=0）
     const firstOption = screen.getAllByRole("option")[0];
     expect(firstOption.id).toBeTruthy();
     await waitFor(() => {
@@ -333,7 +316,7 @@ describe("ReferenceVideoCard combobox ARIA", () => {
   });
 
   it("omits aria-describedby when there are no unknown mentions", () => {
-    renderCard(mkUnit()); // default: "hi"，无 mention
+    renderCard(mkUnit());
     const ta = screen.getByRole("combobox");
     expect(ta).not.toHaveAttribute("aria-describedby");
   });
@@ -386,11 +369,155 @@ describe("ReferenceVideoCard final prompt preview", () => {
     expect(within(dialog).getByText("本次请求不携带参考图")).toBeInTheDocument();
   });
 
-  // 提示词是正文，与着色镜像层一起用比例字体；两层字体一致，光标才对得上着色。
-  it("keeps the prompt editor and its overlay in the proportional font", () => {
-    const { container } = render(<ControlledCard unit={mkUnit({ text: "张三推开了门。" })} />);
+  it("opens fullscreen original image when clicking a reference image inside the final prompt preview", async () => {
+    useProjectsStore.setState({ assetFingerprints: { "scenes/酒馆.png": 55 } });
+    const user = userEvent.setup();
+    const previewPayload = {
+      text: "正文",
+      unavailable: null,
+      is_text_form: true,
+      references: [{ type: "scene", name: "酒馆", path: "scenes/酒馆.png" }],
+      warnings: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith("/api/v1/projects/proj/reference-videos/episodes/1/units/E1U1/prompt-preview")) {
+          return new Response(JSON.stringify(previewPayload), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }),
+    );
 
-    expect(screen.getByRole("combobox")).not.toHaveClass("font-mono");
-    expect(container.querySelector("pre")).not.toHaveClass("font-mono");
+    try {
+      render(<ControlledCard unit={mkUnit({ text: "@[酒馆]" })} />);
+      await user.click(screen.getByRole("button", { name: "查看提示词" }));
+      const previewDialog = await screen.findByRole("dialog", { name: "参考生视频提示词" });
+
+      await user.click(await within(previewDialog).findByRole("button", { name: "查看「酒馆」的大图" }));
+      const viewer = await screen.findByRole("dialog", { name: "酒馆" });
+      expect(within(viewer).getByRole("img", { name: "酒馆" })).toHaveAttribute(
+        "src",
+        "/api/v1/files/proj/scenes/酒馆.png?v=55",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("ReferenceVideoCard current reference images strip", () => {
+  it("hides the strip when the prompt has no visual mentions or only speaker-only dialogue", () => {
+    render(<ControlledCard unit={mkUnit({ text: "夜色渐深。@[张三]：{我来了}" })} />);
+    expect(screen.queryByRole("region", { name: "当前参考图" })).not.toBeInTheDocument();
+  });
+
+  it("derives deduplicated 图 1 / 图 2 references in first visual mention order, excluding speaker-only mentions", async () => {
+    const user = userEvent.setup();
+    useProjectsStore.setState({
+      currentProjectName: "proj",
+      currentProjectData: {
+        ...PROJECT,
+        characters: {
+          主角: { description: "黑衣侠客", character_sheet: "characters/主角.png" },
+          张三: { description: "无图角色" },
+        },
+        scenes: {
+          酒馆: { description: "昏暗酒馆", scene_sheet: "scenes/酒馆.png" },
+        },
+      },
+      assetFingerprints: { "characters/主角.png": 12, "scenes/酒馆.png": 34 },
+    });
+
+    render(
+      <ControlledCard
+        unit={mkUnit({
+          text: "@[酒馆]里，@[张三]：{来了} @[主角]拔剑，再次望向@[酒馆]，身旁是@[张三]和@[路人]。",
+        })}
+      />,
+    );
+
+    const strip = screen.getByRole("region", { name: "当前参考图" });
+    const items = within(strip).getAllByRole("listitem");
+    expect(items).toHaveLength(4);
+    expect(items[0]).toHaveTextContent("图 1");
+    expect(items[0]).toHaveTextContent("酒馆");
+    expect(items[1]).toHaveTextContent("图 2");
+    expect(items[1]).toHaveTextContent("主角");
+    expect(items[2]).toHaveTextContent("图 3");
+    expect(items[2]).toHaveTextContent("缺资产图");
+    expect(items[2]).toHaveTextContent("张三");
+    expect(items[3]).toHaveTextContent("图 4");
+    expect(items[3]).toHaveTextContent("未登记");
+    expect(items[3]).toHaveTextContent("路人");
+
+    expect(within(items[2]).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(items[3]).queryByRole("button")).not.toBeInTheDocument();
+
+    await user.click(within(items[0]).getByRole("button", { name: "查看「图 1 · 酒馆」的大图" }));
+    const viewer = await screen.findByRole("dialog", { name: "图 1 · 酒馆" });
+    expect(within(viewer).getByRole("img", { name: "图 1 · 酒馆" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/proj/scenes/酒馆.png?v=34",
+    );
+  });
+
+  it("keeps MentionPicker open and restores textarea focus after previewing a candidate thumbnail fullscreen", async () => {
+    const user = userEvent.setup();
+    useProjectsStore.setState({
+      currentProjectName: "proj",
+      currentProjectData: {
+        ...PROJECT,
+        characters: {
+          主角: { description: "黑衣侠客", character_sheet: "characters/主角.png" },
+        },
+      },
+      assetFingerprints: { "characters/主角.png": 88 },
+    });
+
+    render(<ControlledCard unit={mkUnit({ text: "" })} />);
+    const ta = screen.getByRole("combobox");
+    await user.click(ta);
+    await user.type(ta, "@");
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "查看「主角」的大图" }));
+    const viewer = await screen.findByRole("dialog", { name: "主角" });
+    expect(within(viewer).getByRole("img", { name: "主角" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/proj/characters/主角.png?v=88",
+    );
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "主角" })).not.toBeInTheDocument());
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    await waitFor(() => expect(ta).toHaveFocus());
+  });
+
+  it("degrades a broken current-reference image to the missing-sheet state without preview controls", () => {
+    useProjectsStore.setState({
+      currentProjectName: "proj",
+      currentProjectData: {
+        ...PROJECT,
+        scenes: {
+          酒馆: { description: "昏暗酒馆", scene_sheet: "scenes/missing.png" },
+        },
+      },
+      assetFingerprints: {},
+    });
+
+    render(<ControlledCard unit={mkUnit({ text: "@[酒馆]" })} />);
+    const strip = screen.getByRole("region", { name: "当前参考图" });
+    const item = within(strip).getByRole("listitem");
+    const img = within(item).getByRole("img", { name: "酒馆" });
+    expect(within(item).getByRole("button", { name: "查看「图 1 · 酒馆」的大图" })).toBeInTheDocument();
+
+    fireEvent.error(img);
+    expect(item).toHaveTextContent("缺资产图");
+    expect(within(item).queryByRole("button")).not.toBeInTheDocument();
   });
 });

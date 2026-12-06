@@ -34,7 +34,7 @@ from lib.script.script_batch_edit import (
 from lib.script.script_editor import ScriptEditError, patch_field, resolve_items
 from lib.speech.speech_composition import admit_script_unit
 from lib.workflow.workflow_state import ArtifactCount, EpisodesSummary, EpisodeSummary, ProjectSummary
-from tests.fakes import use_project_manager, use_projects_session_factory
+from tests.fakes import bind_session_factory, use_project_manager
 
 
 class _OverviewProbe(BaseModel):
@@ -95,7 +95,6 @@ class _FakePM:
         (self.base / "ready" / "storyboards" / "scene_E1S01.png").write_bytes(b"png")
         (self.base / "empty").mkdir(parents=True, exist_ok=True)
         (self.base / "remove-me").mkdir(parents=True, exist_ok=True)
-        # generate_overview 的名义分支目标：存在但内容有问题的项目（源目录空/供应商未配置/json 损坏）
         (self.base / "bad").mkdir(parents=True, exist_ok=True)
         (self.base / "no-provider").mkdir(parents=True, exist_ok=True)
         (self.base / "no-default-model").mkdir(parents=True, exist_ok=True)
@@ -103,7 +102,6 @@ class _FakePM:
         (self.base / "bad-schema").mkdir(parents=True, exist_ok=True)
         (self.base / "truncated").mkdir(parents=True, exist_ok=True)
         (self.base / "retired-model").mkdir(parents=True, exist_ok=True)
-        # 上传后概览生成失败的软降级路径：项目存在，但 generate_overview 抛带路径异常
         (self.base / "leaky").mkdir(parents=True, exist_ok=True)
         (self.base / "retired-upload").mkdir(parents=True, exist_ok=True)
 
@@ -153,13 +151,15 @@ class _FakePM:
         self.profile_reset_calls.append(project_dir.name)
         return {"repaired": 2, "errors": 0}
 
-    def create_project(self, name, content_mode="narration"):
+    @contextmanager
+    def creating_project(self, name, content_mode="narration", *, publish=True):
         if not name or not re.fullmatch(r"[A-Za-z0-9-]+", name):
             raise ValueError("项目标识仅允许英文字母、数字和中划线")
         if name == "exists":
             raise FileExistsError(name)
         self.created.add(name)
         (self.base / name).mkdir(parents=True, exist_ok=True)
+        yield self.base / name
 
     def generate_project_name(self, title):
         return self.generated_names.pop(0)
@@ -187,7 +187,6 @@ class _FakePM:
             "episodes": [],
         }
         if content_mode == "ad":
-            # 镜像真实 ProjectManager 的 ad 形状：常量直接取自生产代码，避免第二份真相
             from lib.project.project_manager import ProjectManager
 
             payload["target_duration"] = (
@@ -228,31 +227,25 @@ class _FakePM:
         self.scripts[(name, script_file)] = payload
 
     def update_project(self, name, mutate_fn):
-        # 复刻真实 ProjectManager.update_project：load → mutate → save 单一事务，
-        # 并返回迁移后的 project dict（调用方据此回前端，无需二次 load_project）。
-        # deepcopy 后再 mutate，使异常时（save 未执行）backing store 不被原地突变污染，
-        # 忠实于真实 PM「读裸 JSON、出错不写回」的语义。
         project = deepcopy(self.load_project(name))
         mutate_fn(project)
         self.save_project(name, project)
         return project
 
-    def update_project_reconciling_episode_bindings(self, name, mutate_fn):
-        return self.update_project(name, mutate_fn)
+    def update_project_reconciling_episode_bindings(self, name, mutate_fn, *, on_commit=None):
+        project = self.update_project(name, mutate_fn)
+        if on_commit is not None:
+            on_commit(self.get_project_path(name) / "project.json")
+        return project
 
     @contextmanager
     def locked_script(self, name, script_file):
-        # 复刻真实 ProjectManager.locked_script：load → yield → save，异常时跳过写回。
-        # deepcopy 同上，确保 with 体内抛异常时原始存储对象保持不变。
         script = deepcopy(self.load_script(name, script_file))
         yield script
         self.save_script(name, script, script_file)
 
     @contextmanager
     def locked_episode_script(self, name, resolve_script_file, *, validate=True, on_commit=None):
-        # 复刻真实 ProjectManager.locked_episode_script：解析 episode→script_file →
-        # 锁内读改写脚本 → 内联把 title/script_file 镜像回 project.json episodes[]
-        # （仅当脚本含 episode int，与真实 _apply_episode_sync 触发条件一致）。
         script_file = resolve_script_file(self.load_project(name))
         norm = script_file[len("scripts/") :] if script_file.startswith("scripts/") else script_file
         script = deepcopy(self.load_script(name, norm))
@@ -275,8 +268,6 @@ class _FakePM:
         if name == "ready":
             return {"synopsis": "generated"}
         if name == "leaky":
-            # 模拟底层异常文本携带服务器绝对路径（如文件读写失败），
-            # 上传端点的软降级分支不得把裸 str(e) 透传给客户端。
             raise RuntimeError("open failed: /Users/secret/projects/leaky/source/novel.txt")
         if name == "no-provider":
             raise ValueError("未找到可用的 text 供应商")
@@ -285,20 +276,14 @@ class _FakePM:
         if name == "retired-upload":
             raise ModelNotInCatalogError(provider_id="ark", model_id="old-text", media_type="text")
         if name == "corrupted":
-            # 模拟供应商解析链路内部重新 load_project 时命中损坏的 project.json：
-            # JSONDecodeError 是 ValueError 子类，不该被误判为「未配置供应商」
             json.loads("{not valid json")
         if name == "truncated":
-            # 模拟文本模型的输出被最大输出长度截断（TextGenerator 补齐 provider_id / custom_model 后抛出）
             raise TextOutputTruncatedError(
                 provider="openai", model="my-llm", output_tokens=64, provider_id="custom-3", custom_model=True
             )
         if name == "retired-model":
-            # 模拟项目引用的文本模型已不在供应商清单中：同样是 ValueError 子类，不该被误判为「未配置供应商」
             raise ModelNotInCatalogError(provider_id="ark", model_id="doubao-seed-1-8-251228", media_type="text")
         if name == "bad-schema":
-            # 模拟模型输出未通过 schema 校验：pydantic ValidationError 同样是 ValueError 子类，
-            # 不该被误判为「未配置供应商」
             _OverviewProbe.model_validate({})
         raise EmptySourceError("source missing")
 
@@ -440,7 +425,9 @@ class _FakeSummaries:
         self.last_preloaded_scripts: dict | None = None
         self.currencies: list[str] = []
 
-    def get_project_summary(self, name, *, preloaded_scripts=None, currency="verified") -> ProjectSummary:
+    def get_project_summary(
+        self, name, *, preloaded_scripts=None, currency="verified", project=None, detail_scripts=None
+    ) -> ProjectSummary:
         self.last_preloaded_scripts = preloaded_scripts
         self.currencies.append(currency)
         return ProjectSummary(
@@ -467,7 +454,7 @@ def build_projects_client(monkeypatch, fake_pm, fake_summaries=None, *, session_
     """``session_factory`` 给出时，路由经它开数据库会话（默认是生产的 ``async_session_factory``）。"""
     use_project_manager(monkeypatch, fake_pm)
     if session_factory is not None:
-        use_projects_session_factory(monkeypatch, session_factory)
+        bind_session_factory(monkeypatch, session_factory)
 
     app = FastAPI()
     app.dependency_overrides[projects.get_workflow_state_service] = lambda: fake_summaries or _FakeSummaries()

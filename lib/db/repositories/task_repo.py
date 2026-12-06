@@ -6,20 +6,22 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Callable, Collection
+from collections.abc import Awaitable, Callable, Collection
+from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, func, select, text, update
+from sqlalchemy import ColumnElement, String, case, cast, func, literal, select, text, update
 from sqlalchemy import bindparam as sa_bindparam
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.backends.providers import CallStatus
-from lib.db.base import DEFAULT_USER_ID, dt_to_iso, utc_now
+from lib.db.base import DEFAULT_USER_ID, as_utc, dt_to_iso, utc_now
 from lib.db.models.api_call import ApiCall
 from lib.db.models.task import BatchTask, GenerationBatch, Task, WorkerLease
 from lib.db.repositories.base import BaseRepository, rowcount
+from lib.episode.episode_ids import parse_episode_resource_id
 from lib.generation.task_failure import bound_reason, collapse_cascade_reason, encode_failure, parse_failure
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.infra.error_params import FAILURE_MESSAGE_LIMIT
@@ -27,11 +29,7 @@ from lib.infra.error_params import FAILURE_MESSAGE_LIMIT
 logger = logging.getLogger(__name__)
 
 ACTIVE_TASK_STATUSES = ("queued", "running")
-
-# 落库 error_message 的长度上限取 FAILURE_MESSAGE_LIMIT。裸切片会把结构化原因切在 JSON 中途，使 render_failure
-# 无法解析、用户看到机器码碎片而非本地化文案，因此两条落库路径都经 bound_reason 收窄。
-# 级联编码另在编码前按预算裁剪 reason（_encode_bounded_cascade_failure），保证结果本身
-# 不需要再被截断，深层依赖链也不会近指数增长。
+ACTIVE_TASK_SNAPSHOT_LIMIT = 5000
 
 
 def _active_dedupe_clauses(
@@ -59,8 +57,6 @@ def _active_dedupe_clauses(
 
 
 def _encode_bounded_cascade_failure(*, dependency_task_id: str, reason: str) -> str:
-    # 上游原因本身是级联串时先折叠到根本原因：逐层包裹近指数增长，深链上裁剪只能把内层信封
-    # 切在 JSON 中途，读侧会把残缺内层当普通文本嵌进本地化文案。折叠后串长与链深无关。
     reason = collapse_cascade_reason(reason)
     encoded = encode_failure("cascade_blocked_dependency", dependency_task_id=dependency_task_id, reason=reason)
     if len(encoded) <= FAILURE_MESSAGE_LIMIT:
@@ -68,9 +64,6 @@ def _encode_bounded_cascade_failure(*, dependency_task_id: str, reason: str) -> 
 
     overhead = len(encode_failure("cascade_blocked_dependency", dependency_task_id=dependency_task_id, reason=""))
     budget = max(FAILURE_MESSAGE_LIMIT - overhead, 0)
-    # JSON 转义（reason 中的引号/反斜杠）会让 budget 字符的 reason 编码后略超预算；始终经
-    # bound_reason 收窄以保持结构化 reason 合法，不对已裁剪结果做原始字符再截断（那会切断
-    # JSON 尾部）。极少数迭代仍超限时接受结果略超 FAILURE_MESSAGE_LIMIT，好过写坏 JSON。
     for _ in range(5):
         reason = bound_reason(reason, budget)
         encoded = encode_failure("cascade_blocked_dependency", dependency_task_id=dependency_task_id, reason=reason)
@@ -121,7 +114,7 @@ def _task_to_dict(row: Task) -> dict[str, Any]:
         "queued_at": dt_to_iso(row.queued_at),
         "started_at": dt_to_iso(row.started_at),
         "finished_at": dt_to_iso(row.finished_at),
-        "updated_at": dt_to_iso(row.updated_at),
+        "updated_at": as_utc(row.updated_at).isoformat(timespec="microseconds"),
         "user_id": row.user_id,
     }
 
@@ -134,12 +127,18 @@ class TaskNotCancellableError(Exception):
         self.task_id = task_id
 
 
+def _task_episode(task: Task) -> int | None:
+    payload = _json_loads(task.payload_json, {})
+    if isinstance(payload, dict):
+        episode = payload.get("episode")
+        if type(episode) is int and episode >= 1:
+            return episode
+    return parse_episode_resource_id(task.resource_id or "")
+
+
 class TaskRepository(BaseRepository):
     def __init__(self, session: AsyncSession):
         super().__init__(session)
-        # 该 session 内落地的任务终态，供上层（GenerationQueue）在事务提交后发布项目事件。
-        # 在此收集而非各终态方法各自记账：所有终态迁移（含级联失败/级联取消、批量取消
-        # 队列）都经 _record_terminal_event 收口，一处挂钩即全覆盖。
         self.terminal_events: list[dict[str, Any]] = []
 
     def _record_terminal_event(
@@ -149,17 +148,19 @@ class TaskRepository(BaseRepository):
         project_name: str,
         status: str,
         task_type: str | None = None,
+        episode: int | None = None,
     ) -> None:
         """非终态调用是空操作：状态守卫兜住未来新增的非终态调用点，避免发出无对应动作的事件。"""
         if status in TERMINAL_TASK_STATUSES:
-            self.terminal_events.append(
-                {
-                    "task_id": task_id,
-                    "project_name": project_name,
-                    "status": status,
-                    "task_type": task_type,
-                }
-            )
+            event: dict[str, Any] = {
+                "task_id": task_id,
+                "project_name": project_name,
+                "status": status,
+                "task_type": task_type,
+            }
+            if episode is not None:
+                event["episode"] = episode
+            self.terminal_events.append(event)
 
     async def _require_batch_units(
         self,
@@ -210,6 +211,7 @@ class TaskRepository(BaseRepository):
         batch_id: str | None = None,
         batch_unit_id: str | None = None,
         batch_unit_ids: tuple[str, ...] = (),
+        new_task_guard: Callable[[AsyncSession, str], Awaitable[None]] | None = None,
         dedupe_guard: Callable[[dict[str, Any], str], None] | None = None,
     ) -> dict[str, Any]:
         unit_ids = tuple(dict.fromkeys((*(batch_unit_ids or ()), *((batch_unit_id,) if batch_unit_id else ()))))
@@ -255,7 +257,6 @@ class TaskRepository(BaseRepository):
             await self.session.flush()
         except IntegrityError:
             await self.session.rollback()
-            # Unique partial index violation: an active task already exists
             result = await self.session.execute(
                 select(Task)
                 .where(
@@ -284,6 +285,8 @@ class TaskRepository(BaseRepository):
             else:
                 raise
         else:
+            if new_task_guard is not None:
+                await new_task_guard(self.session, task_id)
             status = "queued"
 
         if batch_id is not None:
@@ -326,6 +329,26 @@ class TaskRepository(BaseRepository):
             )
         )
         await self.session.commit()
+
+    async def save_batch_snapshot(
+        self,
+        *,
+        project_name: str,
+        batch_id: str,
+        requested: dict[str, Any],
+        user_id: str,
+    ) -> bool:
+        result = await self.session.execute(
+            update(GenerationBatch)
+            .where(
+                GenerationBatch.batch_id == batch_id,
+                GenerationBatch.project_name == project_name,
+                GenerationBatch.user_id == user_id,
+            )
+            .values(requested_json=_json_dumps(requested))
+        )
+        await self.session.commit()
+        return rowcount(result) == 1
 
     async def attach_batch_task(
         self,
@@ -419,7 +442,6 @@ class TaskRepository(BaseRepository):
             GenerationBatch.user_id == user_id,
         )
         if self.session.get_bind().dialect.name == "postgresql":
-            # Serialize with membership FK checks before the fresh-snapshot delete.
             await self.session.execute(select(GenerationBatch.batch_id).where(*scope).with_for_update())
         result = await self.session.execute(
             sa_delete(GenerationBatch).where(
@@ -466,12 +488,12 @@ class TaskRepository(BaseRepository):
         )
         return [_task_to_dict(t) for t in result.scalars().all()]
 
-    # NOTE: In multi-user mode, override this method to add user_id filtering
     async def claim_next(
         self,
         media_type: str,
         *,
         pool_full_providers: frozenset[str] | None = None,
+        owned_task_ids: frozenset[str] = frozenset(),
     ) -> dict[str, Any] | None:
         """领取下一个 queued 任务。
 
@@ -485,6 +507,9 @@ class TaskRepository(BaseRepository):
         此刻占满的 provider，它们的在跑任务结束后就会空出槽位，任务届时照常被领取，由执行
         入口按现状核对 provider，不一致时改写记录并原位回队。
 
+        ``owned_task_ids`` 排除仍由 Worker 持有的任务。回队已经提交、旧执行体尚未收到响应时，
+        任务应等旧归属释放后才允许下一次认领。
+
         采用黑名单语义而非白名单（早期实现）的原因：白名单会把"已知但未在当前
         ``_pools`` 里的 provider"任务永久过滤掉（例如自定义 provider 被禁用 / 删除），
         导致静默堆积。黑名单只排除已知池满，未知 provider 任务正常 claim 走 worker
@@ -495,11 +520,13 @@ class TaskRepository(BaseRepository):
         params: dict[str, Any] = {"media_type": media_type}
         provider_filter = ""
         if pool_full_providers:
-            # SQLite/PG 都支持 expanding bindparam：list 形式 + NOT IN (:providers)
             provider_filter = "AND (tasks.provider_id IS NULL OR tasks.provider_id NOT IN :providers)"
             params["providers"] = tuple(pool_full_providers)
+        ownership_filter = ""
+        if owned_task_ids:
+            ownership_filter = "AND tasks.task_id NOT IN :owned_ids"
+            params["owned_ids"] = tuple(owned_task_ids)
 
-        # Use raw SQL for the dependency join (clearer than ORM for self-join)
         raw_stmt = text(f"""
             SELECT tasks.task_id
             FROM tasks
@@ -508,6 +535,7 @@ class TaskRepository(BaseRepository):
             WHERE tasks.status = 'queued'
               AND tasks.media_type = :media_type
               {provider_filter}
+              {ownership_filter}
               AND (
                 tasks.dependency_task_id IS NULL
                 OR dependency.status = 'succeeded'
@@ -517,6 +545,8 @@ class TaskRepository(BaseRepository):
         """)
         if "providers" in params:
             raw_stmt = raw_stmt.bindparams(sa_bindparam("providers", expanding=True))
+        if "owned_ids" in params:
+            raw_stmt = raw_stmt.bindparams(sa_bindparam("owned_ids", expanding=True))
 
         result = await self.session.execute(raw_stmt, params)
         row = result.first()
@@ -525,7 +555,6 @@ class TaskRepository(BaseRepository):
 
         target_task_id = row[0]
 
-        # Update to running atomically; check rowcount to guard against concurrent claims
         update_result = await self.session.execute(
             update(Task)
             .where(Task.task_id == target_task_id, Task.status == "queued")
@@ -536,29 +565,27 @@ class TaskRepository(BaseRepository):
             )
         )
         if rowcount(update_result) == 0:
-            # Another worker claimed this task between our SELECT and UPDATE
             await self.session.rollback()
             return None
         await self.session.flush()
 
-        # Reload task
         result = await self.session.execute(select(Task).where(Task.task_id == target_task_id))
         running_task = result.scalar_one()
         task_data = _task_to_dict(running_task)
         await self.session.commit()
         return task_data
 
-    async def mark_succeeded(self, task_id: str, result: dict[str, Any] | None = None) -> int:
-        """SQL `WHERE status='running'` 守卫；返回受影响行数。
-
-        rows=0 表示任务已不在 running（已由别的路径落终态），该写入不生效，调用方只记录。
-        """
+    async def mark_succeeded(
+        self, task_id: str, result: dict[str, Any] | None = None, *, expected_project_name: str | None = None
+    ) -> int:
+        """任务仍在 running 且项目归属相符时写入成功，返回受影响行数。"""
         now = utc_now()
 
+        statement = update(Task).where(Task.task_id == task_id, Task.status == "running")
+        if expected_project_name is not None:
+            statement = statement.where(Task.project_name == expected_project_name)
         update_result = await self.session.execute(
-            update(Task)
-            .where(Task.task_id == task_id, Task.status == "running")
-            .values(
+            statement.values(
                 status="succeeded",
                 result_json=_json_dumps(result or {}),
                 error_message=None,
@@ -568,7 +595,6 @@ class TaskRepository(BaseRepository):
         )
         affected = rowcount(update_result)
         if affected == 0:
-            # 不 commit；外部已写过其他终态，不要触发 event
             return 0
 
         await self.session.flush()
@@ -579,6 +605,7 @@ class TaskRepository(BaseRepository):
             project_name=done_task.project_name,
             status="succeeded",
             task_type=done_task.task_type,
+            episode=_task_episode(done_task),
         )
         await self.session.commit()
         return affected
@@ -603,23 +630,23 @@ class TaskRepository(BaseRepository):
         派发所需的 ``provider_id`` 一并作为资格条件：状态一旦翻成 running，本方法就已提交，
         派发侧再拒绝就没有回滚点，任务会永久停在 running 上无人接手。
         """
-        result = await self.session.execute(self._scope_query(select(Task).where(Task.task_id == task_id), Task))
-        task = result.scalar_one_or_none()
-        parsed = parse_failure(task.error_message or "") if task is not None else None
+        stored_version = cast(Task.updated_at, String)
+        result = await self.session.execute(
+            self._scope_query(select(Task, stored_version.label("stored_version")).where(Task.task_id == task_id), Task)
+        )
+        row = result.one_or_none()
+        if row is None:
+            raise ValueError(f"task is not eligible for artifact download retry: {task_id}")
+        task, version = row
+        parsed = parse_failure(task.error_message or "")
         if (
-            task is None
-            or task.status != "failed"
+            task.status != "failed"
             or parsed is None
             or parsed[0] != "artifact_download_failed"
             or not task.provider_job_id
             or not task.provider_id
         ):
             raise ValueError(f"task is not eligible for artifact download retry: {task_id}")
-        # 落 artifact_download_failed 的任务，其调用可能停在 failed（首次下载耗尽后已结算），
-        # 也可能停在 pending（续跑路径下载耗尽，结算与任务翻状态之间有窗口）。两种都受理并
-        # 原地翻回 pending：仍是同一条调用，不新增计费行；上一次下载的失败原文与机器码一并
-        # 清掉，否则重试成功后 resume 结算只翻状态，这条 success 行会一直挂着 download_failed。
-        # 调用行按 ``api_calls.task_id`` 反查——任务与调用的关联只有这一个真相源。
         call_row = await self.session.execute(
             select(ApiCall.id)
             .where(
@@ -647,12 +674,11 @@ class TaskRepository(BaseRepository):
             await self.session.rollback()
             raise ValueError(f"api call is not eligible for artifact download retry: {call_id}")
         now = utc_now()
+        updated_at = max(now, as_utc(task.updated_at) + timedelta(microseconds=1))
         task_update = await self.session.execute(
             update(Task)
-            .where(Task.task_id == task_id, Task.status == "failed")
-            # started_at 一并刷新：重试是新的一段执行，留着首次提交的时间会让面板上的
-            # 耗时按上一段的起点算。
-            .values(status="running", error_message=None, finished_at=None, started_at=now, updated_at=now)
+            .where(Task.task_id == task_id, Task.status == "failed", stored_version == version)
+            .values(status="running", error_message=None, finished_at=None, started_at=now, updated_at=updated_at)
         )
         if rowcount(task_update) != 1:
             await self.session.rollback()
@@ -686,6 +712,7 @@ class TaskRepository(BaseRepository):
             project_name=failed_task.project_name,
             status="failed",
             task_type=failed_task.task_type,
+            episode=_task_episode(failed_task),
         )
         return affected
 
@@ -714,6 +741,7 @@ class TaskRepository(BaseRepository):
             project_name=failed_task.project_name,
             status="failed",
             task_type=failed_task.task_type,
+            episode=_task_episode(failed_task),
         )
         return affected
 
@@ -851,9 +879,9 @@ class TaskRepository(BaseRepository):
             project_name=cancelled_task.project_name,
             status="cancelled",
             task_type=cancelled_task.task_type,
+            episode=_task_episode(cancelled_task),
         )
 
-        # 先把自身入列再级联，响应体里父先于子。
         cancelled.append(task_data)
         dependents = await self.session.execute(
             select(Task.task_id)
@@ -986,7 +1014,6 @@ class TaskRepository(BaseRepository):
         if not task_ids:
             return {"cancelled_count": 0, "skipped_running_count": 0}
 
-        # UPDATE 不经 _scope_query（只接受 Select），按作用域内查出的 id 集合限定目标行
         now = utc_now()
         stmt = (
             update(Task)
@@ -1011,10 +1038,10 @@ class TaskRepository(BaseRepository):
                 project_name=project_name,
                 status="cancelled",
                 task_type=updated_task.task_type,
+                episode=_task_episode(updated_task),
             )
 
         await self.session.commit()
-        # 竞态时部分任务可能在 UPDATE 前被 worker 领走，skipped = 预期取消数 - 实际取消数
         skipped = len(task_ids) - cancelled_count
         return {
             "cancelled_count": cancelled_count,
@@ -1029,7 +1056,6 @@ class TaskRepository(BaseRepository):
         now = utc_now()
         limit = max(1, min(5000, limit))
 
-        # Step 1: collect task_ids to requeue
         id_result = await self.session.execute(
             select(Task.task_id).where(Task.status == "running").order_by(Task.updated_at.asc()).limit(limit)
         )
@@ -1037,7 +1063,6 @@ class TaskRepository(BaseRepository):
         if not task_ids:
             return 0
 
-        # Step 2: batch UPDATE — single round-trip for all tasks
         await self.session.execute(
             update(Task)
             .where(Task.task_id.in_(task_ids), Task.status == "running")
@@ -1052,7 +1077,6 @@ class TaskRepository(BaseRepository):
         )
         await self.session.flush()
 
-        # Step 3: reload updated tasks in one SELECT IN
         rows = await self.session.execute(select(Task).where(Task.task_id.in_(task_ids), Task.status == "queued"))
         requeued_tasks = rows.scalars().all()
 
@@ -1066,12 +1090,42 @@ class TaskRepository(BaseRepository):
         task = result.scalar_one_or_none()
         return _task_to_dict(task) if task else None
 
+    async def get_active_snapshot(self, *, project_name: str | None = None) -> tuple[list[dict[str, Any]], bool]:
+        latest_model = (
+            select(ApiCall.model)
+            .where(ApiCall.task_id == Task.task_id)
+            .order_by(ApiCall.started_at.desc(), ApiCall.id.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        stmt = select(Task, case((Task.status == "running", latest_model)))
+        if project_name is None:
+            stmt = stmt.where(Task.status.in_(ACTIVE_TASK_STATUSES)).order_by(Task.status, Task.queued_at, Task.task_id)
+        else:
+            active_statuses = [literal(status, literal_execute=True) for status in ACTIVE_TASK_STATUSES]
+            stmt = stmt.where(Task.project_name == project_name, Task.status.in_(active_statuses)).order_by(
+                Task.project_name, Task.user_id, Task.task_type, Task.resource_id, Task.task_id
+            )
+        rows = (await self.session.execute(self._scope_query(stmt.limit(ACTIVE_TASK_SNAPSHOT_LIMIT + 1), Task))).all()
+        items = [{**_task_to_dict(task), "model": model} for task, model in rows[:ACTIVE_TASK_SNAPSHOT_LIMIT]]
+        return items, len(rows) > ACTIVE_TASK_SNAPSHOT_LIMIT
+
+    async def get_many(self, task_ids: list[str], *, project_name: str | None = None) -> dict[str, dict[str, Any]]:
+        if not task_ids:
+            return {}
+        stmt = select(Task).where(Task.task_id.in_(task_ids))
+        if project_name is not None:
+            stmt = stmt.where(Task.project_name == project_name)
+        rows = await self.session.execute(self._scope_query(stmt, Task))
+        return {task.task_id: _task_to_dict(task) for task in rows.scalars()}
+
     async def list_tasks(
         self,
         *,
         project_name: str | None = None,
         status: str | None = None,
         task_type: str | None = None,
+        resource_id: str | None = None,
         source: str | None = None,
         page: int = 1,
         page_size: int = 50,
@@ -1087,6 +1141,8 @@ class TaskRepository(BaseRepository):
             filters.append(Task.status == status)
         if task_type:
             filters.append(Task.task_type == task_type)
+        if resource_id is not None:
+            filters.append(Task.resource_id == resource_id)
         if source:
             filters.append(Task.source == source)
 
@@ -1136,7 +1192,6 @@ class TaskRepository(BaseRepository):
         if project_name:
             filters.append(Task.project_name == project_name)
 
-        # Group by status
         stmt = select(Task.status, func.count().label("cnt")).where(*filters).group_by(Task.status)
         stmt = self._scope_query(stmt, Task)
         result = await self.session.execute(stmt)
@@ -1158,8 +1213,6 @@ class TaskRepository(BaseRepository):
         stats["total"] = total
         return stats
 
-    # ---- Worker Lease ----
-
     async def acquire_or_renew_lease(
         self,
         *,
@@ -1171,7 +1224,6 @@ class TaskRepository(BaseRepository):
         lease_until = now_epoch + max(1.0, float(ttl))
         updated_at = utc_now()
 
-        # Fast path: renew existing lease only when we own it or it's expired.
         update_result = await self.session.execute(
             update(WorkerLease)
             .where(
@@ -1188,7 +1240,6 @@ class TaskRepository(BaseRepository):
             await self.session.commit()
             return True
 
-        # Slow path: lease row may not exist yet; try to create it.
         lease = WorkerLease(
             name=name,
             owner_id=owner_id,
@@ -1200,7 +1251,6 @@ class TaskRepository(BaseRepository):
             await self.session.commit()
             return True
         except IntegrityError:
-            # Another worker won the race to insert; treat as normal contention.
             await self.session.rollback()
             return False
 

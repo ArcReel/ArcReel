@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import sqlite3
 import unicodedata
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
@@ -17,15 +19,15 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.artifact_activation import ArtifactComparer, ArtifactCurrencyResolver, RegisteredArtifactResolver
-from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestError, ArtifactStatus
+from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactKey, ArtifactManifestError, ArtifactStatus
 from lib.edit_timeline.errors import EditTimelineError
-from lib.edit_timeline.store import EditTimelineStore
+from lib.edit_timeline.store import EditTimelineStore, episode_timeline_dir_index
 from lib.episode.episode_ledger import (
     SourceDoc,
     normalize_source_text,
     parse_positive_episode_num,
 )
-from lib.episode.episode_paths import episode_source_relpath
+from lib.episode.episode_paths import episode_drafts_relpath, episode_source_relpath
 from lib.episode.episode_replan import replan_candidate
 from lib.episode.episode_sources import (
     legacy_cut_episode_ids,
@@ -39,24 +41,19 @@ from lib.project.asset_derivatives import derivative_artifact_key, derivative_ta
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key
 from lib.project.data_validator import DataValidator
 from lib.project.episode_asset_references import episode_referenced_assets
-from lib.project.project_manager import ProjectManager, is_reference_video_project
+from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import (
     MIGRATION_FAILURE_CODE,
     MIGRATION_FAILURE_FILENAME,
     MigrationFailureRecord,
+    load_migration_failure,
     load_migration_verdict,
 )
 from lib.project.project_migration_report import MigrationReport, visible_migration_report
 from lib.project.source_revision import SourceRevisionResult, SourceScope, compute_source_revision
-from lib.references.reference_admission import admit_references, admit_storyboard_items
+from lib.references.reference_admission import SHEET_REQUIRED_ASSET_TYPES, admit_references, admit_storyboard_items
 from lib.references.reference_catalog import build_reference_catalog
 from lib.script import script_review
-from lib.script.draft_quarantine import (
-    QUARANTINE_KIND_PROMPT_AUTHORING,
-    quarantine_exists,
-    quarantine_path,
-    read_quarantine,
-)
 from lib.script.reference_video.text_parser import derive_references_from_text
 from lib.script.script_models import get_generated_assets, script_duration_total
 from lib.script.script_skeleton import SKELETONS, STORYBOARD_ITEM_ID_PATTERN, ensure_route_skeleton, resolve_kind_items
@@ -78,6 +75,23 @@ from lib.workflow.operation_admission import (
 from lib.workflow.workflow_rules import workflow_rule
 
 logger = logging.getLogger(__name__)
+
+
+EPISODE_NEXT_STEPS_PAGE_SIZE = 32
+
+
+def _encode_episode_cursor(revision: str, offset: int) -> str:
+    return f"{revision}.{offset}"
+
+
+def _decode_episode_cursor(cursor: str, revision: str, total: int) -> int:
+    digest, _, offset = cursor.rpartition(".")
+    if digest != revision or not offset.isascii() or not offset.isdecimal() or len(offset) > 10:
+        raise WorkflowRequestError("invalid or expired episode cursor")
+    start = int(offset)
+    if not 0 < start < total or start % EPISODE_NEXT_STEPS_PAGE_SIZE:
+        raise WorkflowRequestError("invalid episode cursor offset")
+    return start
 
 
 class WorkflowRequestError(ValueError):
@@ -123,14 +137,12 @@ class WorkflowActionType(StrEnum):
     自动进入各处覆盖检查，不必再手抄一份清单。
     """
 
-    # 本模块给出的建议下一步及其分岔
     NONE = "none"
     COLLECT_PROJECT_INPUT = "collect_project_input"
     CREATE_EPISODE = "create_episode"
     DRAFT_SELLING_POINTS = "draft_selling_points"
     PLAN_EPISODES = "plan_episodes"
     RESET_EPISODE_PLANNING = "reset_episode_planning"
-    RESOLVE_DRAFT = "resolve_draft"
     PREPARE_SCRIPT_PLAN = "prepare_script_plan"
     START_BLANK_SCRIPT = "start_blank_script"
     PROVIDE_EPISODE_SOURCE = "provide_episode_source"
@@ -145,13 +157,10 @@ class WorkflowActionType(StrEnum):
     GENERATE_VIDEOS = "generate_videos"
     CREATE_EDIT_TIMELINE = "create_edit_timeline"
 
-    # 数据升级失败的项目在任何阶段都只报这一个动作
     RETRY_PROJECT_MIGRATION = "retry_project_migration"
 
-    # ``build_workflow_plan`` 投影时注入的动作
     PATCH_EPISODE_SCRIPT = "patch_episode_script"
 
-    # ``GenerationAction`` 闭集；整批准入判定与任务失败把它原样交回成 next_action
     RETRY = "retry"
     FIX_INPUT = "fix_input"
     GENERATE_DEPENDENCY = "generate_dependency"
@@ -183,16 +192,6 @@ class WorkflowOperation(BaseModel):
     reason: AdmissionReason | None = None
 
 
-class WorkflowDraft(BaseModel):
-    """目标集上在场的一份草稿。``needs_repair`` 区分待修复草稿与 Agent 的可编辑草稿。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    kind: str
-    path: str
-    needs_repair: bool
-
-
 class WorkflowContent(BaseModel):
     """内容现状：各类内容此刻是什么样，不含「该做哪一步」的判断。
 
@@ -214,18 +213,13 @@ class WorkflowContent(BaseModel):
     episode_source: Literal["present", "absent", "not_applicable"] | None = None
     episode_plan_stale: bool = False
     expected_stale_script_plan_revision: str | None = None
-    drafts: list[WorkflowDraft] = Field(default_factory=list)
     formal_script: Literal["present", "absent", "invalid"] | None = None
     script_item_count: int | None = None
     pending_authoring_ids: list[str] = Field(default_factory=list)
     needs_replan_ids: list[str] = Field(default_factory=list)
-    #: 本集引用、但没有资产图的角色 / 场景 / 道具（含衍生），与生成入口同一判定（ADR 0073）。
     referenced_assets_without_sheet: list[str] = Field(default_factory=list)
-    #: 本集引用、但没有登记的名字；生成入口会据此拒绝。
     unregistered_references: list[str] = Field(default_factory=list)
-    #: 本集引用、资产图过期的资产（含衍生）。只陈述，不进建议的下一步。
     referenced_asset_sheets_stale: list[str] = Field(default_factory=list)
-    #: 本集引用、缺描述因而不能生成资产图的资产（含衍生）。只陈述，不进建议的下一步。
     referenced_assets_without_description: list[str] = Field(default_factory=list)
     episode_complete: bool = False
     project_complete: bool = False
@@ -242,7 +236,7 @@ class WorkflowStatus(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal[2] = 2
+    schema_version: Literal[3] = 3
     project_revision: str
     source_revision: str | None
     project: WorkflowProject
@@ -252,18 +246,17 @@ class WorkflowStatus(BaseModel):
     content: WorkflowContent | None
     operations: dict[str, WorkflowOperation] = Field(default_factory=dict)
     gates: dict[str, dict[str, Any]]
-    artifacts: dict[str, dict[str, Any]]
+    artifacts: dict[str, dict[str, Any]] = Field(
+        description="asset_sheets contains only assets referenced by the target episode."
+    )
     next_action: WorkflowNextAction
     next_alternatives: list[WorkflowNextAction] = Field(default_factory=list)
     migration_report: MigrationReport | None = None
     """上一次迁移调整了什么、没能带入什么，用户尚未确认过时才给出；只作说明，不影响状态与阻断。"""
 
 
-#: 剪辑时间线目录读不出、或有时间线文件无法解析时记下的 issue 码。
 INVALID_EDIT_TIMELINES_CODE = "invalid_edit_timelines"
-#: 一集完成且集内没有别的建议动作时 ``next_action`` 的理由；此时下一步为 ``none``。
 EPISODE_COMPLETE_REASON = "episode has an edit timeline"
-#: 查询范围内每一集都完成、源文也已排布完时 ``next_action`` 的理由。
 ALL_EPISODES_COMPLETE_REASON = "every episode has an edit timeline"
 
 
@@ -280,12 +273,9 @@ def workflow_finished(status: WorkflowStatus) -> bool:
     }
 
 
-#: 每集脚本的产物态派生值：正式脚本可用即 generated，只有 script_plan 即 segmented。
 EpisodeScriptStatus = Literal["none", "segmented", "generated"]
 
-#: 每集在广度视图上的粗粒度进度，由该集产物计数派生。
 EpisodeProductionStatus = Literal["draft", "scripted", "in_production", "completed"]
-#: 项目摘要的产物判定口径：``verified`` 与规范状态逐件比对；``registered`` 只看清单登记与文件在场。
 ProjectSummaryCurrency = Literal["verified", "registered"]
 
 
@@ -328,8 +318,7 @@ class EpisodeSummary(BaseModel):
     episode: int
     script_status: EpisodeScriptStatus
     status: EpisodeProductionStatus
-    # 该集的内容规模：分镜图生视频报分镜数、参考生视频报视频单元数，
-    # 三种创作类型同一口径。读时按脚本条目数算，不落盘。
+    needs_replan: int = Field(default=0, exclude=True)
     item_count: int
     duration_seconds: int
     storyboards: ArtifactCount
@@ -369,23 +358,84 @@ class ProjectSummary(BaseModel):
     schema_version: Literal[2] = 2
     needs_repair: bool
     repair_reason: str | None
-    #: 按 ``ASSET_SPECS`` 的资产类型键给出资产图计数，新增资产类型自动进入投影。
     assets: dict[str, ArtifactCount]
     episodes_summary: EpisodesSummary
     episodes: list[EpisodeSummary]
-    #: 整本源文还有未规划的原文：已有的集全部完成也不算项目完成，下一步是继续分集规划。
     source_remaining: bool
 
 
 class EpisodeNextStep(BaseModel):
-    """账本中一集建议的下一步，供项目层的逐集清单使用；与按集查询制作状态的 ``next_action`` 相同。"""
+    """逐集清单中的完成事实，以及未完成集的下一步。"""
 
     model_config = ConfigDict(extra="forbid")
 
     episode: int
-    #: 该集的集规划已失效（原文已重新规划），下一步为 ``none``，等待重建。
     plan_stale: bool
-    next_action: WorkflowNextAction
+    episode_complete: bool
+    next_action: WorkflowNextAction | None
+
+
+class EpisodeNextSteps(BaseModel):
+    episodes: list[EpisodeNextStep]
+    next_cursor: str | None = None
+
+
+@dataclass(frozen=True)
+class _Availability:
+    currency: ArtifactCurrencyResolver
+
+    def compare(self, key: ArtifactKey, *, artifact_path: str) -> ArtifactComparison:
+        return self.currency.compare_availability(key, artifact_path=artifact_path)
+
+
+@dataclass
+class _EpisodeFacts:
+    target: WorkflowTarget | None
+    stale: bool
+    revision: str | None
+    script: dict[str, Any]
+    items: list[dict[str, Any]]
+    kind: str | None
+    videos: dict[str, Any]
+    timelines: list[str] | None
+    complete: bool
+    script_issues: list[WorkflowBlocker] = field(default_factory=list)
+    video_issues: list[WorkflowBlocker] = field(default_factory=list)
+    timeline_issues: list[WorkflowBlocker] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class WorkflowRead[T]:
+    """One computation's facts. Consumers treat nested project data and response models as read-only."""
+
+    value: T
+    project: dict[str, Any]
+    load_error: OSError | ValueError | None = None
+
+    def require_project(self) -> dict[str, Any]:
+        if self.load_error is not None:
+            raise self.load_error
+        return self.project
+
+
+@dataclass(frozen=True)
+class WorkflowStatusRead(WorkflowRead[WorkflowStatus]):
+    script: dict[str, Any] | None = None
+    currency: ArtifactCurrencyResolver | None = None
+
+
+@dataclass
+class _ActiveScript:
+    currency: ArtifactCurrencyResolver | None
+    path: str | None = None
+    payload: dict[str, Any] | None = None
+
+    def read(self, manager: ProjectManager, project_name: str, path: str) -> dict[str, Any]:
+        if path != self.path or self.payload is None:
+            snapshot = self.currency.script_snapshot(path).content_bytes if self.currency is not None else None
+            self.payload = manager.load_script_readonly(project_name, path, snapshot=snapshot)
+            self.path = path
+        return self.payload
 
 
 @dataclass(frozen=True)
@@ -393,12 +443,27 @@ class _SharedWorkflowFacts:
     source: SourceRevisionResult | None
     planning_sources: tuple[SourceDoc, ...]
     source_remaining: bool
-    sheets: dict[str, dict[str, Any]]
     episodes: list[tuple[int, dict[str, Any]]]
     currency: ArtifactCurrencyResolver | None
     blockers: tuple[WorkflowBlocker, ...]
     issues: tuple[WorkflowBlocker, ...]
     whole_source: bool
+    active_script: _ActiveScript
+
+
+def _safe_timeline_dir_index(project_path: Path) -> dict[int, list[Path]] | None:
+    try:
+        return episode_timeline_dir_index(project_path)
+    except OSError:
+        return None
+
+
+@dataclass(frozen=True)
+class _WorkspaceSummaryContext:
+    timeline_store: EditTimelineStore
+    timeline_dirs: Mapping[int, list[Path]] | None = None
+    validator: DataValidator | None = None
+    reference_catalog: Any | None = None
 
 
 def _project_revision(project: Mapping[str, Any]) -> str:
@@ -495,7 +560,7 @@ class WorkflowStateService:
     ) -> str:
         try:
             comparison = resolver.compare(key, artifact_path=artifact_path)
-        except (ArtifactManifestError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        except (ArtifactManifestError, OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError) as exc:
             issues.append(
                 WorkflowBlocker(
                     code="artifact_currency_unavailable",
@@ -636,48 +701,37 @@ class WorkflowStateService:
             parsed.append((number, entry))
         return parsed
 
-    def _load_script_artifacts(
+    def _validate_loaded_script(
         self,
         project_path: Path,
-        project_name: str,
         project: dict[str, Any],
-        target: WorkflowTarget,
+        target_episode: int,
+        path: str,
+        script: Any,
         issues: list[WorkflowBlocker],
-        resolver: ArtifactCurrencyResolver | None,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]], str | None]:
-        path = target.script
-        state = ArtifactStatus.CURRENT.value
-        if resolver is not None:
-            state = self._artifact_state(resolver, ArtifactKey.episode_script(target.episode), path, issues)
-            if state not in {ArtifactStatus.CURRENT.value, ArtifactStatus.STALE.value}:
-                return {"state": state, "path": path}, [], None
-        try:
-            script: Any = self.pm.load_script_readonly(project_name, path)
-        except FileNotFoundError:
-            return {"state": "missing", "path": path}, [], None
-        except (OSError, ValueError, json.JSONDecodeError) as exc:
-            issues.append(WorkflowBlocker(code="invalid_script", path=path, reason=str(exc)))
-            return {"state": "blocked", "path": path}, [], None
+        *,
+        validator: DataValidator | None = None,
+        reference_catalog: Any | None = None,
+    ) -> tuple[bool, list[dict[str, Any]], str | None]:
         if not isinstance(script, dict):
             issues.append(WorkflowBlocker(code="invalid_script", path=path, reason="script must be an object"))
-            return {"state": "blocked", "path": path}, [], None
+            return False, [], None
         script_episode = script.get("episode")
-        if script_episode != target.episode or isinstance(script_episode, bool):
+        if script_episode != target_episode or isinstance(script_episode, bool):
             issues.append(
                 WorkflowBlocker(
                     code="script_episode_mismatch",
                     path=f"{path}.episode",
-                    reason=f"script episode must equal target episode {target.episode}",
+                    reason=f"script episode must equal target episode {target_episode}",
                 )
             )
-            return {"state": "blocked", "path": path}, [], None
+            return False, [], None
         try:
             kind = ensure_route_skeleton(script, project.get("content_mode"), project.get("generation_mode"))
         except ValueError as exc:
             issues.append(WorkflowBlocker(code="invalid_project_mode", path="content_mode", reason=str(exc)))
-            return {"state": "blocked", "path": path}, [], None
+            return False, [], None
         raw_items, id_field, _kind = resolve_kind_items(script, kind=kind)
-        # 空的正式脚本合法（见 docs/adr/0091）：「非空」只留在各 AI 生成动作的产出验收里。
         if not isinstance(raw_items, list) or not all(isinstance(item, dict) for item in raw_items):
             issues.append(
                 WorkflowBlocker(
@@ -686,7 +740,7 @@ class WorkflowStateService:
                     reason=f"{kind} must be an array of objects",
                 )
             )
-            return {"state": "blocked", "path": path}, [], kind
+            return False, [], kind
         seen_ids: set[str] = set()
         for index, item in enumerate(raw_items):
             resource_id = item.get(id_field)
@@ -698,7 +752,7 @@ class WorkflowStateService:
                         reason=f"{id_field} must be a non-empty string",
                     )
                 )
-                return {"state": "blocked", "path": path}, [], kind
+                return False, [], kind
             if kind != "video_units" and STORYBOARD_ITEM_ID_PATTERN.fullmatch(resource_id) is None:
                 issues.append(
                     WorkflowBlocker(
@@ -707,7 +761,7 @@ class WorkflowStateService:
                         reason=f"invalid {id_field}: {resource_id}",
                     )
                 )
-                return {"state": "blocked", "path": path}, [], kind
+                return False, [], kind
             if resource_id in seen_ids:
                 issues.append(
                     WorkflowBlocker(
@@ -716,7 +770,7 @@ class WorkflowStateService:
                         reason=f"duplicate {id_field}: {resource_id}",
                     )
                 )
-                return {"state": "blocked", "path": path}, [], kind
+                return False, [], kind
             seen_ids.add(resource_id)
             duration = item.get("duration_seconds")
             duration_max = 300 if kind == "video_units" else 60
@@ -738,12 +792,14 @@ class WorkflowStateService:
                         reason=f"duration_seconds must be an integer between 1 and {duration_max}",
                     )
                 )
-                return {"state": "blocked", "path": path}, [], kind
-        validation = DataValidator(str(self.pm.projects_dir)).validate_episode_payload(
+                return False, [], kind
+        active_validator = DataValidator(str(self.pm.projects_dir)) if validator is None else validator
+        validation = active_validator.validate_episode_payload(
             project_path,
             project,
             script,
             validate_artifacts=False,
+            reference_catalog=reference_catalog,
         )
         if not validation.valid:
             issues.append(
@@ -753,13 +809,42 @@ class WorkflowStateService:
                     reason="; ".join(validation.errors),
                 )
             )
+            return False, [], kind
+        return True, raw_items, kind
+
+    def _load_script_artifacts(
+        self,
+        project_path: Path,
+        project_name: str,
+        project: dict[str, Any],
+        target: WorkflowTarget,
+        issues: list[WorkflowBlocker],
+        resolver: ArtifactComparer | None,
+        active_script: _ActiveScript,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], str | None]:
+        path = target.script
+        state = ArtifactStatus.CURRENT.value
+        if resolver is not None:
+            state = self._artifact_state(resolver, ArtifactKey.episode_script(target.episode), path, issues)
+            if state not in {ArtifactStatus.CURRENT.value, ArtifactStatus.STALE.value}:
+                return {"state": state, "path": path}, [], None
+        try:
+            script: Any = active_script.read(self.pm, project_name, path)
+        except FileNotFoundError:
+            return {"state": "missing", "path": path}, [], None
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            issues.append(WorkflowBlocker(code="invalid_script", path=path, reason=str(exc)))
+            return {"state": "blocked", "path": path}, [], None
+        valid, raw_items, kind = self._validate_loaded_script(
+            project_path, project, target.episode, path, script, issues
+        )
+        if not valid:
             return {"state": "blocked", "path": path}, [], kind
         return {"state": state, "path": path}, raw_items, kind
 
     @classmethod
-    def _media_collection(
+    def _media_states(
         cls,
-        project_path: Path,
         items: list[dict[str, Any]],
         kind: str | None,
         field: str,
@@ -767,17 +852,17 @@ class WorkflowStateService:
         episode: int,
         resolver: ArtifactComparer | None,
         issues: list[WorkflowBlocker],
-    ) -> dict[str, Any]:
-        collection: dict[str, Any] = _empty_collection()
+        count_replan_as_stale: bool = True,
+    ) -> Iterator[tuple[str, str]]:
         if kind is None:
-            return collection
+            return
         id_field = SKELETONS[kind].id_field
         for item in items:
             resource_id = item.get(id_field)
             if not isinstance(resource_id, str) or not resource_id:
                 continue
-            if kind == "video_units" and item.get("needs_replan") is True:
-                collection["stale_ids"].append(resource_id)
+            if count_replan_as_stale and kind == "video_units" and item.get("needs_replan") is True:
+                yield resource_id, "stale"
                 continue
             artifact_path = get_generated_assets(item).get(field)
             if resolver is not None and isinstance(artifact_path, str) and artifact_path:
@@ -788,29 +873,58 @@ class WorkflowStateService:
                     if field == "video_clip"
                     else ArtifactKey.episode_audio(episode, resource_id)
                 )
-                cls._classify_artifact(
-                    collection,
-                    resolver=resolver,
-                    key=key,
-                    artifact_path=artifact_path,
-                    resource_id=resource_id,
-                    issues=issues,
-                )
+                yield resource_id, cls._artifact_state(resolver, key, artifact_path, issues)
             else:
-                collection["missing_ids"].append(resource_id)
+                yield resource_id, "missing"
+
+    @staticmethod
+    def _collect_media(states: Iterator[tuple[str, str]]) -> dict[str, Any]:
+        collection: dict[str, Any] = _empty_collection()
+        for resource_id, state in states:
+            if state == "blocked":
+                collection["state"] = "blocked"
+            else:
+                collection[f"{state}_ids"].append(resource_id)
         return collection
 
+    @classmethod
+    def _media_collection(
+        cls,
+        items: list[dict[str, Any]],
+        kind: str | None,
+        field: str,
+        *,
+        episode: int,
+        resolver: ArtifactComparer | None,
+        issues: list[WorkflowBlocker],
+        count_replan_as_stale: bool = True,
+    ) -> dict[str, Any]:
+        return cls._collect_media(
+            cls._media_states(
+                items,
+                kind,
+                field,
+                episode=episode,
+                resolver=resolver,
+                issues=issues,
+                count_replan_as_stale=count_replan_as_stale,
+            )
+        )
+
     def get_status(self, project_name: str, episode: int | None = None) -> WorkflowStatus:
+        return self.read_status(project_name, episode).value
+
+    def read_status(self, project_name: str, episode: int | None = None) -> WorkflowStatusRead:
         project_path = self.pm.get_project_path(project_name)
         try:
             project: Any = self.pm.load_project(project_name)
             if not isinstance(project, dict):
                 raise ValueError("project.json must be an object")
         except (OSError, ValueError) as exc:
-            failure = load_migration_verdict(project_path)
+            failure = load_migration_failure(project_path)
             if failure is not None:
-                return self._migration_blocked_status({}, failure)
-            return WorkflowStatus(
+                return WorkflowStatusRead(self._migration_blocked_status({}, failure), {}, load_error=exc)
+            status = WorkflowStatus(
                 project_revision="",
                 source_revision=None,
                 project=WorkflowProject(content_mode="unknown", generation_mode="unknown", grid_storyboard=False),
@@ -821,50 +935,86 @@ class WorkflowStateService:
                 artifacts={},
                 next_action=_action(WorkflowActionType.NONE, "project data cannot be read"),
             )
-        failure = load_migration_verdict(project_path)
+            return WorkflowStatusRead(status, {}, load_error=exc)
+        failure = load_migration_verdict(project_path, project=project)
         if failure is not None:
-            return self._migration_blocked_status(project, failure)
+            return WorkflowStatusRead(self._migration_blocked_status(project, failure), project)
         shared = self._shared_facts(project_path, project)
         status = self._get_status(project_name, project, project_path, episode, shared)
         status.migration_report = visible_migration_report(project_path)
-        return status
+        active = shared.active_script
+        script = active.payload if status.target and status.target.script == active.path else None
+        return WorkflowStatusRead(status, project, script=script, currency=shared.currency)
 
-    def get_episode_next_steps(self, project_name: str) -> list[EpisodeNextStep]:
-        """按账本顺序给出每一集的下一步。
+    def get_episode_next_steps(
+        self, project_name: str, episodes: list[int] | None = None, cursor: str | None = None
+    ) -> EpisodeNextSteps:
+        return self.read_episode_next_steps(project_name, episodes, cursor).value
 
-        项目整体不可用（迁移失败、项目数据读不出、存在 blockers）时没有集层的下一步，返回空列表；
-        此时项目层的制作状态会说明原因。
-        """
-
+    def read_episode_next_steps(
+        self, project_name: str, episodes: list[int] | None = None, cursor: str | None = None
+    ) -> WorkflowRead[EpisodeNextSteps]:
         project_path = self.pm.get_project_path(project_name)
         try:
             project: Any = self.pm.load_project(project_name)
         except FileNotFoundError:
             raise
         except (OSError, ValueError):
-            return []
-        if not isinstance(project, dict) or load_migration_verdict(project_path) is not None:
-            return []
+            return WorkflowRead(EpisodeNextSteps(episodes=[]), {})
+        if not isinstance(project, dict) or load_migration_verdict(project_path, project=project) is not None:
+            return WorkflowRead(EpisodeNextSteps(episodes=[]), {})
         shared = self._shared_facts(project_path, project)
         if shared.blockers:
-            return []
-        steps: list[EpisodeNextStep] = []
-        for pair in shared.episodes:
-            status = self._episode_status(project_name, project, project_path, shared, pair)
+            return WorkflowRead(EpisodeNextSteps(episodes=[]), {})
+        ledger = shared.episodes
+        next_cursor = None
+        if episodes is not None:
+            requested = set(episodes)
+            if (
+                cursor is not None
+                or not 1 <= len(episodes) <= EPISODE_NEXT_STEPS_PAGE_SIZE
+                or len(requested) != len(episodes)
+                or min(requested) < 1
+            ):
+                raise WorkflowRequestError(
+                    f"request up to {EPISODE_NEXT_STEPS_PAGE_SIZE} distinct positive episode numbers without a cursor"
+                )
+            window = [pair for pair in ledger if pair[0] in requested]
+            if len(window) != len(requested):
+                raise WorkflowRequestError("unknown episode number")
+        else:
+            revision = prefixed_canonical_json_digest(project.get("episodes", []))
+            start = _decode_episode_cursor(cursor, revision, len(ledger)) if cursor is not None else 0
+            window = ledger[start : start + EPISODE_NEXT_STEPS_PAGE_SIZE]
+            if start + EPISODE_NEXT_STEPS_PAGE_SIZE < len(ledger):
+                next_cursor = _encode_episode_cursor(revision, start + EPISODE_NEXT_STEPS_PAGE_SIZE)
+        steps = []
+        for pair in window:
+            facts = self._scan_episode(project_name, project, project_path, shared, pair)
+            action = None
+            if not facts.complete:
+                if facts.stale:
+                    action = self._stale_action()
+                else:
+                    action = self._episode_status(project_name, project, project_path, shared, pair).next_action
             steps.append(
                 EpisodeNextStep(
-                    episode=pair[0],
-                    plan_stale=status.content is not None and status.content.episode_plan_stale,
-                    next_action=status.next_action,
+                    episode=pair[0], plan_stale=facts.stale, episode_complete=facts.complete, next_action=action
                 )
             )
-        return steps
+        return WorkflowRead(EpisodeNextSteps(episodes=steps, next_cursor=next_cursor), project)
 
     def get_project_summary(
         self,
         project_name: str,
         *,
-        preloaded_scripts: Mapping[str, dict[str, Any]] | None = None,
+        preloaded_scripts: Mapping[str, dict[str, Any] | None] | None = None,
+        detail_scripts: dict[str, dict[str, Any] | None] | None = None,
+        project: dict[str, Any] | None = None,
+        workspace: bool = False,
+        episode_numbers: list[int] | None = None,
+        include_episodes: bool = True,
+        media_paths: set[str] | None = None,
         currency: ProjectSummaryCurrency = "verified",
     ) -> ProjectSummary:
         """项目在广度视图上的投影（见 ``ProjectSummary``）。
@@ -877,35 +1027,80 @@ class WorkflowStateService:
         与在场，不读产物内容（在场检查只探一个字节）。列表页取后者，其余取前者。
         """
 
-        project = self.pm.load_project(project_name)
+        if not include_episodes and episode_numbers is not None:
+            raise WorkflowRequestError("include_episodes=false cannot be combined with episode_numbers")
+        project = self.pm.load_project(project_name) if project is None else project
         project_path = self.pm.get_project_path(project_name)
-        failure = load_migration_verdict(project_path)
+        episodes = [] if not include_episodes else self._episodes(project, [])
+        if episode_numbers is not None:
+            requested = set(episode_numbers)
+            episodes = [pair for pair in episodes if pair[0] in requested]
+            if (
+                not requested
+                or min(requested) < 1
+                or len(requested) != len(episode_numbers)
+                or len(episodes) != len(requested)
+            ):
+                raise WorkflowRequestError("expected distinct positive episode numbers from the current ledger")
+        failure = load_migration_verdict(project_path, project=project)
         if failure is not None:
-            return self._migration_blocked_summary(project, self._episodes(project, []), failure)
-        episodes = self._episodes(project, [])
+            return self._migration_blocked_summary(project, episodes, failure)
         try:
             resolver: ArtifactComparer | None = (
                 RegisteredArtifactResolver(project_path, project)
                 if currency == "registered"
-                else ArtifactCurrencyResolver(project_path)
+                else ArtifactCurrencyResolver(project_path, project=project)
             )
-        except (ArtifactManifestError, OSError, RuntimeError, TypeError, ValueError):
-            # 清单读不出来时不退回「文件存在即产物存在」：本投影一律按 0 件可用报告，
-            # 与工作台把它记成 artifact_currency_unavailable 阻断同一口径。
+        except (ArtifactManifestError, OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError):
             resolver = None
-        assets = self._asset_counts(project_path, project, resolver)
-        episode_summaries = [
-            self._episode_summary(
-                project_name,
-                project,
-                project_path,
-                number,
-                entry,
-                resolver=resolver,
-                preloaded_scripts=preloaded_scripts,
+        with contextlib.ExitStack() as stack:
+            if isinstance(resolver, RegisteredArtifactResolver):
+                stack.enter_context(resolver.batch_inspect())
+            assets = self._asset_counts(project_path, project, resolver) if episode_numbers is None else {}
+            workspace_ctx = (
+                _WorkspaceSummaryContext(
+                    timeline_store=EditTimelineStore(self.pm, project_name),
+                    timeline_dirs=_safe_timeline_dir_index(project_path) if workspace else None,
+                    validator=DataValidator(str(self.pm.projects_dir)) if workspace else None,
+                    reference_catalog=(
+                        build_reference_catalog(project)
+                        if workspace and project.get("generation_mode") != "reference_video"
+                        else None
+                    ),
+                )
+                if episodes
+                else None
             )
-            for number, entry in episodes
-        ]
+            episode_summaries = []
+            for number, entry in episodes:
+                script_file = entry.get("script_file")
+                if detail_scripts is not None and script_file and script_file not in detail_scripts:
+                    path = f"scripts/{self.pm.normalize_script_filename(script_file)}"
+                    snapshot = (
+                        resolver.script_snapshot(path) if isinstance(resolver, ArtifactCurrencyResolver) else None
+                    )
+                    try:
+                        detail_scripts[script_file] = self.pm.load_script(
+                            project_name, script_file, snapshot=snapshot.content_bytes if snapshot else None
+                        )
+                    except FileNotFoundError:
+                        detail_scripts[script_file] = None
+                episode_summaries.append(
+                    self._episode_summary(
+                        project_name,
+                        project,
+                        project_path,
+                        number,
+                        entry,
+                        workspace=workspace,
+                        media_paths=media_paths,
+                        resolver=resolver,
+                        preloaded_scripts=detail_scripts if detail_scripts is not None else preloaded_scripts,
+                        workspace_ctx=workspace_ctx,
+                    )
+                )
+                if isinstance(resolver, ArtifactCurrencyResolver):
+                    resolver.release_episode()
         return ProjectSummary(
             needs_repair=False,
             repair_reason=None,
@@ -938,10 +1133,14 @@ class WorkflowStateService:
         number: int,
         entry: dict[str, Any],
         *,
+        workspace: bool,
+        media_paths: set[str] | None = None,
         resolver: ArtifactComparer | None,
-        preloaded_scripts: Mapping[str, dict[str, Any]] | None,
+        preloaded_scripts: Mapping[str, dict[str, Any] | None] | None,
+        workspace_ctx: _WorkspaceSummaryContext | None = None,
     ) -> EpisodeSummary:
         script_status = self._episode_script_status(project, project_path, number, entry, resolver)
+        script = None
         items: list[dict[str, Any]] = []
         kind: str | None = None
         if script_status == "generated":
@@ -956,10 +1155,14 @@ class WorkflowStateService:
                     items = (
                         [item for item in raw_items if isinstance(item, dict)] if isinstance(raw_items, list) else []
                     )
+        if media_paths is not None:
+            for item in items:
+                generated = item.get("generated_assets")
+                if isinstance(generated, dict):
+                    media_paths.update(path for path in generated.values() if isinstance(path, str))
         storyboards = (
             ArtifactCount.of(
                 self._media_collection(
-                    project_path,
                     items,
                     kind,
                     "storyboard_image",
@@ -972,27 +1175,93 @@ class WorkflowStateService:
             if project.get("generation_mode") == "storyboard"
             else ArtifactCount.zero()
         )
-        videos = ArtifactCount.of(
-            self._media_collection(
-                project_path,
-                items,
-                kind,
-                "video_clip",
-                episode=number,
-                resolver=resolver,
-                issues=[],
-            ),
-            total=len(items),
+        replan = sum(item.get("needs_replan") is True for item in items) if kind == "video_units" else 0
+        if workspace:
+            video_collection: dict[str, Any] = _empty_collection()
+            complete_available = 0
+            video_blocked = False
+            if kind is not None:
+                id_field = SKELETONS[kind].id_field
+                for item in items:
+                    resource_id = item.get(id_field)
+                    if not isinstance(resource_id, str) or not resource_id:
+                        continue
+                    artifact_path = get_generated_assets(item).get("video_clip")
+                    if resolver is not None and isinstance(artifact_path, str) and artifact_path:
+                        state = self._artifact_state(
+                            resolver,
+                            ArtifactKey.episode_video(number, resource_id),
+                            artifact_path,
+                            [],
+                        )
+                    else:
+                        state = "missing"
+                    if state == "blocked":
+                        video_collection["state"] = "blocked"
+                    else:
+                        video_collection[f"{state}_ids"].append(resource_id)
+                    if kind == "video_units" and item.get("needs_replan") is True:
+                        complete_available += 1
+                    elif state == "blocked":
+                        video_blocked = True
+                    elif state in {"current", "stale"}:
+                        complete_available += 1
+            videos = ArtifactCount.of(video_collection, total=len(items))
+        else:
+            complete_available = 0
+            video_blocked = False
+            videos = ArtifactCount.of(
+                self._media_collection(
+                    items,
+                    kind,
+                    "video_clip",
+                    episode=number,
+                    resolver=resolver,
+                    issues=[],
+                    count_replan_as_stale=True,
+                ),
+                total=len(items),
+            )
+        store = workspace_ctx.timeline_store if workspace_ctx is not None else EditTimelineStore(self.pm, project_name)
+        status = _episode_production_status(
+            script_status,
+            storyboards,
+            videos,
+            has_edit_timeline=not workspace and store.has_documents(number),
         )
+        if workspace and script is not None and items and not video_blocked and complete_available >= len(items):
+            target = self._episode_target(number, entry, [])
+            if target is not None:
+                valid, validated_items, _validated_kind = self._validate_loaded_script(
+                    project_path,
+                    project,
+                    number,
+                    target.script,
+                    script,
+                    [],
+                    validator=workspace_ctx.validator if workspace_ctx is not None else None,
+                    reference_catalog=workspace_ctx.reference_catalog if workspace_ctx is not None else None,
+                )
+                if valid and len(validated_items) == len(items):
+                    episode_dirs = (
+                        workspace_ctx.timeline_dirs.get(number, ())
+                        if workspace_ctx is not None and workspace_ctx.timeline_dirs is not None
+                        else None
+                    )
+                    timelines = self._edit_timeline_ids(
+                        project_name,
+                        number,
+                        [],
+                        timeline_store=store,
+                        episode_dirs=episode_dirs,
+                    )
+                    if timelines:
+                        status = "completed"
         return EpisodeSummary(
             episode=number,
             script_status=script_status,
-            status=_episode_production_status(
-                script_status,
-                storyboards,
-                videos,
-                has_edit_timeline=EditTimelineStore(self.pm, project_name).has_documents(number),
-            ),
+            status=status,
+            needs_replan=replan,
             item_count=len(items),
             duration_seconds=script_duration_total(kind, items) if kind is not None else 0,
             storyboards=storyboards,
@@ -1003,7 +1272,7 @@ class WorkflowStateService:
         self,
         project_name: str,
         entry: dict[str, Any],
-        preloaded_scripts: Mapping[str, dict[str, Any]] | None,
+        preloaded_scripts: Mapping[str, dict[str, Any] | None] | None,
     ) -> dict[str, Any] | None:
         script_file = entry.get("script_file")
         if not isinstance(script_file, str) or not script_file:
@@ -1013,8 +1282,6 @@ class WorkflowStateService:
         try:
             return self.pm.load_script_readonly(project_name, script_file)
         except (FileNotFoundError, OSError, ValueError, json.JSONDecodeError):
-            # 列出项目不因一集剧本损坏而失败：该集按 0 件产物报告，损坏本身由工作台的
-            # 制作状态查询报成 invalid_script 阻断。
             return None
 
     def _episode_script_status(
@@ -1039,13 +1306,7 @@ class WorkflowStateService:
             if state in {ArtifactStatus.CURRENT.value, ArtifactStatus.STALE.value}:
                 return "generated"
         script_plan = script_review.script_plan_path(project_path, project, number)
-        if script_plan is None:
-            return "none"
-        if script_review.script_plan_quarantined(project_path, project, number):
-            # 草稿在场即已分段：首轮拆分失败时正式文件从未写过，报 none 会把用户
-            # 路由回源文审阅页，见不到草稿详情与修复入口。
-            return "segmented"
-        if resolver is None:
+        if script_plan is None or resolver is None:
             return "none"
         state = self._artifact_state(
             resolver, ArtifactKey.episode_script_plan(number), script_plan.relative_to(project_path).as_posix(), []
@@ -1139,13 +1400,10 @@ class WorkflowStateService:
                         reason="ad workflow does not support grid storyboards",
                     )
                 )
-        # ``get_status`` refuses an unmigrated project before reaching here, so the
-        # only way to arrive without a resolver is a damaged sidecar — a blocker,
-        # never permission to classify artifacts by filesystem existence instead.
         currency: ArtifactCurrencyResolver | None = None
         try:
-            currency = ArtifactCurrencyResolver(project_path)
-        except (ArtifactManifestError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            currency = ArtifactCurrencyResolver(project_path, project=project)
+        except (ArtifactManifestError, OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError) as exc:
             blockers.append(
                 WorkflowBlocker(
                     code="artifact_currency_unavailable",
@@ -1164,13 +1422,12 @@ class WorkflowStateService:
             )
         source = self._source_revision(project_path, project, str(mode), issues)
         planning_sources = planning_docs(project, source) if mode != "ad" else ()
-        sheets = self._asset_sheets(project_path, project, issues, currency)
         episodes = self._episodes(project, issues)
         return _SharedWorkflowFacts(
+            active_script=_ActiveScript(currency),
             source=source,
             planning_sources=planning_sources,
             source_remaining=source_remaining(project, list(planning_sources)),
-            sheets=sheets,
             episodes=episodes,
             currency=currency,
             blockers=tuple(blockers),
@@ -1199,7 +1456,7 @@ class WorkflowStateService:
                 content=None,
                 operations={},
                 gates={},
-                artifacts=self._base_artifacts(project, shared),
+                artifacts=self._base_artifacts(project),
                 next_action=_action(WorkflowActionType.NONE, "workflow is blocked"),
             )
         if mode == "ad":
@@ -1234,24 +1491,28 @@ class WorkflowStateService:
         """
         if not shared.episodes:
             return self._project_status(project, shared)
-        first: WorkflowStatus | None = None
-        first_stale: WorkflowStatus | None = None
+        first_stale = None
         any_complete = False
-        for pair in shared.episodes:
-            status = self._episode_status(project_name, project, project_path, shared, pair)
-            first = first or status
-            if status.content is not None and status.content.episode_plan_stale:
-                first_stale = first_stale or status
-                continue
-            if status.content is None or not status.content.episode_complete:
-                return status
-            any_complete = True
-        assert first is not None
+        assert shared.currency is not None
+        for index, pair in enumerate(shared.episodes):
+            facts = self._scan_episode(project_name, project, project_path, shared, pair)
+            if index == 0 or (facts.stale and first_stale is None and not shared.source_remaining):
+                shared.currency.retain_fallback_script(facts.target.script if facts.target else None)
+            if facts.stale:
+                first_stale = first_stale or pair
+            elif not facts.complete:
+                shared.currency.retain_fallback_script(None)
+                return self._episode_status(project_name, project, project_path, shared, pair)
+            else:
+                any_complete = True
+        selected = first_stale if first_stale and not shared.source_remaining else shared.episodes[0]
+        first = self._episode_status(project_name, project, project_path, shared, selected)
+        shared.currency.retain_fallback_script(None)
         if shared.source_remaining:
             next_action = self._planning_action(project, shared, "source text remains unplanned")
         elif first_stale is not None:
             reason = "remaining episodes await replanning" if any_complete else "every episode awaits replanning"
-            return first_stale.model_copy(
+            return first.model_copy(
                 update={"next_action": _action(WorkflowActionType.NONE, reason), "next_alternatives": []}
             )
         else:
@@ -1302,10 +1563,10 @@ class WorkflowStateService:
         )
 
     @staticmethod
-    def _base_artifacts(project: Mapping[str, Any], shared: _SharedWorkflowFacts) -> dict[str, dict[str, Any]]:
+    def _base_artifacts(project: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         is_ad = project.get("content_mode") == "ad"
         return {
-            "asset_sheets": shared.sheets,
+            "asset_sheets": {kind: _empty_collection() for kind in ASSET_SPECS},
             "script_plan": {"state": "not_applicable" if is_ad else "missing"},
             "script": {"state": "missing"},
             "storyboards": _empty_collection(),
@@ -1332,7 +1593,7 @@ class WorkflowStateService:
                 )
             },
             gates={},
-            artifacts=self._base_artifacts(project, shared),
+            artifacts=self._base_artifacts(project),
             next_action=next_action,
             next_alternatives=[_action(WorkflowActionType.CREATE_EPISODE, "an episode can also be created by hand")],
         )
@@ -1341,27 +1602,27 @@ class WorkflowStateService:
         self,
         project_name: str,
         episode: int,
-        artifacts: dict[str, dict[str, Any]],
         issues: list[WorkflowBlocker],
+        *,
+        timeline_store: EditTimelineStore | None = None,
+        episode_dirs: Sequence[Path] | None = None,
     ) -> list[str] | None:
-        """「剪辑」一步的完成判据：该集至少有一条剪辑时间线。结果同时写进 ``artifacts``。
+        """「剪辑」一步的完成判据：该集至少有一条剪辑时间线。
 
         目录读取失败或有时间线文件无法解析时记一条 issue 并返回 None。
         """
 
+        store = EditTimelineStore(self.pm, project_name) if timeline_store is None else timeline_store
         try:
-            documents = EditTimelineStore(self.pm, project_name).list_documents(episode, strict=True)
+            documents = store.list_documents(episode, strict=True, episode_dirs=episode_dirs)
         except (OSError, EditTimelineError) as exc:
             issues.append(
                 WorkflowBlocker(
                     code=INVALID_EDIT_TIMELINES_CODE, path=f"edit_timelines/episode_{episode}", reason=str(exc)
                 )
             )
-            artifacts["edit_timelines"] = {"timeline_ids": []}
             return None
-        ids = [document.id for document in documents]
-        artifacts["edit_timelines"] = {"timeline_ids": ids}
-        return ids
+        return [document.id for document in documents]
 
     @staticmethod
     def _episode_target(number: int, entry: Mapping[str, Any], issues: list[WorkflowBlocker]) -> WorkflowTarget | None:
@@ -1391,30 +1652,6 @@ class WorkflowStateService:
             script_filename=script_filename,
             source=episode_source_relpath(number),
         )
-
-    @staticmethod
-    def _episode_drafts(project_path: Path, project: dict[str, Any], number: int) -> list[WorkflowDraft]:
-        """目标集上在场的草稿：脚本规划草稿，以及参考生视频的提示词编写草稿。"""
-        kinds: list[str] = []
-        script_plan_kind = script_review.script_plan_quarantine_kind(project)
-        if script_plan_kind is not None:
-            kinds.append(script_plan_kind)
-        if is_reference_video_project(project):
-            kinds.append(QUARANTINE_KIND_PROMPT_AUTHORING)
-        drafts: list[WorkflowDraft] = []
-        for kind in kinds:
-            if not quarantine_exists(project_path, number, kind):
-                continue
-            draft = read_quarantine(project_path, number, kind)
-            drafts.append(
-                WorkflowDraft(
-                    kind=kind,
-                    path=quarantine_path(project_path, number, kind).relative_to(project_path).as_posix(),
-                    # 信封读不出的草稿同样要先修好才能处置。
-                    needs_repair=draft is None or bool(draft.violations),
-                )
-            )
-        return drafts
 
     @staticmethod
     def _stale_episode_plan(
@@ -1483,18 +1720,18 @@ class WorkflowStateService:
         items: list[dict[str, Any]],
         kind: str | None,
         shared: _SharedWorkflowFacts,
+        content: WorkflowContent,
+        sheets: dict[str, Any],
         issues: list[WorkflowBlocker],
-    ) -> tuple[list[str], list[str], list[str]]:
-        """本集引用的资产图现状：(待生成且可生成, 过期, 缺描述)。
+    ) -> list[str]:
+        """记录本集引用的资产图现状，返回待生成且可生成的资产。
 
         待生成与资产图批量的集范围同一判定：缺描述的不算；衍生的本体没有可用资产图、也不在同批时不算。
         """
         missing: list[str] = []
-        stale: list[str] = []
-        without_description: list[str] = []
         accepted_sheets: set[tuple[str, str]] = set()
         for asset in sorted(
-            episode_referenced_assets(project, ({kind: items} if kind else None)),
+            episode_referenced_assets(project, ({kind: items} if kind else None), include_derivative_owners=False),
             key=lambda asset: (asset.owner is not None, asset.asset_type, asset.name),
         ):
             spec = ASSET_SPECS[asset.asset_type]
@@ -1504,11 +1741,9 @@ class WorkflowStateService:
                 if asset.owner is not None
                 else owner
             )
-            description = entry.get("description")
-            if not isinstance(description, str) or not description.strip():
-                without_description.append(asset.name)
-                continue
             path = entry.get(spec.sheet_field)
+            if asset.asset_type in SHEET_REQUIRED_ASSET_TYPES and not (isinstance(path, str) and path):
+                content.referenced_assets_without_sheet.append(asset.name)
             sheet_state = (
                 self._artifact_state(
                     shared.currency,
@@ -1525,19 +1760,108 @@ class WorkflowStateService:
                 if shared.currency is not None and isinstance(path, str) and path
                 else ArtifactStatus.MISSING.value
             )
+            collection = sheets[asset.asset_type]
+            if sheet_state == ArtifactStatus.BLOCKED.value:
+                collection["state"] = "blocked"
+            else:
+                collection[f"{sheet_state}_ids"].append(asset.name)
+            description = entry.get("description")
+            if not isinstance(description, str) or not description.strip():
+                content.referenced_assets_without_description.append(asset.name)
+                continue
             if sheet_state == ArtifactStatus.STALE.value:
-                stale.append(asset.name)
+                content.referenced_asset_sheets_stale.append(asset.name)
             if sheet_state != ArtifactStatus.MISSING.value:
                 continue
-            if asset.owner is not None:
-                owner_sheets = shared.sheets[asset.asset_type]
-                if (asset.asset_type, asset.owner) not in accepted_sheets and asset.owner not in (
-                    owner_sheets["current_ids"] + owner_sheets["stale_ids"]
-                ):
+            if asset.owner is not None and (asset.asset_type, asset.owner) not in accepted_sheets:
+                owner_path = owner.get(spec.sheet_field)
+                if isinstance(owner_path, str) and owner_path:
+                    if shared.currency is None:
+                        continue
+                    key = ArtifactKey.asset_sheet(asset.asset_type, asset_name_comparison_key(asset.owner))
+                    owner_state = self._artifact_state(shared.currency, key, owner_path, issues)
+                else:
+                    owner_state = ArtifactStatus.MISSING.value
+                if owner_state == ArtifactStatus.MISSING.value:
+                    owner_description = owner.get("description")
+                    if not isinstance(owner_description, str) or not owner_description.strip():
+                        continue
+                    missing.append(asset.owner)
+                    accepted_sheets.add((asset.asset_type, asset.owner))
+                elif owner_state not in {ArtifactStatus.CURRENT.value, ArtifactStatus.STALE.value}:
                     continue
             missing.append(asset.name)
             accepted_sheets.add((asset.asset_type, asset.name))
-        return missing, stale, without_description
+        return missing
+
+    @staticmethod
+    def _stale_action() -> WorkflowNextAction:
+        return _action(WorkflowActionType.NONE, "the episode plan is stale; its script plan awaits a rebuild")
+
+    def _scan_episode(
+        self,
+        project_name: str,
+        project: dict[str, Any],
+        project_path: Path,
+        shared: _SharedWorkflowFacts,
+        pair: tuple[int, dict[str, Any]],
+    ) -> _EpisodeFacts:
+        assert shared.currency is not None
+        return self._episode_facts(
+            project_name, project, project_path, pair, _Availability(shared.currency), shared.active_script
+        )
+
+    def _episode_facts(
+        self,
+        project_name: str,
+        project: dict[str, Any],
+        project_path: Path,
+        selected: tuple[int, dict[str, Any]],
+        resolver: ArtifactComparer | None,
+        active_script: _ActiveScript,
+        *,
+        details: bool = False,
+    ) -> _EpisodeFacts:
+        number, entry = selected
+        script_issues: list[WorkflowBlocker] = []
+        target = self._episode_target(number, entry, script_issues)
+        if target is None:
+            return _EpisodeFacts(None, False, None, {}, [], None, _empty_collection(), [], False, script_issues)
+        stale, revision = (
+            (False, None)
+            if project.get("content_mode") == "ad"
+            else self._stale_episode_plan(project_path, project, number, entry)
+        )
+        script, items, kind = self._load_script_artifacts(
+            project_path, project_name, project, target, script_issues, resolver, active_script
+        )
+        video_issues: list[WorkflowBlocker] = []
+        states = self._media_states(items, kind, "video_clip", episode=number, resolver=resolver, issues=video_issues)
+        videos = {}
+        if details:
+            videos = self._collect_media(states)
+            counts = ArtifactCount.of(videos, total=len(items))
+        else:
+            available = sum(state in {"current", "stale"} for _, state in states)
+            counts = ArtifactCount(total=len(items), available=available, stale=0)
+        present = script["state"] in {"current", "stale"}
+        timeline_issues: list[WorkflowBlocker] = []
+        timelines = self._edit_timeline_ids(project_name, number, timeline_issues) if present else []
+        complete = present and not video_issues and is_episode_complete(counts, has_edit_timeline=bool(timelines))
+        return _EpisodeFacts(
+            target,
+            stale,
+            revision,
+            script,
+            items,
+            kind,
+            videos,
+            timelines,
+            complete,
+            script_issues,
+            video_issues,
+            timeline_issues,
+        )
 
     def _episode_status(
         self,
@@ -1554,7 +1878,7 @@ class WorkflowStateService:
         generation_mode = project.get("generation_mode")
         grid = project.get("grid_storyboard") is True and generation_mode == "storyboard"
         issues = list(shared.issues)
-        artifacts = self._base_artifacts(project, shared)
+        artifacts = self._base_artifacts(project)
         gates: dict[str, dict[str, Any]] = {
             "script_plan_review": {"state": "not_applicable" if is_ad else "pending", "revision": None}
         }
@@ -1583,16 +1907,17 @@ class WorkflowStateService:
                 issues=issues,
             )
 
-        target = self._episode_target(number, entry, issues)
+        facts = self._episode_facts(
+            project_name, project, project_path, selected, shared.currency, shared.active_script, details=True
+        )
+        target = facts.target
         if target is None:
+            issues.extend(facts.script_issues)
             return respond(None, _action(WorkflowActionType.NONE, "episode script binding is invalid"))
 
         episode_source = not is_ad and episode_source_present(project_path, number, entry)
         content.episode_source = "not_applicable" if is_ad else ("present" if episode_source else "absent")
-        content.drafts = self._episode_drafts(project_path, project, number)
-        stale, stale_revision = (
-            (False, None) if is_ad else self._stale_episode_plan(project_path, project, number, entry)
-        )
+        stale, stale_revision = facts.stale, facts.revision
         content.episode_plan_stale = stale
         content.expected_stale_script_plan_revision = stale_revision
 
@@ -1602,9 +1927,7 @@ class WorkflowStateService:
             artifacts["script_plan"] = self._script_plan_artifact(
                 project_path, project, number, shared.currency, issues
             )
-            if script_review.script_plan_quarantined(project_path, project, number):
-                artifacts["script_plan"]["state"] = "blocked"
-            elif stale:
+            if stale and artifacts["script_plan"]["state"] != ArtifactStatus.BLOCKED.value:
                 artifacts["script_plan"]["state"] = "stale"
             script_plan_state = artifacts["script_plan"]["state"]
             review = script_review.review_status(project_path, project, number)
@@ -1612,8 +1935,6 @@ class WorkflowStateService:
                 "state": "confirmed" if review == "confirmed" else "pending",
                 "revision": artifacts["script_plan"].get("revision"),
             }
-            # 已有正式脚本在用时，重跑的规划未确认只陈述为待确认，不进下一步；集规划 stale 的集
-            # 旧脚本已不可用，重建的规划仍须确认。
             formal_in_use = entry.get("ledger_status") != "stale" and script_review.prompt_authoring_generated(
                 project_path, project, number
             )
@@ -1623,9 +1944,8 @@ class WorkflowStateService:
                 and not formal_in_use
             )
 
-        script_artifact, items, kind = self._load_script_artifacts(
-            project_path, project_name, project, target, issues, shared.currency
-        )
+        script_artifact, items, kind = facts.script, facts.items, facts.kind
+        issues.extend(facts.script_issues)
         artifacts["script"] = script_artifact
         formal_present = script_artifact["state"] in {ArtifactStatus.CURRENT.value, ArtifactStatus.STALE.value}
         content.formal_script = (
@@ -1633,7 +1953,6 @@ class WorkflowStateService:
         )
         pending_ids: list[str] = []
         replan_ids: list[str] = []
-        without_sheet: list[str] = []
         missing_sheets: list[str] = []
         if formal_present:
             content.script_item_count = len(items)
@@ -1645,15 +1964,12 @@ class WorkflowStateService:
                 if kind == "video_units" and id_field is not None and item.get("needs_replan") is True
             ]
             admission = self._reference_admission(project, items, kind)
-            without_sheet = [name for _asset_type, name in admission.without_sheet]
-            content.referenced_assets_without_sheet = without_sheet
             content.unregistered_references = list(admission.unregistered)
-            missing_sheets, content.referenced_asset_sheets_stale, content.referenced_assets_without_description = (
-                self._referenced_sheet_facts(project, items, kind, shared, issues)
+            missing_sheets = self._referenced_sheet_facts(
+                project, items, kind, shared, content, artifacts["asset_sheets"], issues
             )
             artifacts["storyboards"] = (
                 self._media_collection(
-                    project_path,
                     items,
                     kind,
                     "storyboard_image",
@@ -1664,21 +1980,10 @@ class WorkflowStateService:
                 if generation_mode == "storyboard"
                 else _not_applicable_collection()
             )
-            artifacts["videos"] = self._media_collection(
-                project_path,
-                items,
-                kind,
-                "video_clip",
-                episode=number,
-                resolver=shared.currency,
-                issues=issues,
-            )
-            # 旁白配音只作为信息报告，不参与下一步：缺 TTS 不拦剪辑，补 TTS 由用户显式发起（见
-            # generate_narration_audio）；后期配音项目不需要 TTS，不报缺口。读不出的配音状态只落在集合的
-            # state 上，不进 issues。
+            issues.extend(facts.video_issues)
+            artifacts["videos"] = facts.videos
             artifacts["audio"] = (
                 self._media_collection(
-                    project_path,
                     items,
                     kind,
                     "narration_audio",
@@ -1697,17 +2002,15 @@ class WorkflowStateService:
             )
         content.pending_authoring_ids = pending_ids
         content.needs_replan_ids = replan_ids
-        # 剪辑时间线只陈述这一类内容：视频是否齐全不影响列出已有的几条。
-        timeline_ids = self._edit_timeline_ids(project_name, number, artifacts, issues) if formal_present else []
+        issues.extend(facts.timeline_issues)
+        timeline_ids = facts.timelines
+        if formal_present:
+            artifacts["edit_timelines"] = {"timeline_ids": timeline_ids or []}
         videos = artifacts["videos"]
         operations[WorkflowActionType.CREATE_EDIT_TIMELINE] = admit_edit_timeline(
             available_videos=len(videos.get("current_ids", [])) + len(videos.get("stale_ids", []))
         )
-        content.episode_complete = (
-            formal_present
-            and videos.get("state") != "blocked"
-            and is_episode_complete(ArtifactCount.of(videos, total=len(items)), has_edit_timeline=bool(timeline_ids))
-        )
+        content.episode_complete = facts.complete
 
         operations[WorkflowActionType.PREPARE_SCRIPT_PLAN] = admit_script_plan(mode, episode_source=episode_source)
         operations[WorkflowActionType.GENERATE_SCRIPT] = admit_ad_script(
@@ -1718,7 +2021,6 @@ class WorkflowStateService:
         operations[WorkflowActionType.AUTHOR_PROMPTS] = admit_author_prompts(
             formal_script=formal_present,
             pending_ids=pending_ids,
-            draft_pending=any(draft.kind == QUARANTINE_KIND_PROMPT_AUTHORING for draft in content.drafts),
         )
 
         episode_args = {"episode_id": number}
@@ -1726,17 +2028,7 @@ class WorkflowStateService:
         if stale:
             return respond(
                 target,
-                _action(WorkflowActionType.NONE, "the episode plan is stale; its script plan awaits a rebuild"),
-            )
-        if content.drafts:
-            draft = content.drafts[0]
-            return respond(
-                target,
-                _action(
-                    WorkflowActionType.RESOLVE_DRAFT,
-                    "a draft awaits repair" if draft.needs_repair else "an editable draft awaits completion",
-                    args={**episode_args, "draft_kind": draft.kind, "needs_repair": draft.needs_repair},
-                ),
+                self._stale_action(),
             )
         if content.formal_script == "invalid":
             return respond(target, _action(WorkflowActionType.NONE, "the formal script is invalid"))
@@ -1755,13 +2047,20 @@ class WorkflowStateService:
                 )
             if script_plan_state == ArtifactStatus.MISSING.value:
                 if episode_source:
-                    preprocessor = workflow_rule(str(mode), str(generation_mode)).preprocessor
+                    rule = workflow_rule(str(mode), str(generation_mode))
+                    prepare_args: dict[str, Any] = {**episode_args}
+                    if rule.script_plan_kind is not None:
+                        prepare_args["script_plan_kind"] = rule.script_plan_kind
+                    if rule.script_plan_artifact is not None:
+                        prepare_args["required_artifact"] = (
+                            f"{episode_drafts_relpath(number)}/{rule.script_plan_artifact}"
+                        )
                     return respond(
                         target,
                         _action(
                             WorkflowActionType.PREPARE_SCRIPT_PLAN,
                             "the episode has neither a script plan nor a formal script",
-                            args={**episode_args, "preprocessor": preprocessor},
+                            args=prepare_args,
                         ),
                         [blank],
                     )
@@ -1962,6 +2261,7 @@ __all__ = [
     "INVALID_EDIT_TIMELINES_CODE",
     "ArtifactCount",
     "EpisodeNextStep",
+    "EpisodeNextSteps",
     "EpisodeSummary",
     "EpisodesSummary",
     "ProjectSummary",

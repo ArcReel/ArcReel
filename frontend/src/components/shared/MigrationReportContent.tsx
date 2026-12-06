@@ -32,6 +32,25 @@ function adjustmentText(t: TFunction, item: WorkflowMigrationAdjustment, episode
   const episode = item.episode === null ? "" : episodeDisplayName(episodes, item.episode, t);
   const params = item.params;
   switch (item.code) {
+    case "episode_source_canonicalized":
+      return t("dashboard:migration_adjustment_episode_source_canonicalized", {
+        episode,
+        from: params.from ?? "",
+        to: params.to ?? "",
+      });
+    case "episode_source_alias_preserved":
+      return item.episode !== null
+        ? t("dashboard:migration_adjustment_episode_source_alias_preserved", {
+            episode,
+            file: item.file ?? "",
+          })
+        : t("dashboard:migration_adjustment_episode_source_alias_preserved_unassigned", {
+            file: item.file ?? "",
+          });
+    case "history_conflict_preserved":
+      return t("dashboard:migration_adjustment_history_conflict_preserved");
+    case "retired_draft_trashed":
+      return t("dashboard:migration_adjustment_retired_draft_trashed", { episode, file: item.file ?? "" });
     case "draft_name_conflict_resolved":
       return t("dashboard:migration_adjustment_draft_name_conflict_resolved", { episode });
     case "duplicate_episode_entry_removed":
@@ -132,10 +151,6 @@ function Section({
 
 const ITEM = "flex min-w-0 flex-col gap-1 rounded-md border bg-card px-3 py-2 text-sm text-subtle-foreground";
 
-/**
- * 迁移报告的只读内容：「已调整」列出规整的取舍、补的占位与修复的结构，「未能带入」列出原地保留、
- * 没有登记的文件。项目页的升级提示与导入前确认窗共用。
- */
 export function MigrationReportContent({
   report,
   episodes,

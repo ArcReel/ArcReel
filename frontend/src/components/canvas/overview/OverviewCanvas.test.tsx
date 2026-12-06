@@ -7,6 +7,7 @@ import { memoryLocation } from "wouter/memory-location";
 
 import { API } from "@/api";
 import { ApiRequestError } from "@/api/errors";
+import { makeWorkspaceResponse } from "@/test/factories";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
@@ -89,7 +90,7 @@ describe("OverviewCanvas", () => {
     useCostStore.setState(useCostStore.getInitialState(), true);
     useOverviewGenerateStore.setState(useOverviewGenerateStore.getInitialState(), true);
     vi.restoreAllMocks();
-    vi.spyOn(API, "getProject").mockResolvedValue({ project: makeProjectData(), scripts: {} });
+    vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(makeProjectData()));
   });
 
   it("summarizes mode, aspect ratio, episode count and script length in the header", () => {
@@ -113,7 +114,7 @@ describe("OverviewCanvas", () => {
     expect(screen.getByText("剧情演绎 · 竖屏 9:16 · 2 集 · 脚本时长 2:00")).toBeInTheDocument();
   });
 
-  it("links each asset kind to its gallery and appends the outdated count", () => {
+  it("links each asset kind to its gallery with available/total counts and no unverified stale badge", () => {
     renderOverview({
       projectData: makeProjectData({
         status: {
@@ -131,23 +132,25 @@ describe("OverviewCanvas", () => {
       }),
     });
 
-    expect(screen.getByRole("link", { name: "角色 11/11 · 2 过期" })).toHaveAttribute("href", "/characters");
+    expect(screen.getByRole("link", { name: "角色 11/11" })).toHaveAttribute("href", "/characters");
+    expect(screen.queryByText(/过期/)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "场景 9/16" })).toHaveAttribute("href", "/scenes");
     expect(screen.getByRole("link", { name: "道具 13/13" })).toHaveAttribute("href", "/props");
-    // 商品只属于广告项目
     expect(screen.queryByRole("link", { name: /商品/ })).not.toBeInTheDocument();
   });
 
   it("shows estimate and spend on one line and breaks them down in the details popover", async () => {
     const user = userEvent.setup();
-    setCost("demo", { video: { USD: 1 }, unassigned: { USD: 1.25 } });
+    setCost("demo", { video: { USD: 1 }, unassigned: { USD: 1.25 }, text: { USD: 0.046635 } });
     renderOverview();
 
     expect(screen.getByText("预估 $5.00")).toBeInTheDocument();
-    expect(screen.getByText("已花 $2.25")).toBeInTheDocument();
+    expect(screen.getByText("已花 $2.30")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "明细" }));
     const popover = await screen.findByRole("dialog", { name: "费用明细" });
+    expect(within(popover).getByText("文本")).toBeInTheDocument();
+    expect(within(popover).getByText("$0.05")).toBeInTheDocument();
     expect(within(popover).getByText("历史支出（未归属当前脚本）")).toBeInTheDocument();
     expect(within(popover).getByRole("link", { name: "查看使用记录" })).toHaveAttribute(
       "href",
@@ -187,7 +190,6 @@ describe("OverviewCanvas", () => {
     );
     renderOverview();
 
-    // 全部预估都没有价格时写「—」；部分调用没有价格时仍显示已计价的金额
     expect(screen.getByText("预估 —")).toBeInTheDocument();
     expect(screen.getByText("已花 $1.00")).toBeInTheDocument();
     expect(screen.getByText("有 2 项预估的模型没有价格，未计入预估。")).toBeInTheDocument();
@@ -219,16 +221,13 @@ describe("OverviewCanvas", () => {
 
     await user.click(screen.getByRole("button", { name: "明细" }));
     const popover = await screen.findByRole("dialog", { name: "费用明细" });
-    // 按预估、已花的列序取同名行的值；某列没有这一行时不出现
     const values = (label: string) =>
       within(popover)
         .getAllByText(label, { selector: "dt" })
         .map((term) => term.nextElementSibling?.textContent);
 
-    // 同一类型部分没计价时仍显示已计价的金额
     expect(values("分镜")).toEqual(["$2.00", "$4.00"]);
     expect(values("视频")).toEqual(["0", "—"]);
-    // 只有没计价的配音时也要列出这一行，不能让它从明细里消失
     expect(values("旁白配音")).toEqual(["—"]);
   });
 
@@ -320,7 +319,6 @@ describe("OverviewCanvas", () => {
       projectData: makeProjectData({ ...EMPTY_PROJECT, whole_source_files: [{ source_file: "source/novel.txt" }] }),
     });
 
-    // 有原文但还没有故事设定时不是空项目：直接显示概览，可以手写，也可以从原文生成
     expect(screen.getByRole("textbox", { name: "梗概" })).toHaveValue("");
     await user.click(screen.getByRole("button", { name: "从原文生成" }));
 
@@ -339,14 +337,13 @@ describe("OverviewCanvas", () => {
     );
     const source = { whole_source_files: [{ source_file: "source/novel.txt" }] };
     useProjectsStore.getState().setCurrentProject("demo", makeProjectData({ ...EMPTY_PROJECT, ...source }));
-    vi.spyOn(API, "getProject").mockResolvedValue({ project: makeProjectData(source), scripts: {} });
+    vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(makeProjectData(source)));
     const first = render(withRouter(<StoreOverview />));
 
     await user.click(screen.getByRole("button", { name: "从原文生成" }));
     expect(screen.getByRole("status")).toHaveTextContent("正在读取原文…");
     first.unmount();
 
-    // 离开期间服务端仍在生成：回到概览时接着显示读取中
     render(withRouter(<StoreOverview />));
     expect(screen.getByRole("status")).toHaveTextContent("正在读取原文…");
 
@@ -373,21 +370,19 @@ describe("OverviewCanvas", () => {
 
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByRole("link", { name: "去登记最大输出长度" })).toBeInTheDocument();
-    // 失败后字段回来，可以手写或再试一次
     expect(screen.getByRole("textbox", { name: "梗概" })).toBeInTheDocument();
   });
 
   it("says the story setting was generated when only the follow-up refresh fails", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "generateOverview").mockResolvedValue({ success: true, overview: {} as never });
-    vi.spyOn(API, "getProject").mockRejectedValue(new Error("offline"));
+    vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("offline"));
     renderOverview({
       projectData: makeProjectData({ ...EMPTY_PROJECT, whole_source_files: [{ source_file: "source/novel.txt" }] }),
     });
 
     await user.click(screen.getByRole("button", { name: "从原文生成" }));
 
-    // 生成已落盘、只是没取回：不能把它报成生成失败，也不能静默停在旧内容上引人再生成一次
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("故事设定已生成，但页面数据刷新失败，请刷新页面查看最新结果。");
     expect(alert).not.toHaveTextContent("生成失败");
@@ -396,7 +391,7 @@ describe("OverviewCanvas", () => {
   it("drops the refresh warning once the project data loads again", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "generateOverview").mockResolvedValue({ success: true, overview: {} as never });
-    vi.spyOn(API, "getProject").mockRejectedValue(new Error("offline"));
+    vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("offline"));
     useProjectsStore
       .getState()
       .setCurrentProject("demo", makeProjectData({ ...EMPTY_PROJECT, whole_source_files: [{ source_file: "source/novel.txt" }] }));
@@ -405,7 +400,6 @@ describe("OverviewCanvas", () => {
     await user.click(screen.getByRole("button", { name: "从原文生成" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("页面数据刷新失败");
 
-    // 之后重新加载成功（如切走再回来），数据已带上生成结果，提示不再挂着
     act(() => useProjectsStore.getState().setCurrentProject("demo", makeProjectData()));
     expect(screen.queryByText(/页面数据刷新失败/)).not.toBeInTheDocument();
   });
@@ -443,15 +437,13 @@ describe("OverviewCanvas", () => {
           }),
       );
       useProjectsStore.getState().setCurrentProject("demo", makeProjectData(EMPTY_PROJECT));
-      vi.spyOn(API, "getProject")
-        .mockResolvedValueOnce({
-          project: makeProjectData({ ...EMPTY_PROJECT, whole_source_files: [{ source_file: "source/novel.txt" }] }),
-          scripts: {},
-        })
-        .mockResolvedValueOnce({
-          project: makeProjectData({ episodes: [], whole_source_files: [{ source_file: "source/novel.txt" }] }),
-          scripts: {},
-        });
+      vi.spyOn(API, "getWorkspace")
+        .mockResolvedValueOnce(
+          makeWorkspaceResponse(makeProjectData({ ...EMPTY_PROJECT, whole_source_files: [{ source_file: "source/novel.txt" }] })),
+        )
+        .mockResolvedValueOnce(
+          makeWorkspaceResponse(makeProjectData({ episodes: [], whole_source_files: [{ source_file: "source/novel.txt" }] })),
+        );
       render(withRouter(<StoreOverview />));
 
       fireEvent.drop(screen.getByRole("button", { name: /拖入原文/ }), {
@@ -463,7 +455,6 @@ describe("OverviewCanvas", () => {
       expect(screen.queryByRole("heading", { name: /开始制作/ })).not.toBeInTheDocument();
       expect(screen.getByRole("heading", { level: 1, name: "Demo" })).toBeInTheDocument();
 
-      // 生成完成，项目刷新带回故事设定
       await act(async () => finishGenerate());
 
       await waitFor(() => expect(screen.queryByText("正在读取原文…")).not.toBeInTheDocument());
@@ -492,7 +483,6 @@ describe("OverviewCanvas", () => {
   describe("handoff tip", () => {
     const TIP = "故事设定已提炼完成。接下来在右侧向 Agent 发送「开始制作」。";
 
-    /** 故事设定在本次会话内由空变为有内容。 */
     function fillStorySetting(projectName = "demo") {
       const view = renderOverview({
         projectName,
@@ -511,7 +501,6 @@ describe("OverviewCanvas", () => {
       const view = fillStorySetting();
       expect(screen.getByText(TIP).closest("[role=status]")).not.toBeNull();
 
-      // 切到别的视图再回来（概览卸载后重新挂载），提示还在
       view.unmount();
       renderOverview();
       expect(screen.getByText(TIP).closest("[role=status]")).not.toBeNull();
@@ -523,7 +512,6 @@ describe("OverviewCanvas", () => {
       await user.click(screen.getByRole("button", { name: "知道了" }));
       expect(screen.queryByText(TIP)).not.toBeInTheDocument();
 
-      // 刷新：内存里的待显示状态清空，同一项目的故事设定再次由空变为有内容也不再提示
       view.unmount();
       useHandoffTipStore.setState(useHandoffTipStore.getInitialState(), true);
       fillStorySetting();
@@ -547,7 +535,6 @@ describe("OverviewCanvas", () => {
     });
 
     it("appears when the story setting was filled while the overview was away", () => {
-      // 生成在后台继续：离开概览时还是空的，回来时已有内容
       const view = renderOverview({
         projectData: makeProjectData({ overview: undefined, whole_source_files: [{ source_file: "source/a.txt" }] }),
       });
@@ -675,7 +662,7 @@ describe("OverviewCanvas", () => {
 
     it("warns that the brief was saved when refreshing the project afterwards fails", async () => {
       vi.spyOn(API, "updateProject").mockResolvedValue({ success: true, project: {} as ProjectData });
-      vi.spyOn(API, "getProject").mockRejectedValue(new Error("offline"));
+      vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("offline"));
       renderOverview({ projectName: "ad-demo", projectData: makeProjectData({ ...AD_PROJECT, brief: "旧灵感" }) });
       const card = screen.getByRole("region", { name: "创作灵感" });
 
@@ -698,7 +685,6 @@ describe("OverviewCanvas", () => {
       fireEvent.click(within(card).getByRole("radio", { name: "自定义" }));
       fireEvent.click(within(card).getByRole("button", { name: "保存" }));
 
-      // 档位选择器行内的说明之外，提示条也写明没有保存的原因
       await waitFor(() => expect(within(card).getAllByText(/目标总时长须为正整数秒/)).toHaveLength(2));
       expect(update).not.toHaveBeenCalled();
     });

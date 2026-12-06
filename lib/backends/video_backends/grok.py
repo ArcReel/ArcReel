@@ -4,54 +4,72 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import (
-    IMAGE_MIME_TYPES,
-    VideoAudioMode,
     VideoCapabilities,
     VideoCapabilityError,
     VideoGenerationRequest,
     VideoGenerationResult,
 )
-from lib.backends.backend_runtime import download_video
-from lib.backends.data_uri import image_to_data_uri
+from lib.backends.backend_runtime import (
+    VIDEO_POLL_INTERVAL_SECONDS,
+    download_video,
+    poll_with_retry,
+    read_video_images,
+    should_retry_poll,
+    submit_sdk,
+)
+from lib.backends.external_image_inputs import (
+    ExternalImageUrlSession,
+    UrlImageInputMixin,
+    external_image_url_session,
+)
 from lib.backends.grok_shared import create_grok_client
 from lib.backends.providers import PROVIDER_GROK
 from lib.backends.video_backends.metering import video_usage
 from lib.backends.video_backends.name_family import EntryBoundCapabilities
+from lib.backends.video_capabilities import VideoEndpointCapabilities
 from lib.billing.metering import Usage
+from lib.capabilities.kernel import AudioProtocol, Endpoint, PathRestriction
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 from lib.infra.logging_utils import format_kwargs_for_log
+
+_GROK_POLL_RPC_TIMEOUT_SECONDS = 60.0
 
 logger = logging.getLogger(__name__)
 
 
-# 全系参考生视频（带参考图，或带尾帧）的分辨率上限：「Reference-to-video is capped at 720p」，且首帧与
-# last_frame 组合即参考生视频（https://docs.x.ai/developers/model-capabilities/video/generation）。
-# SDK 的分辨率枚举里高于该上限的只有 1080p。
 _REFERENCE_ROUTE_MAX_RESOLUTION = "720p"
+_REFERENCE_ROUTE_BLOCKED_RESOLUTION = "1080p"
 
 
-class GrokVideoBackend(EntryBoundCapabilities):
+class GrokVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBoundCapabilities):
     """xAI Grok 视频生成后端。"""
 
     endpoint_key = "grok-video-classic"
     mixed_frames_and_references = False
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"start_image", "end_image", "reference_images"})
 
     DEFAULT_MODEL = "grok-imagine-video"
+
+    _poll_rpc_timeout: Callable[[float], AbstractAsyncContextManager[Any]] = staticmethod(asyncio.timeout)
 
     def __init__(
         self,
         *,
         api_key: str | None = None,
         model: str | None = None,
+        poll_rpc_timeout: Callable[[float], AbstractAsyncContextManager[Any]] | None = None,
     ):
         self._client = create_grok_client(api_key=api_key)
         self._model = model or self.DEFAULT_MODEL
+        if poll_rpc_timeout is not None:
+            self._poll_rpc_timeout = poll_rpc_timeout
 
     @property
     def name(self) -> str:
@@ -61,23 +79,24 @@ class GrokVideoBackend(EntryBoundCapabilities):
     def model(self) -> str:
         return self._model
 
-    @staticmethod
-    def video_capabilities_for_model(model: str, entry: CatalogEntry | None = None) -> VideoCapabilities:
-        """xAI 视频调用通道的声明（通道事实）—— 纯计算，不构造 SDK client（无需 api_key）。
-
-        通道对任何型号都按同一份请求构造发出首帧（``image_url``）、尾帧（``last_frame_url``）与参考图
-        （``reference_image_urls``），不限张数；参考音频只收预置 ``voice_id``，表达不了项目的参考音频文件，不声明。
-        各型号接受哪些输入（如 1.5 lite 不收参考图、只有 1.5 收尾帧）、能接受几张参考图记在模型条目上，与本声明两侧
-        求值（``lib.backends.video_capabilities``，docs/adr/0104）。
-
-        随输入组合变化的限制仍在 ``generate`` 请求期校验（两种调用端点共用）：参考生视频路径分辨率上限 720p，
-        经典版拒收首帧与参考图并存。
-
-        音轨可开关：请求把音轨意图下发为 SDK 的 ``generate_audio``（缺省有声，``False`` 出无声
-        视频），``generate`` 结算按同一下发值记录。
-        """
-        del model, entry
-        return VideoCapabilities(last_frame=True, max_reference_images=None, audio_track=VideoAudioMode.CONTROLLABLE)
+    @classmethod
+    def describe_video_endpoint(cls, model: str, entry: CatalogEntry | None = None) -> Endpoint:
+        return Endpoint(
+            "video",
+            frozenset({"text_to_video", "first_frame", "last_frame", "reference_images"}),
+            audio=AudioProtocol.SWITCH,
+            exclusive_inputs=()
+            if cls.mixed_frames_and_references
+            else (frozenset({"first_frame", "reference_images"}),),
+            paths=tuple(
+                PathRestriction(
+                    resolutions=frozenset({_REFERENCE_ROUTE_BLOCKED_RESOLUTION}),
+                    required_inputs=frozenset({slot}),
+                    disabled_slots=frozenset({slot}),
+                )
+                for slot in ("last_frame", "reference_images")
+            ),
+        )
 
     @property
     def video_capabilities(self) -> VideoCapabilities:
@@ -105,45 +124,34 @@ class GrokVideoBackend(EntryBoundCapabilities):
         )
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        # Grok 同步型 API，无 job_id 可接续；orphan handler 据 NotImplementedError 标 [resume_unsupported]
         raise NotImplementedError("GrokVideoBackend 不支持 resume_video（同步型 API）")
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """生成视频；黑盒生成不重试，只有已取得 URL 后的下载可以独立重试。"""
-        # 请求体没有参考音频字段；能力被用户覆盖放宽时也发不出，付费前拒绝而不是静默丢弃。
+        """生成视频：提交经共享执行器单层重试，轮询与下载各自独立重试，绝不触发重提。"""
         if request.reference_audio_files:
             raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
         self._check_reference_route_resolution(request)
         self._check_classic_first_frame_with_references(request)
-        # The SDK combines submit and provider-side waiting in one opaque call. Once it starts, an exception
-        # cannot prove the provider rejected the request before accepting a paid job, so close MediaGenerator's
-        # reference-payload compression retry window before entering it.
-        if request.on_provider_resubmit_unsafe is not None:
-            request.on_provider_resubmit_unsafe()
-        response = await self._create_video(request)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            request_id = await self._start_video(request, url_session=url_session)
+            response = await self._poll_video(request_id, poll_timeout_seconds=request.poll_timeout_seconds)
+            url_session.mark_settled()
 
-        video_url = response.url
-        # SDK 响应字段未类型化，收窄为 int 才能作为实际计费时长落账本的 Integer 列；
-        # 先经 float 接受 "15.0" 这类浮点字符串。缺失/不可解析（含 inf/nan）/非正/
-        # 超出合理上限的值回落请求时长，保证结果恒为正且可落库。
-        raw_duration = getattr(response, "duration", None)
-        actual_duration = request.duration_seconds
-        try:
-            if raw_duration is not None:
-                parsed = float(raw_duration)
-                # 上下限基于取整前的原始数值判断：86400.9 已超 24h，不得因取整落回上限内被接受
-                if 0 < parsed <= MAX_BILLED_DURATION_SECONDS:
-                    # half-up 取整与 dashscope extract_billing_duration 同口径，避免截断少计费秒数；
-                    # (0, 0.5) 取整到 0 时同样回落，保持结果恒为正
-                    rounded = int(parsed + 0.5)
-                    if rounded > 0:
-                        actual_duration = rounded
-        except (TypeError, ValueError, OverflowError):
-            # 解析失败属预期内回落（SDK 字段未类型化），保留请求时长即可，无需上抛
-            logger.debug("Grok 回报的 duration 无法解析: %r，回落请求时长 %s 秒", raw_duration, actual_duration)
+            video_url = response.url
+            raw_duration = getattr(response, "duration", None)
+            actual_duration = request.duration_seconds
+            try:
+                if raw_duration is not None:
+                    parsed = float(raw_duration)
+                    if 0 < parsed <= MAX_BILLED_DURATION_SECONDS:
+                        rounded = int(parsed + 0.5)
+                        if rounded > 0:
+                            actual_duration = rounded
+            except (TypeError, ValueError, OverflowError):
+                logger.debug("Grok 回报的 duration 无法解析: %r，回落请求时长 %s 秒", raw_duration, actual_duration)
 
-        await download_video(video_url, request.output_path, label="Grok")
-        logger.info("Grok 视频下载完成: %s", request.output_path)
+            await download_video(video_url, request.output_path, label="Grok")
+            logger.info("Grok 视频下载完成: %s", request.output_path)
 
         return VideoGenerationResult(
             video_path=request.output_path,
@@ -157,7 +165,7 @@ class GrokVideoBackend(EntryBoundCapabilities):
     def _check_reference_route_resolution(self, request: VideoGenerationRequest) -> None:
         """参考生视频路径超出 720p 上限时在付费调用前拒绝，不交给供应商报错或静默降档。"""
         resolution = (request.resolution or "").strip().lower()
-        if resolution != "1080p":
+        if resolution != _REFERENCE_ROUTE_BLOCKED_RESOLUTION:
             return
         if request.reference_images or request.end_image:
             raise VideoCapabilityError(
@@ -175,55 +183,101 @@ class GrokVideoBackend(EntryBoundCapabilities):
         if not self.mixed_frames_and_references and request.start_image and request.reference_images:
             raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=self._model)
 
-    async def _create_video(self, request: VideoGenerationRequest):
-        """通过不可判定收单边界的 SDK 调用生成视频。"""
-        generate_kwargs = {
+    async def _start_video(
+        self,
+        request: VideoGenerationRequest,
+        *,
+        url_session: ExternalImageUrlSession | None = None,
+    ) -> str:
+        """提交 Grok 异步视频任务并返回 ``request_id``（经共享提交执行器单层重试）。"""
+        start_kwargs: dict[str, Any] = {
             "prompt": request.prompt,
             "model": self._model,
             "duration": request.duration_seconds,
             "aspect_ratio": request.aspect_ratio,
             "generate_audio": request.generate_audio,
-            # 轮询在 SDK 内部，仍按请求快照里的全局超时收口，否则该设置独独对 Grok 不生效。
-            "timeout": timedelta(seconds=request.poll_timeout_seconds),
-            "interval": timedelta(seconds=5),
         }
         if request.resolution is not None:
-            generate_kwargs["resolution"] = request.resolution
+            start_kwargs["resolution"] = request.resolution
 
-        # 存在性检查与读图转 data URI 都是阻塞 I/O，整体卸载到线程
-        generate_kwargs.update(await asyncio.to_thread(self._encode_image_inputs, request))
+        if self.prefer_image_url and url_session is not None:
+            if request.start_image:
+                start_kwargs["image_url"] = await url_session.issue_url(Path(request.start_image))
+            if request.end_image:
+                start_kwargs["last_frame_url"] = await url_session.issue_url(Path(request.end_image))
+            if request.reference_images:
+                start_kwargs["reference_image_urls"] = [
+                    await url_session.issue_url(Path(p)) for p in request.reference_images
+                ]
+        else:
+            start_kwargs.update(await asyncio.to_thread(self._encode_image_inputs, request))
 
         logger.info("Grok 视频生成开始: model=%s, duration=%ds", self._model, request.duration_seconds)
-        logger.info("调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(generate_kwargs))
-        return await self._client.video.generate(**generate_kwargs)
+        logger.info("调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(start_kwargs))
+        if url_session is not None:
+            url_session.mark_submitting()
+        started = await submit_sdk(
+            lambda: self._client.video.start(**start_kwargs), on_resubmit_unsafe=request.on_provider_resubmit_unsafe
+        )
+        if url_session is not None:
+            url_session.mark_submitted()
+        if request.on_provider_resubmit_unsafe is not None:
+            request.on_provider_resubmit_unsafe()
+        return started.request_id
+
+    async def _poll_video(self, request_id: str, *, poll_timeout_seconds: int) -> Any:
+        """轮询 Grok 异步视频任务直到终态，瞬态 gRPC 错误仅在轮询预算内重试。"""
+        from xai_sdk.proto import deferred_pb2, video_pb2
+        from xai_sdk.video import VideoResponse
+
+        def _failed_reason(result: Any) -> str | None:
+            if result.status == deferred_pb2.DeferredStatus.EXPIRED:
+                return "Deferred request expired."
+            if result.status != deferred_pb2.DeferredStatus.FAILED:
+                return None
+            if isinstance(result, video_pb2.GetDeferredVideoResponse):
+                if result.HasField("response") and result.response.HasField("error"):
+                    err = result.response.error
+                    return f"[{err.code}] {err.message}"
+                return "Video generation failed with no error details."
+            response = getattr(result, "response", None)
+            err = getattr(response, "error", None)
+            if err is not None:
+                return f"[{getattr(err, 'code', 'UNKNOWN')}] {getattr(err, 'message', '')}"
+            return "Video generation failed with no error details."
+
+        async def get_video() -> Any:
+            async with self._poll_rpc_timeout(_GROK_POLL_RPC_TIMEOUT_SECONDS):
+                return await self._client.video.get(request_id)
+
+        final: Any = await poll_with_retry(
+            poll_fn=get_video,
+            is_done=lambda r: r.status == deferred_pb2.DeferredStatus.DONE,
+            is_failed=_failed_reason,
+            poll_interval=VIDEO_POLL_INTERVAL_SECONDS,
+            max_wait=poll_timeout_seconds,
+            label="Grok 视频",
+            retry_if=lambda exc: should_retry_poll(exc, retry_not_found=False),
+        )
+        if isinstance(final, video_pb2.GetDeferredVideoResponse):
+            if not final.HasField("response"):
+                raise RuntimeError("Deferred request completed but no response was returned.")
+            return VideoResponse(final.response)
+        response = getattr(final, "response", None)
+        if response is None:
+            raise RuntimeError("Deferred request completed but no response was returned.")
+        return VideoResponse(response) if isinstance(response, video_pb2.VideoResponse) else response
 
     def _encode_image_inputs(self, request: VideoGenerationRequest) -> dict[str, Any]:
         """首帧 / 尾帧 / 参考图 → SDK 的 data URI 参数（同步：读本地图片，调用方放线程里跑）。"""
+        images = read_video_images(request, self._model)
         kwargs: dict[str, Any] = {}
         if request.start_image:
-            image_path = Path(request.start_image)
-            # 首帧缺失不静默跳过：跳过后照常出片计费，成片却没用上首帧。
-            if not image_path.is_file():
-                raise VideoCapabilityError("video_start_image_unreadable", model=self._model, name=image_path.name)
-            kwargs["image_url"] = image_to_data_uri(image_path, IMAGE_MIME_TYPES)
-
+            kwargs["image_url"] = images[Path(request.start_image)].data_uri()
         if request.end_image:
-            # 能否带尾帧由 gate_video_request 按生效能力的 last_frame 前置判定（模型条目只给 1.5 记了尾帧）。
-            end_path = Path(request.end_image)
-            if not end_path.is_file():
-                # 尾帧缺失不静默跳过：跳过后照常出片计费，成片却落不到分镜要求的结尾画面。
-                raise VideoCapabilityError(
-                    "video_end_image_unreadable", model=self._model, name=end_path.name or str(end_path)
-                )
-            kwargs["last_frame_url"] = image_to_data_uri(end_path, IMAGE_MIME_TYPES)
-
+            kwargs["last_frame_url"] = images[Path(request.end_image)].data_uri()
         if request.reference_images:
-            missing = [p.name for p in request.reference_images if not p.is_file()]
-            if missing:
-                raise VideoCapabilityError(
-                    "video_reference_images_unreadable", model=self._model, names=", ".join(missing)
-                )
-            kwargs["reference_image_urls"] = [image_to_data_uri(p, IMAGE_MIME_TYPES) for p in request.reference_images]
+            kwargs["reference_image_urls"] = [images[Path(p)].data_uri() for p in request.reference_images]
         return kwargs
 
 

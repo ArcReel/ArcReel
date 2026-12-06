@@ -1,4 +1,6 @@
 MESSAGES = {
+    "asset_resource_busy": "This asset has a queued or running task. Try again when it finishes.",
+    "apply_failed_resource_busy": "The project asset has a queued or running task and cannot be overwritten. Try again when the task finishes.",
     "episode_position_name": "Episode {position}",
     "episode_unlisted_name": "Untitled episode",
     "episode_script_name": "Script for “{name}”",
@@ -9,7 +11,6 @@ MESSAGES = {
     "operation_formal_script_missing": "{where} has no formal script; confirm a script plan or write a blank script before authoring prompts",
     "operation_formal_script_exists": "{where} already has a formal script. To replace it, regenerate it explicitly and confirm the overwrite. Prompt authoring fills pending entries only",
     "operation_no_pending_authoring": "{where} has no pending entries",
-    "operation_prompt_authoring_draft_pending": "{where} has a prompt-authoring draft to resolve, so prompts can't be written yet",
     "operation_ad_brief_and_products_missing": "Add a creative brief or at least one product before AI ad/short-film script generation",
     "operation_no_available_video": "{where} has no available video to edit; generate videos first",
     "operation_refused": "This operation can't run right now",
@@ -20,10 +21,6 @@ MESSAGES = {
     "operation_redo_episode": "Rerun script planning and confirm it again before rebuilding the episode.",
     "operation_admission_unavailable": "Operation admission for episode (id={episode}) cannot be read",
     "ad_script_rejected": "The AI-generated script did not pass validation, so no formal script was written and no assets were registered: {details}. Add instructions and generate again",
-    "operation_draft_repair_envelope": "Repair the draft envelope, then call {tool} to validate and promote it.",
-    "operation_draft_repair_violations": "Edit content at the draft violations locations, then call {tool} to promote it.",
-    "operation_draft_finish": "This draft is editable; preserve existing edits, then call {tool} to validate and promote it.",
-    "operation_draft_action": "Draft: {path}. {action}",
     "operation_episode_source_location": "Episode source location: {path}; plan_episodes creates source text for planned episodes.",
     "project_migration_failed": "Project '{name}' has not finished its data upgrade, so generation is unavailable. Reason: {reason}. Repair it in the agent conversation, then retry the upgrade",
     "project_not_found": "Project '{name}' does not exist or is not initialized",
@@ -53,6 +50,7 @@ MESSAGES = {
     "prompt_preview_invalid": "The prompt cannot be rendered: check its format",
     "prompt_preview_pending": "This shot's prompt is pending: let the Agent write it, or fill it in the editor",
     "script_prompt_pending": "The prompt of shot '{segment_id}' is pending; let the Agent write it or fill it in before generating",
+    "style_upload_superseded": "A newer style image was uploaded. This analysis result was discarded.",
     "script_conversion_conflict": "The formal script was changed by another writer during conversion; nothing was overwritten. Refresh and retry",
     "scene_not_found": "Scene '{id}' does not exist",
     "segment_not_found": "Segment '{id}' does not exist",
@@ -73,9 +71,10 @@ MESSAGES = {
     "invalid_encoding": "File encoding error, please use UTF-8 encoded text file",
     "unauthorized": "Invalid username or password",
     "task_not_found": "Task '{id}' does not exist",
+    "task_lookup_too_many_ids": "Look up at most {limit} task IDs per request",
     "task_running_not_cancellable": "Task '{id}' has already started and cannot be cancelled; it will run to completion and its result will be kept",
     "task_retry_download_unavailable": "Task '{id}' is not eligible for download retry",
-    # Task failure reasons (GenerationWorker stores a code + params; tasks API renders per locale on read)
+    "task_retry_download_server_stopping": "The server is shutting down. Retry the download after it restarts.",
     "task_fail_provider_unsupported_media": "Provider {provider_id} does not support {media_type} generation",
     "task_fail_provider_rejected": "The provider rejected this generation request (HTTP {status})",
     "task_fail_dispatch_provider_requeue_failed": "The task provider changed from {claimed_provider_id} to {actual_provider_id}, but the task could not be requeued for a new slot; please retry",
@@ -89,7 +88,7 @@ MESSAGES = {
     "task_fail_restart_lost_checkpoint_no_job_id": "The task crossed the submission boundary without saving a provider job ID and cannot retry automatically without risking duplicate billing",
     "task_fail_execution_identity_unrecoverable": "The task submission identity cannot be recovered: {detail}",
     "task_fail_resume_unsupported_provider": "Provider {provider_id} does not support task resumption; please retry manually to avoid duplicate billing",
-    "task_fail_resume_unsupported_capacity_zero": "Provider {provider_id} has zero video capacity and cannot resume the task; please retry manually",
+    "task_fail_resume_unsupported_capacity_zero": "This task failed to resume because the provider {provider_id} had zero video capacity at the time",
     "task_fail_resume_unsupported_detail": "Task cannot be resumed: {detail}",
     "task_fail_resume_expired_detail": "Task resume handle has expired: {detail}",
     "task_fail_resume_endpoint_changed_detail": (
@@ -109,6 +108,7 @@ MESSAGES = {
     "task_fail_comfyui_output_missing": "ComfyUI finished but output node {nodes} produced no file; check its node bindings and the workflow's output chain",
     "task_fail_image_output_missing": "Model {model} returned no image, possibly because of content safety filtering; adjust the prompt or reference images and try again",
     "task_fail_image_output_format_unsupported": "Model {model} returned an image in {media_type} format that cannot be converted to PNG; switch to a model that outputs raster images",
+    "task_fail_image_task_expired": "The asynchronous image generation task for model {model} has expired and its result can no longer be retrieved; regenerate the image",
     "task_fail_comfyui_output_type_mismatch": "ComfyUI produced {filename}, which is not a file type this endpoint should output (expected {expected}); point the output node bindings at the node that exports the final artifact, or switch that save node to a supported format (for SaveVideo, pick h264-mp4)",
     "task_fail_comfyui_output_container_mismatch": "The contents of {filename} produced by ComfyUI are not a container this endpoint should output (expected {expected}); switch the save node to a supported format (for SaveVideo, pick h264-mp4)",
     "task_fail_artifact_download_failed": "Video generation succeeded but artifact download failed; retry the download: {detail}",
@@ -182,6 +182,8 @@ MESSAGES = {
     "text_default_model_not_set": "No default text model is set: choose one in Settings → Default models; if no provider is configured yet, add one in Settings → Providers first",
     "audio_default_model_not_set": "No default narration voice-over model is set: choose one in Settings → Default models; if no text-to-speech capable provider is configured yet, add one in Settings → Providers first",
     "narration_tts_model_invalid": "The selected TTS model is unavailable; choose a model from a text-to-speech provider",
+    "narration_tts_clear_conflict": "Clear the voice and speed when clearing the narration model",
+    "narration_tts_voice_invalid": "Choose a voice supported by this TTS model",
     "narration_tts_voice_required": "Enter a narration voice when narration is delivered with TTS voiceover",
     "narration_tts_speed_invalid": "Voice speed must be a positive number",
     "narration_tts_speed_out_of_range": "The selected TTS model supports voice speeds from {minimum} to {maximum}, but the current value is {speed}. Change or clear the voice speed",
@@ -209,7 +211,6 @@ MESSAGES = {
     "scene_task_submitted": "Scene asset sheet generation task for '{name}' submitted",
     "prop_task_submitted": "Prop asset sheet generation task for '{name}' submitted",
     "product_task_submitted": "Merchandise asset sheet generation task for '{name}' submitted",
-    # Files
     "file_not_found": "File does not exist: {path}",
     "forbidden_access": "Access to files outside the project directory is forbidden",
     "invalid_upload_type": "Invalid upload type: {upload_type}",
@@ -225,7 +226,6 @@ MESSAGES = {
     "bgm_silent": "This BGM is almost silent, so its loudness cannot be measured. Upload an audio file with audible sound",
     "bgm_ffmpeg_unavailable": "The bundled ffmpeg is unavailable, so BGM loudness cannot be measured and BGM cannot be uploaded right now",
     "vision_model_required": "Text model {provider}/{model} does not support image input (vision) and cannot perform the {task} task; please select a vision-capable text model for the simple tier or default model in settings",
-    "draft_generation_invalid": "The output has {count} violations and was saved as a draft. Edit the draft or ask AI to repair it.",
     "internal_server_error": "Internal server error, please try again later",
     "asset_field_must_be_string": "this field must be a text value",
     "asset_field_must_be_string_list": "this field must be a list of text values",
@@ -234,27 +234,9 @@ MESSAGES = {
     "asset_reference_file_not_owned": "Reference images and reference audio for “{name}” can only use files under its own name. Upload them for it separately",
     "invalid_asset_type": "asset type must be character / scene / prop",
     "invalid_asset_filename": "filename must not contain path separators or ..",
-    "invalid_draft_stage": "Invalid draft stage: {stage}",
-    "draft_file_not_found": "Draft file does not exist",
-    "draft_invalid_json": "The script plan draft has an invalid structure; please check and retry",
-    "draft_not_found": "Episode (id={episode}) has no such draft; it may already have been adopted or discarded",
-    "draft_revision_conflict": "The draft changed while you were editing, so this action was not applied; review the latest content and retry",
-    "draft_formal_revision_conflict": (
-        "The formal content changed after this draft was produced, so the save was not adopted; "
-        "discard the draft or hand it to the agent to merge"
-    ),
-    "draft_agent_owned": "The agent is editing this content; hand it to the agent to finish, or discard the edit",
     "blank_script_formal_exists": "This episode already has a formal script, so it cannot start from blank. Edit it on the timeline instead",
-    "draft_doc_type_not_applicable": "This kind of draft does not apply to the current project",
-    "draft_save_failed": "The draft was saved, but validation could not finish; please retry later",
-    "draft_formal_unit_dialogue_overload": "The draft was saved but not adopted: video unit {position} in the script needs about {spoken_seconds} s to speak its lines, longer than its {duration_seconds} s duration. Lengthen the unit on the timeline, split it, or shorten the lines, then save the draft again",
-    "draft_formal_unit_duration_off_tier": "The draft was saved but not adopted: video unit {position} in the script is {duration_seconds} s long, which the current video model doesn't support (available: {tiers} s). Change the unit's duration on the timeline to an available option, then save the draft again",
-    "draft_formal_unit_invalid": "The draft was saved but not adopted: the text of video unit {position} in the script doesn't meet the prompt-writing requirements. Edit the unit's text or duration on the timeline, then save the draft again",
-    "draft_repair_failed": "AI repair did not finish and the draft is unchanged. Try again, edit it yourself, or hand it to the Agent",
-    "draft_repair_task_active": "AI is already repairing this draft. Try again after it finishes",
     "script_review_not_applicable": "Content confirmation does not apply to this episode (this mode produces no script plan result to confirm)",
     "script_review_no_script_plan": "No script plan result to confirm yet; please finish the script plan first",
-    "script_review_quarantined": ("This episode has a draft to resolve; fix or discard the draft before confirming"),
     "script_review_conflict": (
         "The script plan draft was modified by another editor while you were editing; your save was not applied. "
         "Refresh to see the latest content, merge your changes, then save again"
@@ -264,13 +246,13 @@ MESSAGES = {
     "script_review_overwrite_required": "This episode already has a formal script. Confirming replaces it entirely. Review the loss list, acknowledge the overwrite and retry",
     "script_overwrite_separator": ", ",
     "script_overwrite_summary": "This episode already has a formal script. Confirming replaces it entirely: all {count} existing script entries are removed, and hand-edited dialogue and prompts on the timeline are discarded.",
-    "script_overwrite_loss": "The old entries are moved to the project trash and kept for 30 days, together with: {items}.",
+    "script_overwrite_loss": "This overwrite removes: {items}.",
     "script_overwrite_loss_storyboard": "{count} storyboard image(s)",
     "script_overwrite_loss_video": "{count} video clip(s)",
     "script_overwrite_loss_narration_audio": "{count} voice-over clip(s)",
     "script_overwrite_loss_end_frame": "{count} end frame(s)",
     "script_overwrite_loss_grid": "{count} grid membership(s) across {grids} composite image(s), which lose their registration",
-    "script_overwrite_history": "The version history of the old entries' outputs moves to the project trash with them, and entries in the new script do not inherit it. For 30 days you can restore the old entries from the project trash in the Files view.",
+    "script_overwrite_history": "The pre-overwrite formal script and any removed current or past media files are saved in the project trash for 30 days. You can download each file by its original path in the Files view and upload storyboard images and videos manually to a chosen target in the workspace; the new script does not inherit old version history, and old entries or relationships are not put back automatically.",
     "script_overwrite_entries": "Script entries to be removed: {entries}",
     "script_overwrite_entry": "{id} ({kinds})",
     "script_overwrite_kind_storyboard": "storyboard image",
@@ -300,6 +282,9 @@ MESSAGES = {
     "episode_planning_refused": "Episode planning could not be submitted: {reason}",
     "episode_planning_no_cut_point": "No cut point with a complete story arc was found in this part of the source text. Cut this part manually, then continue AI planning",
     "episode_planning_failed": "An error occurred. Try again, or hand it to the Agent if it keeps failing",
+    "submit_ambiguous": "The connection was interrupted or timed out before a response arrived. The provider may have received the request to create the task. Check the task status and billing records with the provider before retrying manually.",
+    "submit_gateway_ambiguous": "The gateway returned HTTP {status}. The provider may have accepted the request. Check the task status and billing records with the provider before retrying manually.",
+    "text_wait_timeout": "Local waiting has ended, but the provider may still complete the request and charge for it. Check the result before retrying",
     "text_output_truncated": "The output of text model {model} exceeded its maximum output length and is incomplete",
     "script_review_conversion_refused": "The script plan cannot be converted to a formal script yet, so it was not confirmed; check shot durations, dialogue and the script plan status, then retry",
     "script_review_duration_off_tier": "Video unit {position} in the script plan is {duration_seconds} s long, which the current video model doesn't support (available: {tiers} s), so the plan was not confirmed. Change the unit's duration to an available option, then confirm again",
@@ -310,17 +295,12 @@ MESSAGES = {
         "episode's script, so the confirmation was not completed — writing there would rebuild that other episode; "
         "point this episode's script_file back at its own script, then retry"
     ),
-    "script_review_quarantine_unreadable": (
-        "The draft needing fixes is corrupted or malformed and can't be read; discard it and generate again"
-    ),
-    # Source loader
     "source_unsupported_format": "Unsupported source format: {ext} (supported: .txt / .md / .docx / .epub / .pdf)",
     "source_name_reserved": "File names like episode_N.txt are reserved for episode source files; rename the file before uploading it as part of the whole source",
     "source_decode_failed": "Failed to decode source file '{filename}' (tried: {tried})",
     "source_corrupt_file": "Source file '{filename}' is not parseable: {reason}",
     "source_too_large": "Source file '{filename}' is too large ({size_mb} MB > {limit_mb} MB)",
     "source_conflict": "Source file '{existing}' already exists; suggested rename: '{suggested}'",
-    # Providers
     "unknown_provider": "Unknown provider: {value}",
     "max_workers_must_be_positive_integer": "{field} must be a positive integer, got: {value}",
     "credentials_not_found": "Credentials not found",
@@ -329,15 +309,42 @@ MESSAGES = {
     "vertex_json_invalid": "Invalid JSON credentials file",
     "vertex_json_missing_project_id": "Credentials file is missing project_id",
     "connectivity_check_ok": "Reachable",
-    "connectivity_check_timeout": "Connectivity check timed out. Check your network or API configuration",
+    "connectivity_check_timeout": "Connectivity check timed out. Check your network, proxy settings, or endpoint URL",
     "connectivity_check_failed": "Connectivity check failed: {err_msg}",
     "connectivity_check_unsupported": "Provider {provider_id} does not support connectivity checks yet",
+    "connectivity_op_list_models": "List models",
+    "connectivity_op_list_tasks": "List tasks",
+    "connectivity_op_query_task": "Query task",
+    "connectivity_op_account_costs": "Query account balance",
+    "connectivity_op_system_stats": "Read system stats",
+    "connectivity_op_unknown": "Connectivity probe",
+    "connectivity_error_auth_failed": "Authentication failed: the credential is invalid or expired. Check your key configuration",
+    "connectivity_error_permission_denied": 'Permission denied: this credential cannot perform the read-only "{operation}" operation. Check your key permissions or IAM roles',
+    "connectivity_error_rate_limited": "Rate limited by upstream. Try again later or check your account quota",
+    "connectivity_error_invalid_config": "Local credential configuration is incomplete or invalid. Check the credential fields",
+    "connectivity_error_vertex_file_missing": "Vertex AI credentials file was not found. Re-upload the service account JSON",
+    "connectivity_error_invalid_endpoint": "Invalid endpoint URL. Enter a full http:// or https:// URL",
+    "connectivity_error_disallowed_endpoint": "Destination address is not allowed. Check the endpoint URL",
+    "connectivity_error_endpoint_not_found": 'Endpoint unavailable (HTTP {status_code}). Check the endpoint URL or verify the service supports "{operation}"',
+    "connectivity_error_invalid_response": "Upstream returned an unexpected response that could not be parsed. Check the endpoint URL and protocol",
+    "connectivity_error_network": "Unable to reach upstream service. Check your network, proxy settings, or endpoint URL",
+    "model_test_ok": "Reachable",
+    "model_test_text_ok_truncated": "Reachable (reasoning model responded normally and hit the minimal test token limit before producing visible text)",
+    "model_test_failed": "Model test failed: {err_msg}",
+    "model_test_error_permission_denied": "Permission denied: this credential cannot invoke this model. Check your key permissions, quota, or IAM roles",
+    "model_test_error_invalid_endpoint": "Model or endpoint unavailable. Check the model ID, base URL, and endpoint configuration",
+    "model_test_model_discontinued": "This model has been discontinued and cannot be tested",
+    "model_test_model_disabled": "This model is currently disabled. Enable it before testing",
+    "model_test_version_gated": "This model requires ArcReel >= {version} and cannot be tested on the current version",
+    "model_test_unsupported_endpoint": 'Endpoint "{endpoint}" was not found or does not support connection testing',
+    "model_test_unsupported_no_backend": "No test backend is available for this model yet",
+    "model_test_audio_no_voice": "No usable voice could be resolved for this audio model",
+    "model_test_use_trial_run": "Image and video models run connection tests via the trial-run endpoint",
     "missing_credentials": "Missing credential configuration, please add a key first",
     "credential_group_ambiguous": (
         "This submission mixes fields from more than one mutually exclusive credential group, so the "
         "switch target is ambiguous. Please fill in only one group."
     ),
-    # Assistant
     "assistant_image_too_large": "Each original image must be no larger than 5 MB",
     "assistant_images_total_too_large": "The images must be no larger than 7.5 MB in total",
     "session_not_found": "Session '{session_id}' does not exist",
@@ -347,7 +354,6 @@ MESSAGES = {
     "agent_startup_failed_title": "Failed to start agent",
     "interface_offline": "This interface is offline, please use the recommended interface",
     "answers_required": "answers cannot be empty",
-    # Custom Providers
     "model_id_required": "model_id must be provided for enabled models",
     "duplicate_model_id": "Duplicate model_id: {model_id}",
     "default_model_conflict": "Each media_type can have at most one default model. Conflict: {conflict}",
@@ -374,7 +380,6 @@ MESSAGES = {
     "custom_endpoint_not_found": "Endpoint does not exist",
     "custom_endpoint_definition_invalid": "The endpoint definition failed validation. Fix the reported issues and try again",
     "custom_endpoint_referenced_by_models": "This endpoint is used by {count} model(s). Remove those references before deleting it",
-    # ---- Market ----
     "market_source_not_found": "Market source does not exist",
     "market_source_official_undeletable": "The official market source cannot be deleted, but it can be disabled",
     "market_source_duplicate": "This market source has already been added",
@@ -397,7 +402,6 @@ MESSAGES = {
     "market_entry_icon_not_found": "This market entry has no icon",
     "market_entry_fetch_failed": "Could not fetch the entry file from the market source ({reason})",
     "market_entry_asset_invalid": "The entry file provided by the market source is unusable ({reason})",
-    # ---- Endpoint tests ----
     "endpoint_test_payload_required": "Missing payload field: when uploading assets, put the request JSON in the payload form field",
     "endpoint_test_payload_invalid": "Could not parse the request. Check the JSON format and field types",
     "endpoint_test_asset_too_large": "Asset {name} exceeds the {limit_mb} MB limit",
@@ -412,7 +416,8 @@ MESSAGES = {
     "endpoint_test_model_unavailable": "This model is disabled, or its endpoint does not support a test connection",
     "endpoint_test_provider_base_url_required": "This model's endpoint needs an API address; set a base_url on the provider first",
     "model_not_found": "Model not found",
-    "trial_run_already_running": "A trial run is already in progress. Wait for it to finish or cancel it first",
+    "trial_run_already_running": "A trial run for this target is already in progress. Wait for it to finish or cancel it first",
+    "trial_run_concurrency_limit": "You already have {limit} trial runs in progress (maximum reached). Wait for one to finish or cancel it first",
     "trial_run_not_found": "Trial run not found or expired",
     "usage_record_not_found": "Usage record not found",
     "usage_session_not_found": "Agent session not found",
@@ -423,6 +428,10 @@ MESSAGES = {
     "trial_run_artifact_not_found": "This trial run has no playable output",
     "at_least_one_field_required": "At least one field must be provided for update",
     "discovery_failed": "Model discovery failed: {err_msg}",
+    "discovery_partial_region_failed": (
+        "Failed to fetch models from region {location}; showing models from the remaining regions ({detail}). "
+        "Being listed in a region does not mean it can be called directly from the default runtime region."
+    ),
     "anthropic_discovery_no_key": "API Key not configured, cannot discover models",
     "unknown_endpoint": "Unknown endpoint: {endpoint}",
     "endpoint_definition_not_found": "Endpoint {endpoint} has no declarative definition",
@@ -472,6 +481,9 @@ MESSAGES = {
         "Endpoint {endpoint} of model {model_id} does not send reference audio; "
         "reference_audio_mode cannot be overridden to direct"
     ),
+    "capability_override_reasoning_effort_unsupported": (
+        "Endpoint {endpoint} of model {model_id} cannot express one or more reasoning_efforts levels"
+    ),
     "capability_override_audio_pair_incoherent": (
         "Model {model_id} must have max_reference_audio_count greater than 0 when reference audio is supported; "
         "override reference_audio_mode to none to turn voice reference off"
@@ -479,7 +491,6 @@ MESSAGES = {
     "path_override_unknown_request": "The endpoint of model {model_id} has no request {request} whose URL can be changed",
     "path_override_invalid_path": "Request URL {path} of model {model_id} is invalid: the path must start with /, contain no whitespace or #, and use braces only for placeholders",
     "path_override_placeholder_not_allowed": "Request URL {path} of model {model_id} uses a placeholder this request does not have; only {allowed} are available",
-    # Projects
     "unknown_style_template": "Unknown style template: {template_id}",
     "ad_only_field": "{field} is only available for ad/short-video projects (content_mode=ad)",
     "ad_no_default_duration": "Ad/short-video projects do not support a default duration; shot lengths are planned against the target duration",
@@ -490,7 +501,6 @@ MESSAGES = {
     "project_deleted": "Project '{name}' moved to deleted projects. You can restore it within 30 days",
     "scene_updated": "Scene '{scene_id}' updated",
     "segment_updated": "Segment '{segment_id}' updated",
-    # Characters / Scenes / Props
     "character_already_exists": "Character '{name}' already exists",
     "character_deleted": "Character '{name}' deleted",
     "project_scene_already_exists": "Scene '{name}' already exists",
@@ -506,18 +516,13 @@ MESSAGES = {
         "{requested_type} name '{name}' is already used by {existing_type} '{existing_name}'. "
         "Characters, scenes, props, and merchandise in one project must have unique names"
     ),
-    # API Keys
     "jwt_auth_required": "API Key is not authorized to perform this action, please use JWT authentication",
     "api_key_name_exists": "Name '{name}' already exists",
     "api_key_not_found": "API Key {key_id} not found",
-    # Agent Chat
     "session_project_mismatch": "Session '{session_id}' belongs to project '{session_project}', which does not match the requested project '{request_project}'",
-    # Cost Estimation
     "cost_estimation_failed": "Cost estimation failed, please try again later",
-    # Validators
     "invalid_backend_format": "Model selection format is invalid; use provider/model",
     "backend_media_type_mismatch": "Model type mismatch: this setting needs a {expected} model, but {provider}/{model} is a {actual} model",
-    # Versions
     "unsupported_resource_type": "Unsupported resource type: {resource_type}",
     "invalid_resource_id": "Invalid resource ID: {resource_id}",
     "resource_id_required": "resource ID must not be empty",
@@ -525,7 +530,6 @@ MESSAGES = {
     "end_frame_source_not_found": "End frame source image not found: {path}",
     "end_frame_source_too_large": "End frame image exceeds the size limit ({max_mb} MB): {path}",
     "end_frame_reference_video_unsupported": "Reference video mode has no start/end frame concept; setting an end frame is not supported",
-    # Reference Video
     "ref_missing_asset": "Reference to {type} '{name}' is not in the project asset library, please generate it first",
     "ref_duration_exceeded": "The script runs {total}s, beyond {model}'s longest duration option; generated at {duration}s, so the clip is shorter than the script",
     "ref_duration_rounded_up": "The script runs {total}s, which is not one of {model}'s duration options; generated at {duration}s, so the clip is longer than the script",
@@ -533,7 +537,6 @@ MESSAGES = {
     "ref_too_many_images": "Reference image count {count} exceeds {model} limit of {max_count}, kept the first {max_count}",
     "ref_payload_too_large": "Reference image payload exceeded provider limits, retried with extra compression",
     "ref_payload_floor_exceeded": "Reference images are too large or too many; even compressed to the lowest quality they still exceed the provider's request size limit. Please reduce the number of reference images or their resolution and try again",
-    # 兼容键：只用于读取历史任务结果，新代码不再产出（改用 ref_single_ref_only）。
     "ref_sora_single_ref": "This model accepts only one reference image; the first one was used",
     "ref_single_ref_only": "{model} accepts only one reference image; the first one was used",
     "ref_episode_not_found": "Episode (id={episode}) not found",
@@ -542,7 +545,6 @@ MESSAGES = {
     "ref_unit_needs_replan": "This video unit has a speech-ownership or migration problem; replan it before generating",
     "ref_script_missing": "The script file bound to this episode does not exist",
     "ref_script_rebound": "This episode's script binding changed, please retry",
-    # Shot-script parse preview: degradation visibility
     "ref_warn_unregistered_mention": (
         "@[{name}] is not registered as merchandise, a character, scene, or prop: no reference image will be "
         "attached. Check the name or create the asset first"
@@ -583,18 +585,15 @@ MESSAGES = {
         "consistency does not apply; dialogue is used only as prompt context. Whether the rendered "
         "video actually has sound depends on the selected model"
     ),
-    # Storyboard scene text mentions that are not bound to a reference image
     "storyboard_warn_mention_unbound": (
         "The scene text of {unit_id} mentions @[{name}], which is not a registered asset or is not listed in "
         "that entry's reference fields: it is not numbered as a reference image and is sent as a plain name"
     ),
-    # Episode meta
     "episode_not_found": "Episode (id={episode}) not found or has no script file yet",
     "storyboard_batch_script_invalid": "The formal script of episode {episode} cannot be used for batch storyboard generation: its structure does not match the project generation mode, or it is not bound to this episode",
     "episode_source_empty": "Episode source text cannot be empty",
     "episode_source_derived": "This episode is cut from the whole source; its source text comes from episode planning and cannot be edited here",
     "episode_source_symlink": "The source file of this episode is a symbolic link and cannot be written",
-    # Manual episode splitting
     "manual_split_episode_not_found": "This episode is no longer in the episode list. Refresh and try again",
     "manual_split_episode_not_placed": "This episode's source is not in the whole source, so its boundaries cannot be adjusted on the source",
     "manual_split_source_file_not_found": "This file is not in the whole source, or it cannot be read",
@@ -643,7 +642,6 @@ MESSAGES = {
     "episode_replan_adopt_moved_item": "{name} → Episode {new}",
     "episode_replan_delete_heading": 'If "Delete them too" is checked, the following episodes and their outputs are moved to the project trash and kept for 30 days:',
     "episode_replan_delete_item": "{name}: {items}",
-    # Whole-source file changes
     "source_file_change_source_file_not_found": "This file is not in the whole source. Refresh and try again",
     "source_file_change_source_file_unreadable": "This file cannot be read or is not UTF-8 text. You can only delete it",
     "source_file_change_source_changed": "This file was changed outside ArcReel. You cannot replace, edit or reorder it until the episode ledger is updated; you can still delete it",
@@ -671,26 +669,29 @@ MESSAGES = {
     "source_name_not_whole_source": "File names starting with an underscore or shaped like episode_N.txt cannot join the whole source; use {filename} as an episode's source text or delete it",
     "about_update_check_failed": "Failed to check for updates, please try again later",
     "about_version_read_failed": "Failed to read app version",
-    # Image Capability
     "image_endpoint_mismatch_no_i2i": "Model {model} only supports text-to-image (no /v1/images/edits); remove reference images or pick a model that supports image edits",
     "image_endpoint_mismatch_no_t2i": "Model {model} only supports image-to-image (reference images required); supply reference images or pick a model that supports text-to-image",
     "image_seedream_edits_unavailable": "The current call endpoint for model {model} does not support generation with reference images; change it to “Seedream (1K) / Seedream (2K)” in model settings and try again",
+    "image_kling_api_key_required": "Model {model} only supports API Key authentication (not Access Key / Secret Key JWT); enter your Kling API Key in system settings and try again",
     "image_capability_missing_i2i": "{provider}/{model} does not support image-to-image; configure a default model that supports image edits",
     "image_capability_missing_t2i": "{provider}/{model} does not support text-to-image; configure a default model that supports text-to-image",
     "image_dashscope_4k_t2i_only": "Model {model}: 4K output is only supported by wan2.7-image-pro for text-to-image; use 2K or lower",
     "image_reference_images_unreadable": "Model {model} has reference images that are missing or unreadable; generation aborted: {names}; check the reference image paths",
+    "image_reference_image_format_unsupported": "Model {model} does not support the format of reference image {name} (only {supported}); convert the image and try again",
+    "image_reference_image_aspect_ratio_out_of_range": "Model {model} requires reference image {name} to have an aspect ratio between {min_ratio} and {max_ratio}; crop or replace the image",
+    "image_reference_images_total_size_exceeded": "Model {model} limits the combined size of all reference images to {max_mb} MB; compress the images or use fewer references",
     "image_resolution_not_supported": "Model {model} does not support {resolution} resolution (only {supported}); choose a supported resolution",
     "image_aspect_ratio_not_supported": "Model {model} does not support aspect ratio {aspect_ratio} (only {supported}); choose a supported aspect ratio",
-    "image_reference_images_exceeded": "Model {model} supports at most {limit} reference images but this request carried {count}; nothing was submitted; generate again",
-    # Image Edit
+    "image_reference_images_exceeded": "Model {model} accepts {limit} reference images. This request has {count}. Excess images: {names}. Reduce assets or mentions, split the shot, or choose a model with a higher limit.",
+    "previous_storyboard_limit_hint": "Set this shot as a chapter break to stop referencing the previous storyboard {previous_storyboard}.",
     "image_edit_resource_type_invalid": "Resource type '{resource_type}' does not support image editing",
     "image_edit_instruction_required": "Edit instruction must not be empty",
     "image_edit_script_file_required": "script_file is required when editing a storyboard image",
     "image_edit_no_current_image": "'{id}' has no current image to edit; generate or upload one first",
     "image_edit_i2i_unavailable": "No image provider with image-to-image (i2i) support is configured; configure one in Settings first",
     "image_edit_task_submitted": "Image edit task for '{id}' submitted",
-    # Video Capability
     "video_duration_invalid": "Video duration {duration} is not a valid integer number of seconds",
+    "video_kling_api_key_required": "Model {model} only supports API Key authentication (not Access Key / Secret Key JWT); enter your Kling API Key in system settings and try again",
     "video_duration_not_supported": "Video duration {duration}s is not within the durations supported by this model ({supported})",
     "video_end_frame_durations_incompatible": "No end-frame video duration is available with the current settings. Change the video settings or remove the end frame.",
     "video_duration_end_frame_not_supported": "Video duration {duration}s is unavailable with an end frame; allowed: {supported}. Change the duration or remove the end frame.",
@@ -699,9 +700,9 @@ MESSAGES = {
     "video_capability_missing_r2v": "{provider}/{model} does not support reference-to-video generation; assign a model that supports it for reference-to-video in Settings, or change the default video model",
     "video_capability_reference_unavailable": "The configured video model {provider}/{model} is no longer available (model deleted, capabilities changed, or provider removed); re-select a video model in Settings",
     "model_not_in_provider_catalog": "{provider}/{model}: this model is not in the provider's model list; re-select a model in Settings",
-    "model_discontinued": "{provider}/{model}: this model was discontinued on {shutdown_date}; the official successor is {successor}. Re-select a model in Settings",
+    "model_discontinued": "{provider}/{model}: this model was discontinued on {shutdown_date}; the recommended replacement is {successor}. Re-select a model in Settings",
     "model_discontinued_no_successor": "{provider}/{model}: this model was discontinued on {shutdown_date}; re-select a model in Settings",
-    "model_discontinued_undated": "{provider}/{model}: this model has been discontinued; the official successor is {successor}. Re-select a model in Settings",
+    "model_discontinued_undated": "{provider}/{model}: this model has been discontinued; the recommended replacement is {successor}. Re-select a model in Settings",
     "model_discontinued_undated_no_successor": "{provider}/{model}: this model has been discontinued; re-select a model in Settings",
     "video_resolution_not_supported": "Model {model} does not support {resolution} resolution (only {supported}); choose a supported resolution",
     "video_aspect_ratio_not_supported": "Model {model} does not support aspect ratio {aspect_ratio} (only {supported}); choose a supported aspect ratio",
@@ -709,9 +710,12 @@ MESSAGES = {
     "video_reference_images_required": "Model {model} requires at least one reference image; please provide reference images",
     "video_reference_images_unreadable": "Model {model} has reference images that are missing or unreadable; generation aborted: {names}; check the reference image paths",
     "video_reference_images_unsupported": "Model {model} does not support multi-subject reference images; remove the reference images or switch to a model that supports reference-to-video",
-    "video_reference_images_exceeded": "Model {model} supports at most {limit} reference images but received {count}; reduce the number of reference images",
+    "video_reference_images_exceeded": "Model {model} accepts {limit} reference images. This request has {count}. Excess images: {names}. Reduce assets or mentions, split the shot, or choose a model with a higher limit.",
     "video_reference_images_with_frames_unsupported": "Model {model} cannot combine reference images/audio with a first/last frame; use one or the other",
     "video_start_image_unreadable": "The first-frame image for model {model} is unreadable; generation aborted: {name}; check the first-frame image path",
+    "video_start_image_format_unsupported": "Model {model} does not support the format of first-frame image {name} (only {supported}); convert the image and try again",
+    "video_start_image_too_large": "Model {model} limits first-frame image {name} to {max_mb} MB; compress the image and try again",
+    "video_start_image_dimensions_exceeded": "Model {model} limits each side of first-frame image {name} to {max_edge} pixels (got {width}x{height}); resize the image and try again",
     "video_end_image_unreadable": "The last-frame image for model {model} is unreadable; generation aborted: {name}; check the last-frame image path",
     "video_end_image_requires_start_image": "Model {model} does not support a standalone last frame; also provide a first frame (first+last keyframes) or remove the last frame",
     "video_last_frame_requires_pro": "{provider}/{model} only supports first+last frame at the pro tier; switch to the pro tier or remove the last frame",
@@ -727,7 +731,6 @@ MESSAGES = {
     "video_prompt_too_long": "{provider}/{model} accepts prompts of at most {limit} characters but received {count}; the provider would silently truncate the excess, so generation was aborted. Shorten the prompt",
     "video_request_conflicts_with_active_task": "Unit '{resource_id}' already has a video task with a different confirmed request duration; wait for it to finish before retrying (a task that is still queued can be cancelled first).",
     "audio_restore_conflicts_with_active_task": "Unit '{resource_id}' has narration audio being generated; wait for it to finish before switching audio versions (a task that is still queued can be cancelled first).",
-    # Agent credentials
     "agent_preset_unknown": "Unknown preset provider: {preset_id}",
     "agent_base_url_required_custom": "base_url is required for custom configuration",
     "agent_api_key_required": "Provide an api_key or choose a custom provider to import from",
@@ -768,7 +771,6 @@ MESSAGES = {
     "project_config_invalid": "Invalid project configuration; check the parameters and retry",
     "invalid_discovery_format": "Unsupported model discovery format: {discovery_format}",
     "request_invalid": "Invalid request, please check and retry",
-    # Agent memory
     "memory_invalid_filename": "Invalid memory file name '{filename}': only top-level .md files are allowed",
     "memory_file_not_found": "Memory file '{filename}' does not exist",
     "memory_file_too_large": "Memory file '{filename}' exceeds the size limit (max {limit_kib} KiB)",
@@ -779,7 +781,6 @@ MESSAGES = {
     "market_entry_already_installed": "This entry is already installed; select its endpoint to update",
     "market_endpoint_already_installed": "This endpoint has another installation record and cannot be overwritten",
     "market_overwrite_target_not_duplicate": "Only an endpoint with the same author and name as this entry can be overwritten",
-    # Official service
     "official_service_disabled": "The official service is turned off",
     "official_service_unavailable": "Cannot reach the official service right now; please try again later",
     "market_entry_rating_not_installed": "Install this entry to rate it",
@@ -811,7 +812,6 @@ MESSAGES = {
     "official_service_error_github_unavailable": "The official service cannot reach GitHub right now; please try again later",
     "official_service_error_submissions_unconfigured": "The official service is not accepting submissions yet",
     "official_service_error_submission_not_found": "Submission not found",
-    # Edit timeline
     "edit_timeline_not_found": "Edit timeline '{timeline_id}' not found",
     "edit_timeline_revision_not_found": "Edit timeline '{timeline_id}' has no revision {revision} (latest revision is {latest_revision})",
     "edit_timeline_name_conflict": "Episode (id={episode}) already has an edit timeline named '{name}'",
@@ -821,7 +821,6 @@ MESSAGES = {
     "edit_timeline_invalid": "The edit timeline file is corrupted and cannot be read: {file}",
     "edit_timeline_revision_unchanged": "Revision {revision} has the same content as the latest revision, so there is nothing to restore",
     "edit_timeline_render_in_progress": "A final-cut or Jianying draft render is queued or running for this edit timeline ({task_id}); delete it after the render finishes",
-    # Final cut
     "final_cut_narration_unavailable": "Only TTS voiceover projects can render the final cut version with narration",
     "final_cut_presentation_unavailable": "Narration audio or subtitles for video unit {unit_id} cannot be used in the final cut; check the narration audio, then render again",
     "final_cut_blocked": "The edit timeline has issues that block rendering the final cut, in video units: {units}. Resolve them, then submit the render again",
@@ -832,7 +831,6 @@ MESSAGES = {
     "final_cut_render_failed": "Rendering the final cut failed; please try again",
     "final_cut_acceptance_failed": "The rendered final cut failed acceptance; please try again",
     "final_cut_render_in_progress": "A final-cut render with different parameters is already queued or running for this edit timeline ({task_id}); submit again after it finishes",
-    # Jianying draft
     "jianying_draft_narration_unavailable": "Only TTS voiceover projects can export the Jianying draft version with narration",
     "jianying_draft_blocked": "The edit timeline has issues that block exporting the Jianying draft, in video units: {units}. Resolve them, then submit the export again",
     "jianying_draft_empty": "The edit timeline has no clips to export",
@@ -842,7 +840,6 @@ MESSAGES = {
     "jianying_draft_presentation_unavailable": "Media for video unit {unit_id} cannot be used in the Jianying draft; check the video and narration audio, then export again",
     "jianying_draft_hold_frame_unavailable": "The out-point frame of clip {clip_id} could not be extracted, so the Jianying draft was not exported; please try again",
     "jianying_draft_acceptance_failed": "The generated Jianying draft failed acceptance; please try again",
-    # Episode management
     "episode_manage_episode_not_found": "This episode is no longer in the episode list. Refresh and try again",
     "episode_manage_ledger_invalid": "The episode ledger is malformed, so episodes cannot be changed",
     "episode_manage_cut_order_locked": "Episodes split from the whole source stay in source order; their order cannot be swapped",
@@ -879,19 +876,40 @@ MESSAGES = {
     "trash_restore_needs_episode": "Its episode “{name}” was deleted too, so it can only be restored with the episode: restore the episode from the project trash first, then this record",
     "trash_restore_needs_episode_untitled": "Its episode {episode} was deleted too, so it can only be restored with the episode: restore the episode from the project trash first, then this record",
     "trash_restore_needs_character": "Its character “{name}” was deleted too, so it can only be restored with the character: restore the character from the project trash first, then this record",
-    "trash_restore_download_only": "This deletion record can no longer be restored; its structure files can only be downloaded",
+    "trash_restore_download_only": "This deletion record cannot be restored directly; its files can only be downloaded individually",
     "trash_restore_target_blocked": "Cannot restore to {path}: a folder on the path has been replaced with a link",
     "object_storage_fields_required": "Region, endpoint, and bucket are required",
-    "object_storage_s3_endpoint_unsupported": "This is a TOS S3-compatible endpoint. Use the TOS endpoint instead, such as tos-cn-beijing.volces.com",
+    "object_storage_invalid_config": "Invalid object storage configuration. Check the endpoint, region, and addressing style and try again",
     "object_storage_keys_required": "Enter the Access Key ID and Secret Access Key the first time you save",
+    "object_storage_target_keys_required": "Enter the Access Key ID and Secret Access Key for the new bucket or endpoint",
+    "object_storage_force_disconnect_list_changed": "The list of unrecoverable files changed. Review it before confirming.",
+    "object_storage_relocation_target_unchanged": "The target is unchanged. Update credentials or addressing style in connection settings.",
+    "object_storage_relocation_delete_mode_locked": "The cleanup option for the old bucket is locked during relocation.",
+    "object_storage_connection_changed": "The storage connection changed. Refresh the page and review its configuration before retrying.",
     "object_storage_not_configured": "Object storage is not configured yet",
     "object_storage_test_auth_failed": "Object storage rejected the access keys. Check the Access Key ID and Secret Access Key, then try again",
     "object_storage_test_denied": "The access keys have no permission on this bucket. Grant access in the object storage console, then try again",
+    "object_storage_probe_object_not_found": "The temporary probe object could not be read after it was written and may have been removed. Check storage consistency, permissions, and lifecycle policies",
     "object_storage_test_bucket_not_found": "Bucket not found. Check that the bucket name, region, and endpoint match",
     "object_storage_test_unreachable": "Cannot connect to object storage. Check the endpoint and your network, then try again",
     "object_storage_test_failed": "Object storage returned an error, so the connection test did not pass",
-    "object_storage_connection_in_use": "{count} image objects on this connection are in use or being saved, so the bucket, endpoint and region cannot be changed and the connection cannot be deleted; you can still update the access keys",
-    "material_storage_object_storage_missing": 'New images are set to be saved to object storage, but no object storage connection is configured. Configure the connection under Asset library & storage in settings, or set "Save new images to" back to local',
+    "object_storage_probe_put_denied": "The access keys have no permission to write objects under the managed prefix. Grant PutObject permission in the object storage console, then try again",
+    "object_storage_probe_head_denied": "The access keys have no permission to read object metadata. Grant HeadObject / GetObject permission in the object storage console, then try again",
+    "object_storage_probe_presigned_denied": "Unauthenticated presigned GET download was denied. Check the addressing style, region, GetObject permission, and bucket policy, then try again",
+    "object_storage_probe_delete_denied": "The access keys have no permission to delete objects. Grant DeleteObject permission in the object storage console and remove the residual probe object manually",
+    "object_storage_probe_metadata_mismatch": "Object metadata returned a size that did not match the uploaded probe. Check any proxy or S3 compatibility settings, then try again",
+    "object_storage_probe_digest_mismatch": "The SHA-256 digest of the presigned GET download did not match the uploaded probe. Check proxy rewriting or S3 compatibility settings, then try again",
+    "object_storage_connection_in_use": "{count} image objects on this connection are in use or being saved. Converge in-use images back to local storage before switching or deleting the connection; you can still update the access keys",
+    "object_storage_relocating": "The object storage connection is converging back to local storage. New remote writes, target changes, and direct deletion are paused until convergence finishes or is cancelled",
+    "object_storage_relocation_in_progress": "Object storage convergence to local is already in progress. Wait for the current run to finish",
+    "object_storage_relocation_corrupted_trash": "Trash record {record_id} in project {project} is corrupted, so ArcReel cannot verify whether it references objects in the old bucket. Inspect or remove that record before retrying",
+    "object_storage_relocation_in_flight_uploads": "Images are still being uploaded to object storage. Wait for uploads to finish and retry",
+    "object_storage_relocation_disk_full": "Not enough local disk space to pull the remaining images. Already localized files and the old connection are intact; free up space and retry",
+    "object_storage_relocation_io_error": "Failed to write local files while pulling the remaining images. Check disk permissions and retry",
+    "object_storage_relocation_remaining_references": "Some references to the old bucket still remain. Retry to finish convergence",
+    "object_storage_relocation_digest_mismatch": "The downloaded image digest did not match the recorded digest. Check object integrity in the bucket and retry, or use force disconnect",
+    "object_storage_force_disconnect_confirm_required": "Explicit confirmation is required before force disconnecting",
+    "material_storage_object_storage_missing": 'New images are set to be saved to object storage, but no object storage connection is configured. Configure the connection under Media storage in settings, or set "Save new images to" back to local',
     "material_storage_target_needs_connection": "Configure an object storage connection before saving new images to object storage",
     "object_storage_connection_is_new_image_target": 'New images are being saved to this object storage, so the connection cannot be deleted. Set "Save new images to" back to local first, then delete the connection',
     "material_remote_save_failed": "The image could not be saved to object storage. The previous version was kept. Check the object storage connection and try again",
@@ -904,7 +922,7 @@ MESSAGES = {
     "asset_library_keys_required": "The Access Key ID and Secret Access Key are required",
     "asset_library_credential_not_found": "This inference key does not exist. It may have been deleted; refresh and try again",
     "asset_library_binding_not_found": "This inference key is not bound to an asset library account",
-    "asset_library_request_auth_failed": "The asset library rejected the control-plane keys. Check the Access Key ID and Secret Access Key under Asset library & storage in Settings",
+    "asset_library_request_auth_failed": "The asset library rejected the control-plane keys. Check the Access Key ID and Secret Access Key under Provider asset library in Settings",
     "asset_library_request_denied": "The control-plane keys have no asset library permission. Grant it in the provider console, then try again",
     "asset_library_request_throttled": "Too many asset library requests. Try again later",
     "asset_library_request_unreachable": "Cannot connect to the asset library. Check your network, then try again",
@@ -917,10 +935,34 @@ MESSAGES = {
     "provider_asset_import_download_failed": "Couldn't retrieve this asset's image, so it was not imported. Try again later, or check in the provider console that the asset still exists",
     "provider_asset_import_too_large": "The asset image is larger than {max_mb} MB and was not imported",
     "provider_asset_import_invalid_image": "The asset is not a usable PNG, JPEG, or WebP image and was not imported",
-    "provider_asset_upload_needs_object_storage": "Uploading to an asset library goes through your own object storage. Configure object storage under Asset library & storage in Settings, then try again",
+    "provider_asset_upload_needs_object_storage": "Uploading to an asset library requires an externally fetchable image URL. Configure object storage or an instance public URL under Media storage in Settings, then try again",
+    "external_image_supply_unavailable": "No external image URL source is configured. Configure an object storage connection or, for public deployments, set an instance public URL under Media storage in Settings",
+    "external_image_content_digest_mismatch": "The frozen image digest did not match the recorded digest, so an external fetch URL could not be issued",
+    "public_base_url_invalid": "The instance public URL is invalid. Enter a full http:// or https:// URL without credentials, query strings, fragments, or dot path segments",
+    "public_base_url_required_for_test": "Enter an instance public URL before running the reachability test",
+    "public_base_url_probe_self_check_passed": "Instance self-check passed: this ArcReel instance responded on the fixed verification path at that URL. Whether external model or asset-library providers can reach it from the public internet still depends on public routing, reverse proxy rules, and HTTPS certificates",
+    "public_base_url_probe_redirect_blocked": "The URL returned an HTTP redirect, and redirects are disabled for safety. Enter the final canonical URL (for example https://...) and try again",
+    "public_base_url_probe_timeout": "Timed out reaching the fixed verification path at that URL. Check DNS, firewall, and reverse proxy settings and try again",
+    "public_base_url_probe_unreachable": "Could not connect to the fixed verification path at that URL. Check the host, port, TLS certificate, and network connectivity, then try again",
+    "public_base_url_probe_http_error": "The fixed verification path returned an unexpected HTTP status. Verify that your reverse proxy forwards /api/v1/external-image-relay/ to this instance",
+    "public_base_url_probe_response_too_large": "The response exceeded the size limit and did not match the ArcReel verification endpoint. Confirm the URL points to this ArcReel instance",
+    "public_base_url_probe_mismatch": "The response did not match this running ArcReel instance. Confirm the URL points directly to this instance",
     "provider_asset_link_processing": "Image {index} ({name}) is still being ingested into the provider asset library, so it cannot be generated yet. Generate once the upload is available, or unlink it under Upload to provider asset library on the asset card to send the image itself instead",
     "provider_asset_link_failed": "Image {index} ({name}) failed to ingest into the provider asset library ({error_code}), so it cannot be generated. Unlink it under Upload to provider asset library on the asset card and upload again, or unlink it to send the image itself instead",
     "provider_input_image_rejected": "The provider's review rejected an input image in this request ({error_code}). You can upload the asset images involved to the provider asset library and generate again once they are available",
     "provider_input_image_rejected_at": "The provider's review rejected image {index} ({name}) ({error_code}). You can upload this image to the provider asset library from its asset card and generate again once it is available",
     "provider_input_asset_rejected_at": "The provider rejected image {index} ({name}), which was sent as an asset library asset ({error_code}). Check the asset in the provider console, or unlink it and use another image",
+    "image_input_mode_url_unsupported": "This endpoint does not support passing input images via external image URLs",
+    "image_input_mode_invalid": "Invalid image input mode ({value}); expected default or url",
+    "text_model_test_accepted": "This endpoint accepted the request",
+    "text_model_test_timeout": "The test request timed out. Check network connectivity, endpoint URL, or upstream latency and try again",
+    "text_model_test_failed": "The text request failed. Check the provider connection and selected model, then retry.",
+    "reasoning_effort_unsupported_with_allowed": "{target} ({endpoint}) does not support reasoning effort {effort}. Choose an available level: {allowed}.",
+    "reasoning_effort_unsupported_none": "{target} ({endpoint}) does not support explicit reasoning effort {effort}. Choose Default (unset).",
+    "reasoning_effort_invalid": "Invalid reasoning effort “{value}”. Choose a listed level.",
+    "agent_session_credential_deleted": "The Agent provider bound to this session was deleted. Re-select a provider in the composer bar before sending.",
+    "agent_session_busy_switch_blocked": "Cannot switch session configuration while a turn is running or messages are queued. Wait until the session is idle.",
+    "agent_reasoning_effort_unsupported_with_allowed": "Model {model} does not support reasoning effort {effort}. Choose an available level: {allowed}.",
+    "agent_reasoning_effort_unsupported_none": "Model {model} does not support explicit reasoning effort {effort}. Choose Default (unset).",
+    "agent_session_config_switch_failed": "Could not apply the session configuration switch. Previous settings were kept.",
 }

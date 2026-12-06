@@ -1,0 +1,3 @@
+interface:
+  display_name: "审查裁决"
+  short_description: "定性审查发现：修复、升级、follow-up 或驳回"

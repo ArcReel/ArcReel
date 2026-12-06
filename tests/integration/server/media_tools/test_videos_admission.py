@@ -30,7 +30,6 @@ def storyboard_request_facts(set_admission_video_request_facts) -> None:
 
 _EPISODE_1 = {"scope": "episode", "episode_id": 1}
 _ALL = {"scope": "all"}
-# 越出项目根的成片路径：清单无从检查这份产物，它的状态既不是「缺失」也不是「可用」。
 _UNREADABLE_CLIP = "../outside/E1S02.mp4"
 
 
@@ -103,7 +102,7 @@ async def test_generate_videos_episode_scope_batch_is_all_or_nothing_when_a_unit
     assert codes["E1S01"] == "generation_batch_admission_withheld"
 
 
-_WEB_SCRIPT_FILE = "scripts/episode_1.json"  # Web 路由传账本原值；Agent 工具传纯文件名
+_WEB_SCRIPT_FILE = "scripts/episode_1.json"
 
 
 def _enqueue_reference_video_as_web(fake_ctx: ToolHarness) -> Any:
@@ -376,3 +375,61 @@ async def test_generate_reference_units_refuses_a_duplicated_named_unit(
 
     enqueue.assert_not_awaited()
     assert _admission_codes(out) == {duplicated_id: ["generation_unit_request_invalid"]}
+
+
+async def test_generate_reference_videos_blocks_pending_authoring_in_preview_and_submit(
+    fake_ctx: ToolHarness,
+) -> None:
+    """参考生视频待编写单元（非空规划正文）：MCP 预检 submittable=False，正式提交零入队（含单条 scene）。"""
+
+    use_reference_route(fake_ctx)
+    script = reference_video_script()
+    unit_id = script["video_units"][0]["unit_id"]
+    script["video_units"][0]["pending_authoring"] = True
+    fake_ctx.pm.script_payload = script
+    enqueue = AsyncMock(return_value=([], []))
+
+    preview = await run_generate_videos(fake_ctx, _EPISODE_1, preview=True, batch_waiter=enqueue)
+    assert preview.problem is None
+    quote = preview.value["video_quote"]
+    assert quote["submittable"] is False
+    assert quote["units"][0]["unit_id"] == unit_id
+    assert quote["units"][0]["outcome"] == "blocked"
+    assert [p["code"] for p in quote["units"][0]["problems"]] == ["script_prompt_pending"]
+    enqueue.assert_not_awaited()
+
+    submit_ep = await run_generate_videos(fake_ctx, _EPISODE_1, batch_waiter=enqueue)
+    assert submit_ep.value["batch_admission"]["decision"] == "blocked"
+    assert _admission_codes(submit_ep) == {unit_id: ["script_prompt_pending"]}
+    enqueue.assert_not_awaited()
+
+    submit_single = await run_generate_videos(
+        fake_ctx, {"scope": "scene", "ids": [unit_id]}, batch_waiter=enqueue, force=True
+    )
+    assert submit_single.value["batch_admission"]["decision"] == "blocked"
+    assert _admission_codes(submit_single) == {unit_id: ["script_prompt_pending"]}
+    enqueue.assert_not_awaited()
+
+
+async def test_generate_storyboard_videos_blocks_pending_authoring_even_with_non_empty_prompt(
+    fake_ctx: ToolHarness,
+) -> None:
+    """分镜图生视频待编写分镜即使 video_prompt 非空，MCP 预检与正式提交都必须阻断且零入队。"""
+
+    fake_ctx.pm.script_payload["segments"][0]["video_prompt"] = "碰巧非空的视频提示词"
+    fake_ctx.pm.script_payload["segments"][0]["pending_authoring"] = True
+    enqueue = AsyncMock(return_value=([], []))
+
+    preview = await run_generate_videos(fake_ctx, _EPISODE_1, preview=True, batch_waiter=enqueue)
+    assert preview.problem is None
+    quote = preview.value["video_quote"]
+    assert quote["submittable"] is False
+    assert quote["units"][0]["unit_id"] == "E1S01"
+    assert quote["units"][0]["outcome"] == "blocked"
+    assert [p["code"] for p in quote["units"][0]["problems"]] == ["script_prompt_pending"]
+    enqueue.assert_not_awaited()
+
+    submit = await run_generate_videos(fake_ctx, _EPISODE_1, batch_waiter=enqueue)
+    assert submit.value["batch_admission"]["decision"] == "blocked"
+    assert _admission_codes(submit) == {"E1S01": ["script_prompt_pending"]}
+    enqueue.assert_not_awaited()

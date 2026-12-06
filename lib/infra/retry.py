@@ -9,18 +9,22 @@
 from __future__ import annotations
 
 import asyncio
+import email.utils
 import functools
 import logging
+import math
 import random
 import time
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from typing import Protocol
+
+from lib.infra.logging_utils import redact_diagnostic_text
 
 logger = logging.getLogger(__name__)
 
-# 基础可重试错误（不依赖任何 SDK）
 BASE_RETRYABLE_ERRORS: tuple[type[Exception], ...] = (
     ConnectionError,
     TimeoutError,
@@ -37,7 +41,6 @@ class NonRetryableError(RuntimeError):
     """
 
 
-# 字符串模式匹配：覆盖异常类型不在列表中但属于瞬态的情况（大小写不敏感）
 RETRYABLE_STATUS_PATTERNS = (
     "429",
     "resource_exhausted",
@@ -55,12 +58,48 @@ RETRYABLE_STATUS_PATTERNS = (
     "timeout",
 )
 
-# 默认重试配置，供各后端直接引用，避免魔法数字分散在 9+ 处
 DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_BACKOFF_SECONDS: tuple[int, ...] = (2, 4, 8)
+DEFAULT_RETRY_AFTER_MAX_SECONDS = 60.0
 
-# 下载阶段没有独立的重试配置：产物取件与轮询同属「供应商任务已建成后的幂等取件」，共用
-# lib.backends.backend_runtime.with_artifact_retry 的失败预算与退避。
+
+def retry_after_seconds(
+    exc: Exception,
+    *,
+    max_seconds: float = DEFAULT_RETRY_AFTER_MAX_SECONDS,
+    now: datetime | None = None,
+) -> float | None:
+    """从 HTTP / SDK 异常响应头读取 ``Retry-After`` 等待秒数，无效或超出上限时返回 ``None``。
+
+    支持非负秒数（整数或小数）与未来的 HTTP-date；过去时间、不可解析文本或超过 ``max_seconds``
+    时返回 ``None``，交调用方回落到指数退避。
+    """
+    response = getattr(exc, "response", None)
+    inner = getattr(response, "_response", response)
+    headers = getattr(inner, "headers", None)
+    if headers is None:
+        return None
+    raw = headers.get("Retry-After")
+    if raw is None:
+        raw = headers.get("retry-after")
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        seconds = float(text)
+    except ValueError:
+        try:
+            retry_at = email.utils.parsedate_to_datetime(text)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        current = now if now is not None else datetime.now(UTC)
+        delta = (retry_at - current).total_seconds()
+        return delta if 0 <= delta <= max_seconds else None
+    return seconds if math.isfinite(seconds) and 0 <= seconds <= max_seconds else None
 
 
 class AsyncClock(Protocol):
@@ -83,8 +122,6 @@ class SystemClock:
 
 _SYSTEM_CLOCK = SystemClock()
 
-# 未显式传 ``clock`` 时生效的时钟。按 contextvars 语义只作用于绑定它的上下文及其后派生的
-# 任务与 ``to_thread`` 线程，同进程里其他上下文仍走系统时钟。
 _bound_clock: ContextVar[AsyncClock | None] = ContextVar("lib_infra_retry_bound_clock", default=None)
 
 
@@ -165,12 +202,14 @@ async def retry_async[T](
     backoff_seconds: tuple[int, ...] = DEFAULT_BACKOFF_SECONDS,
     retryable_errors: tuple[type[Exception], ...] = BASE_RETRYABLE_ERRORS,
     retry_if: Callable[[Exception], bool] | None = None,
+    log_error_detail: bool = True,
     clock: AsyncClock | None = None,
     jitter: Callable[[float, float], float] | None = None,
 ) -> T:
     """执行可重试异步操作，允许显式注入时钟与随机抖动。
 
     未传 ``clock`` 时按 ``resolve_clock`` 取当前上下文绑定的时钟，缺省为系统时钟。
+    响应头带有效 ``Retry-After`` 时优先遵守。
     """
     active_clock = resolve_clock(clock)
     predicate = retry_if if retry_if is not None else lambda e: should_retry(e, retryable_errors)
@@ -182,8 +221,14 @@ async def retry_async[T](
             is_last = attempt >= max_attempts - 1
             if is_last or isinstance(exc, NonRetryableError) or not predicate(exc):
                 raise
-            wait_time = _compute_wait(attempt, backoff_seconds, jitter=jitter)
-            logger.warning("API 调用异常: %s - %s", type(exc).__name__, str(exc)[:200])
+            retry_after = retry_after_seconds(exc)
+            wait_time = (
+                retry_after if retry_after is not None else _compute_wait(attempt, backoff_seconds, jitter=jitter)
+            )
+            if log_error_detail:
+                logger.warning("API 调用异常: %s - %s", type(exc).__name__, redact_diagnostic_text(exc)[:200])
+            else:
+                logger.warning("API 调用异常: %s", type(exc).__name__)
             logger.warning("重试 %d/%d, %.1f 秒后...", attempt + 1, max_attempts - 1, wait_time)
             await active_clock.sleep(wait_time)
 

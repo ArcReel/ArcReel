@@ -23,7 +23,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectData } from "@/types";
 import { errMsg } from "@/utils/async";
 import { episodeDisplayName, type EpisodeLedger } from "@/utils/episode-display";
-import { rejectIfAssetBusy, useAssetBusyNames } from "./assetBusyGuard";
+import { rejectIfAssetBusy, useAssetBusy } from "./assetBusyGuard";
 
 interface MergeAssetDialogProps {
   open: boolean;
@@ -32,9 +32,7 @@ interface MergeAssetDialogProps {
   assetType: MergeableAssetType;
   name: string;
   description: string;
-  /** 与卡片兄弟控件共享的禁用态（生成中 / 上传中）。 */
   busy?: boolean;
-  /** 画廊各卡片在途的本地写入（上传、版本恢复、删除），任务队列里读不到，保留方命中时不能合并。 */
   writingNames?: ReadonlySet<string>;
 }
 
@@ -44,7 +42,6 @@ type PreviewState =
   | { phase: "ready"; result: AssetMergeResult }
   | { phase: "failed"; message: string };
 
-/** 引用改写数按落点列出的顺序，与后端报告字段一一对应。 */
 const REFERENCE_COUNTS = ["script_plan", "script", "draft", "prompt_text", "speaker"] as const;
 
 function sameTypeNames(project: ProjectData | null, assetType: MergeableAssetType): string[] {
@@ -53,14 +50,6 @@ function sameTypeNames(project: ProjectData | null, assetType: MergeableAssetTyp
   return Object.keys(bucket ?? {});
 }
 
-/**
- * 「并入…」对话框：选同类型的保留方（角色还可选并为衍生），按集预览将改写的引用数与将过期的
- * 分镜图、视频数，确认后执行合并。被并方的描述在对话框里展示，供创作者复制取用。
- *
- * 预览随保留方与并法的每次改动重取（dry-run），旧请求经 AbortSignal 作废；只有与当前选择对应的
- * 预览就绪后才能确认。合并改写全部剧集引用并删除被并方，不可撤销，打开与提交时都复核双方的占用态。
- * 受控打开：入口是画廊卡片「更多」菜单里的「并入…」。
- */
 export function MergeAssetDialog({
   open,
   onOpenChange,
@@ -84,7 +73,6 @@ export function MergeAssetDialog({
 
   useEffect(() => () => controllerRef.current?.abort(), []);
 
-  // 每次打开都从空白开始；打开时资源已被占用则不打开。
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
@@ -96,13 +84,13 @@ export function MergeAssetDialog({
     }
   }
 
-  const occupiedNames = useAssetBusyNames(assetType, projectName);
-  // 合并是一键执行的破坏性确认：保留方在对话框打开后被占用时实时禁用，并说明原因
+  const sourceOccupied = useAssetBusy("whole_asset", assetType, projectName, name);
+  const targetOccupied = useAssetBusy("whole_asset", assetType, projectName, target);
   const targetBusyReason = !target
     ? null
     : writingNames?.has(target)
       ? t("assets:merge_target_writing_hint", { name: target })
-      : occupiedNames.has(target)
+      : targetOccupied
         ? t("assets:merge_target_generating_hint", { name: target })
         : null;
 
@@ -119,7 +107,7 @@ export function MergeAssetDialog({
       useAppStore.getState().pushToast(t("assets:merge_target_writing_hint", { name: writing }), "info");
       return true;
     }
-    return names.some((asset) => rejectIfAssetBusy(assetType, projectName, asset, t, "assets:merge_busy_hint"));
+    return names.some((asset) => rejectIfAssetBusy("whole_asset", assetType, projectName, asset, t, "assets:merge_busy_hint"));
   };
 
   const loadPreview = (nextTarget: string, nextAsDerivative: boolean) => {
@@ -157,7 +145,6 @@ export function MergeAssetDialog({
     try {
       await API.mergeProjectAsset(projectName, assetType, name, target, { asDerivative });
       onOpenChange(false);
-      // 合并已提交，刷新是独立的后续步骤：被并方的卡片随刷新消失，刷新失败时它会停在页面上。
       const refreshed = await useProjectsStore.getState().refreshProject(projectName);
       if (refreshed === "failed") {
         useAppStore.getState().pushToast(t("assets:merge_refresh_failed"), "warning");
@@ -237,7 +224,6 @@ export function MergeAssetDialog({
     <AlertDialog
       open={open}
       onOpenChange={(next) => {
-        // 合并在途时不响应 Esc，避免请求还在途时对话框先消失
         if (!next && !merging) close();
       }}
     >
@@ -328,7 +314,7 @@ export function MergeAssetDialog({
           <AlertDialogCancel disabled={merging}>{t("common:cancel")}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
-            disabled={merging || busy || targetBusyReason !== null || preview.phase !== "ready"}
+            disabled={merging || busy || sourceOccupied || targetBusyReason !== null || preview.phase !== "ready"}
             onClick={() => void executeMerge()}
           >
             {merging && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}

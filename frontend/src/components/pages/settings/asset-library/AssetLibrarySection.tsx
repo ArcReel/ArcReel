@@ -9,14 +9,9 @@ import type { AssetLibraryAccountList } from "@/types";
 
 import { AssetLibraryAccountsBlock } from "./AssetLibraryAccountsBlock";
 import { AssetLibraryBindingsBlock } from "./AssetLibraryBindingsBlock";
-import { ObjectStorageBlock } from "./ObjectStorageBlock";
 
 type LoadState = { status: "loading" } | { status: "error"; error: unknown } | { status: "ready"; data: AssetLibraryAccountList };
 
-/**
- * 全局设置「素材库与存储」：用户自有对象存储、供应商素材库账号，以及推理凭证与账号的绑定。
- * 各块的增删改都立即生效，不经保存栏。
- */
 export function AssetLibrarySection() {
   const { t } = useTranslation(["dashboard", "common"]);
   const [accounts, setAccounts] = useState<LoadState>({ status: "loading" });
@@ -54,9 +49,6 @@ export function AssetLibrarySection() {
         <h2 className="text-lg font-medium">{t("settings_asset_library")}</h2>
         <p className="max-w-[40em] text-sm text-muted-foreground">{t("asset_library_section_desc")}</p>
       </div>
-
-      <ObjectStorageBlock />
-      <Separator />
 
       {accounts.status === "loading" ? (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">

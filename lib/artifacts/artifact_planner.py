@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -34,7 +34,11 @@ from lib.artifacts.artifact_provenance import (
     build_script_plan_basis,
     decode_script_plan_source,
 )
-from lib.artifacts.artifact_version_provenance import parse_typed_media_version_target
+from lib.artifacts.artifact_version_provenance import (
+    is_uploaded_video_version,
+    parse_typed_media_version_target,
+    uploaded_video_version_basis,
+)
 from lib.artifacts.generation_input import (
     ImageGenerationInput,
     InputRefused,
@@ -44,17 +48,24 @@ from lib.artifacts.generation_input import (
     storyboard_image_input,
 )
 from lib.artifacts.input_gap import GAP_TOLERANT_BASIS_SCHEMA_VERSION, InputGap, project_basis_records_gaps
-from lib.artifacts.media_artifact_currency import build_current_audio_artifact_basis, build_current_video_artifact_basis
+from lib.artifacts.legacy_history_index import LegacyHistoryIndex
+from lib.artifacts.media_artifact_currency import (
+    CURRENT_AUDIO_RULES,
+    AudioBasisRules,
+    VideoDurationOverride,
+    build_current_video_artifact_basis,
+)
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager, selected_manual_upload_snapshot
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.artifacts.visual_artifact_provenance import (
+    UPLOADED_VIDEO_BASIS_KIND,
     GridStoryboardVisual,
     VisualReference,
     build_grid_composite_visual_basis,
     build_grid_member_storyboard_visual_basis,
     build_uploaded_asset_sheet_basis,
     build_uploaded_storyboard_basis,
-    build_uploaded_video_basis,
     project_basis_records_asset_names,
     project_basis_style_description,
     visual_file_digest,
@@ -64,6 +75,7 @@ from lib.edit_timeline.bgm import bgm_ids
 from lib.edit_timeline.model import BgmClip
 from lib.episode.episode_paths import episode_source_relpath
 from lib.episode.episode_sources import SOURCE_ORIGIN_FIELD, SourceOrigin, episode_entry, episode_source_origin
+from lib.infra.content_digest import unprefixed
 from lib.jianying_draft.basis import (
     DraftNarration,
     DraftUnitBasis,
@@ -72,7 +84,13 @@ from lib.jianying_draft.basis import (
     effective_unit_variant,
     jianying_draft_artifact_path,
 )
-from lib.project.asset_derivatives import DERIVATIVE_ASSET_TYPE, derivative_artifact_id, derivative_artifact_key
+from lib.project.asset_derivatives import (
+    DERIVATIVE_ASSET_TYPE,
+    derivative_artifact_id,
+    derivative_artifact_key,
+    is_derivative_artifact_id,
+    split_derivative_artifact_id,
+)
 from lib.project.asset_types import (
     ASSET_SPECS,
     DERIVATIVES_FIELD,
@@ -89,6 +107,7 @@ from lib.project.project_schema import (
 )
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
 from lib.references.reference_admission import SHEET_MISSING_CODE
+from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
 from lib.script import script_review
 from lib.script.grid.layout import grid_aspect_ratio_for
 from lib.script.grid.models import GridGeneration
@@ -115,23 +134,33 @@ from lib.speech.speech_composition import (
 )
 from lib.speech.speech_presentation import (
     PresentationMedia,
+    SpeechPresentation,
     materialize_speech_presentation,
     presentation_artifact_paths,
 )
 
-#: 清单激活把项目提升到的版本。它是 v7→v8 这一步的落点，与「项目是否为当前版本」是两件事：
-#: 后者随 ``CURRENT_PROJECT_SCHEMA_VERSION`` 走，把两者绑成一个常量会让每次 schema 升版都
-#: 悄悄改掉迁移链中间那一步的前置条件，存量 v7 项目从此迁不动。
 ARTIFACT_MANIFEST_SCHEMA_VERSION = 8
 
-#: 允许跑清单激活的版本：迁移途中的 v7（此后由激活提升到 v8），以及已经走完迁移链的当前版本
-#: 区间（归档导入在 ``migrate_project_dir`` 之后才激活，看到的是当前版本）。
 _ACTIVATION_SCHEMA_VERSIONS = frozenset(
     {ARTIFACT_MANIFEST_SCHEMA_VERSION - 1, *range(ARTIFACT_MANIFEST_SCHEMA_VERSION, CURRENT_PROJECT_SCHEMA_VERSION + 1)}
 )
 
 
 _GRID_RECORD_RE = re.compile(r"grid_[0-9a-f]{12}\.json\Z")
+
+
+def control_file_names(directory: Path) -> frozenset[str]:
+    if directory.is_symlink():
+        raise ValueError(f"{directory.name} control directory is not a safe directory")
+    if not directory.exists():
+        return frozenset()
+    if not directory.is_dir():
+        raise ValueError(f"{directory.name} control directory is not a safe directory")
+    return frozenset(
+        path.name
+        for path in directory.glob("*.json")
+        if directory.name != "grids" or _GRID_RECORD_RE.fullmatch(path.name)
+    )
 
 
 _FORMAL_IMAGE_KINDS = frozenset(
@@ -161,6 +190,9 @@ class ArtifactTargetStatePlan:
 
     只在 ``allow_stale_formal_targets`` 下收集：这类登记暂不适用于当前媒体，切回它依据的版本即重新成立。
     """
+    absent_paths: frozenset[Path] = frozenset()
+    grid_records: frozenset[str] | None = None
+    script_records: frozenset[str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,24 +201,160 @@ class _EpisodeBinding:
     script_file: str
 
 
+def _episode_bindings(project: Mapping[str, Any]) -> list[_EpisodeBinding]:
+    bindings: list[_EpisodeBinding] = []
+    raw_episodes = project.get("episodes")
+    if raw_episodes is None:
+        raw_episodes = []
+    if not isinstance(raw_episodes, list):
+        raise ValueError("project episodes must be an array")
+    seen_episodes: set[int] = set()
+    seen_scripts: set[str] = set()
+    for index, raw in enumerate(raw_episodes):
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"project episode {index} must be an object")
+        episode = raw.get("episode")
+        script_file = raw.get("script_file")
+        if type(episode) is not int or episode < 1 or not isinstance(script_file, str) or not script_file:
+            raise ValueError(f"project episode {index} has an invalid binding")
+        normalized = normalize_script_binding(script_file)
+        if episode in seen_episodes or normalized in seen_scripts:
+            raise ValueError("project episode bindings must be unique")
+        seen_episodes.add(episode)
+        seen_scripts.add(normalized)
+        bindings.append(_EpisodeBinding(episode=episode, script_file=normalized))
+    return bindings
+
+
+@dataclass(slots=True)
+class RuntimePlanningContext:
+    script_snapshot: ArtifactObservation | None = None
+    history: LegacyHistoryIndex = field(default_factory=LegacyHistoryIndex)
+    bindings: dict[int, _EpisodeBinding] | None = None
+    catalog: ReferenceCatalog | None = None
+
+    selected_sheets: dict[tuple[str, str], dict] = field(default_factory=dict)
+    asset_aliases: dict[int, dict[str, str]] = field(default_factory=dict)
+
+    def episode_bindings(self, project: Mapping[str, Any]) -> Mapping[int, _EpisodeBinding]:
+        if self.bindings is None:
+            self.bindings = {binding.episode: binding for binding in _episode_bindings(project)}
+        return self.bindings
+
+    def selected_history(
+        self,
+        directory: Path,
+        adapter: ProjectArtifactManifestAdapter,
+        store: SQLiteHistory | None,
+        keys: Iterable[tuple[str, str]],
+        *,
+        equivalent: bool = False,
+        proof_version: int | None = None,
+    ) -> Mapping[str, Any]:
+        if store is not None:
+            if equivalent:
+                keys = tuple(keys)
+                if proof_version is None and len(keys) == 1 and keys[0] in self.selected_sheets:
+                    return self.selected_sheets[keys[0]]
+                keys = [pair for kind, name in keys for pair in store.equivalent_keys(kind, name)]
+            return store.selected_resources(keys, proof_version=proof_version)
+        relative = "versions/versions.json"
+        observation = adapter.inspect_artifact(relative)
+        if observation.blocker is not None:
+            raise ArtifactManifestError(observation.blocker.detail)
+        if not observation.present:
+            return {}
+        return self.history.resources(directory / relative, keys, equivalent=equivalent, proof_version=proof_version)
+
+    def index_asset_names(self, project: Mapping[str, Any]) -> None:
+        def index(bucket: Mapping[Any, Any]) -> None:
+            for raw in bucket:
+                if isinstance(raw, str) and (normalized := asset_name_comparison_key(raw)) != raw:
+                    self.asset_aliases.setdefault(id(bucket), {}).setdefault(normalized, raw)
+
+        for spec in ASSET_SPECS.values():
+            bucket = project.get(spec.bucket_key)
+            if isinstance(bucket, Mapping):
+                index(bucket)
+                if spec.supports_derivatives:
+                    for owner in bucket.values():
+                        children = owner.get(DERIVATIVES_FIELD) if isinstance(owner, Mapping) else None
+                        if isinstance(children, Mapping):
+                            index(children)
+
+
 @dataclass(frozen=True, slots=True)
-class _EpisodeState:
+class EpisodeScriptInputs:
     episode: int
     script_file: str
     script_path: Path
     script: dict[str, Any]
+    positions: dict[str, int]
+    by_id: dict[str, dict[str, Any]]
     items: tuple[dict[str, Any], ...]
     id_field: str
     kind: str
 
+    @classmethod
+    def parse(cls, directory: Path, binding: _EpisodeBinding, raw_script: bytes) -> EpisodeScriptInputs:
+        try:
+            parsed = json.loads(raw_script.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ValueError(f"episode script {binding.script_file} is not valid UTF-8 JSON") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError(f"episode script {binding.script_file} must contain an object")
+        script = cast(dict[str, Any], parsed)
+        if script.get("episode") != binding.episode:
+            raise ValueError(f"episode script {binding.script_file} does not match its project binding")
+        items, id_field, kind = resolve_items(script)
+        seen_ids: set[str] = set()
+        typed_items: list[dict[str, Any]] = []
+        for item_index, item in enumerate(items):
+            if not isinstance(item, dict):
+                raise ValueError(f"episode script {binding.script_file} item {item_index} must be an object")
+            resource_id = item.get(id_field)
+            if not isinstance(resource_id, str) or not resource_id:
+                raise ValueError(f"episode script {binding.script_file} item {item_index} has no identity")
+            if resource_id in seen_ids:
+                raise ValueError(
+                    f"episode script {binding.script_file} has duplicate resource identity {resource_id!r}"
+                )
+            seen_ids.add(resource_id)
+            typed_items.append(item)
+        return cls(
+            episode=binding.episode,
+            script_file=binding.script_file,
+            script_path=directory / binding.script_file,
+            script=script,
+            positions={item[id_field]: index for index, item in enumerate(typed_items)},
+            by_id={item[id_field]: item for item in typed_items},
+            items=tuple(typed_items),
+            id_field=id_field,
+            kind=kind,
+        )
+
+    def video_input(self, resource_id: str, *, record_gaps: bool) -> tuple[str, str] | None:
+        item = self.by_id.get(resource_id)
+        if item is None:
+            return None
+        if item.get("needs_replan") is True and not (
+            record_gaps and replan_marked_only_for_mixed_speech(self.kind, item)
+        ):
+            return None
+        assets = item.get("generated_assets")
+        path = assets.get("video_clip") if isinstance(assets, Mapping) else None
+        if not isinstance(path, str) or not path:
+            return None
+        return ("reference_videos" if self.kind == "video_units" else "videos", path)
+
 
 @dataclass(frozen=True, slots=True)
 class _PersistedPresentationProof:
-    frozen_subtitle_basis: ArtifactBasis
+    frozen: SpeechPresentation
+    preparation: SpeechPreparation
     frozen_presentation_basis: ArtifactBasis
     current_subtitle_basis: ArtifactBasis | None
     current_presentation_basis: ArtifactBasis | None
-    #: 单位当前通过发声准入；不通过时当前依据只是记有缺席的依据，不是可用的素材层。
     admitted: bool = True
 
 
@@ -204,7 +372,7 @@ class _PlannerInputObservation:
 
     def observe(self, artifact_path: str) -> ObservedFile | None:
         planner = self._planner
-        observation = planner.adapter.inspect_artifact(planner._pending_source(artifact_path))
+        observation = planner.observe(planner._pending_source(artifact_path))
         if observation.blocker is not None or not observation.present:
             return None
         path = planner.project_dir.joinpath(*Path(observation.artifact_path).parts)
@@ -275,34 +443,43 @@ class TargetStatePlanner:
         allow_stale_formal_targets: bool = False,
         pending_renames: Mapping[str, str] | None = None,
         pending_entries: Mapping[ArtifactKey, ArtifactManifestEntry | None] | None = None,
+        audio_rules: AudioBasisRules = CURRENT_AUDIO_RULES,
+        duration_override: VideoDurationOverride | None = None,
         legacy_audio_entries: Mapping[ArtifactKey, ArtifactManifestEntry] | None = None,
         shared_versions: SharedVersionMetadata | None = None,
+        runtime: RuntimePlanningContext | None = None,
+        parsed_project: dict[str, Any] | None = None,
         manifest_snapshot: ArtifactManifestSnapshot | None = None,
         shared_observations: dict[str, ArtifactObservation] | None = None,
     ) -> None:
         self.project_dir = project_dir.resolve(strict=True)
-        self.adapter = ProjectArtifactManifestAdapter(self.project_dir)
+        store = SQLiteHistory(self.project_dir)
+        self.history_store = store if store.path.is_file() else None
+        self._history_path = store.path
+        self.adapter = ProjectArtifactManifestAdapter(
+            self.project_dir, legacy_history=runtime.history if runtime else None
+        )
         self.project_path = self.project_dir / "project.json"
         self.pending_renames = dict(pending_renames or {})
         self.pending_entries = dict(pending_entries or {})
+        self.audio_rules = audio_rules
+        self.duration_override = duration_override
         self.legacy_audio_entries = legacy_audio_entries
-        #: Request-scoped Manifest read that answers committed claims instead of storage reads.  A planner
-        #: given one judges currency: video and audio prove their formal file against the claim's recorded
-        #: content facts and never read the version snapshot.
         self.manifest_snapshot = manifest_snapshot
-        #: Request-scoped inspections shared with the currency resolver that owns this planner: the
-        #: resolver's admission and the media proof open each formal file once.  ``None`` outside a resolver.
         self.shared_observations = shared_observations
         if episode_scope is not None and (type(episode_scope) is not int or episode_scope < 1):
             raise ValueError("episode scope must be a positive integer or null")
         self.episode_scope = episode_scope
         self.allow_stale_formal_targets = allow_stale_formal_targets
+        self.runtime = runtime
+        self.absent_paths: set[Path] = set()
+        self.grid_records: frozenset[str] | None = None
         self.project_bytes = (
             self._read_required_control_file("project.json", "project.json")
             if project_bytes is None
             else bytes(project_bytes)
         )
-        project = self._parse_json(self.project_bytes, "project.json")
+        project = parsed_project if parsed_project is not None else self._parse_json(self.project_bytes, "project.json")
         if not isinstance(project, dict):
             raise ValueError("project.json must contain an object")
         self.project = cast(dict[str, Any], project)
@@ -310,7 +487,7 @@ class TargetStatePlanner:
         self.dependency_digests: dict[Path, str] = {}
         self.script_paths: list[Path] = []
         self.bindings: list[_EpisodeBinding] = []
-        self.episodes: list[_EpisodeState] = []
+        self.episodes: list[EpisodeScriptInputs] = []
         self._bindings_loaded = False
         self._episodes_loaded = False
         self.entries: dict[ArtifactKey, ArtifactManifestEntry] = {}
@@ -324,9 +501,10 @@ class TargetStatePlanner:
         self._shared_versions = shared_versions or SharedVersionMetadata()
         self._activation_mode = False
         self._planned: set[str] = set()
-        #: 生成缺口记为缺席、照常投影（ADR 0098）；schema < 18 沿用缺口即投影不出的口径。
+        self._resolved_keys: set[ArtifactKey] = set()
         self._records_gaps = project_basis_records_gaps(self.project)
         self._unreadable_grid_ids: set[str] = set()
+        self._grid_members: dict[tuple[int, str | None], dict[str, tuple[ArtifactKey, ArtifactBasis]]] = {}
 
     def _legacy_audio_entries(self) -> Mapping[ArtifactKey, ArtifactManifestEntry] | None:
         """Audio claims for legacy narrated durations; ``None`` reads them from storage."""
@@ -346,9 +524,8 @@ class TargetStatePlanner:
 
         self._activation_mode = True
         try:
-            # Parsing the existing sidecar is part of preflight.  A corrupt manifest
-            # is a real migration error, not permission to overwrite unknown state.
             self.adapter.get_entry(ArtifactKey.episode_script(1))
+            script_records = control_file_names(self.project_dir / "scripts")
             self.load_episodes()
             self._plan_assets()
             self._plan_script_plans()
@@ -359,11 +536,8 @@ class TargetStatePlanner:
             self._plan_persisted_presentations()
             self._plan_bgm()
         except ProjectMigrationError:
-            # Already carries the episode / file it was rejected at.
             raise
         except (ArtifactManifestError, ValueError) as exc:
-            # Preflight refused outside any single episode: the offending input is
-            # project-level (bindings, asset buckets, the manifest sidecar itself).
             raise ProjectMigrationError(str(exc), file="project.json") from exc
         return ArtifactTargetStatePlan(
             entries=dict(self.entries),
@@ -371,11 +545,20 @@ class TargetStatePlanner:
             unselected_media_formal_paths=dict(self.unselected_media_formal_paths),
             project=dict(self.project),
             project_bytes=self.project_bytes,
+            absent_paths=frozenset(self.absent_paths),
+            grid_records=self.grid_records,
+            script_records=script_records,
             dependency_bytes=dict(self.dependencies),
             dependency_digests=dict(self.dependency_digests),
             script_paths=tuple(self.script_paths),
             skipped=tuple(self.skipped),
         )
+
+    def project_registered_entries(self, keys: Collection[ArtifactKey]) -> dict[ArtifactKey, ArtifactManifestEntry]:
+        """Project the requested manifest keys under this planner's schema and rules."""
+        for key in keys:
+            self._plan_key(key)
+        return {key: self.entries[key] for key in keys if key in self.entries}
 
     def resolve_key(self, key: ArtifactKey) -> ArtifactManifestEntry | None:
         """Resolve one post-commit target through the same canonical planner."""
@@ -396,9 +579,11 @@ class TargetStatePlanner:
     def _plan_key(self, key: ArtifactKey) -> None:
         """Run the canonical planning slice shared by target and basis resolution."""
 
+        if key in self._resolved_keys:
+            return
         kind = key.kind.value
         if kind == "asset-sheet":
-            self._plan_assets()
+            self._plan_asset_key(key)
         elif kind == "episode-script-plan":
             self.load_episode_bindings()
             episode_number = cast(int, key.components[0])
@@ -410,17 +595,16 @@ class TargetStatePlanner:
             self._plan_structured_content()
         elif kind == "episode-grid":
             self.load_episodes()
-            self._plan_grids()
+            self._plan_grids(str(key.components[1]))
         elif kind == "episode-storyboard":
             self.load_episodes()
-            self._plan_grids()
-            self._plan_storyboards()
+            self._plan_storyboards(str(key.components[1]))
         elif kind in {"episode-video", "episode-audio"}:
             self.load_episodes()
-            self._plan_typed_media()
+            self._plan_typed_media(str(key.components[1]), kind)
         elif kind in {"episode-subtitle", "episode-presentation"}:
             self.load_episodes()
-            self._plan_persisted_presentations()
+            self._plan_persisted_presentations(str(key.components[1]))
         elif kind == "episode-final-cut":
             self.load_episodes()
             self._plan_final_cut(key)
@@ -429,30 +613,23 @@ class TargetStatePlanner:
             self._plan_jianying_draft(key)
         elif kind == "project-bgm":
             self._plan_bgm()
+        self._resolved_keys.add(key)
 
     def load_episode_bindings(self) -> None:
         if self._bindings_loaded:
             return
-        raw_episodes = self.project.get("episodes")
-        if raw_episodes is None:
-            raw_episodes = []
-        if not isinstance(raw_episodes, list):
-            raise ValueError("project episodes must be an array")
-        seen_episodes: set[int] = set()
-        seen_scripts: set[str] = set()
-        for index, raw in enumerate(raw_episodes):
-            if not isinstance(raw, Mapping):
-                raise ValueError(f"project episode {index} must be an object")
-            episode = raw.get("episode")
-            script_file = raw.get("script_file")
-            if type(episode) is not int or episode < 1 or not isinstance(script_file, str) or not script_file:
-                raise ValueError(f"project episode {index} has an invalid binding")
-            normalized = normalize_script_binding(script_file)
-            if episode in seen_episodes or normalized in seen_scripts:
-                raise ValueError("project episode bindings must be unique")
-            seen_episodes.add(episode)
-            seen_scripts.add(normalized)
-            self.bindings.append(_EpisodeBinding(episode=episode, script_file=normalized))
+        if self.runtime is not None:
+            self._use_runtime_bindings(self.runtime.episode_bindings(self.project))
+        else:
+            self.bindings = _episode_bindings(self.project)
+            self._bindings_loaded = True
+
+    def _use_runtime_bindings(self, bindings: Mapping[int, _EpisodeBinding]) -> None:
+        if self.episode_scope is None:
+            self.bindings = list(bindings.values())
+        else:
+            binding = bindings.get(self.episode_scope)
+            self.bindings = [binding] if binding is not None else []
         self._bindings_loaded = True
 
     def load_episodes(self) -> None:
@@ -485,46 +662,17 @@ class TargetStatePlanner:
             raise ProjectMigrationError(str(exc), episode=binding.episode, file=binding.script_file) from exc
 
     def _load_episode(self, binding: _EpisodeBinding) -> None:
-        observation = self.adapter.inspect_artifact(binding.script_file)
+        observation = self.observe(binding.script_file)
         if observation.blocker is not None:
             raise ArtifactManifestError(observation.blocker.detail)
         if not observation.present:
             return
-        raw_script = self._read_dependency(binding.script_file, "episode script")
-        parsed = self._parse_json(raw_script, f"episode script {binding.script_file}")
-        if not isinstance(parsed, dict):
-            raise ValueError(f"episode script {binding.script_file} must contain an object")
-        script = cast(dict[str, Any], parsed)
-        if script.get("episode") != binding.episode:
-            raise ValueError(f"episode script {binding.script_file} does not match its project binding")
-        items, id_field, kind = resolve_items(script)
-        seen_ids: set[str] = set()
-        typed_items: list[dict[str, Any]] = []
-        for item_index, item in enumerate(items):
-            if not isinstance(item, dict):
-                raise ValueError(f"episode script {binding.script_file} item {item_index} must be an object")
-            resource_id = item.get(id_field)
-            if not isinstance(resource_id, str) or not resource_id:
-                raise ValueError(f"episode script {binding.script_file} item {item_index} has no identity")
-            if resource_id in seen_ids:
-                raise ValueError(
-                    f"episode script {binding.script_file} has duplicate resource identity {resource_id!r}"
-                )
-            seen_ids.add(resource_id)
-            typed_items.append(item)
-        script_path = self.project_dir / binding.script_file
-        self.script_paths.append(script_path)
-        self.episodes.append(
-            _EpisodeState(
-                episode=binding.episode,
-                script_file=binding.script_file,
-                script_path=script_path,
-                script=script,
-                items=tuple(typed_items),
-                id_field=id_field,
-                kind=kind,
-            )
-        )
+        raw_script = observation.content_bytes
+        if raw_script is None:
+            raw_script = self._read_dependency(binding.script_file, "episode script")
+        episode = EpisodeScriptInputs.parse(self.project_dir, binding, raw_script)
+        self.script_paths.append(episode.script_path)
+        self.episodes.append(episode)
         self._record_formal_path(
             ArtifactKey.episode_script(binding.episode),
             observation.artifact_path,
@@ -552,24 +700,76 @@ class TargetStatePlanner:
                 if not name or name in normalized_names:
                     raise ValueError("project asset identities must be unique after normalization")
                 normalized_names.add(name)
-                artifact_path = raw_entry.get(spec.sheet_field)
-                if isinstance(artifact_path, str) and artifact_path:
-                    key = ArtifactKey.asset_sheet(asset_type, name)
-                    uploaded_basis = self._uploaded_sheet_basis(asset_type, spec.bucket_key, name, artifact_path)
-                    if uploaded_basis is not None:
-                        self._add_if_present(key, artifact_path, uploaded_basis)
-                    else:
-                        self._plan_generated_image(
-                            key,
-                            artifact_path,
-                            lambda asset_type=asset_type, name=name: asset_sheet_input(
-                                self.project, asset_type=asset_type, name=name, observation=observation
-                            ),
-                            label="asset sheet",
-                        )
+                self._plan_owner_sheet(asset_type, spec, name, raw_entry, observation, self.project)
                 if spec.supports_derivatives:
-                    self._plan_asset_derivatives(spec, name, raw_entry, observation)
+                    self._plan_asset_derivatives(spec, name, raw_entry, observation, self.project)
         self._planned.add("assets")
+
+    def _plan_asset_key(self, key: ArtifactKey) -> None:
+        asset_type, asset_id = cast(tuple[str, str], key.components)
+        spec = ASSET_SPECS[asset_type]
+        owner, derivative = (
+            split_derivative_artifact_id(asset_id)
+            if spec.supports_derivatives and is_derivative_artifact_id(asset_id)
+            else (asset_id, None)
+        )
+        bucket = self.project.get(spec.bucket_key)
+        entry = self._asset_by_identity(bucket, owner)
+        if entry is None:
+            return
+        observation = _PlannerInputObservation(self)
+        project = {**self.project, spec.bucket_key: {owner: entry}}
+        if derivative is None:
+            self._plan_owner_sheet(asset_type, spec, owner, entry, observation, project)
+            return
+        child = self._asset_by_identity(entry.get(DERIVATIVES_FIELD), derivative)
+        if child is not None:
+            narrowed = {**entry, DERIVATIVES_FIELD: {derivative: child}}
+            project[spec.bucket_key] = {owner: narrowed}
+            self._plan_asset_derivatives(spec, owner, narrowed, observation, project)
+
+    def _asset_by_identity(self, bucket: object, identity: str) -> Mapping[str, Any] | None:
+        if not isinstance(bucket, Mapping):
+            return None
+        entry = bucket.get(identity)
+        if entry is None and self.runtime is not None:
+            alias = self.runtime.asset_aliases.get(id(bucket), {}).get(identity)
+            entry = bucket.get(alias) if alias is not None else None
+        elif entry is None:
+            entry = next(
+                (
+                    value
+                    for name, value in bucket.items()
+                    if isinstance(name, str) and asset_name_comparison_key(name) == identity
+                ),
+                None,
+            )
+        return entry if isinstance(entry, Mapping) else None
+
+    def _plan_owner_sheet(
+        self,
+        asset_type: str,
+        spec: AssetSpec,
+        name: str,
+        raw_entry: Mapping[str, Any],
+        observation: _PlannerInputObservation,
+        project: Mapping[str, Any],
+    ) -> None:
+        artifact_path = raw_entry.get(spec.sheet_field)
+        if isinstance(artifact_path, str) and artifact_path:
+            key = ArtifactKey.asset_sheet(asset_type, name)
+            uploaded_basis = self._uploaded_sheet_basis(asset_type, spec.bucket_key, name, artifact_path)
+            if uploaded_basis is not None:
+                self._add_if_present(key, artifact_path, uploaded_basis)
+            else:
+                self._plan_generated_image(
+                    key,
+                    artifact_path,
+                    lambda asset_type=asset_type, name=name: asset_sheet_input(
+                        project, asset_type=asset_type, name=name, observation=observation
+                    ),
+                    label="asset sheet",
+                )
 
     def _uploaded_sheet_basis(
         self,
@@ -584,7 +784,7 @@ class TargetStatePlanner:
         ``_selected_upload_digest``。
         """
 
-        bucket = self._load_versions().get(resource_type)
+        bucket = self._load_versions([(resource_type, resource_id)], equivalent=True).get(resource_type)
         if not isinstance(bucket, Mapping):
             return None
         history_key = resolve_asset_key(bucket, resource_id)
@@ -616,10 +816,10 @@ class TargetStatePlanner:
             snapshot_digest = visual_file_digest(snapshot)
         except OSError:
             return None
-        if artifact_digest != snapshot_digest:
-            return None
         self._remember_dependency_digest(artifact, artifact_digest)
         self._remember_dependency_digest(snapshot, snapshot_digest)
+        if artifact_digest != snapshot_digest:
+            return None
         return artifact_digest
 
     def _plan_asset_derivatives(
@@ -628,6 +828,7 @@ class TargetStatePlanner:
         owner_name: str,
         entry: Mapping[str, Any],
         observation: _PlannerInputObservation,
+        project: Mapping[str, Any],
     ) -> None:
         """规划一个本体条目下全部衍生资产图的规范依据。
 
@@ -660,7 +861,7 @@ class TargetStatePlanner:
                 key,
                 artifact_path,
                 lambda derivative_name=derivative_name: derivative_sheet_input(
-                    self.project, owner=owner_name, derivative=derivative_name, observation=observation
+                    project, owner=owner_name, derivative=derivative_name, observation=observation
                 ),
                 label="derivative sheet",
             )
@@ -684,7 +885,7 @@ class TargetStatePlanner:
             if refusal is not None and not self._records_gaps:
                 self._skip(key, artifact_path, _refusal_reason(refusal))
                 if self.allow_stale_formal_targets:
-                    observed = self.adapter.inspect_artifact(self._pending_source(artifact_path))
+                    observed = self.observe(self._pending_source(artifact_path))
                     if observed.blocker is None and observed.present:
                         self._record_formal_path(key, self._canonical_target(artifact_path, observed.artifact_path))
                 return
@@ -738,10 +939,9 @@ class TargetStatePlanner:
         if script_plan_path is None:
             return
         script_plan_rel = script_plan_path.relative_to(self.project_dir).as_posix()
-        observation = self.adapter.inspect_artifact(self._pending_source(script_plan_rel))
+        observation = self.observe(self._pending_source(script_plan_rel))
         script_plan_key = ArtifactKey.episode_script_plan(binding.episode)
         if observation.blocker is not None and self._activation_mode:
-            # 读不出的草稿原样保留、不登记，进迁移报告（ADR 0098）。
             self._skip_blocked(script_plan_key, script_plan_rel, observation.blocker)
             return
         if observation.blocker is not None or not observation.present:
@@ -752,15 +952,13 @@ class TargetStatePlanner:
         except ValueError:
             if not self._activation_mode:
                 raise
-            # 损坏的脚本规划草稿原样保留、不登记，不拒绝整个项目（ADR 0098 收窄 ADR 0064）。
             self._skip(script_plan_key, script_plan_rel, "script_plan draft cannot be read", category="unreadable")
             return
         entry = episode_entry(self.project, binding.episode)
-        # 账本记录了集原文来源（v16 起）且为无原文时，盘上同名的集文件不是这一集的规划依据。
         if entry is not None and SOURCE_ORIGIN_FIELD in entry and episode_source_origin(entry) is SourceOrigin.NONE:
             return
         source_rel = episode_source_relpath(binding.episode)
-        source_observation = self.adapter.inspect_artifact(source_rel)
+        source_observation = self.observe(source_rel)
         if source_observation.blocker is None and source_observation.present:
             source_raw = self._read_dependency(source_rel, "episode source")
             try:
@@ -768,7 +966,6 @@ class TargetStatePlanner:
             except UnicodeDecodeError as exc:
                 if not self._activation_mode:
                     raise ValueError(f"episode source {source_rel} is not UTF-8") from exc
-                # 依据以源文为输入，源文解不出就算不出依据：草稿原样保留、不登记。
                 self._skip(script_plan_key, script_plan_rel, f"episode source {source_rel} is not UTF-8")
                 return
             try:
@@ -782,7 +979,7 @@ class TargetStatePlanner:
             else:
                 self._add_if_present(script_plan_key, script_plan_rel, script_plan_basis)
 
-    def _plan_storyboards(self) -> None:
+    def _plan_storyboards(self, target: str | None = None) -> None:
         if "storyboards" in self._planned:
             return
         if self.project.get("generation_mode") != "storyboard":
@@ -793,11 +990,18 @@ class TargetStatePlanner:
         if not isinstance(style, str) or not isinstance(style_description, str):
             raise ValueError("project storyboard style and style description must be strings")
         observation = _PlannerInputObservation(self)
-        raw_histories = self._load_versions().get("storyboards")
+        if self.runtime is not None and self.runtime.catalog is None:
+            self.runtime.catalog = build_reference_catalog(self.project)
+        catalog = self.runtime.catalog if self.runtime is not None else build_reference_catalog(self.project)
+        raw_histories = self._load_versions(
+            [("storyboards", target)] if target is not None else self._episode_resources(("storyboards",))
+        ).get("storyboards")
         storyboard_histories: Mapping[str, Any] = raw_histories if isinstance(raw_histories, Mapping) else {}
         for episode in self.episodes:
             storyboard_items, id_field, *_ = get_storyboard_items(episode.script)
-            grid_members = self._grid_members_by_resource(episode.episode)
+            if target is not None:
+                storyboard_items = [episode.by_id[target]] if storyboard_items and target in episode.by_id else []
+            grid_members = self._grid_members_by_resource(episode.episode) if target is None else {}
             for item in storyboard_items:
                 resource_id = str(item[id_field])
                 assets = item.get("generated_assets")
@@ -813,8 +1017,10 @@ class TargetStatePlanner:
                 if uploaded is not None:
                     self._add_if_present(key, artifact_path, build_uploaded_storyboard_basis(content_digest=uploaded))
                     continue
-                grid_target = grid_members.get(resource_id)
                 if assets.get("grid_id") is not None or assets.get("grid_cell_index") is not None:
+                    if target is not None and isinstance(grid_id := assets.get("grid_id"), str):
+                        grid_members = self._grid_members_by_resource(episode.episode, grid_id)
+                    grid_target = grid_members.get(resource_id)
                     if grid_target is not None:
                         key, basis = grid_target
                         self._add_if_present(key, artifact_path, basis)
@@ -830,15 +1036,18 @@ class TargetStatePlanner:
                         episode=episode.episode,
                         resource_id=resource_id,
                         observation=observation,
+                        catalog=catalog,
+                        item_index=episode.positions[resource_id],
                     ),
                     label="storyboard",
                 )
-        self._planned.add("storyboards")
+        if target is None:
+            self._planned.add("storyboards")
 
-    def _plan_grids(self) -> None:
+    def _plan_grids(self, grid_id: str | None = None) -> None:
         if "grids" in self._planned:
             return
-        for grid in self.load_grid_records():
+        for grid in self.load_grid_records(grid_id):
             episode = next(
                 (
                     candidate
@@ -880,14 +1089,19 @@ class TargetStatePlanner:
             except (OSError, TypeError, ValueError):
                 continue
             self._add_if_present(ArtifactKey.episode_grid(grid.episode, grid.id), grid.grid_image_path, basis)
-        self._planned.add("grids")
+        if grid_id is None:
+            self._planned.add("grids")
 
     def _grid_members_by_resource(
         self,
         episode_number: int,
+        grid_id: str | None = None,
     ) -> dict[str, tuple[ArtifactKey, ArtifactBasis]]:
+        cache_key = episode_number, grid_id
+        if cache_key in self._grid_members:
+            return self._grid_members[cache_key]
         result: dict[str, tuple[ArtifactKey, ArtifactBasis]] = {}
-        for grid in self.load_grid_records():
+        for grid in self.load_grid_records(grid_id):
             if grid.episode != episode_number or not grid.split_at or not grid.grid_image_path:
                 continue
             episode = next(
@@ -910,7 +1124,7 @@ class TargetStatePlanner:
             member_ratio = grid.video_aspect_ratio or self.project.get("aspect_ratio") or "9:16"
             if not isinstance(member_ratio, str):
                 continue
-            by_id = {str(item[episode.id_field]): item for item in episode.items}
+            by_id = episode.by_id
             for frame in grid.frame_chain:
                 resource_id = frame.next_scene_id
                 if frame.frame_type not in {"first", "transition"} or not resource_id or frame.index >= len(members):
@@ -949,14 +1163,15 @@ class TargetStatePlanner:
                     ArtifactKey.episode_storyboard(grid.episode, resource_id),
                     basis,
                 )
+        self._grid_members[cache_key] = result
         return result
 
     def _grid_visual_members(
         self,
         grid: GridGeneration,
-        episode: _EpisodeState,
+        episode: EpisodeScriptInputs,
     ) -> tuple[GridStoryboardVisual, ...] | None:
-        by_id = {str(item[episode.id_field]): item for item in episode.items}
+        by_id = episode.by_id
         if len(set(grid.scene_ids)) != len(grid.scene_ids):
             return None
         members: list[GridStoryboardVisual] = []
@@ -1002,40 +1217,40 @@ class TargetStatePlanner:
                 return None
         return tuple(references), tuple(gaps)
 
-    def load_grid_records(self) -> tuple[GridGeneration, ...]:
+    def load_grid_records(self, grid_id: str | None = None) -> tuple[GridGeneration, ...]:
+        if grid_id is not None:
+            filename = f"{grid_id}.json"
+            if not _GRID_RECORD_RE.fullmatch(filename):
+                return ()
+            rel = f"grids/{filename}"
+            observation = self.observe(rel)
+            if observation.blocker is not None:
+                raise ArtifactManifestError(observation.blocker.detail)
+            return (self._load_grid_record(self.project_dir / rel, rel),) if observation.present else ()
         cached = getattr(self, "_grids", None)
         if cached is not None:
             return cast(tuple[GridGeneration, ...], cached)
         grids_dir = self.project_dir / "grids"
-        if not grids_dir.exists():
-            grids: tuple[GridGeneration, ...] = ()
-            self._grids = grids
-            return grids
-        if grids_dir.is_symlink() or not grids_dir.is_dir():
-            raise ValueError("grids control directory is not a safe directory")
         loaded: list[GridGeneration] = []
-        for path in sorted(grids_dir.iterdir()):
-            if not _GRID_RECORD_RE.fullmatch(path.name):
-                continue
+        self.grid_records = control_file_names(grids_dir)
+        for filename in sorted(self.grid_records):
+            path = grids_dir / filename
             rel = path.relative_to(self.project_dir).as_posix()
             try:
-                observation = self.adapter.inspect_artifact(rel)
+                observation = self.observe(rel)
                 blocker = observation.blocker
                 if self._activation_mode and blocker is not None and blocker.code == "artifact_unreadable":
-                    # 文件本身打不开与内容坏了同等对待；符号链接等不安全路径仍按原样拒绝。
                     raise ValueError(blocker.detail)
                 loaded.append(self._load_grid_record(path, rel))
             except ValueError:
                 if not self._activation_mode:
                     raise
-                # 单个宫格记录读不出：记录原样保留，它的宫格图与切格分镜不登记，进迁移报告。
                 grid_id = path.name.removesuffix(".json")
                 self._unreadable_grid_ids.add(grid_id)
                 self.skipped.append(
                     MigrationSkippedArtifact(
                         kind=ArtifactKind.EPISODE_GRID.value,
                         resource_id=grid_id,
-                        # 读不出的是宫格记录本身：报告指向它，而不是仍可读的宫格图。
                         artifact_path=rel,
                         reason=f"grid record {rel} cannot be read",
                         category="unreadable",
@@ -1058,27 +1273,30 @@ class TargetStatePlanner:
             raise ValueError(f"grid record {rel} does not match its filename")
         return grid
 
-    def _plan_typed_media(self) -> None:
+    @staticmethod
+    def _items_for(episode: EpisodeScriptInputs, target: str | None) -> Sequence[dict[str, Any]]:
+        if target is None:
+            return episode.items
+        item = episode.by_id.get(target)
+        return (item,) if item is not None else ()
+
+    def _plan_typed_media(self, target: str | None = None, kind: str | None = None) -> None:
         if "typed-media" in self._planned:
             return
-        versions = self._load_versions()
         for episode in self.episodes:
-            for item in episode.items:
-                video_only = False
-                if item.get("needs_replan") is True:
-                    # 需要重新规划的单位的媒体不是正式产物；只因混合发声带标记的单位，存量视频照常
-                    # 登记、按常规判时效（ADR 0098），配音仍不算。
-                    if not (self._records_gaps and replan_marked_only_for_mixed_speech(episode.kind, item)):
-                        continue
-                    video_only = True
+            for item in self._items_for(episode, target):
                 resource_id = str(item[episode.id_field])
                 assets = item.get("generated_assets")
                 if not isinstance(assets, Mapping):
                     continue
                 audio_path = assets.get("narration_audio")
-                if isinstance(audio_path, str) and audio_path and not video_only:
+                if (
+                    isinstance(audio_path, str)
+                    and audio_path
+                    and item.get("needs_replan") is not True
+                    and kind != "episode-video"
+                ):
                     self._plan_one_typed_media(
-                        versions,
                         episode=episode,
                         item=item,
                         resource_id=resource_id,
@@ -1086,11 +1304,14 @@ class TargetStatePlanner:
                         artifact_path=audio_path,
                         key=ArtifactKey.episode_audio(episode.episode, resource_id),
                     )
-                video_path = assets.get("video_clip")
-                if isinstance(video_path, str) and video_path:
-                    resource_type = "reference_videos" if episode.kind == "video_units" else "videos"
+                video = (
+                    episode.video_input(resource_id, record_gaps=self._records_gaps)
+                    if kind != "episode-audio"
+                    else None
+                )
+                if video is not None:
+                    resource_type, video_path = video
                     self._plan_one_typed_media(
-                        versions,
                         episode=episode,
                         item=item,
                         resource_id=resource_id,
@@ -1098,7 +1319,8 @@ class TargetStatePlanner:
                         artifact_path=video_path,
                         key=ArtifactKey.episode_video(episode.episode, resource_id),
                     )
-        self._planned.add("typed-media")
+        if target is None:
+            self._planned.add("typed-media")
 
     def _skip(
         self,
@@ -1122,9 +1344,8 @@ class TargetStatePlanner:
 
     def _plan_one_typed_media(
         self,
-        versions: Mapping[str, Any],
         *,
-        episode: _EpisodeState,
+        episode: EpisodeScriptInputs,
         item: Mapping[str, Any],
         resource_id: str,
         resource_type: str,
@@ -1134,39 +1355,36 @@ class TargetStatePlanner:
         if artifact_path != resource_relative_path(resource_type, resource_id):
             self._skip(key, artifact_path, "script points at a non-canonical media path")
             return
-        resource_bucket = versions.get(resource_type)
+        resource_bucket = self._load_versions([(resource_type, resource_id)]).get(resource_type)
         resource = resource_bucket.get(resource_id) if isinstance(resource_bucket, Mapping) else None
         if not isinstance(resource, Mapping):
             self._skip(key, artifact_path, "version history has no record for this media")
             return
-        selected_version = resource.get("current_version")
-        records = resource.get("versions")
-        if type(selected_version) is not int or not isinstance(records, list):
+        record = selected_media_record(resource)
+        if record is None:
             self._skip(key, artifact_path, "version history has no selected version")
             return
-        selected = [
-            record for record in records if isinstance(record, Mapping) and record.get("version") == selected_version
-        ]
-        if len(selected) != 1:
-            self._skip(key, artifact_path, "version history has no selected version")
-            return
-        record = selected[0]
-        if resource_type != "audio":
+        if is_uploaded_video_version(resource_type, record):
             if self.manifest_snapshot is None:
                 uploaded = self._selected_upload_digest(resource, resource_type, artifact_path)
             elif selected_manual_upload_snapshot(resource, resource_type) is not None:
                 uploaded = self._registered_media_digest(key, artifact_path)
             else:
                 uploaded = None
-            if uploaded is not None:
-                # 记下上传依据，供 resolve_basis 区分「选中上传」与生成视频（资产合并预览据此不计过期）。
-                basis = self.bases[key] = build_uploaded_video_basis(content_digest=uploaded)
-                self.entries[key] = self._media_entry(artifact_path, basis.digest, uploaded)
+            if uploaded is None:
+                self._skip(key, artifact_path, "uploaded video snapshot cannot be verified")
                 return
+            try:
+                basis = uploaded_video_version_basis(record, snapshot_digest=uploaded)
+            except ValueError as exc:
+                self._skip(key, artifact_path, str(exc))
+                return
+            self.bases[key] = basis
+            self.entries[key] = self._media_entry(artifact_path, basis.digest, uploaded)
+            return
         try:
-            target = parse_typed_media_version_target(resource_type, record)
+            target = parse_typed_media_version_target(resource_type, record, read_audio=self.audio_rules.read)
         except (TypeError, ValueError):
-            # 旧版旁白音频的版本记录没有合成设置，依据无从补写：这一类给用户看（ADR 0098）。
             self._skip(
                 key,
                 artifact_path,
@@ -1192,7 +1410,7 @@ class TargetStatePlanner:
                 return
         try:
             if resource_type == "audio":
-                current_basis = build_current_audio_artifact_basis(
+                current_basis = self.audio_rules.project(
                     project=self.project,
                     item=item,
                     skeleton_kind=episode.kind,
@@ -1203,9 +1421,11 @@ class TargetStatePlanner:
                     project_path=self.project_dir,
                     project=self.project,
                     script=episode.script,
+                    item_index=episode.positions[resource_id],
                     resource_type=resource_type,
                     resource_id=resource_id,
                     version_metadata=record,
+                    duration_override=self.duration_override,
                     legacy_audio_entries=self._legacy_audio_entries(),
                 )
         except (KeyError, OSError, TypeError, ValueError):
@@ -1222,14 +1442,12 @@ class TargetStatePlanner:
     def _prove_media_snapshot(self, key: ArtifactKey, artifact_path: str, snapshot_rel: str) -> str | None:
         """激活与登记前的证明：正式文件与选中版本快照字节一致时返回其内容指纹；不成立时记账并返回 ``None``。"""
 
-        observation = self.adapter.inspect_artifact(artifact_path)
+        observation = self.observe(artifact_path)
         if observation.blocker is not None:
-            # 当前媒体文件打不开：只有读不出才进「未能带入」，符号链接、非普通文件只记账。
             self._skip_blocked(key, artifact_path, observation.blocker)
             return None
-        snapshot_observation = self.adapter.inspect_artifact(snapshot_rel)
+        snapshot_observation = self.observe(snapshot_rel)
         if snapshot_observation.blocker is not None and snapshot_observation.blocker.code == "artifact_unreadable":
-            # 选中版本的快照打不开，当前媒体无从对证：同样算读不出。
             self._skip(key, artifact_path, "selected version snapshot cannot be read", category="unreadable")
             return None
         artifact = self._safe_present_path(artifact_path)
@@ -1250,11 +1468,11 @@ class TargetStatePlanner:
         except OSError:
             self._skip(key, artifact_path, "selected version snapshot cannot be read", category="unreadable")
             return None
+        self._remember_dependency_digest(artifact, artifact_digest)
+        self._remember_dependency_digest(snapshot, snapshot_digest)
         if artifact_digest != snapshot_digest:
             self._skip(key, artifact_path, "current media file differs from the selected version snapshot")
             return None
-        self._remember_dependency_digest(artifact, artifact_digest)
-        self._remember_dependency_digest(snapshot, snapshot_digest)
         return artifact_digest
 
     def _registered_media_digest(self, key: ArtifactKey, artifact_path: str) -> str | None:
@@ -1267,25 +1485,12 @@ class TargetStatePlanner:
         """
 
         assert self.manifest_snapshot is not None
-        entry = self.manifest_snapshot.entries.get(key)
-        facts = entry.content if entry is not None and entry.artifact_path == artifact_path else None
-        if facts is None:
-            return None
-        # stat 取自安全打开文件时的描述符，不按路径重新 stat，路径事后换成符号链接也不会被跟随。
-        observation = self._observe(artifact_path)
-        if observation.blocker is not None or not observation.present or observation.file_stat is None:
-            return None
-        manifest_stat = self.manifest_snapshot.file_stat
-        racy = manifest_stat is None or facts.mtime_ns >= manifest_stat.st_mtime_ns
-        file_stat = observation.file_stat
-        if not racy and (file_stat.st_size, file_stat.st_mtime_ns) == (facts.size, facts.mtime_ns):
-            return facts.digest
-        # 完整比对同样经受约束的描述符读取。这次读到的是更新的观察：文件已删除或被换成符号链接时，
-        # 所属解析器的末次比对据此判 MISSING 或 BLOCKED，不沿用准入时的观察。
-        observation = self.adapter.inspect_artifact_content(artifact_path)
+        observation, digest = inspect_registered_media(
+            self.adapter, self.manifest_snapshot, key, artifact_path, self.observe(artifact_path)
+        )
         if self.shared_observations is not None:
             self.shared_observations[artifact_path] = observation
-        return facts.digest if observation.content_digest == facts.digest else None
+        return digest
 
     def _media_entry(self, artifact_path: str, basis_digest: str, proven_digest: str) -> ArtifactManifestEntry:
         """视频与音频的规划条目。激活模式下证明成立时顺带记下正式文件的内容事实（与 v18 补录同一条规则）：
@@ -1306,18 +1511,14 @@ class TargetStatePlanner:
             ),
         )
 
-    def _plan_persisted_presentations(self) -> None:
+    def _plan_persisted_presentations(self, target: str | None = None) -> None:
         """Rebuild only complete, internally provable persisted presentation pairs."""
 
         if "persisted-presentations" in self._planned:
             return
-        # Typed media must be planned first.  Persisted presentation files carry
-        # observed duration/content evidence anchored to managed media snapshots.
-        # Selected snapshots must prove their canonical formal files; preservation
-        # may instead prove a non-selected media snapshot for an old presentation.
-        self._plan_typed_media()
+        self._plan_typed_media(target)
         for episode in self.episodes:
-            for item in episode.items:
+            for item in self._items_for(episode, target):
                 if item.get("needs_replan") is True:
                     continue
                 resource_id = str(item[episode.id_field])
@@ -1358,7 +1559,7 @@ class TargetStatePlanner:
                     if proof.current_presentation_basis is not None and proof.admitted:
                         self.current_presentation_bases[presentation_key] = proof.current_presentation_basis
                     subtitle_basis = (
-                        proof.frozen_subtitle_basis if self._activation_mode else proof.current_subtitle_basis
+                        proof.frozen.subtitle_basis if self._activation_mode else proof.current_subtitle_basis
                     )
                     presentation_basis = (
                         proof.frozen_presentation_basis if self._activation_mode else proof.current_presentation_basis
@@ -1375,12 +1576,42 @@ class TargetStatePlanner:
                             artifact_path=presentation_path,
                             basis_digest=presentation_basis.digest,
                         )
-        self._planned.add("persisted-presentations")
+        if target is None:
+            self._planned.add("persisted-presentations")
+
+    def proven_narrated_presentations(
+        self,
+    ) -> Iterator[tuple[str, str, Mapping[str, Any], SpeechPresentation, SpeechPreparation]]:
+        """Yield verified persisted TTS presentations, including those bound to historical snapshots."""
+        self.load_episodes()
+        self._plan_typed_media()
+        for episode in self.episodes:
+            for item in episode.items:
+                unit = str(item[episode.id_field])
+                sub, pres = presentation_artifact_paths(episode.episode, unit, USE_TTS)
+                presentation = self._read_optional_json_artifact(pres)
+                subtitle = self._read_optional_json_artifact(sub)
+                if presentation is None or subtitle is None:
+                    continue
+                proof = self._prove_persisted_presentation(
+                    episode=episode,
+                    item=item,
+                    resource_id=unit,
+                    variant=USE_TTS,
+                    subtitle_path=sub,
+                    presentation_path=pres,
+                    subtitle=subtitle,
+                    presentation=presentation,
+                    allow_unselected_media=True,
+                    require_current_basis=False,
+                )
+                if proof is not None:
+                    yield sub, pres, presentation, proof.frozen, proof.preparation
 
     def _record_unselected_media_presentation(
         self,
         *,
-        episode: _EpisodeState,
+        episode: EpisodeScriptInputs,
         item: Mapping[str, Any],
         resource_id: str,
         variant: RenditionVariant,
@@ -1414,6 +1645,19 @@ class TargetStatePlanner:
             presentation_path
         )
 
+    def _timeline(self, episode: int, timeline_id: str):
+        from lib.edit_timeline.store import document_relpath, read_timeline_document
+
+        relative = document_relpath(episode, timeline_id)
+        if self._safe_present_path(relative) is None:
+            return None
+        return read_timeline_document(
+            self.project_dir,
+            episode,
+            timeline_id,
+            read_bytes=lambda _: self._read_dependency(relative, "edit timeline"),
+        )
+
     def _plan_final_cut(self, key: ArtifactKey) -> None:
         """Rebuild one final cut basis from its edit timeline's latest revision.
 
@@ -1423,11 +1667,10 @@ class TargetStatePlanner:
         derived like the Jianying draft's from the current presentations.
         """
 
-        from lib.edit_timeline.store import read_timeline_document
         from lib.final_cut.basis import (
             FinalCutVariant,
             SubtitleMode,
-            current_video,
+            current_video_from_history,
             final_cut_artifact_path,
             final_cut_basis,
             output_profile_for_project,
@@ -1439,22 +1682,23 @@ class TargetStatePlanner:
         episode = next((candidate for candidate in self.episodes if candidate.episode == episode_number), None)
         if episode is None or type(episode_number) is not int or not isinstance(timeline_id, str):
             return
-        document = read_timeline_document(self.project_dir, episode_number, timeline_id)
+        document = self._timeline(episode_number, timeline_id)
         if document is None:
             return
         resource_type = video_resource_type_for(episode.kind)
-        versions = VersionManager(self.project_dir)
         variant = FinalCutVariant(narration=cast(DraftNarration, narration), subtitles=cast(SubtitleMode, subtitles))
         inputs = resolve_final_cut_inputs(
             document=document,
             revision=document.latest,
             variant=variant,
             profile=output_profile_for_project(self.project, episode.kind),
-            script_unit_ids={
-                unit_id for item in episode.items if isinstance(unit_id := item.get(episode.id_field), str) and unit_id
-            },
-            video_of=lambda unit_id: current_video(
-                self.project_dir, versions, resource_type, unit_id, self._formal_content_digest
+            script_unit_ids=episode.by_id.keys(),
+            video_of=lambda unit_id: current_video_from_history(
+                self.project_dir,
+                self._load_versions([(resource_type, unit_id)]).get(resource_type, {}).get(unit_id, {}),
+                resource_type,
+                unit_id,
+                self._formal_content_digest,
             ),
             bgm_sources=self._bgm_sources(document.latest.content.bgm),
         )
@@ -1462,8 +1706,8 @@ class TargetStatePlanner:
             return
         if variant.consumes_unit_materials:
             self._plan_persisted_presentations()
-            items = {str(item[episode.id_field]): item for item in episode.items}
-            history = self._load_versions()
+            items = episode.by_id
+            history = self._load_versions(("audio", name) for name in items)
             inputs = replace(
                 inputs,
                 units=tuple(
@@ -1471,7 +1715,6 @@ class TargetStatePlanner:
                         episode=episode,
                         item=items[unit_id],
                         unit_id=unit_id,
-                        resource_type=resource_type,
                         narration=variant.narration,
                         versions=history,
                     )
@@ -1494,13 +1737,23 @@ class TargetStatePlanner:
                 self._skip_blocked(key, track.file, observation.blocker)
                 continue
             if not observation.present or observation.content_digest is None:
+                if self.runtime is None and not observation.present:
+                    self.absent_paths.add(self.project_dir / observation.artifact_path)
                 self._skip(key, track.file, "uploaded BGM file is not present")
                 continue
+            self._remember_dependency_digest(self.project_dir / observation.artifact_path, observation.content_digest)
             self._add_if_present(key, track.file, bgm_basis(observation.content_digest))
         self._planned.add("bgm")
 
     def _bgm_sources(self, bgm: Sequence[BgmClip]) -> dict[str, BgmSource]:
-        return resolve_bgm_sources(self.project_dir, self.project, bgm_ids(bgm), self._formal_content_digest)
+        ids = bgm_ids(bgm)
+        if self.runtime is None:
+            library = read_bgm_library(self.project)
+            for bgm_id in ids:
+                track = library.get(bgm_id)
+                if track is not None:
+                    self.observe(track.file)
+        return resolve_bgm_sources(self.project_dir, self.project, ids, self._formal_content_digest)
 
     def _formal_content_digest(self, artifact_path: str) -> str:
         observation = self.adapter.inspect_artifact_content(artifact_path)
@@ -1508,6 +1761,7 @@ class TargetStatePlanner:
             raise ArtifactManifestError(observation.blocker.detail)
         if not observation.present or observation.content_digest is None:
             raise ValueError(f"formal artifact input is not present: {observation.artifact_path}")
+        self._remember_dependency_digest(self.project_dir / observation.artifact_path, observation.content_digest)
         return observation.content_digest
 
     def _plan_jianying_draft(self, key: ArtifactKey) -> None:
@@ -1517,36 +1771,40 @@ class TargetStatePlanner:
         没有可证明的当前素材层时，依据把它记为不可用，已登记的草稿读作过期、登记保留。
         """
 
-        from lib.edit_timeline.store import read_timeline_document
-
         episode_number, timeline_id, narration = cast(tuple[int, str, DraftNarration], key.components)
         episode = next((candidate for candidate in self.episodes if candidate.episode == episode_number), None)
         if episode is None:
             return
-        document = read_timeline_document(self.project_dir, episode_number, timeline_id)
+        document = self._timeline(episode_number, timeline_id)
         if document is None:
             return
         self._plan_persisted_presentations()
         resource_type = "reference_videos" if episode.kind == "video_units" else "videos"
-        items = {str(item[episode.id_field]): item for item in episode.items}
-        versions = self._load_versions()
+        items = episode.by_id
+        versions = self._load_versions((kind, name) for name in items for kind in ("audio", resource_type))
         units = [
             self._draft_unit_basis(
                 episode=episode,
                 item=items[unit_id],
                 unit_id=unit_id,
-                resource_type=resource_type,
                 narration=narration,
                 versions=versions,
             )
             for unit_id in draft_unit_ids(document.latest.content, items)
         ]
+        bucket = versions.get(resource_type)
+        video_versions = {}
+        for unit in units:
+            history = bucket.get(unit.unit_id) if isinstance(bucket, Mapping) else None
+            if isinstance(history, Mapping) and type(version := history.get("current_version")) is int:
+                video_versions[unit.unit_id] = version
         basis = build_jianying_draft_basis(
             timeline_id=timeline_id,
             revision=document.latest,
             narration=narration,
             aspect_ratio=resolve_video_aspect_ratio(self.project, resource_type),
             units=units,
+            video_versions=video_versions,
             bgm_sources=self._bgm_sources(document.latest.content.bgm),
         )
         self._add_if_present(key, jianying_draft_artifact_path(episode_number, timeline_id, narration), basis)
@@ -1554,26 +1812,12 @@ class TargetStatePlanner:
     def _draft_unit_basis(
         self,
         *,
-        episode: _EpisodeState,
+        episode: EpisodeScriptInputs,
         item: Mapping[str, Any],
         unit_id: str,
-        resource_type: str,
         narration: DraftNarration,
         versions: Mapping[str, Any],
     ) -> DraftUnitBasis:
-        bucket = versions.get(resource_type)
-        history = bucket.get(unit_id) if isinstance(bucket, Mapping) else None
-        manual_snapshot = selected_manual_upload_snapshot(history, resource_type)
-        if manual_snapshot is not None:
-            assert isinstance(history, Mapping)
-            snapshot = self._safe_present_path(manual_snapshot)
-            if snapshot is None:
-                return DraftUnitBasis(unit_id, unavailable=True)
-            try:
-                content_digest = media_content_digest(snapshot)
-            except OSError:
-                return DraftUnitBasis(unit_id, unavailable=True)
-            return DraftUnitBasis(unit_id, manual_upload=(cast(int, history["current_version"]), content_digest))
         audio_bucket = versions.get("audio")
         audio = audio_bucket.get(unit_id) if isinstance(audio_bucket, Mapping) else None
         audio_version = audio.get("current_version") if isinstance(audio, Mapping) else None
@@ -1592,7 +1836,7 @@ class TargetStatePlanner:
     def _prove_persisted_presentation(
         self,
         *,
-        episode: _EpisodeState,
+        episode: EpisodeScriptInputs,
         item: Mapping[str, Any],
         resource_id: str,
         variant: RenditionVariant,
@@ -1601,6 +1845,7 @@ class TargetStatePlanner:
         subtitle: Mapping[str, Any],
         presentation: Mapping[str, Any],
         allow_unselected_media: bool = False,
+        require_current_basis: bool = True,
     ) -> _PersistedPresentationProof | None:
         """Validate a frozen typed presentation and derive its current basis.
 
@@ -1614,6 +1859,7 @@ class TargetStatePlanner:
             resource_id=resource_id,
             resource_type=resource_type,
             allow_unselected=allow_unselected_media,
+            require_current_basis=require_current_basis,
         )
         if video_pair is None:
             return None
@@ -1626,6 +1872,7 @@ class TargetStatePlanner:
                 resource_id=resource_id,
                 resource_type="audio",
                 allow_unselected=allow_unselected_media,
+                require_current_basis=require_current_basis,
             )
             if raw_audio is not None
             else None
@@ -1639,6 +1886,8 @@ class TargetStatePlanner:
             raw_audio_enabled.get("audio_enabled") if isinstance(raw_audio_enabled, Mapping) else None
         )
         if frozen_preparation is None or not isinstance(provider_audio_enabled, bool):
+            return None
+        if frozen_video.evidence.basis.kind == UPLOADED_VIDEO_BASIS_KIND and provider_audio_enabled is not True:
             return None
         try:
             frozen = materialize_speech_presentation(
@@ -1666,7 +1915,6 @@ class TargetStatePlanner:
             isinstance(legacy_transition, str)
             and parse_project_schema_version(self.project) < PRESENTATION_WITHOUT_TRANSITION_SCHEMA_VERSION
         ):
-            # 迁移链中 v15→v16 之前的激活：存量文件带转场，依据按那时的口径核对与登记。
             frozen_presentation_basis = build_legacy_transition_presentation_basis(
                 frozen.presentation_basis, legacy_transition
             )
@@ -1695,7 +1943,6 @@ class TargetStatePlanner:
                 current_subtitle = current.subtitle_basis
                 current_presentation = current.presentation_basis
         elif self._records_gaps:
-            # 准入不通过（如混合发声）只拦生成：当前依据照常投影，准入问题记为缺席。
             try:
                 current_subtitle = build_blocked_subtitle_basis(
                     admission.preparation,
@@ -1713,7 +1960,8 @@ class TargetStatePlanner:
             except (TypeError, ValueError):
                 current_subtitle = current_presentation = None
         return _PersistedPresentationProof(
-            frozen_subtitle_basis=frozen.subtitle_basis,
+            frozen=frozen,
+            preparation=frozen_preparation,
             frozen_presentation_basis=frozen_presentation_basis,
             current_subtitle_basis=current_subtitle,
             current_presentation_basis=current_presentation,
@@ -1724,10 +1972,11 @@ class TargetStatePlanner:
         self,
         raw: object,
         *,
-        episode: _EpisodeState,
+        episode: EpisodeScriptInputs,
         resource_id: str,
         resource_type: str,
         allow_unselected: bool = False,
+        require_current_basis: bool = True,
     ) -> tuple[PresentationMedia, PresentationMedia] | None:
         """Prove one selected media snapshot and expose frozen/current currency.
 
@@ -1743,17 +1992,18 @@ class TargetStatePlanner:
             else ArtifactKey.episode_video(episode.episode, resource_id)
         )
         planned = self.entries.get(key)
-        if planned is None or planned.artifact_path != resource_relative_path(resource_type, resource_id):
+        canonical = resource_relative_path(resource_type, resource_id)
+        if (require_current_basis and planned is None) or (planned is not None and planned.artifact_path != canonical):
             return None
-        versions = self._load_versions()
+        proven_version = raw.get("version")
+        if type(proven_version) is not int:
+            return None
+        versions = self._load_versions([(resource_type, resource_id)], proof_version=proven_version)
         bucket = versions.get(resource_type)
         resource = bucket.get(resource_id) if isinstance(bucket, Mapping) else None
         selected_version = resource.get("current_version") if isinstance(resource, Mapping) else None
         records = resource.get("versions") if isinstance(resource, Mapping) else None
         if type(selected_version) is not int or not isinstance(records, list):
-            return None
-        proven_version = raw.get("version")
-        if type(proven_version) is not int:
             return None
         unselected = proven_version != selected_version
         if unselected and not allow_unselected:
@@ -1770,25 +2020,31 @@ class TargetStatePlanner:
             or raw.get("artifact_path") != snapshot_path
         ):
             return None
-        try:
-            target = parse_typed_media_version_target(resource_type, record)
-            embedded_basis = ArtifactBasisDescriptor.from_dict(raw.get("basis"))
-        except (TypeError, ValueError):
-            return None
-        if (
-            target.episode != episode.episode
-            or normalize_script_binding(target.script_file) != episode.script_file
-            or embedded_basis != target.basis
-        ):
-            return None
         snapshot = self._safe_present_path(cast(str, snapshot_path))
-        artifact = self._safe_present_path(planned.artifact_path) if not unselected else None
+        artifact = self._safe_present_path(canonical) if not unselected else None
         if snapshot is None or (not unselected and artifact is None):
             return None
         try:
-            if artifact is not None and (snapshot.samefile(artifact) or snapshot.read_bytes() != artifact.read_bytes()):
-                return None
             content_digest = media_content_digest(snapshot)
+            if artifact is not None and (
+                snapshot.samefile(artifact) or media_content_digest(artifact) != content_digest
+            ):
+                return None
+            embedded_basis = ArtifactBasisDescriptor.from_dict(raw.get("basis"))
+            if is_uploaded_video_version(resource_type, record):
+                expected_basis = ArtifactBasisDescriptor.from_basis(
+                    uploaded_video_version_basis(record, snapshot_digest=unprefixed(content_digest))
+                )
+            else:
+                target = parse_typed_media_version_target(resource_type, record, read_audio=self.audio_rules.read)
+                if (
+                    target.episode != episode.episode
+                    or normalize_script_binding(target.script_file) != episode.script_file
+                ):
+                    return None
+                expected_basis = target.basis
+            if embedded_basis != expected_basis:
+                return None
             evidence = SelectedMediaEvidence(
                 basis=embedded_basis,
                 content_digest=cast(str, raw.get("content_digest")),
@@ -1812,7 +2068,7 @@ class TargetStatePlanner:
             artifact_path=frozen.artifact_path,
             version=frozen.version,
             selection=frozen.selection,
-            currency="current" if planned.basis_digest == target.basis.digest else "stale",
+            currency="current" if planned is not None and planned.basis_digest == embedded_basis.digest else "stale",
             evidence=evidence,
         )
         return frozen, current
@@ -1867,19 +2123,46 @@ class TargetStatePlanner:
             return None
         try:
             raw = path.read_bytes()
+            if self.runtime is None and self.dependencies.setdefault(path, raw) != raw:
+                raise RuntimeError(f"artifact activation dependency changed during preflight: {path}")
             parsed = json.loads(raw.decode("utf-8"))
         except (OSError, UnicodeDecodeError, ValueError):
             return None
         if not isinstance(parsed, Mapping):
             return None
-        self.dependencies[path] = raw
         return cast(Mapping[str, Any], parsed)
 
-    def _load_versions(self) -> Mapping[str, Any]:
+    def _episode_resources(self, kinds: tuple[str, ...]):
+        for episode in self.episodes:
+            for item in episode.items:
+                for kind in kinds:
+                    yield kind, str(item[episode.id_field])
+
+    def _load_versions(
+        self, keys: Iterable[tuple[str, str]], *, equivalent: bool = False, proof_version: int | None = None
+    ) -> Mapping[str, Any]:
+        if self.runtime is not None:
+            return self.runtime.selected_history(
+                self.project_dir,
+                self.adapter,
+                self.history_store,
+                keys,
+                equivalent=equivalent,
+                proof_version=proof_version,
+            )
+        if self.history_store is not None:
+            store = self.history_store
+            revision = store.revision()
+            if self.dependencies.setdefault(store.path, revision) != revision:
+                raise ArtifactManifestError("version history changed during planning")
+            if equivalent:
+                keys = [pair for kind, name in keys for pair in store.equivalent_keys(kind, name)]
+            return store.resources(keys)
+        self.absent_paths.add(self._history_path)
         if self._versions is not None:
             return self._versions
         relative = "versions/versions.json"
-        observation = self.adapter.inspect_artifact(relative)
+        observation = self.observe(relative)
         if observation.blocker is not None:
             raise ArtifactManifestError(observation.blocker.detail)
         if not observation.present:
@@ -1901,9 +2184,8 @@ class TargetStatePlanner:
         if existing_basis is not None and existing_basis != basis:
             raise ValueError(f"multiple canonical bases claim artifact key {key.encode()}")
         self.bases[key] = basis
-        observation = self.adapter.inspect_artifact(self._pending_source(artifact_path))
+        observation = self.observe(self._pending_source(artifact_path))
         if observation.blocker is not None and self._activation_mode:
-            # 读不出的文件原地保留、不登记，进迁移报告（ADR 0098）。
             self._skip_blocked(key, artifact_path, observation.blocker)
             return
         if observation.blocker is not None or not observation.present:
@@ -1968,21 +2250,29 @@ class TargetStatePlanner:
     def _remember_dependency_digest(self, path: Path, digest: str) -> None:
         """Record an already-observed file digest for the final stability gate."""
 
+        if self.runtime is not None:
+            return
         previous = self.dependency_digests.setdefault(path, digest)
         if previous != digest:
             raise RuntimeError(f"artifact activation dependency changed during preflight: {path}")
 
     def _safe_present_path(self, relative_path: str) -> Path | None:
-        observation = self.adapter.inspect_artifact(relative_path)
+        observation = self.observe(relative_path)
         if observation.blocker is not None or not observation.present:
             return None
         return self.project_dir.joinpath(*Path(observation.artifact_path).parts)
 
-    def _observe(self, relative_path: str) -> ArtifactObservation:
+    def observe(self, relative_path: str) -> ArtifactObservation:
         """Inspect a formal path, through the owning resolver's request-scoped inspections when there is one."""
 
+        snapshot = self.runtime.script_snapshot if self.runtime is not None else None
+        if snapshot is not None and snapshot.artifact_path == relative_path:
+            return snapshot
         if self.shared_observations is None:
-            return self.adapter.inspect_artifact(relative_path)
+            observation = self.adapter.inspect_artifact(relative_path)
+            if self.runtime is None and observation.blocker is None and not observation.present:
+                self.absent_paths.add(self.project_dir / observation.artifact_path)
+            return observation
         observation = self.shared_observations.get(relative_path)
         if observation is None:
             observation = self.shared_observations[relative_path] = self.adapter.inspect_artifact(relative_path)
@@ -2027,7 +2317,10 @@ class TargetStatePlanner:
             raw = path.read_bytes()
         except OSError as exc:
             raise ValueError(f"cannot read {label}: {relative_path}") from exc
-        self.dependencies[self._canonical_path(relative_path, observation.artifact_path)] = raw
+        if self.runtime is None:
+            path = self._canonical_path(relative_path, observation.artifact_path)
+            if self.dependencies.setdefault(path, raw) != raw:
+                raise RuntimeError(f"artifact activation dependency changed during preflight: {path}")
         return raw
 
     @staticmethod
@@ -2041,6 +2334,8 @@ class TargetStatePlanner:
 def plan_artifact_target_state(
     project_dir: Path,
     *,
+    audio_rules: AudioBasisRules = CURRENT_AUDIO_RULES,
+    duration_override: VideoDurationOverride | None = None,
     pending_renames: Mapping[str, str] | None = None,
 ) -> ArtifactTargetStatePlan:
     """Perform the complete read-only activation preflight.
@@ -2050,7 +2345,9 @@ def plan_artifact_target_state(
     里的依赖路径与产物路径因此都是提交时刻的事实，激活的稳定性闸门可直接复用。
     """
 
-    return TargetStatePlanner(project_dir, pending_renames=pending_renames).plan()
+    return TargetStatePlanner(
+        project_dir, audio_rules=audio_rules, duration_override=duration_override, pending_renames=pending_renames
+    ).plan()
 
 
 def plan_artifact_target_state_by_gap_rule(
@@ -2058,6 +2355,7 @@ def plan_artifact_target_state_by_gap_rule(
     project: Mapping[str, Any],
     *,
     record_gaps: bool,
+    audio_rules: AudioBasisRules = CURRENT_AUDIO_RULES,
 ) -> ArtifactTargetStatePlan:
     """按指定的缺口口径规划一次完整目标态，不必先落盘。
 
@@ -2068,7 +2366,7 @@ def plan_artifact_target_state_by_gap_rule(
 
     schema_version = GAP_TOLERANT_BASIS_SCHEMA_VERSION - (0 if record_gaps else 1)
     project_bytes = json.dumps({**project, "schema_version": schema_version}, ensure_ascii=False).encode("utf-8")
-    return TargetStatePlanner(project_dir, project_bytes=project_bytes).plan()
+    return TargetStatePlanner(project_dir, audio_rules=audio_rules, project_bytes=project_bytes).plan()
 
 
 def gap_backfill_entries(
@@ -2093,6 +2391,37 @@ def episode_scope_for_key(key: ArtifactKey) -> int | None:
     if type(episode) is not int:
         raise ValueError("episode artifact key has no positive episode identity")
     return episode
+
+
+def inspect_registered_media(
+    adapter: ProjectArtifactManifestAdapter,
+    snapshot: ArtifactManifestSnapshot,
+    key: ArtifactKey,
+    path: str,
+    observation: ArtifactObservation,
+) -> tuple[ArtifactObservation, str | None]:
+    entry = snapshot.entries.get(key)
+    facts = entry.content if entry is not None and entry.artifact_path == path else None
+    stat = observation.file_stat
+    if facts is None or observation.blocker is not None or not observation.present or stat is None:
+        return observation, None
+    if (
+        snapshot.file_stat is not None
+        and facts.mtime_ns < snapshot.file_stat.st_mtime_ns
+        and (stat.st_size, stat.st_mtime_ns) == (facts.size, facts.mtime_ns)
+    ):
+        return observation, facts.digest
+    observation = adapter.inspect_artifact_content(path)
+    return observation, facts.digest if observation.content_digest == facts.digest else None
+
+
+def selected_media_record(resource: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    version = resource.get("current_version")
+    records = resource.get("versions")
+    if type(version) is not int or not isinstance(records, list):
+        return None
+    selected = [r for r in records if isinstance(r, Mapping) and r.get("version") == version]
+    return selected[0] if len(selected) == 1 else None
 
 
 def normalize_script_binding(value: str) -> str:

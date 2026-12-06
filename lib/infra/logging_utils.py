@@ -37,21 +37,37 @@ _INLINE_AUTH_RE = re.compile(
 _BEARER_RE = re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]+")
 _SENSITIVE_TEXT_KEY_PATTERN = rf"(?:(?i:{_SEPARATED_SENSITIVE_KEY_PATTERN})|{_CAMEL_SENSITIVE_KEY_PATTERN})"
 _DOUBLE_QUOTED_SECRET_RE = re.compile(
-    rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*[\'\"]?\s*[=:]\s*\")"
+    rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*[\'\"]?\s*[=:]\s*b?\")"
     r'((?:\\.|[^"\\])*)(\")'
 )
 _SINGLE_QUOTED_SECRET_RE = re.compile(
-    rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*['\"]?\s*[=:]\s*')"
+    rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*['\"]?\s*[=:]\s*b?')"
     r"((?:\\.|[^'\\])*)(')"
 )
 _INLINE_SECRET_RE = re.compile(rf"((?<![A-Za-z0-9]){_SENSITIVE_TEXT_KEY_PATTERN}\s*[=:]\s*)" r"(?!['\"])([^\s,;&]+)")
 _SIGNED_QUERY_RE = re.compile(
-    r"(?i)([?&](?:x-amz-signature|x-goog-signature|signature|sig|access_token|auth_token|token|api_key|key|password)=)([^&#\s]*)"
+    r"(?i)([?&](?:"
+    r"x-amz-signature|x-amz-credential|x-amz-security-token|"
+    r"x-tos-signature|x-tos-credential|x-tos-security-token|"
+    r"x-goog-signature|x-goog-credential|"
+    r"awsaccesskeyid|ossaccesskeyid|security-token|"
+    r"q-signature|q-ak|q-sign-algorithm|q-key-time|"
+    r"signature|sig|access_token|auth_token|token|api_key|key|password"
+    r")=)([^&#\s\"'<>]*)"
+)
+_PUBLIC_RELAY_URL_QUERY_RE = re.compile(
+    r"(/api/v1/external-image-relay/[^\s?#\"'<>]+)\?[^\s#\"'<>]*",
+    re.IGNORECASE,
+)
+_PRESIGNED_URL_QUERY_RE = re.compile(
+    r"(https?://[^\s?#\"'<>]+)\?([^\s#\"'<>]*(?:"
+    r"x-amz-signature|x-amz-credential|x-tos-signature|x-goog-signature|"
+    r"ossaccesskeyid|awsaccesskeyid|q-signature"
+    r")=[^\s#\"'<>]*)",
+    re.IGNORECASE,
 )
 _URL_PASSWORD_RE = re.compile(r"(?i)([a-z][a-z0-9+.-]*://[^/@\s:]*:)([^@/\s]+)(@)")
 _API_KEY_VALUE_RE = re.compile(r"(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{8,}")
-# 散文里的凭证：上游 4xx 常把密钥连同一句话回显（"Incorrect API key provided: <key>"），
-# 标签与值之间隔着普通词，键值型规则匹配不到。标签后最多跨两个词再遇到 : / = 即遮蔽其后的值。
 _PROSE_CREDENTIAL_RE = re.compile(
     r"(?i)(\b(?:api|access|secret|auth|private|signing)[ _-]?(?:key|token)s?\b(?:[ \t]+[A-Za-z]+){0,2}[ \t]*[:=]\s*)"
     r"([\'\"]?)[^\s,;&\'\"]+\2"
@@ -67,10 +83,7 @@ def _is_sensitive_key(key: str | None) -> bool:
     return bool(key and (_SENSITIVE_KEY_RE.fullmatch(key) or _CAMEL_SENSITIVE_KEY_RE.fullmatch(key)))
 
 
-#: 用量计数的键形：``prompt_tokens`` / ``total_tokens`` 之类以 token(s) 收尾的名字同时落在
-#: 敏感键形里，而它们带的是数字。
 _TOKEN_COUNT_KEY_RE = re.compile(r"(?i)(?:[A-Za-z0-9]+[_-])*tokens?")
-#: 直接限定 token 的凭证词：``access_token`` 一类无论值是什么都按凭证处理。
 _CREDENTIAL_TOKEN_QUALIFIERS = frozenset(
     {"access", "auth", "bearer", "refresh", "id", "api", "secret", "private", "signing", "session", "csrf"}
 )
@@ -90,6 +103,13 @@ def _is_token_count(key: str | None, value: object) -> bool:
     return len(segments) < 2 or segments[-2].lower() not in _CREDENTIAL_TOKEN_QUALIFIERS
 
 
+def redact_url_credentials(value: str) -> str:
+    """剥离公网单文件回源 URL 与对象存储预签名 URL 中的查询串凭证。"""
+    cleaned = _PUBLIC_RELAY_URL_QUERY_RE.sub(r"\1?<redacted>", value)
+    cleaned = _PRESIGNED_URL_QUERY_RE.sub(r"\1?<redacted>", cleaned)
+    return _SIGNED_QUERY_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", cleaned)
+
+
 def redact_diagnostic_text(value: object) -> str:
     """完整保留诊断文本，只遮蔽可直接用于认证或签名的值。"""
     try:
@@ -107,7 +127,7 @@ def redact_diagnostic_text(value: object) -> str:
     rendered = _PROSE_CREDENTIAL_RE.sub(
         lambda match: f"{match.group(1)}{match.group(2)}{_MASKED}{match.group(2)}", rendered
     )
-    rendered = _SIGNED_QUERY_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", rendered)
+    rendered = redact_url_credentials(rendered)
     rendered = _URL_PASSWORD_RE.sub(lambda match: f"{match.group(1)}{_MASKED}{match.group(3)}", rendered)
     return _API_KEY_VALUE_RE.sub(_MASKED, rendered)
 
@@ -132,7 +152,7 @@ def sanitize_diagnostic_payload(
         return redact_text(value)
     if isinstance(value, Mapping):
         return {
-            str(key): sanitize_diagnostic_payload(item, redact_text=redact_text, _key=str(key))
+            redact_text(str(key)): sanitize_diagnostic_payload(item, redact_text=redact_text, _key=str(key))
             for key, item in value.items()
         }
     if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
@@ -172,11 +192,7 @@ def _summarize_image_like(obj: Any) -> str | None:
 
 
 def _to_safe(obj: Any, key_hint: str | None = None) -> Any:
-    # 敏感 key 命中时整体脱敏：避免 {"api_key": {"value": "secret"}} 这类嵌套结构
-    # 在递归到 "value" 子键时，因为 key_hint 不再敏感而泄漏 secret。
     if _is_sensitive_key(key_hint):
-        # None 透传以便区分"未配置"和"已配置但脱敏"；其他任何类型（含 int/bool/float）
-        # 都整体替换为 ••••，避免 {"password": 123456} 这类用数字当 secret 的场景泄漏。
         if obj is None:
             return None
         if isinstance(obj, str):
@@ -190,7 +206,7 @@ def _to_safe(obj: Any, key_hint: str | None = None) -> Any:
         data_uri = re.match(r"^data:([^;,]+);base64,(.*)$", obj, re.DOTALL)
         if data_uri:
             return f"<data-uri:mime={data_uri.group(1)},chars={len(data_uri.group(2))}>"
-        return _truncate_str(obj)
+        return _truncate_str(redact_url_credentials(obj))
 
     if isinstance(obj, bytes | bytearray):
         return f"<bytes:{len(obj)}>"
@@ -243,6 +259,4 @@ def format_kwargs_for_log(payload: Any) -> str:
         safe = _to_safe(payload)
         return json.dumps(safe, ensure_ascii=False, default=str)
     except Exception:
-        # 不能回退到 repr(payload)：原始对象未经脱敏，可能把敏感字段
-        # 字面量重新带回日志，绕过前面所有的脱敏逻辑。固定占位符更安全。
         return "<unserializable>"

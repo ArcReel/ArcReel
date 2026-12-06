@@ -1,11 +1,5 @@
 name: Docker Release
 
-# v* tag 触发的正式发布：双架构漏洞闸门 → 多架构构建 → semver + latest 标签，
-# 同一次构建推送 ghcr 与 Docker Hub，附带 SBOM 与 provenance attestation。
-# GitHub Release 由 release-please 创建，此处不再重复生成。
-# 目录数据仓库（ArcReel/arcreel-catalog）的构建由 catalog-release-build.yml 在 release 发布时触发，
-# 与本工作流并行，镜像发布不等待也不依赖它。
-
 on:
   push:
     tags: ["v*"]
@@ -36,11 +30,16 @@ jobs:
       # Docker Hub 命名空间与 GitHub 组织同名，两个 registry 共用这一份小写仓库名；
       # fork 因此自动指向自己的命名空间，不会继承上游的推送目标
       - name: Compute lowercase image name
-        run: echo "IMAGE_NAME_LC=${REPO,,}" >> "$GITHUB_ENV"
+        run: |
+          image_lc="${REPO,,}"
+          {
+            echo "IMAGE_NAME_LC=${image_lc}"
+            echo "SCAN_IMAGE_AMD64=${REGISTRY}/${image_lc}:scan-amd64-${GITHUB_SHA}"
+            echo "SCAN_IMAGE_ARM64=${REGISTRY}/${image_lc}:scan-arm64-${GITHUB_SHA}"
+          } >> "$GITHUB_ENV"
         env:
           REPO: ${{ github.repository }}
 
-      # 按 ISO 周生成 APT_REFRESH，使 Dockerfile 的系统包层每周失效一次并重新 apt-get upgrade
       - name: Compute apt refresh key
         id: apt
         run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
@@ -74,9 +73,14 @@ jobs:
             BUILD_COMMIT=${{ github.sha }}
           platforms: linux/amd64
           load: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:scan-amd64-${{ github.sha }}
+          tags: ${{ env.SCAN_IMAGE_AMD64 }}
           cache-from: type=gha,scope=release-amd64
           cache-to: type=gha,scope=release-amd64,mode=max,ignore-error=true
+
+      - name: Smoke test amd64 image offline
+        uses: ./.github/actions/docker-smoke
+        with:
+          image: ${{ env.SCAN_IMAGE_AMD64 }}
 
       - name: Build arm64 image for release gate scan
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -87,7 +91,7 @@ jobs:
             BUILD_COMMIT=${{ github.sha }}
           platforms: linux/arm64
           load: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:scan-arm64-${{ github.sha }}
+          tags: ${{ env.SCAN_IMAGE_ARM64 }}
           cache-from: type=gha,scope=release-arm64
           cache-to: type=gha,scope=release-arm64,mode=max,ignore-error=true
 
@@ -96,7 +100,7 @@ jobs:
         env:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
         with:
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:scan-amd64-${{ github.sha }}
+          image-ref: ${{ env.SCAN_IMAGE_AMD64 }}
           format: table
           severity: CRITICAL
           ignore-unfixed: true
@@ -108,7 +112,7 @@ jobs:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
         with:
           skip-setup-trivy: true
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:scan-arm64-${{ github.sha }}
+          image-ref: ${{ env.SCAN_IMAGE_ARM64 }}
           format: table
           severity: CRITICAL
           ignore-unfixed: true
@@ -120,7 +124,7 @@ jobs:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
         with:
           skip-setup-trivy: true
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:scan-amd64-${{ github.sha }}
+          image-ref: ${{ env.SCAN_IMAGE_AMD64 }}
           format: table
           severity: HIGH
           ignore-unfixed: true
@@ -132,7 +136,7 @@ jobs:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
         with:
           skip-setup-trivy: true
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:scan-arm64-${{ github.sha }}
+          image-ref: ${{ env.SCAN_IMAGE_ARM64 }}
           format: table
           severity: HIGH
           ignore-unfixed: true
@@ -144,8 +148,6 @@ jobs:
           images: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}
             docker.io/${{ env.IMAGE_NAME_LC }}
-          # latest 交由 metadata-action 默认 flavor（latest=auto）：仅稳定
-          # semver tag 生成，预发布 tag（如 v1.2.3-rc.1）只推版本标签
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}

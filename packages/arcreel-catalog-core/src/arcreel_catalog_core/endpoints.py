@@ -1,8 +1,7 @@
 """内置调用端点清单：目录数据里的端点声明按它校验，最低应用版本按它推导。
 
-调用端点是代码事实，随 ArcReel 发版；这里是它的一份副本，供不依赖 ArcReel 应用的目录数据仓库读取。ArcReel
-仓库用测试保证它与应用代码里的端点注册表和内置供应商端点声明一致。修改方式与起始版本的填写规则见
-``docs/adr/0103``。
+应用与目录构建共用这份清单。主仓测试校验清单与内置装配及自定义端点注册表一致。
+修改方式与起始版本的填写规则见 ``docs/adr/0103``。
 """
 
 from __future__ import annotations
@@ -45,7 +44,6 @@ def _single(endpoint: str) -> ProviderEndpointOptions:
     return ProviderEndpointOptions((endpoint,), endpoint)
 
 
-#: 内置供应商可挂接的内置调用端点：端点名 → 媒体类型与起始版本。清单首次发布时已有的端点都是基线端点。
 BUILTIN_ENDPOINTS: Final[Mapping[str, BuiltinEndpoint]] = MappingProxyType(
     {
         **_baseline(
@@ -117,13 +115,16 @@ BUILTIN_ENDPOINTS: Final[Mapping[str, BuiltinEndpoint]] = MappingProxyType(
         "vidu-video-q3-mix": BuiltinEndpoint("video", since="0.37.1"),
         "vidu-video-q3-ad": BuiltinEndpoint("video", since="0.37.1"),
         "minimax-h3-image": BuiltinEndpoint("image", since="0.37.1"),
+        "kling-image-model-path": BuiltinEndpoint("image", since="0.38.1"),
+        "dashscope-chat": BuiltinEndpoint("text", since="0.38.1"),
+        "dashscope-pixverse-video": BuiltinEndpoint("video", since="0.39.1"),
+        "dashscope-vidu-image": BuiltinEndpoint("image", since="0.39.1"),
     }
 )
 
 _SEEDREAM = ProviderEndpointOptions(("ark-seedream-3", "ark-seedream-4"), "ark-seedream-4")
 _SEEDANCE = ProviderEndpointOptions(("ark-seedance-1", "ark-seedance-2", "ark-seedance-2-5"), "ark-seedance-2")
 
-#: 内置供应商 → 媒体类型（``MEDIA_TYPES`` 之一）→ 可选端点与默认端点。官方收录的供应商模型只能挂接所在供应商这一媒体类型的可选端点。
 BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOptions]]] = MappingProxyType(
     {
         "agnes": {
@@ -139,9 +140,15 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
             "audio": _single("ark-agent-plan-tts"),
         },
         "dashscope": {
-            "text": _single("openai-chat"),
+            "text": ProviderEndpointOptions(("dashscope-chat", "openai-chat"), "dashscope-chat"),
             "image": ProviderEndpointOptions(
-                ("dashscope-qwen-image", "dashscope-wan-image", "dashscope-qwen-image-edit"), "dashscope-qwen-image"
+                (
+                    "dashscope-qwen-image",
+                    "dashscope-wan-image",
+                    "dashscope-qwen-image-edit",
+                    "dashscope-vidu-image",
+                ),
+                "dashscope-qwen-image",
             ),
             "video": ProviderEndpointOptions(
                 (
@@ -150,6 +157,7 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
                     "dashscope-reference-video",
                     "dashscope-reference-voice-video",
                     "dashscope-wan3-video",
+                    "dashscope-pixverse-video",
                 ),
                 "dashscope-always-on-video",
             ),
@@ -176,7 +184,9 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
             "audio": _single("grok-tts"),
         },
         "kling": {
-            "image": ProviderEndpointOptions(("kling-image", "kling-image-single"), "kling-image"),
+            "image": ProviderEndpointOptions(
+                ("kling-image", "kling-image-single", "kling-image-model-path"), "kling-image"
+            ),
             "video": ProviderEndpointOptions(
                 (
                     "kling-video-pro-silent",
@@ -227,7 +237,6 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
     }
 )
 
-#: 实例开始读取端点声明的应用版本。在此之前的实例按 API 模型名选端点。
 ENDPOINT_DECLARATIONS_SINCE: str | None = "0.35.1"
 
 _APP_VERSION = re.compile(r"\d+(\.\d+){0,2}")

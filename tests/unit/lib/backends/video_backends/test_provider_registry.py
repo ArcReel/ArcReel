@@ -100,10 +100,8 @@ def test_kling_image_models() -> None:
     assert o1.media_type == "image"
     assert o1.capabilities == ["text_to_image", "image_to_image"]
     assert o1.resolutions == ["1K", "2K"]
-    # 普通模型：无别名，键名即 API 名。
     assert o1.api_model_name is None
 
-    # 两栖模型：图像模型用别名键避开与视频模型撞键，api_model_name 回指真实 API 名。
     omni = catalog.get_model("kling", "kling-v3-omni-image")
     assert omni is not None
     assert omni.media_type == "image"
@@ -125,11 +123,12 @@ def test_ark_agent_plan_backend_registered() -> None:
     """复用现有 ark backend 类支持 ark-agent-plan provider；视频按 Seedance 端点注册，两个方舟供应商共用。"""
     from lib.backends.image_backends.ark import ArkImageBackend
     from lib.backends.image_backends.registry import _BACKEND_FACTORIES as image_reg
-    from lib.backends.text_backends.ark import ArkTextBackend
+    from lib.backends.text_backends.openai import OpenAITextBackend
     from lib.backends.text_backends.registry import _BACKEND_FACTORIES as text_reg
     from lib.backends.video_backends.ark import SEEDANCE_BACKENDS
     from lib.backends.video_backends.registry import _BACKEND_FACTORIES as video_reg
 
     assert image_reg["ark-agent-plan"] is ArkImageBackend
     assert {name: video_reg[name] for name in SEEDANCE_BACKENDS} == dict(SEEDANCE_BACKENDS)
-    assert text_reg["ark-agent-plan"] is ArkTextBackend
+    assert text_reg["openai"] is OpenAITextBackend
+    assert {"ark", "agnes", "ark-agent-plan"}.isdisjoint(text_reg)

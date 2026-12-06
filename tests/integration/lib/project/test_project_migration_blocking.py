@@ -40,7 +40,7 @@ from lib.workflow.workflow_plan import WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowStateService
 from server.dependencies import require_project_migration_ok
 from server.error_handlers import register_error_handlers
-from server.media_tools.assets import ListPendingAssetsRequest, list_pending_assets
+from server.media_tools.assets import AssetSheetStatusRequest, AssetSheetStatusResult, get_asset_sheet_status
 from server.services.project.workflow_planner import WorkflowPlanner
 from server.tool_runtime import (
     CallerContext,
@@ -56,6 +56,8 @@ from server.tool_runtime import (
 )
 from tests.fakes import use_project_manager
 from tests.integration.lib.project.project_migrations.test_project_migration_v7_v8 import _project
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 _ORIGINAL_SCRIPTS: dict[Path, bytes] = {}
 
@@ -80,7 +82,6 @@ def test_failed_migration_records_the_offending_episode_and_file(tmp_path: Path)
     failure = migrate_project_with_verdict(project_dir)
 
     assert failure is not None
-    # 项目卡在清单激活这一步的起点版本上，不是迁移链的末端。
     assert failure.schema_version == ARTIFACT_MANIFEST_SCHEMA_VERSION - 1
     assert failure.reason
     assert [(d.episode, d.file) for d in failure.details] == [(1, "scripts/episode_1.json")]
@@ -189,7 +190,6 @@ async def test_retry_tool_returns_details_then_unblocks_once_repaired(tmp_path: 
     ctx = ToolHarness(project_name="demo", data_root=tmp_path, pm=ProjectManager(str(tmp_path)))
 
     blocked = await run_declared_tool(RETRY_PROJECT_MIGRATION, ctx, {})
-    # 与被拦截的生成工具同一个回执形状：一份 problem，不是第二套 error/reason 信封
     assert blocked.problem is not None
     assert blocked.problem.code == MIGRATION_FAILURE_CODE
     assert blocked.problem.params is not None
@@ -227,7 +227,6 @@ def test_web_retry_reports_the_reason_then_unblocks_once_repaired(tmp_path: Path
 
     assert refused.status_code == 422
     diagnostic = refused.json()["diagnostic"]
-    # 失败原文经 Web 呈现边界改写集指称，其余原样。
     assert "not valid UTF-8 JSON" in diagnostic["reason"]
     assert diagnostic["details"][0]["file"] == "scripts/episode_1.json"
 
@@ -333,9 +332,9 @@ async def test_pending_asset_listing_reports_the_migration_problem_until_repaire
     services = Services(projects=projects, workflow_planner=WorkflowPlanner(projects), capabilities=object())
     scope = ProjectScope(project_name="demo", data_root=tmp_path)
     caller = CallerContext(user_id="u1", source="mcp")
-    request = ToolRequest(ListPendingAssetsRequest())
+    request = ToolRequest(AssetSheetStatusRequest())
 
-    blocked = await list_pending_assets(request, scope, caller, services)
+    blocked = await get_asset_sheet_status(request, scope, caller, services)
 
     assert blocked.value is None
     assert blocked.problem is not None
@@ -345,11 +344,11 @@ async def test_pending_asset_listing_reports_the_migration_problem_until_repaire
 
     _repair_episode_script(project_dir)
     assert migrate_project_with_verdict(project_dir) is None
-    unblocked = await list_pending_assets(request, scope, caller, services)
+    unblocked = await get_asset_sheet_status(request, scope, caller, services)
 
     assert unblocked.problem is None
-    assert isinstance(unblocked.value, str)
-    assert "demo" in unblocked.value
+    assert isinstance(unblocked.value, AssetSheetStatusResult)
+    assert unblocked.value.scope == "project"
 
 
 async def test_episode_script_reader_withholds_the_revision_until_the_migration_is_repaired(tmp_path: Path) -> None:
@@ -399,7 +398,7 @@ async def test_prompt_preview_reports_the_full_migration_problem(tmp_path: Path)
     services = Services(projects=projects, workflow_planner=WorkflowPlanner(projects), capabilities=object())
 
     blocked = await get_prompt_preview(
-        ToolRequest(PromptPreviewRequest(script="episode_1.json", item_id="E1S01")),
+        ToolRequest(PromptPreviewRequest(target_type="script_item", script="episode_1.json", target_id="E1S01")),
         ProjectScope(project_name="demo", data_root=tmp_path),
         CallerContext(user_id="u1", source="mcp"),
         services,
@@ -413,14 +412,10 @@ async def test_prompt_preview_reports_the_full_migration_problem(tmp_path: Path)
     assert blocked.problem.params["details"][0]["file"] == "scripts/episode_1.json"
 
 
-_ABSENT_REVISION = "sha256-v1:" + "0" * 64
-_DRAFT = {"episode_id": 1, "doc_type": "drama_script_plan"}
-
-
 async def test_mcp_guard_reads_the_session_projects_root_not_the_global_one(tmp_path: Path, monkeypatch) -> None:
     """声明入口的裁决必须取自会话的项目根：会话可能绑定另一个 projects_root，同名项目不是同一个项目。"""
 
-    from server.agent_toolset.script_authoring import DISCARD_DRAFT
+    from server.agent_toolset.script_authoring import CONFIRM_SCRIPT_REVIEW
     from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
     session_root = tmp_path / "session"
@@ -443,9 +438,7 @@ async def test_mcp_guard_reads_the_session_projects_root_not_the_global_one(tmp_
         ran = True
         return ToolOutcome(value={})
 
-    result = await run_declared_tool(
-        replace(DISCARD_DRAFT, handler=_handler), ctx, {**_DRAFT, "base_revision": _ABSENT_REVISION}
-    )
+    result = await run_declared_tool(replace(CONFIRM_SCRIPT_REVIEW, handler=_handler), ctx, {"episode_id": 1})
 
     assert ran is True
     assert result.problem is None
@@ -460,7 +453,6 @@ def test_retry_keeps_the_project_blocked_when_the_chain_cannot_place_it(tmp_path
     _break_episode_script(project_dir)
     assert migrate_project_with_verdict(project_dir) is not None
 
-    # 「修复」把 project.json 弄没了：链条无处落脚，schema 仍未达标。
     (project_dir / "project.json").unlink()
     residual = migrate_project_with_verdict(project_dir)
 
@@ -482,8 +474,6 @@ def test_a_verdict_that_cannot_be_persisted_fails_loud(tmp_path: Path) -> None:
     with pytest.raises(IsADirectoryError, match=r"Is a directory"):
         migrate_project_with_verdict(project_dir)
 
-    # 启动期一个项目写不下裁决，不拖垮同一轮里其它项目：healthy 排在 demo 之后，
-    # 只有循环真的继续了它才会被迁移。
     seed_root = tmp_path / "seed"
     seed_root.mkdir()
     healthy_dir, *_ = _project(seed_root)
@@ -532,7 +522,6 @@ def test_rest_guard_refuses_writes_but_keeps_reads_open(tmp_path: Path, monkeypa
     assert refused.status_code == 409
     assert "demo" in refused.json()["detail"]
 
-    # 只读照常：被阻断的项目仍要能看脚本与画布上已有的产物
     assert client.get("/projects/demo/thing").status_code == 200
 
     _repair_episode_script(project_dir)
@@ -569,6 +558,5 @@ def test_a_repaired_project_is_idempotent_to_retry(tmp_path: Path) -> None:
     project_dir, *_ = _project(tmp_path)
 
     assert migrate_project_with_verdict(project_dir) is None
-    # Already at the current schema: rerunning is a no-op success, not a second migration.
     assert migrate_project_with_verdict(project_dir) is None
     assert load_migration_failure(project_dir) is None

@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from lib.generation.batch_admission import (
     BatchAdmission,
@@ -19,6 +21,7 @@ from lib.generation.generation_result import (
     GenerationResultBuilder,
     GenerationSelectionMode,
 )
+from server.services.admission.video_quote import quote_sheet
 
 
 def _admission(*tickets: UnitAdmissionTicket) -> BatchAdmission:
@@ -102,6 +105,56 @@ def test_a_real_blocker_outranks_pending_consent():
     )
 
     assert admission.decision is BatchAdmissionDecision.BLOCKED
+
+
+_OVERFLOW = GenerationProblem(
+    code="video_reference_images_exceeded",
+    detail="参考图 5 张，上限 4 张",
+    action=GenerationAction.FIX_INPUT,
+)
+_UNUSABLE = GenerationProblem(
+    code=GenerationProblemCode.UNIT_INPUT_UNUSABLE,
+    detail="缺分镜图",
+    action=GenerationAction.GENERATE_DEPENDENCY,
+)
+
+
+@pytest.mark.invariant
+@given(targets=st.lists(st.tuples(st.booleans(), st.booleans(), st.booleans()), min_size=1, max_size=6))
+def test_overflow_withdrawal_agrees_with_the_batch_quote(targets):
+    tickets = []
+    holding = []
+    confirm = []
+    eligible = []
+    for index, (overflow, unusable, changed_tier) in enumerate(targets):
+        unit_id = f"E1U{index + 1}"
+        problems = []
+        if overflow:
+            problems.append(_OVERFLOW)
+        if unusable:
+            problems.append(_UNUSABLE)
+        if changed_tier:
+            problems.extend(_confirmation_ticket(unit_id, request=8).problems)
+        tickets.append(UnitAdmissionTicket(unit_id, problems=tuple(problems), request_duration_seconds=8))
+        if unusable or (changed_tier and not overflow):
+            holding.append(unit_id)
+        if not overflow and not unusable:
+            eligible.append(unit_id)
+            if changed_tier:
+                confirm.append(unit_id)
+
+    admission = _admission(*tickets)
+    sheet = quote_sheet(admission)
+    submittable = bool(eligible) and not any(unusable for _, unusable, _ in targets)
+    assert sheet.submittable == submittable
+    assert tuple(holding) == admission.holding_unit_ids
+    assert [uid for tier in admission.confirmation_tiers() for uid in tier.unit_ids] == confirm
+    if not submittable:
+        assert admission.decision is BatchAdmissionDecision.BLOCKED
+    elif confirm:
+        assert admission.decision is BatchAdmissionDecision.CONFIRMATION_REQUIRED
+    else:
+        assert admission.decision is BatchAdmissionDecision.ADMITTED
 
 
 def test_confirmation_tiers_group_by_request_duration_with_totals():
@@ -219,7 +272,6 @@ def test_refusal_reports_every_requested_unit_including_the_clean_ones():
     withheld = problems["E1U1"]
     assert withheld.code == GenerationProblemCode.BATCH_ADMISSION_WITHHELD
     assert withheld.action is GenerationAction.RETRY
-    # 被连带扣下的 unit 直接知道该去修谁，不必反查整份清单。
     assert withheld.params["blocked_unit_ids"] == ["E1U2"]
 
 

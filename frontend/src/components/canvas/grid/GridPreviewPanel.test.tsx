@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { seedTaskState } from "@/test/task-state";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
@@ -12,8 +13,6 @@ import type { TaskItem } from "@/types";
 import { GridPreviewPanel } from "./GridPreviewPanel";
 import { gridImageAspect } from "./grid-preview-model";
 
-// useActiveResourceIds 默认包裹真实实现，仅在个别用例里用 mockReturnValue 模拟
-// "响应式信号尚未追上真实 store"的场景，验证提交 handler 不依赖它、独立新鲜读 store。
 const mockHolder = vi.hoisted(() => ({
   real: undefined as unknown as typeof import("@/stores/tasks-store").useActiveResourceIds,
 }));
@@ -25,7 +24,7 @@ vi.mock("@/stores/tasks-store", async () => {
 
 beforeEach(() => {
   vi.mocked(useActiveResourceIds).mockImplementation(mockHolder.real);
-  useTasksStore.setState({ tasks: [], optimisticActive: new Set(), optimisticActiveScriptFile: new Set() });
+  seedTaskState({ tasks: [], optimisticMarks: new Map(), });
   useAppStore.setState(useAppStore.getInitialState(), true);
 });
 
@@ -79,7 +78,7 @@ function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
 
 describe("GridPreviewPanel regenerate", () => {
   it("marks the grid's scriptFile as optimistically active after a successful regenerate submit", async () => {
-    useTasksStore.setState({ tasks: [], optimisticActiveScriptFile: new Set() });
+    seedTaskState({ tasks: [], optimisticMarks: new Map() });
     vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid());
     vi.spyOn(API, "regenerateGrid").mockResolvedValue({ success: true, task_id: "t-1", deduped: false });
 
@@ -90,16 +89,15 @@ describe("GridPreviewPanel regenerate", () => {
 
     await waitFor(() => {
       expect(API.regenerateGrid).toHaveBeenCalledWith("demo", "grid-1");
-      const { tasks, optimisticActiveScriptFile } = useTasksStore.getState();
+      const state = useTasksStore.getState();
       expect(
-        selectHasActiveTaskForScriptFile(tasks, "grid", "episode_1.json", "demo", optimisticActiveScriptFile),
+        selectHasActiveTaskForScriptFile(state, "grid", "episode_1.json", "demo"),
       ).toBe(true);
     });
   });
 
-  /** 对第 1 张联合图发起重新生成，请求在途时切到第 2 张（已完成），返回结算请求的句柄。 */
   async function regenerateThenSwitch() {
-    useTasksStore.setState({ tasks: [], optimisticActiveScriptFile: new Set() });
+    seedTaskState({ tasks: [], optimisticMarks: new Map() });
     vi.spyOn(API, "getGrid").mockImplementation((_project, id) =>
       Promise.resolve(makeGrid({ id, grid_image_path: `grids/${id}.png` })),
     );
@@ -139,7 +137,7 @@ describe("GridPreviewPanel regenerate", () => {
   });
 
   it("does not mark occupancy when the regenerate request fails", async () => {
-    useTasksStore.setState({ tasks: [], optimisticActiveScriptFile: new Set() });
+    seedTaskState({ tasks: [], optimisticMarks: new Map() });
     vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid());
     vi.spyOn(API, "regenerateGrid").mockRejectedValue(new Error("regen failed"));
 
@@ -151,9 +149,9 @@ describe("GridPreviewPanel regenerate", () => {
     await waitFor(() => {
       expect(API.regenerateGrid).toHaveBeenCalledWith("demo", "grid-1");
     });
-    const { tasks, optimisticActiveScriptFile } = useTasksStore.getState();
+    const state = useTasksStore.getState();
     expect(
-      selectHasActiveTaskForScriptFile(tasks, "grid", "episode_1.json", "demo", optimisticActiveScriptFile),
+      selectHasActiveTaskForScriptFile(state, "grid", "episode_1.json", "demo"),
     ).toBe(false);
   });
 });
@@ -163,7 +161,7 @@ describe("GridPreviewPanel occupancy", () => {
     vi.spyOn(API, "getGrid").mockResolvedValue(
       makeGrid({ status: "generating", grid_image_path: null }),
     );
-    useTasksStore.setState({ tasks: [], connected: true, optimisticActive: new Set() });
+    seedTaskState({ tasks: [], connected: true, optimisticMarks: new Map() });
 
     render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
 
@@ -181,7 +179,7 @@ describe("GridPreviewPanel occupancy", () => {
 
     await screen.findByText("重新生成");
 
-    useTasksStore.setState({ tasks: [makeTask({ status: "running" })] });
+    seedTaskState({ tasks: [makeTask({ status: "running" })] });
 
     const regenBtn = await screen.findByText("生成中…");
     expect(regenBtn).toBeDisabled();
@@ -198,7 +196,7 @@ describe("GridPreviewPanel occupancy", () => {
     const regenBtn = await screen.findByText("重新生成");
     expect(regenBtn).toBeEnabled();
 
-    useTasksStore.setState({ tasks: [makeTask({ status: "running" })] });
+    seedTaskState({ tasks: [makeTask({ status: "running" })] });
 
     fireEvent.click(regenBtn);
 
@@ -206,7 +204,6 @@ describe("GridPreviewPanel occupancy", () => {
       expect(pushToast).toHaveBeenCalledWith("该多宫格分镜正在生成中，请稍后再试", "error");
     });
     expect(regenerateSpy).not.toHaveBeenCalled();
-    // 拒绝提示不得替换面板内容：宫格图与重新生成按钮仍在
     expect(screen.getByText("重新生成")).toBeInTheDocument();
   });
 });
@@ -231,10 +228,8 @@ describe("GridPreviewPanel split", () => {
     await waitFor(() => {
       expect(API.splitGrid).toHaveBeenCalledWith("demo", "grid-1");
       expect(useProjectsStore.getState().assetFingerprints["storyboards/scene_SCN-1.png"]).toBe(42);
-      // 单槽 toast：有跳过分镜时警示后发、留在最终态；只报数量，不露出条目 ID
       expect(useAppStore.getState().toast?.text).toBe("2 个分镜已不在脚本中，已跳过");
     });
-    // 切分完成后「未切分」提示消失
     expect(screen.queryByText("未切分")).not.toBeInTheDocument();
   });
 
@@ -264,7 +259,7 @@ describe("GridPreviewPanel split", () => {
 
   it("生成在途时切分按钮禁用", async () => {
     vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid({ split_at: null }));
-    useTasksStore.setState({ tasks: [makeTask()], optimisticActive: new Set() });
+    seedTaskState({ tasks: [makeTask()], optimisticMarks: new Map() });
 
     render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
 
@@ -327,8 +322,6 @@ describe("GridPreviewPanel 版本时光机跨宫格切换", () => {
 
     render(<GridPreviewPanel projectName="demo" gridIds={["grid-1", "grid-2"]} />);
 
-    // grid-1 的版本列表请求发出后不解析，切到 grid-2 并读到它自己的版本；
-    // 保护来自切换时的 setGrid(null) 卸载，改成加载期间留旧数据渲染即回归
     fireEvent.click(await screen.findByLabelText("版本"));
     await waitFor(() => expect(API.getVersions).toHaveBeenCalledWith("demo", "grids", "grid-1", { signal: expect.any(AbortSignal) }));
     fireEvent.click(screen.getByRole("button", { name: "第 2 张联合图" }));
@@ -352,7 +345,6 @@ describe("GridPreviewPanel 图片地址版本", () => {
 
     const { container } = render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
 
-    // 断言当前显示的图片：期间若有重拉，面板会回到加载态再重新挂载图片，先前取到的节点已脱离文档
     const referenceSrc = () =>
       container.querySelector<HTMLImageElement>('img[src*="characters/"]')?.getAttribute("src");
 
@@ -370,6 +362,23 @@ describe("GridPreviewPanel 图片地址版本", () => {
       "/api/v1/files/demo/grids/grid-1.png?v=11&w=1280",
     );
     expect(referenceSrc()).toBe("/api/v1/files/demo/characters/主角.png?v=22&w=160");
+  });
+
+  it("点击参考图缩略图打开暗底全屏原图查看器", async () => {
+    const { useProjectsStore } = await import("@/stores/projects-store");
+    useProjectsStore.setState({ assetFingerprints: { "characters/主角.png": 22 } });
+    vi.spyOn(API, "getGrid").mockResolvedValue(
+      makeGrid({ reference_images: [{ ref_type: "character", name: "主角", path: "characters/主角.png" }] }),
+    );
+
+    render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "查看「主角」的大图" }));
+    const viewer = await screen.findByRole("dialog", { name: "主角" });
+    expect(within(viewer).getByRole("img", { name: "主角" })).toHaveAttribute(
+      "src",
+      "/api/v1/files/demo/characters/主角.png?v=22",
+    );
   });
 });
 

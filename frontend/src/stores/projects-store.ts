@@ -1,185 +1,719 @@
+import { hasEpisodeDraft } from "@/utils/episode-display";
+import i18n from "@/i18n";
+import { errMsg } from "@/utils/async";
+import { stripScriptsPrefix } from "@/utils/task-target";
 import { create } from "zustand";
-import type { ProjectData, ProjectSummary, EpisodeScript } from "@/types";
+import type {
+  ArtifactCount,
+  EpisodeMeta,
+  EpisodeScript,
+  ProjectData,
+  ProjectEventSnapshotPayload,
+  ProjectStatus,
+  ProjectSummary,
+  WorkspaceResponse,
+} from "@/types";
 import { API } from "@/api";
+import { ApiRequestError } from "@/api/errors";
 import { isDemoProject } from "@/onboarding/demo-project";
 import { useAppStore } from "./app-store";
+import { useItemLocationsStore } from "./item-locations-store";
 
-/**
- * {@link ProjectsState.refreshProject} 的结算结果：
- * - `success` — store 已同步为最新数据
- * - `failed` — 请求本身出错（网络 / 服务端错误），`onError` 会被调用
- * - `cancelled` — 未同步但不代表出错：项目切换取消域轮换、被更晚的排队请求取代等。
- *   调用方应静默处理，不弹错误提示
- */
 export type RefreshProjectResult = "success" | "failed" | "cancelled";
 
-/** {@link ProjectsState.refreshProject} 的可选行为。 */
+export type ActiveEpisodeScriptStatus = "idle" | "loading" | "ready" | "missing" | "error";
+
+export interface ActiveEpisodeScriptState {
+  projectName: string | null;
+  episode: number | null;
+  scriptFile: string | null;
+  status: ActiveEpisodeScriptStatus;
+  revision: string | null;
+  error: string | null;
+  generation: number;
+}
+
+export type ProjectRefreshScope = {
+  episodes?: number[];
+  assets?: boolean;
+  projectWide?: boolean;
+};
+
+type WorkspaceRefreshResult = RefreshProjectResult | "script-cancelled";
+
 interface RefreshProjectOptions {
-  /** 刷新成功后要失效的实体版本 key（沿用 StudioCanvasRouter 旧变体语义）。 */
+  onScriptCancelledAfterCommit?: () => void;
   invalidateKeys?: string[];
-  /** 每次 getProject 失败时回调（附错误对象），供调用方按需提示；不影响留旧语义。 */
+  onError?: (err: unknown) => void;
+  scope?: ProjectRefreshScope;
+}
+
+export interface LoadEpisodeScriptOptions {
+  force?: boolean;
+  speculative?: boolean;
   onError?: (err: unknown) => void;
 }
 
+export function normalizeScriptFile(scriptFile: string | null | undefined): string | null {
+  if (!scriptFile) return null;
+  const normalized = stripScriptsPrefix(scriptFile).trim();
+  return normalized || null;
+}
+
+export function canPreviewEpisode(
+  episode: EpisodeMeta | undefined,
+  active: ActiveEpisodeScriptState,
+): boolean {
+  if (!episode || !hasEpisodeDraft(episode)) return false;
+  if (episode.script_status === "segmented") return true;
+  return active.status === "ready" && active.episode === episode.episode &&
+    active.scriptFile === normalizeScriptFile(episode.script_file);
+}
+
+export function episodeScriptRevisionKey(projectName: string, episode: number): string {
+  return `${projectName}::${episode}`;
+}
+
+function legacyScriptReadName(binding: string): string | undefined {
+  const parts = binding.split("/");
+  if (!parts.includes(".")) return undefined;
+  const path = parts.filter((part) => part !== ".");
+  if (path[0] === "scripts") path.shift();
+  const name = path[0];
+  return path.length === 1 && name && name !== ".." && !name.includes("\\") ? name : undefined;
+}
+
+export function shouldLoadEpisodeScript(
+  episode: { script_file?: string; script_status?: string } | undefined,
+): boolean {
+  if (!episode) return false;
+  const bound = normalizeScriptFile(episode.script_file);
+  if (!bound) return false;
+  return Boolean(legacyScriptReadName(episode.script_file ?? "")) ||
+    (episode.script_status !== "none" && episode.script_status !== "segmented");
+}
+
+export function mergeWorkspaceProject(res: WorkspaceResponse, previous?: ProjectData | null): ProjectData {
+  const summary = res.summary;
+  const byEpisode = new Map(summary.episodes.map((row) => [row.episode, row]));
+  const previousRows = new Map(previous?.episodes.map((ep) => [ep.episode, ep]));
+  const episodes = (res.project.episodes ?? []).map((ep) => {
+    const row = byEpisode.get(ep.episode) ?? previousRows.get(ep.episode);
+    if (!row) return ep;
+    return {
+      ...ep,
+      script_status: row.script_status,
+      status: row.status,
+      item_count: row.item_count,
+      duration_seconds: row.duration_seconds,
+      needs_replan: row.needs_replan,
+      storyboards: row.storyboards,
+      videos: row.videos,
+    };
+  });
+  if (summary.episodes_summary === null && !previous?.status) return { ...res.project, episodes, status: undefined };
+  const status: ProjectStatus = {
+    currency: summary.currency,
+    needs_repair: summary.needs_repair,
+    repair_reason: summary.repair_reason,
+    assets: previous?.status?.assets ?? summary.assets,
+    episodes_summary: summary.episodes_summary ?? {
+      total: episodes.length,
+      scripted: episodes.filter((ep) => ep.script_status === "generated").length,
+      in_production: episodes.filter((ep) => ep.status === "in_production").length,
+      completed: episodes.filter((ep) => ep.status === "completed").length,
+    },
+    source_remaining: summary.source_remaining,
+  };
+  return {
+    ...res.project,
+    status,
+    episodes,
+  };
+}
+
+const IDLE_ACTIVE_SCRIPT: ActiveEpisodeScriptState = {
+  projectName: null,
+  episode: null,
+  scriptFile: null,
+  status: "idle",
+  revision: null,
+  error: null,
+  generation: 0,
+};
+
+function mergeScopes(
+  left: ProjectRefreshScope | undefined,
+  right: ProjectRefreshScope | undefined,
+): ProjectRefreshScope | undefined {
+  if (!left || left.projectWide || !right || right.projectWide) return undefined;
+  const episodes = new Set([...(left.episodes ?? []), ...(right.episodes ?? [])]);
+  return {
+    episodes: episodes.size > 0 ? [...episodes] : undefined,
+    assets: Boolean(left.assets || right.assets),
+    projectWide: false,
+  };
+}
+
+function scopeTouchesEpisode(scope: ProjectRefreshScope | undefined, episode: number): boolean {
+  if (!scope || scope.projectWide) return true;
+  if (!scope.episodes) return false;
+  return scope.episodes.includes(episode);
+}
+
+function scopeTouchesAssets(scope: ProjectRefreshScope | undefined): boolean {
+  if (!scope || scope.projectWide) return true;
+  return Boolean(scope.assets);
+}
+
+function isNotFoundError(err: unknown): boolean {
+  return err instanceof ApiRequestError && err.status === 404;
+}
+
 interface ProjectsState {
-  // List
   projects: ProjectSummary[];
   projectsLoading: boolean;
 
-  // Current project detail
   currentProjectName: string | null;
   currentProjectData: ProjectData | null;
+  previewAssets: Record<string, ArtifactCount> | null;
   currentScripts: Record<string, EpisodeScript>;
+  activeEpisodeScript: ActiveEpisodeScriptState;
   projectDetailLoading: boolean;
 
-  // project.json + 剧本规范快照按项目递增的修订号。
   projectSnapshotRevisions: Record<string, number>;
+  projectWideRevisions: Record<string, number>;
+  episodeRevisions: Record<string, number>;
+  assetRevisions: Record<string, number>;
 
-  // Create modal
   showCreateModal: boolean;
   creatingProject: boolean;
 
-  // Asset fingerprints (path → mtime_ns)
   assetFingerprints: Record<string, number>;
 
-  /**
-   * 内部记账：store 生命周期内是否已经建立过至少一个真实项目。仅供
-   * {@link refreshProject} 判断 `currentProjectName` 为 `null` 时是「store 从未加载
-   * 过任何项目」还是「路由切换途中的过渡态」，不供 UI 消费。
-   */
   hasLoadedAnyProject: boolean;
 
-  // Actions
   setProjects: (projects: ProjectSummary[]) => void;
   setProjectsLoading: (loading: boolean) => void;
-  /**
-   * 写入当前项目。名称易主时同时轮换项目级取消域：前一个项目挂在旧域上的在途请求当场
-   * 取消，其迟到响应写不回 store（见 refreshProject 的「项目级取消域」）。这不是纯 setter，
-   * 全部切换路径（路由 effect 及其 cleanup、演示工作台接管）经此收口。
-   */
   setCurrentProject: (
     name: string | null,
     data: ProjectData | null,
     scripts?: Record<string, EpisodeScript>,
     fingerprints?: Record<string, number>,
+    scope?: ProjectRefreshScope,
   ) => void;
   setProjectDetailLoading: (loading: boolean) => void;
   setShowCreateModal: (show: boolean) => void;
   setCreatingProject: (creating: boolean) => void;
   updateAssetFingerprints: (fps: Record<string, number>) => void;
   getAssetFingerprint: (path: string) => number | null;
-  /**
-   * 刷新当前项目数据到 store，返回结果判别式联合（见 {@link RefreshProjectResult}）。
-   *
-   * 单一入口收敛此前各调用点分散的刷新语义，消除「两入口同时刷新时后完成者盖住
-   * 先完成者」的竞态：
-   * - **在途合并**：同一时刻只允许一个 getProject 在途；在途期间到达的刷新请求
-   *   合并为「结束后再跑一轮」，取最新一次请求的 name / invalidateKeys。
-   * - **失败留旧**：getProject 失败时不覆盖 currentProjectData，返回 `"failed"` 交
-   *   调用方决定是否提示（onError 亦会被调用）。
-   * - **项目级取消域**：请求挂在随当前项目轮换的 AbortSignal 上，切换项目即作废前一个
-   *   项目的在途与迟到刷新，返回 `"cancelled"`，不视为失败（不触发 onError）。
-   */
+  loadEpisodeScript: (
+    projectName: string,
+    episode: number,
+    scriptFile: string,
+    options?: LoadEpisodeScriptOptions,
+  ) => Promise<RefreshProjectResult>;
+  receiveScriptBaseline: (project: string, proof: ProjectEventSnapshotPayload["episode_script"]) => void;
+  clearActiveEpisodeScript: () => void;
+  hydrateEpisodeWorkspace: (
+    projectName: string,
+    episode: number,
+    options?: { onError?: (err: unknown) => void },
+  ) => Promise<RefreshProjectResult>;
+  hydrateOverviewWorkspace: (
+    projectName: string,
+    options?: { onError?: (err: unknown) => void },
+  ) => Promise<RefreshProjectResult>;
+  cancelWorkspacePreviewHydration: () => void;
   refreshProject: (name: string, options?: RefreshProjectOptions) => Promise<RefreshProjectResult>;
 }
 
 export const useProjectsStore = create<ProjectsState>((set, get) => {
-  // 刷新的在途合并协调状态（非响应式单例，不进 store state，避免触发订阅重渲染）。
   let refreshRunning = false;
   let refreshQueued = false;
   let queuedName: string | null = null;
   let queuedKeys: string[] = [];
+  let queuedScope: ProjectRefreshScope | undefined = undefined;
+  let queuedHasScope = false;
   let queuedOnErrors: Array<(err: unknown) => void> = [];
-  // 排队轮调用方各自的 resolve——与 curResolvers 分开累积，避免"排队进同一批"
-  // 被误解为"共享同一个最终结果"：每个调用方只对自己实际服务的那一轮结果负责。
-  let queuedResolvers: Array<(result: RefreshProjectResult) => void> = [];
+  let queuedResolvers: Array<(result: WorkspaceRefreshResult) => void> = [];
 
-  // 项目级取消域：当前项目的数据请求都挂在这个 controller 上。切换项目时轮换（abort 旧的、
-  // 换上新的），使前一个项目的在途请求当场取消、迟到响应无法写回 store。轮换后现役
-  // controller 恒为未 abort 状态，因此不会长期作废后续刷新。
-  // 刷新自己写入成功时（名称由 null 变为该项目）也会走一次轮换，abort 的是本轮刚用完的域：
-  // 后续每一轮都重新取现役域，故无影响；日后若有别的项目级请求挂上来，需要复核这一点。
   let projectScope = new AbortController();
-  const rotateProjectScope = () => {
-    projectScope.abort();
-    projectScope = new AbortController();
+  let previewScope = new AbortController();
+  let scriptScope = new AbortController();
+  let scriptGeneration = 0;
+  let pendingScript: Promise<RefreshProjectResult> | null = null;
+
+  type ScriptBaseline = ProjectEventSnapshotPayload["episode_script"];
+  let baseline: ScriptBaseline;
+  const episodeBaseline = (episode: number) => baseline?.episode === episode ? baseline : undefined;
+  let notifyBaseline: (() => void) | undefined;
+  let degradedRead: { generation: number; version: string | null } | undefined;
+
+  const refreshEpisodeBaseline = (projectName: string, episode: number) => {
+    const generation = scriptGeneration;
+    void get().refreshProject(projectName, {
+      scope: { episodes: [episode] },
+      onError: (error) => {
+        const active = get().activeEpisodeScript;
+        if (active.projectName !== projectName || active.episode !== episode || active.generation !== generation) return;
+        const message = errMsg(error);
+        if (active.status === "loading") {
+          set({ currentScripts: {}, activeEpisodeScript: { ...active, revision: null, status: "error", error: message } });
+        }
+        useAppStore.getState().pushToast(i18n.t("dashboard:project_sync_failed", { message }), "warning");
+      },
+    });
   };
 
-  // 执行刷新循环：while 排队重跑替代递归，失败路径也消费排队请求，直至无新排队为止。
-  // 每轮结束立刻 resolve 该轮的调用方（curResolvers），不等后续排队轮跑完——否则先到
-  // 的调用方会被后到、且与自己无关的轮次结果覆盖返回值（如已成功写入的重排刷新，被
-  // 随后排队、失败的 SSE 刷新拖累成 false，UI 无法据此推进选中态）。
+  const rotatePreviewScope = () => {
+    previewScope.abort();
+    previewScope = new AbortController();
+    return previewScope.signal;
+  };
+
+  const rotateProjectScope = () => {
+    baseline = undefined;
+    degradedRead = undefined;
+    projectScope.abort();
+    projectScope = new AbortController();
+    rotatePreviewScope();
+  };
+
+  const rotateScriptScope = () => {
+    scriptScope.abort();
+    scriptScope = new AbortController();
+    scriptGeneration += 1;
+    return { signal: scriptScope.signal, generation: scriptGeneration };
+  };
+
+  const loadEpisodeScriptInternal = async (
+    projectName: string,
+    episode: number,
+    rawScriptFile: string,
+    options: LoadEpisodeScriptOptions = {},
+  ): Promise<RefreshProjectResult> => {
+    const scriptFile = normalizeScriptFile(rawScriptFile);
+    if (!projectName || !scriptFile || isDemoProject(projectName)) return "cancelled";
+
+    const current = get();
+    const active = current.activeEpisodeScript;
+    const sameTarget =
+      active.projectName === projectName &&
+      active.episode === episode &&
+      active.scriptFile === scriptFile;
+
+    if (!options.force && sameTarget) {
+      if (active.status === "missing") return "success";
+      if (active.status === "ready" && scriptFile in current.currentScripts) return "success";
+      if (active.status === "loading" && pendingScript) {
+        const result = await pendingScript;
+        if (result === "failed" && active.generation === scriptGeneration) {
+          options.onError?.(new Error(get().activeEpisodeScript.error ?? ""));
+        }
+        return result;
+      }
+    }
+
+    const { signal, generation } = rotateScriptScope();
+    const keepExisting = sameTarget && scriptFile in current.currentScripts;
+    set((s) => ({
+      currentScripts: keepExisting ? s.currentScripts : {},
+      activeEpisodeScript: {
+        projectName,
+        episode,
+        scriptFile,
+        status: "loading",
+        revision: keepExisting ? s.activeEpisodeScript.revision : null,
+        error: null,
+        generation,
+      },
+    }));
+
+    const read = async (): Promise<RefreshProjectResult> => {
+      try {
+        const filename = legacyScriptReadName(scriptFile) ?? scriptFile;
+        let version: string | null | undefined;
+        let snapshot = await API.getScript(projectName, filename, {
+          ...(options.speculative && { onVersion: (observed: string | null) => { version = observed; } }),
+          signal,
+          speculative: options.speculative,
+        }).catch((err: unknown) => {
+          if (isNotFoundError(err) && !options.force) return null;
+          throw err;
+        });
+        if (signal.aborted || generation !== scriptGeneration) return "cancelled";
+        if (version !== undefined && !baseline) {
+          await new Promise<void>((resolve) => {
+            const finish = () => {
+              clearTimeout(timer);
+              signal.removeEventListener("abort", finish);
+              if (notifyBaseline === finish) notifyBaseline = undefined;
+              resolve();
+            };
+            const timer = setTimeout(finish, 2000);
+            signal.addEventListener("abort", finish, { once: true });
+            notifyBaseline = finish;
+          });
+        }
+        if (signal.aborted) return "cancelled";
+        if ((snapshot !== null || version !== undefined) && options.speculative && !get().currentProjectData) {
+          await new Promise<void>((resolve) => {
+            const finish = () => {
+              unsubscribe();
+              signal.removeEventListener("abort", finish);
+              resolve();
+            };
+            const unsubscribe = useProjectsStore.subscribe((state) => {
+              if (state.currentProjectData) finish();
+            });
+            signal.addEventListener("abort", finish, { once: true });
+          });
+        }
+        if (signal.aborted) return "cancelled";
+        if (version !== undefined) {
+          let currentVersion: string | null;
+          if (baseline?.episode === episode && baseline.filename !== filename) {
+            refreshEpisodeBaseline(projectName, episode);
+            return "cancelled";
+          }
+          if (baseline?.episode === episode) {
+            currentVersion = baseline.file_version;
+          } else {
+            degradedRead = { generation, version };
+            const checkSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+            const latest = await API.getScriptVersion(projectName, filename, checkSignal).catch((error: unknown) => {
+              const proof = episodeBaseline(episode);
+              if (proof) return proof;
+              throw error;
+            });
+            if (signal.aborted) return "cancelled";
+            const received = episodeBaseline(episode);
+            if (received && received.filename !== filename) {
+              refreshEpisodeBaseline(projectName, episode);
+              return "cancelled";
+            }
+            currentVersion = latest.file_version;
+          }
+          if (version !== currentVersion) {
+            snapshot = await API.getScript(projectName, filename, {
+              signal,
+              speculative: true,
+              onVersion: (observed) => { version = observed; },
+            });
+            if (signal.aborted) return "cancelled";
+            degradedRead = { generation, version };
+          }
+        }
+        if (snapshot === null) {
+          set({
+            currentScripts: {},
+            activeEpisodeScript: {
+              projectName,
+              episode,
+              scriptFile,
+              status: "missing",
+              revision: null,
+              error: null,
+              generation,
+            },
+          });
+          return "success";
+        }
+        const latest = get();
+        if (signal.aborted || generation !== scriptGeneration) return "cancelled";
+        const stillTarget =
+          latest.currentProjectName === projectName &&
+          latest.activeEpisodeScript.projectName === projectName &&
+          latest.activeEpisodeScript.episode === episode &&
+          latest.activeEpisodeScript.scriptFile === scriptFile &&
+          latest.activeEpisodeScript.generation === generation;
+        if (!stillTarget) return "cancelled";
+
+        if (latest.currentProjectData) {
+          const epMeta = latest.currentProjectData.episodes.find((entry) => entry.episode === episode);
+          const bound = normalizeScriptFile(epMeta?.script_file);
+          if (!epMeta || !shouldLoadEpisodeScript(epMeta) || bound !== scriptFile) {
+            return "cancelled";
+          }
+        }
+
+        set({
+          currentScripts: { [scriptFile]: snapshot.script },
+          activeEpisodeScript: {
+            projectName,
+            episode,
+            scriptFile,
+            status: "ready",
+            revision: snapshot.revision,
+            error: null,
+            generation,
+          },
+        });
+        return "success";
+      } catch (err) {
+        if (signal.aborted || generation !== scriptGeneration) return "cancelled";
+        const latest = get();
+        if (
+          latest.currentProjectName !== projectName ||
+          latest.activeEpisodeScript.generation !== generation
+        ) {
+          return "cancelled";
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        set((s) => ({
+          currentScripts: {},
+          activeEpisodeScript: {
+            ...s.activeEpisodeScript,
+            revision: null,
+            status: "error",
+            error: message,
+          },
+        }));
+        if (!options.speculative) {
+          options.onError?.(err);
+        }
+        return "failed";
+      }
+    };
+    pendingScript = read();
+    return pendingScript;
+  };
+
+  const reconcileActiveEpisodeAfterWorkspace = async (
+    projectName: string,
+    project: ProjectData,
+    wasInitialLoad: boolean,
+    scope: ProjectRefreshScope | undefined,
+    onError: (err: unknown) => void,
+  ): Promise<RefreshProjectResult> => {
+    const active = get().activeEpisodeScript;
+    if (active.projectName !== projectName || active.episode === null) return "success";
+
+    const epMeta = project.episodes.find((entry) => entry.episode === active.episode);
+    const boundFile = normalizeScriptFile(epMeta?.script_file);
+    if (!boundFile || !shouldLoadEpisodeScript(epMeta)) {
+      rotateScriptScope();
+      set({
+        currentScripts: {},
+        activeEpisodeScript: {
+          projectName,
+          episode: active.episode,
+          scriptFile: boundFile,
+          status: "missing",
+          revision: null,
+          error: null,
+          generation: scriptGeneration,
+        },
+      });
+      if (wasInitialLoad && episodeBaseline(active.episode)?.file_version) {
+        refreshEpisodeBaseline(projectName, active.episode);
+      }
+      return "success";
+    }
+
+    if (boundFile === active.scriptFile && (
+      (wasInitialLoad && (active.status === "loading" || active.status === "ready" || active.status === "missing")) ||
+      !scopeTouchesEpisode(scope, active.episode)
+    )) return "success";
+
+    return loadEpisodeScriptInternal(projectName, active.episode, boundFile, { force: true, onError });
+  };
+
+  const commitCurrentProject = (
+    name: string | null,
+    data: ProjectData | null,
+    scripts: Record<string, EpisodeScript> | undefined,
+    fingerprints: Record<string, number> | undefined,
+    scope: ProjectRefreshScope | undefined,
+    rotateOnChange: boolean,
+    previewAssets?: Record<string, ArtifactCount> | null,
+  ) => {
+    const prevName = get().currentProjectName;
+    const projectChanged = name !== prevName;
+    if (projectChanged && rotateOnChange) {
+      rotateProjectScope();
+      rotateScriptScope();
+      useItemLocationsStore.getState().reset(name);
+    } else if (projectChanged) {
+      if (get().activeEpisodeScript.projectName !== null && get().activeEpisodeScript.projectName !== name) {
+        rotateScriptScope();
+      }
+      if (useItemLocationsStore.getState().projectName !== name) {
+        useItemLocationsStore.getState().reset(name);
+      }
+    }
+    if (name === null || data === null || Boolean(data.status)) {
+      rotatePreviewScope();
+    }
+    set((s) => {
+      const nextScripts =
+        scripts !== undefined
+          ? scripts
+          : projectChanged || name === null || data === null
+            ? {}
+            : s.currentScripts;
+      const nextActiveScript =
+        projectChanged || name === null
+          ? { ...IDLE_ACTIVE_SCRIPT, projectName: name, generation: scriptGeneration }
+          : s.activeEpisodeScript;
+      const nextPreviewAssets =
+        projectChanged || name === null || data === null || Boolean(data.status)
+          ? null
+          : previewAssets !== undefined
+            ? previewAssets
+            : s.previewAssets;
+
+      if (name === null || data === null) {
+        return {
+          currentProjectName: name,
+          currentProjectData: data,
+          previewAssets: nextPreviewAssets,
+          currentScripts: nextScripts,
+          activeEpisodeScript: nextActiveScript,
+          assetFingerprints: fingerprints ?? s.assetFingerprints,
+          hasLoadedAnyProject: s.hasLoadedAnyProject || name !== null,
+        };
+      }
+
+      const isProjectWide = !scope || Boolean(scope.projectWide);
+      const nextProjectSnapshotRevisions = {
+        ...s.projectSnapshotRevisions,
+        [name]: (s.projectSnapshotRevisions[name] ?? 0) + 1,
+      };
+      const nextProjectWideRevisions = isProjectWide
+        ? {
+            ...s.projectWideRevisions,
+            [name]: (s.projectWideRevisions[name] ?? 0) + 1,
+          }
+        : s.projectWideRevisions;
+      const nextAssetRevisions = scopeTouchesAssets(scope)
+        ? {
+            ...s.assetRevisions,
+            [name]: (s.assetRevisions[name] ?? 0) + 1,
+          }
+        : s.assetRevisions;
+      let nextEpisodeRevisions = s.episodeRevisions;
+      if (scope?.episodes && scope.episodes.length > 0) {
+        nextEpisodeRevisions = { ...s.episodeRevisions };
+        for (const ep of scope.episodes) {
+          const key = episodeScriptRevisionKey(name, ep);
+          nextEpisodeRevisions[key] = (nextEpisodeRevisions[key] ?? 0) + 1;
+        }
+      }
+
+      return {
+        currentProjectName: name,
+        currentProjectData: data,
+        previewAssets: nextPreviewAssets,
+        currentScripts: nextScripts,
+        activeEpisodeScript: nextActiveScript,
+        projectSnapshotRevisions: nextProjectSnapshotRevisions,
+        projectWideRevisions: nextProjectWideRevisions,
+        episodeRevisions: nextEpisodeRevisions,
+        assetRevisions: nextAssetRevisions,
+        assetFingerprints: fingerprints ?? s.assetFingerprints,
+        hasLoadedAnyProject: s.hasLoadedAnyProject || name !== null,
+      };
+    });
+  };
+
   const runRefresh = async (
     name: string,
     keys: string[],
+    scope: ProjectRefreshScope | undefined,
     onError: ((err: unknown) => void) | undefined,
-    resolvers: Array<(result: RefreshProjectResult) => void>,
+    resolvers: Array<(result: WorkspaceRefreshResult) => void>,
   ): Promise<void> => {
     let curName = name;
     let curKeys = keys;
+    let curScope = scope;
     let curOnErrors = onError ? [onError] : [];
     let curResolvers = resolvers;
+    const reportError = (err: unknown) => {
+      curOnErrors.forEach((cb) => {
+        try {
+          cb(err);
+        } catch (callbackErr) {
+          console.error("refreshProject onError 回调失败", callbackErr);
+        }
+      });
+    };
     let again = true;
     while (again) {
       again = false;
-      let result: RefreshProjectResult = "cancelled";
-      // 每轮取一次现役取消域：排队轮要挂在它自己发起时刻的域上，不复用上一轮的。
+      let result: WorkspaceRefreshResult = "cancelled";
       const signal = projectScope.signal;
       try {
-        const res = await API.getProject(curName, { signal });
-        // currentProjectName 为 null 时，只有 store 整个生命周期内还从未建立过任何真实
-        // 项目才放行——那是 refreshProject 承担的「把首个项目数据建立进 store」职责，
-        // 届时没有「当前项目」可比较。一旦建立过任意项目，后续任何 null 都只会是路由
-        // cleanup 清空旧项目、异步加载新项目之间的过渡态：这段窗口里不放行任何名字的
-        // 写入（包括比刚清空的项目更早、直到现在才落定的旧项目，见 hasLoadedAnyProject
-        // 的注释），否则旧数据会在新项目自己的数据落地前抢先写回。
-        const { currentProjectName, hasLoadedAnyProject } = get();
-        // 在途期间若已排队到「更有资格写入」的另一个项目，本轮响应针对的就是即将被取代
-        // 的旧项目——跳过写入，避免覆盖排队轮即将加载的新项目（数据 / 名称均不提交）。
-        // 「更有资格」有两种：排队的那个项目已经是当前项目（路由切换先落名再发起刷新，
-        // 切换此刻已经完成），或 store 还没有当前项目（尚未建立任何项目，排队里的最新
-        // 意图就是目标）。反过来，排队者若是持切走前旧项目名的调用方（写操作完成后的
-        // 刷新、SSE），它注定过不了下面的当前项目核对、一个字节也写不进 store，本轮
-        // 不能为它让位——本轮才是当前项目自己的数据，丢掉后没有任何人会再加载它。
+        const before = get();
+        const prior = before.currentProjectName === curName ? before.currentProjectData : null;
+        const initialScope = curScope;
+        const localIds = new Set(prior?.episodes.map((ep) => ep.episode));
+        const requested = !curScope?.projectWide && !curScope?.assets ? curScope?.episodes : undefined;
+        const episodes = requested?.length && requested.every((id) => localIds.has(id)) ? requested : undefined;
+        if (requested?.length && !episodes) curScope = undefined;
+        let res: WorkspaceResponse;
+        try {
+          res = await API.getWorkspace(curName, episodes ? { signal, episodes } : { signal });
+        } catch (error) {
+          if (!episodes || signal.aborted || !(error instanceof ApiRequestError) || error.status !== 400) throw error;
+          curScope = undefined;
+          res = await API.getWorkspace(curName, { signal });
+        }
+        if (res.summary.episodes_summary === null && !signal.aborted) {
+          const available = new Set(res.summary.episodes.map((row) => row.episode));
+          const ledger = new Map(res.project.episodes.map((ep) => [ep.episode, ep]));
+          for (const row of prior?.episodes ?? []) {
+            const entry = ledger.get(row.episode);
+            if (!entry || normalizeScriptFile(entry.script_file) !== normalizeScriptFile(row.script_file)
+              || entry.ledger_status !== row.ledger_status
+              || entry.stale_script_plan_revision !== row.stale_script_plan_revision
+              || entry.stale_script_plan_rebuilt_revision !== row.stale_script_plan_rebuilt_revision) continue;
+            if (row.script_status !== undefined && row.status !== undefined) available.add(row.episode);
+          }
+          if (res.project.episodes.some((ep) => !available.has(ep.episode)) || res.summary.needs_repair !== prior?.status?.needs_repair) {
+            curScope = undefined;
+            res = await API.getWorkspace(curName, { signal });
+          }
+        }
+        const { currentProjectName, currentProjectData, hasLoadedAnyProject } = get();
         const supersededByOtherProject =
           refreshQueued &&
           queuedName !== null &&
           queuedName !== curName &&
           (currentProjectName === null || queuedName === currentProjectName);
-        // 取消域已轮换：当前项目在请求在途期间被换掉了（路由切到别的项目、演示工作台接管、
-        // 离开工作台清空）。这些路径都不经过 refreshProject，排队去重看不到它们，只能靠
-        // 取消域识别。abort 与响应落定同为异步，响应先到、abort 后到时网络层不会 reject，
-        // 因此写入前还要复核一次 aborted。
-        // 上述两项都只能拦住「请求发起时项目已切走」的情形：若调用方（如写操作完成后
-        // 的刷新）捕获的是切走前的旧项目名，且这次调用是在切换已经完成之后才发起的，
-        // 拿到的会是新项目现役、未 abort 的域——因此还要在写入前核对 curName 是否仍是
-        // 当前项目，防止旧项目的数据覆盖已经切入的新项目。
         const isCurrentProject =
           currentProjectName === curName || (currentProjectName === null && !hasLoadedAnyProject);
         if (!supersededByOtherProject && !signal.aborted && isCurrentProject) {
-          get().setCurrentProject(curName, res.project, res.scripts ?? {}, res.asset_fingerprints);
-          if (curKeys.length > 0) {
+          const wasInitialLoad =
+            prior === null || (!prior.status && before.projectDetailLoading && initialScope === undefined);
+          const partial = res.summary.episodes_summary === null;
+          const merged = mergeWorkspaceProject(res, partial ? currentProjectData : null);
+          const fingerprints = partial ? { ...get().assetFingerprints, ...res.asset_fingerprints } : res.asset_fingerprints;
+          commitCurrentProject(curName, merged, undefined, fingerprints, curScope, false);
+          result = await reconcileActiveEpisodeAfterWorkspace(
+            curName,
+            merged,
+            wasInitialLoad,
+            curScope,
+            reportError,
+          );
+          if (result === "cancelled") result = "script-cancelled";
+          if (curKeys.length > 0 && !signal.aborted) {
             useAppStore.getState().invalidateEntities(curKeys);
           }
-          result = "success";
+          if (signal.aborted) result = "cancelled";
         }
-        // 未写入但也未出错（superseded / aborted / 非当前项目）：结算为 "cancelled"，
-        // 调用方据此静默，不与真正的请求失败混淆。
       } catch (err) {
-        // 取消域轮换导致的 abort 是项目切换的正常结果，不是刷新失败：结算为
-        // "cancelled"，不触发 onError，否则每次切项目都会弹一条同步失败提示。
-        // 失败留旧：两种结果都不覆盖 currentProjectData。
         if (signal.aborted) {
           result = "cancelled";
         } else {
           result = "failed";
-          curOnErrors.forEach((cb) => {
-            try {
-              cb(err);
-            } catch (callbackErr) {
-              console.error("refreshProject onError 回调失败", callbackErr);
-            }
-          });
+          const state = get();
+          if (state.currentProjectName === curName && !state.currentProjectData && state.activeEpisodeScript.status === "loading") {
+            state.clearActiveEpisodeScript();
+          }
+          reportError(err);
         }
       }
       curResolvers.forEach((resolve) => resolve(result));
@@ -187,10 +721,13 @@ export const useProjectsStore = create<ProjectsState>((set, get) => {
         refreshQueued = false;
         curName = queuedName ?? curName;
         curKeys = queuedKeys;
+        curScope = queuedHasScope ? queuedScope : undefined;
         curOnErrors = queuedOnErrors;
         curResolvers = queuedResolvers;
         queuedName = null;
         queuedKeys = [];
+        queuedScope = undefined;
+        queuedHasScope = false;
         queuedOnErrors = [];
         queuedResolvers = [];
         again = true;
@@ -204,9 +741,14 @@ export const useProjectsStore = create<ProjectsState>((set, get) => {
     projectsLoading: false,
     currentProjectName: null,
     currentProjectData: null,
+    previewAssets: null,
     currentScripts: {},
+    activeEpisodeScript: IDLE_ACTIVE_SCRIPT,
     projectDetailLoading: false,
     projectSnapshotRevisions: {},
+    projectWideRevisions: {},
+    episodeRevisions: {},
+    assetRevisions: {},
     showCreateModal: false,
     creatingProject: false,
     assetFingerprints: {},
@@ -214,24 +756,8 @@ export const useProjectsStore = create<ProjectsState>((set, get) => {
 
     setProjects: (projects) => set({ projects }),
     setProjectsLoading: (loading) => set({ projectsLoading: loading }),
-    setCurrentProject: (name, data, scripts, fingerprints) => {
-      // 当前项目易主即轮换取消域。这是全部切换路径（路由 effect 及其 cleanup、演示工作台
-      // 接管）的必经之处，因此不必让各调用方各自传播取消——它们保持原样即受此保护。
-      if (name !== get().currentProjectName) rotateProjectScope();
-      set((s) => ({
-        currentProjectName: name,
-        currentProjectData: data,
-        currentScripts: scripts ?? {},
-        projectSnapshotRevisions:
-          name === null || data === null
-            ? s.projectSnapshotRevisions
-            : {
-                ...s.projectSnapshotRevisions,
-                [name]: (s.projectSnapshotRevisions[name] ?? 0) + 1,
-              },
-        assetFingerprints: fingerprints ?? s.assetFingerprints,
-        hasLoadedAnyProject: s.hasLoadedAnyProject || name !== null,
-      }));
+    setCurrentProject: (name, data, scripts, fingerprints, scope) => {
+      commitCurrentProject(name, data, scripts, fingerprints, scope, true);
     },
     setProjectDetailLoading: (loading) => set({ projectDetailLoading: loading }),
     setShowCreateModal: (show) => set({ showCreateModal: show }),
@@ -240,30 +766,109 @@ export const useProjectsStore = create<ProjectsState>((set, get) => {
       set((s) => ({ assetFingerprints: { ...s.assetFingerprints, ...fps } })),
     getAssetFingerprint: (path) => get().assetFingerprints[path] ?? null,
 
+    loadEpisodeScript: loadEpisodeScriptInternal,
+    receiveScriptBaseline: (projectName, proof) => {
+      const state = get();
+      if (state.currentProjectName !== projectName) return;
+      baseline = proof;
+      notifyBaseline?.();
+      const active = state.activeEpisodeScript;
+      if (!proof || proof.episode !== active.episode) return;
+      const file = legacyScriptReadName(active.scriptFile ?? "") ?? active.scriptFile;
+      const missedCreation = active.status === "missing" && proof.file_version !== null;
+      const staleFallback = degradedRead?.generation === active.generation
+        && (active.status === "error" || degradedRead.version !== proof.file_version || file !== proof.filename);
+      degradedRead = undefined;
+      if (missedCreation || staleFallback) {
+        rotateScriptScope();
+        set({
+          currentScripts: {},
+          activeEpisodeScript: {
+            ...active, scriptFile: null, revision: null, status: "loading", generation: scriptGeneration,
+          },
+        });
+        refreshEpisodeBaseline(projectName, proof.episode);
+      }
+    },
+    clearActiveEpisodeScript: () => {
+      const active = get().activeEpisodeScript;
+      if (active.projectName && isDemoProject(active.projectName)) return;
+      if (isDemoProject(get().currentProjectName)) return;
+      rotateScriptScope();
+      set((s) => ({
+        currentScripts: {},
+        activeEpisodeScript: {
+          ...IDLE_ACTIVE_SCRIPT,
+          projectName: s.currentProjectName,
+          generation: scriptGeneration,
+        },
+      }));
+    },
+
+    hydrateEpisodeWorkspace: async (projectName, episode, options) => {
+      if (!projectName || isDemoProject(projectName)) return "cancelled";
+      const previewSignal = rotatePreviewScope();
+      const signal = AbortSignal.any([projectScope.signal, previewSignal]);
+      try {
+        const response = await API.getWorkspace(projectName, { episodes: [episode], signal });
+        if (signal.aborted) return "cancelled";
+        const state = get();
+        if (state.currentProjectName !== projectName || state.currentProjectData?.status) return "cancelled";
+        if (!state.projectDetailLoading && state.currentProjectData === null) return "cancelled";
+        const target = response.summary.episodes.find((row) => row.episode === episode);
+        if (state.projectDetailLoading && (!hasEpisodeDraft(target) || response.summary.needs_repair)) return "cancelled";
+        const merged = mergeWorkspaceProject(response, state.currentProjectData);
+        const fingerprints = { ...state.assetFingerprints, ...response.asset_fingerprints };
+        commitCurrentProject(projectName, merged, undefined, fingerprints, { episodes: [episode] }, false);
+        return "success";
+      } catch (error) {
+        if (signal.aborted) return "cancelled";
+        if (!get().projectDetailLoading) options?.onError?.(error);
+        return "failed";
+      }
+    },
+
+    hydrateOverviewWorkspace: async (projectName, options) => {
+      if (!projectName || isDemoProject(projectName)) return "cancelled";
+      const previewSignal = rotatePreviewScope();
+      const signal = AbortSignal.any([projectScope.signal, previewSignal]);
+      try {
+        const response = await API.getWorkspace(projectName, { includeEpisodes: false, signal });
+        if (signal.aborted) return "cancelled";
+        const state = get();
+        if (state.currentProjectName !== projectName || state.currentProjectData?.status) return "cancelled";
+        if (!state.projectDetailLoading && state.currentProjectData === null) return "cancelled";
+        if (state.projectDetailLoading && response.summary.needs_repair) return "cancelled";
+        const merged = mergeWorkspaceProject(response, state.currentProjectData);
+        const fingerprints = { ...state.assetFingerprints, ...response.asset_fingerprints };
+        commitCurrentProject(
+          projectName,
+          merged,
+          undefined,
+          fingerprints,
+          { projectWide: false },
+          false,
+          response.summary.assets,
+        );
+        return "success";
+      } catch (error) {
+        if (signal.aborted) return "cancelled";
+        if (!get().projectDetailLoading) options?.onError?.(error);
+        return "failed";
+      }
+    },
+
+    cancelWorkspacePreviewHydration: () => {
+      rotatePreviewScope();
+    },
+
     refreshProject: (name, options) => {
       if (!name) return Promise.resolve("cancelled");
-      // 引导演示项目的数据来自前端常量，没有可刷新的服务端状态
       if (isDemoProject(name)) return Promise.resolve("success");
       const invalidateKeys = options?.invalidateKeys ?? [];
-      return new Promise<RefreshProjectResult>((resolve) => {
+      return new Promise<WorkspaceRefreshResult>((resolve) => {
         if (refreshRunning) {
-          // 已有刷新在途：合并为「结束后再跑一轮」，取最新 name，累积 invalidateKeys /
-          // onError / resolve——排队轮次结束时需各自通知全部合并进来的调用方，
-          // 而非共享首轮或末轮的单一结果。
-          //
-          // 排队期间到达的请求若指向和当前排队目标不同的项目，说明上一批排队请求
-          // 即将被本次覆盖——设计上只保留「结束后再跑一轮」这一个名额，取最新
-          // name，不会再为被覆盖的项目单独多跑一轮。因此上一批排队的调用方注定不会
-          // 被接下来实际执行的那一轮命中；不提前结算就会被并入并共享本次这个新项目
-          // 的结果，即便它们请求的从来不是这个项目（例如 B 排队后 C 覆盖，B 的调用方
-          // 会在 C 成功后错误地收到 true，但 store 从未同步过 B 的数据）。按「未同步」
-          // 立即结算为 "cancelled"，不视为请求出错，因此不触发 onError。
           if (refreshQueued && queuedName !== null && queuedName !== name) {
-            // 名额上已经是当前项目的刷新（通常就是路由切换后的首屏加载），而本次带来的
-            // 是别的项目名——调用方持有的是切走前的旧项目名。这一轮就算跑起来也过不了
-            // 当前项目核对，写不进任何东西：立即结算为 "cancelled"，不占用名额。否则
-            // 当前项目自己的刷新会被挤掉，而设计上只保留一个名额、不会为它补跑，当前
-            // 项目的数据一轮都不会被拉取（首屏则永远停在加载态）。
             const { currentProjectName } = get();
             if (currentProjectName !== null && queuedName === currentProjectName && name !== currentProjectName) {
               resolve("cancelled");
@@ -272,12 +877,16 @@ export const useProjectsStore = create<ProjectsState>((set, get) => {
             const supersededResolvers = queuedResolvers;
             queuedResolvers = [];
             queuedKeys = [];
+            queuedScope = undefined;
+            queuedHasScope = false;
             queuedOnErrors = [];
             supersededResolvers.forEach((r) => r("cancelled"));
           }
           refreshQueued = true;
           queuedName = name;
           queuedKeys = [...queuedKeys, ...invalidateKeys];
+          queuedScope = queuedHasScope ? mergeScopes(queuedScope, options?.scope) : options?.scope;
+          queuedHasScope = true;
           if (options?.onError) {
             queuedOnErrors = [...queuedOnErrors, options.onError];
           }
@@ -285,7 +894,17 @@ export const useProjectsStore = create<ProjectsState>((set, get) => {
           return;
         }
         refreshRunning = true;
-        void runRefresh(name, invalidateKeys, options?.onError, [resolve]);
+        void runRefresh(
+          name,
+          invalidateKeys,
+          options?.scope,
+          options?.onError,
+          [resolve],
+        );
+      }).then((result) => {
+        if (result !== "script-cancelled") return result;
+        options?.onScriptCancelledAfterCommit?.();
+        return "cancelled";
       });
     },
   };

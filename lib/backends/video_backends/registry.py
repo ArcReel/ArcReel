@@ -12,7 +12,9 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationResult,
 )
 from lib.backends.video_backends.name_family import catalog_entry_of
+from lib.backends.video_capabilities import VideoEndpointCapabilities, video_endpoint
 from lib.billing.metering import Usage
+from lib.capabilities.kernel import Endpoint
 
 if TYPE_CHECKING:
     from arcreel_catalog_core import CatalogEntry
@@ -55,6 +57,13 @@ def video_capabilities_for_model(name: str, model_id: str, entry: CatalogEntry |
     if not isinstance(caps, VideoCapabilities):
         raise ValueError(f"video backend {name!r} video_capabilities_for_model returned {type(caps).__name__}")
     return caps
+
+
+def describe_video_endpoint(name: str, model_id: str, entry: CatalogEntry | None) -> Endpoint:
+    factory = _BACKEND_FACTORIES.get(name)
+    if isinstance(factory, type) and issubclass(factory, VideoEndpointCapabilities):
+        return factory.describe_video_endpoint(model_id, entry)
+    return video_endpoint(video_capabilities_for_model(name, model_id, entry))
 
 
 def effective_generate_audio_for_model(name: str, model_id: str, entry: CatalogEntry | None = None) -> bool:
@@ -115,3 +124,35 @@ def metered_usage_for_model(
     if not isinstance(usage, Usage):
         raise ValueError(f"video backend {name!r} metered_usage returned {type(usage).__name__}")
     return usage
+
+
+def url_image_slots_of(backend_class: object) -> frozenset[str]:
+    """视频调用通道类显式声明的外部图片 URL 支持槽位集合；未声明时抛 ``ValueError``。"""
+    declared = getattr(backend_class, "URL_IMAGE_SLOTS", None)
+    if not isinstance(declared, frozenset):
+        raise ValueError(f"video backend {backend_class!r} does not declare URL_IMAGE_SLOTS")
+    return declared
+
+
+def required_url_image_slots_of(backend_class: object) -> frozenset[str]:
+    """视频调用通道类声明强制走外部图片 URL 的槽位集合；未声明时为空集。"""
+    declared = getattr(backend_class, "REQUIRED_URL_IMAGE_SLOTS", frozenset())
+    if not isinstance(declared, frozenset):
+        raise ValueError(f"video backend {backend_class!r} declares invalid REQUIRED_URL_IMAGE_SLOTS")
+    return declared
+
+
+def channel_url_image_slots(name: str) -> frozenset[str]:
+    """读某个内置视频调用通道声明支持外部图片 URL 的槽位集合，不构造实例。"""
+    factory = _BACKEND_FACTORIES.get(name)
+    if factory is None:
+        raise ValueError(f"Unknown video backend: {name}")
+    return url_image_slots_of(factory)
+
+
+def channel_required_url_image_slots(name: str) -> frozenset[str]:
+    """读某个内置视频调用通道声明强制走外部图片 URL 的槽位集合，不构造实例。"""
+    factory = _BACKEND_FACTORIES.get(name)
+    if factory is None:
+        raise ValueError(f"Unknown video backend: {name}")
+    return required_url_image_slots_of(factory)

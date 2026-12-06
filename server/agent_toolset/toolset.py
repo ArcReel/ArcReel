@@ -9,18 +9,21 @@ from server.agent_toolset.edit_timelines import EDIT_TIMELINE_TOOLS
 from server.agent_toolset.episode_planning import EPISODE_PLANNING_TOOLS
 from server.agent_toolset.final_cuts import FINAL_CUT_TOOLS
 from server.agent_toolset.generation_batches import GENERATION_BATCH_TOOLS
+from server.agent_toolset.global_asset_library import GLOBAL_ASSET_LIBRARY_TOOLS
 from server.agent_toolset.grid_storyboards import GRID_STORYBOARD_TOOLS
 from server.agent_toolset.image_review import IMAGE_REVIEW_TOOLS
 from server.agent_toolset.jianying_drafts import JIANYING_DRAFT_TOOLS
 from server.agent_toolset.media_generation import MEDIA_GENERATION_TOOLS
 from server.agent_toolset.orientation import ORIENTATION_TOOLS
+from server.agent_toolset.project_assets import PROJECT_ASSET_TOOLS
 from server.agent_toolset.project_entry import PROJECT_ENTRY_TOOLS
 from server.agent_toolset.project_trash import PROJECT_TRASH_TOOLS
 from server.agent_toolset.repair_channel import REPAIR_CHANNEL_TOOLS
+from server.agent_toolset.resource_versions import RESOURCE_VERSION_TOOLS
 from server.agent_toolset.script_authoring import SCRIPT_AUTHORING_TOOLS
 from server.agent_toolset.script_editing import SCRIPT_EDITING_TOOLS
 from server.agent_toolset.video_review import VIDEO_REVIEW_TOOLS
-from server.agent_toolset.video_versions import VIDEO_VERSION_TOOLS
+from server.agent_toolset.voice_samples import VOICE_SAMPLE_TOOLS
 from server.agent_toolset.workflow_completion import WORKFLOW_COMPLETION_TOOLS
 
 AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
@@ -29,10 +32,13 @@ AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *GENERATION_BATCH_TOOLS,
     *CONTENT_READ_TOOLS,
     *MEDIA_GENERATION_TOOLS,
+    *VOICE_SAMPLE_TOOLS,
     *GRID_STORYBOARD_TOOLS,
     *IMAGE_REVIEW_TOOLS,
+    *PROJECT_ASSET_TOOLS,
+    *GLOBAL_ASSET_LIBRARY_TOOLS,
     *ASSET_LIBRARY_TOOLS,
-    *VIDEO_VERSION_TOOLS,
+    *RESOURCE_VERSION_TOOLS,
     *VIDEO_REVIEW_TOOLS,
     *EDIT_TIMELINE_TOOLS,
     *FINAL_CUT_TOOLS,
@@ -45,12 +51,8 @@ AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *PROJECT_TRASH_TOOLS,
 )
 
-# 工具 id 是短名（SDK 注册时另加 ``mcp__arcreel__`` 前缀）。前端显示名在 ``frontend/src/i18n/{zh,en,vi}/dashboard.ts``
-# 的 ``tool_name_<id>`` 键下，工序行的摘要格式登记在 ``frontend/src/components/copilot/chat/arcreel-tool-summaries.ts``；
-# ``tests/unit/test_frontend_mcp_tool_i18n.py`` 校验每个 id 在全部语言都有翻译，并且都登记了摘要格式。
 ARCREEL_MCP_TOOL_IDS: tuple[str, ...] = tuple(declaration.name for declaration in AGENT_TOOLSET)
 
-# 项目迁移裁决为失败时在共享声明入口拒绝的工具，按各声明的迁移阻断策略派生。
 MIGRATION_BLOCKED_TOOL_IDS: frozenset[str] = frozenset(
     declaration.name
     for declaration in AGENT_TOOLSET

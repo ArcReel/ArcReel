@@ -8,7 +8,7 @@ import { OutputTruncationHint } from "@/components/shared/OutputTruncationHint";
 import { TaskFailureDetails } from "@/components/shared/TaskFailureDetails";
 import { Button } from "@/components/ui/button";
 import { isAdScriptTask } from "@/hooks/useAdScriptEntry";
-import { useTasksStore } from "@/stores/tasks-store";
+import { selectRecentTasks, useTasksStore } from "@/stores/tasks-store";
 import { outputTruncationOf } from "@/utils/output-truncation";
 
 import { latestEpisodeTextTaskFailure, type EpisodeTextTaskKind } from "./text-task-failure";
@@ -16,19 +16,8 @@ import { latestEpisodeTextTaskFailure, type EpisodeTextTaskKind } from "./text-t
 const FAILURE_KEYS: Record<EpisodeTextTaskKind, string> = {
   text_script_plan: "script_plan_failed",
   text_episode_script: "prompt_authoring_failed",
-  text_draft_repair: "draft_repair_failed",
 };
 
-/**
- * 本集最近一次文本任务（AI 规划脚本、编写提示词、AI 修复、广告/短片 AI 生成脚本）失败时的原因与出路，
- * 挂在集页顶部，内容确认页、时间线与集原文页都看得到。关掉后，直到下一次失败才再出现。
- *
- * 广告/短片的整份生成与提示词编写共用脚本文本任务：本集还没有正式脚本时，这类任务只可能是整份生成；
- * 有正式脚本时按任务自身的标记（整份重做、违约失败）区分。
- *
- * 摘要只显示后端按界面语言渲染的原因；问题码、参数与服务端原文收进可展开的「详情」。后端没能把原因
- * 本地化时（外部或未知错误）不带原文字段，原文本身就是摘要，也就没有详情。
- */
 export function TextTaskFailureNote({
   projectName,
   episode,
@@ -40,12 +29,15 @@ export function TextTaskFailureNote({
   isAd?: boolean;
   hasScript?: boolean;
 }) {
-  const { t } = useTranslation(["dashboard", "common"]);
-  const failure = useTasksStore(useShallow((s) => latestEpisodeTextTaskFailure(s.tasks, projectName, episode)));
+  const { t } = useTranslation(["dashboard", "common", "errors"]);
+  const failure = useTasksStore(useShallow((s) => latestEpisodeTextTaskFailure(selectRecentTasks(s), projectName, episode)));
   const [dismissedTaskId, setDismissedTaskId] = useState<string | null>(null);
   if (failure === null || failure.task.task_id === dismissedTaskId) return null;
   const truncation = outputTruncationOf(failure.task);
-  const reason = failure.task.error_message ?? t("script_plan_failed_unknown");
+  const reason =
+    failure.task.error_code === "text_wait_timeout"
+      ? t("errors:text_wait_timeout")
+      : (failure.task.error_message ?? t("script_plan_failed_unknown"));
   const adScript =
     failure.kind === "text_episode_script" && isAd && (!hasScript || isAdScriptTask(failure.task));
   return (

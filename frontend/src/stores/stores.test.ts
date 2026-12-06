@@ -5,38 +5,13 @@ import {
   useProjectsStore,
   useTasksStore,
 } from "@/stores";
-import type { DraftState, TaskItem, TimelineEntry } from "@/types";
+import type { DraftState, TimelineEntry } from "@/types";
 
 function resetAllStores(): void {
   useAppStore.setState(useAppStore.getInitialState(), true);
   useAssistantStore.setState(useAssistantStore.getInitialState(), true);
   useProjectsStore.setState(useProjectsStore.getInitialState(), true);
   useTasksStore.setState(useTasksStore.getInitialState(), true);
-}
-
-function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
-  return {
-    task_id: "task-1",
-    project_name: "demo",
-    task_type: "storyboard",
-    media_type: "image",
-    resource_id: "segment-1",
-    resource_type: null,
-    script_file: null,
-    payload: {},
-    status: "queued",
-    result: null,
-    error_message: null,
-    cancelled_by: null,
-    provider_id: null,
-    provider_job_id: null,
-    source: "webui",
-    queued_at: "2026-02-01T00:00:00Z",
-    started_at: null,
-    finished_at: null,
-    updated_at: "2026-02-01T00:00:00Z",
-    ...overrides,
-  };
 }
 
 describe("stores", () => {
@@ -65,14 +40,12 @@ describe("stores", () => {
     app.setAssistantToolActivitySuppressed(true);
     expect(useAppStore.getState().assistantToolActivitySuppressed).toBe(true);
 
-    // pushToast 只写 toast，不副作用写入 workspaceNotifications
     app.pushToast("hello");
     expect(useAppStore.getState().toast?.text).toBe("hello");
     expect(useAppStore.getState().toast?.tone).toBe("info");
     expect(useAppStore.getState().workspaceNotifications).toHaveLength(0);
     useAppStore.setState({ toast: null });
 
-    // pushNotification 同时写两者，tone 与 target 正确传递
     app.pushNotification("task failed", "error", {
       target: { type: "segment", id: "S1", route: "/episodes/1" },
     });
@@ -117,30 +90,6 @@ describe("stores", () => {
     app.invalidateAllEntities();
     expect(app.getEntityRevision("segment:S1")).toBe(2);
     expect(app.getEntityRevision("clue:missing")).toBe(1);
-  });
-
-  it("replaces tasks via setTasks and updates task stats", () => {
-    const tasks = useTasksStore.getState();
-    const first = makeTask();
-    const second = makeTask({
-      task_id: "task-2",
-      status: "running",
-      updated_at: "2026-02-01T00:01:00Z",
-    });
-
-    tasks.setTasks([first]);
-    expect(useTasksStore.getState().tasks).toHaveLength(1);
-    expect(useTasksStore.getState().tasks[0].status).toBe("queued");
-
-    tasks.setTasks([second, first]);
-    expect(useTasksStore.getState().tasks).toHaveLength(2);
-    expect(useTasksStore.getState().tasks[0].task_id).toBe("task-2");
-
-    tasks.setStats({ queued: 1, running: 1, succeeded: 0, failed: 0, cancelled: 0, total: 2 });
-    expect(useTasksStore.getState().stats.total).toBe(2);
-
-    tasks.setConnected(true);
-    expect(useTasksStore.getState().connected).toBe(true);
   });
 
   it("updates projects store fields", () => {
@@ -226,7 +175,6 @@ describe("stores", () => {
     ]);
     assistant.setEditingTurnUuid("old-anchor");
 
-    // 切换会话（含改写后切到新分支）走的就是这条重建路径
     assistant.resetTimeline();
 
     const state = useAssistantStore.getState();
@@ -239,7 +187,6 @@ describe("stores", () => {
   it("setEntries merges by seq instead of overwriting newer local entries", () => {
     const assistant = useAssistantStore.getState();
     assistant.resetTimeline();
-    // 发送响应先落 seq 2；迟到的冷读整帧只有 seq 0-1
     assistant.appendEntry({ seq: 2, type: "user", uuid: "sent", content: [{ type: "text", text: "新" }] });
     assistant.setEntries([
       { seq: 0, type: "user", uuid: "a", content: [{ type: "text", text: "旧1" }] },
@@ -272,8 +219,6 @@ describe("stores", () => {
   });
 
   it("does not throw when a draft payload from the network omits content (SSE boundary is cast, not validated)", () => {
-    // useAssistantSession 对 SSE draft 事件做的是 `as DraftState` 类型断言，
-    // 无运行时校验；后端载荷若缺 content 字段，这里应兜底为空数组而非崩溃。
     const assistant = useAssistantStore.getState();
     assistant.resetTimeline();
     const malformed = { message_id: "msg_1", rev: 1 } as unknown as DraftState;
@@ -284,7 +229,6 @@ describe("stores", () => {
 
   it("does not treat a fresh draft as replaced by a stale committed message_id after a full setState reset", () => {
     const assistant = useAssistantStore.getState();
-    // 先提交一条权威 assistant 条目（message_id 进入替换索引）
     assistant.resetTimeline();
     assistant.appendEntry({
       seq: 0,
@@ -293,10 +237,7 @@ describe("stores", () => {
       uuid: "a-1",
       content: [{ type: "text", text: "上一会话" }],
     });
-    // 整帧 setState 重置（绕过 store action，等价于测试 harness 的 reset）
     useAssistantStore.setState(useAssistantStore.getInitialState(), true);
-    // 新会话复用同一 message_id 的 draft：替换索引应按新（空）entries 自愈，
-    // draftTurn 不被上一会话的陈旧 message_id 误判为已替换
     useAssistantStore.getState().setDraftSnapshot(
       { message_id: "msg_1", content: [{ type: "text", text: "新会话草稿" }], rev: 1 },
       1,
@@ -305,11 +246,6 @@ describe("stores", () => {
   });
 
   it("self-heals the incremental projector after a full setState reset even when the next cohort reuses stale head/tail entry object references", () => {
-    // 增量投影器自身的前缀延续判定只比对 entries 首尾元素引用（O(1) 设计，
-    // 不逐一比对中间元素）。若 store 层没有额外按整个 entries 容器引用自愈，
-    // 绕过 resetTimeline 的整帧重置后，只要"新"cohort 复用了上一会话的
-    // 首尾条目对象引用（例如测试间共享的 fixture 常量），投影器会误判为
-    // "前缀延续"，永远不会折叠中段条目的新内容，turns 停留在上一会话的陈旧值。
     const entryX: TimelineEntry = { seq: 0, type: "user", uuid: "x", content: [{ type: "text", text: "开头" }] };
     const entryA: TimelineEntry = { seq: 2, type: "user", uuid: "a", content: [{ type: "text", text: "结尾" }] };
     const entryMid1: TimelineEntry = { seq: 1, type: "user", uuid: "m1", content: [{ type: "text", text: "会话一中段" }] };
@@ -320,10 +256,8 @@ describe("stores", () => {
     assistant.setEntries([entryX, entryMid1, entryA]);
     expect(useAssistantStore.getState().turns).toHaveLength(3);
 
-    // 整帧 setState 重置（绕过 resetTimeline action）
     useAssistantStore.setState(useAssistantStore.getInitialState(), true);
 
-    // "新会话"首尾复用同一对条目对象引用，仅中段条目是新对象
     useAssistantStore.getState().setEntries([entryX, entryMid2, entryA]);
     const turns = useAssistantStore.getState().turns;
     expect(turns).toHaveLength(3);
@@ -331,10 +265,6 @@ describe("stores", () => {
   });
 
   it("keeps the incremental projector instance alive across appendEntry calls instead of rebuilding it every time", () => {
-    // store 层的 projectorSource 自愈检查若拿"即将写入的新数组"和"上一次
-    // 记录值"比对，二者引用恒不相等（每次 append 都会重新构造数组），会
-    // 导致每次追加都重建 projector、对全部历史条目重新深拷贝——退化为
-    // O(n²) 全量重放。
     const assistant = useAssistantStore.getState();
     assistant.resetTimeline();
     const original = globalThis.structuredClone;
@@ -359,7 +289,6 @@ describe("stores", () => {
         uuid: "a-5",
         content: [{ type: "text", text: "消息5" }],
       });
-      // 只深拷贝新追加的这一条；若 projector 被重建，前 5 条也会被重新克隆。
       expect(cloneCalls).toBe(1);
     } finally {
       globalThis.structuredClone = original;

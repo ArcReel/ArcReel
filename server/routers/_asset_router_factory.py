@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
@@ -23,8 +24,10 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from lib.infra.api_errors import NotFoundError, UnprocessableError
-from lib.infra.async_thread import run_sync_transaction
+from lib.generation.asset_admission import AssetTarget, asset_admission_locks, check_asset_write
+from lib.infra.api_errors import ApiError, NotFoundError, UnprocessableError
+from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
+from lib.material.project_media import collect_displaced_media
 from lib.project import asset_trash
 from lib.project.asset_merge import (
     MERGEABLE_ASSET_TYPES,
@@ -55,6 +58,7 @@ from server.i18n import Translator
 from server.routers._asset_derivative_status import register_derivative_status_routes
 from server.routers._asset_derivatives import register_derivative_routes
 from server.routers._asset_prompt_preview import register_asset_prompt_preview_routes
+from server.services.project.asset_identity import delete_project_asset, merge_project_asset, rename_project_asset
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +140,6 @@ class _MergeRequest(BaseModel):
     dry_run: bool = False
 
 
-#: 合并被拒绝的原因 → i18n key。类型不可合并的类型不注册合并路由，走不到这里。
 _MERGE_REJECTION_KEYS: dict[str, str] = {
     "same_asset": "asset_merge_same_asset",
     "derivative_needs_character": "asset_merge_derivative_needs_character",
@@ -207,6 +210,8 @@ def build_asset_router(
     result_key = asset_type
     update_fields: tuple[str, ...] = ("description", spec.sheet_field, *spec.extra_string_fields)
     update_list_fields: tuple[str, ...] = spec.extra_list_fields
+    image_fields = (spec.sheet_field, *spec.original_image_fields)
+    voice_fields = ("reference_audio",) if asset_type == "character" else ()
 
     router = APIRouter()
     register_asset_prompt_preview_routes(router, spec=spec, pm_getter=pm_getter)
@@ -217,34 +222,18 @@ def build_asset_router(
         req: _CreateRequest,
         _t: Translator,
     ):
-        # 名称会被拼进文件路径与单段路由参数，路径不安全的名字在边界即拒绝，
-        # 否则后续生成与按名访问（PATCH/DELETE/{name}）全部失效。
         try:
             name = validate_asset_name(req.name)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=_t("asset_invalid_name", name=req.name)) from exc
         extras = req.model_extra or {}
-        # 字符串字段（voice_style / reference_image / reference_audio 等）与列表字段
-        # （reference_images / selling_points 等）在创建时即校验类型，非法类型 422 在
-        # 边界拦截，避免污染 project.json——PATCH 路径已做同等校验（见 update_fields
-        # 校验），create 路径此前遗漏，extra="allow" 下调用方可传任意 JSON 类型。
         for field in spec.extra_string_fields:
             value = extras.get(field)
             if value is None:
-                # None 视同未提供：不拒绝，但要从 extras 摘除，否则下面
-                # entry[field] = extras.get(field, "") 的默认值不生效
-                # （字段存在但值为 None 时 dict.get 不会回退到默认值），
-                # 写入 project.json 的会是 None 而非空字符串，破坏该字段
-                # 「必为字符串」的持久化契约。
                 extras.pop(field, None)
             elif not isinstance(value, str):
                 raise _not_a_string(field)
             elif field == "voice_notice_dismissed_at":
-                # 新建角色尚无 voice_updated_at，PATCH 侧「必须等于当前 voice_updated_at」的
-                # 校验在此处恒不成立（值不存在）；直接拒绝创建时携带该字段，防止绕过
-                # PATCH 的等值校验写入远未来时间戳，永久压制存量过渡横幅。真实用户可能
-                # 触发（如把已有角色的序列化结果整体复制进创建请求体），与 PATCH 侧的
-                # 同名校验一样须走翻译。
                 raise UnprocessableError("asset_voice_notice_dismissed_at_stale")
         _require_string_list_fields(extras, spec.extra_list_fields)
         _require_owned_files(spec, name, {}, extras)
@@ -255,14 +244,10 @@ def build_asset_router(
                 entry: dict[str, Any] = {"description": req.description, spec.sheet_field: ""}
                 for field in spec.extra_string_fields:
                     entry[field] = extras.get(field, "")
-                # 创建即携带 reference_audio 时同样须机械戳 voice_updated_at：与 PATCH 侧
-                # 同一字段的同一补戳理由一致，否则该角色的存量片段横幅永远感知不到这次
-                # 「设置了声音」。
                 if entry.get("reference_audio"):
                     entry["voice_updated_at"] = datetime.now(UTC).isoformat()
                 for field in spec.extra_list_fields:
                     entry[field] = list(extras.get(field) or [])
-                # 衍生只经衍生子资源登记：创建请求体里的同名字段一律不落盘，新条目一律空表。
                 if spec.supports_derivatives:
                     entry[DERIVATIVES_FIELD] = {}
                 with project_change_source("webui"):
@@ -270,7 +255,6 @@ def build_asset_router(
                 if not ok:
                     raise HTTPException(status_code=409, detail=_t(keys["exists"], name=name))
                 data = manager.load_project(project_name)
-                # 回收站里有同名的删除记录时告诉前端，提示创作者可以把之前的资产图找回来。
                 trash_record = asset_trash.deleted_asset_record(
                     manager.get_project_path(project_name), asset_type, name
                 )
@@ -294,35 +278,37 @@ def build_asset_router(
         req: dict[str, Any],
         _t: Translator,
     ):
-        # 写入前对所有可写字段做类型校验。req 是 dict[str, Any]，若客户端传入错误类型
-        # 会污染 project.json 并在下游 (例如 execute_character_task 拼接 reference_image
-        # 路径) 引发 TypeError。422 在边界拦截。字符串字段须为 str，列表字段须为字符串列表。
         for field in update_fields:
             value = req.get(field)
             if value is not None and not isinstance(value, str):
                 raise _not_a_string(field)
         _require_string_list_fields(req, update_list_fields)
 
+        bridge = EventLoopBridge.capture()
         try:
 
-            def _sync():
+            def _sync() -> dict[str, Any]:
                 manager = pm_getter()
 
                 def _mutate(entry: dict) -> None:
                     _require_owned_files(spec, entry_name, entry, req)
+                    image_changed = any(
+                        req.get(field) is not None and req[field] != entry.get(field) for field in image_fields
+                    )
+                    voice_changed = any(
+                        req.get(field) is not None and req[field] != entry.get(field) for field in voice_fields
+                    )
+                    if image_changed or voice_changed:
+                        dimension = (
+                            "whole_asset" if image_changed and voice_changed else "image" if image_changed else "voice"
+                        )
+                        bridge.run(check_asset_write(project_name, AssetTarget(asset_type, entry_name, dimension)))
                     for field in (*update_fields, *update_list_fields):
                         if req.get(field) is not None:
-                            # voice_notice_dismissed_at 语义是「已确认到的声音版本」，必须原样
-                            # 回填角色自己的 voice_updated_at；放行任意字符串会让客户端写入
-                            # 远未来时间戳，永久压制存量过渡横幅。
                             if field == "voice_notice_dismissed_at" and req[field] != entry.get("voice_updated_at"):
                                 raise _InvalidFieldValue(field)
-                            # reference_audio 经通用 PATCH 修改时必须同步刷新 voice_updated_at：
-                            # 该字段仍在此处的可写集合内，若不补戳，经这条路径改声音会让
-                            # 存量过渡横幅感知不到变化，或已关闭后不再重现。
                             if field == "reference_audio" and req[field] != entry.get("reference_audio"):
                                 entry["voice_updated_at"] = datetime.now(UTC).isoformat()
-                            # 别名按名称判等规范化：去空白、去重、去掉与资产同名的一项。
                             if field == ALIASES_FIELD:
                                 entry[field] = []
                                 record_asset_aliases(entry, req[field], asset_name=entry_name)
@@ -333,15 +319,16 @@ def build_asset_router(
                     result = manager.update_asset_entry(asset_type, project_name, entry_name, _mutate)
                 return {"success": True, result_key: result}
 
-            return await run_sync_transaction(_sync)
+            async with collect_displaced_media():
+                if any(req.get(field) is not None for field in (*image_fields, *voice_fields)):
+                    async with asset_admission_locks(project_name, AssetTarget(asset_type, entry_name, "whole_asset")):
+                        return await run_sync_transaction(_sync)
+                return await run_sync_transaction(_sync)
         except ProjectAssetNameConflictError as exc:
             raise HTTPException(status_code=409, detail=localize_project_asset_name_conflict(exc, _t)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=_t(keys["not_found"], name=entry_name)) from exc
         except _InvalidFieldValue as exc:
-            # 与相邻的类型校验 422（"field ... must be a string"）不同：这条路径不需要
-            # 客户端主动构造非法请求即可触发——横幅渲染后声音被再次更新、用户随后才点击
-            # 关闭即会触发，是真实用户可能看到的错误，须走翻译。
             if exc.field == "voice_notice_dismissed_at":
                 raise UnprocessableError("asset_voice_notice_dismissed_at_stale") from exc
             raise UnprocessableError("asset_field_invalid_value").with_diagnostic(
@@ -349,9 +336,7 @@ def build_asset_router(
             ) from exc
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
-        except HTTPException:
-            raise
-        except UnprocessableError:
+        except (HTTPException, ApiError):
             raise
         except Exception as exc:
             logger.exception("请求处理失败")
@@ -370,24 +355,19 @@ def build_asset_router(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=_t("asset_invalid_name", name=req.new_name)) from exc
         try:
-
-            def _sync():
-                manager = pm_getter()
-                with project_change_source("webui"):
-                    report = manager.rename_asset(
-                        project_name, spec.bucket_key, entry_name, req.new_name, dry_run=req.dry_run
-                    )
-                return {
-                    "success": True,
-                    "dry_run": report.dry_run,
-                    "old_name": report.old_name,
-                    "new_name": report.new_name,
-                    "episodes": report.episodes,
-                    "references": report.references,
-                    "files": report.files,
-                }
-
-            return await run_sync_transaction(_sync)
+            with project_change_source("webui"):
+                report = await rename_project_asset(
+                    pm_getter(), project_name, spec.bucket_key, entry_name, req.new_name, dry_run=req.dry_run
+                )
+            return {
+                "success": True,
+                "dry_run": report.dry_run,
+                "old_name": report.old_name,
+                "new_name": report.new_name,
+                "episodes": report.episodes,
+                "references": report.references,
+                "files": report.files,
+            }
         except AssetRenameNotFoundError as exc:
             raise HTTPException(status_code=404, detail=_t(keys["not_found"], name=entry_name)) from exc
         except ProjectAssetNameConflictError as exc:
@@ -405,10 +385,9 @@ def build_asset_router(
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
         except ValueError as exc:
-            # 结构「不更坏」校验拒绝等罕见情形：整体未落盘，提示用户重试或检查项目数据。
             logger.exception("资产重命名被校验拒绝")
             raise HTTPException(status_code=422, detail=_t("asset_rename_rejected", name=entry_name)) from exc
-        except HTTPException:
+        except (HTTPException, ApiError):
             raise
         except Exception as exc:
             logger.exception("请求处理失败")
@@ -425,21 +404,17 @@ def build_asset_router(
         ):
             """把该资产并入同类型的 ``target``（dry_run 形态即影响预览，与执行共用同一次扫描）。"""
             try:
-
-                def _sync():
-                    manager = pm_getter()
-                    with project_change_source("webui"):
-                        report = manager.merge_asset(
-                            project_name,
-                            spec.bucket_key,
-                            entry_name,
-                            req.target,
-                            as_derivative=req.as_derivative,
-                            dry_run=req.dry_run,
-                        )
-                    return {"success": True, **merge_report_payload(report)}
-
-                return await run_sync_transaction(_sync)
+                with project_change_source("webui"):
+                    report = await merge_project_asset(
+                        pm_getter(),
+                        project_name,
+                        spec.bucket_key,
+                        entry_name,
+                        req.target,
+                        as_derivative=req.as_derivative,
+                        dry_run=req.dry_run,
+                    )
+                return {"success": True, **merge_report_payload(report)}
             except AssetMergeNotFoundError as exc:
                 raise HTTPException(status_code=404, detail=_t(keys["not_found"], name=exc.name)) from exc
             except AssetMergeRejectedError as exc:
@@ -463,10 +438,9 @@ def build_asset_router(
             except FileNotFoundError as exc:
                 raise NotFoundError("project_not_found", name=project_name) from exc
             except ValueError as exc:
-                # 结构「不更坏」校验拒绝等罕见情形：整体未落盘，提示用户重试或检查项目数据。
                 logger.exception("资产合并被校验拒绝")
                 raise HTTPException(status_code=422, detail=_t("asset_merge_rejected", name=entry_name)) from exc
-            except HTTPException:
+            except (HTTPException, ApiError):
                 raise
             except Exception as exc:
                 logger.exception("请求处理失败")
@@ -479,33 +453,29 @@ def build_asset_router(
         删除不改写脚本里的引用，也不因有引用而拒绝：预览只用于删除前告知影响。
         """
         try:
+            manager = pm_getter()
+            if dry_run:
+                preview = await asyncio.to_thread(
+                    manager.preview_asset_deletion, project_name, spec.bucket_key, entry_name
+                )
+                return {
+                    "success": True,
+                    "dry_run": True,
+                    "name": preview.name,
+                    "references": preview.references,
+                    "episodes": [{"episode": item.episode, "references": item.references} for item in preview.episodes],
+                }
 
-            def _sync():
-                manager = pm_getter()
-                if dry_run:
-                    preview = manager.preview_asset_deletion(project_name, spec.bucket_key, entry_name)
-                    return {
-                        "success": True,
-                        "dry_run": True,
-                        "name": preview.name,
-                        "references": preview.references,
-                        "episodes": [
-                            {"episode": item.episode, "references": item.references} for item in preview.episodes
-                        ],
-                    }
-
-                with project_change_source("webui"):
-                    manager.delete_asset(project_name, spec.bucket_key, entry_name)
-                return {"success": True, "message": _t(keys["deleted"], name=entry_name)}
-
-            return await run_sync_transaction(_sync)
+            with project_change_source("webui"):
+                await delete_project_asset(manager, project_name, spec.bucket_key, entry_name)
+            return {"success": True, "message": _t(keys["deleted"], name=entry_name)}
         except ProjectAssetNameConflictError as exc:
             raise HTTPException(status_code=409, detail=localize_project_asset_name_conflict(exc, _t)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=_t(keys["not_found"], name=entry_name)) from exc
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
-        except HTTPException:
+        except (HTTPException, ApiError):
             raise
         except Exception as exc:
             logger.exception("请求处理失败")

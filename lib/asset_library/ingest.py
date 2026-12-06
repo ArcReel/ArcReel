@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Literal, get_args
 
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.artifacts.version_manager import VersionManager
 from lib.asset_library.bindings import account_identity
@@ -36,18 +36,28 @@ from lib.asset_library.control_plane import (
     get_asset,
 )
 from lib.db.base import utc_now
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset_library import AssetLibraryAccount, ProviderAssetLink
-from lib.db.models.object_storage import FormalObjectRef, ObjectStorageConnection
-from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
+from lib.db.models.object_storage import FormalObjectRef
 from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_noninterruptible_async
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.infra.task_cancel import raise_if_cancel_absorbed
+from lib.material.external_image_supply import (
+    ExternalImageConnectionChangedError,
+    ExternalImageContentMismatchError,
+    ExternalImageSupplyUnavailableError,
+    FrozenImageSource,
+    LeaseOutcome,
+    get_external_image_supply_status,
+    issue_external_image_url,
+    mark_lease_outcome,
+    sweep_external_image_leases,
+)
 from lib.material.formal_objects import (
     INGEST_HOLDER_PREFIX,
     REF_ACTIVE,
-    add_reference,
-    connection_change_lock,
+    ObjectStorageRelocatingError,
     release_holder,
 )
 from lib.material.storage import (
@@ -57,32 +67,22 @@ from lib.material.storage import (
     VersionSnapshotCorruptedError,
 )
 from lib.material.work_files import ensure_content_version_file, local_work_files
-from lib.object_storage.client import IMAGE_CONTENT_TYPES, ObjectStorageClient, ObjectStorageError
-from lib.object_storage.connection import config_from_connection
+from lib.object_storage.client import ObjectStorageError
 from lib.object_storage.relay import (
     RELAY_URL_TTL,
-    mark_relay_signed,
-    record_relay_object,
-    relay_object_key,
     signed_content_retained_until,
-    sweep_relay_objects,
 )
 from lib.project.project_manager import get_project_manager
 
 logger = logging.getLogger(__name__)
 
-#: ArcReel 上传的素材所在的 AIGC 素材组名称，每个账号项目范围一个。
 ASSET_GROUP_NAME = "ArcReel"
 _ASSET_GROUP_DESCRIPTION = "ArcReel 上传的图片素材"
 
-#: 提交后第一次查询状态的等待时间，之后按指数退避到 :data:`CHECK_MAX_INTERVAL`。
 CHECK_INITIAL_DELAY = timedelta(seconds=5)
 CHECK_MAX_INTERVAL = timedelta(minutes=5)
-#: 自提交起自动查询的时长；之后停在当前状态，由用户手动刷新。
 POLL_WINDOW = timedelta(hours=72)
-#: 结果不确定的任务按名称查回素材的时长：下载地址过期后供应商已无法再取图。
 UNCERTAIN_LOOKUP_WINDOW = RELAY_URL_TTL + timedelta(hours=1)
-#: 循环在没有被唤醒时的轮询间隔。
 LOOP_INTERVAL_SECONDS = 10.0
 
 _MESSAGE_LIMIT = 500
@@ -165,7 +165,6 @@ def _account_matches(account: AssetLibraryAccount | None, link: _LinkSnapshot) -
 
 
 def _next_check(now: datetime, attempts: int) -> datetime:
-    # 指数先封顶再乘：查询次数累积多了，timedelta 乘法会溢出，min 来不及截断
     return now + min(CHECK_INITIAL_DELAY * (2 ** min(max(attempts, 0), 16)), CHECK_MAX_INTERVAL)
 
 
@@ -173,9 +172,7 @@ def _clip(text: str | None) -> str | None:
     return redact_diagnostic_text(text)[:_MESSAGE_LIMIT] if text else None
 
 
-async def _update(
-    session_factory: async_sessionmaker[AsyncSession], link_id: int, *conditions: Any, **values: Any
-) -> bool:
+async def _update(session_factory: AsyncSessionFactory, link_id: int, *conditions: Any, **values: Any) -> bool:
     """按条件更新一条关联的状态事实，返回是否命中。不触碰 ``selected``。"""
     assert "selected" not in values
     async with session_factory() as session:
@@ -188,8 +185,6 @@ async def _update(
         return bool(getattr(result, "rowcount", 0))
 
 
-#: ArcReel 判定的本地失败。界面按码给出本地化原因，不当作供应商原文；前端的码表与它
-#: 经 ``frontend/src/test/contracts/provider-asset-local-failures.json`` 双向核对。
 LocalFailureCode = Literal[
     "unlinked_before_submit",
     "account_missing",
@@ -204,7 +199,7 @@ LOCAL_FAILURE_CODES: frozenset[str] = frozenset(get_args(LocalFailureCode))
 
 
 async def _fail(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     link_id: int,
     now: datetime,
     code: LocalFailureCode,
@@ -214,13 +209,12 @@ async def _fail(
 
 
 async def _fail_before_submit(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     link_id: int,
     now: datetime,
     code: str,
     message: str | None = None,
 ) -> None:
-    # 只用于提交之前的失败：此时供应商侧没有创建素材。``code`` 可以是供应商返回的错误码。
     await _update(
         session_factory,
         link_id,
@@ -234,8 +228,6 @@ async def _fail_before_submit(
 
 
 def _frozen_content_version(project_path: Path, link: _LinkSnapshot) -> ContentVersion:
-    # 按内容版本身份取此刻的定位：入库在途时资源改名会移动快照，提交时记下的路径随之失效。
-    # 摘要始终用提交时冻结的值，读到的内容与关联认定的内容不符即拒绝。
     current = VersionManager(project_path).find_content_version(link.resource_type, link.content_version_id)
     return ContentVersion(
         material=current.material if current else MaterialRef(link.resource_type, link.resource_id),
@@ -247,85 +239,136 @@ def _frozen_content_version(project_path: Path, link: _LinkSnapshot) -> ContentV
     )
 
 
-def _formal_object_on(connection: ObjectStorageConnection, content_version: ContentVersion) -> str | None:
-    """内容版本已作为正式对象保存在这条连接的桶里时返回对象 key：直接为它签发地址，不另写中转副本。
-
-    对象 key 按内容摘要命名，签发的地址固定指向这个内容版本；它不是中转副本，中转清理不会删除它。签发前由
-    :func:`_hold_formal_object` 以入库任务的引用方键登记引用，保留期内来源被彻底清除也不会回收它。
-    """
-    stored = content_version.stored
-    if stored is None or stored.connection_id != connection.id or stored.bucket != connection.bucket:
-        return None
-    return stored.key
-
-
 async def _content_bytes(
-    project_path: Path, content_version: ContentVersion, session_factory: async_sessionmaker[AsyncSession]
+    project_path: Path, content_version: ContentVersion, session_factory: AsyncSessionFactory
 ) -> bytes:
-    # 取回到读取期间登记使用：缓存清理不会在两者之间删掉工作文件
     async with local_work_files(project_path, [content_version.locator.path], session_factory=session_factory):
         path = await ensure_content_version_file(project_path, content_version, session_factory=session_factory)
         return await asyncio.to_thread(path.read_bytes)
 
 
+class _LinkNotPendingError(Exception):
+    """签发外部取图链接前，入库任务已离开 pending 状态或已解除选定。"""
+
+
+async def _record_submit_outcome(
+    session_factory: AsyncSessionFactory, lease_id: str, outcome: LeaseOutcome, now: datetime
+) -> None:
+    try:
+        await mark_lease_outcome(session_factory, lease_ids=[lease_id], outcome=outcome, now=now)
+    except Exception:
+        logger.warning("Failed to record lease outcome for ingest lease %s", lease_id, exc_info=True)
+
+
 async def _submit(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     link: _LinkSnapshot,
     now: datetime,
     project_path_of: Callable[[str], Path],
+    data_root: Path | None,
+    lease_now: datetime | None,
 ) -> None:
     if not link.selected:
         await _fail(session_factory, link.id, now, "unlinked_before_submit")
         return
     async with session_factory() as session:
         account = await session.get(AssetLibraryAccount, link.account_id)
-        connection = await ObjectStorageConnectionRepository(session).get()
+        supply = await get_external_image_supply_status(session)
     if account is None:
         await _fail(session_factory, link.id, now, "account_missing")
         return
     if not _account_matches(account, link):
         await _fail(session_factory, link.id, now, "account_scope_changed")
         return
-    if connection is None:
+    if supply.blocked_reason == "object_storage_relocating":
+        await _update(
+            session_factory,
+            link.id,
+            ProviderAssetLink.state == "pending",
+            next_check_at=now + CHECK_INITIAL_DELAY,
+        )
+        return
+    if not supply.available:
         await _fail(session_factory, link.id, now, "object_storage_missing")
         return
 
-    # 内容按提交时冻结的内容版本读取并校验摘要：入库期间改选或替换图片不影响这次上传。
     try:
         project_path = await asyncio.to_thread(project_path_of, link.project_name)
         content_version = await asyncio.to_thread(_frozen_content_version, project_path, link)
-        formal_key = _formal_object_on(connection, content_version)
-        if formal_key is not None and not await _hold_formal_object(session_factory, link, content_version, now):
-            formal_key = None  # 对象已不在或等待删除之外的状态：按中转副本上传
-        data = None if formal_key is not None else await _content_bytes(project_path, content_version, session_factory)
     except VersionSnapshotCorruptedError:
         await _fail(session_factory, link.id, now, "content_changed")
         return
-    except (OSError, ValueError, ApiError):  # 快照不在盘上，或项目已不存在、已删除，或远端取回失败
+    except (OSError, ValueError, ApiError):
         await _fail(session_factory, link.id, now, "content_unavailable")
         return
 
+    async def _ensure_pending(session: AsyncSession) -> None:
+        job = await session.get(ProviderAssetLink, link.id)
+        if job is None or job.state != "pending" or not job.selected:
+            raise _LinkNotPendingError()
+
+    source = FrozenImageSource(
+        content_digest=link.content_digest,
+        file_ext=Path(link.locator_path).suffix or ".png",
+        content_version_id=link.content_version_id,
+        formal_locator=content_version.stored,
+        load_bytes=lambda: _content_bytes(project_path, content_version, session_factory),
+    )
+
     try:
-        url = await run_noninterruptible_async(
-            _prepare_download(session_factory, connection, link, formal_key, data, now)
+        issued = await issue_external_image_url(
+            session_factory,
+            source=source,
+            holder_kind="ingest",
+            holder_id=link.id,
+            data_root=data_root,
+            now=lease_now,
+            ttl=RELAY_URL_TTL,
+            pre_issue_check=_ensure_pending,
         )
+    except _LinkNotPendingError:
+        current = await _load(session_factory, link.id)
+        if current is not None and current.state == "pending" and not current.selected:
+            await _fail(session_factory, link.id, now, "unlinked_before_submit")
+        return
+    except ObjectStorageRelocatingError:
+        await _update(
+            session_factory,
+            link.id,
+            ProviderAssetLink.state == "pending",
+            next_check_at=now + CHECK_INITIAL_DELAY,
+        )
+        return
+    except ExternalImageConnectionChangedError:
+        await _fail(session_factory, link.id, now, "object_storage_changed")
+        return
+    except ExternalImageSupplyUnavailableError:
+        await _fail(session_factory, link.id, now, "object_storage_missing")
+        return
+    except (ExternalImageContentMismatchError, VersionSnapshotCorruptedError):
+        await _fail(session_factory, link.id, now, "content_changed")
+        return
     except ObjectStorageError as exc:
         await _fail(session_factory, link.id, now, "relay_upload_failed", f"{exc.kind}:{exc.code}")
         return
-    if url is None:
-        await _fail(session_factory, link.id, now, "object_storage_changed")
+    except (OSError, ValueError, ApiError):
+        await _fail(session_factory, link.id, now, "content_unavailable")
         return
+
+    url = issued.url
+    lease_id = issued.lease_id
 
     credentials = credentials_of(account)
     try:
         group_id = await ensure_asset_group(credentials, ASSET_GROUP_NAME, description=_ASSET_GROUP_DESCRIPTION)
     except AssetLibraryRequestError as exc:
-        # 素材组只是容器，没有提交素材，失败即可判定入库未发生。
-        await _fail_before_submit(session_factory, link.id, now, exc.code or f"request_{exc.kind}", exc.message)
+        await run_noninterruptible_async(
+            _fail_before_submit(session_factory, link.id, now, exc.code or f"request_{exc.kind}", exc.message)
+        )
+        await run_noninterruptible_async(_record_submit_outcome(session_factory, lease_id, "rejected", now))
         return
     raise_if_cancel_absorbed()
 
-    # 发出 CreateAsset 前确认任务仍被选定且未被处理过；之后进程中断，按结果不确定处理。
     started = await _update(
         session_factory,
         link.id,
@@ -338,7 +381,8 @@ async def _submit(
     if not started:
         current = await _load(session_factory, link.id)
         if current is not None and current.state == "pending":
-            await _fail(session_factory, link.id, now, "unlinked_before_submit")
+            await run_noninterruptible_async(_fail(session_factory, link.id, now, "unlinked_before_submit"))
+        await run_noninterruptible_async(_record_submit_outcome(session_factory, lease_id, "rejected", now))
         return
 
     try:
@@ -350,13 +394,15 @@ async def _submit(
         }
         if exc.outcome_unknown:
             values |= {"state": "uncertain", "next_check_at": now + CHECK_INITIAL_DELAY, "check_attempts": 0}
+            outcome = "ambiguous"
         else:
             values |= {"state": "failed", "settled_at": now, "next_check_at": None}
+            outcome = "rejected"
         await run_noninterruptible_async(
             _update(session_factory, link.id, ProviderAssetLink.state == "submitting", **values)
         )
+        await run_noninterruptible_async(_record_submit_outcome(session_factory, lease_id, outcome, now))
         return
-    # 供应商已经接受：素材 ID 落账不可中断，否则重启后只能按结果不确定去查回。
     await run_noninterruptible_async(
         _update(
             session_factory,
@@ -373,56 +419,7 @@ async def _submit(
     raise_if_cancel_absorbed()
 
 
-async def _prepare_download(
-    session_factory: async_sessionmaker[AsyncSession],
-    connection: ObjectStorageConnection,
-    link: _LinkSnapshot,
-    formal_key: str | None,
-    data: bytes | None,
-    now: datetime,
-) -> str | None:
-    # 与连接处置串行：旧连接不能在清理之后继续上传或签发地址。
-    async with connection_change_lock():
-        async with session_factory() as session:
-            current = await ObjectStorageConnectionRepository(session).get()
-            job = await session.get(ProviderAssetLink, link.id)
-        if current is None or job is None or job.state != "pending":
-            return None
-        if (current.id, current.endpoint, current.bucket) != (connection.id, connection.endpoint, connection.bucket):
-            return None
-        client = ObjectStorageClient(config_from_connection(current))
-        if formal_key is not None:
-            return await client.presign_get(formal_key, expires_seconds=int(RELAY_URL_TTL.total_seconds()))
-        assert data is not None
-        suffix = Path(link.locator_path).suffix or ".png"
-        key = relay_object_key(suffix, now=now)
-        relay_id = await record_relay_object(session_factory, current, key, link_id=link.id)
-        await client.put_bytes(key, data, content_type=IMAGE_CONTENT_TYPES.get(suffix.lower()))
-        url = await client.presign_get(key, expires_seconds=int(RELAY_URL_TTL.total_seconds()))
-        await mark_relay_signed(session_factory, relay_id, now + RELAY_URL_TTL)
-        return url
-
-
-async def _hold_formal_object(
-    session_factory: async_sessionmaker[AsyncSession],
-    link: _LinkSnapshot,
-    content_version: ContentVersion,
-    now: datetime,
-) -> bool:
-    """签发正式对象地址前，以入库任务的引用方键登记引用，并把保留起点记为这次签发；返回对象是否仍可用。"""
-    assert content_version.stored is not None
-    holder = ingest_holder(link.id)
-    if not await add_reference(content_version.stored, holder, link.content_version_id, session_factory):
-        return False
-    async with session_factory() as session:
-        await session.execute(
-            update(FormalObjectRef).where(FormalObjectRef.project_name == holder).values(updated_at=now)
-        )
-        await session.commit()
-    return True
-
-
-async def release_ingest_holds(session_factory: async_sessionmaker[AsyncSession], *, now: datetime) -> int:
+async def release_ingest_holds(session_factory: AsyncSessionFactory, *, now: datetime) -> int:
     """撤下保留期已过的入库任务引用，并回收因此失去全部引用的正式对象；返回删除的对象数量。
 
     保留期与中转副本相同（:func:`~lib.object_storage.relay.signed_content_retained_until`），自最近一次签发起算：
@@ -462,9 +459,7 @@ def _schedule_after(link: _LinkSnapshot, now: datetime, window: timedelta) -> da
     return _next_check(now, link.check_attempts)
 
 
-async def _check_processing(
-    session_factory: async_sessionmaker[AsyncSession], link: _LinkSnapshot, now: datetime
-) -> None:
+async def _check_processing(session_factory: AsyncSessionFactory, link: _LinkSnapshot, now: datetime) -> None:
     async with session_factory() as session:
         account = await session.get(AssetLibraryAccount, link.account_id)
     if not _account_matches(account, link):
@@ -491,6 +486,7 @@ async def _check_processing(
     raise_if_cancel_absorbed()
     if detail.status == "active":
         await _update(session_factory, link.id, state="active", settled_at=now, next_check_at=None, check_error=None)
+        await mark_lease_outcome(session_factory, holder_key=ingest_holder(link.id), outcome="settled", now=now)
     elif detail.status == "failed":
         await _update(
             session_factory,
@@ -502,6 +498,7 @@ async def _check_processing(
             next_check_at=None,
             check_error=None,
         )
+        await mark_lease_outcome(session_factory, holder_key=ingest_holder(link.id), outcome="settled", now=now)
     else:
         await _update(
             session_factory,
@@ -513,9 +510,7 @@ async def _check_processing(
         )
 
 
-async def _check_uncertain(
-    session_factory: async_sessionmaker[AsyncSession], link: _LinkSnapshot, now: datetime
-) -> None:
+async def _check_uncertain(session_factory: AsyncSessionFactory, link: _LinkSnapshot, now: datetime) -> None:
     """提交结果不确定：按提交时的唯一名称在素材组里查回素材，查到即转为处理中，不重新创建。"""
     async with session_factory() as session:
         account = await session.get(AssetLibraryAccount, link.account_id)
@@ -558,13 +553,13 @@ async def _check_uncertain(
     )
 
 
-async def _load(session_factory: async_sessionmaker[AsyncSession], link_id: int) -> _LinkSnapshot | None:
+async def _load(session_factory: AsyncSessionFactory, link_id: int) -> _LinkSnapshot | None:
     async with session_factory() as session:
         link = await session.get(ProviderAssetLink, link_id)
         return _snapshot(link) if link is not None else None
 
 
-async def _due_links(session_factory: async_sessionmaker[AsyncSession], now: datetime) -> list[_LinkSnapshot]:
+async def _due_links(session_factory: AsyncSessionFactory, now: datetime) -> list[_LinkSnapshot]:
     async with session_factory() as session:
         stmt = (
             select(ProviderAssetLink)
@@ -574,7 +569,7 @@ async def _due_links(session_factory: async_sessionmaker[AsyncSession], now: dat
         return [_snapshot(link) for link in (await session.execute(stmt)).scalars()]
 
 
-async def recover_interrupted(session_factory: async_sessionmaker[AsyncSession], *, now: datetime | None = None) -> int:
+async def recover_interrupted(session_factory: AsyncSessionFactory, *, now: datetime | None = None) -> int:
     """启动时把中断在提交中的任务改为结果不确定：CreateAsset 可能已经被供应商接受，不能重新提交。"""
     now = now or utc_now()
     async with session_factory() as session:
@@ -588,17 +583,20 @@ async def recover_interrupted(session_factory: async_sessionmaker[AsyncSession],
 
 
 async def run_once(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: AsyncSessionFactory,
     *,
     now: datetime | None = None,
     project_path_of: Callable[[str], Path] = _default_project_path,
+    data_root: Path | None = None,
 ) -> None:
-    """处理一轮：到期的入库任务逐条推进，然后清理到期的中转副本。单条失败不影响其余。"""
+    """处理一轮：到期的入库任务逐条推进，然后清理到期的外部取图租约与中转副本。单条失败不影响其余。"""
+    lease_now = now
     now = now or utc_now()
+    resolved_data_root = data_root if data_root is not None else get_project_manager().data_root
     for link in await _due_links(session_factory, now):
         try:
             if link.state == "pending":
-                await _submit(session_factory, link, now, project_path_of)
+                await _submit(session_factory, link, now, project_path_of, resolved_data_root, lease_now)
             elif link.state == "processing" and link.provider_asset_id:
                 await _check_processing(session_factory, link, now)
             elif link.state == "uncertain":
@@ -619,11 +617,11 @@ async def run_once(
                 next_check_at=_next_check(now, link.check_attempts + 1),
             )
     try:
-        await sweep_relay_objects(session_factory, now=now)
+        await sweep_external_image_leases(session_factory, data_root=resolved_data_root, now=now)
     except asyncio.CancelledError:
         raise
     except Exception:
-        logger.warning("清理中转副本失败，等下一轮", exc_info=True)
+        logger.warning("清理外部取图租约失败，等下一轮", exc_info=True)
     try:
         await release_ingest_holds(session_factory, now=now)
     except asyncio.CancelledError:
@@ -637,7 +635,7 @@ class AssetIngestRunner:
 
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         *,
         interval_seconds: float = LOOP_INTERVAL_SECONDS,
     ) -> None:
@@ -680,7 +678,7 @@ class AssetIngestRunner:
 _runner: list[AssetIngestRunner | None] = [None]
 
 
-def start_asset_ingest(session_factory: async_sessionmaker[AsyncSession]) -> AssetIngestRunner:
+def start_asset_ingest(session_factory: AsyncSessionFactory) -> AssetIngestRunner:
     """启动后台入库循环：启动时先恢复中断的提交，之后每隔一段时间或被唤醒时处理一轮。"""
     runner = AssetIngestRunner(session_factory)
     runner.start()

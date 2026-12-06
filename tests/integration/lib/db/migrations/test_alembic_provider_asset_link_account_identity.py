@@ -47,19 +47,18 @@ def _insert_link(conn: sa.Connection, link_id: int, *, account_id: int, project:
 
 
 def test_upgrade_backfills_identity_from_matching_accounts_only(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ) -> None:
     revision, parent = migration_revisions("*_provider_asset_link_account_identity.py")
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
 
     engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
         with engine.begin() as conn:
             _insert_account(conn, 1, "TEST-ACCOUNT-A")
             _insert_link(conn, 10, account_id=1)
-            _insert_link(conn, 11, account_id=1, project="other")  # 账号已改到别的项目
-            _insert_link(conn, 12, account_id=9)  # 账号已删除
+            _insert_link(conn, 11, account_id=1, project="other")
+            _insert_link(conn, 12, account_id=9)
 
         command.upgrade(cfg, revision)
 
@@ -77,7 +76,6 @@ def test_upgrade_backfills_identity_from_matching_accounts_only(
     finally:
         engine.dispose()
 
-    # 补写值必须与运行时的算法一致，否则存量关联在升级后不再被选中。
     assert identities == {
         10: account_identity("volcengine", "TEST-ACCOUNT-A"),
         11: "legacy-unresolved-11",

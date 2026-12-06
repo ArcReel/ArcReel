@@ -13,6 +13,7 @@ from typing import Any
 
 from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError
 from lib.backends.resume_guard import resume_guard_accepts
+from lib.config.resolver import ProviderModel
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 from lib.generation.deleted_target import GenerationTargetDeletedError
 from lib.project.project_change_hints import project_change_source
@@ -20,14 +21,14 @@ from lib.script.reference_video.execution_checkpoint import (
     ReferenceExecutionIdentityError,
     VideoSubmissionCheckpoint,
     checkpoint_version_metadata,
-    cleanup_staged_provider_media,
+    cleanup_staged_provider_media_async,
     load_task_video_checkpoint,
 )
 from server.services.currency.video_artifact_currency import (
     VideoArtifactCommitter,
     complete_video_artifact_commit,
 )
-from server.services.tasks.generation_context import VideoLaneRequest, resolve_generation_context
+from server.services.tasks.generation_context import SubmittedVideoLaneRequest, resolve_generation_context
 from server.services.tasks.generation_tasks import (
     DEFAULT_USER_ID,
     emit_generation_success_batch,
@@ -101,7 +102,7 @@ async def execute_resume_video_task(
 ) -> dict[str, Any]:
     """重启自愈入口：`VideoResumeRunner.run` 直接调。
 
-    1. 解析项目 + 构造 MediaGenerator（受 task["provider_id"] 锁定 payload.video_provider）
+    1. 按检查点的供应商、模型与协议守卫构造 MediaGenerator
     2. 调 `generator.resume_video_async(job_id=..., ...)`——内部走 backend.resume_video
     3. finalize：写 scene asset / unit assets、抽缩略图、返回 result dict
 
@@ -119,27 +120,18 @@ async def execute_resume_video_task(
         raise NotImplementedError(f"resume not supported for task_type={task_type}")
 
     checkpoint = load_task_video_checkpoint(task)
-    resolver_payload = {
-        f"video_provider_{checkpoint.generation_type}": f"{checkpoint.provider_id}/{checkpoint.provider_model_id}"
-    }
-    # 厂商侧的任务已经提交（可能已经计费），续跑只轮询它：模型在提交之后下线，结果也要照常取回。
-    video_request = VideoLaneRequest(generation_type=checkpoint.generation_type, submitted_job=True)
-
-    project, project_path = await asyncio.to_thread(
-        lambda: (
-            get_project_manager().load_project(project_name),
-            get_project_manager().get_project_path(project_name),
-        )
+    video_request = SubmittedVideoLaneRequest(
+        ProviderModel(checkpoint.provider_id, checkpoint.provider_model_id), checkpoint.endpoint_guard, job_id
     )
+    project_path = await asyncio.to_thread(get_project_manager().get_project_path, project_name)
 
     artifact_committer: VideoArtifactCommitter | None = None
     try:
-        # Only the project snapshot remains live here, and solely to resolve credentials/backend construction.
-        # A submitted reference job's prompt, duration, script locator, endpoint and model all come from checkpoint.
         ctx = await resolve_generation_context(
             project_name,
-            resolver_payload,
-            project=project,
+            None,
+            project={},
+            project_path=project_path,
             user_id=user_id,
             video=video_request,
         )
@@ -173,7 +165,6 @@ async def execute_resume_video_task(
             prompt=prompt_text,
         )
 
-        #: 续跑期 backend 产生的非阻断提示，与首跑同一条通道落进任务 result。
         warnings: list[dict[str, Any]] = []
         with project_change_source("worker"):
             try:
@@ -196,7 +187,6 @@ async def execute_resume_video_task(
                     **optional_kwargs,
                 )
             except GenerationTargetDeletedError as deleted:
-                # 结果已进项目回收站，任务照常成功；没有写回任何资源，不发生成成功事件。
                 return deleted.result
             output_path, version, _, video_uri = resumed
 
@@ -250,4 +240,8 @@ async def execute_resume_video_task(
             if artifact_committer is not None:
                 await artifact_committer.release_admission_guard()
         finally:
-            await asyncio.to_thread(cleanup_staged_provider_media, project_path, checkpoint.task_id)
+            await cleanup_staged_provider_media_async(
+                project_path,
+                checkpoint.task_id,
+                release_remote=any(item.storage is not None for item in checkpoint.media),
+            )

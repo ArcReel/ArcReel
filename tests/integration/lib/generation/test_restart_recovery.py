@@ -141,7 +141,7 @@ class TestRestartRecovery:
         assert "[execution_identity_unrecoverable]" in failures["ref-job-only"]
         assert "[execution_identity_unrecoverable]" in failures["ref-bad-checkpoint"]
         assert [task_id for task_id, path in staged.items() if path.exists()] == []
-        assert worker._recovery.orphan_dispatcher_task is None
+        await worker._recovery.wait_dispatchers()
 
     @pytest.mark.asyncio
     async def test_storyboard_orphans_apply_strict_four_state_checkpoint_job_matrix(self, staged_project):
@@ -184,9 +184,10 @@ class TestRestartRecovery:
         assert "[execution_identity_unrecoverable]" in failures["story-job-only"]
         assert "[execution_identity_unrecoverable]" in failures["story-bad-checkpoint"]
         assert [task_id for task_id, path in staged.items() if path.exists()] == []
-        assert worker._recovery.orphan_dispatcher_task is None
+        await worker._recovery.wait_dispatchers()
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("worker_db")
     async def test_reference_orphan_with_checkpoint_and_job_routes_by_checkpoint_provider(
         self, monkeypatch, staged_project
     ):
@@ -219,18 +220,12 @@ class TestRestartRecovery:
         monkeypatch.setattr(stub_executors, "resume", _capture_resume)
 
         await worker._recovery.handle_orphans()
-        dispatcher_task = worker._recovery.orphan_dispatcher_task
-        assert dispatcher_task is not None
-        await asyncio.wait_for(dispatcher_task, timeout=5)
+        await worker._recovery.wait_dispatchers()
 
-        # 派发身份取 checkpoint 的 ark，而不是 task 投影列的 Grok 或 payload 里的当前配置
         assert [t["task_id"] for t in resumed] == ["ref-ready"]
         assert resumed[0]["provider_id"] == "ark"
         assert queue.failed == []
 
-    # ------------------------------------------------------------------
-    # handle_orphans：分流补全
-    # ------------------------------------------------------------------
     @pytest.mark.asyncio
     async def test_handle_orphan_image_running_marks_restart_lost(self, worker_db):
         """image 孤儿无 resume 入口 → [restart_lost]，绝不主动 requeue（避免重复扣费）。"""
@@ -355,7 +350,7 @@ class TestRestartRecovery:
         assert await task_status(worker_db, "grok-run") == "failed"
         assert "[resume_unsupported_provider]" in (await _task_error(worker_db, "grok-run") or "")
         assert await task_status(worker_db, "img-queued") == "queued"
-        assert worker._recovery.orphan_dispatcher_task is None
+        await worker._recovery.wait_dispatchers()
 
     @pytest.mark.asyncio
     async def test_handle_orphan_discard_paths_zero_rows_leave_task_untouched(self, worker_db, staged_project):
@@ -381,7 +376,6 @@ class TestRestartRecovery:
             async def list_orphan_tasks_on_start(self):
                 return stale_snapshot
 
-        # 行在扫描之后回到 queued：终态写入的守卫只放行 running，而打断兜底会把 queued 翻成 cancelled
         await seed_running_task(
             worker_db, "img-raced", task_type="storyboard", media_type="image", status="queued", started_at=None
         )
@@ -426,15 +420,15 @@ class TestRestartRecovery:
 
         await worker._recovery.handle_orphans()
 
-        # 用 checkpoint 的 Grok → [resume_unsupported]；若误用 advisory/payload 的 ark → 会派发 resume
         assert await task_status(worker_db, "ghost-orphan") == "running"
         assert resumed == []
-        assert worker._recovery.orphan_dispatcher_task is None
+        await worker._recovery.wait_dispatchers()
         assert queue.failed
         assert queue.failed[0][0] == "ghost-orphan"
         assert "[resume_unsupported_provider]" in queue.failed[0][1]
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("worker_db")
     async def test_handle_orphan_resumable_dispatches_resume_runner(self, monkeypatch, staged_project):
         """video resumable provider + 有 job_id → 后台 dispatcher 派发 VideoResumeRunner.run。
 
@@ -454,7 +448,6 @@ class TestRestartRecovery:
 
         monkeypatch.setattr(stub_executors, "resume", _capture_resume)
         await worker._recovery.handle_orphans()
-        # 等后台 dispatcher（含 orphan-dispatcher + provider 桶 sub-task）完成
         for _ in range(50):
             await asyncio.sleep(0)
             if dispatched:
@@ -469,6 +462,7 @@ class TestRestartRecovery:
         assert dispatched[0]["task_id"] == "ark-orphan"
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("worker_db")
     async def test_handle_orphan_fast_path_returns_immediately(self, monkeypatch, staged_project):
         """fast path 不阻塞——5 个可 resume orphan + video_max=2，
         resume 入口永不返回，`handle_orphans` 仍须返回，
@@ -482,26 +476,20 @@ class TestRestartRecovery:
             resume_executor=stub_executors.execute_resume,
         )
 
-        # 让 resume 执行入口 block 住——验证 fast path 不等它完成
-        async def _block_forever(_task, *, job_id):
-            await asyncio.Event().wait()
+        release = asyncio.Event()
 
-        monkeypatch.setattr(stub_executors, "resume", _block_forever)
+        async def gated(task, *, job_id):
+            await release.wait()
+            return {"job_id": job_id}
 
-        # 超时只是防死锁护栏：fast path 若等 resume 完成会永远挂住，不是耗时断言。
+        monkeypatch.setattr(stub_executors, "resume", gated)
         await asyncio.wait_for(worker._recovery.handle_orphans(), timeout=10)
-        assert worker._recovery.orphan_dispatcher_task is not None
-        assert not worker._recovery.orphan_dispatcher_task.done()
-
-        # 清理后台 dispatcher，避免 unawaited task 警告
-        for t in list(asyncio.all_tasks()):
-            if t.get_name() in ("orphan-dispatcher", "orphan-dispatch-ark"):
-                t.cancel()
-            if t.get_name().startswith("resume-video-"):
-                t.cancel()
-        await asyncio.sleep(0)
+        release.set()
+        await worker._recovery.wait_dispatchers()
+        assert len(queue.succeeded) == 5
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("worker_db")
     async def test_handle_orphan_dispatcher_respects_pool_capacity(self, monkeypatch, staged_project):
         """后台 dispatcher 受 video 容量约束分批 promote 进 INFLIGHT，
         任一时刻 inflight 占用 ≤ cap（pending 不消耗 sem，不计入此上限）。"""
@@ -514,59 +502,35 @@ class TestRestartRecovery:
             resume_executor=stub_executors.execute_resume,
         )
 
-        # 用 controlled event 让 resume 任务可控完成；同时记录每次 dispatch 时的占用
-        snapshots: list[int] = []
-        entered: list[str] = []
-        gates: dict[str, asyncio.Event] = {f"orphan-{i}": asyncio.Event() for i in range(4)}
+        started: asyncio.Queue[str] = asyncio.Queue()
+        gates = {task["task_id"]: asyncio.Event() for task in queue._orphans}
+        active = 0
+        peak = 0
 
-        def _inflight() -> int:
-            return len(_phase_ids(worker._slots, "ark", "video")[0])
-
-        async def _gated(task, *, job_id):
-            snapshots.append(_inflight())
-            entered.append(task["task_id"])
+        async def gated(task, *, job_id):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            started.put_nowait(task["task_id"])
             await gates[task["task_id"]].wait()
+            active -= 1
             return {"job_id": job_id}
 
-        monkeypatch.setattr(stub_executors, "resume", _gated)
-
-        await worker._recovery.handle_orphans()
-        # 让 dispatcher 把前 2 个 promote 进 INFLIGHT（其余 2 个 PENDING 排队）
-        for _ in range(20):
-            await asyncio.sleep(0)
-            if _inflight() >= 2:
-                break
-        assert _inflight() == 2, f"应只有 2 个 inflight，实际 {_inflight()}"
-
-        # 释放一个已 inflight 的 task：其 _run_one finally 会 release 占用 + sem，
-        # 腾出名额让 dispatcher 把第 3 个 promote 进来；主循环每 cycle 的 drain_finished
-        # 在生产中清理，这里调一次模拟（对 dispatcher sub-task 是 no-op，占用由 finally 释放）。
-        gates[entered[0]].set()
-        await asyncio.sleep(0)
-        worker._slots.drain_finished()
-        for _ in range(20):
-            await asyncio.sleep(0)
-            if _inflight() >= 2:
-                break
-        # 任一时刻 inflight 都不超过容量 2
-        assert _inflight() <= 2
-        # 每次 promote 进 VideoResumeRunner.run 时的 inflight 快照都 ≤ 容量（核心回归点）
-        assert snapshots, "未采集到 inflight 快照"
-        assert all(s <= 2 for s in snapshots), f"inflight 快照越过容量上限: {snapshots}"
-
-        # 收尾：释放所有 gate，等 dispatcher 结束
-        for gate in gates.values():
-            gate.set()
-        for _ in range(50):
-            await asyncio.sleep(0)
-        # 清理可能的残余
-        for t in list(asyncio.all_tasks()):
-            name = t.get_name()
-            if name.startswith(("orphan-", "resume-video-")) and not t.done():
-                t.cancel()
-        await asyncio.sleep(0)
+        monkeypatch.setattr(stub_executors, "resume", gated)
+        async with asyncio.timeout(5):
+            await worker._recovery.handle_orphans()
+            first = await started.get()
+            await started.get()
+            gates[first].set()
+            await started.get()
+            for gate in gates.values():
+                gate.set()
+            await worker._recovery.wait_dispatchers()
+        assert peak == 2
+        assert len(queue.succeeded) == 4
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("worker_db")
     async def test_handle_orphan_dispatcher_exits_on_stop_event(self, monkeypatch, staged_project):
         """`_stop_event` 触发时 dispatcher 干净退出，不再 dispatch 剩余 orphan。"""
         queue = FakeWorkerQueue()
@@ -592,13 +556,10 @@ class TestRestartRecovery:
         monkeypatch.setattr(stub_executors, "resume", _maybe_block)
 
         await worker._recovery.handle_orphans()
-        # 等第一个 orphan 进 inflight
         await asyncio.wait_for(first_dispatched.wait(), timeout=1.0)
         assert dispatched_count == 1
-        # 触发停机
         worker._stop_event.set()
         block_gate.set()
-        # 让 dispatcher 看到 stop_event 退出（不再 dispatch 剩余 2 个）
         for _ in range(50):
             await asyncio.sleep(0)
             if dispatched_count == 1 and not any(
@@ -608,99 +569,88 @@ class TestRestartRecovery:
         assert dispatched_count == 1, f"stop_event 后不应再 dispatch，实际 dispatched={dispatched_count}"
 
 
-class TestDispatcherFailFastAndPendingTracking:
-    """dispatcher fail-fast + pending/inflight 分集合精确容量与 cancel 跟踪。"""
+async def test_shutdown_during_orphan_recheck_leaves_task_for_restart(staged_project):
+    rechecking = asyncio.Event()
+    release_recheck = asyncio.Event()
+    resumed = []
 
+    class Queue(FakeWorkerQueue):
+        async def get_task(self, task_id):
+            rechecking.set()
+            await release_recheck.wait()
+            return await super().get_task(task_id)
+
+    async def resume(task, *, job_id):
+        resumed.append(job_id)
+        return {"job_id": job_id}
+
+    queue = Queue()
+    orphan = _storyboard_orphan("orphan")
+    worker = GenerationWorker(queue=queue, executor=stub_executors.execute, resume_executor=resume)
+    async with asyncio.timeout(3):
+        dispatch = asyncio.create_task(worker._recovery.dispatch_resumable({"ark": [orphan]}))
+        try:
+            await rechecking.wait()
+            worker.stop_admission()
+        finally:
+            release_recheck.set()
+            await dispatch
+    assert resumed == []
+    assert (await queue.get_task(orphan["task_id"]))["status"] == "running"
+
+
+async def test_committed_video_success_write_rechecks_project_identity(concurrent_session_factory):
+    from lib.artifacts.version_manager import VersionManager
+    from lib.db.repositories.project_records import retire_project_records
+    from lib.generation.generation_queue import GenerationQueue
+    from lib.project.project_manager import get_project_manager
+
+    worker_db = concurrent_session_factory
+    manager = get_project_manager()
+    project = manager.create_project("demo")
+    source = project / "source.mp4"
+    source.write_bytes(b"committed video")
+    VersionManager(project).add_version("videos", "E1S01", "prompt", source, task_id="orphan")
+    await seed_running_task(worker_db, "orphan")
+    resumed = []
+
+    class Queue(GenerationQueue):
+        async def mark_task_succeeded(self, task_id, result, **kwargs):
+            async with worker_db() as session:
+                await retire_project_records(session, "demo")
+                await session.commit()
+            return await super().mark_task_succeeded(task_id, result, **kwargs)
+
+    async def resume(task, *, job_id):
+        resumed.append(job_id)
+        return {}
+
+    queue = Queue(session_factory=worker_db)
+    worker = GenerationWorker(queue=queue, executor=stub_executors.execute, resume_executor=resume)
+    await worker._recovery.handle_orphans()
+    await worker._recovery.wait_dispatchers()
+    row = await queue.get_task("orphan")
+    assert (row["status"], row["error_message"]) == ("failed", "[project_deleted_during_task]")
+    assert resumed == []
+
+
+class TestDispatcherPendingTracking:
+    @pytest.mark.parametrize("capacity", [0, 1])
     @pytest.mark.asyncio
-    async def test_dispatch_provider_bucket_fail_fast_when_video_max_zero(self, worker_db):
-        """video 容量=0 → 直接 mark_failed[resume_unsupported]，不进 Semaphore(0) 死锁。
-
-        容量 0 会先触发一次 reload 兜底：库里这个自定义供应商一个启用模型都没有，
-        video lane 因而被真实投影成 0，fail-fast 才落地。
-        """
-        from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-
-        async with worker_db() as session:
-            provider = await CustomProviderRepository(session).create_provider(
-                display_name="no-models",
-                discovery_format="openai",
-                base_url="https://example.invalid",
-                api_key="k",
-            )
-            await session.commit()
-        provider_key = f"custom-{provider.id}"
-
+    async def test_sub_task_registered_in_pending_before_sem_acquire(self, monkeypatch, staged_project, capacity):
         queue = FakeWorkerQueue()
         worker = GenerationWorker(
             queue=queue,
-            capacity=capacity_table({provider_key: {"image": 0, "video": 0}}),
+            capacity=capacity_table({"ark": {"image": 0, "video": capacity}}),
             executor=stub_executors.execute,
             resume_executor=stub_executors.execute_resume,
         )
 
-        tasks = [{"task_id": f"orphan-{i}", "provider_id": provider_key} for i in range(3)]
-        await worker._recovery.dispatch_provider_bucket(provider_key, tasks)
-
-        assert {tid for tid, _ in queue.failed} == {"orphan-0", "orphan-1", "orphan-2"}
-        assert all("[resume_unsupported_capacity_zero]" in msg for _, msg in queue.failed)
-
-    @pytest.mark.asyncio
-    async def test_capacity_zero_settles_the_pending_call(self, worker_db):
-        """派发前就判死时那条 pending 的 ApiCall 也要翻 failed（零费用）。
-
-        续跑不开新记账括号，只翻任务不结算调用会在用量报表里留一条永不终态的行；
-        「重试下载」尤其明显——它刚把这条调用重开成 pending。
-        """
-        from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-        from lib.db.repositories.usage_repo import UsageRepository
-
-        async with worker_db() as session:
-            provider = await CustomProviderRepository(session).create_provider(
-                display_name="no-models",
-                discovery_format="openai",
-                base_url="https://example.invalid",
-                api_key="k",
-            )
-            call_id = await UsageRepository(session).start_call(
-                project_name="demo", call_type="video", model="m", provider="gemini", task_id="retry-1"
-            )
-            await session.commit()
-        provider_key = f"custom-{provider.id}"
-
-        queue = FakeWorkerQueue()
-        worker = GenerationWorker(
-            queue=queue,
-            capacity=capacity_table({provider_key: {"image": 0, "video": 0}}),
-            executor=stub_executors.execute,
-            resume_executor=stub_executors.execute_resume,
-        )
-
-        await worker._recovery.dispatch_provider_bucket(
-            provider_key,
-            [{"task_id": "retry-1", "provider_id": provider_key, "payload": {}}],
-        )
-
-        async with worker_db() as session:
-            row = await session.get(ApiCall, call_id)
-        assert (row.status, row.cost_amount) == ("failed", 0)
-        # 判死时没有异常对象可分类，只有一段原文：落 error_message，不落码
-        assert row.error_message == f"resume unsupported: provider {provider_key} has no video capacity"
-        assert (row.error_code, row.error_params) == (None, None)
-
-    @pytest.mark.asyncio
-    async def test_sub_task_registered_in_pending_before_sem_acquire(self, monkeypatch, staged_project):
-        """sem=1 + 2 task：第 2 个 sub-task sem 排队期间应以 PENDING 登记在台账。"""
-        queue = FakeWorkerQueue()
-        worker = GenerationWorker(
-            queue=queue,
-            capacity=capacity_table({"ark": {"image": 0, "video": 1}}),
-            executor=stub_executors.execute,
-            resume_executor=stub_executors.execute_resume,
-        )
-
+        started = asyncio.Event()
         gate = asyncio.Event()
 
         async def _gated(_task, *, job_id):
+            started.set()
             await gate.wait()
             return {"job_id": job_id}
 
@@ -709,19 +659,13 @@ class TestDispatcherFailFastAndPendingTracking:
         tasks = [storyboard_resume_task(f"orphan-{i}", job_id=f"job-{i}") for i in range(2)]
         dispatcher = asyncio.create_task(worker._recovery.dispatch_provider_bucket("ark", tasks))
 
-        for _ in range(20):
-            await asyncio.sleep(0)
-            inflight, _pending = _phase_ids(worker._slots, "ark", "video")
-            if len(inflight) == 1:
-                break
-        inflight, pending = _phase_ids(worker._slots, "ark", "video")
-        assert len(inflight) == 1
-        assert len(pending) == 1
-        # pending 计入容量：占用=2 ≥ cap=1 → 无空位，主循环不会超额 claim
-        assert worker._slots.has_room("ark", "video", 1) is False
+        await asyncio.wait_for(started.wait(), timeout=5)
+        assert _phase_ids(worker._slots, "ark", "video") == ({"orphan-0"}, {"orphan-1"})
 
         gate.set()
-        await dispatcher
+        await asyncio.wait_for(dispatcher, timeout=5)
+        assert [tid for tid, _ in queue.succeeded] == ["orphan-0", "orphan-1"]
+        assert worker._slots.occupied("ark", "video") == 0
 
     @pytest.mark.asyncio
     async def test_sem_queued_interruption_lands_terminal(self, monkeypatch, staged_project):
@@ -747,15 +691,12 @@ class TestDispatcherFailFastAndPendingTracking:
         tasks = [storyboard_resume_task(f"orphan-{i}", job_id=f"job-{i}") for i in range(2)]
         dispatcher = asyncio.create_task(worker._recovery.dispatch_provider_bucket("ark", tasks))
 
-        # 等第 1 个 task 进入 VideoResumeRunner.run（占住 sem），第 2 个还在 sem 排队
         await asyncio.wait_for(first_started.wait(), timeout=1.0)
         _inflight, pending = _phase_ids(worker._slots, "ark", "video")
         assert "orphan-1" in pending
 
-        # 打断 sem 排队中的 orphan-1
         _active_task_named(worker._slots, "resume-video-orphan-1").cancel()
 
-        # 让 dispatcher 跑完
         gate.set()
         await dispatcher
 
@@ -798,184 +739,324 @@ class TestDispatcherFailFastAndPendingTracking:
         ]
         dispatcher = asyncio.create_task(worker._recovery.dispatch_provider_bucket("ark", tasks))
 
-        # 等 VideoResumeRunner.run 进入空窗（await pre_try_gate.wait() 期间）
         await asyncio.wait_for(acquired_event.wait(), timeout=1.0)
 
-        # 现在 task 在 acquired=True（已 promote 为 INFLIGHT）状态，但内部还没接管终态
         _active_task_named(worker._slots, "resume-video-orphan-pre-try").cancel()
 
-        # gate 放开（CancelledError 已经在路上）
         pre_try_gate.set()
         await dispatcher
 
-        # 必须落终态，不能停在 running
         assert queue.interrupted == ["orphan-pre-try"]
 
-    @pytest.mark.asyncio
-    async def test_dispatcher_handle_set_after_handle_orphan(self, monkeypatch, staged_project):
-        """handle_orphans 后 orphan_dispatcher_task 应被设置。"""
-        queue = FakeWorkerQueue()
-        queue._orphans = [_storyboard_orphan("orphan-x", job_id="job-x")]
-        worker = GenerationWorker(
-            queue=queue,
-            capacity=capacity_table({"ark": {"image": 0, "video": 1}}),
-            executor=stub_executors.execute,
-            resume_executor=stub_executors.execute_resume,
+
+async def test_accepted_retry_survives_disconnect_and_shutdown_with_another_dispatcher(
+    concurrent_session_factory, staged_project, monkeypatch
+):
+    from lib.db.models.user import User
+    from lib.db.repositories.usage_repo import SettlementInput, UsageRepository
+    from lib.generation.generation_queue import GenerationQueue
+    from lib.generation.generation_worker import WorkerStoppingError
+    from lib.generation.task_failure import encode_failure
+    from tests.fakes import bind_session_factory
+
+    worker_db = concurrent_session_factory
+    bind_session_factory(monkeypatch, worker_db)
+    committed = asyncio.Event()
+    handoff_joined = asyncio.Event()
+    return_from_commit = asyncio.Event()
+    entered = {tid: asyncio.Event() for tid in ("old", "retry")}
+    finish = {tid: asyncio.Event() for tid in entered}
+    executions = []
+
+    class Queue(GenerationQueue):
+        async def retry_artifact_download(self, task_id):
+            row = await super().retry_artifact_download(task_id)
+            handoff = asyncio.current_task()
+            assert handoff is not None
+            add_done_callback = handoff.add_done_callback
+
+            def observe_join(callback, **kwargs):
+                add_done_callback(callback, **kwargs)
+                handoff_joined.set()
+
+            monkeypatch.setattr(handoff, "add_done_callback", observe_join)
+            committed.set()
+            await return_from_commit.wait()
+            return row
+
+    async def resume(task, *, job_id):
+        tid = task["task_id"]
+        executions.append(tid)
+        entered[tid].set()
+        await finish[tid].wait()
+        return {"job_id": job_id}
+
+    async with worker_db() as session:
+        session.add_all(User(id=tid, username=tid) for tid in entered)
+        await session.commit()
+    for tid in entered:
+        await seed_running_task(
+            worker_db,
+            tid,
+            provider_id="ark",
+            provider_job_id=tid,
+            user_id=tid,
+            script_file="scripts/episode_1.json",
+            execution_checkpoint_json=_worker_storyboard_checkpoint(tid),
         )
-
-        block = asyncio.Event()
-
-        async def _gated(_task, *, job_id):
-            await block.wait()
-            return {"job_id": job_id}
-
-        monkeypatch.setattr(stub_executors, "resume", _gated)
-
-        await worker._recovery.handle_orphans()
-        assert worker._recovery.orphan_dispatcher_task is not None
-        assert not worker._recovery.orphan_dispatcher_task.done()
-
-        block.set()
-        await worker._recovery.orphan_dispatcher_task
-
-
-class TestOrphanScanSelfPreemption:
-    """lease flap > 3×TTL 重夺时，本进程仍 inflight 的 task 不应被当孤儿处理。"""
-
-    @pytest.mark.asyncio
-    async def test_image_inflight_not_marked_restart_lost(self, monkeypatch):
-        """本进程 image_inflight 含 task → 孤儿扫描应跳过，不标 [restart_lost]。"""
-        queue = FakeWorkerQueue()
-        queue._orphans = [
-            {
-                "task_id": "img-active",
-                "status": "running",
-                "media_type": "image",
-                "task_type": "storyboard",
-                "payload": {},
-                "project_name": "demo",
-            }
-        ]
-        worker = GenerationWorker(
-            queue=queue, executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
+    queue = Queue(session_factory=worker_db)
+    await queue.mark_task_failed("retry", encode_failure("artifact_download_failed", detail="test"))
+    async with worker_db() as session:
+        usage = UsageRepository(session)
+        call_id = await usage.start_call(
+            project_name="demo", call_type="video", model="m", provider="ark", task_id="retry"
         )
-        loop = asyncio.get_running_loop()
-        fut = loop.create_future()
-        worker._slots.register("ark", "image", "img-active", fut)
-
-        await worker._recovery.handle_orphans()
-
-        # dispatcher 句柄不应被设置（本进程仍在跑，无 resumable 任务进 dispatcher）
-        assert worker._recovery.orphan_dispatcher_task is None
-        # 不应被标 [restart_lost] —— 本进程还在跑
-        assert "img-active" not in {tid for tid, _ in queue.failed}
-        # 清理
-        fut.set_result(None)
-
-    @pytest.mark.asyncio
-    async def test_video_inflight_not_dispatched_to_resume(self):
-        """本进程 video_inflight 含 task → 孤儿扫描应跳过，不启动重复 resume 流。"""
-        queue = FakeWorkerQueue()
-        queue._orphans = [
-            {
-                "task_id": "vid-active",
-                "status": "running",
-                "media_type": "video",
-                "task_type": "video",
-                "provider_id": "ark",
-                "provider_job_id": "ark-job-1",
-                "payload": {},
-                "project_name": "demo",
-            }
-        ]
-        worker = GenerationWorker(
-            queue=queue, executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
+        await usage.finish_call(
+            call_id, status="failed", settlement=SettlementInput(cost_amount=0), error_message="download failed"
         )
-        loop = asyncio.get_running_loop()
-        fut = loop.create_future()
-        worker._slots.register("ark", "video", "vid-active", fut)
+        await session.commit()
+    stopped = GenerationWorker(queue=queue, executor=stub_executors.execute, resume_executor=resume)
+    stopped.stop_admission()
+    with pytest.raises(WorkerStoppingError):
+        await stopped.retry_artifact_download("retry")
+    assert await task_status(worker_db, "retry") == "failed"
+    async with worker_db() as session:
+        call = await session.get(ApiCall, call_id)
+        assert call is not None
+        assert (call.status, call.error_message) == ("failed", "download failed")
 
+    pre_stop_entered = asyncio.Event()
+    pre_stop_release = asyncio.Event()
+    orig_read_timeout = GenerationWorker.__module__
+
+    async def slow_timeout() -> int:
+        pre_stop_entered.set()
+        await pre_stop_release.wait()
+        return 300
+
+    with monkeypatch.context() as mp:
+        mp.setattr(f"{orig_read_timeout}.read_video_poll_timeout_seconds", slow_timeout)
+        stopping_mid_await = GenerationWorker(queue=queue, executor=stub_executors.execute, resume_executor=resume)
+        mid_req = asyncio.create_task(stopping_mid_await.retry_artifact_download("retry"))
+        await asyncio.wait_for(pre_stop_entered.wait(), timeout=3)
+        stopping_mid_await.stop_admission()
+        pre_stop_release.set()
+        with pytest.raises(WorkerStoppingError):
+            await asyncio.wait_for(mid_req, timeout=3)
+        await asyncio.wait_for(stopping_mid_await.stop(), timeout=3)
+    assert await task_status(worker_db, "retry") == "failed"
+    async with worker_db() as session:
+        call = await session.get(ApiCall, call_id)
+        assert call is not None
+        assert (call.status, call.error_message) == ("failed", "download failed")
+    worker = GenerationWorker(
+        queue=queue,
+        capacity=capacity_table({"ark": {"video": 0}}),
+        executor=stub_executors.execute,
+        resume_executor=resume,
+    )
+    async with asyncio.timeout(5):
         await worker._recovery.handle_orphans()
-
-        # dispatcher 句柄从未被创建 → 本进程 inflight 的 task 没有被重复 dispatch
-        assert worker._recovery.orphan_dispatcher_task is None
-        assert "vid-active" not in {tid for tid, _ in queue.failed}
-        fut.set_result(None)
-
-    @pytest.mark.asyncio
-    async def test_video_pending_also_skipped(self):
-        """本进程 video_pending（sem 排队中）含 task → 孤儿扫描应跳过。"""
-        queue = FakeWorkerQueue()
-        queue._orphans = [
-            {
-                "task_id": "vid-pending",
-                "status": "running",
-                "media_type": "video",
-                "task_type": "video",
-                "provider_id": "ark",
-                "provider_job_id": "ark-job-2",
-                "payload": {},
-                "project_name": "demo",
-            }
-        ]
-        worker = GenerationWorker(
-            queue=queue, executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
-        )
-        loop = asyncio.get_running_loop()
-        fut = loop.create_future()
-        worker._slots.register("ark", "video", "vid-pending", fut, pending=True)
-
+        await entered["old"].wait()
+        request = asyncio.create_task(worker.retry_artifact_download("retry"))
+        await committed.wait()
         await worker._recovery.handle_orphans()
+        worker.stop_admission()
+        stopping = asyncio.create_task(worker.stop())
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        finish["old"].set()
+        try:
+            await handoff_joined.wait()
+            assert not stopping.done()
+        finally:
+            return_from_commit.set()
+        await entered["retry"].wait()
+        assert not stopping.done()
+        finish["retry"].set()
+        await stopping
+    assert executions == ["old", "retry"]
+    assert await task_status(worker_db, "retry") == "succeeded"
+    assert await task_status(worker_db, "old") == "succeeded"
 
-        assert "vid-pending" not in {tid for tid, _ in queue.failed}
-        # dispatcher 句柄不应被设置（无 resumable 任务进 dispatcher）
-        assert worker._recovery.orphan_dispatcher_task is None
-        fut.set_result(None)
 
+async def test_retry_of_failure_waits_for_old_resume_to_settle(staged_project, worker_db, monkeypatch):
+    failed = asyncio.Event()
+    settling = asyncio.Event()
+    release_settlement = asyncio.Event()
+    retry_waiting = asyncio.Event()
+    reopened = asyncio.Event()
+    task = _storyboard_orphan("finishing")
+    runs = []
 
-class TestOrphanDispatcherNonBlockingOverride:
-    """lease 重夺时旧 dispatcher 仍在跑：本轮直接覆盖句柄，不 await（liveness）也不 cancel
-    （避免错误中断 in-flight resume）。"""
+    class Queue(FakeWorkerQueue):
+        status = "running"
 
-    @pytest.mark.asyncio
-    async def test_old_dispatcher_not_awaited_on_re_scan(self, monkeypatch, staged_project):
-        """旧 dispatcher 跑 5s 时，再次进 handle_orphans 应秒级返回（不阻塞）。"""
-        queue = FakeWorkerQueue()
-        queue._orphans = [_storyboard_orphan("orphan-x", job_id="job-x")]
-        worker = GenerationWorker(
-            queue=queue,
-            capacity=capacity_table({"ark": {"image": 0, "video": 1}}),
-            executor=stub_executors.execute,
-            resume_executor=stub_executors.execute_resume,
-        )
+        async def get_task(self, task_id):
+            if self.status == "failed":
+                retry_waiting.set()
+            return {"status": self.status}
 
-        block = asyncio.Event()
+        async def mark_task_failed(self, task_id, error):
+            self.status = "failed"
+            failed.set()
+            return 1
 
-        async def _gated(_task, *, job_id):
-            await block.wait()
-            return {"job_id": job_id}
+        async def retry_artifact_download(self, task_id):
+            reopened.set()
+            self.status = "running"
+            return task.copy()
 
-        monkeypatch.setattr(stub_executors, "resume", _gated)
+    async def resume(task, *, job_id):
+        runs.append(job_id)
+        if len(runs) == 1:
+            raise OSError("download failed")
+        return {"job_id": job_id}
 
-        # 第 1 次扫描：启动旧 dispatcher
+    queue = Queue()
+    queue._orphans = [task]
+    worker = GenerationWorker(queue=queue, executor=stub_executors.execute, resume_executor=resume)
+
+    async def settle_old_call(*_args, **_kwargs):
+        settling.set()
+        await release_settlement.wait()
+
+    monkeypatch.setattr(worker._resume, "settle_unresumable_call", settle_old_call)
+    async with asyncio.timeout(5):
         await worker._recovery.handle_orphans()
-        old_dispatcher = worker._recovery.orphan_dispatcher_task
-        assert old_dispatcher is not None
-        assert not old_dispatcher.done()
+        await failed.wait()
+        request = asyncio.create_task(worker.retry_artifact_download("finishing"))
+        try:
+            await settling.wait()
+            await retry_waiting.wait()
+            assert not reopened.is_set()
+        finally:
+            release_settlement.set()
+            await request
+            await worker.stop()
+    assert runs == ["job-1", "job-1"]
+    assert queue.succeeded == [("finishing", {"job_id": "job-1"})]
 
-        # 第 2 次扫描（模拟 lease flap 超阈值后重夺）：应直接覆盖句柄、不阻塞
-        start = asyncio.get_event_loop().time()
-        await worker._recovery.handle_orphans()
-        elapsed = asyncio.get_event_loop().time() - start
-        # 应在 1s 内完成；旧 dispatcher 仍未 done 但句柄已被新的覆盖
-        assert elapsed < 1.0, f"重夺时不应阻塞：elapsed={elapsed:.3f}s"
-        assert worker._recovery.orphan_dispatcher_task is not old_dispatcher
-        # 旧 dispatcher 未被 cancel——in-flight resume 不应被错误中断
-        assert not old_dispatcher.cancelled()
-        assert not old_dispatcher.done()
 
-        # 清理：放开 gate 让 dispatcher 完成
-        block.set()
-        new_dispatcher = worker._recovery.orphan_dispatcher_task
-        assert new_dispatcher is not None
-        await asyncio.gather(old_dispatcher, new_dispatcher, return_exceptions=True)
+async def test_rejected_retry_does_not_leave_orphan_without_an_executor(staged_project, worker_db):
+    eligibility = asyncio.Event()
+    release_eligibility = asyncio.Event()
+    scanned = asyncio.Event()
+    task = _storyboard_orphan("orphan")
+
+    class Queue(FakeWorkerQueue):
+        async def list_orphan_tasks_on_start(self):
+            scanned.set()
+            return await super().list_orphan_tasks_on_start()
+
+        async def retry_artifact_download(self, task_id):
+            eligibility.set()
+            await release_eligibility.wait()
+            raise ValueError("task is already running")
+
+    queue = Queue()
+    queue._orphans = [task]
+
+    async def resume(task, *, job_id):
+        return {"job_id": job_id}
+
+    worker = GenerationWorker(queue=queue, executor=stub_executors.execute, resume_executor=resume)
+    async with asyncio.timeout(5):
+        request = asyncio.create_task(worker.retry_artifact_download("orphan"))
+        await eligibility.wait()
+        worker.wake()
+        cycle = asyncio.create_task(worker._run_cycle())
+        try:
+            await scanned.wait()
+        finally:
+            release_eligibility.set()
+            with pytest.raises(ValueError, match="already running"):
+                await request
+            await cycle
+        worker.wake()
+        await worker._run_cycle()
+        await worker._recovery.wait_dispatchers()
+    assert [task_id for task_id, _ in queue.succeeded] == ["orphan"]
+
+
+async def test_retry_reopens_call_only_after_interrupted_call_settlement(staged_project, worker_db, monkeypatch):
+    settling = asyncio.Event()
+    release_settlement = asyncio.Event()
+    retry_ready = asyncio.Event()
+    reopened = asyncio.Event()
+    task = _storyboard_orphan("retry")
+
+    class Queue(FakeWorkerQueue):
+        async def retry_artifact_download(self, task_id):
+            reopened.set()
+            return task.copy()
+
+    async def settle(**_kwargs):
+        settling.set()
+        await release_settlement.wait()
+        return 0
+
+    async def read_timeout():
+        retry_ready.set()
+        return 300
+
+    async def resume(task, *, job_id):
+        return {"job_id": job_id}
+
+    monkeypatch.setattr("lib.generation.generation_worker.read_video_poll_timeout_seconds", read_timeout)
+    queue = Queue()
+    worker = GenerationWorker(
+        queue=queue,
+        executor=stub_executors.execute,
+        resume_executor=resume,
+        settle_interrupted_calls=settle,
+    )
+    async with asyncio.timeout(5):
+        worker.wake()
+        cycle = asyncio.create_task(worker._run_cycle())
+        await settling.wait()
+        request = asyncio.create_task(worker.retry_artifact_download("retry"))
+        try:
+            await retry_ready.wait()
+            assert not reopened.is_set()
+        finally:
+            release_settlement.set()
+            await cycle
+            await request
+            await worker.stop()
+    assert [task_id for task_id, _ in queue.succeeded] == ["retry"]
+
+
+async def test_failed_recheck_waits_for_next_scan(staged_project, worker_db):
+    rechecked = asyncio.Event()
+    completed = asyncio.Event()
+    polls = []
+    scans = 0
+
+    class Queue(FakeWorkerQueue):
+        async def list_orphan_tasks_on_start(self):
+            nonlocal scans
+            scans += 1
+            return [_storyboard_orphan("transient")]
+
+        async def get_task(self, task_id):
+            if scans == 1 and rechecked.is_set():
+                raise TimeoutError("database unavailable")
+            rechecked.set()
+            return await super().get_task(task_id)
+
+    async def resume(task, *, job_id):
+        polls.append(scans)
+        completed.set()
+        return {"job_id": job_id}
+
+    worker = GenerationWorker(queue=Queue(), executor=stub_executors.execute, resume_executor=resume)
+    worker.poll_interval = 0.01
+    await worker.start()
+    try:
+        await asyncio.wait_for(completed.wait(), timeout=5)
+    finally:
+        await worker.stop()
+    assert len(polls) == 1
+    assert polls[0] > 1

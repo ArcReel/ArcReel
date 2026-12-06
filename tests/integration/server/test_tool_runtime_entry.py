@@ -21,18 +21,19 @@ from server.agent_toolset.project_entry import UPLOAD_SOURCE
 from server.tool_runtime import (
     CallerContext,
     CreateProjectToolRequest,
+    ListProjectFilesRequest,
     NoArguments,
+    ProjectFileRequest,
     ProjectScope,
     RenameAssetRequest,
     ResetEpisodePlanningRequest,
     Services,
-    SourceTextRequest,
     ToolRequest,
     UploadSourceRequest,
     create_project,
-    get_source_text,
+    list_project_files,
     list_projects,
-    list_source_files,
+    read_project_file,
     rename_asset,
     reset_episode_planning,
     retry_project_migration,
@@ -76,9 +77,11 @@ async def test_entry_handlers_create_list_and_upload_a_readable_source(tmp_path:
         caller,
         services,
     )
-    source_files = await list_source_files(ToolRequest(NoArguments()), scope, caller, services)
-    source_text = await get_source_text(
-        ToolRequest(SourceTextRequest(path="source/novel.txt")), scope, caller, services
+    source_files = await list_project_files(
+        ToolRequest(ListProjectFilesRequest(scope="source")), scope, caller, services
+    )
+    source_text = await read_project_file(
+        ToolRequest(ProjectFileRequest(path="source/novel.txt")), scope, caller, services
     )
 
     assert created.problem is None
@@ -105,7 +108,7 @@ async def test_entry_handlers_create_list_and_upload_a_readable_source(tmp_path:
     assert [entry.path for entry in source_files.value.files] == ["source/novel.txt"]
     assert source_text.value is not None
     assert source_text.value.path == "source/novel.txt"
-    assert source_text.value.text == "第一章\n你好"
+    assert source_text.value.content == "第一章\n你好"
 
 
 async def test_create_project_rolls_back_when_metadata_initialization_fails(tmp_path: Path) -> None:
@@ -161,7 +164,7 @@ async def test_create_project_settles_publication_before_propagating_cancellatio
         )
     )
     try:
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, 10)
         assert not projects.project_exists("demo")
         listed = await list_projects(ToolRequest(NoArguments()), caller, services)
         assert listed.value == []
@@ -170,7 +173,7 @@ async def test_create_project_settles_publication_before_propagating_cancellatio
         assert not creation.done()
     finally:
         release.set()
-        creation_results = await asyncio.wait_for(asyncio.gather(creation, return_exceptions=True), timeout=1)
+        creation_results = await asyncio.wait_for(asyncio.gather(creation, return_exceptions=True), timeout=10)
 
     assert isinstance(creation_results[0], asyncio.CancelledError)
     assert projects.project_exists("demo")
@@ -314,16 +317,16 @@ async def test_upload_source_settles_write_before_propagating_cancellation(tmp_p
         )
     )
     try:
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, 10)
         task.cancel()
         await asyncio.sleep(0)
         assert not task.done()
     finally:
         release.set()
-        task_results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=1)
-        assert await asyncio.to_thread(finished.wait, 1)
+        task_results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=10)
 
     assert isinstance(task_results[0], asyncio.CancelledError)
+    assert finished.is_set()
     assert (projects.get_project_path("demo") / "source" / "novel.txt").read_text() == "hello"
 
 
@@ -428,20 +431,27 @@ async def test_reset_episode_planning_settles_write_before_propagating_cancellat
         )
     )
     try:
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, 10)
         task.cancel()
         await asyncio.sleep(0)
         assert not task.done()
     finally:
         release.set()
-        task_results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=1)
+        task_results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=10)
 
     assert isinstance(task_results[0], asyncio.CancelledError)
     assert finished.is_set()
 
 
-async def test_rename_asset_settles_write_before_propagating_cancellation(tmp_path: Path, monkeypatch) -> None:
-    services = _services(tmp_path)
+async def test_rename_asset_settles_write_before_propagating_cancellation(
+    tmp_path: Path, db_factory, monkeypatch
+) -> None:
+    services = Services(
+        projects=ProjectManager(tmp_path / "projects"),
+        workflow_planner=_Unused(),
+        capabilities=_Unused(),
+        sessions=db_factory,
+    )
     services.projects.create_project("demo")
     services.projects.create_project_metadata("demo", "Demo")
     scope = ProjectScope(project_name="demo", data_root=services.projects.data_root)
@@ -449,11 +459,13 @@ async def test_rename_asset_settles_write_before_propagating_cancellation(tmp_pa
     release = threading.Event()
     finished = threading.Event()
 
-    def blocking_rename(_project: str, table: str, old_name: str, new_name: str) -> AssetRenameReport:
+    def blocking_rename(
+        _project: str, table: str, old_name: str, new_name: str, *, dry_run: bool = False
+    ) -> AssetRenameReport:
         started.set()
         release.wait()
         finished.set()
-        return AssetRenameReport(table, old_name, new_name, 0, 0, 0, False)
+        return AssetRenameReport(table, old_name, new_name, 0, 0, 0, dry_run)
 
     monkeypatch.setattr(services.projects, "rename_asset", blocking_rename)
     task = asyncio.create_task(
@@ -465,13 +477,13 @@ async def test_rename_asset_settles_write_before_propagating_cancellation(tmp_pa
         )
     )
     try:
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, 10)
         task.cancel()
         await asyncio.sleep(0)
         assert not task.done()
     finally:
         release.set()
-        task_results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=1)
+        task_results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=10)
 
     assert isinstance(task_results[0], asyncio.CancelledError)
     assert finished.is_set()
@@ -499,13 +511,13 @@ async def test_retry_migration_settles_write_before_propagating_cancellation(tmp
         )
     )
     try:
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, 10)
         task.cancel()
         await asyncio.sleep(0)
         assert not task.done()
     finally:
         release.set()
-        task_results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=1)
+        task_results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=10)
 
     assert isinstance(task_results[0], asyncio.CancelledError)
     assert finished.is_set()

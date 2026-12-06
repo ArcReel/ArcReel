@@ -3,14 +3,10 @@ import { defineRegionScenarios } from "../support/scenarios.ts";
 import { waitForEntrance } from "../support/region-helpers.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 
-// 记忆编辑器：全局设置「Agent 记忆」（全出血档，二级栏列文件、详情栏是编辑器，两栏各自滚动）
-// 与项目设置「项目记忆」分页（限宽页里的文件列表加同一个编辑器，随页面主体滚动）。
-// 每个文件是一个编辑单元，未保存修改显示在编辑框下方的内联提示条里。
 
 const USER_MEMORY = "/api/v1/agent/memory";
 const PROJECT_MEMORY = "/api/v1/projects/demo/agent-memory";
 
-// 压力变体：索引超出行数上限，三十个记忆文件，名称与说明都很长；索引正文三百行，含很长的行。
 const TOPICS = Array.from({ length: 30 }, (_, i) => ({
   name: `feedback-${String(i + 1).padStart(2, "0")}-keep-the-original-plot-and-character-voices-when-revising.md`,
   size: 640,
@@ -47,7 +43,6 @@ const PROJECT_FILES = manyFiles(PROJECT_MEMORY, "/home/creator/.arcreel/data/pro
 
 const editor = (page: Page) => page.getByRole("textbox", { name: "MEMORY.md" });
 
-/** 二级栏（标准档或紧凑档，只有一份可见）。 */
 const rail = (page: Page) => page.getByRole("navigation", { name: "记忆文件" });
 
 async function scrollToBottom(locator: Locator) {
@@ -64,6 +59,7 @@ async function editIndex(page: Page) {
 defineRegionScenarios("Agent 记忆", [
   {
     name: "没有记忆文件：详情栏是新建表单",
+    a11y: true,
     path: "/app/settings?section=agent-memory",
     ready: (page) => page.getByRole("heading", { level: 2, name: "新建记忆文件" }).waitFor(),
     act: async (page) => {
@@ -72,6 +68,7 @@ defineRegionScenarios("Agent 记忆", [
   },
   {
     name: "文件很多、索引很长（压力）：文件列表与编辑框各自滚动",
+    viewports: "both",
     path: "/app/settings?section=agent-memory",
     api: USER_FILES,
     ready: async (page) => {
@@ -87,13 +84,11 @@ defineRegionScenarios("Agent 记忆", [
       await expect(nav.getByRole("link", { name: /新建记忆文件/ }).filter({ visible: true })).toBeInViewport({
         ratio: 1,
       });
-      // 列表滚到底不带动编辑框，编辑框滚到底也不带动列表
       expect(await box.evaluate((el) => el.scrollTop)).toBe(0);
       await scrollToBottom(box);
       expect(await nav.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
       await expect(page.getByRole("heading", { level: 2, name: "MEMORY.md" })).toBeInViewport();
     },
-    screenshot: { name: "agent-memory-editor", target: (page) => page.getByRole("main") },
   },
   {
     name: "改动索引（压力）：内联提示条在编辑框下方完整可见",
@@ -107,7 +102,6 @@ defineRegionScenarios("Agent 记忆", [
       await expect(page.getByRole("button", { name: "保存" })).toBeInViewport({ ratio: 1 });
       await expect(page.getByRole("button", { name: "放弃修改" })).toBeInViewport({ ratio: 1 });
     },
-    screenshot: { name: "agent-memory-unsaved", target: (page) => page.getByRole("main") },
   },
   {
     name: "打开更多操作菜单，菜单留在视口内",
@@ -123,6 +117,7 @@ defineRegionScenarios("Agent 记忆", [
   },
   {
     name: "删除确认：标题与按钮完整可见",
+    a11y: true,
     path: "/app/settings?section=agent-memory",
     api: USER_FILES,
     ready: async (page) => {
@@ -134,7 +129,6 @@ defineRegionScenarios("Agent 记忆", [
       await dialog.waitFor();
       await expect(dialog.getByRole("button", { name: "删除" })).toBeInViewport({ ratio: 1 });
     },
-    screenshot: { name: "agent-memory-delete-dialog", target: (page) => page.getByRole("alertdialog") },
   },
   {
     name: "删除失败原因很长：确认正文可聚焦并用键盘滚动",
@@ -168,12 +162,10 @@ defineRegionScenarios("项目记忆", [
     act: async (page) => {
       await editIndex(page);
       await expect(page.getByRole("button", { name: "保存" })).toBeVisible();
-      // 记忆文件自己保存，外壳底行不出现项目设置的保存栏
       await expect(page.getByRole("button", { name: "保存" })).toHaveCount(1);
       await waitForEntrance(page.locator("body"));
       await page.getByRole("main").evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
       await expect(page.getByRole("link", { name: "新建记忆文件" })).toBeInViewport({ ratio: 1 });
     },
-    screenshot: { name: "project-memory", target: (page) => page.getByRole("main") },
   },
 ]);

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import threading
 from collections.abc import Generator
@@ -17,18 +18,17 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from starlette.types import Message, Receive, Scope, Send
-from tos.exceptions import TosClientError, TosServerError
 
 from lib.artifacts.artifact_activation import assert_artifact_target_state_plan_unchanged
 from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
@@ -43,6 +43,7 @@ from lib.db.models.asset_library import ProviderAssetLink
 from lib.db.models.object_storage import FormalObject, FormalObjectRef, RelayObject
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.infra.content_digest import sha256_file
+from lib.infra.project_write_journal import is_history_database_path
 from lib.material.formal_objects import (
     MATERIAL_STORAGE_TARGET_SETTING,
     ObjectContentStorage,
@@ -90,7 +91,7 @@ from server.services.tasks.image_edit_tasks import execute_image_edit_task
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (
     bind_session_factory,
-    use_assets_router_sessions,
+    s3_client_error,
     use_generation_context,
     use_object_storage_sdk,
     use_project_manager,
@@ -110,25 +111,21 @@ from tests.integration.server.derivative_sheet_support import (
 )
 from tests.integration.server.routers.projects_router_support import build_projects_client
 from tests.integration.server.services.tasks.generation_tasks_support import fake_resolve_ctx
+from tests.legacy_project_shapes import read_version_history, use_legacy_history
 
-TOS_SK = "TEST-TOS-SECRET-0066"
+TOS_SK = "TEST-S3-SECRET-0066"
 BUCKET = "formal-bucket"
 CONNECTION = {
     "region": "cn-beijing",
-    "endpoint": "tos-cn-beijing.volces.com",
+    "endpoint": "https://tos-s3-cn-beijing.volces.com",
     "bucket": BUCKET,
-    "access_key_id": "TEST-TOS-AK-0066",
+    "access_key_id": "TEST-S3-AK-0066",
     "secret_access_key": TOS_SK,
 }
 
 
-def _server_error(status: int, code: str) -> TosServerError:
-    resp = SimpleNamespace(request_id="req-1", headers={}, status=status)
-    return TosServerError(resp, "failed", code, "host", f"/{BUCKET}")
-
-
 class MemoryBucket:
-    """TOS SDK 客户端替身：对象存在内存里；``fail`` 里列出的操作抛服务端错误。"""
+    """S3 SDK 客户端替身：对象存在内存里；``fail`` 里列出的操作抛服务端错误。"""
 
     def __init__(self) -> None:
         self.objects: dict[tuple[str, str], bytes] = {}
@@ -139,29 +136,29 @@ class MemoryBucket:
     def _check(self, op: str, key: str) -> None:
         self.calls.append((op, key))
         if op in self.fail or (op == "delete" and key in self.fail_delete_keys):
-            raise _server_error(503, "ServiceUnavailable")
+            raise s3_client_error(503, "ServiceUnavailable")
 
-    def put_object(self, *, bucket: str, key: str, content: bytes, content_type: str | None = None):
-        self._check("put", key)
-        self.objects[(bucket, key)] = content
-        return SimpleNamespace(etag="etag")
+    def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
+        self._check("put", Key)
+        self.objects[(Bucket, Key)] = Body
+        return {"ETag": "etag"}
 
-    def head_object(self, *, bucket: str, key: str):
-        self._check("head", key)
-        if (bucket, key) not in self.objects:
-            raise _server_error(404, "NoSuchKey")
-        return SimpleNamespace(content_length=len(self.objects[(bucket, key)]), etag="etag", content_type=None)
+    def head_object(self, *, Bucket: str, Key: str):
+        self._check("head", Key)
+        if (Bucket, Key) not in self.objects:
+            raise s3_client_error(404, "NoSuchKey")
+        return {"ContentLength": len(self.objects[(Bucket, Key)]), "ETag": "etag", "ContentType": None}
 
-    def get_object(self, *, bucket: str, key: str):
-        self._check("get", key)
-        if (bucket, key) not in self.objects:
-            raise _server_error(404, "NoSuchKey")
-        data = self.objects[(bucket, key)]
-        return SimpleNamespace(read=lambda: data)
+    def get_object(self, *, Bucket: str, Key: str):
+        self._check("get", Key)
+        if (Bucket, Key) not in self.objects:
+            raise s3_client_error(404, "NoSuchKey")
+        return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
 
-    def delete_object(self, *, bucket: str, key: str):
-        self._check("delete", key)
-        self.objects.pop((bucket, key), None)
+    def delete_object(self, *, Bucket: str, Key: str):
+        self._check("delete", Key)
+        self.objects.pop((Bucket, Key), None)
+        return {}
 
     def stored_keys(self, prefix: str = "") -> list[str]:
         return sorted(key for _bucket, key in self.objects if key.startswith(prefix))
@@ -193,8 +190,7 @@ def project(tmp_path: Path, monkeypatch) -> ProjectManager:
 
 
 @pytest.fixture
-def api(sessions, project, monkeypatch) -> Generator[TestClient]:
-    use_assets_router_sessions(monkeypatch, sessions)
+def api(sessions, project) -> Generator[TestClient]:
     app = FastAPI()
 
     async def _session():
@@ -231,7 +227,7 @@ async def _target(sessions, target: str) -> None:
 
 async def _remote(sessions) -> None:
     async with sessions() as session:
-        await ObjectStorageConnectionRepository(session).save(kind="tos", **CONNECTION)
+        await ObjectStorageConnectionRepository(session).save(kind="s3", **CONNECTION)
         await session.commit()
     await _target(sessions, "object_storage")
 
@@ -244,7 +240,10 @@ def _upload(api: TestClient, content: bytes, project_name: str = "demo"):
 
 
 def _history(project: ProjectManager, project_name: str = "demo") -> dict[str, Any]:
-    path = project.get_project_path(project_name) / "versions" / "versions.json"
+    manager = VersionManager(project.get_project_path(project_name))
+    if manager.sqlite.path.is_file():
+        return manager.resource_records([("characters", "Alice")])["characters"]["Alice"]
+    path = manager.versions_file
     return json.loads(path.read_text(encoding="utf-8"))["characters"]["Alice"]
 
 
@@ -254,7 +253,7 @@ def _durable_state(project: ProjectManager) -> tuple:
         (project_dir / "characters" / "Alice.png").read_bytes(),
         (project_dir / "project.json").read_bytes(),
         (project_dir / ".arcreel_artifacts.json").read_bytes(),
-        (project_dir / "versions" / "versions.json").read_bytes(),
+        read_version_history(project_dir),
     )
 
 
@@ -318,8 +317,8 @@ async def test_remote_upload_survives_cache_cleanup_and_coexists_with_local_vers
 
     assert _cleanup(api)["removed"] == 1
     assert not formal.exists()
-    assert (project_dir / local_record["file"]).is_file()  # 本地版本的持久快照不受清理影响
-    assert bucket.stored_keys() == [key_b]  # 清理不删除正式对象
+    assert (project_dir / local_record["file"]).is_file()
+    assert bucket.stored_keys() == [key_b]
 
     preview = api.get("/api/v1/files/demo/characters/Alice.png")
     assert preview.status_code == 200
@@ -330,14 +329,12 @@ async def test_remote_upload_survives_cache_cleanup_and_coexists_with_local_vers
     history = api.get(f"/api/v1/files/demo/{remote_record['file']}")
     assert history.status_code == 200
     assert history.content == image_b
-    assert bucket.calls.count(("get", key_b)) == 2  # 正式文件与历史快照各取回一次，缩略图沿用取回的文件
+    assert bucket.calls.count(("get", key_b)) == 2
 
-    # 切回本地版本 A 不需要对象存储；之后新上传按全局设置继续保存到远端
     restored = api.post("/api/v1/projects/demo/versions/characters/Alice/restore/1")
     assert restored.status_code == 200, restored.text
     assert formal.read_bytes() == image_a
 
-    # 清理后切回远端版本 B：还原前从对象存储取回快照
     assert _cleanup(api)["removed"] == 1
     restored = api.post("/api/v1/projects/demo/versions/characters/Alice/restore/2")
     assert restored.status_code == 200, restored.text
@@ -478,7 +475,7 @@ async def test_fetch_failure_and_tampered_object_give_explicit_errors(api, sessi
     tampered = api.get("/api/v1/files/demo/characters/Alice.png")
     assert tampered.status_code == 502
     assert not formal.exists()
-    assert not list(formal.parent.glob(".*fetch"))  # 校验失败不留下临时文件
+    assert not list(formal.parent.glob(".*fetch"))
 
 
 @pytest.mark.parametrize("target", ["local", "object_storage"])
@@ -520,7 +517,7 @@ async def test_upload_failure_publishes_nothing(api, sessions, project, bucket):
     assert _durable_state(project) == before
     first, second = await _objects(sessions)
     assert first.state == "stored"
-    assert second.state == "deleted"  # 没写进去的对象按新建对象补偿，删除时对象不在也算完成
+    assert second.state == "deleted"
     assert [ref.state for ref in await _refs(sessions)] == ["active"]
 
 
@@ -535,15 +532,15 @@ async def test_upload_confirmed_while_another_project_retakes_the_same_object_st
     put = bucket.put_object
     puts = 0
 
-    def put_object(*, bucket: str, key: str, content: bytes, content_type: str | None = None):
+    def put_object(*, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
         nonlocal puts
         puts += 1
         if puts == 1:
             uploading.set()
             release.wait(10)
         elif puts == 2:
-            raise _server_error(503, "ServiceUnavailable")
-        return put(bucket=bucket, key=key, content=content, content_type=content_type)
+            raise s3_client_error(503, "ServiceUnavailable")
+        return put(Bucket=Bucket, Key=Key, Body=Body, ContentType=ContentType)
 
     monkeypatch.setattr(bucket, "put_object", put_object)
     first = asyncio.create_task(asyncio.to_thread(_upload, api, image))
@@ -571,13 +568,13 @@ async def test_same_object_failed_by_both_concurrent_uploads_is_reclaimed_by_the
     uploading, release = threading.Event(), threading.Event()
     puts = 0
 
-    def put_object(*, bucket: str, key: str, content: bytes, content_type: str | None = None):
+    def put_object(*, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
         nonlocal puts
         puts += 1
         if puts == 1:
             uploading.set()
             release.wait(10)
-        raise _server_error(503, "ServiceUnavailable")
+        raise s3_client_error(503, "ServiceUnavailable")
 
     monkeypatch.setattr(bucket, "put_object", put_object)
     first = asyncio.create_task(asyncio.to_thread(_upload, api, image))
@@ -608,15 +605,15 @@ async def test_shared_object_confirmed_by_a_commit_that_then_fails_is_reclaimed_
     put = bucket.put_object
     puts = 0
 
-    def put_object(*, bucket: str, key: str, content: bytes, content_type: str | None = None):
+    def put_object(*, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
         nonlocal puts
         puts += 1
         if puts == 1:
             uploading.set()
             release.wait(10)
         elif puts == 2:
-            raise _server_error(503, "ServiceUnavailable")
-        return put(bucket=bucket, key=key, content=content, content_type=content_type)
+            raise s3_client_error(503, "ServiceUnavailable")
+        return put(Bucket=Bucket, Key=Key, Body=Body, ContentType=ContentType)
 
     def _fail(*_args, **_kwargs):
         raise RuntimeError("injected manifest failure")
@@ -647,10 +644,10 @@ async def test_startup_settlement_skips_a_commit_still_running_in_this_process(
     uploading, release = threading.Event(), threading.Event()
     put = bucket.put_object
 
-    def put_object(*, bucket: str, key: str, content: bytes, content_type: str | None = None):
+    def put_object(*, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
         uploading.set()
         release.wait(10)
-        return put(bucket=bucket, key=key, content=content, content_type=content_type)
+        return put(Bucket=Bucket, Key=Key, Body=Body, ContentType=ContentType)
 
     monkeypatch.setattr(bucket, "put_object", put_object)
     upload = asyncio.create_task(asyncio.to_thread(_upload, api, image))
@@ -681,14 +678,12 @@ async def test_commit_failure_deletes_only_new_unreferenced_objects_and_retries(
         raise RuntimeError("injected manifest failure")
 
     use_upload_claim_registration(monkeypatch, _fail)
-    # 与另一个项目同字节：复用共享对象，失败补偿不删除它
     assert _upload(api, shared).status_code == 500
     shared_key = next(
         row.object_key for row in await _objects(sessions) if row.content_digest == hashlib.sha256(shared).hexdigest()
     )
     assert shared_key in bucket.stored_keys()
 
-    # 新内容：上传成功后提交失败，删除也失败时保留定位与原因
     bucket.fail.add("delete")
     fresh = solid_png_bytes((210, 30, 90), size=(64, 64))
     assert _upload(api, fresh).status_code == 500
@@ -756,7 +751,7 @@ async def test_connection_cannot_be_relocated_while_formal_objects_exist(api, se
 
     _cleanup(api)
     preview = api.get("/api/v1/files/demo/characters/Alice.png")
-    assert preview.status_code == 200  # 换密钥后旧对象仍按原桶读取
+    assert preview.status_code == 200
 
 
 @pytest.mark.parametrize("action", ["delete", "bucket", "endpoint"])
@@ -911,7 +906,7 @@ async def test_disposal_does_not_reinterpret_legacy_locations_against_the_curren
         assert list((await session.execute(select(RelayObject))).scalars()) == []
 
 
-UNREACHABLE_ENDPOINT = "tos-cn-beijing.test-unreachable.invalid"
+UNREACHABLE_ENDPOINT = "https://tos-s3-cn-beijing.test-unreachable.invalid"
 
 
 @pytest.fixture
@@ -921,7 +916,7 @@ def unreachable_endpoint(monkeypatch, bucket: MemoryBucket) -> MemoryBucket:
     class _Unreachable:
         def __getattr__(self, _name: str):
             def _fail(**_kwargs):
-                raise TosClientError("connection failed", ConnectionError("Name or service not known"))
+                raise EndpointConnectionError(endpoint_url=UNREACHABLE_ENDPOINT)
 
             return _fail
 
@@ -980,9 +975,9 @@ async def test_unreachable_endpoint_bounds_disposal_network_attempts(api, sessio
     calls: list[str] = []
 
     class _Unreachable:
-        def delete_object(self, *, bucket: str, key: str):
-            calls.append(key)
-            raise TosClientError("connection failed", ConnectionError("timed out"))
+        def delete_object(self, *, Bucket: str, Key: str):
+            calls.append(Key)
+            raise EndpointConnectionError(endpoint_url=CONNECTION["endpoint"])
 
     use_object_storage_sdk(monkeypatch, lambda config: _Unreachable())
     assert api.put("/api/v1/object-storage/connection", json=CONNECTION).is_success
@@ -1108,7 +1103,9 @@ async def test_objects_that_may_still_be_read_keep_blocking_connection_changes(a
         )
         await session.commit()
 
-    moved = api.put("/api/v1/object-storage/connection", json={**CONNECTION, "endpoint": "tos-cn-shanghai.volces.com"})
+    moved = api.put(
+        "/api/v1/object-storage/connection", json={**CONNECTION, "endpoint": "https://tos-s3-cn-shanghai.volces.com"}
+    )
     assert moved.status_code == 409
     assert api.delete("/api/v1/object-storage/connection").status_code == 409
     [kept] = await _objects(sessions)
@@ -1199,7 +1196,6 @@ async def test_switching_local_and_remote_versions_keeps_content_versions_and_th
     assert formal.read_bytes() == image_a
     assert await _panel_assets(sessions, project) == ["asset-a"]
 
-    # 远端 B 取不回：先取回校验再提交选择，失败时仍选着 A
     failed = api.post("/api/v1/projects/demo/versions/characters/Alice/restore/2")
     assert failed.status_code == 502
     assert _history(project)["current_version"] == 1
@@ -1209,11 +1205,16 @@ async def test_switching_local_and_remote_versions_keeps_content_versions_and_th
     assert api.post("/api/v1/projects/demo/versions/characters/Alice/restore/2").status_code == 200
     assert formal.read_bytes() == image_b
     assert await _panel_assets(sessions, project) == ["asset-b"]
-    assert _identities(project) == identities  # 切换不产生新的内容版本，也不改写持久定位
+    assert _identities(project) == identities
 
 
-async def test_trashed_remote_version_keeps_its_object_until_the_record_is_purged(api, sessions, project, bucket):
+@pytest.mark.parametrize("sqlite", [False, True])
+async def test_trashed_remote_version_keeps_its_object_until_the_record_is_purged(
+    api, sessions, project, bucket, sqlite
+):
     """删除远端历史版本：回收站持有引用，恢复回同一内容版本与对象；彻底删除后回收对象，删除失败可重试。"""
+    if not sqlite:
+        use_legacy_history(project.get_project_path("demo"))
     await _remote(sessions)
     image_b = solid_png_bytes((10, 120, 10), size=(64, 64))
     assert _upload(api, image_b).status_code == 200
@@ -1235,7 +1236,7 @@ async def test_trashed_remote_version_keeps_its_object_until_the_record_is_purge
     assert restored.status_code == 200, restored.text
     back = _history(project)["versions"][-1]
     assert (back["content_version_id"], back["storage"]) == (record_b["content_version_id"], record_b["storage"])
-    assert bucket.calls.count(("put", record_b["storage"]["key"])) == puts  # 加回的是原对象，不重新上传
+    assert bucket.calls.count(("put", record_b["storage"]["key"])) == puts
 
     _cleanup(api)
     history = api.get(f"/api/v1/files/demo/{back['file']}")
@@ -1262,16 +1263,19 @@ def _file_view_entries(api: TestClient, path: str) -> dict[str, dict[str, Any]]:
     return {entry["path"]: entry for entry in resp.json()["entries"]}
 
 
-async def test_evicted_remote_history_is_listed_and_deleted_from_the_file_view(api, sessions, project, bucket):
+@pytest.mark.parametrize("sqlite", [False, True])
+async def test_evicted_remote_history_is_listed_and_deleted_from_the_file_view(api, sessions, project, bucket, sqlite):
     """清理缓存后：文件视图按版本记录列出远端版本且不下载；删除历史版本先取回内容再移进回收站，对象按引用保留。"""
+    if not sqlite:
+        use_legacy_history(project.get_project_path("demo"))
     image_a = solid_png_bytes((30, 30, 200), size=(64, 64))
-    assert _upload(api, image_a).status_code == 200  # 本地版本 A
+    assert _upload(api, image_a).status_code == 200
     await _remote(sessions)
     image_b, image_c = solid_png_bytes((30, 200, 30), size=(64, 64)), solid_png_bytes((200, 30, 30), size=(64, 64))
     assert _upload(api, image_b).status_code == 200
     assert _upload(api, image_c).status_code == 200
     record_a, record_b, record_c = _history(project)["versions"]
-    assert _cleanup(api)["removed"] == 3  # B、C 的快照与 C 的正式文件
+    assert _cleanup(api)["removed"] == 3
     project_dir = project.get_project_path("demo")
     snapshot_dir = str(Path(record_b["file"]).parent)
     assert not (project_dir / record_b["file"]).exists()
@@ -1283,18 +1287,18 @@ async def test_evicted_remote_history_is_listed_and_deleted_from_the_file_view(a
     remote_b = entries[record_b["file"]]
     assert (remote_b["role"], remote_b.get("remote_only"), remote_b["size"]) == ("history", True, len(image_b))
     assert entries[record_c["file"]]["is_current"] is True
-    assert "remote_only" not in entries[record_a["file"]]  # 本地版本照旧按盘上文件列出
+    assert "remote_only" not in entries[record_a["file"]]
     assert entries[record_a["file"]]["size"] == (project_dir / record_a["file"]).stat().st_size
     [sheet] = [entry for path, entry in _file_view_entries(api, "characters").items() if path.endswith("Alice.png")]
     assert (sheet["role"], sheet.get("remote_only"), sheet["size"]) == ("referenced", True, len(image_c))
     parent = _file_view_entries(api, str(Path(snapshot_dir).parent))[snapshot_dir]
     assert parent["size"] == entries[record_a["file"]]["size"] + len(image_b) + len(image_c)
-    assert bucket.calls[calls:] == []  # 列出不触发下载
+    assert bucket.calls[calls:] == []
     assert not (project_dir / record_b["file"]).exists()
 
     deleted = api.delete("/api/v1/projects/demo/file-view", params={"path": record_b["file"]})
     assert deleted.status_code == 200, deleted.text
-    assert bucket.calls[calls:] == [("get", record_b["storage"]["key"])]  # 经共用读取入口取回一次，不签发地址
+    assert bucket.calls[calls:] == [("get", record_b["storage"]["key"])]
     assert record_b["file"] not in _file_view_entries(api, snapshot_dir)
     assert await reconcile_and_collect("demo", project_dir, sessions) == 0
     assert {(ref.content_version_id, ref.state) for ref in await _refs(sessions)} == {
@@ -1308,7 +1312,6 @@ async def test_evicted_remote_history_is_listed_and_deleted_from_the_file_view(a
     back = _history(project)["versions"][-1]
     assert (back["content_version_id"], back["storage"]) == (record_b["content_version_id"], record_b["storage"])
 
-    # 本地版本 A 的删除不经对象存储
     calls = len(bucket.calls)
     assert api.delete("/api/v1/projects/demo/file-view", params={"path": record_a["file"]}).status_code == 200
     assert bucket.calls[calls:] == []
@@ -1401,8 +1404,11 @@ async def test_agent_deletes_an_evicted_remote_history_version_like_the_file_vie
     assert record_c in _history(project)["versions"]
 
 
-async def test_deleted_asset_restores_from_remote_after_cache_cleanup(api, sessions, project, bucket):
+@pytest.mark.parametrize("sqlite", [False, True])
+async def test_deleted_asset_restores_from_remote_after_cache_cleanup(api, sessions, project, bucket, sqlite):
     """工作文件清理后删除资产：回收站记录保留对象引用，恢复后预览从对象存储取回。"""
+    if not sqlite:
+        use_legacy_history(project.get_project_path("demo"))
     await _remote(sessions)
     image = solid_png_bytes((60, 160, 200), size=(64, 64))
     assert _upload(api, image).status_code == 200
@@ -1433,7 +1439,6 @@ async def test_deleted_project_keeps_objects_until_purged_and_shared_objects_sur
     shared_row = await _object_of(sessions, record_shared)
     async with sessions() as session:
         session.add(_link("demo", record_own, "asset-own"))
-        # 覆盖导入先在项目名下提交新图片、再收尾旧项目：进行中提交的占用不随旧项目改挂
         session.add(
             FormalObjectRef(object_id=shared_row.id, project_name="demo", attempt_id="importing", state="pending")
         )
@@ -1507,7 +1512,6 @@ async def test_asset_trashed_before_its_upload_settles_keeps_the_object(
         paused.release.set()
     assert (await upload).status_code == 200
     if settled_by == "startup":
-        # 进程在结算前退出：下次启动的新进程没有进行中的提交
         assert await recover_formal_commits(sessions, project_path_of=project.get_project_path, running=()) == 1
 
     key = formal_object_key(hashlib.sha256(image).hexdigest(), ".png")
@@ -1583,7 +1587,7 @@ async def test_remote_upload_published_while_the_project_is_being_deleted_is_ref
     api, sessions, project, bucket, monkeypatch
 ):
     """项目删除补齐引用之后、目录移走之前，同项目的远端上传在上传前失败：墓碑里不会出现没被引用持有的远端版本。"""
-    assert _upload(api, solid_png_bytes((200, 10, 10), size=(64, 64))).status_code == 200  # 本地版本
+    assert _upload(api, solid_png_bytes((200, 10, 10), size=(64, 64))).status_code == 200
     await _remote(sessions)
     filled, allow_retire = asyncio.Event(), asyncio.Event()
     settling, allow_finish = asyncio.Event(), asyncio.Event()
@@ -1622,7 +1626,7 @@ async def test_remote_upload_published_while_the_project_is_being_deleted_is_ref
     assert deleted.status_code == 200, deleted.text
     assert uploaded.status_code == 409, uploaded.text
     [tombstone] = list(project.layout.deleted_projects_dir.iterdir())
-    history = json.loads((tombstone / "versions" / "versions.json").read_text(encoding="utf-8"))
+    history = read_version_history(tombstone)
     assert [record.get("storage") for record in history["characters"]["Alice"]["versions"]] == [None]
     assert bucket.objects == {}
     assert await _objects(sessions) == []
@@ -1662,7 +1666,7 @@ async def test_choosing_remote_storage_and_deleting_the_connection_do_not_both_s
         monkeypatch.setattr(object_storage, "connection_change_lock", observed_lock)
         deleting = asyncio.create_task(client.delete("/api/v1/object-storage/connection"))
         await asyncio.wait_for(trying_lock.wait(), 10)
-        assert not acquired_lock.is_set()  # 删除已到真实共享锁，等待设置提交之后再核对
+        assert not acquired_lock.is_set()
         proceed.set()
         selected = await asyncio.wait_for(selecting, 10)
         deleted = await asyncio.wait_for(deleting, 10)
@@ -1704,16 +1708,12 @@ async def test_connection_moved_before_the_first_object_is_registered_fails_the_
     assert bucket.calls == []
     assert await _objects(sessions) == []
     assert (project.get_project_path("demo") / "project.json").read_bytes() == before
-    assert not (project.get_project_path("demo") / "versions" / "versions.json").is_file() or "Alice" not in (
-        json.loads((project.get_project_path("demo") / "versions" / "versions.json").read_text()).get("characters", {})
-    )
+    assert "Alice" not in read_version_history(project.get_project_path("demo")).get("characters", {})
 
     assert _upload(api, solid_png_bytes((5, 50, 150), size=(64, 64))).status_code == 200
     assert {location[0] for location in bucket.objects} == {"replacement-bucket"}
     assert [row.bucket for row in await _objects(sessions)] == ["replacement-bucket"]
 
-
-# ---- 远端图片参与时效判定、生成与编辑 ---------------------------------------------------------------
 
 ALICE_RGB = (200, 10, 10)
 
@@ -1796,7 +1796,7 @@ async def test_generation_from_evicted_remote_sheet_fetches_it_and_saves_the_new
     assert close_to(decode_data_url_image(sent).convert("RGB").getpixel((8, 8)), ALICE_RGB)
 
     sheet_path = derivative_sheet_relative_path("Alice", "战斗装")
-    versions = json.loads((project_dir / "versions" / "versions.json").read_text(encoding="utf-8"))
+    versions = read_version_history(project_dir)
     derivative_history = versions[CHARACTER_DERIVATIVE_RESOURCE_TYPE][derivative_artifact_id("Alice", "战斗装")]
     assert _remote_saved(project_dir, derivative_history, bucket, sheet_path) == result
 
@@ -1831,12 +1831,17 @@ async def test_image_edit_of_evicted_remote_sheet_edits_the_fetched_image_and_sa
     assert _remote_saved(project_dir, _history(project), bucket, "characters/Alice.png") == edited
 
     edited_state = await asyncio.to_thread(_alice_sheet_state, project)
-    assert _cleanup(api)["removed"] == 2  # 新版本的快照与正式文件
+    assert _cleanup(api)["removed"] == 2
     assert await asyncio.to_thread(_alice_sheet_state, project) == edited_state
 
 
-async def test_video_reference_staging_fetches_the_evicted_remote_sheet(api, sessions, project, bucket):
-    """视频任务把参考图暂存为任务私有副本前取回缓存已清理的远端图片；供应商延迟取图只读这份副本。"""
+async def test_video_reference_staging_freezes_evicted_remote_sheet_without_fetch_and_materializes_on_demand(
+    api, sessions, project, bucket, tmp_path
+):
+    """视频任务冻结已淘汰远端参考图时不回源落盘（GET=0），只登记保护引用与不可变定位；仅在按需物化时回源。"""
+    from lib.material.frozen_images import materialize_frozen_image
+    from lib.script.reference_video.execution_checkpoint import cleanup_staged_provider_media_async
+
     record = await _remote_alice_with_evicted_cache(api, sessions, project)
     project_dir = project.get_project_path("demo")
     reference = ProviderMediaInput(
@@ -1846,14 +1851,21 @@ async def test_video_reference_staging_fetches_the_evicted_remote_sheet(api, ses
         logical_name="Alice",
         kind="sheet",
     )
+    gets_before = sum(1 for op, _ in bucket.calls if op == "get")
 
     [staged] = await stage_provider_media_for_task(project_dir, "task-1", (reference,))
 
+    assert sum(1 for op, _ in bucket.calls if op == "get") == gets_before
     assert staged.sha256 == record["content_digest"]
-    assert hashlib.sha256((project_dir / staged.staged_locator).read_bytes()).hexdigest() == record["content_digest"]
+    assert staged.staged_locator is None
+    assert staged.storage is not None
+    assert staged.content_version_id == record["content_version_id"]
 
+    materialized = await materialize_frozen_image(staged.to_frozen_image_descriptor(project_dir), tmp_path / "mat")
+    assert sum(1 for op, _ in bucket.calls if op == "get") == gets_before + 1
+    assert hashlib.sha256(materialized.read_bytes()).hexdigest() == record["content_digest"]
 
-# ── 手动上传分镜图、角色衍生图与宫格图 ───────────────────────────────
+    await cleanup_staged_provider_media_async(project_dir, "task-1")
 
 
 @dataclass(frozen=True)
@@ -1928,8 +1940,12 @@ def _grid_upload(project: ProjectManager) -> _ManualUpload:
     )
 
 
-def _project_files(project_dir: Path) -> dict[str, bytes]:
-    return {str(path.relative_to(project_dir)): path.read_bytes() for path in project_dir.rglob("*") if path.is_file()}
+def _project_files(project_dir: Path) -> tuple[dict, dict[str, bytes]]:
+    return read_version_history(project_dir), {
+        str(path.relative_to(project_dir)): path.read_bytes()
+        for path in project_dir.rglob("*")
+        if path.is_file() and not is_history_database_path(path)
+    }
 
 
 @pytest.mark.parametrize("prepare", [_storyboard_upload, _derivative_upload, _grid_upload], ids=lambda f: f.__name__)
@@ -2048,7 +2064,6 @@ async def test_settings_enable_remote_storage_and_switch_back_only_affect_new_ve
     assert refused.status_code == 409
     assert "先配置对象存储连接" in refused.json()["detail"]
 
-    # 只配置连接（上传中转）：新增图片仍保存在本地
     assert api.put("/api/v1/object-storage/connection", json=CONNECTION).status_code == 200
     assert _settings()["new_image_target"] == "local"
     image_a, image_b, image_c = (solid_png_bytes(rgb, size=(64, 64)) for rgb in ((1, 2, 3), (4, 5, 6), (7, 8, 9)))
@@ -2058,7 +2073,7 @@ async def test_settings_enable_remote_storage_and_switch_back_only_affect_new_ve
     assert _choose("object_storage").json() == {"target": "object_storage"}
     assert _settings()["new_image_target"] == "object_storage"
     guarded = api.delete("/api/v1/object-storage/connection", headers=zh)
-    assert guarded.status_code == 409  # 还没有正式对象，挡住删除的是保存位置本身
+    assert guarded.status_code == 409
     assert "新增图片保存位置" in guarded.json()["detail"]
     assert _upload(api, image_b).status_code == 200
 
@@ -2070,7 +2085,6 @@ async def test_settings_enable_remote_storage_and_switch_back_only_affect_new_ve
     assert record_b["storage"]["key"] == formal_object_key(record_b["content_digest"], ".png")
     assert bucket.stored_keys() == [record_b["storage"]["key"]]
 
-    # 工作文件清理不碰中转副本，也不删除正式对象
     async with sessions() as session:
         connection = await ObjectStorageConnectionRepository(session).get()
         assert connection is not None
@@ -2082,12 +2096,11 @@ async def test_settings_enable_remote_storage_and_switch_back_only_affect_new_ve
         await session.commit()
     async with sessions() as session:
         assert len(list((await session.execute(select(RelayObject))).scalars())) == 1
-    assert _cleanup(api)["removed"] == 1  # B 的快照工作文件
+    assert _cleanup(api)["removed"] == 1
     async with sessions() as session:
         assert len(list((await session.execute(select(RelayObject))).scalars())) == 1
     assert bucket.stored_keys() == [record_b["storage"]["key"]]
 
-    # 切回本地之后恢复远端版本 B：沿用原定位，不新增内容版本，也不重新上传
     puts = bucket.calls.count(("put", record_b["storage"]["key"]))
     restored = api.post("/api/v1/projects/demo/versions/characters/Alice/restore/2")
     assert restored.status_code == 200, restored.text
@@ -2095,7 +2108,6 @@ async def test_settings_enable_remote_storage_and_switch_back_only_affect_new_ve
     assert [record.get("storage") for record in _history(project)["versions"]] == [None, record_b["storage"], None]
     assert bucket.calls.count(("put", record_b["storage"]["key"])) == puts
 
-    # 已有正式对象时，删除连接按正式对象挡下；保存位置改回本地也不解除
     assert api.delete("/api/v1/object-storage/connection").status_code == 409
 
 
@@ -2118,4 +2130,4 @@ async def test_end_frame_picked_from_an_evicted_remote_image_fetches_it_and_stay
     assert resp.status_code == 200, resp.text
     assert bucket.calls.count(("get", key)) == 1
     assert (project_dir / resp.json()["end_frame_image"]).is_file()
-    assert bucket.stored_keys() == [key]  # 尾帧快照不写对象存储
+    assert bucket.stored_keys() == [key]

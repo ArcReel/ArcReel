@@ -57,7 +57,6 @@ function item(overrides: Partial<ProviderModelItem> = {}): ProviderModelItem {
   };
 }
 
-/** 自定义供应商下对应不上条目的视频模型：媒体类型来自调用端点，原值是运行时回落。 */
 function unmatchedVideo(overrides: Partial<ProviderModelDetail> = {}): ProviderModelDetail {
   return {
     model: item(),
@@ -67,15 +66,15 @@ function unmatchedVideo(overrides: Partial<ProviderModelDetail> = {}): ProviderM
     entry_binding: null,
     capabilities: {
       media_type: "video",
-      editable: ["durations", "duration_constraints", "resolutions", "first_frame", "last_frame", "audio_track"],
-      displayed: ["durations", "duration_constraints", "resolutions", "first_frame", "last_frame", "audio_track"],
+      editable: ["durations", "duration_constraints", "resolutions", "first_frame", "last_frame", "has_audio_track"],
+      displayed: ["durations", "duration_constraints", "resolutions", "first_frame", "last_frame", "has_audio_track"],
       base: {
         durations: [4, 8],
         duration_constraints: null,
         resolutions: null,
         first_frame: true,
         last_frame: true,
-        audio_track: "controllable",
+        has_audio_track: true,
       },
       overrides: {},
       effective: {},
@@ -90,13 +89,21 @@ function unmatchedVideo(overrides: Partial<ProviderModelDetail> = {}): ProviderM
 }
 
 function renderSheet(props: Partial<Parameters<typeof ProviderModelSheet>[0]> = {}) {
-  const handlers = { onClose: vi.fn(), onSaved: vi.fn(), onRemoved: vi.fn() };
+  const handlers = {
+    onClose: vi.fn(),
+    onSaved: vi.fn(),
+    onRemoved: vi.fn(),
+    onRequestModelTest: vi.fn(),
+    onStopModelTest: vi.fn(),
+  };
   render(
     <ProviderModelSheet
       providerId="custom-3"
       providerName="我的中转站"
       open={{ modelId: "relay-video", key: 1 }}
       custom={CUSTOM}
+      testStates={{}}
+      testingRunning={false}
       {...handlers}
       {...props}
     />,
@@ -126,7 +133,6 @@ describe("ProviderModelSheet", () => {
 
     const sheet = await screen.findByRole("dialog");
     await within(sheet).findByText("这个供应商支持的参数");
-    // 视频的维度，没有文本模型的维度
     expect(within(rowOf("可选时长")).getByText("4, 8 秒")).toBeInTheDocument();
     expect(within(rowOf("首帧")).getByText("支持")).toBeInTheDocument();
     expect(screen.queryByText("图片输入")).not.toBeInTheDocument();
@@ -263,7 +269,6 @@ describe("ProviderModelSheet", () => {
   });
 
   it("shows image-to-image as unsupported when the entry records zero reference images, as candidates and execution do", async () => {
-    // 服务端按候选、执行同一个求值结果给出：条目记 0 张时图生图不支持
     const effective = { text_to_image: true, image_to_image: false, max_reference_images: 0 };
     vi.spyOn(API, "getProviderModel").mockResolvedValue({
       ...unmatchedVideo(),
@@ -328,7 +333,6 @@ describe("ProviderModelSheet", () => {
 
     expect(screen.getByText("更换调用端点后，修改过的请求地址会恢复默认。")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "请求路径 /videos" })).toBeInTheDocument();
-    // 参数随调用端点变化，换了端点先保存再改
     expect(screen.queryByRole("button", { name: "修改「可选时长」" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>
@@ -354,9 +358,52 @@ describe("ProviderModelSheet", () => {
     expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["MiniMax 海螺", "MiniMax H3"]);
     await user.click(screen.getByRole("option", { name: "MiniMax H3" }));
 
-    // 参数随调用端点变化，换了端点先保存再改
     expect(screen.getByText("调用端点已更换。保存后，再按新的调用端点修改这些参数。")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "在调用端点中打开" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith("minimax", "acme-video", { endpoint: "minimax-h3" }));
+  });
+
+  it("omits capability_overrides when a custom model switches endpoint so the server keeps compatible overrides", async () => {
+    const user = userEvent.setup();
+    const overrides = { durations: [5], has_audio_track: false, last_frame: true };
+    const customDetail = unmatchedVideo({
+      path_overrides: null,
+      requests: [SUBMIT],
+      capabilities: { ...unmatchedVideo().capabilities, overrides, effective: overrides },
+    });
+    const requested = { ...VIDEO_ENDPOINT, requests: [SUBMIT] };
+    vi.mocked(API.listEndpointCatalog).mockResolvedValue({
+      endpoints: [requested, { ...requested, key: "xai-video", display_name: "xAI Video" }],
+    });
+    vi.spyOn(API, "getProviderModel").mockResolvedValue(customDetail);
+    const update = vi.spyOn(API, "updateProviderModel").mockResolvedValue(customDetail);
+    renderSheet();
+
+    await user.click(await screen.findByRole("combobox", { name: "调用端点" }));
+    await user.click(await screen.findByRole("option", { name: /xAI Video/ }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith("custom-3", "relay-video", { endpoint: "xai-video" }));
+  });
+
+  it("omits capability_overrides when a builtin user-added model switches endpoint so the server keeps compatible overrides", async () => {
+    const user = userEvent.setup();
+    const overrides = { durations: [5], has_audio_track: false, last_frame: true };
+    const builtinDetail = unmatchedVideo({
+      model: item({ model_id: "acme-video", api_model_name: "acme-video", endpoint: null }),
+      endpoint: "minimax-hailuo-v1",
+      endpoint_options: [
+        { key: "minimax-hailuo-v1", display_name_key: "", display_name: "MiniMax 海螺" },
+        { key: "minimax-h3", display_name_key: "", display_name: "MiniMax H3" },
+      ],
+      capabilities: { ...unmatchedVideo().capabilities, overrides, effective: overrides },
+    });
+    vi.spyOn(API, "getProviderModel").mockResolvedValue(builtinDetail);
+    const update = vi.spyOn(API, "updateProviderModel").mockResolvedValue(builtinDetail);
+    renderSheet({ providerId: "minimax", providerName: "MiniMax", custom: undefined, open: { modelId: "acme-video", key: 1 } });
+
+    await user.click(await screen.findByRole("combobox", { name: "调用端点" }));
+    await user.click(await screen.findByRole("option", { name: "MiniMax H3" }));
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(update).toHaveBeenCalledWith("minimax", "acme-video", { endpoint: "minimax-h3" }));
   });
@@ -440,7 +487,6 @@ describe("ProviderModelSheet", () => {
     expect(within(info).getByText("「Vertex AI」也使用这些信息，修改会一起生效。")).toBeInTheDocument();
     await user.clear(within(info).getByLabelText("显示名称"));
     await user.type(within(info).getByLabelText("显示名称"), "My Veo");
-    // 保存前提示：停止跟随官方，共用的供应商一起改变
     expect(screen.getByText(/保存后，这个模型改用你修改的信息，不再随官方更新。/)).toHaveTextContent(
       "「Vertex AI」也会一起改变。",
     );
@@ -469,7 +515,6 @@ describe("ProviderModelSheet", () => {
     expect(within(info).getByText("信息由官方维护，随官方数据更新。")).toBeInTheDocument();
     expect(get).toHaveBeenCalledTimes(2);
     expect(onSaved).toHaveBeenLastCalledWith(official.model, "relay-video");
-    // 恢复不经保存栏
     expect(update).toHaveBeenCalledTimes(1);
   });
 
@@ -485,7 +530,6 @@ describe("ProviderModelSheet", () => {
     await user.click(within(info).getByRole("button", { name: "添加计费项" }));
     await user.click(await screen.findByRole("menuitem", { name: "视频时长" }));
 
-    // 单价还没填：保存被拦下，不发请求
     expect(within(info).getByText("请填写单价。")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "保存" }));
     expect(await screen.findByText(/「模型信息」里有填写不正确的值。/)).toBeInTheDocument();
@@ -588,7 +632,6 @@ describe("ProviderModelSheet", () => {
       await waitFor(() =>
         expect(update).toHaveBeenCalledWith("custom-3", "relay-video", { entry_binding: "google/veo-3" }),
       );
-      // 关联的条目按显示名称呼，不出现「厂商/官方模型名」
       expect(await within(info).findByText("已关联到「Veo 3」，不再按名字对应。")).toBeInTheDocument();
     });
 
@@ -634,7 +677,6 @@ describe("ProviderModelSheet", () => {
       const info = await infoSection();
       await user.click(within(info).getByRole("button", { name: "手动填写" }));
       const dialog = await screen.findByRole("dialog", { name: "手动填写模型信息" });
-      // 模型名称取模型 ID；视频的可选时长按名字预设预填
       expect(within(dialog).getByLabelText("模型名称")).toHaveValue("relay-video");
       await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "「可选时长」的值" })).toHaveValue("5, 10"));
       expect(within(dialog).getByText("不填价格时，调用费用记为未定价。")).toBeInTheDocument();
@@ -644,7 +686,6 @@ describe("ProviderModelSheet", () => {
       await user.type(within(dialog).getByLabelText("显示名称"), "My Video");
       await user.click(within(dialog).getByRole("button", { name: "确定" }));
 
-      // 只改草稿：条目还没有写入
       expect(update).not.toHaveBeenCalled();
       expect(within(info).getByText(/保存后新增模型信息「My Video」/)).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "保存" }));
@@ -739,9 +780,68 @@ describe("ProviderModelSheet", () => {
       await waitFor(() => expect(restore).toHaveBeenCalledWith({ maker: "google", name: "veo-3", media_type: "video" }));
     });
   });
+
+  describe("image input mode", () => {
+    it("allows toggling image input mode on a supported official model and sends image_input_mode on save", async () => {
+      const user = userEvent.setup();
+      const detail = unmatchedVideo({
+        model: item({ official: true, flags: [], media_type: "video", endpoint: "ark-seedance-2" }),
+        endpoint: "ark-seedance-2",
+        image_input_mode: "default",
+        image_url_input_supported: true,
+      });
+      vi.spyOn(API, "getProviderModel").mockResolvedValue(detail);
+      const update = vi
+        .spyOn(API, "updateProviderModel")
+        .mockResolvedValue({ ...detail, image_input_mode: "url" });
+      renderSheet({ providerId: "ark", custom: undefined });
+
+      const trigger = await screen.findByLabelText("图片传入方式");
+      expect(trigger).toBeEnabled();
+      await user.click(trigger);
+      await user.click(await screen.findByRole("option", { name: "通过图片 URL 传入" }));
+      await user.click(screen.getByRole("button", { name: "保存" }));
+
+      await waitFor(() =>
+        expect(update).toHaveBeenCalledWith("ark", "relay-video", { image_input_mode: "url" }),
+      );
+    });
+
+    it("disables image input mode and shows unsupported hint when endpoint does not support URL input", async () => {
+      vi.spyOn(API, "getProviderModel").mockResolvedValue(
+        unmatchedVideo({
+          model: item({ official: true, flags: [], media_type: "image", endpoint: "openai-images" }),
+          endpoint: "openai-images",
+          image_input_mode: "default",
+          image_url_input_supported: false,
+          capabilities: { media_type: "image", editable: [], displayed: [], base: {}, overrides: {}, effective: {} },
+        }),
+      );
+      renderSheet({ providerId: "openai", custom: undefined });
+
+      const trigger = await screen.findByLabelText("图片传入方式");
+      expect(trigger).toBeDisabled();
+      expect(screen.getByText("当前调用端点不支持外部图片 URL，无法切换。")).toBeInTheDocument();
+    });
+
+    it("omits image input mode control for text models", async () => {
+      vi.spyOn(API, "getProviderModel").mockResolvedValue(
+        unmatchedVideo({
+          model: item({ official: true, flags: [], media_type: "text", endpoint: "openai-chat" }),
+          endpoint: "openai-chat",
+          image_input_mode: "default",
+          image_url_input_supported: false,
+          capabilities: { media_type: "text", editable: [], displayed: [], base: {}, overrides: {}, effective: {} },
+        }),
+      );
+      renderSheet({ providerId: "openai", custom: undefined });
+
+      await screen.findByRole("dialog");
+      expect(screen.queryByLabelText("图片传入方式")).not.toBeInTheDocument();
+    });
+  });
 });
 
-/** 自定义供应商下对应到 Veo 3 条目的视频模型。 */
 function veoDetail(entry: Partial<NonNullable<ProviderModelDetail["entry"]>> = {}): ProviderModelDetail {
   return unmatchedVideo({
     model: item({ display_name: entry.display_name ?? "Veo 3", flags: [] }),

@@ -1,16 +1,23 @@
-# Triage Labels
+# 分流标签
 
-The skills speak in terms of five canonical triage roles. This file maps those roles to the actual label strings used in this repo's issue tracker.
+各 skill 使用下列 GitHub 标签。每个待分流对象的下一步由状态标签决定，巡检由 `triage-sweep` skill 按下文「巡检」一节运行。
 
-| Label in mattpocock/skills | Label in our tracker | Meaning                                  |
-| -------------------------- | -------------------- | ---------------------------------------- |
-| `needs-triage`             | `needs-triage`       | Maintainer needs to evaluate this issue  |
-| `needs-info`               | `needs-info`         | Waiting on reporter for more information |
-| `ready-for-agent`          | `ready-for-agent`    | Fully specified, ready for an AFK agent  |
-| `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
-| `wontfix`                  | `wontfix`            | Will not be actioned                     |
-| — (local extension)        | `parked`             | Evaluated, deliberately parked outside the state machine; excluded from the untriaged bucket |
+| 标签 | 下一步 |
+| --- | --- |
+| `needs-triage` | 维护者判断价值、方向或优先级。 |
+| `needs-info` | 等待提问者补充信息，或等待 PR 作者提交修改。 |
+| `ready-for-agent` | Agent 可按已明确的范围实施。 |
+| `ready-for-human` | 维护者负责处理或合并。 |
+| `wontfix` | 记录原因后关闭。 |
+| `parked` | 已评估并搁置，退出待分流队列。 |
 
-When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
+`bug`、`enhancement` 是类别标签。
 
-Edit the "Label in our tracker" column to match whatever vocabulary you actually use.
+## 巡检
+
+`triage-sweep` 按本节运行。
+
+- 范围来源：`PRODUCT.md`、有效 ADR（`docs/adr/`）、`CONTRIBUTING.md`、`.out-of-scope/`
+- 必需检查：`license/cla`（最新提交缺少该状态时，可访问 `https://cla-assistant.io/check/ArcReel/ArcReel?pullRequest=<PR 号>` 触发重检；仍缺失时不按未签署处理，并将链接列入巡检摘要）
+- 等待天数：14
+- 跳过的标签：`Spec`、`parked`

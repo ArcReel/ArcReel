@@ -48,7 +48,6 @@ def authenticated_caller() -> CallerContext:
     token = get_access_token()
     if token is None:
         raise RuntimeError("authenticated MCP request has no access token")
-    # API-key subjects identify credentials; the supported single-operator model persists queue ownership as default.
     return CallerContext(user_id=DEFAULT_USER_ID, source="mcp")
 
 
@@ -159,6 +158,8 @@ def remote_tool(
         raise RuntimeError("declared remote tools override run")
 
     metadata = FastMCPTool.from_function(unused, structured_output=False)
+    if isinstance(declaration, ToolDeclaration) and declaration.output_model:
+        metadata.fn_metadata.output_schema = declaration.output_model.model_json_schema(mode="serialization")
     return _DeclaredRemoteTool(
         fn=unused,
         name=declaration.name,

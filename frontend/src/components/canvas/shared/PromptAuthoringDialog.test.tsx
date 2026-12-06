@@ -1,16 +1,15 @@
+import { seedTasks } from "@/test/task-state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { API, ApiRequestError } from "@/api";
 import { usePromptAuthoringStore } from "@/stores/prompt-authoring-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import { useTasksStore } from "@/stores/tasks-store";
 import type { EpisodeScript, PromptOverwrite } from "@/types";
 import { PromptAuthoringHost } from "./PromptAuthoringDialog";
 
 const ACCEPTED = { batch: { members: [] } } as unknown as Awaited<ReturnType<typeof API.authorPrompts>>;
 
-// 条目 ID 里的数字与位置错开（E1S04 是分镜 2），界面只按位置称呼条目。
 const SCRIPT = {
   episode: 1,
   segments: [
@@ -26,7 +25,7 @@ function openDialog(scope: "pending" | "current" | "custom" = "pending") {
 }
 
 beforeEach(() => {
-  useTasksStore.getState().setTasks([]);
+  seedTasks([]);
   useProjectsStore.setState({ currentScripts: { "episode_1.json": SCRIPT as unknown as EpisodeScript } });
 });
 
@@ -44,7 +43,6 @@ describe("编写提示词", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "编写提示词" });
     const list = within(dialog).getByRole("list", { name: "自选多条" });
-    // 默认勾选待编写的分镜 1、分镜 3；再勾上分镜 2，去掉分镜 1。条目按位置与正文摘录指认
     expect(within(list).queryByText(/E1S0\d/)).not.toBeInTheDocument();
     await user.click(within(list).getByRole("checkbox", { name: /^分镜 2雨夜无人/ }));
     await user.click(within(list).getByRole("checkbox", { name: /^分镜 1城门洞开/ }));

@@ -2,8 +2,6 @@ import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 
-// 「市场」分区：铺满档，顶部 Tab（浏览 | 我的分享 | 设置）。浏览是条目网格与筛选行，
-// 设置里是可排序的市场源列表、GitHub 访问代理（底部保存栏）与官方服务。
 
 const MARKET_PATH = "/app/settings?section=market";
 const SETTINGS_PATH = `${MARKET_PATH}&tab=settings`;
@@ -36,7 +34,6 @@ function source(id: number, overrides: Record<string, unknown> = {}) {
   };
 }
 
-// 压力变体：8 个市场源，含刷新失败（错误信息很长）、索引无效与停用的源。
 const SOURCES = [
   source(1),
   source(2),
@@ -92,7 +89,6 @@ const ENTRIES = [1, 2, 3, 4, 6].flatMap((sourceId) => Array.from({ length: 6 }, 
 
 const OFFICIAL_SEEN = { available: true, enabled: true, notice_seen: true, instance_id: "8f14e45f-ceea-467a-9575-1c3a4d5e6f70" };
 
-// 打开市场页时的自动刷新与官方服务聚合都访问外网，所有场景都替换。
 const OFFLINE: ApiOverrides = {
   "POST /api/v1/market/refresh?stale_only=true": { status: 200, body: { sources: [] } },
   "GET /api/v1/market/entries/aggregates?type=endpoint": { status: 200, body: { items: [] } },
@@ -164,7 +160,6 @@ const DEFINITION = {
   status_map: { succeed: "succeeded", failed: "failed" },
 };
 
-// 安装弹窗：第三方源的条目，定义长、尚未安装。
 const INSTALL: ApiOverrides = {
   ...MANY,
   "GET /api/v1/market/sources/2/entries/kling-master-0": {
@@ -190,7 +185,6 @@ const INSTALL: ApiOverrides = {
   },
 };
 
-const main = (page: Page) => page.getByRole("main");
 const sourceList = (page: Page) => page.getByRole("region", { name: "市场源" });
 
 async function browseReady(page: Page) {
@@ -213,10 +207,11 @@ defineRegionScenarios("市场", [
       await page.getByRole("region", { name: "安装量与评分来自 ArcReel 官方服务" }).waitFor();
       await page.getByText("启用的市场源里还没有条目").waitFor();
     },
-    screenshot: { name: "market-first-visit", target: main },
   },
   {
     name: "条目多、名称与说明长：失败的源列在筛选行之上，网格靠左排开",
+    viewports: "both",
+    a11y: true,
     path: MARKET_PATH,
     api: MANY,
     ready: async (page) => {
@@ -225,12 +220,10 @@ defineRegionScenarios("市场", [
       await expect(page.getByRole("article")).toHaveCount(ENTRIES.length);
     },
     act: async (page) => {
-      // 宽窗口下内容列靠左：第一张卡片的左缘与 Tab 栏的左缘对齐
       const tabs = await page.getByRole("tablist").boundingBox();
       const card = await page.getByRole("article").first().boundingBox();
       expect(card?.x).toBe(tabs?.x);
     },
-    screenshot: { name: "market-browse", target: main },
   },
   {
     name: "按来源与媒体类型筛选后没有匹配的条目",
@@ -265,14 +258,13 @@ defineRegionScenarios("市场", [
     ready: async (page) => {
       await page.getByRole("link", { name: `${LONG_ENTRY} 12` }).waitFor();
     },
-    screenshot: { name: "market-shared", target: main },
   },
   {
     name: "设置：市场源多、地址与错误长",
+    a11y: true,
     path: SETTINGS_PATH,
     api: MANY,
     ready: settingsReady,
-    screenshot: { name: "market-settings", target: main },
   },
   {
     name: "设置：改了代理前缀后，底行的保存栏在视口内可用",
@@ -355,6 +347,8 @@ defineRegionScenarios("市场", [
   },
   {
     name: "安装弹窗：定义长、地址多，正文在弹窗里滚动，操作按钮留在视口内",
+    viewports: "both",
+    a11y: true,
     path: MARKET_PATH,
     api: INSTALL,
     ready: browseReady,
@@ -365,6 +359,5 @@ defineRegionScenarios("市场", [
       await expect(install).toBeEnabled();
       await expect(install).toBeInViewport({ ratio: 1 });
     },
-    screenshot: { name: "market-install-dialog", target: (page) => page.getByRole("dialog") },
   },
 ]);

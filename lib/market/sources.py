@@ -16,12 +16,13 @@ from typing import Any
 
 import httpx
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_market_core.market.address import resolve_source_address, source_identity
 from arcreel_market_core.market.fetch import MarketFetchError, SourceStatus, fetch_index
 from lib.config.repository import SystemSettingRepository
 from lib.db.base import utc_now
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.market_source import MarketSource
 from lib.db.repositories.market_source_repo import CUSTOM_KIND, OFFICIAL_KIND, MarketSourceRepository
 from lib.i18n import _
@@ -31,9 +32,7 @@ logger = logging.getLogger(__name__)
 
 OFFICIAL_SOURCE_ADDRESS = "ArcReel/arcreel-market"
 OFFICIAL_SOURCE_DISPLAY_NAME = "ArcReel Market"
-#: 系统设置：GitHub raw 代理前缀，空串即直连。
 PROXY_PREFIX_SETTING = "market_github_proxy_prefix"
-#: 打开市场页时，距上次成功刷新超过该时长的启用源才自动刷新。
 AUTO_REFRESH_AFTER = timedelta(hours=1)
 
 
@@ -94,7 +93,7 @@ class MarketSourceService:
 
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: AsyncSessionFactory,
         *,
         http_client: Callable[[], httpx.AsyncClient] = get_http_client,
         clock: Callable[[], datetime] = utc_now,
@@ -227,7 +226,6 @@ class MarketSourceService:
         async with self._session_factory() as session:
             source = await MarketSourceRepository(session).get(source_id)
             if source is None or source.index_url != index_url:
-                # 抓取期间源被删除后 id 被新源复用，或官方源地址已迁移：结果不属于当前这一行
                 return source
             if failure is not None:
                 source.status = failure.status.value

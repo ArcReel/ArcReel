@@ -3,13 +3,14 @@
 import json
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from lib.artifacts.artifact_activation import activate_artifact_target_state
+from lib.backends.image_capabilities import builtin_image_snapshot
 from lib.catalog.errors import ModelNotInCatalogError
-from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.i18n import _ as i18n_message
 from lib.project.project_migrations.runner import migrate_project_dir
 from server.auth import CurrentUserInfo, get_current_user
@@ -17,6 +18,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import generate
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_generation_queue, use_project_manager
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class _FakeQueue:
@@ -67,7 +70,6 @@ def _script_dict() -> dict:
         "content_mode": "narration",
         "segments": [
             _segment("E1S01", "storyboards/scene_E1S01.png"),
-            # 旧宫格项目的指针指向非 canonical 路径
             _segment("E1S02", "storyboards/scene_E1S02_first.png"),
             _segment("E1S03", None),
         ],
@@ -113,7 +115,6 @@ def _prepare_files(tmp_path: Path) -> Path:
         json.dumps({"episode": 1, "segments": []}), encoding="utf-8"
     )
     activate_artifact_target_state(project_path, bump_schema=True)
-    # 清单激活只落到清单版本，后续迁移把项目补到当前 schema，产物读路径才准入
     migrate_project_dir(project_path)
     return project_path
 
@@ -122,15 +123,17 @@ def _client(monkeypatch, fake_pm, fake_queue, *, i2i_ready=True, resolve_error: 
     use_project_manager(monkeypatch, fake_pm)
     use_generation_queue(monkeypatch, fake_queue)
 
-    async def _resolve(self, project, payload, *, generation_type):
-        assert generation_type == "i2i"
+    async def _resolve(self, project, bucket, *, payload=None):
+        assert bucket == "i2i"
         if resolve_error is not None:
             raise resolve_error
         if not i2i_ready:
             raise ValueError("未找到可用的 image 供应商")
-        return ProviderModel("gemini-aistudio", "gemini-image")
+        return builtin_image_snapshot("gemini-aistudio", "gemini-3-pro-image")
 
-    monkeypatch.setattr(ConfigResolver, "resolve_image_backend", _resolve)
+    from tests.fakes import use_image_read_bucket
+
+    use_image_read_bucket(monkeypatch, _resolve)
 
     app = FastAPI()
     register_error_handlers(app)
@@ -162,11 +165,9 @@ class TestEditImageEnqueue:
                 assert call["media_type"] == "image"
                 assert call["resource_id"] == resource_id
                 assert call["source"] == "webui"
-                # 顶层 resource_type 纳入 image_edit 去重键，避免不同资产类型同名互相误判去重
                 assert call["resource_type"] == resource_type
                 assert call["payload"]["resource_type"] == resource_type
                 assert call["payload"]["prompt"] == "把头发改成红色"
-                # i2i 槽在入队前已解析，provider_id 直接复用（限流池按 i2i 槽精确记账）
                 assert call["provider_id"] == "gemini-aistudio"
 
     def test_storyboard_enqueue_success_carries_script_file(self, tmp_path, monkeypatch):
@@ -361,7 +362,6 @@ class TestEditImageValidation:
                 json={"resource_type": "character", "resource_id": "Alice", "instruction": "x"},
             )
             assert resp.status_code == 400
-            # E1S03 无 generated_assets 指针且 canonical 文件不存在
             resp = client.post(
                 "/api/v1/projects/demo/edit/image",
                 json={

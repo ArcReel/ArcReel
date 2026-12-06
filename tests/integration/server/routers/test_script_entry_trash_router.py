@@ -15,6 +15,7 @@ from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus, ProjectArtifactManifestAdapter
 from lib.artifacts.artifact_planner import TargetStatePlanner
 from lib.artifacts.artifact_registration import register_current_artifact
+from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_deletion import delete_episode
 from lib.infra.api_errors import ApiError
@@ -25,6 +26,9 @@ from lib.script.script_batch_edit import ScriptBatchEditor
 from server.routers import project_trash as trash_router
 from server.routers import projects
 from tests.integration.server.routers.projects_router_support import build_projects_client, override
+from tests.legacy_project_shapes import use_legacy_history
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 _SHOT = {
     "duration_seconds": 6,
@@ -38,12 +42,14 @@ _SHOT = {
 }
 
 
-def _project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[ProjectManager, TestClient]:
+def _project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, sqlite=False) -> tuple[ProjectManager, TestClient]:
     """解说项目 ``demo``：第 1 集三个分镜，E1S02 与 E1S03 各有一张带版本历史的分镜图。"""
     manager = ProjectManager(str(tmp_path))
     manager.create_project("demo", content_mode="narration")
     manager.create_project_metadata("demo", "Demo", "Anime", "narration")
     project_dir = manager.get_project_path("demo")
+    if not sqlite:
+        use_legacy_history(project_dir)
     segments = []
     for item_id in ("E1S01", "E1S02", "E1S03"):
         assets: dict[str, Any] = {}
@@ -77,10 +83,11 @@ def _remove(http: TestClient, item_id: str) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("changed_input", [False, True])
+@pytest.mark.parametrize("sqlite", [False, True])
 def test_a_removed_shot_comes_back_after_its_predecessor_under_a_new_id_with_media_and_history(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed_input: bool
+    sqlite: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed_input: bool
 ) -> None:
-    manager, http = _project(tmp_path, monkeypatch)
+    manager, http = _project(tmp_path, monkeypatch, sqlite=sqlite)
     project_dir = manager.get_project_path("demo")
     history = VersionManager(project_dir).get_versions("storyboards", "E1S02")
     key = ArtifactKey.episode_storyboard(1, "E1S02")
@@ -106,9 +113,10 @@ def test_a_removed_shot_comes_back_after_its_predecessor_under_a_new_id_with_med
 
         restored = http.post(f"/api/v1/projects/demo/trash/{record['id']}/restore")
 
-        # 编号只分配、不复用：原编号空闲也不沿用，取本集用过的最大号之后的新编号。
         assert restored.status_code == 200, restored.text
         assert (restored.json()["object"]["id"], restored.json()["degraded"]) == ("E1S04", False)
+        obj = restored.json()["object"]
+        assert (obj["episode"], obj["item_id"], obj["position"]) == (1, "E1S04", 2)
         segments = _segments(manager)
         assert [s["segment_id"] for s in segments] == ["E1S01", "E1S04", "E1S03"]
         assert segments[1]["generated_assets"]["storyboard_image"] == "storyboards/scene_E1S04.png"
@@ -117,7 +125,6 @@ def test_a_removed_shot_comes_back_after_its_predecessor_under_a_new_id_with_med
         [snapshot] = VersionManager(project_dir).get_versions("storyboards", "E1S04")["versions"]
         assert snapshot["prompt"] == history["versions"][0]["prompt"]
         assert (project_dir / snapshot["file"]).read_bytes() == b"image-E1S02"
-        # 登记随新编号补录，依据摘要不变；新编号下的输入与删除前不同，照常判为过期而不是缺失。
         assert adapter.get_entry(key) is None
         new_key = ArtifactKey.episode_storyboard(1, "E1S04")
         new_claim = adapter.get_entry(new_key)
@@ -135,7 +142,6 @@ def test_a_removed_last_shot_keeps_its_id_out_of_new_items_and_comes_back_under_
     project_dir = manager.get_project_path("demo")
     with http:
         record = _remove(http, "E1S03")
-        # 末尾条目删掉后再新增不会取回它的编号：编号只分配、不复用。
         inserted = http.post(
             "/api/v1/projects/demo/script-items",
             json={"script_file": "episode_1.json", "after_id": "E1S01", "novel_text": "新的一镜。"},
@@ -177,7 +183,6 @@ def test_a_renumbered_grid_member_comes_back_as_a_plain_shot_that_the_planner_pl
 
     assert restored.json()["object"]["id"] == "E1S05", restored.text
     assets = _segments(manager)[3]["generated_assets"]
-    # 宫格的成员仍是旧编号：新编号的分镜不再属于它，按普通分镜规划。
     assert (assets.get("grid_id"), assets.get("grid_cell_index")) == (None, None)
     assert TargetStatePlanner(project_dir).resolve_basis(ArtifactKey.episode_storyboard(1, "E1S05")) is not None
 
@@ -203,10 +208,8 @@ def test_two_concurrent_restores_of_one_record_put_it_back_once(
 
     def read_staged_source(path: Path) -> bytes:
         if path.name == source.name and any(p.name.startswith(".restore-") for p in path.parents):
-            # 编码迁移在铺设完成、释放项目锁之后读源文：两次恢复都到达后才允许继续。
             staged.wait(timeout=30)
             if degraded:
-                # 文件缺失是永久状态，迁移失败照常降级；磁盘满这类可重试的读写故障不降级。
                 raise FileNotFoundError(path)
         return read_bytes(path)
 
@@ -247,10 +250,11 @@ def test_two_concurrent_restores_of_one_record_put_it_back_once(
     assert not VersionManager(project_dir).has_versions("storyboards", "E1S05")
 
 
+@pytest.mark.parametrize("sqlite", [False, True])
 def test_a_shot_whose_episode_was_deleted_too_can_only_come_back_with_the_episode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    sqlite: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    manager, http = _project(tmp_path, monkeypatch)
+    manager, http = _project(tmp_path, monkeypatch, sqlite=sqlite)
     with http:
         record = _remove(http, "E1S02")
         impact = delete_episode(manager, "demo", 1)
@@ -389,6 +393,88 @@ def test_overwriting_the_script_records_each_dropped_shot_at_its_position_before
         ("E1S02", 2, "风吹过旷野。"),
         ("E1S03", 3, "风吹过旷野。"),
     ]
+
+
+def test_overwritten_shots_keep_independent_restorable_histories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    manager, http = _project(tmp_path, monkeypatch, sqlite=True)
+    directory = manager.get_project_path("demo")
+    source = directory / "source" / "episode_1.txt"
+    source.write_text("before replacement")
+    script = manager.load_script("demo", "episode_1.json")
+    manager.save_script("demo", {**script, "segments": script["segments"][:1]}, "episode_1.json")
+    source.write_text("after replacement")
+
+    records = project_trash.list_records(directory)
+    assert len(records) == 2
+    with http:
+        for record in records:
+            snapshot = project_trash.trash_dir(directory) / record.id / project_trash.SNAPSHOT_DIRNAME
+            assert (snapshot / "source/episode_1.txt").read_text() == "before replacement"
+            restored = http.post(f"/api/v1/projects/demo/trash/{record.id}/restore")
+            assert restored.status_code == 200, restored.text
+            assert not restored.json()["degraded"]
+            new_id = restored.json()["object"]["id"]
+            history = VersionManager(directory).get_versions("storyboards", new_id)
+            assert history["versions"][0]["prompt"] == f"提示词 {record.object['id']}"
+
+
+@pytest.mark.parametrize("confirm", [False, True])
+def test_rolled_back_script_replacement_removes_every_new_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, confirm: bool
+):
+    manager, _http = _project(tmp_path, monkeypatch, sqlite=True)
+    directory = manager.get_project_path("demo")
+    versions = VersionManager(directory)
+    script = manager.load_script("demo", "episode_1.json")
+    script_path = directory / "scripts" / "episode_1.json"
+    before = script_path.read_bytes()
+    histories = {item_id: versions.get_versions("storyboards", item_id) for item_id in ("E1S02", "E1S03")}
+
+    def abort_replacement() -> None:
+        with project_metadata_lock(directory):
+            manager.save_script(
+                "demo", {**script, "segments": script["segments"][:1]}, "episode_1.json", new_script_version=confirm
+            )
+            assert len(project_trash.list_records(directory)) == (1 if confirm else 2)
+            raise RuntimeError("abort")
+
+    with pytest.raises(RuntimeError, match="abort"):
+        abort_replacement()
+
+    assert script_path.read_bytes() == before
+    for item_id, history in histories.items():
+        assert versions.get_versions("storyboards", item_id) == history
+        media = directory / resource_relative_path("storyboards", item_id)
+        assert media.read_bytes() == f"image-{item_id}".encode()
+    assert not any(path.is_file() for path in project_trash.trash_dir(directory).rglob("*"))
+
+
+@pytest.mark.parametrize("sqlite", [False, True])
+def test_failed_overwrite_manifest_commit_withdraws_only_moved_files(tmp_path, monkeypatch, sqlite):
+    from lib.project.script_entry_cleanup import archive_script_overwrite
+
+    manager, _http = _project(tmp_path, monkeypatch, sqlite=sqlite)
+    project = manager.get_project_path("demo")
+    versions = VersionManager(project)
+    rel = "scripts/episode_1.json"
+    current_script = (project / rel).read_bytes()
+    key = ("storyboards", "E1S02")
+    history = versions.resource_records([key])
+    paths = [resource_relative_path(*key), *versions.snapshot_files(history)]
+    original = {path: (project / path).read_bytes() for path in paths}
+
+    def refuse_manifest():
+        assert not versions.has_versions(*key)
+        assert len(project_trash.list_records(project)) == 1
+        raise RuntimeError("manifest conflict")
+
+    with project_metadata_lock(project), pytest.raises(RuntimeError, match="manifest conflict"):
+        archive_script_overwrite(project, 1, "episode_1.json", [key[1]], {rel: b"old script"}, refuse_manifest)
+
+    assert versions.resource_records([key]) == history
+    assert {path: (project / path).read_bytes() for path in paths} == original
+    assert (project / rel).read_bytes() == current_script
+    assert project_trash.list_records(project) == []
 
 
 def test_a_record_without_a_position_snapshot_still_lists_and_restores(

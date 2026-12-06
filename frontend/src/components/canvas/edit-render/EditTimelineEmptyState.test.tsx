@@ -10,7 +10,6 @@ import { makePlan, makeStatus } from "@/test/factories";
 import type { EditTimelineReadout, EditTimelineSummary } from "@/types/edit-timeline";
 import { EditTimelineEmptyState } from "./EditTimelineEmptyState";
 
-/** 制作状态里本集「新建剪辑时间线」的准入不成立：还没有可用视频。 */
 function refuseCreate(projectName: string, episode: number) {
   const status = makeStatus({ operations: { create_edit_timeline: { state: "refused", reason: "no_available_video" } } });
   useWorkflowStore.setState({ plan: makePlan({ status }), planKey: `${projectName}::${episode}` });
@@ -70,15 +69,14 @@ describe("EditTimelineEmptyState", () => {
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(result));
     expect(create).toHaveBeenCalledWith("demo", 2, "完整版");
-    expect(useProjectsStore.getState().refreshProject).toHaveBeenCalledWith("demo", undefined);
+    expect(useProjectsStore.getState().refreshProject).toHaveBeenCalledWith("demo", { scope: { episodes: [2] } });
     expect(useAppStore.getState().assistantPanelOpen).toBe(false);
-    // 新建的剪辑时间线随即成为选中的标签，不另弹提示
     expect(useAppStore.getState().toast).toBeNull();
   });
 
   it("新建后项目刷新失败时提示，新时间线照常选中（剪辑视图自行重读时间线）", async () => {
     vi.mocked(useProjectsStore.getState().refreshProject).mockRestore();
-    vi.spyOn(API, "getProject").mockRejectedValue(new Error("offline"));
+    vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("offline"));
     const result = created("完整版");
     vi.spyOn(API, "createEditTimeline").mockResolvedValue(result);
     const onCreated = vi.fn();
@@ -109,7 +107,6 @@ describe("EditTimelineEmptyState", () => {
     render(<EditTimelineEmptyState projectName="demo" episode={3} onCreated={vi.fn()} />);
     await userEvent.click(screen.getByRole("button", { name: "交给 Agent 剪辑" }));
 
-    // 集 ID 3 在账本里排第 2：预填按集名称呼并附集 ID，不把集 ID 当第几集
     expect(useAssistantStore.getState().input).toBe(PREFILL);
     expect(useAppStore.getState().assistantPanelOpen).toBe(true);
     expect(create).not.toHaveBeenCalled();

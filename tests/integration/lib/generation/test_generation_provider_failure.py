@@ -28,7 +28,6 @@ async def test_bare_provider_without_default_keeps_failure_provider(db_factory, 
     project = {"image_provider_t2i": "ark"}
     use_worker_project(monkeypatch, project)
     bind_session_factory(monkeypatch, db_factory)
-    monkeypatch.setattr("lib.generation.generation_worker.async_session_factory", db_factory)
     queue = GenerationQueue(session_factory=db_factory)
     if legacy:
         task_id = "legacy-null"
@@ -56,8 +55,10 @@ async def test_bare_provider_without_default_keeps_failure_provider(db_factory, 
     execute = asyncio.Event()
 
     async def resolve_before_generation(_task, *, claimed_provider_id):
+        from lib.video_runtime.image_resolution import ImageRuntime
+
         await execute.wait()
-        await ConfigResolver(db_factory).resolve_image_backend(project, {}, generation_type="t2i")
+        await ImageRuntime(ConfigResolver(db_factory)).read_identity(project, "t2i", payload={})
         raise AssertionError("unavailable default must fail before generation")
 
     worker = GenerationWorker(
@@ -74,7 +75,6 @@ async def test_bare_provider_without_default_keeps_failure_provider(db_factory, 
     assert failed is not None
     assert failed["status"] == "failed"
     assert failed["provider_id"] == "ark"
-    # 认领时供应商没有图片容量，按不支持该媒体类型失败；执行时解析到只写了供应商的项目字段，提示选定模型
     expected = (
         ("model_not_selected", {"provider": "ark"})
         if image_capacity

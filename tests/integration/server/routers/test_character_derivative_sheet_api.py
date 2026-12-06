@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from lib.artifacts.artifact_manifest import ProjectArtifactManifestAdapter
-from lib.config.resolver import ProviderModel
+from lib.backends.image_capabilities import builtin_image_snapshot
 from lib.project.asset_derivatives import (
     derivative_artifact_key,
     derivative_sheet_dir,
@@ -35,6 +35,8 @@ from tests.integration.server.derivative_sheet_support import (
     write_two_tone_png,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _SHEET_PATH = derivative_sheet_relative_path("阿岚", "战斗装")
 _ARTIFACT_KEY = derivative_artifact_key("阿岚", "战斗装")
 _VERSION_DIR = derivative_version_dir("阿岚")
@@ -49,21 +51,16 @@ class _FakeQueue:
         return {"task_id": f"task-{len(self.calls)}", "deduped": False}
 
 
-class _FakeConfigResolver:
-    """i2i 槽解析：只回一个已配置的供应商，能力闸本身另有用例覆盖。"""
-
-    def __init__(self, _session_factory: Any) -> None:
-        pass
-
-    async def resolve_image_backend(self, project, payload=None, *, generation_type=None) -> ProviderModel:
-        del project, payload, generation_type
-        return ProviderModel("dashscope", "qwen-image-2.0")
-
-
 def _client(monkeypatch, pm, *, queue: _FakeQueue | None = None) -> TestClient:
+    from tests.fakes import use_image_read_bucket
+
+    async def _read_bucket(self, project, bucket, *, payload=None):
+        del self, project, bucket, payload
+        return builtin_image_snapshot("dashscope", "qwen-image-2.0")
+
     for module in (characters, generate, versions):
         monkeypatch.setattr(module, "get_project_manager", lambda: pm)
-    monkeypatch.setattr(generate, "ConfigResolver", _FakeConfigResolver)
+    use_image_read_bucket(monkeypatch, _read_bucket)
     use_generation_queue(monkeypatch, queue or _FakeQueue())
     app = FastAPI()
     register_error_handlers(app)
@@ -194,7 +191,6 @@ class TestDerivativeDeleteCascade:
         assert response.status_code == 200, response.text
         self._assert_purged(project_path)
         assert read_project_json(project_path)["characters"] == {}
-        # 本体的资产图与衍生一起进了同一条删除记录。
         assert not (project_path / "characters/阿岚.png").exists()
 
     def test_purging_one_derivative_leaves_its_sibling_untouched(self, tmp_path, monkeypatch):
@@ -230,7 +226,6 @@ class TestDerivativeRenameCascade:
         entry = ProjectArtifactManifestAdapter(project_path).get_entry(derivative_artifact_key(owner, derivative))
         assert entry is not None
         assert entry.artifact_path == derivative_sheet_relative_path(owner, derivative)
-        # 依据摘要是不可变证据：改名只换 key 与路径，不重建依据。
         assert entry.basis_digest == digest
         assert ProjectArtifactManifestAdapter(project_path).get_entry(_ARTIFACT_KEY) is None
 
@@ -256,9 +251,6 @@ class TestDerivativeRenameCascade:
         self._assert_relocated(project_path, digest, owner="阿岚", derivative="夜行装", sheet=sheet)
         assert [version["version"] for version in listed.json()["versions"]] == [1]
         assert (project_path / listed.json()["versions"][0]["file"]).is_file()
-        # 名字进依据摘要，改名后判过期——与本体资产图改名后的既有口径一致（重键只搬 key
-        # 与路径，不重建那份不可变的证据）。能给出 stale 而非「查无此登记」，恰恰说明
-        # 清单条目确实躺在新 key 下、且指着新路径。
         assert status.json()["derivatives"]["夜行装"] == {
             "description": "换上黑色重甲",
             "character_sheet": derivative_sheet_relative_path("阿岚", "夜行装"),
@@ -278,7 +270,6 @@ class TestDerivativeRenameCascade:
 
         assert renamed.status_code == 200, renamed.text
         self._assert_relocated(project_path, digest, owner="阿柳", derivative="战斗装", sheet=sheet)
-        # 旧本体名下的两个收纳目录随之作废。
         assert not (project_path / derivative_sheet_dir("阿岚")).exists()
         assert not (project_path / _VERSION_DIR).exists()
         assert [version["version"] for version in listed.json()["versions"]] == [1]
@@ -355,7 +346,6 @@ class TestDerivativeRenameCascade:
             entry["derivatives"]["便装"] = {"description": "布衣", "character_sheet": ""}
 
         pm.update_asset_entry("character", "demo", "阿岚", _add_sibling)
-        # 字段还没写就先落盘的中间产物：本体改名后不该顶着旧名残留。
         (project_path / derivative_sheet_relative_path("阿岚", "便装")).write_bytes(solid_png_bytes((9, 9, 9)))
 
         with _client(monkeypatch, pm) as client:

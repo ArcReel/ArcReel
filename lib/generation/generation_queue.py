@@ -19,6 +19,7 @@ from lib.catalog.errors import ModelNotInCatalogError
 from lib.db import safe_session_factory
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.task_repo import TaskNotCancellableError, TaskRepository
+from lib.generation.asset_admission import asset_admission_locks, asset_task_target, require_asset_idle
 from lib.generation.generation_admission import generation_admission_lock
 from lib.generation.generation_batch import (
     GenerationBatchBlockedItem,
@@ -55,7 +56,6 @@ _VIDEO_EXECUTION_IDENTITY_KEYS = frozenset({"video_provider_i2v", "video_provide
 _REFERENCE_VIDEO_ENQUEUE_PAYLOAD_KEYS = frozenset({"script_file", "reference_request_options"})
 
 
-#: 旧版本入队的文本任务在载荷里带着入队时的数据根；执行按当前配置解析，判同也不计它。
 _LEGACY_TEXT_PAYLOAD_KEYS = frozenset({"projects_root"})
 
 
@@ -73,6 +73,14 @@ def _text_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[
 def _render_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[str, Any] | None:
     """渲染任务的整个载荷就是请求（剪辑时间线、修订与版本）；同一产物身份不同请求不去重。"""
     return dict(payload or {}) if is_render_task_type(task_type) else None
+
+
+def _voice_sample_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    """声音样例按音色与台词区分候选请求；不同参数不静默去重到在途旧候选。"""
+    if task_type != "voice_sample":
+        return None
+    data = payload or {}
+    return {"voice": data.get("voice"), "prompt": data.get("prompt")}
 
 
 class ActiveTaskRequestConflict(RuntimeError):
@@ -211,7 +219,7 @@ async def reference_projection_for_queued_task(
 ) -> ReferenceUnitRequestProjection | None:
     """按任务定位信息读取当前 unit，并生成 claim/限流共用的 current-state 投影。"""
 
-    from lib.config.resolver import get_project_manager
+    from lib.project.project_manager import get_project_manager
     from lib.script.reference_video.request_projection import (
         ReferenceRequestOptions,
         project_reference_unit_request,
@@ -233,7 +241,6 @@ async def reference_projection_for_queued_task(
             script=script,
             unit=unit,
             project_path=project_path,
-            # Claim/rate-limit routing only needs the hydrated visual generation type.
             options=ReferenceRequestOptions(),
             check_asset_links=False,
         )
@@ -280,7 +287,14 @@ async def resolve_video_execution_for_queued_task(
     execution_payload = (
         without_video_execution_identity(payload) if task_type in ("video", "reference_video") else payload
     )
-    resolved = await resolver.resolve_video_backend(project, execution_payload or {}, generation_type=generation_type)
+    from lib.config.resolver import ProviderModel, VideoBucketCapabilityError
+    from lib.video_runtime.resolution import VideoRuntime
+
+    try:
+        read = await VideoRuntime(resolver).read_bucket(project, generation_type, payload=execution_payload or {})
+    except VideoBucketCapabilityError as exc:
+        return ProviderModel(exc.provider_id, exc.model_id), generation_type
+    resolved = ProviderModel(read.snapshot.provider_id, read.snapshot.model_id)
     return resolved, generation_type
 
 
@@ -303,26 +317,24 @@ async def _derive_execution_model_for_enqueue(
         from lib.config.resolver import ProviderModel
 
         return ProviderModel(RENDER_PROVIDER_ID, ""), None
-    is_text = media_type == "text"
+    if media_type == "text":
+        return None
     is_video = media_type == "video" or task_type in ("video", "reference_video")
     is_audio = media_type == "audio" or task_type == "tts"
     video_generation_type: VideoGenerationType | None = None
     try:
-        # 局部导入：lib.config 的解析链会拉进 backend 与自定义供应商装配层，入队路径不为此
-        # 付模块级导入代价。
-        from lib.config.resolver import ConfigResolver, get_project_manager
+        from lib.config.resolver import ConfigResolver, ProviderModel
         from lib.db import async_session_factory
+        from lib.project.project_manager import get_project_manager
+        from lib.video_runtime.audio import AudioRuntime
+        from lib.video_runtime.image_resolution import ImageRuntime
 
         project: dict | None = None
         if project_name:
             project = await asyncio.to_thread(get_project_manager().load_project, project_name)
 
         resolver = ConfigResolver(async_session_factory)
-        if is_text:
-            from lib.config.resolver import ProviderModel
-
-            resolved = ProviderModel("text", "")
-        elif is_video:
+        if is_video:
             resolved, video_generation_type = await resolve_video_execution_for_queued_task(
                 resolver=resolver,
                 project=project,
@@ -332,12 +344,10 @@ async def _derive_execution_model_for_enqueue(
                 resource_id=resource_id,
             )
         elif is_audio:
-            resolved = await resolver.resolve_audio_backend(project, payload or {})
+            resolved = await AudioRuntime(resolver).read_identity(project, payload or {})
         else:
-            # image_edit / 衍生资产图必然 i2i 且入队即知（唯一例外，见 docs/adr/0001），按 i2i
-            # 槽解析；其余 image 任务的任务类型执行时才定，取 t2i 作代表性 provider。
             generation_type = "i2i" if task_type in I2I_ONLY_TASK_TYPES else "t2i"
-            resolved = await resolver.resolve_image_backend(project, payload or {}, generation_type=generation_type)
+            resolved, _ = await ImageRuntime(resolver).read_identity(project, generation_type, payload=payload or {})
     except ModelNotInCatalogError as exc:
         from lib.config.resolver import ProviderModel
 
@@ -350,9 +360,6 @@ async def _derive_execution_model_for_enqueue(
     return resolved, video_generation_type
 
 
-#: 必然走 i2i 且入队即知的图片任务类型（见 ``docs/adr/0001`` 的唯一例外）：图片编辑以当前图
-#: 为唯一输入，衍生资产图以本体资产图为唯一输入。入队派生与 worker 的限流路由据此按 i2i 槽
-#: 精确解析，其余图片任务取 t2i 作代表性 provider。
 I2I_ONLY_TASK_TYPES: frozenset[str] = frozenset({"image_edit", DERIVATIVE_TASK_TYPE})
 
 ACTIVE_TASK_STATUSES = ("queued", "running")
@@ -419,9 +426,6 @@ class GenerationQueue:
         batch_unit_id: str | None = None,
         batch_unit_ids: tuple[str, ...] = (),
     ) -> dict[str, Any]:
-        # Every Web, Agent and batch generation entry reaches the queue through this
-        # method, so a project whose migration failed is refused here once instead of
-        # at each caller. Nothing is created and nothing is billed.
         await self.assert_project_migration_ok(project_name)
 
         script_file = _normalized_script_file(script_file)
@@ -429,9 +433,6 @@ class GenerationQueue:
         if task_type == "reference_video":
             payload = reference_video_enqueue_payload(payload, script_file=script_file)
 
-        # caller 没传 provider_id → 入队时主动派生一次，让 claim 走 SQL 池过滤快路径；
-        # 派生失败留 NULL，走 IS NULL 兜底，由 worker claim 后 _extract_provider 推算。
-        # 派生成功只把 provider_id 作为 claim/rate-limit advisory；视频 model 不在入队时冻结。
         if provider_id is None:
             derived = await _derive_execution_model_for_enqueue(
                 project_name=project_name,
@@ -443,12 +444,11 @@ class GenerationQueue:
             if derived is not None:
                 execution_model, _video_generation_type = derived
                 provider_id = execution_model.provider_id
-                # Video provider/model is only an advisory claim projection until the worker materializes the
-                # current request and persists its pre-submit checkpoint. Enqueue payload never freezes identity.
 
         requested_facts = _reference_request_facts(task_type, payload)
         text_request_facts = _text_request_facts(task_type, payload)
         render_request_facts = _render_request_facts(task_type, payload)
+        voice_sample_request_facts = _voice_sample_request_facts(task_type, payload)
 
         def _guard_deduped(existing_payload: dict[str, Any], existing_task_id: str) -> None:
             if requested_facts is not None and _reference_request_facts(task_type, existing_payload) != requested_facts:
@@ -463,6 +463,26 @@ class GenerationQueue:
                 and _render_request_facts(task_type, existing_payload) != render_request_facts
             ):
                 raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
+            if (
+                voice_sample_request_facts is not None
+                and _voice_sample_request_facts(task_type, existing_payload) != voice_sample_request_facts
+            ):
+                raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
+
+        if task_type == "image_edit" and resource_type is None:
+            resource_type = (payload or {}).get("resource_type")
+        asset = asset_task_target(task_type, resource_type, resource_id)
+
+        async def _guard_asset(session, new_task_id: str) -> None:
+            assert asset is not None
+            await require_asset_idle(
+                session,
+                project_name,
+                asset,
+                new_task_id=new_task_id,
+                batch_id=batch_id,
+                parent_task_id=dependency_task_id if task_type == DERIVATIVE_TASK_TYPE else None,
+            )
 
         async def _enqueue() -> dict[str, Any]:
             async with self._task_repo() as repo:
@@ -483,13 +503,15 @@ class GenerationQueue:
                     batch_id=batch_id,
                     batch_unit_id=batch_unit_id,
                     batch_unit_ids=batch_unit_ids,
+                    new_task_guard=_guard_asset if asset is not None else None,
                     dedupe_guard=_guard_deduped,
                 )
 
-        # Audio restoration observes active TTS/video consumers while holding the
-        # same per-unit admission guard.  Keeping the guard here makes every Web,
-        # Agent, and batch enqueue entry participate without duplicating checks.
-        if task_type in {"tts", "video", "reference_video"} and script_file:
+        if asset is not None:
+            async with asset_admission_locks(project_name, asset):
+                await asyncio.to_thread(asset.require_host, project_name, self._project_manager)
+                result = await _enqueue()
+        elif task_type in {"tts", "video", "reference_video"} and script_file:
             async with generation_admission_lock(
                 project_name=project_name,
                 script_file=script_file,
@@ -498,9 +520,6 @@ class GenerationQueue:
                 result = await _enqueue()
         else:
             result = await _enqueue()
-        # The unique index intentionally protects one active task per resource. A matching
-        # video task is reusable only when its durable narration request facts also match;
-        # current TTS evidence and other mutable generation intent are re-read by the worker.
         result.pop("_existing_payload", None)
         if not result.get("deduped"):
             logger.info("任务入队 task_id=%s type=%s", result["task_id"], task_type)
@@ -526,7 +545,7 @@ class GenerationQueue:
                     batch_id=batch_id,
                     project_name=project_name,
                     operation=operation,
-                    requested=requested.model_dump(mode="json"),
+                    requested=requested.model_dump(mode="json", exclude={"enqueue_problems"}),
                     blocked=[item.model_dump(mode="json") for item in blocked],
                     source=source,
                     user_id=user_id,
@@ -542,6 +561,24 @@ class GenerationQueue:
             raise
         return batch_id
 
+    async def save_generation_batch_snapshot(
+        self,
+        *,
+        project_name: str,
+        batch_id: str,
+        requested: GenerationBatchRequestSnapshot,
+        user_id: str,
+    ) -> None:
+        async with self._task_repo() as repo:
+            saved = await repo.save_batch_snapshot(
+                project_name=project_name,
+                batch_id=batch_id,
+                requested=requested.model_dump(mode="json"),
+                user_id=user_id,
+            )
+        if not saved:
+            raise GenerationBatchNotFound(f"batch '{batch_id}' does not belong to project '{project_name}'")
+
     async def get_generation_batch(
         self,
         *,
@@ -554,7 +591,6 @@ class GenerationQueue:
             batch = await repo.get_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
         if batch is None:
             raise GenerationBatchNotFound(f"batch '{batch_id}' does not belong to project '{project_name}'")
-        # 读模型按产物清单与内容摘要判定成员产物时效，读盘、等清单锁都放进工作线程。
         return await asyncio.to_thread(
             build_generation_batch_read_model, batch, batch["memberships"], batch["queue_depth"], resolver
         )
@@ -659,9 +695,12 @@ class GenerationQueue:
         media_type: str,
         *,
         pool_full_providers: frozenset[str] | None = None,
+        owned_task_ids: frozenset[str] = frozenset(),
     ) -> dict[str, Any] | None:
         async with self._task_repo() as repo:
-            task = await repo.claim_next(media_type, pool_full_providers=pool_full_providers)
+            task = await repo.claim_next(
+                media_type, pool_full_providers=pool_full_providers, owned_task_ids=owned_task_ids
+            )
         if task:
             logger.debug("任务被领取 task_id=%s", task["task_id"])
         return task
@@ -696,14 +735,15 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             await repo.persist_execution_provider_id(task_id, provider_id)
 
-    async def mark_task_succeeded(self, task_id: str, result: dict[str, Any] | None) -> int:
-        """Returns rows_affected (0 = 任务已不在 running，该写入不生效)."""
+    async def mark_task_succeeded(
+        self, task_id: str, result: dict[str, Any] | None, *, expected_project_name: str | None = None
+    ) -> int:
         async with self._task_repo() as repo:
-            affected = await repo.mark_succeeded(task_id, result)
+            affected = await repo.mark_succeeded(task_id, result, expected_project_name=expected_project_name)
         if affected > 0:
             logger.info("任务成功 task_id=%s", task_id)
         else:
-            logger.info("mark_succeeded 0 rows task_id=%s (任务已不在 running)", task_id)
+            logger.info("mark_succeeded 0 rows task_id=%s (任务不再符合写回条件)", task_id)
         return affected
 
     async def mark_task_failed(self, task_id: str, error_message: str) -> int:
@@ -711,7 +751,7 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             affected = await repo.mark_failed(task_id, error_message)
         if affected > 0:
-            logger.warning("任务失败 task_id=%s error=%s", task_id, error_message[:200])
+            logger.warning("任务失败 task_id=%s", task_id)
         else:
             logger.info("mark_failed 0 rows task_id=%s (任务已不在 running)", task_id)
         return affected
@@ -754,12 +794,23 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             return await repo.retry_artifact_download(task_id)
 
+    async def get_active_snapshot(self, *, project_name: str | None = None) -> tuple[list[dict[str, Any]], bool]:
+        async with self._task_repo() as repo:
+            return await repo.get_active_snapshot(project_name=project_name)
+
+    async def get_tasks_by_id(
+        self, task_ids: list[str], *, project_name: str | None = None
+    ) -> dict[str, dict[str, Any]]:
+        async with self._task_repo() as repo:
+            return await repo.get_many(task_ids, project_name=project_name)
+
     async def list_tasks(
         self,
         *,
         project_name: str | None = None,
         status: str | None = None,
         task_type: str | None = None,
+        resource_id: str | None = None,
         source: str | None = None,
         page: int = 1,
         page_size: int = 50,
@@ -770,6 +821,7 @@ class GenerationQueue:
                 project_name=project_name,
                 status=status,
                 task_type=task_type,
+                resource_id=resource_id,
                 source=source,
                 page=page,
                 page_size=page_size,
@@ -826,5 +878,4 @@ def read_queue_poll_interval() -> float:
     return max(0.1, float(TASK_POLL_INTERVAL_SEC))
 
 
-# 调用通道提交后的供应商任务 id 经本队列落库。按名字取单例，打桩本模块的 get_generation_queue 照常生效。
 install_provider_job_id_store(lambda: get_generation_queue())

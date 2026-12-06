@@ -1,53 +1,36 @@
 import type { Page } from "@playwright/test";
 import { box, clearAgentOverlay, waitForEntrance } from "../support/region-helpers.ts";
-import { recorded } from "../support/recorded.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
+import { recordedDemoEpisode, workspaceOverride } from "../support/workspace-override.ts";
 
-// 广告项目：概览常驻「创作灵感」与「商品」区承担首次录入，故事设定在视频页的「故事设定」tab。
-// 录制的演示项目改成广告项目，数据全用场景内覆盖。
 const OVERVIEW_PATH = "/app/projects/demo";
 const SETTING_PATH = "/app/projects/demo/episodes/1?view=setting";
-const PROJECT = "GET /api/v1/projects/demo";
-// 项目事件流是 SSE，没有录制；按不可重试的状态拒绝，页面停在替换的项目数据上。
 const EVENT_STREAM: ApiOverrides = {
   "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
 };
 
-interface RecordedProject {
-  project: Record<string, unknown> & { episodes: Record<string, unknown>[] };
-}
-const recordedProject = recorded<RecordedProject>("project-demo.json");
-const [firstEpisode] = recordedProject.project.episodes;
+const firstEpisode = recordedDemoEpisode();
 
 const repeat = (text: string, times: number) => Array.from({ length: times }, () => text).join("");
 
 function adProject(project: Record<string, unknown>): ApiOverrides {
   return {
     ...EVENT_STREAM,
-    [PROJECT]: {
-      status: 200,
-      body: {
-        ...recordedProject,
-        project: {
-          ...recordedProject.project,
-          content_mode: "ad",
-          target_duration: 30,
-          brief: "",
-          products: {},
-          overview: null,
-          episodes: [{ ...firstEpisode, episode: 1, title: "" }],
-          ...project,
-        },
-      },
-    },
+    ...workspaceOverride({
+      content_mode: "ad",
+      target_duration: 30,
+      brief: "",
+      products: {},
+      overview: null,
+      episodes: [{ ...firstEpisode, episode: 1, title: "" }],
+      ...project,
+    }),
   };
 }
 
-// 刚建好的广告项目：没有创作灵感，也没有商品。
 const NEW_AD = adProject({});
 
-// 压力变体：很长的创作灵感、自定义目标时长、十二个长名称长描述的商品，以及写成分秒脚本的长梗概。
 const LONG_AD = adProject({
   title: "夏日汽水：给通勤路上的年轻人一口能喝出海风的清爽，并在三十秒里讲清楚三种口味",
   target_duration: 45,
@@ -72,7 +55,6 @@ const LONG_AD = adProject({
   },
 });
 
-// 截图用的常规数据：三个商品与一份短的故事设定。区域高过 1024×600 的视口时元素截图会拼接错位，长数据只跑探针。
 const REGULAR_AD = adProject({
   title: "夏日汽水",
   brief: "面向通勤年轻人，调性轻快；说清低糖、真果汁与气泡足三个卖点。",
@@ -123,12 +105,12 @@ defineRegionScenarios("广告项目概览与故事设定", [
       await expect(brief(page).getByRole("radio", { name: "30 秒" })).toBeChecked();
       await expect(products(page).getByRole("button", { name: "添加商品" })).toBeVisible();
     },
-    screenshot: { name: "ad-overview-new-products", target: products },
   },
   {
     name: "长创作灵感与十二个商品：字段随内容撑高，由画布滚动到最后一个商品",
     path: OVERVIEW_PATH,
     api: LONG_AD,
+    viewports: "both",
     ready: overviewReady,
     act: async (page) => {
       await clearAgentOverlay(page);
@@ -142,6 +124,7 @@ defineRegionScenarios("广告项目概览与故事设定", [
     name: "已登记三个商品：整行列出缩略图、名称与描述，标题行有「查看全部」与「添加商品」",
     path: OVERVIEW_PATH,
     api: REGULAR_AD,
+    a11y: true,
     ready: overviewReady,
     act: async (page) => {
       await clearAgentOverlay(page);
@@ -151,7 +134,6 @@ defineRegionScenarios("广告项目概览与故事设定", [
         "/app/projects/demo/products",
       );
     },
-    screenshot: { name: "ad-overview-products", target: products },
   },
   {
     name: "创作灵感有修改时下方出现未保存提示条",
@@ -176,7 +158,6 @@ defineRegionScenarios("广告项目概览与故事设定", [
       await brief(page).getByText("60 秒", { exact: true }).click();
       await expect(brief(page).getByRole("button", { name: "保存" })).toBeVisible();
     },
-    screenshot: { name: "ad-overview-brief-unsaved", target: brief },
   },
   {
     name: "「添加商品」从右侧打开资产详情 Sheet 的新建表单",
@@ -189,7 +170,6 @@ defineRegionScenarios("广告项目概览与故事设定", [
       const sheet = page.getByRole("dialog");
       await sheet.waitFor();
       await waitForEntrance(sheet);
-      // 右侧 Sheet 贴着视口右边缘
       const viewportWidth = page.viewportSize()?.width ?? 0;
       const rect = await box(sheet);
       expect(Math.round(rect.x + rect.width)).toBe(viewportWidth);
@@ -199,6 +179,7 @@ defineRegionScenarios("广告项目概览与故事设定", [
     name: "视频页的「故事设定」tab：排在第一个，没有批量动作，也没有「从原文生成」",
     path: SETTING_PATH,
     api: REGULAR_AD,
+    a11y: true,
     ready: settingReady,
     act: async (page) => {
       await clearAgentOverlay(page);
@@ -208,12 +189,12 @@ defineRegionScenarios("广告项目概览与故事设定", [
       await expect(storySetting(page).getByRole("button", { name: /从原文/ })).toHaveCount(0);
       await expect(page.getByRole("button", { name: /补齐/ })).toHaveCount(0);
     },
-    screenshot: { name: "ad-story-setting", target: storySetting },
   },
   {
     name: "「故事设定」tab 的分秒脚本式长梗概与长世界观：字段随内容撑高，由视图滚动到底",
     path: SETTING_PATH,
     api: LONG_AD,
+    viewports: "both",
     ready: settingReady,
     act: async (page) => {
       await clearAgentOverlay(page);

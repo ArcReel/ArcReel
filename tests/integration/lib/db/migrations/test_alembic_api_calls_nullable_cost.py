@@ -38,12 +38,11 @@ def _costs(engine: sa.Engine) -> dict[int, float | None]:
 
 
 def test_upgrade_makes_cost_nullable_and_adds_columns_without_backfill(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ) -> None:
     revision, parent = migration_revisions(_MIGRATION_GLOB)
-    config, database = alembic_cfg
-    command.upgrade(config, parent)
+    config, database = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{database}")
     try:
         before = _column_info(engine)
@@ -57,11 +56,9 @@ def test_upgrade_makes_cost_nullable_and_adds_columns_without_backfill(
 
         after = _column_info(engine)
         assert after.keys() >= _NEW_COLUMNS
-        # 费用可空，服务端默认不变；新列全部可空且没有默认。
         assert after["cost_amount"][0] is False
         assert after["cost_amount"][1] in ("0.0", "'0.0'")
         assert all(after[name] == (False, None) for name in _NEW_COLUMNS)
-        # 历史行原样保留：既不把 0 改成 NULL，也不回填新列。
         assert _costs(engine) == {1: 0.0, 2: 1.5}
         with engine.begin() as connection:
             rows = connection.execute(
@@ -71,9 +68,7 @@ def test_upgrade_makes_cost_nullable_and_adds_columns_without_backfill(
                 )
             ).fetchall()
         assert [tuple(row) for row in rows] == [(None, None, None, None, 10), (None, None, None, None, None)]
-        # 重建表不丢既有索引
         assert _indexes(engine) >= {"idx_api_calls_project_name", "idx_api_calls_status", "idx_api_calls_task_id"}
-        # 迁移后可写入 NULL 费用，与 0 区分
         with engine.begin() as connection:
             connection.execute(sa.text(_INSERT_CALL), {"id": 3, "cost_amount": None, "input_tokens": 5})
         assert _costs(engine)[3] is None
@@ -82,12 +77,11 @@ def test_upgrade_makes_cost_nullable_and_adds_columns_without_backfill(
 
 
 def test_downgrade_restores_not_null_cost_and_drops_new_columns(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ) -> None:
     revision, parent = migration_revisions(_MIGRATION_GLOB)
-    config, database = alembic_cfg
-    command.upgrade(config, revision)
+    config, database = alembic_at(revision)
     engine = sa.create_engine(f"sqlite:///{database}")
     try:
         with engine.begin() as connection:
@@ -99,7 +93,6 @@ def test_downgrade_restores_not_null_cost_and_drops_new_columns(
         info = _column_info(engine)
         assert not _NEW_COLUMNS & info.keys()
         assert info["cost_amount"][0] is True
-        # 未定价的行降级后只能回退为 0，已定价的行不变。
         assert _costs(engine) == {1: 0.0, 2: 2.5}
         assert _indexes(engine) >= {"idx_api_calls_project_name", "idx_api_calls_status", "idx_api_calls_task_id"}
     finally:

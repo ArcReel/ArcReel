@@ -11,6 +11,7 @@ from lib.backends.text_backends.base import (
     TextTaskTier,
     TextTaskType,
 )
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.backends.text_backends.registry import create_backend, get_registered_backends, register_backend
 
 __all__ = [
@@ -23,22 +24,16 @@ __all__ = [
     "TextGenerationResult",
     "TextTaskTier",
     "TextTaskType",
+    "UnsupportedReasoningEffortError",
     "create_backend",
     "get_registered_backends",
     "register_backend",
 ]
 
-# Backend auto-registration
 from lib.backends.providers import PROVIDER_GEMINI
 from lib.backends.text_backends.gemini import GeminiTextBackend
 
 register_backend(PROVIDER_GEMINI, GeminiTextBackend)
-
-from lib.backends.providers import PROVIDER_ARK, PROVIDER_ARK_AGENT_PLAN
-from lib.backends.text_backends.ark import ArkTextBackend
-
-register_backend(PROVIDER_ARK, ArkTextBackend)
-register_backend(PROVIDER_ARK_AGENT_PLAN, ArkTextBackend)
 
 from lib.backends.providers import PROVIDER_GROK
 from lib.backends.text_backends.grok import GrokTextBackend
@@ -52,10 +47,4 @@ register_backend(PROVIDER_OPENAI, OpenAITextBackend)
 
 from lib.backends.text_backends.openai_responses import OpenAIResponsesTextBackend
 
-# 内置 openai 的文本经 Responses 调用；按调用通道而非 provider 命名，provider 名仍由构造参数决定。
 register_backend("openai-responses", OpenAIResponsesTextBackend)
-
-from lib.backends.providers import PROVIDER_AGNES
-from lib.backends.text_backends.agnes import AgnesTextBackend
-
-register_backend(PROVIDER_AGNES, AgnesTextBackend)

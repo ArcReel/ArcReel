@@ -18,6 +18,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_market_core.endpoint_definition import (
@@ -34,10 +35,11 @@ from arcreel_market_core.endpoint_definition import (
 from lib.custom_provider import make_endpoint_key, make_provider_id
 from lib.custom_provider.comfyui.import_shapes import ImportShape, route_import_payload, ui_workflow_refusal
 from lib.custom_provider.discovery_formats import endpoint_attachment_holds
-from lib.custom_provider.endpoint_resolution import derive_mirror_columns
+from lib.custom_provider.endpoint_resolution import derive_mirror_columns, endpoint_spec_from_row
 from lib.db import get_async_session
 from lib.db.base import dt_to_iso
 from lib.db.models.custom_endpoint import CustomEndpoint
+from lib.db.models.custom_provider import CustomProviderModel
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository, EndpointReference
 from lib.infra.api_errors import ConflictError, NotFoundError, UnprocessableError
 from server.i18n import Translator
@@ -59,24 +61,16 @@ router = APIRouter(prefix="/custom-endpoints", tags=["Custom Endpoints"])
 router.include_router(endpoint_tests.router)
 router.include_router(comfyui_inference.router)
 
-#: 请求体即定义 JSON 原样。刻意不声明成 ``dict``：非对象的输入（数组、裸串）也要经共享校验器
-#: 产出定位到字段的诊断，而不是撞上 FastAPI 自己的一套 422 形状。
 DefinitionBody = Annotated[Any, Body()]
 
-#: 粘进来的是原始 workflow 时，由导入方指定它产图还是产视频——workflow 本身不声明这件事。
 ImportMediaType = Literal["image", "video"]
-
-
-# ---------------------------------------------------------------------------
-# Pydantic 模型
-# ---------------------------------------------------------------------------
 
 
 class CustomEndpointResponse(BaseModel):
     """一条自定义调用端点。``definition`` 即导出内容，客户端直接存成文件。"""
 
     id: int
-    key: str  # ce-<id>，系统分配、不透明
+    key: str
     display_name: str
     kind: str
     schema_version: str
@@ -98,7 +92,6 @@ class DuplicateDescriptor(BaseModel):
     key: str
     display_name: str
     version: str
-    # 既有定义相对待导入文件的新旧
     relation: VersionRelation
 
 
@@ -122,14 +115,10 @@ class ValidateResponse(BaseModel):
     errors: list[dict[str, str]]
     warnings: list[dict[str, str]]
     duplicates: list[DuplicateDescriptor]
-    # meta.hints 原样回显（base_url 与建议模型）；只展示，不复合创建供应商。
     hints: dict[str, Any] | None = None
     schema_version: SchemaVersionInfo
-    # 定义未声明（或声明值不是 semver）、或应用版本读不出时为 null。
     min_app_version: MinAppVersionInfo | None = None
-    # 这份载荷被当成什么收的：端点定义、ComfyUI 的 API workflow，还是提交不了的 UI 格式。
     import_shape: ImportShape
-    # 原始 API workflow 的包装结果；另两种形状为 null，客户端继续用自己手上那份。
     wrapped_definition: dict[str, Any] | None = None
 
 
@@ -140,11 +129,6 @@ class EndpointReferenceDescriptor(BaseModel):
     provider_display_name: str
     model_id: str
     model_display_name: str
-
-
-# ---------------------------------------------------------------------------
-# 辅助函数
-# ---------------------------------------------------------------------------
 
 
 def endpoint_response(
@@ -290,11 +274,6 @@ async def _invalidate_backend_cache() -> None:
     invalidate_backend_cache()
 
 
-# ---------------------------------------------------------------------------
-# CRUD
-# ---------------------------------------------------------------------------
-
-
 @router.post("", status_code=201)
 async def create_endpoint(
     body: DefinitionBody,
@@ -406,6 +385,15 @@ async def update_endpoint(
     )
     if row is None:
         raise NotFoundError("custom_endpoint_not_found")
+    if not endpoint_spec_from_row(row).image_url_input_supported:
+        await session.execute(
+            update(CustomProviderModel)
+            .where(
+                CustomProviderModel.endpoint == make_endpoint_key(endpoint_id),
+                CustomProviderModel.image_input_mode == "url",
+            )
+            .values(image_input_mode=None)
+        )
     await session.commit()
     await _invalidate_backend_cache()
     await session.refresh(row)

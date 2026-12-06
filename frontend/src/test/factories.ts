@@ -1,4 +1,12 @@
-import type { NarrationSegment, ScriptOverwrite, ScriptOverwriteEntry, TaskItem } from "@/types";
+import type {
+  NarrationSegment,
+  ProjectData,
+  ScriptOverwrite,
+  ScriptOverwriteEntry,
+  TaskItem,
+  WorkspaceEpisodeSummary,
+  WorkspaceResponse,
+} from "@/types";
 import type { ReferenceUnitCapability } from "@/types/reference-video";
 import type {
   WorkflowContent,
@@ -8,8 +16,6 @@ import type {
 } from "@/types/workflow";
 
 
-/** Shared test factory for `TaskItem`. Defaults model a freshly-queued
- *  reference_video task; callers override fields relevant to each scenario. */
 export function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
   return {
     task_id: "t1",
@@ -35,7 +41,6 @@ export function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
   };
 }
 
-/** 一个最小可用的计划步骤；各用例只覆盖自己关心的轴。 */
 export function makeStep(overrides: Partial<WorkflowPlanStep> = {}): WorkflowPlanStep {
   return {
     id: "video",
@@ -52,7 +57,6 @@ export function makeStep(overrides: Partial<WorkflowPlanStep> = {}): WorkflowPla
   };
 }
 
-/** 一集的内容现状；缺省是有集原文、正式脚本 2 条、提示词都已编写、没有草稿与提醒。 */
 export function makeContent(overrides: Partial<WorkflowContent> = {}): WorkflowContent {
   return {
     episode_count: 1,
@@ -63,7 +67,6 @@ export function makeContent(overrides: Partial<WorkflowContent> = {}): WorkflowC
     episode_source: "present",
     episode_plan_stale: false,
     expected_stale_script_plan_revision: null,
-    drafts: [],
     formal_script: "present",
     script_item_count: 2,
     pending_authoring_ids: [],
@@ -78,7 +81,7 @@ export function makeContent(overrides: Partial<WorkflowContent> = {}): WorkflowC
 
 export function makeStatus(overrides: Partial<WorkflowStatus> = {}): WorkflowStatus {
   return {
-    schema_version: 2,
+    schema_version: 3,
     project_revision: "sha256-v1:project",
     source_revision: "sha256-v1:source",
     project: { content_mode: "narration", generation_mode: "storyboard", grid_storyboard: false },
@@ -104,7 +107,7 @@ export function makeStatus(overrides: Partial<WorkflowStatus> = {}): WorkflowSta
 export function makePlan(overrides: Partial<WorkflowPlan> = {}): WorkflowPlan {
   const status = overrides.status ?? makeStatus();
   return {
-    schema_version: 2,
+    schema_version: 3,
     status,
     steps: [makeStep()],
     blockers: status.blockers,
@@ -115,7 +118,6 @@ export function makePlan(overrides: Partial<WorkflowPlan> = {}): WorkflowPlan {
   };
 }
 
-/** 一条旁白分镜；默认两侧提示词都是文本形态，各用例按需覆盖为结构化或待编写（null）。 */
 export function makeNarrationSegment(overrides: Partial<NarrationSegment> = {}): NarrationSegment {
   return {
     segment_id: "E1S01",
@@ -132,7 +134,6 @@ export function makeNarrationSegment(overrides: Partial<NarrationSegment> = {}):
   };
 }
 
-/** 服务端逐单元定桶结论的共享构造器；缺省是无引用、落 i2v 的单元，各场景按需覆盖。 */
 export function makeReferenceUnitCapability(
   unitId: string,
   overrides: Partial<ReferenceUnitCapability> = {},
@@ -154,7 +155,6 @@ export function makeReferenceUnitCapability(
   };
 }
 
-/** 覆盖清单条目的共享构造器；缺省是名下没有任何产物的条目。 */
 export function makeScriptOverwriteEntry(
   id: string,
   overrides: Partial<ScriptOverwriteEntry> = {},
@@ -170,7 +170,6 @@ export function makeScriptOverwriteEntry(
   };
 }
 
-/** 覆盖清单的共享构造器；`text` 是服务端渲染好的丢失清单，确认框原样呈现。 */
 export function makeScriptOverwrite(overrides: Partial<ScriptOverwrite> = {}): ScriptOverwrite {
   return {
     revision: "sha256-v1:formal",
@@ -183,5 +182,40 @@ export function makeScriptOverwrite(overrides: Partial<ScriptOverwrite> = {}): S
     grid_count: 0,
     text: "",
     ...overrides,
+  };
+}
+
+export function makeWorkspaceResponse(
+  project: ProjectData,
+  asset_fingerprints?: Record<string, number>,
+): WorkspaceResponse {
+  const status = project.status;
+  const episodes: WorkspaceEpisodeSummary[] = (project.episodes ?? []).map((ep) => ({
+    episode: ep.episode,
+    script_status: ep.script_status ?? "none",
+    status: ep.status ?? "draft",
+    item_count: ep.item_count ?? 0,
+    duration_seconds: ep.duration_seconds ?? 0,
+    needs_replan: ep.needs_replan ?? 0,
+    videos: ep.videos ?? { total: 0, available: 0 },
+    storyboards: ep.storyboards ?? { total: 0, available: 0 },
+  }));
+  return {
+    project,
+    summary: {
+      currency: "registered",
+      needs_repair: status?.needs_repair ?? false,
+      repair_reason: status?.repair_reason ?? null,
+      assets: status?.assets ?? {},
+      episodes_summary: status?.episodes_summary ?? {
+        total: episodes.length,
+        scripted: episodes.filter((e) => e.script_status === "generated").length,
+        in_production: episodes.filter((e) => e.status === "in_production").length,
+        completed: episodes.filter((e) => e.status === "completed").length,
+      },
+      source_remaining: status?.source_remaining ?? false,
+      episodes,
+    },
+    ...(asset_fingerprints !== undefined ? { asset_fingerprints } : {}),
   };
 }

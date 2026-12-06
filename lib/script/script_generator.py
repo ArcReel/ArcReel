@@ -10,9 +10,8 @@ import functools
 import hashlib
 import json
 import logging
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,7 +31,7 @@ from lib.artifacts.artifact_provenance import (
     project_ad_episode_script_inputs,
 )
 from lib.backends.providers import CallPurpose
-from lib.backends.text_backends.base import DEFAULT_MAX_OUTPUT_TOKENS, TextGenerationRequest, TextTaskType
+from lib.backends.text_backends.base import TextGenerationRequest, TextTaskType
 from lib.backends.text_generator import TextGenerator
 from lib.config.resolver import ConfigResolver, VideoGenerationType, video_bucket_for_generation_mode
 from lib.db import async_session_factory
@@ -45,22 +44,20 @@ from lib.episode.episode_paths import (
     episode_drafts_dir,
 )
 from lib.generation.video_request_facts import (
-    CONFIGURED_VIDEO_IDENTITY,
     VideoRequestFacts,
     VideoRequestFactsError,
     VideoRequestFactsFailure,
     VideoRoute,
-    evaluate_video_request_facts,
+    plan_capability_inputs,
     planning_durations,
     reference_migration_durations,
     require_video_request_facts,
 )
 from lib.i18n import _ as translate
-from lib.infra.async_thread import run_sync_transaction
+from lib.infra.async_thread import run_noninterruptible_async, run_noninterruptible_sync, run_sync_transaction
 from lib.infra.content_digest import sha256_file
 from lib.infra.text_utils import strip_json_code_fences
 from lib.project.asset_types import asset_name_comparison_key
-from lib.project.item_id_history import issue_landing_item_ids
 from lib.project.project_manager import ProjectManager, ScriptWriteConflict
 from lib.prompts.prompt_builders_ad import (
     build_ad_prompt,
@@ -74,25 +71,8 @@ from lib.prompts.prompt_builders_script import (
     build_narration_prompt,
     render_drama_content_for_prompt_authoring,
 )
-from lib.script.draft_quarantine import (
-    PROMOTE_TOOL_NAME,
-    QUARANTINE_KIND_DRAMA_SCRIPT_PLAN,
-    QUARANTINE_KIND_NARRATION_SCRIPT_PLAN,
-    QUARANTINE_KIND_PROMPT_AUTHORING,
-    QUARANTINE_KIND_SCRIPT_PLAN,
-    clear_quarantine,
-    draft_revision,
-    quarantine_and_report,
-    quarantine_path,
-    read_quarantine,
-)
-from lib.script.draft_violation import (
-    SCHEMA_ERROR_PARAM,
-    locate_violations,
-    locate_violations_by_id,
-    schema_violations,
-)
 from lib.script.item_excerpt import find_item
+from lib.script.item_ids import item_id_number
 from lib.script.plan_new_assets import (
     NEW_ASSETS_FIELD,
     NewAssetResolution,
@@ -121,6 +101,7 @@ from lib.script.reference_video.draft_validation import (
 from lib.script.reference_video.duration_slots import resolve_duration_slot
 from lib.script.reference_video.request_projection import ReferenceUnitHydration
 from lib.script.reference_video.unit_capabilities import hydrate_reference_units
+from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_document import (
     build_materialized_script,
     episode_ledger_entry,
@@ -133,12 +114,14 @@ from lib.script.script_models import (
     AdEpisodeScript,
     AdReferenceFlatScript,
     AdVisualScript,
+    AuthoredReferenceUnit,
     DramaEpisodeScript,
     DramaSceneContent,
     DramaVisualScript,
     NarrationEpisodeScript,
     NarrationScriptPlanDraft,
     NarrationVisualEpisodeScript,
+    ReferenceAuthoringResponse,
     ReferencePromptAuthoringFlatScript,
     ReferenceScriptPlanDraft,
     ReferenceVideoScript,
@@ -163,43 +146,29 @@ from lib.script.script_skeleton import resolve_declared_kind, resolve_kind_items
 from lib.script.script_structure_validator import validate_script_structure
 from lib.speech.speech_composition import require_script_unit_admitted
 from lib.speech.speech_rate import project_speech_rate_override
+from lib.video_runtime.resolution import read_video_request_facts
 
 logger = logging.getLogger(__name__)
 
-
-class _UnsetExpectedFingerprint:
-    pass
-
-
-_UNSET_EXPECTED_FINGERPRINT = _UnsetExpectedFingerprint()
-
-# drama script_plan 时长的归一化口径：与 DramaSceneContent.duration_seconds（非 strict int）同一套，
-# 避免校验侧与落盘侧对 "4" / 4.0 这类取值判断不一致。默认值也取字段声明，不另写字面量。
 _DURATION_ADAPTER = TypeAdapter(int)
 _DRAMA_DEFAULT_DURATION = DramaSceneContent.model_fields["duration_seconds"].default
 
-#: dry-run 在本次没有条目要编写时的回答：此时真实运行不会调用文本模型，也就没有 prompt 可预览。
 _NO_ENTRY_TO_AUTHOR_NOTE = (
     "本次没有要编写的条目：运行时不会调用文本模型；要覆盖已有视觉层，请用 entry_ids 点名条目并传 rewrite=true。"
 )
 
-#: ad 参考生视频单元正文的放行口径：这几类发声归属问题由 needs_replan 标记承接，不阻断落盘。
 _AD_UNIT_REPLAN_CODES = frozenset({"mixed_speech", "empty_speaker", "parse_failed"})
 
-# 提示词编写的 LLM 视觉层响应：骨架种类 → 校验模型。参考生视频单元另走保结构正文改写。
 _VISUAL_RESPONSE_SCHEMA: dict[str, type[BaseModel]] = {
     "segments": NarrationVisualEpisodeScript,
     "scenes": DramaVisualScript,
     "shots": AdVisualScript,
 }
 
-# 质量探针阈值：仅捕极端短样本，正常完整描述应远超这些值。
 _QUALITY_PROBE_SCENE_MIN_LEN = 40
 _QUALITY_PROBE_ACTION_MIN_LEN = 25
 _QUALITY_PROBE_UNIT_TEXT_MIN_LEN = 15
 
-# 骨架种类 → 响应校验模型。模型类属上层依赖、不进 SKELETONS 窄表，映射留本地。
-# 键与 SKELETONS 逐一对应；新增第五种骨架时穷尽性断言逐个报红。
 _KIND_PARSE_SCHEMA: dict[str, type[BaseModel]] = {
     "segments": NarrationEpisodeScript,
     "scenes": DramaEpisodeScript,
@@ -210,6 +179,16 @@ _KIND_PARSE_SCHEMA: dict[str, type[BaseModel]] = {
 
 class PromptAuthoringTargetError(ValueError):
     """提示词编写的对象无效：该集尚无正式脚本，或 ``entry_ids`` 点名的条目不在正式脚本里。"""
+
+
+class ReferenceAuthoringFailed(ValueError):
+    def __init__(self, failed_units: list[dict[str, str]]) -> None:
+        self.failed_units = failed_units
+        super().__init__(
+            "；".join(
+                f"{unit['unit_id']}: {unit['message']} {unit.get('abort_reason', '')}".rstrip() for unit in failed_units
+            )
+        )
 
 
 class PromptAuthoringUnitRejected(ValueError):
@@ -224,15 +203,6 @@ class PromptAuthoringUnitRejected(ValueError):
         super().__init__(message)
         self.code = code
         self.params = params
-
-
-#: 晋升前正式剧本单元预判的问题码 → 草稿晋升的文案 key。编写入口把同一份预判报成任务失败，
-#: 草稿晋升要说明的是「草稿未采用」，文案另起一套。
-_FORMAL_UNIT_PROMOTION_KEYS: dict[str, str] = {
-    "prompt_authoring_dialogue_overload": "draft_formal_unit_dialogue_overload",
-    "prompt_authoring_duration_off_tier": "draft_formal_unit_duration_off_tier",
-    "prompt_authoring_unit_invalid": "draft_formal_unit_invalid",
-}
 
 
 class UnitDurationOffTier(ValueError):
@@ -253,7 +223,7 @@ class UnitDurationOffTier(ValueError):
 
 
 class AdScriptRejected(ValueError):
-    """广告/短片整份生成的产出违约：不写正式脚本、不登记资产、不落待修复草稿。
+    """广告/短片整份生成的产出违约：不写正式脚本、不登记资产。
 
     ``problems`` 逐条说明违约，供任务失败原因展示；用户可以补充附加指令后重新生成。
     """
@@ -301,9 +271,7 @@ class ScriptPlanMaterializationReceipt:
 
     episode: int
     script_filename: str
-    #: 新正式剧本的全部条目 id（均待编写），按脚本规划顺序。
     entry_ids: tuple[str, ...]
-    #: 旧正式剧本里有、新剧本里已不存在的条目 id，按旧剧本顺序。
     removed: tuple[str, ...]
 
 
@@ -354,7 +322,6 @@ class ScriptGenerator:
     提示词编写按正式剧本补写待编写条目；内容确认时把脚本规划机械转为正式剧本；ad 尚无正式剧本时整份生成
     """
 
-    # 类属性缺省，绕过 __init__ 构造的实例同样读到 None；解析时按需回退到生产 ConfigResolver。
     config_resolver: ConfigResolver | None = None
 
     def __init__(
@@ -376,12 +343,10 @@ class ScriptGenerator:
         self.generator = generator
         self.config_resolver = config_resolver
         self._script_plan_fingerprint: str | None = None
-        #: 加载器读到的脚本规划顶层 ``new_assets``，物化时据此改写引用并登记。
         self._script_plan_new_assets: object = None
         self._artifact_basis: ArtifactBasisDescriptor | None = None
         self._script_plan_input_claim: ArtifactInputClaim | None = None
 
-        # 加载 project.json
         self.project_json = self._load_project_json()
         self.content_mode = self.project_json.get("content_mode", "narration")
 
@@ -420,11 +385,6 @@ class ScriptGenerator:
         """该集正式剧本的文件名与写入基线指纹（文件不存在时指纹为 None）。"""
         filename = output_filename or formal_script_filename(self.project_path, self.project_json, episode)
         return filename, content_fingerprint(self.project_path / "scripts" / filename)
-
-    def _issue_landing_item_ids(self, script_data: dict[str, Any]) -> None:
-        """落盘前由服务端给生成产出的条目发号（见 ``item_id_history.issue_landing_item_ids``）；须在线程里调用。"""
-        pm = ProjectManager.for_project_dir(self.project_path)
-        issue_landing_item_ids(self.project_path, pm.load_project(self.project_path.name), script_data)
 
     def _save_script(self, script_data: dict[str, Any], filename: str, **kwargs: Any) -> Path:
         """经写盘统一入口保存剧本；ProjectManager 构造时会建目录，须在线程里调用。"""
@@ -482,7 +442,7 @@ class ScriptGenerator:
         overwrite_revision: str | None = None,
         rewritten_entry_ids: list[str] | None = None,
         skipped_entry_ids: list[str] | None = None,
-        before_quarantine_commit: Callable[[], None] | None = None,
+        failed_units: list[dict[str, str]] | None = None,
         regenerate: bool = False,
         registered_assets: list[dict[str, str]] | None = None,
     ) -> Path:
@@ -518,13 +478,6 @@ class ScriptGenerator:
         if self.generator is None:
             raise RuntimeError("TextGenerator 未初始化，请使用 ScriptGenerator.create() 工厂方法")
 
-        # 兑现 docstring 的「只决定文件名、不接受目录」契约:写盘咽喉 _safe_subpath 能挡绝对
-        # 路径与 path traversal,但不会挡子目录(`subdir/x.json` 拼出的 realpath 仍在 scripts/
-        # 内,会让剧本写到 scripts/subdir/x.json,偏离扁平布局)。在公开 API 入口 fail-fast 拒,
-        # 既兑现契约也避免跑完整套生成流程才撞到错。
-        # 显式拒 `\\`:POSIX 上 Path 不当其为分隔符,但 Windows 上是;按跨平台兼容做防御。
-        # 空字符串 "" 也显式拒:Path("").name == "" 等于 output_filename 会过前两条,
-        # 带空 filename 流到 save_script 在写盘阶段才崩;入口 fail-fast 才不撕裂时机。
         if output_filename is not None and (
             not output_filename or Path(output_filename).name != output_filename or "\\" in output_filename
         ):
@@ -534,8 +487,6 @@ class ScriptGenerator:
         self._artifact_basis = None
         self._script_plan_input_claim = None
         gen_mode = self.generation_mode
-        # 基线先于读入正式剧本：编写用的快照与 expected_fingerprint 出自同一时刻之前，两者之间
-        # 落下的并发保存在写入时按冲突拒绝，而不是被本次写回覆盖。
         filename, formal_baseline = await asyncio.to_thread(self._formal_script_baseline, episode, output_filename)
         if regenerate:
             if self.content_mode != "ad":
@@ -564,7 +515,6 @@ class ScriptGenerator:
                 )
             if entry_ids:
                 raise PromptAuthoringTargetError(f"集（id={episode}）尚无正式脚本，entry_ids 无从对应")
-            # ad 两种生成模式都一键生成、不走 script_plan；参考生视频直接产出自包含 video_units。
             prompt, schema = await self._compose_ad(episode, gen_mode, instructions)
             return await self._generate_and_save(
                 prompt,
@@ -575,8 +525,10 @@ class ScriptGenerator:
             )
 
         _require_overwrite_acknowledged(targets, formal_baseline, overwrite_revision)
+        if failed_units is not None:
+            failed_units.clear()
         if rewritten_entry_ids is not None:
-            rewritten_entry_ids[:] = targets.ids
+            rewritten_entry_ids[:] = () if targets.kind == "video_units" and self.content_mode != "ad" else targets.ids
         if skipped_entry_ids is not None:
             skipped_entry_ids[:] = targets.selection.skipped
         output_path = self.project_path / "scripts" / filename
@@ -599,7 +551,8 @@ class ScriptGenerator:
                 targets,
                 formal_baseline=formal_baseline,
                 instructions=instructions,
-                before_quarantine_commit=before_quarantine_commit,
+                written_ids=rewritten_entry_ids,
+                failed_units=failed_units,
             )
 
         if targets.kind == "scenes":
@@ -616,7 +569,6 @@ class ScriptGenerator:
             TextGenerationRequest(
                 prompt=await self._build_visual_prompt(episode, targets, instructions),
                 response_schema=_VISUAL_RESPONSE_SCHEMA[targets.kind],
-                max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
             )
         )
         authored = self._merge_visual_layer(targets, self._parse_visual_layer(result.text, targets), episode)
@@ -651,7 +603,6 @@ class ScriptGenerator:
             script_plan_segments=entries,
             aspect_ratio=self._resolve_aspect_ratio(),
             episode=episode,
-            # 输出语言取项目 source_language，与正式剧本透传的内容字段同一语言（同 drama）
             target_language=self.project_json.get("source_language") or "中文",
             instructions=instructions,
         )
@@ -723,7 +674,6 @@ class ScriptGenerator:
             reference_unit_durations=reference_unit_durations,
             facts=facts,
         )[targets.kind]
-        # _add_metadata 按集号改写 id 前缀；正式剧本里的 id 是写回的定位锚，不随编写改变。
         replacements: dict[str, dict] = {}
         for entry_id, item in zip(targets.ids, finished, strict=True):
             item[targets.id_field] = entry_id
@@ -743,7 +693,7 @@ class ScriptGenerator:
     async def _load_plan_entries_for_materialization(self, episode: int) -> tuple[ScriptPlanKind, list[dict]]:
         """按项目路线读脚本规划并过物化的准入断言，返回 (变体, 条目)。
 
-        三条路线各自的加载器负责结构校验、待修复草稿守卫与规划指纹 / 输入登记的冻结；时长档位与
+        三条路线各自的加载器负责结构校验与规划指纹 / 输入登记的冻结；时长档位与
         发声准入按当前视频能力判定。参考生视频单元正文不按机器口径预判：单元以待编写落盘，正文由之后的
         提示词编写改写并在那里校验。
         """
@@ -775,6 +725,7 @@ class ScriptGenerator:
         expected_plan_revision: str,
         expected_script_fingerprint: str | None,
         project_update: Callable[[dict[str, Any]], None],
+        validate_locked: Callable[[dict[str, Any], Path], None] | None = None,
     ) -> ScriptPlanMaterializationReceipt:
         """内容确认时把脚本规划整份转为正式剧本：旧剧本（若有）整份被替换，不沿用任何条目。
 
@@ -791,11 +742,9 @@ class ScriptGenerator:
         self._artifact_basis = None
         self._script_plan_input_claim = None
         plan_kind, plan_entries = await self._load_plan_entries_for_materialization(episode)
-        # 加载器在 await 内冻结了本次读到的规划指纹；静态收窄看不到这次改写。
         loaded_revision = cast(str | None, self._script_plan_fingerprint)
         if loaded_revision != expected_plan_revision:
             raise ScriptPlanWriteConflict(expected=expected_plan_revision, actual=loaded_revision, current_content=None)
-        # 本集新增资产按处理决定改写条目引用，与正式剧本、确认记录同一次写入登记进项目。
         new_assets = resolve_new_assets(self.project_json, self._script_plan_new_assets)
         plan_entries = new_assets.rewrite_entries(plan_entries)
         registered_project = copy.deepcopy(self.project_json)
@@ -804,12 +753,19 @@ class ScriptGenerator:
         if unregistered:
             raise UnregisteredReferencesError(unregistered)
 
+        plan_path = script_plan_path(self.project_path, self.project_json, episode)
+        if plan_path is None:
+            raise FileNotFoundError(f"集（id={episode}）不适用脚本规划")
+
         def update_project(project: dict[str, Any]) -> None:
+            if validate_locked is not None:
+                validate_locked(project, plan_path)
+            if resolve_new_assets(project, self._script_plan_new_assets) != new_assets:
+                raise ValueError("本集新增资产的处理结果已变化，请刷新后重新确认")
             new_assets.apply_to_project(project)
             project_update(project)
 
         filename = await asyncio.to_thread(formal_script_filename, self.project_path, self.project_json, episode)
-        # 集标题取分集账本：drama 规划里模型起的标题照填、不采用，免得冻结派生集名或覆盖用户的标题。
         script_data = build_materialized_script(
             self.project_json, episode, plan_kind=plan_kind, plan_entries=plan_entries, title=None
         )
@@ -817,14 +773,9 @@ class ScriptGenerator:
         id_field = entry_id_field(plan_kind)
         previous = await asyncio.to_thread(formal_script_overwrite, self.project_path, self.project_json, episode)
         previous_ids = tuple(entry.entry_id for entry in previous.entries) if previous is not None else ()
-        plan_path = script_plan_path(self.project_path, self.project_json, episode)
-        if plan_path is None:
-            raise FileNotFoundError(f"集（id={episode}）不适用脚本规划")
         claim = self._script_plan_input_claim
 
         def _commit() -> None:
-            # 持脚本规划锁复核指纹后落盘：加载之后被保存、重跑或晋升改写的脚本规划不能以旧内容物化，
-            # 也不能让确认记录记下已被替换的指纹。
             with formal_script_plan_lock(self.project_path, episode, plan_path):
                 current_revision = content_fingerprint(plan_path)
                 if current_revision != expected_plan_revision:
@@ -833,12 +784,11 @@ class ScriptGenerator:
                     )
                 if claim is not None:
                     assert_current_artifact_input_claims_usable(self.project_path, (claim,))
-                # 规划只提供内容：正式身份另发新号，旧条目整份移进项目回收站。
-                self._issue_landing_item_ids(script_data)
                 self._save_script(
                     script_data,
                     filename,
                     validate=True,
+                    new_script_version=True,
                     expected_fingerprint=expected_script_fingerprint,
                     project_update=update_project,
                 )
@@ -905,7 +855,6 @@ class ScriptGenerator:
             scenes_content=render_drama_content_for_prompt_authoring(content_scenes),
             episode=episode,
             aspect_ratio=self._resolve_aspect_ratio(),
-            # 输出语言与 script_plan（normalize）同取项目 source_language，避免非中文项目 script_plan 内容与 prompt_authoring 视觉割裂
             target_language=self.project_json.get("source_language") or "中文",
             characters=characters,
             scenes=scenes,
@@ -930,7 +879,7 @@ class ScriptGenerator:
         ``previous`` 是用户认可覆盖的旧正式剧本：以它的指纹为写入基线，旧条目名下的产物随写入撤登记。
         条目编号在落盘时由服务端另发（编号只分配、不复用）。
         """
-        assert self.generator is not None  # generate() 入口已检查
+        assert self.generator is not None
         if previous is None:
             filename, formal_baseline = await asyncio.to_thread(self._formal_script_baseline, episode, output_filename)
         else:
@@ -943,7 +892,6 @@ class ScriptGenerator:
             TextGenerationRequest(
                 prompt=prompt,
                 response_schema=schema,
-                max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
             )
         )
         response_text = result.text
@@ -951,32 +899,24 @@ class ScriptGenerator:
             script_data, new_assets = self._parse_ad_reference_response(response_text, episode)
         else:
             script_data, new_assets = self._parse_ad_storyboard_response(response_text, episode)
-        # 空的正式脚本对手写合法，但 AI 整份生成必须产出条目：「非空」只在这里验收。
         items, id_field, _kind = resolve_kind_items(script_data)
         if not isinstance(items, list) or not items:
             raise AdScriptRejected([f"第 {episode} 集的 AI 生成脚本没有任何条目"])
         registered_project = self._settle_ad_new_assets(script_data, new_assets, id_field)
-        # 发声归属不合规的单元由 needs_replan 承接、照常写入：标记按改写引用后的条目判定。
         script_data = self._add_metadata(script_data, episode)
         structure = validate_script_structure(script_data)
         if not structure.valid:
             raise AdScriptRejected(structure.errors)
-        # 依据含资产表：按登记本次新增资产后的项目冻结，写入后的正式剧本即为当前。
         self._freeze_ad_artifact_basis(episode, registered_project)
 
-        # 经写盘统一入口保存：整集生成无「改前」，按严格结构校验（等价原 response_schema 的
-        # Pydantic 校验），并继承 metadata 重算、加锁、filename↔episode 一致性与 project.json
-        # 同步——消除「裸 json.dump 旁路」，使 _write_script_unlocked 成为剧本唯一写入点。
-        # 本次新增资产与正式剧本在同一写事务里登记进项目。
-        # 模型给出的编号只是占位：整份生成的条目一律由服务端发本集从没用过的新编号，旧剧本的条目整份移进项目回收站。
         def _issue_and_save() -> Path:
-            self._issue_landing_item_ids(script_data)
             return self._save_script(
                 script_data,
                 filename,
                 validate=True,
                 artifact_basis=self._artifact_basis,
                 expected_fingerprint=formal_baseline,
+                new_script_version=True,
                 project_update=new_assets.apply_to_project,
             )
 
@@ -1046,7 +986,6 @@ class ScriptGenerator:
         直接输出统一引用语法 video unit，八段式只作为内容规划而不持久化。
         """
         direct_inputs = project_ad_episode_script_inputs(episode, project=self.project_json)
-        # 资产的描述与别名只帮模型认人、列出新增资产，不进产物依据：改描述不让已生成的脚本过期。
         common = {
             **self._ad_prompt_common(episode, instructions),
             "target_duration": direct_inputs["target_duration"],
@@ -1144,11 +1083,10 @@ class ScriptGenerator:
             route, buckets = "storyboard", (self._storyboard_bucket,)
         by_bucket: dict[VideoGenerationType, VideoRequestFacts | VideoRequestFactsFailure] = {}
         for bucket in buckets:
-            by_bucket[bucket] = await evaluate_video_request_facts(
+            by_bucket[bucket] = await read_video_request_facts(
                 self.project_json,
                 route=route,
                 generation_type=bucket,
-                identity=CONFIGURED_VIDEO_IDENTITY,
                 resolver=resolver,
             )
         return PlanningVideoFacts(by_bucket=by_bucket)
@@ -1241,16 +1179,18 @@ class ScriptGenerator:
             raise ValueError(f"formal script_plan artifact is not registered: {artifact_path}")
         self._script_plan_input_claim = claim
 
-    async def _generate_text(self, request: TextGenerationRequest) -> Any:
+    async def _generate_text(self, request: TextGenerationRequest, *, require_complete: bool = False) -> Any:
         """Call the paid text provider after one shared formal-input recheck."""
 
-        assert self.generator is not None  # generate() 入口已检查
+        assert self.generator is not None
         if self._script_plan_input_claim is not None:
             await asyncio.to_thread(
                 assert_current_artifact_input_claims_usable,
                 self.project_path,
                 (self._script_plan_input_claim,),
             )
+        if require_complete:
+            return await self.generator.generate(request, project_name=self.project_path.name, require_complete=True)
         return await self.generator.generate(request, project_name=self.project_path.name)
 
     def _freeze_ad_artifact_basis(self, episode: int, project: Mapping[str, Any]) -> None:
@@ -1267,7 +1207,6 @@ class ScriptGenerator:
         reference_video 另经 ``_load_reference_script_plan``。
         """
         drafts_path = episode_drafts_dir(self.project_path, episode)
-        # 按 content_mode 取登记的结构化文件名，脏值兜底 drama。
         script_plan_path = drafts_path / SCRIPT_PLAN_FILENAMES.get(self.content_mode, SCRIPT_PLAN_FILENAMES["drama"])
 
         if not script_plan_path.exists():
@@ -1296,14 +1235,6 @@ class ScriptGenerator:
         """
         drafts_path = episode_drafts_dir(self.project_path, episode)
         script_plan_json = drafts_path / REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME
-        # 待修复草稿在场时不转换：正式文件此刻仍是上一版（或不存在），拿它转为正式剧本等于把一份
-        # 待处置的违约产出静默换成旧内容。确认服务已按同一判据拒绝；直连调用会绕过服务，因此在此重复守卫。
-        quarantine = quarantine_path(self.project_path, episode, QUARANTINE_KIND_SCRIPT_PLAN)
-        if quarantine.exists():
-            raise ValueError(
-                f"集（id={episode}）有待修复草稿（{quarantine}），脚本规划转换已中止；"
-                f"请先修改该草稿并经 {PROMOTE_TOOL_NAME} 晋升为正式 script_plan"
-            )
         if not script_plan_json.exists():
             legacy_md = drafts_path / REFERENCE_VIDEO_SCRIPT_PLAN_LEGACY_FILENAME
             if legacy_md.exists():
@@ -1317,18 +1248,12 @@ class ScriptGenerator:
             )
 
         pm = ProjectManager.for_project_dir(self.project_path)
-        # 与 server.services.project.script_review / save_content 共享同一把 per-path 锁：
-        # 迁移的读改写与 Web 端保存、重拆分写盘相互互斥。
-        prompt_authoring_path = quarantine_path(self.project_path, episode, QUARANTINE_KIND_PROMPT_AUTHORING)
-        with pm.file_lock(prompt_authoring_path), pm.file_lock(script_plan_json):
+        with pm.file_lock(script_plan_json):
             try:
                 raw = json.loads(script_plan_json.read_text(encoding="utf-8"))
             except json.JSONDecodeError as e:
                 raise ValueError(f"script_plan_reference_units.json 解析失败: {e}") from e
 
-            # 存量草稿的 per-shot 时长一次性收编到 unit 级并回写落盘（二次加载不再触发）。
-            # i2v 事实可用时按结构档位收编；i2v 未知时不借 r2v 改写无图单元秒数。
-            # 时长被收编改写时规划指纹随之漂移，物化按确认指纹复核而拒绝，不以用户未过目的秒数落盘。
             migrate_script_plan_draft_in_place(
                 self.project_path,
                 raw,
@@ -1358,9 +1283,6 @@ class ScriptGenerator:
         if dupes:
             raise ValueError(f"script_plan_reference_units.json unit_id 重复: {dupes}")
 
-        # _add_metadata 落盘前会把 E\d+ 前缀改写成当前 episode：原始 id 互异但改写后可能相撞
-        # （E1U01 与 E2U01 在 episode=2 都成 E2U01）。提前 fail-loud，杜绝重复 id 静默落盘。
-        # 与 _load_narration_script_plan / _load_drama_script_plan_content 同口径。
         rewritten_ids = [str(rewrite_episode_prefix(uid, episode)) for uid in ids]
         rewritten_dupes = sorted(uid for uid, count in Counter(rewritten_ids).items() if count > 1)
         if rewritten_dupes:
@@ -1380,15 +1302,6 @@ class ScriptGenerator:
         仅存在结构化前的旧 ``script_plan_segments.md`` 时给明确的「重跑拆分」报错——不写
         md→json 迁移器（旧 md 产于结构化中间态引入前、不含手工编辑）。
         """
-        # 草稿在场时不生成：正式文件此刻仍是上一版（或不存在），拿它跑 prompt_authoring 等于把一份
-        # 待处置的产出静默换成旧内容。内容确认已在工具入口按同一判据阻塞，这里是直连调用
-        # （脚本 / 测试 / 未来的其它入口）的兜底，与另两条路线同口径。
-        quarantine = quarantine_path(self.project_path, episode, QUARANTINE_KIND_NARRATION_SCRIPT_PLAN)
-        if quarantine.exists():
-            raise ValueError(
-                f"集（id={episode}） script_plan 有草稿待处置（{quarantine}），脚本规划转换已中止；"
-                f"请先修改该草稿并经 {PROMOTE_TOOL_NAME} 晋升为正式 script_plan"
-            )
         drafts_path = episode_drafts_dir(self.project_path, episode)
         narration_json = SCRIPT_PLAN_FILENAMES["narration"]
         script_plan_json = drafts_path / narration_json
@@ -1430,8 +1343,6 @@ class ScriptGenerator:
         if dupes:
             raise ValueError(f"script_plan_segments.json segment_id 重复: {dupes}")
 
-        # _add_metadata 落盘前会把 E\d+ 前缀改写成当前 episode：原始 id 互异但改写后可能相撞
-        # （E1S02_1 与 E2S02_1 在 episode=2 都成 E2S02_1）。提前 fail-loud，杜绝重复 id 静默落盘。
         rewritten_ids = [str(rewrite_episode_prefix(sid, episode)) for sid in ids]
         rewritten_dupes = sorted(sid for sid, count in Counter(rewritten_ids).items() if count > 1)
         if rewritten_dupes:
@@ -1454,15 +1365,6 @@ class ScriptGenerator:
         须在此 fail-fast，否则坏 script_plan 会被当成空剧本静默落盘、scene_id 撞键拖到产物文件名 / 资产键才暴露，
         或在 render/merge 阶段抛内部异常而非明确的 script_plan 校验错误。
         """
-        # 待修复草稿在场时不生成：正式文件此刻仍是上一版（或不存在），拿它跑 prompt_authoring 等于把一份
-        # 待处置的产出静默换成旧内容。内容确认已在工具入口按同一判据阻塞；脚本、测试等
-        # 直连调用会绕过工具入口，因此在此重复守卫，与参考生视频同口径。
-        quarantine = quarantine_path(self.project_path, episode, QUARANTINE_KIND_DRAMA_SCRIPT_PLAN)
-        if quarantine.exists():
-            raise ValueError(
-                f"集（id={episode}）有待修复草稿（{quarantine}），脚本规划转换已中止；"
-                f"请先修改该草稿并经 {PROMOTE_TOOL_NAME} 晋升为正式 script_plan"
-            )
         raw = self._load_script_plan(episode)
         try:
             data = json.loads(raw)
@@ -1483,9 +1385,6 @@ class ScriptGenerator:
             if not isinstance(scene_id, str) or not scene_id:
                 raise ValueError(f"脚本规划内容文件结构异常：scenes[{idx}].scene_id 必须是非空字符串")
             scene_ids.append(scene_id)
-        # _add_metadata 落盘前会把 E\d+ 前缀改写成当前 episode：原始 id 互异但改写后可能相撞
-        # （E1S02_1 与 E2S02_1 在 episode=2 都成 E2S02_1）。提前 fail-loud，杜绝重复 id 静默落盘、
-        # 下游产物文件名 / 资产键撞车。与 _load_narration_script_plan 同口径。
         rewritten_ids = [str(rewrite_episode_prefix(sid, episode)) for sid in scene_ids]
         rewritten_dupes = sorted(sid for sid, count in Counter(rewritten_ids).items() if count > 1)
         if rewritten_dupes:
@@ -1519,16 +1418,11 @@ class ScriptGenerator:
                 )
 
     def _assert_reference_units_authorable(self, units: list[dict], *, facts: PlanningVideoFacts) -> None:
-        """提示词编写付费调用前对待编写单元现值的全部预判：时长档位仍生效 + 正文按机器口径合法。
-
-        产出路径与晋升路径（待修复草稿重判前）共用这一份：草稿在场期间用户可能在时间线上改过
-        单元，两处口径若分叉，就会出现「晋升放行、下次编写被拒」或反过来的死角。
-        """
+        """付费编写前验证所选单元的时长档位和正文。"""
         for unit, hydration in zip(units, self._hydrate_reference_units(units), strict=True):
             bucket = hydration.hydrated_generation_type
             facts.require(bucket)
             duration = int(unit["duration_seconds"])
-            # 必然失败的时长在付费调用之前拦下；放到 _add_metadata 才拦，TextBackend 的费用已经产生。
             off_tiers = self._unit_duration_off_every_tier(duration, facts=facts, generation_type=bucket)
             if off_tiers is not None:
                 tiers = sorted(set(off_tiers))
@@ -1579,45 +1473,6 @@ class ScriptGenerator:
             "tiers": " / ".join(str(tier) for tier in exc.tiers),
         }
         return PromptAuthoringUnitRejected(str(exc), code="prompt_authoring_duration_off_tier", params=params)
-
-    def _formal_unit_promotion_violation(
-        self, targets: PromptAuthoringTargets, exc: DraftViolation | UnitDurationOffTier
-    ) -> DraftViolation:
-        """晋升前正式剧本单元没过预判时的违约：仍是 ``DraftViolation``（晋升照常报 ``draft_invalid``），按界面位置称呼单元。
-
-        问题码与参数沿用编写入口的同一份预判结果（``_unit_rejection`` / ``_duration_rejection``），换成草稿
-        晋升的文案 key：呈现层按 ``code`` 与 ``params`` 本地化。消息面向 Agent，同样按「视频单元 N」称呼，
-        不带内部单元 ID。违约定位不到正式剧本里的单元时原样保留消息。
-        """
-        rejection = (
-            self._duration_rejection(targets, exc)
-            if isinstance(exc, UnitDurationOffTier)
-            else self._unit_rejection(targets, exc)
-        )
-        if rejection is None:
-            return (
-                exc
-                if isinstance(exc, DraftViolation)
-                else DraftViolation(
-                    str(exc),
-                    code="duration_off_tier",
-                    params={"label": f"unit {exc.unit_id}", "duration": exc.duration_seconds, "tiers": exc.tiers},
-                )
-            )
-        params = {key: value for key, value in rejection.params.items() if key != "unit_id"}
-        unit_id = str(rejection.params["unit_id"])
-        code = _FORMAL_UNIT_PROMOTION_KEYS[rejection.code]
-        message = translate(code, **params)
-        if isinstance(exc, DraftViolation) and rejection.code == "prompt_authoring_unit_invalid":
-            # 正文违约的具体原因换成位置称呼后附上，Agent 据此知道该改什么；改不掉内部 ID 的条目不附。
-            label = f"视频单元 {params['position']}"
-            reasons = [
-                f"{label}{str(item)[len(item.label) :]}"
-                for item in violation_items(exc)
-                if item.item_id == unit_id and item.label and str(item).startswith(item.label)
-            ]
-            message += "".join(f"\n   - {reason}" for reason in reasons if unit_id not in reason)
-        return DraftViolation(message, code=code, params=params, item_id=unit_id)
 
     def _assert_reference_unit_text_valid(self, units: list[dict], *, max_refs: int | None) -> None:
         """按机器产物的严格口径预判正式脚本各 unit 正文，违约时把定位与出路指回时间线。
@@ -1698,18 +1553,24 @@ class ScriptGenerator:
         *,
         formal_baseline: str | None,
         instructions: str | None,
-        before_quarantine_commit: Callable[[], None] | None,
+        written_ids: list[str] | None,
+        failed_units: list[dict[str, str]] | None,
     ) -> Path:
-        """参考生视频的提示词编写：只改写本次选中单元的正文，其余单元逐字不动。
-
-        LLM 只出引用语法正文（与待编写单元等长、同序）；违约不丢弃，连同逐条报告落待修复草稿，
-        修复后经草稿晋升重判写回正式剧本。重抽既烧钱又不收敛——同一个模型对同一份正文
-        大概率再犯同一类错。
-        """
         facts = await self._fetch_video_request_facts()
+        capability_inputs = plan_capability_inputs(self.project_json)
         units = list(targets.entries)
+        path = self.project_path / "scripts" / filename
 
-        def preflight() -> str | None:
+        def preflight() -> None:
+            ProjectManager.require_filename_episode_consistency(targets.script, filename)
+            structure = validate_script_structure(targets.script)
+            if not structure.valid:
+                raise PromptAuthoringTargetError("；".join(structure.errors))
+            ids = [unit["unit_id"] for unit in targets.items]
+            if len(set(ids)) != len(ids) or any(
+                not uid.startswith(f"E{episode}U") or item_id_number(uid, episode) is None for uid in ids
+            ):
+                raise PromptAuthoringTargetError("正式脚本的 unit_id 重复或格式错误")
             try:
                 self._assert_reference_units_authorable(units, facts=facts)
             except DraftViolation as exc:
@@ -1722,69 +1583,213 @@ class ScriptGenerator:
                 if rejection is None:
                     raise
                 raise rejection from exc
-            return self._reference_prompt_authoring_draft_revision(episode)
 
-        if await asyncio.to_thread(preflight) is not None:
-            raise DraftViolation(
-                "reference prompt_authoring 草稿待处置；正式生成已中止，请先晋升或丢弃现有草稿",
-                code="draft_revision_conflict",
-                params={},
-            )
-        max_refs = self._resolve_max_refs(facts)
-        logger.info("正在为第 %d 集编写提示词（video_units，%d/%d 个单元）...", episode, len(units), len(targets.items))
-        result = await self._generate_text(
-            TextGenerationRequest(
-                prompt=self._build_reference_prompt_authoring_prompt(episode, targets, facts, instructions),
-                response_schema=ReferencePromptAuthoringFlatScript,
-                max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
-            )
-        )
-        response_text = result.text
+        await asyncio.to_thread(preflight)
+        written: set[str] = set()
+        failures: dict[str, dict[str, str]] = {}
+        round_targets = targets
+        reason = ""
+        conflict = "formal_revision_conflict: 正式脚本已变化，已停止写回"
+        caps_changed = "视频模型配置已变化，已停止写回，请重新发起编写"
 
-        async def quarantine(exc: DraftViolation) -> DraftViolation:
-            return await run_sync_transaction(
-                self._quarantine_reference_prompt_authoring,
-                episode,
-                response_text,
-                exc,
-                unit_ids=targets.ids,
-                base_fingerprint=formal_baseline,
-                expected_draft_revision=None,
-                before_commit=before_quarantine_commit,
-            )
+        def require_current_capabilities(project: dict[str, Any]) -> None:
+            if plan_capability_inputs(project) != capability_inputs:
+                raise PromptAuthoringTargetError(caps_changed)
 
-        # _add_metadata 一并纳入草稿保护：它按落地后的最终正文重算生效档位，一个新增 / 去掉了
-        # `@` 引用的 unit 要到合并之后才判出档——不接住的话，这份已付费产出只存在于内存里。
-        def author() -> dict[str, Any]:
-            authored = self._merge_reference_visual(units, response_text, episode, max_refs=max_refs)
-            return self._authored_script(
-                episode, targets, authored, reference_unit_durations=self._unit_durations(targets), facts=facts
-            )
+        def validate_response(
+            selected: PromptAuthoringTargets, response: str
+        ) -> tuple[dict[str, dict], dict[str, dict[str, str]]]:
+            require_current_capabilities(self._load_project_json())
+            return self._reference_response_units(selected, response, facts)
 
         try:
-            script_data = await asyncio.to_thread(author)
-        except DraftViolation as exc:
-            raise await quarantine(exc) from exc
-        try:
-            output_path = await run_sync_transaction(
-                self._save_reference_prompt_authoring_if_draft_unchanged,
-                episode,
-                None,
-                script_data,
-                filename,
-                formal_baseline,
-            )
-        except ScriptWriteConflict as exc:
-            raise await quarantine(
-                DraftViolation(
-                    "正式剧本在模型生成期间已变化；本次生成结果已保留为 prompt_authoring 草稿，请合并最新正式内容后再晋升",
-                    code="formal_revision_conflict",
-                    params={},
+            for attempt in range(2):
+                if await asyncio.to_thread(content_fingerprint, path) != formal_baseline:
+                    reason = conflict
+                    break
+                require_current_capabilities(await asyncio.to_thread(self._load_project_json))
+                prompt = self._build_reference_prompt_authoring_prompt(episode, round_targets, facts, instructions)
+                if attempt:
+                    feedback = [failures[uid] for uid in round_targets.ids]
+                    prompt += "\n请修正以下单元：" + json.dumps(feedback, ensure_ascii=False)
+                result = await self._generate_text(
+                    TextGenerationRequest(
+                        prompt=prompt,
+                        response_schema=ReferenceAuthoringResponse,
+                    ),
+                    require_complete=True,
                 )
-            ) from exc
-        self._quality_probe(script_data, episode)
-        logger.info("剧本已保存至 %s", output_path)
-        return output_path
+
+                if await run_noninterruptible_async(self._fetch_video_request_facts()) != facts:
+                    raise PromptAuthoringTargetError(caps_changed)
+                accepted, round_failures = await run_noninterruptible_sync(
+                    validate_response, round_targets, result.text
+                )
+                failures.update(round_failures)
+                if not accepted and await run_noninterruptible_sync(content_fingerprint, path) != formal_baseline:
+                    reason = conflict
+                    break
+                if accepted:
+                    script, formal_baseline = await run_noninterruptible_sync(
+                        self._commit_reference_units,
+                        round_targets,
+                        accepted,
+                        filename,
+                        formal_baseline,
+                        episode,
+                        require_current_capabilities,
+                    )
+                    written.update(accepted)
+                    for uid in accepted:
+                        failures.pop(uid, None)
+                    round_targets = replace(round_targets, script=script)
+                retry_entries = tuple(
+                    entry
+                    for entry in round_targets.entries
+                    if (failure := round_failures.get(entry["unit_id"]))
+                    and failure["code"] != "invalid_response"
+                    and "abort_reason" not in failure
+                )
+                if not retry_entries:
+                    break
+                round_targets = replace(round_targets, entries=retry_entries)
+        except ScriptWriteConflict:
+            reason = conflict
+        except Exception as exc:
+            if not written:
+                raise
+            logger.warning("第 %d 集提示词补跑中止", episode, exc_info=True)
+            reason = f"{type(exc).__name__}: {exc}"
+
+        if reason:
+            for uid in targets.ids:
+                if uid not in written:
+                    failure = failures.setdefault(
+                        uid, {"unit_id": uid, "code": "formal_revision_conflict", "message": "未写入"}
+                    )
+                    failure["abort_reason"] = reason
+        for failure in failures.values():
+            failure["message"] += "；请用 entry_ids 点名重试（重写需重新认可覆盖），或用 patch_episode_script 修改"
+        if written_ids is not None:
+            written_ids[:] = [uid for uid in targets.ids if uid in written]
+        remaining = [failures[uid] for uid in targets.ids if uid in failures]
+        if failed_units is not None:
+            failed_units[:] = remaining
+        if not written:
+            raise ReferenceAuthoringFailed(remaining)
+        return path
+
+    def _commit_reference_units(
+        self,
+        targets: PromptAuthoringTargets,
+        accepted: dict[str, dict],
+        filename: str,
+        baseline: str | None,
+        episode: int,
+        check_project: Callable[[dict[str, Any]], None],
+    ) -> tuple[dict, str]:
+        script = dict(targets.script)
+        script["video_units"] = [accepted.get(item["unit_id"], item) for item in targets.items]
+        script["metadata"] = {
+            **(script.get("metadata") or {}),
+            "generator": self.generator.model if self.generator else "unknown",
+        }
+        self._save_script(script, filename, expected_fingerprint=baseline, project_update=check_project)
+        self._quality_probe(script, episode)
+        return script, content_fingerprint_of_data(script)
+
+    def _reference_response_units(
+        self, targets: PromptAuthoringTargets, response: str, facts: PlanningVideoFacts
+    ) -> tuple[dict[str, dict], dict[str, dict[str, str]]]:
+        try:
+            data = json.loads(strip_json_code_fences(response))
+        except ValueError:
+            data = None
+        rows = data.get("units") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return {}, {
+                uid: {"unit_id": uid, "code": "invalid_response", "message": "模型未返回单元列表"}
+                for uid in targets.ids
+            }
+        by_id: dict[str, list[dict]] = defaultdict(list)
+        for row in rows:
+            if isinstance(row, dict) and isinstance(row.get("unit_id"), str):
+                by_id[row["unit_id"]].append(row)
+        candidates = []
+        failures = {}
+        for unit in targets.entries:
+            uid = unit["unit_id"]
+            matches = by_id[uid]
+            try:
+                if len(matches) != 1:
+                    code = "duplicate_unit" if matches else "missing_unit"
+                    raise DraftViolation("模型重复返回单元" if matches else "模型漏返单元", code=code)
+                candidate = AuthoredReferenceUnit.model_validate(matches[0])
+                candidates.append((unit, {**unit, "text": candidate.text}))
+            except (ValidationError, DraftViolation) as exc:
+                failures[uid] = {
+                    "unit_id": uid,
+                    "code": exc.code if isinstance(exc, DraftViolation) else "schema_invalid",
+                    "message": str(exc),
+                }
+        project = self._load_project_json()
+        hydrations = hydrate_reference_units(project, self.project_path, (merged for _, merged in candidates))
+        accepted = {}
+        for (unit, merged), hydration in zip(candidates, hydrations, strict=True):
+            uid = unit["unit_id"]
+            try:
+                bucket = hydration.hydrated_generation_type
+                caps = facts.require(bucket)
+                label = f"unit {uid}"
+                validate_unit_text(
+                    label,
+                    merged["text"],
+                    project,
+                    max_refs=self._resolve_max_refs(facts),
+                    max_speakers=VoiceRenderSettings.from_request_facts(caps).planning_speaker_limit,
+                    tolerated_speakers=dialogue_speakers(unit["text"]),
+                )
+                assert_dialogue_preserved(label, unit["text"], merged["text"])
+                tiers = self._unit_duration_off_tier(unit["duration_seconds"], facts=facts, generation_type=bucket)
+                if tiers is not None:
+                    allowed_tiers = sorted(set(tiers))
+                    raise DraftViolation(
+                        f"{label} 时长不在当前生效档位 {allowed_tiers} 内",
+                        code="duration_off_tier",
+                        label=label,
+                        params={"label": label, "duration": unit["duration_seconds"], "tiers": allowed_tiers},
+                    )
+                merged.pop("pending_authoring", None)
+                merged.pop("needs_replan", None)
+                accepted[uid] = merged
+            except VideoRequestFactsError as exc:
+                failures[uid] = {
+                    "unit_id": uid,
+                    "code": exc.code,
+                    "message": exc.failure.summary(),
+                    "abort_reason": "视频模型能力不可用",
+                }
+            except DraftViolation as exc:
+                failures[uid] = {
+                    "unit_id": uid,
+                    "code": exc.code,
+                    "message": str(exc),
+                }
+                if exc.code == "speakers_over_limit" and not self._reference_dialogue_fits_a_bucket(unit, facts):
+                    failures[uid]["abort_reason"] = "原台词的说话人数和单元时长无法同时满足可用视频模型的要求"
+        return accepted, failures
+
+    def _reference_dialogue_fits_a_bucket(self, unit: dict, facts: PlanningVideoFacts) -> bool:
+        speaker_count = len(dialogue_speakers(unit["text"]))
+        for bucket, capability in facts.by_bucket.items():
+            if not isinstance(capability, VideoRequestFacts):
+                continue
+            limit = VoiceRenderSettings.from_request_facts(capability).planning_speaker_limit
+            if (limit is None or speaker_count <= limit) and self._unit_duration_off_tier(
+                unit["duration_seconds"], facts=facts, generation_type=bucket
+            ) is None:
+                return True
+        return False
 
     def _parse_unit_texts(self, response_text: str, episode: int) -> ReferencePromptAuthoringFlatScript:
         text = strip_json_code_fences(response_text)
@@ -1792,8 +1797,6 @@ class ScriptGenerator:
             data = json.loads(text)
         except json.JSONDecodeError as e:
             raise ValueError(f"JSON 解析失败: {e}") from e
-        # title 缺失/空白兜底须在校验之前：title 不参与写回，非约束解码通道下模型整字段漏写
-        # 不该让一次已付费的展开失败（与 _parse_response 的兜底同口径）。
         if isinstance(data, dict):
             raw_title = data.get("title")
             if not (isinstance(raw_title, str) and raw_title.strip()):
@@ -1802,58 +1805,6 @@ class ScriptGenerator:
             return ReferencePromptAuthoringFlatScript.model_validate(data)
         except ValidationError as e:
             raise ValueError(f"prompt_authoring 提示词编写结构校验失败: {e}") from e
-
-    def _merge_reference_visual(
-        self,
-        units: list[dict],
-        response_text: str,
-        episode: int,
-        *,
-        max_refs: int | None,
-    ) -> list[dict]:
-        """参考路径提示词编写合并：LLM 只出引用语法正文，按位写回待编写单元，其余字段原样保留。
-
-        保结构 diff 在此落地——unit 数与顺序、台词规范行逐字都以单元现有正文为准，提示词编写
-        只允许把画面描述写详细。任一项被改动即 fail-loud（``DraftViolation``），不静默接受：
-        台词配不上画面时正确的出路是在时间线上改单元正文，而不是让提示词编写自行改词。
-
-        逐 unit 的违约收齐后一次抛出（``DraftViolations``），供调用方把整份产出连同报告落到
-        待修复草稿——单条抛出会让 Agent 每修一个 unit 就要重跑一次付费的展开。
-        """
-        flat = self._parse_unit_texts(response_text, episode)
-        if len(flat.units) != len(units):
-            raise DraftViolation(
-                f"prompt_authoring 产出的 unit 数（{len(flat.units)}）与待编写单元数（{len(units)}）不一致；"
-                "prompt_authoring 只做提示词编写，不得合并、拆分或增删 unit",
-                code="unit_count_changed",
-                params={"actual": len(flat.units), "expected": len(units)},
-            )
-
-        authored: list[dict] = []
-        violations: list[DraftViolation] = []
-        for index, (unit, flat_unit) in enumerate(zip(units, flat.units, strict=True)):
-            label = f"unit {unit['unit_id']}"
-            # 逐 unit 收集而非首个违约即抛：报告要覆盖所有坏 unit，Agent 一轮就能看全要改什么。
-            # 一个 unit 内部仍是首个违约即停——正文解析不出时，后续判定都建立在同一个问题上。
-            try:
-                validate_unit_text(
-                    label,
-                    flat_unit.text,
-                    self.project_json,
-                    max_refs=max_refs,
-                    tolerated_speakers=dialogue_speakers(str(unit.get("text") or "")),
-                )
-                assert_dialogue_preserved(label, str(unit.get("text") or ""), flat_unit.text)
-            except DraftViolation as exc:
-                items = violation_items(exc)
-                locate_violations(items, item_index=index, item_id=str(unit["unit_id"]))
-                violations.extend(items)
-                continue
-            authored.append({**unit, "text": flat_unit.text})
-
-        if violations:
-            raise DraftViolations(violations)
-        return authored
 
     async def _author_ad_reference_units(
         self,
@@ -1867,7 +1818,7 @@ class ScriptGenerator:
         """广告/短片参考生视频的提示词编写：按 brief、商品信息与前后单元写出待编写单元的正文。
 
         时长沿用单元现值（ad 单元编排时长不按供应商档位量化）；单元里已有的台词逐字保留。
-        与 ad 整份生成同口径不落待修复草稿，违约直接报错。
+        违约直接报错。
         """
         logger.info(
             "正在为第 %d 集编写提示词（ad video_units，%d/%d 个单元）...",
@@ -1879,7 +1830,6 @@ class ScriptGenerator:
             TextGenerationRequest(
                 prompt=self._build_ad_reference_prompt_authoring_prompt(episode, targets, instructions),
                 response_schema=ReferencePromptAuthoringFlatScript,
-                max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
             )
         )
         flat = self._parse_unit_texts(result.text, episode)
@@ -1895,7 +1845,6 @@ class ScriptGenerator:
                 assert_dialogue_preserved(label, str(unit.get("text") or ""), flat_unit.text)
                 validate_unit_text(label, flat_unit.text, self.project_json, max_refs=None)
             except DraftViolation as exc:
-                # 与 ad 整份生成同一放行口径：发声归属类问题由 needs_replan 标记承接，不阻断落盘。
                 blocking = [item for item in violation_items(exc) if item.code not in _AD_UNIT_REPLAN_CODES]
                 if blocking:
                     problems.extend(str(item) for item in blocking)
@@ -1951,273 +1900,6 @@ class ScriptGenerator:
             target_ids=targets.ids,
         )
 
-    def _prompt_authoring_flat_content(self, response_text: str, episode: int) -> dict:
-        """把 prompt_authoring 响应还原成待修复草稿要装的扁平形状 ``{title, units: [{text}]}``。
-
-        与 ``_merge_reference_visual`` 的解析前置（去代码围栏 → title 兜底 → schema 校验）
-        逐步同口径：待修复草稿装的必须是「schema 已过、只是内容违约」的那份产物，否则 Agent
-        改的正文与合并时读的正文形状不同。
-        """
-        return self._parse_unit_texts(response_text, episode).model_dump()
-
-    def _quarantine_reference_prompt_authoring(
-        self,
-        episode: int,
-        response_text: str,
-        exc: DraftViolation,
-        *,
-        unit_ids: Sequence[str],
-        base_fingerprint: str | _UnsetExpectedFingerprint | None = _UNSET_EXPECTED_FINGERPRINT,
-        expected_draft_revision: str | None,
-        before_commit: Callable[[], None] | None = None,
-    ) -> DraftViolation:
-        """把违约的 prompt_authoring 产出与报告落待修复草稿，返回携带报告的违约异常（由调用方抛出）。
-
-        ``meta.unit_ids`` 记下这份产出对应的单元（按剧本顺序），晋升时按它从正式剧本取回同一批单元。
-
-        返回而不是自己抛：调用点用 ``raise ... from exc`` 保留原始违约链，异常在此被构造却在
-        彼处抛出会让 traceback 指向本函数而非合并逻辑。
-        """
-        draft_path = quarantine_path(self.project_path, episode, QUARANTINE_KIND_PROMPT_AUTHORING)
-        formal_path = (
-            self.project_path / "scripts" / formal_script_filename(self.project_path, self.project_json, episode)
-        )
-        pm = ProjectManager.for_project_dir(self.project_path)
-        with pm.file_lock(draft_path), pm.file_lock(formal_path):
-            current = read_quarantine(self.project_path, episode, QUARANTINE_KIND_PROMPT_AUTHORING)
-            actual_draft_revision = draft_revision(current) if current is not None else None
-            if actual_draft_revision != expected_draft_revision:
-                return DraftViolation(
-                    "reference prompt_authoring 草稿在模型生成期间已变化；本次生成结果未覆盖并发编辑，请先处置现有草稿",
-                    code="draft_revision_conflict",
-                    params={},
-                )
-            if before_commit is not None:
-                before_commit()
-            violations = violation_items(exc)
-            locate_violations_by_id(violations, unit_ids)
-            report = quarantine_and_report(
-                self.project_path,
-                episode,
-                QUARANTINE_KIND_PROMPT_AUTHORING,
-                content=self._prompt_authoring_flat_content(response_text, episode),
-                violations=violations,
-                meta={
-                    "base_fingerprint": (
-                        content_fingerprint(formal_path)
-                        if isinstance(base_fingerprint, _UnsetExpectedFingerprint)
-                        else base_fingerprint
-                    ),
-                    "unit_ids": list(unit_ids),
-                },
-            )
-        return DraftViolation(report, code="quarantined", params={"count": len(violations)})
-
-    def _reference_prompt_authoring_draft_revision(self, episode: int) -> str | None:
-        path = quarantine_path(self.project_path, episode, QUARANTINE_KIND_PROMPT_AUTHORING)
-        with ProjectManager.for_project_dir(self.project_path).file_lock(path):
-            draft = read_quarantine(self.project_path, episode, QUARANTINE_KIND_PROMPT_AUTHORING)
-            return draft_revision(draft) if draft is not None else None
-
-    def _save_reference_prompt_authoring_if_draft_unchanged(
-        self,
-        episode: int,
-        expected_draft_revision: str | None,
-        script_data: dict[str, Any],
-        filename: str,
-        formal_baseline: str | None,
-    ) -> Path:
-        draft_path = quarantine_path(self.project_path, episode, QUARANTINE_KIND_PROMPT_AUTHORING)
-        pm = ProjectManager.for_project_dir(self.project_path)
-        with pm.file_lock(draft_path):
-            current = read_quarantine(self.project_path, episode, QUARANTINE_KIND_PROMPT_AUTHORING)
-            actual_draft_revision = draft_revision(current) if current is not None else None
-            if actual_draft_revision != expected_draft_revision:
-                raise DraftViolation(
-                    "reference prompt_authoring 草稿在模型生成期间已变化；本次生成结果未覆盖并发编辑，请先处置现有草稿",
-                    code="draft_revision_conflict",
-                    params={},
-                )
-            return pm.save_script(
-                self.project_path.name,
-                script_data,
-                filename,
-                validate=True,
-                expected_fingerprint=formal_baseline,
-            )
-
-    def _promote_reference_prompt_authoring_draft_sync(
-        self,
-        episode: int,
-        facts: PlanningVideoFacts,
-        output_filename: str | None = None,
-        *,
-        expected_fingerprint: str | _UnsetExpectedFingerprint | None = _UNSET_EXPECTED_FINGERPRINT,
-        _prompt_authoring_lock_held: bool = False,
-    ) -> Path:
-        draft_path = quarantine_path(self.project_path, episode, QUARANTINE_KIND_PROMPT_AUTHORING)
-        pm = ProjectManager.for_project_dir(self.project_path)
-        prompt_authoring_lock = nullcontext() if _prompt_authoring_lock_held else pm.file_lock(draft_path)
-        with prompt_authoring_lock:
-            return self._promote_reference_prompt_authoring_draft_locked_sync(
-                episode,
-                facts,
-                output_filename,
-                expected_fingerprint=expected_fingerprint,
-            )
-
-    def _promote_reference_prompt_authoring_draft_locked_sync(
-        self,
-        episode: int,
-        facts: PlanningVideoFacts,
-        output_filename: str | None = None,
-        *,
-        expected_fingerprint: str | _UnsetExpectedFingerprint | None = _UNSET_EXPECTED_FINGERPRINT,
-    ) -> Path:
-        draft = read_quarantine(self.project_path, episode, QUARANTINE_KIND_PROMPT_AUTHORING)
-        if draft is None:
-            draft_path = quarantine_path(self.project_path, episode, QUARANTINE_KIND_PROMPT_AUTHORING)
-            raise FileNotFoundError(
-                f"集（id={episode}）没有可晋升的 prompt_authoring 待修复草稿"
-                f"（{draft_path.relative_to(self.project_path).as_posix()} 缺失或内容不是合法信封）"
-            )
-
-        filename = output_filename or formal_script_filename(self.project_path, self.project_json, episode)
-        raw_unit_ids = draft.meta.get("unit_ids")
-        unit_ids = (
-            [unit_id for unit_id in raw_unit_ids if isinstance(unit_id, str)]
-            if isinstance(raw_unit_ids, list)
-            else None
-        )
-        targets = self._load_prompt_authoring_targets(episode, filename, unit_ids, rewrite=True)
-        if targets is None:
-            raise FileNotFoundError(f"集（id={episode}）尚无正式脚本，无法晋升 prompt_authoring 待修复草稿")
-        if unit_ids is None:
-            # 未记录单元的草稿产自整份编写：按正式剧本的全部单元重判，单元数对不上时如实报告。
-            targets = replace(targets, entries=tuple(item for item in targets.items if isinstance(item, dict)))
-        units = list(targets.entries)
-        # 与产出路径同一份预判：草稿在场期间用户可能在时间线上改过单元，不复判就会让改短时长后
-        # 念不完的台词、或未登记的 @[名称] 借晋升一路落盘。
-        try:
-            self._assert_reference_units_authorable(units, facts=facts)
-        except (DraftViolation, UnitDurationOffTier) as exc:
-            raise self._formal_unit_promotion_violation(targets, exc) from exc
-        max_refs = self._resolve_max_refs(facts)
-        try:
-            authored = self._merge_reference_visual(units, json.dumps(draft.content), episode, max_refs=max_refs)
-            if unit_ids is None:
-                # 整份草稿里正文未变的单元不算已编写：只写回正文实际改变的单元，其余单元（含待编写标记）
-                # 沿用正式剧本。全部单元仍经上面的合并重判，违约照常落报告。
-                changed = [
-                    (unit, merged)
-                    for unit, merged in zip(units, authored, strict=True)
-                    if merged["text"] != unit.get("text")
-                ]
-                targets = replace(targets, entries=tuple(unit for unit, _ in changed))
-                authored = [merged for _, merged in changed]
-            # _add_metadata（经 _authored_script）一并纳入：它按落地后的最终正文重算生效档位，草稿里
-            # 新增 / 去掉一个 `@` 引用就会在合并之后才判出档，留在 try 之外会让晋升在这一类上退回
-            # 「报错但草稿不刷新」。
-            script_data = self._authored_script(
-                episode, targets, authored, reference_unit_durations=self._unit_durations(targets), facts=facts
-            )
-        except DraftViolation as exc:
-            violations = violation_items(exc)
-            locate_violations_by_id(violations, [str(unit.get("unit_id")) for unit in units])
-            raise DraftViolation(
-                quarantine_and_report(
-                    self.project_path,
-                    episode,
-                    QUARANTINE_KIND_PROMPT_AUTHORING,
-                    content=draft.content,
-                    violations=violations,
-                    meta=draft.meta,
-                ),
-                code="quarantined",
-            ) from exc
-        except ValueError as exc:
-            # schema 层（DraftViolation 是 ValueError 子类，故须排在前）同样只回报告：这条路上
-            # 内容是 Agent 手写的，没有 backend 可重试，与 script_plan 晋升的 schema_invalid 同口径。
-            violations = (
-                schema_violations(exc.__cause__, draft.content, "units")
-                if isinstance(exc.__cause__, ValidationError)
-                else [
-                    DraftViolation(
-                        f"待修复草稿的 content 不符合 prompt_authoring 产出结构：{exc}",
-                        code="schema_invalid",
-                        params={
-                            "path": "content",
-                            "detail": "prompt_authoring",
-                            SCHEMA_ERROR_PARAM: {"type": "prompt_authoring_unreadable"},
-                        },
-                    )
-                ]
-            )
-            for violation in violations:
-                if violation.item_index is not None and violation.item_index < len(units):
-                    violation.item_id = str(units[violation.item_index]["unit_id"])
-            raise DraftViolation(
-                quarantine_and_report(
-                    self.project_path,
-                    episode,
-                    QUARANTINE_KIND_PROMPT_AUTHORING,
-                    content=draft.content,
-                    violations=violations,
-                    meta=draft.meta,
-                ),
-                code="quarantined",
-            ) from exc
-
-        pm = ProjectManager.for_project_dir(self.project_path)
-        if isinstance(expected_fingerprint, _UnsetExpectedFingerprint):
-            if "base_fingerprint" not in draft.meta:
-                raise DraftViolation(
-                    "reference prompt_authoring 草稿缺少生成时的正式剧本基线 base_fingerprint；无法安全晋升",
-                    code="formal_revision_missing",
-                    params={},
-                )
-            resolved_expected_fingerprint = cast(str | None, draft.meta["base_fingerprint"])
-        else:
-            resolved_expected_fingerprint = expected_fingerprint
-        output_path = pm.save_script(
-            self.project_path.name,
-            script_data,
-            filename,
-            validate=True,
-            expected_fingerprint=resolved_expected_fingerprint,
-        )
-        # 落盘成功后才清草稿：写盘失败时草稿还在，重试晋升即可，不会两头皆空。
-        clear_quarantine(self.project_path, episode, QUARANTINE_KIND_PROMPT_AUTHORING)
-        self._quality_probe(script_data, episode)
-        return output_path
-
-    async def promote_reference_prompt_authoring_draft(
-        self,
-        episode: int,
-        output_filename: str | None = None,
-        *,
-        expected_fingerprint: str | _UnsetExpectedFingerprint | None = _UNSET_EXPECTED_FINGERPRINT,
-        _prompt_authoring_lock_held: bool = False,
-    ) -> Path:
-        """按产出时那套校验器全量重判 prompt_authoring 待修复草稿，通过则晋升为正式剧本并清除草稿。
-
-        重判用的是 ``_merge_reference_visual`` 本身，不是它的简化副本：晋升口径与产出口径必须
-        同一份代码，否则「晋升时放行、下次生成时被拒」这类分叉会重新出现。草稿对应的单元从正式剧本
-        重读——草稿在场期间用户可能在时间线上改过单元，保结构 diff 要对着现值判。
-
-        仍有违约时刷新草稿里的报告快照后抛出（``DraftViolation``），草稿留在原地供继续修改；
-        无收敛轮次上限。
-        """
-        facts = await self._fetch_video_request_facts()
-        return await run_sync_transaction(
-            self._promote_reference_prompt_authoring_draft_sync,
-            episode,
-            facts,
-            output_filename,
-            expected_fingerprint=expected_fingerprint,
-            _prompt_authoring_lock_held=_prompt_authoring_lock_held,
-        )
-
     def _parse_response(self, response_text: str, episode: int) -> dict:
         """
         解析并验证 TextBackend 响应
@@ -2229,10 +1911,8 @@ class ScriptGenerator:
         Returns:
             验证后的剧本数据字典
         """
-        # 清理可能的 markdown 包装
         text = strip_json_code_fences(response_text)
 
-        # 解析 JSON
         try:
             data = json.loads(text)
         except json.JSONDecodeError as e:
@@ -2240,23 +1920,17 @@ class ScriptGenerator:
         if not isinstance(data, dict):
             raise ValueError(f"JSON 顶层须是对象，实际是 {type(data).__name__}")
 
-        # title 缺失/空白兜底：非约束解码通道下模型可能整字段漏写。title 仅展示用、
-        # 用户可改，不值得让整集生成失败；与 _merge_narration_visual 的兜底同口径。
         title = data.get("title")
         if not (isinstance(title, str) and title.strip()):
             data["title"] = episode_title(self.project_json, episode)
 
-        # 校验模型经规范解析定骨架种类（分镜图生视频按创作类型，参考生视频统一 video_units），
-        # kind→模型映射留本地（模型属上层依赖，不进 SKELETONS 窄表）。
         kind = resolve_declared_kind(self.content_mode, self.generation_mode)
         schema = _KIND_PARSE_SCHEMA[kind]
         try:
             parsed = schema.model_validate(data).model_dump()
         except ValidationError as e:
             logger.warning("数据验证警告: %s", e)
-            # 返回原始数据，允许部分不符合 schema
             return data
-        # 剧本模型不收本集新增资产；它随产出带回，由调用方取走后解析。
         if NEW_ASSETS_FIELD in data:
             parsed[NEW_ASSETS_FIELD] = data[NEW_ASSETS_FIELD]
         return parsed
@@ -2355,9 +2029,6 @@ class ScriptGenerator:
         rewritten_output_ids = prepare_script_entries(script_data, project=self.project_json, episode=episode)
 
         if reference_unit_durations is not None:
-            # unit_id 集合须与 script_plan 完全一致才覆盖时长：LLM 漏写某个已确认 unit、或输出
-            # script_plan 之外的陌生 unit_id，都说明输出与 script_plan 基底脱节，覆盖时长掩盖不了这个
-            # 更根本的问题——与分镜视觉层写回（_merge_visual_layer）同一套 fail-loud 口径。
             dupes = sorted(uid for uid, count in Counter(rewritten_output_ids).items() if count > 1)
             if dupes:
                 raise ValueError(f"reference_video 输出 unit_id 重复: {dupes}")
@@ -2378,16 +2049,12 @@ class ScriptGenerator:
             ]
             if facts is None:
                 raise ValueError("reference_video 取档校验需要视频请求事实")
-            # 取档按这个 unit 最终落地的正文算，不是 script_plan 拆分时的状态：正文里的
-            # `@[名称]` 由 LLM 在 prompt_authoring 输出时决定，可能与 script_plan 的不同；桶按该正文
-            # 此刻可用的参考图判定，与内容确认面板、执行同判据，各读所落桶的视频请求事实。
             for s, hydration in zip(authored, self._hydrate_reference_units(authored), strict=True):
                 target_duration = reference_unit_durations[s[id_field]]
                 bucket = hydration.hydrated_generation_type
                 try:
                     facts.require(bucket)
                 except VideoRequestFactsError as exc:
-                    # 视频模型配置问题而非正文违约：按问题码陈述原因与出路，Web 视图按问题码本地化。
                     params: dict[str, Any] = exc.params
                     raise DraftViolation(
                         f"unit {s[id_field]}：{translate(exc.code, **params)}（{exc.failure.summary()}）",
@@ -2398,10 +2065,6 @@ class ScriptGenerator:
                     ) from exc
                 unit_tiers = self._unit_duration_off_tier(target_duration, facts=facts, generation_type=bucket)
                 if unit_tiers is not None:
-                    # 生效档位收窄到已确认值之外：不静默取档改写——用户审阅通过的时长/费用不被
-                    # 换成从未过目的值落盘。抛内容违约（而非裸 ValueError）让 reference 路径把这
-                    # 份已付费产出落待修复草稿：成因通常是该次生成给这个 unit 新增/去掉了 `@` 引用，
-                    # 改一改草稿正文的引用即可修好，不该退回丢弃重抽。
                     raise DraftViolation(
                         f"unit {s[id_field]} 已确认时长 {target_duration}s 不在当前生效档位 "
                         f"{sorted(set(unit_tiers))} 内；通常是该次生成给该 unit 新增/去掉了引用"
@@ -2443,13 +2106,8 @@ class ScriptGenerator:
         try:
             short_ids: list[str] = []
 
-            # 骨架经规范解析统一判别、条目数组与 id 字段查 resolve_kind_items（同 _add_metadata
-            # id 改写处置）。video_units 的过短样本落在 unit 正文，与 narration/drama/ad 平铺条目的
-            # image_prompt/video_prompt 探针数据形状不同——结构分支按 kind 显式区分、非骨架分派。
             kind = resolve_declared_kind(self.content_mode, self.generation_mode)
             raw_items, id_key, _kind = resolve_kind_items(script_data, kind=kind)
-            # 降级保存的原始 dict 里数组可能为非列表脏值；`... or []` 挡不住真值标量，
-            # isinstance 守卫避免 `for` 迭代崩溃（外层 try/except 会吞异常但会误跳过整段探针）。
             items = raw_items if isinstance(raw_items, list) else []
             if kind == "video_units":
                 for u in items:
@@ -2479,11 +2137,6 @@ class ScriptGenerator:
                     sorted(set(short_ids)),
                 )
 
-            # narration 的 novel_text 现由 script_plan 透传、prompt_authoring 不再重出，扩写漂移已从结构上
-            # 消除（不存在「LLM 偷偷扩写」的窗口），故不再做 novel_text 漂移探针。
-
-            # ad 总时长偏差观察：剧本总时长应贴近 target_duration，但供应商时长枚举的
-            # 量化误差让精确命中不现实。仅 WARN，不阻断/不重试/不推前端。
             if self.content_mode == "ad":
                 target = self.project_json.get("target_duration")
                 if isinstance(target, int) and not isinstance(target, bool) and target > 0:

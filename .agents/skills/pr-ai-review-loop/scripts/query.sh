@@ -1,22 +1,4 @@
 #!/usr/bin/env bash
-# query.sh — layer-2 detail lookups against the snapshot staged by poll.sh.
-#
-# USAGE
-#   bash query.sh --repo-root <path> <PR_NUMBER> details <id>...      # full bodies by id
-#   bash query.sh --repo-root <path> <PR_NUMBER> history              # review/comment history
-#   bash query.sh --repo-root <path> <PR_NUMBER> unacked <bot[bot]>   # old unacked inline comments
-#   bash query.sh --repo-root <path> <PR_NUMBER> index                # re-print the last poll index
-#                                                  # decision facts a no_change line stands in for, e.g. after
-#                                                  # context compaction)
-#
-# Reads the snapshot poll.sh staged for the same round; field semantics live in poll.sh's
-# header. Failures are LOUD (never silent-empty): snapshot missing, unknown subcommand,
-# unknown bot name, id not found => non-zero exit + `QUERY_ERROR:` on stderr. An empty
-# JSON result from a fixed subcommand therefore genuinely means "no such data".
-#
-# Every call echoes snapshot provenance (head SHA + generated_at) to stderr — cross-check
-# it against the round's poll output; when they disagree, re-run poll.sh rather than
-# trusting the file.
 
 set -euo pipefail
 
@@ -65,10 +47,8 @@ if [[ ! -f "$SNAPSHOT_FILE" ]]; then
   exit 4
 fi
 
-# Provenance to stderr on every call.
 jq -r '"QUERY_SNAPSHOT: repo=\(.repo) pr=\(.pr) head=\(.head) generated_at=\(.generated_at)"' "$SNAPSHOT_FILE" >&2
 
-# Bots that appear in inline_comments_by_user. Keep in sync with poll.sh's bot-login regex.
 KNOWN_BOTS=("coderabbitai[bot]" "chatgpt-codex-connector[bot]" "github-advanced-security[bot]")
 
 case "$CMD" in
@@ -106,35 +86,26 @@ case "$CMD" in
     ;;
 
   history)
-    # clean_head = poll.sh mk_preview with a 400-char cut (keep the stripping in sync):
-    # raw heads of bot bodies open with HTML-comment/badge boilerplate that buries the
-    # actual topic text.
-    jq '
-      def clean_head:
-        (. // "")
-        | gsub("<!--[\\s\\S]*?-->"; "")
-        | gsub("!\\[[^\\]]*\\]\\([^\\)]*\\)"; "")
-        | gsub("\\s+"; " ")
-        | sub("^ +"; "")
-        | .[0:400];
+    jq -L "$SCRIPT_DIR" '
+      include "signals";
       [ (.coderabbit.walkthrough // empty
            | {source: "coderabbit_walkthrough", author: "coderabbitai[bot]", id,
-              created_at, head: (.body | clean_head)}),
+              created_at, head: (.body | mk_preview(400))}),
         (.coderabbit.other_comments[]?
            | {source: "coderabbit_comment", author: "coderabbitai[bot]", id,
-              created_at: .createdAt, head: (.body | clean_head)}),
+              created_at: .createdAt, head: (.body | mk_preview(400))}),
         (.coderabbit.reviews[]?
            | {source: "coderabbit_review", author: "coderabbitai[bot]", id,
-              created_at: .submittedAt, head: (.body | clean_head)}),
+              created_at: .submittedAt, head: (.body | mk_preview(400))}),
         (.codex.reviews[]?
            | {source: "codex_review", author: "chatgpt-codex-connector[bot]", id,
-              created_at: .submittedAt, head: (.body | clean_head)}),
+              created_at: .submittedAt, head: (.body | mk_preview(400))}),
         (.codex.comments[]?
            | {source: "codex_comment", author: "chatgpt-codex-connector[bot]", id,
-              created_at: .createdAt, head: (.body | clean_head)}),
+              created_at: .createdAt, head: (.body | mk_preview(400))}),
         ((.inline_comments_by_user // {}) | to_entries[] | .key as $bot | .value[]
            | {source: "inline", author: $bot, id, path,
-              created_at, head: (.body | clean_head)})
+              created_at, head: (.body | mk_preview(400))})
       ] | sort_by(.created_at)
     ' "$SNAPSHOT_FILE"
     ;;

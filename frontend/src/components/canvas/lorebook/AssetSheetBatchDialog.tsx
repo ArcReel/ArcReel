@@ -14,7 +14,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useAppStore } from "@/stores/app-store";
-import { useAssetSheetBatchStore } from "@/stores/asset-sheet-batch-store";
 import { errMsg } from "@/utils/async";
 import { costEntries, formatCurrencyAmount } from "@/utils/cost-format";
 import type { AssetSheetBatchPreview, AssetSheetBatchScope, AssetSheetRef, AssetSheetType } from "@/types";
@@ -26,14 +25,9 @@ function refLabel(ref: AssetSheetRef): string {
 }
 
 function ownerOf(unitId: string): string {
-  // `<类型>/<本体>`：去掉类型段即本体名。
   return unitId.slice(unitId.indexOf("/") + 1);
 }
 
-/**
- * 资产图批量生成的确认框：按类型列出要生成的资产图、跳过项与原因，能算出时给出预估费用。
- * 确认后提交一批并交给批次跟踪，整批结束时汇总成一条通知。
- */
 export function AssetSheetBatchDialog({
   projectName,
   scope,
@@ -77,11 +71,7 @@ export function AssetSheetBatchDialog({
   const handleConfirm = async () => {
     setSubmitting(true);
     try {
-      const submitted = await enqueueAssetSheetBatch(projectName, scope);
-      const members = submitted.members.filter((member) => member.status !== "blocked");
-      if (members.length > 0) {
-        useAssetSheetBatchStore.getState().track({ batchId: submitted.batch_id, projectName, members });
-      }
+      await enqueueAssetSheetBatch(projectName, scope);
       onClose();
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
@@ -157,7 +147,6 @@ export function AssetSheetBatchDialog({
     <Dialog
       open
       onOpenChange={(next) => {
-        // 提交在途时忽略 Esc 与遮罩点击
         if (!next && !submitting) onClose();
       }}
     >

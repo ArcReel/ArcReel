@@ -47,13 +47,12 @@ from lib.episode.episode_paths import episode_script_relpath, episode_source_pat
 from lib.episode.episode_sources import (
     SOURCE_ORIGIN_FIELD,
     CutPlacement,
+    EpisodeFileArchives,
     SourceOrigin,
-    archive_episode_file_path,
     changed_outside_service,
     cut_episode_placements,
     cut_insert_index,
     discover_sources,
-    source_snapshot_path,
     sync_source_snapshots,
     whole_source_files,
 )
@@ -77,13 +76,9 @@ class ManualSplitError(ValueError):
 class ManualSplitImpact:
     """一次手工切分波及的集（集 ID，按播出顺序）。"""
 
-    #: 原文范围变了且有产物，标 stale。
     restaled: list[int] = field(default_factory=list)
-    #: 被替换下来、有产物，转为无原文的集并标 stale，移到播出顺序末尾。
     retired: list[int] = field(default_factory=list)
-    #: 被替换下来、没有产物，直接移除。
     removed: list[int] = field(default_factory=list)
-    #: 与下一集合并时并入的两集之间未切分原文的体量（阅读单位）；其余命令为 0。
     merged_units: int = 0
 
     @property
@@ -121,17 +116,12 @@ ManualSplitOutcome = ManualSplitResult | ManualSplitConfirmationRequired
 class _Edit:
     """一次手工切分对账本的改动，由落位推出，提交时照此改写。偏移是整本源文的全局位置（见 :class:`_Layout`）。"""
 
-    #: 改动原文范围（有新集或范围变了）时为 True；只移除切分时为 False。
     touches_source: bool = False
-    #: 已有切出集的新原文范围。
     ranges: dict[int, tuple[int, int]] = field(default_factory=dict)
-    #: 新的一集：原文范围、标题，以及插在第几个条目之前（下标指改动前的 ``episodes``）。
     new_range: tuple[int, int] | None = None
     new_title: str = ""
     insert_before: int = 0
-    #: 被替换下来的旧切出集，按播出顺序。
     dropped: list[int] = field(default_factory=list)
-    #: 并入的未切分原文的体量（阅读单位）。
     merged_units: int = 0
 
 
@@ -139,11 +129,6 @@ class _NeedsConfirmation(Exception):
     def __init__(self, impact: ManualSplitImpact):
         super().__init__("manual split needs confirmation")
         self.impact = impact
-
-
-# ---------------------------------------------------------------------------
-# 落位
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -154,7 +139,6 @@ class _Layout:
     entries: list[dict[str, Any]]
     placements: dict[int, CutPlacement]
     language: str | None = None
-    #: 源文件类型切换处的全局位置：一集的原文范围不跨过它。
     kind_walls: tuple[int, ...] = ()
 
     @property
@@ -287,7 +271,6 @@ def _plan_cut(layout: _Layout, *, source_file: str, end: int, title: str) -> _Ed
     spans = [layout.span(p) for p in layout.ordered()]
     if any(low < at < high for low, high in spans):
         raise ManualSplitError("inside_episode", "这个位置在一集的原文里，应当拆分这一集")
-    # 从前面最近的切出集结尾（没有时从整本源文开头）切起，不跨过源文件类型的切换处
     start = max([high for _low, high in spans if high <= at] + [wall for wall in layout.kind_walls if wall < at] + [0])
     _require_text(layout, start, at)
     insert_before = cut_insert_index(layout.entries, layout.placements, (index, end))
@@ -367,11 +350,6 @@ def _plan_clear_after(layout: _Layout, *, episode: int) -> _Edit:
     )
 
 
-# ---------------------------------------------------------------------------
-# 提交
-# ---------------------------------------------------------------------------
-
-
 def _impact(project_dir: Path, layout: _Layout, edit: _Edit) -> ManualSplitImpact:
     restaled: list[int] = []
     retired: list[int] = []
@@ -408,13 +386,10 @@ def _check_fingerprints(project_dir: Path, project: dict[str, Any], docs: list[S
         project[SOURCE_FINGERPRINTS_KEY] = recorded
 
 
-def _write_derived(project_dir: Path, episode: int, text: str, *, fresh: bool) -> None:
+def _write_derived(project_dir: Path, episode: int, text: str) -> None:
     path = episode_source_path(project_dir, episode)
-    if path.is_symlink() and not fresh:
+    if path.is_symlink():
         raise ManualSplitError("episode_source_symlink", f"集（id={episode}）的集文件是符号链接，拒绝写入")
-    if fresh and (path.exists() or path.is_symlink()):
-        # 新集 ID 的同名文件不在账本里，不是任何一集的原文，先改名留底
-        path.rename(archive_episode_file_path(path))
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
@@ -469,10 +444,10 @@ def _apply(
 
     text = layout.text
     for episode, (start, end) in edit.ranges.items():
-        _write_derived(project_dir, episode, text[start:end], fresh=False)
+        _write_derived(project_dir, episode, text[start:end])
     if new_episode is not None and edit.new_range is not None:
         start, end = edit.new_range
-        _write_derived(project_dir, new_episode, text[start:end], fresh=True)
+        _write_derived(project_dir, new_episode, text[start:end])
     for episode in edit.dropped:
         _remove_derived(project_dir, episode)
     sync_source_snapshots(project_dir, project, {doc.rel_path: doc.text for doc in layout.docs}, refreshed=())
@@ -497,7 +472,6 @@ def _run(
             return True
         return any(episode not in confirmed for episode in impact.episodes_with_products)
 
-    # 锁外预演只为确认与快速失败：拒绝或需要确认时零写入返回
     project = pm.load_project(project_name)
     layout = _layout(project_dir, project)
     edit = plan(layout)
@@ -507,29 +481,33 @@ def _run(
     if dry_run or _needs_confirmation(impact):
         return ManualSplitConfirmationRequired(impact=impact)
 
-    planned_new_id = episode_id_high_water(project) + 1
-    touched = {*edit.ranges, *edit.dropped, planned_new_id}
+    new_ids = [episode_id_high_water(project) + 1] if edit.new_range is not None else []
+    touched = {*edit.ranges, *edit.dropped, *new_ids}
+    source_files = whole_source_files(project)
     formal_paths = [episode_source_path(project_dir, episode) for episode in sorted(touched)]
-    formal_paths.extend(source_snapshot_path(project_dir, rel) for rel in whole_source_files(project))
+    archives = EpisodeFileArchives(project_dir, new_ids, formal_paths, source_files=source_files)
     committed: dict[str, Any] = {}
 
     def _commit(p: dict[str, Any]) -> None:
-        # 锁内按最新账本重新推演：确认清单与落位都是锁外读取时刻的快照
         locked_layout = _layout(project_dir, p)
         locked_edit = plan(locked_layout)
         locked_impact = _impact(project_dir, locked_layout, locked_edit)
         if _needs_confirmation(locked_impact):
             raise _NeedsConfirmation(locked_impact)
         locked_touched = {*locked_edit.ranges, *locked_edit.dropped}
-        if locked_edit.new_range is not None:
-            locked_touched.add(episode_id_high_water(p) + 1)
-        if not locked_touched <= touched:
+        locked_new_ids = [episode_id_high_water(p) + 1] if locked_edit.new_range is not None else []
+        if (
+            not locked_touched <= touched
+            or locked_new_ids != new_ids
+            or not set(whole_source_files(p)) <= set(source_files)
+        ):
             raise ManualSplitError("conflict", "分集账本刚被改动，本次调整没有执行")
+        archives.apply()
         committed["episode"] = _apply(project_dir, p, locked_layout, locked_edit, locked_impact)
         committed["impact"] = locked_impact
 
     try:
-        pm.update_project(project_name, _commit, formal_paths=formal_paths)
+        pm.update_project(project_name, _commit, formal_paths=archives.prepare_protected_paths)
     except _NeedsConfirmation as exc:
         return ManualSplitConfirmationRequired(impact=exc.impact)
     result_impact: ManualSplitImpact = committed["impact"]
@@ -639,10 +617,6 @@ def clear_cuts_after(
         dry_run=dry_run,
     )
 
-
-# ---------------------------------------------------------------------------
-# 确认清单
-# ---------------------------------------------------------------------------
 
 _IMPACT_LINES = (
     ("restaled", "manual_split_impact_restaled"),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import ParseResult
 
 import pytest
 
@@ -52,7 +53,6 @@ def test_collect_masks_db_query_secrets(monkeypatch: pytest.MonkeyPatch, tmp_pat
     db_line = next(line for line in text.splitlines() if line.startswith("Database URL:"))
     assert "topsecret" not in db_line
     assert "abc123" not in db_line
-    # 精确匹配脱敏后完整 URL（key 顺序由 parse_qsl→urlencode 保留输入顺序）。
     assert (
         db_line
         == "Database URL: postgresql://host.example.com/arcreel?sslmode=require&password=%E2%80%A2%E2%80%A2&token=%E2%80%A2%E2%80%A2"
@@ -94,9 +94,43 @@ def test_collect_lists_data_root_entry_locations(monkeypatch: pytest.MonkeyPatch
 
 def test_collect_reports_default_sqlite_url_under_data_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.delenv("DATABASE_URL")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     reset_for_tests()
 
     text = diag_mod.collect_diagnostics()
 
     assert f"Database URL: sqlite+aiosqlite:///{DataRootLayout.current().root / 'arcreel.db'}" in text.splitlines()
+
+
+def test_collect_preserves_four_slash_sqlite_url_without_secrets(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:////var/lib/arcreel/arcreel.db")
+    reset_for_tests()
+
+    text = diag_mod.collect_diagnostics()
+
+    assert "Database URL: sqlite+aiosqlite:////var/lib/arcreel/arcreel.db" in text.splitlines()
+
+
+def test_collect_preserves_four_slash_sqlite_url_when_masking_query(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:////var/lib/arcreel/arcreel.db?mode=ro&token=secret123")
+    reset_for_tests()
+
+    real_urlunparse = diag_mod.urlunparse
+
+    def collapsing_urlunparse(components: ParseResult) -> str:
+        result = real_urlunparse(components)
+        return result.replace("sqlite+aiosqlite:////", "sqlite+aiosqlite://", 1)
+
+    monkeypatch.setattr(diag_mod, "urlunparse", collapsing_urlunparse)
+
+    text = diag_mod.collect_diagnostics()
+    db_line = next(line for line in text.splitlines() if line.startswith("Database URL:"))
+
+    assert "secret123" not in db_line
+    assert db_line == "Database URL: sqlite+aiosqlite:////var/lib/arcreel/arcreel.db?mode=ro&token=%E2%80%A2%E2%80%A2"

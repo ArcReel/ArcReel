@@ -17,6 +17,7 @@ from lib.infra.image_thumbnails import (
     snap_thumbnail_width,
     thumbnail_cache_path,
 )
+from tests.fakes import intercept_file_replace
 
 _EXIF_ORIENTATION = 0x0112
 
@@ -132,7 +133,6 @@ def test_cache_hit_reuses_file_without_decoding_source(tmp_path: Path) -> None:
     first = _thumb(source, tmp_path / "cache", 320)
     assert first is not None
     source_stat = source.stat()
-    # 源文件字节被换成不可解码的内容但 mtime / size 不变：命中缓存时不应再读源图
     source.write_bytes(b"x" * source_stat.st_size)
     os.utime(source, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
 
@@ -177,7 +177,6 @@ def _replace_source(source: Path, size: tuple[int, int], mtime_ns: int) -> None:
 
 
 def test_worker_holding_a_stale_source_stat_publishes_nothing(tmp_path: Path) -> None:
-    # 请求 A 拿到旧 stat 后源图被替换，请求 B 已发布新版本缩略图；A 随后才开始生成
     cache_dir = tmp_path / "cache"
     source = _write_image(tmp_path / "src" / "a.png", (1000, 500))
     os.utime(source, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
@@ -193,7 +192,6 @@ def test_worker_holding_a_stale_source_stat_publishes_nothing(tmp_path: Path) ->
 
 
 def test_pruning_keeps_the_version_the_source_currently_has(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # 请求 A 发布旧版本后、清理前，源图被替换且请求 B 发布了新版本：A 的清理不得删掉 B 的文件
     cache_dir = tmp_path / "cache"
     source = _write_image(tmp_path / "src" / "a.png", (1000, 500))
     os.utime(source, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
@@ -203,13 +201,13 @@ def test_pruning_keeps_the_version_the_source_currently_has(tmp_path: Path, monk
 
     def _publish_then_source_changes(src, dst) -> None:
         real_replace(src, dst)
-        monkeypatch.setattr(os, "replace", real_replace)
+        intercept_file_replace(monkeypatch, real_replace)
         _replace_source(source, (1200, 600), 1_700_000_100_000_000_000)
         result = _thumb(source, cache_dir, 320)
         assert result is not None
         newer.append(result[0])
 
-    monkeypatch.setattr(os, "replace", _publish_then_source_changes)
+    intercept_file_replace(monkeypatch, _publish_then_source_changes)
 
     ensure_image_thumbnail(source, stale_stat, cache_dir=cache_dir, source_key="storyboards/a.png", width=320)
 
@@ -244,7 +242,7 @@ def test_cache_key_separates_source_paths(tmp_path: Path) -> None:
 def test_unwritable_cache_falls_back_to_original(tmp_path: Path) -> None:
     source = _write_image(tmp_path / "src" / "a.png", (1000, 500))
     blocker = tmp_path / "cache"
-    blocker.write_bytes(b"")  # 缓存根是一个文件，目录建不出来
+    blocker.write_bytes(b"")
 
     assert _thumb(source, blocker, 320) is None
 

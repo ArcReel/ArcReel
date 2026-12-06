@@ -5,7 +5,11 @@ from __future__ import annotations
 import pytest
 
 from lib.generation.batch_admission import BatchAdmission, UnitAdmissionTicket
-from lib.generation.generation_result import GenerationSelectionMode
+from lib.generation.generation_result import (
+    GenerationAction,
+    GenerationProblem,
+    GenerationSelectionMode,
+)
 from server.services.admission.video_quote import VideoQuoteOutcome, VideoUnitQuote, quote_sheet
 
 
@@ -99,7 +103,6 @@ def test_quote_sheet_carries_the_ticket_quote_through_as_unpriced() -> None:
 
 
 def test_confirmation_text_tells_the_agent_which_units_in_a_tier_are_unpriced() -> None:
-    from lib.generation.generation_result import GenerationAction, GenerationProblem
     from server.media_tools.videos import _confirmation_lines
 
     def ticket(unit_id: str, cost: dict[str, object] | None) -> UnitAdmissionTicket:

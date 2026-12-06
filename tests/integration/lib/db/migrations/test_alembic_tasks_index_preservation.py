@@ -19,14 +19,12 @@ from alembic import command
 PROJECT_ROOT = Path(__file__).resolve().parents[5]
 DEDUPE_INDEX = "idx_tasks_dedupe_active"
 
-# 各迁移 downgrade 显式 drop 的 tasks 索引：消失属预期回滚，与重建表的静默丢失区分开。
 INTENTIONAL_TASKS_INDEX_DROPS = {
     "26c2f9d11c8e": frozenset({"ix_tasks_batch_id"}),
     "285dbe1e9824": frozenset({"idx_tasks_status_provider_queued"}),
     "ea2e1a477bbf": frozenset({"ix_tasks_user_id"}),
 }
 
-# downgrade 走 batch 重建 tasks 表的迁移。
 REBUILD_MIGRATIONS = [
     "26c2f9d11c8e",
     "d4f8b1c73a20",
@@ -36,7 +34,6 @@ REBUILD_MIGRATIONS = [
     "ea2e1a477bbf",
 ]
 
-# initial schema，其 downgrade 删掉 tasks 表本身，全链走查到此为止。
 INITIAL_SCHEMA_REVISION = "156fe0aa0414"
 
 
@@ -51,16 +48,15 @@ def _tasks_indexes(db_path: Path) -> set[str] | None:
 
 
 @pytest.mark.parametrize("revision", REBUILD_MIGRATIONS)
-def test_downgrade_keeps_indexes(alembic_cfg, revision):
+def test_downgrade_keeps_indexes(alembic_at, revision):
     """降级一步后，除该迁移自身显式删除的索引外，降级前的索引一个不少。
 
     从 head 逐级降到被测迁移，而不是从 base 升上来：升级路径在 ``ea2e1a477bbf`` 处同样会丢掉
     去重索引、直到 ``a3f1c9b27e54`` 才重建，从 base 升起来时它在早期迁移上根本不存在，断言会
     是空的。改回从 base 升会让这些用例静默失去意义。
     """
-    cfg, db_path = alembic_cfg
+    cfg, db_path = alembic_at("head")
     down_revision = ScriptDirectory.from_config(cfg).get_revision(revision).down_revision
-    command.upgrade(cfg, "head")
     command.downgrade(cfg, revision)
 
     before = _tasks_indexes(db_path)
@@ -74,15 +70,14 @@ def test_downgrade_keeps_indexes(alembic_cfg, revision):
     assert before - after == INTENTIONAL_TASKS_INDEX_DROPS.get(revision, frozenset())
 
 
-def test_full_chain_downgrade_only_drops_intentional_indexes(alembic_cfg):
+def test_full_chain_downgrade_only_drops_intentional_indexes(alembic_at):
     """head 逐级降到 base，每步只丢该迁移显式删除的 tasks 索引。
 
     不依赖 ``REBUILD_MIGRATIONS`` 的枚举完备性：新迁移若引入同一模式，即便没被登记进上面的
     列表也会在这里红。去重索引一路存活到删表的 initial schema 为止。
     """
-    cfg, db_path = alembic_cfg
+    cfg, db_path = alembic_at("head")
     script = ScriptDirectory.from_config(cfg)
-    command.upgrade(cfg, "head")
 
     before = _tasks_indexes(db_path)
     assert before is not None

@@ -1,14 +1,10 @@
-name: Nightly Full CI
-
-# 每日全量测试，不应用路径裁剪，兜底按域裁剪可能漏掉的跨域回归
-# （例如后端改动破坏镜像构建、依赖升级破坏 PG 方言测试）。
+name: Nightly Deep CI
 
 on:
   schedule:
-    - cron: "0 20 * * *" # 北京时间 04:00
+    - cron: "0 20 * * *"
   workflow_dispatch:
 
-# report job 读改 issue 无法并发幂等，串行整个工作流
 concurrency:
   group: nightly-full-ci
   cancel-in-progress: false
@@ -17,43 +13,184 @@ permissions:
   contents: read
 
 jobs:
-  full-suite:
-    uses: ./.github/workflows/test.yml
-    permissions:
-      contents: read
-      pull-requests: read
-    secrets:
-      # 只传被调 workflow 声明需要的 secret；新增 secret 时两边都要显式声明
-      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-    with:
-      full: true
+  backend-exploration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [backend, archives]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: true
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y mediainfo bubblewrap socat
+          uv sync --frozen
+
+      - name: Run registered tests
+        shell: bash
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: python3 scripts/nightly_invariants.py "$SUITE" 2>&1 | tee nightly-tests.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() || cancelled()
+        with:
+          name: nightly-${{ matrix.suite }}-diagnostics
+          path: nightly-tests.log
+          overwrite: true
+          if-no-files-found: warn
+
+  frontend-exploration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Run registered tests
+        shell: bash
+        run: python3 scripts/nightly_invariants.py frontend 2>&1 | tee nightly-tests.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() || cancelled()
+        with:
+          name: nightly-frontend-diagnostics
+          path: nightly-tests.log
+          overwrite: true
+          if-no-files-found: warn
+
+  browser-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        working-directory: frontend
+        run: |
+          pnpm build
+          node e2e/build-artifact.ts pack "$RUNNER_TEMP/browser-build"
+
+      - name: Upload shared browser build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-build-${{ github.run_id }}-${{ github.sha }}
+          path: ${{ runner.temp }}/browser-build/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+
+  e2e-live:
+    needs: browser-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UV_NO_DEV: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - uses: ./.github/actions/restore-browser-build
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install browser and backend dependencies
+        working-directory: frontend
+        run: |
+          node node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
+          sudo apt-get install -y bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          uv sync --frozen
+
+      - name: Run live business flows
+        timeout-minutes: 10
+        working-directory: frontend
+        shell: bash
+        env:
+          E2E_LIVE: "1"
+        run: |
+          set -o pipefail
+          node node_modules/@playwright/test/cli.js test --project=live 2>&1 | tee "$RUNNER_TEMP/e2e-live.log"
+
+      - name: Upload live diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-live-diagnostics
+          path: |
+            ${{ runner.temp }}/e2e-live.log
+            frontend/test-results/
+            frontend/playwright-report/
+          retention-days: 7
 
   report:
-    # 失败时开/更新带 ci 标签的追踪 issue，恢复时自动关闭
-    needs: full-suite
+    needs: [backend-exploration, frontend-exploration, browser-build, e2e-live]
     if: always()
     runs-on: ubuntu-latest
     permissions:
+      actions: read
+      contents: read
       issues: write
     steps:
-      - name: Open or close tracking issue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Report Nightly run
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ needs.full-suite.result }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          title="Nightly full CI 失败"
-          existing=$(gh issue list -R "$GITHUB_REPOSITORY" --label ci --state open \
-            --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
-          if [[ "$RESULT" != "success" ]]; then
-            if [[ -n "$existing" ]]; then
-              gh issue comment "$existing" -R "$GITHUB_REPOSITORY" \
-                --body "Nightly 全量 CI 再次失败：$RUN_URL"
-            else
-              gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --label ci \
-                --body "Nightly 全量 CI 失败，运行详情：$RUN_URL"
-            fi
-          elif [[ -n "$existing" ]]; then
-            gh issue close "$existing" -R "$GITHUB_REPOSITORY" \
-              --comment "Nightly 全量 CI 已恢复：$RUN_URL"
-          fi
+          DEEP_JOBS: ${{ toJSON(needs) }}
+        run: python3 scripts/nightly_report.py

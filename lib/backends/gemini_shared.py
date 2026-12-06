@@ -9,51 +9,65 @@ providers / media_generator 等模块复用，避免循环依赖。
 - RETRYABLE_ERRORS — Gemini 专用可重试错误类型（扩展自 BASE_RETRYABLE_ERRORS）
 - RateLimiter — 多模型滑动窗口限流器
 - _rate_limiter_limits_from_env / get_shared_rate_limiter / refresh_shared_rate_limiter
-- with_retry_async — 从 lib.infra.retry re-export 的通用重试装饰器
-- gemini_http_options — AI Studio 客户端的 http_options（base_url 与 transport 注入）
+- load_vertex_credentials — Vertex 服务账号凭证加载
+- gemini_http_options — 统一关闭 SDK 内建重试的 http_options（含 base_url 与 transport 注入）
+- create_gemini_client — google-genai 客户端统一工厂（AI Studio 与 Vertex 共用）
+- disable_gemini_interactions_retries — 关闭 Interactions 内嵌客户端重试
 """
 
 from __future__ import annotations
 
 import asyncio
+import json as json_module
 import logging
 import threading
 import time
 from collections import deque
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 
 from lib.backends.transport_layer import TransportLayer, layer_async_client, layer_sync_client
-from lib.infra.retry import BASE_RETRYABLE_ERRORS, with_retry_async
+from lib.config.system_config import resolve_vertex_credentials_path
+from lib.config.url_utils import normalize_base_url
+from lib.infra.retry import BASE_RETRYABLE_ERRORS
 
 if TYPE_CHECKING:
+    from google import genai
     from google.genai.types import HttpOptions, HttpOptionsDict
 
 __all__ = [
     "BASE_RETRYABLE_ERRORS",
     "GEMINI_DEFAULT_IMAGE_MODEL",
     "GEMINI_DEFAULT_VIDEO_MODEL",
+    "OFFICIAL_GOOGLE_AISTUDIO_BASE_URL",
     "RETRYABLE_ERRORS",
     "VERTEX_SCOPES",
     "RateLimiter",
+    "VertexCredentialsError",
+    "aclose_gemini_client",
+    "create_gemini_client",
+    "disable_gemini_interactions_retries",
+    "gemini_http_options",
     "get_shared_rate_limiter",
+    "load_vertex_credentials",
     "refresh_shared_rate_limiter",
-    "with_retry_async",
+    "resolve_google_vertex_base_url",
 ]
 
 logger = logging.getLogger(__name__)
 
-# Vertex AI 服务账号所需 OAuth scopes（共享常量，供 gemini_client / video_backends / providers 复用）
+OFFICIAL_GOOGLE_AISTUDIO_BASE_URL = "https://generativelanguage.googleapis.com/"
+
 VERTEX_SCOPES = [
     "https://www.googleapis.com/auth/cloud-platform",
     "https://www.googleapis.com/auth/generative-language",
 ]
 
-# Gemini 专用可重试错误类型（扩展基础集合）
 RETRYABLE_ERRORS: tuple[type[Exception], ...] = BASE_RETRYABLE_ERRORS
+GEMINI_TRANSPORT_ERRORS: tuple[type[Exception], ...] = ()
 
-# 追加 google.genai 的错误类型；缺包时沿用基础集合
 try:
     from google import genai
 
@@ -64,6 +78,13 @@ try:
     )
 except ImportError:
     logger.debug("google.genai 未安装，跳过对应可重试错误，沿用基础集合")
+
+try:
+    from google.auth import exceptions as _google_auth_exceptions
+
+    GEMINI_TRANSPORT_ERRORS = (_google_auth_exceptions.TransportError,)
+except ImportError:
+    logger.debug("google.auth 未安装，跳过对应传输异常类型")
 
 
 class RateLimiter:
@@ -79,7 +100,6 @@ class RateLimiter:
         """
         self.limits = limits_dict or {}
         self.request_gap = request_gap
-        # 存储请求时间戳：{model_name: deque([timestamp1, timestamp2, ...])}
         self.request_logs: dict[str, deque] = {}
         self.lock = threading.Lock()
 
@@ -88,7 +108,7 @@ class RateLimiter:
         阻塞直到获得令牌
         """
         if model_name not in self.limits:
-            return  # 该模型无限流配置
+            return
 
         limit = self.limits[model_name]
         if limit <= 0:
@@ -103,30 +123,22 @@ class RateLimiter:
             while True:
                 now = time.time()
 
-                # 清理超过 60 秒的旧记录
                 while log and now - log[0] > 60:
                     log.popleft()
 
-                # 强制增加请求间隔（用户要求 > 3s）
-                # 即使获得了令牌，也要确保距离上一次请求至少 3s
-                # 获取最新的请求时间（可能是其他线程刚刚写入的）
                 min_gap = self.request_gap
                 if log:
                     last_request = log[-1]
                     gap = time.time() - last_request
                     if gap < min_gap:
                         time.sleep(min_gap - gap)
-                        # 更新时间，重新检查
                         continue
 
                 if len(log) < limit:
-                    # 获取令牌成功
                     log.append(time.time())
                     return
 
-                # 达到限制，计算等待时间
-                # 等待直到最早的记录过期
-                wait_time = 60 - (now - log[0]) + 0.1  # 多加 0.1s 缓冲
+                wait_time = 60 - (now - log[0]) + 0.1
                 if wait_time > 0:
                     time.sleep(wait_time)
 
@@ -135,7 +147,7 @@ class RateLimiter:
         异步阻塞直到获得令牌
         """
         if model_name not in self.limits:
-            return  # 该模型无限流配置
+            return
 
         limit = self.limits[model_name]
         if limit <= 0:
@@ -150,7 +162,6 @@ class RateLimiter:
 
                 log = self.request_logs[model_name]
 
-                # 清理超过 60 秒的旧记录
                 while log and now - log[0] > 60:
                     log.popleft()
 
@@ -160,28 +171,22 @@ class RateLimiter:
                     last_request = log[-1]
                     gap = now - last_request
                     if gap < min_gap:
-                        # 释放锁后异步等待
                         wait_needed = min_gap - gap
 
                 if len(log) >= limit:
-                    # 达到限制，计算等待时间
                     wait_needed = max(wait_needed, 60 - (now - log[0]) + 0.1)
 
                 if wait_needed == 0 and len(log) < limit:
-                    # 获取令牌成功
                     log.append(now)
                     return
 
-            # 在锁外异步等待
             if wait_needed > 0:
                 await asyncio.sleep(wait_needed)
             else:
-                await asyncio.sleep(0.1)  # 短暂让出控制权
+                await asyncio.sleep(0.1)
 
 
-# 共享限流器按模型名记 RPM；调用方没给模型名时，限额记在这两个模型名下。视频 backend 没给模型时也用它。
-# 装配路径总会给出模型（目录里可用的默认模型，没有就报错），视频的这个名字只在直接构造 backend 时兜底，取在役的 GA 型号。
-GEMINI_DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-image"
+GEMINI_DEFAULT_IMAGE_MODEL = "gemini-nano-banana-2.1"
 GEMINI_DEFAULT_VIDEO_MODEL = "veo-3.1-fast-generate-001"
 
 
@@ -191,23 +196,187 @@ def resolve_gemini_api_key(api_key: str | None = None) -> str:
     return api_key.strip()
 
 
-def gemini_http_options(
-    base_url: str | None, transport_layer: TransportLayer | None
-) -> HttpOptions | HttpOptionsDict | None:
-    """AI Studio 客户端的 http_options；未注入时只带非空的 ``base_url``。
+class VertexCredentialsError(ValueError):
+    """Vertex AI 服务账号凭证缺失或格式无效，携带 i18n 文案键供探测层复用。"""
 
-    注入的 ``transport_layer`` 叠在同步与异步两条 httpx 通道上。异步通道必须显式交给 SDK：未传
+    def __init__(self, code: str, message: str, **params: object) -> None:
+        super().__init__(message)
+        self.code = code
+        self.params: dict[str, object] = params
+
+
+def resolve_google_vertex_base_url(location: str = "global") -> str:
+    """按区域构造 Vertex AI 官方基础地址，避免被宿主机 ``GOOGLE_VERTEX_BASE_URL`` 劫持。"""
+    loc = (location or "global").strip() or "global"
+    if loc == "global":
+        return "https://aiplatform.googleapis.com/"
+    return f"https://{loc}-aiplatform.googleapis.com/"
+
+
+def load_vertex_credentials(
+    credentials_path: str | None = None,
+    *,
+    allow_default_fallback: bool = True,
+) -> tuple[str, Any]:
+    """校验并加载 Vertex AI 服务账号凭证文件，返回 ``(project_id, credentials)``。"""
+    from google.oauth2 import service_account
+
+    path_str = (credentials_path or "").strip()
+    if path_str:
+        credentials_file: Path | None = Path(path_str)
+    elif allow_default_fallback:
+        credentials_file = resolve_vertex_credentials_path()
+    else:
+        credentials_file = None
+
+    if credentials_file is None or not credentials_file.is_file():
+        display_path = str(credentials_file) if credentials_file is not None else path_str
+        raise VertexCredentialsError("file_not_found", "未找到 Vertex AI 凭证文件", path=display_path)
+    try:
+        with open(credentials_file, encoding="utf-8") as f:
+            creds_data = json_module.load(f)
+    except (OSError, ValueError) as exc:
+        raise VertexCredentialsError("vertex_json_invalid", f"Vertex AI 凭证文件 {credentials_file} 格式无效") from exc
+    if not isinstance(creds_data, dict):
+        raise VertexCredentialsError("vertex_json_invalid", f"Vertex AI 凭证文件 {credentials_file} 格式无效")
+    project_id = creds_data.get("project_id")
+    if not isinstance(project_id, str) or not project_id.strip():
+        raise VertexCredentialsError(
+            "vertex_json_missing_project_id",
+            f"凭证文件 {credentials_file} 中未找到 project_id",
+        )
+    try:
+        credentials = service_account.Credentials.from_service_account_file(str(credentials_file), scopes=VERTEX_SCOPES)
+    except (OSError, ValueError, KeyError) as exc:
+        raise VertexCredentialsError("vertex_json_invalid", f"Vertex AI 凭证文件 {credentials_file} 格式无效") from exc
+    return project_id.strip(), credentials
+
+
+def _genai_timeout_ms(timeout: float | None) -> int | None:
+    if timeout is None:
+        return None
+    return max(1, int(timeout * 1000))
+
+
+def gemini_http_options(
+    base_url: str | None,
+    transport_layer: TransportLayer | None,
+    *,
+    timeout: float | None = None,
+    httpx_async_client: httpx.AsyncClient | None = None,
+) -> HttpOptions | HttpOptionsDict:
+    """构造统一关闭 SDK 内建重试的 ``http_options``（支持显式 ``base_url``、``timeout`` 与传输注入）。
+
+    在 ``google-genai==2.34.0`` 中，``retry_options={"attempts": 1}`` 同时关闭 SDK 的 tenacity 重试与
+    aiohttp 通道在 ``ServerDisconnectedError`` / ``ClientOSError`` 上的隐式二次重试，确保生成调用只在
+    共享提交执行器（``submit_sdk``）或文本流式运行时保留唯一一层重试。
+
+    注入的 ``transport_layer`` 叠在同步与异步两条 httpx 通道上（timeout 设为 None，对齐 SDK 自身
+    httpx 客户端默认值，避免命中 httpx 5 秒默认超时）。异步通道必须显式交给 SDK：未传
     ``httpx_async_client`` 时，装有 aiohttp 的环境里异步请求走 aiohttp，注入层看不到。SDK 不关闭外部传入的客户端。
     """
-    if transport_layer is None:
-        return {"base_url": base_url} if base_url else None
-    from google.genai.types import HttpOptions
+    timeout_ms = _genai_timeout_ms(timeout)
+    if transport_layer is None and httpx_async_client is None:
+        options: dict[str, Any] = {"retry_options": {"attempts": 1}}
+        if base_url:
+            options["base_url"] = base_url
+        if timeout_ms is not None:
+            options["timeout"] = timeout_ms
+        return cast("HttpOptionsDict", options)
+    from google.genai.types import HttpOptions, HttpRetryOptions
 
+    if httpx_async_client is not None:
+        return HttpOptions(
+            base_url=base_url or None,
+            timeout=timeout_ms,
+            retry_options=HttpRetryOptions(attempts=1),
+            httpx_async_client=httpx_async_client,
+        )
     return HttpOptions(
         base_url=base_url or None,
-        httpx_client=layer_sync_client(httpx.Client(follow_redirects=True), transport_layer),
-        httpx_async_client=layer_async_client(httpx.AsyncClient(follow_redirects=True), transport_layer),
+        timeout=timeout_ms,
+        retry_options=HttpRetryOptions(attempts=1),
+        httpx_client=layer_sync_client(httpx.Client(follow_redirects=True, timeout=None), transport_layer),
+        httpx_async_client=layer_async_client(httpx.AsyncClient(follow_redirects=True, timeout=None), transport_layer),
     )
+
+
+def create_gemini_client(
+    *,
+    backend_type: str = "aistudio",
+    api_key: str | None = None,
+    base_url: str | None = None,
+    credentials_path: str | None = None,
+    credentials: Any | None = None,
+    project_id: str | None = None,
+    location: str = "global",
+    timeout: float | None = None,
+    allow_empty_api_key: bool = False,
+    transport_layer: TransportLayer | None = None,
+    httpx_async_client: httpx.AsyncClient | None = None,
+) -> genai.Client:
+    """创建 ``google.genai.Client`` 的统一工厂，支持 AI Studio 与 Vertex AI。
+
+    统一负责：
+    - AI Studio 显式传入 ``vertexai=False`` 与官方默认 ``base_url``，隔离 ``GOOGLE_GENAI_USE_VERTEXAI`` 与
+      ``GOOGLE_GEMINI_BASE_URL``；
+    - Vertex AI 始终按 ``location`` 构造显式区域官方 ``base_url``，隔离 ``GOOGLE_VERTEX_BASE_URL``
+      （不接受外部 ``base_url`` 覆盖，确保与探针层语义完全一致）；
+    - 统一关闭 SDK 内建重试（``attempts=1``）、支持显式超时与自定义 ``httpx_async_client`` / ``transport_layer``；
+    - Vertex 路径未显式提供凭证时统一经 :func:`load_vertex_credentials` 加载并校验服务账号文件。
+    """
+    from google import genai as _genai
+
+    mode = backend_type.strip().lower()
+    if mode == "vertex":
+        resolved_project = project_id
+        resolved_credentials = credentials
+        if resolved_credentials is None or not resolved_project:
+            resolved_project, resolved_credentials = load_vertex_credentials(credentials_path)
+        effective_base_url = resolve_google_vertex_base_url(location)
+        client_kwargs: dict[str, Any] = {
+            "vertexai": True,
+            "project": resolved_project,
+            "location": location,
+            "credentials": resolved_credentials,
+        }
+    else:
+        resolved_key = ((api_key or "").strip() or "no-key") if allow_empty_api_key else resolve_gemini_api_key(api_key)
+        effective_base_url = normalize_base_url(base_url) or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
+        client_kwargs = {"vertexai": False, "api_key": resolved_key}
+
+    options = gemini_http_options(
+        effective_base_url,
+        transport_layer,
+        timeout=timeout,
+        httpx_async_client=httpx_async_client,
+    )
+    return _genai.Client(**client_kwargs, http_options=options)
+
+
+async def aclose_gemini_client(client: genai.Client) -> None:
+    """关闭 ``genai.Client`` 及其通过 :func:`create_gemini_client` 注入的外部 httpx 客户端。"""
+    await client.aio.aclose()
+    client.close()
+    api_client = getattr(client, "_api_client", None)
+    options = getattr(api_client, "_http_options", None)
+    httpx_async = getattr(options, "httpx_async_client", None)
+    if isinstance(httpx_async, httpx.AsyncClient):
+        await httpx_async.aclose()
+    httpx_sync = getattr(options, "httpx_client", None)
+    if isinstance(httpx_sync, httpx.Client):
+        httpx_sync.close()
+
+
+def disable_gemini_interactions_retries(resource: Any) -> Any:
+    """关闭 Google GenAI Interactions 内嵌客户端的重试并返回该资源对象。
+
+    在 ``google-genai==2.34.0`` 中，Interactions 的内嵌客户端把 ``attempts`` 解释为额外重试次数，
+    而父客户端初始化时又会把 ``0`` 改写成 ``1``；因此在资源初始化后直接将
+    ``sdk_configuration.retry_config`` 置为 ``None``，确保内嵌客户端不发生任何隐式重试。
+    """
+    resource.sdk_configuration.retry_config = None
+    return resource
 
 
 _shared_rate_limiter: RateLimiter | None = None
@@ -225,14 +394,13 @@ def _rate_limiter_limits_from_env(
         image_rpm = 15
     if video_rpm is None:
         video_rpm = 10
-    if image_model is None:
-        image_model = GEMINI_DEFAULT_IMAGE_MODEL
+    image_models = (GEMINI_DEFAULT_IMAGE_MODEL, "gemini-3.1-flash-image") if image_model is None else (image_model,)
     if video_model is None:
         video_model = GEMINI_DEFAULT_VIDEO_MODEL
 
     limits: dict[str, int] = {}
     if image_rpm > 0:
-        limits[image_model] = image_rpm
+        limits.update(dict.fromkeys(image_models, image_rpm))
     if video_rpm > 0:
         limits[video_model] = video_rpm
     return limits

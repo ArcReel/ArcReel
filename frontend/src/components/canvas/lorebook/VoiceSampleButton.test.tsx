@@ -1,11 +1,15 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { seedTaskState } from "@/test/task-state";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VoiceSampleButton } from "./VoiceSampleButton";
 import { API } from "@/api";
 import * as generationActions from "@/actions/generation";
+import { ApiRequestError } from "@/api/errors";
 import { useConfigStatusStore } from "@/stores/config-status-store";
-import { useTasksStore } from "@/stores/tasks-store";
+import { selectRecentTasks, defaultTaskStats, useTasksStore } from "@/stores/tasks-store";
+import { createDeferred } from "@/test/deferred";
+import { makeTask } from "@/test/factories";
 
 function setAudioConfigured(configured: boolean) {
   useConfigStatusStore.setState({
@@ -13,10 +17,59 @@ function setAudioConfigured(configured: boolean) {
   });
 }
 
+function mockVoiceSampleEnqueue(deduped = false) {
+  setAudioConfigured(true);
+  vi.spyOn(API, "getAudioBackendVoices").mockResolvedValue({
+    configured: true,
+    provider_id: "dashscope",
+    model: "qwen3-tts-flash",
+    voices: [{ id: "Cherry", label: "芊悦 · 阳光正向的自然年轻女声" }],
+  });
+  const task = makeTask({
+    task_id: "task-1",
+    project_name: "demo",
+    task_type: "voice_sample",
+    media_type: "audio",
+    resource_id: "艾莉",
+    status: "running",
+  });
+  const generate = vi.spyOn(API, "generateCharacterVoiceSample").mockResolvedValue({
+    success: true, task_id: task.task_id, deduped, message: "",
+  });
+  return { task, generate };
+}
+
+async function openSampleModal() {
+  fireEvent.click(screen.getByRole("button", { name: /用 TTS 生成参考音频/ }));
+  await waitFor(() => {
+    expect(screen.getByRole("combobox", { name: "音色" })).toHaveValue("Cherry");
+  });
+}
+
+function mockTaskRefresh() {
+  const active = vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
+  const history = Array.from({ length: 200 }, (_, i) =>
+    makeTask({ project_name: "demo", task_id: `history-${i}`, status: "succeeded" }),
+  );
+  const recent = vi.spyOn(API, "listTasks").mockResolvedValue({ items: history, total: 201, page: 1, page_size: 200 });
+  vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: defaultTaskStats });
+  return { active, recent };
+}
+
+async function submitSample() {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "生成" }));
+  });
+}
+
 describe("VoiceSampleButton", () => {
+  beforeEach(() => useTasksStore.getState().setRefreshScope({ projectName: "demo" }));
+
   afterEach(() => {
+    useTasksStore.getState().setRefreshScope(null);
+    vi.useRealTimers();
     vi.restoreAllMocks();
-    useTasksStore.setState({ tasks: [], optimisticActive: new Set() });
+    useTasksStore.setState(useTasksStore.getInitialState(), true);
     useConfigStatusStore.setState({ availableMediaTypes: [] });
   });
 
@@ -31,7 +84,6 @@ describe("VoiceSampleButton", () => {
     expect(button).toBeDisabled();
     expect(screen.getByText("请先在设置中配置音频供应商")).toBeInTheDocument();
 
-    // 入口禁用即不打开弹窗，也不为每个角色预取音色列表
     fireEvent.click(button);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(spy).not.toHaveBeenCalled();
@@ -54,7 +106,6 @@ describe("VoiceSampleButton", () => {
     await waitFor(() => {
       expect(screen.getByRole("combobox", { name: "音色" })).toHaveValue("Cherry");
     });
-    // 默认文案按界面语言预填，且可编辑
     expect(screen.getByDisplayValue(/这是一段声音示例/)).toBeInTheDocument();
   });
 
@@ -115,14 +166,12 @@ describe("VoiceSampleButton", () => {
       expect(screen.getByRole("combobox", { name: "音色" })).toHaveValue("Cherry");
     });
 
-    // 点击「生成」提交样本 A，taskId 落定为 task-1。
     fireEvent.click(screen.getByRole("button", { name: "生成" }));
     await waitFor(() => {
       expect(generationActions.enqueueCharacterVoiceSample).toHaveBeenCalled();
     });
 
-    // 样本 A 成功，播放它——isPreviewPlaying 置 true。
-    useTasksStore.setState({
+    seedTaskState({
       tasks: [
         {
           task_id: "task-1",
@@ -143,8 +192,6 @@ describe("VoiceSampleButton", () => {
       expect(screen.getByRole("button", { name: "暂停" })).toBeInTheDocument();
     });
 
-    // 点击「重新生成」：taskId 清空、旧 <audio> 卸载，isPreviewPlaying 须同步复位，
-    // 否则新样本挂载后仍显示「暂停」，用户无法播放它。
     fireEvent.click(screen.getByRole("button", { name: /重新生成/ }));
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "暂停" })).not.toBeInTheDocument();
@@ -175,7 +222,7 @@ describe("VoiceSampleButton", () => {
       expect(generationActions.enqueueCharacterVoiceSample).toHaveBeenCalled();
     });
 
-    useTasksStore.setState({
+    seedTaskState({
       tasks: [
         {
           task_id: "task-1",
@@ -196,8 +243,6 @@ describe("VoiceSampleButton", () => {
       expect(screen.getByRole("button", { name: "暂停" })).toBeInTheDocument();
     });
 
-    // 关闭弹窗(不经「重新生成」)再重新打开:isPreviewPlaying 须同样复位,否则重开后
-    // 尚未播放的新会话会因这个陈旧的 true 值渲染成「暂停」。
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     fireEvent.click(screen.getByRole("button", { name: /用 TTS 生成参考音频/ }));
     await waitFor(() => {
@@ -213,8 +258,6 @@ describe("VoiceSampleButton", () => {
       model: "qwen3-tts-flash",
       voices: [{ id: "Cherry", label: "芊悦 · 阳光正向的自然年轻女声" }],
     });
-    // 手动控制 resolve 时机：模拟 enqueue 请求已成功返回、但下一次轮询把真实任务行
-    // 写进 tasks-store 之前的那段空窗。
     let resolveEnqueue: (value: { taskIds: string[]; deduped: boolean }) => void;
     const enqueuePromise = new Promise<{ taskIds: string[]; deduped: boolean }>((resolve) => {
       resolveEnqueue = resolve;
@@ -232,15 +275,12 @@ describe("VoiceSampleButton", () => {
       expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
     });
 
-    // enqueue 请求 resolve：taskId 落定为 task-1，但 tasks-store 里还没有这一行——
-    // 空窗期间「取消」仍须保持禁用，否则用户可以关闭弹窗、丢失一个仍在合成且已计费
-    // 任务的追踪入口。
-    resolveEnqueue!({ taskIds: ["task-1"], deduped: false });
-    await Promise.resolve();
-    await Promise.resolve();
+    await act(async () => {
+      resolveEnqueue!({ taskIds: ["task-1"], deduped: false });
+    });
     expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
 
-    useTasksStore.setState({
+    seedTaskState({
       tasks: [
         {
           task_id: "task-1",
@@ -285,7 +325,7 @@ describe("VoiceSampleButton", () => {
       expect(generationActions.enqueueCharacterVoiceSample).toHaveBeenCalled();
     });
 
-    useTasksStore.setState({
+    seedTaskState({
       tasks: [
         {
           task_id: "task-1",
@@ -302,8 +342,6 @@ describe("VoiceSampleButton", () => {
       expect(screen.getByRole("button", { name: "确认并保存" })).toBeInTheDocument();
     });
 
-    // 用 Cherry 生成成功后改选 Serena：Confirm 此时仍指向 Cherry 合成的旧字节，继续显示
-    // 会诱导用户以为确认的是当前选中的 Serena——须随选择变化一并隐藏，逼用户重新生成。
     const voiceInput = screen.getByRole("combobox", { name: "音色" });
     await userEvent.clear(voiceInput);
     await userEvent.click(voiceInput);
@@ -332,15 +370,13 @@ describe("VoiceSampleButton", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "生成" }));
-    // 提交 Cherry/默认文案的合成尚未完成时，音色与文案须锁定，避免用户中途改选后 Confirm
-    // 出现时挂着「界面显示新选择、实际保存的却是旧合成结果」的错配。
     await waitFor(() => {
       expect(screen.getByLabelText("音色")).toBeDisabled();
     });
     expect(screen.getByLabelText("试听文案")).toBeDisabled();
 
     resolveEnqueue!({ taskIds: ["task-1"], deduped: false });
-    useTasksStore.setState({
+    seedTaskState({
       tasks: [
         {
           task_id: "task-1",
@@ -358,102 +394,109 @@ describe("VoiceSampleButton", () => {
     });
   });
 
-  it("keeps the modal locked when the running task row is evicted from the tasks-store snapshot", async () => {
-    setAudioConfigured(true);
-    vi.spyOn(API, "getAudioBackendVoices").mockResolvedValue({
-      configured: true,
-      provider_id: "dashscope",
-      model: "qwen3-tts-flash",
-      voices: [{ id: "Cherry", label: "芊悦 · 阳光正向的自然年轻女声" }],
+  it("generates and confirms an evicted sample during character image generation", async () => {
+    const { task } = mockVoiceSampleEnqueue();
+    const { active, recent } = mockTaskRefresh();
+    const imageTask = makeTask({
+      task_id: "character-image", project_name: "demo", task_type: "character",
+      media_type: "image", resource_id: "艾莉", status: "running",
     });
-    vi.spyOn(generationActions, "enqueueCharacterVoiceSample").mockResolvedValue({
-      taskIds: ["task-1"],
-      deduped: false,
+    active.mockResolvedValue({ items: [imageTask], truncated: false });
+    active.mockResolvedValueOnce({ items: [imageTask, task], truncated: false });
+    recent.mockResolvedValueOnce({ items: [task], total: 1, page: 1, page_size: 200 });
+    const lookup = vi.spyOn(API, "lookupTasks").mockResolvedValue({
+      items: [{ ...task, status: "succeeded", result: { file_path: "audio/voice_sample__艾莉__task-1.wav" } }],
+      missing_ids: [],
     });
+    const confirm = vi.spyOn(API, "confirmCharacterVoiceSample").mockResolvedValue({
+      success: true, path: "audio/艾莉.wav", url: "/audio/艾莉.wav",
+    });
+    const onSaved = vi.fn();
+    const { refreshTasks, setRefreshScope } = useTasksStore.getState();
+    setRefreshScope({ projectName: "demo" });
+    seedTaskState({ tasks: [imageTask] });
+    render(<VoiceSampleButton projectName="demo" characterName="艾莉" onSaved={onSaved} />);
+    await openSampleModal();
+    await submitSample();
 
-    render(<VoiceSampleButton projectName="demo" characterName="艾莉" onSaved={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: /用 TTS 生成参考音频/ }));
-    await waitFor(() => {
-      expect(screen.getByRole("combobox", { name: "音色" })).toHaveValue("Cherry");
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "生成" }));
-    await waitFor(() => {
-      expect(generationActions.enqueueCharacterVoiceSample).toHaveBeenCalled();
-    });
-
-    // 任务行先落地为 running。
-    useTasksStore.setState({
-      tasks: [
-        {
-          task_id: "task-1",
-          project_name: "demo",
-          task_type: "voice_sample",
-          resource_id: "艾莉",
-          status: "running",
-          result: null,
-          updated_at: "2026-07-31T00:00:00Z",
-        } as never,
-      ],
-    });
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
-    });
-
-    // 大量新任务把这一行挤出 tasks-store 的最新 200 条快照——最后一次观察到的状态仍是
-    // running，很可能服务端仍在跑，须继续按占用处理；放行会丢失一个仍在计费任务的追踪，
-    // 或让随后的新提交被 dedupe 误合并进这个客户端已经看不到的任务。
-    useTasksStore.setState({ tasks: [] });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await act(refreshTasks);
     expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
+    await act(refreshTasks);
+
+    expect(selectRecentTasks(useTasksStore.getState())).toHaveLength(200);
+    expect(selectRecentTasks(useTasksStore.getState()).some((row) => row.task_id === task.task_id)).toBe(false);
+    expect(lookup).toHaveBeenCalledWith([task.task_id], "demo", expect.any(AbortSignal));
+    expect(screen.getByRole("button", { name: "取消" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "播放" })).toBeEnabled();
+
+    active.mockResolvedValueOnce({ items: [imageTask, task], truncated: false });
+    await act(refreshTasks);
+    expect(screen.getByRole("button", { name: "确认并保存" })).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "确认并保存" }));
+    });
+    expect(confirm).toHaveBeenCalledWith("demo", "艾莉", task.task_id);
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(useTasksStore.getState().tracked.has(task.task_id)).toBe(false);
   });
 
-  it("keeps showing confirm from cached data after the succeeded task row is evicted", async () => {
-    setAudioConfigured(true);
-    vi.spyOn(API, "getAudioBackendVoices").mockResolvedValue({
-      configured: true,
-      provider_id: "dashscope",
-      model: "qwen3-tts-flash",
-      voices: [{ id: "Cherry", label: "芊悦 · 阳光正向的自然年轻女声" }],
-    });
-    vi.spyOn(generationActions, "enqueueCharacterVoiceSample").mockResolvedValue({
-      taskIds: ["task-1"],
-      deduped: false,
-    });
-
+  it("keeps waiting through a timeout and a 503, then offers to regenerate when the result is missing", async () => {
+    const { task } = mockVoiceSampleEnqueue(true);
+    mockTaskRefresh();
+    const lookupStarted = createDeferred<void>();
+    vi.spyOn(API, "lookupTasks")
+      .mockImplementationOnce((_ids, _project, signal) => {
+        lookupStarted.resolve();
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      })
+      .mockRejectedValueOnce(new ApiRequestError("服务暂不可用", undefined, 503))
+      .mockResolvedValueOnce({ items: [], missing_ids: [task.task_id] });
+    const { refreshTasks, setRefreshScope } = useTasksStore.getState();
+    setRefreshScope({ projectName: "demo" });
     render(<VoiceSampleButton projectName="demo" characterName="艾莉" onSaved={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: /用 TTS 生成参考音频/ }));
-    await waitFor(() => {
-      expect(screen.getByRole("combobox", { name: "音色" })).toHaveValue("Cherry");
-    });
+    await openSampleModal();
+    await submitSample();
 
-    fireEvent.click(screen.getByRole("button", { name: "生成" }));
-    await waitFor(() => {
-      expect(generationActions.enqueueCharacterVoiceSample).toHaveBeenCalled();
+    vi.useFakeTimers();
+    await act(async () => {
+      const done = refreshTasks();
+      await lookupStarted.promise;
+      await vi.advanceTimersByTimeAsync(10_000);
+      await done;
     });
+    expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
+    await act(refreshTasks);
+    expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
 
-    useTasksStore.setState({
-      tasks: [
-        {
-          task_id: "task-1",
-          project_name: "demo",
-          task_type: "voice_sample",
-          resource_id: "艾莉",
-          status: "succeeded",
-          result: { file_path: "audio/voice_sample__艾莉__task-1.wav" },
-          updated_at: "2026-07-31T00:00:00Z",
-        } as never,
-      ],
-    });
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "确认并保存" })).toBeInTheDocument();
-    });
+    await act(refreshTasks);
+    expect(screen.getByRole("alert")).toHaveTextContent("试听结果已不可用，请重新生成");
+    expect(screen.getByRole("button", { name: "重新生成" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(useTasksStore.getState().tracked.has(task.task_id)).toBe(false);
+  });
 
-    // 成功后被挤出快照：已到终态，缓存的最后一次观察结果仍然有效，不应变回锁死态，
-    // Confirm 依旧可点（复用已校验过的产物，不因快照裁剪而丢失）。
-    useTasksStore.setState({ tasks: [] });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(screen.getByRole("button", { name: "确认并保存" })).toBeInTheDocument();
+  it("unlocks and shows the failure of an evicted sample", async () => {
+    const { task } = mockVoiceSampleEnqueue();
+    mockTaskRefresh();
+    vi.spyOn(API, "lookupTasks").mockResolvedValue({
+      items: [{ ...task, status: "failed", error_message: "语音生成失败" }],
+      missing_ids: [],
+    });
+    const { refreshTasks, setRefreshScope } = useTasksStore.getState();
+    setRefreshScope({ projectName: "demo" });
+    render(<VoiceSampleButton projectName="demo" characterName="艾莉" onSaved={vi.fn()} />);
+    await openSampleModal();
+    await submitSample();
+
+    await act(refreshTasks);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("语音生成失败");
     expect(screen.getByRole("button", { name: "取消" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "重新生成" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "确认并保存" })).not.toBeInTheDocument();
   });
 });

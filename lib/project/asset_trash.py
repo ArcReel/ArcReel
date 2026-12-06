@@ -25,8 +25,11 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.artifacts.artifact_registration import forget_current_resource_artifact, register_artifact_entries_atomically
 from lib.artifacts.formal_write import formal_write_transaction
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
 from lib.infra.api_errors import ConflictError
+from lib.material.project_media import get_unversioned_media_locator
+from lib.material.storage import MediaLocator
 from lib.project import project_trash
 from lib.project.asset_derivatives import (
     derivative_artifact_id,
@@ -43,6 +46,7 @@ from lib.project.asset_rename import (
     AssetRenameFileCollisionError,
     AssetRenameHistoryCollisionError,
     asset_files_named,
+    asset_media_locators_named,
 )
 from lib.project.asset_types import (
     ALIASES_FIELD,
@@ -73,9 +77,7 @@ ASSET_KIND = "asset"
 ASSET_DERIVATIVE_KIND = "asset_derivative"
 
 _VERSIONS_FILE = "versions/versions.json"
-#: 删除资产在同一临界区里改写的结构文件：资产条目、版本记录与清单登记。
 _STATE_FILES = ("project.json", _VERSIONS_FILE, MANIFEST_FILENAME)
-#: 换名时最多试的后缀数。
 _MAX_SUFFIX = 1000
 _NAME_TAKEN = (
     AssetRenameConflictError,
@@ -83,9 +85,6 @@ _NAME_TAKEN = (
     AssetRenameHistoryCollisionError,
     ProjectAssetNameConflictError,
 )
-
-
-# ---------------------------------------------------------------- 删除
 
 
 def state_paths(project_dir: Path) -> tuple[Path, ...]:
@@ -125,6 +124,7 @@ def trash_asset(
             *_relative(project_dir, asset_files_named(project_dir, spec, name)),
             *_derivative_sheets(project_dir, name, derivatives),
         ],
+        media_locators=asset_media_locators_named(project_dir, spec, name),
         before=before,
     )
 
@@ -151,6 +151,7 @@ def _record(
     resources: Sequence[tuple[str, str]],
     files: Sequence[str],
     before: Mapping[str, bytes],
+    media_locators: Sequence[MediaLocator] = (),
 ) -> project_trash.TrashRecord:
     """解除这些资源的清单登记与版本记录，把文件与版本快照记成一条删除记录，最后收掉空掉的衍生目录。"""
     for resource_type, resource_id in resources:
@@ -158,9 +159,19 @@ def _record(
     histories = _histories(project_dir, resources)
     snapshots = _history_files(project_dir, histories)
     VersionManager(project_dir).detach_resources(_ids(histories))
-    record = project_trash.record_deletion(project_dir, obj, [*files, *snapshots], snapshot=True, before=before)
+    sqlite_store = SQLiteHistory(project_dir)
+    for locator in media_locators:
+        sqlite_store.delete_media_locator(locator.path)
+    record = project_trash.record_deletion(
+        project_dir,
+        obj,
+        [*files, *snapshots],
+        snapshot=True,
+        before=before,
+        histories=histories,
+        media_locators=media_locators,
+    )
     for directory in (derivative_sheet_dir(owner), derivative_version_dir(owner)):
-        # 非空、不存在或无权限都不是错误：目录只是收纳，留着不影响任何登记。
         with contextlib.suppress(OSError):
             (project_dir / directory).rmdir()  # hard-delete: infra -- 衍生图移进回收站后的空目录
     return record
@@ -182,16 +193,12 @@ def deleted_asset_record(project_dir: Path, asset_type: str, name: str) -> str |
     )
 
 
-# ---------------------------------------------------------------- 恢复
-
-
 def take_asset(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restoration:
     """按资产名从迁移后的临时项目取出资产；落地时名字被占用就在临时项目里改名后再加回。"""
     spec = ASSET_SPECS[str(obj.get("asset_type"))]
     original = resolve_asset_key(_read_project(staged).get(spec.bucket_key), str(obj.get("name")))
     if original is None:
         raise ConflictError("trash_restore_failed", id=str(obj.get("name")))
-    #: 合并时迁到保留方名下的衍生属于保留方，不随被并方加回。
     moved = {str(item) for item in obj.get("derivatives_moved") or ()}
     projects = ProjectManager.for_project_dir(project_dir)
     staged_projects = ProjectManager.for_project_dir(staged)
@@ -209,12 +216,22 @@ def take_asset(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Resto
 
     def files(name: str) -> list[str]:
         named = _relative(staged, asset_files_named(staged, spec, name))
+        media_paths = [locator.path for locator in asset_media_locators_named(staged, spec, name)]
         derivatives = [
             derivative_sheet_relative_path(*artifact_id.split("/", 1))
             for resource_type, artifact_id in resources(name)
             if resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE
         ]
-        return [*named, *_existing(staged, derivatives), *_history_files(staged, _histories(staged, resources(name)))]
+        return list(
+            dict.fromkeys(
+                [
+                    *named,
+                    *media_paths,
+                    *_existing(staged, derivatives),
+                    *_history_files(staged, _histories(staged, resources(name))),
+                ]
+            )
+        )
 
     def free(name: str) -> bool:
         current = projects.load_project(project_dir.name)
@@ -236,7 +253,6 @@ def take_asset(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Resto
         landed = _land_name(original, landing, free=free, rename=rename, files=files)
         entry = copy.deepcopy(_read_project(staged)[spec.bucket_key][landed])
         if landed != original and ALIASES_FIELD in entry:
-            # 改名级联把原名记成别名；原名此刻属于项目里的另一个资产，加回的资产不认领它。
             entry[ALIASES_FIELD] = copy.deepcopy(aliases) if isinstance(aliases, list) else []
         if spec.supports_derivatives:
             table = ensure_derivative_table(entry)
@@ -281,11 +297,9 @@ def take_asset_derivative(project_dir: Path, staged: Path, obj: Mapping[str, Any
         if key is None or not isinstance(bucket, dict) or not isinstance(bucket[key], dict):
             if deleted_asset_record(project_dir, spec.asset_type, owner) is not None:
                 raise RestoreBlocked("trash_restore_needs_character", name=owner)
-            # 本体已彻底删除：加回的衍生没有归属。
             raise ConflictError("trash_restore_failed", id=str(obj.get("name")))
         return key, bucket[key]
 
-    # 此处按取不出对象降级（本体已彻底删除）或拒绝（本体在回收站里）；落地时在锁内再核对一次。
     current_owner()
 
     def free(name: str) -> bool:
@@ -346,7 +360,7 @@ def _land_name(
             try:
                 rename(current, candidate)
             except _NAME_TAKEN:
-                continue  # 临时项目里删除时就有这个名字（或它的残留历史）
+                continue
             current = candidate
         if all(landing.free(rel) for rel in files(current)):
             return current
@@ -368,12 +382,16 @@ def _lift(
     staged_manifest = ProjectArtifactManifestAdapter(staged)
     with formal_write_transaction(*state_paths(project_dir)):
         for rel in files:
-            landing.place(staged / rel, rel, original=rel)
+            locator = get_unversioned_media_locator(staged, rel)
+            staged_file = staged / rel if (staged / rel).is_file() and not (staged / rel).is_symlink() else None
+            if locator is not None:
+                landing.place_media(staged_file, rel, original=rel, locator=locator)
+            elif staged_file is not None:
+                landing.place(staged_file, rel, original=rel)
         VersionManager(project_dir).attach_resources(histories)
         projects.update_project_locked(project_dir.name, add)
         entries = {key: entry for key in claims if (entry := staged_manifest.get_entry(key)) is not None}
         if entries:
-            # 补录：登记取自删除前（迁移后）的清单，依据摘要不变，输入此后变过的照常读为过期。
             register_artifact_entries_atomically(
                 project_dir,
                 {key: ArtifactManifestEntry(entry.artifact_path, entry.basis_digest) for key, entry in entries.items()},
@@ -382,6 +400,9 @@ def _lift(
 
 def _history_keys(project_dir: Path, resource_type: str) -> set[str]:
     """当前项目里该资源类型已有版本记录的资源 ID（按资产名归一规则），包括早先删除资产时留下的历史。"""
+    store = VersionManager(project_dir).sqlite
+    if store.path.is_file():
+        return {asset_name_namespace_key(name) for _, name in store.resource_keys(resource_type)}
     bucket = _read_json(project_dir / _VERSIONS_FILE).get(resource_type)
     return (
         {asset_name_namespace_key(key) for key in bucket if isinstance(key, str)} if isinstance(bucket, dict) else set()
@@ -398,6 +419,14 @@ def _derivative_sheets(root: Path, owner: str, derivatives: Sequence[str]) -> li
 
 def _histories(root: Path, resources: Sequence[tuple[str, str]]) -> dict[str, dict[str, Any]]:
     """这些资源的版本记录；资源 ID 按 NFC 解析到落盘的真实 key（存量记录可能是 NFD）。"""
+    store = VersionManager(root).sqlite
+    if store.path.is_file():
+        resolved = []
+        for kind, name in resources:
+            matches = list(store.equivalent_keys(kind, name))
+            if matches:
+                resolved.append(matches[-1])
+        return store.resources(resolved)
     data = _read_json(root / _VERSIONS_FILE)
     resolved = [
         (resource_type, key)

@@ -1,7 +1,6 @@
 import type enWorkflow from "@/i18n/en/workflow";
 
 export default {
-  // ---- Khung bảng ----
   'panel_title': 'Tiến độ sản xuất',
   'panel_blocker_count_one': '{{count}} mục cần sửa',
   'panel_blocker_count_other': '{{count}} mục cần sửa',
@@ -14,7 +13,6 @@ export default {
   'technical_detail': 'Chi tiết kỹ thuật',
   'next_step': 'Tiếp theo: {{step}}',
 
-  // ---- Danh sách bước ----
   'next_label': 'Tiếp theo',
   'alternatives_lead': 'hoặc',
   'summary_row': '{{title}}: {{status}}',
@@ -45,8 +43,6 @@ export default {
   'status_plan_confirmed': 'Đã xác nhận',
   'status_plan_pending_review': 'Đã lập, chờ xác nhận',
   'status_plan_not_used': 'Không có kế hoạch kịch bản',
-  'status_draft_repair': 'Bản nháp cần sửa',
-  'status_draft_agent': 'Agent có một chỉnh sửa chưa xong',
   'status_items_storyboard_one': '{{count}} phân cảnh',
   'status_items_storyboard_other': '{{count}} phân cảnh',
   'status_items_unit_one': '{{count}} đơn vị video',
@@ -100,7 +96,6 @@ export default {
   'act_author_prompts': 'AI viết',
   'act_asset_batch_one': 'Tạo {{count}} ảnh tài sản',
   'act_asset_batch_other': 'Tạo {{count}} ảnh tài sản',
-  'act_edit_draft': 'Sửa thủ công',
   'act_go_confirm': 'Đi xác nhận',
   'act_go_plan_script': 'Đến lập kế hoạch kịch bản',
   'act_provide_source': 'Bổ sung nguyên văn tập',
@@ -112,8 +107,6 @@ export default {
   'act_view_products': 'Xem sản phẩm',
   'act_view_source': 'Xem nguyên văn',
   'act_open_settings': 'Mở cài đặt',
-  'next_title_resolve_draft_repair': 'Sửa bản nháp',
-  'next_title_resolve_draft_agent': 'Xử lý chỉnh sửa chưa xong của Agent',
   'next_title_prepare_script_plan': 'AI lập kế hoạch kịch bản',
   'next_title_start_blank_script': 'Bắt đầu từ trống',
   'next_title_provide_episode_source': 'Bổ sung nguyên văn tập',
@@ -130,9 +123,6 @@ export default {
   'next_title_generate_videos': 'Tạo video',
   'next_title_create_edit_timeline': 'Dựng phim',
   'next_title_wait_for_task': 'Chờ tạo xong',
-  'next_detail_resolve_draft_repair': 'Nội dung AI tạo có chỗ chưa đạt yêu cầu. Trước khi sửa xong, nội dung chính thức giữ nguyên.',
-  'next_detail_resolve_draft_agent': 'Chỉ Agent mới hoàn thành được chỉnh sửa này; cũng có thể bỏ nó và quay lại nội dung cũ.',
-  'next_detail_resolve_draft_unknown': 'Tập này có một bản nháp cần xử lý.',
   'next_detail_prepare_script_plan': 'Lập kế hoạch kịch bản theo nguyên văn tập, sau đó cần xác nhận nội dung.',
   'next_detail_start_blank_script_storyboard': 'Tạo một kịch bản chính thức trống, rồi thêm từng phân cảnh.',
   'next_detail_start_blank_script_unit': 'Tạo một kịch bản chính thức trống, rồi thêm từng đơn vị video.',
@@ -176,7 +166,6 @@ export default {
   'refusal_formal_script_missing': 'Cần có kịch bản chính thức trước',
   'refusal_formal_script_exists': 'Tập này đã có kịch bản chính thức',
   'refusal_no_pending_authoring': 'Không có mục nào chờ viết prompt',
-  'refusal_prompt_authoring_draft_pending': 'Cần xử lý bản nháp viết prompt trước',
   'refusal_ad_brief_and_products_missing': 'Cần điền ý tưởng hoặc thêm sản phẩm trước',
   'refusal_no_available_video': 'Cần tạo video trước',
   'edit_timeline_default_name': 'Bản đầy đủ',
@@ -185,7 +174,6 @@ export default {
   'refusal_operation_not_applicable': 'Không áp dụng cho loại dự án này',
   'refusal_unknown': 'Tạm thời không thực hiện được',
 
-  // ---- Sản phẩm cũ nhưng vẫn dùng được ----
   'stale_title_one': '{{count}} kết quả cũ hơn nội dung hiện tại',
   'stale_title_other': '{{count}} kết quả cũ hơn nội dung hiện tại',
   'stale_still_usable': 'Các tệp này vẫn được giữ lại, mở được trên canvas và vẫn tham gia vào tập phim này. Giữ lại thì không tốn phí; tạo lại sẽ bị nhà cung cấp tính phí lần nữa.',
@@ -196,7 +184,6 @@ export default {
   'stale_regenerate_all_one': 'Tạo lại {{count}} kết quả',
   'stale_regenerate_all_other': 'Tạo lại cả {{count}} kết quả',
 
-  // ---- Tác vụ và checkpoint nhà cung cấp ----
   'tasks_title_one': '{{count}} lần thử đang chạy',
   'tasks_title_other': '{{count}} lần thử đang chạy',
   'task_type_storyboard': 'Ảnh phân cảnh',
@@ -209,7 +196,6 @@ export default {
   'task_type_text_drama_script_plan': 'Kế hoạch kịch bản',
   'task_type_text_narration_script_plan': 'Kế hoạch kịch bản',
   'task_type_text_reference_script_plan': 'Kế hoạch kịch bản',
-  'task_type_text_draft_repair': 'Sửa bản nháp',
   'task_type_character': 'Nhân vật',
   'task_type_scene': 'Cảnh',
   'task_type_prop': 'Đạo cụ',
@@ -224,7 +210,6 @@ export default {
   'task_status_interrupted': 'đã gián đoạn',
   'checkpoint_submitted': 'Đã gửi tới nhà cung cấp — thử lại có thể bị tính phí lần nữa.',
 
-  // ---- Xét duyệt hàng loạt ----
   'admission_blocked_intro': 'Lô này không tạo tác vụ nào và không phát sinh chi phí. Sửa các mục bên dưới rồi gửi lại.',
   'admission_withheld_title_one': '{{count}} đơn vị không có lỗi nhưng bị giữ lại cùng lô:',
   'admission_withheld_title_other': '{{count}} đơn vị không có lỗi nhưng bị giữ lại cùng lô:',
@@ -244,7 +229,6 @@ export default {
   'duration_seconds': '{{value}} giây',
   'unit_request_tier': 'yêu cầu {{request}}',
 
-  // ---- Cụm từ bước tiếp theo ----
   'action_unknown': 'làm theo hướng dẫn của Agent',
   'action_none': 'chưa cần thao tác',
   'action_retry': 'thử lại sau ít phút',
@@ -261,7 +245,6 @@ export default {
   'action_repair_project_data': 'nhờ Agent sửa tệp dự án bị hỏng',
   'action_collect_project_input': 'bổ sung văn bản gốc và thiết lập dự án',
   'action_create_episode': 'tạo một tập mới',
-  'action_resolve_draft': 'xử lý bản nháp của tập này',
   'action_start_blank_script': 'viết kịch bản chính thức từ trang trống',
   'action_provide_episode_source': 'bổ sung văn bản gốc của tập này',
   'action_add_script_items': 'thêm phân cảnh',
@@ -281,10 +264,10 @@ export default {
   'action_create_edit_timeline': 'tạo dòng thời gian dựng và giao cho Agent dựng',
   'action_retry_project_migration': 'sửa các tệp dự án được báo cáo rồi thử lại việc nâng cấp dữ liệu',
 
-  // ---- Tóm tắt vấn đề ----
   'problem_generation_unit_not_found': 'Đơn vị này không còn trong kịch bản.',
   'problem_generation_unit_input_unusable': 'Đơn vị này thiếu dữ liệu đầu vào cần thiết.',
   'problem_generation_unit_request_invalid': 'Yêu cầu của đơn vị này không hợp lệ.',
+  'problem_script_prompt_pending': 'Prompt của đơn vị này chưa được biên soạn. Hãy hoàn thành biên soạn prompt trước.',
   'problem_generation_artifact_state_unavailable': 'Không đọc được tệp sẵn có của đơn vị này.',
   'problem_generation_enqueue_failed': 'Không xếp hàng được đơn vị này.',
   'problem_generation_enqueue_interrupted': 'Việc xếp hàng dừng trước khi đơn vị này có tác vụ; các tác vụ đã xếp vẫn chạy.',

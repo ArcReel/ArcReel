@@ -14,6 +14,7 @@ from sqlalchemy.sql import Select
 from lib.asset_library.links import IN_FLIGHT_STATES
 from lib.db.base import utc_now
 from lib.db.models.asset_library import ProviderAssetLink
+from lib.db.models.external_image_lease import ExternalImageLease
 from lib.db.models.object_storage import FormalObject, FormalObjectRef, ObjectStorageConnection, RelayObject
 from lib.material.formal_objects import INGEST_HOLDER_PREFIX, object_key_lock
 from lib.object_storage.client import ObjectStorageClient, ObjectStorageError
@@ -22,20 +23,31 @@ from lib.object_storage.connection import config_from_connection
 if TYPE_CHECKING:
     from lib.asset_library.ingest import LocalFailureCode
 
-#: 连续这么多次网络失败后不再逐个尝试：Endpoint 不可达时每个请求都要等超时，处置期间又持有连接锁。
 DISPOSAL_NETWORK_FAILURE_LIMIT = 3
 _OBJECT_STORAGE_CHANGED: LocalFailureCode = "object_storage_changed"
 
 
 def _ingest_links(connection_id: int) -> Select[tuple[int]]:
+    """仅筛选实际依赖该对象存储连接（旧桶）的未定论入库任务，绝不误伤走实例公网回源的租约。"""
     formal_ids = select(FormalObject.id).where(FormalObject.connection_id == connection_id)
-    holders = select(FormalObjectRef.project_name).where(FormalObjectRef.object_id.in_(formal_ids))
+    formal_holders = select(FormalObjectRef.project_name).where(FormalObjectRef.object_id.in_(formal_ids))
     relay_links = select(RelayObject.link_id).where(RelayObject.connection_id == connection_id)
+    bucket_lease_holders = select(ExternalImageLease.holder_key).where(
+        ExternalImageLease.connection_id == connection_id,
+        ExternalImageLease.mode.in_(("formal_object", "s3_relay")),
+        ExternalImageLease.state.in_(("preparing", "active")),
+    )
+    public_relay_holders = select(ExternalImageLease.holder_key).where(
+        ExternalImageLease.mode == "public_relay",
+        ExternalImageLease.state.in_(("preparing", "active")),
+    )
+    holder_key_expr = INGEST_HOLDER_PREFIX + cast(ProviderAssetLink.id, String)
     return select(ProviderAssetLink.id).where(
         ProviderAssetLink.state.in_(IN_FLIGHT_STATES),
-        (ProviderAssetLink.state == "pending")
+        ((ProviderAssetLink.state == "pending") & (~holder_key_expr.in_(public_relay_holders)))
         | (ProviderAssetLink.id.in_(relay_links))
-        | ((INGEST_HOLDER_PREFIX + cast(ProviderAssetLink.id, String)).in_(holders)),
+        | (holder_key_expr.in_(formal_holders))
+        | (holder_key_expr.in_(bucket_lease_holders)),
     )
 
 
@@ -71,7 +83,6 @@ async def dispose_connection_objects(
             for row in [*formal, *relays]:
                 if row.state == "deleted":
                     continue
-                # 历史记录可能来自更早的桶；当前凭证不能按新桶解释旧定位。
                 if (row.endpoint, row.bucket) != (connection.endpoint, connection.bucket):
                     failures["unavailable"] += 1
                     continue
@@ -104,4 +115,10 @@ async def dispose_connection_objects(
         await session.execute(delete(FormalObjectRef).where(FormalObjectRef.object_id.in_(ids)))
         await session.execute(delete(FormalObject).where(FormalObject.id.in_(ids)))
         await session.execute(delete(RelayObject).where(RelayObject.connection_id == connection.id))
+        await session.execute(
+            delete(ExternalImageLease).where(
+                ExternalImageLease.connection_id == connection.id,
+                ExternalImageLease.mode.in_(("formal_object", "s3_relay")),
+            )
+        )
         yield dict(failures)

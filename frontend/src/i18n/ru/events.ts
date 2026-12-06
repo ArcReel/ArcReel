@@ -1,7 +1,3 @@
-// Project change notification copy. `label.*` mirrors the stable `label_key`
-// carried by each change event (see lib/i18n/*/events.py); the remaining keys
-// build the sentence around it. Group sentences only render for counts above
-// one, so `entity.*` and `noun.*` use plural wording.
 import type enEvents from '../en/events';
 
 export default {
@@ -27,10 +23,7 @@ export default {
   "label.project_settings": 'Настройки проекта',
   "label.overview": 'Обзор проекта',
   "label.episode": '{{episode_name}}',
-  "label.draft_normalized_script": 'Нормализованный сценарий серии «{{episode_name}}»',
-  "label.draft_segment_splitting": 'Разбиение серии «{{episode_name}}» на сегменты',
-  "label.draft_script_plan": 'Черновик плана сценария серии «{{episode_name}}»',
-  "label.draft_prompt_authoring": 'Черновик составления промптов серии «{{episode_name}}»',
+  "label.script_plan": 'План сценария серии «{{episode_name}}»',
 
   "entity.project": 'проекты',
   "entity.character": 'персонажи',
@@ -42,11 +35,10 @@ export default {
   "entity.shot": 'кадры',
   "entity.reference_unit": 'видеофрагменты',
   "entity.episode": 'серии',
+  "entity.script_plan": 'планы сценария',
   "entity.overview": 'обзоры проекта',
   "entity.draft": 'результаты плана сценария',
   "entity.grid": 'многопанельные раскадровки',
-  // Task terminal states are refresh signals (important=false) and never reach
-  // notification copy; this entry only keeps the mapping exhaustive.
   "entity.task": 'задачи',
   "entity.fallback": 'элементы',
 

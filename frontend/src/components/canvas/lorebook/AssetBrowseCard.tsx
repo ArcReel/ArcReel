@@ -38,7 +38,7 @@ import {
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
-import { isAssetBusy, rejectIfAssetBusy } from "./assetBusyGuard";
+import { isAssetBusy, rejectIfAssetBusy, useAssetBusy } from "./assetBusyGuard";
 import { VERSION_RESOURCE, type GalleryAsset, type GalleryMarker } from "./gallery-model";
 import { GalleryStatusMarker } from "./GalleryStatusMarker";
 import { MergeAssetDialog } from "./MergeAssetDialog";
@@ -51,33 +51,21 @@ type DialogKey = "image-edit" | "versions" | "library" | "merge" | "delete" | "p
 export interface AssetBrowseCardProps {
   projectName: string;
   asset: GalleryAsset;
-  /** 产物清单对这张资产图的判定；未取到时按条目上是否登记了资产图展示。 */
   sheetStatus: AssetSheetStatusRow | undefined;
   marker: GalleryMarker;
-  /** 资产图任务占用中（生成或局部修改）。 */
   generating: boolean;
-  /** 本体或衍生文件被任务占用。 */
   busy?: boolean;
-  /** 只读展示（引导演示项目）：菜单只保留查看大图，没有删除。 */
   readOnly: boolean;
-  /** 入库预览的内容；商品不入资产库，不传。 */
   libraryPreview?: LibraryImportPreview;
-  /** 点卡片：打开该资产的详情。需传稳定引用。 */
   onOpen: (name: string) => void;
-  /** 「查看大图」。需传稳定引用。 */
   onView: (name: string) => void;
   onGenerate: (name: string) => void;
   onRestoreVersion?: () => Promise<unknown> | void;
   onReload?: () => Promise<unknown> | void;
-  /** 卡片上的上传、版本恢复或删除开始与结束时回报，画廊据此禁用同一资产的其他写入入口。需传稳定引用。 */
   onWritingChange?: (name: string, writing: boolean) => void;
-  /** 画廊里所有卡片在途的本地写入，供合并对话框判断保留方是否被占用。 */
   writingNames?: ReadonlySet<string>;
 }
 
-/**
- * 画廊浏览卡：四类资产共用。卡片只负责看和选中，编辑在详情里进行；次要操作都收在「更多」里。
- */
 export const AssetBrowseCard = memo(function AssetBrowseCard({
   projectName,
   asset,
@@ -115,15 +103,17 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
       : null;
   const imageUrl = sheetUrl && sheetUrl !== failedUrl ? sheetUrl : null;
 
-  // 资产图被生成、局部修改、上传或版本恢复占用，或资产正在删除时，兄弟操作一起禁用。
-  const busy = externalBusy || generating || uploading || importing || restoring || deleting;
+  const imageOccupied = useAssetBusy("image", type, projectName, name);
+  const wholeAssetOccupied = useAssetBusy("whole_asset", type, projectName, name);
+  const localBusy = externalBusy || uploading || importing || restoring || deleting;
+  const imageBusy = localBusy || generating || imageOccupied;
+  const wholeAssetBusy = localBusy || generating || wholeAssetOccupied;
   const writing = uploading || importing || restoring || deleting;
   useEffect(() => {
     if (!writing || !onWritingChange) return;
     onWritingChange(name, true);
     return () => onWritingChange(name, false);
   }, [writing, name, onWritingChange]);
-  // 合并只开放带别名、与资产库互通的类型；商品不传入库预览。
   const mergeable = libraryPreview !== undefined && type !== "product";
   const describable = asset.description.trim().length > 0;
   const staleConfirm = useStaleRegenerateConfirm({
@@ -133,15 +123,15 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
     status: sheetStatus,
     hasSheet: Boolean(asset.sheetPath),
     onGenerate: () => {
-      if (!rejectIfAssetBusy(type, projectName, name, t, "assets:gallery_busy_hint")) onGenerate(name);
+      if (!localBusy && !generating && !rejectIfAssetBusy("image", type, projectName, name, t, "assets:gallery_busy_hint")) onGenerate(name);
     },
   });
 
   const handleUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || busy) return;
-    if (rejectIfAssetBusy(type, projectName, name, t)) return;
+    if (!file || imageBusy) return;
+    if (rejectIfAssetBusy("image", type, projectName, name, t)) return;
     setUploading(true);
     try {
       await API.uploadFile(projectName, type, file, name);
@@ -154,9 +144,9 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
     }
   };
 
-  // 打开会写资产图的对话框前复核占用态：渲染快照之外，资源可能刚被 Agent 或其他标签页占用。
   const openGuarded = (key: DialogKey) => {
-    if (rejectIfAssetBusy(type, projectName, name, t, "assets:gallery_busy_hint")) return;
+    const dimension = key === "merge" || key === "delete" ? "whole_asset" : "image";
+    if (localBusy || generating || rejectIfAssetBusy(dimension, type, projectName, name, t, "assets:gallery_busy_hint")) return;
     setDialog(key);
   };
   const closeDialog = (open: boolean) => {
@@ -183,7 +173,6 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
       <div className="flex min-w-0 flex-1 flex-col gap-1 p-3 pt-2.5">
         <div className="flex min-w-0 items-center gap-1">
           <h3 id={titleId} className="min-w-0 flex-1 text-sm font-medium">
-            {/* 名称按钮的伪元素铺满整张卡片，点卡片任意处都打开详情；「更多」在 DOM 中靠后、自身定位，盖在它上面。 */}
             <button
               type="button"
               onClick={() => onOpen(name)}
@@ -209,11 +198,15 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
                 </DropdownMenuItem>
                 {!readOnly && (
                   <>
-                    <DropdownMenuItem disabled={busy || !describable} onClick={staleConfirm.request}>
+                    <DropdownMenuItem disabled={imageBusy || !describable} onClick={() => {
+                      if (!localBusy && !generating && !rejectIfAssetBusy("image", type, projectName, name, t, "assets:gallery_busy_hint")) staleConfirm.request();
+                    }}>
                       <Sparkles aria-hidden />
                       {asset.sheetPath ? t("dashboard:regenerate_design") : t("dashboard:generate_design")}
                     </DropdownMenuItem>
-                    <DropdownMenuItem disabled={busy} onClick={() => uploadRef.current?.click()}>
+                    <DropdownMenuItem disabled={imageBusy} onClick={() => {
+                      if (!localBusy && !generating && !rejectIfAssetBusy("image", type, projectName, name, t)) uploadRef.current?.click();
+                    }}>
                       <ImageUp aria-hidden />
                       {t("assets:upload_sheet")}
                     </DropdownMenuItem>
@@ -221,11 +214,11 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
                       <CloudUpload aria-hidden />
                       {t("assets:provider_asset_upload")}
                     </DropdownMenuItem>
-                    <DropdownMenuItem disabled={busy} onClick={() => openGuarded("provider-assets")}>
+                    <DropdownMenuItem disabled={imageBusy} onClick={() => openGuarded("provider-assets")}>
                       <CloudDownload aria-hidden />
                       {t("assets:provider_asset_select_from_library")}
                     </DropdownMenuItem>
-                    <DropdownMenuItem disabled={busy || !imageUrl} onClick={() => openGuarded("image-edit")}>
+                    <DropdownMenuItem disabled={imageBusy || !imageUrl} onClick={() => openGuarded("image-edit")}>
                       <PenLine aria-hidden />
                       {t("dashboard:image_edit_action")}
                     </DropdownMenuItem>
@@ -240,11 +233,11 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
-                    <DropdownMenuItem disabled={busy} onClick={() => openGuarded("library")}>
+                    <DropdownMenuItem disabled={imageBusy} onClick={() => openGuarded("library")}>
                       <Library aria-hidden />
                       {t("assets:add_to_library")}
                     </DropdownMenuItem>
-                    <DropdownMenuItem disabled={busy} onClick={() => openGuarded("merge")}>
+                    <DropdownMenuItem disabled={wholeAssetBusy} onClick={() => openGuarded("merge")}>
                       <Combine aria-hidden />
                       {t("assets:merge_into")}
                     </DropdownMenuItem>
@@ -255,7 +248,7 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
-                    <DropdownMenuItem variant="destructive" disabled={busy} onClick={() => openGuarded("delete")}>
+                    <DropdownMenuItem variant="destructive" disabled={wholeAssetBusy} onClick={() => openGuarded("delete")}>
                       <Trash2 aria-hidden />
                       {t("assets:delete")}
                     </DropdownMenuItem>
@@ -288,7 +281,7 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
             projectName={projectName}
             resourceType={VERSION_RESOURCE[type]}
             resourceId={name}
-            checkBusy={() => rejectIfAssetBusy(type, projectName, name, t, "assets:gallery_busy_hint") || busy}
+            checkBusy={() => rejectIfAssetBusy("image", type, projectName, name, t, "assets:gallery_busy_hint") || imageBusy}
             onImportingChange={setImporting}
             onImported={() => refreshAfterWrite(projectName, t)}
           />
@@ -306,7 +299,7 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
             resourceType={type}
             resourceId={name}
             hasImage={Boolean(imageUrl)}
-            busy={busy}
+            busy={imageBusy}
           />
           <VersionTimeMachine
             open={dialog === "versions"}
@@ -316,10 +309,9 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
             resourceType={VERSION_RESOURCE[type]}
             resourceId={name}
             onRestore={onRestoreVersion}
-            // 恢复在途由面板自己管；其余占用（含衍生任务与画廊汇总的外部占用）一并禁用
-            busy={externalBusy || generating || uploading || deleting}
+            busy={externalBusy || generating || imageOccupied || uploading || importing || deleting}
             onRestoringChange={setRestoring}
-            checkBusy={() => isAssetBusy(type, projectName, name)}
+            checkBusy={() => isAssetBusy("image", type, projectName, name)}
           />
           <ProjectAssetDeleteDialog
             open={dialog === "delete"}
@@ -327,7 +319,7 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
             projectName={projectName}
             assetType={type}
             name={name}
-            busy={externalBusy || generating || uploading || restoring}
+            busy={externalBusy || generating || uploading || importing || restoring}
             onDeletingChange={setDeleting}
             onMergeInstead={mergeable ? () => openGuarded("merge") : undefined}
           />
@@ -340,7 +332,7 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
                 resourceId={name}
                 projectName={projectName}
                 preview={libraryPreview}
-                busy={busy}
+                busy={imageBusy}
               />
               <MergeAssetDialog
                 open={dialog === "merge"}
@@ -349,7 +341,7 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
                 assetType={type}
                 name={name}
                 description={asset.description}
-                busy={busy}
+                busy={localBusy || generating}
                 writingNames={writingNames}
               />
             </>
@@ -360,7 +352,6 @@ export const AssetBrowseCard = memo(function AssetBrowseCard({
   );
 });
 
-/** 卡片底部的计数：衍生、别名与商品原图，只列非零项。 */
 function CardCounts({ asset }: { asset: GalleryAsset }) {
   const { t } = useTranslation("assets");
   const items = [

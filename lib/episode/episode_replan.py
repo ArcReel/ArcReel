@@ -65,15 +65,14 @@ from lib.episode.episode_paths import episode_script_relpath, episode_source_pat
 from lib.episode.episode_sources import (
     SOURCE_ORIGIN_FIELD,
     CutPlacement,
+    EpisodeFileArchives,
     SourceOrigin,
-    archive_episode_file_path,
     cut_episode_placements,
     discover_sources,
     episode_source_origin,
     first_cut_episode_id,
     is_cut_episode,
     legacy_cut_episode_ids,
-    source_snapshot_path,
     sync_source_snapshots,
     whole_source_files,
 )
@@ -84,10 +83,8 @@ from lib.script import script_review
 
 logger = logging.getLogger(__name__)
 
-#: ``project.json`` 里存放候选的键。
 REPLAN_CANDIDATE_KEY = "episode_replan"
 
-#: 生成中途停止的原因：AI 在窗口里找不到切分点、模型或其他错误。创作者主动停止不记原因。
 REPLAN_INTERRUPTIONS = ("no_cut_point", "failed")
 
 
@@ -97,11 +94,6 @@ class ReplanError(ValueError):
     def __init__(self, code: str, message: str):
         super().__init__(message)
         self.code = code
-
-
-# ---------------------------------------------------------------------------
-# 候选的读取
-# ---------------------------------------------------------------------------
 
 
 def replan_candidate(project: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -161,26 +153,16 @@ def candidate_staleness(project: Mapping[str, Any], candidate: Mapping[str, Any]
     return None
 
 
-# ---------------------------------------------------------------------------
-# 发起与放弃
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class ReplanScope:
     """从某一集起重新规划的范围。"""
 
     episode: int
-    #: 重新规划的起点：文件与文件内偏移。
     source_file: str
     offset: int
-    #: 从整本源文开头重新规划（有旧拆分流程的存量集，或源文已替换）。
     from_beginning: bool
-    #: 源文与账本记录的指纹不一致：现有分集的原文范围已对不上当前源文。
     source_replaced: bool
-    #: 会被替换的切出集，按播出顺序。
     replaced: list[int] = field(default_factory=list)
-    #: 其中已开始制作（有产物）的集。
     started: list[int] = field(default_factory=list)
 
 
@@ -344,26 +326,16 @@ def _require_candidate(project: Mapping[str, Any], candidate_id: str) -> dict[st
     return candidate
 
 
-# ---------------------------------------------------------------------------
-# 采纳的推演
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class _Adoption:
     """一次采纳对账本的改动，由候选与当前账本推出。"""
 
-    #: 被替换的切出集，按播出顺序。
     replaced: list[int]
     retired: list[int]
     removed: list[int]
-    #: 已开始制作、且原文范围在候选里找不到一模一样的一集。
     needs_review: list[int]
-    #: 原文超出候选覆盖范围的被替换集（候选没有生成到整本源文结尾时）。
     uncovered: list[int]
-    #: 播出位置变了的其他集：（集 ID，原位置，新位置）。
     moved: list[tuple[int, int, int]]
-    #: 采纳后的播出顺序：``("old", 集 ID)`` 或 ``("new", 候选集下标)``；退下的集在末尾。
     order: list[tuple[str, int]]
 
 
@@ -437,7 +409,6 @@ def _plan_adoption(project_dir: Path, project: Mapping[str, Any], candidate: Map
             num for num in replaced if (placement := placements.get(num)) is None or placement.end_position > cursor
         ]
 
-    # 其他来源的集按锚点落位；第一个被替换的集之前的条目原位不动
     first = min((index for index, num in enumerate(ids) if num in replaced_set), default=len(entries))
     before: list[int] = []
     attached: list[list[int]] = [[] for _ in positions]
@@ -495,22 +466,14 @@ class ReplanAdoptionImpact:
     """采纳一份候选的变更清单。``revision`` 是这份清单的指纹，确认时回传。"""
 
     candidate: str
-    #: 发起重新规划的那一集。
     episode: int
-    #: 被替换的切出集数与候选集数。
     old_count: int
     new_count: int
-    #: 已开始制作，转为无原文的集并标 stale，移到播出顺序末尾。
     retired: list[int]
-    #: 没有产物，直接移除。
     removed: list[int]
-    #: 已开始制作且原文范围有变化。
     needs_review: list[int]
-    #: 原文超出新方案覆盖范围、同样按被替换处理的集（新方案没有生成到整本源文结尾时）。
     uncovered: list[int]
-    #: 播出位置变了的其他集：（集 ID，原位置，新位置）。
     moved: list[tuple[int, int, int]]
-    #: 勾选「一并删除」时退下的集会丢失的内容：集 ID → 删除一集的丢失清单。
     losses: dict[int, dict[str, Any]]
 
     @property
@@ -556,9 +519,7 @@ class ReplanConfirmationRequired:
 @dataclass(frozen=True)
 class ReplanAdoptionResult:
     impact: ReplanAdoptionImpact
-    #: 候选集分配到的新集 ID，按源文位置。
     episodes: list[int]
-    #: 勾选「一并删除」后删掉的集。
     deleted: list[int] = field(default_factory=list)
 
 
@@ -568,16 +529,8 @@ class _StaleConfirmation(Exception):
         self.impact = impact
 
 
-# ---------------------------------------------------------------------------
-# 采纳
-# ---------------------------------------------------------------------------
-
-
 def _write_new_episode_file(project_dir: Path, episode: int, text: str) -> None:
     path = episode_source_path(project_dir, episode)
-    if path.exists() or path.is_symlink():
-        # 新集 ID 的同名文件不在账本里，不是任何一集的原文，先改名留底
-        path.rename(archive_episode_file_path(path))
     path.parent.mkdir(exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
 
@@ -598,8 +551,6 @@ def _apply_adoption(
     texts = {doc.rel_path: doc.text for doc in docs}
     entries = _entries(project)
     by_id = {parse_positive_episode_num(entry.get("episode")): entry for entry in entries}
-    # 旧拆分流程的存量集没有原文范围，集文件是它唯一的原文记录，无法从账本重造
-    legacy = {num for num in adoption.replaced if parse_source_range(by_id[num]) is None}
     drafts = candidate_episodes(candidate)
     new_ids = allocate_episode_ids(project, len(drafts))
     new_entries: list[dict[str, Any]] = []
@@ -615,7 +566,6 @@ def _apply_adoption(
         }
         if isinstance(draft.get("outline"), Mapping):
             entry["outline"] = dict(draft["outline"])
-        # 新集 ID 在磁盘上已有产物（历史最高号之外的手工残留）时标 stale，产物不删除
         if has_downstream_products(project_dir, num, entry):
             script_review.mark_ledger_stale(project_dir, project, entry, num)
         new_entries.append(entry)
@@ -635,11 +585,8 @@ def _apply_adoption(
         path = episode_source_path(project_dir, num)
         if delete_retired and num in adoption.retired:
             continue
-        if num in legacy and path.is_file() and not path.is_symlink():
-            path.rename(archive_episode_file_path(path))
-        else:
-            # hard-delete: derived -- 重新规划采纳时替换掉的派生集原文，可由分集账本重新生成
-            path.unlink(missing_ok=True)
+        # hard-delete: derived -- 重新规划采纳时替换掉的派生集原文，可由分集账本重新生成
+        path.unlink(missing_ok=True)
     for num, entry in zip(new_ids, new_entries, strict=True):
         source_range = entry["source_range"]
         text = texts[source_range["source_file"]][source_range["start"] : source_range["end"]]
@@ -667,9 +614,18 @@ def adopt_replan_candidate(
         return ReplanConfirmationRequired(impact=impact)
 
     planned_first = episode_id_high_water(project) + 1
-    touched = [*adoption.replaced, *range(planned_first, planned_first + impact.new_count)]
+    new_ids = range(planned_first, planned_first + impact.new_count)
+    legacy = set(legacy_cut_episode_ids(project)).intersection(adoption.replaced)
+    if delete_retired:
+        legacy.difference_update(adoption.retired)
+    touched = [*adoption.replaced, *new_ids]
     formal_paths = [episode_source_path(project_dir, num) for num in touched]
-    formal_paths.extend(source_snapshot_path(project_dir, rel) for rel in whole_source_files(project))
+    archives = EpisodeFileArchives(
+        project_dir,
+        legacy.union(new_ids),
+        formal_paths,
+        source_files=whole_source_files(project),
+    )
     committed: dict[str, Any] = {}
 
     def _commit(p: dict[str, Any]) -> None:
@@ -679,12 +635,13 @@ def adopt_replan_candidate(
             raise _StaleConfirmation(locked_impact)
         if episode_id_high_water(p) + 1 != planned_first:
             raise ReplanError("conflict", "分集账本刚被改动，这次采纳没有执行")
+        archives.apply()
         committed["episodes"] = _apply_adoption(
             project_dir, p, locked_candidate, locked_adoption, delete_retired=delete_retired
         )
 
     try:
-        pm.update_project(project_name, _commit, formal_paths=formal_paths)
+        pm.update_project(project_name, _commit, formal_paths=archives.prepare_protected_paths)
     except _StaleConfirmation as exc:
         return ReplanConfirmationRequired(impact=exc.impact)
     deleted = _delete_retired(pm, project_name, impact.retired) if delete_retired else []
@@ -712,11 +669,6 @@ def _delete_retired(pm: ProjectManager, project_name: str, episodes: Iterable[in
         if not isinstance(outcome, EpisodeDeletionConfirmationRequired):
             deleted.append(episode)
     return deleted
-
-
-# ---------------------------------------------------------------------------
-# 摘要与确认文本
-# ---------------------------------------------------------------------------
 
 
 def replan_candidate_summary(project_dir: Path, project: Mapping[str, Any]) -> dict[str, Any] | None:

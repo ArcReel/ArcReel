@@ -2,7 +2,6 @@ import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 
-// 全局设置「ArcReel Agent」：Agent 供应商列表、默认折叠的运行参数、添加与删除 Agent 供应商的弹层。
 
 const PATH = "/app/settings?section=arcreel-agent";
 
@@ -16,7 +15,6 @@ function tierStatus(
   return { tier, model_name, entry_display_name, manually_bound, binding_stale, priced: entry_display_name !== null };
 }
 
-// 压力变体：Agent 供应商多、名称与地址长，每条都设置了全部模型路由，档位有已定价、未定价、手动选择与所选模型已下线四种状态。
 const MANY_AGENT_PROVIDERS: ApiOverrides = {
   "GET /api/v1/agent/credentials": {
     status: 200,
@@ -55,13 +53,13 @@ async function sectionReady(page: Page) {
 defineRegionScenarios("全局设置 · ArcReel Agent", [
   {
     name: "没有 Agent 供应商时，本分区就地提示内嵌 Agent 未配置",
+    a11y: true,
     path: PATH,
     ready: async (page) => {
       await sectionReady(page);
       await page.getByText("ArcReel Agent 尚未配置").waitFor();
       await page.getByText(/还没有 Agent 供应商/).waitFor();
     },
-    screenshot: { name: "settings-arcreel-agent", target: (page) => page.getByRole("region", { name: "ArcReel Agent" }) },
   },
   {
     name: "Agent 供应商多且名称长时展开高级运行参数，修改后外壳底行的保存按钮可见可用",
@@ -78,14 +76,15 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
       await field.fill("8");
       const main = page.getByRole("main");
       await main.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-      await expect(main.getByRole("link", { name: "提示词模版" })).toBeInViewport();
+      await expect(main.getByRole("link", { name: "提示词模板" })).toBeInViewport();
       await expect(page.getByRole("button", { name: "保存", exact: true })).toBeInViewport({ ratio: 1 });
       await expect(page.getByRole("button", { name: "保存", exact: true })).toBeEnabled();
     },
-    screenshot: { name: "settings-arcreel-agent-providers", target: (page) => page.getByRole("listitem", { name: /网关 1 ·/ }) },
   },
   {
     name: "添加 Agent 供应商对话框展开模型路由后，内容可滚动到底，底部按钮始终可见",
+    viewports: "both",
+    a11y: true,
     path: PATH,
     ready: sectionReady,
     act: async (page) => {
@@ -98,7 +97,6 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
       await expect(dialog.getByRole("button", { name: "测试连接" })).toBeInViewport({ ratio: 1 });
     },
-    screenshot: { name: "settings-arcreel-agent-dialog", target: (page) => page.getByRole("dialog") },
   },
   {
     name: "删除 Agent 供应商前弹出确认，说明删除的对象",

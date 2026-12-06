@@ -53,7 +53,6 @@ def _make_backend(provider="gemini", model="gemini-3-flash-preview"):
 
 class TestTextGenerator:
     async def test_generate_records_usage_on_success(self, wired):
-        # backend.name 为裸 "gemini"，记账须取解析层 provider_id（"gemini-aistudio"）。
         backend = _make_backend()
         gen = TextGenerator(backend, wired.ledger, "gemini-aistudio", purpose=CallPurpose.SCRIPT_GENERATION)
 
@@ -108,15 +107,15 @@ class TestTextGenerator:
 
 
 class TestOutputTokenCeiling:
-    """文本请求的输出上限取 min(登记值, 64000)，未登记按 64000。"""
+    """文本请求的输出上限取 min(登记值, 64000)，未登记时省略请求上限。"""
 
     @pytest.mark.parametrize(
         ("registered", "requested", "sent"),
         [
             (8192, 64000, 8192),
             (8192, None, 8192),
-            (None, None, 64000),
-            (None, 64000, 64000),
+            (None, None, None),
+            (None, 4000, 4000),
             (128000, 64000, 64000),
             (128000, None, 64000),
             (8192, 4000, 4000),
@@ -135,6 +134,7 @@ class TestOutputTokenCeiling:
         await gen.generate(TextGenerationRequest(prompt="测试", max_output_tokens=requested))
 
         assert backend.generate.await_args.args[0].max_output_tokens == sent
+        assert gen.planning_output_budget == (min(registered, 64000) if registered else 8192)
 
     async def test_truncation_reports_the_resolved_provider(self, wired):
         backend = _make_backend()
@@ -169,3 +169,22 @@ class TestOutputTokenCeiling:
         assert caught.value.model == "gemini-3-flash-preview"
         assert caught.value.output_tokens == 8192
         assert caught.value.custom_model is True
+
+
+async def test_cancellation_after_a_completed_request_settles_at_zero(wired):
+    import asyncio
+
+    from lib.billing.metering import RequestTokens
+
+    backend = _make_backend()
+
+    async def cancel_during_fallback(request):
+        request.on_usage(RequestTokens(input_tokens=100, output_tokens=50))
+        raise asyncio.CancelledError()
+
+    backend.generate.side_effect = cancel_during_fallback
+    generator = TextGenerator(backend, wired.ledger, "gemini-aistudio", purpose=CallPurpose.SCRIPT_GENERATION)
+    with pytest.raises(asyncio.CancelledError):
+        await generator.generate(TextGenerationRequest(prompt="q"), "demo")
+    (call,) = await wired.stored_calls("demo")
+    assert (call.status, call.cost_amount) == ("cancelled", 0.0)

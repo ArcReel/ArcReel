@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import re
@@ -25,10 +26,10 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from arcreel_market_core.endpoint_definition import definition_media_type
@@ -38,27 +39,40 @@ from arcreel_market_core.video_backend_contract import (
     VideoCapabilityError,
     VideoGenerationRequest,
 )
-from lib.backends.backend_assembly.specs import effective_builtin_video_capabilities
+from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception, safe_error_summary
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
+from lib.backends.gemini_shared import VertexCredentialsError
 from lib.backends.image_backends.base import (
     ImageCapabilityError,
     ImageGenerationRequest,
     ReferenceImage,
 )
 from lib.backends.image_capabilities import gate_image_request
+from lib.backends.input_limits import reference_image_sources
 from lib.backends.providers import CALL_TYPE_IMAGE, CALL_TYPE_VIDEO, CallPurpose
-from lib.backends.video_frame_slots import resolve_first_frame_aspect_ratio, resolve_video_capabilities
+from lib.backends.video_backends.registry import backend_metered_usage
+from lib.backends.video_capabilities import billed_audio_for_request
+from lib.backends.video_frame_slots import (
+    resolve_first_frame_aspect_ratio,
+    resolve_video_capabilities,
+    snapshot_request_capabilities,
+    video_request_conditions,
+)
 from lib.billing.ledger import Ledger
-from lib.config.resolver import ConfigResolver
-from lib.custom_provider import is_custom_provider
+from lib.capabilities.kernel import CapabilitySnapshot
+from lib.catalog.errors import ModelNotInCatalogError
 from lib.custom_provider.comfyui.failures import ComfyuiError
 from lib.custom_provider.declarative_backend import DeclarativeRuntimeError, DeclarativeVideoBackend
 from lib.custom_provider.declarative_image_backend import DeclarativeImageBackend
+from lib.custom_provider.declarative_image_inputs import external_image_lease_context
 from lib.db.base import DEFAULT_USER_ID
+from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.usage_repo import bound_provider_response
-from lib.generation.task_failure import encode_failure
+from lib.generation.task_failure import FAILURE_CODE_KEYS, encode_failure
+from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_noninterruptible_async, run_noninterruptible_sync, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
+from lib.infra.logging_utils import redact_diagnostic_text, redact_url_credentials, sanitize_diagnostic_payload
 
 from .check import STAGES, check_response, stage_report_payload
 from .inputs import EndpointTestCredentials, EndpointTestParameters
@@ -66,22 +80,18 @@ from .modes import EndpointTestMode, supports_test_mode
 
 logger = logging.getLogger(__name__)
 
-#: 结果目录的存活时长。清理时机是进程启动与每次新建，不挂定时器。
 TRIAL_RUN_TTL_SECONDS = 24 * 3600
 
-#: 结果体里保留的轮询响应条数。
 MAX_POLL_RESPONSES = 20
 
-#: 结果体给出的四段状态点：前三段是运行时留痕的三个阶段，第四段是产物落盘。
+MAX_CONCURRENT_TRIAL_RUNS_PER_USER = 3
+
 TRIAL_RUN_STAGES = ("submit", "poll", "result", "artifact")
 
 _RESULT_FILE = "result.json"
 
-#: ``media_type`` → 产物落盘的文件名。扩展名不是装饰：读接口按落盘字节声明 MIME 之外，两类产物
-#: 在同一个结果目录里也要分得开。
 _ARTIFACT_FILE_BY_MEDIA_TYPE: Mapping[str, str] = {"video": "artifact.mp4", "image": "artifact.png"}
 
-#: ``start`` 生成的 run_id 形状（``uuid4().hex``）。
 _RUN_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
 
 
@@ -93,7 +103,19 @@ class TrialRunStatus(StrEnum):
 
 
 class TrialRunBusyError(Exception):
-    """该用户已有一个测试连接在跑。"""
+    """该用户达到测试连接并发上限，或同一目标已有测试连接在跑。"""
+
+    def __init__(
+        self,
+        user_id: str,
+        *,
+        reason: Literal["target_busy", "limit_reached"] = "limit_reached",
+        limit: int = MAX_CONCURRENT_TRIAL_RUNS_PER_USER,
+    ) -> None:
+        super().__init__(user_id)
+        self.user_id = user_id
+        self.reason = reason
+        self.limit = limit
 
 
 @dataclass(frozen=True)
@@ -110,16 +132,19 @@ class TrialRunTarget:
     model: str
     build_backend: Callable[[], Awaitable[Any]]
     definition: Mapping[str, Any] | None = None
-    #: 这个端点产的是视频还是图像：决定构造哪种生成请求、记哪种 call_type、产物落成哪个文件名。
-    #: 声明式与 ComfyUI 端点都由定义自己声明，经 ``definition_media_type`` 读取。
     media_type: str = "video"
-    #: 提交前跑不跑生产那道能力闸。付费通道一律跑（声明的违约在付费前拒绝）；ComfyUI 端点费用
-    #: 固定 0，且能力由节点绑定推导而内联定义这条入口拿不到推导结果，跑闸只会把「绑定漏了首帧」
-    #: 说成一条能力拒绝——而用户点测试连接正是为了看 ComfyUI 自己怎么说。
     gate_capabilities: bool = True
-    #: 解析出的视频能力是否按内置供应商模型求生效值：与模型条目两侧求值，用户添加的模型再叠加能力覆盖
-    #: （docs/adr/0104）。只有内置供应商的模型行为真；自定义供应商由 CustomVideoBackend 自己求值，内联定义没有模型行。
-    builtin_model_row: bool = False
+    snapshot: CapabilitySnapshot | None = None
+    dedup_key: tuple[str, ...] | None = None
+
+
+def inline_endpoint_dedup_key(definition: Mapping[str, Any], base_url: str, provider: str) -> tuple[str, ...]:
+    """为内联端点定义构造稳定防重键：按定义本体与目标基址去重，不受单次参数里的模型名变动影响。"""
+    digest = hashlib.sha256(
+        json.dumps(definition, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    scope = base_url.strip().rstrip("/") or provider
+    return ("inline", digest, scope)
 
 
 def _as_float(value: object) -> float | None:
@@ -154,22 +179,19 @@ class TrialRun:
     provider: str
     model: str
     created_at: float
-    #: 这一笔产的是视频还是图像。读侧据此决定产物按播放器还是按图展示。
     media_type: str = "video"
     finished_at: float | None = None
     api_call_id: int | None = None
-    #: 供应商给这笔调用的 id（ComfyUI 的 ``prompt_id``、声明式端点的 ``task_id``）。
     provider_job_id: str | None = None
-    #: 渲染并脱敏后的提交请求；无定义可渲（Python 实现的端点、ComfyUI 端点）为 None。
     request: dict[str, Any] | None = None
     submit_response: object | None = None
     poll_responses: list[object] = field(default_factory=list)
     result_response: object | None = None
-    #: 逐阶段提取，键取自 :data:`check.STAGES`；无定义可读（Python 实现的端点）为空。
     extractions: dict[str, Any] = field(default_factory=dict)
     video_url: str | None = None
     duration_seconds: int | None = None
     error: str | None = None
+    diagnostic_error_code: ConnectivityErrorCode | None = None
     has_artifact: bool = False
 
     def to_payload(self) -> dict[str, Any]:
@@ -192,6 +214,7 @@ class TrialRun:
             "video_url": self.video_url,
             "duration_seconds": self.duration_seconds,
             "error": self.error,
+            "diagnostic_error_code": self.diagnostic_error_code,
             "has_artifact": self.has_artifact,
         }
 
@@ -235,6 +258,7 @@ class TrialRun:
             video_url=_as_str(payload.get("video_url")),
             duration_seconds=_as_int(payload.get("duration_seconds")),
             error=_as_str(payload.get("error")),
+            diagnostic_error_code=payload.get("diagnostic_error_code"),
             has_artifact=bool(payload.get("has_artifact")),
         )
 
@@ -266,16 +290,25 @@ class TrialRunManager:
         root: Path | None = None,
         ledger: Ledger | None = None,
         read_poll_timeout: Callable[[], Awaitable[int]] | None = None,
+        session_factory: AsyncSessionFactory | None = None,
+        data_root: Path | None = None,
+        max_concurrent_per_user: int = MAX_CONCURRENT_TRIAL_RUNS_PER_USER,
     ) -> None:
+        if max_concurrent_per_user < 1:
+            raise ValueError("max_concurrent_per_user must be >= 1")
         self._root = root
         self._ledger = ledger or Ledger()
         self._read_poll_timeout = read_poll_timeout
+        self._session_factory = session_factory or getattr(self._ledger, "_session_factory", None)
+        self._data_root = data_root
+        self._max_concurrent_per_user = max_concurrent_per_user
         self._runs: dict[str, TrialRun] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
-        self._owners: dict[str, str] = {}  # run_id -> user_id
-        self._staging: dict[str, Path] = {}  # run_id -> 素材临时目录
-        self._response_writes: dict[str, set[asyncio.Task[None]]] = {}  # run_id -> 在途诊断写入
-        self._settling: set[str] = set()  # 已拿到结局、正在收尾的 run，取消不再打断它们
+        self._owners: dict[str, str] = {}
+        self._targets: dict[str, tuple[str, ...]] = {}
+        self._staging: dict[str, Path] = {}
+        self._response_writes: dict[str, set[asyncio.Task[None]]] = {}
+        self._settling: set[str] = set()
 
     @property
     def root(self) -> Path:
@@ -321,16 +354,21 @@ class TrialRunManager:
         *,
         user_id: str = DEFAULT_USER_ID,
         assets: Mapping[str, Path | list[Path] | None] | None = None,
+        asset_sources: Mapping[Path, Path] | None = None,
         staging: Path | None = None,
         request_preview: dict[str, Any] | None = None,
     ) -> TrialRun:
-        """派发一次测试连接。同一用户已有在跑的 run 时拒绝。
+        """派发一次测试连接。同一用户同一目标已有在跑的 run 或达到并发上限时拒绝。
 
         Raises:
-            TrialRunBusyError: 该用户已有一个测试连接在跑。
+            TrialRunBusyError: 同一目标已有测试连接在跑，或该用户已达最大并发数。
         """
-        if user_id in self._owners.values():
-            raise TrialRunBusyError(user_id)
+        target_key = target.dedup_key or (target.provider, target.model, target.media_type)
+        user_run_ids = [rid for rid, owner in self._owners.items() if owner == user_id]
+        if any(self._targets.get(rid) == target_key for rid in user_run_ids):
+            raise TrialRunBusyError(user_id, reason="target_busy", limit=self._max_concurrent_per_user)
+        if len(user_run_ids) >= self._max_concurrent_per_user:
+            raise TrialRunBusyError(user_id, reason="limit_reached", limit=self._max_concurrent_per_user)
         run_id = uuid.uuid4().hex
         run = TrialRun(
             id=run_id,
@@ -343,14 +381,13 @@ class TrialRunManager:
         )
         self._runs[run_id] = run
         self._owners[run_id] = user_id
+        self._targets[run_id] = target_key
         if staging is not None:
             self._staging[run_id] = staging
-        # 名额与素材目录先占后建目录：建目录失败（盘满、只读挂载）时占位不还，后续测试永远
-        # 被拒成 busy，而取消又因 task 尚未登记而 404——与结算失败那条路同一种死锁。
-        # 占位也必须在第一次 await 之前：并发闸靠的是「查 busy」与「占位」之间没有让出点。
         try:
             run_dir = await run_sync_transaction(self._prepare_run_dir, run_id, frozenset(self._runs))
-            task = asyncio.create_task(self._execute(run, run_dir, target, parameters, assets or {}))
+            with reference_image_sources(asset_sources or {}):
+                task = asyncio.create_task(self._execute(run, run_dir, target, parameters, assets or {}))
         except BaseException:
             await run_sync_transaction(self._discard, run_id, self._release(run_id))
             raise
@@ -362,14 +399,12 @@ class TrialRunManager:
         """读一次 run：运行中读内存，终态读盘。取消或重启中断的 run 没有结果文件。"""
         if run_id in self._runs:
             return self._runs[run_id]
-        # run_id 是调用方传入的路径段，读盘前先按生成格式校验，防 ".."（Windows 上还有反斜杠）越出 root。
         if _RUN_ID_PATTERN.fullmatch(run_id) is None:
             return None
         if self._expired(run_id):
             return None
         path = self.root / run_id / _RESULT_FILE
         try:
-            # 反序列化与读盘同属一条受控失败路径：读不出一个可用的 run 一律 None。
             return TrialRun.from_payload(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, KeyError, TypeError, ValueError):
             return None
@@ -414,19 +449,11 @@ class TrialRunManager:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
-        # backend 的产物落盘可能吞掉取消并成功返回；等任务结束后重新核验，不能再删掉已结算的结果。
         if run.status in (TrialRunStatus.SUCCEEDED, TrialRunStatus.FAILED):
             return False
-        # 被 shield 保护的诊断写入在任务停下后可能还在跑：结算前等它写完，否则 resume_cancelled
-        # 会与它并发写同一行，关停路径还可能在写入未完时就关库。
         for write in list(self._response_writes.get(run_id, ())):
             with contextlib.suppress(Exception):
                 await write
-        # 记账括号自己会把取消结算成 cancelled，这里是它没结算成（写入失败、循环已关停）时的
-        # 兜底：``resume_cancelled`` 带 ``status='pending'`` 守卫，已结算的行不会被改写。pending 行
-        # 绝不能留给一笔用户已经放弃的调用。
-        # 结算抛错也要把名额与盘上目录还掉——任务已经停了，占位留下去会把后续测试永远拒成 busy，
-        # 而重试取消又因 task 已移除而 404，死锁只能重启解。
         try:
             if run.api_call_id is not None:
                 await self._ledger.resume_cancelled(call_id=run.api_call_id)
@@ -446,32 +473,46 @@ class TrialRunManager:
         run.status = TrialRunStatus.RUNNING
         try:
             poll_timeout = await self._poll_timeout()
-            # backend 先装配再开账：装配失败（模型行不存在、供应商配错）时一个字节都没发出去，
-            # 记一笔 pending 再翻成 failed 会让账本上多一条根本没打过的调用。
             backend = await target.build_backend()
             is_video = target.media_type == "video"
-            # 能力闸与比例覆盖共用一份按本次请求档位解析的能力，与生产同源：声明了
-            # ``video_capabilities_for_tier`` 的端点按分辨率收窄，读未收窄的属性会比生产放得更宽。
-            # 测试请求不带 ``service_tier``，下发的就是请求缺省档，解析也取缺省档。
-            video_caps = resolve_video_capabilities(backend, resolution=parameters.resolution) if is_video else None
-            # 与生产执行闸门同一口径：求得的生效能力既过闸，也随请求带给后端。
-            if video_caps is not None and target.builtin_model_row:
-                video_caps = effective_builtin_video_capabilities(video_caps, target.provider, target.model)
-            # 生产路径在记账括号前跑同一道能力闸（声明的违约在付费前拒绝，不发给供应商）；
-            # 测试连接跑的是生产那条路，闸也一致。免闸的目标见 ``TrialRunTarget.gate_capabilities``。
+            if is_video and target.snapshot is not None:
+                conditions = video_request_conditions(
+                    resolution=parameters.resolution,
+                    has_first_frame=_single(assets.get("start_image")) is not None,
+                    has_last_frame=_single(assets.get("end_image")) is not None,
+                    has_reference_images=bool(assets.get("reference_images")),
+                    has_reference_audio=bool(assets.get("reference_audio_files")),
+                )
+                video_caps = snapshot_request_capabilities(target.snapshot, conditions, model=target.model)
+            else:
+                video_caps = resolve_video_capabilities(backend, resolution=parameters.resolution) if is_video else None
             if target.gate_capabilities:
                 if video_caps is None:
+                    refs = assets.get("reference_images")
+                    paths = refs if isinstance(refs, list) else []
                     await gate_image_request(
-                        backend, provider_id=target.provider, reference_count=_reference_image_count(assets)
+                        backend,
+                        provider_id=target.provider,
+                        reference_count=len(paths),
+                        reference_paths=paths,
+                        snapshot=target.snapshot,
                     )
                 else:
                     await _gate_trial_video_request(video_caps, target, parameters, assets)
-            # 声明 first_frame_ratio_adaptive_only 的端点在带首帧的请求上只接受 adaptive；
-            # 下发值与记账值分离，账本记的仍是用户填的比例意图（与生产同一分工）。
             request_aspect_ratio = resolve_first_frame_aspect_ratio(
                 caps=video_caps,
                 aspect_ratio=parameters.aspect_ratio,
                 has_first_frame=_single(assets.get("start_image")) is not None,
+            )
+            billed_audio = (
+                billed_audio_for_request(
+                    target.provider,
+                    video_caps,
+                    "r2v" if assets.get("reference_images") else "i2v",
+                    parameters.generate_audio,
+                )
+                if is_video
+                else None
             )
             async with self._ledger.record(
                 project_name="",
@@ -480,12 +521,9 @@ class TrialRunManager:
                 provider=target.provider,
                 prompt=parameters.prompt,
                 resolution=parameters.resolution,
-                # 时长与成片音轨是视频这一维的事，图像这一笔按「没有」记：记一个 5 秒会让用量页上
-                # 出现一个不存在的时长，而图像请求的形状里根本没有音轨这一维（``ImageGenerationRequest``
-                # 不带它），照抄表单上那个视频开关只会让这一行说自己出了声。
                 duration_seconds=parameters.duration_seconds if is_video else None,
                 aspect_ratio=parameters.aspect_ratio,
-                generate_audio=parameters.generate_audio if is_video else False,
+                generate_audio=billed_audio if is_video else False,
                 purpose=CallPurpose.ENDPOINT_TRIAL,
             ) as call:
                 run.api_call_id = call.call_id
@@ -498,6 +536,7 @@ class TrialRunManager:
                         poll_timeout,
                         aspect_ratio=request_aspect_ratio,
                         video_capabilities=video_caps,
+                        billed_audio=billed_audio,
                         on_provider_response=on_response,
                     )
                     if is_video
@@ -505,25 +544,49 @@ class TrialRunManager:
                         run_dir, parameters, assets, aspect_ratio=request_aspect_ratio, on_provider_response=on_response
                     )
                 )
-                result = await backend.generate(request)
-                # 供应商已成功返回：从这里起取消不再打断这次 run，结局按成功收尾（见 ``cancel``）。
+                with external_image_lease_context(
+                    holder_kind="trial_run",
+                    holder_id=run.id,
+                    session_factory=self._session_factory,
+                    data_root=self._data_root,
+                ):
+                    result = await backend.generate(request)
                 self._settling.add(run.id)
-                call.success(result)
+                usage = (
+                    backend_metered_usage(backend, request, result)
+                    if isinstance(request, VideoGenerationRequest)
+                    else None
+                )
+                call.success(result, usage=usage)
                 run.provider_job_id = getattr(result, "task_id", None)
-                # 产物在供应商那儿的地址：两类结果各叫一个名字，落进同一格。
-                run.video_url = getattr(result, "video_uri", None) or getattr(result, "image_uri", None)
+                raw_url = getattr(result, "video_uri", None) or getattr(result, "image_uri", None)
+                run.video_url = redact_url_credentials(raw_url) if isinstance(raw_url, str) else raw_url
                 run.duration_seconds = getattr(result, "duration_seconds", None)
                 run.has_artifact = await run_noninterruptible_sync(_artifact_file(run_dir, target.media_type).is_file)
             await run_noninterruptible_async(self._finish(run, run_dir, target, capture, TrialRunStatus.SUCCEEDED))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            # 两种运行时与两道能力闸的失败载体同形（稳定 code + 可序列化 params），编码成失败码后
-            # 读侧按同一条路径本地化；其余异常没有稳定码可编，原样留字符串。
-            structured = isinstance(
-                exc, DeclarativeRuntimeError | ComfyuiError | VideoCapabilityError | ImageCapabilityError
-            )
-            run.error = encode_failure(exc.code, **exc.params) if structured else str(exc)
+            if (
+                isinstance(
+                    exc,
+                    DeclarativeRuntimeError
+                    | ComfyuiError
+                    | VideoCapabilityError
+                    | ImageCapabilityError
+                    | ModelNotInCatalogError
+                    | VertexCredentialsError,
+                )
+                and exc.code in FAILURE_CODE_KEYS
+            ):
+                sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
+                run.error = encode_failure(exc.code, **sanitized_params)
+            elif isinstance(exc, ApiError) and exc.key in FAILURE_CODE_KEYS:
+                sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
+                run.error = encode_failure(exc.key, **sanitized_params)
+            else:
+                run.error = safe_error_summary(exc)
+            run.diagnostic_error_code = _trial_diagnostic_code(exc)
             self._settling.add(run.id)
             await run_noninterruptible_async(self._finish(run, run_dir, target, capture, TrialRunStatus.FAILED))
 
@@ -533,14 +596,9 @@ class TrialRunManager:
         """供应商响应的诊断回调：并进结果体并写进账本的诊断列。两种请求形状共用这一个。"""
 
         async def on_provider_response(stage: ProviderResponseStage, body: object) -> None:
+            body = sanitize_diagnostic_payload(body, redact_text=redact_diagnostic_text)
             capture.add(stage, body)
-            # 边收边并进结果体：四段状态点读的是这三个字段，只在终态并一次的话，运行中的 GET
-            # 看到的永远是四个空点。
             _merge_capture(run, capture)
-            # 用户随时可能取消，而取消可能正落在这次写入中间。诊断留痕的写入被拦腰截断会留下
-            # 一个半开的事务，随后的失败结算就得在一条坏掉的连接上做——shield 让这次写入自己跑完，
-            # 取消照常传给调用它的那一层。写入任务登记在 run 名下：shield 只保护协程不被取消，
-            # 外层任务停下后它还在跑，取消方结算前要等它（见 ``cancel``）。
             write = asyncio.ensure_future(self._ledger.record_provider_response(call_id=call_id, body=body))
             writes = self._response_writes.setdefault(run.id, set())
             writes.add(write)
@@ -558,6 +616,7 @@ class TrialRunManager:
         *,
         aspect_ratio: str,
         video_capabilities: VideoCapabilities | None,
+        billed_audio: bool | None,
         on_provider_response: Callable[[ProviderResponseStage, object], Awaitable[None]],
     ) -> VideoGenerationRequest:
         reference_images = assets.get("reference_images")
@@ -576,6 +635,7 @@ class TrialRunManager:
             poll_timeout_seconds=poll_timeout,
             on_provider_response=on_provider_response,
             video_capabilities=video_capabilities,
+            billed_audio=billed_audio,
         )
 
     def _image_request(
@@ -622,16 +682,22 @@ class TrialRunManager:
         status: TrialRunStatus,
     ) -> None:
         """终态标记、写盘、让出名额。调用方用 ``run_noninterruptible_async`` 把它整段收进不可中断区间：
-        取消落在中间会留下「内存里已终态、盘上没有结果」的 run。"""
-        run.status = status
-        run.finished_at = time.time()
+        取消落在中间会留下「内存里已终态、盘上没有结果」的 run。
+
+        写盘期间内存里的 ``run.status`` 保持 ``RUNNING``，等结果文件落盘并同步让出名额后，
+        外部 ``GET`` 才会从盘上读到终态，避免批量测试在名额尚未释放的窗口里收到 409。
+        """
+        finished_at = time.time()
         _merge_capture(run, capture)
         if run.provider_job_id is None:
             run.provider_job_id = _submitted_prompt_id(capture.submit)
-        run.extractions = _stage_reports(target.definition, capture)
-        payload = json.dumps(run.to_payload(), ensure_ascii=False, default=str)
-        # 先写盘再让出内存里的 run：读接口在内存里查不到才读盘，倒过来会有一段读成 404。
+        extractions = _stage_reports(target.definition, capture)
+        settled = replace(run, status=status, finished_at=finished_at, extractions=extractions)
+        payload = json.dumps(settled.to_payload(), ensure_ascii=False, default=str)
         await run_sync_transaction(_settle_files, run_dir / _RESULT_FILE, payload, self._staging.get(run.id))
+        run.status = status
+        run.finished_at = finished_at
+        run.extractions = extractions
         self._release(run.id)
 
     async def shutdown(self) -> None:
@@ -649,7 +715,6 @@ class TrialRunManager:
             task = self._tasks.get(run_id)
             try:
                 if not await self.cancel(run_id) and task is not None:
-                    # ``asyncio.wait`` 不把任务自己的异常抛给关停方，关停方自己被取消时照常传出去。
                     await asyncio.wait([task])
             except Exception:
                 logger.warning("关停时结算测试连接失败：%s", run_id, exc_info=True)
@@ -658,6 +723,7 @@ class TrialRunManager:
         """让出用户的并发名额，交回素材临时目录由调用方删——素材用完即丢，不留在盘上。"""
         self._runs.pop(run_id, None)
         self._owners.pop(run_id, None)
+        self._targets.pop(run_id, None)
         self._response_writes.pop(run_id, None)
         self._settling.discard(run_id)
         return self._staging.pop(run_id, None)
@@ -703,8 +769,6 @@ async def _gate_trial_video_request(
     reference_images = assets.get("reference_images")
     reference_audio = assets.get("reference_audio_files")
     audio_files = list(reference_audio) if isinstance(reference_audio, list) else None
-    # 与生产路径同一探测：只在能力声明了总时长约束时探；探不出（随包 ffmpeg 不可用）传 None，
-    # 闸按未知跳过该项而非拒绝。
     total_seconds = (
         await probe_reference_audio_total_seconds(audio_files)
         if audio_files and caps.max_reference_audio_total_seconds is not None
@@ -712,8 +776,6 @@ async def _gate_trial_video_request(
     )
     images = list(reference_images) if isinstance(reference_images, list) else None
     end_image = _single(assets.get("end_image"))
-    # has_image 取整份槽位计划，与生产同源：参考图驱动的端点（如 S2V）没有首帧但带参考图，
-    # 只看首帧会把每一次合法请求都判成纯文生、按 text_to_video=false 拒掉。
     slot_plan = plan_frame_slots(
         start_image=_single(assets.get("start_image")),
         end_image=end_image,
@@ -765,39 +827,7 @@ def declarative_target(
         build_backend=build,
         definition=definition,
         media_type=media_type,
-    )
-
-
-def model_ref_target(
-    provider_id: str,
-    model_id: str,
-    *,
-    resolver: ConfigResolver,
-    definition: Mapping[str, Any] | None = None,
-    media_type: str = "video",
-) -> TrialRunTarget:
-    """模型行的目标：经生产那道构造缝装配 backend，内置与自定义供应商同一入口。
-
-    ``definition`` 在模型行解析出声明式定义（自定义调用端点或内置声明式端点）时由调用方带上，
-    用来在结果体里给出渲染后的请求与逐阶段提取；Python 实现的端点两段留空。
-
-    ``media_type`` 决定装配走哪一侧的注册表：模型行自己说它是图像行还是视频行，装配层照它取。
-    """
-
-    async def build() -> Any:
-        from lib.backends.backend_assembly import assemble_backend
-
-        return await assemble_backend(
-            provider_id=provider_id, media_type=media_type, model_id=model_id, resolver=resolver
-        )
-
-    return TrialRunTarget(
-        provider=provider_id,
-        model=model_id,
-        build_backend=build,
-        definition=definition,
-        media_type=media_type,
-        builtin_model_row=not is_custom_provider(provider_id),
+        dedup_key=inline_endpoint_dedup_key(definition, credentials.base_url, label),
     )
 
 
@@ -822,11 +852,6 @@ def provider_from_base_url(base_url: str) -> str:
 
 def _definition_host(definition: Mapping[str, Any]) -> str:
     return urlsplit(str(definition.get("submit", {}).get("url", ""))).hostname or ""
-
-
-def _reference_image_count(assets: Mapping[str, Path | list[Path] | None]) -> int:
-    reference_images = assets.get("reference_images")
-    return len(reference_images) if isinstance(reference_images, list) else 0
 
 
 def _single(value: Path | list[Path] | None) -> Path | None:
@@ -878,6 +903,18 @@ def _stage_reports(definition: Mapping[str, Any] | None, capture: _ResponseCaptu
         except Exception:
             logger.debug("测试连接的 %s 节提取报告生成失败", stage, exc_info=True)
     return reports
+
+
+def _trial_diagnostic_code(exc: BaseException) -> ConnectivityErrorCode:
+    """将试跑异常归类为与凭证连通性一致的 ``ConnectivityErrorCode``。"""
+    if isinstance(exc, VertexCredentialsError):
+        return "invalid_config"
+    if isinstance(exc, VideoCapabilityError | ImageCapabilityError | ModelNotInCatalogError):
+        return "unsupported"
+    err_code, _ = classify_probe_exception(exc, operation=None, _t=lambda key, **_kw: key)
+    if err_code == "unknown" and isinstance(exc, ComfyuiError | DeclarativeRuntimeError) and exc.__cause__:
+        err_code, _ = classify_probe_exception(exc.__cause__, operation=None, _t=lambda key, **_kw: key)
+    return err_code
 
 
 def _expired(entry: Path, now: float) -> bool:

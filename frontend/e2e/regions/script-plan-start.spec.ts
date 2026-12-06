@@ -3,17 +3,12 @@ import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { FIXED_NOW, recorded } from "../support/recorded.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
+import { workspaceOverride, recordedDemoEpisode } from "../support/workspace-override.ts";
 
-// 集页「脚本规划」tab：没有脚本的集的起步态（起步区、本集原文与导览）、重新规划对话框与内容确认页。
 const EPISODE_PATH = "/app/projects/demo/episodes/1";
 const SOURCE_PATH = "GET /api/v1/projects/demo/source/episode_1.txt";
-const TASKS_PATH = "GET /api/v1/tasks?page_size=200&project_name=demo";
+const TASKS_PATH = "GET /api/v1/tasks/active?project_name=demo";
 
-
-interface RecordedProject {
-  project: { episodes: Record<string, unknown>[] } & Record<string, unknown>;
-  scripts: Record<string, unknown>;
-}
 interface RecordedPlan {
   status: {
     content: Record<string, unknown>;
@@ -23,10 +18,9 @@ interface RecordedPlan {
   steps: ({ id: string } & Record<string, unknown>)[];
 }
 
-const project = recorded<RecordedProject>("project-demo.json");
+const recordedEpisode = recordedDemoEpisode();
 const plan = recorded<RecordedPlan>("project-demo-workflow-plan.json");
 
-// 项目事件流是 SSE，没有录制；按不可重试的状态拒绝，页面停在录制的项目数据上。
 const BASE: ApiOverrides = {
   "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
 };
@@ -50,23 +44,19 @@ const SOURCE_TEXT = Array.from(
     `第 ${i + 1} 段。夜色压低了城墙的轮廓，巡夜人提着灯从箭楼下走过，风把旗子吹得猎猎作响。沈砚停在拐角，听见护城河那边传来一声闷响，像是什么沉甸甸的东西落了水。他没有回头，只把灯往袖子里收了收，沿着墙根慢慢往河边走去。`,
 ).join("\n\n");
 
-/** 没有脚本规划也没有正式脚本的集：页面进入「脚本规划」tab 的起步态。 */
-function scriptlessProject(episode: Record<string, unknown>): ApiOverrides[string] {
-  const { script_file: _scriptFile, script_status: _scriptStatus, ...recordedEpisode } = project.project.episodes[0];
+function scriptlessProject(episode: Record<string, unknown>): ApiOverrides {
+  const { script_file: _scriptFile, script_status: _scriptStatus, ...baseEpisode } = recordedEpisode;
   return {
-    status: 200,
-    body: {
-      ...project,
-      project: {
-        ...project.project,
-        episodes: [{ ...recordedEpisode, status: "draft", ...episode }],
-      },
-      scripts: {},
+    ...workspaceOverride({
+      episodes: [{ ...baseEpisode, script_file: "", script_status: "none", status: "draft", ...episode }],
+    }),
+    "GET /api/v1/projects/demo/scripts/episode_1.json": {
+      status: 404,
+      body: { detail: "Script not found" },
     },
   };
 }
 
-// 制作状态：本集已有集原文、还没有规划与正式脚本，下一步是规划脚本。
 const PLANNING_NEXT = { type: "prepare_script_plan", args: { episode_id: 1 }, requested_ids: [], requires_confirmation: false, reason: "next" };
 const SCRIPTLESS_PLAN: ApiOverrides[string] = {
   status: 200,
@@ -88,10 +78,9 @@ const SCRIPTLESS_PLAN: ApiOverrides[string] = {
   },
 };
 
-// 切自整本源文的集：长原文、十条节拍与长尾钩子。
 const CUT_EPISODE: ApiOverrides = {
   ...BASE,
-  "GET /api/v1/projects/demo": scriptlessProject({
+  ...scriptlessProject({
     title: "第一集：夜色压低了城墙的轮廓，巡夜人提着灯从箭楼下走过",
     source_origin: "whole_source",
     source_range: { source_file: "source/长夜巡城.txt", start: 12840, end: 16220 },
@@ -106,11 +95,10 @@ const CUT_EPISODE: ApiOverrides = {
 const OWN_TEXT = SOURCE_TEXT.split("\n\n").slice(0, 3).join("\n\n");
 const OWN_EPISODE: ApiOverrides = {
   ...CUT_EPISODE,
-  "GET /api/v1/projects/demo": scriptlessProject({ source_origin: "own", outline: { story_beats: BEATS.slice(0, 4) } }),
+  ...scriptlessProject({ source_origin: "own", outline: { story_beats: BEATS.slice(0, 4) } }),
   [SOURCE_PATH]: { status: 200, body: OWN_TEXT },
 };
 
-// 本集的脚本规划任务正在跑：起步区换成状态说明。
 const PLANNING_RUNNING: ApiOverrides = {
   ...CUT_EPISODE,
   [TASKS_PATH]: {
@@ -139,9 +127,7 @@ const PLANNING_RUNNING: ApiOverrides = {
           updated_at: FIXED_NOW,
         },
       ],
-      total: 1,
-      page: 1,
-      page_size: 200,
+      truncated: false,
     },
   },
 };
@@ -150,7 +136,10 @@ const NO_PLAN = {
   episode: 1,
   content_mode: "narration",
   fingerprint: null,
+  revision: null,
   confirmed_at: null,
+  blocking_issues: [],
+  soft_violations: [],
   quarantine: null,
   supported_durations: null,
   duration_tiers: null,
@@ -158,8 +147,6 @@ const NO_PLAN = {
   script_overwrite: null,
 };
 
-// 录制的集已有正式脚本、还没有规划：「AI 规划脚本」打开的是重新规划对话框。录制的制作状态里集原文缺失，
-// 这里补成规划准入成立。
 const SCRIPTED_NO_PLAN: ApiOverrides = {
   ...BASE,
   "POST /api/v1/projects/demo/workflow-plan": {
@@ -179,7 +166,6 @@ const SCRIPTED_NO_PLAN: ApiOverrides = {
   },
 };
 
-// 内容确认页压力：二十四条长原文分镜，视频模型给出 4/6/8 秒三档。
 const REVIEW_STRESS: ApiOverrides = {
   ...BASE,
   "GET /api/v1/projects/demo/video-capabilities": {
@@ -220,7 +206,6 @@ const REVIEW_STRESS: ApiOverrides = {
   },
 };
 
-// 起步态在视图宽 860px 以上把导览放到右侧栏。
 const GUIDE_RAIL_MIN_WIDTH = 860;
 
 const viewTabs = (page: Page) => page.getByRole("tablist", { name: "集视图" });
@@ -233,12 +218,6 @@ const guideToggle = (page: Page) => page.getByRole("button", { name: /本集导�
 const progress = (page: Page) => page.getByTestId("workflow-panel");
 const progressPopover = (page: Page) => page.getByRole("dialog", { name: "制作进度" });
 
-
-
-/** 弹层带入场动画，量尺寸、跑 axe 之前等它停下；进行中的转圈等循环动画不等。 */
-
-/** 紧凑档 Agent 面板盖在画布右侧：先收起再操作右侧的入口。 */
-
 async function starterReady(page: Page) {
   await starterTitle(page).waitFor();
   await progress(page).waitFor();
@@ -249,7 +228,6 @@ async function cutSourceReady(page: Page) {
   await sourceRegion(page).getByText("第 18 段。", { exact: false }).waitFor();
 }
 
-/** 起步态的视图宽：导览放右栏还是原文上方由它决定。 */
 async function railLayout(page: Page) {
   return (await box(planPanel(page))).width >= GUIDE_RAIL_MIN_WIDTH;
 }
@@ -257,18 +235,18 @@ async function railLayout(page: Page) {
 defineRegionScenarios("脚本规划起步态", [
   {
     name: "切自整本源文的集：起步区在上、原文只读，导览按视图宽放右栏或原文上方",
+    viewports: "both",
+    a11y: true,
     path: EPISODE_PATH,
     api: CUT_EPISODE,
     ready: cutSourceReady,
     act: async (page) => {
-      // 紧凑档 Agent 面板盖住画布右侧，收起后才看得到完整的起步态
       await clearAgentOverlay(page);
       await expect(viewTabs(page).getByRole("tab", { name: "脚本规划" })).toHaveAttribute("aria-selected", "true");
       await expect(viewTabs(page).getByRole("tab", { name: "原文" })).toHaveCount(0);
       const source = sourceRegion(page);
       await expect(source.getByRole("textbox")).toHaveCount(0);
       await expect(source.getByRole("link", { name: "去分集" })).toBeVisible();
-      // 起步区在原文之上
       expect((await box(starterTitle(page))).y).toBeLessThan((await box(source)).y);
       if (await railLayout(page)) {
         await expect(guideRail(page)).toBeVisible();
@@ -282,7 +260,6 @@ defineRegionScenarios("脚本规划起步态", [
         expect((await box(guideToggle(page))).y).toBeLessThan((await box(source)).y);
       }
     },
-    screenshot: { name: "script-plan-start", target: planPanel },
   },
   {
     name: "起步态滚到底：右栏导览固定在视野里，窄视图的导览可以收起",
@@ -337,7 +314,6 @@ defineRegionScenarios("脚本规划起步态", [
       await expect(source.getByRole("button", { name: "保存" })).toBeVisible();
       await expect(source.getByRole("button", { name: "放弃修改" })).toBeVisible();
     },
-    screenshot: { name: "script-plan-start-editing", target: sourceRegion },
   },
   {
     name: "制作进度的下一步跳到起步区并聚焦附加指令",
@@ -363,11 +339,10 @@ defineRegionScenarios("脚本规划起步态", [
     ready: cutSourceReady,
     act: async (page) => {
       await clearAgentOverlay(page);
-      await expect(planPanel(page).getByRole("status").filter({ hasText: "AI 正在规划脚本。" })).toBeVisible();
+      await expect(planPanel(page).getByText("AI 正在规划脚本。", { exact: true })).toBeVisible();
       await expect(instructions(page)).toHaveCount(0);
       await expect(page.getByRole("button", { name: "AI 规划", exact: true })).toHaveCount(0);
     },
-    screenshot: { name: "script-plan-start-running", target: planPanel },
   },
 ]);
 
@@ -377,7 +352,7 @@ defineRegionScenarios("重新规划与内容确认", [
   {
     name: "已有正式脚本的集：「AI 规划脚本」打开对话框，说明确认后才替换正式脚本",
     path: `${EPISODE_PATH}?view=plan`,
-    api: SCRIPTED_NO_PLAN,
+    api: { ...SCRIPTED_NO_PLAN, [SOURCE_PATH]: { status: 200, body: "本集原文" } },
     ready: async (page) => {
       await planPanel(page).getByText("暂无脚本规划结果").waitFor();
     },
@@ -391,10 +366,11 @@ defineRegionScenarios("重新规划与内容确认", [
       await expect(dialog.getByRole("button", { name: "交给 Agent" })).toBeVisible();
       await expect(dialog.getByRole("button", { name: "AI 规划" })).toBeVisible();
     },
-    screenshot: { name: "script-plan-replan-dialog", target: replanDialog },
   },
   {
     name: "内容确认页：二十四条长原文分镜只在视图内滚动",
+    viewports: "both",
+    a11y: true,
     path: `${EPISODE_PATH}?view=plan`,
     api: REVIEW_STRESS,
     ready: async (page) => {
@@ -404,7 +380,6 @@ defineRegionScenarios("重新规划与内容确认", [
       await clearAgentOverlay(page);
       await expect(planPanel(page).getByRole("combobox", { name: "分镜 1 时长" })).toBeVisible();
     },
-    screenshot: { name: "script-plan-review", target: planPanel },
   },
   {
     name: "内容确认页展开分镜时长下拉",

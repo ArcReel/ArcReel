@@ -18,21 +18,16 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import type { ContentBlock, EpisodeMeta, TodoItem } from "@/types";
+import type { ContentBlock, EpisodeMeta, ItemLocation, TodoItem } from "@/types";
 import { episodeDisplayName, episodeItemLabel, type ProjectScripts } from "@/utils/episode-display";
+import { isLocatableItemId } from "@/utils/episode-item";
 import { ARCREEL_TOOL_SUMMARIES } from "./arcreel-tool-summaries";
 
-// ---------------------------------------------------------------------------
-// 工序行的显示层：哪些块算工序、工序的状态，以及工具调用的显示名、图标与一句摘要。
-// 认得的参数翻成创作者能读的话，不认得的才退回截断的参数原文。
-// ---------------------------------------------------------------------------
 
 export type ToolInput = Record<string, unknown>;
 
-/** 成功不加标记；运行中与已停止只在会话仍在跑或已终结时区分。 */
 export type WorkStatus = "running" | "ok" | "error" | "stopped";
 
-/** 工序块：一轮回复里连续的工序排成紧凑的一列，正文之间才留段距。 */
 export function isWorkBlock(block: ContentBlock): boolean {
   return (
     block.type === "tool_use" ||
@@ -45,11 +40,9 @@ export function isWorkBlock(block: ContentBlock): boolean {
 
 export interface BlockSegment {
   work: boolean;
-  /** 段内的块与它在原内容里的位置。 */
   items: Array<{ block: ContentBlock; index: number }>;
 }
 
-/** 按工序分段：连续的工序合成一段，其余块各自成段。 */
 export function segmentWorkBlocks(blocks: ContentBlock[]): BlockSegment[] {
   const segments: BlockSegment[] = [];
   blocks.forEach((block, index) => {
@@ -61,7 +54,6 @@ export function segmentWorkBlocks(blocks: ContentBlock[]): BlockSegment[] {
   return segments;
 }
 
-/** tool_use 块的状态：有结果即结束，会话终结仍无结果时是已停止，避免运行状态悬挂。 */
 export function toolStatus(block: ContentBlock, sessionDone: boolean): WorkStatus {
   if (block.is_error) return "error";
   if (block.result !== undefined) return "ok";
@@ -86,20 +78,62 @@ function fileName(path: string): string {
   return path.split("/").pop() ?? path;
 }
 
-/** 摘要片段的格式化工具，按当前语言与项目的集清单生成。 */
+const SUMMARY_ENUM_KEYS = {
+  media_type: {
+    image: "tool_summary_media_type_image",
+    video: "tool_summary_media_type_video",
+    grid: "tool_summary_media_type_grid",
+    audio: "tool_summary_media_type_audio",
+  },
+  file_scope: {
+    all: "tool_summary_file_scope_all",
+    source: "tool_summary_file_scope_source",
+  },
+  provider_assets_view: {
+    links: "tool_summary_provider_assets_view_links",
+    library: "tool_summary_provider_assets_view_library",
+  },
+  timeline_view: {
+    list: "tool_summary_timeline_view_list",
+    detail: "tool_summary_timeline_view_detail",
+    revisions: "tool_summary_timeline_view_revisions",
+    bgm: "tool_summary_timeline_view_bgm",
+  },
+  timeline_action: {
+    create: "tool_summary_timeline_action_create",
+    rename: "tool_summary_timeline_action_rename",
+    restore_revision: "tool_summary_timeline_action_restore_revision",
+    delete: "tool_summary_timeline_action_delete",
+  },
+  episode_action: {
+    create: "tool_summary_episode_action_create",
+    delete: "tool_summary_episode_action_delete",
+    move: "tool_summary_episode_action_move",
+    start_blank_script: "tool_summary_episode_action_start_blank_script",
+  },
+  cost_view: {
+    estimate: "tool_summary_cost_view_estimate",
+    usage: "tool_summary_cost_view_usage",
+  },
+  end_frame_action: {
+    select: "tool_summary_end_frame_action_select",
+    remove: "tool_summary_end_frame_action_remove",
+  },
+} as const;
+
+export type SummaryEnumGroup = keyof typeof SUMMARY_ENUM_KEYS;
+type SummaryEnumKey = {
+  [G in SummaryEnumGroup]: (typeof SUMMARY_ENUM_KEYS)[G][keyof (typeof SUMMARY_ENUM_KEYS)[G]];
+}[SummaryEnumGroup];
+
 export interface SummaryFormat {
   text: (value: unknown) => string;
-  /** 路径只留最后两段。 */
+  enumLabel: (group: SummaryEnumGroup, value: unknown) => string;
   path: (value: unknown) => string;
-  /** 集 ID → 集名（标题，没有标题时是播出位置）。 */
   episode: (value: unknown) => string;
-  /** 剧本文件名 → 所属集的集名；不在集清单里时显示文件名。 */
   script: (value: unknown) => string;
-  /** 条目 ID → 「集名 · S01」。 */
   item: (value: unknown) => string;
-  /** 一组条目 ID：同一集时写「集名 · S01、S02」，超过三个只列前三个。 */
   items: (value: unknown) => string;
-  /** 一组名称，超过三个只列前三个。 */
   list: (value: unknown) => string;
   assetType: (value: unknown) => string;
   quote: (value: unknown) => string;
@@ -109,12 +143,16 @@ export interface SummaryFormat {
   count: (key: "tool_summary_grids" | "tool_summary_operations", value: unknown) => string;
   projectFields: (input: ToolInput) => string;
   record: (value: unknown) => Record<string, unknown>;
-  /** 数组里每个对象的某个字段。 */
   field: (value: unknown, key: string) => unknown[];
   join: (...parts: string[]) => string;
 }
 
-export function createSummaryFormat(t: TFunction, episodes: EpisodeRefs, scripts: ProjectScripts = {}): SummaryFormat {
+export function createSummaryFormat(
+  t: TFunction,
+  episodes: EpisodeRefs,
+  scripts: ProjectScripts = {},
+  locations?: ReadonlyMap<string, ItemLocation>,
+): SummaryFormat {
   const list = (value: unknown): string => {
     const names = strings(value);
     if (names.length === 0) return "";
@@ -129,6 +167,11 @@ export function createSummaryFormat(t: TFunction, episodes: EpisodeRefs, scripts
 
   return {
     text: str,
+    enumLabel: (group, value) => {
+      const token = str(value);
+      const key = token ? (SUMMARY_ENUM_KEYS[group] as Partial<Record<string, SummaryEnumKey>>)[token] : undefined;
+      return key ? t(`dashboard:${key}`) : "";
+    },
     path: (value) => str(value).split("/").slice(-2).join("/"),
     episode,
     script: (value) => {
@@ -139,13 +182,12 @@ export function createSummaryFormat(t: TFunction, episodes: EpisodeRefs, scripts
     },
     item: (value) => {
       const id = str(value);
-      return id ? episodeItemLabel(id, scripts, episodes, t) : "";
+      return id ? episodeItemLabel(id, scripts, episodes, t, locations) : "";
     },
     items: (value) => {
       const ids = strings(value);
       if (ids.length === 0) return "";
-      const labels = ids.map((id) => episodeItemLabel(id, scripts, episodes, t));
-      // 同一集的条目只写一次集名：「第 1 集 · 1、2」
+      const labels = ids.map((id) => episodeItemLabel(id, scripts, episodes, t, locations));
       const prefixes = new Set(labels.map((label) => label.split(SUMMARY_JOINER)[0]));
       if (prefixes.size === 1 && labels.every((label) => label.includes(SUMMARY_JOINER))) {
         const [prefix] = prefixes;
@@ -245,16 +287,59 @@ export interface WorkLabel {
   icon: LucideIcon;
 }
 
-/** 工具调用的显示名、图标与摘要。ArcReel 工具与内置工具都有本地化名称，其余工具保留原名。 */
+export function extractToolItemIds(name: string, input: ToolInput | undefined): string[] {
+  if (!input) return [];
+  const arcreel = ARCREEL_TOOL_PREFIX.exec(name);
+  if (!arcreel) return [];
+  const summarize = ARCREEL_TOOL_SUMMARIES[arcreel[1]];
+  if (!summarize) return [];
+  const collected = new Set<string>();
+  const addId = (id: string) => {
+    if (isLocatableItemId(id)) collected.add(id);
+  };
+  const record = (value: unknown): Record<string, unknown> =>
+    value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const collector: SummaryFormat = {
+    text: () => "",
+    enumLabel: () => "",
+    path: () => "",
+    episode: () => "",
+    script: () => "",
+    item: (value) => {
+      const id = str(value);
+      if (id) addId(id);
+      return "";
+    },
+    items: (value) => {
+      for (const id of strings(value)) addId(id);
+      return "";
+    },
+    list: () => "",
+    assetType: () => "",
+    quote: () => "",
+    arrow: () => "",
+    revision: () => "",
+    version: () => "",
+    count: () => "",
+    projectFields: () => "",
+    record,
+    field: (value, key) => (Array.isArray(value) ? value.map((entry) => record(entry)[key]) : []),
+    join: () => "",
+  };
+  summarize(input, collector);
+  return [...collected];
+}
+
 export function toolLabel(
   name: string,
   input: ToolInput | undefined,
   t: TFunction,
   episodes: EpisodeRefs,
   scripts: ProjectScripts = {},
+  locations?: ReadonlyMap<string, ItemLocation>,
 ): WorkLabel {
   const args = input ?? {};
-  const f = createSummaryFormat(t, episodes, scripts);
+  const f = createSummaryFormat(t, episodes, scripts, locations);
 
   const arcreel = ARCREEL_TOOL_PREFIX.exec(name);
   if (arcreel) {

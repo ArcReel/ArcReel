@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Any
 
 from lib.generation.generation_worker import CapacityTable, GenerationWorker
-from tests.fakes import bind_safe_session_factory, refuse_resume_execution
+from tests.fakes import bind_session_factory, refuse_resume_execution
 
 
 class _WakeQueue:
@@ -26,25 +26,30 @@ class _WakeQueue:
         assert media_type == "text"
         if self.idle.is_set() and not self.claimed:
             self.claimed = True
-            return {"task_id": "wake-task", "media_type": "text", "provider_id": "text"}
+            return {
+                "task_id": "wake-task",
+                "project_name": "demo",
+                "task_type": "text_episode_script",
+                "media_type": "text",
+                "provider_id": "text",
+            }
         self.idle.set()
         return None
 
-    async def mark_task_succeeded(self, task_id: str, result: dict[str, Any]) -> int:
+    async def mark_task_succeeded(
+        self, task_id: str, result: dict[str, Any], *, expected_project_name: str | None = None
+    ) -> int:
         self.succeeded.append((task_id, result))
         self.completed.set()
         return 1
 
 
 async def test_wake_claims_task_without_waiting_for_poll_interval(monkeypatch, file_db_factory) -> None:
-    bind_safe_session_factory(monkeypatch, file_db_factory)
+    bind_session_factory(monkeypatch, file_db_factory)
     queue = _WakeQueue()
 
-    async def text_provider(_task: dict[str, Any]) -> str:
-        return "text"
-
-    async def execute(_task: dict[str, Any], *, claimed_provider_id: str) -> dict[str, bool]:
-        assert claimed_provider_id == "text"
+    async def execute(_task: dict[str, Any], *, claimed_provider_id: str | None) -> dict[str, bool]:
+        assert claimed_provider_id is None
         return {"ok": True}
 
     async def no_settle(*, taskless_started_before: datetime | None) -> int:
@@ -52,8 +57,7 @@ async def test_wake_claims_task_without_waiting_for_poll_interval(monkeypatch, f
 
     worker = GenerationWorker(
         queue=queue,
-        capacity=CapacityTable(_limits={}, _defaults={"text": 1}),
-        provider_projection=text_provider,
+        capacity=CapacityTable.from_env(),
         executor=execute,
         lanes=("text",),
         settle_interrupted_calls=no_settle,

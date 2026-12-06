@@ -26,7 +26,13 @@ from arcreel_market_core.aspect_size import (
     resolution_to_short_edge,
 )
 from lib.backends.artifact_download_guard import artifact_http_client
-from lib.backends.backend_runtime import should_retry_submit, submit_post, with_artifact_retry
+from lib.backends.backend_runtime import (
+    SYNC_SUBMIT_TIMEOUT_SECONDS,
+    read_reference_images,
+    submit_post,
+    with_artifact_retry,
+)
+from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -36,9 +42,9 @@ from lib.backends.image_backends.base import (
     ImageOutputMissingError,
     ImageRequestFacts,
     download_image_to_path,
-    image_to_base64_data_uri,
     per_image_usage,
 )
+from lib.backends.input_limits import excess_image_names
 from lib.backends.minimax_shared import (
     extract_image_base64,
     extract_image_url,
@@ -53,7 +59,6 @@ from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
 from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.logging_utils import format_kwargs_for_log
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -61,16 +66,13 @@ DEFAULT_MODEL = "image-01"
 
 _IMAGE_ENDPOINT = "/image_generation"
 
-# image-01 宽高均 ∈ [512, 2048] 且须被 8 整除；可表达的最极端比例为 2048/512 = 4:1。
 _MIN_EDGE = 512
 _MAX_EDGE = 2048
 _ROUND_TO = 8
 _MAX_RATIO = 4.0
 
-# 缺 image_size 时的默认短边（2K 档），经 max_long_edge=2048 收口后竖屏得 1152*2048。
 _DEFAULT_SHORT = 1440
 
-# image-01 单脸参考：subject_reference 只支持一张参考图。
 _SUBJECT_REF_LIMIT = 1
 
 
@@ -79,11 +81,13 @@ def _clamp_edge(value: int) -> int:
     return max(_MIN_EDGE, min(_MAX_EDGE, value))
 
 
-class MiniMaxImageBackend:
+class MiniMaxImageBackend(UrlImageInputMixin):
     """MiniMax 图像后端（单步同步 image_generation 端点）。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _SUBJECT_REF_LIMIT
+    CHANNEL_REFERENCE_LIMIT_HARD: ClassVar[bool] = True
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     def __init__(
         self,
@@ -91,7 +95,7 @@ class MiniMaxImageBackend:
         api_key: str | None = None,
         model: str | None = None,
         base_url: str | None = None,
-        http_timeout: float = 120.0,
+        http_timeout: float = SYNC_SUBMIT_TIMEOUT_SECONDS,
         transport_layer: TransportLayer | None = None,
     ) -> None:
         self._api_key = resolve_minimax_api_key(api_key)
@@ -110,7 +114,6 @@ class MiniMaxImageBackend:
 
     @property
     def capabilities(self) -> set[ImageCapability]:
-        # 文生图 + 图生图（subject_reference）同一端点。
         return set(self.CHANNEL_CAPABILITIES)
 
     async def reference_image_limit(self) -> int | None:
@@ -123,8 +126,6 @@ class MiniMaxImageBackend:
         return per_image_usage(output_images=1, input_images=refs)
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        # 编排层不带重试：把非幂等的「建图 + 计费」submit 与幂等的结果下载隔离到各自的
-        # 重试范围（_submit / _download_result），避免下载失败回退到重跑生成 POST 造成重复计费。
         width, height = self._resolve_dimensions(request)
 
         payload: dict = {
@@ -134,18 +135,40 @@ class MiniMaxImageBackend:
             "height": height,
             "response_format": "url",
             "n": 1,
-            # ArcReel 剧本 prompt 已是 LLM 精炼描述，关闭智能改写保留原意。
             "prompt_optimizer": False,
         }
         if request.seed is not None:
             payload["seed"] = request.seed
-        if request.reference_images:
-            # 参考图读盘 + base64 编码（可能数 MB）offload 到线程，避免阻塞事件循环；
-            # 单次 to_thread 整体执行同步 helper，最小化线程调度开销。
-            payload["subject_reference"] = await asyncio.to_thread(self._build_subject_reference, request)
+        if request.reference_images and len(request.reference_images) > _SUBJECT_REF_LIMIT:
+            raise ImageCapabilityError(
+                "image_reference_images_exceeded",
+                names=excess_image_names(
+                    _SUBJECT_REF_LIMIT,
+                    len(request.reference_images),
+                    (ref.path for ref in request.reference_images),
+                ),
+                model=self._model,
+                limit=self.CHANNEL_REFERENCE_LIMIT,
+                count=len(request.reference_images),
+            )
 
-        data = await self._submit(payload)
-        image_uri = await self._persist_image(data, request.output_path)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if request.reference_images:
+                if self.image_input_uses_url("reference_images"):
+                    image_url = await url_session.issue_url(Path(request.reference_images[0].path))
+                    payload["subject_reference"] = [{"type": "character", "image_file": image_url}]
+                else:
+                    payload["subject_reference"] = await asyncio.to_thread(self._build_subject_reference, request)
+
+            url_session.mark_submitting()
+            resp = await self._submit(payload)
+            url_session.mark_submitted()
+            data = resp.json()
+            if not isinstance(data, dict):
+                raise RuntimeError(f"MiniMax 图像响应不是 JSON 对象: {type(data).__name__}")
+            url_session.mark_settled()
+            image_uri = await self._persist_image(data, request.output_path)
+
         logger.info("MiniMax 图片生成完成: %s", request.output_path)
 
         return ImageGenerationResult(
@@ -160,15 +183,8 @@ class MiniMaxImageBackend:
             ),
         )
 
-    @with_retry_async(retry_if=should_retry_submit)
-    async def _submit(self, payload: dict) -> dict:
-        """单步图像生成 POST（非幂等「建图 + 计费」），返回解析后的响应体。
-
-        重试范围严格限定在本方法内、不含下载——下载失败不会触发整流程重试导致重复建图与
-        重复计费。submit_post 把歧义传输错误转 AmbiguousSubmitError 终态失败避免重复计费；
-        >=400 落 body 日志 + 抛 HTTPStatusError（保留 status_code 供咽喉层识别 413 降档），
-        交 should_retry_submit 按状态码分流。
-        """
+    async def _submit(self, payload: dict) -> httpx.Response:
+        """单步图像生成 POST，返回 HTTP 响应；重试由共享执行器 :func:`submit_post` 承担，不含下载。"""
         logger.info(
             "调用 %s 图片 API model=%s body=%s",
             self.name,
@@ -176,7 +192,7 @@ class MiniMaxImageBackend:
             format_kwargs_for_log(safe_body_for_log(payload)),
         )
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            resp = await submit_post(
+            return await submit_post(
                 lambda: client.post(
                     f"{self._base_url}{_IMAGE_ENDPOINT}",
                     json=payload,
@@ -184,7 +200,6 @@ class MiniMaxImageBackend:
                 ),
                 provider=PROVIDER_MINIMAX,
             )
-            return resp.json()
 
     def _resolve_dimensions(self, request: ImageGenerationRequest) -> tuple[int, int]:
         """按「比例优先、清晰度其次」算出 (宽, 高)。
@@ -211,22 +226,12 @@ class MiniMaxImageBackend:
         if len(refs) > _SUBJECT_REF_LIMIT:
             raise ImageCapabilityError(
                 "image_reference_images_exceeded",
+                names=excess_image_names(_SUBJECT_REF_LIMIT, len(refs), (ref.path for ref in refs)),
                 model=self._model,
                 limit=self.CHANNEL_REFERENCE_LIMIT,
                 count=len(refs),
             )
-        ref = refs[0]
-        # 空路径无文件名可显示，用序号 #1 标识，避免中文占位漏进非中文报错模板。
-        path = Path(ref.path) if ref.path else None
-        if path is None or not path.is_file():
-            raise ImageCapabilityError(
-                "image_reference_images_unreadable", model=self._model, names=path.name if path else "#1"
-            )
-        try:
-            image_file = image_to_base64_data_uri(path)
-        except OSError as exc:
-            logger.warning("MiniMax 参考图读取失败: %s (%s)", path, exc)
-            raise ImageCapabilityError("image_reference_images_unreadable", model=self._model, names=path.name) from exc
+        image_file = read_reference_images([refs[0].path], self.model)[0].data_uri()
         return [{"type": "character", "image_file": image_file}]
 
     async def _persist_image(self, data: dict, output_path: Path) -> str | None:
@@ -249,8 +254,6 @@ class MiniMaxImageBackend:
             await _write_base64_image(b64, output_path)
             return None
 
-        # 完整响应体记日志便于诊断，但不嵌进异常消息——避免 body 里的 "503"/"timeout" 等子串
-        # 被默认 should_retry 误判为可重试（仓库已确立按状态码而非字符串判重试）。
         logger.error("MiniMax 图像响应缺少 image_urls/image_base64: %s", data)
         raise RuntimeError("MiniMax 图像响应缺少 image_urls/image_base64")
 
@@ -264,34 +267,23 @@ class MiniMaxImageBackend:
         await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="MiniMax 图像")
 
 
-# ── MiniMax-H3-Image 系列 ─────────────────────────────────────────────────────
-# 官方接口：https://platform.minimax.cn/docs/api-reference/image-generation-h3-generations
-#          https://platform.minimax.cn/docs/api-reference/image-generation-h3-edits
-
 H3_ENDPOINT = "minimax-h3-image"
 H3_DEFAULT_MODEL = "MiniMax-H3-Image"
 H3_GENERATIONS_PATH = "/images/generations"
 H3_EDITS_PATH = "/images/edits"
 
-# edits 单请求接受 1–16 张参考图。
 _H3_REFERENCE_LIMIT = 16
-# 服务端同步等待最长 600 秒，官方要求客户端超时不少于此值。
 _H3_HTTP_TIMEOUT_SECONDS = 600.0
-# size=auto 时由 area 档位决定目标面积；缺 image_size 时取 2K，不落到服务端默认的 4K。
 _H3_AREA_TIERS: tuple[str, ...] = ("1K", "2K", "4K")
 _H3_DEFAULT_AREA = "2K"
 _H3_SUPPORTED_AREAS = ", ".join(_H3_AREA_TIERS)
-# aspect_ratio 的 X、Y 是 1–300 的整数，比例在 1:3 到 3:1 之间（含端点）；显式宽x高同样受此比例约束。
 _H3_MAX_RATIO_TERM = 300
 _H3_MAX_RATIO = 3
 _H3_SUPPORTED_RATIOS = f"1:{_H3_MAX_RATIO} – {_H3_MAX_RATIO}:1"
-# 显式宽x高的面积范围（含端点），服务端不缩放、不取整，越界直接 400。
 _H3_MIN_PIXELS = 655_360
 _H3_MAX_PIXELS = 20_000_000
 _H3_SIZE_ROUND_TO = 8
-# 产物格式随输出路径后缀；其余后缀按 png 输出。
 _H3_OUTPUT_FORMATS: dict[str, str] = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp"}
-# edits 受理的参考图格式：JPG、JPEG、PNG、WEBP、HEIC、HEIF。
 _H3_REFERENCE_MIME_TYPES: dict[str, str] = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -300,19 +292,6 @@ _H3_REFERENCE_MIME_TYPES: dict[str, str] = {
     ".heic": "image/heic",
     ".heif": "image/heif",
 }
-
-
-def _should_retry_h3_submit(exc: Exception) -> bool:
-    """H3 生成提交的重试谓词：只重试请求确定没被受理的失败。
-
-    提交不幂等：请求送达后，客户端超时或断开，服务端仍会生成并对成功的图片计费。传输错误沿用
-    ``should_retry_submit``，只重试连接建立失败这类请求确定未送达的情形，歧义态由 ``submit_post``
-    转成终态失败。HTTP 状态只重试 429（每分钟出图数或套餐额度超限，请求未被受理）；5xx、408 可能
-    来自网关在服务端仍在生成时断开，一律不重试。
-    """
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code == 429
-    return should_retry_submit(exc)
 
 
 def _h3_aspect_ratio(aspect_ratio: str, model: str) -> tuple[int, int]:
@@ -345,7 +324,6 @@ def _h3_size_params(image_size: str | None, aspect_ratio: str, model: str) -> di
     )
     if value.lower() in {tier.lower() for tier in IMAGE_TIER_SHORT_EDGE}:
         raise unsupported
-    # 无法解析的值回落为 0，与越界面积一并报错。
     short = resolution_to_short_edge(value, tier_map={}, default_short=0)
     if short <= 0:
         raise unsupported
@@ -383,21 +361,20 @@ def _h3_token_counts(payload: dict) -> tuple[int | None, int | None, int | None]
     text_in = _int(in_details.get("text_tokens"))
     image_in = _int(in_details.get("image_tokens"))
     if image_out is None or (text_in is None and image_in is None):
-        # 输入或输出缺一侧时数据残缺，按拿不到用量处理，不按部分 token 记账。
         return None, None, None
     return text_in, image_in, image_out
 
 
-def _h3_safe_log_view(fields: dict, reference_count: int) -> dict:
-    """请求日志视图：标量字段原样，提示词只记长度，参考图只记张数。"""
-    view = safe_body_for_log(fields)
+def _h3_safe_log_view(fields: dict, reference_count: int, *, url_mode: bool = False) -> dict:
+    """请求日志视图：标量字段原样，提示词只记长度，参考图只记张数，绝不展开 URL 或文件字节。"""
+    view = safe_body_for_log({key: value for key, value in fields.items() if key != "images"})
     if reference_count:
-        view["image"] = f"<{reference_count} files>"
+        view["images" if url_mode else "image"] = f"<{reference_count} {'urls' if url_mode else 'files'}>"
     return view
 
 
-class MiniMaxH3ImageBackend:
-    """MiniMax H3 图像后端：文生图 /images/generations（JSON），参考图编辑 /images/edits（multipart）。
+class MiniMaxH3ImageBackend(UrlImageInputMixin):
+    """MiniMax H3 图像后端：文生图 /images/generations（JSON），参考图编辑 /images/edits（默认 multipart，URL 偏好切 JSON ``images[].image_url`` 变体）。
 
     提交与下载分属两段重试：生成 POST 只在请求确定未被受理时重试；结果 URL 的下载在产物下载预算内
     单独重试，失败不会重新提交生成。
@@ -405,6 +382,8 @@ class MiniMaxH3ImageBackend:
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _H3_REFERENCE_LIMIT
+    CHANNEL_REFERENCE_LIMIT_HARD: ClassVar[bool] = True
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     def __init__(
         self,
@@ -460,18 +439,40 @@ class MiniMaxH3ImageBackend:
             **params,
         }
         refs = request.reference_images
-        if refs:
-            if len(refs) > _H3_REFERENCE_LIMIT:
-                raise ImageCapabilityError(
-                    "image_reference_images_exceeded", model=self._model, limit=_H3_REFERENCE_LIMIT, count=len(refs)
-                )
-            files = await asyncio.to_thread(self._read_reference_files, request)
-            data = await self._submit_edit(fields, files)
-        else:
-            # ArcReel 的提示词已经过 LLM 精炼，关闭提示词增强以保留原意；edits 不提供这个开关。
-            data = await self._submit_generation({**fields, "disable_prompt_enhanced": True})
+        if refs and len(refs) > _H3_REFERENCE_LIMIT:
+            raise ImageCapabilityError(
+                "image_reference_images_exceeded",
+                names=excess_image_names(_H3_REFERENCE_LIMIT, len(refs), (ref.path for ref in refs)),
+                model=self._model,
+                limit=_H3_REFERENCE_LIMIT,
+                count=len(refs),
+            )
 
-        image_uri = await self._persist_image(data, request.output_path)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if refs:
+                if self.image_input_uses_url("reference_images"):
+                    urls = [await url_session.issue_url(Path(ref.path)) for ref in refs]
+                    json_payload = {
+                        **fields,
+                        "images": [{"image_url": url} for url in urls],
+                    }
+                    url_session.mark_submitting()
+                    resp = await self._submit_edit_json(json_payload)
+                else:
+                    files = await asyncio.to_thread(self._read_reference_files, request)
+                    url_session.mark_submitting()
+                    resp = await self._submit_edit(fields, files)
+            else:
+                url_session.mark_submitting()
+                resp = await self._submit_generation({**fields, "disable_prompt_enhanced": True})
+            url_session.mark_submitted()
+            data = resp.json()
+            if not isinstance(data, dict):
+                raise RuntimeError(f"MiniMax H3 图像响应不是 JSON 对象: {type(data).__name__}")
+            url_session.mark_settled()
+
+            image_uri = await self._persist_image(data, request.output_path)
+
         logger.info("MiniMax H3 图片生成完成: %s", request.output_path)
 
         text_in, image_in, image_out = _h3_token_counts(data)
@@ -490,7 +491,6 @@ class MiniMaxH3ImageBackend:
                 dimensions=dimensions,
             )
             if image_out is not None
-            # 拿不到 token 用量时只报出图张数：价目表按 token 计价，这笔记为未定价，不按估算值记账。
             else per_image_usage(output_images=1, input_images=None, dimensions=dimensions)
         )
         return ImageGenerationResult(
@@ -506,30 +506,13 @@ class MiniMaxH3ImageBackend:
 
     def _read_reference_files(self, request: ImageGenerationRequest) -> list[tuple[str, tuple[str, bytes, str]]]:
         """按传入顺序读出参考图，组成 multipart 的 ``image[]`` 部分；缺失或读不出的参考图直接报错，不跳过。"""
-        files: list[tuple[str, tuple[str, bytes, str]]] = []
-        for index, ref in enumerate(request.reference_images, start=1):
-            # 空路径无文件名可显示，用序号标识，避免中文占位漏进非中文报错模板。
-            path = Path(ref.path) if ref.path else None
-            if path is None or not path.is_file():
-                raise ImageCapabilityError(
-                    "image_reference_images_unreadable",
-                    model=self._model,
-                    names=path.name if path and path.name else f"#{index}",
-                )
-            try:
-                content = path.read_bytes()
-            except OSError as exc:
-                logger.warning("MiniMax H3 参考图读取失败: %s (%s)", path, exc)
-                raise ImageCapabilityError(
-                    "image_reference_images_unreadable", model=self._model, names=path.name
-                ) from exc
-            mime = _H3_REFERENCE_MIME_TYPES.get(path.suffix.lower(), "application/octet-stream")
-            files.append(("image[]", (path.name, content, mime)))
-        return files
+        return [
+            ("image[]", image.multipart())
+            for image in read_reference_images((ref.path for ref in request.reference_images), self.model)
+        ]
 
-    @with_retry_async(retry_if=_should_retry_h3_submit)
-    async def _submit_generation(self, payload: dict) -> dict:
-        """文生图 POST（非幂等「出图 + 计费」），返回解析后的响应体。"""
+    async def _submit_generation(self, payload: dict) -> httpx.Response:
+        """文生图 POST，返回 HTTP 响应；重试由共享执行器 :func:`submit_post` 承担。"""
         logger.info(
             "调用 %s 图片 API (T2I) model=%s body=%s",
             self.name,
@@ -537,7 +520,7 @@ class MiniMaxH3ImageBackend:
             format_kwargs_for_log(_h3_safe_log_view(payload, 0)),
         )
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            resp = await submit_post(
+            return await submit_post(
                 lambda: client.post(
                     f"{self._base_url}{H3_GENERATIONS_PATH}",
                     json=payload,
@@ -545,11 +528,29 @@ class MiniMaxH3ImageBackend:
                 ),
                 provider=PROVIDER_MINIMAX,
             )
-            return resp.json()
 
-    @with_retry_async(retry_if=_should_retry_h3_submit)
-    async def _submit_edit(self, fields: dict, files: list[tuple[str, tuple[str, bytes, str]]]) -> dict:
-        """参考图编辑 POST（multipart，非幂等「出图 + 计费」），返回解析后的响应体。
+    async def _submit_edit_json(self, payload: dict) -> httpx.Response:
+        """参考图编辑 POST（JSON ``images[].image_url`` 变体），重试由共享执行器 :func:`submit_post` 承担。"""
+        images = payload.get("images")
+        ref_count = len(images) if isinstance(images, list) else 0
+        logger.info(
+            "调用 %s 图片 API (I2I JSON) model=%s body=%s",
+            self.name,
+            self._model,
+            format_kwargs_for_log(_h3_safe_log_view(payload, ref_count, url_mode=True)),
+        )
+        async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
+            return await submit_post(
+                lambda: client.post(
+                    f"{self._base_url}{H3_EDITS_PATH}",
+                    json=payload,
+                    headers=minimax_headers(self._api_key),
+                ),
+                provider=PROVIDER_MINIMAX,
+            )
+
+    async def _submit_edit(self, fields: dict, files: list[tuple[str, tuple[str, bytes, str]]]) -> httpx.Response:
+        """参考图编辑 POST（multipart），返回 HTTP 响应；重试由共享执行器 :func:`submit_post` 承担。
 
         只带鉴权头：Content-Type 由 httpx 按 multipart 边界生成，不能沿用 JSON 的固定值。
         """
@@ -561,7 +562,7 @@ class MiniMaxH3ImageBackend:
         )
         form = {key: str(value) for key, value in fields.items()}
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            resp = await submit_post(
+            return await submit_post(
                 lambda: client.post(
                     f"{self._base_url}{H3_EDITS_PATH}",
                     data=form,
@@ -570,7 +571,6 @@ class MiniMaxH3ImageBackend:
                 ),
                 provider=PROVIDER_MINIMAX,
             )
-            return resp.json()
 
     async def _persist_image(self, data: dict, output_path: Path) -> str | None:
         """把首张结果落地为本地文件，返回远端 URL（b64_json 路径返回 None）。
@@ -588,7 +588,6 @@ class MiniMaxH3ImageBackend:
         if isinstance(b64, str) and b64:
             await _write_base64_image(b64, output_path)
             return None
-        # 只记错误码与 request_id，不落整 body（含 prompt 增强结果等长文本）。
         error = first.get("error")
         error = error if isinstance(error, dict) else {}
         logger.error(

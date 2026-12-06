@@ -43,10 +43,12 @@ from lib.backends.backend_runtime import (
     should_retry_submit,
     stream_to_file,
     submit_post,
+    submit_sdk,
     url_origin,
     with_artifact_retry,
 )
-from lib.backends.http_status_errors import AmbiguousSubmitError, ProviderRejectedError
+from lib.backends.http_status_errors import ProviderRejectedError
+from lib.billing.call_failure import CallErrorCode, classify_call_failure
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
 from tests.http_capture import capture_http, only_request, request_json
 
@@ -421,10 +423,10 @@ class TestIsRetryableHttpStatus:
 
 
 class TestRetryPredicates:
-    """should_retry_submit / should_retry_poll 中转视频后端重试谓词。
+    """should_retry_submit / should_retry_poll 共享重试谓词。
 
-    submit 是非幂等的「创建 + 计费」：传输错误只重试「请求确定未送达」的子集；
-    poll 是幂等 GET：传输错误一律重试。
+    submit 遵循主流 SDK 惯例：建连/传输错误、超时、408/409/429 与全部 5xx 重试，
+    其余 4xx、本地协议错误与业务异常立即失败；poll 额外重试 404（默认）。
     """
 
     def test_deterministic_4xx_fail_fast(self):
@@ -438,40 +440,30 @@ class TestRetryPredicates:
         assert should_retry_submit(err) is False
         assert should_retry_poll(err) is True
 
-    def test_transient_http_retries(self):
-        for code in (408, 425, 429, 500, 503):
+    def test_submit_retries_sdk_convention_http_statuses(self):
+        for code in (408, 409, 429, 500, 502, 503, 504):
             err = _http_status_error(code)
             assert should_retry_submit(err) is True
-            assert should_retry_poll(err) is True
+        for code in (408, 425, 429, 500, 502, 503, 504):
+            assert should_retry_poll(_http_status_error(code)) is True
 
-    def test_submit_retries_only_not_sent_transport_errors(self):
-        # 连接建立失败 / 从未取得连接 / 代理握手失败 → 请求确定未送达 → submit 重试安全。
+    def test_submit_retries_transport_and_timeout_errors(self):
         for exc in (
             httpx.ConnectError("refused"),
             httpx.ConnectTimeout("connect timed out"),
             httpx.PoolTimeout("pool exhausted"),
             httpx.ProxyError("proxy handshake failed"),
-        ):
-            assert should_retry_submit(exc) is True
-
-    def test_submit_does_not_retry_ambiguous_transport_errors(self):
-        # 请求可能已送达服务端（已建任务 / 已计费）→ submit 不重试，避免重复计费。
-        # 注意：实际 create 路径中这些原始异常会先被 submit_post 包成 AmbiguousSubmitError 再
-        # 进重试谓词，should_retry_submit 运行时并不会直接收到它们；此处单独断言谓词对原始异常
-        # 的防御性行为（文档化兜底），与 submit_post 的包装互为双保险。
-        for exc in (
             httpx.ReadTimeout("read timed out"),
             httpx.WriteTimeout("write timed out"),
             httpx.ReadError("conn reset mid-read"),
             httpx.WriteError("conn reset mid-write"),
             httpx.RemoteProtocolError("server disconnected"),
-            ConnectionError(),  # 内建：歧义，不重试
-            TimeoutError(),  # 内建：歧义，不重试
+            ConnectionError(),
+            TimeoutError(),
         ):
-            assert should_retry_submit(exc) is False
+            assert should_retry_submit(exc) is True
 
     def test_poll_retries_all_transport_errors(self):
-        # 幂等 GET：连接建立失败与读/写阶段错误一律重试。
         for exc in (
             httpx.ConnectError("refused"),
             httpx.ReadTimeout("read timed out"),
@@ -481,14 +473,7 @@ class TestRetryPredicates:
         ):
             assert should_retry_poll(exc) is True
 
-    def test_ambiguous_submit_error_never_retries(self):
-        # AmbiguousSubmitError 是终态：被装饰器捕获后谓词须返回 False。
-        assert should_retry_submit(AmbiguousSubmitError(provider="v2")) is False
-        assert should_retry_poll(AmbiguousSubmitError(provider="v2")) is False
-
     def test_local_protocol_errors_fail_fast_both_paths(self):
-        # UnsupportedProtocol / LocalProtocolError 在请求发出前就确定失败（均为 RequestError
-        # 子类），两条路径都快速失败——poll 不该重试到 max_wait，submit 也无重复计费风险。
         for exc in (
             httpx.UnsupportedProtocol("scheme not http(s)"),
             httpx.LocalProtocolError("bad local request"),
@@ -497,16 +482,12 @@ class TestRetryPredicates:
             assert should_retry_submit(exc) is False
 
     def test_poll_still_retries_remote_protocol_error(self):
-        # RemoteProtocolError 与 LocalProtocolError 同为 ProtocolError 子类，但属「服务端中途
-        # 断开」，幂等 GET 重试安全——确认本地错误的排除没有误伤它。
         assert should_retry_poll(httpx.RemoteProtocolError("server disconnected")) is True
 
     def test_business_exceptions_fail_fast(self):
-        # ResumeExpiredError 的 job_id 含 "503" 子串：若按字符串兜底会误判为可重试。
         resume_exc = ResumeExpiredError(job_id="job-503", provider="v2")
         assert should_retry_poll(resume_exc) is False
         assert should_retry_submit(resume_exc) is False
-        # 普通异常即便消息含状态码子串也不重试（绕开字符串误判）。
         assert should_retry_poll(ValueError("503 in message")) is False
         assert should_retry_submit(RuntimeError("got 500 somewhere")) is False
 
@@ -525,7 +506,6 @@ class TestShouldRetryDownload:
             assert should_retry_download(_http_status_error(code)) is True
 
     def test_retries_all_transport_errors(self):
-        # 幂等 GET 下载：连接建立失败与读阶段错误一律重试（与 poll 一致，无重复计费风险）。
         for exc in (
             httpx.ConnectError("refused"),
             httpx.ReadTimeout("read timed out"),
@@ -538,7 +518,6 @@ class TestShouldRetryDownload:
     def test_local_protocol_errors_and_business_exceptions_fail_fast(self):
         assert should_retry_download(httpx.UnsupportedProtocol("scheme")) is False
         assert should_retry_download(httpx.LocalProtocolError("bad")) is False
-        # 普通异常即便消息含状态码子串也不重试（绕开字符串误判）。
         assert should_retry_download(ValueError("503 in message")) is False
 
 
@@ -550,8 +529,7 @@ class TestShouldRetrySignedDownload:
             assert should_retry_signed_download(_http_status_error(code)) is False
 
     def test_transient_codes_still_retry(self):
-        # 429/408/425 是限流与瞬态，不属于「签名 URL 确定性失败」，与 5xx 同样重试。
-        for code in (408, 425, 429, 500, 503):
+        for code in (408, 425, 429, 500, 502, 503, 504):
             assert should_retry_signed_download(_http_status_error(code)) is True
 
     def test_transport_errors_retry_and_local_protocol_errors_fail_fast(self):
@@ -578,7 +556,6 @@ class TestSubmitPost:
         assert recorded == [("submit", {"id": "ok"})]
 
     async def test_recorded_response_is_sanitized_before_it_is_persisted(self):
-        # 留痕会落库并经 API 回读：上游把凭证回显在字段里时不能原样存下来。
         request_obj = httpx.Request("POST", "https://x/v2")
         resp = httpx.Response(
             200,
@@ -603,8 +580,6 @@ class TestSubmitPost:
 
         await submit_post(_post, provider="v2", request=request)
 
-        # 厂商私有的查询参数名不在通用遮蔽器的清单里，只有整体剥离查询串才拦得住；
-        # 没有冒号的裸令牌权限段（https://TOKEN@host）同理，通用遮蔽器只认 user:password@
         assert recorded == [
             (
                 "submit",
@@ -617,91 +592,90 @@ class TestSubmitPost:
             )
         ]
 
-    async def test_not_sent_error_propagates_for_retry(self):
-        # 连接建立失败 / 代理握手失败原样抛出，交 should_retry_submit 重试（不包成终态）。
-        for exc in (httpx.ConnectError("refused"), httpx.ProxyError("proxy handshake failed")):
+    async def test_transport_and_timeout_errors_retry_up_to_three_attempts(self):
+        for exc in (
+            httpx.ConnectError("refused"),
+            httpx.ProxyError("proxy handshake failed"),
+            httpx.ReadTimeout("read timed out"),
+        ):
+            attempts = 0
 
             async def _post(_exc: httpx.RequestError = exc) -> httpx.Response:
+                nonlocal attempts
+                attempts += 1
                 raise _exc
 
             with pytest.raises(type(exc)) as excinfo:
-                await submit_post(_post, provider="v2")
+                await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
             assert excinfo.value is exc
+            assert attempts == 3
 
-    async def test_local_protocol_error_propagates_raw_not_ambiguous(self):
-        # 本地/协议错误请求发出前就失败、无计费风险 → 原样抛出，不包成 AmbiguousSubmitError
-        # （否则会误导运维去供应商侧确认一个从未创建的任务）。
+    async def test_local_protocol_error_fails_fast_without_retry(self):
         for exc in (
             httpx.UnsupportedProtocol("scheme not http(s)"),
             httpx.LocalProtocolError("bad local request"),
         ):
+            attempts = 0
 
             async def _post(_exc: httpx.RequestError = exc) -> httpx.Response:
+                nonlocal attempts
+                attempts += 1
                 raise _exc
 
             with pytest.raises(type(exc)):
-                await submit_post(_post, provider="v2")
+                await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
+            assert attempts == 1
 
-    async def test_ambiguous_error_wrapped_with_manual_retry_hint(self):
-        # ReadTimeout（请求可能已送达）包成 AmbiguousSubmitError，消息含手动重试提示。
-        async def _post() -> httpx.Response:
-            raise httpx.ReadTimeout("read timed out")
-
-        with pytest.raises(AmbiguousSubmitError) as excinfo:
-            await submit_post(_post, provider="newapi")
-        msg = str(excinfo.value)
-        assert "[create_ambiguous]" in msg
-        assert "手动重试" in msg
-        assert isinstance(excinfo.value.__cause__, httpx.ReadTimeout)
-
-    async def test_http_status_error_propagates_for_status_gate(self):
-        # >=400 响应经 raise_for_status 抛 HTTPStatusError，交 should_retry_submit 按 status_code 分流。
+    async def test_http_status_error_retries_three_times_then_raises(self):
         request = httpx.Request("POST", "https://x/v2")
         resp = httpx.Response(503, request=request, text="upstream busy")
+        attempts = 0
 
         async def _post() -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
             return resp
 
         with pytest.raises(httpx.HTTPStatusError):
-            await submit_post(_post, provider="v2")
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
+        assert attempts == 3
 
     async def test_deterministic_4xx_carries_the_redacted_provider_reason(self):
-        # 确定性 4xx 抛 ProviderRejectedError：消息仍不含查询串里的 api_key，拒因另挂在
-        # provider_reason 上，供落库侧作为独立字段编码。
         request = httpx.Request("POST", "https://x/v2?api_key=SECRETKEY")
         resp = httpx.Response(
             400,
             request=request,
             json={"code": "InvalidParameter", "message": "prompt violates the content policy"},
         )
+        attempts = 0
 
         async def _post() -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
             return resp
 
         with pytest.raises(ProviderRejectedError) as excinfo:
-            await submit_post(_post, provider="v2")
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
 
+        assert attempts == 1
         assert excinfo.value.provider_reason == "InvalidParameter: prompt violates the content policy"
         assert "SECRETKEY" not in str(excinfo.value)
         assert should_retry_submit(excinfo.value) is False
 
     async def test_server_error_stays_a_plain_status_error(self):
-        # 5xx 说的是「上游此刻不可用」，响应体不并入错误信息——异常类型也保持原样。
         request = httpx.Request("POST", "https://x/v2")
-        resp = httpx.Response(502, request=request, json={"message": "bad gateway"})
+        resp = httpx.Response(503, request=request, json={"message": "unavailable"})
 
         async def _post() -> httpx.Response:
             return resp
 
         with pytest.raises(httpx.HTTPStatusError) as excinfo:
-            await submit_post(_post, provider="v2")
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
 
         assert type(excinfo.value) is httpx.HTTPStatusError
-        assert str(excinfo.value) == "502 response for https://x/v2"
+        assert str(excinfo.value) == "503 response for https://x/v2"
 
     async def test_error_message_drops_url_userinfo(self):
-        # base_url 允许用户自填：写成 https://user:pw@host 时口令落在权限段里，剥查询串剥不掉它，
-        # 而这条消息会进 task.error_message 并随任务列表回传。
         request = httpx.Request("POST", "https://user:SECRETPW@x/v2?api_key=SECRETKEY")
         resp = httpx.Response(502, request=request, json={"message": "bad gateway"})
 
@@ -709,7 +683,7 @@ class TestSubmitPost:
             return resp
 
         with pytest.raises(httpx.HTTPStatusError) as excinfo:
-            await submit_post(_post, provider="v2")
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
 
         assert str(excinfo.value) == "502 response for https://x/v2"
 
@@ -718,8 +692,6 @@ class TestSubmitPost:
         [(401, {"message": "Incorrect API key provided: vda_live_SECRET"}), (400, {}), (403, {"unknown": "shape"})],
     )
     async def test_deterministic_4xx_is_structured_even_without_a_reason(self, status: int, body: dict[str, str]):
-        # 摘要缺席（认证类不透传、空响应体、字段全不认得）时拒绝本身仍要结构化，
-        # 否则读侧拿不到本地化文案与「修改输入」的后续动作，只剩一行裸状态。
         request = httpx.Request("POST", "https://x/v2")
         resp = httpx.Response(status, request=request, json=body)
 
@@ -727,13 +699,12 @@ class TestSubmitPost:
             return resp
 
         with pytest.raises(ProviderRejectedError) as excinfo:
-            await submit_post(_post, provider="v2")
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
 
         assert excinfo.value.provider_reason is None
         assert excinfo.value.response.status_code == status
 
     async def test_failure_body_is_redacted_before_it_reaches_the_log(self, caplog):
-        # 失败响应体照样落日志保留可诊断性，但凭证不随它进日志文件。
         request = httpx.Request("POST", "https://x/v2")
         resp = httpx.Response(
             401,
@@ -753,7 +724,7 @@ class TestSubmitPost:
             caplog.at_level(logging.WARNING, logger="lib.backends.backend_runtime"),
             pytest.raises(httpx.HTTPStatusError),
         ):
-            await submit_post(_post, provider="v2")
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
 
         logged = " ".join(record.getMessage() for record in caplog.records)
         assert "Incorrect API key provided" in logged
@@ -761,18 +732,71 @@ class TestSubmitPost:
         assert "vda_live_SECRET" not in logged
         assert "AKIASECRET" not in logged
 
-    @pytest.mark.parametrize("status", [408, 425, 429])
-    async def test_retryable_client_error_stays_a_plain_status_error(self, status: int):
+    @pytest.mark.parametrize("status", [408, 409, 429, 500, 502, 503, 504])
+    async def test_retryable_status_retries_three_times_and_stays_plain_status_error(self, status: int):
         request = httpx.Request("POST", "https://x/v2")
-        resp = httpx.Response(status, request=request, json={"message": "retry later"})
+        attempts = 0
 
         async def _post() -> httpx.Response:
-            return resp
+            nonlocal attempts
+            attempts += 1
+            return httpx.Response(status, request=request, json={"message": "retry later"})
 
         with pytest.raises(httpx.HTTPStatusError) as excinfo:
-            await submit_post(_post, provider="v2")
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
 
+        assert attempts == 3
         assert type(excinfo.value) is httpx.HTTPStatusError
+        if status in (408, 504):
+            assert classify_call_failure(excinfo.value).error_code == CallErrorCode.TIMEOUT
+
+    @pytest.mark.parametrize("status", [400, 401, 403, 422])
+    async def test_non_retryable_client_statuses_attempt_only_once(self, status: int):
+        request = httpx.Request("POST", "https://x/v2")
+        attempts = 0
+
+        async def _post() -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            return httpx.Response(status, request=request, json={"message": "bad request"})
+
+        with pytest.raises(ProviderRejectedError):
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
+
+        assert attempts == 1
+
+    async def test_submit_post_honors_retry_after_header(self):
+        request = httpx.Request("POST", "https://x/v2")
+        clock = _FakeClock(step=0)
+        attempts = 0
+
+        async def _post() -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                return httpx.Response(429, request=request, headers={"Retry-After": "12"}, text="rate limited")
+            return httpx.Response(200, request=request, json={"id": "ok"})
+
+        resp = await submit_post(_post, provider="v2", clock=clock)
+        assert resp.status_code == 200
+        assert attempts == 2
+        assert clock.sleeps == [12.0]
+
+    @pytest.mark.parametrize("status", [408, 409, 429, 500, 502, 503, 504])
+    async def test_submit_post_succeeds_after_transient_failure(self, status: int):
+        attempts = 0
+        request = httpx.Request("POST", "https://x/v2")
+
+        async def _post() -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                return httpx.Response(status, request=request, text="transient failure")
+            return httpx.Response(200, request=request, json={"id": "ok"})
+
+        resp = await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
+        assert resp.status_code == 200
+        assert attempts == 2
 
 
 class TestProviderReasonSummary:
@@ -783,7 +807,6 @@ class TestProviderReasonSummary:
         return httpx.Response(status, request=httpx.Request("POST", "https://x/v2"), **kwargs)
 
     def test_prefers_the_message_field_over_the_whole_body(self):
-        # 错误体常把请求原样回显回来；只取消息字段，prompt 全文不会进摘要。
         summary = provider_reason_summary(
             self._response(
                 400,
@@ -851,7 +874,6 @@ class TestProviderReasonSummary:
 
     @pytest.mark.parametrize("status", [401, 407])
     def test_returns_none_for_credential_errors(self, status: int):
-        # 认证失败的响应体讲的就是凭证，上游常把整把密钥回显在句子里；这类拒因不透传。
         assert (
             provider_reason_summary(
                 self._response(status, json={"message": "Incorrect API key provided: vda_live_SECRET"})
@@ -860,7 +882,6 @@ class TestProviderReasonSummary:
         )
 
     def test_masks_a_credential_echoed_in_prose(self):
-        # 密钥不一定以键值形式出现：上游也会把它嵌在一句话里回显。
         summary = provider_reason_summary(
             self._response(400, json={"message": "Incorrect API key provided: vda_live_SECRET"})
         )
@@ -994,7 +1015,6 @@ class TestProviderJobIdPersistenceMixin:
     """提交-轮询型 video backend 的持久化收口点：单一统一调用点承接 None 判断 + 写回 + fail-fast。"""
 
     def _backend(self) -> ProviderJobIdPersistenceMixin:
-        # 裸 mixin 实例即可——_persist_provider_job_id 不依赖任何子类状态。
         return ProviderJobIdPersistenceMixin()
 
     def _request(self, *, task_id: str | None) -> VideoGenerationRequest:
@@ -1076,7 +1096,6 @@ class TestRedirectMethodRewrite:
             (303, "HEAD", False),
             (301, "POST", True),
             (302, "POST", True),
-            # PUT 在 301/302 上保留方法与请求体：改写会让端点收到语义完全不同的请求。
             (301, "PUT", False),
             (302, "PUT", False),
             (307, "POST", False),
@@ -1159,7 +1178,7 @@ _LIMIT = 64 * 1024 * 1024
 class TestStreamToFile:
     async def test_writes_body_and_leaves_no_partial_file(self, tmp_path: Path):
         output = tmp_path / "nested" / "out.mp4"
-        payload = b"x" * (9 * 1024 * 1024)  # 跨过攒批阈值，走多次落盘
+        payload = b"x" * (9 * 1024 * 1024)
 
         with capture_http() as router:
             router.get("https://cdn.test/a.mp4").mock(return_value=httpx.Response(200, content=payload))
@@ -1246,7 +1265,6 @@ class TestDownloadVideoDestination:
         assert not output.exists()
 
     async def test_resumable_download_keeps_destination_rejection_terminal(self, tmp_path: Path):
-        # 目的地不合规重试取件也不会变，不落可重试下载的 ArtifactDownloadError
         with capture_http() as router:
             target = router.get("http://169.254.169.254/a.mp4").mock(return_value=httpx.Response(200))
             with pytest.raises(ArtifactDestinationRejectedError):
@@ -1365,3 +1383,139 @@ class TestResumeExpiryGate:
             await gated()
 
         assert should_retry_poll(ei.value) is True
+
+
+class _FakeSdkTransportError(Exception):
+    pass
+
+
+class _FakeSdkStatusError(Exception):
+    def __init__(self, status_code: int, *, response: object = None) -> None:
+        super().__init__(f"status {status_code}")
+        self.status_code = status_code
+        self.response = response
+
+
+class TestSubmitSdk:
+    """submit_sdk：第三方 SDK 提交与直连 HTTP 共享同一套单层提交重试策略。"""
+
+    @pytest.mark.parametrize("status", [408, 409, 429, 500, 502, 503, 504])
+    async def test_retryable_statuses_retry_up_to_three_attempts(self, status: int):
+        attempts = 0
+
+        async def _call() -> str:
+            nonlocal attempts
+            attempts += 1
+            raise _FakeSdkStatusError(status)
+
+        with pytest.raises(_FakeSdkStatusError) as ei:
+            await submit_sdk(_call, backoff_seconds=(0, 0), clock=_FakeClock())
+
+        assert attempts == 3
+        assert ei.value.status_code == status
+
+    @pytest.mark.parametrize("status", [400, 401, 403, 422])
+    async def test_deterministic_4xx_statuses_attempt_only_once(self, status: int):
+        attempts = 0
+
+        async def _call() -> str:
+            nonlocal attempts
+            attempts += 1
+            raise _FakeSdkStatusError(status)
+
+        with pytest.raises(_FakeSdkStatusError):
+            await submit_sdk(_call, backoff_seconds=(0, 0), clock=_FakeClock())
+
+        assert attempts == 1
+
+    async def test_submit_sdk_honors_retry_after_header(self):
+        attempts = 0
+        clock = _FakeClock(step=0)
+        response = httpx.Response(429, headers={"Retry-After": "9"}, request=httpx.Request("POST", "https://sdk.test"))
+
+        async def _call() -> str:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise _FakeSdkStatusError(429, response=response)
+            return "job-ok"
+
+        assert await submit_sdk(_call, clock=clock) == "job-ok"
+        assert attempts == 2
+        assert clock.sleeps == [9.0]
+
+    @pytest.mark.parametrize(
+        "cause",
+        [
+            httpx.ConnectError("refused"),
+            httpx.ConnectTimeout("connect timed out"),
+            httpx.PoolTimeout("pool exhausted"),
+            httpx.ProxyError("proxy failed"),
+            httpx.ReadTimeout("read timed out"),
+            httpx.WriteTimeout("write timed out"),
+            httpx.RemoteProtocolError("server disconnected"),
+            None,
+        ],
+    )
+    async def test_wrapped_transport_and_timeout_errors_retry(self, cause: Exception | None):
+        attempts = 0
+
+        async def _call() -> str:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                if cause is not None:
+                    raise _FakeSdkTransportError("transport failed") from cause
+                raise _FakeSdkTransportError("transport failed")
+            return "job-ok"
+
+        result = await submit_sdk(
+            _call,
+            transport_errors=(_FakeSdkTransportError,),
+            backoff_seconds=(0, 0),
+            clock=_FakeClock(),
+        )
+        assert result == "job-ok"
+        assert attempts == 2
+
+    async def test_local_wrapped_protocol_error_fails_fast(self):
+        attempts = 0
+
+        async def _call() -> str:
+            nonlocal attempts
+            attempts += 1
+            raise _FakeSdkTransportError("bad scheme") from httpx.UnsupportedProtocol("ftp://")
+
+        with pytest.raises(_FakeSdkTransportError):
+            await submit_sdk(
+                _call,
+                transport_errors=(_FakeSdkTransportError,),
+                backoff_seconds=(0, 0),
+                clock=_FakeClock(),
+            )
+        assert attempts == 1
+
+    def test_should_retry_poll_supports_sdk_status_and_transport_errors(self):
+        assert should_retry_poll(_FakeSdkStatusError(502), retry_not_found=False) is True
+        assert should_retry_poll(_FakeSdkStatusError(504), retry_not_found=False) is True
+        assert should_retry_poll(_FakeSdkStatusError(404), retry_not_found=False) is False
+        assert should_retry_poll(_FakeSdkStatusError(404), retry_not_found=True) is True
+        assert should_retry_poll(_FakeSdkStatusError(400), retry_not_found=False) is False
+        assert (
+            should_retry_poll(
+                _FakeSdkTransportError("reset"),
+                retry_not_found=False,
+                transport_errors=(_FakeSdkTransportError,),
+            )
+            is True
+        )
+        local_err = _FakeSdkTransportError("bad")
+        local_err.__cause__ = httpx.LocalProtocolError("bad")
+        assert (
+            should_retry_poll(
+                local_err,
+                retry_not_found=False,
+                transport_errors=(_FakeSdkTransportError,),
+            )
+            is False
+        )

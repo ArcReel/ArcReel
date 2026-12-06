@@ -54,11 +54,10 @@ def _insert_relay_object(conn: sa.Connection, connection_id: int, state: str) ->
 
 
 def test_duplicates_keep_lowest_as_current_and_retire_only_referenced_ones(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_object_storage_connection_singleton.py")
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
 
     engine = _engine(db_path)
     try:
@@ -84,7 +83,6 @@ def test_duplicates_keep_lowest_as_current_and_retire_only_referenced_ones(
         ]
         assert unreferenced not in {row[0] for row in rows}
 
-        # 唯一索引挡住第二条当前连接；删除的连接 ID 不回收。
         with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
             _insert_connection(conn, "second-current", slot=1)
         with engine.begin() as conn:
@@ -105,11 +103,10 @@ def test_duplicates_keep_lowest_as_current_and_retire_only_referenced_ones(
 
 
 def test_single_existing_connection_becomes_current(
-    alembic_cfg: tuple[Config, Path], migration_revisions: Callable[[str], tuple[str, str]]
+    alembic_at: Callable[[str], tuple[Config, Path]], migration_revisions: Callable[[str], tuple[str, str]]
 ):
-    cfg, db_path = alembic_cfg
     revision, parent = migration_revisions("*_object_storage_connection_singleton.py")
-    command.upgrade(cfg, parent)
+    cfg, db_path = alembic_at(parent)
     engine = _engine(db_path)
     try:
         with engine.begin() as conn:

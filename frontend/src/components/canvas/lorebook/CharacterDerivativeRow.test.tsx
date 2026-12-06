@@ -1,11 +1,11 @@
+import { seedTaskState } from "@/test/task-state";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import { useTasksStore } from "@/stores/tasks-store";
 import { createDeferred } from "@/test/deferred";
-import { makeTask } from "@/test/factories";
+import { makeTask, makeWorkspaceResponse } from "@/test/factories";
 import type { CharacterDerivativeStatus, ProjectData, ProviderAssetImportResult } from "@/types";
 import { CharacterDerivativeRow, type CharacterDerivativeRowProps } from "./CharacterDerivativeRow";
 
@@ -44,7 +44,7 @@ describe("CharacterDerivativeRow", () => {
   });
 
   afterEach(() => {
-    useTasksStore.setState({ tasks: [], optimisticActive: new Set() });
+    seedTaskState({ tasks: [], optimisticMarks: new Map() });
     useProjectsStore.setState(useProjectsStore.getInitialState(), true);
     vi.restoreAllMocks();
   });
@@ -82,7 +82,7 @@ describe("CharacterDerivativeRow", () => {
       props: {},
     });
     useProjectsStore.getState().setCurrentProject("demo", project());
-    const getProject = vi.spyOn(API, "getProject").mockResolvedValue({ project: project(SHEET_PATH), scripts: {} });
+    const getWorkspace = vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(project(SHEET_PATH)));
     const onSheetsChanged = vi.fn();
     renderRow({ description: "换上黑色重甲", character_sheet: "", stale: false }, { onSheetsChanged });
     const file = new File(["png"], "armor.png", { type: "image/png" });
@@ -91,7 +91,7 @@ describe("CharacterDerivativeRow", () => {
 
     await waitFor(() => expect(onSheetsChanged).toHaveBeenCalled());
     expect(upload).toHaveBeenCalledWith("demo", "阿岚", "战斗装", file);
-    expect(getProject).toHaveBeenCalledWith("demo", expect.anything());
+    expect(getWorkspace).toHaveBeenCalledWith("demo", expect.anything());
     const state = useProjectsStore.getState();
     expect(state.currentProjectData?.characters["阿岚"].derivatives?.["战斗装"].character_sheet).toBe(SHEET_PATH);
     expect(state.assetFingerprints[SHEET_PATH]).toBe(42);
@@ -100,9 +100,9 @@ describe("CharacterDerivativeRow", () => {
   it("drops the upload while the base look is being generated", async () => {
     const upload = vi.spyOn(API, "uploadCharacterDerivativeSheet");
     renderRow({ description: "换上黑色重甲", character_sheet: SHEET_PATH, stale: false });
-    useTasksStore.setState({
+    seedTaskState({
       tasks: [makeTask({ project_name: "demo", task_type: "character", resource_id: "阿岚" })],
-      optimisticActive: new Set(),
+      optimisticMarks: new Map(),
     });
     const file = new File(["png"], "armor.png", { type: "image/png" });
 
@@ -137,7 +137,6 @@ describe("CharacterDerivativeRow", () => {
     fireEvent.click(screen.getByRole("button", { name: "重新生成" }));
 
     const confirm = await screen.findByRole("alertdialog");
-    // 弹窗先以「加载中」打开，影响摘要随后才到
     await waitFor(() => expect(confirm).toHaveTextContent("2 张分镜图、1 段视频"));
     expect(spy).not.toHaveBeenCalled();
     fireEvent.click(within(confirm).getByRole("button", { name: "重新生成" }));
@@ -173,10 +172,9 @@ describe("CharacterDerivativeRow", () => {
     const spy = vi.spyOn(API, "generateCharacterDerivative");
     vi.spyOn(API, "getAssetRegenerationImpact").mockResolvedValue({ stale: false, storyboards: 0, videos: 0, derivatives: 0 });
     renderRow({ description: "换上黑色重甲", character_sheet: SHEET_PATH, stale: false });
-    // 渲染之后本体被另一次生成占用：提交时刻新鲜读复核应当拦下
-    useTasksStore.setState({
+    seedTaskState({
       tasks: [makeTask({ project_name: "demo", task_type: "character", resource_id: "阿岚" })],
-      optimisticActive: new Set(),
+      optimisticMarks: new Map(),
     });
 
     fireEvent.click(screen.getByRole("button", { name: "重新生成" }));
@@ -209,18 +207,15 @@ describe("CharacterDerivativeRow", () => {
     });
     const pending = createDeferred<ProviderAssetImportResult>();
     const importAsset = vi.spyOn(API, "importProviderAsset").mockReturnValue(pending.promise);
-    const getProject = vi.spyOn(API, "getProject").mockResolvedValue({
-      project: {
-        title: "Demo",
-        content_mode: "narration",
-        style: "Anime",
-        episodes: [],
-        characters: { 阿岚: { description: "", derivatives: { 战斗装: { description: "换上黑色重甲", character_sheet: SHEET_PATH } } } },
-        scenes: {},
-        props: {},
-      },
-      scripts: {},
-    });
+    const getWorkspace = vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse({
+      title: "Demo",
+      content_mode: "narration",
+      style: "Anime",
+      episodes: [],
+      characters: { 阿岚: { description: "", derivatives: { 战斗装: { description: "换上黑色重甲", character_sheet: SHEET_PATH } } } },
+      scenes: {},
+      props: {},
+    }));
     const onSheetsChanged = vi.fn();
     renderRow({ description: "换上黑色重甲", character_sheet: SHEET_PATH, stale: false }, { onSheetsChanged });
 
@@ -235,7 +230,6 @@ describe("CharacterDerivativeRow", () => {
       account_id: 7,
       asset_id: "asset-1",
     });
-    // 导入在途：这条衍生的其他写入入口一起禁用（对话框打开时行在无障碍树外）
     expect(screen.getByRole("button", { name: "重新生成", hidden: true })).toBeDisabled();
 
     await act(async () =>
@@ -266,7 +260,7 @@ describe("CharacterDerivativeRow", () => {
     );
 
     await waitFor(() => expect(useAppStore.getState().toast?.text).toBe("已导入为第 2 版"));
-    expect(getProject).toHaveBeenCalledWith("demo", expect.anything());
+    expect(getWorkspace).toHaveBeenCalledWith("demo", expect.anything());
     expect(onSheetsChanged).toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "重新生成" })).toBeEnabled();
   });

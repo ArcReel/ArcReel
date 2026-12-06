@@ -17,13 +17,6 @@ import { sessionTitle } from "./session-title";
 import { TodoProgress } from "./TodoProgress";
 import { MessageFlow, type MessageFlowHandle } from "./chat/MessageFlow";
 
-// ---------------------------------------------------------------------------
-// AgentCopilot — Agent 面板。
-//
-// 顶栏显示当前会话标题；「历史」开关把消息区换成会话列表，输入框仍可用。
-// 消息区下方依次是待办进度、错误条与输入框（排队消息托盘在输入框正上方）；Agent
-// 提问时问题占用输入框的位置。
-// ---------------------------------------------------------------------------
 
 export function AgentCopilot() {
   const { t } = useTranslation(["dashboard", "common"]);
@@ -52,6 +45,7 @@ export function AgentCopilot() {
     withdrawQueuedMessage,
     resendQueuedMessage,
     sendQueuedMessageNow,
+    updateSessionConfig,
   } = useAssistantSession(currentProjectName);
 
   const flowRef = useRef<MessageFlowHandle>(null);
@@ -59,7 +53,6 @@ export function AgentCopilot() {
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const isRunning = sessionStatus === "running";
-  // 回复进行中输入框照常可用：此时发出的消息进排队消息托盘
   const inputDisabled = Boolean(pendingQuestion) || answeringQuestion || sending;
   const title =
     isDraftSession || !currentSessionId
@@ -71,7 +64,6 @@ export function AgentCopilot() {
 
   const handleSend = useCallback(
     (text: string, images?: AttachedImage[]) => {
-      // 发送即回到消息区的最新处，随后到达的这条消息与回复都在视野里
       setHistoryOpen(false);
       flowRef.current?.scrollToEnd();
       return sendMessage(text, images);
@@ -91,8 +83,6 @@ export function AgentCopilot() {
     return sendQueuedMessageNow(id);
   }, [sendQueuedMessageNow]);
 
-  // 改写成功后由会话切换重建时间线（编辑态随 resetTimeline 清空）；失败保留编辑态，
-  // 用户可以改完再试，错误经消息区下方的错误条呈现
   const handleSubmitEdit = useCallback(
     (turnUuid: string, text: string, images: ImagePayload[]) => {
       voidCall(rewriteMessage(turnUuid, text, images));
@@ -100,7 +90,6 @@ export function AgentCopilot() {
     [rewriteMessage],
   );
 
-  // 提交回答与发送消息同理：回到最新处等 Agent 接着回复
   const handleSubmitAnswers = useCallback(
     (questionId: string, answers: Record<string, string>) => {
       setHistoryOpen(false);
@@ -161,8 +150,6 @@ export function AgentCopilot() {
           key={currentSessionId ?? "draft"}
           ref={flowRef}
           onSubmitEdit={handleSubmitEdit}
-          // 改写失败时原始输入留在仍开着的编辑器里，重试由它的「重新发送」发起：
-          // 卡片这里给重试只会重放主输入框的无关内容（为空时更是毫无反应）
           onRetryStartup={startupFailureOrigin === "rewrite" ? undefined : () => composerRef.current?.send()}
         />
       )}
@@ -170,9 +157,7 @@ export function AgentCopilot() {
       <TodoProgress turns={turns} draftTurn={draftTurn} />
 
       {!pendingQuestion && error && (
-        <p role="alert" className="shrink-0 border-t border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {error}
-        </p>
+        <AssistantErrorBanner message={error} />
       )}
 
       {pendingQuestion && (
@@ -196,7 +181,24 @@ export function AgentCopilot() {
         onWithdrawQueued={withdrawQueuedMessage}
         onResendQueued={handleResendQueued}
         onSendQueuedNow={handleSendQueuedNow}
+        onSwitchConfig={updateSessionConfig}
       />
+    </div>
+  );
+}
+
+function AssistantErrorBanner({ message }: { message: string }) {
+  const errorDetail = useAssistantStore((s) => s.errorDetail);
+  const { t } = useTranslation("common");
+  return (
+    <div role="alert" className="shrink-0 border-t border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+      {message}
+      {errorDetail && (
+        <details className="mt-1">
+          <summary>{t("error_details")}</summary>
+          <pre className="relative mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap wrap-anywhere">{errorDetail}</pre>
+        </details>
+      )}
     </div>
   );
 }

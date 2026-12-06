@@ -24,7 +24,6 @@ from sqlalchemy import Engine, event, make_url, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-import lib.db
 from alembic import command
 from lib.config import pre_upgrade_recommendations
 from lib.config.recommended_models import freeze_effective_defaults
@@ -32,14 +31,13 @@ from lib.config.repository import SystemSettingRepository
 from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.db import init_db, upgrade_source
 from lib.db.repositories.credential_repository import CredentialRepository
+from tests.fakes import bind_session_factory
 
 pytestmark = pytest.mark.uses_db
 
 _ROOT = Path(__file__).resolve().parents[5]
 
-#: 0.34.0 与 0.35.0 库里的 alembic revision。
 REVISION_0_34_0_35 = "b5d1e8f3a627"
-#: 0.34.0 与 0.35.0 出厂快照里 Ark 的图片默认模型。
 ARK_IMAGE_0_35 = "doubao-seedream-5-0-lite-260128"
 _FAILING = "test_source_write_fails"
 
@@ -65,8 +63,9 @@ async def database(tmp_path, monkeypatch):
         url = f"sqlite+aiosqlite:///{tmp_path / 'upgrade.db'}"
     monkeypatch.setenv("DATABASE_URL", url)
     engine = create_async_engine(url, poolclass=NullPool)
-    monkeypatch.setattr(lib.db, "async_engine", engine)
-    yield _Database(async_sessionmaker(engine, expire_on_commit=False), postgres=admin is not None)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    bind_session_factory(monkeypatch, sessions, engine=engine)
+    yield _Database(sessions, postgres=admin is not None)
     await engine.dispose()
     if admin is not None:
         async with admin.connect() as conn:
@@ -121,7 +120,10 @@ async def _start(db: _Database) -> ProviderModel:
         await pre_upgrade_recommendations.capture(session)
     async with db.sessions() as session:
         await freeze_effective_defaults(session)
-    return await ConfigResolver(db.sessions).resolve_image_backend(None, None, generation_type="t2i")
+    from lib.video_runtime.image_resolution import ImageRuntime
+
+    resolved, _ = await ImageRuntime(ConfigResolver(db.sessions)).read_identity(None, "t2i")
+    return resolved
 
 
 async def _fail_writes(db: _Database, table: str, event: str, condition: str) -> None:
@@ -171,7 +173,6 @@ async def test_migrating_before_the_first_start_keeps_the_old_release(entry, dat
 
     assert await _source(database) == upgrade_source.Source(known=True, revision=REVISION_0_34_0_35)
     assert await _start(database) == ProviderModel("ark", ARK_IMAGE_0_35)
-    # 之后的启动与迁移不改记录
     await _cli_upgrade()
     assert await _source(database) == upgrade_source.Source(known=True, revision=REVISION_0_34_0_35)
 
@@ -260,7 +261,6 @@ async def test_a_failed_source_insert_in_the_settings_step_can_be_retried(
     finally:
         event.remove(Engine, "before_cursor_execute", fail_source_insert)
 
-    # PG 回滚整个建表步；SQLite 的表已经落盘，revision 必须一起保留。
     stopped = older if database.postgres else settings_revision
     assert await _revision(database) == stopped
     await init_db()

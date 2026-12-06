@@ -33,9 +33,10 @@ from tests.integration.server.derivative_sheet_support import (
     solid_png_bytes,
     write_two_tone_png,
 )
+from tests.legacy_project_shapes import read_version_history, use_legacy_history
 
-#: Alice 描述为空时上传；Bob 上传后改了描述；Carol 与 Dave 的资产图没有上传版本记录，Dave 描述为空——
-#: 生成缺口只拦生成（ADR 0098），Dave 照常补录；Eve 描述为空且没有资产图。
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _EXPECTED = {"Alice": "current", "Bob": "current", "Carol": "current", "Dave": "current", "Eve": "missing"}
 
 _ADD_ASSET = {
@@ -90,6 +91,7 @@ def _backfilled_project(pm: ProjectManager) -> Path:
 
     pm.update_project("demo", _legacy)
     (project_dir / MANIFEST_FILENAME).unlink()
+    use_legacy_history(project_dir)
     assert migrate_project_dir(project_dir) is True
     return project_dir
 
@@ -143,7 +145,6 @@ def test_archive_import_reaches_the_backfill_conclusion(tmp_path, scope, envelop
         project["style_description"] = "胶片颗粒"
 
     pm.update_project("demo", _edit)
-    # Dave 按生成输入补录，依据含项目画风，画风描述一改即过期。
     assert _statuses(imported_dir, _EXPECTED) == {**_EXPECTED, "Carol": "stale", "Dave": "stale"}
 
 
@@ -197,7 +198,7 @@ def test_current_package_carries_only_the_selected_upload_and_keeps_the_source_c
     pm.update_asset_entry(asset_type, "demo", "Hero", lambda entry: entry.update(description="黑发少年"))
     key = ArtifactKey.asset_sheet(asset_type, "Hero")
     source_status = ArtifactCurrencyResolver(project_dir).compare(key, artifact_path=sheet_path).status.value
-    history = json.loads((project_dir / "versions" / "versions.json").read_text(encoding="utf-8"))
+    history = read_version_history(project_dir)
     [upload] = [
         record
         for record in history[spec.bucket_key]["Hero"]["versions"]
@@ -263,7 +264,6 @@ def test_uploaded_derivative_sheet_survives_archive_round_trip_as_finished_conte
     imported_dir = pm.get_project_path("demo")
     assert (imported_dir / sheet_path).read_bytes() == uploaded
     assert ArtifactCurrencyResolver(imported_dir).compare(key, artifact_path=sheet_path).status.value == "current"
-    # 本体资产图换了字节、变化描述改写：上传的衍生图是成品，两者都不让它过期。
     write_two_tone_png(imported_dir / "characters/阿岚.png", left=(10, 10, 10), right=(240, 240, 240))
     pm.update_asset_entry(
         "character", "demo", "阿岚", lambda entry: entry["derivatives"]["战斗装"].update(description="银色轻甲")

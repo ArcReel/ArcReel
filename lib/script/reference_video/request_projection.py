@@ -12,32 +12,25 @@ fingerprint 或可执行请求快照；worker 开始处理时必须重新投影�
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
-from lib.backends.input_limits import InputLimit
 from lib.config.resolver import (
     VideoGenerationType,
     video_capability_satisfied,
 )
 from lib.generation.video_request_facts import (
-    CONFIGURED_VIDEO_IDENTITY,
     DEFAULT_PLANNED_DURATION_SECONDS,
     VideoRequestCostFacts,
     VideoRequestFacts,
     VideoRequestFactsFailure,
     audio_switch_conflict,
-    evaluate_video_request_facts,
 )
-from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.infra.schema_guards import is_int
-from lib.material.work_files import material_file_present
-from lib.project.asset_types import AssetSpec, asset_name_comparison_key
 from lib.references.reference_admission import (
-    SHEET_REQUIRED_ASSET_TYPES,
     UNREGISTERED_REFERENCE_CODE,
     ReferenceAdmission,
     admit_references,
@@ -47,8 +40,39 @@ from lib.script.reference_video.duration_slots import (
     DurationSlot,
     project_request_duration,
 )
+from lib.script.reference_video.reference_assets import (
+    FilesystemReferenceAssets as FilesystemReferenceAssets,
+)
+from lib.script.reference_video.reference_assets import (
+    MemoizedReferenceAssets as MemoizedReferenceAssets,
+)
+from lib.script.reference_video.reference_assets import (
+    ReferenceAssetAvailability as ReferenceAssetAvailability,
+)
+from lib.script.reference_video.reference_assets import (
+    ReferenceAssetHydration as ReferenceAssetHydration,
+)
+from lib.script.reference_video.reference_assets import (
+    ReferenceExpansionCache as ReferenceExpansionCache,
+)
+from lib.script.reference_video.reference_assets import (
+    clamp_reference_assets as clamp_reference_assets,
+)
+from lib.script.reference_video.reference_assets import (
+    hydrate_reference_assets as hydrate_reference_assets,
+)
+from lib.script.reference_video.reference_assets import (
+    resolve_reference_assets as resolve_reference_assets,
+)
+from lib.script.reference_video.reference_assets import (
+    unit_reference_declarations as unit_reference_declarations,
+)
+from lib.script.reference_video.reference_assets import (
+    unit_text as _unit_text,
+)
 from lib.script.reference_video.text_parser import derive_references_from_text
-from lib.script.script_models import ReferenceResource
+from lib.script.script_models import ReferenceResource, ResolvedReferenceAsset
+from lib.video_runtime.resolution import read_video_request_facts
 
 if TYPE_CHECKING:
     from lib.config.resolver import ConfigResolver
@@ -99,15 +123,6 @@ class ReferenceRequestOptions:
             return cls()
         confirmed = raw.get("confirmed_request_duration_seconds")
         return cls(confirmed_request_duration_seconds=confirmed if is_int(confirmed, minimum=1) else None)
-
-
-@dataclass(frozen=True)
-class ResolvedReferenceAsset:
-    """一个逻辑引用展开出的图片候选；可用性由注入的资产适配器判断。"""
-
-    path: Path
-    reference: ReferenceResource
-    kind: str = "asset"
 
 
 @dataclass(frozen=True)
@@ -189,10 +204,8 @@ class ReferenceUnitRequestProjection:
     declared_references: tuple[ReferenceResource, ...]
     available_assets: tuple[ResolvedReferenceAsset, ...]
     request_assets: tuple[ResolvedReferenceAsset, ...]
-    #: 两者的对外载荷键固定为 ``declared_capability`` / ``hydrated_capability``（API 契约）。
     declared_generation_type: VideoGenerationType
     hydrated_generation_type: VideoGenerationType
-    #: 单元所落桶的视频请求事实；求值失败时为 None，失败已折成 ``problems`` 里的阻断项。
     request_facts: VideoRequestFacts | None
     planned_duration: int
     duration_input: int
@@ -235,68 +248,39 @@ class ReferenceUnitRequestProjection:
         return payload
 
 
-class ReferenceAssetAvailability(Protocol):
-    """资产可用性适配器；生产实现检查项目内文件并按产物清单认领，测试可用内存替身。"""
-
-    def is_available(self, asset: ResolvedReferenceAsset) -> bool:
-        raise NotImplementedError
-
-
 VideoRequestFactsResult = VideoRequestFacts | VideoRequestFactsFailure
 
-#: 按任务类型桶取视频请求事实。读侧用 :func:`configured_reference_request_facts`，执行侧交出
-#: lane 已求得的那一份；测试直接返回构造好的结果对象或失败对象。
 ReferenceRequestFactsLookup = Callable[[VideoGenerationType], Awaitable[VideoRequestFactsResult]]
 
 
-#: 参考图的供应商素材关联核对：按这次调用的素材库范围检查裁剪后将要发出的参考图（顺序即提示词里的图片编号），
-#: 适用的关联尚未可用或入库失败时返回阻断问题，问题码与参数和执行期失败相同；没有问题时为 None。读侧实现见
-#: :mod:`lib.script.reference_video.provider_asset_links`，执行侧交出实际调用通道的那一份。
 ReferenceAssetLinkCheck = Callable[
     [VideoRequestFacts, Sequence[ResolvedReferenceAsset]], Awaitable["ProjectionProblem | None"]
 ]
 
 
-def configured_reference_request_facts(project: dict, resolver: ConfigResolver) -> ReferenceRequestFactsLookup:
+def configured_reference_request_facts(
+    project: dict,
+    resolver: ConfigResolver,
+    *,
+    initial_facts: Mapping[VideoGenerationType, VideoRequestFactsResult] | None = None,
+) -> ReferenceRequestFactsLookup:
     """读侧：以当前配置为身份，对参考路线逐桶求值视频请求事实；同一查找内每个桶只求值一次。"""
 
-    evaluated: dict[VideoGenerationType, VideoRequestFactsResult] = {}
+    evaluated: dict[VideoGenerationType, VideoRequestFactsResult] = dict(initial_facts) if initial_facts else {}
 
     async def lookup(generation_type: VideoGenerationType) -> VideoRequestFactsResult:
         result = evaluated.get(generation_type)
         if result is None:
-            result = await evaluate_video_request_facts(
+            result = await read_video_request_facts(
                 project,
                 route="reference_video",
                 generation_type=generation_type,
-                identity=CONFIGURED_VIDEO_IDENTITY,
                 resolver=resolver,
             )
             evaluated[generation_type] = result
         return result
 
     return lookup
-
-
-@dataclass(frozen=True)
-class ReferenceAssetHydration:
-    available: tuple[ResolvedReferenceAsset, ...]
-    missing: tuple[ReferenceResource, ...]
-
-
-def hydrate_reference_assets(
-    declared: Sequence[ReferenceResource],
-    resolved_assets: Sequence[ResolvedReferenceAsset],
-    availability: ReferenceAssetAvailability,
-) -> ReferenceAssetHydration:
-    """把候选按声明范围过滤并给出实际可用图片与缺图逻辑引用。"""
-
-    declared_keys = {(ref.type, asset_name_comparison_key(ref.name)) for ref in declared}
-    candidates = tuple(asset for asset in resolved_assets if _asset_key(asset) in declared_keys)
-    available = tuple(asset for asset in candidates if availability.is_available(asset))
-    available_keys = {_asset_key(asset) for asset in available}
-    missing = tuple(ref for ref in declared if (ref.type, asset_name_comparison_key(ref.name)) not in available_keys)
-    return ReferenceAssetHydration(available=available, missing=missing)
 
 
 @dataclass(frozen=True)
@@ -310,13 +294,12 @@ class ReferenceUnitHydration:
 
     declared_references: tuple[ReferenceResource, ...]
     available_assets: tuple[ResolvedReferenceAsset, ...]
-    #: 声明了、此刻却没有任何可用图片候选的引用。
     unavailable_references: tuple[ReferenceResource, ...]
-    #: 正文提及、但项目未登记的名字。
     unregistered_references: tuple[str, ...]
     declared_generation_type: VideoGenerationType
     hydrated_generation_type: VideoGenerationType
     problems: tuple[ProjectionProblem, ...]
+    unreadable_files: tuple[str, ...] = ()
 
 
 def hydrate_unit_references(
@@ -341,9 +324,6 @@ def hydrate_unit_references(
     available = hydration.available
 
     problems: list[ProjectionProblem] = []
-    # 未登记引用不产生派生引用，因而不会出现在 ``hydration.missing`` 里，须在此单独阻断并
-    # 列名。无资产图的角色 / 场景 / 道具不需要在此另报——它们不退回原图，展开时就不产生
-    # 候选，一律落进 ``hydration.missing``。
     admission = _admit_unit_references(catalog, references, unregistered)
     if admission.unregistered:
         problems.append(
@@ -365,7 +345,7 @@ def hydrate_unit_references(
             )
         )
 
-    hydrated_generation_type: VideoGenerationType = "r2v" if available else "i2v"
+    hydrated_generation_type: VideoGenerationType = "r2v" if available or hydration.unreadable_files else "i2v"
     if hydrated_generation_type != declared_generation_type:
         problems.append(
             _problem(
@@ -383,87 +363,8 @@ def hydrate_unit_references(
         declared_generation_type=declared_generation_type,
         hydrated_generation_type=hydrated_generation_type,
         problems=tuple(problems),
+        unreadable_files=hydration.unreadable_files,
     )
-
-
-class FilesystemReferenceAssets:
-    """以项目目录为边界检查图片候选实际存在且为普通文件。"""
-
-    def __init__(self, project_path: Path) -> None:
-        self._project_path = project_path
-
-    def is_available(self, asset: ResolvedReferenceAsset) -> bool:
-        try:
-            path = safe_join(self._project_path, asset.path)
-        except (OSError, PathTraversalError, TypeError):
-            return False
-        # 缓存已清理的远端内容版本仍可取回，不算缺图
-        return material_file_present(path)
-
-
-def _candidate_path(project_path: Path, value: object) -> Path | None:
-    if not isinstance(value, (str, Path)) or not str(value):
-        return None
-    try:
-        return safe_join(project_path, value)
-    except (OSError, PathTraversalError, TypeError):
-        return None
-
-
-class MemoizedReferenceAssets:
-    """一批读侧计算内按图片记住可用性：成本随设计图数量增长，而不是随被引用次数增长。"""
-
-    def __init__(self, inner: ReferenceAssetAvailability) -> None:
-        self._inner = inner
-        self._known: dict[tuple[Path, str, str, str], bool] = {}
-
-    def is_available(self, asset: ResolvedReferenceAsset) -> bool:
-        # 判定依赖路径、候选种类与认领键（引用类型 + 名称），四者共同决定一张图。
-        key = (asset.path, asset.kind, asset.reference.type, asset.reference.name)
-        known = self._known.get(key)
-        if known is None:
-            known = self._known[key] = self._inner.is_available(asset)
-        return known
-
-
-class ReferenceExpansionCache:
-    """一次读侧批量计算内共用的引用目录与候选路径解析。
-
-    整批单元在同一份 ``project`` 上展开引用时，目录只构造一次，同一登记路径只做一次越界解析，
-    成本随资产数而不是随被引用次数增长。期间 ``project`` 不得被改动。只缓存路径解析，
-    不缓存文件是否存在：那由可用性适配器回答。
-    """
-
-    def __init__(self, project: dict, project_path: Path) -> None:
-        self.catalog = build_reference_catalog(project)
-        self._project_path = project_path
-        self._paths: dict[str, Path | None] = {}
-
-    def candidate_path(self, value: object) -> Path | None:
-        if not isinstance(value, str):
-            return _candidate_path(self._project_path, value)
-        if value not in self._paths:
-            self._paths[value] = _candidate_path(self._project_path, value)
-        return self._paths[value]
-
-
-def _unit_text(unit: dict) -> str:
-    raw_text = unit.get("text")
-    return raw_text if isinstance(raw_text, str) else ""
-
-
-def unit_reference_declarations(
-    project: dict, unit: dict, *, catalog: ReferenceCatalog | None = None
-) -> tuple[ReferenceResource, ...]:
-    """视频单元正文 → 该单元生成所用的逻辑参考图引用，按首次提及顺序。
-
-    正文是唯一真相：引用不落盘，读侧一律经本函数派生，商品与其它资产走同一条规则、
-    没有类型优先级（见 ADR 0064）。未登记的名字不产生引用——它只在渲染与预览侧发一条
-    非阻断 warning，不挡住这次生成。
-    """
-
-    references, _missing = derive_references_from_text(_unit_text(unit), project, catalog=catalog)
-    return tuple(references)
 
 
 def unit_reference_admission(project: dict, unit: dict) -> ReferenceAdmission:
@@ -487,84 +388,16 @@ def _admit_unit_references(
     )
 
 
-def resolve_reference_assets(
-    project: dict,
-    project_path: Path,
-    unit: dict,
-    *,
-    expansion: ReferenceExpansionCache | None = None,
-) -> tuple[ResolvedReferenceAsset, ...]:
-    """把正文派生的逻辑引用展开为图片候选，不把「路径已登记」误当成「文件存在」。
-
-    有资产图就用资产图。没有资产图时只有商品退到它的全部原图——原图是商品的保真验收锚点
-    （见 ADR 0034）；角色、场景、道具的原图只是生成资产图的输入，不进视频请求（见 ADR 0073），
-    没有资产图就不产生候选、由 projector 报成阻断。有资产图时任何类型都不额外注入原图，
-    也不按类型排序（见 ADR 0064）。缺字段、未登记或越界路径不制造候选，由 projector 对照
-    派生引用统一产出 ``reference_asset_missing``。
-
-    批量展开时传入 ``expansion``，整批共用一份引用目录与路径解析。
-    """
-
-    if expansion is None:
-        expansion = ReferenceExpansionCache(project, project_path)
-    catalog = expansion.catalog
-    result: list[ResolvedReferenceAsset] = []
-    for reference in unit_reference_declarations(project, unit, catalog=catalog):
-        catalog_entry = catalog.lookup(reference.type, reference.name)
-        if catalog_entry is None:
-            continue
-        entry = catalog_entry.asset
-        if not isinstance(entry, dict):
-            continue
-        spec = catalog_entry.spec
-        sheet = expansion.candidate_path(entry.get(spec.sheet_field))
-        if sheet is not None:
-            result.append(ResolvedReferenceAsset(path=sheet, reference=reference, kind="sheet"))
-            continue
-        if catalog_entry.asset_type in SHEET_REQUIRED_ASSET_TYPES:
-            continue
-        for raw_path in _original_image_paths(entry, spec):
-            original = expansion.candidate_path(raw_path)
-            if original is not None:
-                result.append(ResolvedReferenceAsset(path=original, reference=reference, kind="original"))
-    return tuple(result)
-
-
-def _original_image_paths(entry: dict, spec: AssetSpec) -> list[object]:
-    """该资产条目登记的全部原图路径，按声明顺序。"""
-
-    paths: list[object] = []
-    for field_name in spec.original_image_fields:
-        value = entry.get(field_name)
-        if isinstance(value, list):
-            paths.extend(value)
-        elif value:
-            paths.append(value)
-    return paths
-
-
-def clamp_reference_assets(
-    assets: Sequence[ResolvedReferenceAsset], max_references: int | None
-) -> tuple[ResolvedReferenceAsset, ...]:
-    """超过上限时按正文的提及顺序保留前若干张——没有类型优先级。
-
-    ``max_references`` 是参考图上限的生效值（``lib.backends.video_capabilities``）：``None`` 为未收录，不裁剪；
-    ``0`` 为不接受参考图，同样不裁剪，原样交给执行时的校验拒绝，而不是裁成 0 张后静默改走无参考图的请求。
-    """
-
-    bound = InputLimit.from_json(max_references).clamp_bound()
-    if bound is None or len(assets) <= bound:
-        return tuple(assets)
-    return tuple(assets[:bound])
-
-
 _PROBLEM_PRESENTATION: dict[str, tuple[str, tuple[tuple[str | int, ...], ...]]] = {
+    "video_reference_images_unreadable": ("repair_reference_assets", (("text",),)),
     "reference_asset_missing": ("repair_reference_assets", (("text",),)),
     UNREGISTERED_REFERENCE_CODE: ("repair_reference_assets", (("text",),)),
     "reference_capability_changed": ("repair_reference_assets", (("text",),)),
-    "reference_images_clamped": ("review_reference_selection", (("text",),)),
+    "video_reference_images_exceeded": ("review_reference_selection", (("text",),)),
     "provider_asset_link_processing": ("review_reference_selection", (("text",),)),
     "provider_asset_link_failed": ("review_reference_selection", (("text",),)),
+    "external_image_supply_unavailable": ("configure_provider", ()),
+    "object_storage_relocating": ("configure_provider", ()),
     "video_audio_switch_not_supported": (
         "enable_model_audio",
         (("generation_settings", "generate_audio"),),
@@ -587,10 +420,6 @@ _PROBLEM_PRESENTATION: dict[str, tuple[str, tuple[tuple[str | int, ...], ...]]] 
 
 def _problem(code: str, *, blocking: bool, **params: object) -> ProjectionProblem:
     return ProjectionProblem(code=code, blocking=blocking, params=tuple(params.items()))
-
-
-def _asset_key(asset: ResolvedReferenceAsset) -> tuple[str, str]:
-    return asset.reference.type, asset_name_comparison_key(asset.reference.name)
 
 
 def _planned_duration(unit: dict) -> int:
@@ -624,13 +453,15 @@ class ReferenceUnitRequestProjector:
         script: dict,
         unit: dict,
         resolved_assets: Sequence[ResolvedReferenceAsset],
+        catalog: ReferenceCatalog | None = None,
         options: ReferenceRequestOptions | None = None,
     ) -> ReferenceUnitRequestProjection:
         """投影调用瞬间状态；``script`` 显式入参锁定公共缝的完整上下文契约。"""
 
         del script
-        # 资产可用性要读产物清单、对设计图算摘要，整段水合放进工作线程。
-        hydration = await asyncio.to_thread(hydrate_unit_references, project, unit, resolved_assets, self._assets)
+        hydration = await asyncio.to_thread(
+            hydrate_unit_references, project, unit, resolved_assets, self._assets, catalog=catalog
+        )
         return await self.project_hydrated(project=project, unit=unit, hydration=hydration, options=options)
 
     async def project_hydrated(
@@ -665,6 +496,15 @@ class ReferenceUnitRequestProjector:
         else:
             facts = evaluated
 
+        if hydration.unreadable_files:
+            problems.append(
+                _problem(
+                    "video_reference_images_unreadable",
+                    blocking=True,
+                    model=facts.model_id if facts else "?",
+                    names=", ".join(hydration.unreadable_files),
+                )
+            )
         request_assets = available
         if facts is not None:
             if (
@@ -686,14 +526,15 @@ class ReferenceUnitRequestProjector:
                         model=facts.model_id,
                     )
                 )
-            request_assets = clamp_reference_assets(available, facts.max_reference_images)
-            if len(request_assets) < len(available):
+            limit = facts.max_reference_images
+            if limit is not None and len(available) > limit:
                 problems.append(
                     _problem(
-                        "reference_images_clamped",
-                        blocking=False,
+                        "video_reference_images_exceeded",
+                        blocking=True,
                         count=len(available),
-                        max_count=facts.max_reference_images,
+                        limit=limit,
+                        names=", ".join(dict.fromkeys(asset.reference.name for asset in available[limit:])),
                         provider=facts.provider_id,
                         model=facts.model_id,
                     )
@@ -718,7 +559,6 @@ class ReferenceUnitRequestProjector:
         cost: VideoRequestCostFacts | None = None
 
         if facts is not None:
-            # 取档判定与分镜路线同一份实现；这里只把它的结论映射成参考生视频的 problem code。
             projected = project_request_duration(
                 planned_duration_seconds=planned_duration,
                 supported_durations=facts.allowed_durations,
@@ -790,6 +630,7 @@ async def project_reference_unit_request(
     options: ReferenceRequestOptions | None = None,
     resolver: ConfigResolver | None = None,
     request_facts_lookup: ReferenceRequestFactsLookup | None = None,
+    expansion: ReferenceExpansionCache | None = None,
     shared_assets: Callable[[], ReferenceAssetAvailability] | None = None,
     asset_links: ReferenceAssetLinkCheck | None = None,
     check_asset_links: bool = True,
@@ -804,7 +645,6 @@ async def project_reference_unit_request(
     调用方（限流路由）传 ``check_asset_links=False`` 跳过核对。
     """
 
-    # artifact_selection 与 provider_asset_links 依赖本模块，延迟导入避免循环。
     from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
 
     if resolver is None:
@@ -822,9 +662,8 @@ async def project_reference_unit_request(
         asset_links = configured_asset_link_check(project_path=project_path, resolver=resolver)
 
     def current_assets() -> tuple[ReferenceAssetAvailability, tuple[ResolvedReferenceAsset, ...]]:
-        # 构造清单感知的可用性判定、展开候选路径都会碰文件系统，放进工作线程。
         availability = CurrentReferenceAssets(project_path, project) if shared_assets is None else shared_assets()
-        return availability, resolve_reference_assets(project, project_path, unit)
+        return availability, resolve_reference_assets(project, project_path, unit, expansion=expansion)
 
     availability, resolved_assets = await asyncio.to_thread(current_assets)
     projector = ReferenceUnitRequestProjector(request_facts_lookup, availability, asset_links)
@@ -833,5 +672,6 @@ async def project_reference_unit_request(
         script=script,
         unit=unit,
         resolved_assets=resolved_assets,
+        catalog=expansion.catalog if expansion else None,
         options=options or ReferenceRequestOptions(),
     )

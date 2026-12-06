@@ -32,7 +32,7 @@ from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionM
 from lib.edit_timeline import EditTimelineService, RevisionAuthor
 from lib.edit_timeline.operations import SetReason
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
-from lib.project.project_change_hints import emit_project_change_batch, project_change_source
+from lib.project.project_change_hints import emit_project_change_batch
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_report import (
     MigrationAdjustment,
@@ -41,11 +41,9 @@ from lib.project.project_migration_report import (
     write_migration_report,
 )
 from lib.project.project_trash import list_records
-from lib.script.draft_quarantine import QUARANTINE_KIND_NARRATION_SCRIPT_PLAN, quarantine_path, write_quarantine
 from lib.workflow.workflow_state import WorkflowStateService
-from server.draft_workflow import DraftContext, DraftWorkflow
 from server.error_handlers import register_error_handlers
-from server.routers import edit_timelines, episode_drafts, files, project_migration, reference_videos
+from server.routers import edit_timelines, files, project_migration, reference_videos
 from server.routers import project_events as project_events_router
 from server.services.project.project_events import ProjectEventService, read_project_state
 from tests.auth_deps import override_auth
@@ -66,7 +64,6 @@ _SEGMENT = {
     "props": [],
 }
 _DOC_TYPE = "narration_script_plan"
-# 定时轮询不参与：扫描只由写入出口的 hint 与显式批次唤醒，收齐事件由显式批次屏障确认。
 _POLL_SECONDS = 3600.0
 _AGENT = RevisionAuthor(kind="arcreel_agent")
 
@@ -113,7 +110,6 @@ class _Env:
     async def batches_after_barrier(self) -> list[dict]:
         """用串行重建的两条屏障批次收齐此前写入引起、尚未取走的全部批次。"""
         collected: list[dict] = []
-        # 批次先广播自身再补扫；第二条到达证明第一条的补扫已结束。屏障不发 hint，不改变真实变更的来源。
         for marker in ("scan", "done"):
             emit_project_change_batch(
                 "demo",
@@ -149,7 +145,6 @@ def _changes(batches: list[dict]) -> list[tuple[str, str, str]]:
     return [(c["entity_type"], c["action"], c["entity_id"]) for batch in batches for c in batch["changes"]]
 
 
-#: 应用依赖替换：键是依赖函数，值是返回替身的工厂。
 _Overrides = dict[Callable[..., Any], Callable[[], Any]]
 
 
@@ -164,7 +159,7 @@ def open_env(monkeypatch) -> Callable[..., contextlib.AbstractAsyncContextManage
         register_error_handlers(app)
         override_auth(app)
         app.dependency_overrides.update(overrides or {})
-        for module in (files, episode_drafts, reference_videos, edit_timelines, project_migration):
+        for module in (files, reference_videos, edit_timelines, project_migration):
             app.include_router(module.router)
 
         reads_open = threading.Event()
@@ -180,7 +175,6 @@ def open_env(monkeypatch) -> Callable[..., contextlib.AbstractAsyncContextManage
         await service.start()
         stream = project_events_router.stream_project_events("demo", _ConnectedRequest(service), service=service)
         assert (await anext(stream)).event == "snapshot"
-        # 事件流由后台任务转进队列：对流本身设超时会取消生成器、关掉订阅。
         batches: asyncio.Queue[dict] = asyncio.Queue()
 
         async def _pump() -> None:
@@ -220,26 +214,6 @@ async def env(tmp_path: Path, open_env) -> AsyncIterator[_Env]:
         yield opened
 
 
-def _write_narration_draft(project_path: Path, segment: dict) -> None:
-    write_quarantine(
-        project_path,
-        1,
-        QUARANTINE_KIND_NARRATION_SCRIPT_PLAN,
-        content={"segments": [segment]},
-        violations=[],
-        meta={"source": None},
-    )
-
-
-async def _draft_revision(env: _Env) -> str:
-    response = await env.client.get(f"/projects/demo/episodes/1/drafts/{_DOC_TYPE}")
-    assert response.status_code == 200
-    return response.json()["revision"]
-
-
-# ---------------------------------------------------------------- files.py
-
-
 async def test_creating_an_unregistered_source_file_broadcasts_as_webui(env: _Env) -> None:
     with env.reads_held():
         response = await env.client.put(
@@ -264,112 +238,6 @@ async def test_deleting_an_episode_own_source_broadcasts_as_webui(env: _Env) -> 
     assert ("trash", "updated", "trash") in _changes(batches)
     assert _sources(batches) == {"webui"}
 
-
-async def test_saving_a_new_plain_draft_broadcasts_as_webui(env: _Env) -> None:
-    (env.project_path / "drafts" / "episode_1" / "script_plan_segments.json").unlink()
-
-    with env.reads_held():
-        response = await env.client.put(
-            "/projects/demo/drafts/1/script_plan",
-            content=json.dumps({"segments": [_SEGMENT]}, ensure_ascii=False),
-            headers={"content-type": "text/plain"},
-        )
-    assert response.status_code == 200
-
-    batches = await env.batches_until(_is("draft", "created", "episode_1_script_plan"))
-
-    assert _sources(batches) == {"webui"}
-
-
-async def test_deleting_a_plain_draft_broadcasts_as_webui(env: _Env) -> None:
-    with env.reads_held():
-        response = await env.client.delete("/projects/demo/drafts/1/script_plan")
-    assert response.status_code == 200
-
-    batches = await env.batches_until(_is("trash", "updated"))
-
-    assert _sources(batches) == {"webui"}
-
-
-async def test_saving_a_reference_plan_broadcasts_as_webui(env: _Env) -> None:
-    env.pm.update_project("demo", lambda project: project.update(generation_mode="reference_video"))
-    await env.batches_until(lambda change: True)
-
-    with env.reads_held():
-        response = await env.client.put(
-            "/projects/demo/drafts/1/script_plan",
-            content=json.dumps({"units": [{"unit_id": "E1U01", "text": "镜头描述", "duration_seconds": 8}]}),
-            headers={"content-type": "text/plain"},
-        )
-    assert response.status_code == 200
-    assert response.json()["path"] == "drafts/episode_1/script_plan_reference_units.json"
-
-    batches = await env.batches_until(_is("draft", "created", "episode_1_script_plan"))
-
-    assert _sources(batches) == {"webui"}
-
-
-# ---------------------------------------------------------------- episode_drafts.py
-
-
-async def test_saving_an_episode_draft_that_stays_a_draft_broadcasts_as_webui(env: _Env) -> None:
-    _write_narration_draft(env.project_path, {**_SEGMENT, "characters_in_segment": ["王五"]})
-    await env.batches_until(_is("draft", "created"))
-    revision = await _draft_revision(env)
-
-    with env.reads_held():
-        response = await env.client.put(
-            f"/projects/demo/episodes/1/drafts/{_DOC_TYPE}",
-            json={
-                "content": {"segments": [{**_SEGMENT, "characters_in_segment": ["李四"]}]},
-                "base_revision": revision,
-            },
-        )
-    assert response.status_code == 200
-    assert response.json()["adopted"] is False
-
-    batches = await env.batches_until(_is("draft", "updated", "episode_1_script_plan"))
-
-    assert _sources(batches) == {"webui"}
-
-
-async def test_saving_an_episode_draft_that_is_adopted_broadcasts_as_webui(env: _Env) -> None:
-    _write_narration_draft(env.project_path, {**_SEGMENT, "characters_in_segment": ["王五"]})
-    await env.batches_until(_is("draft", "created"))
-    revision = await _draft_revision(env)
-
-    with env.reads_held():
-        response = await env.client.put(
-            f"/projects/demo/episodes/1/drafts/{_DOC_TYPE}",
-            json={"content": {"segments": [{**_SEGMENT, "duration_seconds": 6}]}, "base_revision": revision},
-        )
-    assert response.status_code == 200
-    assert response.json()["adopted"] is True
-
-    batches = await env.batches_until(_is("draft", "deleted", "episode_1_script_plan"))
-
-    assert not quarantine_path(env.project_path, 1, QUARANTINE_KIND_NARRATION_SCRIPT_PLAN).exists()
-    assert _sources(batches) == {"webui"}
-
-
-async def test_discarding_an_episode_draft_broadcasts_as_webui(env: _Env) -> None:
-    _write_narration_draft(env.project_path, {**_SEGMENT, "characters_in_segment": ["王五"]})
-    await env.batches_until(_is("draft", "created"))
-    revision = await _draft_revision(env)
-
-    with env.reads_held():
-        response = await env.client.delete(
-            f"/projects/demo/episodes/1/drafts/{_DOC_TYPE}", params={"base_revision": revision}
-        )
-    assert response.status_code == 200
-
-    batches = await env.batches_until(_is("draft", "deleted", "episode_1_script_plan"))
-
-    assert ("trash", "updated", "trash") in _changes(batches)
-    assert _sources(batches) == {"webui"}
-
-
-# ---------------------------------------------------------------- reference_videos.py
 
 _UNITS = "/projects/demo/reference-videos/episodes/1/units"
 
@@ -422,16 +290,14 @@ async def test_deleting_a_reference_unit_with_its_video_broadcasts_as_webui(refe
     assert [record.origin for record in list_records(reference_env.project_path)] == ["user"]
 
 
-async def test_moving_a_reference_unit_broadcasts_nothing(reference_env: _Env) -> None:
-    """快照按单元编号比对条目、不记顺序，调换单元顺序不产生变更批次，也就不会被当成外部改动。"""
+async def test_moving_a_reference_unit_broadcasts_episode_update_as_webui(reference_env: _Env) -> None:
     with reference_env.reads_held():
         response = await reference_env.client.post(f"{_UNITS}/E1U2/move", json={"after_unit_id": None})
     assert [unit["unit_id"] for unit in response.json()["units"]] == ["E1U2", "E1U1"]
 
-    assert await reference_env.batches_after_barrier() == []
+    batches = await reference_env.batches_until(_is("episode", "updated", "1"))
+    assert _sources(batches) == {"webui"}
 
-
-# ---------------------------------------------------------------- edit_timelines.py
 
 _TIMELINES = "/projects/demo/edit-timelines"
 
@@ -525,9 +391,7 @@ async def test_managing_an_edit_timeline_broadcasts_as_webui(
     assert _sources(batches) == {"webui"}
 
 
-# ---------------------------------------------------------------- project_migration.py
-
-
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_retrying_a_migration_broadcasts_its_changes_as_webui(tmp_path: Path, open_env) -> None:
     """升级链改写 project.json 与剧本时不发 hint；重试入口补发，这些变更按 webui 广播。"""
     _old_project(tmp_path)
@@ -563,27 +427,3 @@ async def test_acknowledging_a_migration_report_broadcasts_nothing_as_an_outside
     assert response.json()["acknowledged"] is True
 
     assert await env.batches_after_barrier() == []
-
-
-# ---------------------------------------------------------------- Agent 的同类写入
-
-
-@pytest.mark.parametrize("source", ["filesystem", "worker"])
-async def test_agent_draft_writes_keep_their_original_source(env: _Env, source) -> None:
-    """Agent 或任务的草稿写入、改写与丢弃保留原来源，前端照常提醒创作者。"""
-    workflow = DraftWorkflow(DraftContext(project_name="demo", data_root=env.pm.data_root, pm=env.pm))
-
-    with project_change_source(source):
-        with env.reads_held():
-            opened = await workflow.open(1, _DOC_TYPE)
-        created = await env.batches_until(_is("draft", "created"))
-        with env.reads_held():
-            await workflow.patch(1, _DOC_TYPE, {"segments": [{**_SEGMENT, "duration_seconds": 6}]}, opened["revision"])
-        updated = await env.batches_until(_is("draft", "updated"))
-        reread = await workflow.open(1, _DOC_TYPE)
-        with env.reads_held():
-            await workflow.discard(1, _DOC_TYPE, reread["revision"])
-        discarded = await env.batches_until(_is("draft", "deleted"))
-
-    assert ("trash", "updated", "trash") in _changes(discarded)
-    assert _sources(created) == _sources(updated) == _sources(discarded) == {source}

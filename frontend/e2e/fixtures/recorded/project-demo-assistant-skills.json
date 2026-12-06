@@ -12,51 +12,51 @@
       },
       {
         "name": "edit-video",
-        "description": "在剪辑时间线上剪辑一集，并按要求出成片或导出剪映草稿。本集视频已齐、要剪一版时使用；用户按片段编号提出修改（如「c3 太拖」），或要求配 BGM、出成片、导出剪映草稿、复制或重命名剪辑时间线、回到旧修订时，也使用本 skill。",
+        "description": "在剪辑时间线上剪辑一集、审片挑版本、配 BGM、删除或回滚时间线，并按要求出成片或导出剪映草稿。本集视频已齐要剪一版，或用户要求调整片段、配乐、整理时间线与出片时使用。",
         "scope": "agent",
         "path": "<repo-root>/agent_runtime_profile/.claude/skills/edit-video/SKILL.md",
         "icon": "scissors"
       },
       {
         "name": "generate-assets",
-        "description": "统一资产生成 skill：接受 `--type=character|scene|prop|product`，或不传自动扫所有 pending（缺 sheet）资源并按类型分发。当用户说“生成角色图”/“生成场景图”/“生成道具图”/“生成商品图”、想为新资产创建参考图、或有资产缺少 *_sheet 时使用。",
+        "description": "为项目的角色、场景、道具、商品及角色衍生生成或整理资产图，涵盖状态查询、提示词预览、版本回滚、衍生管理、本地全局资产库复用与审图检查点。当用户要求生成/重画/编辑资产图、管理角色衍生或跨项目复用本地全局资产时使用。",
         "scope": "agent",
         "path": "<repo-root>/agent_runtime_profile/.claude/skills/generate-assets/SKILL.md",
         "icon": "users"
       },
       {
         "name": "generate-grid",
-        "description": "生成宫格分镜图。当用户说\"生成宫格\"、\"宫格生图\"、\"用宫格装配生成分镜\"时使用。自动按 segment_break 分组，选择最优宫格大小，生成链式过渡帧宫格联合图；用户审阅联合图并同意后，再切分落格为各分镜的起始分镜图。",
+        "description": "查询多宫格能力与联合图清单、生成或重绘宫格联合图、回滚宫格版本并在用户同意后切分落格。当用户要求开启或使用宫格分镜、查看或重绘某张宫格联合图、切分宫格时使用。",
         "scope": "agent",
         "path": "<repo-root>/agent_runtime_profile/.claude/skills/generate-grid/SKILL.md",
         "icon": "grid-2x2"
       },
       {
         "name": "generate-narration-audio",
-        "description": "为旁白/解说剧本逐分镜生成旁白配音（TTS）。当 TTS 项目首轮自动剪辑需要补齐缺失配音、用户要求生成或重新生成某个分镜或某集旁白配音，或批量配音中断需要补齐时使用。",
+        "description": "查询音频能力与可用音色、配置项目 TTS、生成或重合成旁白配音、回滚配音版本，以及按两步完成角色声音样例生成与采用。当用户要求配音、选音色、生成角色音色样例或恢复中断配音批次时使用。",
         "scope": "agent",
         "path": "<repo-root>/agent_runtime_profile/.claude/skills/generate-narration-audio/SKILL.md",
         "icon": "audio-lines"
       },
       {
         "name": "generate-storyboard",
-        "description": "为分镜生成分镜图。当用户说\"生成分镜\"、\"预览分镜画面\"、想重新生成某些分镜图、或剧本中有分镜缺少分镜图时使用。自动保持角色和画面连续性。",
+        "description": "为分镜生成、预览、局部编辑、配置尾帧或回滚分镜图。当用户说「生成分镜」「预览分镜提示词」「选尾帧」「重画或修改某些分镜图」或剧本有分镜缺少分镜图时使用。",
         "scope": "agent",
         "path": "<repo-root>/agent_runtime_profile/.claude/skills/generate-storyboard/SKILL.md",
         "icon": "images"
       },
       {
         "name": "generate-video",
-        "description": "为分镜或自包含视频单元生成视频。当用户要求生成或重做视频时使用；支持整集、单项与批量自选。",
+        "description": "为分镜或自包含视频单元生成、预检报价、重做、版本回滚、接续失败下载或排障视频任务。当用户要求生成/重做视频、预览视频提示词、查看视频费用或处理中断的视频批次时使用。",
         "scope": "agent",
         "path": "<repo-root>/agent_runtime_profile/.claude/skills/generate-video/SKILL.md",
         "icon": "film"
       },
       {
         "name": "video-workflow",
-        "description": "广告/短片项目的工作流入口。当用户提到做视频、继续项目、查看进度时必须使用此 skill。触发场景包括但不限于：\"帮我做一条带货视频\"、\"继续\"、\"下一步\"、\"看看项目进度\"等。即使用户只说了简短的\"继续\"或\"下一步\"，只要当前上下文涉及视频项目，就应该触发。不要用于单个资产生成（如只重画某张分镜图或只重新生成某个角色资产图——那些有专门的 skill）。",
+        "description": "编排 ArcReel 视频项目的端到端制作工作流（覆盖剧情演绎、旁白/解说、广告/短片）。当用户要求新建或继续项目、推进下一步、查看进度、拆集或走完制作流程时使用；仅执行单项资产、分镜或剪辑操作时直接用对应专项 skill。",
         "scope": "agent",
-        "path": "<repo-root>/agent_runtime_profile/.claude/skills/video-workflow/SKILL.ad.md",
+        "path": "<repo-root>/agent_runtime_profile/.claude/skills/video-workflow/SKILL.md",
         "icon": "clapperboard"
       }
     ]

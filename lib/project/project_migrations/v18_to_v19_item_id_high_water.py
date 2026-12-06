@@ -43,14 +43,13 @@ from lib.infra.json_io import atomic_write_bytes, atomic_write_json
 from lib.project.item_id_history import max_used_item_numbers
 from lib.project.project_migration_report import ArtifactBackfillOutcome
 from lib.project.project_migrations.backups import ensure_versioned_backup
+from lib.project.project_migrations.legacy_audio import V1_AUDIO_RULES
 from lib.project.project_schema import parse_project_schema_version
 from lib.script.item_ids import raise_item_id_high_water
 
 TARGET_SCHEMA_VERSION = 19
 
-#: 依据改为不记资产名的产物种类（切格分镜与单张分镜图共用分镜图键）。
 _NAME_FREE_KINDS = frozenset({ArtifactKind.EPISODE_STORYBOARD, ArtifactKind.EPISODE_GRID})
-#: 冻结依据可能记着资产名的版本记录桶。
 _NAME_FREE_VERSION_BUCKETS = ("storyboards", "grids")
 
 
@@ -115,7 +114,7 @@ def without_asset_names_in_versions(versions: dict[str, Any]) -> bool:
 
 def _plan(project_dir: Path, project: Mapping[str, Any]) -> ArtifactTargetStatePlan:
     project_bytes = json.dumps(project, ensure_ascii=False).encode("utf-8")
-    return TargetStatePlanner(project_dir, project_bytes=project_bytes).plan()
+    return TargetStatePlanner(project_dir, audio_rules=V1_AUDIO_RULES, project_bytes=project_bytes).plan()
 
 
 def _rebase_entries(
@@ -198,7 +197,6 @@ def _rebase_name_free_bases(
     except BaseException as original_error:
         restored = adapter.replace_entries_if_matches_atomically(expected=rebased, replacements=expected)
         if not restored and any(adapter.get_entry(key) != entry for key, entry in expected.items()):
-            # 清单回滚不完整时版本记录保持已改写：两者一起停在新口径，重跑时不会分裂。
             raise RuntimeError("artifact manifest dependency drifted and rollback was incomplete") from original_error
         restore_versions()
         raise

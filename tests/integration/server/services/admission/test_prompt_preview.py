@@ -4,10 +4,16 @@ from pathlib import Path
 
 import pytest
 
+from lib.backends.image_errors import ImageCapabilityError
 from lib.infra.api_errors import BadRequestError
 from server.services.admission import prompt_preview
 from server.services.tasks import generation_tasks
-from tests.fakes import use_generation_context, use_project_manager, use_video_thumbnail_extractor
+from tests.fakes import (
+    use_generation_context,
+    use_image_admission_context,
+    use_project_manager,
+    use_video_thumbnail_extractor,
+)
 from tests.integration.server.services.tasks.generation_tasks_support import (
     FakeGenerator,
     _FakePM,
@@ -20,6 +26,8 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     seed_current_storyboard,
     skip_artifact_registration,
 )
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 ITEM_ID = "E1S02"
 
@@ -191,6 +199,8 @@ class TestPreviewMatchesExecution:
             "demo", ITEM_ID, {"script_file": "episode_1.json", "prompt": _item_of(pm)["image_prompt"]}
         )
 
+        assert preview.storyboard_image.previous_storyboard == "E1S01"
+        assert preview.storyboard_image.reference_count == 4
         text = preview.storyboard_image.text
         assert text is not None
         assert (
@@ -253,40 +263,34 @@ class TestPreviewMatchesExecution:
         assert as_text.video.text == seed
 
 
-class TestPreviewMatchesClampedExecution:
-    """参考图超过图像后端上限时，预览与执行按同一裁剪编号。"""
+class TestPreviewMatchesReferenceLimit:
+    """预览与执行按同一上限准入。"""
 
-    async def test_preview_text_is_verbatim_under_clamping(self, tmp_path, monkeypatch):
+    async def test_preview_and_worker_report_the_same_over_limit_problem(self, tmp_path, monkeypatch):
         project_path = prepare_files(tmp_path)
         pm = pm_with_eight_references(project_path)
         generator = FakeGenerator(project_path)
         _patch_execution(monkeypatch, pm, generator, register_artifacts=True)
-        clamped_lane = fake_resolve_ctx(generator, image_max_reference_images=7)
-        use_generation_context(monkeypatch, clamped_lane)
-        monkeypatch.setattr(prompt_preview, "resolve_generation_context", clamped_lane)
+        limited_lane = fake_resolve_ctx(generator, image_max_reference_images=7)
+        use_generation_context(monkeypatch, limited_lane)
+        use_image_admission_context(monkeypatch, limited_lane)
 
         preview = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
-        result = await generation_tasks.execute_storyboard_task(
-            "demo", ITEM_ID, {"script_file": "episode_1.json", "prompt": "queued prompt"}
-        )
-
-        assert len(generator.image_calls[0]["reference_images"]) == 7
-        assert preview.storyboard_image.text == generator.image_calls[0]["prompt"]
-        # 预览在生成前就给出与执行期任务结果同一条裁剪 warning；视频侧不裁剪参考图，不带
-        assert list(preview.storyboard_image.warnings) == result["warnings"]
-        assert preview.storyboard_image.warnings == (
-            {"key": "ref_too_many_images", "params": {"count": 8, "model": "gpt-image-2", "max_count": 7}},
-        )
-        assert preview.video.warnings == ()
+        with pytest.raises(ImageCapabilityError) as exc:
+            await generation_tasks.execute_storyboard_task(
+                "demo", ITEM_ID, {"script_file": "episode_1.json", "prompt": "queued prompt"}
+            )
+        assert preview.storyboard_image.unavailable == exc.value.code
+        assert preview.storyboard_image.unavailable_params == exc.value.params
+        assert preview.storyboard_image.reference_count == 8
+        assert not generator.image_calls
 
     async def test_preview_within_the_limit_carries_no_warning(self, tmp_path, monkeypatch):
         project_path = prepare_files(tmp_path)
         pm = pm_with_eight_references(project_path)
         generator = FakeGenerator(project_path)
         _patch_execution(monkeypatch, pm, generator, register_artifacts=True)
-        monkeypatch.setattr(
-            prompt_preview, "resolve_generation_context", fake_resolve_ctx(generator, image_max_reference_images=8)
-        )
+        use_image_admission_context(monkeypatch, fake_resolve_ctx(generator, image_max_reference_images=8))
 
         preview = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
 
@@ -294,7 +298,7 @@ class TestPreviewMatchesClampedExecution:
         assert "图8为道具参考图。" in preview.storyboard_image.text
         assert preview.storyboard_image.warnings == ()
 
-    async def test_preview_falls_back_to_no_clamping_when_the_lane_cannot_resolve(self, tmp_path, monkeypatch):
+    async def test_preview_without_a_resolvable_lane(self, tmp_path, monkeypatch):
         """凭证缺失等解析失败只让预览退回不裁剪，仍渲染出提示词。"""
         project_path = prepare_files(tmp_path)
         pm = pm_with_eight_references(project_path)
@@ -303,7 +307,7 @@ class TestPreviewMatchesClampedExecution:
         async def _unresolvable(*_args, **_kwargs):
             raise RuntimeError("no image provider configured")
 
-        monkeypatch.setattr(prompt_preview, "resolve_generation_context", _unresolvable)
+        use_image_admission_context(monkeypatch, _unresolvable)
 
         preview = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
 
@@ -440,7 +444,11 @@ class TestPromptPreviewTool:
     async def _call(self, pm: _FakePM, project_path: Path, **kwargs):
         from server.tool_runtime import CallerContext, PromptPreviewRequest, ToolRequest, get_prompt_preview
 
-        request = PromptPreviewRequest(**{"script": "episode_1.json", "item_id": ITEM_ID, **kwargs})
+        if "item_id" in kwargs:
+            kwargs["target_id"] = kwargs.pop("item_id")
+        request = PromptPreviewRequest(
+            **{"target_type": "script_item", "script": "episode_1.json", "target_id": ITEM_ID, **kwargs}
+        )
         return await get_prompt_preview(
             ToolRequest(request),
             self._scope(project_path),
@@ -456,7 +464,34 @@ class TestPromptPreviewTool:
         outcome = await self._call(pm, project_path)
 
         assert outcome.problem is None
-        assert outcome.value == await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
+        expected = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
+        assert outcome.value is not None
+        assert outcome.value.target_type == "script_item"
+        assert outcome.value.target_id == expected.item_id
+        assert outcome.value.content_mode == expected.content_mode
+        assert outcome.value.prompts["storyboard_image"] == expected.storyboard_image
+        assert outcome.value.prompts["video"] == expected.video
+
+    async def test_agent_preview_reports_the_same_over_limit_reference_as_the_worker(self, tmp_path, monkeypatch):
+        project_path = prepare_files(tmp_path)
+        pm = pm_with_eight_references(project_path)
+        generator = FakeGenerator(project_path)
+        _patch_execution(monkeypatch, pm, generator, register_artifacts=True)
+        lane = fake_resolve_ctx(generator, image_max_reference_images=7)
+        use_generation_context(monkeypatch, lane)
+        use_image_admission_context(monkeypatch, lane)
+
+        preview = await self._call(pm, project_path)
+        with pytest.raises(ImageCapabilityError) as failure:
+            await generation_tasks.execute_storyboard_task(
+                "demo", ITEM_ID, {"script_file": "episode_1.json", "prompt": "queued prompt"}
+            )
+
+        assert preview.value is not None
+        sb_prompt = preview.value.prompts["storyboard_image"]
+        assert sb_prompt.unavailable == failure.value.code == "image_reference_images_exceeded"
+        assert sb_prompt.unavailable_params == failure.value.params
+        assert not generator.image_calls
 
     async def test_unknown_item_is_a_typed_problem(self, tmp_path, monkeypatch):
         project_path = prepare_files(tmp_path)
@@ -470,14 +505,14 @@ class TestPromptPreviewTool:
         assert outcome.problem.code == "item_not_found"
 
     async def test_script_must_be_a_bare_filename(self, tmp_path, monkeypatch):
+        from pydantic import ValidationError
+
         project_path = prepare_files(tmp_path)
         pm = _pm_for("narration", project_path)
         _patch_execution(monkeypatch, pm, FakeGenerator())
 
-        outcome = await self._call(pm, project_path, script="../other/episode_1.json")
-
-        assert outcome.problem is not None
-        assert outcome.problem.code == "invalid_request"
+        with pytest.raises(ValidationError, match="纯文件名"):
+            await self._call(pm, project_path, script="../other/episode_1.json")
 
     def test_registered_in_the_tool_catalogue(self):
         """内嵌 host 的工具目录；远程 host 的等价由 test_remote_mcp 的工具集相等断言兜住。"""
@@ -514,9 +549,9 @@ class TestPromptPreviewTool:
             translate=lambda key, **params: key,
             names=make_display_names(),
         )
-        assert outcome.value.video.text == shared["text"]
-        assert "A tree sways in the breeze." in outcome.value.video.text
-        assert outcome.value.storyboard_image.unavailable == "storyboard_script_required"
+        assert outcome.value.prompts["video"].text == shared["text"]
+        assert "A tree sways in the breeze." in (outcome.value.prompts["video"].text or "")
+        assert outcome.value.prompts["storyboard_image"].unavailable == "storyboard_script_required"
 
     async def test_reference_project_reads_units_despite_residual_storyboard_items(
         self, tmp_path, monkeypatch, set_video_request_facts
@@ -536,7 +571,7 @@ class TestPromptPreviewTool:
 
         assert outcome.problem is None
         assert outcome.value is not None
-        assert "A tree sways in the breeze." in outcome.value.video.text
+        assert "A tree sways in the breeze." in (outcome.value.prompts["video"].text or "")
 
     async def test_stray_unit_in_storyboard_project_stays_not_found(self, tmp_path, monkeypatch):
         """分镜图生视频项目不会按 video_units 生成，失配剧本的单元不能预览出一份不会发出的文本。"""

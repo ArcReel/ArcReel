@@ -20,9 +20,11 @@ from typing import Any
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
 from lib.artifacts.artifact_registration import register_artifact_entries_atomically
 from lib.artifacts.formal_write import formal_write_transaction
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_trash import require_live_episode
 from lib.infra.api_errors import ConflictError
+from lib.material.project_media import get_unversioned_media_locator
 from lib.project import project_trash
 from lib.project.asset_types import resolve_asset_key
 from lib.project.project_change_hints import emit_project_change_hint
@@ -52,9 +54,6 @@ REFERENCE_AUDIO_KIND = "reference_audio"
 _GRID_TYPE = "grids"
 
 
-# ---------------------------------------------------------------- 删除
-
-
 def trash_grid(project_dir: Path, grid_id: str, episode: int | None) -> project_trash.TrashRecord:
     """把一条宫格记录连同联合图与版本历史移进项目回收站；调用方持项目锁与该宫格的记录锁。
 
@@ -68,9 +67,12 @@ def trash_grid(project_dir: Path, grid_id: str, episode: int | None) -> project_
         *versions.snapshot_files(versions.resource_records(resource)),
     ]
     files = [rel for rel in dict.fromkeys(candidates) if _is_plain_file(project_dir / rel)]
-    # 快照先拍：版本历史与清单登记留在快照里，恢复时从迁移后的临时项目取出。
     record = project_trash.record_deletion(
-        project_dir, {"kind": GRID_KIND, "id": grid_id, "episode": episode}, files, snapshot=True
+        project_dir,
+        {"kind": GRID_KIND, "id": grid_id, "episode": episode},
+        files,
+        snapshot=True,
+        histories=versions.resource_records(resource),
     )
     try:
         with formal_write_transaction(versions.versions_file):
@@ -103,16 +105,29 @@ def trash_end_frame(
         "episode": episode,
         **position_snapshot(script, shot_id),
     }
-    return project_trash.record_deletion(project_dir, obj, [rel], snapshot=True)
+    locator = get_unversioned_media_locator(project_dir, rel)
+    local_files = [rel] if _is_plain_file(project_dir / rel) else []
+    locators = [locator] if locator is not None else []
+    record = project_trash.record_deletion(
+        project_dir,
+        obj,
+        local_files,
+        snapshot=True,
+        media_locators=locators,
+    )
+    if locator is not None:
+        try:
+            SQLiteHistory(project_dir).delete_media_locator(rel)
+        except BaseException:
+            project_trash.withdraw(project_dir, record.id, moved_files=local_files)
+            raise
+    return record
 
 
 def trash_reference_audio(project_dir: Path, character: str, rel: str) -> project_trash.TrashRecord:
     """把角色不再引用的参考音频移进项目回收站；调用方持项目锁，字段已在同一临界区里改掉。"""
     obj = {"kind": REFERENCE_AUDIO_KIND, "character": character, "path": rel}
     return project_trash.record_deletion(project_dir, obj, [rel], snapshot=True)
-
-
-# ---------------------------------------------------------------- 恢复
 
 
 def take_grid(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restoration:
@@ -147,7 +162,6 @@ def take_grid(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restor
         if any(not _free(project_dir, rel) for rel in rels) or versions.resource_records(resource):
             raise _failed(grid_id)
 
-    # 此处按取不出对象降级（集已彻底删除、位置被占）或拒绝（集在回收站里）；落地时在锁内再核对一次。
     require_free()
 
     def land(landing: Landing) -> None:
@@ -157,7 +171,6 @@ def take_grid(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restor
         with formal_write_transaction(versions.versions_file):
             versions.attach_resources(history)
             if claim is not None:
-                # 补录：登记取自删除前（迁移后）的清单，依据摘要不变，输入此后变过的照常读为过期。
                 register_artifact_entries_atomically(
                     project_dir, {key: ArtifactManifestEntry(claim.artifact_path, claim.basis_digest)}
                 )
@@ -168,7 +181,9 @@ def take_grid(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restor
 def take_end_frame(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restoration:
     """取出分镜的尾帧快照：原位置空闲则回原位并让分镜重新指向它，被占用则换新名、不改分镜。"""
     rel, script_file, shot_id = str(obj.get("path")), str(obj.get("script_file")), str(obj.get("shot_id"))
-    if not _is_plain_file(staged / rel):
+    staged_file = staged / rel if _is_plain_file(staged / rel) else None
+    staged_locator = get_unversioned_media_locator(staged, rel)
+    if staged_file is None and (staged_locator is None or staged_locator.stored is None):
         raise _failed(rel)
     projects = ProjectManager.for_project_dir(project_dir)
 
@@ -176,7 +191,6 @@ def take_end_frame(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> R
         items, id_field, *_ = get_storyboard_items(script)
         matched = find_storyboard_item(items, id_field, shot_id)
         if matched is None:
-            # 分镜或所属的剧本已删除：加回的尾帧没有归属。
             raise _failed(rel)
         return matched[0]
 
@@ -194,7 +208,7 @@ def take_end_frame(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> R
                 shot["end_frame_image"] = rel
 
         with formal_write_transaction(project_dir / "scripts" / script_file, project_dir / ProjectManager.PROJECT_FILE):
-            landing.place(staged / rel, landed, original=rel)
+            landing.place_media(staged_file, landed, original=rel, locator=staged_locator)
             projects.update_script_locked(project_dir.name, script_file, relink)
         return {**obj, "path": landed}
 
@@ -218,7 +232,6 @@ def take_reference_audio(project_dir: Path, staged: Path, obj: Mapping[str, Any]
         characters = projects.load_project(project_dir.name).get("characters")
         key = resolve_asset_key(characters, character)
         if key is None or not isinstance(characters, dict):
-            # 角色已删除：加回的参考音频没有归属。
             raise _failed(rel)
         current = characters[key].get("reference_audio")
         return not (isinstance(current, str) and current and _is_plain_file(project_dir / current))
@@ -236,7 +249,6 @@ def take_reference_audio(project_dir: Path, staged: Path, obj: Mapping[str, Any]
 
         with formal_write_transaction(project_dir / ProjectManager.PROJECT_FILE):
             landing.place(staged / rel, target, original=rel)
-            # 换名后的文件不在角色自己名下，不能重新关联为参考音频。
             if link and target == rel:
                 projects.update_project_locked(project_dir.name, relink)
         return {**obj, "path": target}
@@ -245,9 +257,6 @@ def take_reference_audio(project_dir: Path, staged: Path, obj: Mapping[str, Any]
         land=land,
         after=lambda: emit_project_change_hint(project_dir.name, changed_paths=[ProjectManager.PROJECT_FILE]),
     )
-
-
-# ---------------------------------------------------------------- 内部
 
 
 def _failed(identity: str) -> ConflictError:

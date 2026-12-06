@@ -26,8 +26,6 @@ from lib.agent.profile_manifest import (
 )
 from lib.project import project_trash
 
-# ---------- enumerate ----------
-
 
 def test_enumerate_profile_files_includes_top_md_and_claude_tree(
     tmp_path: Path,
@@ -65,7 +63,7 @@ def test_enumerate_profile_files_ignores_unrelated_top_files(tmp_path: Path) -> 
     (profile / "CLAUDE.md").write_text("top")
     (profile / "README.md").write_text("noise")
     (profile / "CHANGELOG.md").write_text("noise")
-    (profile / "foo.narration.md").write_text("noise variant")  # 非 CLAUDE 家族变体
+    (profile / "foo.narration.md").write_text("noise variant")
 
     files = enumerate_profile_files(profile)
     assert files == {"CLAUDE.md"}
@@ -93,12 +91,8 @@ def test_enumerate_files_uses_posix_separator(tmp_path: Path) -> None:
 
     files = enumerate_profile_files(profile)
     assert ".claude/skills/a/b/c.md" in files
-    # 所有 key 都不能含反斜杠（即便 Windows 上 Path 用 \）
     for rel in files:
         assert "\\" not in rel
-
-
-# ---------- Manifest dataclass ----------
 
 
 def test_manifest_normalized_bytes_deterministic_sort_keys(tmp_path: Path) -> None:
@@ -112,7 +106,6 @@ def test_manifest_normalized_bytes_deterministic_sort_keys(tmp_path: Path) -> No
     m2.entries["b.md"] = {"sha256": "bb", "size": 2, "source": "profile"}
 
     assert m1.normalized_bytes() == m2.normalized_bytes()
-    # entry 顺序也应在序列化时按 key 字典序
     text = m1.normalized_bytes().decode("utf-8")
     assert text.index('"a.md"') < text.index('"b.md"')
 
@@ -136,9 +129,6 @@ def test_manifest_profile_id_present(tmp_path: Path) -> None:
     m = Manifest.empty()
     data = json.loads(m.normalized_bytes())
     assert data["profile_id"] == EXPECTED_PROFILE_ID
-
-
-# ---------- load / save ----------
 
 
 def test_load_manifest_missing_returns_none(tmp_path: Path) -> None:
@@ -201,7 +191,6 @@ def test_save_manifest_atomic_via_tmp_then_rename(tmp_path: Path) -> None:
     m = Manifest.empty()
     save_manifest(project, m)
     assert (project / MANIFEST_FILENAME).exists()
-    # 不应留下 .tmp
     assert not (project / (MANIFEST_FILENAME + ".tmp")).exists()
 
 
@@ -213,7 +202,6 @@ def test_save_manifest_skips_write_when_unchanged(tmp_path: Path) -> None:
     save_manifest(project, m)
     raw = (project / MANIFEST_FILENAME).read_bytes()
 
-    # 用 original_bytes 调，传入相同 manifest → 应返回 False
     wrote = save_manifest(project, m, original_bytes=raw)
     assert wrote is False
 
@@ -240,9 +228,6 @@ def test_save_manifest_first_write_no_original_bytes(tmp_path: Path) -> None:
     wrote = save_manifest(project, m, original_bytes=None)
     assert wrote is True
     assert (project / MANIFEST_FILENAME).exists()
-
-
-# ---------- schema validation ----------
 
 
 def test_load_manifest_entries_not_dict_returns_none(tmp_path: Path) -> None:
@@ -337,9 +322,6 @@ def test_load_manifest_permission_error_propagates(tmp_path: Path, monkeypatch: 
         load_manifest(project)
 
 
-# ---------- _normalize_profile_rel_path ----------
-
-
 @pytest.mark.parametrize(
     "evil",
     [
@@ -368,9 +350,7 @@ def test_normalize_rel_path_rejects_non_string(bad) -> None:
     ("raw", "expected"),
     [
         (".claude/skills/demo/SKILL.md", ".claude/skills/demo/SKILL.md"),
-        # 连续斜杠：PurePosixPath 会折叠，规范化输出无双斜杠且 path 合法
         ("a//b", "a/b"),
-        # `.` 段：PurePosixPath 会剥掉，结果与无 `.` 等价
         ("a/./b", "a/b"),
     ],
 )
@@ -382,9 +362,6 @@ def test_normalize_rel_path_accepts_and_canonicalizes(raw: str, expected: str) -
     该路径被视为合法 → 这一行为证明早前的 ``part == ""`` 检查是 unreachable。
     """
     assert _normalize_profile_rel_path(raw) == expected
-
-
-# ---------- ProfileMisconfiguredError ----------
 
 
 def test_profile_misconfigured_error_is_runtime_error() -> None:
@@ -400,21 +377,15 @@ def test_valid_content_modes_constant() -> None:
     assert frozenset({"narration", "drama", "ad"}) == VALID_CONTENT_MODES
 
 
-# ---------- resolve_profile_files_for_mode ----------
-
-
 def _make_profile(tmp_path: Path) -> Path:
     """构造典型 profile：通用文件 + narration/drama/ad 变体配对。"""
     profile = tmp_path / "profile"
     (profile / ".claude" / "skills" / "video-workflow").mkdir(parents=True)
     (profile / ".claude" / "agents").mkdir(parents=True)
-    # 通用文件
-    (profile / ".claude" / "agents" / "generate-assets.md").write_text("common")
-    # CLAUDE.md 变体配对
+    (profile / ".claude" / "agents" / "review-images.md").write_text("common")
     (profile / "CLAUDE.narration.md").write_text("narration top")
     (profile / "CLAUDE.drama.md").write_text("drama top")
     (profile / "CLAUDE.ad.md").write_text("ad top")
-    # SKILL.md 变体配对
     (profile / ".claude" / "skills" / "video-workflow" / "SKILL.narration.md").write_text("nar skill")
     (profile / ".claude" / "skills" / "video-workflow" / "SKILL.drama.md").write_text("dra skill")
     (profile / ".claude" / "skills" / "video-workflow" / "SKILL.ad.md").write_text("ad skill")
@@ -429,7 +400,7 @@ def test_resolve_for_narration_picks_narration_variants(tmp_path: Path) -> None:
 
     assert mapping == {
         "CLAUDE.md": "CLAUDE.narration.md",
-        ".claude/agents/generate-assets.md": ".claude/agents/generate-assets.md",
+        ".claude/agents/review-images.md": ".claude/agents/review-images.md",
         ".claude/skills/video-workflow/SKILL.md": ".claude/skills/video-workflow/SKILL.narration.md",
     }
 
@@ -462,7 +433,7 @@ def test_repo_profile_resolves_for_every_content_mode() -> None:
     for mode in sorted(VALID_CONTENT_MODES):
         mapping = resolve_profile_files_for_mode(repo_profile, mode)
         assert mapping["CLAUDE.md"] == f"CLAUDE.{mode}.md"
-        assert mapping[".claude/skills/video-workflow/SKILL.md"] == f".claude/skills/video-workflow/SKILL.{mode}.md"
+        assert mapping[".claude/skills/video-workflow/SKILL.md"] == ".claude/skills/video-workflow/SKILL.md"
 
 
 def test_sync_ad_project_writes_ad_variant(tmp_path: Path) -> None:
@@ -523,9 +494,6 @@ def test_resolve_double_dot_filename_not_treated_as_variant(tmp_path: Path) -> N
 
     mapping = resolve_profile_files_for_mode(profile, "narration")
     assert mapping == {".claude/weird.narration.bar.md": ".claude/weird.narration.bar.md"}
-
-
-# ---------- Manifest.content_mode 字段 ----------
 
 
 def test_manifest_empty_has_none_content_mode() -> None:
@@ -591,9 +559,6 @@ def test_load_manifest_invalid_content_mode_returns_none(tmp_path: Path) -> None
     assert load_manifest(tmp_path) is None
 
 
-# ---------- sync_profile_to_project 端到端 ----------
-
-
 def _fresh_project(tmp_path: Path, name: str = "proj") -> Path:
     d = tmp_path / name
     d.mkdir(parents=True)
@@ -655,18 +620,14 @@ def test_sync_legacy_manifest_migrates_without_reset(tmp_path: Path) -> None:
 
     profile = _make_profile(tmp_path)
     project = _fresh_project(tmp_path / "proj_root")
-    # 1) 先按 narration 物化一份（生成 manifest）
     sync_profile_to_project(profile, project, content_mode="narration")
-    # 2) 手工把 manifest 改成"老 manifest"形态（删 content_mode 字段）
     manifest_path = project / MANIFEST_FILENAME
     data = json.loads(manifest_path.read_text())
     data.pop("content_mode", None)
     manifest_path.write_text(json.dumps(data, indent=2, sort_keys=True))
-    # 3) 再次 sync，应当被认作 needs_migration，正常走 #3 unchanged，写回 mode
     sync_profile_to_project(profile, project, content_mode="narration")
     after = json.loads(manifest_path.read_text())
     assert after["content_mode"] == "narration"
-    # 内容不变
     assert (project / "CLAUDE.md").read_text() == "narration top"
 
 
@@ -679,9 +640,6 @@ def test_sync_invalid_mode_raises(tmp_path: Path) -> None:
         sync_profile_to_project(profile, project, content_mode="reference_video")
 
 
-# ---------- force_resync_profile ----------
-
-
 def test_force_resync_picks_correct_variant(tmp_path: Path) -> None:
     """传逻辑路径 'CLAUDE.md'，按 mode 选对应变体源文件。"""
     from lib.agent.profile_manifest import force_resync_profile, sync_profile_to_project
@@ -690,10 +648,8 @@ def test_force_resync_picks_correct_variant(tmp_path: Path) -> None:
     project = _fresh_project(tmp_path / "proj_root")
     sync_profile_to_project(profile, project, content_mode="narration")
 
-    # 用户手动改 CLAUDE.md
     (project / "CLAUDE.md").write_text("user-edited")
 
-    # force_resync 应当用 narration 变体覆盖
     force_resync_profile(profile, project, content_mode="narration", paths=["CLAUDE.md"])
     assert (project / "CLAUDE.md").read_text() == "narration top"
 
@@ -715,7 +671,7 @@ def test_variants_to_common_upgrade_preserves_modified_legacy_files_and_reports_
     profile = _make_profile(tmp_path)
     project = _fresh_project(tmp_path / "proj_root")
     sync_profile_to_project(profile, project, content_mode=mode)
-    old_agent = project / ".claude" / "agents" / "generate-assets.md"
+    old_agent = project / ".claude" / "agents" / "review-images.md"
     old_agent.write_text("user customized legacy agent", encoding="utf-8")
 
     for path in profile.glob("CLAUDE.*.md"):
@@ -725,7 +681,7 @@ def test_variants_to_common_upgrade_preserves_modified_legacy_files_and_reports_
         path.unlink()
     (profile / "CLAUDE.md").write_text("common top", encoding="utf-8")
     (workflow / "SKILL.md").write_text("common skill", encoding="utf-8")
-    (profile / ".claude" / "agents" / "generate-assets.md").unlink()
+    (profile / ".claude" / "agents" / "review-images.md").unlink()
     references = profile / ".claude" / "references"
     references.mkdir()
     for variant in ("narration", "drama", "ad"):
@@ -741,7 +697,7 @@ def test_variants_to_common_upgrade_preserves_modified_legacy_files_and_reports_
     assert old_agent.read_text(encoding="utf-8") == "user customized legacy agent"
     assert get_profile_status(profile, project, content_mode=mode) == {
         "customized": True,
-        "customized_files": [".claude/agents/generate-assets.md"],
+        "customized_files": [".claude/agents/review-images.md"],
     }
 
 
@@ -768,7 +724,6 @@ def test_full_force_reset_discards_all_customized_files_and_restores_builtin(tmp
         "customized": False,
         "customized_files": [],
     }
-    # 丢弃的定制与项目独有文件成为一条删除记录；与内置一致的文件不进回收站
     [record] = project_trash.list_records(project)
     assert record.files == (".claude/skills/private/SKILL.md", "CLAUDE.md")
     project_trash.restore(project, record.id)
@@ -834,7 +789,7 @@ def test_profile_status_reports_missing_builtins_without_trusted_manifest(
     assert get_profile_status(profile, project, content_mode="narration") == {
         "customized": True,
         "customized_files": [
-            ".claude/agents/generate-assets.md",
+            ".claude/agents/review-images.md",
             ".claude/skills/video-workflow/SKILL.md",
             "CLAUDE.md",
         ],
@@ -881,9 +836,6 @@ def test_force_resync_invalid_mode_raises(tmp_path: Path) -> None:
         force_resync_profile(profile, project, content_mode="bad")
 
 
-# ---------- ProjectManager 集成 ----------
-
-
 def _setup_pm_with_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple:
     """构造 ProjectManager + 指向 _make_profile 生成的 profile 目录。"""
     from lib.project import project_manager as pm_module
@@ -915,10 +867,8 @@ def test_sync_agent_profile_reads_content_mode_from_project_json(
 ) -> None:
     pm, _ = _setup_pm_with_profile(tmp_path, monkeypatch)
     project_dir = pm.create_project("demo", content_mode="narration")
-    # 改 project.json 模拟"老项目缺 mode 字段"
     pj_path = project_dir / "project.json"
     pj_path.write_text(json.dumps({"title": "demo", "content_mode": "drama"}))
-    # 再次 sync，应当读 project.json 拿到 drama，触发 mode mismatch reset
     pm.sync_agent_profile(project_dir)
     assert (project_dir / "CLAUDE.md").read_text() == "drama top"
 
@@ -928,11 +878,9 @@ def test_sync_agent_profile_missing_mode_fallback_narration(
 ) -> None:
     pm, _ = _setup_pm_with_profile(tmp_path, monkeypatch)
     project_dir = pm.create_project("demo", content_mode="narration")
-    # 模拟老项目：project.json 没有 content_mode 字段
     pj_path = project_dir / "project.json"
     pj_path.write_text(json.dumps({"title": "demo"}))
     pm.sync_agent_profile(project_dir)
-    # 回退 narration，内容不变
     assert (project_dir / "CLAUDE.md").read_text() == "narration top"
 
 
@@ -967,7 +915,6 @@ def test_sync_all_agent_profiles_isolates_corrupt_project(tmp_path: Path, monkey
     assert stats.get("aborted") is not True
     assert stats["failed_projects"] == 1
     assert (pm.projects_dir / "good" / "CLAUDE.md").read_text() == "narration top"
-    # 损坏项目的 CLAUDE.md 保持上次 sync 的 drama 内容，未被错切回 narration
     assert (bad_dir / "CLAUDE.md").read_text() == "drama top"
 
 
@@ -975,7 +922,6 @@ def test_sync_all_agent_profiles_per_project_mode(tmp_path: Path, monkeypatch: p
     pm, _ = _setup_pm_with_profile(tmp_path, monkeypatch)
     pm.create_project("a", content_mode="narration")
     pm.create_project("b", content_mode="drama")
-    # 改两个项目的内容（模拟 server 启动前 profile 已升级）
     stats = pm.sync_all_agent_profiles()
     assert stats.get("aborted") is not True
     assert (pm.projects_dir / "a" / "CLAUDE.md").read_text() == "narration top"

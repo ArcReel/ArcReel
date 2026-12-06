@@ -1,4 +1,4 @@
-"""供应商 HTTP 失败的共享异常：脱敏后的状态错误、产物取件失败与提交歧义态。
+"""供应商 HTTP 失败的共享异常：脱敏后的状态错误与产物取件失败。
 
 独立于 backend 层：``lib.backends.vidu_shared`` 等 backend 之下的共享模块也要抛脱敏后的状态错误，
 放在某个通道包里会把它们拖成 backend 层的下游；``lib.billing.call_failure``
@@ -8,6 +8,16 @@
 from __future__ import annotations
 
 import httpx
+
+from lib.infra.retry import NonRetryableError
+
+
+class TextWaitTimeout(NonRetryableError):
+    code = "text_wait_timeout"
+
+    def __init__(self):
+        self.params: dict[str, str] = {}
+        super().__init__("本地已停止等待，但供应商仍可能继续完成请求并计费。确认结果后再重试")
 
 
 class ProviderRejectedError(httpx.HTTPStatusError):
@@ -43,26 +53,6 @@ class ArtifactDownloadError(RuntimeError):
         super().__init__(detail)
 
 
-class AmbiguousSubmitError(RuntimeError):
-    """create/submit（非幂等的「创建 + 计费」）阶段的歧义态失败。
-
-    请求可能已抵达服务端并已落库 + 已计费，但响应在途丢失（ReadTimeout、写超时、
-    连接中途断开、RemoteProtocolError 等）。此时自动重试会重复建任务 + 重复计费，故
-    不重试、直接终态失败；error_message 带 ``[create_ambiguous]`` 前缀提示运维到供应商侧
-    确认任务状态后再手动重试（与 ``[restart_lost]`` / ``[resume_unsupported]``
-    「宁可手动重试、不可重复计费」先例一致，agent-facing 豁免 i18n）。
-    """
-
-    def __init__(self, *, provider: str, message: str = "") -> None:
-        self.provider = provider
-        super().__init__(
-            message
-            or f"[create_ambiguous] {provider} 创建请求可能已送达服务端但响应在途丢失"
-            "（读超时/连接中途断开），为避免重复建任务与重复计费不自动重试；"
-            "请到供应商侧确认任务状态后再手动重试"
-        )
-
-
 def redacted_status_error(exc: httpx.HTTPStatusError, *, provider_reason: str | None = None) -> httpx.HTTPStatusError:
     """同一个响应，换一条不含查询串与 userinfo 的消息。
 
@@ -91,8 +81,6 @@ def provider_rejected_error(exc: httpx.HTTPStatusError, *, provider_reason: str 
 
 
 def _redacted_message(exc: httpx.HTTPStatusError) -> str:
-    # userinfo 与查询串一并剥掉：base_url 允许用户自填，写成 https://user:pw@host 时口令就在
-    # 权限段里，httpx 原样保留它，这条消息又会落进 task.error_message 并随任务列表回传。
     return f"{exc.response.status_code} response for {exc.request.url.copy_with(query=None, userinfo=b'')}"
 
 
@@ -102,3 +90,21 @@ def raise_for_status_redacted(response: httpx.Response) -> None:
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         raise redacted_status_error(exc) from None
+
+
+def provider_http_status_code(exc: BaseException) -> int | None:
+    """提取 HTTP / SDK 状态异常携带的 HTTP 状态码（100～599）；非状态异常返回 None。"""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code
+    response = getattr(exc, "response", None)
+    if response is not None:
+        inner = getattr(response, "_response", response)
+        for attr in ("status_code", "status"):
+            value = getattr(inner, attr, None)
+            if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+                return value
+    for attr in ("status_code", "code"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+            return value
+    return None

@@ -28,7 +28,7 @@ from server.services.project.workflow_planner import WorkflowPlanner
 from server.services.tasks import generation_tasks, reference_video_tasks
 from server.tool_runtime import CallerContext, ProjectScope, Services, ToolRequest
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import bind_session_factory, use_project_manager
+from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
 
 _STORYBOARD = "storyboards/scene_E1S01.png"
 _VIDEO = "videos/scene_E1S01.mp4"
@@ -70,7 +70,6 @@ def _write_thumbnail(thumbnail_path: Path, content: bytes) -> None:
 
 
 async def _fake_thumbnail(_video_path: Path, thumbnail_path: Path):
-    # 生产的抽帧由 ffmpeg 子进程落盘，不占事件循环；替身同样在工作线程里写。
     await asyncio.to_thread(_write_thumbnail, thumbnail_path, b"jpg")
     return thumbnail_path
 
@@ -162,6 +161,7 @@ def test_externally_replaced_uploaded_video_is_not_claimed_by_the_upload(tmp_pat
     assert _status(project_dir, _VIDEO_KEY, _VIDEO) is not ArtifactStatus.CURRENT
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 def test_storyboard_uploaded_without_prompt_keeps_its_entry(tmp_path, monkeypatch):
     client, pm, project_dir = _client(monkeypatch, tmp_path, image_prompt="")
     with client:
@@ -176,6 +176,7 @@ def test_storyboard_uploaded_without_prompt_keeps_its_entry(tmp_path, monkeypatc
     assert _status(project_dir, _STORYBOARD_KEY, _STORYBOARD) is ArtifactStatus.CURRENT
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 def test_storyboard_uploaded_while_a_referenced_asset_lacks_its_sheet_keeps_its_entry(tmp_path, monkeypatch):
     client, _pm, project_dir = _client(monkeypatch, tmp_path, characters=["Alice"])
     with client:
@@ -232,7 +233,7 @@ async def test_episode_asset_batch_keeps_uploaded_storyboard_while_generating_it
     queue = GenerationQueue(session_factory=session_factory, project_manager=pm)
     await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker-a", ttl_seconds=60)
     use_project_manager(monkeypatch, pm)
-    monkeypatch.setattr(asset_sheets, "get_generation_queue", lambda: queue)
+    use_generation_queue(monkeypatch, queue)
 
     response = await asset_sheets.submit_asset_sheet_batch_route(
         "demo",
@@ -250,6 +251,7 @@ async def test_episode_asset_batch_keeps_uploaded_storyboard_while_generating_it
     assert _status(project_dir, _STORYBOARD_KEY, _STORYBOARD) is ArtifactStatus.CURRENT
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 def test_externally_replaced_uploaded_storyboard_returns_to_its_generation_basis(tmp_path, monkeypatch):
     client, _pm, project_dir = _client(monkeypatch, tmp_path)
     with client:
@@ -260,6 +262,7 @@ def test_externally_replaced_uploaded_storyboard_returns_to_its_generation_basis
     assert _status(project_dir, _STORYBOARD_KEY, _STORYBOARD) is ArtifactStatus.STALE
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 def test_restoring_an_uploaded_storyboard_claims_it_by_the_upload_again(tmp_path, monkeypatch):
     client, pm, project_dir = _client(monkeypatch, tmp_path, image_prompt="")
     first = _png((200, 200, 10))

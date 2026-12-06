@@ -23,7 +23,7 @@ def test_model_alias_conflicting_between_two_entries_is_rejected():
     data = catalog()
     other = text_entry()
     other["name"] = "gemini-3.1-pro-exp"
-    other["aliases"] = ["Gemini-3.1-Pro-Latest"]  # 归一化后与第一个条目的模型别名相同
+    other["aliases"] = ["Gemini-3.1-Pro-Latest"]
     data["entries"].append(other)
 
     assert _codes(data) == [("entries[4].aliases[0]", "name_conflict")]
@@ -432,3 +432,53 @@ def test_end_frame_constraint_is_a_known_build_field():
     data = catalog()
     data["entries"][1]["facts"]["duration_constraints"]["with_end_frame"] = [5]
     assert check_catalog(data) == []
+
+
+def test_provider_model_resolutions_accepts_entry_subset():
+    data = catalog()
+    data["builtin_providers"]["kling"]["models"][0]["resolutions"] = ["720p"]
+    data["builtin_providers"]["kling"]["models"][1]["resolutions"] = ["1K"]
+
+    assert check_catalog(data) == []
+
+
+def test_provider_model_resolutions_rejects_unknown_empty_and_non_visual():
+    unknown = catalog()
+    unknown["builtin_providers"]["kling"]["models"][0]["resolutions"] = ["720p", "4k"]
+    assert ("builtin_providers.kling.models[0].resolutions[1]", "unknown_provider_resolution") in _codes(unknown)
+
+    empty = catalog()
+    empty["builtin_providers"]["kling"]["models"][0]["resolutions"] = []
+    assert ("builtin_providers.kling.models[0].resolutions", "empty_provider_resolutions") in _codes(empty)
+
+    text_model = catalog()
+    text_model["builtin_providers"]["gemini-aistudio"]["models"][0]["resolutions"] = ["720p"]
+    assert (
+        "builtin_providers.gemini-aistudio.models[0].resolutions",
+        "resolutions_not_applicable",
+    ) in _codes(text_model)
+
+
+@pytest.mark.parametrize(
+    "efforts",
+    [
+        pytest.param(None, id="未收录"),
+        pytest.param([], id="明确不支持"),
+        pytest.param(["off", "low", "medium", "high", "xhigh", "max"], id="全部已知档位"),
+    ],
+)
+def test_text_reasoning_efforts_accepts_three_states(efforts: list[str] | None):
+    data = catalog()
+    if efforts is not None:
+        data["entries"][0]["facts"]["reasoning_efforts"] = efforts
+    assert check_catalog(data) == []
+
+
+def test_text_reasoning_efforts_rejects_unknown_and_duplicate_values():
+    unknown = catalog()
+    unknown["entries"][0]["facts"]["reasoning_efforts"] = ["low", "minimal"]
+    assert ("entries[0].facts.reasoning_efforts[1]", "unknown_reasoning_effort") in _codes(unknown)
+
+    dup = catalog()
+    dup["entries"][0]["facts"]["reasoning_efforts"] = ["low", "low"]
+    assert ("entries[0].facts.reasoning_efforts[1]", "duplicate_value") in _codes(dup)

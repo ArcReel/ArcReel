@@ -51,6 +51,7 @@ class _FakeAdapter:
 
 class _FakeEntrySessionManager:
     def __init__(self, status="running", draft_state=None, pending=None):
+        self.streams_stopped = asyncio.Event()
         self.status_value = status
         self.queue: asyncio.Queue = asyncio.Queue()
         self.draft_state = draft_state or {"draft": None, "rev": 0}
@@ -58,6 +59,9 @@ class _FakeEntrySessionManager:
 
     async def get_status(self, session_id):
         return self.status_value
+
+    def config_revision(self, session_id):
+        return 0
 
     def get_draft_state(self, session_id):
         return dict(self.draft_state)
@@ -103,7 +107,6 @@ async def entry_service(db_factory, tmp_path):
     return service, store
 
 
-# CLI 报 idle 后会话层广播的终态（见 SessionManager._settle_cli_idle）
 _CLI_IDLE_COMPLETED = {"type": "runtime_status", "status": "completed", "reason": "cli idle", "subtype": "success"}
 
 
@@ -139,11 +142,20 @@ class TestStreamEntryEvents:
 
         events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID)]
 
-        assert [name for name, _, _ in events] == ["entry", "entry", "draft", "queue", "status"]
-        # SSE 事件 id 即 seq
+        assert [name for name, _, _ in events] == [
+            "entry",
+            "entry",
+            "draft",
+            "queue",
+            "status",
+            "session_config",
+            "context_usage",
+        ]
         assert [sse_id for _, _, sse_id in events[:2]] == ["0", "1"]
         assert events[3][1]["messages"] == []
         assert events[4][1]["status"] == "completed"
+        assert events[5][1]["session_id"] == SESSION_ID
+        assert events[6][1]["context_usage"] is None
 
     async def test_queue_upsert_on_a_terminal_stream_is_preceded_by_running(self, entry_service):
         """另一端发来的消息让会话重回 running：排队消息之前先推 running，不落在旧终态之下。"""
@@ -196,7 +208,19 @@ class TestStreamEntryEvents:
         events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID)]
 
         names = [name for name, _, _ in events]
-        assert names == ["entry", "draft", "queue", "status", "status", "status", "draft", "entry", "entry"]
+        assert names == [
+            "entry",
+            "draft",
+            "queue",
+            "status",
+            "session_config",
+            "context_usage",
+            "status",
+            "status",
+            "draft",
+            "entry",
+            "entry",
+        ]
         assert [e[1]["status"] for e in events if e[0] == "status"] == ["running", "completed", "running"]
         assert [e[2] for e in events if e[0] == "entry"] == ["0", "1", "2"]
 
@@ -240,8 +264,6 @@ class TestStreamEntryEvents:
         service.session_manager = manager
         await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}, {"type": "assistant", "uuid": "b"}])
 
-        # 直播队列：重复条目（seq 1，已在存量中）须被 seq 门槛跳过；
-        # 新条目 seq 2 放行；delta 透传；CLI 报 idle 后的 runtime_status 产出终态 status。
         manager.queue.put_nowait(
             {"type": "log_entry", "session_id": SESSION_ID, "entry": {"seq": 1, "type": "assistant", "uuid": "b"}}
         )
@@ -267,14 +289,22 @@ class TestStreamEntryEvents:
         events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID, after_seq=-1)]
 
         names = [name for name, _, _ in events]
-        assert names == ["entry", "entry", "draft", "queue", "status", "entry", "delta", "status"]
-        # 存量 entry：seq 0、1；直播放行的只有 seq 2（seq 1 重复被跳过）
+        assert names == [
+            "entry",
+            "entry",
+            "draft",
+            "queue",
+            "status",
+            "session_config",
+            "context_usage",
+            "entry",
+            "delta",
+            "status",
+        ]
         assert [e[2] for e in events if e[0] == "entry"] == ["0", "1", "2"]
-        # draft 首帧快照携带累积态与 rev 门槛
         draft_payload = events[2][1]
         assert draft_payload["draft"]["message_id"] == "msg_9"
         assert draft_payload["rev"] == 7
-        # delta 事件不带 SSE id（不推进 Last-Event-ID）
         delta_event = next(e for e in events if e[0] == "delta")
         assert delta_event[2] is None
         assert delta_event[1]["text"] == "内容"
@@ -305,7 +335,6 @@ class TestStreamEntryEvents:
         service.session_manager = manager
         await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}])
 
-        # actor 回调先广播原始 result，末条 assistant 的 log_entry 随后才到
         manager.queue.put_nowait({"type": "result", "subtype": "success", "is_error": False})
         manager.queue.put_nowait(
             {"type": "log_entry", "session_id": SESSION_ID, "entry": {"seq": 1, "type": "assistant", "uuid": "b"}}
@@ -337,6 +366,38 @@ class TestStreamEntryEvents:
         question_events = [e for e in events if e[0] == "question"]
         assert len(question_events) == 1
         assert question_events[0][1]["question_id"] == "aq-1"
+
+    async def test_reconnect_re_reads_fresh_config_and_clears_stale_context_usage(self, entry_service):
+        """重连时按订阅后最新元数据补发 session_config 与 context_usage=None，防止多标签页残留旧状态。"""
+        service, _store = entry_service
+        manager = _FakeEntrySessionManager(status="idle")
+        service.session_manager = manager
+        stale_meta = make_session_meta(
+            id=SESSION_ID,
+            status="idle",
+            credential_id=1,
+            model="old-model",
+            reasoning_effort="high",
+        )
+        fresh_meta = make_session_meta(
+            id=SESSION_ID,
+            status="idle",
+            credential_id=2,
+            model="new-model",
+            reasoning_effort=None,
+            context_usage=None,
+        )
+        service.meta_store = _FakeMetaStore(fresh_meta)
+        manager.end_stream()
+
+        events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID, meta=stale_meta)]
+
+        cfg_event = next(data for name, data, _ in events if name == "session_config")
+        assert cfg_event["credential_id"] == 2
+        assert cfg_event["model"] == "new-model"
+        assert cfg_event["reasoning_effort"] is None
+        usage_event = next(data for name, data, _ in events if name == "context_usage")
+        assert usage_event["context_usage"] is None
 
 
 class TestListSessionEntries:
@@ -437,3 +498,34 @@ class TestEntryStreamRouter:
         with _build_client(monkeypatch, fake) as client:
             resp = client.get(f"{PREFIX}/sessions/unknown/entries")
         assert resp.status_code == 404
+
+
+async def test_shutdown_ends_blocked_history_and_late_session_stream(entry_service, monkeypatch):
+    service, _ = entry_service
+    reading = asyncio.Event()
+
+    async def read_history(*args, **kwargs):
+        reading.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(service.event_log, "list_entries", read_history)
+    async with asyncio.timeout(3):
+        async with contextlib.aclosing(service.stream_entry_events(SESSION_ID)) as stream:
+            pending = asyncio.create_task(anext(stream, None))
+            try:
+                await reading.wait()
+                service.session_manager.stop_streams()
+                assert await pending is None
+            finally:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+        assert [event async for event in service.stream_entry_events(SESSION_ID)] == []
+
+
+async def test_shutdown_stops_session_replay_at_current_entry(entry_service):
+    service, store = entry_service
+    await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}, {"type": "assistant", "uuid": "b"}])
+    async with contextlib.aclosing(service.stream_entry_events(SESSION_ID)) as stream:
+        assert (await anext(stream)).event == "entry"
+        service.session_manager.stop_streams()
+        assert await anext(stream, None) is None

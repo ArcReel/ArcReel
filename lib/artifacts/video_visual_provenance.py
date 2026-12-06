@@ -32,14 +32,17 @@ def _build_video_visual_basis(
     kind: str,
     *,
     semantics: Mapping[str, object],
-    files: Sequence[tuple[str, Path]],
+    files: Sequence[tuple[str, Path, str | None]],
 ) -> ArtifactBasis:
     return ArtifactBasis.build(
         f"video-visual/{kind}",
         kind_version=1,
         inputs={
             "semantics": semantics,
-            "files": [{"role": role, "sha256": material_file_digest(path)} for role, path in files],
+            "files": [
+                {"role": role, "sha256": digest if digest is not None else material_file_digest(path)}
+                for role, path, digest in files
+            ],
         },
     )
 
@@ -59,19 +62,20 @@ def build_storyboard_video_visual_basis(
     utterances: object,
     has_utterances: bool,
     voice_characters: object,
+    storyboard_image_digest: str | None = None,
+    end_frame_image_digest: str | None = None,
 ) -> ArtifactBasis:
     """Describe the request facts that determine one storyboard video prompt and frames."""
 
-    # 与执行路径共用同一渲染出口：摘要收的就是实发文本本身，两者不各写一份。
     provider_prompt = render_storyboard_video_prompt(
         prompt,
         {"utterances": utterances} if has_utterances else None,
         content_mode=content_mode,
         voice_characters=voice_characters if isinstance(voice_characters, dict) else None,
     )
-    files = [("storyboard", storyboard_image)]
+    files: list[tuple[str, Path, str | None]] = [("storyboard", storyboard_image, storyboard_image_digest)]
     if end_frame_image is not None:
-        files.append(("end_frame", end_frame_image))
+        files.append(("end_frame", end_frame_image, end_frame_image_digest))
     return _build_video_visual_basis(
         "storyboard",
         semantics={
@@ -95,6 +99,7 @@ def build_reference_video_visual_basis(
     rendered_prompt: object,
     aspect_ratio: object,
     reference_images: Sequence[Path],
+    reference_image_digests: Sequence[str | None] | None = None,
     reference_descriptors: Sequence[Mapping[str, object]] = (),
     reference_audio_files: Sequence[Path] = (),
     reference_audio_speakers: Sequence[str] = (),
@@ -103,6 +108,9 @@ def build_reference_video_visual_basis(
 ) -> ArtifactBasis:
     """Describe the exact projected reference request and its prompt-affecting inputs."""
 
+    digests: Sequence[str | None] = (
+        reference_image_digests if reference_image_digests is not None else [None] * len(reference_images)
+    )
     return _build_video_visual_basis(
         "reference",
         semantics={
@@ -114,8 +122,11 @@ def build_reference_video_visual_basis(
             "request_context": dict(request_context or {}),
         },
         files=[
-            *((f"reference_image_{index}", path) for index, path in enumerate(reference_images)),
-            *((f"reference_audio_{index}", path) for index, path in enumerate(reference_audio_files)),
+            *(
+                (f"reference_image_{index}", path, digest)
+                for index, (path, digest) in enumerate(zip(reference_images, digests, strict=True))
+            ),
+            *((f"reference_audio_{index}", path, None) for index, path in enumerate(reference_audio_files)),
         ],
     )
 

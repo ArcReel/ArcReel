@@ -1,5 +1,6 @@
 """products 资产路由（spec 工厂自动生成）：CRUD 全通 + 列表字段读写。"""
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -8,6 +9,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import products
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import FakeProjectAssetMutationMixin
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class _FakePM(FakeProjectAssetMutationMixin):
@@ -29,7 +32,6 @@ class _FakePM(FakeProjectAssetMutationMixin):
         }
 
     def _add_asset(self, asset_type, project_name, name, entry):
-        # 守住路由 → spec 的绑定：products 路由若误传其他资产类型应当即失败
         assert asset_type == "product", f"products 路由应传 asset_type='product'，实际为 {asset_type!r}"
         if project_name not in self.projects:
             raise FileNotFoundError(project_name)
@@ -111,7 +113,6 @@ class TestProductsRouter:
                     json={"selling_points": bad},
                 )
                 assert resp.status_code == 422, bad
-            # entry 未被污染
             assert fake_pm.projects["demo"]["products"]["保温杯"]["selling_points"] == []
 
     def test_create_rejects_invalid_string_field(self, monkeypatch):
@@ -123,7 +124,6 @@ class TestProductsRouter:
                     json={"name": "无线音箱", "description": "", "brand": bad},
                 )
                 assert resp.status_code == 422, bad
-            # 未被污染：整个非法请求应当被拒绝，不产生 partial 落地
             assert "无线音箱" not in fake_pm.projects["demo"]["products"]
 
     def test_create_normalizes_null_string_field_to_empty(self, monkeypatch):

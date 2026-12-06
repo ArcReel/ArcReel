@@ -22,6 +22,7 @@ from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import market, system_config
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http
 
 TEAM_DIR = "https://raw.githubusercontent.com/someone/market/HEAD/"
@@ -70,7 +71,10 @@ def entries_sessions(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]
 
 
 @pytest.fixture
-def entries_client(entries_sessions: async_sessionmaker[AsyncSession]) -> Generator[TestClient]:
+def entries_client(
+    entries_sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> Generator[TestClient]:
+    bind_session_factory(monkeypatch, entries_sessions)
     http_client = httpx.AsyncClient()
     service = MarketEntryService(entries_sessions, http_client=lambda: http_client)
     app = FastAPI()
@@ -112,11 +116,6 @@ def _png() -> bytes:
     buffer = BytesIO()
     Image.new("RGBA", (16, 16)).save(buffer, format="PNG")
     return buffer.getvalue()
-
-
-# ---------------------------------------------------------------------------
-# 列表与详情
-# ---------------------------------------------------------------------------
 
 
 def test_entries_merge_enabled_sources_in_source_then_name_order(entries_client: TestClient, catalog: None) -> None:
@@ -197,11 +196,6 @@ def test_entry_detail_not_found(entries_client: TestClient, catalog: None, url: 
     assert response.json()["detail"] == detail
 
 
-# ---------------------------------------------------------------------------
-# 定义原文
-# ---------------------------------------------------------------------------
-
-
 def test_definition_is_returned_verbatim(entries_client: TestClient, catalog: None) -> None:
     definition = {"schema_version": "1.1.0", "meta": {"name": "Alpha"}, "auth": {"type": "bearer"}}
     with capture_http() as http:
@@ -236,11 +230,6 @@ def test_definition_of_disabled_source_is_conflict(entries_client: TestClient, c
         assert http.calls.call_count == 0
 
     assert response.status_code == 409
-
-
-# ---------------------------------------------------------------------------
-# icon
-# ---------------------------------------------------------------------------
 
 
 def test_icon_is_proxied_with_cache_headers(entries_client: TestClient, catalog: None) -> None:

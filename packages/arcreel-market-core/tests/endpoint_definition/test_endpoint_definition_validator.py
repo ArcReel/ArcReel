@@ -686,3 +686,40 @@ def test_non_integer_reference_limit_is_rejected(limit: object):
 
     assert not diagnostics.valid
     assert any(path == "capabilities.max_reference_images" for path, _ in _codes(diagnostics))
+
+
+class TestUrlInputEncoding:
+    @pytest.mark.parametrize("source", ["start_image", "end_image", "reference_images"])
+    def test_url_encoding_is_accepted_on_image_input_slots(self, source: str):
+        definition = custom_endpoint_definition()
+        definition["submit"]["body"].pop("image", None)
+        if source == "start_image":
+            definition["inputs"] = {"first": {"source": "start_image", "encoding": "url"}}
+            definition["submit"]["body"]["image_url"] = "{{ inputs.first }}"
+            definition["capabilities"] = {"first_frame": True}
+        elif source == "end_image":
+            definition["inputs"] = {"tail": {"source": "end_image", "encoding": "url"}}
+            definition["submit"]["body"]["tail_url"] = "{{ inputs.tail }}"
+            definition["capabilities"] = {"last_frame": True}
+        else:
+            definition["inputs"] = {"refs": {"source": "reference_images", "encoding": "url"}}
+            definition["submit"]["body"]["images"] = [
+                {"$each": {"in": "inputs.refs", "as": "ref", "item": "{{ ref }}"}}
+            ]
+            definition["capabilities"] = {"max_reference_images": 4}
+
+        diagnostics = validate_definition(definition)
+
+        assert diagnostics.valid
+        assert diagnostics.errors == ()
+
+    def test_url_encoding_is_rejected_on_reference_audio_files(self):
+        definition = custom_endpoint_definition()
+        definition["inputs"] = {"voices": {"source": "reference_audio_files", "encoding": "url"}}
+        definition["submit"]["body"]["voices"] = [{"$each": {"in": "inputs.voices", "as": "v", "item": "{{ v }}"}}]
+        definition["capabilities"] = {"reference_audio_mode": "direct", "max_reference_audio_count": 2}
+
+        diagnostics = validate_definition(definition)
+
+        assert not diagnostics.valid
+        assert ("inputs.voices.encoding", "input_encoding_not_allowed") in _codes(diagnostics)

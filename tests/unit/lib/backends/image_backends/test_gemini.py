@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from PIL import Image as PILImage
 
-from lib.backends.image_backends.base import ImageCapability, ImageGenerationRequest, ReferenceImage
+from lib.backends.image_backends.base import (
+    ImageCapability,
+    ImageGenerationRequest,
+    ImageOutputMissingError,
+    ReferenceImage,
+)
 from tests.unit.lib.backends.write_cancel_gate import WriteGate, cancel_during_write
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -33,7 +33,6 @@ def patch_genai():
     with patch.dict(
         "sys.modules", {"google": MagicMock(), "google.genai": mock_genai, "google.genai.types": mock_types}
     ):
-        # Make `from google import genai` return our mock
         import sys
 
         sys.modules["google"].genai = mock_genai
@@ -53,30 +52,20 @@ def backend_aistudio(fake_rate_limiter, patch_genai):
 
 
 @pytest.fixture
-def backend_vertex(fake_rate_limiter, patch_genai):
+def backend_vertex(tmp_path, fake_rate_limiter, patch_genai):
     """Create a Vertex backend, patching credential loading."""
     mock_sa = MagicMock()
     mock_sa.Credentials.from_service_account_file.return_value = MagicMock()
-    mock_open = MagicMock()
-    with (
-        patch("lib.backends.image_backends.gemini.resolve_vertex_credentials_path") as mock_resolve,
-        patch("lib.backends.image_backends.gemini.json_module") as mock_json,
-        patch("builtins.open", mock_open),
-        patch.dict("sys.modules", {"google.oauth2": MagicMock(), "google.oauth2.service_account": mock_sa}),
-    ):
-        mock_resolve.return_value = Path("/fake/creds.json")
-        mock_json.load.return_value = {"project_id": "test-project"}
+    creds_file = tmp_path / "credentials.json"
+    creds_file.write_text('{"project_id": "test-project"}')
+    with patch.dict("sys.modules", {"google.oauth2": MagicMock(), "google.oauth2.service_account": mock_sa}):
         from lib.backends.image_backends.gemini import GeminiImageBackend
 
         return GeminiImageBackend(
             backend_type="vertex",
+            credentials_path=str(creds_file),
             rate_limiter=fake_rate_limiter,
         )
-
-
-# ---------------------------------------------------------------------------
-# Tests: properties
-# ---------------------------------------------------------------------------
 
 
 class TestProperties:
@@ -86,8 +75,20 @@ class TestProperties:
     def test_name_vertex(self, backend_vertex):
         assert backend_vertex.name == "gemini-vertex"
 
-    def test_model_default(self, backend_aistudio):
-        assert "gemini" in backend_aistudio.model
+    @pytest.mark.parametrize(
+        ("configured_model", "expected_model"),
+        [(None, "gemini-nano-banana-2.1"), ("gemini-3.1-flash-image", "gemini-3.1-flash-image")],
+    )
+    def test_default_and_previously_default_models_keep_shared_limit(
+        self, patch_genai, configured_model, expected_model
+    ):
+        from lib.backends.gemini_shared import get_shared_rate_limiter
+        from lib.backends.image_backends.gemini import GeminiImageBackend
+
+        backend = GeminiImageBackend(backend_type="aistudio", api_key="fake-key", image_model=configured_model)
+
+        assert backend.model == expected_model
+        assert get_shared_rate_limiter().limits[backend.model] == 15
 
     def test_capabilities_include_t2i_and_i2i(self, backend_aistudio):
         caps = backend_aistudio.capabilities
@@ -96,7 +97,6 @@ class TestProperties:
 
     @pytest.mark.parametrize("model", ["gemini-3-pro-image-preview", "gemini-2.5-flash-image"])
     def test_channel_declares_no_reference_limit_by_model_name(self, fake_rate_limiter, patch_genai, model):
-        # 各代 Gemini 图像模型的参考图上限是模型事实，记在条目上；通道本身不限张数。
         from lib.backends.image_backends.gemini import GeminiImageBackend
 
         backend = GeminiImageBackend(
@@ -105,17 +105,11 @@ class TestProperties:
         assert asyncio.run(backend.reference_image_limit()) is None
 
 
-# ---------------------------------------------------------------------------
-# Tests: generate
-# ---------------------------------------------------------------------------
-
-
 class TestGenerate:
     async def test_generate_calls_sdk(self, backend_aistudio, fake_rate_limiter, tmp_path):
         """generate() should call client.aio.models.generate_content and save the image."""
         output_file = tmp_path / "out.png"
 
-        # Mock the response: a part with inline_data that returns a PIL image
         mock_image = PILImage.new("RGB", (100, 100), "red")
         mock_part = MagicMock()
         mock_part.inline_data = b"fake"
@@ -132,17 +126,13 @@ class TestGenerate:
         )
         result = await backend_aistudio.generate(request)
 
-        # Verify rate limiter was called
         fake_rate_limiter.acquire_async.assert_awaited_once()
 
-        # Verify SDK was called
         backend_aistudio._client.aio.models.generate_content.assert_awaited_once()
 
-        # Verify result
         assert result.image_path == output_file
         assert result.provider == "gemini"
         assert output_file.exists()
-        # 没发 image_size：只报输出张数，不报分辨率（按价目表默认档计）
         assert result.usage is not None
         assert result.usage.quantities == {"output_images": 1}
         assert result.usage.dimensions == {}
@@ -177,7 +167,6 @@ class TestGenerate:
         output_file = tmp_path / "out.png"
         ref_img_path = tmp_path / "characters" / "角色A.png"
         ref_img_path.parent.mkdir(parents=True, exist_ok=True)
-        # Create a small test image
         PILImage.new("RGB", (10, 10), "blue").save(ref_img_path)
 
         mock_image = PILImage.new("RGB", (100, 100), "green")
@@ -199,11 +188,14 @@ class TestGenerate:
         call_kwargs = backend_aistudio._client.aio.models.generate_content.call_args
         contents = call_kwargs.kwargs.get("contents") or call_kwargs[1].get("contents")
         assert len(contents) == 2
-        assert isinstance(contents[0], PILImage.Image)
+        backend_aistudio._types.Part.from_bytes.assert_called_once_with(
+            data=ref_img_path.read_bytes(), mime_type="image/png"
+        )
+        assert contents[0] is backend_aistudio._types.Part.from_bytes.return_value
         assert contents[1] == "draw character"
 
     async def test_generate_sends_every_reference_before_the_prompt(self, backend_aistudio, tmp_path):
-        """裁剪归编排层（按生效上限）：通道把收到的参考图全部送入 SDK，prompt 仍在末尾。"""
+        """数量校验归编排层：通道把收到的参考图全部送入 SDK，prompt 仍在末尾。"""
         refs = []
         for index in range(16):
             ref_path = tmp_path / f"ref{index}.png"
@@ -225,7 +217,7 @@ class TestGenerate:
         assert contents[-1] == "merge"
 
     async def test_generate_raises_on_empty_response(self, backend_aistudio, tmp_path):
-        """generate() should raise RuntimeError when no image is returned."""
+        """generate() should raise ImageOutputMissingError when no image is returned."""
         output_file = tmp_path / "out.png"
 
         mock_response = MagicMock()
@@ -233,21 +225,41 @@ class TestGenerate:
         backend_aistudio._client.aio.models.generate_content = AsyncMock(return_value=mock_response)
 
         request = ImageGenerationRequest(prompt="test", output_path=output_file)
-        with pytest.raises(RuntimeError, match="未返回图片"):
+        with pytest.raises(ImageOutputMissingError) as exc_info:
             await backend_aistudio.generate(request)
+        assert exc_info.value.code == "image_output_missing"
+
+    async def test_blocked_response_without_parts_is_image_output_missing(self, backend_aistudio, tmp_path, caplog):
+        """内容被拦截时 parts 为 None：报 image_output_missing 而不是 TypeError，不重试，拦截原因写进日志。"""
+        mock_response = MagicMock()
+        mock_response.parts = None
+        mock_response.prompt_feedback.block_reason = "PROHIBITED_CONTENT"
+        mock_response.candidates = [MagicMock(finish_reason="IMAGE_SAFETY", finish_message=None)]
+        generate = AsyncMock(return_value=mock_response)
+        backend_aistudio._client.aio.models.generate_content = generate
+
+        request = ImageGenerationRequest(prompt="test", output_path=tmp_path / "out.png")
+        with pytest.raises(ImageOutputMissingError) as exc_info:
+            await backend_aistudio.generate(request)
+        assert exc_info.value.code == "image_output_missing"
+        assert generate.await_count == 1
+        assert "block_reason=PROHIBITED_CONTENT" in caplog.text
+        assert "finish_reason=IMAGE_SAFETY" in caplog.text
 
 
-# ---------------------------------------------------------------------------
-# Tests: helper methods
-# ---------------------------------------------------------------------------
+async def test_corrupt_and_missing_references_are_reported_before_submission(tmp_path, backend_aistudio):
+    from lib.backends.image_errors import ImageCapabilityError
+    from tests.http_capture import capture_http
 
-
-class TestHelpers:
-    def test_load_image_detached(self, tmp_path):
-        """_load_image_detached should return a copy not holding the file handle."""
-        img_path = tmp_path / "test.png"
-        PILImage.new("RGB", (10, 10), "red").save(img_path)
-        from lib.backends.image_backends.gemini import GeminiImageBackend
-
-        loaded = GeminiImageBackend._load_image_detached(img_path)
-        assert isinstance(loaded, PILImage.Image)
+    backend = backend_aistudio
+    corrupt = tmp_path / "broken.png"
+    corrupt.write_bytes(b"bad")
+    refs = [ReferenceImage(path=str(path)) for path in (corrupt, tmp_path / "gone.png")]
+    with capture_http() as router, pytest.raises(ImageCapabilityError) as caught:
+        await backend.generate(
+            ImageGenerationRequest(prompt="p", reference_images=refs, output_path=tmp_path / "out.png")
+        )
+    assert caught.value.code == "image_reference_images_unreadable"
+    assert caught.value.params["names"] == "broken.png, gone.png"
+    assert not router.calls
+    backend._client.aio.models.generate_content.assert_not_called()

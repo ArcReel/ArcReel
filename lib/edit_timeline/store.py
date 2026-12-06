@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Generator
+import os
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -31,9 +32,32 @@ def document_relpath(episode: int, timeline_id: str) -> str:
     return f"{EDIT_TIMELINES_DIRNAME}/episode_{episode}/{timeline_id}.json"
 
 
-def _parse_document(path: Path) -> EditTimelineDocument:
+def episode_timeline_dirs(project_dir: Path, episode: int | None = None) -> list[tuple[int, Path]]:
+    root = project_dir / EDIT_TIMELINES_DIRNAME
+    if not root.is_dir():
+        return []
+    found: list[tuple[int, Path]] = []
+    with os.scandir(root) as entries:
+        for entry in entries:
+            prefix, _, number = entry.name.partition("_")
+            if prefix != "episode" or not number.isdecimal():
+                continue
+            value = int(number)
+            if value >= 1 and (episode is None or value == episode) and entry.is_dir():
+                found.append((value, Path(entry.path)))
+    return sorted(found)
+
+
+def episode_timeline_dir_index(project_dir: Path) -> dict[int, list[Path]]:
+    by_episode: dict[int, list[Path]] = {}
+    for number, directory in episode_timeline_dirs(project_dir):
+        by_episode.setdefault(number, []).append(directory)
+    return by_episode
+
+
+def _parse_document(path: Path, read_bytes: Callable[[Path], bytes] = Path.read_bytes) -> EditTimelineDocument:
     try:
-        document = EditTimelineDocument.model_validate(json.loads(path.read_text(encoding="utf-8")))
+        document = EditTimelineDocument.model_validate(json.loads(read_bytes(path).decode("utf-8")))
     except (OSError, ValueError, ValidationError) as exc:
         raise EditTimelineError("timeline_invalid", f"剪辑时间线文件无法解析：{path.name}", file=path.name) from exc
     if document.id != path.stem:
@@ -51,29 +75,31 @@ class EditTimelineStore:
     def _episode_dir(self, episode: int) -> Path:
         return self._root / f"episode_{episode}"
 
-    def _episode_dirs(self) -> list[tuple[int, Path]]:
-        if not self._root.is_dir():
-            return []
-        found: list[tuple[int, Path]] = []
-        for path in self._root.iterdir():
-            prefix, _, number = path.name.partition("_")
-            if path.is_dir() and prefix == "episode" and number.isdigit() and int(number) >= 1:
-                found.append((int(number), path))
-        return sorted(found)
+    def _episode_dirs(self, episode: int | None = None) -> list[tuple[int, Path]]:
+        return episode_timeline_dirs(self._project_dir, episode)
 
     @staticmethod
     def _parse(path: Path) -> EditTimelineDocument:
         return _parse_document(path)
 
-    def list_documents(self, episode: int | None = None, *, strict: bool = False) -> list[EditTimelineDocument]:
+    def list_documents(
+        self,
+        episode: int | None = None,
+        *,
+        strict: bool = False,
+        episode_dirs: Sequence[Path] | None = None,
+    ) -> list[EditTimelineDocument]:
         """列出剪辑时间线（按集、再按创建时间）。
 
         无法解析的文件默认跳过并记日志；``strict`` 时抛出 ``timeline_invalid``。
         """
         documents: list[EditTimelineDocument] = []
-        for number, directory in self._episode_dirs():
-            if episode is not None and number != episode:
-                continue
+        targets = (
+            [(episode, directory) for directory in episode_dirs]
+            if episode is not None and episode_dirs is not None
+            else self._episode_dirs(episode)
+        )
+        for number, directory in targets:
             for path in sorted(directory.glob("*.json")):
                 if not is_timeline_id(path.stem):
                     continue
@@ -124,7 +150,6 @@ class EditTimelineStore:
 
     def changed(self, episode: int) -> None:
         """该集的剪辑时间线有增删改：记项目活动并发刷新信号。"""
-        # 剪辑时间线是 JSON，修改时间不计入项目活动；删除后连文件都不在了，所以在这里记账。
         record_project_activity(self._project_dir)
         emit_project_change_batch(
             self._project_name,
@@ -142,7 +167,9 @@ class EditTimelineStore:
         )
 
 
-def read_timeline_document(project_dir: Path, episode: int, timeline_id: str) -> EditTimelineDocument | None:
+def read_timeline_document(
+    project_dir: Path, episode: int, timeline_id: str, *, read_bytes: Callable[[Path], bytes] = Path.read_bytes
+) -> EditTimelineDocument | None:
     """按集与 ID 直接读一条剪辑时间线；文件不存在、无法解析或与所在集不一致时返回 None。
 
     供只持有项目目录的读方（产物时效判定）使用，不取集锁。
@@ -153,10 +180,17 @@ def read_timeline_document(project_dir: Path, episode: int, timeline_id: str) ->
     if not path.is_file():
         return None
     try:
-        document = _parse_document(path)
+        document = _parse_document(path, read_bytes)
     except EditTimelineError:
         return None
     return document if document.episode == episode else None
 
 
-__all__ = ["EDIT_TIMELINES_DIRNAME", "EditTimelineStore", "document_relpath", "read_timeline_document"]
+__all__ = [
+    "EDIT_TIMELINES_DIRNAME",
+    "EditTimelineStore",
+    "document_relpath",
+    "episode_timeline_dir_index",
+    "episode_timeline_dirs",
+    "read_timeline_document",
+]

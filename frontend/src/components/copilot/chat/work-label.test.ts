@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import i18n from "@/i18n";
 import type { ContentBlock } from "@/types";
-import { segmentWorkBlocks, toolLabel, type EpisodeRefs } from "./work-label";
+import { extractToolItemIds, segmentWorkBlocks, toolLabel, type EpisodeRefs } from "./work-label";
 
 const t = i18n.t.bind(i18n);
 
@@ -10,7 +10,6 @@ const EPISODES: EpisodeRefs = [
   { episode: 3, title: "雨夜", script_file: "scripts/episode_3.json" },
 ];
 
-// 本集分镜的排列与 ID 序号不一致：E3S04 被挪到了最前，摘要按当前位置称呼。
 const SCRIPTS = {
   "episode_3.json": {
     episode: 3,
@@ -27,6 +26,13 @@ describe("toolLabel", () => {
       summary: "第 1 集",
     });
     expect(label("mcp__arcreel__get_episode_script", { script: "episode_3.json" }).summary).toBe("雨夜");
+  });
+
+  it("summarizes script plan edits by episode and operation count", () => {
+    expect(label("mcp__arcreel__patch_script_plan", {
+      episode_id: 3,
+      operations: [{ op: "set_title" }, { op: "remove" }],
+    })).toMatchObject({ name: "编辑脚本规划", summary: "雨夜 · 2 处修改" });
   });
 
   it("writes the episode once for item ids of the same episode and lists at most three", () => {
@@ -55,10 +61,20 @@ describe("toolLabel", () => {
   });
 
   it("keeps opaque ids such as timeline ids out of the summary", () => {
-    expect(label("mcp__arcreel__read_timeline", { timeline: "tl-3f9a0c21" }).summary).toBe("");
+    expect(label("mcp__arcreel__get_timeline", { view: "detail", timeline: "tl-3f9a0c21" }).summary).toBe("详情");
     expect(label("mcp__arcreel__edit_timeline", { timeline: "tl-3f9a0c21", summary: "把推门镜头提前" }).summary).toBe(
       "把推门镜头提前",
     );
+    expect(label("mcp__arcreel__retry_task_download", { task_id: "task-opaque-123" }).summary).toBe("");
+  });
+
+  it("localizes closed enum summary arguments instead of exposing raw identifiers", () => {
+    expect(label("mcp__arcreel__get_model_capabilities", { media_type: "video" }).summary).toBe("视频");
+    expect(label("mcp__arcreel__list_project_files", { scope: "source" }).summary).toBe("源文件");
+    expect(label("mcp__arcreel__query_provider_assets", { view: "library", account_id: 1 }).summary).toBe("素材列表");
+    expect(
+      label("mcp__arcreel__manage_timeline", { action: "restore_revision", timeline: "tl-1", revision: 2 }).summary,
+    ).toBe("回滚修订 · 修订 2");
   });
 
   it("names built-in tools and falls back to truncated parameters for unknown tools", () => {
@@ -70,6 +86,22 @@ describe("toolLabel", () => {
     expect(unknown.name).toBe("NotebookEdit");
     expect(unknown.summary.endsWith("…")).toBe(true);
     expect(unknown.summary.length).toBeLessThan(200);
+  });
+
+  it("resolves cross-episode and legacy bare item ids via locations without loaded scripts", () => {
+    const locations = new Map([
+      ["E3S01", { episode: 3, item_id: "E3S01", position: 2, status: "found" as const }],
+      ["S01", { episode: 7, item_id: "S01", position: 1, status: "found" as const }],
+    ]);
+    expect(
+      extractToolItemIds("mcp__arcreel__generate_storyboards", { segment_ids: ["E3S01", "S01"] }),
+    ).toEqual(["E3S01", "S01"]);
+    expect(
+      toolLabel("mcp__arcreel__generate_storyboards", { segment_ids: ["E3S01"] }, t, EPISODES, {}, locations).summary,
+    ).toBe("雨夜 · 2");
+    expect(
+      toolLabel("mcp__arcreel__generate_storyboards", { segment_ids: ["S01"] }, t, EPISODES, {}, locations).summary,
+    ).toBe("第 1 集 · 1");
   });
 });
 

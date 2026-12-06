@@ -8,7 +8,7 @@ Manifest registration commit together, and a failed commit never leaves the new 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,10 +25,10 @@ from lib.artifacts.generation_input import ASSET_SHEET_CANVAS_RATIO, FrozenGener
 from lib.artifacts.image_reference_snapshot import FrozenImageReferences
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.generation.generation_queue import ensure_dispatch_provider
-from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
+from lib.infra.async_thread import run_sync_transaction
 from lib.material.formal_objects import formal_commit
+from lib.material.frozen_images import freeze_protection_scope
 from lib.material.storage import ContentVersion
-from lib.material.work_files import local_work_files
 from lib.project.asset_types import ASSET_SPECS, AssetSpec, resolve_asset_key
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
@@ -70,7 +70,6 @@ def register_formal_task_artifact(
 
 def get_aspect_ratio(project: dict, resource_type: str) -> str:
     if resource_type in ("characters", "scenes", "props", "products", CHARACTER_DERIVATIVE_RESOURCE_TYPE):
-        # 资产图生成必须显式指定宽高比；四类资产与角色衍生与目标态规划器共用同一画布常量。
         return ASSET_SHEET_CANVAS_RATIO
     return resolve_video_aspect_ratio(project, resource_type)
 
@@ -83,10 +82,8 @@ class FormalImageCommitOutcome:
     created_at: str
 
 
-# 正式图提交的公共签名：活化回调 / 元数据提交器。
 type StagedImageCommit = Callable[[Path, Path, Mapping[str, Any]], int]
 type MetadataCommitter = Callable[[Callable[[], None]], None]
-#: 正式提交的最后一步，收到新选中的内容版本；抛错时整次提交回滚。
 type ContentVersionCommitHook = Callable[[ContentVersion], None]
 
 
@@ -374,13 +371,13 @@ def storyboard_formal_image_callback(
 async def frozen_generation_input(
     freeze: Callable[[], FrozenGenerationInput],
     *,
-    project_path: Path | None = None,
-    sources: Sequence[Path] = (),
+    task_id: str | None = None,
 ) -> AsyncGenerator[FrozenGenerationInput]:
-    """在工作线程里冻结生成输入，退出时在工作线程里清理任务私有的参考图快照。
+    """在工作线程里冻结生成输入，退出时清理任务私有参考图快照并释放远端正式对象保护引用。
 
-    ``sources`` 是要冻结的参考图（``project_path`` 下）：缓存已清理的远端内容版本先经共用读取入口取回，
-    冻结期间登记使用。冻结结果在线程里一建好就登记：取消落在冻结那一程时返回值会丢，退出时按登记回收快照目录。
+    远端正式对象直接按不可变内容身份与 ``ObjectLocator`` 冻结并登记 ``task:`` 保护引用，不提前经
+    ``local_work_files`` 回源落盘；仅本地图片复制到任务私有目录。冻结结果在线程里一建好就登记，
+    确保取消或异常时也能完整回收本地目录与远端保护引用。
     """
 
     frozen: list[FrozenGenerationInput] = []
@@ -388,16 +385,13 @@ async def frozen_generation_input(
     def _freeze() -> None:
         frozen.append(freeze())
 
-    try:
-        if project_path is None:
+    async with freeze_protection_scope(holder_id=task_id):
+        try:
             await run_sync_transaction(_freeze)
-        else:
-            async with local_work_files(project_path, sources):
-                await run_sync_transaction(_freeze)
-        yield frozen[0]
-    finally:
-        if frozen:
-            await run_noninterruptible_sync(frozen[0].references.cleanup)
+            yield frozen[0]
+        finally:
+            if frozen:
+                await frozen[0].references.acleanup()
 
 
 @dataclass(frozen=True, slots=True)
@@ -410,12 +404,9 @@ class FormalImagePlan:
     prompt: str
     aspect_ratio: str
     build_commit_callback: Callable[[Any, list[FormalImageCommitOutcome]], StagedImageCommit]
-    #: 解析出 generator 之后、提交供应商之前运行一次，收到任务所用的 generator。
     pre_submit: Callable[[Any], Awaitable[None]] | None = None
     before_submit: Callable[[], Awaitable[None]] | None = None
-    #: 随新版本一起写进版本记录的额外元数据（如图片编辑的 ``source``）。
     version_metadata: Mapping[str, Any] = field(default_factory=dict)
-    #: 写进任务 ``result.warnings`` 的非阻断提示（如参考图超限裁剪）；为空时结果不带该键。
     warnings: tuple[dict[str, Any], ...] = ()
 
 
@@ -454,11 +445,9 @@ async def run_formal_image_task(
         generator = ctx.generator
         if plan.pre_submit is not None:
             await plan.pre_submit(generator)
-        # before_submit 只在声明了 checkpoint 的任务上出现，不声明就不落进 kwargs
         optional: dict[str, Any] = {}
         if plan.before_submit is not None:
             optional["before_submit"] = plan.before_submit
-        # 提交回调的构造要定位项目目录（stat），放进工作线程。
         commit_formal_output = await asyncio.to_thread(plan.build_commit_callback, generator, formal_outcomes)
         await generator.generate_image_async(
             prompt=plan.prompt,
@@ -466,6 +455,7 @@ async def run_formal_image_task(
             resource_id=plan.resource_id,
             reference_images=reference_images,
             reference_sources=frozen_references.source_paths,
+            frozen_images=frozen_references.descriptors,
             aspect_ratio=plan.aspect_ratio,
             image_size=ctx.image.resolution,
             quality=ctx.image.quality,
@@ -477,13 +467,11 @@ async def run_formal_image_task(
         )
 
     try:
-        # 新图片内容版本按全局设置保存（缺省本地）；远端确认保存后才发布版本
         async with formal_commit(project_name):
             await _submit()
     finally:
-        await run_noninterruptible_sync(frozen_references.cleanup)
+        await frozen_references.acleanup()
 
-    # formal_output=True 时 generate_image_async 恒经活化回调提交，回调恰好记录一条结果。
     outcome = formal_outcomes[0]
     result: dict[str, Any] = {
         "version": outcome.version,
@@ -512,7 +500,7 @@ async def run_asset_sheet_image_task(
 ) -> dict[str, Any]:
     """Run the submit/activate pipeline shared by every asset-sheet image task.
 
-    ``frozen`` 是资产图冻结后的生成输入：提示词、实发参考图、登记依据与裁剪提示同出一处；
+    ``frozen`` 是资产图冻结后的生成输入：提示词、实发参考图、登记依据与提示同出一处；
     ``context`` 是按同一份参考图解析出的 image lane，实发张数按它的上限裁剪过。
     """
 
@@ -571,7 +559,6 @@ def grid_formal_image_callback(
 
     def _commit_metadata(activate: Callable[[], None]) -> None:
         def _complete(current_grid: Any) -> None:
-            # 联合图内容已更新，旧的落格结果不再对应当前图，split_at 清空表示「待显式切分」。
             current_grid.grid_image_path = artifact_path
             current_grid.status = "completed"
             current_grid.split_at = None

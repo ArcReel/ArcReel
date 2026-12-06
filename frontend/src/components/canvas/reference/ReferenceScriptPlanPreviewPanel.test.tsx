@@ -1,5 +1,5 @@
 import { itemIdsInEpisodeText } from "@/utils/episode-display";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { API, ApiRequestError } from "@/api";
@@ -8,13 +8,13 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useScriptPlanStore } from "@/stores/script-plan-store";
 import { ReferenceScriptPlanPreviewPanel } from "./ReferenceScriptPlanPreviewPanel";
-import { makeReferenceUnitCapability, makeScriptOverwrite, makeScriptOverwriteEntry } from "@/test/factories";
+import { createDeferred } from "@/test/deferred";
+import { makeReferenceUnitCapability, makeScriptOverwrite, makeScriptOverwriteEntry, makeWorkspaceResponse } from "@/test/factories";
 import type { MentionLookup } from "@/hooks/useUnitPromptHighlight";
 import type {
   EpisodeScript,
   ReferenceScriptPlanDraft,
   ReferenceUnitCapability,
-  ScriptReviewQuarantine,
   ScriptReviewState,
   VideoCapabilities,
 } from "@/types";
@@ -28,7 +28,6 @@ const VIDEO_CAPS = {
   max_duration: 8,
 } as VideoCapabilities;
 
-/** 展开单元时长下拉，读出可选秒数后收起。 */
 async function durationOptions(name = "视频单元 1 时长"): Promise<string[]> {
   const user = userEvent.setup();
   await user.click(await screen.findByRole("combobox", { name }));
@@ -44,22 +43,18 @@ async function pickDuration(seconds: number, name = "视频单元 1 时长") {
   await user.click(await screen.findByRole("option", { name: `${seconds} 秒` }));
 }
 
-// 等能力请求的回调落地后再断言「无提示」：只等到 spy 被调用时回调尚未执行，「无提示」恒成立。
 async function settleCapabilityRequests(spy: MockInstance<typeof API.getVideoCapabilities>) {
   await act(async () => {
     await Promise.allSettled(spy.mock.results.map((r) => r.value));
   });
 }
 
-// 已确认的集照常已有正式脚本（确认即转出）。
 const CONFIRMED: Partial<ScriptReviewState> = {
   status: "confirmed",
   confirmed_at: "2026-06-26T00:00:00Z",
   script_overwrite: makeScriptOverwrite(),
 };
 
-/** 服务端对单个 unit 的定桶结论；默认「引用齐全 → r2v，档位 4/8」，用例按需覆盖。 */
-/** 本面板的缺省结论：@[阿离]/@[长街] 参考图齐全、落 r2v、档位 4/8。 */
 function mkCapability(unitId: string, patch: Partial<ReferenceUnitCapability> = {}): ReferenceUnitCapability {
   return makeReferenceUnitCapability(unitId, {
     declared_capability: "r2v",
@@ -80,7 +75,8 @@ function pendingState(overrides: Partial<ScriptReviewState> = {}): ScriptReviewS
     status: "pending_review",
     fingerprint: "fp1",
     confirmed_at: null,
-    quarantine: null,
+    blocking_issues: [],
+    soft_violations: [],
     supported_durations: [4, 8],
     duration_tiers: { with_references: [4, 8], units: { E1U01: mkCapability("E1U01") } },
     episode_target_duration: null,
@@ -99,47 +95,24 @@ function pendingState(overrides: Partial<ScriptReviewState> = {}): ScriptReviewS
   };
 }
 
-function quarantinedState(): ScriptReviewState {
-  return {
-    episode: 1,
-    content_mode: "narration",
-    status: "pending_review",
-    fingerprint: null,
-    confirmed_at: null,
-    supported_durations: [4, 8],
-    duration_tiers: null,
-    episode_target_duration: null,
-    script_overwrite: null,
-    content: null,
-    quarantine: draftView({
-      content: {
-        units: [
-          {
-            duration_seconds: 8,
-            source_text: "阿离撑伞走过长街。",
-            text: "门开了\n@[阿离]：｛我来了。｝",
-          },
-        ],
-      },
-      violations: [
-        { code: "fullwidth_braces", label: "unit E1U01", message: "unit E1U01 使用了全角花括号", line: 1, item_index: 0 },
-        { code: "dialogue_overload", label: "unit E1U01", message: "unit E1U01 的台词念不完", line: null, item_index: 0 },
+function blockedUnitsState(overrides: Partial<ScriptReviewState> = {}): ScriptReviewState {
+  return pendingState({
+    content: {
+      units: [
+        {
+          unit_id: "E1U01",
+          duration_seconds: 8,
+          source_text: "阿离撑伞走过长街。",
+          text: "门开了\n@[阿离]：｛我来了。｝",
+        },
       ],
-    }),
-  };
-}
-
-function draftView(overrides: Partial<ScriptReviewQuarantine> = {}): ScriptReviewQuarantine {
-  return {
-    doc_type: "reference_script_plan",
-    revision: "rev-1",
-    editable_by: "user",
-    content: null,
-    violations: [],
-    soft_violations: [],
-    formal_exists: false,
+    },
+    blocking_issues: [
+      { code: "fullwidth_braces", label: "unit E1U01", message: "unit E1U01 使用了全角花括号", line: 1, item_index: 0 },
+      { code: "dialogue_overload", label: "unit E1U01", message: "unit E1U01 的台词念不完", line: null, item_index: 0 },
+    ],
     ...overrides,
-  };
+  });
 }
 
 describe("ReferenceScriptPlanPreviewPanel", () => {
@@ -147,8 +120,6 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     useAppStore.setState(useAppStore.getInitialState(), true);
     useAssistantStore.setState(useAssistantStore.getInitialState(), true);
     useScriptPlanStore.setState(useScriptPlanStore.getInitialState(), true);
-    // 确认后的全局副作用（toast + 预填）只在「用户仍在看这个项目」时才生效，测试渲染面板时
-    // 用的 projectName="p"，需要同步告诉 store 当前正在看的就是它。
     useProjectsStore.setState({ currentProjectName: "p" });
   });
   afterEach(() => {
@@ -156,7 +127,6 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     useProjectsStore.setState({ currentScripts: {} });
   });
 
-  // `@[名称]` 在正文里高亮；参考图仅在执行期解析，无独立参考图清单。
   it("renders the clean pending state with the highlighted body and no reference list", async () => {
     vi.spyOn(API, "getScriptReview").mockResolvedValue(pendingState());
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
@@ -246,21 +216,22 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     expect(screen.queryByRole("combobox", { name: "视频单元 1 时长" })).not.toBeInTheDocument();
   });
 
-  it("localizes structured speech violations with their unit and field locations", async () => {
-    const state = quarantinedState();
-    state.quarantine!.violations = [{
-      code: "mixed_speech",
-      label: "unit E1U01",
-      message: "raw agent message",
-      line: null,
-      locations: [
-        { path: ["text"], line: 1 },
-        { path: ["text"], line: 2 },
-      ],
-      reason: "character_and_narrator_mixed",
-      action: "replan_unit",
-      item_index: 0,
-    }];
+  it("localizes structured speech blocking issues with their unit and field locations", async () => {
+    const state = blockedUnitsState({
+      blocking_issues: [{
+        code: "mixed_speech",
+        label: "unit E1U01",
+        message: "raw agent message",
+        line: null,
+        locations: [
+          { path: ["text"], line: 1 },
+          { path: ["text"], line: 2 },
+        ],
+        reason: "character_and_narrator_mixed",
+        action: "replan_unit",
+        item_index: 0,
+      }],
+    });
     vi.spyOn(API, "getScriptReview").mockResolvedValue(state);
 
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
@@ -270,19 +241,19 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
   });
 
   it("uses server-rendered speech diagnostics when params are present", async () => {
-    const state = quarantinedState();
-    state.quarantine!.violations = [{
-      code: "mixed_speech", label: "unit E1U01", line: null, item_index: 0,
-      message: "unit E1U01 (text line 1): Server-rendered speech diagnostic",
-      params: { label: "unit E1U01", location: "text line 1" },
-      locations: [{ path: ["text"], line: 1 }],
-    }];
+    const state = blockedUnitsState({
+      blocking_issues: [{
+        code: "mixed_speech", label: "unit E1U01", line: null, item_index: 0,
+        message: "unit E1U01 (text line 1): Server-rendered speech diagnostic",
+        params: { label: "unit E1U01", location: "text line 1" },
+        locations: [{ path: ["text"], line: 1 }],
+      }],
+    });
     vi.spyOn(API, "getScriptReview").mockResolvedValue(state);
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
     expect(await screen.findByText("视频单元 1 (text line 1): Server-rendered speech diagnostic")).toBeInTheDocument();
   });
 
-  // 场景引用提示：与解析预览面板同判据，落在 unit 卡内，不阻断确认。
   it("warns on units that reference no scene while the project registers scene assets", async () => {
     const state = pendingState();
     state.content = { units: [{ unit_id: "E1U01", text: "@[阿离] 推门。", duration_seconds: 8, source_text: "阿离推门。" }] };
@@ -291,7 +262,6 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
     expect(await screen.findByText("本单元未引用场景，画面地点将由模型自由决定")).toBeInTheDocument();
-    // 降级提示不进确认闸门：正文合法，只是画面地点没被钉住。
     expect(screen.getByRole("button", { name: /确认拆分，继续生成/ })).toBeEnabled();
   });
 
@@ -342,7 +312,7 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
   });
 
   it("confirms without opening the assistant panel or prefilling a message", async () => {
-    // Web 全流程不打开 Agent 面板：确认后由页面的下一步接续，与 ScriptReviewGate 一致。
+    const refresh = vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
     useAppStore.setState({ assistantPanelOpen: false });
     vi.spyOn(API, "getScriptReview").mockResolvedValue(pendingState());
     const confirm = vi
@@ -357,6 +327,7 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     await waitFor(() => expect(confirm).toHaveBeenCalledWith("p", 1, {}));
     await waitFor(() => expect(screen.getByRole("button", { name: "已确认" })).toBeDisabled());
     expect(useAppStore.getState().toast?.text).toBe("已确认 — 视觉生成已放行");
+    expect(refresh).toHaveBeenCalledWith("p", { scope: { episodes: [1] } });
     expect(useAssistantStore.getState().input).toBe("");
     expect(useAppStore.getState().assistantPanelOpen).toBe(false);
   });
@@ -436,7 +407,6 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
       video_count: 2,
       text: "现有 2 条分镜全部移除。视频 2 段。E1U05（视频）",
     });
-    // 正式剧本里 E1U05 排在第 3 位
     useProjectsStore.setState({
       currentScripts: {
         "episode_1.json": {
@@ -455,7 +425,6 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     fireEvent.click(await screen.findByRole("button", { name: "确认并覆盖正式脚本" }));
     fireEvent.click(await screen.findByRole("button", { name: "覆盖并确认" }));
 
-    // 丢失清单里的正式剧本条目按它在正式剧本里的位置称呼
     await waitFor(() =>
       expect(screen.getByRole("alertdialog")).toHaveTextContent("现有 2 条分镜全部移除。视频 2 段。视频单元 3（视频）"),
     );
@@ -551,20 +520,15 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
     fireEvent.click(await screen.findByRole("button", { name: /确认拆分，继续生成/ }));
 
-    // 确认请求在途时用户切到了另一个项目（本组件所在的 tab 可能因此被卸载，但即使还挂载着
-    // 也不该再写全局副作用）。
     useProjectsStore.setState({ currentProjectName: "other-project" });
     resolveConfirm(pendingState(CONFIRMED));
 
-    // adopt() 运行在守卫之前，确认本身已生效——用按钮态的变化确认异步流程真的跑完了，
-    // 而不是靠一个从始至终都为空的断言碰巧「通过」。
     await waitFor(() => expect(screen.getByRole("button", { name: "已确认" })).toBeDisabled());
     expect(useAppStore.getState().toast).toBeNull();
   });
 
   it("still shows the confirm toast after switching tabs within the same project", async () => {
-    // 同项目内切 tab（本组件会被卸载，但 useProjectsStore.currentProjectName 不变）不该被
-    // 当成「切走了」而抑制确认提示。
+    const refresh = vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
     useAppStore.setState({ assistantPanelOpen: false });
     vi.spyOn(API, "getScriptReview").mockResolvedValue(pendingState());
     let resolveConfirm: (value: ScriptReviewState) => void = () => {};
@@ -581,143 +545,170 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     resolveConfirm(pendingState(CONFIRMED));
 
     await waitFor(() => expect(useAppStore.getState().toast?.text).toBe("已确认 — 视觉生成已放行"));
+    expect(refresh).toHaveBeenCalledWith("p", { scope: { episodes: [1] } });
     expect(useAssistantStore.getState().input).toBe("");
     expect(useAppStore.getState().assistantPanelOpen).toBe(false);
   });
 
-  it("draft state anchors a line-level violation inline and aggregates the unit-level one, without a confirm", async () => {
-    vi.spyOn(API, "getScriptReview").mockResolvedValue(quarantinedState());
-    render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
-
-    await waitFor(() => expect(screen.getByRole("img", { name: "视频单元 1" })).toBeInTheDocument());
-    expect(screen.getByText("视频单元 1 使用了全角花括号")).toBeInTheDocument();
-    expect(screen.getByText("视频单元 1 的台词念不完")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /确认拆分，继续生成/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "视频单元 1 · 2" })).toBeInTheDocument();
-  });
-
-  it("hand-fixes the draft's unit body and duration, then saves it for validation", async () => {
-    vi.spyOn(API, "getScriptReview").mockResolvedValue(quarantinedState());
-    const save = vi
-      .spyOn(API, "saveEpisodeDraft")
-      .mockResolvedValue({ episode: 1, doc_type: "reference_script_plan", adopted: true, draft: null });
-    render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "编辑文稿" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "视频单元 1 正文" }), {
-      target: { value: "门开了\n@[阿离]：我来了。" },
-    });
-    await pickDuration(4);
-    fireEvent.click(screen.getByRole("button", { name: /保存并校验/ }));
-
-    await waitFor(() =>
-      expect(save).toHaveBeenCalledWith(
-        "p",
-        1,
-        "reference_script_plan",
-        { units: [{ duration_seconds: 4, source_text: "阿离撑伞走过长街。", text: "门开了\n@[阿离]：我来了。" }] },
-        "rev-1",
-      ),
-    );
-  });
-
-  function anchorBrokenState(): ScriptReviewState {
-    return {
-      ...quarantinedState(),
-      quarantine: draftView({
-        content: { units: [{ duration_seconds: 8, source_text: "阿离撑伞走过。", text: "@[阿离] 撑伞走过 @[长街]" }] },
-        violations: [
+  it("anchors line-level, source-anchor, aggregate and episode-level blocking issues plus soft violations, refreshes on intermediate save, unlocks confirm when cleared", async () => {
+    const initial = blockedUnitsState({
+      content: {
+        units: [
           {
-            code: "source_text_not_verbatim",
-            label: "unit E1U01",
-            message: "unit E1U01 的 source_text 不是小说原文的逐字片段（存在改写、翻译或杜撰）",
-            line: null,
-            item_index: 0,
+            unit_id: "E1U01",
+            duration_seconds: 8,
+            source_text: "阿离撑伞走过。",
+            text: "门开了\n@[阿离]：｛我来了。｝",
           },
         ],
-      }),
-    };
-  }
+      },
+      blocking_issues: [
+        { code: "source_text_not_verbatim", label: "unit E1U01", message: "unit E1U01 的 source_text 不是小说原文的逐字片段", line: null, item_index: 0 },
+        { code: "fullwidth_braces", label: "unit E1U01", message: "unit E1U01 使用了全角花括号", line: 1, item_index: 0 },
+        { code: "episode_gap", label: "", message: "整集缺少关键情节覆盖", line: null },
+      ],
+      soft_violations: [
+        { code: "ref_warn_speaker_without_audio", params: {}, item_index: 0, item_id: "E1U01", message: "阿离未设置参考音频" },
+      ],
+    });
+    const afterIntermediateSave = blockedUnitsState({
+      fingerprint: "fp2",
+      content: {
+        units: [
+          {
+            unit_id: "E1U01",
+            duration_seconds: 4,
+            source_text: "阿离撑伞走过长街。",
+            text: "门开了\n@[阿离]：{我来了。}",
+          },
+        ],
+      },
+      blocking_issues: [
+        { code: "episode_gap", label: "", message: "整集缺少关键情节覆盖", line: null },
+      ],
+      soft_violations: [
+        { code: "ref_warn_speaker_without_audio", params: {}, item_index: 0, item_id: "E1U01", message: "阿离未设置参考音频" },
+      ],
+    });
+    const afterFinalSave = pendingState({
+      fingerprint: "fp3",
+      content: {
+        units: [
+          {
+            unit_id: "E1U01",
+            duration_seconds: 4,
+            source_text: "阿离撑伞走过长街。",
+            text: "@[阿离] 撑伞走过 @[长街]\n@[阿离]：{我来了。}",
+          },
+        ],
+      },
+      blocking_issues: [],
+      soft_violations: [
+        { code: "ref_warn_speaker_without_audio", params: {}, item_index: 0, item_id: "E1U01", message: "阿离未设置参考音频" },
+      ],
+    });
 
-  it("hand-fixes a broken source anchor in the draft, then unblocks confirmation once adopted", async () => {
-    vi.spyOn(API, "getScriptReview").mockResolvedValueOnce(anchorBrokenState()).mockResolvedValue(pendingState());
+    vi.spyOn(API, "getScriptReview").mockResolvedValue(initial);
     const save = vi
-      .spyOn(API, "saveEpisodeDraft")
-      .mockResolvedValue({ episode: 1, doc_type: "reference_script_plan", adopted: true, draft: null });
+      .spyOn(API, "saveScriptReviewContent")
+      .mockResolvedValueOnce(afterIntermediateSave)
+      .mockResolvedValueOnce(afterFinalSave);
+    const confirm = vi
+      .spyOn(API, "confirmScriptReview")
+      .mockResolvedValue(pendingState({ ...CONFIRMED, fingerprint: "fp3", content: afterFinalSave.content }));
+
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
-    expect(await screen.findByText("非源文逐字子串")).toBeInTheDocument();
+    expect(await screen.findByText("3 项确认阻断项")).toBeInTheDocument();
+    expect(screen.getByText("整集层面的确认阻断项")).toBeInTheDocument();
+    expect(screen.getByText("整集缺少关键情节覆盖")).toBeInTheDocument();
+    expect(screen.getByText("非源文逐字子串")).toBeInTheDocument();
     expect(screen.getByText(/视频单元 1 的 source_text 不是小说原文的逐字片段/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /确认拆分，继续生成/ })).not.toBeInTheDocument();
+    expect(screen.getByText("视频单元 1 使用了全角花括号")).toBeInTheDocument();
+    expect(screen.getByText("降级提示")).toBeInTheDocument();
+    expect(screen.getByText("阿离未设置参考音频")).toBeInTheDocument();
+    expect(screen.queryByText("待修复草稿")).not.toBeInTheDocument();
+    expect(screen.queryByText("Agent 有一份未完成的修改")).not.toBeInTheDocument();
+    expect(screen.getByRole("article")).toHaveClass("border-destructive/45");
+
+    const confirmBtn = screen.getByRole("button", { name: /确认拆分，继续生成/ });
+    expect(confirmBtn).toBeDisabled();
+    expect(confirmBtn).toHaveAttribute("title", expect.stringContaining("3 项确认阻断项"));
+
+    fireEvent.click(screen.getByRole("button", { name: "整集 · 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "视频单元 1 · 2" }));
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
 
     fireEvent.click(screen.getByRole("button", { name: "编辑文稿" }));
     const source = screen.getByRole("textbox", { name: "视频单元 1 原文" });
     expect(source).toHaveAttribute("aria-invalid", "true");
     fireEvent.change(source, { target: { value: "阿离撑伞走过长街。" } });
-    fireEvent.click(screen.getByRole("button", { name: /保存并校验/ }));
-
-    await waitFor(() =>
-      expect(save).toHaveBeenCalledWith(
-        "p",
-        1,
-        "reference_script_plan",
-        { units: [{ duration_seconds: 8, source_text: "阿离撑伞走过长街。", text: "@[阿离] 撑伞走过 @[长街]" }] },
-        "rev-1",
-      ),
-    );
-    expect(await screen.findByRole("button", { name: /确认拆分，继续生成/ })).toBeEnabled();
-    expect(screen.queryByText("非源文逐字子串")).not.toBeInTheDocument();
-  });
-
-  it("keeps blocking on the server's verbatim check when the edited source text is still not in the novel", async () => {
-    const stillBroken = anchorBrokenState();
-    vi.spyOn(API, "getScriptReview").mockResolvedValue(stillBroken);
-    const save = vi.spyOn(API, "saveEpisodeDraft").mockResolvedValue({
-      episode: 1,
-      doc_type: "reference_script_plan",
-      adopted: false,
-      draft: { ...stillBroken.quarantine!, revision: "rev-2", episode: 1, item_ids: ["E1U01"] },
+    fireEvent.change(screen.getByRole("textbox", { name: "视频单元 1 正文" }), {
+      target: { value: "门开了\n@[阿离]：{我来了。}" },
     });
-    render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "编辑文稿" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "视频单元 1 原文" }), { target: { value: "杜撰的一句话。" } });
-    fireEvent.click(screen.getByRole("button", { name: /保存并校验/ }));
+    await pickDuration(4);
+    expect(screen.getByRole("button", { name: "交给 Agent 处理" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    expect(save.mock.calls[0][3]).toMatchObject({ units: [{ source_text: "杜撰的一句话。" }] });
-    expect(await screen.findByText(/视频单元 1 的 source_text 不是小说原文的逐字片段/)).toBeInTheDocument();
-    expect(screen.getByText("非源文逐字子串")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /确认拆分，继续生成/ })).not.toBeInTheDocument();
+    expect(save.mock.calls[0][3]).toBe("fp1");
+    expect(await screen.findByText("1 项确认阻断项")).toBeInTheDocument();
+    expect(screen.queryByText("非源文逐字子串")).not.toBeInTheDocument();
+    expect(screen.getByRole("article")).not.toHaveClass("border-destructive/45");
+    expect(screen.getByRole("button", { name: /确认拆分，继续生成/ })).toBeDisabled();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "视频单元 1 正文" }), {
+      target: { value: "@[阿离] 撑伞走过 @[长街]\n@[阿离]：{我来了。}" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1][3]).toBe("fp2");
+    await waitFor(() => expect(screen.queryByText(/确认阻断项/)).not.toBeInTheDocument());
+    expect(screen.getByText("降级提示")).toBeInTheDocument();
+    expect(screen.getByText("阿离未设置参考音频")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /确认拆分，继续生成/ })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: /确认拆分，继续生成/ }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith("p", 1, {}));
+    expect(await screen.findByRole("button", { name: "已确认" })).toBeDisabled();
+
   });
 
-  it("shows server soft violations on their unit without blocking a save", async () => {
-    const state = quarantinedState();
-    state.quarantine = draftView({
-      content: state.quarantine!.content,
-      soft_violations: [
-        { code: "ref_warn_speaker_without_audio", params: {}, item_index: 0, item_id: "E1U01", message: "阿离未设置参考音频" },
-      ],
-    });
-    vi.spyOn(API, "getScriptReview").mockResolvedValue(state);
+  it("shows server soft violations as degradation notices without blocking confirmation", async () => {
+    vi.spyOn(API, "getScriptReview").mockResolvedValue(
+      pendingState({
+        soft_violations: [
+          { code: "ref_warn_speaker_without_audio", params: {}, item_index: 0, item_id: "E1U01", message: "阿离未设置参考音频" },
+        ],
+      }),
+    );
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
     expect(await screen.findByText("阿离未设置参考音频")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /保存并校验/ })).toBeEnabled();
+    expect(screen.getByText("降级提示")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /确认拆分，继续生成/ })).toBeEnabled();
   });
 
-  it("prefills a structured fix-request report on 'ask the assistant to fix it', without sending", async () => {
-    vi.spyOn(API, "getScriptReview").mockResolvedValue(quarantinedState());
+  it("prefills a structured patch_script_plan request on 'Hand to Agent', without mentioning legacy drafts", async () => {
+    vi.spyOn(API, "getScriptReview").mockResolvedValue(blockedUnitsState());
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /交给 Agent 修复/ }));
+    act(() => useAppStore.getState().setAssistantPanelOpen(false));
+    fireEvent.click(await screen.findByRole("button", { name: "交给 Agent 处理" }));
 
     const input = useAssistantStore.getState().input;
     expect(input).toContain("（集 ID 1）");
-    expect(input).toContain("doc_type=reference_script_plan");
-    expect(input).toContain("open_draft 返回的 revision 作为 base_revision");
+    expect(input).toContain("get_script_plan_content");
+    expect(input).toContain("patch_script_plan");
     expect(input).toContain("1. unit E1U01 使用了全角花括号");
     expect(input).toContain("2. unit E1U01 的台词念不完");
+    expect(input).not.toContain("open_draft");
+    expect(input).not.toContain("patch_draft");
+    expect(input).not.toContain("promote_draft");
     expect(useAppStore.getState().assistantPanelOpen).toBe(true);
   });
 
@@ -728,7 +719,8 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     fingerprint: null,
     confirmed_at: null,
     content: null,
-    quarantine: null,
+    blocking_issues: [],
+    soft_violations: [],
     supported_durations: null,
     duration_tiers: null,
     episode_target_duration: null,
@@ -771,7 +763,6 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     expect(savedContent).toMatchObject({
       units: [{ unit_id: "E1U01", text: "@[阿离] 缓步走过 @[长街]" }],
     });
-    // 保存携带 GET 时拿到的内容指纹，供服务端做并发编辑冲突比对
     expect(baseFingerprint).toBe("fp1");
   });
 
@@ -791,11 +782,9 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
   });
 
   it("renders the spoken-line count in the unit header", async () => {
-    vi.spyOn(API, "getScriptReview").mockResolvedValue(quarantinedState());
+    vi.spyOn(API, "getScriptReview").mockResolvedValue(blockedUnitsState());
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
-    // 草稿正文一行描述 + 一行全角花括号「台词」：统计与正文高亮同一套切分口径，全角花括号
-    // 不被解析器认作台词（这正是该草稿的 fullwidth_braces 违约），故台词数为 0。
     await waitFor(() => expect(screen.getByText("0 句台词")).toBeInTheDocument());
   });
 
@@ -840,27 +829,26 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
     expect(await screen.findByRole("combobox", { name: "视频单元 1 时长" })).toHaveTextContent("8 秒");
-    // 越档兜底项插入选项时按数值排序，不是简单地把当前值塞到最前面（那样 8/4/6 的
-    // 显示顺序会乱）。
     expect(await durationOptions()).toEqual(["4", "6", "8"]);
   });
 
-  it("pins unit-less violations at the top and offers no hand fix when the draft structure is broken", async () => {
-    vi.spyOn(API, "getScriptReview").mockResolvedValue({
-      ...quarantinedState(),
-      quarantine: draftView({
-        // schema 违约：后端原样回传 Agent 手改的内容，`units` 根本不是数组。
-        content: { units: "被改坏了" },
-        violations: [{ code: "schema_invalid", label: "", message: "待修复草稿的 content.units 必须是非空数组", line: null }],
+  it("pins episode-level blocking issues at the top for an empty plan with no units", async () => {
+    vi.spyOn(API, "getScriptReview").mockResolvedValue(
+      pendingState({
+        content: { units: [] },
+        duration_tiers: { with_references: [4, 8], units: {} },
+        blocking_issues: [
+          { code: "empty_script_plan", label: "", message: "脚本规划没有条目。添加至少一条后再确认。", line: null },
+        ],
       }),
-    });
+    );
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
-    await waitFor(() => expect(screen.getByText("待修复草稿的 content.units 必须是非空数组")).toBeInTheDocument());
-    expect(screen.getByText("整集层面的问题")).toBeInTheDocument();
-    expect(screen.queryByText(/被改坏了/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /保存并校验/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /交给 Agent 修复/ })).toBeInTheDocument();
+    expect(await screen.findByText("脚本规划没有条目。添加至少一条后再确认。")).toBeInTheDocument();
+    expect(screen.getByText("整集层面的确认阻断项")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "整集 · 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /确认拆分，继续生成/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "交给 Agent 处理" })).toBeEnabled();
   });
 
   it("disables the duration select and body textarea while a save is in flight", async () => {
@@ -899,12 +887,10 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     );
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
-    // 服务端判定 @[阿离]/@[长街] 参考图齐全、落 r2v 并收窄到 8 秒：4/6 秒不再可选。
     expect(await durationOptions()).toEqual(["8"]);
     expect(screen.queryByText(/引用的资产缺图/)).not.toBeInTheDocument();
   });
 
-  // 名字已登记但还没有参考图：服务端落 i2v，面板照用 i2v 档位并点名缺图引用，不按正文提及自判 r2v。
   it("follows the server i2v bucket for a registered-but-imageless mention", async () => {
     vi.spyOn(API, "getScriptReview").mockResolvedValue(
       pendingState({
@@ -928,7 +914,6 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
     expect(await durationOptions()).toEqual(["4", "6", "8"]);
-    // 与画布同源的结构化分裂提示：点名缺图引用并说明将按 i2v 执行而非声明的 r2v；不拦确认。
     const alert = screen.getByTestId("reference-split-alert");
     expect(alert).toHaveTextContent("引用的资产缺图：阿离");
     expect(alert).toHaveTextContent("本单元将按图生视频（无参考图）执行，而非声明的参考生视频（带参考图）");
@@ -967,7 +952,6 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     vi.spyOn(API, "getScriptReview").mockResolvedValue(
       pendingState({
         supported_durations: [4, 6, 8],
-        // 该 unit 的生效档位收窄到 4/6 秒——已存盘的 8 秒不再合法，但仍要照旧展示（不静默跳档）。
         duration_tiers: {
           with_references: [4, 6],
           units: { E1U01: mkCapability("E1U01", { allowed_durations: [4, 6] }) },
@@ -984,8 +968,6 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
   it("takes the tier choice from the saved server result rather than the live-edited body", async () => {
     const withoutReferences = pendingState({
       supported_durations: [4, 6, 8],
-      // 8 秒是两套档位共有的值，保证初始展示不触发「越档补首值」分支，让第二次断言干净地
-      // 反映档位切换本身，而不是与该兜底行为的展示叠在一起。
       duration_tiers: {
         with_references: [8],
         units: {
@@ -1012,16 +994,13 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     const save = vi.spyOn(API, "saveScriptReviewContent").mockResolvedValue(saved);
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
-    // 初始无引用：服务端落 i2v，4/6/8 全可选。
     expect(await durationOptions()).toEqual(["4", "6", "8"]);
 
-    // 编辑正文新增 @[阿离]（尚未保存）：面板不自判「名字已登记」，档位保持服务端上一份结论。
     fireEvent.click(screen.getByRole("button", { name: "编辑文稿" }));
     const textarea = await screen.findByDisplayValue("门开了");
     fireEvent.change(textarea, { target: { value: "@[阿离] 推门而入。" } });
     expect(await durationOptions()).toEqual(["4", "6", "8"]);
 
-    // 保存后服务端按可用参考图重新定桶：r2v 收窄到仅 8 秒。
     fireEvent.click(await screen.findByText("保存"));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     await act(async () => {
@@ -1030,71 +1009,142 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     expect(await durationOptions()).toEqual(["8"]);
   });
 
-  it("lets a draft without violations be saved to adopt it, or handed to the assistant to promote", async () => {
-    vi.spyOn(API, "getScriptReview").mockResolvedValue({
-      ...quarantinedState(),
-      quarantine: draftView({ content: quarantinedState().quarantine!.content }),
+  it("refreshes the unit plan and diagnostics when Agent patches it via patch_script_plan", async () => {
+    const patched = pendingState({
+      fingerprint: "fp2",
+      content: {
+        units: [{ unit_id: "E1U01", text: "@[阿离] 踏雪走过 @[长街]", duration_seconds: 8, source_text: "阿离撑伞走过长街。" }],
+      },
+      blocking_issues: [],
     });
-    render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
+    const get = vi
+      .spyOn(API, "getScriptReview")
+      .mockResolvedValueOnce(blockedUnitsState())
+      .mockResolvedValueOnce(patched);
 
-    // 违约清零时不需要改动也能保存：保存即采用。
-    expect(await screen.findByRole("button", { name: /保存并校验/ })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: /交给 Agent 修复/ }));
-    const input = useAssistantStore.getState().input;
-    expect(input).toContain("promote_draft");
-    expect(input).toContain("doc_type=reference_script_plan");
-    expect(input).not.toContain("违约待修复");
+    render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
+    expect(await screen.findByText("2 项确认阻断项")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /确认拆分，继续生成/ })).toBeDisabled();
+
+    act(() => {
+      useAppStore.getState().invalidateEntities(["script_plan:episode_1"]);
+    });
+
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/踏雪走过/)).toBeInTheDocument();
+    expect(screen.queryByText(/确认阻断项/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /确认拆分，继续生成/ })).toBeEnabled();
   });
 
-  it("shows only a status for the agent's editable draft and keeps the formal units read-only", async () => {
-    vi.spyOn(API, "getScriptReview").mockResolvedValue(
-      pendingState({ quarantine: draftView({ editable_by: "agent", formal_exists: true }) }),
+  it("alerts on save concurrency conflict without silently overwriting unsaved unit edits, and reloads latest on user action", async () => {
+    const serverEdited = pendingState({
+      fingerprint: "fp2",
+      content: {
+        units: [{ unit_id: "E1U01", text: "@[阿离] 服务端最新正文 @[长街]", duration_seconds: 8, source_text: "阿离撑伞走过长街。" }],
+      },
+    });
+    vi.spyOn(API, "getScriptReview")
+      .mockResolvedValueOnce(pendingState())
+      .mockResolvedValue(serverEdited);
+    vi.spyOn(API, "saveScriptReviewContent").mockRejectedValueOnce(
+      new ApiRequestError("脚本规划在编辑期间已被其他编辑方修改", { code: "revision_conflict" }, 409),
     );
-    render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
-    expect(await screen.findByText("Agent 有一份未完成的修改")).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "视频单元 1" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "编辑文稿" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /确认拆分，继续生成/ })).not.toBeInTheDocument();
-    act(() => useAppStore.getState().setAssistantPanelOpen(false));
-    fireEvent.click(screen.getByRole("button", { name: /交给 Agent 完成/ }));
-    expect(useAssistantStore.getState().input).toContain("doc_type=reference_script_plan");
-    expect(useAppStore.getState().assistantPanelOpen).toBe(true);
+    render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑文稿" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "视频单元 1 正文" }), {
+      target: { value: "@[阿离] 本地未保存编辑 @[长街]" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(await screen.findByText("脚本规划已在别处更新，当前未保存的修改不会被自动覆盖")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("@[阿离] 本地未保存编辑 @[长街]")).toBeInTheDocument();
+    expect(useAppStore.getState().toast?.tone).toBe("warning");
+
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改并载入最新" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃修改" }));
+    expect(await screen.findByDisplayValue("@[阿离] 服务端最新正文 @[长街]")).toBeInTheDocument();
+    expect(screen.queryByText("脚本规划已在别处更新，当前未保存的修改不会被自动覆盖")).not.toBeInTheDocument();
   });
 
   it("separates multiple violating-unit locator links in the status bar", async () => {
-    vi.spyOn(API, "getScriptReview").mockResolvedValue({
-      ...quarantinedState(),
-      quarantine: draftView({
+    vi.spyOn(API, "getScriptReview").mockResolvedValue(
+      pendingState({
         content: {
           units: [
-            { duration_seconds: 8, source_text: "阿离撑伞走过长街。", text: "门开了\n@[阿离]：｛我来了。｝" },
-            { duration_seconds: 4, source_text: "长街空无一人。", text: "门开了\n@[长街]：｛静悄悄。｝" },
+            { unit_id: "E1U01", duration_seconds: 8, source_text: "阿离撑伞走过长街。", text: "门开了\n@[阿离]：｛我来了。｝" },
+            { unit_id: "E1U02", duration_seconds: 4, source_text: "长街空无一人。", text: "门开了\n@[长街]：｛静悄悄。｝" },
           ],
         },
-        violations: [
+        duration_tiers: {
+          with_references: [4, 8],
+          units: { E1U01: mkCapability("E1U01"), E1U02: mkCapability("E1U02") },
+        },
+        blocking_issues: [
           { code: "fullwidth_braces", label: "unit E1U01", message: "unit E1U01 使用了全角花括号", line: 1, item_index: 0 },
           { code: "fullwidth_braces", label: "unit E1U02", message: "unit E1U02 使用了全角花括号", line: 1, item_index: 1 },
         ],
       }),
-    });
+    );
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
     const firstLink = await screen.findByRole("button", { name: "视频单元 1 · 1" });
 
-    // 两个按钮之间的可见文本要有分隔符，不能粘连成 "视频单元 1 · 1视频单元 2 · 1"——按钮各自的可访问名
-    // 本身不受这个 bug 影响（那是每个元素独立算的），只有渲染出的原始文本会粘连，所以这里
-    // 直接断言状态条的 textContent。
     const statusBar = firstLink.parentElement?.parentElement;
     expect(statusBar?.textContent).toMatch(/视频单元 1 · 1.+视频单元 2 · 1/);
     expect(statusBar?.textContent).not.toContain("1视频单元 2");
   });
 
   it("compares the episode total against the project target", async () => {
-    // pendingState 只有一个 8 秒 unit
     vi.spyOn(API, "getScriptReview").mockResolvedValue(pendingState({ episode_target_duration: 30 }));
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
     await waitFor(() => expect(screen.getByText("本集合计 8 秒 / 目标 30 秒")).toBeInTheDocument());
+  });
+
+  it("keeps line-level blocking diagnostics visible when entering edit mode", async () => {
+    vi.spyOn(API, "getScriptReview").mockResolvedValue(
+      pendingState({
+        content: {
+          units: [
+            { unit_id: "E1U01", duration_seconds: 8, source_text: "阿离撑伞走过长街。", text: "门开了\n@[阿离]：｛我来了。｝" },
+          ],
+        },
+        blocking_issues: [
+          { code: "fullwidth_braces", label: "unit E1U01", message: "unit E1U01 第 2 行使用了全角花括号", line: 1, item_index: 0 },
+        ],
+      }),
+    );
+    render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
+    expect(await screen.findByText("视频单元 1 第 2 行使用了全角花括号")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑文稿" }));
+    expect(screen.getByRole("textbox", { name: "视频单元 1 正文" })).toBeInTheDocument();
+    expect(screen.getByText("视频单元 1 第 2 行使用了全角花括号")).toBeInTheDocument();
+  });
+
+  it("retains unsaved local edits read-only when remote removes the plan and blocks confirm while outdated", async () => {
+    vi.spyOn(API, "getScriptReview")
+      .mockResolvedValueOnce(pendingState())
+      .mockResolvedValue(pendingState({ status: "no_script_plan", content: null, fingerprint: null }));
+
+    render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑文稿" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "视频单元 1 正文" }), {
+      target: { value: "@[阿离] 本地未保存稿 @[长街]" },
+    });
+
+    act(() => {
+      useAppStore.getState().invalidateEntities(["script_plan:episode_1"]);
+    });
+
+    expect(await screen.findByText("脚本规划已在别处更新，当前未保存的修改不会被自动覆盖")).toBeInTheDocument();
+    expect(screen.getByText(/本地未保存稿/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /确认拆分，继续生成/ })).toBeDisabled();
+    expect(screen.queryByRole("heading", { name: "这一集还没有脚本" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改并载入最新" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃修改" }));
+    expect(await screen.findByRole("heading", { name: "这一集还没有脚本" })).toBeInTheDocument();
   });
 
   it("shows no comparison when the project has no target", async () => {
@@ -1103,5 +1153,65 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
 
     await waitFor(() => expect(screen.getByRole("img", { name: "视频单元 1" })).toBeInTheDocument());
     expect(screen.queryByText(/本集合计/)).not.toBeInTheDocument();
+  });
+
+  it("keeps sibling confirm, replan, and edit controls disabled while post-discard refresh is pending", async () => {
+    const user = userEvent.setup();
+    const refreshDeferred = createDeferred<Awaited<ReturnType<typeof API.getWorkspace>>>();
+    vi.spyOn(API, "getScriptReview").mockResolvedValue(pendingState());
+    vi.spyOn(API, "startBlankScript").mockResolvedValue({ success: true, script_file: "scripts/episode_1.json" });
+    const getWorkspace = vi.spyOn(API, "getWorkspace").mockImplementationOnce(() => refreshDeferred.promise);
+    const confirm = vi.spyOn(API, "confirmScriptReview");
+    useScriptPlanStore.getState().close();
+
+    try {
+      render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
+      const blankButton = await screen.findByRole("button", { name: "从空白开始" });
+      const confirmButton = screen.getByRole("button", { name: /确认拆分，继续生成/ });
+      const replanButton = screen.getByRole("button", { name: "重新规划" });
+      const editButton = screen.getByRole("button", { name: "编辑文稿" });
+
+      await user.click(blankButton);
+      const discardDialog = await screen.findByRole("alertdialog", { name: "弃置未确认的脚本规划？" });
+      await user.click(within(discardDialog).getByRole("button", { name: "从空白开始" }));
+
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(getWorkspace).toHaveBeenCalledTimes(1));
+
+      expect(confirmButton).toBeDisabled();
+      expect(replanButton).toBeDisabled();
+      expect(editButton).toBeDisabled();
+      expect(blankButton).toBeDisabled();
+
+      fireEvent.click(confirmButton);
+      fireEvent.click(replanButton);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(useScriptPlanStore.getState().request).toBeNull();
+
+      await act(async () => {
+        refreshDeferred.resolve(
+          makeWorkspaceResponse({
+            title: "P",
+            content_mode: "narration",
+            style: "Anime",
+            episodes: [{ episode: 1, title: "第一集", script_file: "scripts/episode_1.json", script_status: "generated" }],
+            characters: {},
+            scenes: {},
+            props: {},
+          }),
+        );
+        await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(confirmButton).toBeEnabled();
+        expect(replanButton).toBeEnabled();
+        expect(editButton).toBeEnabled();
+        expect(blankButton).toBeEnabled();
+      });
+    } finally {
+      useProjectsStore.setState(useProjectsStore.getInitialState(), true);
+      useScriptPlanStore.getState().close();
+    }
   });
 });

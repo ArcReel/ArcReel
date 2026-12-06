@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -28,15 +29,18 @@ from lib.backends.video_backends.registry import (
     metered_usage_for_model,
     video_capabilities_for_model,
 )
-from lib.custom_provider.factory import create_custom_backend
+from lib.generation.task_failure import parse_failure, render_failure
+from lib.generation.task_failure_encoding import encode_task_failure_message
+from lib.i18n import SUPPORTED_LOCALES
+from lib.i18n import _ as translate_message
+from tests.custom_backend_support import create_custom_backend
+from tests.factories import image_bytes, make_display_names
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
 from tests.http_capture import capture_http, only_request, request_json
 
 _BASE = "https://api-beijing.klingai.com"
 _DOWNLOAD_URL = "https://cdn.test/final.mp4"
 _ENDPOINT = "kling-video-model-path"
-
-# 最小响应样本，字段取自官方「Kling 4.0 - 文生视频」页的创建任务与按任务 ID 查询任务（docs/api-docs/endpoints/kling-video-model-path.md）。
 
 
 def _submitted(task_id: str = "893605946402811985") -> httpx.Response:
@@ -79,7 +83,7 @@ def _request(tmp_path: Path, **overrides) -> VideoGenerationRequest:
 
 def _frame(tmp_path: Path, name: str) -> Path:
     path = tmp_path / name
-    path.write_bytes(b"\x89PNG\r\n" + name.encode())
+    path.write_bytes(image_bytes(sum(name.encode())))
     return path
 
 
@@ -100,9 +104,33 @@ class TestConstructionAndCapabilities:
         assert _backend(base_url=configured)._base_url == expected
 
     def test_access_key_secret_key_is_rejected(self):
-        # 官方：Access Key / Secret Key 只适用于旧版 API
-        with pytest.raises(ValueError, match="只支持 API Key"):
+        with pytest.raises(VideoCapabilityError) as caught:
             KlingModelPathVideoBackend(auth_mode="jwt", access_key="ak", secret_key="sk")
+        assert caught.value.code == "video_kling_api_key_required"
+        assert caught.value.params == {"model": "kling-4.0"}
+
+    def test_jwt_capability_error_encodes_and_renders_in_all_locales(self):
+        with pytest.raises(VideoCapabilityError) as caught:
+            KlingModelPathVideoBackend(auth_mode="jwt", access_key="ak", secret_key="sk", model="kling-4.0-flash")
+        assert caught.value.code == "video_kling_api_key_required"
+        assert caught.value.params == {"model": "kling-4.0-flash"}
+
+        stored = encode_task_failure_message(caught.value)
+        assert parse_failure(stored) == ("video_kling_api_key_required", {"model": "kling-4.0-flash"})
+
+        messages = [
+            render_failure(stored, partial(translate_message, locale=locale), make_display_names(locale))
+            for locale in SUPPORTED_LOCALES
+        ]
+        assert len(set(messages)) == len(SUPPORTED_LOCALES)
+        for message in messages:
+            assert message
+            assert "kling-4.0-flash" in message
+            assert "video_kling_api_key_required" not in message
+
+    def test_unknown_auth_mode_is_rejected_with_value_error(self):
+        with pytest.raises(ValueError, match="auth_mode"):
+            KlingModelPathVideoBackend(auth_mode="oauth", api_key="static-key")
 
     def test_missing_api_key_is_rejected(self):
         with pytest.raises(ValueError, match="API Key"):
@@ -145,7 +173,6 @@ class TestPayload:
         assert payload["contents"][0]["text"] == "a girl on the train"
         assert payload["contents"][1]["url"]
         assert payload["contents"][1]["url"] != payload["contents"][2]["url"]
-        # 图生视频的画面比例跟随首帧，请求体没有 aspect_ratio
         assert payload["settings"] == {"resolution": "1080p", "duration": 12}
 
     def test_last_frame_narrowed_by_entry_is_refused(self, tmp_path):
@@ -228,7 +255,6 @@ class TestGenerate:
             body = request_json(only_request(submit))
             assert [c["type"] for c in body["contents"]] == ["prompt", "first_frame"]
 
-        # kling-3.0-turbo 不回报 usage，结算取下发的时长
         assert result.duration_seconds == 12
 
     async def test_failed_task_raises_with_upstream_message(self, tmp_path):
@@ -371,5 +397,4 @@ class TestCustomProvider:
             await backend.generate(_request(tmp_path))
 
             assert json.loads(only_request(submit).content)["prompt"] == "a girl on the train"
-            # 覆盖路径不带 query 时保留原请求的 task_ids
             assert dict(only_request(poll).url.params) == {"task_ids": "t-1"}

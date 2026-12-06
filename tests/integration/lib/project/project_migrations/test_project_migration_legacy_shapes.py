@@ -22,6 +22,9 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.artifacts.artifact_planner import plan_artifact_target_state
+from lib.artifacts.sqlite_history import SQLiteHistory
+from lib.infra.path_safety import safe_resolve
+from lib.infra.project_write_journal import is_history_database_name
 from lib.project.asset_derivatives import derivative_artifact_key
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_report import (
@@ -33,7 +36,7 @@ from lib.project.project_migration_report import (
 from lib.project.project_migrations import legacy_shapes, runner, v6_to_v7_ad_reference_video_units
 from lib.project.project_migrations.legacy_shapes import normalize_legacy_shapes
 from lib.project.project_migrations.runner import migrate_project_with_verdict
-from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION, SQLITE_HISTORY_SCHEMA_VERSION
 from lib.project.resource_paths import (
     CHARACTER_DERIVATIVE_RESOURCE_TYPE,
     END_FRAME_RESOURCE_TYPE,
@@ -52,6 +55,7 @@ from tests.legacy_project_shapes import (
     break_script_item_ids,
     cross_bind_episode_scripts,
     duplicate_legacy_ad_ids,
+    read_version_history,
     refer_to_asset_in_episode,
     repoint_registered_asset_sheet,
     reuse_item_id_across_episodes,
@@ -63,7 +67,9 @@ from tests.legacy_project_shapes import (
     share_episode_script,
     share_reference_files,
     share_reference_files_with_occupied_targets,
+    write_legacy_ad_duplicate_ids_project,
     write_legacy_ad_reference_video_project,
+    write_legacy_dangling_alias_reference_project,
     write_legacy_reference_video_project,
     write_legacy_script_plan_project,
     write_legacy_shared_reference_project,
@@ -89,6 +95,13 @@ def _commits_a_rebind(path: Path, payload: Any) -> bool:
 def _migrate(project_dir: Path) -> None:
     assert migrate_project_with_verdict(project_dir) is None
     assert _read_json(project_dir / "project.json")["schema_version"] == CURRENT_PROJECT_SCHEMA_VERSION
+
+
+def _ensure_history_for_schema(project_dir: Path, schema_version: int) -> None:
+    if schema_version >= SQLITE_HISTORY_SCHEMA_VERSION:
+        history = SQLiteHistory(project_dir)
+        if not history.is_enabled():
+            history.create({})
 
 
 def _adjusted(project_dir: Path) -> list[tuple[str, int | None, dict[str, str]]]:
@@ -244,6 +257,73 @@ def test_schema_five_shared_references_survive_namespace_renames(tmp_path: Path,
     assert [item.code for item in shown.adjusted] == ["shared_reference_file_copied"] * 3
 
 
+def test_absolute_shared_reference_through_parent_alias_keeps_its_bytes(tmp_path: Path) -> None:
+    project_dir = write_legacy_shared_reference_project(tmp_path / "projects")
+    alias = tmp_path / "alias"
+    alias.symlink_to(project_dir.parent, target_is_directory=True)
+    aliased_project_dir = alias / project_dir.name
+    project_path = project_dir / "project.json"
+    project = _read_json(project_path)
+    project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION - 1
+    project["characters"]["Bob"]["reference_image"] = str(aliased_project_dir / "characters/refs/Alice.png")
+    project["products"] = {}
+    project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, project["schema_version"])
+
+    _migrate(aliased_project_dir)
+
+    migrated = _read_json(project_path)
+    reference = migrated["characters"]["Bob"]["reference_image"]
+    assert reference == "characters/refs/Bob.png"
+    assert (project_dir / reference).read_bytes() == b"image"
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_dangling_shared_reference_through_parent_alias_stays_unreadable(tmp_path: Path, absolute: bool) -> None:
+    project_dir = write_legacy_dangling_alias_reference_project(tmp_path, absolute=absolute)
+    project_path = project_dir / "project.json"
+    reference = _read_json(project_path)["characters"]["Bob"]["reference_image"]
+    assert safe_resolve(project_dir, reference) is None
+
+    _migrate(project_dir)
+
+    migrated = _read_json(project_path)
+    assert safe_resolve(project_dir, migrated["characters"]["Bob"]["reference_image"]) is None
+    assert (project_dir / migrated["characters"]["Alice"]["reference_image"]).read_bytes() == b"image"
+    assert not (project_dir / "characters/refs/Bob.png").exists()
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_dangling_alias_reference_colliding_with_planned_copy_target_is_not_rebound(
+    tmp_path: Path, absolute: bool
+) -> None:
+    project_dir = write_legacy_shared_reference_project(tmp_path / "real" / "projects")
+    alias = tmp_path / "alias"
+    alias.symlink_to(project_dir.parent, target_is_directory=True)
+    aliased_project_dir = alias / project_dir.name
+    project_path = project_dir / "project.json"
+    project = _read_json(project_path)
+    project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION - 1
+    rel_reference = f"../../alias/{project_dir.name}/characters/refs/Bob.png"
+    reference = str(aliased_project_dir / rel_reference) if absolute else rel_reference
+    project["characters"]["Charlie"] = {"description": "Charlie", "reference_image": reference}
+    project["products"] = {}
+    orphan = project_dir / "characters/refs/Charlie.png"
+    orphan.write_bytes(b"charlie-orphan")
+    project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, project["schema_version"])
+    assert safe_resolve(aliased_project_dir, reference) is None
+
+    _migrate(aliased_project_dir)
+
+    migrated = _read_json(project_path)
+    assert migrated["characters"]["Bob"]["reference_image"] == "characters/refs/Bob.png"
+    assert (project_dir / "characters/refs/Bob.png").read_bytes() == b"image"
+    assert migrated["characters"]["Charlie"]["reference_image"] == reference
+    assert safe_resolve(aliased_project_dir, migrated["characters"]["Charlie"]["reference_image"]) is None
+    assert orphan.read_bytes() == b"charlie-orphan"
+
+
 @pytest.mark.parametrize("fail_commit", [False, True])
 def test_swapped_shared_references_keep_each_original_content(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_commit: bool
@@ -255,6 +335,7 @@ def test_swapped_shared_references_keep_each_original_content(
     project["characters"]["Alice"]["reference_image"] = "characters/refs/Bob.png"
     project["products"] = {}
     project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, project["schema_version"])
     (project_dir / "characters/refs/Bob.png").write_bytes(b"bob-image")
     write = legacy_shapes.atomic_write_json
 
@@ -285,6 +366,7 @@ def test_shared_reference_copy_failure_keeps_the_displaced_original_in_the_retry
     project = _read_json(project_path)
     project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION - 1
     project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, project["schema_version"])
     target = project_dir / "characters/refs/Bob.png"
     target.write_bytes(b"displaced-original")
     write = legacy_shapes.atomic_write_bytes
@@ -347,7 +429,6 @@ def test_reference_files_shared_with_another_asset_get_their_own_copy(tmp_path: 
 
 @pytest.mark.parametrize("resolved_project_dir", [False, True])
 def test_a_reference_spelled_differently_still_gets_its_own_copy(tmp_path: Path, resolved_project_dir: bool) -> None:
-    # 旧版 PATCH 原样收下任意字符串：带 ``..`` / ``.`` 段、反斜杠或项目内绝对路径，运行时照样读到别的资产名下的文件。
     project_dir, *_ = _project(tmp_path)
     advance_project_schema(project_dir, to_version=CURRENT_PROJECT_SCHEMA_VERSION - 1)
     contents = share_reference_files(project_dir)
@@ -383,7 +464,6 @@ def test_a_reference_spelled_differently_still_gets_its_own_copy(tmp_path: Path,
 def test_an_asset_name_with_path_separators_gets_no_copy_outside_its_directory(
     tmp_path: Path, from_version: int
 ) -> None:
-    # 导入包在校验资产名之前跑迁移链：名字里的 ``..`` 段不能把共用参考文件的副本带出项目目录。
     if from_version == 5:
         project_dir = write_legacy_shared_reference_project(ProjectManager(tmp_path).projects_dir)
         image, audio = "characters/refs/Alice.png", "characters/refs_audio/Alice.wav"
@@ -418,7 +498,6 @@ def test_copying_shared_reference_files_converges_after_a_failed_commit(
             raise OSError("disk full")
         write(path, payload)
 
-    # 副本都已落盘、保留副本也已挪出，改指的 project.json 提交失败。
     with monkeypatch.context() as patch:
         patch.setattr(legacy_shapes, "atomic_write_json", fail_on_project)
         with pytest.raises(OSError, match="disk full"):
@@ -443,6 +522,7 @@ def test_a_sheet_copy_preserves_the_original_image_referencing_its_target(tmp_pa
     project = _read_json(project_path)
     project["schema_version"] = from_version
     project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, from_version)
 
     _migrate(project_dir)
 
@@ -451,8 +531,9 @@ def test_a_sheet_copy_preserves_the_original_image_referencing_its_target(tmp_pa
     assert (project_dir / bob["reference_image"]).read_bytes() == b"Bob-reference"
     assert bob["character_sheet"] == "characters/Bob.png"
     assert bob["reference_image"] == "characters/refs/Bob.png"
-    status = WorkflowStateService(manager).get_status("demo").artifacts["asset_sheets"]
-    assert "Bob" in status["character"]["current_ids" if from_version == 5 else "missing_ids"]
+    assert _sheet_status(project_dir, "character", "Bob", bob["character_sheet"]) == (
+        "current" if from_version == 5 else "missing"
+    )
 
 
 @pytest.mark.parametrize("directory", ["refs", "refs_audio"])
@@ -468,6 +549,7 @@ def test_reference_copy_targets_preserve_all_fields_and_sheet_currency(
     project = _read_json(project_path)
     project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION - 1
     project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, project["schema_version"])
     key = ArtifactKey.asset_sheet("character", "Bob")
     adapter = ProjectArtifactManifestAdapter(project_dir)
     claim = plan_artifact_target_state(project_dir).entries[key]
@@ -488,8 +570,6 @@ def test_reference_copy_targets_preserve_all_fields_and_sheet_currency(
     assert _sheet_status(project_dir, "character", "Bob", bob["character_sheet"]) == currency
     expected = None if currency == "missing" else (bob["character_sheet"], claim.basis_digest)
     assert _sheet_claim(project_dir, "character", "Bob") == expected
-    status = WorkflowStateService(manager).get_status("demo").artifacts["asset_sheets"]
-    assert "Bob" in status["character"][f"{currency}_ids"]
 
 
 def test_product_reference_lists_keep_distinct_reserved_copy_targets(tmp_path: Path) -> None:
@@ -509,6 +589,7 @@ def test_product_reference_lists_keep_distinct_reserved_copy_targets(tmp_path: P
     }
     (project_dir / "products/Tea.png").write_bytes(b"Tea-reference")
     project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, project["schema_version"])
 
     _migrate(project_dir)
 
@@ -537,6 +618,7 @@ def test_a_copy_does_not_become_the_content_of_an_unreadable_reference(tmp_path:
     project = _read_json(project_path)
     project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION - 1
     project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, project["schema_version"])
 
     _migrate(project_dir)
 
@@ -569,6 +651,7 @@ def test_a_missing_reference_stays_missing_when_its_own_target_is_occupied(
     if referenced:
         project["characters"]["Alice"]["reference_image"] = target
     project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, from_version)
 
     _migrate(project_dir)
 
@@ -583,8 +666,9 @@ def test_a_missing_reference_stays_missing_when_its_own_target_is_occupied(
     assert report is not None
     backups = [project_dir / item.backup for item in report.adjusted if item.backup]
     assert any(path.read_bytes() == b"orphan-reference" for path in backups)
-    status = WorkflowStateService(manager).get_status("demo").artifacts["asset_sheets"]
-    assert name in status["character"]["current_ids" if from_version == 5 else "missing_ids"]
+    assert _sheet_status(project_dir, "character", name, bob["character_sheet"]) == (
+        "current" if from_version == 5 else "missing"
+    )
     after = {path.relative_to(project_dir): path.read_bytes() for path in project_dir.rglob("*") if path.is_file()}
     assert not runner.migrate_project_dir(project_dir)
     assert {
@@ -603,6 +687,7 @@ def test_clearing_a_missing_references_target_rolls_back_on_commit_failure(
     project = _read_json(project_path)
     project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION - 1
     project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, project["schema_version"])
     before = {path.relative_to(project_dir): path.read_bytes() for path in project_dir.rglob("*") if path.is_file()}
     write_json = legacy_shapes.atomic_write_json
 
@@ -640,6 +725,7 @@ def test_a_differently_spelled_reference_to_the_copy_target_keeps_its_content(tm
     project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION - 1
     project["characters"]["Bob"]["reference_image"] = spelling
     project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, project["schema_version"])
 
     _migrate(project_dir)
 
@@ -660,6 +746,7 @@ def test_a_list_copy_skips_the_sequence_slot_of_a_missing_sibling(tmp_path: Path
         "Tea": {"description": "Tea", "reference_images": ["products/refs/Tea_1.png", "characters/Bob.png"]}
     }
     project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, project["schema_version"])
 
     _migrate(project_dir)
 
@@ -681,10 +768,16 @@ def test_colliding_copy_targets_roll_back_every_file_and_retry_cleanly(
     project = _read_json(project_path)
     project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION - 1
     project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, project["schema_version"])
     key = ArtifactKey.asset_sheet("character", "Bob")
     claim = plan_artifact_target_state(project_dir).entries[key]
     assert ProjectArtifactManifestAdapter(project_dir).put_entry(key, claim)
-    before = {path.relative_to(project_dir): path.read_bytes() for path in project_dir.rglob("*") if path.is_file()}
+    before = {
+        path.relative_to(project_dir): path.read_bytes()
+        for path in project_dir.rglob("*")
+        if path.is_file() and not is_history_database_name(path.name)
+    }
+    history_before = read_version_history(project_dir)
     write_json, write_bytes = legacy_shapes.atomic_write_json, legacy_shapes.atomic_write_bytes
 
     def fail_on_project(path: Path, payload: Any) -> None:
@@ -705,6 +798,7 @@ def test_colliding_copy_targets_roll_back_every_file_and_retry_cleanly(
         with pytest.raises(OSError, match="disk full"):
             runner.migrate_project_dir(project_dir)
     assert all((project_dir / rel).read_bytes() == data for rel, data in before.items())
+    assert read_version_history(project_dir) == history_before
     assert not (project_dir / "characters/Bob.png").exists()
     assert not (project_dir / "characters/refs/Bob.png").exists()
     assert not list(project_dir.rglob("*.kept.*"))
@@ -769,15 +863,13 @@ def _assert_sheets_keep_their_currency(
     assert (project_dir / "scenes/雨巷.png").read_bytes() == contents["props/伞.png"]
     assert (project_dir / "characters/refs/阿离.png").read_bytes() == contents["characters/refs/阿离.png"]
     assert (project_dir / "props/伞.png").read_bytes() == contents["props/伞.png"]
-    # 登记在共用路径上的随改指换到副本，依据摘要不变：副本与原文件同字节，仍读作时新。
     assert _sheet_claim(project_dir, "character", "阿青") == ("characters/阿青.png", qing_digest)
     assert _sheet_status(project_dir, "character", "阿青", "characters/阿青.png") == "current"
-    # 「雨巷」原有的登记描述的是被挪成保留副本的那张图：撤掉，改指前后都读作缺失，不借副本伪造成时新。
     assert _sheet_claim(project_dir, "scene", "雨巷") is None
     assert _sheet_status(project_dir, "scene", "雨巷", "scenes/雨巷.png") == "missing"
-    sheets = WorkflowStateService(ProjectManager(str(tmp_path))).get_status("demo").artifacts["asset_sheets"]
-    assert "阿青" in sheets["character"]["current_ids"]
-    assert "雨巷" in sheets["scene"]["missing_ids"]
+    assets = WorkflowStateService(ProjectManager(str(tmp_path))).get_project_summary("demo").assets
+    assert assets["character"].available == 2
+    assert assets["scene"].available == 0
 
 
 def test_an_asset_sheet_shared_with_another_asset_gets_its_own_copy_and_keeps_its_currency(tmp_path: Path) -> None:
@@ -819,7 +911,6 @@ def test_a_failed_sheet_copy_commit_rolls_the_claims_back_and_the_retry_converge
         with pytest.raises(OSError, match="disk full"):
             runner.migrate_project_dir(project_dir)
 
-    # 改指没能提交：复制落点、登记与 project.json 一并回到改前。
     assert (project_dir / "characters/阿青.png").read_bytes() == b"qing-stray"
     assert (project_dir / "scenes/雨巷.png").read_bytes() == contents["scenes/雨巷.png"]
     assert (project_dir / MANIFEST_FILENAME).read_bytes() == manifest
@@ -910,6 +1001,7 @@ def test_a_sheet_copy_does_not_write_through_a_symlink_directory(tmp_path: Path)
     project["characters"] = {"Bob": {"description": "Bob", "character_sheet": "props/Umbrella.png"}}
     project["props"] = {"Umbrella": {"description": "Umbrella", "prop_sheet": "props/Umbrella.png"}}
     project_path.write_text(json.dumps(project), encoding="utf-8")
+    _ensure_history_for_schema(project_dir, project["schema_version"])
     (project_dir / "props/Umbrella.png").write_bytes(b"source")
     outside = tmp_path / "outside"
     (project_dir / "characters").rename(outside)
@@ -971,7 +1063,6 @@ def test_bidirectional_sheet_sharing_with_crossed_claims_carries_both_claims(tmp
     project_path.write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
     ali_bytes = (project_dir / "characters/阿离.png").read_bytes()
     (project_dir / "characters/阿青.png").write_bytes(b"qing")
-    # 两张图的登记都在各自共用的路径上：逐条改指时，第一条会落到另一条尚未换走的路径上。
     adapter = ProjectArtifactManifestAdapter(project_dir)
     ali_key = ArtifactKey.asset_sheet("character", "阿离")
     qing_key = ArtifactKey.asset_sheet("character", "阿青")
@@ -1106,7 +1197,6 @@ def test_dialogue_speakers_and_unit_text_mentions_follow_the_kept_name(tmp_path:
     [unit] = _read_json(project_dir / "scripts" / "episode_1.json")["video_units"]
     assert unit["text"] == "@[Alice]：{你好}\n@[Alice]推门，@[Alice]回头"
     [scene] = _read_json(project_dir / "scripts" / "episode_2.json")["scenes"]
-    # 改写后与保留名重复的引用只留一个。
     assert scene["characters_in_scene"] == ["Alice"]
     assert scene["dialogue"] == [{"speaker": "Alice", "line": "走吧"}]
     assert [(item.code, item.episode) for item in record] == [
@@ -1149,7 +1239,6 @@ def test_references_rewritten_before_a_failed_write_stay_in_the_report(
             raise OSError("disk full")
         write(path, payload)
 
-    # 第 1 集已改写落盘、第 2 集写盘失败：重跑发现不了第 1 集的改写，报告要靠失败时的记录带到重试。
     with monkeypatch.context() as patch:
         patch.setattr(legacy_shapes, "atomic_write_json", fail_on_second_episode)
         with pytest.raises(OSError, match="disk full"):
@@ -1195,8 +1284,6 @@ def test_derivatives_of_a_dropped_case_variant_join_the_kept_name(tmp_path: Path
             basis=ArtifactBasis.build("test/derivative-sheet", kind_version=1, inputs={"sheet": sheet}),
         )
     hat_claim = ProjectArtifactManifestAdapter(project_dir).get_entry(hat_key)
-    versions_path = project_dir / "versions" / "versions.json"
-    versions = _read_json(versions_path) if versions_path.is_file() else {}
     hat_history = {
         "current_version": 1,
         "versions": [
@@ -1208,17 +1295,27 @@ def test_derivatives_of_a_dropped_case_variant_join_the_kept_name(tmp_path: Path
             }
         ],
     }
-    versions.setdefault(CHARACTER_DERIVATIVE_RESOURCE_TYPE, {}).update(
-        {f"{variant}/Hat": hat_history, f"{variant}/Coat": hat_history}
-    )
-    versions_path.parent.mkdir(parents=True, exist_ok=True)
-    versions_path.write_text(json.dumps(versions, ensure_ascii=False), encoding="utf-8")
+    sqlite_history = SQLiteHistory(project_dir)
+    if sqlite_history.is_enabled():
+        batch = sqlite_history.resources(())
+        batch[CHARACTER_DERIVATIVE_RESOURCE_TYPE] = {
+            f"{variant}/Hat": hat_history,
+            f"{variant}/Coat": hat_history,
+        }
+        sqlite_history.save(batch)
+    else:
+        versions_path = project_dir / "versions" / "versions.json"
+        versions = _read_json(versions_path) if versions_path.is_file() else {}
+        versions.setdefault(CHARACTER_DERIVATIVE_RESOURCE_TYPE, {}).update(
+            {f"{variant}/Hat": hat_history, f"{variant}/Coat": hat_history}
+        )
+        versions_path.parent.mkdir(parents=True, exist_ok=True)
+        versions_path.write_text(json.dumps(versions, ensure_ascii=False), encoding="utf-8")
     refer_to_asset_in_episode(project_dir, 1, "characters_in_segment", f"{variant}/Coat")
     refer_to_asset_in_episode(project_dir, 1, "characters_in_segment", f"{variant}/Hat")
 
     _migrate(project_dir)
 
-    # 迁走的衍生图搬到保留名下，之后改名衍生或本体时按规范路径搬图，条目里的路径对得上。
     kept_hat_sheet = "characters/derivatives/Alice/Hat.png"
     kept = _read_json(project_dir / "project.json")["characters"]["Alice"]
     assert kept["derivatives"] == {
@@ -1233,9 +1330,8 @@ def test_derivatives_of_a_dropped_case_variant_join_the_kept_name(tmp_path: Path
     assert hat_key not in entries
     assert hat_claim is not None
     assert entries[derivative_artifact_key("Alice", "Hat")] == replace(hat_claim, artifact_path=kept_hat_sheet)
-    # 并入已有衍生的那条撤掉登记与历史：留着会按不区分大小写的路径占住保留方衍生的登记位。
     assert coat_key not in entries
-    derivative_history = _read_json(versions_path)[CHARACTER_DERIVATIVE_RESOURCE_TYPE]
+    derivative_history = read_version_history(project_dir)[CHARACTER_DERIVATIVE_RESOURCE_TYPE]
     assert f"{variant}/Hat" not in derivative_history
     assert f"{variant}/Coat" not in derivative_history
     assert derivative_history["Alice/Hat"] == hat_history
@@ -1261,7 +1357,6 @@ def test_a_moved_derivative_without_its_sheet_on_disk_still_points_under_the_kep
 
     normalize_legacy_shapes(project_dir, schema_version=CURRENT_PROJECT_SCHEMA_VERSION - 1, record=[])
 
-    # 与改名衍生一致：路径跟着本体走，不看图在不在盘上。
     [kept] = _read_json(project_dir / "project.json")["characters"].values()
     assert kept["derivatives"]["Hat"]["character_sheet"] == "characters/derivatives/Alice/Hat.png"
 
@@ -1281,7 +1376,6 @@ def test_derivatives_of_several_case_variants_fold_into_each_other(tmp_path: Pat
 
     normalize_legacy_shapes(project_dir, schema_version=CURRENT_PROJECT_SCHEMA_VERSION - 1, record=[])
 
-    # 后一条变体的 hat 与前一条迁入的 Hat 只差大小写，并入它。
     assert _read_json(project_dir / "project.json")["characters"] == {
         "Alice": {"description": "保留", "derivatives": {"Hat": {"description": "变体的帽子", "character_sheet": ""}}}
     }
@@ -1314,7 +1408,6 @@ def _migrated_state(project_dir: Path) -> tuple[Any, ...]:
         {key: value for key, value in _read_json(project_dir / "project.json").items() if key != "episodes"},
         _read_json(project_dir / "scripts" / "episode_1.json"),
         _read_json(project_dir / "drafts" / "episode_1" / "script_plan_segments.json"),
-        # 中途失败时先落盘的改动先记下，重跑后报告里的先后与一次跑完不同，内容一致。
         sorted((item.code, item.episode or 0, sorted(item.params.items())) for item in report.adjusted),
     )
 
@@ -1326,7 +1419,6 @@ def test_a_normalization_that_fails_after_rewriting_references_converges_on_retr
     _migrate(once)
     retried = _variant_project(tmp_path / "retried")
 
-    # 引用已改写落盘、资产表还没提交时失败：重跑仍能发现变体，结果与一次跑完一致。
     with monkeypatch.context() as patch:
         _fail_committing_without_variant(patch)
         assert migrate_project_with_verdict(retried) is not None
@@ -1372,7 +1464,6 @@ def test_a_confirmed_script_plan_under_pre_v10_names_stays_confirmed_after_its_r
     project_dir = write_legacy_script_plan_project(tmp_path, variant="narration", schema_version=9)
     project = _read_json(project_dir / "project.json")
     project["characters"] = {"Alice": {"description": "保留"}, "ALICE": {"description": "变体"}}
-    # 第 2 集只有已确认的脚本规划，正式脚本要由 v14→v15 按这份确认转出。
     legacy_plan = project_dir / "drafts" / "episode_2" / "step1_segments.json"
     plan = _read_json(legacy_plan)
     plan["segments"][0]["characters_in_segment"] = ["ALICE"]
@@ -1488,9 +1579,13 @@ def test_an_item_id_two_episodes_share_stays_with_one_and_is_renumbered_in_the_o
     assert ArtifactKey.episode_storyboard(other, item_id) not in entries
 
 
-def test_duplicate_ids_in_a_legacy_ad_shot_index_are_renumbered(tmp_path: Path) -> None:
-    project_dir = write_legacy_ad_reference_video_project(tmp_path / "projects")
-    duplicate_legacy_ad_ids(project_dir)
+@pytest.mark.parametrize("root_is_alias", [False, True])
+def test_duplicate_ids_in_a_legacy_ad_shot_index_are_renumbered(tmp_path: Path, root_is_alias: bool) -> None:
+    project_dir = write_legacy_ad_duplicate_ids_project(tmp_path / "projects")
+    if root_is_alias:
+        alias = tmp_path / "alias"
+        alias.symlink_to(project_dir.parent, target_is_directory=True)
+        project_dir = alias / project_dir.name
 
     _migrate(project_dir)
 
@@ -1500,6 +1595,9 @@ def test_duplicate_ids_in_a_legacy_ad_shot_index_are_renumbered(tmp_path: Path) 
     assert all(unit.get("needs_replan") is True for unit in units[1:])
     renumbered = [params["from"] for code, _episode, params in _adjusted(project_dir) if code == "item_id_reassigned"]
     assert sorted(renumbered) == ["E1S1", "E1U01"]
+    report = WorkflowStateService(ProjectManager(tmp_path)).get_status(project_dir.name).migration_report
+    assert report is not None
+    assert {item.file for item in report.adjusted if item.code == "item_id_reassigned"} == {"scripts/episode_1.json"}
 
 
 def test_ad_renumbering_survives_a_v6_step_that_fails_after_writing_the_script(
@@ -1514,7 +1612,6 @@ def test_ad_renumbering_survives_a_v6_step_that_fails_after_writing_the_script(
             raise OSError("disk full")
         write(path, payload)
 
-    # 剧本已改成新单元并换了号，提交 project.json 时失败：重跑时剧本里已没有可发现的换号。
     with monkeypatch.context() as patch:
         patch.setattr(v6_to_v7_ad_reference_video_units, "atomic_write_json", fail_on_project_json)
         assert migrate_project_with_verdict(project_dir) is not None
@@ -1665,7 +1762,7 @@ def test_a_schema_8_reference_draft_the_process_cannot_open_is_left_as_is(tmp_pa
 )
 def test_a_video_whose_selected_snapshot_cannot_be_opened_is_reported(tmp_path: Path) -> None:
     project_dir = _write_storyboard_project_with_a_video(tmp_path)
-    versions = _read_json(project_dir / "versions" / "versions.json")
+    versions = read_version_history(project_dir)
     snapshot = project_dir / versions["videos"]["E1S1"]["versions"][0]["file"]
     snapshot.chmod(0)
     try:
@@ -1690,7 +1787,6 @@ def test_adjustments_survive_a_chain_that_fails_and_is_retried(tmp_path: Path, u
     add_duplicate_ledger_entry(project_dir, 1, "episode_1_copy.json")
     script_path = project_dir / "scripts" / "episode_1.json"
     script_bytes = script_path.read_bytes()
-    # 剧本读不出仍拒绝整个项目：链停在半路，已做的规整写进未完成的报告。
     script_path.write_text(unreadable, encoding="utf-8")
 
     assert migrate_project_with_verdict(project_dir) is not None
@@ -1712,7 +1808,6 @@ def test_an_unreadable_script_under_a_noncanonical_binding_stays_where_it_is(tmp
     bound.write_text('{"episode": 1, "segments": [', encoding="utf-8")
     unreadable = bound.read_bytes()
 
-    # 剧本读不出照旧拒绝整个项目；规整不挪它、也不改绑，拒绝点名的仍是盘上原来的文件。
     assert migrate_project_with_verdict(project_dir) is not None
 
     assert bound.read_bytes() == unreadable
@@ -1738,7 +1833,6 @@ def test_adjustments_already_on_disk_survive_a_normalization_that_fails_halfway(
                 raise OSError("disk full")
         write(path, payload)
 
-    # 剧本集号已写回盘上，之后换条目 id 时写盘失败：重跑时规整发现不了集号的改动，只能靠未完成的报告带过去。
     with monkeypatch.context() as patch:
         patch.setattr(legacy_shapes, "atomic_write_json", fail_on_second_script_write)
         assert migrate_project_with_verdict(project_dir) is not None
@@ -1817,7 +1911,6 @@ def test_an_unreadable_script_two_episodes_share_keeps_both_bindings(tmp_path: P
     (project_dir / "scripts" / "episode_1.json").write_text('{"episode": 1, "segments": [', encoding="utf-8")
     ledger = _read_json(project_dir / "project.json")["episodes"]
 
-    # 剧本读不出照旧拒绝整个项目；规整不拆绑定，账本原样留下。
     assert migrate_project_with_verdict(project_dir) is not None
 
     assert _read_json(project_dir / "project.json")["episodes"] == ledger
@@ -1846,12 +1939,10 @@ def test_crossed_bindings_each_land_on_their_own_canonical_script(
     for episode, title in ((1, "第一集"), (2, "第2集")):
         script = _read_json(project_dir / "scripts" / f"episode_{episode}.json")
         assert (script["episode"], script["title"]) == (episode, title)
-    # 没有剧本被挪成保留副本，交叉挪动的临时名也没留下。
     leftovers = [path.name for path in (project_dir / "scripts").iterdir() if ".bak." not in path.name]
     assert sorted(leftovers) == ["episode_1.json", "episode_2.json"]
     report = load_migration_report(project_dir)
     assert report is not None
-    # 改绑按挪动的先后提交，报告也按这个顺序记。
     assert sorted((item.code, item.episode, item.backup) for item in report.adjusted) == [
         ("script_binding_canonicalized", 1, None),
         ("script_binding_canonicalized", 2, None),
@@ -1878,7 +1969,6 @@ def test_records_pointing_at_swapped_bindings_follow_their_own_episode(tmp_path:
     normalize_legacy_shapes(project_dir, schema_version=7, record=[])
 
     videos = _read_json(versions_path)["videos"]
-    # 写回不带目录的文件名，与生成任务、宫格请求写下的形态一致。
     assert {
         resource_id: resource["versions"][0]["execution_script_file"] for resource_id, resource in videos.items()
     } == {
@@ -1907,11 +1997,9 @@ def test_a_rebind_interrupted_between_a_move_and_its_commit_finishes_on_retry(
 
     def interrupt(path: Path, payload: Any) -> None:
         nonlocal commits
-        # 数改绑提交而不是 project.json 的写盘次数：别的步骤多写一次，中断点也不会错位。
         if _commits_a_rebind(path, payload):
             commits += 1
             if commits == interrupted_at:
-                # 每挪一次剧本就提交一次账本：剧本已挪到位、账本还没改，进程在这里停下。
                 raise KeyboardInterrupt
         write(path, payload)
 
@@ -1927,7 +2015,6 @@ def test_a_rebind_interrupted_between_a_move_and_its_commit_finishes_on_retry(
         assert (script["episode"], script["title"]) == (episode, title)
     leftovers = [path.name for path in (project_dir / "scripts").iterdir() if ".bak." not in path.name]
     assert sorted(leftovers) == ["episode_1.json", "episode_2.json"]
-    # 中断前已改绑到临时名的集，报告仍写原来的绑定。
     report = load_migration_report(project_dir)
     assert report is not None
     for item in report.adjusted:
@@ -1952,7 +2039,6 @@ def test_a_kept_copy_made_before_a_failed_rebind_commit_stays_in_the_report(
             raise OSError("disk full")
         write(path, payload)
 
-    # 规范路径上的旧稿已挪成保留副本、剧本也挪到位，提交账本时失败。
     with monkeypatch.context() as patch:
         patch.setattr(legacy_shapes, "atomic_write_json", fail_on_rebind_commit)
         assert migrate_project_with_verdict(project_dir) is not None

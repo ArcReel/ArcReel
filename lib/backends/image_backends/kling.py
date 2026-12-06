@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import ClassVar
 
 from lib.backends.artifact_download_guard import artifact_http_client
+from lib.backends.backend_runtime import read_reference_images, with_artifact_retry
+from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -41,10 +43,10 @@ from lib.backends.image_backends.base import (
     download_image_to_path,
     per_image_usage,
 )
+from lib.backends.input_limits import excess_image_names
 from lib.backends.kling_backend_base import KlingBackendBase
 from lib.backends.kling_shared import (
     extract_kling_image_urls,
-    image_to_base64,
 )
 from lib.backends.providers import PROVIDER_KLING
 from lib.backends.transport_layer import TransportLayer
@@ -59,13 +61,12 @@ _POLL_INTERVAL_SECONDS = 5.0
 _POLL_MAX_WAIT_SECONDS = 600.0
 
 
-class KlingImageBackend(KlingBackendBase):
+class KlingImageBackend(UrlImageInputMixin, KlingBackendBase):
     """可灵 Kling 图像后端（异步轮询，JWT / Bearer 双模式）。"""
 
-    # 文生图与图生图（多图主体）同一端点。
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
-    # 通道本身不限参考图张数：各图像模型多图主体的上限是模型事实，记在条目上。
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     _media_label = "图像"
 
@@ -92,7 +93,6 @@ class KlingImageBackend(KlingBackendBase):
             http_timeout=http_timeout,
             transport_layer=transport_layer,
         )
-        # 发给可灵 API 的模型名：调用方按 registry 解耦后传入；缺省回退 registry 键名（普通模型键名即 API 名）。
         self._api_model_name = api_model_name or self._model
 
     @property
@@ -102,9 +102,7 @@ class KlingImageBackend(KlingBackendBase):
     async def reference_image_limit(self) -> int | None:
         return self.CHANNEL_REFERENCE_LIMIT
 
-    # ── request building ────────────────────────────────────────────────
-
-    def _build_payload(self, request: ImageGenerationRequest) -> dict:
+    def _build_payload(self, request: ImageGenerationRequest, *, image_values: list[str] | None = None) -> dict:
         """构建图像请求体。无参考图 → 文生图；有参考图 → 图生图（image 数组）。"""
         payload: dict = {
             "model_name": self._api_model_name,
@@ -114,35 +112,14 @@ class KlingImageBackend(KlingBackendBase):
         }
         if request.image_size:
             payload["resolution"] = request.image_size.lower()
-        images = self._encode_references(request.reference_images)
+        images = image_values if image_values is not None else self._encode_references(request.reference_images)
         if images:
             payload["image"] = images
         return payload
 
     def _encode_references(self, reference_images: list[ReferenceImage]) -> list[str]:
         """参考图 → 纯 base64 列表（无 data URI 前缀）；缺失/不可读 fail-loud。"""
-        if not reference_images:
-            return []
-        encoded: list[str] = []
-        unreadable: list[str] = []
-        # names 进多语言错误模板：空路径无文件名时用序号 #N 标识第几张，避免占位漏进非中文报错。
-        for idx, ref in enumerate(reference_images, start=1):
-            path = Path(ref.path) if ref.path else None
-            if path is None or not path.is_file():
-                # path.name 可能为空（如 "." / "/" 解析出空文件名）：回退序号 #N，避免空 token 漏进报错。
-                unreadable.append(path.name if (path and path.name) else f"#{idx}")
-                continue
-            try:
-                encoded.append(image_to_base64(path))
-            except OSError as exc:
-                logger.warning("Kling 参考图读取失败: %s (%s)", path, exc)
-                unreadable.append(path.name)
-        if unreadable:
-            # fail-loud：声明的参考图缺失即中止，不静默用子集生成出错误结果还照常计费。
-            raise ImageCapabilityError(
-                "image_reference_images_unreadable", model=self._model, names=", ".join(unreadable)
-            )
-        return encoded
+        return [image.base64() for image in read_reference_images((ref.path for ref in reference_images), self.model)]
 
     @staticmethod
     def _safe_log_view(payload: dict) -> dict:
@@ -161,8 +138,6 @@ class KlingImageBackend(KlingBackendBase):
             "prompt_len": len(prompt) if isinstance(prompt, str) else 0,
         }
 
-    # ── generate ────────────────────────────────────────────────────────
-
     @staticmethod
     def estimate_usage(facts: ImageRequestFacts) -> Usage:
         """按实际发送的分辨率与参考图数预估用量。"""
@@ -173,22 +148,35 @@ class KlingImageBackend(KlingBackendBase):
         )
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        payload = await asyncio.to_thread(self._build_payload, request)
-        logger.info("调用 Kling 图像 API payload=%s", self._safe_log_view(payload))
-        async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            task_id = await self._submit_task(client, _IMAGE_ENDPOINT, payload)
-            logger.info("Kling 图像任务已创建: task_id=%s model=%s", task_id, self._model)
+        self._validate_request_before_issue(request)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            if request.reference_images and self.image_input_uses_url("reference_images"):
+                urls = [await url_session.issue_url(Path(ref.path)) for ref in request.reference_images]
+                payload = self._build_payload(request, image_values=urls)
+            else:
+                payload = await asyncio.to_thread(self._build_payload, request)
+            logger.info("调用 Kling 图像 API payload=%s", self._safe_log_view(payload))
+            async with artifact_http_client(
+                timeout=self._http_timeout, transport_layer=self._transport_layer
+            ) as client:
+                url_session.mark_submitting()
+                task_id = await self._submit_task(client, _IMAGE_ENDPOINT, payload)
+                url_session.mark_submitted()
+                logger.info("Kling 图像任务已创建: task_id=%s model=%s", task_id, self._model)
 
-            final = await self._poll_until_terminal(
-                lambda: self._poll_query(client, f"{_IMAGE_ENDPOINT}/{task_id}"),
-                poll_interval=_POLL_INTERVAL_SECONDS,
-                max_wait=_POLL_MAX_WAIT_SECONDS,
+                final = await self._poll_until_terminal(
+                    lambda: self._poll_query(client, f"{_IMAGE_ENDPOINT}/{task_id}"),
+                    poll_interval=_POLL_INTERVAL_SECONDS,
+                    max_wait=_POLL_MAX_WAIT_SECONDS,
+                )
+                url_session.mark_settled()
+                download_url = extract_kling_image_urls(final)[0]
+
+            await with_artifact_retry(
+                lambda: download_image_to_path(download_url, request.output_path),
+                label="Kling 图像",
             )
-            # 24h 有效的 image_url 必须在失效前落地：取首张转存本地（组图按张产出，单输出取 [0]）。
-            download_url = extract_kling_image_urls(final)[0]
-
-        await download_image_to_path(download_url, request.output_path)
-        logger.info("Kling 图像下载完成: %s", request.output_path)
+            logger.info("Kling 图像下载完成: %s", request.output_path)
 
         images = payload.get("image")
         return ImageGenerationResult(
@@ -204,22 +192,32 @@ class KlingImageBackend(KlingBackendBase):
             ),
         )
 
+    def _validate_request_before_issue(self, request: ImageGenerationRequest) -> None:
+        del request
+
 
 class KlingSingleImageBackend(KlingImageBackend):
-    """可灵单参考图通道：``image`` 是纯 base64 字符串。"""
+    """可灵单参考图通道：``image`` 是纯 base64 字符串或外部图片 URL。"""
 
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = 1
+    CHANNEL_REFERENCE_LIMIT_HARD: ClassVar[bool] = True
 
-    def _build_payload(self, request: ImageGenerationRequest) -> dict:
+    def _validate_request_before_issue(self, request: ImageGenerationRequest) -> None:
         limit = self.CHANNEL_REFERENCE_LIMIT
         if limit is not None and len(request.reference_images) > limit:
             raise ImageCapabilityError(
                 "image_reference_images_exceeded",
+                names=excess_image_names(
+                    limit, len(request.reference_images), (ref.path for ref in request.reference_images)
+                ),
                 model=self._model,
                 limit=limit,
                 count=len(request.reference_images),
             )
-        payload = super()._build_payload(request)
+
+    def _build_payload(self, request: ImageGenerationRequest, *, image_values: list[str] | None = None) -> dict:
+        self._validate_request_before_issue(request)
+        payload = super()._build_payload(request, image_values=image_values)
         if images := payload.get("image"):
             payload["image"] = images[0]
         return payload

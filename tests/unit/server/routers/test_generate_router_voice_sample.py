@@ -4,13 +4,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import lib.project.project_manager as project_manager_module
 from lib.backends.audio_backends.base import VoiceOption
 from lib.catalog.errors import ModelNotInCatalogError
-from lib.config.resolver import ConfigResolver, NoAvailableProviderError, ProviderModel
+from lib.config.resolver import NoAvailableProviderError, ProviderModel
 from lib.i18n.zh import errors as zh_errors
 from lib.project.resource_paths import resource_relative_path
 from server.auth import CurrentUserInfo, get_current_user
@@ -19,6 +20,8 @@ from server.routers import generate
 from server.services.tasks.generation_context import AudioLaneResult, GenerationContext
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_generation_queue, use_project_manager
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class _FakeQueue:
@@ -68,14 +71,16 @@ def _app(monkeypatch, fake_pm, fake_queue, *, audio_provider_ready=True, resolve
     use_project_manager(monkeypatch, fake_pm)
     use_generation_queue(monkeypatch, fake_queue)
 
-    async def _resolve(self, project, payload):
+    async def _resolve(self, project, payload=None):
         if resolve_error is not None:
             raise resolve_error
         if not audio_provider_ready:
             raise ValueError("未找到可用的 audio 供应商")
         return ProviderModel("dashscope", "qwen3-tts-flash")
 
-    monkeypatch.setattr(ConfigResolver, "resolve_audio_backend", _resolve)
+    from tests.fakes import use_audio_read_identity
+
+    use_audio_read_identity(monkeypatch, _resolve)
 
     app = FastAPI()
     register_error_handlers(app)
@@ -107,8 +112,6 @@ class TestAudioBackendVoices:
                 provider_model=ProviderModel("dashscope", "qwen3-tts-flash"),
                 backend_name="dashscope",
                 backend_model="qwen3-tts-flash",
-                # 生产口径：label 是 lib/i18n 翻译 key，不是直出文案（见
-                # lib/backends/audio_backends/dashscope.py 的 _VOICE_CATALOG 注释）。
                 voices=(VoiceOption(id="Cherry", label="voice_label_dashscope_cherry"),),
             ),
         )
@@ -131,12 +134,9 @@ class TestAudioBackendVoices:
         assert body["configured"] is True
         assert body["provider_id"] == "dashscope"
         assert body["model"] == "qwen3-tts-flash"
-        # 未带 Accept-Language 时按 DEFAULT_LOCALE（zh）渲染。
         assert body["voices"] == [{"id": "Cherry", "label": "芊悦 · 阳光正向的自然年轻女声"}]
 
     def test_configured_localizes_label_by_accept_language(self, tmp_path, monkeypatch):
-        # DashScope 的 label 是翻译 key，未随请求 locale 渲染就是本条要防住的回归——
-        # en/vi 用户看到的下拉会是硬编码中文描述而非本地化文案。
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
         client = _client(monkeypatch, fake_pm, _FakeQueue())
         ctx = self._voices_ctx()
@@ -198,8 +198,6 @@ class TestGenerateCharacterVoiceSample:
         client = _client(monkeypatch, fake_pm, _FakeQueue())
 
         with client:
-            # 冒号是 Windows 保留字符，validate_asset_name 拒绝，但作为单段路径值本身合法，
-            # 不会在到达路由处理函数之前就被 ASGI 路由层拦成 404。
             res = client.post(
                 "/api/v1/projects/demo/characters/a%3Ab/voice-sample",
                 json={"text": "你好", "voice": "Cherry"},

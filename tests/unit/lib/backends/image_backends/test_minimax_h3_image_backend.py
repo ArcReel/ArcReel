@@ -25,7 +25,6 @@ from arcreel_catalog_core import (
     endpoint_version_floor,
     parse_catalog,
 )
-from lib.backends.http_status_errors import AmbiguousSubmitError
 from lib.backends.image_backends.base import (
     ImageCapability,
     ImageCapabilityError,
@@ -38,6 +37,7 @@ from lib.backends.image_backends.minimax import MiniMaxH3ImageBackend
 from lib.backends.providers import PROVIDER_MINIMAX
 from lib.billing.metering import Priced, Unpriced, UnpricedReason, price_usage
 from lib.catalog import query as catalog
+from tests.factories import image_bytes
 from tests.http_capture import (
     capture_http,
     only_request,
@@ -46,7 +46,6 @@ from tests.http_capture import (
     request_json,
 )
 
-# RFC 5737 TEST-NET-3 公网文档地址：既经过 check_destination 的真实地址校验，又不发起 DNS 查询。
 _BASE_URL = "https://203.0.113.10"
 _GENERATIONS = r"https://[^/]+/v1/images/generations"
 _EDITS = r"https://[^/]+/v1/images/edits"
@@ -80,7 +79,7 @@ def _refs(tmp_path: Path, count: int, suffix: str = ".png") -> list[ReferenceIma
     refs = []
     for index in range(count):
         path = tmp_path / f"ref-{index}{suffix}"
-        path.write_bytes(f"img-{index}".encode())
+        path.write_bytes(image_bytes(index))
         refs.append(ReferenceImage(path=str(path)))
     return refs
 
@@ -115,11 +114,11 @@ class TestChannelFacts:
         assert backend.model == "MiniMax-H3-Image-Highspeed"
 
     def test_builtin_minimax_provider_routes_the_endpoint_to_this_channel(self):
-        from lib.backends.backend_assembly.specs import PROVIDER_ENDPOINT_SPECS, PROVIDER_ENDPOINTS
+        from lib.backends.backend_assembly.specs import PROVIDER_ENDPOINT_SPECS
+        from lib.backends.builtin_endpoints import PROVIDER_ENDPOINTS
 
         declared = PROVIDER_ENDPOINTS[("minimax", "image")]
         assert declared.endpoints == ("minimax-image", "minimax-h3-image")
-        # image-01 仍是默认端点
         assert declared.default == "minimax-image"
         assert PROVIDER_ENDPOINT_SPECS[("minimax", "minimax-h3-image")].registry_backend == "minimax-h3-image"
 
@@ -185,7 +184,7 @@ class TestReferenceEdit:
     async def test_posts_multipart_to_edits_with_references_in_order(self, tmp_path: Path, model: str):
         refs = _refs(tmp_path, 3)
         jpeg = tmp_path / "late.jpg"
-        jpeg.write_bytes(b"jpeg-bytes")
+        jpeg.write_bytes(image_bytes(fmt="JPEG"))
         refs.append(ReferenceImage(path=str(jpeg)))
         output = tmp_path / "o.png"
         with _routes(_image_response(usage=_USAGE)) as (generations, edits, download):
@@ -208,10 +207,10 @@ class TestReferenceEdit:
             "area": "2K",
         }
         assert request_form_files(request) == [
-            ("image[]", "ref-0.png", "image/png", b"img-0"),
-            ("image[]", "ref-1.png", "image/png", b"img-1"),
-            ("image[]", "ref-2.png", "image/png", b"img-2"),
-            ("image[]", "late.jpg", "image/jpeg", b"jpeg-bytes"),
+            ("image[]", "ref-0.png", "image/png", image_bytes(0)),
+            ("image[]", "ref-1.png", "image/png", image_bytes(1)),
+            ("image[]", "ref-2.png", "image/png", image_bytes(2)),
+            ("image[]", "late.jpg", "image/jpeg", image_bytes(fmt="JPEG")),
         ]
         assert download.call_count == 1
         assert output.read_bytes() == _DOWNLOADED_BYTES
@@ -233,7 +232,7 @@ class TestReferenceEdit:
             )
 
         assert exc.value.code == "image_reference_images_exceeded"
-        assert exc.value.params == {"model": "MiniMax-H3-Image", "limit": 16, "count": 17}
+        assert exc.value.params == {"names": "ref-16.png", "model": "MiniMax-H3-Image", "limit": 16, "count": 17}
         assert not generations.called
         assert not edits.called
 
@@ -259,7 +258,6 @@ class TestSizeMapping:
             ("4k", "16:9", {"aspect_ratio": "16:9", "area": "4K"}),
             ("2K", "1080:1920", {"aspect_ratio": "9:16", "area": "2K"}),
             ("2K", "3:1", {"aspect_ratio": "3:1", "area": "2K"}),
-            # 自定义宽x高只取短边，比例来自项目；显式 size 不与 aspect_ratio、area 同发
             ("1920x1080", "16:9", {"size": "1920x1080"}),
             ("2560*1440", "9:16", {"size": "1440x2560"}),
         ],
@@ -281,7 +279,6 @@ class TestSizeMapping:
             ("2K", "4:1", "image_aspect_ratio_not_supported"),
             ("2K", "1:5", "image_aspect_ratio_not_supported"),
             ("512px", "1:1", "image_resolution_not_supported"),
-            # 面积下限 655,360、上限 20,000,000
             ("600x600", "1:1", "image_resolution_not_supported"),
             ("5000x5000", "1:1", "image_resolution_not_supported"),
             ("huge", "1:1", "image_resolution_not_supported"),
@@ -351,7 +348,6 @@ class TestUsage:
         assert price_usage(token_table, usage, multiplier=1.0, estimate=True) == Unpriced(
             UnpricedReason.NO_USAGE_ESTIMATE
         )
-        # 自定义供应商下按张分分辨率档计价时，预估与结算同用 resolution 维度
         per_image_table = PriceTable(
             currency="CNY",
             meters=(
@@ -365,19 +361,29 @@ class TestUsage:
         )
 
 
-class TestSubmissionIsNotRepeated:
-    async def test_read_timeout_fails_without_resubmitting(self, tmp_path: Path, poll_clock):
+class TestSubmissionRetryBoundary:
+    async def test_read_timeout_retries_three_times(self, tmp_path: Path, poll_clock):
         with _routes(_image_response()) as (generations, _, download):
             generations.side_effect = httpx.ReadTimeout("read timed out")
-            with pytest.raises(AmbiguousSubmitError):
+            with pytest.raises(httpx.ReadTimeout):
                 await _backend().generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
 
-        assert generations.call_count == 1
+        assert generations.call_count == 3
         assert not download.called
 
-    @pytest.mark.parametrize("status", [500, 502, 504, 408])
-    async def test_server_or_gateway_failure_is_not_resubmitted(self, tmp_path: Path, poll_clock, status: int):
+    @pytest.mark.parametrize("status", [408, 409, 429, 500, 502, 503, 504])
+    async def test_transient_status_retries_three_times(self, tmp_path: Path, poll_clock, status: int):
         error = httpx.Response(status, json={"type": "error", "error": {"type": "server_error", "message": "x"}})
+        with _routes(error) as (_, edits, _download), pytest.raises(httpx.HTTPStatusError):
+            await _backend().generate(
+                ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", reference_images=_refs(tmp_path, 1))
+            )
+
+        assert edits.call_count == 3
+
+    @pytest.mark.parametrize("status", [400, 401, 403, 422])
+    async def test_client_error_is_not_retried(self, tmp_path: Path, poll_clock, status: int):
+        error = httpx.Response(status, json={"type": "error", "error": {"type": "invalid_request", "message": "x"}})
         with _routes(error) as (_, edits, _download), pytest.raises(httpx.HTTPStatusError):
             await _backend().generate(
                 ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", reference_images=_refs(tmp_path, 1))
@@ -487,7 +493,7 @@ class TestCatalogAndVersionFloor:
         }
 
     def test_catalog_accepts_h3_token_prices_and_gates_older_versions(self, monkeypatch: pytest.MonkeyPatch):
-        from lib.backends.backend_assembly.specs import builtin_model_endpoint
+        from lib.backends.builtin_endpoints import builtin_model_endpoint
         from lib.catalog.user_entries import new_entry
         from tests.catalog_support import install_catalog
 
@@ -495,7 +501,6 @@ class TestCatalogAndVersionFloor:
         assert check_catalog(raw) == []
         data = parse_catalog(raw)
 
-        # 低于 0.37.1 时 H3 两款不进可用清单，只出现在 version_gated_models，image-01 照常可用
         install_catalog(monkeypatch, data, app_version="0.37.0")
         assert set(catalog.list_models("minimax")) == {"image-01"}
         assert builtin_model_endpoint("minimax", "image", "image-01") == "minimax-image"
@@ -508,14 +513,12 @@ class TestCatalogAndVersionFloor:
             "MiniMax-H3-Image-Highspeed": ("0.37.1", False),
         }
 
-        # 达到 0.37.1 后两款启用并绑定到 minimax-h3-image，默认模型仍是 image-01
         install_catalog(monkeypatch, parse_catalog(raw), app_version="0.37.1")
         assert set(catalog.list_models("minimax")) == {"image-01", "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"}
         assert catalog.default_model("minimax", "image") == "image-01"
         for model in _MODELS:
             assert builtin_model_endpoint("minimax", "image", model) == "minimax-h3-image"
 
-        # 用户在界面新建按输出图片 token 计价的条目（无 output_token_bases）同样通过校验
         created = new_entry(
             maker="minimax",
             name="MiniMax-H3-Image-Custom",

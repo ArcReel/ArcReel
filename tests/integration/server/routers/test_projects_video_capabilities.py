@@ -7,13 +7,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import ConfigResolver
 from lib.generation.video_request_facts import (
-    CONFIGURED_VIDEO_IDENTITY,
     ENDPOINT_FIXED_PLANNING_DURATIONS,
     VideoRequestFacts,
     VideoRequestFactsFailure,
-    evaluate_video_request_facts,
 )
 from lib.i18n.zh import errors as zh_errors
+from lib.video_runtime.resolution import read_video_request_facts
 from server.routers import projects
 from tests.factories import make_display_names, seed_endpoint_fixed_video_model
 from tests.integration.server.routers.projects_router_support import (
@@ -21,21 +20,19 @@ from tests.integration.server.routers.projects_router_support import (
     build_projects_client,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class TestGetVideoCapabilities:
     """GET /projects/{name}/video-capabilities"""
 
     def _patch_resolver(self, monkeypatch, side_effect=None, return_value=None):
-        """用 MagicMock 替换 ConfigResolver 类，让其 instance.video_capabilities_for_project() 返回指定行为。"""
-        from unittest.mock import AsyncMock, MagicMock
+        """替换 resolve_project_video_capabilities 以验证路由层的错误映射。"""
+        from unittest.mock import AsyncMock
 
-        resolver_instance = MagicMock()
-        if side_effect is not None:
-            resolver_instance.video_capabilities_for_project = AsyncMock(side_effect=side_effect)
-        else:
-            resolver_instance.video_capabilities_for_project = AsyncMock(return_value=return_value)
-        monkeypatch.setattr(projects, "ConfigResolver", lambda _factory: resolver_instance)
-        return resolver_instance
+        mock = AsyncMock(side_effect=side_effect) if side_effect is not None else AsyncMock(return_value=return_value)
+        monkeypatch.setattr(projects, "resolve_project_video_capabilities", mock)
+        return mock
 
     def test_malformed_video_backend_returns_400(self, tmp_path, monkeypatch):
         self._patch_resolver(monkeypatch, return_value={})
@@ -61,7 +58,6 @@ class TestGetVideoCapabilities:
             resp = client.get("/api/v1/projects/ready/video-capabilities")
             assert resp.status_code == 422
             detail = resp.json()["detail"]
-            # 异常原文只进日志，不进用户可见响应（en/vi 界面不能混入未译英文原文）
             assert "model not found" not in detail
             assert detail == zh_errors.MESSAGES["video_capabilities_unresolved"].format(name="ready")
 
@@ -102,7 +98,6 @@ class TestGetVideoCapabilities:
 class TestRealResolverResponse:
     """成功路径走真实 ConfigResolver + registry + 内存 DB，覆盖响应体经 JSON 序列化后的实际形状。"""
 
-    #: registry 里声明了「1080p 只剩 8 秒」「参考图路径只剩 8 秒」的型号。
     VEO = "gemini-vertex/veo-3.1-generate-001"
 
     @pytest.mark.parametrize("fixed_bucket", ["i2v", "r2v"])
@@ -126,7 +121,6 @@ class TestRealResolverResponse:
         body = response.json()
         assert body["duration_endpoint_fixed"] is (fixed_bucket == "r2v")
         assert body["duration_endpoint_fixed_reason"] == ("endpoint" if fixed_bucket == "r2v" else None)
-        # 档位空集只给时间线；内容确认按剧本规划借用的档位选时长，与确认转换同一口径。
         constraints = body["duration_constraints"]
         assert constraints["allowed"] == ([] if fixed_bucket == "r2v" else [8])
         assert constraints["planning"] == (ENDPOINT_FIXED_PLANNING_DURATIONS if fixed_bucket == "r2v" else [8])
@@ -149,7 +143,6 @@ class TestRealResolverResponse:
         body = resp.json()
         assert body["model"] == "veo-3.1-generate-001"
         assert body["supported_durations"] == [4, 6, 8]
-        # excluded 在 Python 侧是 int 键；经 JSON 后只能是字符串键，前端按 String(duration) 查表。
         assert body["duration_constraints"] == {
             "resolution": "1080p",
             "uses_reference_images": False,
@@ -270,11 +263,10 @@ class TestDurationConstraintsMatchRequestFacts:
         saved_configuration.pop("model_settings", None)
         if effective is not None:
             saved_configuration["model_settings"] = {self.VEO: {"resolution": effective}}
-        facts = await evaluate_video_request_facts(
+        facts = await read_video_request_facts(
             saved_configuration,
             route="reference_video" if generation_type == "r2v" else "storyboard",
             generation_type=generation_type,
-            identity=CONFIGURED_VIDEO_IDENTITY,
             resolver=ConfigResolver(factory),
         )
         assert isinstance(facts, VideoRequestFacts)

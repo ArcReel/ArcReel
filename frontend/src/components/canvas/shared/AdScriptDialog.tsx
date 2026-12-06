@@ -6,6 +6,7 @@ import { Bot, CheckCircle2, Loader2, RotateCcw, Sparkles, X } from "lucide-react
 import { ApiRequestError } from "@/api";
 import { enqueueAdScript, promptAuthoringResourceId } from "@/actions/generation";
 import { ScriptOverwriteConfirmDialog } from "@/components/shared/ScriptOverwriteConfirmDialog";
+import { TextTaskLongWaitHint, TextTaskProgress } from "@/components/shared/TextTaskProgress";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -36,7 +37,6 @@ function readScriptOverwrite(err: unknown): ScriptOverwrite | null {
   return diagnostic?.script_overwrite ?? null;
 }
 
-/** 集页上唯一的广告/短片「AI 生成脚本」弹窗宿主：按 {@link useAdScriptStore} 的请求打开。 */
 export function AdScriptHost({ projectName, episode }: { projectName: string; episode: number }) {
   const request = useAdScriptStore((s) => s.request);
   const close = useAdScriptStore((s) => s.close);
@@ -44,7 +44,6 @@ export function AdScriptHost({ projectName, episode }: { projectName: string; ep
   if (!request || request.projectName !== projectName || request.episode !== episode) return null;
   return (
     <AdScriptDialog
-      // 每次打开都重新初始化，不沿用上一次弹窗里未提交的输入。
       key={`${projectName}:${episode}:${request.regenerate}`}
       request={request}
       onClose={close}
@@ -57,10 +56,6 @@ interface DialogProps {
   onClose: () => void;
 }
 
-/**
- * 广告/短片整份生成的弹窗：「AI 生成脚本」直接提交，结果写成正式脚本；「交给 Agent」把同一请求预填给助手。
- * 整份重做时服务端先拒绝并交回丢失清单，确认后带上清单版本重新提交。附加指令只随本次提交，不保存。
- */
 export function AdScriptDialog({ request, onClose }: DialogProps) {
   const { t } = useTranslation(["dashboard", "workflow"]);
   const episodeLedger = useEpisodeLedger();
@@ -169,35 +164,39 @@ interface ButtonProps {
   projectName: string;
   episode: number;
   regenerate: boolean;
-  /** 页头动作用描边小按钮；空状态里的主操作用实心按钮。 */
   prominent?: boolean;
+  disabled?: boolean;
 }
 
-/**
- * 打开广告/短片「AI 生成脚本」弹窗的入口；`regenerate` 时为「重新生成脚本」。
- * 任务在跑或缺创作灵感与商品时照常显示、置灰，悬停说明原因。
- */
-export function AdScriptButton({ projectName, episode, regenerate, prominent = false }: ButtonProps) {
+export function AdScriptButton({
+  projectName,
+  episode,
+  regenerate,
+  prominent = false,
+  disabled = false,
+}: ButtonProps) {
   const { t } = useTranslation("dashboard");
   const open = useAdScriptStore((s) => s.open);
   const { busy, refusedReason } = useAdScriptEntry(projectName, episode);
   const reasonId = useId();
   const reason = busy ? t("ad_script_busy") : refusedReason;
+  const isDisabled = disabled || reason !== null;
   const Icon = busy ? Loader2 : regenerate ? RotateCcw : Sparkles;
   const button = (
     <Button
       variant={prominent ? "default" : "outline"}
       size={prominent ? "default" : "sm"}
-      disabled={reason !== null}
+      disabled={isDisabled}
       aria-describedby={reason !== null ? reasonId : undefined}
-      onClick={() => open({ projectName, episode, regenerate })}
+      onClick={() => {
+        if (!isDisabled) open({ projectName, episode, regenerate });
+      }}
     >
       <Icon className={busy ? "animate-spin" : undefined} aria-hidden data-icon="inline-start" />
       {regenerate ? t("ad_script_regenerate") : t("ad_script_generate")}
     </Button>
   );
   if (reason === null) return button;
-  // 置灰的按钮收不到悬停：提示挂在外层 span 上，原因另以 sr-only 文本作按钮的描述
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="inline-flex" />}>
@@ -214,20 +213,12 @@ export function AdScriptButton({ projectName, episode, regenerate, prominent = f
 interface ProgressProps {
   projectName: string;
   episode: number;
-  /**
-   * 本集还没有正式脚本：这时本集的脚本文本任务只可能是整份生成，排队与生成中都呈现。
-   * 有正式脚本时只呈现整份生成任务（与提示词编写共用占用槽），并在完成后列出新登记的资产。
-   */
   noScript: boolean;
   className?: string;
 }
 
 const STATUS_CLS = "flex gap-2.5 rounded-xl border border-primary/20 bg-primary/10 px-4 py-3 text-sm text-subtle-foreground";
 
-/**
- * 广告/短片整份生成的任务进度：排队 / 生成中，或本次登记的待生成资产。
- * 失败的原因与出路由集页顶部的 `TextTaskFailureNote` 统一呈现，这里不重复。
- */
 export function AdScriptProgress({ projectName, episode, noScript, className = "" }: ProgressProps) {
   const { t, i18n } = useTranslation("dashboard");
   const { busy, latestTask } = useAdScriptEntry(projectName, episode);
@@ -238,14 +229,16 @@ export function AdScriptProgress({ projectName, episode, noScript, className = "
   if (busy) {
     return (
       <div
-        role="status"
-        className={cn(STATUS_CLS, "items-center", className)}
+        className={cn(STATUS_CLS, "flex-col gap-1", className)}
       >
-        <Loader2 className="size-4 shrink-0 animate-spin text-primary" aria-hidden />
-        <span>
-          {latestTask.status === "running" ? t("ad_script_progress_running") : t("ad_script_progress_queued")}{" "}
-          <span className="text-muted-foreground">{t("ad_script_progress_hint")}</span>
-        </span>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <Loader2 className="size-4 shrink-0 animate-spin text-primary" aria-hidden />
+          <span>
+            {latestTask.status === "running" ? t("ad_script_progress_running") : t("ad_script_progress_queued")}
+          </span>
+          <TextTaskProgress task={latestTask} showIcon={false} showLongWaitHint={false} />
+        </div>
+        <TextTaskLongWaitHint task={latestTask} />
       </div>
     );
   }
@@ -284,7 +277,6 @@ export function AdScriptProgress({ projectName, episode, noScript, className = "
   );
 }
 
-/** 广告/短片在没有正式脚本时的置灰说明附带的去处：创作灵感在项目概览，商品在商品页，都从概览进入。 */
 export function AdScriptInputsLink({ className = "" }: { className?: string }) {
   const { t } = useTranslation("dashboard");
   return (

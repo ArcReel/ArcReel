@@ -9,20 +9,29 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel
 
 from lib.db.repositories.task_repo import TaskNotCancellableError
 from lib.edit_timeline.errors import edit_timeline_message
 from lib.generation.generation_queue import get_generation_queue
 from lib.generation.generation_result import decode_generation_problem
+from lib.generation.generation_worker import WorkerStoppingError
 from lib.generation.task_failure import parse_failure, render_failure
 from lib.i18n import render_message
 from lib.i18n.display_names import DisplayNames
-from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError
+from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError
 from lib.project.project_manager import get_project_manager
 from server.i18n import DisplayNamesCatalog, Translator
 from server.services.project.episode_item_refs import with_episode_item_refs
 
 router = APIRouter()
+
+TASK_LOOKUP_LIMIT = 200
+
+
+class TaskLookupRequest(BaseModel):
+    task_ids: list[str]
+    project_name: str | None = None
 
 
 def get_task_queue():
@@ -53,14 +62,12 @@ def _render_warnings(warnings: Any, translate: Callable[..., str], names: Displa
                 else translate(key)
             )
         except TypeError:
-            # params 里混入了保留字（如 "locale"）等畸形但合法的 JSON，翻译调用本身失败；
-            # 跳过该条而非让整个任务列表 500，与本函数其余分支的容错口径一致。
             continue
         texts.append(text)
     return texts
 
 
-def _localize_task(task: dict[str, Any], translate: Callable[..., str], names: DisplayNames) -> dict[str, Any]:
+def localize_task(task: dict[str, Any], translate: Callable[..., str], names: DisplayNames) -> dict[str, Any]:
     """Return ``task`` with its stored failure reason and warnings rendered for the request locale.
 
     Known structured codes become localized text while their machine ``error_code`` and
@@ -149,6 +156,7 @@ async def list_tasks(
     project_name: str | None = None,
     status: str | None = None,
     task_type: str | None = None,
+    resource_id: str | None = None,
     source: str | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=500),
@@ -158,12 +166,13 @@ async def list_tasks(
         project_name=project_name,
         status=status,
         task_type=task_type,
+        resource_id=resource_id,
         source=source,
         page=page,
         page_size=page_size,
     )
     result["items"] = await _with_resource_refs(
-        [_localize_task(task, _t, names) for task in result.get("items", [])], _t
+        [localize_task(task, _t, names) for task in result.get("items", [])], _t
     )
     return result
 
@@ -175,6 +184,7 @@ async def list_project_tasks(
     names: DisplayNamesCatalog,
     status: str | None = None,
     task_type: str | None = None,
+    resource_id: str | None = None,
     source: str | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=500),
@@ -184,14 +194,50 @@ async def list_project_tasks(
         project_name=project_name,
         status=status,
         task_type=task_type,
+        resource_id=resource_id,
         source=source,
         page=page,
         page_size=page_size,
     )
     result["items"] = await _with_resource_refs(
-        [_localize_task(task, _t, names) for task in result.get("items", [])], _t
+        [localize_task(task, _t, names) for task in result.get("items", [])], _t
     )
     return result
+
+
+@router.get("/tasks/active")
+async def get_active_tasks(
+    request: Request, _t: Translator, names: DisplayNamesCatalog, project_name: str | None = None
+):
+    worker = getattr(request.app.state, "generation_worker", None)
+    queue = worker.queue if worker is not None else get_task_queue()
+    items, truncated = await queue.get_active_snapshot(project_name=project_name)
+    if worker is not None:
+        for row in items:
+            if row["status"] == "running" and (progress := worker.text_progress.get(row["task_id"])):
+                row["progress"] = progress
+    return {
+        "items": await _with_resource_refs([localize_task(item, _t, names) for item in items], _t),
+        "truncated": truncated,
+    }
+
+
+@router.get("/projects/{project_name}/tasks/active")
+async def get_project_active_tasks(project_name: str, request: Request, _t: Translator, names: DisplayNamesCatalog):
+    return await get_active_tasks(request, _t, names, project_name)
+
+
+@router.post("/tasks/lookup")
+async def lookup_tasks(body: TaskLookupRequest, _t: Translator, names: DisplayNamesCatalog):
+    task_ids = list(dict.fromkeys(body.task_ids))
+    if len(task_ids) > TASK_LOOKUP_LIMIT:
+        raise BadRequestError("task_lookup_too_many_ids", limit=TASK_LOOKUP_LIMIT)
+    tasks_by_id = await get_task_queue().get_tasks_by_id(task_ids, project_name=body.project_name)
+    items = [localize_task(tasks_by_id[task_id], _t, names) for task_id in task_ids if task_id in tasks_by_id]
+    return {
+        "items": await _with_resource_refs(items, _t),
+        "missing_ids": [task_id for task_id in task_ids if task_id not in tasks_by_id],
+    }
 
 
 @router.get("/tasks/{task_id}/cancel-preview")
@@ -204,7 +250,7 @@ async def cancel_preview(task_id: str, _t: Translator, names: DisplayNamesCatalo
     except ValueError as e:
         raise BadRequestError("task_not_found", id=task_id) from e
     [task, *cascaded] = await _with_resource_refs(
-        [_localize_task(task, _t, names) for task in [preview["task"], *preview["cascaded"]]], _t
+        [localize_task(task, _t, names) for task in [preview["task"], *preview["cascaded"]]], _t
     )
     return {**preview, "task": task, "cascaded": cascaded}
 
@@ -218,28 +264,23 @@ async def cancel_task(task_id: str, _t: Translator, names: DisplayNamesCatalog):
         raise ConflictError("task_running_not_cancellable", id=task_id) from e
     except ValueError as e:
         raise BadRequestError("task_not_found", id=task_id) from e
-    # 终态任务（含已失败的）原样回给调用方，其 error_message 与列表/详情/SSE 同源，
-    # 不本地化就会在这一个出口泄露裸 [code] {params}。
     for key in ("cancelled", "skipped_terminal"):
-        result[key] = await _with_resource_refs([_localize_task(task, _t, names) for task in result.get(key, [])], _t)
+        result[key] = await _with_resource_refs([localize_task(task, _t, names) for task in result.get(key, [])], _t)
     return result
 
 
 @router.post("/tasks/{task_id}/retry-download")
 async def retry_artifact_download(task_id: str, request: Request, _t: Translator, names: DisplayNamesCatalog):
-    queue = get_task_queue()
     worker = getattr(request.app.state, "generation_worker", None)
     if worker is None:
         raise BadRequestError("task_retry_download_unavailable", id=task_id)
     try:
-        # 轮询超时读在翻状态之前：它要读配置库，失败发生在提交之后就没有回滚点，
-        # 任务会永久停在 running 上，既不被队列认领也不再满足 retry-download 的资格条件。
-        poll_timeout_seconds = await worker.read_video_poll_timeout_seconds()
-        task = await queue.retry_artifact_download(task_id)
-        await worker.retry_artifact_download(task, poll_timeout_seconds=poll_timeout_seconds)
+        task = await worker.retry_artifact_download(task_id)
+    except WorkerStoppingError as exc:
+        raise ServiceUnavailableError("task_retry_download_server_stopping") from exc
     except ValueError as exc:
         raise BadRequestError("task_retry_download_unavailable", id=task_id) from exc
-    [task] = await _with_resource_refs([_localize_task(task, _t, names)], _t)
+    [task] = await _with_resource_refs([localize_task(task, _t, names)], _t)
     return {"task": task}
 
 
@@ -266,5 +307,5 @@ async def get_task(
     task = await queue.get_task(task_id)
     if not task:
         raise NotFoundError("task_not_found", id=task_id)
-    [localized] = await _with_resource_refs([_localize_task(task, _t, names)], _t)
+    [localized] = await _with_resource_refs([localize_task(task, _t, names)], _t)
     return {"task": localized}

@@ -33,6 +33,7 @@ from lib.market.official_service import (
 from server.error_handlers import register_error_handlers
 from server.routers import custom_endpoints, market, system_config
 from tests.factories import custom_endpoint_definition
+from tests.fakes import bind_session_factory
 
 OFFICIAL_SERVICE = "https://official.test"
 OFFICIAL_KEY = "github:ArcReel/arcreel-market@HEAD"
@@ -72,8 +73,11 @@ def _source(source_id: int, *, kind: str, canonical_key: str, index_url: str, sl
 
 
 @pytest.fixture
-async def market_client_factory(session_factory: async_sessionmaker[AsyncSession]) -> ClientFactory:
+async def market_client_factory(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> ClientFactory:
     """官方市场源 1 与第三方源 2 各列出 ``example``；``base_url`` 为官方服务地址（空串即关闭）。"""
+    bind_session_factory(monkeypatch, session_factory)
     async with session_factory() as session:
         session.add(
             _source(
@@ -348,7 +352,6 @@ async def test_aggregates_only_query_official_entries(market_client_factory: Cli
                 ("other", {"installs": 0, "rating_count": -1, "rating_average": None}),
                 ("other", {"installs": 0, "rating_count": 3, "rating_average": 0.5}),
                 ("other", {"installs": 0, "rating_count": 3, "rating_average": 5.01}),
-                # 数量对得上但条目身份不符：不能把别的条目的数字挂到请求的条目上。
                 ("example", {"installs": 0, "rating_count": 0, "rating_average": None}),
             )
         ),

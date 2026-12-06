@@ -177,7 +177,6 @@ async def test_second_branch_of_the_same_origin_is_refused(branching):
     first = await service.branch(session_id, SECOND_USER_ENTRY)
     sessions_before = {row["session_id"] for row in await store.list_sessions(project_key)}
 
-    # 同一个非空锚点：第二次分叉会先把前缀复制到新 session_id 下，冲突后须整个撤回。
     with pytest.raises(SessionBranchError):
         await service.branch(session_id, SECOND_USER_ENTRY)
 
@@ -206,7 +205,6 @@ async def test_deleting_a_middle_branch_keeps_the_origin_pointing_at_the_live_en
     """链中间被删时前身改指后继：否则前身与末端会同时出现在列表里，取代关系断掉。"""
     service, meta_store, store, log_store, session_id, tmp_path = branching
     middle = await service.branch(session_id, SECOND_USER_ENTRY)
-    # 分支会话被续写后，新消息才有身份映射、才能再被分叉——链由此形成。
     project_key = make_project_key(tmp_path)
     copied = await store.load({"project_key": project_key, "session_id": middle.session_id})
     assert copied is not None
@@ -368,7 +366,6 @@ async def test_a_prefix_message_without_a_mapping_row_can_still_be_rewritten(bra
     await log_store.record_user_message_link(origin, "user-third", uuids[4])
 
     branched = await service.branch(origin, "user-third")
-    # 分支会话的前缀是前两轮，其中第二条用户消息在新会话里没有任何映射行。
     again = await service.branch(branched.session_id, uuids[2])
 
     assert again.resumable is True
@@ -389,7 +386,6 @@ async def test_rewriting_recurses_through_branches_of_branches(branching):
     third = await service.branch(second.session_id, uuids[0])
 
     assert third.session_id not in {origin, first.session_id, second.session_id}
-    # 锚点是整段历史的第一条，前缀为空——新会话就是全新会话。
     assert third.resumable is False
 
 
@@ -477,14 +473,11 @@ async def test_an_identity_anchor_that_transcript_never_saw_fails_loud(branching
             make_sdk_transcript_entry(a1, u1, "assistant", session_id, "在"),
         ],
     )
-    # 事件日志里有这条主线用户条目，transcript 里没有——mint 出来的 id 本该由
-    # 回显认领落进映射表，认领失败就是这个形态。
     ghost = f"user-{uuid4().hex[:8]}"
     await log_store.append(session_id, [{"type": "user", "uuid": ghost, "content": "改我"}])
 
     sessions_before = {row["session_id"] for row in await store.list_sessions(project_key)}
 
-    # 拒绝来自前缀切片（"not on the main timeline"），不是恒等回退自己拦下的。
     with pytest.raises(SessionBranchError, match="main timeline"):
         await service.branch(session_id, ghost)
 
@@ -503,3 +496,29 @@ async def test_new_session_event_log_is_rebuilt_from_the_copied_transcript(branc
 
     entries = await event_log.list_entries(branched.session_id, tmp_path)
     assert [entry["type"] for entry in entries] == ["user", "assistant"]
+
+
+async def test_model_commands_stay_out_of_history_and_branched_entries(branching):
+    service, _, store, log_store, session_id, cwd = branching
+    key = {"project_key": make_project_key(cwd), "session_id": session_id}
+    main = await store.load(key)
+    parent = main[-1]["uuid"]
+    command = (
+        "<command-name>/model</command-name>\n            <command-message>model</command-message>"
+        "\n            <command-args>unlisted-probe-b</command-args>"
+    )
+    await store.append(
+        key,
+        [
+            make_sdk_transcript_entry("switch", parent, "user", session_id, command),
+            make_sdk_transcript_entry("quoted", "switch", "user", session_id, f"请解释 {command}"),
+            make_sdk_transcript_entry("edit", "quoted", "user", session_id, "从这里改写"),
+        ],
+    )
+    event_log = EventLogService(log_store, SdkTranscriptAdapter(store=store))
+    original = await event_log.list_entries(session_id, cwd)
+    branched = await service.branch(session_id, "edit")
+    inherited = await event_log.list_entries(branched.session_id, cwd)
+    prefix = [entry["uuid"] for entry in main] + ["quoted"]
+    assert [entry["uuid"] for entry in inherited] == prefix
+    assert [entry["uuid"] for entry in original] == [*prefix, "edit"]

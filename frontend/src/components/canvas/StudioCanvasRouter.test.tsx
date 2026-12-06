@@ -1,4 +1,6 @@
+import { seedTaskState } from "@/test/task-state";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Router } from "wouter";
@@ -11,9 +13,9 @@ import { selectActiveResourceIds, selectHasActiveTaskForScriptFile, useTasksStor
 import { StudioCanvasRouter } from "@/components/canvas/StudioCanvasRouter";
 import { episodeEditViewPath } from "@/app-routes";
 import { DEMO_PROJECT_NAME } from "@/onboarding/demo-project";
+import { makeWorkspaceResponse } from "@/test/factories";
 import type { AdEpisodeScript, EpisodeScript, ProjectData } from "@/types";
 
-// 面板自身的行为在 WorkflowPanel.test.tsx 覆盖；这里只关心路由层递给它什么回调。
 vi.mock("@/components/workflow/WorkflowPanel", () => ({
   WorkflowPanel: ({
     onRegenerate,
@@ -21,13 +23,13 @@ vi.mock("@/components/workflow/WorkflowPanel", () => ({
     onRegenerate?: (stepId: string, unitIds: string[]) => void;
   }) => (
     <div data-testid="workflow-panel" data-can-regenerate={onRegenerate ? "yes" : "no"}>
+      <button onClick={() => onRegenerate?.("storyboard", ["SEG-1", "SEG-2"])}>workflow-regenerate-all</button>
       <button onClick={() => onRegenerate?.("storyboard", ["SEG-1"])}>workflow-regenerate</button>
       <button onClick={() => onRegenerate?.("video", ["SEG-1"])}>workflow-regenerate-video</button>
     </div>
   ),
 }));
 
-// 剪辑视图自己读取剪辑时间线，行为在 EditTimelineView.test.tsx 覆盖；这里只关心集页何时挂载它。
 vi.mock("./edit/EditTimelineView", () => ({
   EditTimelineView: ({ episode }: { episode: number }) => (
     <div data-testid="edit-timeline-view">episode {episode}</div>
@@ -203,8 +205,6 @@ vi.mock("./grid/GridImageToVideoCanvas", () => ({
   ),
 }));
 
-// 画廊替身为每个资产渲染一个生成按钮，路由测试经它触发资产图生成回调；
-// 版本恢复与重新加载按钮把回调的结算值写到 data-result 上。
 vi.mock("./lorebook/AssetGallery", () => ({
   AssetGallery: ({
     assetType,
@@ -247,7 +247,6 @@ vi.mock("./lorebook/AssetGallery", () => ({
 
 const REFRESH_FAILED = "操作已完成，但页面数据刷新失败，请手动刷新查看最新状态";
 
-/** 服务端 video-capabilities 应答：时长收窄结果由服务端按项目分辨率与生成模式算好回传。 */
 function fakeVideoCapabilities(allowed: number[], raw: number[] = allowed) {
   return {
     provider_id: "gemini-aistudio",
@@ -344,7 +343,6 @@ function makeDramaScript(): EpisodeScript {
   };
 }
 
-/** 在集页页头改集标题：点铅笔、输入、回车保存。 */
 async function renameEpisode(title: string) {
   fireEvent.click(await screen.findByRole("button", { name: "编辑分集标题" }));
   const input = screen.getByRole("textbox", { name: "编辑分集标题" });
@@ -353,6 +351,15 @@ async function renameEpisode(title: string) {
 }
 
 function renderAt(path: string) {
+  const episode = Number(/^\/episodes\/(\d+)/.exec(path)?.[1]);
+  const state = useProjectsStore.getState();
+  const file = state.currentProjectData?.episodes.find((ep) => ep.episode === episode)?.script_file?.replace(/^scripts\//, "");
+  if (file && state.currentScripts[file] && state.activeEpisodeScript.status === "idle") {
+    useProjectsStore.setState({
+      activeEpisodeScript: { ...state.activeEpisodeScript, projectName: state.currentProjectName,
+        episode, scriptFile: file, status: "ready" },
+    });
+  }
   const { hook } = memoryLocation({ path });
   return render(
     <Router hook={hook}>
@@ -392,9 +399,6 @@ describe("StudioCanvasRouter", () => {
   });
 
   it("keeps showing loading state on a deep link while the project detail request is still in flight", () => {
-    // 首屏加载先落地 currentProjectName（数据置空）再等 refreshProject 结算（见
-    // router.tsx）：currentProjectName 非空不代表详情已到达。直接打开 /characters 这类
-    // 深链时,若只看 currentProjectName 会把空集合渲染成可交互的「空项目」页面。
     useProjectsStore.setState({
       currentProjectName: "demo",
       currentProjectData: null,
@@ -405,6 +409,100 @@ describe("StudioCanvasRouter", () => {
 
     expect(screen.getByText("加载中…")).toBeInTheDocument();
     expect(screen.queryByTestId("character-gallery")).not.toBeInTheDocument();
+  });
+
+  it("waits for the linked episode script before focusing a storyboard and replaces the original URL", () => {
+    const path = "/demo/episodes/1?view=board&unit=SEG-1&t=0&from=agent";
+    const { hook, history } = memoryLocation({ path, record: true });
+    useProjectsStore.setState({
+      currentProjectName: "demo",
+      currentProjectData: makeProjectData(),
+    });
+    render(
+      <StrictMode>
+        <Router hook={hook}>
+          <Route path="/:projectName" nest>
+            <StudioCanvasRouter />
+          </Route>
+        </Router>
+      </StrictMode>,
+    );
+    expect(history).toEqual([path]);
+    expect(useAppStore.getState().scrollTarget).toBeNull();
+
+    act(() => useProjectsStore.setState({ currentScripts: { "episode_1.json": makeScript() } }));
+
+    expect(useAppStore.getState().scrollTarget).toMatchObject({ type: "segment", id: "SEG-1" });
+    expect(useAppStore.getState().playbackStart).toMatchObject({
+      resource_type: "videos",
+      resource_id: "SEG-1",
+      seconds: 0,
+    });
+    expect(history).toEqual(["/demo/episodes/1?view=board&from=agent"]);
+  });
+
+  it.each([
+    ["", null],
+    ["&t=4.5", 4.5],
+  ])("focuses a reference video unit once on initial mount with optional time %s", (timeQuery, seconds) => {
+    const { hook, history } = memoryLocation({ path: `/demo/episodes/1?unit=E1U2${timeQuery}`, record: true });
+    useProjectsStore.setState({
+      currentProjectName: "demo",
+      currentProjectData: makeProjectData({ generation_mode: "reference_video" }),
+      currentScripts: { "episode_1.json": makeScript() },
+    });
+    const onPlaybackStart = vi.fn();
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
+      if (state.playbackStart && state.playbackStart !== previous.playbackStart) onPlaybackStart(state.playbackStart);
+    });
+    render(
+      <StrictMode>
+        <Router hook={hook}>
+          <Route path="/:projectName" nest>
+            <StudioCanvasRouter />
+          </Route>
+        </Router>
+      </StrictMode>,
+    );
+    unsubscribe();
+
+    expect(useAppStore.getState().scrollTarget).toMatchObject({ type: "reference_unit", id: "E1U2" });
+    expect(onPlaybackStart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      resource_type: "reference_videos",
+      resource_id: "E1U2",
+      seconds,
+    }));
+    expect(history).toEqual(["/demo/episodes/1"]);
+  });
+
+  it("keeps a cross-project unit link until the project in the URL is loaded", () => {
+    const path = "/other/episodes/1?unit=SEG-1";
+    const { hook, history } = memoryLocation({ path, record: true });
+    const currentScripts = { "episode_1.json": makeScript() };
+    useProjectsStore.setState({
+      currentProjectName: "demo",
+      currentProjectData: makeProjectData({ generation_mode: "reference_video" }),
+      currentScripts,
+    });
+    render(
+      <Router hook={hook}>
+        <Route path="/:projectName" nest>
+          <StudioCanvasRouter />
+        </Route>
+      </Router>,
+    );
+    expect(history).toEqual([path]);
+    expect(useAppStore.getState().scrollTarget).toBeNull();
+
+    act(() => useProjectsStore.setState({
+      currentProjectName: "other",
+      currentProjectData: makeProjectData(),
+      currentScripts,
+    }));
+
+    expect(useAppStore.getState().scrollTarget).toMatchObject({ type: "segment", id: "SEG-1" });
+    expect(useAppStore.getState().playbackStart).toMatchObject({ resource_type: "videos", seconds: null });
+    expect(history).toEqual(["/other/episodes/1"]);
   });
 
   it("routes characters/scenes/props/episodes views correctly", async () => {
@@ -464,9 +562,6 @@ describe("StudioCanvasRouter", () => {
     expect(await screen.findByTestId("overview-canvas")).toBeInTheDocument();
   });
 
-  // 同一 StudioCanvasRouter 实例从真实项目切到演示项目（路由 nest 下 projectName 参数
-  // 变化，组件不会重新挂载）时，上一个真实项目遗留的时长能力缓存必须清空，否则真实后端的
-  // 时长限制会继续套用到演示的虚构时长上，重新触发「不兼容」误报。
   it("clears cached provider/backend duration capabilities when switching from a real project into the demo route", async () => {
     vi.spyOn(API, "getVideoCapabilities").mockResolvedValue(fakeVideoCapabilities([5, 10]));
     useProjectsStore.setState({
@@ -480,8 +575,6 @@ describe("StudioCanvasRouter", () => {
       expect(screen.getByTestId("timeline-duration-options")).toHaveTextContent("5,10");
     });
 
-    // 原地切换到演示项目：不卸载组件，复刻同一实例从真实项目切入演示态的时序，
-    // 与 StudioWorkspace 的 effect 同步写入 store 一致。
     useProjectsStore.setState({
       currentProjectName: DEMO_PROJECT_NAME,
       currentProjectData: makeProjectData(),
@@ -490,13 +583,10 @@ describe("StudioCanvasRouter", () => {
     view.navigate(`/${DEMO_PROJECT_NAME}/episodes/1`);
 
     await waitFor(() => {
-      // 缓存已清空：真实项目遗留的后端能力不再参与时长兼容性比对
       expect(screen.getByTestId("timeline-duration-options")).toHaveTextContent("");
     });
   });
 
-  // 逐个分镜的时长候选取服务端按项目分辨率与生效 generation_mode 收窄后的结果：前端不再持有
-  // 收窄规则，也不把分辨率或集号带上——服务端按项目为实际执行模型保存的档位求值。
   it.each([
     ["1080p", [8]],
     ["720p", [4, 6, 8]],
@@ -516,21 +606,17 @@ describe("StudioCanvasRouter", () => {
 
     renderAtProjectRoute("real-project", "/episodes/1");
     await waitFor(() => {
-      // 精确比对而非包含：全集 "4,6,8" 也含子串 "8"
       expect(screen.getByTestId("timeline-duration-options")).toHaveTextContent(
         new RegExp(`^${allowed.join(",")}$`),
       );
     });
     expect(capabilitiesSpy).toHaveBeenCalledWith("real-project", expect.anything());
     const query = capabilitiesSpy.mock.calls[0]?.[1];
-    // 工作台由服务端按 generation_mode 解析真实 i2v/r2v 桶，不用默认层覆盖。
     expect(query?.videoBackend).toBeUndefined();
     expect(query?.resolution).toBeUndefined();
     expect(query?.usesReferenceImages).toBeUndefined();
   });
 
-  // demo→真实项目切换后路由已让 demoMode 变为 false，但 store 的 currentProjectName 还滞留
-  // 演示项目名；只看 demoMode 会对着后端不存在的演示项目发一次必然失败的 /video-capabilities。
   it("skips the video-capabilities lookup for the stale demo project name after navigating to a real project, before the store catches up", async () => {
     const capabilitiesSpy = vi
       .spyOn(API, "getVideoCapabilities")
@@ -548,15 +634,11 @@ describe("StudioCanvasRouter", () => {
       expect(screen.getByTestId("timeline-canvas")).toBeInTheDocument();
     });
 
-    // 原地切换到真实项目：只挪路由，store 的 currentProjectName 刻意留在演示项目名，
-    // 复刻 StudioWorkspace 的 effect 尚未执行完成的时间窗。
     view.navigate("/real-project/episodes/1");
 
     expect(capabilitiesSpy).not.toHaveBeenCalledWith(DEMO_PROJECT_NAME, expect.anything());
   });
 
-  // script_status 的三个取值来自项目摘要（由 script_plan 与正式脚本的产物态派生），
-  // 路由据此决定该集去源文审阅页还是画布——三种情况各钉一条。
   it("sends an episode with no script_plan and no script to the source review", () => {
     useProjectsStore.setState({
       currentProjectName: "demo",
@@ -628,7 +710,6 @@ describe("StudioCanvasRouter", () => {
     expect(screen.getByRole("tab", { name: "分镜" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: "剪辑" }));
 
-    // 剪辑视图按需加载，首次切入要等 chunk 到达
     expect(await screen.findByTestId("edit-timeline-view")).toHaveTextContent("episode 1");
     expect(screen.queryByTestId("timeline-canvas")).not.toBeInTheDocument();
     expect(screen.getByTestId("workflow-panel")).toBeInTheDocument();
@@ -638,7 +719,6 @@ describe("StudioCanvasRouter", () => {
     expect(screen.getByTestId("timeline-canvas")).toHaveAttribute("data-view", "board");
     expect(screen.getByRole("tabpanel", { name: "分镜" })).toContainElement(screen.getByTestId("timeline-canvas"));
 
-    // 方向键只移动焦点，切换视图要按下：剪辑视图会卸载画布，不随焦点经过就切走；Tab 只停在选中的那个
     const storyboard = screen.getByRole("tab", { name: "分镜" });
     expect(storyboard).toHaveAttribute("tabindex", "0");
     expect(screen.getByRole("tab", { name: "剪辑" })).toHaveAttribute("tabindex", "-1");
@@ -678,7 +758,6 @@ describe("StudioCanvasRouter", () => {
     expect(screen.getByTestId("grid-canvas")).toHaveAttribute("data-view", "grid");
     expect(history.at(-1)).toBe("/episodes/1?view=grid");
 
-    // 分镜是有剧本时的缺省视图：地址不带 view，剧本生成后停在缺省视图的页面才会自动落到分镜
     fireEvent.click(screen.getByRole("tab", { name: "分镜" }));
     expect(screen.getByTestId("grid-canvas")).toHaveAttribute("data-view", "board");
     expect(history.at(-1)).toBe("/episodes/1");
@@ -696,7 +775,6 @@ describe("StudioCanvasRouter", () => {
     });
 
     renderAt("/episodes/1?view=board");
-    // 只有脚本规划中间稿时分镜还不可选，停在脚本规划
     expect(screen.getByRole("tab", { name: "分镜" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("tab", { name: "脚本规划" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("timeline-canvas")).toHaveAttribute("data-view", "plan");
@@ -754,7 +832,6 @@ describe("StudioCanvasRouter", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "删除「EP1」" });
     await user.click(within(dialog).getByRole("button", { name: "移入项目回收站" }));
 
-    // 删掉的是正在看的这一集，回到分集列表
     await waitFor(() => expect(history.at(-1)).toBe("/episodes"));
     expect(remove).toHaveBeenLastCalledWith("demo", 1, "rev-1");
   });
@@ -814,10 +891,8 @@ describe("StudioCanvasRouter", () => {
       expect(API.generateCharacter).toHaveBeenCalledWith("demo", "Hero");
       expect(useAppStore.getState().toast?.text).toContain("生成任务已提交");
       expect(useAppStore.getState().toast?.tone).toBe("success");
-      // 入队成功后应立即乐观占用该角色，避免 SSE 轮询落地前的空窗被误判为空闲
-      // 而并发触发 image_edit（见 tasks-store.ts 乐观占用小节）。
-      const { tasks, optimisticActive } = useTasksStore.getState();
-      expect(selectActiveResourceIds(tasks, "character", "demo", optimisticActive).has("Hero")).toBe(true);
+      const state = useTasksStore.getState();
+      expect(selectActiveResourceIds(state, "character", "demo").has("Hero")).toBe(true);
     });
   });
 
@@ -864,8 +939,8 @@ describe("StudioCanvasRouter", () => {
     fireEvent.click(screen.getByText("generate-scene"));
     await waitFor(() => {
       expect(API.generateProjectScene).toHaveBeenCalledWith("demo", "Temple");
-      const { tasks, optimisticActive } = useTasksStore.getState();
-      expect(selectActiveResourceIds(tasks, "scene", "demo", optimisticActive).has("Temple")).toBe(true);
+      const state = useTasksStore.getState();
+      expect(selectActiveResourceIds(state, "scene", "demo").has("Temple")).toBe(true);
     });
   });
 
@@ -886,8 +961,8 @@ describe("StudioCanvasRouter", () => {
     fireEvent.click(screen.getByText("generate-prop"));
     await waitFor(() => {
       expect(API.generateProjectProp).toHaveBeenCalledWith("demo", "Sword");
-      const { tasks, optimisticActive } = useTasksStore.getState();
-      expect(selectActiveResourceIds(tasks, "prop", "demo", optimisticActive).has("Sword")).toBe(true);
+      const state = useTasksStore.getState();
+      expect(selectActiveResourceIds(state, "prop", "demo").has("Sword")).toBe(true);
     });
   });
 
@@ -913,15 +988,72 @@ describe("StudioCanvasRouter", () => {
       expect(generateSpy).toHaveBeenCalledWith("demo", "Phone");
       expect(useAppStore.getState().toast?.text).toContain("资产图生成任务已提交");
       expect(useAppStore.getState().toast?.tone).toBe("success");
-      const { tasks, optimisticActive } = useTasksStore.getState();
-      expect(selectActiveResourceIds(tasks, "product", "demo", optimisticActive).has("Phone")).toBe(true);
+      const state = useTasksStore.getState();
+      expect(selectActiveResourceIds(state, "product", "demo").has("Phone")).toBe(true);
     });
 
-    useTasksStore.setState({ tasks: [], optimisticActive: new Set() });
+    seedTaskState({ tasks: [], optimisticMarks: new Map() });
     fireEvent.click(screen.getByText("generate-product"));
     await waitFor(() => {
       expect(useAppStore.getState().toast?.text).toContain("提交失败");
     });
+  });
+
+  it("blocks single-shot and workflow requests until the bound script recovers", async () => {
+    useProjectsStore.setState({
+      currentProjectName: "demo", currentProjectData: makeProjectData(),
+      currentScripts: { "episode_1.json": makeScript() },
+      activeEpisodeScript: { ...useProjectsStore.getState().activeEpisodeScript, projectName: "demo",
+        episode: 1, scriptFile: "episode_1.json", status: "loading" },
+    });
+    const storyboard = vi.spyOn(API, "generateStoryboard").mockRejectedValue(new Error("unexpected request"));
+    const video = vi.spyOn(API, "generateVideo").mockRejectedValue(new Error("unexpected request"));
+    renderAt("/episodes/1");
+    const generate = () => {
+      for (const label of ["generate-storyboard", "generate-video", "workflow-regenerate", "workflow-regenerate-video"]) {
+        fireEvent.click(screen.getByText(label));
+      }
+    };
+    generate();
+    const target = useProjectsStore.getState().activeEpisodeScript;
+    act(() => useProjectsStore.setState({ activeEpisodeScript: { ...target, status: "error" } }));
+    generate();
+    expect(storyboard).not.toHaveBeenCalled();
+    expect(video).not.toHaveBeenCalled();
+
+    const fresh = makeScript();
+    if (!("segments" in fresh)) throw new Error("expected narration");
+    fresh.segments[0].image_prompt = "fresh image";
+    fresh.segments[0].video_prompt = "fresh video";
+    act(() => useProjectsStore.setState({
+      currentScripts: { "episode_1.json": fresh }, activeEpisodeScript: { ...target, status: "ready" },
+    }));
+    await act(async () => generate());
+    expect(storyboard).toHaveBeenCalledTimes(2);
+    expect(video).toHaveBeenCalledTimes(2);
+    expect(storyboard.mock.calls.every(([, , prompt]) => prompt === "fresh image")).toBe(true);
+    expect(video.mock.calls.every(([, , prompt]) => prompt === "fresh video")).toBe(true);
+  });
+
+  it("rechecks the prompt before sending each workflow item", async () => {
+    const script = makeScript();
+    if (!("segments" in script)) throw new Error("expected narration");
+    script.segments.push({ ...script.segments[0], segment_id: "SEG-2" });
+    useProjectsStore.setState({
+      currentProjectName: "demo", currentProjectData: makeProjectData(),
+      currentScripts: { "episode_1.json": script },
+    });
+    const storyboard = vi.spyOn(API, "generateStoryboard").mockImplementationOnce(async () => {
+      useProjectsStore.setState(({ activeEpisodeScript }) => ({
+        activeEpisodeScript: { ...activeEpisodeScript, projectName: "demo",
+          episode: 1, scriptFile: "episode_1.json", status: "loading" },
+      }));
+      return { success: true, task_id: "first", deduped: false, message: "ok" };
+    });
+    renderAt("/episodes/1");
+    await act(async () => fireEvent.click(screen.getByText("workflow-regenerate-all")));
+    expect(storyboard).toHaveBeenCalledTimes(1);
+    expect(storyboard.mock.calls[0][1]).toBe("SEG-1");
   });
 
   it("runs timeline callbacks and handles generation failures", async () => {
@@ -947,7 +1079,6 @@ describe("StudioCanvasRouter", () => {
         script_file: "episode_1.json",
         image_prompt: "new prompt",
       });
-      // 保存失败如实抛给分镜详情，由提示条显示，不另弹全局提示
       expect(screen.getByText("update-prompt")).toHaveAttribute("data-error", "update failed");
     });
     expect(useAppStore.getState().toast).toBeNull();
@@ -976,9 +1107,6 @@ describe("StudioCanvasRouter", () => {
     });
   });
 
-  // TimelineCanvas 的 ShotDetail.handleSave / handleRefsSave 靠 await 这个回调维持保存中
-  // 状态；handleUpdatePrompt 改回真实结果契约后若在此处包一层 voidPromise（丢弃返回值的
-  // 同时也让包装函数立即 resolve），await 会在 PATCH 真正落库前就提前结束。
   it("keeps the update-prompt callback pending until the underlying write settles", async () => {
     useProjectsStore.setState({
       currentProjectName: "demo",
@@ -991,7 +1119,7 @@ describe("StudioCanvasRouter", () => {
       scripts: { "episode_1.json": makeScript() },
     });
     let resolveUpdate: (result: { success: boolean }) => void = () => {};
-    vi.spyOn(API, "updateSegment").mockReturnValue(
+    const updateSegment = vi.spyOn(API, "updateSegment").mockReturnValue(
       new Promise((resolve) => {
         resolveUpdate = resolve;
       }),
@@ -999,13 +1127,15 @@ describe("StudioCanvasRouter", () => {
 
     renderAt("/episodes/1");
 
-    fireEvent.click(screen.getByText("update-prompt-await"));
-
-    // 放几轮微任务/宏任务过去：底层 PATCH 仍未落地，回调不能提前 resolve——
-    // 若用 voidPromise 包一层，包装函数会在这里已经 resolve，暴露不出真正的 bug。
-    await new Promise((r) => setTimeout(r, 0));
-    await new Promise((r) => setTimeout(r, 0));
+    await act(async () => {
+      fireEvent.click(screen.getByText("update-prompt-await"));
+    });
+    expect(updateSegment).toHaveBeenCalledTimes(1);
     expect(screen.getByText("update-prompt-await")).toHaveAttribute("data-update-pending", "true");
+
+    const storyboard = vi.spyOn(API, "generateStoryboard").mockRejectedValue(new Error("unexpected request"));
+    fireEvent.click(screen.getByText("workflow-regenerate"));
+    expect(storyboard).not.toHaveBeenCalled();
 
     resolveUpdate({ success: true });
 
@@ -1056,7 +1186,6 @@ describe("StudioCanvasRouter", () => {
 
     fireEvent.click(screen.getByText("generate-video"));
     await waitFor(() => {
-      // duration 取分镜自身 duration_seconds(5),不回退默认值 4
       expect(API.generateVideo).toHaveBeenCalledWith(
         "demo",
         "SEG-1",
@@ -1110,10 +1239,9 @@ describe("StudioCanvasRouter", () => {
       currentScripts: { "episode_1.json": script },
     });
 
-    vi.spyOn(API, "getProject").mockResolvedValue({
-      project: makeProjectData({ content_mode: "ad" }),
-      scripts: { "episode_1.json": script },
-    });
+    vi.spyOn(API, "getWorkspace").mockResolvedValue(
+      makeWorkspaceResponse(makeProjectData({ content_mode: "ad" })),
+    );
     const moveSpy = vi.spyOn(API, "moveScriptItem").mockResolvedValue({ success: true });
 
     renderAt("/episodes/1");
@@ -1122,7 +1250,6 @@ describe("StudioCanvasRouter", () => {
     await waitFor(() => {
       expect(moveSpy).toHaveBeenCalledWith("demo", "episode_1.json", "SEG-1", "SEG-2");
     });
-    // 重排 + 本地刷新都成功 → 报告移动成功
     await waitFor(() => {
       expect(screen.getByText("move-shot-later")).toHaveAttribute("data-move-result", "true");
     });
@@ -1176,9 +1303,7 @@ describe("StudioCanvasRouter", () => {
       currentScripts: { "episode_1.json": script },
     });
 
-    // 移动接口成功，但项目刷新失败：本地 segments 仍是旧顺序，
-    // 必须报告失败，否则调用方会推进 selectedIndex 切到错误分镜
-    vi.spyOn(API, "getProject").mockRejectedValue(new Error("network down"));
+    vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("network down"));
     vi.spyOn(API, "moveScriptItem").mockResolvedValue({ success: true });
 
     renderAt("/episodes/1");
@@ -1196,7 +1321,7 @@ describe("StudioCanvasRouter", () => {
       currentProjectData: makeProjectData({ content_mode: "ad" }),
       currentScripts: { "episode_1.json": script },
     });
-    vi.spyOn(API, "getProject").mockRejectedValue(new Error("network down"));
+    vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("network down"));
     vi.spyOn(API, "moveScriptItem").mockResolvedValue({ success: true });
 
     renderAt("/episodes/1");
@@ -1218,7 +1343,7 @@ describe("StudioCanvasRouter", () => {
         currentProjectData: makeProjectData({ content_mode: "ad" }),
         currentScripts: { "episode_1.json": script },
       });
-      vi.spyOn(API, "getProject").mockRejectedValue(new Error("network down"));
+      vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("network down"));
       const editSpy = vi.spyOn(API, apiMethod).mockResolvedValue({ success: true } as never);
 
       renderAt("/episodes/1");
@@ -1251,9 +1376,7 @@ describe("StudioCanvasRouter", () => {
     expect(canvas).toHaveAttribute("data-has-script", "yes");
     expect(canvas).toHaveAttribute("data-preprocess", "no");
     expect(canvas).toHaveAttribute("data-free-duration", "yes");
-    // 分镜编辑画布在该路径下不再渲染
     expect(screen.queryByTestId("timeline-canvas")).not.toBeInTheDocument();
-    // 广告/短片没有脚本规划，「分镜」称作「视频单元」；恒单集，不给删除
     expect(screen.queryByRole("tab", { name: "脚本规划" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "视频单元" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("button", { name: "这一集的更多操作" })).not.toBeInTheDocument();
@@ -1265,8 +1388,6 @@ describe("StudioCanvasRouter", () => {
   });
 
   it("regenerates against the script file of the episode being viewed, not the first one loaded", async () => {
-    // 多集项目的 currentScripts 装着全部剧集。按第一个键重生，用户在第 2 集按下的
-    // 「重新生成」会打到第 1 集的剧本上，重做的是另一集已经付费的产物。
     const episode2 = { ...makeScript(), episode: 2, title: "EP2" };
     const projectData = makeProjectData({
       episodes: [
@@ -1327,8 +1448,6 @@ describe("StudioCanvasRouter", () => {
   });
 
   it("withholds the panel's regenerate entry on the reference route instead of wiring a dead button", async () => {
-    // 参考生视频的剧本是 video_units，本组件的逐单元入队回调解不出提示词。给出回调
-    // 只会长出一个按下去毫无反应的按钮，该生成模式的重生入口在单元卡上。
     const projectData = makeProjectData({ generation_mode: "reference_video" });
     useProjectsStore.setState({
       currentProjectName: "demo",
@@ -1411,8 +1530,8 @@ describe("StudioCanvasRouter", () => {
         "drama image prompt",
         "episode_1.json",
       );
-      const { tasks, optimisticActive } = useTasksStore.getState();
-      expect(selectActiveResourceIds(tasks, "storyboard", "demo", optimisticActive).has("SEG-1")).toBe(true);
+      const state = useTasksStore.getState();
+      expect(selectActiveResourceIds(state, "storyboard", "demo").has("SEG-1")).toBe(true);
     });
   });
 
@@ -1446,10 +1565,7 @@ describe("StudioCanvasRouter", () => {
       currentScripts: { "episode_1.json": makeScript() },
     });
 
-    vi.spyOn(API, "getProject").mockResolvedValue({
-      project: makeProjectData(),
-      scripts: { "episode_1.json": makeScript() },
-    });
+    vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(makeProjectData()));
     vi.spyOn(API, "updateEpisode").mockResolvedValue({ success: true });
 
     renderAt("/episodes/1");
@@ -1457,9 +1573,8 @@ describe("StudioCanvasRouter", () => {
     await renameEpisode("新标题");
     await waitFor(() => {
       expect(API.updateEpisode).toHaveBeenCalledWith("demo", 1, { title: "新标题" });
-      expect(API.getProject).toHaveBeenCalled();
+      expect(API.getWorkspace).toHaveBeenCalled();
     });
-    // 即时生效的修改成功不提示，标题回到展示态
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "编辑分集标题" })).not.toBeInTheDocument());
     expect(useAppStore.getState().toast).toBeNull();
   });
@@ -1470,7 +1585,7 @@ describe("StudioCanvasRouter", () => {
       currentProjectData: makeProjectData(),
       currentScripts: { "episode_1.json": makeScript() },
     });
-    vi.spyOn(API, "getProject").mockRejectedValue(new Error("network down"));
+    vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("network down"));
     vi.spyOn(API, "updateEpisode").mockResolvedValue({ success: true });
 
     renderAt("/episodes/1");
@@ -1479,7 +1594,6 @@ describe("StudioCanvasRouter", () => {
     await waitFor(() =>
       expect(useAppStore.getState().toast).toMatchObject({ text: REFRESH_FAILED, tone: "warning" }),
     );
-    // 标题已保存，不停在编辑态引人重复提交
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "编辑分集标题" })).not.toBeInTheDocument());
   });
 
@@ -1491,7 +1605,7 @@ describe("StudioCanvasRouter", () => {
         currentProjectData: makeProjectData(),
         currentScripts: { "episode_1.json": makeScript() },
       });
-      vi.spyOn(API, "getProject").mockRejectedValue(new Error("network down"));
+      vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("network down"));
 
       renderAt("/characters");
 
@@ -1548,7 +1662,6 @@ describe("StudioCanvasRouter", () => {
       expect(useAppStore.getState().toast?.text).toContain("更新分集标题失败");
       expect(useAppStore.getState().toast?.tone).toBe("error");
     });
-    // 失败时保持编辑态，输入不丢
     expect(screen.getByRole("textbox", { name: "编辑分集标题" })).toHaveValue("新标题");
   });
 
@@ -1787,9 +1900,9 @@ describe("StudioCanvasRouter", () => {
     fireEvent.click(await screen.findByText("generate-grid"));
     await waitFor(() => {
       expect(API.generateGrid).toHaveBeenCalledWith("demo", 1, "episode_1.json", undefined);
-      const { tasks, optimisticActiveScriptFile } = useTasksStore.getState();
+      const state = useTasksStore.getState();
       expect(
-        selectHasActiveTaskForScriptFile(tasks, "grid", "episode_1.json", "demo", optimisticActiveScriptFile),
+        selectHasActiveTaskForScriptFile(state, "grid", "episode_1.json", "demo"),
       ).toBe(true);
     });
   });
@@ -1823,9 +1936,9 @@ describe("StudioCanvasRouter", () => {
       expect(useAppStore.getState().toast?.text).toBe("已提交 0 个多宫格分镜生成任务");
     });
 
-    const { tasks, optimisticActiveScriptFile } = useTasksStore.getState();
+    const state = useTasksStore.getState();
     expect(
-      selectHasActiveTaskForScriptFile(tasks, "grid", "episode_1.json", "demo", optimisticActiveScriptFile),
+      selectHasActiveTaskForScriptFile(state, "grid", "episode_1.json", "demo"),
     ).toBe(false);
   });
 });

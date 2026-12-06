@@ -28,7 +28,7 @@ _OPERATION = "export_jianying_draft"
 class ExportJianyingDraftRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    timeline: str = Field(min_length=1, description="剪辑时间线 ID（如 tl-3f9a0c21），取自 list_timelines 的结果")
+    timeline: str = Field(min_length=1, description="剪辑时间线 ID（如 tl-3f9a0c21），取自 get_timeline(view=list)")
     revision: int | SkipJsonSchema[None] = Field(
         default=None,
         ge=1,
@@ -59,7 +59,6 @@ async def export_jianying_draft(
     caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[JianyingDraftToolValue]:
-    # 剪映草稿服务依赖 pyJianYingDraft 与呈现模型读侧，调用时才导入。
     from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
 
     value = request.value

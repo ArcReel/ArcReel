@@ -1,32 +1,18 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
-import { FIXED_NOW, RECORDED_DIR, type RecordedResponse } from "../support/recorded.ts";
+import { FIXED_NOW } from "../support/recorded.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
+import { recordedDemoEpisode, workspaceOverride } from "../support/workspace-override.ts";
 
-// 项目「分集」视图：页头工具行、集目录与原文、方案栏，以及上传、新建、未登记文件等弹层。
 const PATH = "/app/projects/demo/episodes";
-// 项目事件流是 SSE，没有录制；按不可重试的状态拒绝，页面停在录制的项目数据上。
 const API: ApiOverrides = {
   "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
 };
 
-// 标准档与紧凑档的分界，与外壳的媒体查询一致；紧凑档的 Agent 面板盖在画布右侧。
 const STANDARD_TIER_MIN_WIDTH = 1280;
 
-interface RecordedProject {
-  project: { episodes: Record<string, unknown>[] };
-}
+const firstEpisode = recordedDemoEpisode();
 
-const recordedProject = (
-  JSON.parse(readFileSync(join(RECORDED_DIR, "project-demo.json"), "utf8")) as RecordedResponse
-).body as RecordedProject;
-const [firstEpisode] = recordedProject.project.episodes;
-
-// ---------------------------------------------------------------------------
-// 压力数据：两个整本源文文件、几十集、长标题与长文件名，切出集之间留一段空当，结尾还有未分集的原文
-// ---------------------------------------------------------------------------
 
 const PARAGRAPHS = [
   "雨从傍晚一直下到深夜。巡夜人提着灯从箭楼下走过，灯影在湿透的石板上晃成一片，城墙的轮廓被夜色压得很低。",
@@ -72,7 +58,6 @@ const FILES = [
     name: "上卷：雨夜里的旧城茶馆与修表匠的约定（作者手改第三稿，含删去的支线与批注）.txt",
     original_filename: "上卷 第三稿 批注版 最终 最终.docx",
     episodes: 14,
-    // 第 6 集删掉后留下的空当
     gapAfter: 5,
     tail: 3,
   },
@@ -126,7 +111,6 @@ const files = FILES.map((spec) => {
   };
 });
 
-// 原文不在整本源文里的集：两集自带原文、一集还没有原文
 for (const origin of ["own", "own", "none"] as const) {
   infos.push({
     episode: nextEpisode,
@@ -177,21 +161,13 @@ const VIEW = {
 
 const POPULATED: ApiOverrides = {
   ...API,
-  "GET /api/v1/projects/demo": {
-    status: 200,
-    body: {
-      ...recordedProject,
-      project: {
-        ...recordedProject.project,
-        episodes: episodeMeta,
-        whole_source_files: files.map((file) => ({ source_file: file.source_file })),
-      },
-    },
-  },
+  ...workspaceOverride({
+    episodes: episodeMeta,
+    whole_source_files: files.map((file) => ({ source_file: file.source_file })),
+  }),
   "GET /api/v1/projects/demo/episodes-view": { status: 200, body: VIEW },
 };
 
-// 从第 7 集起重新规划：新方案把第 7–9 集重新切成四集
 const [upper] = files;
 const replanFrom = upper.segments.find((segment) => segment.episode === 7);
 const replanTo = upper.segments.find((segment) => segment.episode === 9);
@@ -279,7 +255,6 @@ async function expandFailure(panel: Locator) {
   await expect(alert).toContainText(FAILURE_DETAIL);
 }
 
-// ---------------------------------------------------------------------------
 
 const canvas = (page: Page) => page.getByRole("main");
 const outline = (page: Page) => page.getByRole("navigation", { name: "集目录" });
@@ -299,7 +274,6 @@ async function box(locator: Locator) {
   return rect;
 }
 
-/** 紧凑档的 Agent 面板盖在画布右侧：点画布右侧的控件之前先收起它。 */
 async function revealCanvasRight(page: Page) {
   if (viewport(page).width >= STANDARD_TIER_MIN_WIDTH) return;
   await agentToggle(page).click();
@@ -311,7 +285,6 @@ async function populatedReady(page: Page) {
   await manuscript(page).getByRole("article").first().waitFor();
 }
 
-/** 画布里只有集目录与原文两处在滚动；文档本身由溢出探针检查。 */
 async function expectOnlyColumnsScroll(page: Page) {
   const scrolling = await canvas(page).evaluate((main) =>
     [main, ...main.querySelectorAll("*")]
@@ -329,6 +302,7 @@ defineRegionScenarios("分集视图", [
     name: "规划失败的长原因与展开详情在弹层内可读",
     path: PATH,
     api: { ...POPULATED, ...FAILED_TASK },
+    a11y: true,
     ready: populatedReady,
     act: async (page) => {
       await revealCanvasRight(page);
@@ -367,24 +341,23 @@ defineRegionScenarios("分集视图", [
     act: async (page) => {
       await expect(outline(page).getByRole("link", { name: /第 1 集/ })).toBeVisible();
     },
-    screenshot: { name: "episodes-empty", target: canvas },
   },
   {
     name: "整本源文按集分段，集目录与原文各自滚动，正文行长受控",
     path: PATH,
     api: POPULATED,
+    viewports: "both",
+    a11y: true,
     ready: populatedReady,
     act: async (page) => {
       await expectOnlyColumnsScroll(page);
       const text = await box(page.locator("[data-manuscript]"));
-      // 正文栏最宽 40em：Agent 面板展开的 1440 宽下约 630px，2560 宽下也不再变宽
       expect(text.width).toBeLessThanOrEqual(641);
       if (viewport(page).width === 1440) expect(text.width).toBeGreaterThan(600);
       const rail = await box(outline(page));
       expect(rail.width).toBeGreaterThanOrEqual(240);
       expect(rail.width).toBeLessThanOrEqual(300);
     },
-    screenshot: { name: "episodes-manuscript", target: canvas },
   },
   {
     name: "滚动原文时集目录高亮当前集，点击集目录让原文滚到这一集",
@@ -413,7 +386,6 @@ defineRegionScenarios("分集视图", [
       const menu = page.getByRole("menu");
       await expect(menu.getByRole("menuitem", { name: "从这一集开始重新规划" })).toBeVisible();
     },
-    screenshot: { name: "episodes-episode-menu", target: (page) => page.getByRole("menu") },
   },
   {
     name: "页头的「AI 规划分集」弹层",
@@ -426,7 +398,6 @@ defineRegionScenarios("分集视图", [
       const popover = page.getByRole("dialog");
       await expect(popover.getByRole("button", { name: "交给 Agent" })).toBeVisible();
     },
-    screenshot: { name: "episodes-plan-popover", target: (page) => page.getByRole("dialog") },
   },
   {
     name: "上传原文的分体按钮展开上传方式",
@@ -464,12 +435,12 @@ defineRegionScenarios("分集视图", [
       const dialog = page.getByRole("dialog", { name: "处理还没用上的文件" });
       await expect(dialog.getByRole("listitem")).toHaveCount(4);
     },
-    screenshot: { name: "episodes-unregistered", target: (page) => page.getByRole("dialog") },
   },
   {
     name: "有新的分集方案时集目录让位，原文右侧是方案栏",
     path: PATH,
     api: WITH_REPLAN,
+    viewports: "both",
     ready: async (page) => {
       await page.getByRole("region", { name: "新的分集方案" }).waitFor();
       await manuscript(page).getByRole("article").first().waitFor();
@@ -481,6 +452,5 @@ defineRegionScenarios("分集视图", [
       expect(column.width).toBeGreaterThanOrEqual(320);
       expect(column.width).toBeLessThanOrEqual(400);
     },
-    screenshot: { name: "episodes-replan", target: canvas },
   },
 ]);

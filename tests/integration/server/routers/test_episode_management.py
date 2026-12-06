@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -13,6 +14,8 @@ from server.error_handlers import register_error_handlers
 from server.routers import episode_management
 from server.routers import project_trash as trash_router
 from tests.auth_deps import AUTH_DEPENDENCIES
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 NOVEL = "少年下山。城里起火。夜雨。"
 
@@ -106,7 +109,6 @@ def test_a_restored_cut_episode_comes_back_at_the_end_with_its_range_text_as_its
     assert entry["source_origin"] == "own"
     assert "source_range" not in entry
     assert (source_dir / "episode_1.txt").read_text(encoding="utf-8") == NOVEL[0:5]
-    # 原范围留作未切分的原文，整本源文没有被改动
     assert (source_dir / "novel.txt").read_text(encoding="utf-8") == NOVEL
     layout = build_episode_layout(pm.get_project_path("demo"), pm.load_project("demo"))
     unsplit = [(seg.start, seg.end) for file in layout.files for seg in file.segments if seg.kind == "unsplit"]

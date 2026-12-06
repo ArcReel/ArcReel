@@ -34,9 +34,7 @@ from tests.catalog_support import (
 )
 from tests.legacy_project_shapes import write_legacy_bare_provider_project
 
-#: 升级前库里的 alembic revision：0.36.0。
 REVISION_0_36 = "f6d2a8c4b931"
-#: 0.36.0 出厂快照里的默认模型（升级前裸供应商补全成的模型）。
 VIDEO_0_36 = "doubao-seedance-2-0-mini-260615"
 IMAGE_0_36 = "gpt-image-2"
 TEXT_0_36 = "grok-4.3"
@@ -87,21 +85,24 @@ async def test_bare_providers_resolve_to_the_models_used_before_the_upgrade(
     assert migrated["video_backend"] == f"ark/{VIDEO_0_36}"
     assert migrated["image_provider_t2i"] == f"openai/{IMAGE_0_36}"
     assert migrated["text_backend_complex"] == f"grok/{TEXT_0_36}"
-    # 升级前没有可补全的、自定义供应商的与完整值原样保留
-    assert (migrated["video_provider_r2v"], migrated["audio_backend"], migrated["default_image_backend"]) == (
+    assert (migrated["video_provider_r2v"], migrated.get("audio_backend"), migrated["default_image_backend"]) == (
         "openai",
-        "custom-3",
+        None,
         "openai/gpt-image-2",
     )
     assert [path.name for path in project_dir.glob("project.json.bak.v19-*")]
 
-    # 用户口径：工作台显示的视频模型、生成用的图片与文本模型与升级前一致，制作状态不变
+    from lib.video_runtime.image_resolution import ImageRuntime
+    from lib.video_runtime.resolution import VideoRuntime
+    from lib.video_runtime.text import TextRuntime
+
     resolver = ConfigResolver(session_factory)
-    caps = await resolver.video_capabilities_for_project(migrated, generation_type="i2v")
-    assert (caps["provider_id"], caps["model"]) == ("ark", VIDEO_0_36)
-    image = await resolver.resolve_image_backend(migrated, None, generation_type="t2i")
+    read = await VideoRuntime(resolver).read_bucket(migrated, "i2v")
+    assert (read.snapshot.provider_id, read.snapshot.model_id) == ("ark", VIDEO_0_36)
+    image, _ = await ImageRuntime(resolver).read_identity(migrated, "t2i")
     assert (image.provider_id, image.model_id) == ("openai", IMAGE_0_36)
-    assert await resolver.text_backend_for_task(TextTaskType.SCRIPT, project_dir.name) == ("grok", TEXT_0_36)
+    text_target = await TextRuntime(resolver).for_task(TextTaskType.SCRIPT, project_dir.name)
+    assert (text_target.provider_id, text_target.model_id) == ("grok", TEXT_0_36)
     assert _storyboard_counts(project_dir) == (2, 0)
 
 
@@ -110,6 +111,9 @@ async def test_a_bare_provider_that_failed_before_the_upgrade_still_asks_for_a_m
 
     迁移不替它们补模型，项目设置里的值原样保留，用户看到「没有选定具体模型」并重新选择。
     """
+    from lib.video_runtime.image_resolution import ImageRuntime
+    from lib.video_runtime.resolution import VideoRuntime
+
     data = with_dataset_version(catalog.factory_snapshot(), "2026-11-08T00:00:00Z")
     gated = catalog.default_model("openai", "image")
     assert gated is not None
@@ -126,7 +130,7 @@ async def test_a_bare_provider_that_failed_before_the_upgrade_still_asks_for_a_m
 
     resolver = ConfigResolver(session_factory)
     with pytest.raises(ModelNotSelectedError) as video_error:
-        await resolver.video_capabilities_for_project(migrated, generation_type="i2v")
+        await VideoRuntime(resolver).read_bucket(migrated, "i2v")
     assert (video_error.value.code, video_error.value.params) == ("model_not_selected", {"provider": "ark"})
     with pytest.raises(ModelNotSelectedError):
-        await resolver.resolve_image_backend(migrated, None, generation_type="t2i")
+        await ImageRuntime(resolver).read_identity(migrated, "t2i")

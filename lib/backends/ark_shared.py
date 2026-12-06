@@ -12,11 +12,21 @@ Ark (火山方舟) 共享工具模块
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 import httpx
 
 from lib.backends.transport_layer import TransportLayer, layer_sync_client
 
 ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
+
+ARK_TRANSPORT_ERRORS: tuple[type[Exception], ...] = ()
+try:
+    from volcenginesdkarkruntime._exceptions import ArkAPIConnectionError
+
+    ARK_TRANSPORT_ERRORS = (ArkAPIConnectionError,)
+except ImportError:
+    pass
 
 
 def resolve_ark_api_key(api_key: str | None = None) -> str:
@@ -32,24 +42,41 @@ def ark_base_url(configured: str | None = None) -> str:
     非标准变体路径（如 ark-agent-plan 用的 /api/plan/v3），按后缀重建会把这类路径拼坏，
     所以只做保守的空白/尾斜杠归一化，不改写路径结构。
     """
-    # 先 strip 再判空：纯空白串（"   "）是真值会绕过 or，回落必须在 strip 之后。
     base = (configured or "").strip()
     return base.rstrip("/") if base else ARK_BASE_URL
 
 
+class _ClientOptions(TypedDict, total=False):
+    max_retries: int
+    timeout: float | httpx.Timeout
+    http_client: httpx.Client
+
+
 def create_ark_client(
-    *, api_key: str | None = None, base_url: str | None = None, transport_layer: TransportLayer | None = None
+    *,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    timeout: float | httpx.Timeout | None = None,
+    transport_layer: TransportLayer | None = None,
 ):
     """创建 Ark 客户端；base_url 缺省走 ARK_BASE_URL（即 /api/v3），经 ark_base_url 归一化。
 
+    ``volcenginesdkarkruntime.Ark`` 默认 ``max_retries=2``，本工厂一律显式设为 ``max_retries=0``
+    关闭 SDK 内建重试，只由共享提交执行器（``submit_sdk``）承担唯一一层重试。
     SDK 是同步客户端，``transport_layer`` 叠在同步 httpx 客户端之上。
     """
     from volcenginesdkarkruntime import Ark
 
     base = ark_base_url(base_url)
     key = resolve_ark_api_key(api_key)
-    if transport_layer is None:
-        return Ark(base_url=base, api_key=key)
-    return Ark(
-        base_url=base, api_key=key, http_client=layer_sync_client(httpx.Client(follow_redirects=True), transport_layer)
-    )
+    options: _ClientOptions = {"max_retries": 0}
+    if timeout is not None:
+        options["timeout"] = timeout
+    if transport_layer is not None:
+        client = (
+            httpx.Client(follow_redirects=True, timeout=timeout)
+            if timeout is not None
+            else httpx.Client(follow_redirects=True)
+        )
+        options["http_client"] = layer_sync_client(client, transport_layer)
+    return Ark(base_url=base, api_key=key, **options)

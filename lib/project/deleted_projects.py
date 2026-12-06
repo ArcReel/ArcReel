@@ -14,14 +14,19 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import portalocker
+
 from lib.db.repositories.project_records import parse_deleted_project_name
 from lib.infra.api_errors import NotFoundError
 from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout
+from lib.project.project_manager import project_names_lock
 from lib.project.project_migrations.runner import RecordedEpisodeIds, migrate_project_with_verdict
 from lib.project.project_migrations.staged_swap import tree_size
 from lib.project.project_trash import RETENTION
@@ -64,14 +69,23 @@ class DeletedProject:
         }
 
 
+@contextmanager
+def project_directory_move_lock(layout: DataRootLayout) -> Generator[None]:
+    """在活动目录之外同步目录改名和工作文件发布。"""
+    path = layout.project_directory_move_lock_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with portalocker.Lock(path, flags=portalocker.LOCK_EX):
+        yield
+
+
 def move_in(layout: DataRootLayout, project_dir: Path, tombstone: str) -> Path:
     """把 ``project_dir`` 整体移成已删除项目 ``tombstone``，返回它的新位置；同名的已删除项目已存在时报错。"""
     target = layout.deleted_projects_dir / tombstone
     layout.deleted_projects_dir.mkdir(parents=True, exist_ok=True)
-    if target.exists():
-        raise FileExistsError(target)
-    # 改名失败（如 Windows 上项目里仍有文件被打开）时原样抛出，调用方回滚记录，项目留在原处。
-    project_dir.rename(target)
+    with project_directory_move_lock(layout):
+        if target.exists():
+            raise FileExistsError(target)
+        project_dir.rename(target)
     return target
 
 
@@ -112,17 +126,20 @@ def list_entries(layout: DataRootLayout) -> list[DeletedProject]:
 def move_out(layout: DataRootLayout, entry_id: str) -> Path:
     """把已删除项目整体移回项目目录，返回恢复后的项目目录：原名空闲则沿用，被占用则加 ``-2``、``-3`` 后缀。"""
     source, name = _require(layout, entry_id)
-    candidate, suffix = name, 2
-    # 大小写不敏感的盘上 exists() 同样认出只差大小写的现有项目。
-    while (layout.projects_dir / candidate).exists():
-        candidate, suffix = f"{name}-{suffix}", suffix + 1
-    target = layout.projects_dir / candidate
-    # shortcut: 查重与改名之间有极短窗口，POSIX 的 rename 会顶替同一瞬间新建出的空项目目录；出现同名并发恢复/新建的报告时改用项目锁串行。
-    try:
-        source.rename(target)
-    except FileNotFoundError as exc:
-        raise NotFoundError("deleted_project_not_found", id=entry_id) from exc
-    return target
+    suffix = 1
+    while True:
+        candidate = name if suffix == 1 else f"{name}-{suffix}"
+        suffix += 1
+        target = layout.projects_dir / candidate
+        if target.exists() or target.is_symlink():
+            continue
+        with project_names_lock(layout):
+            if target.exists() or target.is_symlink():
+                continue
+            try:
+                return source.rename(target)
+            except FileNotFoundError as exc:
+                raise NotFoundError("deleted_project_not_found", id=entry_id) from exc
 
 
 def migrate_restored(project_dir: Path, *, recorded_episode_ids: RecordedEpisodeIds | None = None) -> None:

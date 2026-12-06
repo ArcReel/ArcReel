@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import type { EndpointDefinition } from "@/types";
@@ -55,6 +56,32 @@ describe("EndpointForm", () => {
     expect(onChange.mock.calls[2][0].inputs).toEqual({ "": { source: "reference_images", encoding: "data_uri" } });
   });
 
+  it("offers url encoding for image inputs and resets encoding when switched to reference audio", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const videoDef: EndpointDefinition = {
+      ...IMAGE_DEFINITION,
+      media_type: "video",
+      inputs: { first: { source: "start_image", encoding: "url" } },
+      poll: {
+        method: "GET",
+        url: "{{ base_url }}/v1/tasks/{{ task_id }}",
+        extract: { status: ["$.data.status"], video_url: ["$.data.video_url"] },
+      },
+      capabilities: { first_frame: true },
+    };
+    render(<EndpointForm definition={videoDef} onChange={onChange} readOnly={false} />);
+
+    const encodingTrigger = screen.getByLabelText("编码方式");
+    expect(encodingTrigger).toHaveTextContent("外部图片 URL");
+
+    await user.click(screen.getByLabelText("素材类型"));
+    await user.click(await screen.findByRole("option", { name: "参考音频" }));
+    expect(onChange.mock.calls[0][0].inputs).toEqual({
+      first: { source: "reference_audio_files", encoding: "data_uri" },
+    });
+  });
+
   it("sets request paths, headers, value paths and the body in monospace, and leaves the base URL proportional", () => {
     render(<EndpointForm definition={IMAGE_DEFINITION} onChange={vi.fn()} readOnly={false} />);
 
@@ -68,7 +95,6 @@ describe("EndpointForm", () => {
       screen.getByLabelText("端点状态值"),
     ];
     for (const field of mono) expect(field).toHaveClass("font-mono");
-    // 标签里连带着说明文字，按开头匹配。
     for (const label of [/^默认接口地址/, /^版本/, /^名称/]) {
       expect(screen.getByLabelText(label).closest(".font-mono")).toBeNull();
     }
@@ -100,7 +126,6 @@ describe("EndpointForm", () => {
       const input = statusInputs()[1];
       input.focus();
 
-      // 整数形式的键在对象枚举里排到最前，这一行随之移到第一位
       fireEvent.change(input, { target: { value: "2" } });
 
       expect(statusInputs()[0]).toBe(input);

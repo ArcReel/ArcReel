@@ -11,13 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
+import io
 import threading
 from collections.abc import Generator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
@@ -27,8 +26,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from tos.exceptions import TosServerError
 
+from lib.artifacts.artifact_manifest import MANIFEST_FILENAME
 from lib.artifacts.version_manager import VersionManager
 from lib.asset_library import links
 from lib.asset_library.bindings import account_scope
@@ -52,11 +51,12 @@ from lib.material.global_library import library_holder
 from lib.project.project_manager import ProjectManager
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
-from server.routers import assets, files, object_storage
+from server.routers import asset_sheets, assets, files, object_storage
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (
     bind_session_factory,
-    use_assets_router_sessions,
+    failing_manifest_replace,
+    s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
 )
@@ -66,15 +66,15 @@ from tests.integration.server.routers.projects_router_support import build_proje
 BUCKET = "library-bucket"
 CONNECTION = {
     "region": "cn-beijing",
-    "endpoint": "tos-cn-beijing.volces.com",
+    "endpoint": "https://tos-s3-cn-beijing.volces.com",
     "bucket": BUCKET,
-    "access_key_id": "TEST-TOS-AK-3570",
-    "secret_access_key": "TEST-TOS-SECRET-3570",
+    "access_key_id": "TEST-S3-AK-3570",
+    "secret_access_key": "TEST-S3-SECRET-3570",
 }
 
 
 class MemoryBucket:
-    """TOS SDK 客户端替身：对象存在内存里；``fail`` 里列出的操作抛服务端错误。"""
+    """S3 SDK 客户端替身：对象存在内存里；``fail`` 里列出的操作抛服务端错误。"""
 
     def __init__(self) -> None:
         self.objects: dict[tuple[str, str], bytes] = {}
@@ -84,34 +84,32 @@ class MemoryBucket:
     def _check(self, op: str, key: str) -> None:
         self.calls.append((op, key))
         if op in self.fail:
-            resp = SimpleNamespace(request_id="req-1", headers={}, status=503)
-            raise TosServerError(resp, "failed", "ServiceUnavailable", "host", f"/{BUCKET}")
+            raise s3_client_error(503, "ServiceUnavailable")
 
-    def _missing(self, key: str) -> TosServerError:
-        resp = SimpleNamespace(request_id="req-1", headers={}, status=404)
-        return TosServerError(resp, "failed", "NoSuchKey", "host", f"/{BUCKET}/{key}")
+    def _missing(self, key: str) -> Exception:
+        return s3_client_error(404, "NoSuchKey")
 
-    def put_object(self, *, bucket: str, key: str, content: bytes, content_type: str | None = None):
-        self._check("put", key)
-        self.objects[(bucket, key)] = content
-        return SimpleNamespace(etag="etag")
+    def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
+        self._check("put", Key)
+        self.objects[(Bucket, Key)] = Body
+        return {"ETag": "etag"}
 
-    def head_object(self, *, bucket: str, key: str):
-        self._check("head", key)
-        if (bucket, key) not in self.objects:
-            raise self._missing(key)
-        return SimpleNamespace(content_length=len(self.objects[(bucket, key)]), etag="etag", content_type=None)
+    def head_object(self, *, Bucket: str, Key: str):
+        self._check("head", Key)
+        if (Bucket, Key) not in self.objects:
+            raise self._missing(Key)
+        return {"ContentLength": len(self.objects[(Bucket, Key)]), "ETag": "etag", "ContentType": None}
 
-    def get_object(self, *, bucket: str, key: str):
-        self._check("get", key)
-        if (bucket, key) not in self.objects:
-            raise self._missing(key)
-        data = self.objects[(bucket, key)]
-        return SimpleNamespace(read=lambda: data)
+    def get_object(self, *, Bucket: str, Key: str):
+        self._check("get", Key)
+        if (Bucket, Key) not in self.objects:
+            raise self._missing(Key)
+        return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
 
-    def delete_object(self, *, bucket: str, key: str):
-        self._check("delete", key)
-        self.objects.pop((bucket, key), None)
+    def delete_object(self, *, Bucket: str, Key: str):
+        self._check("delete", Key)
+        self.objects.pop((Bucket, Key), None)
+        return {}
 
     def stored_keys(self) -> list[str]:
         return sorted(key for _bucket, key in self.objects)
@@ -143,8 +141,7 @@ def library_projects(tmp_path: Path, monkeypatch) -> ProjectManager:
 
 
 @pytest.fixture
-def library_api(library_sessions, library_projects, monkeypatch) -> Generator[TestClient]:
-    use_assets_router_sessions(monkeypatch, library_sessions)
+def library_api(library_sessions, library_projects) -> Generator[TestClient]:
     app = FastAPI()
 
     async def _session():
@@ -153,7 +150,7 @@ def library_api(library_sessions, library_projects, monkeypatch) -> Generator[Te
 
     app.dependency_overrides[get_async_session] = _session
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    for router in (files.router, object_storage.router, assets.router):
+    for router in (files.router, object_storage.router, assets.router, asset_sheets.router):
         app.include_router(router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(files.public_router, prefix="/api/v1")
     register_error_handlers(app)
@@ -163,7 +160,7 @@ def library_api(library_sessions, library_projects, monkeypatch) -> Generator[Te
 
 async def _remote(library_sessions) -> None:
     async with library_sessions() as session:
-        await ObjectStorageConnectionRepository(session).save(kind="tos", **CONNECTION)
+        await ObjectStorageConnectionRepository(session).save(kind="s3", **CONNECTION)
         await SystemSettingRepository(session).set(MATERIAL_STORAGE_TARGET_SETTING, "object_storage")
         await session.commit()
 
@@ -176,8 +173,7 @@ def _upload(library_api: TestClient, content: bytes):
 
 
 def _history(library_projects: ProjectManager, project_name: str) -> dict[str, Any]:
-    path = library_projects.get_project_path(project_name) / "versions" / "versions.json"
-    return json.loads(path.read_text(encoding="utf-8"))["characters"]["Alice"]
+    return VersionManager(library_projects.get_project_path(project_name)).get_versions("characters", "Alice")
 
 
 async def _objects(library_sessions) -> list[FormalObject]:
@@ -290,7 +286,6 @@ async def test_remote_image_through_global_library_survives_source_deletion(
     assert _upload(library_api, image).status_code == 200
     account_a = await _account(library_sessions, "TEST-CONTROL-PLANE-AK-A")
     source_link = await _link_current_version(library_sessions, library_projects, account_a)
-    # 来源的工作文件已被清理：保存时从远端取回
     assert _cleanup(library_api)["removed"] == 2
 
     saved = _save_to_library(library_api)
@@ -300,7 +295,7 @@ async def test_remote_image_through_global_library_survives_source_deletion(
     assert entry.image_digest == digest
     assert entry.image_storage is not None
     assert entry.image_storage["key"] == key
-    assert library_bucket.stored_keys() == [key]  # 同字节共用一个正式对象，没有重复上传
+    assert library_bucket.stored_keys() == [key]
     assert library_bucket.calls.count(("put", key)) == 1
     [library_link] = await _links_of(library_sessions, holder)
     assert library_link.content_version_id == entry.image_content_id
@@ -311,7 +306,6 @@ async def test_remote_image_through_global_library_survives_source_deletion(
     )
     assert links.scope_of(library_link) == links.scope_of(source_link)
 
-    # 库里的图同样只是工作文件（连同保存时取回的来源正式文件）：清理后预览从远端取回
     assert _cleanup(library_api)["removed"] == 2
     library_file = library_projects.data_root / entry.image_path
     assert not library_file.exists()
@@ -324,27 +318,24 @@ async def test_remote_image_through_global_library_survives_source_deletion(
     assert applied.status_code == 200, applied.text
     assert applied.json()["succeeded"] == [{"id": entry.id, "name": "Alice"}]
     [target_record] = _history(library_projects, "other")["versions"]
-    assert target_record["storage"]["key"] == key  # 遵循全局设置写远端，与库共用同一个对象
+    assert target_record["storage"]["key"] == key
     assert target_record["content_digest"] == digest
     [target_link] = await _links_of(library_sessions, "other")
     assert target_link.content_version_id == target_record["content_version_id"]
     assert target_link.provider_asset_id == source_link.provider_asset_id
 
-    # 解除任一副本只解除它自己
     async with library_sessions() as session:
         await links.release_link(session, await session.get(ProviderAssetLink, source_link.id))
         await session.commit()
     assert [link.selected for link in await _links_of(library_sessions, holder)] == [True]
     assert [link.selected for link in await _links_of(library_sessions, "other")] == [True]
 
-    # 目标生成按实际调用范围选用：原账号范围用素材引用，另一个云账号的范围没有适用关联
     choice = await _choose(library_sessions, library_projects, "other", account_scope(account_a), image)
     assert choice is not None
     assert choice.asset_uri == f"asset://{source_link.provider_asset_id}"
     account_b = await _account(library_sessions, "TEST-CONTROL-PLANE-AK-B")
     assert await _choose(library_sessions, library_projects, "other", account_scope(account_b), image) is None
 
-    # 删除来源项目并彻底清除，来源不再持有任何引用；启动结算与维护循环都不删除库与目标仍在用的对象
     with build_projects_client(monkeypatch, library_projects, session_factory=library_sessions) as projects_api:
         assert projects_api.delete("/api/v1/projects/demo").status_code == 200
         [deleted] = projects_api.get("/api/v1/deleted-projects").json()["projects"]
@@ -368,7 +359,6 @@ async def test_remote_image_through_global_library_survives_source_deletion(
     assert library_api.get(_preview_url(entry.image_path)).content == image
     assert [link.selected for link in await _links_of(library_sessions, "other")] == [True]
 
-    # 删除库条目只丢弃这条条目的关联与引用；目标仍引用对象，统一回收不删除它
     assert library_api.delete(f"/api/v1/assets/{entry.id}").status_code == 204
     assert await _links_of(library_sessions, holder) == []
     assert [link.selected for link in await _links_of(library_sessions, "other")] == [True]
@@ -393,7 +383,6 @@ async def test_startup_settlement_keeps_the_library_reference(
         await session.commit()
 
     assert await recover_formal_commits(library_sessions, project_path_of=library_projects.get_project_path) == 1
-    # 维护循环逐个项目重算引用、撤下过期墓碑名的引用；条目键既不是项目名也不是墓碑名，不受影响
     await retain_formal_objects(
         library_projects.layout.projects_dir,
         library_projects.layout.deleted_projects_dir,
@@ -423,7 +412,7 @@ async def test_local_library_image_applied_under_remote_storage_fails_without_pa
     failed = _apply(library_api, entry.id)
     assert failed.status_code == 502
     assert (other_dir / "project.json").read_bytes() == before
-    assert not (other_dir / "versions" / "versions.json").exists()
+    assert VersionManager(other_dir).sqlite.snapshot() == {}
     assert not (other_dir / "characters" / "Alice.png").exists()
 
     library_bucket.fail.clear()
@@ -444,11 +433,11 @@ async def test_concurrent_replacements_of_a_library_image_each_retire_the_image_
     uploading, release = threading.Event(), threading.Event()
     put = library_bucket.put_object
 
-    def paused_put(*, bucket: str, key: str, content: bytes, content_type: str | None = None):
-        if content == second:
+    def paused_put(*, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
+        if Body == second:
             uploading.set()
             release.wait(10)
-        return put(bucket=bucket, key=key, content=content, content_type=content_type)
+        return put(Bucket=Bucket, Key=Key, Body=Body, ContentType=ContentType)
 
     monkeypatch.setattr(library_bucket, "put_object", paused_put)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=library_api.app), base_url="http://test") as client:
@@ -506,3 +495,75 @@ async def test_skipped_library_entry_does_not_fetch_its_evicted_remote_image(
     assert applied.status_code == 200, applied.text
     assert applied.json()["skipped"] == [{"id": entry.id, "name": "Alice"}]
     assert not [call for call in library_bucket.calls if call[0] == "get"]
+
+
+@pytest.mark.parametrize("failure_at", ["link_copy", "manifest_registration"])
+async def test_batch_overwrite_rolls_back_when_committing_sidecars_fails(
+    library_api,
+    library_sessions,
+    library_projects,
+    monkeypatch,
+    failure_at,
+):
+    source_image = solid_png_bytes((200, 110, 40))
+    original_image = solid_png_bytes((10, 70, 200))
+    assert _upload(library_api, source_image).status_code == 200
+    account = await _account(library_sessions, "TEST-BATCH-COPY-FAILURE")
+    await _link_current_version(library_sessions, library_projects, account)
+    exported = _save_to_library(library_api)
+    assert exported.status_code == 200, exported.text
+    alice = exported.json()["asset"]
+    second = library_api.post(
+        "/api/v1/assets",
+        data={"type": "character", "name": "Bea"},
+        files={"image": ("bea.png", solid_png_bytes((15, 20, 25)), "image/png")},
+    )
+    assert second.status_code == 200, second.text
+    bea = second.json()["asset"]
+    uploaded = library_api.post(
+        "/api/v1/projects/other/upload/character?name=Alice",
+        files={"file": ("alice.png", original_image, "image/png")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+
+    project_before = library_projects.load_project("other")
+    history_before = _history(library_projects, "other")
+    target_dir = library_projects.get_project_path("other")
+    manifest = target_dir / MANIFEST_FILENAME
+    manifest_before = manifest.read_bytes()
+    copy_usable_links = assets.copy_usable_links
+
+    async def fail_second_copy(session, *, source_project, source_content_version_id, target):
+        if target.resource_id == "Bea":
+            raise RuntimeError("provider asset link copy failed")
+        copied = await copy_usable_links(
+            session, source_project=source_project, source_content_version_id=source_content_version_id, target=target
+        )
+        assert len(copied) == 1
+        return copied
+
+    if failure_at == "link_copy":
+        monkeypatch.setattr(assets, "copy_usable_links", fail_second_copy)
+        failure = nullcontext()
+        expected_error = "provider asset link copy failed"
+    else:
+        failure = failing_manifest_replace(OSError("artifact manifest registration failed"))
+        expected_error = "artifact claim rekey failed"
+    with failure, pytest.raises(RuntimeError, match=expected_error):
+        library_api.post(
+            "/api/v1/assets/apply-to-project",
+            json={"asset_ids": [alice["id"], bea["id"]], "target_project": "other", "conflict_policy": "overwrite"},
+        )
+
+    assert library_projects.load_project("other") == project_before
+    assert _history(library_projects, "other") == history_before
+    assert (target_dir / "characters/Alice.png").read_bytes() == original_image
+    assert not (target_dir / "characters/Bea.png").exists()
+    assert not VersionManager(target_dir).has_versions("characters", "Bea")
+    assert await _links_of(library_sessions, "other") == []
+    [library_link] = await _links_of(library_sessions, library_holder(alice["id"]))
+    assert library_link.provider_asset_id == "asset-20261103-alice"
+    status = library_api.get("/api/v1/projects/other/asset-sheets/status")
+    assert status.status_code == 200, status.text
+    assert [(row["unit_id"], row["status"]) for row in status.json()["assets"]] == [("character/Alice", "current")]
+    assert manifest.read_bytes() == manifest_before

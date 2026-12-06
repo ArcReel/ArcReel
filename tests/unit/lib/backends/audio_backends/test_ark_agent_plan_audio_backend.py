@@ -14,25 +14,30 @@ from arcreel_catalog_core import endpoint_version_floor
 from lib.backends.audio_backends import AudioCapability, AudioSynthesisRequest
 from lib.backends.audio_backends.ark_agent_plan import ArkAgentPlanAudioBackend
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
-from lib.backends.backend_assembly.specs import PROVIDER_ONLY_ENDPOINTS, builtin_model_spec, infer_builtin_endpoint
-from lib.backends.http_status_errors import AmbiguousSubmitError
+from lib.backends.backend_assembly.specs import builtin_model_spec
+from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS
+from lib.backends.endpoint_prefill import infer_builtin_endpoint
 from lib.billing.call_failure import classify_call_failure
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.i18n import SUPPORTED_LOCALES
 from lib.i18n import _ as translate
+from lib.infra.api_errors import BadGatewayError
+from tests.fakes import bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
 
 
 def _backend(credentials: dict[str, str]):
+    from lib.video_runtime.builtin import build_builtin_backend
+
     spec = builtin_model_spec("ark-agent-plan", "audio", "seed-tts-2.0")
-    return spec.build_backend(
+    return build_builtin_backend(
+        spec,
         LoadedConfig(credentials=credentials, provider_meta=PROVIDER_REGISTRY["ark-agent-plan"], rate_limiter=None),
         "seed-tts-2.0",
     )
 
 
 def test_reuses_the_plan_api_key_and_ignores_the_plan_base_url():
-    # ark-agent-plan 的默认地址是 /api/plan/v3，语音合成不经它，构造时不接收 base_url
     backend = _backend({"api_key": " plan-key ", "base_url": "https://ark.example/api/plan/v3"})
     assert isinstance(backend, ArkAgentPlanAudioBackend)
     assert (backend.name, backend.model) == ("ark-agent-plan", "seed-tts-2.0")
@@ -70,15 +75,15 @@ def test_invalid_header_key_fails_without_echoing_credentials(key):
     assert "plan-key" not in "".join(traceback.format_exception(caught.value))
 
 
-async def test_read_timeout_retains_classification_without_upstream_text(tmp_path: Path):
+async def test_read_timeout_retries_three_times_and_retains_classification_without_upstream_text(tmp_path: Path):
     backend = _backend({"api_key": "plan-key"})
-    with capture_http() as router:
+    with capture_http() as router, bounded_poll_clock():
         route = router.post("https://openspeech.bytedance.com/api/v3/plan/tts/unidirectional").mock(
             side_effect=httpx.ReadTimeout("upstream-private-message plan-key")
         )
-        with pytest.raises(AmbiguousSubmitError) as caught:
+        with pytest.raises(BadGatewayError) as caught:
             await backend.synthesize(AudioSynthesisRequest(text="你好", output_path=tmp_path / "o.wav", voice="v"))
-    assert route.call_count == 1
+    assert route.call_count == 3
     assert classify_call_failure(caught.value).error_code == "timeout"
     diagnostics = "".join(traceback.format_exception(caught.value))
     assert "upstream-private-message" not in diagnostics
@@ -90,7 +95,6 @@ def test_declares_speed_and_a_voice_list_with_translated_labels():
     backend = _backend({"api_key": "plan-key"})
     assert backend.capabilities == {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
     voices = backend.list_voices()
-    # 新建项目预填首项：取 Agent Plan 文档示例里的音色
     assert voices[0].id == "zh_female_vv_uranus_bigtts"
     assert all(voice.id.endswith("_uranus_bigtts") for voice in voices)
     for locale in SUPPORTED_LOCALES:

@@ -7,8 +7,6 @@
   ``本体/衍生``，本体条目比对时排除衍生表。
 - 集条目、概述、剧本条目、剧本层字段取整条；项目设置取 ``project.json`` 去掉资产表、集、
   概述与 ``metadata`` 后的全部内容。
-- 草稿（待修复草稿与 Agent 的可编辑草稿）按文件内容摘要比对：Agent 写入、采用（草稿随之清除）
-  与丢弃都报成草稿事件，面板据此实时刷新。
 - 排除两类：每次写盘都会变的 ``metadata``；剧本条目的 ``generated_assets``，它只用于判定
   分镜图 / 视频就绪，其余变化归显式事件。
 """
@@ -21,11 +19,12 @@ from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from typing import Any
 
+from lib.episode.episode_ids import item_id_episode, item_id_within_episode
 from lib.infra.content_digest import canonical_json_digest
 from lib.project.asset_derivatives import DERIVATIVE_ID_SEPARATOR, derivative_artifact_id, derivative_table
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, AssetSpec
 from lib.project.project_change_hints import build_change_label
-from lib.script.draft_quarantine import QUARANTINE_KIND_PROMPT_AUTHORING, QUARANTINE_KIND_TO_DOC_TYPE
+from lib.project.project_manager import ProjectManager
 from lib.script.script_models import get_generated_assets
 from lib.script.script_skeleton import (
     SKELETON_ANCHOR_TYPES,
@@ -40,11 +39,8 @@ logger = logging.getLogger(__name__)
 _METADATA_KEY = "metadata"
 _GENERATED_ASSETS_KEY = "generated_assets"
 
-# 剧本里不属于「剧本层字段」的顶层键：当前骨架的条目数组单独按条目比对；其他骨架的残留数组
-# （如参考生视频剧本里遗留的 shots）不参与比对，否则其中的生成产物回写会被报成集更新。
 _NON_DOCUMENT_KEYS = frozenset(SKELETONS) | {_METADATA_KEY}
 
-# project.json 里不属于「项目设置」的顶层键：它们各自单独投影，或不参与比对。
 _NON_SETTINGS_KEYS = frozenset(
     {spec.bucket_key for spec in ASSET_SPECS.values()} | {"episodes", "overview", _METADATA_KEY}
 )
@@ -52,19 +48,16 @@ _NON_SETTINGS_KEYS = frozenset(
 
 @dataclass(frozen=True)
 class ProjectState:
-    """项目当前状态：``project.json``、``scripts/`` 下每份可解析剧本（文件名 → 剧本）与在场草稿。
-
-    ``drafts`` 以 ``draft_state_key`` 为键、草稿文件内容摘要为值。
-    """
+    """项目当前状态：``project.json``、``scripts/`` 下每份可解析剧本（文件名 → 剧本）与正式脚本规划。"""
 
     project: Mapping[str, Any]
     scripts: Mapping[str, Mapping[str, Any]]
-    drafts: Mapping[str, str] = dataclass_field(default_factory=dict)
+    script_plans: Mapping[str, str] = dataclass_field(default_factory=dict)
 
 
-def draft_state_key(episode: int, kind: str) -> str:
-    """``ProjectState.drafts`` 的键：集号与草稿来源。"""
-    return f"{episode}:{kind}"
+def script_plan_state_key(episode: int, filename: str) -> str:
+    """``ProjectState.script_plans`` 的键：集号与正式脚本规划文件名。"""
+    return f"{episode}:{filename}"
 
 
 @dataclass(frozen=True)
@@ -73,6 +66,29 @@ class ProjectSnapshot:
 
     data: dict[str, Any]
     fingerprint: str
+    positions: dict[str, list[tuple[int, str, int]]]
+    missing_scripts: set[int]
+
+
+def locate_items(snapshot: ProjectSnapshot | None, item_ids: list[str]) -> list[dict[str, Any]]:
+    matches = snapshot.positions if snapshot else {}
+    missing = snapshot.missing_scripts if snapshot else set()
+    results = []
+    for key in item_ids:
+        candidates = matches.get(key, [])
+        episode = item_id_episode(key)
+        position = None
+        if len(candidates) > 1:
+            status = "ambiguous"
+        elif snapshot is None or (missing and (episode is None or episode in missing)):
+            status = "unloaded"
+        elif candidates:
+            episode, key, position = candidates[0]
+            status = "found"
+        else:
+            status = "deleted"
+        results.append({"status": status, "episode": episode, "item_id": key, "position": position})
+    return results
 
 
 def build_snapshot(state: ProjectState) -> ProjectSnapshot:
@@ -84,9 +100,26 @@ def build_snapshot(state: ProjectState) -> ProjectSnapshot:
         "overview": project.get("overview"),
         "episodes": _episode_entries(project),
         "scripts": {name: _script_projection(script) for name, script in sorted(state.scripts.items())},
-        "drafts": dict(sorted(state.drafts.items())),
+        "script_plans": dict(sorted(state.script_plans.items())),
     }
-    return ProjectSnapshot(data=data, fingerprint=canonical_json_digest(data))
+    positions: dict[str, list[tuple[int, str, int]]] = {}
+    missing = set()
+    for entry in data["episodes"].values():
+        filename = entry.get("script_file")
+        if not isinstance(filename, str) or not filename:
+            continue
+        number = entry["episode"]
+        script = data["scripts"].get(ProjectManager.normalize_script_filename(filename))
+        if script is None:
+            missing.add(number)
+            continue
+        for key, position in script["positions"].items():
+            location = (number, key, position)
+            for alias in {key, item_id_within_episode(key)}:
+                positions.setdefault(alias, []).append(location)
+    return ProjectSnapshot(
+        data=data, fingerprint=canonical_json_digest(data), positions=positions, missing_scripts=missing
+    )
 
 
 def diff_snapshots(previous: ProjectSnapshot, current: ProjectSnapshot) -> list[dict[str, Any]]:
@@ -121,7 +154,7 @@ def diff_snapshots(previous: ProjectSnapshot, current: ProjectSnapshot) -> list[
             _diff_episodes(before["episodes"], after["episodes"]) + _diff_scripts(before["scripts"], after["scripts"])
         )
     )
-    changes.extend(_diff_drafts(before["drafts"], after["drafts"]))
+    changes.extend(_diff_script_plans(before["script_plans"], after["script_plans"]))
     return changes
 
 
@@ -174,11 +207,13 @@ def _script_projection(script: Mapping[str, Any]) -> dict[str, Any]:
         raw_items = []
 
     items: dict[str, Any] = {}
-    for item in raw_items:
+    positions = {}
+    for position, item in enumerate(raw_items, 1):
         if not isinstance(item, dict):
             continue
         item_id = str(item.get(id_field) or "")
         if item_id:
+            positions[item_id] = position
             items[item_id] = item
 
     return {
@@ -186,6 +221,7 @@ def _script_projection(script: Mapping[str, Any]) -> dict[str, Any]:
         "kind": kind,
         "document": {key: value for key, value in script.items() if key not in _NON_DOCUMENT_KEYS},
         "items": items,
+        "positions": positions,
     }
 
 
@@ -198,7 +234,6 @@ def _diff_assets(
     label_key: str,
 ) -> list[dict[str, Any]]:
     def focus(entity_id: str) -> dict[str, Any]:
-        # 衍生没有自己的卡片，定位到本体卡；资产名不含分隔符，本体的 id 原样保留。
         owner = entity_id.partition(DERIVATIVE_ID_SEPARATOR)[0]
         return {"pane": pane, "anchor_type": asset_type, "anchor_id": owner}
 
@@ -257,7 +292,6 @@ def _diff_scripts(previous: Mapping[str, Any], current: Mapping[str, Any]) -> li
     changes: list[dict[str, Any]] = []
     for script_file in sorted(previous.keys() | current.keys()):
         if script_file not in previous or script_file not in current:
-            # 剧本文件整份出现或消失，不逐条报条目增删。
             present = current[script_file] if script_file in current else previous[script_file]
             changes.extend(_script_level_change(present, script_file))
             continue
@@ -280,7 +314,8 @@ def _diff_scripts(previous: Mapping[str, Any], current: Mapping[str, Any]) -> li
             if _without(before_item, _GENERATED_ASSETS_KEY) != _without(after_item, _GENERATED_ASSETS_KEY):
                 changes.append(_item_change(after, script_file, item_id, "updated", important=True))
 
-        if before["document"] != after["document"]:
+        reordered = before_items.keys() == after_items.keys() and before["positions"] != after["positions"]
+        if reordered or before["document"] != after["document"]:
             changes.extend(_script_level_change(after, script_file))
     return changes
 
@@ -289,7 +324,6 @@ def _script_level_change(script: Mapping[str, Any], script_file: str) -> list[di
     episode = script["episode"]
     if not isinstance(episode, int):
         return []
-    # script_file 与集条目同口径（相对项目根），同一集两路报出的集更新载荷一致。
     return [_episode_change("updated", episode, script_file=f"scripts/{script_file}", important=True)]
 
 
@@ -313,38 +347,34 @@ def _item_change(
         important=important,
         script_file=script_file,
         episode=episode,
-    )
+    ) | {"item_id": item_id, "position": None if action == "deleted" else script["positions"][item_id]}
 
 
-def _diff_drafts(previous: Mapping[str, str], current: Mapping[str, str]) -> list[dict[str, Any]]:
-    """草稿出现、内容变化、消失；只有出现才算重要（需要创作者处理），其余只驱动面板刷新。"""
-    changes = [_draft_change(key, "created", important=True) for key in sorted(current.keys() - previous.keys())]
-    changes.extend(_draft_change(key, "deleted", important=False) for key in sorted(previous.keys() - current.keys()))
-    changes.extend(
-        _draft_change(key, "updated", important=False)
-        for key in sorted(previous.keys() & current.keys())
-        if previous[key] != current[key]
-    )
+def _diff_script_plans(previous: Mapping[str, str], current: Mapping[str, str]) -> list[dict[str, Any]]:
+    """正式脚本规划出现、内容变化或移除时广播轻量刷新事件，驱动内容确认页实时更新。"""
+    raw = [(key, "created") for key in sorted(current.keys() - previous.keys())]
+    raw.extend((key, "deleted") for key in sorted(previous.keys() - current.keys()))
+    raw.extend((key, "updated") for key in sorted(previous.keys() & current.keys()) if previous[key] != current[key])
+    seen: set[tuple[int, str]] = set()
+    changes: list[dict[str, Any]] = []
+    for key, action in raw:
+        episode = int(key.partition(":")[0])
+        if (episode, action) in seen:
+            continue
+        seen.add((episode, action))
+        changes.append(
+            _change(
+                "script_plan",
+                action,
+                f"episode_{episode}",
+                "script_plan",
+                {"episode": episode},
+                focus=None,
+                important=False,
+                episode=episode,
+            )
+        )
     return changes
-
-
-def _draft_change(key: str, action: str, *, important: bool) -> dict[str, Any]:
-    """草稿事件：脚本规划三种来源共用 ``episode_N_script_plan`` 身份，提示词编写为 ``episode_N_prompt_authoring``。"""
-    raw_episode, _, kind = key.partition(":")
-    episode = int(raw_episode)
-    stage = "prompt_authoring" if kind == QUARANTINE_KIND_PROMPT_AUTHORING else "script_plan"
-    change = _change(
-        "draft",
-        action,
-        f"episode_{episode}_{stage}",
-        f"draft_{stage}",
-        {"episode": episode},
-        focus={"pane": "episode", "episode": episode},
-        important=important,
-        episode=episode,
-    )
-    change["doc_type"] = QUARANTINE_KIND_TO_DOC_TYPE[kind]
-    return change
 
 
 def _change(

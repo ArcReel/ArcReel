@@ -1,9 +1,9 @@
+import { seedTaskState } from "@/test/task-state";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API, ApiRequestError } from "@/api";
 import { useAppStore } from "@/stores/app-store";
-import { useTasksStore } from "@/stores/tasks-store";
 import { useUsageHeaderStore } from "@/stores/usage-header-store";
 import { createDeferred } from "@/test/deferred";
 import { makeTask } from "@/test/factories";
@@ -17,7 +17,6 @@ import {
 
 const STARTED_AT = "2026-04-20T00:00:00Z";
 
-/** 后端附上的条目指称：「雨夜」这一集里排第 `position` 位的分镜。 */
 function itemRef(itemId: string, position: number): EpisodeItemRef {
   return {
     episode_title: "雨夜",
@@ -30,7 +29,7 @@ function itemRef(itemId: string, position: number): EpisodeItemRef {
 }
 
 function openWithTasks(tasks: TaskItem[]) {
-  useTasksStore.setState({ tasks });
+  seedTaskState({ tasks });
   useUsageHeaderStore.setState({
     projectName: HEADER_PROJECT,
     summary: makeUsageSummary(),

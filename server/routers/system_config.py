@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -25,7 +24,6 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.app_version import PYPROJECT_PATH, load_app_version
-from lib.backends.audio_backends.base import AudioCapability
 from lib.backends.generation_type_buckets import (
     BUCKETS_BY_MEDIA_TYPE,
     BucketDimension,
@@ -35,6 +33,7 @@ from lib.backends.generation_type_buckets import (
     custom_model_bucket_fit,
 )
 from lib.backends.http_status_errors import raise_for_status_redacted
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.catalog.lifecycle import Lifecycle, entry_lifecycle
@@ -42,20 +41,26 @@ from lib.config import recommended_models
 from lib.config.model_setting_keys import GLOBAL_MODEL_SETTING_KEYS, MODEL_SETTING_MEDIA_TYPES
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.repository import mask_secret
-from lib.config.resolver import ConfigResolver
+from lib.config.resolver import (
+    ConfigResolver,
+    ProviderModel,
+    normalize_global_text_reasoning_effort,
+)
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS, ConfigService
+from lib.config.tts import model_profile, patch_global_tts
 from lib.db import async_session_factory, get_async_session
 from lib.i18n import DEFAULT_LOCALE, translate_or
 from lib.infra.api_errors import ConflictError, UnprocessableError
 from lib.infra.httpx_shared import get_http_client
+from lib.infra.logging_utils import redact_diagnostic_text
 from lib.market.sources import PROXY_PREFIX_SETTING
 from lib.speech.narration_config import parse_tts_backend
+from lib.video_runtime.audio import default_narration_tts
+from lib.video_runtime.text import inspect_text_model_capabilities, run_text_model_test
 from server.dependencies import get_config_service
 from server.i18n import Locale, Translator
-from server.routers._validators import validate_backend_value
+from server.routers._validators import validate_backend_value, validate_text_tier_reasoning_efforts
 from server.services.project.model_references import project_model_references
-from server.services.project.narration_settings import default_narration_tts
-from server.services.tasks.generation_context import audio_backend_profile
 
 logger = logging.getLogger(__name__)
 
@@ -68,10 +73,6 @@ _latest_release_cache: dict[str, datetime | dict[str, str] | None] = {
     "payload": None,
     "fetched_at": None,
 }
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 class _OptionsDict(TypedDict):
@@ -166,11 +167,11 @@ async def _get_latest_release(
 class _ModelCandidate:
     """一个可选模型及其任务类型桶归属，供不过滤的默认层与按桶过滤的细分层共用。"""
 
-    option: str  # "provider_id/model_id"
+    option: str
     media_type: str
-    fit: BucketFit  # 各任务类型桶的判定，连同不进桶的原因
-    display_name: str  # 按请求语言成文的模型名
-    entry: str | None = None  # 所对应条目的引用（「模型厂商/官方模型名」）；对应不上条目时为 None
+    fit: BucketFit
+    display_name: str
+    entry: str | None = None
 
     @property
     def provider(self) -> str:
@@ -185,7 +186,7 @@ class _ModelCandidate:
 class _RetiringModel:
     """一个即将下线或已下线的供应商模型，不论启用与否、在不在候选里：引用处的下线提示据此给出。"""
 
-    option: str  # "provider_id/model_id"
+    option: str
     media_type: str
     lifecycle: Lifecycle
 
@@ -240,7 +241,17 @@ async def _enumerate_candidates(
         enabled_models = await repo.list_all_enabled_models()
         endpoint_repo = CustomEndpointRepository(session)
         for model in enabled_models:
-            endpoint_spec = await resolve_endpoint_spec(model.endpoint, endpoint_repo.get)
+            try:
+                endpoint_spec = await resolve_endpoint_spec(model.endpoint, endpoint_repo.get)
+            except ValueError as exc:
+                logger.warning(
+                    "Skipping custom model %s/%s with unresolvable endpoint %r: %s",
+                    model.provider_id,
+                    model.model_id,
+                    model.endpoint,
+                    exc,
+                )
+                continue
             if model_lifecycle(model, endpoint_spec.media_type).discontinued:
                 continue
             pid = make_provider_id(model.provider_id)
@@ -263,7 +274,7 @@ async def _enumerate_candidates(
             if pid not in provider_names and model.provider_id in provider_name_map:
                 provider_names[pid] = provider_name_map[model.provider_id]
     except Exception:
-        pass  # Non-fatal: custom providers unavailable shouldn't break the options endpoint
+        logger.warning("Failed to enumerate custom provider candidates", exc_info=True)
 
     return candidates, provider_names
 
@@ -293,7 +304,7 @@ async def _enumerate_retiring_models(session: AsyncSession) -> list[_RetiringMod
             try:
                 media_type = (await resolve_endpoint_spec(model.endpoint, endpoint_repo.get)).media_type
             except ValueError:
-                continue  # 调用端点已被删除：供应商模型列表同样不列这一行
+                continue
             state = model_lifecycle(model, media_type)
             if state.status != "available":
                 retiring.append(_RetiringModel(f"{make_provider_id(provider.id)}/{model.model_id}", media_type, state))
@@ -332,20 +343,16 @@ def _unlisted_references(references: Mapping[str, str]) -> tuple[list[_RetiringM
     return discontinued, unavailable
 
 
-#: 引用处提示的状态：即将下线、已下线，以及引用的模型不在清单里、本地也没有已下线条目的「不可用」。
 NoticeStatus = Literal["retiring", "discontinued", "unavailable"]
 
 
 class LifecycleNotice(BaseModel):
-    """引用处的下线提示：状态、关停日期、官方后继，以及每个引用位置可一键切换的目标。"""
+    """引用处的下线提示：状态、关停日期、推荐替代模型，以及每个引用位置可一键切换的目标。"""
 
     status: NoticeStatus
     shutdown_date: date | None
-    #: 官方后继的条目引用（「模型厂商/官方模型名」）与条目名；没有登记后继时为 None。
     successor: str | None
     successor_name: str | None
-    #: 引用位置（``default`` 为默认层，其余为该媒体类型的任务类型桶）→ 一键切换的目标 ``provider/model``；
-    #: 同一供应商下没有对应到后继、且是该位置候选的供应商模型时为 None，只展示后继名称。
     switch_targets: dict[str, str | None]
 
 
@@ -385,7 +392,7 @@ def _lifecycle_notices(
         successor_key = catalog.binding_key(state.successor, model.media_type)
         successor_entry = catalog.get_entry(successor_key) if successor_key is not None else None
         notices[model.option] = LifecycleNotice(
-            status="discontinued" if state.discontinued else "retiring",  # 只收即将下线与已下线的模型
+            status="discontinued" if state.discontinued else "retiring",
             shutdown_date=state.shutdown_date,
             successor=state.successor,
             successor_name=successor_entry.display_name if successor_entry is not None else None,
@@ -431,16 +438,10 @@ async def _build_options(svc: ConfigService, session: AsyncSession, locale: str 
     )
 
 
-# ---------------------------------------------------------------------------
-# Pydantic models
-# ---------------------------------------------------------------------------
-
-
 class FilteredCandidate(BaseModel):
     """默认层里有、某个任务类型桶因能力不满足而没有列出的模型。"""
 
-    option: str  # "provider_id/model_id"
-    # 不满足的能力维度，键与能力接口同名；为空表示判定不出（调用端点已下线、调用通道没有声明能力）。
+    option: str
     unmet: list[BucketDimension]
 
 
@@ -449,26 +450,19 @@ class MediaCandidates(BaseModel):
 
     default: list[str]
     buckets: dict[GenerationTypeBucket, list[str]]
-    # 只收默认层里的模型：停用、已下线或低于最低应用版本的模型不在默认层，也就不在这里。
     filtered: dict[GenerationTypeBucket, list[FilteredCandidate]]
 
 
 class ModelCandidatesResponse(BaseModel):
     image: MediaCandidates
     video: MediaCandidates
-    # 供应商 id → 按请求语言成文的名字；与 options 同口径（同一条 translate_or 路径）。
     provider_names: dict[str, str]
-    # "provider_id/model_id" → 按请求语言成文的模型名；键覆盖全部媒体类型的候选（含 options
-    # 才用到的 text / audio），前端下拉据此显示译名。
     model_names: dict[str, str]
-    # "provider_id/model_id" → 下线提示，收即将下线与已下线的供应商模型（含不在候选里的），以及设置与项目里引用的
-    # 清单之外的模型（已下线或不可用），覆盖全部媒体类型；引用了它的下拉就地展示。
     lifecycle: dict[str, LifecycleNotice]
 
 
 class SystemConfigPatchRequest(BaseModel):
     default_video_backend: str | None = None
-    # 视频任务类型桶（docs/adr/0054）：i2v = 图生视频 / 宫格，r2v = 参考生视频；空值 = 回退默认层
     default_video_backend_i2v: str | None = None
     default_video_backend_r2v: str | None = None
     default_image_backend: str | None = None
@@ -478,7 +472,6 @@ class SystemConfigPatchRequest(BaseModel):
     default_audio_backend: str | None = None
     narration_voice: str | None = None
     narration_speed: float | None = None
-    # 市场源 GitHub raw 代理前缀：空串 = 直连
     market_github_proxy_prefix: str | None = None
     video_generate_audio: bool | None = None
     video_poll_timeout_seconds: int | None = None
@@ -491,18 +484,12 @@ class SystemConfigPatchRequest(BaseModel):
     claude_code_subagent_model: str | None = None
     agent_session_cleanup_delay_seconds: int | None = None
     agent_max_concurrent_sessions: int | None = None
-    # 文本任务档位（docs/adr/0051）：调用点在代码里固定归档，这里只配置每档的 backend；
-    # 各档未设置回退 default_text_backend。
     text_backend_simple: str | None = None
     text_backend_complex: str | None = None
+    text_reasoning_effort_simple: str | None = None
+    text_reasoning_effort_complex: str | None = None
 
 
-# Setting keys that map directly to string DB settings
-#
-# DEPRECATED: anthropic_api_key / anthropic_base_url 已迁移至 agent_anthropic_credentials 表
-# (spec 2026-05-11-agent-url-config-optimization)。这里保留 anthropic_base_url 读写仅作旧客户端
-# 兼容；新 UI 走 /api/v1/agent/credentials/* 接口。计划在 0.14.0 删除 anthropic_api_key /
-# anthropic_base_url 字段，anthropic_*_model 系列保留（仍由 Section 2 Model Routing 管理）。
 _STRING_SETTINGS = (
     "anthropic_base_url",
     "anthropic_model",
@@ -513,18 +500,12 @@ _STRING_SETTINGS = (
 )
 
 
-# ---------------------------------------------------------------------------
-# GET /system/config
-# ---------------------------------------------------------------------------
-
-
 @router.get("/system/config")
 async def get_system_config(
     svc: Annotated[ConfigService, Depends(get_config_service)],
     locale: Locale,
     session: AsyncSession = Depends(get_async_session),
 ) -> dict[str, Any]:
-    # Read all settings in a single query
     all_s = await svc.get_all_settings()
     video_generate_audio_raw = all_s.get("video_generate_audio", "")
     video_generate_audio = (
@@ -533,8 +514,6 @@ async def get_system_config(
         else ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO
     )
     anthropic_key = all_s.get("anthropic_api_key", "")
-    # 兼容新凭证目录：旧 system_settings 没填但 agent_anthropic_credentials 有 active 时
-    # 也算 is_set，避免 dashboard "未配置" 红点误报
     if not anthropic_key:
         from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
 
@@ -542,7 +521,6 @@ async def get_system_config(
         if active_cred is not None:
             anthropic_key = active_cred.api_key
 
-    # 语速 setting 为字符串存储，损坏值（手工改库等）按未设置处理
     narration_speed = ConfigService.parse_narration_speed(all_s.get("narration_speed", ""))
 
     settings: dict[str, Any] = {
@@ -554,8 +532,8 @@ async def get_system_config(
         "default_image_backend_i2i": all_s.get("default_image_backend_i2i", ""),
         "default_text_backend": all_s.get("default_text_backend", ""),
         "default_audio_backend": all_s.get("default_audio_backend", ""),
-        "narration_voice": all_s.get("narration_voice", ""),
-        "narration_speed": narration_speed,
+        "narration_voice": all_s.get("narration_voice", "") if all_s.get("default_audio_backend") else "",
+        "narration_speed": narration_speed if all_s.get("default_audio_backend") else None,
         "video_generate_audio": video_generate_audio,
         "video_poll_timeout_seconds": ConfigService.parse_video_poll_timeout_seconds(
             all_s.get("video_poll_timeout_seconds") or str(DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS)
@@ -574,6 +552,8 @@ async def get_system_config(
         "agent_max_concurrent_sessions": int(all_s.get("agent_max_concurrent_sessions") or "5"),
         "text_backend_simple": all_s.get("text_backend_simple") or "",
         "text_backend_complex": all_s.get("text_backend_complex") or "",
+        "text_reasoning_effort_simple": all_s.get("text_reasoning_effort_simple") or "",
+        "text_reasoning_effort_complex": all_s.get("text_reasoning_effort_complex") or "",
         "market_github_proxy_prefix": all_s.get(PROXY_PREFIX_SETTING) or "",
     }
 
@@ -635,12 +615,15 @@ class AutoBackendsResponse(BaseModel):
     i2v: str | None
     r2v: str | None
     text: str | None
+    audio: str | None = None
 
 
 @router.get("/system/config/auto-backends", response_model=AutoBackendsResponse)
 async def get_auto_backends() -> AutoBackendsResponse:
     """「自动选择」的实际模型：与执行期解析同口径，设置界面据此显示当前模型并按它查询能力。"""
-    resolved = await ConfigResolver(async_session_factory).auto_resolved_backends()
+    from lib.video_runtime.auto_backends import auto_resolved_backends
+
+    resolved = await auto_resolved_backends(ConfigResolver(async_session_factory))
     return AutoBackendsResponse(
         **{purpose: f"{pair[0]}/{pair[1]}" if pair else None for purpose, pair in resolved.items()}
     )
@@ -706,23 +689,21 @@ async def acknowledge_recommendation_change(
 
 
 class NarrationDefaultsResponse(BaseModel):
-    """新建 TTS 项目的预填值；未配置任何音频供应商时 ``audio_backend`` 为 None。"""
+    """项目继承的全局配音设置；未配置任何音频供应商时 ``audio_backend`` 为 None。"""
 
     audio_backend: str | None
     narration_voice: str
     narration_speed: float | None
 
 
-@router.get("/system/narration-defaults", response_model=NarrationDefaultsResponse)
-async def get_narration_defaults(
-    svc: Annotated[ConfigService, Depends(get_config_service)],
-) -> NarrationDefaultsResponse:
-    """全局默认音频模型、旁白音色与配音语速：创建向导与项目设置切到 TTS 配音时用它预填项目快照。"""
+@router.get("/system/global-narration-settings", response_model=NarrationDefaultsResponse)
+async def get_narration_defaults() -> NarrationDefaultsResponse:
+    """读取全局配音模型、音色与语速，供项目展示继承值。"""
     try:
         backend, voice, speed = await default_narration_tts(ConfigResolver(async_session_factory))
         audio_backend: str | None = f"{backend.provider_id}/{backend.model_id}"
     except ValueError:
-        audio_backend, voice, speed = None, await svc.get_narration_voice(), await svc.get_narration_speed()
+        audio_backend, voice, speed = None, "", None
     return NarrationDefaultsResponse(audio_backend=audio_backend, narration_voice=voice, narration_speed=speed)
 
 
@@ -733,12 +714,13 @@ class TtsVoiceOption(BaseModel):
 
 class TtsModelCapabilitiesResponse(BaseModel):
     supports_speed: bool
-    # 该模型所用调用端点的音色表（同一供应商的不同端点音色不同）；设置页据此列出可选音色，音色仍可自由填写。
     voices: list[TtsVoiceOption]
 
 
 @router.get("/system/tts-model-capabilities", response_model=TtsModelCapabilitiesResponse)
-async def get_tts_model_capabilities(backend: str, _t: Translator) -> TtsModelCapabilitiesResponse:
+async def get_tts_model_capabilities(
+    backend: str, _t: Translator, session: AsyncSession = Depends(get_async_session)
+) -> TtsModelCapabilitiesResponse:
     """所选 TTS 模型（``provider/model``）是否把配音语速传给供应商，以及它可选的音色。
 
     语速不支持时设置页置灰语速输入。音色的 label 对部分供应商是 lib/i18n 翻译 key，按请求 locale 渲染；
@@ -748,15 +730,122 @@ async def get_tts_model_capabilities(backend: str, _t: Translator) -> TtsModelCa
     if pair is None:
         raise UnprocessableError("narration_tts_model_required")
     try:
-        profile = await audio_backend_profile(*pair)
+        profile = await model_profile(session, *pair)
     except ModelNotInCatalogError:
-        # 引用的模型不在供应商清单中：交 app 级 handler 返回要求重新选择模型的 400（ValueError 子类，须先于其捕获）
         raise
     except ValueError as exc:
         raise UnprocessableError("narration_tts_model_invalid") from exc
     return TtsModelCapabilitiesResponse(
-        supports_speed=AudioCapability.SPEECH_SPEED in profile.capabilities,
+        supports_speed=profile.supports_speed,
         voices=[TtsVoiceOption(id=v.id, label=_t(v.label)) for v in profile.voices],
+    )
+
+
+class TextModelCapabilitiesResponse(BaseModel):
+    provider_id: str
+    model_id: str
+    endpoint: str
+    expressible_efforts: list[str]
+    reasoning_efforts_known: bool
+    allowed_reasoning_efforts: list[str]
+
+
+@router.get("/system/text-model-capabilities", response_model=TextModelCapabilitiesResponse)
+async def get_text_model_capabilities(
+    backend: str,
+    session: AsyncSession = Depends(get_async_session),
+) -> TextModelCapabilitiesResponse:
+    """所选文本模型（``provider/model``）的调用端点协议边界与生效推理强度能力快照。"""
+    cleaned = backend.strip()
+    validate_backend_value(cleaned, "default_text_backend")
+    provider_id, model_id = cleaned.split("/", 1)
+    resolver = ConfigResolver(async_session_factory, _bound_session=session)
+    try:
+        caps = await inspect_text_model_capabilities(resolver, ProviderModel(provider_id, model_id))
+    except ModelNotInCatalogError:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return TextModelCapabilitiesResponse(
+        provider_id=caps.provider_id,
+        model_id=caps.model_id,
+        endpoint=caps.endpoint,
+        expressible_efforts=list(caps.expressible_efforts),
+        reasoning_efforts_known=caps.reasoning_efforts_known,
+        allowed_reasoning_efforts=list(caps.allowed_reasoning_efforts),
+    )
+
+
+class TextModelTestRequest(BaseModel):
+    backend: str
+    reasoning_effort: str | None = None
+
+
+class TextModelTestResponse(BaseModel):
+    success: bool
+    message: str
+    endpoint: str | None = None
+    reasoning_effort: str | None = None
+    latency_ms: int | None = None
+    error_detail: str | None = None
+
+
+_TEXT_MODEL_TEST_TIMEOUT_SECONDS = 30.0
+
+
+@router.post("/system/text-model-test", response_model=TextModelTestResponse)
+async def run_text_model_connection_test(
+    body: TextModelTestRequest,
+    _t: Translator,
+    session: AsyncSession = Depends(get_async_session),
+) -> TextModelTestResponse:
+    """以所选文本模型、调用端点与推理强度发起一次真实短文本试跑（绝不修改已保存配置）。"""
+    cleaned = body.backend.strip()
+    validate_backend_value(cleaned, "default_text_backend")
+    provider_id, model_id = cleaned.split("/", 1)
+    try:
+        normalized = normalize_global_text_reasoning_effort(body.reasoning_effort)
+    except ValueError as exc:
+        raise UnprocessableError("reasoning_effort_invalid", value=body.reasoning_effort) from exc
+    effort = normalized or None
+    resolver = ConfigResolver(async_session_factory, _bound_session=session)
+    try:
+        outcome = await asyncio.wait_for(
+            run_text_model_test(resolver, ProviderModel(provider_id, model_id), reasoning_effort=effort),
+            timeout=_TEXT_MODEL_TEST_TIMEOUT_SECONDS,
+        )
+    except UnsupportedReasoningEffortError as exc:
+        return TextModelTestResponse(
+            success=False,
+            message=_t(exc.code, **exc.params),
+            endpoint=exc.endpoint,
+            reasoning_effort=effort,
+        )
+    except ModelNotInCatalogError:
+        raise
+    except TimeoutError:
+        return TextModelTestResponse(
+            success=False,
+            message=_t("text_model_test_timeout"),
+            reasoning_effort=effort,
+        )
+    except Exception as exc:
+        detail = redact_diagnostic_text(str(exc)).strip()
+        if len(detail) > 300:
+            detail = detail[:300] + "..."
+        logger.warning("文本模型试跑失败 [%s/%s effort=%s]: %s", provider_id, model_id, effort, detail)
+        return TextModelTestResponse(
+            success=False,
+            message=_t("text_model_test_failed"),
+            reasoning_effort=effort,
+            error_detail=detail or type(exc).__name__,
+        )
+    return TextModelTestResponse(
+        success=True,
+        message=_t("text_model_test_accepted"),
+        endpoint=outcome.endpoint,
+        reasoning_effort=outcome.reasoning_effort,
+        latency_ms=outcome.latency_ms,
     )
 
 
@@ -794,11 +883,6 @@ async def get_system_version(
     }
 
 
-# ---------------------------------------------------------------------------
-# PATCH /system/config
-# ---------------------------------------------------------------------------
-
-
 def _is_valid_proxy_prefix(prefix: str) -> bool:
     if not prefix.isprintable() or any(char.isspace() for char in prefix):
         return False
@@ -829,7 +913,10 @@ async def patch_system_config(
     for field_name in req.model_fields_set:
         patch[field_name] = getattr(req, field_name)
 
-    # Validate backend references (empty string = auto-resolve)
+    if patch.get("default_audio_backend"):
+        validate_backend_value(patch["default_audio_backend"].strip(), "default_audio_backend")
+    await patch_global_tts(svc, session, patch)
+
     for backend_key in (
         "default_video_backend",
         "default_video_backend_i2v",
@@ -838,7 +925,6 @@ async def patch_system_config(
         "default_image_backend_t2i",
         "default_image_backend_i2i",
         "default_text_backend",
-        "default_audio_backend",
         "text_backend_simple",
         "text_backend_complex",
     ):
@@ -848,30 +934,33 @@ async def patch_system_config(
                 validate_backend_value(value, backend_key)
             await svc.set_setting(backend_key, value)
 
-    # 旁白音色：可配置字符串 id（照供应商文档填），空串 = 清除回落服务默认
-    if "narration_voice" in patch:
-        await svc.set_setting("narration_voice", str(patch["narration_voice"] or "").strip())
+    for effort_key in ("text_reasoning_effort_simple", "text_reasoning_effort_complex"):
+        if effort_key in patch:
+            try:
+                normalized_effort = normalize_global_text_reasoning_effort(patch[effort_key])
+            except ValueError as exc:
+                raise UnprocessableError("reasoning_effort_invalid", value=patch[effort_key]) from exc
+            await svc.set_setting(effort_key, normalized_effort)
 
-    # 市场源 GitHub raw 代理前缀：只拼在 raw.githubusercontent.com 地址前，须是带主机名、不含空白与控制字符、不含用户名与密码的
-    # https 地址（该值经 GET 原样回显，不当作凭证存放），且不带查询串与 fragment（raw 地址按路径拼在前缀之后）；空串 = 清除
+    if any(
+        key in patch
+        for key in (
+            "default_text_backend",
+            "text_backend_simple",
+            "text_backend_complex",
+            "text_reasoning_effort_simple",
+            "text_reasoning_effort_complex",
+        )
+    ):
+        merged_settings = await svc.get_all_settings()
+        await validate_text_tier_reasoning_efforts(session, settings=merged_settings)
+
     if "market_github_proxy_prefix" in patch:
         prefix = str(patch["market_github_proxy_prefix"] or "").strip()
         if prefix and not _is_valid_proxy_prefix(prefix):
             raise UnprocessableError("market_github_proxy_prefix_invalid")
         await svc.set_setting(PROXY_PREFIX_SETTING, prefix)
 
-    # 旁白语速：仅做正有限数卫生校验（拒绝 0/负数/inf/nan），具体取值范围由各供应商自行约束；null = 清除
-    if "narration_speed" in patch:
-        speed = patch["narration_speed"]
-        if speed is None:
-            await svc.set_setting("narration_speed", "")
-        else:
-            speed = float(speed)
-            if not math.isfinite(speed) or speed <= 0:
-                raise HTTPException(status_code=422, detail=_t("narration_speed_must_be_positive"))
-            await svc.set_setting("narration_speed", str(speed))
-
-    # Boolean settings
     if "video_generate_audio" in patch and patch["video_generate_audio"] is not None:
         await svc.set_setting("video_generate_audio", "true" if patch["video_generate_audio"] else "false")
 
@@ -881,7 +970,6 @@ async def patch_system_config(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=_t("video_poll_timeout_minimum")) from exc
 
-    # Anthropic API key (secret)
     if "anthropic_api_key" in patch:
         value = patch["anthropic_api_key"]
         if value:
@@ -889,7 +977,6 @@ async def patch_system_config(
         else:
             await svc.set_setting("anthropic_api_key", "")
 
-    # Integer settings with range validation
     _INT_SETTINGS_RANGES = {
         "agent_session_cleanup_delay_seconds": (10, 3600),
         "agent_max_concurrent_sessions": (1, 20),
@@ -904,7 +991,6 @@ async def patch_system_config(
                 )
             await svc.set_setting(key, str(value))
 
-    # String settings
     for key in _STRING_SETTINGS:
         if key in patch:
             value = patch[key]
@@ -912,5 +998,4 @@ async def patch_system_config(
 
     await session.commit()
 
-    # Return updated config
     return await get_system_config(svc=svc, locale=locale, session=session)

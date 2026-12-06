@@ -11,8 +11,9 @@ import pytest
 from arcreel_catalog_core import endpoint_version_floor
 from lib.backends.audio_backends import AudioCapability, AudioSynthesisRequest
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
-from lib.backends.backend_assembly.specs import PROVIDER_ONLY_ENDPOINTS, builtin_model_spec, infer_builtin_endpoint
-from lib.backends.http_status_errors import AmbiguousSubmitError
+from lib.backends.backend_assembly.specs import builtin_model_spec
+from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS
+from lib.backends.endpoint_prefill import infer_builtin_endpoint
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
@@ -26,8 +27,11 @@ _MODEL = "grok-tts"
 
 
 def _backend(model: str | None = _MODEL):
+    from lib.video_runtime.builtin import build_builtin_backend
+
     spec = builtin_model_spec("grok", "audio", model)
-    return spec.build_backend(
+    return build_builtin_backend(
+        spec,
         LoadedConfig(credentials={"api_key": "xai-key"}, provider_meta=PROVIDER_REGISTRY["grok"], rate_limiter=None),
         model,
     )
@@ -124,12 +128,18 @@ async def test_out_of_range_speed_fails_before_any_billed_request(tmp_path: Path
     assert route.call_count == 0
     assert not (tmp_path / "o.wav").exists()
 
-    # 任务失败原因落结构化编码，读侧按语言渲染，并写明可用范围与当前值
     stored = encode_task_failure_message(caught.value)
     for locale in ("zh", "en"):
         rendered = render_failure(stored, partial(translate, locale=locale), make_display_names(locale))
         assert rendered is not None
         assert all(value in rendered for value in ("0.7", "1.5", str(speed)))
+
+
+async def test_unknown_voice_is_rejected_before_submission(tmp_path: Path):
+    request = _request(tmp_path)
+    request.voice = "outside-the-grok-list"
+    with capture_http(), pytest.raises(UnprocessableError, match="narration_tts_voice_invalid"):
+        await _backend().synthesize(request)
 
 
 def test_declares_speed_and_the_official_voice_list():
@@ -141,12 +151,12 @@ def test_declares_speed_and_the_official_voice_list():
     assert {"ara", "rex", "sal", "leo", "carina", "naksh", "aurora", "liora"} <= set(voices)
 
 
-async def test_ambiguous_transport_failure_is_not_resubmitted(tmp_path: Path):
+async def test_read_timeout_is_retried_up_to_three_attempts(tmp_path: Path, poll_clock):
     with capture_http() as router:
         route = router.post(_TTS_URL).mock(side_effect=httpx.ReadTimeout("boom"))
-        with pytest.raises(AmbiguousSubmitError):
+        with pytest.raises(httpx.ReadTimeout):
             await _backend().synthesize(_request(tmp_path))
-    assert route.call_count == 1
+    assert route.call_count == 3
 
 
 async def test_explicit_server_error_is_retried(tmp_path: Path, poll_clock):

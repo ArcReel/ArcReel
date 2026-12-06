@@ -65,7 +65,6 @@ def _seed(engine: sa.Engine) -> None:
         ("S2V-01", "minimax-video"),
         ("MiniMax-H3", "minimax-video"),
         ("other", "openai-video"),
-        # 带命名空间前缀的 Fast 别名归通用海螺键：Fast 档只认精确型号名。
         ("proxy/MiniMax-Hailuo-2.3-Fast", "minimax-video"),
     ]
     with engine.begin() as connection:
@@ -103,12 +102,10 @@ def _read(engine: sa.Engine, table: str, field: str) -> dict[str, str]:
         return {row[0]: row[1] for row in rows}
 
 
-def test_upgrade_and_downgrade_rewrite_models_and_resumable_checkpoints(alembic_cfg) -> None:
-    cfg, db_path = alembic_cfg
-    command.upgrade(cfg, DOWN_REVISION)
+def test_upgrade_and_downgrade_rewrite_models_and_resumable_checkpoints(alembic_at) -> None:
+    cfg, db_path = alembic_at(DOWN_REVISION)
     engine = sa.create_engine(f"sqlite:///{Path(db_path)}")
     _seed(engine)
-    # 坏掉的 checkpoint 是单条任务的身份问题，不该让整个迁移中止；该行原样保留。
     with engine.begin() as connection:
         connection.execute(
             sa.text(

@@ -1,8 +1,12 @@
 """Tests for projects_crud_and_batch_edit."""
 
+import asyncio
+import json
 import os
+import threading
 from datetime import UTC, datetime
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -23,15 +27,63 @@ from tests.integration.server.routers.projects_router_support import (
     override,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 
 class TestProjectsRouter:
+    def test_script_version_matches_bytes_replaced_during_read(self, tmp_path, monkeypatch):
+        pm = _FakePM(tmp_path)
+        path = tmp_path / "ready/scripts/episode_1.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('{"title":"old"}')
+        threads = []
+        revision = projects.script_revision
+
+        def read(_name, _filename):
+            threads.append(threading.get_ident())
+            value = json.loads(path.read_text())
+            if value["title"] == "old":
+                replacement = path.with_suffix(".tmp")
+                replacement.write_text('{"title":"new"}')
+                replacement.replace(path)
+            return value
+
+        def hash_script(script):
+            assert threading.get_ident() == threads[-1]
+            assert not _on_event_loop()
+            return revision(script)
+
+        def _on_event_loop():
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return False
+            return True
+
+        monkeypatch.setattr(pm, "load_script", read)
+        monkeypatch.setattr(projects, "script_revision", hash_script)
+        endpoint = "/api/v1/projects/ready/scripts/episode_1.json"
+        probe = {"X-ArcReel-Optional-Read": "1", "X-ArcReel-Script-Version": "include"}
+        with build_projects_client(monkeypatch, pm) as client:
+            result = client.get(endpoint, headers=probe)
+            assert result.json() == {"script": {"title": "new"}, "revision": revision({"title": "new"})}
+            assert len(threads) == 2
+            stamp = client.get(endpoint, headers={"X-ArcReel-Script-Version": "only"})
+            assert stamp.json()["file_version"] == result.headers["X-ArcReel-Script-Version"]
+            assert len(threads) == 2
+            assert client.get(endpoint).json() == result.json()
+            path.unlink()
+            missing = client.get(endpoint, headers=probe)
+            assert missing.json() is None
+            assert missing.headers["X-ArcReel-Script-Version"] == "missing"
+            assert client.get(endpoint, headers={"X-ArcReel-Script-Version": "only"}).json() == {"file_version": None}
+
     def test_list_and_create_and_delete(self, tmp_path, monkeypatch):
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
         with client:
             listed = client.get("/api/v1/projects")
             assert listed.status_code == 200
             names = [p["name"] for p in listed.json()["projects"]]
-            # 没有 project.json 的 "empty" 不是项目，不列出
             assert names == ["ready", "broken"]
             broken = next(p for p in listed.json()["projects"] if p["name"] == "broken")
             assert broken["status"] == {}
@@ -141,7 +193,6 @@ class TestProjectsRouter:
         with client:
             resp = client.patch("/api/v1/projects/ready", json={"source_kind": "screenplay"})
             assert resp.status_code == 200
-            # 「不接受该字段」的实质保证：请求体里的值不得落进项目数据
             assert "source_kind" not in fake_pm.project_data["ready"]
 
     def test_project_details_report_whether_each_derivative_is_referenced(self, tmp_path, monkeypatch):
@@ -190,14 +241,12 @@ class TestProjectsRouter:
             assert ignored_mode.status_code == 200
             assert "content_mode" not in fake_pm.project_data["ready"]
 
-            # aspect_ratio 现在允许修改（字符串），dict 类型将被 Pydantic 拒绝（422）
             rejected_ratio_dict = client.patch(
                 "/api/v1/projects/ready",
                 json={"aspect_ratio": {"videos": "16:9"}},
             )
             assert rejected_ratio_dict.status_code == 422
 
-            # aspect_ratio 字符串更新应成功
             updated_ratio = client.patch(
                 "/api/v1/projects/ready",
                 json={"aspect_ratio": "16:9"},

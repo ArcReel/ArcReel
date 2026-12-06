@@ -6,7 +6,12 @@ import { useHasUnsavedChanges } from "@/components/shared/edit-unit/LeaveGuard";
 import type { SseStreamHandle } from "@/utils/sse-stream";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
-import { useProjectsStore, type RefreshProjectResult } from "@/stores/projects-store";
+import { useItemLocationsStore } from "@/stores/item-locations-store";
+import {
+  useProjectsStore,
+  type ProjectRefreshScope,
+  type RefreshProjectResult,
+} from "@/stores/projects-store";
 import { useCostStore } from "@/stores/cost-store";
 import { SCRIPT_PLAN_TASK_TYPES, useTasksStore } from "@/stores/tasks-store";
 import { useUsageHeaderStore } from "@/stores/usage-header-store";
@@ -19,6 +24,7 @@ import {
   WORKSPACE_ROUTE_SCENES,
 } from "@/app-routes";
 import type {
+  ItemLocation,
   ProjectChange,
   ProjectChangeBatchPayload,
   ProjectChangeFocus,
@@ -34,8 +40,6 @@ import {
   type GroupedProjectChange,
 } from "@/utils/project-changes";
 
-
-/** 可作视频单元参考图的资产实体：它们的增删改会改变单元的可用参考图与所落的桶。 */
 const REFERENCE_ASSET_ENTITY_TYPES: ReadonlySet<ProjectChange["entity_type"]> = new Set([
   "character",
   "scene",
@@ -43,9 +47,33 @@ const REFERENCE_ASSET_ENTITY_TYPES: ReadonlySet<ProjectChange["entity_type"]> = 
   "product",
 ]);
 
+const SCRIPT_PLAN_DEPENDENCY_ENTITY_TYPES: ReadonlySet<ProjectChange["entity_type"]> = new Set([
+  "character",
+  "scene",
+  "prop",
+  "product",
+  "project",
+]);
+
+const EPISODE_SCOPED_ENTITY_TYPES: ReadonlySet<ProjectChange["entity_type"]> = new Set([
+  "segment",
+  "drama_scene",
+  "shot",
+  "reference_unit",
+  "script_plan",
+  "draft",
+  "grid",
+]);
+
+const SCRIPT_ITEM_ENTITY_TYPES: ReadonlySet<ProjectChange["entity_type"]> = new Set([
+  "segment",
+  "drama_scene",
+  "shot",
+  "reference_unit",
+]);
+
 const CHANGE_PRIORITY: Record<string, number> = {
   "segment:updated": 0,
-  // drama/ad/参考生视频骨架条目的 updated 与 narration 分镜同优先级，四种骨架通知排序一致。
   "drama_scene:updated": 0,
   "shot:updated": 0,
   "reference_unit:updated": 0,
@@ -59,7 +87,6 @@ const CHANGE_PRIORITY: Record<string, number> = {
   "product:updated": 4.8,
   "episode:created": 5,
   "episode:updated": 6,
-  "draft:created": 6.5,
   storyboard_ready: 7,
   video_ready: 8,
   grid_ready: 9,
@@ -69,19 +96,72 @@ const CHANGE_PRIORITY: Record<string, number> = {
   voice_sample_ready: 12,
 };
 
-/** 任务终态变更（刷新信号，非项目实体变更）。 */
 function isTaskChange(change: ProjectChange): boolean {
   return change.entity_type === "task";
 }
 
-/** 记账结算变更（刷新信号，非项目实体变更）。 */
 function isUsageRecordChange(change: ProjectChange): boolean {
   return change.entity_type === "usage_record";
 }
 
-/** 项目回收站变化（刷新信号，非项目实体变更）。 */
 function isTrashChange(change: ProjectChange): boolean {
   return change.entity_type === "trash";
+}
+
+function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
+function deriveRefreshScope(entityChanges: readonly ProjectChange[]): ProjectRefreshScope {
+  const episodes = new Set<number>();
+  let assets = false;
+  let projectWide = false;
+
+  for (const change of entityChanges) {
+    if (REFERENCE_ASSET_ENTITY_TYPES.has(change.entity_type)) {
+      assets = true;
+      projectWide = true;
+      continue;
+    }
+    if (change.entity_type === "episode") {
+      if (change.action === "updated" && typeof change.episode === "number") {
+        episodes.add(change.episode);
+      } else {
+        projectWide = true;
+      }
+      continue;
+    }
+    if (EPISODE_SCOPED_ENTITY_TYPES.has(change.entity_type) && typeof change.episode === "number") {
+      episodes.add(change.episode);
+      continue;
+    }
+    projectWide = true;
+  }
+
+  if (projectWide) {
+    return { projectWide: true, assets };
+  }
+  return {
+    episodes: [...episodes],
+    assets: false,
+    projectWide: false,
+  };
+}
+
+function mergePendingScope(
+  current: ProjectRefreshScope | null,
+  incoming: ProjectRefreshScope,
+): ProjectRefreshScope {
+  if (!current) return incoming;
+  if (current.projectWide || incoming.projectWide) {
+    return { projectWide: true, assets: Boolean(current.assets || incoming.assets) };
+  }
+  const episodes = new Set([...(current.episodes ?? []), ...(incoming.episodes ?? [])]);
+  return {
+    episodes: [...episodes],
+    assets: Boolean(current.assets || incoming.assets),
+    projectWide: false,
+  };
 }
 
 function getChangePriority(change: ProjectChange): number {
@@ -98,7 +178,6 @@ function isNavigableChange(change: ProjectChange): boolean {
   return Boolean(change.focus?.anchor_type && change.focus?.anchor_id);
 }
 
-/** 定位窗格 → 工作区路由，按窗格联合类型穷尽；返回 null 表示该事件缺少路由所需信息、不可导航。 */
 const PANE_ROUTES: Record<ProjectChangePane, (focus: ProjectChangeFocus) => string | null> = {
   characters: () => `/${WORKSPACE_ROUTE_CHARACTERS}`,
   scenes: () => `/${WORKSPACE_ROUTE_SCENES}`,
@@ -107,9 +186,6 @@ const PANE_ROUTES: Record<ProjectChangePane, (focus: ProjectChangeFocus) => stri
   episode: (focus) =>
     typeof focus.episode === "number" ? `/${WORKSPACE_ROUTE_EPISODES}/${focus.episode}` : null,
 };
-
-/** 草稿视图订阅的实体 ID 后缀：`draft:episode_N_<kind>`。 */
-const DRAFT_DOC_KINDS = ["script_plan", "prompt_authoring"] as const;
 
 function buildNotificationTarget(change: ProjectChange): WorkspaceNotificationTarget | null {
   const focus = change.focus;
@@ -152,10 +228,6 @@ function getPrimaryGroupTarget(
   return primaryChange ? buildNotificationTarget(primaryChange) : null;
 }
 
-/**
- * 用户正在编辑时，Agent 改动带来的自动定位与跳转一律不执行：焦点在输入控件里、旧式卡片标了编辑中，
- * 或有编辑单元带着未保存修改（分镜详情、视频单元正文等不靠焦点判断，切走会触发离开拦截）。
- */
 function isWorkspaceEditing(hasUnsavedChanges: () => boolean): boolean {
   if (hasUnsavedChanges()) return true;
   const active = document.activeElement;
@@ -171,10 +243,38 @@ function isWorkspaceEditing(hasUnsavedChanges: () => boolean): boolean {
   return Boolean(document.querySelector("[data-workspace-editing='true']"));
 }
 
+interface PendingHiddenSync {
+  notifications: Array<() => void>;
+  workspace: boolean;
+  scope: ProjectRefreshScope | null;
+  tasks: boolean;
+  usage: boolean;
+  cost: boolean;
+  trash: boolean;
+  referenceUnits: boolean;
+  grids: boolean;
+  snapshotReady: boolean;
+  invalidationKeys: Set<string>;
+}
+
+function emptyHiddenSync(): PendingHiddenSync {
+  return {
+    notifications: [],
+    workspace: false,
+    scope: null,
+    tasks: false,
+    usage: false,
+    cost: false,
+    trash: false,
+    referenceUnits: false,
+    grids: false,
+    snapshotReady: false,
+    invalidationKeys: new Set(),
+  };
+}
+
 export function useProjectEventsSSE(projectName?: string | null): void {
   const { t } = useTranslation("dashboard");
-  // 把 t 通过 ref 暴露给 callback，避免 i18n 切语言时 refreshProject
-  // 重建 → 事件流 effect 跟着重连 → 通知/focus 提示丢失。
   const tRef = useRef(t);
   useEffect(() => {
     tRef.current = t;
@@ -192,7 +292,7 @@ export function useProjectEventsSSE(projectName?: string | null): void {
   const pushWorkspaceNotification = useAppStore((s) => s.pushWorkspaceNotification);
   const clearWorkspaceNotifications = useAppStore((s) => s.clearWorkspaceNotifications);
   const setAssistantToolActivitySuppressed = useAppStore(
-    (s) => s.setAssistantToolActivitySuppressed
+    (s) => s.setAssistantToolActivitySuppressed,
   );
 
   const hasUnsavedChanges = useHasUnsavedChanges();
@@ -200,6 +300,7 @@ export function useProjectEventsSSE(projectName?: string | null): void {
   const sourceRef = useRef<SseStreamHandle | null>(null);
   const lastFingerprintRef = useRef<string | null>(null);
   const queuedFocusRef = useRef<WorkspaceNotificationTarget | null>(null);
+  const hiddenSyncRef = useRef<PendingHiddenSync | null>(null);
 
   const executeFocus = useCallback(
     (target: WorkspaceNotificationTarget) => {
@@ -227,43 +328,96 @@ export function useProjectEventsSSE(projectName?: string | null): void {
     executeFocus(target);
   }, [executeFocus, hasUnsavedChanges]);
 
-  const refreshProject = useCallback(async (): Promise<RefreshProjectResult> => {
-    if (!projectName) return "cancelled";
-    // 在途合并逻辑（单飞 + 排队再跑一轮 + 失败留旧）已下沉到 projects-store.refreshProject；
-    // 此处只保留 SSE 专属包装：失败时告警、刷新落定后消费排队的聚焦目标。
-    //
-    // refreshProject 现在按轮次各自 resolve（见 projects-store），因此本次调用落定时，
-    // 可能已有更晚一批 onChanges 把 queuedFocusRef 改写为它自己的目标——那个新目标
-    // 对应的数据要等它自己那一轮 getProject 完成才会写入 store。无条件消费 ref 会拿着
-    // 尚未落库的目标提前导航/滚动，且消费后 ref 被清空，那一批之后也不会再重试；这个
-    // 风险不局限于「本次调用自己设置了新目标」的场景——不设置新目标的调用（onSnapshot、
-    // webui 来源、draftHandled 分支）同样可能在等待落定期间被别的调用改写 ref。
-    //
-    // 因此改为在发起请求前对 ref 拍快照，落定后只在 ref 仍等于快照时才消费——说明这段
-    // 等待期间没有别的调用改写过它，可以放心视为「跟自己这一轮对应」；ref 已变则跳过，
-    // 交由改写它的那次调用在自己对应轮次落定后消费。
-    const focusSnapshot = queuedFocusRef.current;
-    const result = await useProjectsStore.getState().refreshProject(projectName, {
-      onError: (err) =>
-        pushNotification(tRef.current("project_sync_failed", { message: errMsg(err) }), "warning"),
-    });
-    if (queuedFocusRef.current === focusSnapshot) {
-      flushQueuedFocus();
-    }
-    return result;
-  }, [flushQueuedFocus, projectName, pushNotification]);
+  const refreshProject = useCallback(
+    async (scope: ProjectRefreshScope): Promise<RefreshProjectResult> => {
+      if (!projectName) return "cancelled";
+      const focusSnapshot = queuedFocusRef.current;
+      let scriptCancelledAfterCommit = false;
+      const pending = hiddenSyncRef.current;
+      const retryWorkspace = pending?.workspace;
+      const notifications = retryWorkspace ? pending.notifications.splice(0) : [];
+      if (pending && retryWorkspace) {
+        scope = mergePendingScope(pending.scope, scope);
+        pending.scope = null;
+        pending.workspace = false;
+      }
+      const result = await useProjectsStore.getState().refreshProject(projectName, {
+        onScriptCancelledAfterCommit: () => { scriptCancelledAfterCommit = true; },
+        scope,
+        onError: (err) =>
+          pushNotification(tRef.current("project_sync_failed", { message: errMsg(err) }), "warning"),
+      });
+      if (queuedFocusRef.current === focusSnapshot) {
+        if (result === "success") {
+          flushQueuedFocus();
+        } else {
+          queuedFocusRef.current = null;
+        }
+      }
+      if (pending && retryWorkspace && hiddenSyncRef.current === pending) {
+        if (result === "success" || scriptCancelledAfterCommit) {
+          notifications.forEach((notify) => notify());
+        } else {
+          pending.scope = mergePendingScope(pending.scope, scope);
+          pending.workspace = true;
+          pending.notifications.unshift(...notifications);
+        }
+      }
+      return scriptCancelledAfterCommit ? "success" : result;
+    },
+    [flushQueuedFocus, projectName, pushNotification],
+  );
 
   useEffect(() => {
     lastFingerprintRef.current = null;
     queuedFocusRef.current = null;
+    hiddenSyncRef.current = emptyHiddenSync();
     clearScrollTarget();
     clearWorkspaceNotifications();
     return () => {
       queuedFocusRef.current = null;
+      hiddenSyncRef.current = emptyHiddenSync();
       clearScrollTarget();
       clearWorkspaceNotifications();
     };
   }, [clearScrollTarget, clearWorkspaceNotifications, projectName]);
+
+  useEffect(() => {
+    if (!projectName || typeof document === "undefined") return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      const pending = hiddenSyncRef.current ??= emptyHiddenSync();
+      useItemLocationsStore.getState().resumePending(projectName);
+      const hasPending =
+        pending.workspace ||
+        pending.tasks ||
+        pending.usage ||
+        pending.cost ||
+        pending.trash ||
+        pending.referenceUnits ||
+        pending.grids ||
+        pending.snapshotReady ||
+        pending.invalidationKeys.size > 0;
+      if (!hasPending) return;
+      const deferred = { ...pending };
+      if (pending.workspace) void refreshProject(pending.scope ?? { projectWide: true, assets: true });
+      Object.assign(pending, emptyHiddenSync());
+      if (deferred.invalidationKeys.size > 0) {
+        invalidateEntities([...deferred.invalidationKeys]);
+      }
+      if (deferred.trash) useAppStore.getState().invalidateTrash();
+      if (deferred.referenceUnits) useAppStore.getState().invalidateReferenceVideoUnits();
+      if (deferred.grids) useAppStore.getState().invalidateGrids();
+      if (deferred.snapshotReady) {
+        useItemLocationsStore.getState().notifySnapshotReady(projectName, false);
+      }
+      if (deferred.tasks) void useTasksStore.getState().refreshTasks();
+      if (deferred.usage) void useUsageHeaderStore.getState().refresh();
+      if (deferred.cost) useCostStore.getState().debouncedFetch(projectName);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [invalidateEntities, projectName, refreshProject]);
 
   useEffect(() => {
     if (!projectName) return;
@@ -273,221 +427,264 @@ export function useProjectEventsSSE(projectName?: string | null): void {
       sourceRef.current = null;
     }
 
-    // 断线重建由流式客户端承担；重建后服务端重发 snapshot，fingerprint 变了才刷新项目。
     const source = API.openProjectEventStream({
       projectName,
+      activeEpisode: () => {
+        const active = useProjectsStore.getState().activeEpisodeScript;
+        return active.projectName === projectName ? active.episode : null;
+      },
       onSnapshot(payload) {
         if (disposed) return;
+        useProjectsStore.getState().receiveScriptBaseline(projectName, payload.episode_script);
         const previousFingerprint = lastFingerprintRef.current;
         lastFingerprintRef.current = payload.fingerprint;
-        if (previousFingerprint && previousFingerprint !== payload.fingerprint) {
-          // 草稿视图各自取数、只随 draft 事件重拉；断线期间错过的草稿变化在这里一并作废。
+        const fingerprintChanged = Boolean(previousFingerprint && previousFingerprint !== payload.fingerprint);
+        if (isDocumentHidden()) {
+          const pending = hiddenSyncRef.current ??= emptyHiddenSync();
+          pending.snapshotReady = true;
+          if (fingerprintChanged) {
+            useItemLocationsStore.getState().invalidateEpisodes(projectName);
+            const episodes = useProjectsStore.getState().currentProjectData?.episodes ?? [];
+            for (const { episode } of episodes) {
+              pending.invalidationKeys.add(buildEntityRevisionKey("script_plan", `episode_${episode}`));
+            }
+            pending.workspace = true;
+            pending.scope = mergePendingScope(pending.scope, { projectWide: true, assets: true });
+          }
+          if (previousFingerprint) {
+            pending.tasks = true;
+            pending.usage = true;
+            pending.trash = true;
+          }
+          useAssistantStore.getState().requestSessionResync(projectName);
+          return;
+        }
+
+        useItemLocationsStore.getState().notifySnapshotReady(projectName, fingerprintChanged);
+        if (fingerprintChanged) {
           const episodes = useProjectsStore.getState().currentProjectData?.episodes ?? [];
           invalidateEntities(
-            episodes.flatMap(({ episode }) =>
-              DRAFT_DOC_KINDS.map((kind) => buildEntityRevisionKey("draft", `episode_${episode}_${kind}`)),
-            ),
+            episodes.map(({ episode }) => buildEntityRevisionKey("script_plan", `episode_${episode}`)),
           );
-          void refreshProject();
+          void refreshProject({ projectWide: true, assets: true });
+        } else if (hiddenSyncRef.current?.scope) {
+          void refreshProject(hiddenSyncRef.current.scope);
         }
-        // 快照在每次建连时到达。首次之外的每一次都意味着断过一次线：断线期间的结算与
-        // 任务终态事件已经错过，顶栏用量按事件刷新，故在此补一次全量重取。
         if (previousFingerprint) {
+          void useTasksStore.getState().refreshTasks();
           void useUsageHeaderStore.getState().refresh();
-          // 回收站不在快照指纹里，断线期间的增删同样只能在这里补拉。
           useAppStore.getState().invalidateTrash();
         }
-        // 会话恢复通知只推一次，订阅建立之前（含首次建连前的失败重试）发出的已经错过；
-        // 首次快照也要核对：会话 hook 的加载读到的状态可能早于这次恢复。
         useAssistantStore.getState().requestSessionResync(projectName);
+      },
+      onTaskProgress(progress) {
+        if (!disposed) useTasksStore.getState().receiveProgress(progress);
       },
       onChanges(payload: ProjectChangeBatchPayload) {
         if (disposed) return;
         lastFingerprintRef.current = payload.fingerprint;
         setAssistantToolActivitySuppressed(true);
 
-        // 任务终态是刷新信号而非实体变更，先与实体变更分开：下方的实体失效、分组通知与
-        // 聚焦跳转都只针对实体变更。混入任务变更会有两处实际损害——每个终态任务都会在
-        // `entityRevisions` 里留下一个从未被消费的 `task:<uuid>` 键（该表不随切项目清空，
-        // 且每次失效整表复制，长会话下无界增长）；而任务批次没有可导航目标，走到聚焦逻辑
-        // 会把前一批实体变更排队等待 refreshProject 的 `queuedFocusRef` 清成 null，用户
-        // 因此丢失本该发生的自动导航与高亮。
         const taskChanges = payload.changes.filter(isTaskChange);
-        // 记账结算与任务终态同为刷新信号：混进实体变更会在 entityRevisions 里留下永不
-        // 被消费的 `usage_record:<id>` 键，并把前一批实体变更排队的聚焦目标清空。
         const entityChanges = payload.changes.filter(
           (c) => !isTaskChange(c) && !isUsageRecordChange(c) && !isTrashChange(c),
         );
-        if (payload.changes.some(isTrashChange)) {
-          useAppStore.getState().invalidateTrash();
-        }
+        const hasTrash = payload.changes.some(isTrashChange);
 
-        // 提取并更新 asset fingerprints（零延迟，立即写入 store）
         const mergedFingerprints: Record<string, number> = {};
+        const directLocations: ItemLocation[] = [];
+        const structurallyChangedEpisodes = new Set<number>();
         for (const change of entityChanges) {
           if (change.asset_fingerprints) {
             Object.assign(mergedFingerprints, change.asset_fingerprints);
+          }
+          if (change.entity_type === "episode" && typeof change.episode === "number") {
+            structurallyChangedEpisodes.add(change.episode);
+          }
+          if (SCRIPT_ITEM_ENTITY_TYPES.has(change.entity_type)) {
+            if (change.position !== undefined) {
+              directLocations.push({
+                episode: change.episode ?? null,
+                item_id: change.item_id ?? change.entity_id,
+                position: change.position,
+                status: change.location_status ?? (change.position !== null ? "found" : change.action === "deleted" ? "deleted" : "unloaded"),
+              });
+            }
+            if ((change.action === "created" || change.action === "deleted") && typeof change.episode === "number") {
+              structurallyChangedEpisodes.add(change.episode);
+            }
           }
         }
         if (Object.keys(mergedFingerprints).length > 0) {
           useProjectsStore.getState().updateAssetFingerprints(mergedFingerprints);
         }
+        if (structurallyChangedEpisodes.size > 0) {
+          useItemLocationsStore.getState().invalidateEpisodes(projectName, [...structurallyChangedEpisodes]);
+        }
+        if (directLocations.length > 0) {
+          useItemLocationsStore.getState().recordLocations(projectName, directLocations);
+        }
 
         const invalidationKeys = entityChanges.map((change) =>
           buildEntityRevisionKey(change.entity_type, change.entity_id),
         );
-        // 正式脚本规划不在项目快照里，重新规划完成不会产生实体变更；按任务终态作废各集的
-        // 脚本规划视图，内容确认页据此重拉。任务事件不带集号，逐集作废，只有挂载的视图会发请求。
-        if (taskChanges.some((c) => c.action === "task_succeeded" && SCRIPT_PLAN_TASK_TYPES.has(c.task_type ?? ""))) {
+        if (entityChanges.some((c) => SCRIPT_PLAN_DEPENDENCY_ENTITY_TYPES.has(c.entity_type))) {
           const episodes = useProjectsStore.getState().currentProjectData?.episodes ?? [];
           invalidationKeys.push(
-            ...episodes.map(({ episode }) => buildEntityRevisionKey("draft", `episode_${episode}_script_plan`)),
+            ...episodes.map(({ episode }) => buildEntityRevisionKey("script_plan", `episode_${episode}`)),
           );
         }
-        // 草稿 AI 修复由 worker 写回草稿或采用为正式内容，同样没有实体变更；按终态作废各集的草稿视图。
-        if (
-          taskChanges.some(
-            (c) =>
-              (c.action === "task_succeeded" || c.action === "task_failed" || c.action === "task_cancelled") &&
-              c.task_type === "text_draft_repair",
-          )
-        ) {
-          const episodes = useProjectsStore.getState().currentProjectData?.episodes ?? [];
-          invalidationKeys.push(
-            ...episodes.flatMap(({ episode }) =>
-              DRAFT_DOC_KINDS.map((kind) => buildEntityRevisionKey("draft", `episode_${episode}_${kind}`)),
-            ),
-          );
+        for (const change of entityChanges) {
+          if (change.entity_type === "episode" && typeof change.episode === "number") {
+            invalidationKeys.push(buildEntityRevisionKey("script_plan", `episode_${change.episode}`));
+          }
         }
-        if (invalidationKeys.length > 0) {
-          invalidateEntities(invalidationKeys);
+        const scriptPlanSuccessChanges = taskChanges.filter(
+          (c) => c.action === "task_succeeded" && SCRIPT_PLAN_TASK_TYPES.has(c.task_type ?? ""),
+        );
+        let scriptPlanRefreshScope: ProjectRefreshScope | null = null;
+        if (scriptPlanSuccessChanges.length > 0) {
+          const explicitEpisodes = scriptPlanSuccessChanges
+            .map((c) => c.episode)
+            .filter((ep): ep is number => typeof ep === "number");
+          if (explicitEpisodes.length === scriptPlanSuccessChanges.length) {
+            for (const ep of explicitEpisodes) {
+              invalidationKeys.push(buildEntityRevisionKey("script_plan", `episode_${ep}`));
+            }
+            scriptPlanRefreshScope = {
+              episodes: [...new Set(explicitEpisodes)],
+              assets: false,
+              projectWide: false,
+            };
+          } else {
+            const episodes = useProjectsStore.getState().currentProjectData?.episodes ?? [];
+            invalidationKeys.push(
+              ...episodes.map(({ episode }) => buildEntityRevisionKey("script_plan", `episode_${episode}`)),
+            );
+            scriptPlanRefreshScope =
+              episodes.length > 0
+                ? { episodes: episodes.map(({ episode }) => episode), assets: false, projectWide: false }
+                : { projectWide: true, assets: false };
+          }
         }
 
-        const groupedChanges = sortGroupedChanges(
-          groupChangesByType(entityChanges),
+        const hasReferenceUnitChange =
+          entityChanges.some(
+            (c) => c.entity_type === "reference_unit" || REFERENCE_ASSET_ENTITY_TYPES.has(c.entity_type),
+          ) ||
+          taskChanges.some(
+            (c) =>
+              c.action === "task_succeeded" &&
+              (c.task_type === "reference_video" || c.task_type === "text_episode_script"),
+          );
+        const hasCompletionEvent = entityChanges.some((c) => COMPLETION_ACTIONS.has(c.action));
+        const hasBilledVoiceSampleTerminal = taskChanges.some(
+          (c) =>
+            (c.action === "task_failed" || c.action === "task_cancelled") &&
+            c.task_type === "voice_sample",
         );
+        const hasGridSplit = entityChanges.some((c) => c.action === "grid_split_done");
+        const hasGridEvent = entityChanges.some(
+          (c) => c.action === "grid_ready" || c.action === "grid_split_done",
+        );
+        const hasUsageRecord = payload.changes.some(isUsageRecordChange);
+        const hasCostChange =
+          hasCompletionEvent || hasBilledVoiceSampleTerminal || hasGridSplit || hasUsageRecord;
+        const entityRefreshScope = entityChanges.length > 0 ? deriveRefreshScope(entityChanges) : null;
+        const refreshScope =
+          entityRefreshScope && scriptPlanRefreshScope
+            ? mergePendingScope(entityRefreshScope, scriptPlanRefreshScope)
+            : (entityRefreshScope ?? scriptPlanRefreshScope);
+
+        const groupedChanges = sortGroupedChanges(groupChangesByType(entityChanges));
 
         const notifyChanges = entityChanges.length > 0 && payload.source !== "webui";
         const workspaceNotifications: { group: (typeof groupedChanges)[number]; target: WorkspaceNotificationTarget }[] =
           [];
 
         if (notifyChanges) {
-          // Draft 事件 — 自动导航到剧集脚本规划 Tab
-          let draftHandled = false;
-          for (const change of entityChanges) {
-            if (
-              change.entity_type === "draft" &&
-              change.action === "created" &&
-              typeof change.episode === "number" &&
-              !isWorkspaceEditing(hasUnsavedChanges)
-            ) {
-              startTransition(() => {
-                setLocation(`/episodes/${change.episode}`);
-              });
-              draftHandled = true;
-              break;
-            }
-          }
+          const nextFocusTarget =
+            groupedChanges
+              .map((group) => {
+                const target = getPrimaryGroupTarget(group);
+                if (!target) {
+                  return null;
+                }
+                workspaceNotifications.push({ group, target });
+                return target;
+              })
+              .find(Boolean) ?? null;
 
-          if (!draftHandled) {
-            const nextFocusTarget =
-              groupedChanges
-                .map((group) => {
-                  const target = getPrimaryGroupTarget(group);
-                  if (!target) {
-                    return null;
-                  }
-                  workspaceNotifications.push({ group, target });
-                  return target;
-                })
-                .find(Boolean) ?? null;
-
-            queuedFocusRef.current = isWorkspaceEditing(hasUnsavedChanges) ? null : nextFocusTarget;
-          }
+          if (!isDocumentHidden()) queuedFocusRef.current = isWorkspaceEditing(hasUnsavedChanges) ? null : nextFocusTarget;
         }
 
-        // 任务终态：立即重拉任务列表与统计，不等兜底轮询的间隔。
+        const deliverNotifications = () => {
+          if (disposed) return;
+          const { currentProjectData, currentScripts } = useProjectsStore.getState();
+          const episodeLedger = currentProjectData?.episodes ?? [];
+          for (const group of groupedChanges) {
+            if (!hasImportantChanges(group)) {
+              continue;
+            }
+            pushNotification(
+              formatGroupedNotificationText(group, tEventsRef.current, episodeLedger, currentScripts),
+              "success",
+            );
+          }
+          for (const { group, target } of workspaceNotifications) {
+            pushWorkspaceNotification({
+              text: formatGroupedDeferredText(group, tEventsRef.current, episodeLedger, currentScripts),
+              target,
+            });
+          }
+        };
+
+        if (isDocumentHidden()) {
+          const pending = hiddenSyncRef.current ??= emptyHiddenSync();
+          for (const key of invalidationKeys) pending.invalidationKeys.add(key);
+          if (hasTrash) pending.trash = true;
+          if (taskChanges.length > 0) pending.tasks = true;
+          if (hasReferenceUnitChange) pending.referenceUnits = true;
+          if (hasGridEvent) pending.grids = true;
+          if (hasUsageRecord || taskChanges.length > 0) pending.usage = true;
+          if (hasCostChange) pending.cost = true;
+          if (refreshScope) {
+            pending.workspace = true;
+            if (notifyChanges) pending.notifications.push(deliverNotifications);
+            pending.scope = mergePendingScope(pending.scope, refreshScope);
+          }
+          return;
+        }
+
+        if (hasTrash) {
+          useAppStore.getState().invalidateTrash();
+        }
+        if (invalidationKeys.length > 0) {
+          invalidateEntities(invalidationKeys);
+        }
+
         if (taskChanges.length > 0) {
           void useTasksStore.getState().refreshTasks();
         }
 
-        // Unit 增删改可能来自 Agent 或另一浏览器；生成完成则改变成片；资产增删改会改变
-        // 单元此刻可用的参考图，服务端逐单元的桶与档位随之变化。三类事件都要作废
-        // reference-video-store 的独立列表缓存，同一批只自增一次。
-        if (
-          entityChanges.some(
-            (c) => c.entity_type === "reference_unit" || REFERENCE_ASSET_ENTITY_TYPES.has(c.entity_type),
-          ) ||
-          taskChanges.some(
-            (c) => c.action === "task_succeeded" && c.task_type === "reference_video",
-          )
-        ) {
+        if (hasReferenceUnitChange) {
           useAppStore.getState().invalidateReferenceVideoUnits();
         }
 
-        // 只在含实体变更时重拉项目：任务终态与记账结算是刷新信号，不改项目快照里的内容；
-        // 重建窗口内落盘、却未被任何在途批次描述的变更，后端会补扫后单独广播。
-        // 通知里的集标题与播出位置取刷新后的账本：Agent 新建、改名或调序的集在事件到达时
-        // 还不在本地账本里，按旧账本成文会显示成未命名集或旧标题，推出后无法再改。
-        // 刷新没有成功时不成文：旧剧本里还没有新建的条目，会被写成「已删除」；同步失败已另行告警。
-        if (entityChanges.length > 0) {
-          void refreshProject().then((result) => {
+        if (refreshScope) {
+          void refreshProject(refreshScope).then((result) => {
             if (disposed || !notifyChanges || result !== "success") return;
-            const { currentProjectData, currentScripts } = useProjectsStore.getState();
-            const episodeLedger = currentProjectData?.episodes ?? [];
-            for (const group of groupedChanges) {
-              if (!hasImportantChanges(group)) {
-                continue;
-              }
-              pushNotification(
-                formatGroupedNotificationText(group, tEventsRef.current, episodeLedger, currentScripts),
-                "success",
-              );
-            }
-            for (const { group, target } of workspaceNotifications) {
-              pushWorkspaceNotification({
-                text: formatGroupedDeferredText(group, tEventsRef.current, episodeLedger, currentScripts),
-                target,
-              });
-            }
+            deliverNotifications();
           });
         }
 
-        // Refresh cost data when generation completes
-        const hasCompletionEvent = entityChanges.some((c) =>
-          COMPLETION_ACTIONS.has(c.action),
-        );
-        // voice_sample 的计费发生在合成成功之后、时长/大小校验（或用户取消）之前：
-        // 校验不通过落 failed、执行期间被取消落 cancelled，两种情形都不会触发上面的
-        // voice_sample_ready（只在 emit_generation_success_batch 里跟着执行器成功返回
-        // 一起发），但供应商费用已经产生——非成功终态同样要刷新成本，否则用户会看到
-        // 一个已经真实花费但成本面板未更新的任务。
-        const hasBilledVoiceSampleTerminal = taskChanges.some(
-          (c) =>
-            (c.action === "task_failed" || c.action === "task_cancelled") &&
-            c.task_type === "voice_sample",
-        );
-        // 切分本身不计费，但它把各分镜的 generated_assets.grid_id 写回，宫格已发生的
-        // 成本随之从「未归属」桶转入本集均摊（ADR 0053）。归属变了就要重拉，否则成本面板
-        // 一直显示切分前的分配；grid_split_done 不进 COMPLETION_ACTIONS（那是完成通知
-        // 类别，切分不是一次生成），故在这里单列。
-        const hasGridSplit = entityChanges.some((c) => c.action === "grid_split_done");
-        // 一次供应商调用结算落库（成功/失败/取消）就是一笔费用变动；无任务的文本调用与
-        // 助手会话只有这一个信号，没有对应的任务终态或完成通知可依赖。
-        const hasUsageRecord = payload.changes.some(isUsageRecordChange);
-        // 顶栏用量只认这两个信号：记账结算改金额与已结束列表，任务终态改进行中列表。
         if (hasUsageRecord || taskChanges.length > 0) {
           void useUsageHeaderStore.getState().refresh();
         }
-        if (
-          (hasCompletionEvent || hasBilledVoiceSampleTerminal || hasGridSplit || hasUsageRecord) &&
-          projectName
-        ) {
+        if (hasCostChange && projectName) {
           useCostStore.getState().debouncedFetch(projectName);
         }
-
-        // Refresh grid list when a grid completes or gets split into cells
-        if (entityChanges.some((c) => c.action === "grid_ready" || c.action === "grid_split_done")) {
+        if (hasGridEvent) {
           useAppStore.getState().invalidateGrids();
         }
       },
@@ -497,7 +694,6 @@ export function useProjectEventsSSE(projectName?: string | null): void {
       },
       onProjectDeleted() {
         if (disposed) return;
-        // 项目目录已被删除：后端正常关流，关闭句柄停止自动重建——不对已删项目周期性发起请求。
         if (sourceRef.current) {
           sourceRef.current.close();
           sourceRef.current = null;

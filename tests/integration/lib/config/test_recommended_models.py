@@ -38,6 +38,9 @@ from lib.db.models.catalog_official_sync import CatalogOfficialSync
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.db.repositories.catalog_user_entry_repo import CatalogUserEntryRepository
 from lib.db.repositories.credential_repository import CredentialRepository
+from lib.infra.api_errors import UnprocessableError
+from lib.video_runtime.image_resolution import ImageRuntime
+from lib.video_runtime.resolution import VideoRuntime
 from tests.catalog_support import (
     install_catalog,
     install_synced_catalog,
@@ -48,10 +51,8 @@ from tests.catalog_support import (
 
 Sessions = async_sessionmaker[AsyncSession]
 
-#: 升级前库里的 alembic revision：0.36.0，以及 0.34.0 与 0.35.0（两版库结构相同）。
 REVISION_0_36 = "f6d2a8c4b931"
 REVISION_0_34_0_35 = "b5d1e8f3a627"
-#: 0.36.0 出厂快照的数据集版本；比它新的同步数据才会被 0.36.0 的实例读到。
 SNAPSHOT_0_36 = "2026-11-04T23:26:27Z"
 NEWER_THAN_ALL_SNAPSHOTS = "2026-11-08T00:00:00Z"
 NEXT_IMAGE = "doubao-seedream-4-5-251128"
@@ -133,7 +134,7 @@ async def _add_custom_image_default(sessions: Sessions) -> str:
 
 
 async def _resolve_image(sessions: Sessions) -> ProviderModel:
-    return await ConfigResolver(sessions).resolve_image_backend(None, None, generation_type="t2i")
+    return (await ImageRuntime(ConfigResolver(sessions)).read_identity(None, "t2i"))[0]
 
 
 def _sessions_like(sessions: Sessions, session_class: type[AsyncSession]) -> Sessions:
@@ -170,7 +171,6 @@ class TestSeedProviderRecommendations:
         await _seed(session_factory, "ark")
 
         settings = await _settings(session_factory)
-        # 已有设置不覆盖，空的媒体类型写入推荐；ark 没有音频推荐，音频不写
         assert settings["default_image_backend"] == "openai/gpt-image-2"
         assert settings["default_text_backend"] == f"ark/{_recommended('ark', 'text')}"
         assert settings["default_video_backend"] == f"ark/{_recommended('ark', 'video')}"
@@ -178,6 +178,48 @@ class TestSeedProviderRecommendations:
         assert await _seen(session_factory) == {
             f"ark:{media}": _recommended("ark", media) for media in ("image", "text", "video")
         }
+
+    @pytest.mark.parametrize("has_voices", [True, False])
+    async def test_audio_recommendation_requires_complete_group(self, session_factory, monkeypatch, has_voices):
+        model = "qwen3-tts-flash" if has_voices else "relay-tts"
+        data = catalog.factory_snapshot()
+        listing = data.builtin_providers["dashscope"]
+        original = next(m for m in listing.models if m.api_model_name == "qwen3-tts-flash")
+        if not has_voices:
+            listing = replace(listing, models=(*listing.models, replace(original, api_model_name=model)))
+            data = replace(data, builtin_providers={**data.builtin_providers, "dashscope": listing})
+        install_catalog(monkeypatch, with_recommendation(data, "dashscope", "audio", model))
+        await _mark_frozen(session_factory)
+        await _configure(session_factory, "dashscope")
+        await _seed(session_factory, "dashscope")
+        settings = await _settings(session_factory)
+        if has_voices:
+            assert settings["narration_voice"] == "Cherry"
+            assert settings["default_audio_backend"] == f"dashscope/{model}"
+            assert (await _seen(session_factory))["dashscope:audio"] == model
+        else:
+            assert not settings.get("default_audio_backend")
+            assert not settings.get("narration_voice")
+            assert "dashscope:audio" not in await _seen(session_factory)
+        async with session_factory() as session:
+            if has_voices:
+                svc = ConfigService(session)
+                await svc.set_setting("narration_voice", "user-clone")
+                await svc.set_setting("narration_speed", "1.4")
+                await acknowledge_recommendation(session, "dashscope", "audio", model, apply=True)
+                await session.commit()
+            else:
+                with pytest.raises(UnprocessableError, match="narration_tts_voice_required"):
+                    await acknowledge_recommendation(session, "dashscope", "audio", model, apply=True)
+        if has_voices:
+            applied = await _settings(session_factory)
+            assert (applied["narration_voice"], applied["narration_speed"]) == ("Cherry", "")
+        assert bool(await _changes(session_factory)) is (not has_voices)
+        async with session_factory() as session:
+            await acknowledge_recommendation(session, "dashscope", "audio", model, apply=False)
+            await session.commit()
+        assert not await _changes(session_factory)
+        assert (await _settings(session_factory)).get("default_audio_backend") == settings.get("default_audio_backend")
 
     async def test_a_second_provider_only_fills_what_is_still_empty(self, session_factory):
         await _mark_frozen(session_factory)
@@ -228,12 +270,12 @@ class TestRecommendationChangesKeepGenerationModels:
         """已配置的用户：目录推荐变化后生成用的模型不变，推荐变化以提示呈现，由用户决定是否切换。"""
         before = _recommended("ark", "image")
         resolver = ConfigResolver(session_factory)
-        assert await resolver.resolve_image_backend(None, None, generation_type="t2i") == ProviderModel("ark", before)
+        assert (await ImageRuntime(resolver).read_identity(None, "t2i"))[0] == ProviderModel("ark", before)
         assert await _changes(session_factory) == []
 
         install_catalog(monkeypatch, with_recommendation(catalog.factory_snapshot(), "ark", "image", NEXT_IMAGE))
 
-        assert await resolver.resolve_image_backend(None, None, generation_type="t2i") == ProviderModel("ark", before)
+        assert (await ImageRuntime(resolver).read_identity(None, "t2i"))[0] == ProviderModel("ark", before)
         assert await _changes(session_factory) == [RecommendationChange("image", "ark", NEXT_IMAGE, f"ark/{before}")]
 
     async def test_keeping_the_current_model_dismisses_the_notice(self, session_factory, monkeypatch):
@@ -255,7 +297,7 @@ class TestRecommendationChangesKeepGenerationModels:
             await session.commit()
 
         assert await _changes(session_factory) == []
-        resolved = await ConfigResolver(session_factory).resolve_image_backend(None, None, generation_type="t2i")
+        resolved = (await ImageRuntime(ConfigResolver(session_factory)).read_identity(None, "t2i"))[0]
         assert resolved == ProviderModel("ark", NEXT_IMAGE)
 
     async def test_acknowledging_a_stale_recommendation_changes_nothing(self, session_factory):
@@ -334,24 +376,39 @@ async def test_a_new_recommendation_is_suggested_when_the_default_is_empty(sessi
 
 
 class TestFreezeEffectiveDefaults:
+    @pytest.mark.parametrize(
+        ("configured", "voice", "expected"),
+        [(True, "my-clone", "my-clone"), (True, "", "Cherry"), (False, "orphan", "")],
+    )
+    async def test_audio_freeze_precedes_orphan_cleanup(self, session_factory, configured, voice, expected):
+        if configured:
+            await _configure(session_factory, "dashscope")
+        async with session_factory() as session:
+            svc = ConfigService(session)
+            await svc.set_setting("narration_voice", voice)
+            await svc.set_setting("narration_speed", "1.2")
+            await session.commit()
+        await _upgrade(session_factory, REVISION_0_36)
+        saved = await _settings(session_factory)
+        assert saved.get("narration_voice", "") == expected
+        assert saved.get("narration_speed", "") == ("1.2" if configured else "")
+
     async def test_a_recommendation_hidden_from_the_old_version_does_not_take_over(
         self, session_factory, monkeypatch, request
     ):
         """0.36.0 的实例读到的同步数据里，ark 的推荐图片模型要求 0.36.1：旧版跳过 ark、用 DashScope。
         升级到 0.37.0 后 ark 的推荐可用了，固化仍写 DashScope，生成用的模型与升级前一致。"""
         data = with_min_app_version(_synced(), "ark", _recommended("ark", "image"), "0.36.1")
-        # 新版本号先于数据装入：目录查询按装入的数据重建索引，用的就是新版本号
         monkeypatch.setattr(catalog, "app_version", lambda: "0.37.0")
         install_synced_catalog(request, data)
-        assert catalog.default_model("ark", "image") is not None  # 新版本里 ark 的推荐可用
+        assert catalog.default_model("ark", "image") is not None
         await _configure(session_factory, "ark")
         await _configure(session_factory, "dashscope")
 
         await _upgrade(session_factory, REVISION_0_36)
 
-        resolved = await ConfigResolver(session_factory).resolve_image_backend(None, None, generation_type="t2i")
+        resolved = (await ImageRuntime(ConfigResolver(session_factory)).read_identity(None, "t2i"))[0]
         assert resolved == ProviderModel("dashscope", _recommended("dashscope", "image"))
-        # ark 的其余推荐旧版可用，照常固化
         assert (await _settings(session_factory))["default_video_backend"] == f"ark/{_recommended('ark', 'video')}"
 
     async def test_the_old_factory_snapshot_is_used_when_no_newer_data_was_synced(
@@ -364,7 +421,6 @@ class TestFreezeEffectiveDefaults:
 
         await _upgrade(session_factory, REVISION_0_36)
 
-        # 0.36.0 出厂快照里 ark 的图片默认模型
         assert (await _settings(session_factory))["default_image_backend"] == "ark/doubao-seedream-5-0-pro-260628"
 
     async def test_the_same_revision_for_two_releases_freezes_only_what_both_agree_on(
@@ -382,7 +438,7 @@ class TestFreezeEffectiveDefaults:
         assert "default_image_backend" not in settings
         assert settings["default_video_backend"] == f"ark/{_recommended('ark', 'video')}"
         with pytest.raises(NoAvailableProviderError):
-            await ConfigResolver(session_factory).resolve_image_backend(None, None, generation_type="t2i")
+            (await ImageRuntime(ConfigResolver(session_factory)).read_identity(None, "t2i"))[0]
         assert [change.media_type for change in await _changes(session_factory)] == ["image"]
 
     async def test_a_release_below_the_minimum_version_skips_to_the_next_provider(
@@ -430,10 +486,9 @@ class TestFreezeEffectiveDefaults:
             request, with_recommendation(_synced(), "gemini-vertex", "video", "veo-3.1-generate-001")
         )
 
-        assert (
-            await ConfigResolver(session_factory).resolve_video_backend(None, None, generation_type="i2v") == expected
-        )
-        # 推荐变了，提示由用户决定
+        assert (lambda s: ProviderModel(s.provider_id, s.model_id))(
+            (await VideoRuntime(ConfigResolver(session_factory)).read_bucket(None, "i2v")).snapshot
+        ) == expected
         assert [change.media_type for change in await _changes(session_factory)] == ["video"]
 
     async def test_an_unknown_previous_revision_freezes_nothing(self, session_factory):
@@ -446,7 +501,7 @@ class TestFreezeEffectiveDefaults:
         assert not any(settings.get(key) for key in recommended_models.GLOBAL_DEFAULT_KEYS.values())
         assert settings[FROZEN_SETTING_KEY]
         with pytest.raises(NoAvailableProviderError):
-            await ConfigResolver(session_factory).resolve_video_backend(None, None, generation_type="i2v")
+            await VideoRuntime(ConfigResolver(session_factory)).read_bucket(None, "i2v")
         assert {change.media_type for change in await _changes(session_factory)} == {"image", "text", "video"}
 
     @pytest.mark.parametrize("recorded", [True, False], ids=["unknown-revision", "no-record"])
@@ -523,7 +578,6 @@ class TestFreezeEffectiveDefaults:
         assert await _resolve_image(session_factory) == ProviderModel("dashscope", _recommended("dashscope", "image"))
         settings = await _settings(session_factory)
         assert settings["default_video_backend"] == f"dashscope/{_recommended('dashscope', 'video')}"
-        # Ark 是升级后才加的：不记它的已知推荐，空着的媒体类型照常提示
         assert not any(key.startswith(f"{SEEN_KEY_PREFIX}ark:") for key in settings)
 
     async def test_runs_only_once(self, session_factory):

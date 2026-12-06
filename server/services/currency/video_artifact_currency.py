@@ -21,6 +21,7 @@ from lib.artifacts.version_manager import PaidVersionCommit, VersionManager
 from lib.artifacts.video_artifact_commit import commit_paid_video_artifact
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.generation.generation_admission import generation_admission_lock, generation_admission_lock_sync
+from lib.generation.video_result import build_video_task_result
 from lib.infra.async_thread import run_noninterruptible_async, run_noninterruptible_sync
 from lib.infra.json_io import atomic_write_bytes
 from lib.project.asset_types import asset_name_comparison_key
@@ -385,7 +386,6 @@ async def finalize_selected_video_result(
         return await finalize()
     except BaseException as failure:
         try:
-            # 补偿要改写正式文件与版本记录：放进工作线程，并在线程结算后才继续传播原异常。
             await run_noninterruptible_sync(_require_video_selection_compensation, committer)
         except BaseException as compensation_failure:
             failure.add_note(f"video selection compensation also failed: {compensation_failure}")
@@ -445,20 +445,16 @@ def paid_video_history_result(
     record = next((item for item in records if item.get("version") == version), None)
     if not isinstance(record, dict):
         raise RuntimeError("committed paid video version is missing from history")
-    result: dict[str, Any] = {
-        "version": version,
-        "file_path": record.get("file"),
-        "created_at": record.get("created_at"),
-        "resource_type": resource_type,
-        "resource_id": resource_id,
-        "video_uri": video_uri,
-        "selected_current": False,
-    }
-    # 参考视频的读侧契约里这一键恒在（即便为空）；其余资源类型只在真有提示时才带它，与
-    # ``finalize_video_task`` 和分镜规划那条的口径一致。
-    if resource_type == "reference_videos" or warnings:
-        result["warnings"] = list(warnings)
-    return result
+    return build_video_task_result(
+        resource_type=resource_type,
+        resource_id=resource_id,
+        version=version,
+        file_path=record.get("file"),
+        created_at=record.get("created_at"),
+        video_uri=video_uri,
+        selected_current=False,
+        warnings=warnings,
+    )
 
 
 async def complete_video_artifact_commit(
@@ -476,8 +472,6 @@ async def complete_video_artifact_commit(
     """Finish normal and resumed video generation through one selection seam."""
 
     async def _notify_completed() -> None:
-        # 完成回调（发项目变更事件）会读剧本、算产物指纹，放进工作线程。产物已定型，回调不可打断：
-        # 取消若在发事件时打断等待，补偿会与仍在发事件的线程竞争，客户端可能收到已撤销视频的成功事件。
         if on_completed is not None:
             await run_noninterruptible_sync(on_completed)
 
@@ -492,7 +486,6 @@ async def complete_video_artifact_commit(
         if committer.outcome is None:
             raise RuntimeError("formal video generator returned without invoking the artifact commit callback")
         if not committer.outcome.selected:
-            # 付费版本已入历史：取结果同样不可打断。
             result = await run_noninterruptible_sync(
                 paid_video_history_result,
                 versions=versions,

@@ -49,7 +49,12 @@ def _app(service: Any, queue: Any) -> FastAPI:
 
 
 @pytest.fixture
-async def final_cut_client(file_db_factory, timeline_project: ProjectManager) -> AsyncIterator[AsyncClient]:
+async def final_cut_client(
+    file_db_factory, timeline_project: ProjectManager, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[AsyncClient]:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
     app = _app(
         FinalCutService(timeline_project),
         GenerationQueue(session_factory=file_db_factory, project_manager=timeline_project),
@@ -78,7 +83,6 @@ async def test_submit_queues_a_render_task_and_status_reads_missing_until_render
         operations=[SetReason(op="set_reason", clip="c1", reason="保留开场")],
         author=RevisionAuthor(kind="arcreel_agent"),
     )
-    # 省略 revision 的请求按提交时的最新修订入队：时间线前进后不再去重到旧修订的任务。
     conflicting = await final_cut_client.post(url, json=clean)
     before = await final_cut_client.get(url, params=clean)
 
@@ -110,7 +114,6 @@ async def test_omitted_options_follow_the_project_and_burn_subtitles_while_narra
     status = await final_cut_client.get(url)
     narrated = await final_cut_client.post(url, json={"narration": "with_narration"})
 
-    # 后期配音项目省略旁白版本时不带旁白；字幕默认烧入。
     assert defaulted.status_code == 202
     assert defaulted.json()["artifact_path"].endswith("/final_cut.without_narration.burned_subtitles.mp4")
     assert (status.json()["narration"], status.json()["subtitles"]) == ("without_narration", "burned_subtitles")
@@ -188,6 +191,7 @@ async def test_timelines_with_missing_bgm_or_no_clips_are_refused(
     assert response.json()["detail"]
 
 
+@pytest.mark.usefixtures("bound_db_factory")
 async def test_unavailable_ffmpeg_answers_503() -> None:
     app = _app(_RefusingService(FinalCutError("final_cut_ffmpeg_unavailable", "")), queue=None)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
@@ -197,7 +201,7 @@ async def test_unavailable_ffmpeg_answers_503() -> None:
     assert response.json()["detail"]
 
 
-@pytest.mark.usefixtures("timeline_project")
+@pytest.mark.usefixtures("timeline_project", "bound_db_factory")
 async def test_a_corrupted_version_answers_409_naming_the_unit_and_version() -> None:
     error = FinalCutError(
         "final_cut_video_version_corrupted", "诊断原文", unit_id="E1U2", resource_type="reference_videos", version=3

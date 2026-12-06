@@ -22,15 +22,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.version_manager import VersionManager
+from lib.db.engine import AsyncSessionFactory
 from lib.infra.api_errors import ConflictError
 from lib.infra.path_safety import PathTraversalError, safe_join
-from lib.material.formal_objects import formal_object_sizes, iter_version_records
-from lib.material.storage import CONTENT_VERSION_ID, ObjectLocator
-from lib.material.work_files import local_work_files, remote_work_file_digests, remote_work_files
+from lib.material.formal_objects import formal_object_sizes
+from lib.material.storage import ObjectLocator
+from lib.material.work_files import ensure_work_file, hold_work_file, remote_work_file_digests, remote_work_files
 from lib.project import project_trash
 from lib.project.reference_index import FileReference, FileRole, ReferenceIndex, is_infrastructure_path
 
@@ -59,7 +58,6 @@ class FileViewEntry:
     size: int
     modified_at: str
     reference: FileReference | None = None
-    #: 远端内容版本的工作文件，本地缓存已清理：内容在对象存储里，读取时取回。
     remote_only: bool = False
 
     def to_dict(self) -> dict[str, object]:
@@ -86,9 +84,7 @@ class RemoteFile:
 
     path: str
     stored: ObjectLocator
-    #: 版本记录的创建时间（UTC ISO 8601）。
     modified_at: str
-    #: 对象登记的字节数；未查询或没有登记时为 0。
     size: int = 0
 
 
@@ -170,7 +166,7 @@ def absent_remote_files(project_dir: Path, rel: str = "") -> list[RemoteFile]:
             return False
         try:
             _parts(path)
-        except FileNotFoundError:  # 版本记录里的脏路径、基础设施路径
+        except FileNotFoundError:
             return False
         return not os.path.lexists(project_dir / path)
 
@@ -178,19 +174,24 @@ def absent_remote_files(project_dir: Path, rel: str = "") -> list[RemoteFile]:
     if not wanted:
         return []
     versions_file = project_dir / "versions" / "versions.json"
-    versions = _read_object(versions_file)
-    project = _read_object(project_dir / "project.json")
+    manager = VersionManager(project_dir)
+    if manager.sqlite.path.is_file():
+        from lib.material.work_files import locked_remote_work_files
+
+        versions_file = manager.sqlite.path
+        items = locked_remote_work_files(project_dir)
+    else:
+        versions = _read_object(versions_file)
+        project = _read_object(project_dir / "project.json")
+        items = remote_work_files(versions, project if isinstance(project, dict) else {})
     try:
         fallback = versions_file.stat().st_mtime
     except OSError:
         fallback = 0.0
-    created = {
-        record.get(CONTENT_VERSION_ID): record.get("created_at") for _rt, _rid, record in iter_version_records(versions)
-    }
     found: dict[str, RemoteFile] = {}
-    for item in remote_work_files(versions, project if isinstance(project, dict) else {}):
+    for item in items:
         if item.path in wanted and item.path not in found:
-            modified_at = _record_time(created.get(item.content_version_id), fallback)
+            modified_at = _record_time(item.created_at, fallback)
             found[item.path] = RemoteFile(item.path, item.stored, modified_at)
     return sorted(found.values(), key=lambda item: item.path)
 
@@ -208,42 +209,67 @@ def list_directory(
     列为 ``remote_only`` 文件，更深的计入所在子目录的大小。盘上已有同名条目时以盘上为准。
     """
     parts = _parts(rel)
-    directory = _resolve(project_dir, parts)
-    if not directory.is_dir():
-        raise NotADirectoryError(rel)
-    index = index or ReferenceIndex.build(project_dir)
     prefix = "".join(f"{part}/" for part in parts)
     remote_here: dict[str, RemoteFile] = {}
     remote_below: dict[str, int] = {}
+    remote_below_time: dict[str, str] = {}
     for item in remote:
         if not item.path.startswith(prefix):
             continue
         head, nested, _rest = item.path.removeprefix(prefix).partition("/")
         if nested:
             remote_below[head] = remote_below.get(head, 0) + item.size
+            if head not in remote_below_time or item.modified_at > remote_below_time[head]:
+                remote_below_time[head] = item.modified_at
         elif head:
             remote_here[head] = item
+
+    directory: Path | None = None
+    try:
+        directory = _resolve(project_dir, parts)
+        if not directory.is_dir():
+            raise NotADirectoryError(rel)
+    except FileNotFoundError:
+        if not remote_here and not remote_below:
+            raise
+        lexical = project_dir
+        for part in parts:
+            lexical /= part
+            if lexical.is_symlink():
+                raise
+        try:
+            safe_join(project_dir, *parts, allow_base=True, must_exist=False)
+        except PathTraversalError as exc:
+            raise FileNotFoundError("/".join(parts)) from exc
+
+    index = index or ReferenceIndex.build(project_dir)
     found: list[FileViewEntry] = []
     on_disk: set[str] = set()
-    with os.scandir(directory) as entries:
-        for entry in entries:
-            on_disk.add(entry.name)
-            child = "/".join((*parts, entry.name))
-            if entry.is_symlink() or is_infrastructure_path(child):
-                continue
-            try:
-                info = entry.stat(follow_symlinks=False)
-            except FileNotFoundError:  # 生成任务或回收站操作在扫描途中移走了它
-                continue
-            if entry.is_dir(follow_symlinks=False):
-                size = _visible_size(Path(entry.path), child) + remote_below.get(entry.name, 0)
-                found.append(FileViewEntry(entry.name, child, True, size, _iso(info.st_mtime)))
-            elif stat.S_ISREG(info.st_mode):
-                found.append(
-                    FileViewEntry(
-                        entry.name, child, False, info.st_size, _iso(info.st_mtime), index.reference_of(child)
+    if directory is not None:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                on_disk.add(entry.name)
+                child = "/".join((*parts, entry.name))
+                if entry.is_symlink() or is_infrastructure_path(child):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    size = _visible_size(Path(entry.path), child) + remote_below.get(entry.name, 0)
+                    found.append(FileViewEntry(entry.name, child, True, size, _iso(info.st_mtime)))
+                elif stat.S_ISREG(info.st_mode):
+                    found.append(
+                        FileViewEntry(
+                            entry.name, child, False, info.st_size, _iso(info.st_mtime), index.reference_of(child)
+                        )
                     )
-                )
+    for name, size in remote_below.items():
+        if name not in on_disk:
+            child = "/".join((*parts, name))
+            if not is_infrastructure_path(child):
+                found.append(FileViewEntry(name, child, True, size, remote_below_time[name]))
     for name, item in remote_here.items():
         if name not in on_disk:
             reference = index.reference_of(item.path)
@@ -254,7 +280,7 @@ def list_directory(
 
 
 async def list_file_view(
-    project_dir: Path, rel: str = "", *, session_factory: async_sessionmaker[AsyncSession] | None = None
+    project_dir: Path, rel: str = "", *, session_factory: AsyncSessionFactory | None = None
 ) -> list[FileViewEntry]:
     """:func:`list_directory` 加上缓存已清理的远端内容版本工作文件；大小查对象登记，不访问对象存储。"""
     remote = await asyncio.to_thread(absent_remote_files, project_dir, rel)
@@ -270,14 +296,23 @@ def _fetch_needed(project_dir: Path, rel: str, *, deleting: bool) -> bool:
         parts = _parts(rel)
         if not parts:
             return False
-        _resolve(project_dir, parts[:-1])  # 父目录同样不跟随符号链接
+        lexical = project_dir
+        for part in parts[:-1]:
+            lexical /= part
+            if lexical.is_symlink():
+                return False
+        try:
+            safe_join(project_dir, *parts, allow_base=False, must_exist=False)
+        except PathTraversalError:
+            return False
     except FileNotFoundError:
         return False
-    if (project_dir / rel).is_symlink() or rel not in remote_work_file_digests(project_dir):
+    if (project_dir / rel).is_symlink():
         return False
     if not deleting:
         return True
-    # 删除会被拒绝的文件（当前版本快照、被引用的正式文件）不为此下载
+    if rel not in remote_work_file_digests(project_dir):
+        return False
     reference = ReferenceIndex.build(project_dir).reference_of(rel)
     return reference.role is FileRole.HISTORY and not reference.current
 
@@ -288,7 +323,7 @@ async def local_file(
     rel: str,
     *,
     deleting: bool = False,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> AsyncGenerator[None]:
     """要读字节（``deleting`` 为假）或移进回收站（``deleting`` 为真）的单个文件，期间登记使用、清理不会删除它。
 
@@ -299,7 +334,11 @@ async def local_file(
         MaterialConnectionUnavailableError, MaterialFetchFailedError: 取回失败。
     """
     fetch = await asyncio.to_thread(_fetch_needed, project_dir, rel, deleting=deleting)
-    async with local_work_files(project_dir, [rel] if fetch else [], session_factory=session_factory):
+    if not fetch:
+        yield
+        return
+    with hold_work_file(project_dir / rel):
+        await ensure_work_file(project_dir, rel, session_factory=session_factory, follow_replacement=not deleting)
         yield
 
 

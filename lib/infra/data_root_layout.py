@@ -23,8 +23,8 @@ from lib.infra.app_data_dir import app_data_dir
 
 PROJECT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9-]+$")
 PROJECT_FILENAME = "project.json"
-#: 全局资产库在数据根下的目录名；资产记录里的路径以数据根为基准，前缀即本目录名。
 GLOBAL_ASSETS_DIRNAME = "global_assets"
+EXTERNAL_IMAGE_RELAY_DIRNAME = "external_image_relay"
 
 
 def is_project_dir(path: Path) -> bool:
@@ -117,6 +117,11 @@ class DataRootLayout:
         return self.root / "trial_runs"
 
     @property
+    def external_image_relay_dir(self) -> Path:
+        """实例公网单文件回源的冻结图片受管目录，跨服务重启与整项目删除存活。"""
+        return self.root / EXTERNAL_IMAGE_RELAY_DIRNAME
+
+    @property
     def runtime_dir(self) -> Path:
         """进程内部状态：生成准入锁、迁移完成标记、迁移错误日志等。"""
         return self.root / "runtime"
@@ -135,6 +140,7 @@ class DataRootLayout:
             self.log_dir,
             self.vertex_keys_dir,
             self.trial_runs_dir,
+            self.external_image_relay_dir,
             self.runtime_dir,
         )
 
@@ -147,6 +153,16 @@ class DataRootLayout:
     def generation_admission_locks_dir(self) -> Path:
         """生成准入锁目录。"""
         return self.runtime_dir / "generation-admission-locks"
+
+    @property
+    def project_directory_move_lock_path(self) -> Path:
+        """串行化项目目录移走与缓存的最终安装。"""
+        return self.runtime_dir / "project-directory-move.lock"
+
+    @property
+    def project_names_lock_path(self) -> Path:
+        """新建和恢复项目时共同持有的项目名分配锁。"""
+        return self.runtime_dir / "project-names.lock"
 
     @property
     def session_import_marker_path(self) -> Path:

@@ -14,9 +14,11 @@ from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus, Project
 from lib.artifacts.version_manager import VersionManager, selected_manual_upload_snapshot
 from lib.infra.app_data_dir import reset_for_tests
 from lib.project.project_manager import ProjectManager, reset_project_manager_for_tests
+from lib.project.project_migrations.runner import migrate_project_dir
 from lib.speech.speech_presentation import presentation_artifact_paths
 from server.services.currency import upload_finalize
 from server.services.currency.typed_media_restore import restore_typed_media_resource
+from server.services.presentation.presentation_read_model import PresentationReadModelService
 from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
 from server.services.project.project_archive import ARCHIVE_MANIFEST_NAME, ProjectArchiveService
 from tests.factories import make_test_video
@@ -28,16 +30,19 @@ from tests.integration.server.services.presentation.timeline_render_support impo
     setup_project,
 )
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 _SUBTITLE = ArtifactKey.episode_subtitle(1, "E1S01", "use_tts")
 _PRESENTATION = ArtifactKey.episode_presentation(1, "E1S01", "use_tts")
 _SUBTITLE_PATH, _PRESENTATION_PATH = presentation_artifact_paths(1, "E1S01", "use_tts")
 
 
-async def _project_with_materialized_presentations(tmp_path: Path) -> tuple[ProjectManager, Path, str]:
+@pytest.fixture(scope="module")
+async def presentation_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
     """两个分镜都有 AI 视频，导出过带旁白的剪映草稿，字幕与呈现已物化并登记。"""
 
-    pm, project_path = setup_project(tmp_path)
-    # 补齐剧本必填字段，导出的包才能通过导入校验
+    pm, project_path = setup_project(tmp_path_factory.mktemp("presentation-template"))
+    migrate_project_dir(project_path)
     with pm.locked_script("demo", "episode_1.json", validate=False) as script:
         script["title"] = "One"
         for segment in script["segments"]:
@@ -46,6 +51,15 @@ async def _project_with_materialized_presentations(tmp_path: Path) -> tuple[Proj
     await TimelineJianyingDraftService(pm).render("demo", timeline_id, narration="with_narration")
     entries = ProjectArtifactManifestAdapter(project_path).snapshot_entries()
     assert {_SUBTITLE, _PRESENTATION} <= set(entries)
+    return project_path, timeline_id
+
+
+@pytest.fixture
+def materialized_project(tmp_path: Path, presentation_template: tuple[Path, str]) -> tuple[ProjectManager, Path, str]:
+    template, timeline_id = presentation_template
+    pm = ProjectManager(tmp_path)
+    project_path = tmp_path / "projects" / "demo"
+    shutil.copytree(template, project_path)
     return pm, project_path, timeline_id
 
 
@@ -94,20 +108,18 @@ def _status(project_path: Path, key: ArtifactKey, artifact_path: str) -> Artifac
 
 
 async def test_manual_upload_keeps_export_available_and_full_archive_keeps_the_old_claims(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    materialized_project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pm, project_path, timeline_id = await _project_with_materialized_presentations(tmp_path)
+    pm, project_path, timeline_id = materialized_project
     claims_before = ProjectArtifactManifestAdapter(project_path).snapshot_entries()
 
     await _upload_e1s01_video(pm, project_path, monkeypatch)
 
-    # 剪映草稿下载：下载令牌走下面的导出校验，草稿打包本身照常可用
     package, _name = await TimelineJianyingDraftService(pm).package_download(
         "demo", timeline_id, narration="with_narration", draft_root="/Users/me/JianyingPro Drafts", jianying_version="6"
     )
     shutil.rmtree(package.parent)
 
-    # 上传只改视频：同单元的字幕与呈现登记原样保留
     claims_after = ProjectArtifactManifestAdapter(project_path).snapshot_entries()
     assert {key: claims_after[key] for key in (_SUBTITLE, _PRESENTATION)} == {
         key: claims_before[key] for key in (_SUBTITLE, _PRESENTATION)
@@ -116,13 +128,11 @@ async def test_manual_upload_keeps_export_available_and_full_archive_keeps_the_o
     for scope in ("current", "full"):
         service.get_export_diagnostics("demo", scope=scope)
 
-    # 仅当前版本的包不带旧 AI 视频的快照，旧登记在包里无从核验，不随包；完整包连同快照一起带上
     current_archive, _ = service.export_project("demo", scope="current")
     assert not {_SUBTITLE.encode(), _PRESENTATION.encode()} & _archived_claims(current_archive)
     full_archive, _ = service.export_project("demo", scope="full")
     assert {_SUBTITLE.encode(), _PRESENTATION.encode()} <= _archived_claims(full_archive)
 
-    # 完整包导入后切回 AI 版本，旧登记照常有效
     shutil.rmtree(project_path)
     service.import_project_archive(full_archive, uploaded_filename="demo.zip")
     imported = pm.get_project_path("demo")
@@ -133,8 +143,10 @@ async def test_manual_upload_keeps_export_available_and_full_archive_keeps_the_o
     assert _status(imported, _PRESENTATION, _PRESENTATION_PATH) is ArtifactStatus.CURRENT
 
 
-async def test_current_archive_without_the_old_claims_imports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    pm, project_path, _timeline_id = await _project_with_materialized_presentations(tmp_path)
+async def test_current_archive_without_the_old_claims_imports(
+    materialized_project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pm, project_path, _timeline_id = materialized_project
     await _upload_e1s01_video(pm, project_path, monkeypatch)
     service = ProjectArchiveService(pm)
     archive_path, _ = service.export_project("demo", scope="current")
@@ -148,9 +160,9 @@ async def test_current_archive_without_the_old_claims_imports(tmp_path: Path, mo
 
 
 async def test_switching_back_to_the_ai_video_after_upload_keeps_the_old_claims_current(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    materialized_project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pm, project_path, _timeline_id = await _project_with_materialized_presentations(tmp_path)
+    pm, project_path, _timeline_id = materialized_project
     await _upload_e1s01_video(pm, project_path, monkeypatch)
 
     await _restore_e1s01_video(pm, project_path, 1)
@@ -161,16 +173,14 @@ async def test_switching_back_to_the_ai_video_after_upload_keeps_the_old_claims_
     assert {_SUBTITLE.encode(), _PRESENTATION.encode()} <= _archived_claims(archive_path)
 
 
-async def test_regenerating_or_switching_the_ai_video_keeps_export_available(tmp_path: Path) -> None:
-    pm, project_path, _timeline_id = await _project_with_materialized_presentations(tmp_path)
+async def test_regenerating_or_switching_the_ai_video_keeps_export_available(materialized_project) -> None:
+    pm, project_path, _timeline_id = materialized_project
     service = ProjectArchiveService(pm)
 
-    # AI 重新生成出版本 2，字幕与呈现尚未按新视频重新物化
     _install_video(project_path, narration_segment("E1S01", "旁白一句"), 1.0)
     for scope in ("current", "full"):
         service.get_export_diagnostics("demo", scope=scope)
 
-    # 切回版本 1，再切到版本 2：两次切换后导出都可用
     await _restore_e1s01_video(pm, project_path, 1)
     service.get_export_diagnostics("demo", scope="current")
     await _restore_e1s01_video(pm, project_path, 2)
@@ -180,9 +190,9 @@ async def test_regenerating_or_switching_the_ai_video_keeps_export_available(tmp
 
 
 async def test_old_claims_that_do_not_hold_for_their_own_video_version_still_fail_export(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    materialized_project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pm, project_path, _timeline_id = await _project_with_materialized_presentations(tmp_path)
+    pm, project_path, _timeline_id = materialized_project
     await _upload_e1s01_video(pm, project_path, monkeypatch)
     subtitle_file = project_path / _SUBTITLE_PATH
     subtitle = json.loads(subtitle_file.read_text(encoding="utf-8"))
@@ -194,22 +204,22 @@ async def test_old_claims_that_do_not_hold_for_their_own_video_version_still_fai
 
 
 async def test_old_claims_naming_a_missing_video_version_still_fail_export(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    materialized_project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pm, project_path, _timeline_id = await _project_with_materialized_presentations(tmp_path)
+    pm, project_path, _timeline_id = materialized_project
     await _upload_e1s01_video(pm, project_path, monkeypatch)
-    versions_path = project_path / "versions" / "versions.json"
-    versions = json.loads(versions_path.read_text(encoding="utf-8"))
+    store = VersionManager(project_path).sqlite
+    versions = store.resources([("videos", "E1S01")])
     bucket = versions["videos"]["E1S01"]
     bucket["versions"] = [record for record in bucket["versions"] if record["version"] != 1]
-    versions_path.write_text(json.dumps(versions, ensure_ascii=False), encoding="utf-8")
+    store.save(versions)
 
     with pytest.raises(ValueError, match="unprovable formal claims"):
         ProjectArchiveService(pm).get_export_diagnostics("demo", scope="current")
 
 
-async def test_regenerating_narration_keeps_export_and_draft_download_available(tmp_path: Path) -> None:
-    pm, project_path, timeline_id = await _project_with_materialized_presentations(tmp_path)
+async def test_regenerating_narration_keeps_export_and_draft_download_available(materialized_project) -> None:
+    pm, project_path, timeline_id = materialized_project
     claims_before = ProjectArtifactManifestAdapter(project_path).snapshot_entries()
     _install_narration(project_path, narration_segment("E1S01", "旁白一句"), 1.4)
     service = ProjectArchiveService(pm)
@@ -228,12 +238,10 @@ async def test_regenerating_narration_keeps_export_and_draft_download_available(
     shutil.rmtree(package.parent)
     service.get_export_diagnostics("demo", scope="current")
 
-    # 当前包不带旧音频快照与登记，仍可导入。
     shutil.rmtree(project_path)
     service.import_project_archive(current_archive, uploaded_filename="demo.zip")
     assert not {_SUBTITLE, _PRESENTATION} & set(ProjectArtifactManifestAdapter(project_path).snapshot_entries())
 
-    # 完整包保全旧音频登记与快照，切回旧版本后再次 current。
     shutil.rmtree(project_path)
     service.import_project_archive(full_archive, uploaded_filename="demo.zip")
     imported = pm.get_project_path("demo")
@@ -251,11 +259,11 @@ async def test_regenerating_narration_keeps_export_and_draft_download_available(
 
 
 @pytest.mark.parametrize("damage", ["subtitle", "snapshot", "record", "basis", "current_video", "current_audio"])
-async def test_unprovable_old_audio_claims_still_fail_export(tmp_path: Path, damage: str) -> None:
-    pm, project_path, _ = await _project_with_materialized_presentations(tmp_path)
+async def test_unprovable_old_audio_claims_still_fail_export(materialized_project, damage: str) -> None:
+    pm, project_path, _ = materialized_project
     _install_narration(project_path, narration_segment("E1S01", "旁白一句"), 1.4)
-    versions_path = project_path / "versions" / "versions.json"
-    versions = json.loads(versions_path.read_text(encoding="utf-8"))
+    store = VersionManager(project_path).sqlite
+    versions = store.resources([("audio", "E1S01")])
     old_audio = versions["audio"]["E1S01"]["versions"][0]
     if damage == "subtitle":
         path = project_path / _SUBTITLE_PATH
@@ -266,10 +274,10 @@ async def test_unprovable_old_audio_claims_still_fail_export(tmp_path: Path, dam
         (project_path / old_audio["file"]).write_bytes(b"corrupted audio")
     elif damage == "record":
         versions["audio"]["E1S01"]["versions"].remove(old_audio)
-        versions_path.write_text(json.dumps(versions), encoding="utf-8")
+        store.save(versions)
     elif damage == "basis":
         old_audio["artifact_audio_basis"]["digest"] = "sha256-v1:" + "0" * 64
-        versions_path.write_text(json.dumps(versions), encoding="utf-8")
+        store.save(versions)
     elif damage == "current_video":
         (project_path / "videos/scene_E1S01.mp4").write_bytes(b"corrupted current video")
     else:
@@ -282,11 +290,32 @@ async def test_unprovable_old_audio_claims_still_fail_export(tmp_path: Path, dam
         assert _PRESENTATION.encode() in str(exc.value)
 
 
-async def test_changing_both_video_and_narration_keeps_old_claims_in_full_archive(tmp_path: Path) -> None:
-    pm, project_path, _ = await _project_with_materialized_presentations(tmp_path)
+async def test_changing_both_video_and_narration_keeps_old_claims_in_full_archive(materialized_project) -> None:
+    pm, project_path, _ = materialized_project
     _install_video(project_path, narration_segment("E1S01", "旁白一句"), 1.0)
     _install_narration(project_path, narration_segment("E1S01", "旁白一句"), 1.4)
 
     archive, _ = ProjectArchiveService(pm).export_project("demo", scope="full")
 
     assert {_SUBTITLE.encode(), _PRESENTATION.encode()} <= _archived_claims(archive)
+
+
+@pytest.mark.parametrize("scope", ["current", "full"])
+@pytest.mark.parametrize("switch_to_generated", [False, True])
+async def test_uploaded_presentation_claims_round_trip_with_their_selected_snapshots(
+    materialized_project, monkeypatch: pytest.MonkeyPatch, scope: str, switch_to_generated: bool
+) -> None:
+    pm, project_path, _ = materialized_project
+    await _upload_e1s01_video(pm, project_path, monkeypatch)
+    await PresentationReadModelService(pm).materialize_unit(
+        project_name="demo", resource_type="videos", resource_id="E1S01", variant="use_tts"
+    )
+    if switch_to_generated:
+        await _restore_e1s01_video(pm, project_path, 1)
+    service = ProjectArchiveService(pm)
+    archive, _ = service.export_project("demo", scope=scope)
+    shutil.rmtree(project_path)
+    service.import_project_archive(archive, uploaded_filename="demo.zip")
+    entries = ProjectArtifactManifestAdapter(project_path).snapshot_entries()
+    for key in (_SUBTITLE, _PRESENTATION):
+        assert (key in entries) == (scope == "full" or not switch_to_generated)

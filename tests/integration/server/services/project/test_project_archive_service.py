@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import stat
+import tempfile
 import zipfile
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -31,6 +32,7 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.rendered_artifact import commit_rendered_artifact
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
 from lib.bgm.library import bgm_key
 from lib.bgm.service import BgmLibraryService
@@ -43,12 +45,13 @@ from lib.project import deleted_projects, project_trash
 from lib.project.asset_derivatives import derivative_artifact_key
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_report import load_migration_report
+from lib.project.project_migrations.legacy_audio import legacy_audio_basis
 from lib.project.project_migrations.runner import migrate_project_dir
 from lib.project.project_migrations.v7_to_v8_artifact_manifest import migrate_v7_to_v8
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.script import script_review
 from lib.script.grid.models import GridGeneration
-from lib.speech.narration_delivery import TtsSynthesisSettings, build_narration_audio_basis_from_canonical_text
+from lib.speech.narration_delivery import TtsSynthesisSettings
 from server.services.project import project_archive as project_archive_module
 from server.services.project.project_archive import (
     ARCHIVE_MANIFEST_NAME,
@@ -56,7 +59,7 @@ from server.services.project.project_archive import (
     ProjectArchiveValidationError,
 )
 from tests.factories import wav_bytes
-from tests.legacy_project_shapes import write_legacy_named_reference_bases_project
+from tests.legacy_project_shapes import use_legacy_history, write_legacy_named_reference_bases_project
 
 
 class _RetireRecorder:
@@ -80,6 +83,7 @@ def _activate_artifact_manifest(project_dir: Path) -> None:
     manifest 由 v7→v8 生成，而按 manifest 判定产物新旧的入口要求项目已在当前 schema 上，
     故两步必须成对——只跑前者会让项目停在中途版本、解析器直接拒绝服务。
     """
+    use_legacy_history(project_dir)
     migrate_v7_to_v8(project_dir)
     migrate_project_dir(project_dir)
 
@@ -205,7 +209,6 @@ def _add_agent_runtime_symlinks(project_dir: Path) -> None:
     profile_md = project_root / "agent_runtime_profile" / "CLAUDE.md"
     profile_md.write_text("# Agent Runtime", encoding="utf-8")
 
-    # 清理新版 sync 物化的 .claude/CLAUDE.md/manifest，模拟老部署的 symlink 形态
     if (project_dir / ".claude").exists() or (project_dir / ".claude").is_symlink():
         if (project_dir / ".claude").is_symlink() or (project_dir / ".claude").is_file():
             (project_dir / ".claude").unlink()
@@ -213,8 +216,6 @@ def _add_agent_runtime_symlinks(project_dir: Path) -> None:
             shutil.rmtree(project_dir / ".claude")
     if (project_dir / "CLAUDE.md").exists() or (project_dir / "CLAUDE.md").is_symlink():
         (project_dir / "CLAUDE.md").unlink()
-    # legacy symlink 部署不会有 manifest，留着会让导入/导出逻辑读到 manifest 把
-    # "旧 symlink + 新 manifest" 当成正常态而非 legacy。
     manifest_path = project_dir / ".arcreel_profile_manifest.json"
     if manifest_path.exists() or manifest_path.is_symlink():
         manifest_path.unlink()
@@ -225,7 +226,15 @@ def _add_agent_runtime_symlinks(project_dir: Path) -> None:
 
 def _make_manual_zip(project_dir: Path, zip_path: Path) -> None:
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        manager = VersionManager(project_dir)
+        if manager.sqlite.is_enabled() and not manager.versions_file.exists():
+            with tempfile.TemporaryDirectory() as temp:
+                exchange = Path(temp) / "versions.json"
+                manager.sqlite.export_json(exchange)
+                archive.write(exchange, arcname="versions/versions.json")
         for item in sorted(project_dir.rglob("*")):
+            if item == manager.sqlite.path:
+                continue
             relative = item.relative_to(project_dir)
             if item.is_dir():
                 info = zipfile.ZipInfo(relative.as_posix().rstrip("/") + "/")
@@ -300,11 +309,18 @@ def _stage_legacy_narration_archive(pm: ProjectManager, project_dir: Path, archi
 
 
 class TestProjectArchiveService:
-    def test_export_includes_full_snapshot_and_empty_dirs(self, tmp_path):
+    def test_export_includes_full_snapshot_and_empty_dirs(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path / "projects")
         _create_project(pm)
         service = ProjectArchiveService(pm)
 
+        def reject_bulk_read(*args):
+            pytest.fail("export must stream history by resource")
+
+        _write_text(pm.get_project_path("demo") / "versions/versions.json.bak.v20-1", "old")
+        _write_text(pm.get_project_path("demo") / "versions/versions.json", "invalid stale history")
+        _write_text(pm.get_project_path("demo") / "source/history.sqlite3-notes.txt", "notes")
+        monkeypatch.setattr(SQLiteHistory, "snapshot", reject_bulk_read)
         archive_path, download_name = service.export_project("demo")
         assert download_name.startswith("demo-")
         assert download_name.endswith(".zip")
@@ -312,6 +328,11 @@ class TestProjectArchiveService:
         with zipfile.ZipFile(archive_path) as archive:
             names = set(archive.namelist())
             assert f"demo/{ARCHIVE_MANIFEST_NAME}" in names
+            assert "demo/versions/versions.json" in names
+            assert archive.read("demo/source/history.sqlite3-notes.txt") == b"notes"
+            assert not any(
+                "demo/versions/history.sqlite3" in name or ".bak.v" in name or ".history-undo" in name for name in names
+            )
             assert "demo/project.json" in names
             assert "demo/source/chapter.txt" in names
             assert "demo/scripts/episode_1.json" in names
@@ -465,7 +486,6 @@ class TestProjectArchiveService:
 
         pm = ProjectManager(tmp_path / "projects")
         project_dir = _create_project(pm)
-        # 清理新版物化产物后创建 broken symlink（模拟老版部署遗留 + profile 目录已删的状态）
         if (project_dir / ".claude").is_dir() and not (project_dir / ".claude").is_symlink():
             _shutil.rmtree(project_dir / ".claude")
         if (project_dir / "CLAUDE.md").exists():
@@ -607,7 +627,6 @@ class TestProjectArchiveService:
         crlf_bytes: dict[str, bytes] = {}
 
         def _write_script_with_crlf(name: str, content: bytes) -> bytes:
-            # 文本模式导出的形状：成员按平台换行落盘，信封摘要却按折叠后的 LF 字节计算。
             if name != "demo/scripts/episode_1.json":
                 return content
             crlf_bytes[name] = content.replace(b"\n", b"\r\n")
@@ -733,7 +752,6 @@ class TestProjectArchiveService:
         key = ArtifactKey.episode_script(1)
         before = ProjectArtifactManifestAdapter(project_dir).get_entry(key)
         assert before is not None
-        # 正式脚本不以脚本规划为依据：删掉脚本规划只撤它自己的登记，剧本登记与时效都不变。
         assert script_review.delete_script_plan_file(project_dir, 1, script_plan_path)
         assert ProjectArtifactManifestAdapter(project_dir).get_entry(ArtifactKey.episode_script_plan(1)) is None
         assert ProjectArtifactManifestAdapter(project_dir).get_entry(key) == before
@@ -865,7 +883,7 @@ class TestProjectArchiveService:
 
         key = ArtifactKey.asset_sheet("character", "Hero")
         artifact_path = project_dir / "characters" / "Hero.png"
-        versions_path = project_dir / "versions" / "versions.json"
+        history = VersionManager(project_dir).sqlite
         adapter = ProjectArtifactManifestAdapter(project_dir)
         service = ProjectArchiveService(pm)
         formal_midpoint = Event()
@@ -885,7 +903,9 @@ class TestProjectArchiveService:
             try:
                 with project_metadata_lock(project_dir):
                     artifact_path.write_bytes(b"new-formal-bytes")
-                    _write_json(versions_path, {"characters": {"Hero": {"current_version": 2, "versions": []}}})
+                    batch = history.resources([("characters", "Hero")])
+                    batch["characters"] = {"Hero": {"current_version": 2, "versions": []}}
+                    history.save(batch)
                     formal_midpoint.set()
                     if not release_formal_commit.wait(timeout=5):
                         raise TimeoutError("archive did not finish observing the held formal commit")
@@ -1171,9 +1191,7 @@ class TestProjectArchiveService:
         audio = project_dir / "audio" / "segment_E1S01.wav"
         _write_bytes(audio, b"typed-audio")
         settings = TtsSynthesisSettings("dashscope", "qwen3-tts-flash", "Cherry", None)
-        descriptor = ArtifactBasisDescriptor.from_basis(
-            build_narration_audio_basis_from_canonical_text("原文", settings)
-        )
+        descriptor = ArtifactBasisDescriptor.from_basis(legacy_audio_basis("原文", settings))
         manager = VersionManager(project_dir)
         selected_version = manager.add_version(
             "audio",
@@ -1238,9 +1256,7 @@ class TestProjectArchiveService:
         audio = project_dir / "audio" / "segment_E1S01.wav"
         _write_bytes(audio, b"typed-audio")
         settings = TtsSynthesisSettings("dashscope", "qwen3-tts-flash", "Cherry", None)
-        descriptor = ArtifactBasisDescriptor.from_basis(
-            build_narration_audio_basis_from_canonical_text("原文", settings)
-        )
+        descriptor = ArtifactBasisDescriptor.from_basis(legacy_audio_basis("原文", settings))
         VersionManager(project_dir).add_version(
             "audio",
             "E1S01",
@@ -1470,7 +1486,6 @@ class TestProjectArchiveService:
         project_dir = _create_project(pm)
         service = ProjectArchiveService(pm)
 
-        # 改回 v1 形态 + legacy image_backend，模拟旧版本导出的归档
         pj = project_dir / "project.json"
         data = _json.loads(pj.read_text(encoding="utf-8"))
         data["schema_version"] = 1
@@ -1490,7 +1505,7 @@ class TestProjectArchiveService:
         installed = _json.loads((pm.get_project_path(result.project_name) / "project.json").read_text(encoding="utf-8"))
         assert installed["schema_version"] == CURRENT_SCHEMA_VERSION
         assert installed["image_provider_t2i"] == "gemini-vertex/imagen-3"
-        assert installed["image_provider_i2i"] == "gemini-vertex/imagen-3"  # image_backend 拆分到两槽
+        assert installed["image_provider_i2i"] == "gemini-vertex/imagen-3"
         assert "image_backend" not in installed
 
     def test_import_v5_archive_migrates_conflicting_asset_namespace(self, tmp_path):
@@ -1616,9 +1631,8 @@ class TestProjectArchiveService:
         with caplog.at_level("INFO", logger=project_archive_module.logger.name):
             result = service.import_project_archive(archive_path, uploaded_filename="legacy-bucket.zip")
 
-        installed = json.loads(
-            (pm.get_project_path(result.project_name) / "versions" / "versions.json").read_text(encoding="utf-8")
-        )
+        history = VersionManager(pm.get_project_path(result.project_name)).sqlite
+        installed = history.resources(history.resource_keys())
         assert "clues" not in installed
         assert installed["storyboards"] == storyboards
         dropped = [record for record in caplog.records if "clues" in record.getMessage()]
@@ -1719,7 +1733,6 @@ class TestProjectArchiveService:
         )
         imported = result.project
         assert imported["episodes"][1]["ledger_status"] == "planned"
-        # 孤儿条目不写入位置记录：导出/导入往返不应凭空补出 source_range
         assert "source_range" not in imported["episodes"][1]
 
     def test_import_surfaces_unconvertible_source_encoding_as_warning(self, tmp_path, monkeypatch):
@@ -1884,7 +1897,6 @@ class TestProjectArchiveService:
         assert (pm.get_project_path("demo") / "source" / "chapter.txt").read_text(encoding="utf-8") == "source"
         assert retire.retired == ["demo"]
         assert not list(pm.projects_dir.glob(".import-*"))
-        # 被覆盖的旧项目成为已删除项目
         [replaced] = deleted_projects.list_entries(pm.layout)
         assert replaced.name == "demo"
         replaced_dir = pm.layout.deleted_projects_dir / replaced.id
@@ -1956,7 +1968,6 @@ class TestProjectArchiveService:
         """
         from lib.agent.profile_manifest import MANIFEST_FILENAME
 
-        # 准备 profile：必须至少有一个可物化文件，否则 ProfileEmptyError
         profile_dir = tmp_path / "agent_runtime_profile"
         (profile_dir / ".claude" / "skills" / "demo").mkdir(parents=True)
         (profile_dir / ".claude" / "skills" / "demo" / "SKILL.md").write_text("demo")
@@ -1978,9 +1989,7 @@ class TestProjectArchiveService:
         claude_dir = imported_dir / ".claude"
         assert claude_dir.is_dir()
         assert not claude_dir.is_symlink()
-        # 导入触发 sync_agent_profile → 首次迁移分支 full reset → 写 manifest
         assert (imported_dir / MANIFEST_FILENAME).is_file()
-        # profile 内容真实落盘
         assert (claude_dir / "skills" / "demo" / "SKILL.md").read_text() == "demo"
 
     def test_import_overwrite_rolls_back_on_install_failure(self, tmp_path, monkeypatch):
@@ -2024,7 +2033,6 @@ class TestProjectArchiveService:
         project["style"] = "Stale"
         pm.save_project("demo", project)
 
-        # 让 sync_agent_profile 在 _install_project_dir 内（shutil.move 之后）抛错
         def boom(self_pm, target_dir, **kwargs):
             raise RuntimeError("profile sync failed")
 
@@ -2080,10 +2088,9 @@ class TestProjectArchiveService:
         with pytest.raises(RuntimeError, match="profile sync failed"):
             pm.create_project("ghost")
 
-        # 残缺目录已清，同名 create 应该能成功（fixture 已 stub sync 抛错，所以先 undo）
         monkeypatch.undo()
         assert not (pm.projects_dir / "ghost").exists()
-        pm.create_project("ghost")  # 不撞 FileExistsError
+        pm.create_project("ghost")
         assert (pm.projects_dir / "ghost").is_dir()
 
     def test_import_repairs_legacy_narration_payload(self, tmp_path):
@@ -2117,23 +2124,9 @@ class TestProjectArchiveService:
         project_dir = _create_project(pm)
         service = ProjectArchiveService(pm)
 
-        _write_json(
-            project_dir / "versions" / "versions.json",
-            {
-                "audio": {
-                    "E1S01": {
-                        "current_version": 1,
-                        "versions": [
-                            {
-                                "version": 1,
-                                "file": "versions/audio/E1S01_v1.wav",
-                                "prompt": "旁白",
-                                "created_at": "2024-01-01",
-                            }
-                        ],
-                    }
-                }
-            },
+        SQLiteHistory(project_dir).append_selected(
+            ("audio", "E1S01"),
+            {"version": 1, "file": "versions/audio/E1S01_v1.wav", "prompt": "旁白", "created_at": "2024-01-01"},
         )
         _write_bytes(project_dir / "versions" / "audio" / "E1S01_v1.wav", b"wav-v1")
         _write_json(
@@ -2153,7 +2146,6 @@ class TestProjectArchiveService:
                         "video_prompt": "vid",
                         "generated_assets": {
                             "storyboard_image": "storyboards/scene_E1S01.png",
-                            # 当前文件缺失但版本历史尚在 → 归档修复应从 versions/audio 回溯到 canonical
                             "narration_audio": "versions/audio/E1S01_v9.wav",
                             "status": "completed",
                         },
@@ -2166,7 +2158,6 @@ class TestProjectArchiveService:
 
         with zipfile.ZipFile(archive_path) as archive:
             exported_script = json.loads(archive.read("demo/scripts/episode_1.json"))
-            # 不仅改写 JSON 路径，还应把回溯出的当前文件物化进归档
             assert "demo/audio/segment_E1S01.wav" in archive.namelist()
 
         assert exported_script["segments"][0]["generated_assets"]["narration_audio"] == "audio/segment_E1S01.wav"
@@ -2207,7 +2198,6 @@ class TestProjectArchiveService:
         with pytest.raises(ProjectArchiveValidationError) as exc_info:
             service.import_project_archive(archive_path, uploaded_filename="missing-scene.zip")
 
-        # 报告非空：导入前请用户确认，项目还没有出现在项目列表里。
         assert exc_info.value.status_code == 409
         assert exc_info.value.extra["confirmation_required"] is True
         adjusted = exc_info.value.extra["migration_report"]["adjusted"]
@@ -2325,7 +2315,7 @@ class TestProjectArchiveService:
         result = service.import_project_archive(archive_path, uploaded_filename="nfc-nfd.zip")
 
         imported = pm.load_project(result.project_name)
-        assert character_nfd not in imported["characters"]  # 不补重复占位角色
+        assert character_nfd not in imported["characters"]
         assert scene_nfd not in imported["scenes"]
         assert prop_nfd not in imported["props"]
         assert scene_nfc in imported["scenes"]
@@ -2368,7 +2358,6 @@ class TestProjectArchiveService:
         result = service.import_project_archive(archive_path, uploaded_filename="missing-prop.zip", confirm_report=True)
 
         assert "Missing" in result.project["props"]
-        # 占位进了导入前确认过的报告，导入成功后的诊断不再重复列出。
         report = load_migration_report(pm.get_project_path(result.project_name))
         assert report is not None
         assert ("placeholder_asset_added", {"asset_type": "prop", "name": "Missing"}) in [
@@ -2486,7 +2475,6 @@ class TestExportScope:
         """创建带有 versions 历史的项目"""
         project_dir = _create_project(pm)
 
-        # 添加版本历史文件
         _write_bytes(project_dir / "versions" / "storyboards" / "E1S01_v1.png", b"png-v1")
         _write_bytes(project_dir / "versions" / "storyboards" / "E1S01_v2.png", b"png-v2")
         _write_bytes(project_dir / "versions" / "videos" / "E1S01_v1.mp4", b"mp4-v1")
@@ -2494,7 +2482,6 @@ class TestExportScope:
         _write_bytes(project_dir / "versions" / "scenes" / "Temple_v1.png", b"scene-v1")
         _write_bytes(project_dir / "versions" / "props" / "Key_v1.png", b"prop-v1")
 
-        # 创建 versions/versions.json
         versions_data = {
             "storyboards": {
                 "E1S01": {
@@ -2516,7 +2503,10 @@ class TestExportScope:
                 }
             },
         }
-        _write_json(project_dir / "versions" / "versions.json", versions_data)
+        history = VersionManager(project_dir).sqlite
+        batch = history.resources((kind, name) for kind, bucket in versions_data.items() for name in bucket)
+        batch.update(versions_data)
+        history.save(batch)
         return project_dir
 
     def test_export_scope_full_includes_version_history(self, tmp_path):
@@ -2544,17 +2534,14 @@ class TestExportScope:
 
         with zipfile.ZipFile(archive_path) as archive:
             names = set(archive.namelist())
-            # 历史版本文件不应包含
             assert "demo/versions/storyboards/E1S01_v1.png" not in names
             assert "demo/versions/storyboards/E1S01_v2.png" not in names
             assert "demo/versions/videos/E1S01_v1.mp4" not in names
             assert "demo/versions/characters/Hero_v1.png" not in names
             assert "demo/versions/scenes/Temple_v1.png" not in names
             assert "demo/versions/props/Key_v1.png" not in names
-            # 主资源应保留
             assert "demo/storyboards/scene_E1S01.png" in names
             assert "demo/videos/scene_E1S01.mp4" in names
-            # versions.json 应保留（裁剪后）
             assert "demo/versions/versions.json" in names
 
     def test_export_scope_current_trims_versions_json(self, tmp_path):
@@ -2566,10 +2553,7 @@ class TestExportScope:
 
         with zipfile.ZipFile(archive_path) as archive:
             versions_content = json.loads(archive.read("demo/versions/versions.json"))
-            # 非 typed 当前文件直接从 canonical 路径导出，其历史快照未入包，
-            # 对应版本记录也不能留下悬空引用。
             assert "storyboards" not in versions_content
-            # videos.E1S01 应只保留 version 2
             vid_versions = versions_content["videos"]["E1S01"]["versions"]
             assert len(vid_versions) == 1
             assert vid_versions[0]["version"] == 2
@@ -2643,7 +2627,6 @@ def test_an_archive_exported_at_schema_18_keeps_storyboards_and_grids_current_af
     """信封里的 claim 与原地升级一样经迁移链平移：v18→v19 改了分镜图与宫格的依据口径，导入后它们仍是 current。"""
     source = ProjectManager(tmp_path / "source")
     write_legacy_named_reference_bases_project(source.projects_dir, name="demo")
-    # 模拟 schema 18 发行版的导出器：它把 18 当作当前版本，把清单放进信封。只撤销这一处替换，其余 fixture 的替换保留。
     with pytest.MonkeyPatch.context() as exporter:
         exporter.setattr(project_archive_module, "project_schema_is_current", lambda _project: True)
         archive_path, _ = ProjectArchiveService(source).export_project("demo")
@@ -2713,3 +2696,35 @@ def test_claims_the_migration_chain_rekeys_keep_their_archived_content_digests(t
 
 
 _BOB_SHEET = ArtifactKey.asset_sheet("character", "Bob")
+
+
+def test_export_snapshot_rejects_concurrent_sqlite_history_mutation(tmp_path: Path, monkeypatch) -> None:
+    from lib.artifacts.artifact_manifest import ArtifactManifestError
+    from lib.artifacts.sqlite_history import SQLiteHistory
+    from lib.artifacts.version_manager import VersionManager
+
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    project_dir = pm.get_project_path("demo")
+    sheet = project_dir / "characters" / "hero.png"
+    sheet.parent.mkdir(parents=True, exist_ok=True)
+    sheet.write_bytes(b"v1")
+    vm = VersionManager(project_dir)
+    vm.add_version("characters", "hero", "", source_file=sheet)
+
+    original_backup = SQLiteHistory.backup_to
+    counter = {"n": 0}
+
+    def mutate_during_backup(self: SQLiteHistory, target: SQLiteHistory) -> None:
+        original_backup(self, target)
+        counter["n"] += 1
+        batch = self.resources([("characters", "hero")])
+        batch["characters"]["hero"]["versions"][0]["prompt"] = f"mutated-{counter['n']}"
+        self.save(batch)
+
+    monkeypatch.setattr(SQLiteHistory, "backup_to", mutate_during_backup)
+    service = ProjectArchiveService(pm)
+    with pytest.raises(ArtifactManifestError, match="project changed repeatedly"):
+        service.export_project("demo", scope="full")
+    assert counter["n"] == 3

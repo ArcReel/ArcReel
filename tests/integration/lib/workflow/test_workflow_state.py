@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import unicodedata
 from pathlib import Path
 
 import pytest
 
+import lib.artifacts.artifact_planner as artifact_planner
 import lib.script.script_review as script_review
 from lib.artifacts.artifact_activation import (
     activate_artifact_target_state,
@@ -38,9 +40,13 @@ from lib.speech.narration_delivery import (
     canonical_narration_text,
 )
 from lib.speech.speech_composition import admit_script_unit
+from lib.workflow.workflow_plan import WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowStateService, planning_docs, workflow_finished
 from server.services.admission.asset_sheet_batch import AssetSheetScope, plan_asset_sheet_batch
+from server.services.project.workflow_planner import WorkflowPlanner
 from tests.factories import register_project_sources
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 def _make_project(
@@ -166,7 +172,7 @@ def _commit_audio_version(
 ) -> str:
     """按 TTS 执行事实提交一条旁白配音版本记录，返回项目内相对路径。"""
     preparation = admit_script_unit(skeleton_kind, item).preparation
-    basis = ArtifactBasisDescriptor.from_basis(build_narration_audio_basis(preparation, _TTS_SETTINGS))
+    basis = ArtifactBasisDescriptor.from_basis(build_narration_audio_basis(preparation))
     relative = resource_relative_path("audio", resource_id)
     current = project_path / relative
     current.parent.mkdir(parents=True, exist_ok=True)
@@ -301,7 +307,7 @@ def test_whole_source_without_episodes_suggests_planning_or_a_new_episode(tmp_pa
 
     status = WorkflowStateService(pm).get_status("demo")
 
-    assert status.schema_version == 2
+    assert status.schema_version == 3
     assert status.project.content_mode == "narration"
     assert status.source_revision == revision
     assert status.artifacts["asset_sheets"] == {
@@ -345,7 +351,12 @@ def test_drama_target_comes_from_ledger_not_derived_filenames(tmp_path: Path) ->
     assert status.target.script == "scripts/custom-name.json"
     assert status.target.script_filename == "custom-name.json"
     assert status.next_action.type == "prepare_script_plan"
-    assert status.next_action.args["preprocessor"] == "normalize-drama-script"
+    assert status.next_action.args == {
+        "episode_id": 2,
+        "script_plan_kind": "drama",
+        "required_artifact": "drafts/episode_2/script_plan_normalized_script.json",
+    }
+    assert "preprocessor" not in status.next_action.args
 
 
 def test_own_source_episodes_route_to_script_plan_without_episode_planning(tmp_path: Path) -> None:
@@ -466,7 +477,6 @@ def test_media_paths_must_resolve_to_project_files_before_becoming_current(tmp_p
     )
     status = WorkflowStateService(pm).get_status("demo")
 
-    # 越界指针是硬阻断（不是「当作没生成」），项目内但未登记的指针才是 missing。
     assert status.artifacts["storyboards"]["state"] == "blocked"
     assert status.artifacts["storyboards"]["current_ids"] == []
     assert [blocker.code for blocker in status.issues] == ["artifact_path_invalid"]
@@ -534,7 +544,6 @@ def test_narration_progresses_through_storyboard_video_to_edit(tmp_path: Path) -
     _register_produced_artifacts(project_path)
     video = service.get_status("demo")
     assert video.next_action.type == "generate_videos"
-    # 剪辑的准入：本集至少有一个可用视频。
     assert video.operations["create_edit_timeline"].model_dump(mode="json") == {
         "state": "refused",
         "reason": "no_available_video",
@@ -543,8 +552,6 @@ def test_narration_progresses_through_storyboard_video_to_edit(tmp_path: Path) -
     script["segments"][0]["generated_assets"]["video_clip"] = _commit_media_version(project_path, "videos", "E1S01")
     atomic_write_json(script_path, script)
     _register_produced_artifacts(project_path)
-    # 视频齐备后进入剪辑：本集还没有剪辑时间线，下一步是新建剪辑时间线。
-    # 后期配音项目不报旁白配音缺口。
     editing = service.get_status("demo")
     assert editing.next_action.type == "create_edit_timeline"
     assert editing.next_action.args == {"episode_id": 1}
@@ -565,7 +572,6 @@ def test_narration_progresses_through_storyboard_video_to_edit(tmp_path: Path) -
     assert ready.content is not None
     assert ready.content.episode_complete
 
-    # 剪辑时间线目录读不了时停在「剪辑」一步并报 issue，不让整个状态查询失败。
     if os.geteuid() != 0:
         edit_root = project_path / "edit_timelines"
         edit_root.chmod(0)
@@ -580,7 +586,6 @@ def test_narration_progresses_through_storyboard_video_to_edit(tmp_path: Path) -
         assert unreadable.blockers == []
         assert [issue.code for issue in unreadable.issues] == ["invalid_edit_timelines"]
 
-    # 已有一条可用时间线，另一条文件损坏时同样停在「剪辑」一步并报 issue。
     corrupt = project_path / "edit_timelines" / "episode_1" / "tl-0000beef.json"
     corrupt.write_text("{", encoding="utf-8")
     try:
@@ -606,7 +611,6 @@ def test_narration_progresses_through_storyboard_video_to_edit(tmp_path: Path) -
     )
     atomic_write_json(script_path, script)
     _register_produced_artifacts(project_path)
-    # 缺旁白配音只在 TTS 配音项目的 artifacts["audio"] 里如实报告，不推进状态机。
     still_ready = service.get_status("demo")
     assert workflow_finished(still_ready)
     assert still_ready.artifacts["audio"]["current_ids"] == ["E1S01"]
@@ -625,6 +629,7 @@ def test_narration_audio_manifest_state_unreadable_does_not_block_edit(tmp_path:
     剪辑时间线，不可读事实只经 artifacts["audio"]["state"] 报告。用一个只对
     narration_audio 键抛错的假 resolver 隔离验证，不牵扯 script_plan/script Manifest 激活的
     全套前置状态。"""
+    from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
     from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactStatus
 
     pm, project_path = _make_project(tmp_path, "narration")
@@ -673,19 +678,14 @@ def test_narration_audio_manifest_state_unreadable_does_not_block_edit(tmp_path:
     _write_artifact(project_path, audio_path)
     atomic_write_json(script_path, script)
 
-    class _AudioBlockedResolver:
-        """narration_audio 键 compare 抛错（BLOCKED），其余键一律 current。"""
+    def compare(self, key: ArtifactKey, *, artifact_path: str) -> ArtifactComparison:
+        if key == ArtifactKey.episode_audio(1, "E1S01"):
+            raise RuntimeError("manifest sidecar unreadable")
+        return ArtifactComparison(status=ArtifactStatus.CURRENT, artifact_path=artifact_path)
 
-        def compare(self, key: ArtifactKey, *, artifact_path: str) -> ArtifactComparison:
-            if key == ArtifactKey.episode_audio(1, "E1S01"):
-                raise RuntimeError("manifest sidecar unreadable")
-            return ArtifactComparison(status=ArtifactStatus.CURRENT, artifact_path=artifact_path)
+    monkeypatch.setattr(ArtifactCurrencyResolver, "compare", compare)
 
-    monkeypatch.setattr(
-        f"{WorkflowStateService.__module__}.ArtifactCurrencyResolver", lambda _project_path: _AudioBlockedResolver()
-    )
-
-    status = WorkflowStateService(pm).get_status("demo")
+    status = WorkflowStateService(pm).get_status("demo", 1)
     assert status.next_action.type == "create_edit_timeline"
     assert status.artifacts["audio"]["state"] == "blocked"
     assert not any(b.path == audio_path for b in status.blockers)
@@ -789,7 +789,6 @@ def test_project_is_complete_once_every_episode_has_an_edit_timeline_and_no_sour
     assert project.next_action.type == "none"
     assert project.content is not None
     assert project.content.project_complete
-    # 按集查询只陈述这一集，项目是否全部完成不在集的口径里。
     episode = service.get_status("demo", episode=1)
     assert episode.content is not None
     assert episode.content.episode_complete
@@ -955,9 +954,7 @@ def test_completed_first_episode_does_not_hide_later_incomplete_episode(
     status = WorkflowStateService(pm).get_status("demo")
 
     assert load_calls == 1
-    # 整本源文仍只读一次；自带原文的集的集文件计入源文修订号读一次，另被「本集有集原文」这条准入事实
-    # 读一次、比对 script_plan 基线时读一次。
-    assert source_reads == {"novel.txt": 1, "episode_1.txt": 3}
+    assert source_reads == {"novel.txt": 1, "episode_1.txt": 1}
     assert status.target is not None
     assert status.target.episode == 2
     assert status.next_action.type == "start_blank_script"
@@ -1009,7 +1006,6 @@ def test_stale_episode_stays_out_of_the_next_step(tmp_path: Path) -> None:
     assert first.content is not None
     assert first.content.episode_complete
 
-    # 其余集都完成时，默认视图停在待重建的 stale 集上陈述现状，不报全部完成。
     status = service.get_status("demo")
     assert status.target is not None
     assert status.target.episode == 2
@@ -1067,12 +1063,19 @@ def test_episode_next_steps_follow_the_ledger_and_match_the_per_episode_status(t
     _create_edit_timeline(pm)
     service = WorkflowStateService(pm)
 
-    steps = service.get_episode_next_steps("demo")
+    steps = service.get_episode_next_steps("demo").episodes
 
     assert [step.episode for step in steps] == [3, 1, 2]
-    assert [step.next_action.type for step in steps] == ["start_blank_script", "none", "none"]
+    assert [step.next_action.type if step.next_action else None for step in steps] == [
+        "start_blank_script",
+        None,
+        "none",
+    ]
+    assert [step.episode_complete for step in steps] == [False, True, False]
     assert [step.plan_stale for step in steps] == [False, False, True]
     for step in steps:
+        if step.episode_complete:
+            continue
         assert step.next_action == service.get_status("demo", step.episode).next_action
 
 
@@ -1086,7 +1089,7 @@ def test_episode_next_steps_are_empty_while_the_migration_has_failed(tmp_path: P
     )
     record_migration_failure(project_path, ValueError("step failed"), schema_version=1)
 
-    assert WorkflowStateService(pm).get_episode_next_steps("demo") == []
+    assert WorkflowStateService(pm).get_episode_next_steps("demo").episodes == []
 
 
 def test_legacy_stale_episode_without_baseline_requires_planning_reset(tmp_path: Path) -> None:
@@ -1337,6 +1340,11 @@ def test_episode_sheet_suggestion_matches_batch_targets(tmp_path: Path, kind: st
 
     status = WorkflowStateService(pm).get_status("demo")
 
+    if kind in {"derivative", "owner_and_derivative"}:
+        character_sheets = status.artifacts["asset_sheets"]["character"]
+        assert "Alice" not in (
+            character_sheets["current_ids"] + character_sheets["missing_ids"] + character_sheets["stale_ids"]
+        )
     if plan.target_ids:
         assert status.next_action.type == "generate_asset_sheets"
         assert status.next_action.args == {"episode_id": 1}
@@ -1358,18 +1366,43 @@ def test_a_missing_sheet_the_episode_does_not_reference_does_not_hold_it_back(tm
     assert status.next_action.type != "generate_asset_sheets"
 
 
-def test_asset_the_episode_does_not_reference_stays_out_of_the_next_step(tmp_path: Path) -> None:
+async def test_unreferenced_sheet_is_never_planned_or_hashed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pm, project_path = _make_project(tmp_path, "ad")
-    pm.update_project("demo", lambda project: project.update(characters={"未出场角色": {"description": "配角"}}))
+    pm.add_character("demo", "Alice", "配角")
+    sheet = "characters/Alice.png"
+    _write_artifact(project_path, sheet)
+    pm.update_project_character_sheet("demo", "Alice", sheet)
     _write_registered_script(
         project_path,
         {"episode": 1, "title": "广告", "content_mode": "ad", "shots": [_valid_ad_shot()]},
     )
+    register_current_artifact(project_path, ArtifactKey.asset_sheet("character", "Alice"))
+    digest = artifact_planner.visual_file_digest
 
-    status = WorkflowStateService(pm).get_status("demo")
+    def check_digest(path):
+        assert path != project_path / sheet
+        return digest(path)
 
-    assert status.artifacts["asset_sheets"]["character"]["missing_ids"] == ["未出场角色"]
-    assert status.next_action.type == "generate_storyboards"
+    resolve_key = artifact_planner.TargetStatePlanner.resolve_key
+
+    def check_key(planner, key):
+        assert key != ArtifactKey.asset_sheet("character", "Alice")
+        return resolve_key(planner, key)
+
+    async def no_tasks(**kwargs):
+        assert kwargs["task_type"] != "character"
+        return []
+
+    monkeypatch.setattr(artifact_planner, "visual_file_digest", check_digest)
+    monkeypatch.setattr(artifact_planner.TargetStatePlanner, "resolve_key", check_key)
+    monkeypatch.setattr("server.services.project.workflow_planner.get_active_tasks_for_resources", no_tasks)
+    service = WorkflowStateService(pm)
+    for episode in (None, 1):
+        status = service.get_status("demo", episode)
+        assert status.artifacts["asset_sheets"]["character"] == {"current_ids": [], "missing_ids": [], "stale_ids": []}
+        plan = await WorkflowPlanner(pm).get_plan("demo", WorkflowPlanRequest(episode_id=episode))
+        assert plan.status == status
+    assert service.get_episode_next_steps("demo").episodes[0].next_action == status.next_action
 
 
 def test_referenced_asset_reminders_stay_out_of_the_next_step(tmp_path: Path) -> None:
@@ -1673,7 +1706,7 @@ def test_optional_product_sheet_does_not_block_ad_media(tmp_path: Path) -> None:
 
     status = WorkflowStateService(pm).get_status("demo")
 
-    assert status.artifacts["asset_sheets"]["product"]["missing_ids"] == ["杯子"]
+    assert status.artifacts["asset_sheets"]["product"]["missing_ids"] == []
     assert status.next_action.type == "generate_storyboards"
 
 
@@ -1769,6 +1802,7 @@ def test_schema8_manifest_reports_current_stale_missing_and_blocked_without_file
         "content_mode": "ad",
         "shots": [
             _valid_ad_shot(
+                characters_in_shot=["Alice"],
                 image_prompt="red coat hero",
                 generated_assets={"storyboard_image": storyboard_path},
             )
@@ -1930,7 +1964,6 @@ def test_identical_stale_script_plan_rebuild_advances_after_explicit_completion(
     still_pending = service.get_status("demo", 1)
     assert still_pending.content is not None
     assert still_pending.content.episode_plan_stale is True
-    # 制作计划给出带前缀的 revision，原样回传即可；早先拿到的裸 hex 写法同样被接受。
     expected = before.content.expected_stale_script_plan_revision
     assert expected is not None
     script_review.complete_stale_script_plan_rebuild(
@@ -1971,7 +2004,6 @@ def test_null_baseline_stale_rebuild_requires_confirming_the_rebuilt_script_plan
             "segments": [_valid_narration_segment()],
         },
     )
-    # 剧本的认领留存，但它所依据的 script_plan 已不在盘上——这正是待重建的祖传剧本形态。
     script_plan_path.unlink()
     service = WorkflowStateService(pm)
     awaiting_rebuild = service.get_status("demo", 1)
@@ -1995,7 +2027,9 @@ def test_null_baseline_stale_rebuild_requires_confirming_the_rebuilt_script_plan
     assert confirmed.next_action.type == "generate_storyboards"
 
 
-def test_quarantined_script_plan_is_a_draft_to_resolve_not_a_confirmation_loop(tmp_path: Path) -> None:
+def test_unconfirmed_script_plan_points_to_confirm_and_ignores_legacy_invalid_file(tmp_path: Path) -> None:
+    from lib.episode.episode_paths import REFERENCE_VIDEO_SCRIPT_PLAN_QUARANTINE_FILENAME
+
     pm, project_path = _make_project(tmp_path, "drama", generation_mode="reference_video")
     _write_source(pm, project_path)
     pm.update_project(
@@ -2008,15 +2042,15 @@ def test_quarantined_script_plan_is_a_draft_to_resolve_not_a_confirmation_loop(t
     draft_dir.mkdir(parents=True)
     _write_episode_source(project_path, 1)
     atomic_write_json(draft_dir / "script_plan_reference_units.json", {"units": []})
-    quarantine = script_review.script_plan_quarantine_path(project_path, pm.load_project("demo"), 1)
-    assert quarantine is not None
-    atomic_write_json(quarantine, {})
+    _register_script_plan(project_path)
+    legacy_invalid = draft_dir / REFERENCE_VIDEO_SCRIPT_PLAN_QUARANTINE_FILENAME
+    legacy_invalid.write_text('{"legacy": true}', encoding="utf-8")
 
     status = WorkflowStateService(pm).get_status("demo")
-    assert status.artifacts["script_plan"]["state"] == "blocked"
+    assert status.artifacts["script_plan"]["state"] == "current"
     assert status.blockers == []
-    assert status.next_action.type == "resolve_draft"
-    assert status.next_action.args["needs_repair"] is True
+    assert status.next_action.type == "confirm_script_plan"
+    assert legacy_invalid.read_text(encoding="utf-8") == '{"legacy": true}'
 
 
 def _narration_project_with_confirmed_plan(tmp_path: Path, *, write_script: bool) -> tuple[ProjectManager, Path, Path]:
@@ -2082,23 +2116,6 @@ def test_confirmed_script_plan_change_keeps_the_formal_script_current(tmp_path: 
 
     assert status.artifacts["script"]["state"] == "current"
     assert status.next_action.type == "generate_storyboards"
-
-
-def test_quarantined_script_plan_rerun_is_resolved_before_the_formal_script_moves_on(tmp_path: Path) -> None:
-    """重跑落了待修复草稿、但正式脚本在用：脚本规划标 blocked 且不给阻塞项，下一步先处置草稿。"""
-    pm, project_path, _script_plan_path = _narration_project_with_confirmed_plan(tmp_path, write_script=True)
-    quarantine = script_review.script_plan_quarantine_path(project_path, pm.load_project("demo"), 1)
-    assert quarantine is not None
-    atomic_write_json(quarantine, {})
-
-    status = WorkflowStateService(pm).get_status("demo")
-
-    assert status.artifacts["script_plan"]["state"] == "blocked"
-    assert status.gates["script_plan_review"]["state"] == "pending"
-    assert not status.blockers
-    assert status.content is not None
-    assert [(draft.kind, draft.needs_repair) for draft in status.content.drafts] == [("narration_script_plan", True)]
-    assert status.next_action.type == "resolve_draft"
 
 
 def test_confirmed_script_plan_without_formal_script_asks_to_confirm_again(tmp_path: Path) -> None:
@@ -2600,8 +2617,11 @@ def test_pending_authoring_entries_ask_to_author_prompts_before_visual_generatio
     assert status.next_action.args["episode_id"] == 1
 
 
-def test_pending_reference_units_ask_to_author_prompts(tmp_path: Path) -> None:
-    """参考生视频确认后单元全部待编写：下一步补写单元，而不是直接进入生成。"""
+@pytest.mark.parametrize("legacy_invalid_file", [False, True])
+def test_pending_reference_units_ask_to_author_prompts(tmp_path: Path, legacy_invalid_file: bool) -> None:
+    """参考生视频确认后单元全部待编写：下一步补写单元，盘上历史 .invalid.json 不拦截也不被清理。"""
+    from lib.episode.episode_paths import REFERENCE_VIDEO_PROMPT_AUTHORING_QUARANTINE_FILENAME
+
     pm, project_path = _make_project(tmp_path, "drama", generation_mode="reference_video")
     _write_source(pm, project_path)
     pm.update_project(
@@ -2631,9 +2651,15 @@ def test_pending_reference_units_ask_to_author_prompts(tmp_path: Path) -> None:
         },
     )
 
+    legacy_path = draft_dir / REFERENCE_VIDEO_PROMPT_AUTHORING_QUARANTINE_FILENAME
+    if legacy_invalid_file:
+        legacy_path.write_text('{"legacy": true}', encoding="utf-8")
     status = WorkflowStateService(pm).get_status("demo")
+    assert status.operations["author_prompts"].state == "admitted"
     assert status.next_action.type == "author_prompts"
     assert status.next_action.requested_ids == ["E1U01"]
+    if legacy_invalid_file:
+        assert legacy_path.read_text(encoding="utf-8") == '{"legacy": true}'
 
 
 def test_pending_ad_shots_ask_to_author_prompts(tmp_path: Path) -> None:
@@ -2708,3 +2734,224 @@ def test_unreadable_project_data_returns_only_a_project_blocker(tmp_path: Path, 
     assert status.content is None
     assert status.operations == {}
     assert status.next_action.type == "none"
+
+
+@pytest.mark.parametrize("completed", [600, 686])
+def test_large_ledger_plans_only_returned_target_and_visible_unfinished_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, completed: int
+) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from lib.artifacts.artifact_planner import TargetStatePlanner
+    from server.auth import CurrentUserInfo, get_current_user
+    from server.error_handlers import register_error_handlers
+    from server.routers import projects
+    from tests.fakes import use_project_manager
+
+    pm, path = _make_project(tmp_path, "narration")
+    _one_complete_episode(pm, path)
+    timeline_id = _create_edit_timeline(pm)
+    timeline_path = path / f"edit_timelines/episode_1/{timeline_id}.json"
+    timeline = json.loads(timeline_path.read_text())
+    script = json.loads((path / "scripts/episode_1.json").read_text())
+    manifest_path = path / ".arcreel_artifacts.json"
+    manifest = json.loads(manifest_path.read_text())
+    entries = manifest["entries"]
+    first_script = entries[ArtifactKey.episode_script(1).encode()]
+    first_video = entries[ArtifactKey.episode_video(1, "E1S01").encode()]
+    ledger = pm.load_project("demo")["episodes"]
+    for number in range(2, 687):
+        binding = f"scripts/episode_{number}.json"
+        ledger.append({"episode": number, "script_file": binding, "ledger_status": "planned"})
+        if number > completed:
+            continue
+        unit = f"E{number}S01"
+        video = resource_relative_path("videos", unit)
+        _write_artifact(path, video)
+        script["episode"] = number
+        script["segments"] = [_valid_narration_segment(segment_id=unit, generated_assets={"video_clip": video})]
+        atomic_write_json(path / binding, script)
+        entries[ArtifactKey.episode_script(number).encode()] = dict(first_script, artifact_path=binding)
+        entries[ArtifactKey.episode_video(number, unit).encode()] = dict(first_video, artifact_path=video)
+        directory = path / f"edit_timelines/episode_{number}"
+        directory.mkdir()
+        atomic_write_json(directory / timeline_path.name, dict(timeline, episode=number))
+    atomic_write_json(manifest_path, manifest)
+    pm.update_project("demo", lambda project: project.update(episodes=ledger))
+
+    script_reads = []
+    snapshot = ProjectArtifactManifestAdapter.inspect_artifact_snapshot
+
+    def observed_snapshot(adapter, path):
+        script_reads.append(path)
+        return snapshot(adapter, path)
+
+    monkeypatch.setattr(ProjectArtifactManifestAdapter, "inspect_artifact_snapshot", observed_snapshot)
+    scopes = []
+    init = TargetStatePlanner.__init__
+
+    def observe(self, *args, **kwargs):
+        scopes.append(kwargs.get("episode_scope"))
+        init(self, *args, **kwargs)
+
+    monkeypatch.setattr(TargetStatePlanner, "__init__", observe)
+    service = WorkflowStateService(pm)
+    status = service.get_status("demo")
+    selected = 1 if completed == 686 else 601
+    assert status.target is not None
+    assert status.target.episode == selected
+    assert status.content is not None
+    assert status.content.project_complete == (completed == 686)
+    assert scopes == [selected]
+    assert script_reads.count("scripts/episode_1.json") == 1
+    scopes.clear()
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="u1", sub="tester")
+    use_project_manager(monkeypatch, pm)
+    app.include_router(projects.router)
+    endpoint = "/projects/demo/workflow-status/episodes"
+    with TestClient(app) as client:
+        page = client.get(endpoint).json()
+        assert [row["episode"] for row in page["episodes"]] == list(range(1, 33))
+        assert all(row["episode_complete"] and row["next_action"] is None for row in page["episodes"])
+        second = client.get(endpoint, params={"cursor": page["next_cursor"]}).json()
+        assert [row["episode"] for row in second["episodes"]] == list(range(33, 65))
+        assert scopes == []
+        explicit = client.get(endpoint, params={"episodes": [686, 32]}).json()
+        assert [row["episode"] for row in explicit["episodes"]] == [32, 686]
+        assert explicit["next_cursor"] is None
+        assert scopes == ([] if completed == 686 else [686])
+        pm.update_project("demo", lambda project: project["episodes"].reverse())
+        assert client.get(endpoint, params={"cursor": page["next_cursor"]}).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "normal",
+        "complete",
+        "unfinished_tail",
+        "stale",
+        "needs_replan",
+        "script",
+        "timeline",
+        "history",
+        "manifest",
+        "no_binding",
+        "empty",
+        "ad",
+        "unsafe_video",
+        "unreadable_video",
+        "mixed_skeleton",
+    ],
+)
+def test_window_completion_and_auto_target_agree_with_explicit_full_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    ad = case in {"needs_replan", "ad", "mixed_skeleton"}
+    pm, path = _make_project(
+        tmp_path, "ad" if ad else "narration", generation_mode="reference_video" if ad else "storyboard"
+    )
+    service = WorkflowStateService(pm)
+    if case == "empty":
+        assert service.get_episode_next_steps("demo").episodes == []
+        status = service.get_status("demo")
+        assert status.target is None
+        assert status.next_action.type == "collect_project_input"
+        return
+    if ad:
+        unit = "E1U01"
+        video = _commit_media_version(path, "reference_videos", unit)
+        units = [_valid_video_unit(unit_id=unit, generated_assets={"video_clip": video})]
+        if case == "needs_replan":
+            units.append(
+                _valid_video_unit(unit_id="E1U02", needs_replan=True, generated_assets={"video_clip": "../outside"})
+            )
+        _write_registered_script(path, {"episode": 1, "title": "广告", "content_mode": "ad", "video_units": units})
+        _register_produced_artifacts(path)
+    else:
+        _one_complete_episode(pm, path)
+    if case != "normal":
+        _create_edit_timeline(pm)
+
+    if case == "unfinished_tail":
+        pm.update_project(
+            "demo",
+            lambda project: project["episodes"].append(
+                {"episode": 2, "script_file": "scripts/episode_2.json", "ledger_status": "planned"}
+            ),
+        )
+    elif case == "stale":
+        pm.update_project("demo", lambda project: project["episodes"][0].update(ledger_status="stale"))
+    elif case == "no_binding":
+        pm.update_project("demo", lambda project: project["episodes"][0].pop("script_file"))
+    elif case == "script":
+        _edit_claimed_script(path, "{")
+    elif case == "timeline":
+        (path / "edit_timelines/episode_1/tl-deadbeef.json").write_text("{")
+    elif case == "manifest":
+        (path / ".arcreel_artifacts.json").write_text("{")
+    elif case == "history":
+        (path / "versions/history.sqlite3").write_bytes(b"broken history database")
+    elif case == "mixed_skeleton":
+        script = pm.load_script_readonly("demo", "episode_1.json")
+        script["shots"] = [{"shot_id": ""}]
+        _edit_claimed_script(path, script)
+    elif case == "unreadable_video":
+        video_path = path / resource_relative_path("videos", "E1S01")
+        video_path.write_bytes(b"changed media")
+        from lib.artifacts.artifact_manifest import ArtifactBlocker, ArtifactObservation
+
+        inspect = ProjectArtifactManifestAdapter.inspect_artifact_content
+
+        def unreadable(adapter, artifact_path, **kwargs):
+            if artifact_path == video_path.relative_to(path).as_posix():
+                blocker = ArtifactBlocker("artifact_unreadable", artifact_path, "injected media read error")
+                return ArtifactObservation(artifact_path, present=False, blocker=blocker)
+            return inspect(adapter, artifact_path, **kwargs)
+
+        monkeypatch.setattr(ProjectArtifactManifestAdapter, "inspect_artifact_content", unreadable)
+    elif case == "unsafe_video":
+        script = pm.load_script_readonly("demo", "episode_1.json")
+        script["segments"][0]["generated_assets"]["video_clip"] = "../outside"
+        _edit_claimed_script(path, script)
+
+    auto = service.get_status("demo")
+    window = service.get_episode_next_steps("demo").episodes
+    if case == "manifest":
+        assert not window
+        assert auto.blockers
+        assert auto == service.get_status("demo", 1)
+        return
+    for row in window:
+        explicit = service.get_status("demo", row.episode)
+        assert explicit.content is not None
+        assert (row.episode_complete, row.plan_stale) == (
+            explicit.content.episode_complete,
+            explicit.content.episode_plan_stale,
+        )
+        assert row.next_action == (None if row.episode_complete else explicit.next_action)
+    expected = service.get_status("demo", 2 if case == "unfinished_tail" else 1)
+    assert expected.content is not None
+    if case in {"complete", "needs_replan", "ad", "stale"}:
+        assert expected.content.episode_complete
+    if case in {"history", "unsafe_video", "unreadable_video"}:
+        assert expected.artifacts["videos"].get("state") == "blocked"
+    if case == "mixed_skeleton":
+        assert expected.artifacts["script"]["state"] == "blocked"
+    if case == "timeline":
+        assert any(issue.code == "invalid_edit_timelines" for issue in expected.issues)
+    if case in {"complete", "stale"}:
+        expected.content.project_complete = case == "complete"
+        expected.next_action = expected.next_action.model_copy(
+            update={
+                "reason": "every episode has an edit timeline"
+                if case == "complete"
+                else "every episode awaits replanning"
+            }
+        )
+        expected.next_alternatives = []
+    assert auto == expected

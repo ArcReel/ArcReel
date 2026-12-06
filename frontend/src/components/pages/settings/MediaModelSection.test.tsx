@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
+import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
 import * as providerModels from "@/utils/provider-models";
 import { useAppStore } from "@/stores/app-store";
@@ -70,11 +71,9 @@ describe("MediaModelSection", () => {
     for (const name of ["默认视频模型", "默认图片模型", "默认模型"]) {
       expect(await screen.findByRole("combobox", { name })).toBeInTheDocument();
     }
-    // video / image / text 三处折叠区，初始收起
     const sections = screen.getAllByRole("button", { name: /按用途指定模型/ });
     expect(sections).toHaveLength(3);
     expect(sections.every((d) => d.getAttribute("aria-expanded") === "false")).toBe(true);
-    // 界面文案不出现内部术语
     expect(container).not.toHaveTextContent(/能力桶|任务类型桶|capability bucket/i);
   });
 
@@ -96,12 +95,10 @@ describe("MediaModelSection", () => {
     render(<MediaModelSection />);
 
     expect(await screen.findByText("ark 现在推荐 seedance，当前使用 veo-3")).toBeInTheDocument();
-    // 只提示，不替用户改：没有经保存栏改动全局默认模型
     expect(patch).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "切换到 seedance" }));
 
     expect(acknowledge).toHaveBeenCalledWith(change, true);
-    // 处理后重取配置与提示，提示随之消失
     await waitFor(() => expect(getChanges).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText("ark 现在推荐 seedance，当前使用 veo-3")).not.toBeInTheDocument());
   });
@@ -117,7 +114,6 @@ describe("MediaModelSection", () => {
     vi.spyOn(API, "getRecommendationChanges")
       .mockResolvedValueOnce({ changes: [change] })
       .mockResolvedValue({ changes: [] });
-    // 切换由服务端写入全局默认：之后重取的配置带着新的图片默认模型
     vi.spyOn(API, "acknowledgeRecommendation").mockImplementation(async () => {
       mockConfig({ default_image_backend: change.recommended });
     });
@@ -131,8 +127,42 @@ describe("MediaModelSection", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "切换到 gpt-image-edit" })).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "保存" }));
 
-    // 只提交未保存的超时，不把旧图片默认模型写回去
     await waitFor(() => expect(patch).toHaveBeenCalledWith({ video_poll_timeout_seconds: 7200 }));
+  });
+
+  it("preserves audio edits made while an applied recommendation refreshes", async () => {
+    const user = userEvent.setup();
+    const current = "dashscope/first";
+    const recommended = "dashscope/second";
+    const change = { media_type: "audio" as const, provider_id: "dashscope", recommended, current };
+    const initial = {
+      options: { ...CONFIG.options, audio_backends: [current, recommended] },
+      settings: { ...CONFIG.settings, default_audio_backend: current, narration_voice: "old" },
+    };
+    vi.spyOn(API, "getSystemConfig").mockResolvedValueOnce(initial as never);
+    vi.spyOn(API, "getRecommendationChanges")
+      .mockResolvedValueOnce({ changes: [change] })
+      .mockResolvedValue({ changes: [] });
+    vi.spyOn(API, "getTtsModelCapabilities").mockResolvedValue({ supports_speed: true, voices: [] });
+    vi.spyOn(API, "acknowledgeRecommendation").mockResolvedValue();
+    const patch = vi.spyOn(API, "updateSystemConfig").mockResolvedValue(initial as never);
+    const refresh = createDeferred<Awaited<ReturnType<typeof API.getSystemConfig>>>();
+    vi.mocked(API.getSystemConfig).mockReturnValueOnce(refresh.promise);
+
+    render(<MediaModelSection />);
+    await user.click(await screen.findByRole("button", { name: "切换到 second" }));
+    await waitFor(() => expect(API.getSystemConfig).toHaveBeenCalledTimes(2));
+    const voice = screen.getByLabelText("旁白音色 ID");
+    await user.clear(voice);
+    await user.type(voice, "my-voice");
+    await act(async () => refresh.resolve({
+      ...initial, settings: { ...initial.settings, default_audio_backend: recommended, narration_voice: "first-voice" },
+    } as never));
+
+    expect(voice).toHaveValue("my-voice");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(patch).toHaveBeenCalledWith(expect.objectContaining({ default_audio_backend: current, narration_voice: "my-voice" }));
   });
 
   it("offers a new recommendation when the default model is empty", async () => {
@@ -169,7 +199,6 @@ describe("MediaModelSection", () => {
     const timeout = await screen.findByRole("textbox", { name: "视频轮询超时（秒）" });
     await user.clear(timeout);
     await user.type(timeout, "60.5");
-    // 编辑期间保留原始字符串，小数点等中间态不被吞掉
     expect(timeout).toHaveValue("60.5");
     await user.tab();
     expect(timeout).toHaveValue("61");
@@ -183,36 +212,31 @@ describe("MediaModelSection", () => {
     render(<MediaModelSection />);
 
     const timeout = await screen.findByRole("textbox", { name: "视频轮询超时（秒）" });
-    // 先键入有效值（键入过程会把中间值写进未保存修改），再清空离开
     await user.clear(timeout);
     await user.type(timeout, "7200");
     await user.clear(timeout);
     expect(timeout).toHaveValue("");
     await user.tab();
 
-    // 空输入撤销该字段的未保存编辑：回显已保存值，键入过的 7200 不残留在未保存修改里
     expect(timeout).toHaveValue("3600");
     expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   });
 
   it("keeps configured global sub-fields visible when the candidate fetch fails", async () => {
-    // 候选接口失败不应让已生效的全局覆盖从界面消失——它在后端仍参与解析，藏起来用户无从察觉
     mockConfig({ default_video_backend_i2v: "ark/seedance" });
     vi.spyOn(API, "getModelCandidates").mockRejectedValue(new Error("boom"));
     render(<MediaModelSection />);
     const i2v = await screen.findByRole("combobox", { name: "图生视频" });
     expect(i2v).toHaveTextContent("seedance");
-    // 未配置的细分项没有候选可选，仍不渲染
     expect(screen.queryByRole("combobox", { name: "参考生视频" })).not.toBeInTheDocument();
   });
 
   it("shows an explicit error notice with a retry entry when the candidate fetch fails, even with no saved overrides", async () => {
-    // 全局层未配置过任何细分项时折叠区本会整块消失，失败态须把它留下，用户才拿得到失败信号
     vi.spyOn(API, "getModelCandidates").mockRejectedValue(new Error("boom"));
     render(<MediaModelSection />);
     await screen.findByRole("combobox", { name: "默认视频模型" });
     const alerts = await screen.findAllByRole("alert");
-    expect(alerts.length).toBeGreaterThanOrEqual(2); // video + image 两处折叠区
+    expect(alerts.length).toBeGreaterThanOrEqual(2);
     for (const alert of alerts) {
       expect(alert).toHaveTextContent(/模型列表加载失败/);
     }
@@ -232,7 +256,6 @@ describe("MediaModelSection", () => {
 
     await waitFor(() => expect(getCandidates).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryAllByRole("alert")).toHaveLength(0));
-    // 失败态强制展开过折叠区，重试成功后仍展开，无需再次点开
     await user.click(screen.getByRole("combobox", { name: "参考生视频" }));
     expect(await screen.findByRole("option", { name: /seedance/ })).toBeInTheDocument();
   });
@@ -291,7 +314,6 @@ describe("MediaModelSection", () => {
     expect(screen.getByRole("combobox", { name: "默认图片模型" })).toHaveTextContent(
       "自动选择（当前：gemini · nano-banana）",
     );
-    // 自动推断按用途过滤：图生图选不出模型时如实说没有可用供应商
     await user.click(screen.getAllByText("按用途指定模型")[1]);
     expect(screen.getByRole("combobox", { name: "图生图" })).toHaveTextContent("自动选择（没有可用的供应商）");
   });
@@ -332,8 +354,6 @@ describe("MediaModelSection", () => {
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith({ default_video_backend: "ark/seedance" }),
     );
-    // 保存结束的可观测证据：保存栏显示「已保存」——PATCH 已返回但流程仍卡在候选请求上时，
-    // 保存栏会一直停在「正在保存」。
     expect(await screen.findByText("已保存")).toBeInTheDocument();
   });
 
@@ -419,8 +439,6 @@ describe("MediaModelSection", () => {
       await waitFor(() => expect(patch).toHaveBeenCalledWith({ video_generate_audio: true }));
     });
 
-    // 置灰要求两个生效桶同为不可控，提示只要一个桶恒有声就给：两桶判定不一致时置灰会连带
-    // 禁掉可控桶的合法关闭。判据漏掉细分桶则会让这份配置一路带到入队才被拒。
     it("warns about a stored off setting when only a capability-bucket override is always audible", async () => {
       const user = userEvent.setup();
       mockConfig({ default_video_backend_i2v: "dashscope/wan" });
@@ -460,8 +478,6 @@ describe("MediaModelSection", () => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 
-    // 各层全空时执行期用自动选中的模型，勾选框判据与规格条要按它取，否则恒有声的自动模型
-    // 配上「关闭」时一路到入队预检才被拒。
     it("judges the checkbox and shows the spec bar by the auto-selected model when every layer is unset", async () => {
       mockConfig({ default_video_backend: "" });
       vi.spyOn(API, "getAutoBackends").mockResolvedValue({ ...NO_AUTO, i2v: "dashscope/wan", r2v: "gemini/veo-3" });
@@ -485,8 +501,6 @@ describe("MediaModelSection", () => {
       expect(screen.getByText(/没有声音/)).toBeInTheDocument();
     });
 
-    // 全局页无项目上下文，默认模型两条路径都会用到，能力线只能给目录位；但两个细分项下拉
-    // 各自就是一条路径，与上方按桶取值的勾选框判据同源，不能共用默认层那一个答案。
     describe("候选下拉的音轨能力线", () => {
       function mockOmni() {
         vi.spyOn(API, "getSystemConfig").mockResolvedValue({
@@ -509,7 +523,6 @@ describe("MediaModelSection", () => {
         ]);
       }
 
-      /** 打开指定下拉，读出 v3-omni 那一行的能力线，再关掉——同时只开一个下拉。 */
       async function omniRowIn(user: ReturnType<typeof userEvent.setup>, comboboxName: string) {
         await user.click(screen.getByRole("combobox", { name: comboboxName }));
         const text = (await screen.findByRole("option", { name: /v3-omni/ })).textContent ?? "";
@@ -526,7 +539,6 @@ describe("MediaModelSection", () => {
 
         await user.click(screen.getAllByText("按用途指定模型")[0]);
         expect(await omniRowIn(user, "图生视频")).toContain("有声");
-        // 与同屏 r2vAudioControl（always_off）判定的勾选框一致：一屏之内两句话不能互相矛盾
         expect(await omniRowIn(user, "参考生视频")).toContain("无声");
       });
     });
@@ -552,7 +564,7 @@ describe("MediaModelSection", () => {
     render(<MediaModelSection />);
 
     const input = await screen.findByLabelText("旁白音色 ID");
-    await screen.findByText("从列表选择音色，或照所选供应商文档填写音色 id；留空使用默认音色");
+    await screen.findByText("从列表选择音色，或照所选供应商文档填写音色 id");
     expect(capabilities).toHaveBeenCalledWith("dashscope/qwen-audio-3.0-tts-plus", expect.anything());
     await user.clear(input);
     await user.click(input);
@@ -560,11 +572,60 @@ describe("MediaModelSection", () => {
     expect(input).toHaveValue("longanlufeng");
   });
 
-  it("does not ask for voices while the default audio model is auto-selected", async () => {
+  it("resets the voice and speed when switching audio models and restores saved state when switching back", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "getSystemConfig").mockResolvedValue({
+      options: { ...CONFIG.options, audio_backends: ["grok/grok-tts", "dashscope/qwen3-tts-flash"] },
+      settings: { ...CONFIG.settings, default_audio_backend: "grok/grok-tts", narration_voice: "eve", narration_speed: 1.4 },
+    } as never);
+    vi.spyOn(API, "getTtsModelCapabilities").mockImplementation(async (backend) => ({
+      supports_speed: backend.startsWith("grok/"),
+      voices: [{ id: backend.startsWith("grok/") ? "eve" : "Cherry", label: "Voice" }],
+    }));
+    render(<MediaModelSection />);
+    const audioSelect = await screen.findByRole("combobox", { name: "默认旁白配音模型" });
+    await user.click(audioSelect);
+    await user.click(await screen.findByRole("option", { name: /qwen3-tts-flash/ }));
+    await waitFor(() => expect(screen.getByLabelText("旁白音色 ID")).toHaveValue("Cherry"));
+    expect(screen.getByLabelText("配音语速（可选）")).toBeDisabled();
+    expect(screen.getByLabelText("配音语速（可选）")).toHaveValue(null);
+    expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+    await user.click(audioSelect);
+    await user.click(await screen.findByRole("option", { name: /grok-tts/ }));
+    await waitFor(() => expect(screen.getByLabelText("旁白音色 ID")).toHaveValue("eve"));
+    expect(screen.getByLabelText("配音语速（可选）")).toHaveValue(1.4);
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  });
+
+  it.each([null, 1.2])("pins the discovered custom audio model with the entered voice and speed %s", async (requestedSpeed) => {
+    const user = userEvent.setup();
+    const model = "custom-2/relay";
+    vi.spyOn(API, "getAutoBackends").mockResolvedValue({ ...NO_AUTO, audio: model });
+    vi.spyOn(API, "getSystemConfig").mockResolvedValue({
+      options: { ...CONFIG.options, audio_backends: [model] },
+      settings: { ...CONFIG.settings, default_audio_backend: "", narration_voice: "", narration_speed: null },
+    } as never);
+    vi.spyOn(API, "getTtsModelCapabilities").mockResolvedValue({ supports_speed: true, voices: [] });
+    const patch = vi.spyOn(API, "updateSystemConfig").mockResolvedValue(CONFIG as never);
+    render(<MediaModelSection />);
+    expect(await screen.findByRole("combobox", { name: "默认旁白配音模型" })).toHaveTextContent("relay");
+    expect(screen.getByText(/已发现自定义供应商的默认音频模型/)).toBeInTheDocument();
+    const speed = screen.getByLabelText("配音语速（可选）");
+    expect(speed).toBeDisabled();
+    await user.type(screen.getByLabelText("旁白音色 ID"), "speaker");
+    await user.keyboard("{Escape}");
+    expect(speed).toBeEnabled();
+    if (requestedSpeed !== null) await user.type(speed, String(requestedSpeed));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(patch).toHaveBeenCalledWith({ default_audio_backend: model, narration_voice: "speaker", narration_speed: requestedSpeed });
+  });
+
+  it("does not ask for voices and disables voice input while the default audio model is auto-selected", async () => {
     const capabilities = vi.spyOn(API, "getTtsModelCapabilities");
     render(<MediaModelSection />);
 
-    await userEvent.click(await screen.findByLabelText("旁白音色 ID"));
+    const voiceInput = await screen.findByLabelText("旁白音色 ID");
+    expect(voiceInput).toBeDisabled();
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
     expect(capabilities).not.toHaveBeenCalled();
   });
@@ -580,7 +641,6 @@ describe("MediaModelSection", () => {
 });
 
 describe("MediaModelSection – 语言切换", () => {
-  // 译名由后端按 Accept-Language 成文，替身按当前语言返回对应译名。
   function candidatesFor(language: string) {
     const en = language.startsWith("en");
     return {
@@ -621,11 +681,9 @@ describe("MediaModelSection – 语言切换", () => {
     });
 
     await waitFor(() => expect(trigger).toHaveTextContent("Gemini · Veo 3"));
-    // 语言切换只重取候选，不重取整页配置——后者会 setDraft({}) 丢掉这里未保存的输入
     expect(timeout).toHaveValue("7200");
 
     await user.click(trigger);
-    // 选项行主行为译名，model id 仍在行内可辨识
     expect(await screen.findByRole("option", { name: /Veo 3/ })).toHaveTextContent("veo-3");
   });
 });
@@ -658,7 +716,6 @@ describe("MediaModelSection – 引用处的下线提示", () => {
         shutdown_date: "2026-11-24",
         successor: "google/veo-4",
         successor_name: "Veo 4",
-        // 后继不支持图生视频：这一处没有切换目标，只写后继名称
         switch_targets: { default: "gemini/veo-4", i2v: null, r2v: null },
       },
     });
@@ -667,15 +724,13 @@ describe("MediaModelSection – 引用处的下线提示", () => {
       .mockResolvedValue(CONFIG as unknown as Awaited<ReturnType<typeof API.updateSystemConfig>>);
     render(<MediaModelSection />);
 
-    const notices = await screen.findAllByText("即将下线（2026-11-24），官方建议改用 Veo 4");
+    const notices = await screen.findAllByText("即将下线（2026-11-24），推荐替代模型为 Veo 4");
     expect(notices).toHaveLength(2);
-    // 只有默认层有切换入口
     expect(screen.getAllByRole("button", { name: "切换到 Veo 4" })).toHaveLength(1);
 
     await user.click(screen.getByRole("button", { name: "切换到 Veo 4" }));
     await user.click(screen.getByRole("button", { name: "保存" }));
 
-    // 一键切换只改这一处：图生视频的引用原样保留
     await waitFor(() => expect(patch).toHaveBeenCalledWith({ default_video_backend: "gemini/veo-4" }));
   });
 
@@ -698,7 +753,6 @@ describe("MediaModelSection – 引用处的下线提示", () => {
 
   it("offers the successor switch for a discontinued reference that has left the provider list", async () => {
     const user = userEvent.setup();
-    // 官方数据删除了清单项、只剩本地保留条目的旧型号：值不在任何候选里，提示照样给出
     mockConfig({ default_video_backend: "gemini/veo-3-preview" });
     mockLifecycle({
       "gemini/veo-3-preview": {
@@ -715,7 +769,7 @@ describe("MediaModelSection – 引用处的下线提示", () => {
     render(<MediaModelSection />);
 
     expect(
-      await screen.findByText("已下线（2026-10-22），无法继续生成，官方建议改用 Veo 4"),
+      await screen.findByText("已下线（2026-10-22），无法继续生成，推荐替代模型为 Veo 4"),
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "切换到 Veo 4" }));
     await user.click(screen.getByRole("button", { name: "保存" }));
@@ -754,7 +808,7 @@ describe("MediaModelSection – 引用处的下线提示", () => {
     render(<MediaModelSection />);
 
     expect(
-      await screen.findByText("已下线（2026-10-22），无法继续生成，官方建议改用 Nano Banana 2"),
+      await screen.findByText("已下线（2026-10-22），无法继续生成，推荐替代模型为 Nano Banana 2"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /切换到/ })).not.toBeInTheDocument();
   });

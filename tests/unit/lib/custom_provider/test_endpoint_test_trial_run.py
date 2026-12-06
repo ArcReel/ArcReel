@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoGenerationRequest
 from lib.billing.ledger import Ledger
+from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
 from lib.custom_provider.declarative_backend import DeclarativeVideoBackend
 from lib.custom_provider.endpoint_test import (
     TRIAL_RUN_TTL_SECONDS,
@@ -33,11 +34,11 @@ from lib.custom_provider.endpoint_test import (
     TrialRunStatus,
     TrialRunTarget,
     declarative_target,
-    model_ref_target,
     provider_from_base_url,
 )
 from lib.db.models.api_call import ApiCall
-from tests.factories import custom_endpoint_definition, image_endpoint_definition
+from lib.generation.task_failure import parse_failure
+from tests.factories import custom_endpoint_definition, image_bytes, image_endpoint_definition
 from tests.fakes import PNG_BYTES, bounded_poll_clock
 from tests.http_capture import capture_http
 
@@ -58,8 +59,12 @@ async def _fixed_timeout() -> int:
     return 600
 
 
-def _target():
-    return declarative_target(custom_endpoint_definition(), CREDENTIALS, PARAMETERS)
+def _target(model: str = PARAMETERS.model, *, name: str | None = None):
+    params = replace(PARAMETERS, model=model)
+    definition = custom_endpoint_definition()
+    if name is not None:
+        definition = {**definition, "meta": {**definition["meta"], "name": name}}
+    return declarative_target(definition, CREDENTIALS, params)
 
 
 def _mock_successful_run(router) -> None:
@@ -266,7 +271,7 @@ class TestImageDefinitionTrialRun:
         refs = []
         for index in range(4):
             ref = tmp_path / f"ref{index}.png"
-            ref.write_bytes(PNG_BYTES)
+            ref.write_bytes(image_bytes())
             refs.append(ref)
         target = TrialRunTarget(provider="dashscope", model=parameters.model, build_backend=build, media_type="image")
         with capture_http() as router, bounded_poll_clock():
@@ -305,10 +310,8 @@ class TestTrialRun:
         assert rows[0].id == run.api_call_id
         assert rows[0].status == "success"
         assert rows[0].call_type == "video"
-        # 端点试跑没有任务可回指，来源由 purpose 说明。
         assert rows[0].task_id is None
         assert rows[0].purpose == "endpoint_trial"
-        # 内联凭证没有供应商身份，落账用 base_url 的 host，账单上才认得出这笔钱花在哪。
         assert rows[0].provider == "relay.test"
 
     async def test_result_carries_the_rendered_request_responses_and_extractions(self, trial_runs: TrialRunManager):
@@ -402,9 +405,8 @@ class TestTrialRun:
     ):
         """生产路径在记账前跑能力闸；测试连接同一道闸——违约请求一个字节不外发、一分钱不记账。"""
         face = tmp_path / "face.png"
-        face.write_bytes(b"png")
+        face.write_bytes(image_bytes())
         with capture_http() as router, bounded_poll_clock():
-            # 夹具定义只声明 first_frame，参考图路径不可用（max_reference_images=0）。
             started = await trial_runs.start(_target(), PARAMETERS, assets={"reference_images": [face]})
             run = await _await_terminal(trial_runs, started.id)
 
@@ -428,7 +430,7 @@ class TestTrialRun:
             "subject_reference": "{{ inputs.refs }}",
         }
         face = tmp_path / "face.png"
-        face.write_bytes(b"png")
+        face.write_bytes(image_bytes())
 
         with capture_http() as router, bounded_poll_clock():
             _mock_successful_run(router)
@@ -450,7 +452,7 @@ class TestTrialRun:
         )
         definition["submit"]["body"]["ratio"] = "{{ aspect_ratio }}"
         frame = tmp_path / "frame.png"
-        frame.write_bytes(b"png")
+        frame.write_bytes(image_bytes())
 
         with capture_http() as router, bounded_poll_clock():
             _mock_successful_run(router)
@@ -486,9 +488,9 @@ class TestTrialRun:
         """档位感知的端点按请求分辨率收窄能力：生产在收窄后的能力上拒绝的请求，测试连接同样拒绝。"""
         parameters = replace(PARAMETERS, resolution=resolution)
         frame = tmp_path / "frame.png"
-        frame.write_bytes(b"png")
+        frame.write_bytes(image_bytes())
         last = tmp_path / "last.png"
-        last.write_bytes(b"png")
+        last.write_bytes(image_bytes())
 
         with capture_http() as router, bounded_poll_clock():
             _mock_successful_run(router)
@@ -510,7 +512,7 @@ class TestTrialRun:
         """比例覆盖与能力闸读同一份收窄结果：只在该分辨率声明 adaptive 的端点也要下发 adaptive。"""
         parameters = replace(PARAMETERS, resolution="1080p")
         frame = tmp_path / "frame.png"
-        frame.write_bytes(b"png")
+        frame.write_bytes(image_bytes())
 
         with capture_http() as router, bounded_poll_clock():
             _mock_successful_run(router)
@@ -534,6 +536,20 @@ class TestTrialRun:
         assert run.status is TrialRunStatus.FAILED
         assert "quota exceeded" in (run.error or "")
 
+    @pytest.mark.parametrize("failure", [ModelDiscontinuedError, ModelNotInCatalogError])
+    async def test_unavailable_catalog_model_has_structured_failure(self, trial_runs: TrialRunManager, failure):
+        error = failure(provider_id="custom-9", model_id="video-x", media_type="video")
+
+        async def build():
+            raise error
+
+        target = TrialRunTarget(provider="custom-9", model="video-x", build_backend=build)
+        started = await trial_runs.start(target, PARAMETERS)
+        run = await _await_terminal(trial_runs, started.id)
+        assert run.status is TrialRunStatus.FAILED
+        assert run.diagnostic_error_code == "unsupported"
+        assert parse_failure(run.error) == (error.code, error.params)
+
     async def test_a_backend_that_cannot_be_built_is_not_billed(
         self, trial_runs: TrialRunManager, db_factory: async_sessionmaker
     ):
@@ -550,6 +566,29 @@ class TestTrialRun:
         assert run.api_call_id is None
         async with db_factory() as session:
             assert (await session.execute(select(ApiCall))).scalars().all() == []
+
+    async def test_terminal_status_is_not_exposed_until_slot_is_released(
+        self, trial_runs: TrialRunManager, monkeypatch: pytest.MonkeyPatch
+    ):
+        """写盘期间 GET 仍应看到 RUNNING；一旦读到终态，并发名额已释放，立即提交下一笔不会 409。"""
+        writing, release = _hold_result_write(monkeypatch)
+
+        with capture_http() as router, bounded_poll_clock():
+            _mock_successful_run(router)
+            first = await trial_runs.start(_target(), PARAMETERS)
+            try:
+                await asyncio.wait_for(writing.wait(), timeout=10)
+                mid = trial_runs.get(first.id)
+                assert mid is not None
+                assert mid.status is TrialRunStatus.RUNNING
+            finally:
+                release.set()
+            settled = await _await_terminal(trial_runs, first.id)
+            assert settled.status is TrialRunStatus.SUCCEEDED
+            _mock_successful_run(router)
+            second = await trial_runs.start(_target(), PARAMETERS)
+            second_settled = await _await_terminal(trial_runs, second.id)
+            assert second_settled.status is TrialRunStatus.SUCCEEDED
 
 
 class _RecordingBackend(DeclarativeVideoBackend):
@@ -578,7 +617,7 @@ class TestBuiltinUserAddedOverrides:
                     "first_frame": {"source": "start_image", "encoding": "data_uri"},
                     "last_frame": {"source": "end_image", "encoding": "data_uri"},
                 },
-                capabilities={"first_frame": True, "last_frame": declared_last_frame},
+                capabilities={"first_frame": True, "last_frame": declared_last_frame, "max_prompt_chars": 100},
             )
             definition["submit"]["body"]["last_image"] = "{{ inputs.last_frame }}"
             _RecordingBackend.requests = []
@@ -592,22 +631,29 @@ class TestBuiltinUserAddedOverrides:
                     provider="ark",
                 )
 
-            return replace(model_ref_target("ark", PARAMETERS.model, resolver=None), build_backend=build)
+            from lib.backends.backend_assembly.specs import builtin_video_snapshot
+
+            return TrialRunTarget(
+                "ark",
+                PARAMETERS.model,
+                build_backend=build,
+                snapshot=builtin_video_snapshot("ark", PARAMETERS.model, endpoint="ark-seedance-2"),
+            )
 
         yield install
         catalog.install_user_added_models(())
 
     def _frames(self, tmp_path: Path) -> dict[str, Path]:
         frame = tmp_path / "frame.png"
-        frame.write_bytes(b"png")
+        frame.write_bytes(image_bytes())
         last = tmp_path / "last.png"
-        last.write_bytes(b"png")
+        last.write_bytes(image_bytes())
         return {"start_image": frame, "end_image": last}
 
     async def test_relaxed_override_passes_and_rides_the_request(
         self, tmp_path: Path, trial_runs: TrialRunManager, builtin_target
     ):
-        target = builtin_target({"last_frame": True, "max_reference_images": 4}, declared_last_frame=False)
+        target = builtin_target({"last_frame": True, "max_prompt_chars": 200}, declared_last_frame=True)
 
         with capture_http() as router, bounded_poll_clock():
             _mock_successful_run(router)
@@ -617,7 +663,7 @@ class TestBuiltinUserAddedOverrides:
         assert run.status is TrialRunStatus.SUCCEEDED, run.error
         caps = _RecordingBackend.requests[0].video_capabilities
         assert caps.last_frame is True
-        assert caps.max_reference_images == 4
+        assert caps.max_prompt_chars == 200
 
     async def test_narrowed_override_is_rejected_before_billing(
         self, tmp_path: Path, trial_runs: TrialRunManager, db_factory: async_sessionmaker, builtin_target
@@ -636,13 +682,59 @@ class TestBuiltinUserAddedOverrides:
 
 
 class TestConcurrencyAndCancel:
-    async def test_a_second_run_for_the_same_user_is_refused(self, trial_runs: TrialRunManager):
+    async def test_a_second_run_for_the_same_inline_endpoint_is_refused_even_with_another_model(
+        self, trial_runs: TrialRunManager
+    ):
         with capture_http() as router, bounded_poll_clock():
             _mock_successful_run(router)
-            first = await trial_runs.start(_target(), PARAMETERS)
-            with pytest.raises(TrialRunBusyError):
-                await trial_runs.start(_target(), PARAMETERS)
+            first = await trial_runs.start(_target("video-a"), replace(PARAMETERS, model="video-a"))
+            with pytest.raises(TrialRunBusyError) as exc_info:
+                await trial_runs.start(_target("video-b"), replace(PARAMETERS, model="video-b"))
+            assert exc_info.value.reason == "target_busy"
             await _await_terminal(trial_runs, first.id)
+
+    async def test_up_to_three_different_targets_run_concurrently_and_fourth_is_refused_until_cancel(
+        self, tmp_path: Path, file_db_factory: async_sessionmaker
+    ):
+        manager = TrialRunManager(
+            root=tmp_path / "trial_runs",
+            ledger=Ledger(session_factory=file_db_factory),
+            read_poll_timeout=_fixed_timeout,
+        )
+        with capture_http() as router, bounded_poll_clock():
+            _mock_pending_run(router)
+            runs = [await manager.start(_target(name=f"endpoint-{i}"), PARAMETERS) for i in range(3)]
+            with pytest.raises(TrialRunBusyError) as exc_info:
+                await manager.start(_target(name="endpoint-3"), PARAMETERS)
+            assert exc_info.value.reason == "limit_reached"
+
+            assert await manager.cancel(runs[0].id) is True
+            fourth = await manager.start(_target(name="endpoint-3"), PARAMETERS)
+            for run in [*runs[1:], fourth]:
+                assert await manager.cancel(run.id) is True
+
+    async def test_vertex_credentials_failure_settles_with_code_and_releases_slot(self, trial_runs: TrialRunManager):
+        from lib.backends.gemini_shared import VertexCredentialsError
+
+        async def _broken_backend():
+            raise VertexCredentialsError("vertex_json_missing_project_id", "missing project_id")
+
+        target = TrialRunTarget(
+            provider="gemini-vertex",
+            model="veo-3.1-lite-generate-001",
+            build_backend=_broken_backend,
+            media_type="video",
+            dedup_key=("model_ref", "gemini-vertex", "veo-3.1-lite-generate-001"),
+        )
+        first = await trial_runs.start(target, PARAMETERS)
+        settled = await _await_terminal(trial_runs, first.id)
+        assert settled.status is TrialRunStatus.FAILED
+        assert settled.diagnostic_error_code == "invalid_config"
+        assert settled.error == "[vertex_json_missing_project_id]"
+
+        retried = await trial_runs.start(target, PARAMETERS)
+        settled_retry = await _await_terminal(trial_runs, retried.id)
+        assert settled_retry.status is TrialRunStatus.FAILED
 
     async def test_a_new_run_is_allowed_after_the_previous_one_finishes(self, trial_runs: TrialRunManager):
         with capture_http() as router, bounded_poll_clock():
@@ -664,7 +756,6 @@ class TestConcurrencyAndCancel:
             await submitted.wait()
 
             assert await trial_runs.cancel(started.id) is True
-            # 取消后名额立刻让出：用户改完参数就能再发一次。
             _mock_successful_run(router)
             retried = await trial_runs.start(_target(), PARAMETERS)
             await _await_terminal(trial_runs, retried.id)
@@ -672,7 +763,6 @@ class TestConcurrencyAndCancel:
         async with db_factory() as session:
             rows = (await session.execute(select(ApiCall).order_by(ApiCall.id))).scalars().all()
         assert [row.status for row in rows] == ["cancelled", "success"]
-        # 取消的 run 不留结果文件，读接口据此 404。
         assert trial_runs.get(started.id) is None
 
     async def test_cancelling_an_unknown_run_reports_nothing_to_cancel(self, trial_runs: TrialRunManager):
@@ -861,7 +951,6 @@ class TestRunIdShape:
     """run_id 是调用方传入的路径段：非生成格式的值不许触达盘上路径。"""
 
     def test_a_traversal_shaped_run_id_reads_nothing(self, trial_runs: TrialRunManager):
-        # root 上一级放一份 result.json：``root/../result.json`` 恰好指到它，越界读会命中。
         (trial_runs.root.parent / "result.json").write_text("{}", encoding="utf-8")
 
         assert trial_runs.get("..") is None

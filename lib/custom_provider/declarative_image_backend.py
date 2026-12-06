@@ -24,6 +24,7 @@ from arcreel_market_core.video_backend_contract import ProviderJobStatus
 from lib.backends.artifact_download_guard import IMAGE_ARTIFACT_MAX_BYTES, artifact_http_client
 from lib.backends.backend_runtime import ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
+from lib.backends.external_image_inputs import is_definite_external_submit_rejection, on_submit_attempt_ambiguous
 from lib.backends.image_backends.base import ImageCapability, ImageGenerationRequest, ImageGenerationResult
 from lib.custom_provider.declarative_backend import (
     DeclarativeJobEngine,
@@ -34,21 +35,17 @@ from lib.custom_provider.declarative_backend import (
     extract_text,
     response_extract_guard,
 )
+from lib.custom_provider.declarative_image_inputs import finalize_declarative_leases
 from lib.custom_provider.path_overrides import NO_PATH_OVERRIDES, PathOverrides
+from lib.db.engine import AsyncSessionFactory
 from lib.infra.async_thread import run_noninterruptible_sync
 
 _HTTP_TIMEOUT_SECONDS = 60
 
-#: 一次图片任务等到终态的墙钟上限。
-#:
-#: 不读全局的 ``video_poll_timeout_seconds``：那个设置项说的是视频，把它的含义扩到图片上，用户调它
-#: 的时候就不知道自己在调几件事。图片这一维没有可配项，取与 ComfyUI 图片端点相同的定值。
 IMAGE_POLL_TIMEOUT_SECONDS = 1800
 
-#: 供应商已出图、产物却没能取回或落盘时的失败码，恢复方式是重新生成。
 IMAGE_SAVE_FAILED_CODE = "declarative_image_save_failed"
 
-#: 图片定义 ``capabilities`` 节的字段 → 端点的图片能力。
 _IMAGE_CAPABILITY_BY_FIELD: Mapping[str, ImageCapability] = {
     "text_to_image": ImageCapability.TEXT_TO_IMAGE,
     "image_to_image": ImageCapability.IMAGE_TO_IMAGE,
@@ -79,13 +76,11 @@ class ImageJobState(JobState):
     """图片定义的判读结果：在 :class:`JobState` 之上加产物地址与内联的 base64 产物。"""
 
     image_url: str | None
-    #: 按 ``image_b64`` 取到的原文，未解码。两者都取到时以 ``image_url`` 为准。
     image_b64: str | None
 
 
 _DATA_URI_PREFIX = re.compile(r"^data:image/[\w.+-]+;base64,", re.IGNORECASE)
 
-#: 内联图片落盘前认的容器：认不出的字节不当图片写盘。
 _INLINE_IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/webp"})
 
 
@@ -96,7 +91,6 @@ def decode_image_b64(text: str) -> bytes:
         ValueError: 不是合法的 base64，解出来为空，超出图片产物的体积上限，或文件头不是 PNG / JPEG / WebP。
     """
     payload = "".join(_DATA_URI_PREFIX.sub("", text.strip(), count=1).split())
-    # 先按编码长度估算体积再解码：超限的串不值得花内存解出来。
     if len(payload) // 4 * 3 > IMAGE_ARTIFACT_MAX_BYTES:
         raise ValueError(f"inline image exceeds {IMAGE_ARTIFACT_MAX_BYTES} bytes")
     try:
@@ -105,7 +99,6 @@ def decode_image_b64(text: str) -> bytes:
         raise ValueError("image_b64 is not valid base64") from exc
     if not image:
         raise ValueError("image_b64 decoded to an empty image")
-    # 纯字母数字的串（如 ``SUCCESS``）恰好是合法 base64：解得出来不等于是图片。
     if sniff_container(image[:CONTAINER_HEAD_BYTES]) not in _INLINE_IMAGE_MIMES:
         raise ValueError("image_b64 decoded to bytes that are not a PNG, JPEG or WebP image")
     return image
@@ -144,7 +137,16 @@ class DeclarativeImageBackend:
         definition: Mapping[str, Any],
         provider: str,
         path_overrides: PathOverrides = NO_PATH_OVERRIDES,
+        prefer_image_url: bool = False,
+        external_image_session_factory: AsyncSessionFactory | None = None,
+        external_image_data_root: Path | None = None,
     ) -> None:
+        self._api_key = api_key
+        self._base_url = base_url
+        self._path_overrides = path_overrides
+        self._prefer_image_url = prefer_image_url
+        self._external_image_session_factory = external_image_session_factory
+        self._external_image_data_root = external_image_data_root
         self._engine = DeclarativeJobEngine(
             api_key=api_key,
             base_url=base_url,
@@ -154,10 +156,37 @@ class DeclarativeImageBackend:
             read_state=extract_image_state,
             log_label="声明式图片请求",
             path_overrides=path_overrides,
+            prefer_image_url=prefer_image_url,
+            external_image_session_factory=external_image_session_factory,
+            external_image_data_root=external_image_data_root,
         )
         self._model = model
         self._definition = definition
         self._provider = provider
+
+    @property
+    def external_image_session_factory(self) -> AsyncSessionFactory | None:
+        return self._external_image_session_factory
+
+    def with_prefer_image_url(self, prefer_image_url: bool) -> DeclarativeImageBackend:
+        """返回应用了模型级图片 URL 偏好的新实例（供 ``#4215`` 注入供应商模型偏好）。"""
+        return DeclarativeImageBackend(
+            api_key=self._api_key,
+            base_url=self._base_url,
+            model=self._model,
+            definition=self._definition,
+            provider=self._provider,
+            path_overrides=self._path_overrides,
+            prefer_image_url=prefer_image_url,
+            external_image_session_factory=self._external_image_session_factory,
+            external_image_data_root=self._external_image_data_root,
+        )
+
+    def image_input_uses_url(self, slot: str) -> bool:
+        return self._engine.image_input_uses_url(slot)
+
+    def image_input_skips_inline_compression(self, slot: str) -> bool:
+        return self._engine.image_input_skips_inline_compression(slot)
 
     @property
     def name(self) -> str:
@@ -180,8 +209,7 @@ class DeclarativeImageBackend:
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         references = request.reference_images
-        context = await asyncio.to_thread(
-            self._engine.request_context,
+        context, prepared_inputs = await self._engine.prepare_request_context(
             {
                 "prompt": request.prompt,
                 "aspect_ratio": request.aspect_ratio,
@@ -190,22 +218,56 @@ class DeclarativeImageBackend:
             },
             {"reference_images": [Path(ref.path) for ref in references]},
             require_declared_inputs=True,
+            task_id=request.task_id,
         )
         call = JobCall(
             poll_timeout_seconds=IMAGE_POLL_TIMEOUT_SECONDS,
             on_provider_response=request.on_provider_response,
             label=None,
         )
-        async with artifact_http_client(timeout=_HTTP_TIMEOUT_SECONDS, follow_redirects=True) as client:
-            job_id = await self._engine.submit(client, context, call)
-            try:
-                return await self._collect(client, job_id, call, context, request)
-            except DeclarativeRuntimeError as exc:
-                # 引擎把二次取件与下载耗尽记为可「重试下载」的码，那条恢复路径要靠续跑接回原任务；
-                # 图片不落任务 id、没有续跑，只能重新生成。
-                if exc.code != "artifact_download_failed":
-                    raise
-                raise DeclarativeRuntimeError(IMAGE_SAVE_FAILED_CODE, detail=str(exc)) from exc
+        submit_ambiguous = False
+
+        def mark_ambiguous() -> None:
+            nonlocal submit_ambiguous
+            submit_ambiguous = True
+
+        submitted = False
+        outcome_recorded = False
+        try:
+            async with artifact_http_client(timeout=_HTTP_TIMEOUT_SECONDS, follow_redirects=True) as client:
+                with on_submit_attempt_ambiguous(mark_ambiguous):
+                    job_id = await self._engine.submit(client, context, call)
+                submitted = True
+                try:
+                    result = await self._collect(client, job_id, call, context, request)
+                except DeclarativeRuntimeError as exc:
+                    if exc.code != "artifact_download_failed":
+                        raise
+                    raise DeclarativeRuntimeError(IMAGE_SAVE_FAILED_CODE, detail=str(exc)) from exc
+                await finalize_declarative_leases(
+                    prepared_inputs, outcome="ambiguous" if submit_ambiguous else "settled"
+                )
+                outcome_recorded = True
+                return result
+        except asyncio.CancelledError:
+            await finalize_declarative_leases(prepared_inputs, outcome="ambiguous")
+            outcome_recorded = True
+            raise
+        except Exception as exc:
+            if not outcome_recorded:
+                if submit_ambiguous:
+                    outcome = "ambiguous"
+                elif submitted:
+                    is_terminal = isinstance(exc, DeclarativeRuntimeError) and exc.code in {
+                        "declarative_job_failed",
+                        "artifact_download_failed",
+                        IMAGE_SAVE_FAILED_CODE,
+                    }
+                    outcome = "settled" if is_terminal else "ambiguous"
+                else:
+                    outcome = "rejected" if is_definite_external_submit_rejection(exc) else "ambiguous"
+                await finalize_declarative_leases(prepared_inputs, outcome=outcome)
+            raise
 
     async def _collect(
         self,
@@ -256,7 +318,6 @@ async def _write_inline_image(state: ImageJobState, output_path: Path) -> None:
         output_path.write_bytes(image)
 
     try:
-        # 解码大图是 CPU 密集操作，放到线程里免得卡住事件循环。
         await run_noninterruptible_sync(decode_and_save)
     except ValueError as exc:
         raise DeclarativeRuntimeError("declarative_response_extract_failed", detail=str(exc)) from exc

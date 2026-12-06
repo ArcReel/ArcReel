@@ -2,13 +2,6 @@
 
 # shellcheck disable=SC2034 # REPO_CONTEXT_SHIFT is returned to the sourcing script.
 
-# Source this file, call enter_repo_root <error-prefix> "$@", then shift by
-# REPO_CONTEXT_SHIFT before parsing the script's own arguments.
-#
-# enter_snapshot_dir <error-prefix> sets SNAP_DIR to the user-private (0700) snapshot dir
-# shared by poll.sh, query.sh and round.sh, creating it when absent. snapshot_file_for
-# <owner/repo> <pr> prints the per-PR snapshot path inside it; sibling files (index, seen,
-# rounds) derive from that path by replacing its .json suffix.
 enter_repo_root() {
   local error_prefix="$1"
   shift
@@ -35,6 +28,35 @@ enter_repo_root() {
   }
 }
 
+# Read enabled bots from <repo-root>/docs/agents/review-bots.json (already cd'd into repo root).
+# Missing file defaults to all three enabled so uninitialized repos and standalone tests work.
+# Malformed JSON or an invalid `bots` field fails loudly rather than silently misrouting.
+load_enabled_bots() {
+  local error_prefix="$1"
+  local cfg="docs/agents/review-bots.json"
+  BOT_CODERABBIT=true
+  BOT_CODEX=true
+  BOT_CODEQL=true
+  [[ -f "$cfg" ]] || return 0
+
+  local flags
+  flags=$(jq -er '
+    if (type == "object") and (.bots | type == "object") then
+      [ ((.bots.coderabbit // false) != false),
+        ((.bots.codex      // false) != false),
+        ((.bots.codeql     // false) != false) ]
+      | map(tostring) | join(" ")
+    else
+      error("expected JSON object with .bots object")
+    end
+  ' "$cfg" 2>&1) || {
+    echo "${error_prefix}: invalid $cfg: $flags" >&2
+    return 2
+  }
+  # shellcheck disable=SC2034 # Exported to the sourcing script.
+  read -r BOT_CODERABBIT BOT_CODEX BOT_CODEQL <<<"$flags"
+}
+
 # A pre-planted symlink (mkdir -p would follow it) or a foreign-owned dir at the path
 # aborts loudly before anything is written. Plain mkdir (no -p) never follows a symlink to
 # create elsewhere; on EEXIST re-validate, including -L for a symlink raced in after the check.
@@ -57,7 +79,6 @@ enter_snapshot_dir() {
   chmod 700 "$SNAP_DIR"
 }
 
-# The repo slug keeps same-numbered PRs from different repos apart.
 snapshot_file_for() {
   local owner_repo="$1" pr="$2"
   printf '%s\n' "$SNAP_DIR/poll-${owner_repo//\//-}-${pr}.json"
@@ -74,4 +95,19 @@ rest_pages() {
     (( count == 100 )) || break
     page=$((page + 1))
   done
+}
+
+remove_paths() {
+  python3 -c '
+import os, shutil, sys
+
+for path in sys.argv[1:]:
+    try:
+        if os.path.islink(path) or not os.path.isdir(path):
+            os.unlink(path)
+        else:
+            shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
+' "$@"
 }

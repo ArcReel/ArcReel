@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
 import { AlertTriangle, Bot, ChevronDown, Loader2 } from "lucide-react";
@@ -16,18 +16,23 @@ import type { StepAct } from "@/components/workflow/step-list";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useDemoWorkbench } from "@/onboarding/use-demo-workbench";
 import { useAppStore } from "@/stores/app-store";
-import { useProjectsStore } from "@/stores/projects-store";
+import { episodeScriptRevisionKey, useProjectsStore } from "@/stores/projects-store";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
-import { isResourceBusy, useActiveResourceIds, useTasksStore } from "@/stores/tasks-store";
+import {
+  isResourceBusy,
+  selectStatusBarTaskSignal,
+  useActiveResourceIds,
+  useTasksStore,
+} from "@/stores/tasks-store";
 import type { EpisodeMeta } from "@/types";
-import type { EpisodeNextStep, WorkflowStatus } from "@/types/workflow";
+import type { EpisodeNextStep, WorkflowNextAction, WorkflowStatus } from "@/types/workflow";
 import { errMsg } from "@/utils/async";
 import { cn } from "cn";
 import { episodeDisplayName } from "@/utils/episode-display";
 import { lastInstruction, rememberInstruction } from "@/utils/last-instruction";
 import {
   actionPhrase,
-  episodeNeedsUpdate,
+  episodeNeedsReplan,
   projectNextGuide,
   withInstruction,
   type GuideButton,
@@ -35,49 +40,144 @@ import {
 } from "./project-guide";
 import { MigrationReportNotice } from "./MigrationReportNotice";
 
-/** 任务状态连续跳变时合并成一次重新求解的窗口（毫秒），与集页面板同一取值。 */
 const STATUS_REFRESH_DEBOUNCE_MS = 250;
+const EPISODE_LIST_WINDOW_SIZE = 32;
+const EPISODE_LIST_ESTIMATED_ROW_HEIGHT = 28;
+const EPISODE_LIST_OVERSCAN = 8;
 
-/** 平的状态面：不内凹、不含凸起亮片，避免读成分段开关。 */
 const SHELL = "inline-flex h-7 items-center overflow-hidden rounded-full border";
 const SHELL_FLAT = cn(SHELL, "border-border bg-card");
 const SHELL_WARM = cn(SHELL, "border-warn/30 bg-warn/10");
-/** 状态条上的一段：原生按钮，交给 PopoverTrigger 的 render 渲染。 */
 const SEGMENT =
   "focus-ring inline-flex h-full items-center gap-1.5 whitespace-nowrap px-3 text-xs transition-colors duration-fast enabled:hover:bg-foreground/5 disabled:cursor-default";
 
 type Open = "episodes" | "next" | null;
 
-/** 当前所在集页的集 ID；不在集页时为 null。 */
+function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
 function useCurrentEpisodeId(): number | null {
   const [location] = useLocation();
   const match = /^\/episodes\/(\d+)/.exec(location);
   return match ? Number(match[1]) : null;
 }
 
-/** 项目层的制作状态：随项目快照与本项目任务的变化重新求解。 */
-function useProjectWorkflowStatus(projectName: string, enabled: boolean): WorkflowStatus | null {
-  const [status, setStatus] = useState<WorkflowStatus | null>(null);
-  const snapshotRevision = useProjectsStore((s) => s.projectSnapshotRevisions[projectName] ?? 0);
-  const taskFingerprint = useTasksStore((s) =>
-    s.tasks
-      .filter((task) => task.project_name === projectName)
-      .map((task) => `${task.task_id}:${task.status}`)
-      .join("|"),
+function episodeIdFromAction(action: WorkflowNextAction | undefined): number | null {
+  const value = action?.args?.episode_id;
+  return typeof value === "number" ? value : null;
+}
+
+function useProjectWorkflowStatus(
+  projectName: string,
+  enabled: boolean,
+  currentEpisode: number | null,
+  episodes: readonly EpisodeMeta[],
+): WorkflowStatus | null {
+  const [loaded, setLoaded] = useState<{ projectName: string; status: WorkflowStatus | null }>({
+    projectName,
+    status: null,
+  });
+  const status = loaded.projectName === projectName ? loaded.status : null;
+  const targetEpisode = status?.target?.episode ?? episodeIdFromAction(status?.next_action);
+  const yieldToPanel =
+    targetEpisode !== null && currentEpisode !== null && targetEpisode === currentEpisode;
+  const currentEpisodeCompleted =
+    currentEpisode !== null &&
+    episodes.some((ep) => ep.episode === currentEpisode && ep.status === "completed");
+
+  const projectWideRevision = useProjectsStore((s) => s.projectWideRevisions[projectName] ?? 0);
+  const targetEpisodeRevision = useProjectsStore((s) =>
+    targetEpisode !== null
+      ? (s.episodeRevisions[episodeScriptRevisionKey(projectName, targetEpisode)] ?? 0)
+      : (s.projectSnapshotRevisions[projectName] ?? 0),
   );
-  const settledTaskFingerprint = useDebouncedValue(taskFingerprint, STATUS_REFRESH_DEBOUNCE_MS);
+  const taskSignal = useTasksStore((s) =>
+    selectStatusBarTaskSignal(s, projectName, targetEpisode, yieldToPanel),
+  );
+
+  const liveSignal = yieldToPanel
+    ? `yielded::${projectWideRevision}::${currentEpisodeCompleted ? "done" : "open"}`
+    : `active::${projectWideRevision}::${targetEpisodeRevision}::${episodes.find((ep) => ep.status !== "completed")?.episode ?? ""}::${taskSignal}`;
+  const settledLiveSignal = useDebouncedValue(liveSignal, STATUS_REFRESH_DEBOUNCE_MS);
+  const liveSignalRef = useRef(liveSignal);
+  useEffect(() => {
+    liveSignalRef.current = liveSignal;
+  }, [liveSignal]);
+
+  const controllerRef = useRef<AbortController | null>(null);
+  const lastFetchedRef = useRef<{ projectName: string; signal: string } | null>(null);
+  const prevYieldedRef = useRef(yieldToPanel);
+  const pendingVisibleRefreshRef = useRef(false);
+
+  const fetchStatus = useCallback(
+    (signalSnapshot: string) => {
+      controllerRef.current?.abort();
+      const controller = new AbortController();
+      controllerRef.current = controller;
+      lastFetchedRef.current = { projectName, signal: signalSnapshot };
+      API.getWorkflowStatus(projectName, { signal: controller.signal })
+        .then((next) => {
+          if (!controller.signal.aborted) setLoaded({ projectName, status: next });
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setLoaded({ projectName, status: null });
+        });
+    },
+    [projectName],
+  );
 
   useEffect(() => {
+    if (!enabled) {
+      controllerRef.current?.abort();
+      controllerRef.current = null;
+      lastFetchedRef.current = null;
+      pendingVisibleRefreshRef.current = false;
+      return;
+    }
+    if (isDocumentHidden()) {
+      pendingVisibleRefreshRef.current = true;
+      return () => {
+        controllerRef.current?.abort();
+      };
+    }
+    pendingVisibleRefreshRef.current = false;
+    fetchStatus(liveSignalRef.current);
+    return () => {
+      controllerRef.current?.abort();
+    };
+  }, [enabled, projectName, fetchStatus]);
+
+  useEffect(() => {
+    const wasYielded = prevYieldedRef.current;
+    prevYieldedRef.current = yieldToPanel;
     if (!enabled) return;
-    const controller = new AbortController();
-    API.getWorkflowStatus(projectName, { signal: controller.signal })
-      .then(setStatus)
-      .catch(() => {
-        // 状态求解失败只让右段暂不显示，不打断工作台；下一次快照变化会重试。
-        if (!controller.signal.aborted) setStatus(null);
-      });
-    return () => controller.abort();
-  }, [projectName, enabled, snapshotRevision, settledTaskFingerprint]);
+    if (!wasYielded && yieldToPanel) {
+      if (lastFetchedRef.current?.projectName === projectName) {
+        lastFetchedRef.current = { projectName, signal: liveSignalRef.current };
+      }
+      return;
+    }
+    const prev = lastFetchedRef.current;
+    if (settledLiveSignal !== liveSignalRef.current || (prev?.projectName === projectName && prev.signal === settledLiveSignal)) return;
+    if (isDocumentHidden()) {
+      pendingVisibleRefreshRef.current = true;
+      return;
+    }
+    pendingVisibleRefreshRef.current = false;
+    fetchStatus(settledLiveSignal);
+  }, [enabled, projectName, settledLiveSignal, yieldToPanel, fetchStatus]);
+
+  useEffect(() => {
+    if (!enabled || typeof document === "undefined") return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible" || !pendingVisibleRefreshRef.current) return;
+      pendingVisibleRefreshRef.current = false;
+      fetchStatus(liveSignalRef.current);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [enabled, fetchStatus]);
 
   return enabled ? status : null;
 }
@@ -86,7 +186,6 @@ function Divider({ warm }: { warm?: boolean }) {
   return <span aria-hidden className={cn("h-3.5 w-px", warm ? "bg-warn/30" : "bg-border")} />;
 }
 
-/** 15px 进度环，与数字徽标同尺寸。 */
 function Ring({ done, total }: { done: number; total: number }) {
   const r = 6;
   const c = 2 * Math.PI * r;
@@ -111,7 +210,7 @@ function Ring({ done, total }: { done: number; total: number }) {
 
 function episodeDotClass(episode: EpisodeMeta): string {
   if (episode.status === "completed") return "bg-good";
-  if (episodeNeedsUpdate(episode)) return "bg-warn";
+  if (episodeNeedsReplan(episode)) return "bg-warn";
   if (episode.status === "in_production") return "bg-primary";
   return "bg-muted-foreground";
 }
@@ -231,30 +330,138 @@ function EpisodeList({
   onNavigate: (to: string) => void;
 }) {
   const { t } = useTranslation();
-  const [steps, setSteps] = useState<Map<number, EpisodeNextStep> | null>(null);
+  const listRef = useRef<HTMLOListElement | null>(null);
   const snapshotRevision = useProjectsStore((s) => s.projectSnapshotRevisions[projectName] ?? 0);
+  const scopeKey = `${projectName}::${snapshotRevision}`;
+
+  const [windowRange, setWindowRange] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: EPISODE_LIST_WINDOW_SIZE,
+  });
+  const [cache, setCache] = useState<{
+    scopeKey: string;
+    steps: Map<number, EpisodeNextStep>;
+    failed: Set<number>;
+  }>({
+    scopeKey,
+    steps: new Map(),
+    failed: new Set(),
+  });
+
+  const controllerRef = useRef<AbortController | null>(null);
+  const requestedRef = useRef<{ scopeKey: string; ids: Set<number> }>({ scopeKey, ids: new Set() });
 
   useEffect(() => {
     const controller = new AbortController();
-    API.getEpisodeNextSteps(projectName, { signal: controller.signal })
-      .then((res) => setSteps(new Map(res.episodes.map((step) => [step.episode, step]))))
+    controllerRef.current = controller;
+    requestedRef.current = { scopeKey, ids: new Set() };
+    return () => {
+      controller.abort();
+      if (controllerRef.current === controller) controllerRef.current = null;
+    };
+  }, [scopeKey]);
+
+  const activeSteps = cache.scopeKey === scopeKey ? cache.steps : null;
+
+  const missingInWindow = useMemo(() => {
+    const start = Math.max(0, Math.min(windowRange.start, episodes.length));
+    const end = Math.max(start, Math.min(windowRange.end, episodes.length));
+    const ids: number[] = [];
+    for (let index = start; index < end && ids.length < EPISODE_LIST_WINDOW_SIZE; index += 1) {
+      const ep = episodes[index];
+      if (!ep || ep.status === "completed") continue;
+      if (activeSteps?.has(ep.episode)) continue;
+      if (cache.scopeKey === scopeKey && cache.failed.has(ep.episode)) continue;
+      ids.push(ep.episode);
+    }
+    return ids;
+  }, [episodes, windowRange, activeSteps, cache.scopeKey, cache.failed, scopeKey]);
+
+  const missingInWindowSet = useMemo(() => new Set(missingInWindow), [missingInWindow]);
+
+  useEffect(() => {
+    const controller = controllerRef.current;
+    if (!controller || controller.signal.aborted || missingInWindow.length === 0) return;
+    if (requestedRef.current.scopeKey !== scopeKey) {
+      requestedRef.current = { scopeKey, ids: new Set() };
+    }
+    const batch = missingInWindow.filter((id) => !requestedRef.current.ids.has(id));
+    if (batch.length === 0) return;
+    for (const id of batch) requestedRef.current.ids.add(id);
+
+    API.getEpisodeNextSteps(projectName, {
+      signal: controller.signal,
+      episodes: batch,
+    })
+      .then((page) => {
+        if (controller.signal.aborted) return;
+        setCache((prev) => {
+          const base =
+            prev.scopeKey === scopeKey
+              ? prev
+              : { scopeKey, steps: new Map<number, EpisodeNextStep>(), failed: new Set<number>() };
+          const steps = new Map(base.steps);
+          const failed = new Set(base.failed);
+          const returned = new Set<number>();
+          for (const step of page.episodes) {
+            steps.set(step.episode, step);
+            returned.add(step.episode);
+          }
+          for (const id of batch) {
+            if (!returned.has(id)) failed.add(id);
+          }
+          return { scopeKey, steps, failed };
+        });
+      })
       .catch(() => {
-        if (!controller.signal.aborted) setSteps(new Map());
+        if (controller.signal.aborted) return;
+        setCache((prev) => {
+          const base =
+            prev.scopeKey === scopeKey
+              ? prev
+              : { scopeKey, steps: new Map<number, EpisodeNextStep>(), failed: new Set<number>() };
+          const failed = new Set(base.failed);
+          for (const id of batch) failed.add(id);
+          return { ...base, failed };
+        });
       });
-    return () => controller.abort();
-  }, [projectName, snapshotRevision]);
+  }, [projectName, scopeKey, missingInWindow]);
+
+  const handleScroll = useCallback(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const firstRow = el.firstElementChild as HTMLElement | null;
+    const gap = parseFloat(getComputedStyle(el).rowGap) || 0;
+    const rowHeight = Math.max(firstRow?.offsetHeight || EPISODE_LIST_ESTIMATED_ROW_HEIGHT, 16) + gap;
+    const visibleCount = Math.max(
+      Math.ceil((el.clientHeight || rowHeight * 12) / rowHeight),
+      EPISODE_LIST_WINDOW_SIZE - EPISODE_LIST_OVERSCAN * 2,
+    );
+    const firstVisible = Math.floor(el.scrollTop / rowHeight);
+    const start = Math.max(0, firstVisible - EPISODE_LIST_OVERSCAN);
+    const end = Math.min(episodes.length, Math.max(start + EPISODE_LIST_WINDOW_SIZE, firstVisible + visibleCount + EPISODE_LIST_OVERSCAN));
+    setWindowRange((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+  }, [episodes.length]);
 
   const rowNote = (episode: EpisodeMeta): string => {
     if (episode.status === "completed") return t("dashboard:guide_episode_completed");
-    const step = steps?.get(episode.episode);
-    if (!step) return steps === null ? "…" : "";
-    if (step.plan_stale) return t("dashboard:guide_episode_plan_stale");
-    if (step.next_action.type === "none") return t("workflow:action_none");
-    return t("dashboard:guide_episode_next", { step: actionPhrase(t, step.next_action.type) });
+    const step = activeSteps?.get(episode.episode);
+    if (step) {
+      if (step.plan_stale) return t("dashboard:guide_episode_plan_stale");
+      if (step.episode_complete) return t("dashboard:guide_episode_completed");
+      if (!step.next_action || step.next_action.type === "none") return t("workflow:action_none");
+      return t("dashboard:guide_episode_next", { step: actionPhrase(t, step.next_action.type) });
+    }
+    if (missingInWindowSet.has(episode.episode)) return "…";
+    return "";
   };
 
   return (
-    <ol className="relative flex max-h-90 flex-col gap-0.5 overflow-y-auto">
+    <ol
+      ref={listRef}
+      onScroll={handleScroll}
+      className="relative flex max-h-90 flex-col gap-0.5 overflow-y-auto"
+    >
       {episodes.map((episode, index) => (
         <li key={episode.episode}>
           <button
@@ -279,7 +486,6 @@ function EpisodeList({
   );
 }
 
-/** 迁移失败：整条变暖色，「重试」直接重跑数据升级链；失败后标题带次数，弹层自动展开原因。 */
 function MigrationBar({ projectName, reason }: { projectName: string; reason: string | null }) {
   const { t } = useTranslation("dashboard");
   const [open, setOpen] = useState(false);
@@ -293,7 +499,6 @@ function MigrationBar({ projectName, reason }: { projectName: string; reason: st
     setRunning(true);
     try {
       await API.retryProjectMigration(projectName);
-      // 升级已完成；刷新失败时只给刷新失败的提示，不同时报告成功
       if ((await refreshAfterWrite(projectName, t)) === "success") {
         useAppStore.getState().pushToast(t("migration_retry_succeeded"), "success");
       }
@@ -318,7 +523,6 @@ function MigrationBar({ projectName, reason }: { projectName: string; reason: st
   return (
     <div ref={anchorRef} className={SHELL_WARM}>
       <Popover open={open} onOpenChange={setOpen}>
-        {/* 顶栏窄时只留图标与「重试」，标题收进无障碍名称与弹层。 */}
         <PopoverTrigger render={<button type="button" className={SEGMENT} aria-label={title} />}>
           <AlertTriangle aria-hidden className="size-3.5 text-warn" />
           <span aria-hidden className="hidden text-foreground @3xl/header:inline">
@@ -357,11 +561,6 @@ function MigrationBar({ projectName, reason }: { projectName: string; reason: st
   );
 }
 
-/**
- * 顶栏中间的状态条：左段是集进度（点开是逐集清单），右段是项目层的下一步（点开是说明与按钮）。
- * 数据升级失败时整条换成迁移形态；升级有报告且尚未确认过时，旁边多一枚可关闭的升级提示。
- * 只投影后端给出的项目摘要与制作状态，不自行推断下一步。
- */
 export function ProjectStatusBar({ projectName }: { projectName: string }) {
   const { t } = useTranslation("dashboard");
   const [, setLocation] = useLocation();
@@ -372,8 +571,13 @@ export function ProjectStatusBar({ projectName }: { projectName: string }) {
 
   const summary = project?.status;
   const needsRepair = summary?.needs_repair === true;
-  const workflowStatus = useProjectWorkflowStatus(projectName, !demoMode && !needsRepair && Boolean(summary));
   const episodes = useMemo(() => project?.episodes ?? [], [project?.episodes]);
+  const workflowStatus = useProjectWorkflowStatus(
+    projectName,
+    !demoMode && !needsRepair && Boolean(summary),
+    currentEpisode,
+    episodes,
+  );
   const activePlanning = useActiveResourceIds("text_episode_plan", projectName);
   const planningActive = EPISODE_PLANNING_SLOTS.some((slot) => activePlanning.has(slot));
   const guide = useMemo(
@@ -392,7 +596,7 @@ export function ProjectStatusBar({ projectName }: { projectName: string }) {
   };
   const total = summary.episodes_summary.total;
   const done = summary.episodes_summary.completed;
-  const staleEpisodes = episodes.filter(episodeNeedsUpdate).length;
+  const replanEpisodes = episodes.filter(episodeNeedsReplan).length;
   const isAd = project.content_mode === "ad";
   const progressText =
     total === 0
@@ -402,9 +606,7 @@ export function ProjectStatusBar({ projectName }: { projectName: string }) {
           ? t("guide_ad_completed")
           : t("guide_ad_incomplete")
         : t("guide_progress", { done, total });
-  // 集页上：项目层下一步指向本集时让位给本集面板，不出现两个重复的按钮。
   const yieldToPanel = guide !== null && currentEpisode !== null && guide.episodeId === currentEpisode;
-  // 每集都完成且源文没有剩余：右段只陈述「全部完成」，不带动作。广告的左段已写「短片已完成」。
   const allComplete = guide === null && !isAd && workflowStatus?.content?.project_complete === true;
 
   const migrationReport = workflowStatus?.migration_report ?? null;
@@ -417,11 +619,14 @@ export function ProjectStatusBar({ projectName }: { projectName: string }) {
         >
           <Ring done={done} total={total} />
           <span className="num text-subtle-foreground">{progressText}</span>
-          {staleEpisodes > 0 && (
-            <span className="inline-flex items-center gap-1 text-warn" title={t("guide_stale_episodes", { count: staleEpisodes })}>
+          {replanEpisodes > 0 && (
+            <span
+              className="inline-flex items-center gap-1 text-warn"
+              title={t("guide_needs_replan_episodes", { count: replanEpisodes })}
+            >
               <span aria-hidden className="size-1.5 rounded-full bg-warn" />
-              <span className="num" aria-label={t("guide_stale_episodes", { count: staleEpisodes })}>
-                {staleEpisodes}
+              <span className="num" aria-label={t("guide_needs_replan_episodes", { count: replanEpisodes })}>
+                {replanEpisodes}
               </span>
             </span>
           )}

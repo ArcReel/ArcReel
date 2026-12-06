@@ -19,20 +19,12 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from lib.agent.agent_memory_paths import ARCREEL_DIRNAME, is_valid_memory_user_id
-from lib.episode.episode_paths import (
-    AGENT_PROTECTED_SCRIPT_PLAN_FILENAMES,
-    DRAMA_SCRIPT_PLAN_QUARANTINE_FILENAME,
-    NARRATION_SCRIPT_PLAN_QUARANTINE_FILENAME,
-    REFERENCE_VIDEO_PROMPT_AUTHORING_QUARANTINE_FILENAME,
-    REFERENCE_VIDEO_SCRIPT_PLAN_QUARANTINE_FILENAME,
-)
+from lib.episode.episode_paths import AGENT_PROTECTED_SCRIPT_PLAN_FILENAMES
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_trash import TRASH_DIRNAME
-from lib.script.draft_quarantine import OPEN_DRAFT_TOOL_NAME, PROMOTE_TOOL_NAME
 
 logger = logging.getLogger(__name__)
 
-#: Agent 不可直接写入的媒体目录：生成产物、资产图、宫格、配乐与成片都在这里，只经主进程的工具写入。
 AGENT_PROTECTED_MEDIA_DIRS: tuple[str, ...] = (
     "characters",
     "scenes",
@@ -69,14 +61,9 @@ class ProtectedWriteRule:
     故谓词与投影是两列独立声明，不从彼此推导。
     """
 
-    #: 规则名：表内每行的可读标识，无运行期消费者（谓词与投影都不按名字查找）。
     name: str
-    #: hook 层谓词：``(target, bases) -> 是否命中``。target 由 caller 分别以「逻辑目标」与
-    #: 「resolve 后目标」各调一次，bases 为 raw + resolved 两种形式的 project_cwd。
     matches: Callable[[Path, list[Path]], bool]
-    #: hook 层拒绝文案（须指明改用哪条合法通道）。
     deny_message: str
-    #: sandbox denyWrite 投影：相对 project_cwd base 的子路径（目录即整子树 deny）。
     sandbox_subpaths: tuple[str, ...]
 
 
@@ -96,53 +83,24 @@ class AgentAccessPolicy:
     塞进来会破坏纯构造可测的根基。
     """
 
-    # 源仓库根（已 resolve）：``.env`` / ``.env.*`` 相对此根（dotenv 从仓库根
-    # 加载），也是「仓库内参考资料放行」的围栏基准。
     project_root: Path
-    # 数据根（已 resolve，生产为 app_data_dir()）：默认拒读，只放行当前项目与当前用户的记忆；
-    # 其下各条目的位置由数据根布局给出。
     data_root: Path
-    # Agent profile 根（已 resolve，受调用方 env 解析控制）：
-    # ``.claude/settings.json`` 所在地。
     agent_profile_root: Path
-    # False 表示内核沙箱不支持当前平台（目前仅 Windows）——Bash 走代码白名单回退。
     sandbox_enabled: bool = True
-    # SandboxSettings.enableWeakerNestedSandbox 标志。
     in_docker: bool = False
-    # SDK 存放 per-project 会话数据的基准目录（tool-results 读放行例外的基准）。
     claude_projects_dir: Path = field(default_factory=_default_claude_projects_dir)
 
-    # Bash 系列工具：sandbox 启用时进 allowed_tools（autoAllowBashIfSandboxed
-    # 协同放行）；sandbox 关闭（Windows 回退）时剥离，命令落到 can_use_tool
-    # 走前缀白名单（见 ``filter_allowed_tools`` / ``is_bash_command_whitelisted``）。
     BASH_TOOLS: ClassVar[tuple[str, ...]] = ("Bash", "BashOutput", "KillBash")
 
-    # python skills 入口前缀。约定形态 ``python .claude/skills/<skill>/scripts/
-    # <script>.py <args>``：脚本路径须落在某 skill 的 scripts/ 下（_SKILL_SCRIPT_RE
-    # 校验），挡住 skills 目录里任意现有/未来文件被当作可执行入口——Windows 回退
-    # 无 sandbox denyExec 兜底，仅靠前缀放行会把整棵 skills 树暴露为可执行面。
     _PYTHON_SKILLS_PREFIX: ClassVar[str] = "python .claude/skills/"
     _SKILL_SCRIPT_RE: ClassVar["re.Pattern[str]"] = re.compile(r"^\.claude/skills/[^/]+/scripts/[^/]+\.py$")
 
-    # Windows 回退（sandbox_enabled=False）的 Bash 命令白名单：等价于沙箱化前
-    # settings.json permissions.allow 段。也是 can_use_tool deny hint 文案的
-    # 单一真相源（format_bash_whitelist_deny_message 从此派生）。
     WINDOWS_BASH_PREFIX_WHITELIST: ClassVar[tuple[str, ...]] = (_PYTHON_SKILLS_PREFIX,)
 
-    # Windows 回退白名单的 shell metachar 黑名单：``;`` ``&`` ``|`` ``<`` ``>``
-    # `` ` `` ``$`` 与换行都可能在白名单前缀后挂任意命令（链式/管道/重定向/
-    # 命令替换）。不解析引号语境，引号内出现也整串拒——宁可误拒（fail-closed），
-    # deny 文案会引导 Agent 改写命令。
     _BASH_METACHARS_RE: ClassVar["re.Pattern[str]"] = re.compile(r"[;&|<>`$\r\n]")
 
-    # ``..`` 路径段：``python .claude/skills/../../evil.py`` 不含 metachar 且满足
-    # ``python .claude/skills/`` 前缀，但 ``..`` 逃出 skills 目录执行任意脚本——
-    # Windows 回退无 sandbox denyWrite/denyExec 兜底，整串拒。仅匹配被分隔符/
-    # 空白/串首尾界定的 ``..`` 段，``my..name`` 这类文件名不误伤。
     _BASH_PATH_TRAVERSAL_RE: ClassVar["re.Pattern[str]"] = re.compile(r"(?:^|[\s/\\])\.\.(?:[\s/\\]|$)")
 
-    # Bash unset 时额外匹配的环境变量名模式：兜底 SDK 子进程里可能注入或宿主机
-    # 继承下来的密钥类变量（如 GEMINI_CLI_IDE_AUTH_TOKEN），名单覆盖不到时靠模式拦。
     _SECRET_ENV_NAME_PATTERNS: ClassVar[tuple[str, ...]] = (
         "API_KEY",
         "AUTH_TOKEN",
@@ -153,8 +111,6 @@ class AgentAccessPolicy:
         "CLIENT_SECRET",
     )
 
-    # 文件访问控制走 PreToolUse hook（权限链第 1 步，对所有工具调用生效）；
-    # 值为该工具入参中承载路径的键名。
     PATH_TOOLS: ClassVar[dict[str, str]] = {
         "Read": "file_path",
         "Write": "file_path",
@@ -163,10 +119,7 @@ class AgentAccessPolicy:
         "Grep": "path",
     }
     _WRITE_TOOLS: ClassVar[set[str]] = {"Write", "Edit"}
-    # 以 ``path`` 为搜索根递归读取的工具：裁决 ``path`` 本身之外还须看它的子树。
     _SEARCH_TOOLS: ClassVar[set[str]] = {"Glob", "Grep"}
-    #: 受保护写路径规则表——hook 拒绝与 sandbox denyWrite 的单一真相源。谓词引用本类的
-    #: classmethod，故在类体之后赋值（见模块尾部）；新增受保护类别只在该表加一行。
     PROTECTED_WRITE_RULES: ClassVar[tuple[ProtectedWriteRule, ...]]
     _CODE_EXTENSIONS_FORBIDDEN: ClassVar[set[str]] = {
         ".py",
@@ -219,8 +172,6 @@ class AgentAccessPolicy:
             except ValueError:
                 continue
             rel_posix = rel.as_posix()
-            # 仅匹配 ``parent`` 直系子项，避免 ``.env.local`` 模式吃掉
-            # ``project_root/sub/.env.local``（不是同一文件）。
             if "/" in rel_posix:
                 continue
             if fnmatch.fnmatchcase(rel_posix, pattern):
@@ -248,15 +199,11 @@ class AgentAccessPolicy:
         try:
             p = Path(file_path)
             logical = p if p.is_absolute() else project_cwd / p
-            # normpath 收敛 `.`/`..` 但不展开 symlink——保留「逻辑目标」与「resolve 后的真实
-            # 目标」两个视角，用来识别 symlink 起点（逻辑在 protected 区、resolve 跳到外面）
-            # 与 symlink 终点（逻辑在外、resolve 落入 protected 区）两类绕过。
             logical_norm = Path(os.path.normpath(str(logical)))
             resolved = logical.resolve()
         except (ValueError, OSError):
             return False, "访问被拒绝：无效的文件路径"
 
-        # 规则 0: 敏感文件强制拒绝
         if self.is_sensitive_path(resolved):
             return False, f"访问被拒绝：敏感文件不可访问 ({resolved})"
 
@@ -532,9 +479,6 @@ class AgentAccessPolicy:
             "其他 Bash 命令在 Windows 回退模式下不可用。"
         )
 
-    # 只读子智能体（agent 定义的 ``name``）→ 它能调用的全部工具。agent 定义 frontmatter 的
-    # ``tools`` 由 CLI 收窄子智能体看得到的工具；这张表在 PreToolUse hook 上再拒一次名单外的调用，
-    # 定义被改宽或 CLI 未按 frontmatter 收窄时，子智能体照样碰不到写入工具。两处名单须一致。
     READ_ONLY_SUBAGENT_TOOLS: ClassVar[dict[str, frozenset[str]]] = {
         "review-footage": frozenset({"Read", "Glob", "Grep", "mcp__arcreel__inspect_video_units"}),
         "review-images": frozenset({"Read", "Glob", "Grep", "mcp__arcreel__inspect_images"}),
@@ -632,26 +576,21 @@ class AgentAccessPolicy:
             return True, None
         if resolved.is_relative_to(project_cwd):
             return True, None
-        # SDK tool-results 例外（已 resolve 的基准见 _claude_projects_dir_resolved）。
         claude_projects_dir = self._claude_projects_dir_resolved
         if claude_projects_dir is not None:
             sdk_project_dir = claude_projects_dir / self.encode_sdk_project_path(project_cwd)
             if resolved.is_relative_to(sdk_project_dir) and "tool-results" in resolved.parts:
                 return True, None
-        # SDK 后台任务输出例外（前缀计算见 _sdk_tmp_prefixes，实例内缓存一次）。
         if str(resolved).startswith(self._sdk_tmp_prefixes) and "tasks" in resolved.parts:
             return True, None
-        # 数据根内：当前项目与当前用户的记忆已在上面放行，其余一律拒
         if self._is_within_for_compare(resolved, self._layout.projects_dir):
             return False, (f"访问被拒绝：不允许跨项目读取 ({resolved} 不在当前项目 {project_cwd} 内)")
         if self._is_within_for_compare(resolved, self.data_root):
             return False, (f"访问被拒绝：数据根内只能读取当前项目与你的记忆 ({resolved})")
         if is_search and self._is_within_for_compare(self.data_root, resolved):
             return False, (f"访问被拒绝：搜索范围包含数据根，请缩小到当前项目或具体的参考资料目录 ({resolved})")
-        # 仓库根内的参考资料（lib/docs/agent_runtime_profile 等）放行
         if resolved.is_relative_to(self.project_root):
             return True, None
-        # 其余路径（host 文件系统：~/.ssh、/etc 等）默认拒
         return False, (f"访问被拒绝：路径在项目根外 ({resolved})")
 
     def _check_write_access(
@@ -666,13 +605,8 @@ class AgentAccessPolicy:
         是 symlink 入口（macOS ``/var↔/private/var``、Linux symlinked 项目根）。仅用 raw base 拼
         protected 路径与 resolved target 字符串比对会失配 → bypass；同时枚举两种 base 保证同口径。
         """
-        # raw + resolved 两种形式的 base 由 _enumerate_cwd_bases 一次性枚举，避免 symlinked
-        # project_cwd 下 is_relative_to / 受保护谓词因 base↔target 形式不一致漏判。bases 复用
-        # 给规则表各谓词,后者直接消费列表不再做第二次 resolve（消除冗余 lstat）。
         bases = self._enumerate_cwd_bases(project_cwd)
 
-        # 用户记忆目录在 cwd 外但属 Agent 可写区（项目记忆在 cwd 内，走下面的常规路径）；
-        # 代码扩展名拒仍然适用——记忆装的是笔记，放宽扩展名等于给 Bash 递可执行脚本。
         in_user_memory = self._is_user_memory_path(resolved, user_id=user_id)
         if not in_user_memory and not any(resolved.is_relative_to(base) for base in bases):
             return False, (f"访问被拒绝：不允许写入当前项目目录之外的路径 ({resolved})")
@@ -732,7 +666,6 @@ class AgentAccessPolicy:
         s = str(path)
         if s.startswith("\\\\?\\"):
             rest = s[4:]
-            # \\?\UNC\server\share → \\server\share；\\?\C:\... → C:\...
             s = "\\\\" + rest[4:] if rest[:4].casefold() == "unc\\" else rest
         s = unicodedata.normalize("NFC", s)
         return os.path.normcase(s).casefold()
@@ -770,19 +703,11 @@ class AgentAccessPolicy:
             if target_s == cls._normalize_path_for_protected_compare(base / "project.json"):
                 return True
             scripts_dir = cls._normalize_path_for_protected_compare(base / "scripts")
-            # 拒绝 scripts/ 子树（含目录本身）：sandbox denyWrite 把整个 scripts/ 列入内核级 deny，
-            # hook 层须保持一致——否则 Agent 用 Write 写 scripts/foo.bak / .tmp / .md 会污染剧本
-            # 目录，破坏项目结构约定（scripts/ 是剧本 .json 专属，drafts/ 才放草稿）。
-            # 同时显式覆盖目录路径本身（target == scripts_dir）：Agent 把目录名当文件路径 Write 时
-            # 文件系统会拒，但 hook 层 fail-fast 优先，不依赖 OS 兜底。
             if target_s == scripts_dir or target_s.startswith(scripts_dir + os.sep):
                 return True
         return False
 
-    #: 写禁 script_plan 文件名的归一化形态（与路径比对同一把尺）。类体内不能调 classmethod，
-    #: 故占位声明在此、实际值在 ``PROTECTED_WRITE_RULES`` 之后一并赋。
     _PROTECTED_SCRIPT_PLAN_FILENAMES_NORM: ClassVar[frozenset[str]] = frozenset()
-    _PROTECTED_QUARANTINE_FILENAMES_NORM: ClassVar[frozenset[str]] = frozenset()
 
     @classmethod
     def _is_protected_edit_timeline(cls, target: Path, bases: list[Path]) -> bool:
@@ -846,54 +771,19 @@ class AgentAccessPolicy:
         return any(cls._is_within_for_compare(target, base / "versions") for base in bases)
 
     @classmethod
-    def _is_protected_formal_script_plan(cls, target: Path, bases: list[Path]) -> bool:
-        """命中受写禁的正式 script_plan（``drafts/episode_N/`` 下 ``AGENT_PROTECTED_SCRIPT_PLAN_FILENAMES``）。
-
-        与 ``scripts/*.json`` / ``project.json`` 同一条理由收进写禁：这些文件各有多条写入路径
-        （迁移读改写、Web 端保存、重生成 / 晋升写盘、Agent 修改），除 Agent 外都持
-        ``ProjectManager.file_lock`` 的同一把 per-path 锁；Agent 的 Write/Edit 跑在沙箱里、
-        取不到这把锁，直改与并发的 Web 端保存之间就是一个丢失更新窗口。改走
-        ``open_draft`` → ``patch_draft`` → 晋升，写盘只发生在持锁的晋升侧。
-
-        按文件名匹配、不按项目变体解析：写禁在会话装配前就要成立，而项目的 content_mode /
-        generation_mode 运行时可变。多认一两个本项目用不到的 script_plan 文件名无害——那些文件在
-        该项目里本就没有合法写入者。
-
-        正式文件与 ``.invalid.json`` 草稿均拦截：草稿修改必须走 revisioned MCP 工具，才能与
-        Web/remote patch、promotion 和 generation 共用 per-path 锁与 OCC，避免直写绕过并发控制。
-
-        ``bases`` 与 target 的 raw/resolved 双形式口径同 ``_is_protected_project_json``。
-        集号不枚举、按 ``episode_*`` 目录名匹配：同上，集是运行时增删的。
-        """
+    def _matches_episode_draft(cls, target: Path, bases: list[Path], *, filenames: frozenset[str]) -> bool:
+        """Match an episode-level filename under a project drafts directory."""
         target_s = cls._normalize_path_for_protected_compare(target)
         for base in bases:
             drafts_dir = cls._normalize_path_for_protected_compare(base / "drafts")
             if not target_s.startswith(drafts_dir + os.sep):
                 continue
             parts = target_s[len(drafts_dir) + 1 :].split(os.sep)
-            if (
-                len(parts) == 2
-                and parts[0].startswith("episode_")
-                and parts[1] in cls._PROTECTED_SCRIPT_PLAN_FILENAMES_NORM | cls._PROTECTED_QUARANTINE_FILENAMES_NORM
-            ):
+            if len(parts) == 2 and parts[0].startswith("episode_") and parts[1] in filenames:
                 return True
         return False
 
 
-#: 受保护写路径的单一真相源：每行声明 hook 谓词、拒绝文案与 sandbox denyWrite 投影，
-#: ``_check_write_access``（内置 Write/Edit）与 ``_build_protected_write_abs_paths``
-#: （Bash 子进程内核级）同表投影。谓词引用类的 classmethod，故在类体之后赋值。
-#:
-#: - ``project_json``：「写入口收归」——``scripts/*.json`` 与 ``project.json`` 只能走 MCP
-#:   工具；两层投影同覆盖面（``scripts/`` 整子树 + ``project.json``）。
-#: - ``edit_timeline``：「写入口收归」——剪辑时间线只能经剪辑时间线工具追加修订；两层同覆盖面。
-#: - ``source``：「写入口收归」——源文只能经上传与编辑源文的工具写入，改动按对齐重映射分集账本；两层同覆盖面。
-#: - ``trash``：项目回收站只经回收站模块增删，清空与彻底删除只开放给创作者；两层同覆盖面。
-#: - ``media`` / ``versions``：媒体与版本历史只经生成工具与版本管理写入，删除只经项目回收站；两层同覆盖面。
-#: - ``formal_script_plan``：「写入口持锁」——正式 script_plan 另有多条持同一把 per-path 锁的写入
-#:   路径，Write/Edit 取不到锁，直改即丢失更新窗口。两层刻意不对称：sandbox 按 ``drafts/``
-#:   整目录 deny（清单在会话装配期一次性构造，集是运行时增删的，逐文件枚举必然落空；Bash
-#:   本就没有合法写入者），hook 拒正式 script_plan 与四类 revisioned quarantine 草稿。
 AgentAccessPolicy.PROTECTED_WRITE_RULES = (
     ProtectedWriteRule(
         name="project_json",
@@ -910,9 +800,8 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
         matches=AgentAccessPolicy._is_protected_edit_timeline,
         deny_message=(
             "访问被拒绝：edit_timelines/ 下的剪辑时间线不可直接写入，每次剪辑都要经剪辑时间线工具追加修订；"
-            "新建与复制走 mcp__arcreel__create_timeline，查看走 mcp__arcreel__read_timeline，"
-            "修改走 mcp__arcreel__edit_timeline，改名走 mcp__arcreel__rename_timeline，"
-            "回滚走 mcp__arcreel__restore_revision。"
+            "查询走 mcp__arcreel__get_timeline，新建/改名/回滚走 mcp__arcreel__manage_timeline，"
+            "修改走 mcp__arcreel__edit_timeline。"
         ),
         sandbox_subpaths=("edit_timelines",),
     ),
@@ -952,38 +841,29 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
         matches=AgentAccessPolicy._is_protected_versions,
         deny_message=(
             "访问被拒绝：versions/ 是版本历史，不可直接写入、覆盖或删除；版本记录与快照只经版本管理维护。"
-            "切换视频版本走 mcp__arcreel__select_video_version。"
+            "查看历史版本走 mcp__arcreel__list_resource_versions，切换版本走 mcp__arcreel__restore_resource_version。"
         ),
         sandbox_subpaths=("versions",),
     ),
     ProtectedWriteRule(
         name="formal_script_plan",
-        matches=AgentAccessPolicy._is_protected_formal_script_plan,
+        matches=lambda target, bases: AgentAccessPolicy._matches_episode_draft(
+            target, bases, filenames=AgentAccessPolicy._PROTECTED_SCRIPT_PLAN_FILENAMES_NORM
+        ),
         deny_message=(
-            "访问被拒绝：正式 script_plan 与待修复草稿（"
+            "访问被拒绝：正式脚本规划（"
             + " / ".join(sorted(AGENT_PROTECTED_SCRIPT_PLAN_FILENAMES))
             + "）不可用 Write/Edit 直改。"
             "这些文件与 Web 端保存、迁移读改写、重生成共享一把文件锁，而 Write/Edit 取不到这把锁，"
             "直改会与并发的保存互相丢失更新。"
-            f'请改用 MCP 工具——mcp__arcreel__{OPEN_DRAFT_TOOL_NAME}({{"episode_id": N, "doc_type": "..."}}) '
-            "读取可编辑草稿，用 mcp__arcreel__patch_draft 提交修改，再用 "
-            f"mcp__arcreel__{PROMOTE_TOOL_NAME} 校验并晋升回正式文件。"
+            "请先用 mcp__arcreel__get_script_plan_content 读取脚本规划与 revision，"
+            "再用 mcp__arcreel__patch_script_plan 提交增量修改。"
         ),
         sandbox_subpaths=("drafts",),
     ),
 )
 
-#: 写禁文件名的归一化形态（与路径比对同一把尺）。类体内不能引用 classmethod，故在表之后赋值。
 AgentAccessPolicy._PROTECTED_SCRIPT_PLAN_FILENAMES_NORM = frozenset(
     AgentAccessPolicy._normalize_path_for_protected_compare(Path(name))
     for name in AGENT_PROTECTED_SCRIPT_PLAN_FILENAMES
-)
-AgentAccessPolicy._PROTECTED_QUARANTINE_FILENAMES_NORM = frozenset(
-    AgentAccessPolicy._normalize_path_for_protected_compare(Path(name))
-    for name in (
-        DRAMA_SCRIPT_PLAN_QUARANTINE_FILENAME,
-        NARRATION_SCRIPT_PLAN_QUARANTINE_FILENAME,
-        REFERENCE_VIDEO_SCRIPT_PLAN_QUARANTINE_FILENAME,
-        REFERENCE_VIDEO_PROMPT_AUTHORING_QUARANTINE_FILENAME,
-    )
 )

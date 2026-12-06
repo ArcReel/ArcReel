@@ -1,5 +1,4 @@
 export default {
-  // ---- Panel shell ----
   'panel_title': 'Production progress',
   'panel_blocker_count_one': '{{count}} needs repair',
   'panel_blocker_count_other': '{{count}} need repair',
@@ -12,7 +11,6 @@ export default {
   'technical_detail': 'Technical detail',
   'next_step': 'Next: {{step}}',
 
-  // ---- Step list ----
   'next_label': 'Next',
   'alternatives_lead': 'or',
   'summary_row': '{{title}}: {{status}}',
@@ -43,8 +41,6 @@ export default {
   'status_plan_confirmed': 'Confirmed',
   'status_plan_pending_review': 'Planned, awaiting review',
   'status_plan_not_used': 'No script plan',
-  'status_draft_repair': 'Draft needs repair',
-  'status_draft_agent': 'Agent has an unfinished edit',
   'status_items_storyboard_one': '{{count}} shot',
   'status_items_storyboard_other': '{{count}} shots',
   'status_items_unit_one': '{{count}} video unit',
@@ -98,7 +94,6 @@ export default {
   'act_author_prompts': 'AI write',
   'act_asset_batch_one': 'Generate {{count}} asset sheet',
   'act_asset_batch_other': 'Generate {{count}} asset sheets',
-  'act_edit_draft': 'Edit by hand',
   'act_go_confirm': 'Review',
   'act_go_plan_script': 'Go to script planning',
   'act_provide_source': 'Add episode source',
@@ -110,8 +105,6 @@ export default {
   'act_view_products': 'View products',
   'act_view_source': 'View source',
   'act_open_settings': 'Open settings',
-  'next_title_resolve_draft_repair': 'Repair the draft',
-  'next_title_resolve_draft_agent': 'Handle the Agent\'s unfinished edit',
   'next_title_prepare_script_plan': 'AI plan the script',
   'next_title_start_blank_script': 'Start from blank',
   'next_title_provide_episode_source': 'Add episode source',
@@ -128,9 +121,6 @@ export default {
   'next_title_generate_videos': 'Generate videos',
   'next_title_create_edit_timeline': 'Edit',
   'next_title_wait_for_task': 'Wait for generation to finish',
-  'next_detail_resolve_draft_repair': 'Some AI output does not meet the requirements. The final content stays unchanged until the draft is repaired.',
-  'next_detail_resolve_draft_agent': 'Only the Agent can finish this edit. You can also discard it and return to the previous content.',
-  'next_detail_resolve_draft_unknown': 'This episode has a draft to handle.',
   'next_detail_prepare_script_plan': 'Plan the script from the episode source. The plan needs a content review afterwards.',
   'next_detail_start_blank_script_storyboard': 'Create an empty final script, then add shots one by one.',
   'next_detail_start_blank_script_unit': 'Create an empty final script, then add video units one by one.',
@@ -174,7 +164,6 @@ export default {
   'refusal_formal_script_missing': 'Needs a final script first',
   'refusal_formal_script_exists': 'This episode already has a final script',
   'refusal_no_pending_authoring': 'No entries are awaiting prompts',
-  'refusal_prompt_authoring_draft_pending': 'Handle the prompt authoring draft first',
   'refusal_ad_brief_and_products_missing': 'Add a creative brief or a product first',
   'refusal_no_available_video': 'Generate a video first',
   'edit_timeline_default_name': 'Full cut',
@@ -183,7 +172,6 @@ export default {
   'refusal_operation_not_applicable': 'Not available for this type of project',
   'refusal_unknown': 'Not available right now',
 
-  // ---- Stale artifacts ----
   'stale_title_one': '{{count}} result is older than the current content',
   'stale_title_other': '{{count}} results are older than the current content',
   'stale_still_usable': 'These files are kept. You can open them on the canvas, and they still go into this episode. Keeping them costs nothing; regenerating charges the provider again.',
@@ -194,7 +182,6 @@ export default {
   'stale_regenerate_all_one': 'Regenerate {{count}} result',
   'stale_regenerate_all_other': 'Regenerate all {{count}} results',
 
-  // ---- Tasks and provider checkpoint ----
   'tasks_title_one': '{{count}} attempt in progress',
   'tasks_title_other': '{{count}} attempts in progress',
   'task_type_storyboard': 'Storyboard',
@@ -207,7 +194,6 @@ export default {
   'task_type_text_drama_script_plan': 'Script plan',
   'task_type_text_narration_script_plan': 'Script plan',
   'task_type_text_reference_script_plan': 'Script plan',
-  'task_type_text_draft_repair': 'Draft repair',
   'task_type_character': 'Character',
   'task_type_scene': 'Scene',
   'task_type_prop': 'Prop',
@@ -222,7 +208,6 @@ export default {
   'task_status_interrupted': 'interrupted',
   'checkpoint_submitted': 'Already submitted to the provider — retrying may be charged again.',
 
-  // ---- Batch admission ----
   'admission_blocked_intro': 'This batch created no tasks. Nothing was charged. Fix the items below and request it again.',
   'admission_withheld_title_one': '{{count}} unit was fine but was held back with the batch:',
   'admission_withheld_title_other': '{{count}} units were fine but were held back with the batch:',
@@ -242,7 +227,6 @@ export default {
   'duration_seconds': '{{value}}s',
   'unit_request_tier': 'requesting {{request}}',
 
-  // ---- Next-step phrases ----
   'action_unknown': 'follow the guidance from the agent',
   'action_none': 'nothing to do',
   'action_retry': 'try again shortly',
@@ -259,7 +243,6 @@ export default {
   'action_repair_project_data': 'ask the agent to repair the damaged project file',
   'action_collect_project_input': 'add the story source and project setup',
   'action_create_episode': 'create an episode',
-  'action_resolve_draft': "resolve this episode's draft",
   'action_start_blank_script': 'start the formal script from blank',
   'action_provide_episode_source': "add this episode's source text",
   'action_add_script_items': 'add shots',
@@ -279,10 +262,10 @@ export default {
   'action_create_edit_timeline': 'create an edit timeline and let the Agent edit it',
   'action_retry_project_migration': 'fix the reported project files, then retry the data upgrade',
 
-  // ---- Problem summaries ----
   'problem_generation_unit_not_found': 'This unit is no longer in the script.',
   'problem_generation_unit_input_unusable': 'This unit is missing an input it needs.',
   'problem_generation_unit_request_invalid': 'The request for this unit is not valid.',
+  'problem_script_prompt_pending': "This unit's prompt hasn't been authored yet. Complete prompt authoring first.",
   'problem_generation_artifact_state_unavailable': "This unit's existing file cannot be read.",
   'problem_generation_enqueue_failed': 'This unit could not be queued.',
   'problem_generation_enqueue_interrupted': 'Enqueue stopped before this unit got a task; the ones already queued keep running.',

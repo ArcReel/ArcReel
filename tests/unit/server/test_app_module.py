@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import httpx
@@ -7,6 +8,7 @@ import uvicorn
 import server.app as app_module
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
+from tests.fakes import bind_session_factory
 from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
 
 
@@ -37,6 +39,7 @@ class TestAppModule:
         assert received == {"executor": execute_generation_task, "resume_executor": execute_resume_video_task}
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
     async def test_lifespan_starts_and_stops_worker(self, monkeypatch):
         worker = stub_lifespan_dependencies(monkeypatch)
 
@@ -50,7 +53,60 @@ class TestAppModule:
         assert worker.stopped
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("failing_service", ["assistant", "worker"])
+    @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
+    async def test_lifespan_drains_both_services_before_closing_shared_resources(self, monkeypatch, failing_service):
+        worker = stub_lifespan_dependencies(monkeypatch)
+        assistant_started = asyncio.Event()
+        worker_started = asyncio.Event()
+        failure_raised = asyncio.Event()
+        drained = set()
+        closed = set()
+        failure = RuntimeError(f"{failing_service} shutdown failed")
+
+        async def finish(name):
+            if name == failing_service:
+                task = asyncio.current_task()
+                assert task is not None
+                task.add_done_callback(lambda _: failure_raised.set())
+                raise failure
+            await failure_raised.wait()
+            drained.add(name)
+
+        async def shutdown_assistant():
+            assistant_started.set()
+            await worker_started.wait()
+            await finish("assistant")
+
+        async def stop_worker():
+            worker_started.set()
+            await assistant_started.wait()
+            await finish("worker")
+
+        async def close_db():
+            assert drained == {"worker", "assistant"} - {failing_service}
+            closed.add("db")
+
+        async def close_http():
+            assert drained == {"worker", "assistant"} - {failing_service}
+            closed.add("http")
+
+        monkeypatch.setattr(app_module.assistant.assistant_service, "shutdown", shutdown_assistant)
+        monkeypatch.setattr(worker, "stop", stop_worker)
+        monkeypatch.setattr(app_module, "close_db", close_db)
+        monkeypatch.setattr(app_module, "shutdown_http_client", close_http)
+
+        async with asyncio.timeout(5):
+            with pytest.raises(RuntimeError) as exc:
+                async with app_module.lifespan(app_module.app):
+                    pass
+
+        assert exc.value is failure
+        assert closed == {"db", "http"}
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(("auth_enabled", "expect_warning"), [("false", True), ("true", False)])
+    @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
     async def test_lifespan_warns_when_auth_disabled(self, monkeypatch, caplog, auth_enabled, expect_warning):
         monkeypatch.setenv("AUTH_ENABLED", auth_enabled)
         stub_lifespan_dependencies(monkeypatch)
@@ -70,6 +126,7 @@ class TestAppModule:
         assert bool(warnings) is expect_warning
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("app_lifespan_stubs")
     async def test_lifespan_keeps_model_references_to_retired_models(self, monkeypatch, file_db_factory):
         """设置里引用的旧型号启动后原样保留：下线只经目录条目的生命周期提示，启动时不按写死的映射改写。"""
         from lib.config.repository import SystemSettingRepository
@@ -85,7 +142,7 @@ class TestAppModule:
                 await repo.set(key, value)
             await session.commit()
         stub_lifespan_dependencies(monkeypatch)
-        monkeypatch.setattr(app_module, "async_session_factory", file_db_factory)
+        bind_session_factory(monkeypatch, file_db_factory)
 
         app = app_module.app
         app.state = SimpleNamespace()
@@ -108,7 +165,7 @@ class TestAppModule:
         auth_module.reset_token_secret_for_tests()
 
     @pytest.mark.asyncio
-    @pytest.mark.usefixtures("startup_state_reset")
+    @pytest.mark.usefixtures("startup_state_reset", "app_lifespan_stubs", "bound_db_factory")
     async def test_lifespan_persists_token_secret_and_reports_env_divergence(self, monkeypatch, caplog, tmp_path):
         """启动时签名密钥落到数据目录；挂载的 .env 与进程环境不一致时只告警键名。"""
         import server.auth as auth_module
@@ -119,7 +176,7 @@ class TestAppModule:
         env_file = tmp_path / ".env"
         env_file.write_text("ARCREEL_TEST_EDITED=value-from-file\n", encoding="utf-8")
         monkeypatch.setenv("ARCREEL_TEST_EDITED", "value-from-container")
-        monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)  # 根 conftest 关掉了 .env 读取
+        monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
         env_init.load_env_file(env_file)
         stub_lifespan_dependencies(monkeypatch)
 
@@ -172,6 +229,7 @@ class TestMainEntry:
         assert options == {
             "host": "127.0.0.1",
             "port": 18080,
+            "timeout_graceful_shutdown": 10,
             "reload": True,
             "reload_dirs": ["server", "lib"],
         }

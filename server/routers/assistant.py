@@ -11,12 +11,23 @@ logger = logging.getLogger(__name__)
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field, field_validator, model_validator
-
-# pydantic 顶层不 re-export PydanticCustomError，只能直接依赖 pydantic-core。
 from pydantic_core import PydanticCustomError
 
 from lib import PROJECT_ROOT
-from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError
+from lib.agent.session_config import (
+    InvalidAgentCredentialSelectionError,
+    InvalidAgentReasoningEffortError,
+    MissingAgentCredentialError,
+    UnsupportedAgentReasoningEffortError,
+)
+from lib.infra.api_errors import (
+    BadRequestError,
+    ConflictError,
+    NotFoundError,
+    ServiceUnavailableError,
+    UnprocessableError,
+)
+from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.failure_observation import build_startup_failure_observation
 from server.agent_runtime.models import SessionMeta, WithdrawalIntent
 from server.agent_runtime.service import (
@@ -33,21 +44,20 @@ from server.agent_runtime.session_manager import (
     AgentStartupError,
     QueuedMessageNotFoundError,
     QueuedMessageWithdrawalPendingError,
+    SessionBusyError,
     SessionCapacityError,
+    SessionConfigSwitchError,
     UnrecordedMessageError,
 )
 from server.i18n import Translator, get_locale
+from server.routers.agent_config import raise_unsupported_agent_effort
 
 router = APIRouter()
 
 assistant_service = AssistantService(project_root=PROJECT_ROOT)
 
 MAX_IMAGE_SOURCE_BYTES = 5 * 1024 * 1024
-# 前端把附图缩放重编码到这个预算之内；服务端合计上限按它折算，单张上限仍留 5 MB 作为
-# 绕过前端时的兜底。合计按 5 × 1.5 MB 计，base64 约 10 MB，稳在 Messages API 的
-# 32 MB 单请求上限（Bedrock 20 MB / Vertex 30 MB）之内。
 MAX_RESIZED_IMAGE_SOURCE_BYTES = 3 * 1024 * 1024 // 2
-# Base64 needs four characters for every three source bytes, rounded up to a full quartet.
 MAX_IMAGE_BASE64_CHARS = 4 * ((MAX_IMAGE_SOURCE_BYTES + 2) // 3)
 MAX_RESIZED_IMAGE_BASE64_CHARS = 4 * ((MAX_RESIZED_IMAGE_SOURCE_BYTES + 2) // 3)
 MAX_IMAGES_PER_REQUEST = 5
@@ -135,12 +145,19 @@ class ImageRequest(BaseModel):
 class SendRequest(ImageRequest):
     content: str = ""
     session_id: str | None = None
-    # 请求侧幂等键：同键重试返回既有权威条目，不产生重复。
     client_key: str | None = Field(default=None, max_length=128)
+    credential_id: int | None = None
+    model: str | None = Field(default=None, max_length=128)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+
+
+class UpdateSessionConfigRequest(BaseModel):
+    credential_id: int | None = None
+    model: str | None = Field(default=None, max_length=128)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
 
 
 class RewriteRequest(ImageRequest):
-    # 锚点：被改写的那条用户消息在事件日志里的条目 uuid。
     anchor_entry_uuid: str = Field(min_length=1, max_length=256)
     content: str = ""
     client_key: str | None = Field(default=None, max_length=128)
@@ -159,14 +176,28 @@ async def send_message(
 ):
     try:
         service = get_assistant_service()
-        return await service.send_or_create(
-            project_name,
-            req.content,
-            session_id=req.session_id,
-            images=req.images,
-            locale=get_locale(request),
-            client_key=req.client_key,
-        )
+        kwargs: dict = {
+            "session_id": req.session_id,
+            "images": req.images,
+            "locale": get_locale(request),
+            "client_key": req.client_key,
+        }
+        if "credential_id" in req.model_fields_set:
+            kwargs["credential_id_provided"] = True
+            kwargs["credential_id"] = req.credential_id
+        if "model" in req.model_fields_set:
+            kwargs["model_provided"] = True
+            kwargs["model"] = req.model
+        if "reasoning_effort" in req.model_fields_set:
+            kwargs["reasoning_effort_provided"] = True
+            kwargs["reasoning_effort"] = req.reasoning_effort
+        return await service.send_or_create(project_name, req.content, **kwargs)
+    except MissingAgentCredentialError as exc:
+        raise ConflictError("agent_session_credential_deleted") from exc
+    except InvalidAgentReasoningEffortError as exc:
+        raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
+    except UnsupportedAgentReasoningEffortError as exc:
+        raise_unsupported_agent_effort(exc)
     except SessionSupersededError as exc:
         raise ConflictError("session_already_superseded") from exc
     except UnrecordedMessageError as exc:
@@ -178,7 +209,6 @@ async def send_message(
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail=_t("sdk_session_timeout")) from exc
     except ValueError as exc:
-        # 空消息内容 / 非法项目名等坏请求，str(exc) 只进日志
         logger.warning("会话发送请求非法: %s", exc)
         raise BadRequestError("request_invalid") from exc
     except AgentStartupError as exc:
@@ -188,6 +218,65 @@ async def send_message(
                 exc,
                 project_name=project_name,
                 session_id=req.session_id,
+                title=_t("agent_startup_failed_title"),
+            ),
+        ) from exc
+    except Exception as exc:
+        logger.exception("请求处理失败")
+        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
+
+
+@router.patch("/sessions/{session_id}/config")
+async def update_session_config(
+    project_name: str,
+    session_id: str,
+    req: UpdateSessionConfigRequest,
+    request: Request,
+    _t: Translator,
+):
+    """空闲串行切换会话的凭证、主对话模型或推理强度，并同步更新新会话默认配置。"""
+    try:
+        service = get_assistant_service()
+        return await service.update_session_config(
+            project_name,
+            session_id,
+            credential_id_provided="credential_id" in req.model_fields_set,
+            credential_id=req.credential_id,
+            model_provided="model" in req.model_fields_set,
+            model=req.model,
+            reasoning_effort_provided="reasoning_effort" in req.model_fields_set,
+            reasoning_effort=req.reasoning_effort,
+            locale=get_locale(request),
+        )
+    except SessionBusyError as exc:
+        raise ConflictError("agent_session_busy_switch_blocked") from exc
+    except MissingAgentCredentialError as exc:
+        raise NotFoundError("agent_credential_not_found") from exc
+    except InvalidAgentCredentialSelectionError as exc:
+        raise BadRequestError("request_invalid") from exc
+    except InvalidAgentReasoningEffortError as exc:
+        raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
+    except UnsupportedAgentReasoningEffortError as exc:
+        raise_unsupported_agent_effort(exc)
+    except SessionSupersededError as exc:
+        raise ConflictError("session_already_superseded") from exc
+    except SessionCapacityError as exc:
+        raise ServiceUnavailableError("session_capacity_exceeded") from exc
+    except FileNotFoundError as exc:
+        raise NotFoundError("session_not_found", session_id=session_id) from exc
+    except SessionConfigSwitchError as exc:
+        code = "agent_session_config_switch_failed"
+        raise HTTPException(
+            status_code=502,
+            detail={"code": code, "message": _t(code), "raw_detail": redact_diagnostic_text(exc) or None},
+        ) from exc
+    except AgentStartupError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=agent_startup_failure_detail(
+                exc,
+                project_name=project_name,
+                session_id=session_id,
                 title=_t("agent_startup_failed_title"),
             ),
         ) from exc
@@ -220,6 +309,8 @@ async def rewrite_message(
             locale=get_locale(request),
             client_key=req.client_key,
         )
+    except MissingAgentCredentialError as exc:
+        raise ConflictError("agent_session_credential_deleted") from exc
     except RewriteAnchorError as exc:
         raise BadRequestError("rewrite_anchor_invalid") from exc
     except PendingQuestionError as exc:
@@ -413,6 +504,8 @@ async def _act_on_queued_message(
     """
     try:
         return await action(get_assistant_service())
+    except MissingAgentCredentialError as exc:
+        raise ConflictError("agent_session_credential_deleted") from exc
     except QueuedMessageNotFoundError as exc:
         raise NotFoundError("queued_message_not_found") from exc
     except QueuedMessageWithdrawalPendingError as exc:
@@ -511,7 +604,6 @@ async def answer_question(
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except ValueError as exc:
-        # 会话未运行或无待回答问题
         logger.warning("会话回答请求非法: %s", exc)
         raise BadRequestError("session_question_unavailable") from exc
     except Exception as exc:

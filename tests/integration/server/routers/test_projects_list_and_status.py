@@ -4,16 +4,19 @@ import asyncio
 import threading
 
 import httpx
+import pytest
 
 from lib.i18n import _
-from server.routers import projects
-from server.routers._coalesce import RequestCoalescer
+from server.dependencies import project_reads
+from server.services.project.coalesce import RequestCoalescer
 from tests.integration.server.routers.projects_router_support import (
     _FakePM,
     _FakeSummaries,
     build_projects_client,
     override,
 )
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class _ArrivalSpy(RequestCoalescer):
@@ -22,8 +25,10 @@ class _ArrivalSpy(RequestCoalescer):
     def __init__(self):
         super().__init__()
         self.arrivals: asyncio.Queue[None] = asyncio.Queue()
+        self.keys = []
 
     async def run(self, key, compute):
+        self.keys.append(key)
         self.arrivals.put_nowait(None)
         return await super().run(key, compute)
 
@@ -40,7 +45,7 @@ class _GatedSummaries(_FakeSummaries):
     def get_project_summary(self, name, **kwargs):
         self._loop.call_soon_threadsafe(self.started.set)
         self.gate.wait()
-        summary = super().get_project_summary(name, **kwargs)
+        summary = super().get_project_summary(name, currency=kwargs.get("currency", "verified"))
         return summary.model_copy(update={"needs_repair": True, "repair_reason": "scripts/episode_1.json"})
 
 
@@ -58,7 +63,6 @@ class TestProjectsRouter:
     def test_list_projects_shares_script_preload_with_status(self, tmp_path, monkeypatch):
         """list_projects 一次性加载 episode scripts，传给项目摘要投影，去除 cover + status 双重 I/O。"""
         fake_pm = _FakePM(tmp_path)
-        # 统计 load_script 调用次数：共享预加载后，ready 项目应只触发一次。
         orig_load_script = fake_pm.load_script
         calls: list[tuple[str, str]] = []
 
@@ -74,15 +78,11 @@ class TestProjectsRouter:
             resp = client.get("/api/v1/projects")
             assert resp.status_code == 200
 
-        # ready 只有 1 集 script_file="scripts/episode_1.json"：预加载一次。
-        # 若 cover + status 各自独立加载，这里会是 2 次。
         ready_calls = [c for c in calls if c[0] == "ready"]
         assert len(ready_calls) == 1, f"expected 1 shared load, got {ready_calls}"
 
-        # 预加载 map 被传给项目摘要投影
         assert fake_summaries.last_preloaded_scripts is not None
         assert "scripts/episode_1.json" in fake_summaries.last_preloaded_scripts
-        # 列表只看清单登记与文件在场，不逐件比对规范状态
         assert set(fake_summaries.currencies) == {"registered"}
 
     def test_get_project_status_verifies_artifact_currency(self, tmp_path, monkeypatch):
@@ -107,7 +107,6 @@ class TestProjectsRouter:
         assert "phase" not in status
         assert "current_phase" not in status
         assert status["assets"]["character"] == {"total": 1, "available": 0, "stale": 0}
-        # 每集明细归项目详情端点，不驮在 N 个项目的列表里
         assert "episodes" not in status
 
     def test_get_project_status_comes_from_the_project_summary(self, tmp_path, monkeypatch):
@@ -135,18 +134,14 @@ class TestProjectsRouter:
 
         assert resp.status_code == 200
         episode = resp.json()["project"]["episodes"][0]
-        # project.json 侧字段不被覆盖
         assert (episode["title"], episode["script_file"]) == ("第一集", "scripts/ep1.json")
-        # 摘要侧字段按产物清单口径注入：可用 = current ∪ stale，stale 另计
         assert episode["script_status"] == "generated"
         assert episode["status"] == "in_production"
         assert episode["item_count"] == 1
-        # 响应不包含退役的总量字段
         assert "scenes_count" not in episode
         assert episode["duration_seconds"] == 8
         assert episode["storyboards"] == {"total": 1, "available": 1, "stale": 0}
         assert episode["videos"] == {"total": 1, "available": 0, "stale": 0}
-        # 每集明细只走 episodes[]，项目级 status 不重复驮一份
         assert "episodes" not in resp.json()["project"]["status"]
 
     def test_get_project_scripts_carry_no_derived_totals(self, tmp_path, monkeypatch):
@@ -166,7 +161,6 @@ class TestProjectsRouter:
         """列表端点需返回 style_image：否则前端无法区分"自定义风格"与"未设置"。"""
         fake_pm = _FakePM(tmp_path)
         fake_pm.project_data["ready"]["style_image"] = "style_reference.png"
-        # 互斥：自定义图情况下 style_template_id 应为空
         fake_pm.project_data["ready"].pop("style_template_id", None)
         fake_pm.project_data["ready"]["style"] = ""
 
@@ -191,20 +185,21 @@ class TestProjectsRouter:
             assert "storyboards/scene_E1S01.png" in data["asset_fingerprints"]
             assert isinstance(data["asset_fingerprints"]["storyboards/scene_E1S01.png"], int)
 
-    # ---------------------------------------------------------------------------
-
-    async def test_get_project_does_not_share_results_across_languages(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("suffix", ["", "/workspace"])
+    async def test_get_project_does_not_share_results_across_languages(self, tmp_path, monkeypatch, suffix):
         """合流按语言分开：中文计算在跑、中文请求已占等待位时到达的英文请求，拿到英文文案。"""
         summaries = _GatedSummaries()
         spy = _ArrivalSpy()
         sync_client = build_projects_client(monkeypatch, _FakePM(tmp_path), summaries)
-        override(sync_client, projects.get_project_detail_coalescer, lambda: spy)
+        override(sync_client, project_reads, lambda: spy)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=sync_client.app), base_url="http://test"
         ) as client:
 
             def get(locale):
-                return asyncio.create_task(client.get("/api/v1/projects/ready", headers={"Accept-Language": locale}))
+                return asyncio.create_task(
+                    client.get(f"/api/v1/projects/ready{suffix}", headers={"Accept-Language": locale})
+                )
 
             running = get("zh")
             try:
@@ -221,5 +216,146 @@ class TestProjectsRouter:
             episode = _("episode_position_name", locale=locale, position=1)
             return _("episode_script_name", locale=locale, name=episode)
 
-        reasons = [r.json()["project"]["status"]["repair_reason"] for r in responses]
+        payloads = [r.json() for r in responses]
+        reasons = [(p["summary"] if suffix else p["project"]["status"])["repair_reason"] for p in payloads]
         assert reasons == [expected("zh"), expected("zh"), expected("en")]
+
+
+def test_workspace_registered_counts_and_legacy_script_reuse(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from lib.artifacts.artifact_planner import TargetStatePlanner
+    from lib.workflow.workflow_state import WorkflowStateService
+    from server.routers import projects
+    from tests.integration.lib.artifacts.test_content_digest_currency import _count_content_reads
+    from tests.integration.lib.project.test_project_summary import (
+        _make_project,
+        _plan_one_episode,
+        _valid_video_unit,
+        _write_registered_script,
+        _write_source,
+    )
+
+    manager, project_dir = _make_project(tmp_path, "ad", generation_mode="reference_video")
+    _write_source(manager, project_dir, "原文")
+    _plan_one_episode(manager, project_dir, "原文")
+    _write_registered_script(
+        project_dir,
+        {
+            "episode": 1,
+            "title": "Test",
+            "content_mode": "ad",
+            "video_units": [_valid_video_unit(text="", duration_seconds=0, needs_replan=True)],
+        },
+    )
+    with build_projects_client(monkeypatch, manager, WorkflowStateService(manager)) as client:
+        reads = _ArrivalSpy()
+        override(client, project_reads, lambda: reads)
+        with monkeypatch.context() as guards:
+            for owner, method in [(TargetStatePlanner, "__init__"), (projects, "annotate_derivative_references")]:
+                guards.setattr(owner, method, Mock(side_effect=AssertionError(method)))
+            load = Mock(wraps=manager.load_project)
+            guards.setattr(manager, "load_project", load)
+            response = client.get("/api/v1/projects/demo/workspace")
+            assert load.call_count == 1
+        data = response.json()
+        assert response.status_code == 200
+        assert set(data) == {"project", "summary", "asset_fingerprints"}
+        assert '"video_units":' not in response.text
+        assert '"stale":' not in response.text
+        row = data["summary"]["episodes"][0]
+        assert data["summary"]["currency"] == "registered"
+        assert (row["needs_replan"], row["videos"], row["status"]) == (1, {"total": 1, "available": 0}, "scripted")
+        manager.update_project(
+            "demo",
+            lambda project: project["episodes"].append(
+                {**project["episodes"][0], "episode": 2, "script_file": "scripts/other.json"}
+            ),
+        )
+        _write_registered_script(
+            project_dir,
+            {**manager.load_script("demo", "episode_1.json"), "episode": 2},
+            episode=2,
+            filename="other.json",
+        )
+        with monkeypatch.context() as guards:
+            read_script = Mock(wraps=manager.load_script_readonly)
+            guards.setattr(manager, "load_script_readonly", read_script)
+            assert client.get("/api/v1/projects/demo/workspace").status_code == 200
+            assert any(call.args[1] == "scripts/other.json" for call in read_script.call_args_list)
+            read_script.reset_mock()
+            scoped = client.get("/api/v1/projects/demo/workspace", params={"episodes": 1})
+            assert scoped.status_code == 200
+            partial = scoped.json()["summary"]
+            assert partial["episodes_summary"] is None
+            assert partial["episodes"] == [row]
+            assert reads.keys[-2] != reads.keys[-1]
+            assert all("other.json" not in str(call) for call in read_script.call_args_list)
+            for selection in ([1, 1], [0], [3]):
+                assert client.get("/api/v1/projects/demo/workspace", params={"episodes": selection}).status_code == 400
+            for malformed in ("", "1,1", "abc"):
+                assert client.get("/api/v1/projects/demo/workspace", params={"episodes": malformed}).status_code == 422
+        script_reads = [
+            _count_content_reads(monkeypatch, project_dir / "scripts" / name)
+            for name in ("episode_1.json", "other.json")
+        ]
+        assert client.get("/api/v1/projects/demo").status_code == 200
+        assert [counter["content_reads"] for counter in script_reads] == [1, 1]
+
+
+def test_workspace_include_episodes_false_skips_scripts_and_full_fingerprints(tmp_path, monkeypatch):
+    from lib.workflow.workflow_state import WorkflowStateService
+    from tests.integration.lib.artifacts.test_content_digest_currency import _count_content_reads
+    from tests.integration.lib.project.test_project_summary import (
+        _make_project,
+        _plan_one_episode,
+        _valid_video_unit,
+        _write_artifact,
+        _write_registered_script,
+        _write_source,
+    )
+
+    manager, project_dir = _make_project(tmp_path, "drama", generation_mode="reference_video")
+    _write_source(manager, project_dir, "原文")
+    _plan_one_episode(manager, project_dir, "原文")
+    _write_artifact(project_dir, "characters/林夕.png")
+    _write_artifact(project_dir, "reference_videos/E1U1.mp4")
+    manager.update_project(
+        "demo",
+        lambda project: project["characters"].update(
+            {"林夕": {"description": "主角", "character_sheet": "characters/林夕.png"}}
+        ),
+    )
+    _write_registered_script(
+        project_dir,
+        {
+            "episode": 1,
+            "title": "第1集",
+            "content_mode": "drama",
+            "video_units": [_valid_video_unit()],
+        },
+    )
+
+    with build_projects_client(monkeypatch, manager, WorkflowStateService(manager)) as client:
+        reads = _ArrivalSpy()
+        override(client, project_reads, lambda: reads)
+        script_reads = _count_content_reads(monkeypatch, project_dir / "scripts" / "episode_1.json")
+
+        overview = client.get("/api/v1/projects/demo/workspace", params={"include_episodes": "false"})
+        assert overview.status_code == 200
+        body = overview.json()
+        assert body["summary"]["episodes"] == []
+        assert body["summary"]["episodes_summary"] is None
+        assert body["summary"]["assets"]["character"]["total"] == 1
+        assert body["asset_fingerprints"] == {}
+        assert script_reads["content_reads"] == 0
+
+        full = client.get("/api/v1/projects/demo/workspace")
+        assert full.status_code == 200
+        assert reads.keys[-2] != reads.keys[-1]
+        assert len(full.json()["summary"]["episodes"]) == 1
+        assert "reference_videos/E1U1.mp4" in full.json()["asset_fingerprints"]
+        assert script_reads["content_reads"] == 1
+
+        invalid = client.get("/api/v1/projects/demo/workspace", params={"episodes": 1, "include_episodes": "false"})
+        assert invalid.status_code == 400

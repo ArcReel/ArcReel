@@ -32,70 +32,38 @@ from lib.backends.audio_backends.base import (
     AudioSynthesisResult,
     VoiceOption,
 )
-from lib.backends.backend_runtime import should_retry_submit, submit_post
-from lib.backends.http_status_errors import AmbiguousSubmitError
+from lib.backends.audio_profiles import endpoint_profile
+from lib.backends.backend_runtime import submit_post
 from lib.backends.providers import PROVIDER_ARK_AGENT_PLAN
 from lib.backends.transport_layer import TransportLayer
-from lib.infra.api_errors import BadGatewayError, UnprocessableError
+from lib.infra.api_errors import BadGatewayError
 from lib.infra.async_thread import run_noninterruptible_sync
-from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
 _TTS_URL = "https://openspeech.bytedance.com/api/v3/plan/tts/unidirectional"
 
-# Agent Plan 文档写明资源 ID 固定为 seed-tts-2.0；它同时决定效果版本与计费商品，不随模型名变化。
 _RESOURCE_ID = "seed-tts-2.0"
 
-# 上游请求体没有模型字段，这是 ArcReel 的本地标识：用于目录条目、记账和选择模型，与资源 ID 同名。
 DEFAULT_MODEL = "seed-tts-2.0"
 
-#: 音频或句子对象的 code。
 _CHUNK_CODE = 0
-#: 合成成功结束的 code。
 _SUCCESS_CODE = 20000000
-#: 音色鉴权失败或并发超限：官方错误码表里两种拒因共用这一个 code。
 _ACCESS_DENIED_CODE = 45000000
 _ACCESS_DENIED_STATUSES = frozenset({401, 403})
 
-# 单次合成的读超时。合成是计费请求，超时后不能重试，所以留足余量。
 _HTTP_TIMEOUT_SECONDS = 300.0
 
-# speech_rate 取值 [-50, 100]：-50 为 0.5 倍速、100 为 2.0 倍速、0 为原速。
-_MIN_SPEED = 0.5
-_MAX_SPEED = 2.0
 
 _SAMPLE_RATE = 24000
-# 流式场景下 wav 会多次返回文件头，官方建议改用 pcm。资源路径约定 .wav，所以请求 pcm 再在本地封装 WAV 头。
-# pcm 按 16 bit 单声道封装。
 _PCM_SAMPLE_WIDTH = 2
 _PCM_CHANNELS = 1
 _FORMAT_BY_SUFFIX = {"mp3": "mp3", "ogg": "ogg_opus", "opus": "ogg_opus", "pcm": "pcm"}
-
-# 官方音色列表中「豆包语音合成模型 2.0」的中文音色子集，出处见 docs/api-docs/endpoints/ark-agent-plan-tts.md。
-# 请求按固定资源 ID 调用这一个模型，没有模型字段，这张表属于端点本身，任何本地模型标识都用它。
-# 新建项目预填列表首项，首项取 Agent Plan 文档示例里的音色。label 是 lib/i18n 翻译 key。
-_VOICE_CATALOG: tuple[VoiceOption, ...] = tuple(
-    VoiceOption(id=f"zh_{voice}_uranus_bigtts", label=f"voice_label_ark_agent_plan_{voice.split('_', 1)[1]}")
-    for voice in (
-        "female_vv",
-        "female_gaolengyujie",
-        "male_cixingjieshuonan",
-        "male_xuanyijieshuo",
-        "female_wenroushunv",
-        "male_ruyaqingnian",
-        "male_baqiqingshu",
-        "female_shaoergushi",
-        "female_zhixingnv",
-        "male_yuanboxiaoshu",
-    )
-)
 
 
 @dataclass(frozen=True)
 class _Synthesis:
     audio: bytes
-    #: 上游回报的计费字符数（``usage.text_words``）；结束对象没带用量时为 ``None``。
     billed_characters: int | None
 
 
@@ -165,7 +133,6 @@ def _parse_stream(body: bytes) -> _Synthesis:
 
 
 def _business_error(code: int | None) -> BadGatewayError:
-    # 业务码是八位整数，不把任意大小的上游值带进任务失败参数。
     if code is None or not 0 <= code <= 99999999:
         return BadGatewayError("ark_agent_plan_tts_incomplete")
     if code == _ACCESS_DENIED_CODE:
@@ -173,13 +140,18 @@ def _business_error(code: int | None) -> BadGatewayError:
     return BadGatewayError("ark_agent_plan_tts_failed", code=code)
 
 
-def _rejection(response: httpx.Response) -> BadGatewayError:
-    """把 HTTP 错误状态换成领域错误：错误体里有业务码时按业务码分流，否则按 HTTP 状态码。"""
+def _response_business_code(response: httpx.Response) -> int | None:
     try:
         payload: Any = response.json()
     except ValueError:
-        payload = None
-    code = _int_code(payload.get("code")) if isinstance(payload, dict) else None
+        return None
+    return _int_code(payload.get("code")) if isinstance(payload, dict) else None
+
+
+def _rejection(exc: httpx.HTTPStatusError) -> BadGatewayError:
+    """把 HTTP 错误状态换成领域错误。"""
+    response = exc.response
+    code = _response_business_code(response)
     if code is not None and code not in (_CHUNK_CODE, _SUCCESS_CODE):
         return _business_error(code)
     if response.status_code in _ACCESS_DENIED_STATUSES:
@@ -192,17 +164,9 @@ def _timeout_cause(exc: BaseException | None) -> httpx.TimeoutException | None:
     return httpx.TimeoutException("语音合成请求超时") if isinstance(exc, httpx.TimeoutException) else None
 
 
-def _not_sent(exc: httpx.RequestError) -> BadGatewayError:
-    """请求没有送达时的领域错误。
-
-    ``submit_post`` 已把可能送达的传输错误换成歧义态，逃到这里的只有两类：建立连接失败（DNS、拒绝连接、TLS 握手、
-    连接或连接池超时、代理失败，重试用尽后才到这里）与发出前的本地协议错误。两类都没有发出计费请求。
-    底层原文只进日志；本地协议错误的原文可能回显请求头，日志里也只记类型。
-    """
-    if should_retry_submit(exc):
-        logger.warning("方舟 Agent Plan 语音合成无法建立连接: %s: %s", type(exc).__name__, exc)
-    else:
-        logger.warning("方舟 Agent Plan 语音合成请求未能发出: %s", type(exc).__name__)
+def _transport_failure(exc: httpx.RequestError) -> BadGatewayError:
+    """传输或超时耗尽重试后的领域错误；底层原文可能回显敏感信息，仅记异常类型。"""
+    logger.warning("方舟 Agent Plan 语音合成传输失败: %s", type(exc).__name__)
     return BadGatewayError("ark_agent_plan_tts_unreachable")
 
 
@@ -210,7 +174,6 @@ def _encode_artifact(audio: bytes, *, wrap_wav: bool) -> bytes:
     if not wrap_wav:
         return audio
     if len(audio) % (_PCM_SAMPLE_WIDTH * _PCM_CHANNELS):
-        # 16 bit pcm 的字节数必为偶数；奇数说明音频被截断。
         raise _IncompleteStream("pcm 音频字节数不是整帧")
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as wav:
@@ -234,7 +197,6 @@ class ArkAgentPlanAudioBackend:
         if api_key is None or not api_key.strip():
             raise ValueError("请到系统配置页填写方舟 Agent Plan API Key")
         self._api_key = api_key.strip()
-        # 非法请求头会让 HTTP 客户端在异常里回显 Key，必须在构造请求前拒绝。
         if not self._api_key.isascii() or not self._api_key.isprintable():
             raise ValueError("请到系统配置页填写有效的方舟 Agent Plan API Key")
         self._model = model or DEFAULT_MODEL
@@ -253,24 +215,17 @@ class ArkAgentPlanAudioBackend:
         return {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
 
     def list_voices(self) -> list[VoiceOption]:
-        return list(_VOICE_CATALOG)
+        return list(endpoint_profile("ark-agent-plan-tts", self._model).voices)
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
-        # 越界语速在发出计费请求前报错，不静默改成边界值。
-        if request.speed is not None and not _MIN_SPEED <= request.speed <= _MAX_SPEED:
-            raise UnprocessableError(
-                "narration_tts_speed_out_of_range", speed=request.speed, minimum=_MIN_SPEED, maximum=_MAX_SPEED
-            )
+        endpoint_profile("ark-agent-plan-tts", self._model).validate(request.voice, request.speed)
         upstream_format, wrap_wav = _format_for(request.output_path)
-        # 计费调用与写盘分离：重试只包 API 调用，写盘失败绝不回头重跑会再次计费的合成请求。
         try:
             artifact, billed_characters = await self._request_speech(request, upstream_format, wrap_wav)
         except httpx.HTTPStatusError as exc:
-            # 429、5xx 等可重试状态在重试用尽后仍要落成可读的失败原因；状态码留在因果链上供使用记录分类
-            raise _rejection(exc.response) from exc
+            raise _rejection(exc) from exc
         except httpx.RequestError as exc:
-            raise _not_sent(exc) from _timeout_cause(exc)
-        # 供应商已计费返回，写盘不可被取消打断，结果照常成为产物
+            raise _transport_failure(exc) from _timeout_cause(exc)
         await run_noninterruptible_sync(request.output_path.write_bytes, artifact)
         logger.info("方舟 Agent Plan 语音合成完成: %s", request.output_path)
         return AudioSynthesisResult(
@@ -281,7 +236,6 @@ class ArkAgentPlanAudioBackend:
             billed_characters=billed_characters,
         )
 
-    @with_retry_async(retry_if=should_retry_submit)
     async def _request_speech(
         self, request: AudioSynthesisRequest, upstream_format: str, wrap_wav: bool
     ) -> tuple[bytes, int | None]:
@@ -289,13 +243,6 @@ class ArkAgentPlanAudioBackend:
         if request.speed is not None:
             audio_params["speech_rate"] = _speech_rate(request.speed)
         payload = {"req_params": {"text": request.text, "speaker": request.voice, "audio_params": audio_params}}
-        headers = {
-            "X-Api-Key": self._api_key,
-            "X-Api-Resource-Id": _RESOURCE_ID,
-            "X-Api-Request-Id": str(uuid.uuid4()),
-            # 要求结束对象带回计费字符数。
-            "X-Control-Require-Usage-Tokens-Return": "text_words",
-        }
         logger.info(
             "调用 %s 语音合成 API model=%s voice=%s format=%s chars=%d",
             self.name,
@@ -304,27 +251,24 @@ class ArkAgentPlanAudioBackend:
             upstream_format,
             len(request.text),
         )
+
+        async def _post(client: httpx.AsyncClient) -> httpx.Response:
+            headers = {
+                "X-Api-Key": self._api_key,
+                "X-Api-Resource-Id": _RESOURCE_ID,
+                "X-Api-Request-Id": str(uuid.uuid4()),
+                "X-Control-Require-Usage-Tokens-Return": "text_words",
+            }
+            return await client.post(_TTS_URL, json=payload, headers=headers)
+
         async with artifact_http_client(timeout=_HTTP_TIMEOUT_SECONDS, transport_layer=self._transport_layer) as client:
-            try:
-                # 合成是计费 POST：submit_post 把歧义传输错误（含读到一半断开的流）转终态失败，>=400 交状态码分流
-                resp = await submit_post(
-                    lambda: client.post(_TTS_URL, json=payload, headers=headers),
-                    provider=self.name,
-                    include_provider_reason=False,
-                    log_response_body=False,
-                )
-            except AmbiguousSubmitError as exc:
-                # HTTP framing 错误可能回显响应字节；只保留超时类型供记账分类，不保留上游异常原文。
-                raise AmbiguousSubmitError(provider=self.name) from _timeout_cause(exc.__cause__)
-            except httpx.HTTPStatusError as exc:
-                rejection = _rejection(exc.response)
-                if rejection.key == "ark_agent_plan_tts_access_denied":
-                    raise rejection from exc
-                if should_retry_submit(exc):
-                    raise
-                raise rejection from exc
+            resp = await submit_post(
+                lambda: _post(client),
+                provider=self.name,
+                include_provider_reason=False,
+                log_response_body=False,
+            )
         try:
-            # 供应商已计费返回：整段响应的解析与解码放进线程且不可被取消打断
             synthesis = await run_noninterruptible_sync(lambda: _parse_stream(resp.content))
             if not synthesis.audio:
                 raise _IncompleteStream("合成成功结束，但没有音频")

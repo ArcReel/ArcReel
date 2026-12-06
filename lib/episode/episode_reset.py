@@ -4,7 +4,7 @@
 相对顺序不变（见 ``docs/adr/0031``）。
 
 账本坐标绑定具体源文内容，源文被替换或账本被写坏后，规划入口会因坐标越界 / 范围无效而永久失败。
-全量重置（不指定集）是这种局面的唯一出路：**零前置校验**——不读旧坐标、不解析范围，账本处于任何
+全量重置（不指定集）是这种局面的唯一出路：**零前置校验**——旧坐标无效时也能继续，账本处于任何
 损坏状态都必须执行成功，执行后切出集不再占用整本源文、源文指纹与快照清除，``plan_episodes`` 可从头
 重新规划。
 
@@ -22,9 +22,8 @@
 逃生口不能因供应商未配置而失效。写入与 ``EpisodePlanner`` 共用同一把项目锁
 （``ProjectManager.update_project``），提交纪律一致。
 
-被清除的切出集的集文件按「是否可从账本重造」分流：带 ``source_range`` 的
-``source/episode_N.txt`` 是派生物，直接删除；无 ``source_range`` 的集文件可能是
-老项目原件（含手工内容，无坐标可重造），改名留底而非删除。下游产物（剧本 JSON、
+被清除的切出集的集文件按「是否可从账本重造」分流：逐个比对集文件与账本切片的字节，
+一致时删除；无法重造的文件改名留底。下游产物（剧本 JSON、
 script_plan 中间文件、媒体）一律不删，产物清单不动。
 """
 
@@ -39,7 +38,7 @@ from typing import Any
 from lib.artifacts.formal_write import formal_write_transaction
 from lib.episode.episode_ledger import (
     SOURCE_FINGERPRINTS_KEY,
-    discover_episode_file_aliases,
+    discover_episode_files,
     discover_product_episode_nums,
     has_downstream_products,
     mismatched_source_fingerprints,
@@ -48,14 +47,14 @@ from lib.episode.episode_ledger import (
 )
 from lib.episode.episode_sources import (
     SOURCE_ORIGIN_FIELD,
-    SOURCE_SNAPSHOTS_DIR,
     SourceOrigin,
     archive_episode_file_path,
     discover_sources,
     episode_entry,
     first_cut_episode_id,
     is_cut_episode,
-    source_snapshot_path,
+    source_snapshot_transaction_paths,
+    span_text,
     sync_source_snapshots,
     whole_source_files,
 )
@@ -82,11 +81,8 @@ class ResetConfirmationRequired:
 
     consumed_episodes: list[int]
     archived_files: list[str] = field(default_factory=list)
-    #: 账本里有产物、会转为无原文的集并标 stale 的集。
     retired_episodes: list[int] = field(default_factory=list)
-    #: 账本里没有产物、会移出账本的集。
     removed_episodes: list[int] = field(default_factory=list)
-    #: 会删除的派生集文件。
     deleted_files: list[str] = field(default_factory=list)
 
 
@@ -94,12 +90,10 @@ class ResetConfirmationRequired:
 class EpisodeResetResult:
     """重置执行结果：处置的集号与文件处置去向（相对项目根的 POSIX 路径）。"""
 
-    #: 移出账本的集（没有产物）。
     removed_episodes: list[int]
     deleted_files: list[str]
-    archived_files: list[tuple[str, str]]  # (原路径, 留底路径)
+    archived_files: list[tuple[str, str]]
     consumed_episodes: list[int]
-    #: 转为无原文的集并标 stale、移到播出顺序末尾的集（有产物）。
     retired_episodes: list[int] = field(default_factory=list)
 
 
@@ -116,14 +110,13 @@ class _ResetPlan:
 _FULL_RESET_HINT = "请改用不带 episode_id 的全量重置"
 
 
-def _has_recreatable_source_range(entry: Mapping[str, Any]) -> bool:
-    """entry 的 source_range 是否携带足以重造派生文件的坐标结构。
-
-    只看坐标结构是否完整、不读源文校验数值是否越界——重置零前置校验，范围合法性判断
-    是 plan 的职责。坐标结构不完整的损坏条目按「不可重造」处理，其集文件走留底
-    而非删除：删除不可逆，证据不足时偏保守。
-    """
-    return parse_source_range(entry) is not None
+def _matches_derived_bytes(path: Path, expected: bytes | None) -> bool:
+    if expected is None or path.is_symlink():
+        return False
+    try:
+        return path.read_bytes() == expected
+    except OSError:
+        return False
 
 
 def _scan(project_dir: Path, project: Mapping[str, Any], *, retained: frozenset[int] = frozenset()) -> _ResetPlan:
@@ -137,14 +130,8 @@ def _scan(project_dir: Path, project: Mapping[str, Any], *, retained: frozenset[
     """
     raw_episodes = project.get("episodes")
     entries: dict[int, Mapping[str, Any]] = {}
-    # 损坏账本可能对同一集号写出多条条目（如首条 planned、后条 consumed，或首条带
-    # source_range、后条不带）：只取首条会丢失后条携带的证据，故已消费判定与
-    # 「文件是否可从账本重造」判定都按集号聚合全部条目，而非只看被 setdefault 留下的
-    # 那一条
     entries_by_num: dict[int, list[Mapping[str, Any]]] = {}
     consumed_by_ledger_status: set[int] = set()
-    # episodes 容器本身可能被写坏成非列表值（如 truthy 标量）：重置承诺零前置校验，
-    # 这种情形按空账本处理而非抛错，不能让逃生口本身崩溃
     for entry in raw_episodes if isinstance(raw_episodes, list) else []:
         if not isinstance(entry, Mapping):
             continue
@@ -156,11 +143,10 @@ def _scan(project_dir: Path, project: Mapping[str, Any], *, retained: frozenset[
         entries.setdefault(num, entry)
         entries_by_num.setdefault(num, []).append(entry)
 
-    episode_file_aliases = discover_episode_file_aliases(project_dir)
-    # 孤儿下游产物候选集号（账本无条目、无 source/episode_N.txt，但 scripts/ 或 drafts/
-    # 仍有该集产物）本身就是「该集已消费」的直接证据：has_downstream_products 只认
-    # episode_script_relpath 算出的规范路径，无法识别 discover_product_episode_nums 已
-    # 靠正则宽松匹配到的 padding 别名文件名（如 episode_01.json），必须单独纳入判定
+    _assert_source_directory_safe(project_dir)
+    texts = {doc.rel_path: doc.text for doc in discover_sources(project_dir, project)}
+    order = whole_source_files(project)
+    episode_files = discover_episode_files(project_dir, include_symlinks=True)
     product_nums = discover_product_episode_nums(project_dir)
     consumed: list[int] = []
     deletes: list[Path] = []
@@ -174,17 +160,10 @@ def _scan(project_dir: Path, project: Mapping[str, Any], *, retained: frozenset[
         """
         return num not in retained
 
-    # 账本条目、磁盘派生文件、磁盘下游产物三者取并集：
-    # - 孤儿集文件（账本无对应条目）同样要处置：它无法证明可从账本重造，按留底处理，
-    #   重置后 source/ 里不留下与账本对不上的集文件
-    # - 孤儿下游产物同样要纳入已消费判定，否则会绕过确认直接清空
-    for num in sorted(set(entries) | set(episode_file_aliases) | product_nums):
+    for num in sorted(set(entries) | set(episode_files) | product_nums):
         if not _in_scope(num):
             continue
         dupes = entries_by_num.get(num) or [{}]
-        # 已消费判定同样要聚合全部重复条目：损坏账本可能首条指向缺失的规范剧本路径、
-        # 后条的 script_file 指向实际存在的非规范路径（如 scripts/custom_name.json），
-        # 只传被 setdefault 留下的首条给 has_downstream_products 会漏判
         is_consumed = (
             num in consumed_by_ledger_status
             or num in product_nums
@@ -192,16 +171,15 @@ def _scan(project_dir: Path, project: Mapping[str, Any], *, retained: frozenset[
         )
         if is_consumed:
             consumed.append(num)
-        paths = episode_file_aliases.get(num) or []
-        if not paths:
+        path = episode_files.get(num)
+        if path is None:
             continue
-        # 同一集号可能存在多个 padding 别名（episode_1.txt / episode_01.txt），
-        # 全部按同一处置口径处理，否则未处理的别名会作为残留留在 source/ 里。
-        # 判定是否可删除取该集号全部重复条目的可重造性交集：任一条目无法证明文件可
-        # 从账本重造，都按无法重造处理——删除是不可逆操作，证据冲突时偏保守
-        can_recreate = all(_has_recreatable_source_range(dupe) for dupe in dupes)
-        target = deletes if can_recreate else archives
-        target.extend(paths)
+        spans = {parse_source_range(entry) for entry in dupes}
+        span = spans.pop() if len(spans) == 1 else None
+        content = span_text(texts, order, span) if span is not None else None
+        expected = content.encode("utf-8") if content is not None else None
+        target = deletes if _matches_derived_bytes(path, expected) else archives
+        target.append(path)
     episode_nums = [num for num in sorted(entries) if _in_scope(num)]
     return _ResetPlan(episode_nums=episode_nums, consumed=consumed, deletes=deletes, archives=archives)
 
@@ -246,8 +224,6 @@ def _apply_files(
         except OSError as exc:
             raise EpisodeResetError(f"集文件留底改名失败，重置已中止：{path.name}: {exc}") from exc
         archived.append((_rel(project_dir, path), _rel(project_dir, target)))
-    # 余文文件不是源文，也不记录规划进度（起点由账本推导）；留着只会让用户在 source/ 下
-    # 看到一份与账本无关的陈旧剩余正文，随重置一并清理
     remaining = project_dir / "source" / "_remaining.txt"
     if remaining.is_file():
         try:
@@ -404,8 +380,6 @@ def reset_episode_planning(
     pm = ProjectManager.for_project_dir(project_dir)
     project_name = project_dir.name
 
-    # 锁外预扫描/前置校验只为二段确认与快速失败服务：校验不通过或需要确认时零写入返回，
-    # 不进锁、不碰文件
     project = pm.load_project(project_name)
     if (
         episode_id is not None
@@ -434,7 +408,6 @@ def reset_episode_planning(
             deleted_files=[_rel(project_dir, path) for path in plan.deletes],
         )
 
-    # 结果只能在锁内（按锁内复扫的实际处置）拼出，用闭包变量带回锁外
     committed: list[EpisodeResetResult] = []
     commit_plan: _ResetPlan | None = None
     retired_nums: list[int] = []
@@ -443,8 +416,6 @@ def reset_episode_planning(
 
     def _commit(p: dict[str, Any]) -> None:
         nonlocal commit_plan, retired_nums, snapshot_texts
-        # 锁内重新校验/重新扫描：确认清单与前置校验都是锁外读取时刻的快照，期间源文件
-        # 可能被外部改动、也可能出现清单之外的新消费集
         locked_boundary = _boundary(p)
         retained = _retained(p, locked_boundary)
         current = _scan(project_dir, p, retained=retained)
@@ -463,7 +434,6 @@ def reset_episode_planning(
             elif (
                 isinstance(entry, dict) and num is not None and num > 0 and num in consumed and num not in retired_nums
             ):
-                # 有产物的切出集按被替换的旧集处理：转为无原文的集、标 stale，产物与登记仍归它
                 entry[SOURCE_ORIGIN_FIELD] = SourceOrigin.NONE.value
                 entry.pop("source_range", None)
                 script_review.mark_ledger_stale(project_dir, p, entry, num)
@@ -486,12 +456,7 @@ def reset_episode_planning(
         transaction_paths = [*commit_plan.deletes, remaining]
         for source, target in archive_targets.items():
             transaction_paths.extend((source, target))
-        snapshot_dir = project_dir / SOURCE_SNAPSHOTS_DIR
-        if snapshot_dir.is_dir() and not snapshot_dir.is_symlink():
-            transaction_paths.extend(path for path in snapshot_dir.iterdir() if path.is_file())
-        transaction_paths.extend(
-            source_snapshot_path(project_dir, rel) for rel in whole_source_files(committed_project)
-        )
+        transaction_paths.extend(source_snapshot_transaction_paths(project_dir, whole_source_files(committed_project)))
 
         with formal_write_transaction(*transaction_paths):
             deleted, archived = _apply_files(
@@ -499,7 +464,6 @@ def reset_episode_planning(
                 commit_plan,
                 archive_targets=archive_targets,
             )
-            # 重置不改源文：在服务之外改动过的文件保留快照，留待更新分集账本时对齐
             sync_source_snapshots(project_dir, committed_project, snapshot_texts, refreshed=())
         committed.append(
             EpisodeResetResult(

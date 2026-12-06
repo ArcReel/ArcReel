@@ -22,7 +22,7 @@ from lib.generation.media_generator import (
     task_video_staging_path,
 )
 from lib.project import project_trash
-from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition
+from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition, image_bytes, wav_bytes
 from tests.fakes import (
     MP4_BYTES,
     PNG_BYTES,
@@ -50,7 +50,6 @@ class _FakeImageBackend:
 
     async def generate(self, request):
         self.calls.append(request)
-        # Touch the output file so version tracking works
         await write_backend_output(request.output_path, b"fake-image-data")
         return ImageGenerationResult(
             image_path=request.output_path,
@@ -78,7 +77,6 @@ class _FakeVideoBackend:
 
     def __init__(self, result_duration_seconds: int | None = None, video_capabilities=None):
         self.calls = []
-        # None = 回显请求时长（多数后端行为）；指定值 = 模拟 provider 回报的实际计费时长
         self._result_duration_seconds = result_duration_seconds
         self.video_capabilities = video_capabilities
 
@@ -159,8 +157,7 @@ class _FakeLedger:
 
 
 def _build_generator(tmp_path: Path) -> MediaGenerator:
-    gen = object.__new__(MediaGenerator)
-    gen.project_path = tmp_path / "projects" / "demo"
+    gen = MediaGenerator(tmp_path / "projects" / "demo")
     gen.project_path.mkdir(parents=True, exist_ok=True)
     write_generation_targets(gen.project_path, segments=("E1S01",), video_units=("E1U1",))
     gen.project_name = "demo"
@@ -209,7 +206,6 @@ class TestTargetDeletedDuringGeneration:
         assert record.object["note"] == TARGET_DELETED_NOTE
         assert record.files == (rel,)
         assert (project_trash.trash_dir(gen.project_path) / record.id / "files" / rel).read_bytes() == content
-        # 原目录里既没有正式文件，也没有残留的暂存文件；版本历史没有新增。
         assert list((gen.project_path / rel).parent.iterdir()) == []
         assert not (gen.project_path / "versions").exists()
         assert [outcome["status"] for outcome in gen.ledger.outcomes] == ["success"]
@@ -300,7 +296,6 @@ class TestSegmentIdFor:
         assert segment_id_for("video", resource_type, "E1S01") == "E1S01"
 
     def test_video_whitelist_miss(self):
-        # grids 只在图片记账白名单内，视频记账应落 None。
         assert segment_id_for("video", "grids", "E1G1") is None
 
     @pytest.mark.parametrize(
@@ -311,7 +306,6 @@ class TestSegmentIdFor:
         assert segment_id_for("audio", resource_type, "E1S01") == "E1S01"
 
     def test_unknown_call_type_raises(self):
-        # 未接入记账白名单的通道显式报错，避免 segment_id 静默丢失。
         with pytest.raises(ValueError, match="unknown ledger channel"):
             segment_id_for("text", "storyboards", "E1S01")
 
@@ -395,8 +389,6 @@ class TestMediaGenerator:
             api_key="",
             definition=comfyui_endpoint_definition(),
         )
-        # 不注入合成能力：请求闸门读的正是 delegate 自己那份由绑定推导出来的声明，注入一份合成
-        # 值会把这条用例要守的那一段跳过去。
         gen._video_backend = CustomVideoBackend(provider_id="custom-1", delegate=delegate, model="wan-t2v")
         history = {
             "status": {"completed": True},
@@ -632,7 +624,6 @@ class TestMediaGenerator:
         assert version == 1
         assert gen.ledger.started[0]["call_type"] == "image"
         assert gen.ledger.outcomes[0]["status"] == "success"
-        # usage_tokens 提取归属真 Ledger union 分发；此处确认调用点递交了 backend 结果对象
         assert gen.ledger.outcomes[0]["result"].usage_tokens == 8
 
         async def _raise(request):
@@ -683,7 +674,6 @@ class TestMediaGenerator:
         assert version == 1
         assert video_ref is None
         assert video_uri == "video-uri"
-        # 无法解析的时长按 8 秒计
         assert gen.ledger.started[0]["duration_seconds"] == 8
 
         video_path2, version2, _, _ = await gen.generate_video_async(
@@ -1145,8 +1135,6 @@ class TestMediaGenerator:
         await gen.generate_video_async(prompt="p", resource_type="reference_videos", resource_id="E1U1")
         assert gen.ledger.started[-1]["segment_id"] == "E1U1"
 
-        # 负向边界：白名单外的 resource_type 仍落 None——守住"白名单"语义，
-        # 避免日后被改成无条件透传而无人察觉。grids 只在图片记账白名单内。
         await gen.generate_video_async(prompt="p", resource_type="grids", resource_id="E1G1")
         assert gen.ledger.started[-1]["segment_id"] is None
 
@@ -1163,7 +1151,6 @@ class TestMediaGenerator:
             duration_seconds="6",
         )
         assert gen.ledger.started[-1]["duration_seconds"] == 6
-        # billed_duration_seconds 由真 Ledger union 分发从结果对象提取；此处确认递交了 duration=15 的结果
         assert gen.ledger.outcomes[-1]["result"].duration_seconds == 15
 
     @pytest.mark.asyncio
@@ -1192,7 +1179,6 @@ class TestMediaGenerator:
                 duration_seconds="6",
             )
 
-            # 读侧直查落库行
             async with factory() as session:
                 item = (await session.execute(select(ApiCall))).scalars().one()
             assert item.status == "success"
@@ -1211,7 +1197,6 @@ class TestMediaGenerator:
             resource_type="videos",
             resource_id="E1S03",
         )
-        # VideoBackend 路径尊重 ConfigResolver 返回的值
         assert gen.ledger.started[-1]["generate_audio"] is False
 
     @pytest.mark.asyncio
@@ -1322,7 +1307,7 @@ class TestMediaGenerator:
         user_added_video_model("ark", {"last_frame": True})
         gen = _build_generator(tmp_path)
         gen._video_provider_id = "ark"
-        gen._video_backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(last_frame=False))
+        gen._video_backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(last_frame=True))
         end_image = tmp_path / "end.png"
         end_image.write_bytes(b"fake-end-image")
 
@@ -1355,7 +1340,9 @@ class TestMediaGenerator:
         user_added_video_model("dashscope", {"last_frame": True, "max_reference_images": 6})
         gen = _build_generator(tmp_path)
         gen._video_provider_id = "dashscope"
-        gen._video_backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(last_frame=False))
+        gen._video_backend = _FakeVideoBackend(
+            video_capabilities=VideoCapabilities(last_frame=True, max_reference_images=1)
+        )
 
         await gen.generate_video_async(prompt="p", resource_type="videos", resource_id="E1S11")
 
@@ -1390,7 +1377,7 @@ class TestMediaGenerator:
 
         class _TierAwareVideoBackend(_FakeVideoBackend):
             def video_capabilities_for_tier(self, service_tier: str, resolution: str | None = None):
-                return VideoCapabilities(last_frame=service_tier == "pro")
+                return VideoCapabilities(last_frame=service_tier == "pro", max_reference_images=1)
 
         user_added_video_model("kling", {"max_reference_images": 2}, entry_binding="kuaishou/kling-v3")
         gen = _build_generator(tmp_path)
@@ -1398,24 +1385,17 @@ class TestMediaGenerator:
         gen._video_backend = _TierAwareVideoBackend(video_capabilities=VideoCapabilities())
         end_image = tmp_path / "end.png"
         end_image.write_bytes(b"fake-end-image")
-        refs = []
-        for i in range(2):
-            ref = tmp_path / f"ref{i}.png"
-            Image.new("RGB", (8, 8)).save(ref)
-            refs.append(ref)
-
         await gen.generate_video_async(
             prompt="p",
             resource_type="videos",
             resource_id="E1S10",
             end_image=end_image,
-            reference_images=refs,
             service_tier="pro",
         )
 
         call = gen._video_backend.calls[0]
         assert call.end_image == end_image
-        assert len(call.reference_images) == 2
+        assert call.video_capabilities.max_reference_images == 2
 
     @pytest.mark.asyncio
     async def test_end_image_rejected_when_tier_aware_backend_reports_std_tier(self, tmp_path):
@@ -1469,8 +1449,6 @@ class TestMediaGenerator:
         call = gen._video_backend.calls[0]
         assert call.end_image is None
 
-
-# ── 咽喉层参考图压缩接线 ────────────────────────────────────────────────────
 
 from PIL import Image
 
@@ -1542,7 +1520,6 @@ class TestIs413:
         assert _is_413(RuntimeError("oops: PAYLOAD TOO LARGE")) is True
 
     def test_byte_count_not_misread(self):
-        # 修正④：不用裸 "413" 子串，避免字节数 / 请求 ID 误命中
         assert _is_413(RuntimeError("only 41300 bytes uploaded")) is False
         assert _is_413(RuntimeError("error code 413xyz")) is False
 
@@ -1553,14 +1530,12 @@ class TestIs413:
         assert _is_413(err) is False
 
     def test_sdk_status_code_attr(self):
-        # OpenAI/xai 风格 SDK 异常：直接带 .status_code
         class _SdkErr(Exception):
             status_code = 413
 
         assert _is_413(_SdkErr("too big")) is True
 
     def test_sdk_code_attr(self):
-        # google-genai 风格 APIError：带 .code
         class _ApiErr(Exception):
             code = 413
 
@@ -1573,14 +1548,12 @@ class TestIs413:
         assert _is_413(_ApiErr("bad request")) is False
 
     def test_string_status_code_413(self):
-        # 个别 SDK / mock 把状态码给成字符串 "413"，需防御性 int 转换
         class _StrErr(Exception):
             status_code = "413"
 
         assert _is_413(_StrErr("too big")) is True
 
     def test_non_numeric_status_code_falls_back_to_phrase(self):
-        # 非数字状态码不应抛 ValueError，落回短语匹配
         class _WeirdErr(Exception):
             status_code = "not-a-number"
 
@@ -1665,7 +1638,7 @@ class TestReferenceCompressionSeam:
         @contextlib.contextmanager
         def _slow_cleanup_payload(specs, *, limits, start_step=0):
             try:
-                yield start_step, []
+                yield start_step, [reference_compression.CompressedRef(spec.source, spec.role) for spec in specs]
             finally:
                 cleaning.set()
                 release.wait(5)
@@ -1706,11 +1679,8 @@ class TestReferenceCompressionSeam:
 
         received = backend.received_refs[-1]
         assert len(received) == 1
-        # backend 收到的是压缩临时副本，而非源路径
         assert received[0] != src
-        # 源文件字节未被改动（只动上传副本）
         assert src.read_bytes() == src_bytes_before
-        # 临时副本退出后清理
         assert not received[0].exists()
 
     async def test_413_retry_then_success_single_finish_call(self, tmp_path):
@@ -1726,9 +1696,7 @@ class TestReferenceCompressionSeam:
             reference_images=[str(src)],
         )
 
-        # 一次 413 后降档重试成功：backend 被调两次
         assert len(backend.calls) == 2
-        # 只记一条 success（413 内循环重试不额外记账）
         assert len(gen.ledger.outcomes) == 1
         assert gen.ledger.outcomes[0]["status"] == "success"
 
@@ -1783,14 +1751,11 @@ class TestReferenceCompressionSeam:
                 reference_images=[str(src)],
             )
 
-        # 走完梯子（基线 + LADDER_STEPS-1 档 + 地板）= LADDER_STEPS + 1 次调用后耗尽
         assert len(backend.calls) == LADDER_STEPS + 1
-        # 耗尽冒泡到外层 except 记一条 failed
         assert len(gen.ledger.outcomes) == 1
         assert gen.ledger.outcomes[0]["status"] == "failed"
 
     async def test_t2i_no_refs_413_not_converted_to_floor(self, tmp_path):
-        # 无参考图（T2I）的 413 与参考图无关，不应被误转成 floor、也不降档
         gen = _build_generator(tmp_path)
         backend = _ConfigurableImageBackend(fail_413_times=99)
         gen._image_backend = backend
@@ -1801,7 +1766,6 @@ class TestReferenceCompressionSeam:
                 resource_type="storyboards",
                 resource_id="E1S01",
             )
-        # 单次调用，无降档重试
         assert len(backend.calls) == 1
 
     async def test_video_frame_not_resized_array_laddered(self, tmp_path):
@@ -1812,8 +1776,6 @@ class TestReferenceCompressionSeam:
         class _CapturingVideoBackend:
             name = "fake-video"
             model = "video-model"
-            # 带参考图的请求会先过 gate_video_request，替身须声明足够的参考图容量，
-            # 否则请求在触达 generate 之前就被能力校验拒掉。
             video_capabilities = VideoCapabilities(max_reference_images=9)
 
             def __init__(self):
@@ -1836,8 +1798,8 @@ class TestReferenceCompressionSeam:
         backend = _CapturingVideoBackend()
         gen._video_backend = backend
 
-        start = _solid_png(tmp_path, "start.png", 3000, 2000)  # FRAME：永不缩尺寸（重格式仅重编码）
-        ref = _solid_png(tmp_path, "ref.png", 3000, 3000)  # ARRAY：走梯子缩到 ≤2048
+        start = _solid_png(tmp_path, "start.png", 3000, 2000)
+        ref = _solid_png(tmp_path, "ref.png", 3000, 3000)
 
         await gen.generate_video_async(
             prompt="p",
@@ -1847,8 +1809,8 @@ class TestReferenceCompressionSeam:
             reference_images=[ref],
         )
 
-        assert backend.start_dims == (3000, 2000)  # FRAME 尺寸保持
-        assert max(backend.ref_dims[0]) == 2048  # ARRAY 缩到长边 2048
+        assert backend.start_dims == (3000, 2000)
+        assert max(backend.ref_dims[0]) == 2048
 
     async def test_provider_asset_slot_is_sent_as_reference_without_upload_or_compression(self, tmp_path):
         """以素材引用发出的参考图不读内容、不压缩，在请求、序位与记账输入里都与原图片位置一一对应。"""
@@ -1863,7 +1825,6 @@ class TestReferenceCompressionSeam:
         client.content_generation.tasks.get.side_effect = RuntimeError("stop after submit")
         with captured_ark_clients("lib.backends.video_backends.ark", client):
             gen._video_backend = Seedance2VideoBackend(api_key="TEST-ark-key", model="doubao-seedance-2-0-260128")
-        # 一张大到必须压缩的角色图以素材引用发出，场景图照常压缩后内嵌。
         character = _noise_png(gen.project_path, "character.png", 3000, 3000)
         scene = _noise_png(gen.project_path, "scene.png", 3000, 3000)
 
@@ -2183,7 +2144,7 @@ class TestFirstFrameRatioAdaptiveOnly:
         from arcreel_market_core.video_backend_contract import VideoCapabilities
 
         gen = _build_generator(tmp_path)
-        backend = _FakeVideoBackend(video_capabilities=VideoCapabilities())  # 默认档，未声明该约束
+        backend = _FakeVideoBackend(video_capabilities=VideoCapabilities())
         gen._video_backend = backend
 
         start = _solid_png(tmp_path, "start.png", 100, 100)
@@ -2231,26 +2192,24 @@ _OPAQUE = "opaque-relay-model"
 
 async def _builtin_video_backend(provider_id: str, model_id: str, entry_binding: str | None):
     """内置供应商下的视频模型，经生产装配构造；``entry_binding`` 给出时作为用户添加的模型并绑定条目。"""
-    from lib.backends.backend_assembly.assembler import assemble_backend
     from lib.catalog import query as catalog
+    from lib.config.resolver import ProviderModel
+    from lib.video_runtime.assembly import assemble_video
+    from lib.video_runtime.resolution import builtin_video_spec
 
     if entry_binding is not None:
         catalog.install_user_added_models(
             [catalog.UserAddedModel(provider_id, model_id, "video", entry_binding=entry_binding)]
         )
-    return await assemble_backend(
-        provider_id=provider_id,
-        media_type="video",
-        model_id=model_id,
-        resolver=_BuiltinConfig(),
-    )
+    spec = await builtin_video_spec(_BuiltinConfig(), ProviderModel(provider_id, model_id), submitted=False)
+    return await assemble_video(spec)
 
 
 def _custom_video_backend(endpoint: str, model_id: str, entry_binding: str | None):
     """自定义供应商的视频模型，经生产工厂构造。"""
     from types import SimpleNamespace
 
-    from lib.custom_provider.factory import create_custom_backend
+    from tests.custom_backend_support import create_custom_backend
 
     provider = SimpleNamespace(provider_id="custom-9", base_url="https://relay.test", api_key="TEST-relay-key")
     return create_custom_backend(
@@ -2304,6 +2263,49 @@ class TestEntryBoundVideoRequests:
         assert "sound" not in body
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("audio_track", [None, "always_on"])
+    async def test_builtin_kling_720p_preserves_saved_audio_override(self, tmp_path, audio_track):
+        from arcreel_market_core.video_backend_contract import VideoGenerationRequest
+        from lib.backends.backend_assembly.specs import builtin_video_snapshot
+        from lib.catalog import query as catalog
+        from lib.video_runtime.builtin import builtin_video_metered_usage
+
+        catalog.install_user_added_models(
+            [
+                catalog.UserAddedModel(
+                    "kling",
+                    _OPAQUE,
+                    "video",
+                    endpoint="kling-video-pro-audio",
+                    capability_overrides={"audio_track": audio_track} if audio_track else {},
+                )
+            ]
+        )
+        backend = await _builtin_video_backend("kling", _OPAQUE, None)
+        gen = self._generator(tmp_path, backend, "kling")
+        gen._config = FakeConfigResolver(requested_generate_audio=False)
+
+        with capture_http() as router:
+            submit = router.post(url__regex=r".*/v1/videos/text2video$").mock(
+                return_value=httpx.Response(400, json={"code": 1201, "message": "stop"})
+            )
+            with pytest.raises(httpx.HTTPStatusError):
+                await gen.generate_video_async(
+                    prompt="p", resource_type="videos", resource_id="E1S01", duration_seconds=5, resolution="720p"
+                )
+
+        assert request_json(only_request(submit)).get("sound") == ("on" if audio_track else None)
+        quote_request = VideoGenerationRequest(
+            prompt="p", output_path=tmp_path / "quote.mp4", duration_seconds=5, resolution="720p", generate_audio=False
+        )
+        assert builtin_video_metered_usage("kling", _OPAQUE, quote_request).dimensions["audio"] is bool(audio_track)
+
+        snapshot = builtin_video_snapshot("kling", _OPAQUE)
+        assert snapshot.audio_track("i2v", base=True) == "controllable"
+        assert snapshot.audio_track("i2v") == (audio_track or "controllable")
+        assert snapshot.audio_track("r2v") == "always_off"
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(("model", "binding"), [(_OPAQUE, "agnes/agnes-video-2.5"), ("agnes-video-2.5", None)])
     async def test_agnes_bound_to_2_5_uses_the_2_5_contract(self, tmp_path, model, binding):
         """绑定 Agnes 2.5 条目的不透明 ID 走 2.5 契约：5 张参考图以 reference 模式发出，不按 v2.0 的 4 张上限拒绝。"""
@@ -2312,7 +2314,7 @@ class TestEntryBoundVideoRequests:
         refs = []
         for i in range(5):
             ref = tmp_path / f"ref{i}.png"
-            ref.write_bytes(PNG_BYTES)
+            ref.write_bytes(image_bytes())
             refs.append(ref)
 
         with capture_http() as router:
@@ -2343,9 +2345,9 @@ class TestEntryBoundVideoRequests:
         backend = await _builtin_video_backend("grok", model, binding)
         gen = self._generator(tmp_path, backend, "grok")
         start = tmp_path / "start.png"
-        start.write_bytes(PNG_BYTES)
+        start.write_bytes(image_bytes())
         ref = tmp_path / "ref.png"
-        ref.write_bytes(PNG_BYTES)
+        ref.write_bytes(image_bytes())
 
         with pytest.raises(VideoCapabilityError) as exc:
             await gen.generate_video_async(
@@ -2379,8 +2381,8 @@ class TestEntryBoundVideoRequests:
 
     def test_gemini_vertex_endpoint_keeps_the_audio_switch_with_or_without_a_bound_entry(self):
         """Vertex 端点声明音轨可控，绑定条目、官方型号与未收录的模型按同一规则求值。"""
+        from lib.backends.backend_assembly.specs import builtin_video_capabilities_for_model
         from lib.catalog import query as catalog
-        from lib.config.resolver import builtin_video_audio_track
 
         catalog.install_user_added_models(
             [
@@ -2388,23 +2390,37 @@ class TestEntryBoundVideoRequests:
                 catalog.UserAddedModel("gemini-vertex", "veo-unbound-relay", "video"),
             ]
         )
-        assert builtin_video_audio_track("gemini-vertex", _OPAQUE, generation_type="i2v") == "controllable"
         assert (
-            builtin_video_audio_track("gemini-vertex", "veo-3.1-generate-001", generation_type="i2v") == "controllable"
+            builtin_video_capabilities_for_model("gemini-vertex", _OPAQUE).audio_track_for_route("i2v").value
+            == "controllable"
         )
-        assert builtin_video_audio_track("gemini-vertex", "veo-unbound-relay", generation_type="i2v") == "controllable"
+        assert (
+            builtin_video_capabilities_for_model("gemini-vertex", "veo-3.1-generate-001")
+            .audio_track_for_route("i2v")
+            .value
+            == "controllable"
+        )
+        assert (
+            builtin_video_capabilities_for_model("gemini-vertex", "veo-unbound-relay")
+            .audio_track_for_route("i2v")
+            .value
+            == "controllable"
+        )
 
     @pytest.mark.parametrize("model", [_OPAQUE, "veo-3.1-generate-001"])
     def test_gemini_aistudio_endpoint_keeps_audio_on_even_with_a_vertex_entry(self, model):
         """AI Studio 端点声明恒有声，绑定 Vertex 条目或使用其 API 型号名都不会改变音轨形态。"""
+        from lib.backends.backend_assembly.specs import builtin_video_capabilities_for_model
         from lib.catalog import query as catalog
-        from lib.config.resolver import builtin_video_audio_track
 
         catalog.install_user_added_models(
             [catalog.UserAddedModel("gemini-aistudio", model, "video", entry_binding="google/veo-3.1-generate-001")]
         )
 
-        assert builtin_video_audio_track("gemini-aistudio", model, generation_type="i2v") == "always_on"
+        assert (
+            builtin_video_capabilities_for_model("gemini-aistudio", model).audio_track_for_route("i2v").value
+            == "always_on"
+        )
 
 
 @pytest.mark.parametrize("failed", [False, True])
@@ -2486,3 +2502,89 @@ async def test_staged_video_image_usage_keeps_source_after_cleanup(tmp_path, rol
     assert recorded == "reference.png"
     assert (gen.project_path / recorded).is_file()
     assert not staged.exists()
+
+
+@pytest.mark.parametrize("status", ["success", "failed"])
+async def test_video_usage_records_staged_reference_audio_sources_in_request_order(tmp_path, session_factory, status):
+    from arcreel_market_core.video_backend_contract import (
+        ReferenceAudioMode,
+        VideoCapabilities,
+        VideoGenerationRequest,
+        VideoGenerationResult,
+    )
+    from lib.billing.ledger import Ledger
+    from lib.db.repositories.usage_repo import UsageRepository
+    from lib.script.reference_video.execution_checkpoint import (
+        ProviderMediaInput,
+        cleanup_staged_provider_media,
+        stage_provider_media_for_task,
+        staged_source_paths,
+    )
+
+    project_path = tmp_path / "demo"
+    audio_dir = project_path / "characters" / "refs_audio"
+    audio_dir.mkdir(parents=True)
+    write_generation_targets(project_path, video_units=("E1U1",))
+    expected_sources = ["characters/refs_audio/bob.wav", "characters/refs_audio/alice.wav"]
+    audio_bytes = [wav_bytes(1), wav_bytes(2)]
+    sources = [project_path / path for path in expected_sources]
+    for path, content in zip(sources, audio_bytes, strict=True):
+        path.write_bytes(content)
+    external_audio = tmp_path / "temporary-upload" / "sample.wav"
+    external_audio.parent.mkdir()
+    external_bytes = wav_bytes(0.5)
+    external_audio.write_bytes(external_bytes)
+
+    class AudioVideoBackend:
+        name = "fake-video"
+        model = "video-model"
+        video_capabilities = VideoCapabilities(
+            reference_audio_mode=ReferenceAudioMode.DIRECT, max_reference_audio_count=3
+        )
+
+        async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
+            assert request.reference_audio_files == [*staged_paths, external_audio]
+            assert [await asyncio.to_thread(path.read_bytes) for path in request.reference_audio_files] == [
+                *audio_bytes,
+                external_bytes,
+            ]
+            if status == "failed":
+                raise RuntimeError("provider rejected video")
+            await write_backend_output(request.output_path, MP4_BYTES)
+            return VideoGenerationResult(request.output_path, self.name, self.model, request.duration_seconds)
+
+    generator = MediaGenerator(project_path, video_backend=AudioVideoBackend(), video_provider_id="custom-1")
+    generator.ledger = Ledger(session_factory=session_factory)
+    task_id = "usage-audio"
+    media = await stage_provider_media_for_task(
+        project_path,
+        task_id,
+        tuple(ProviderMediaInput(path, "reference_audio", "speaker", path.stem, "voice_reference") for path in sources),
+    )
+    staged_paths = [project_path / item.staged_locator for item in media]
+    outcome = (
+        pytest.raises(RuntimeError, match="provider rejected video") if status == "failed" else contextlib.nullcontext()
+    )
+    try:
+        with outcome:
+            await generator.generate_video_async(
+                prompt="p",
+                resource_type="reference_videos",
+                resource_id="E1U1",
+                task_id=task_id,
+                reference_audio_files=[*staged_paths, external_audio],
+                reference_sources=staged_source_paths(project_path, media),
+            )
+    finally:
+        await asyncio.to_thread(cleanup_staged_provider_media, project_path, task_id)
+
+    assert all(not path.exists() for path in staged_paths)
+    assert all(path.is_file() for path in sources)
+    async with session_factory() as session:
+        repository = UsageRepository(session)
+        page = await repository.list_records()
+        [item] = page["items"]
+        record = await repository.get_record(item["id"])
+    assert record is not None
+    assert record["status"] == status
+    assert record["inputs"]["reference_audio"] == [*expected_sources, "sample.wav"]

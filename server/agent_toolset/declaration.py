@@ -120,11 +120,13 @@ class ToolDeclaration[RequestT: BaseModel, ResultT]:
     migration: MigrationPolicy
     domain_key: str
     handler: ScopedHandler[RequestT, ResultT]
+    output_model: type[BaseModel] | None = None
     long_task: bool = False
     summary: Callable[[ResultT], str | None] | None = None
     projection: Callable[[ResultT], dict[str, Any]] | None = None
     is_error: Callable[[ResultT], bool] | None = None
     images: Callable[[ResultT], Sequence[ToolImage]] | None = None
+    request_error: Callable[[ValidationError], ToolProblem] | None = None
 
     @property
     def input_schema(self) -> dict[str, Any]:
@@ -155,7 +157,6 @@ type AgentToolDeclaration = ToolDeclaration[Any, Any] | UnscopedToolDeclaration[
 
 MIGRATION_REFUSAL_NOTE = "项目数据升级失败时拒绝执行，返回 project_migration_failed problem。"
 
-#: 调用文本模型的工具共用：输出被截断时的问题码与出路。
 TEXT_OUTPUT_TRUNCATED_NOTE = (
     "输出被文本模型的最大输出长度截断时返回 text_output_truncated problem，params.model 指名模型："
     "params.custom_model 为 true 时请用户在设置里为它登记最大输出长度，否则请用户换一个文本模型；原样重试会再次截断。"
@@ -181,12 +182,14 @@ def invalid_request_problem(exc: ValidationError) -> ToolProblem:
 
 
 def _validated_request[RequestT: BaseModel](
-    request_model: type[RequestT], arguments: Mapping[str, Any]
+    request_model: type[RequestT],
+    arguments: Mapping[str, Any],
+    request_error: Callable[[ValidationError], ToolProblem] = invalid_request_problem,
 ) -> RequestT | ToolProblem:
     try:
         return request_model.model_validate(dict(arguments))
     except ValidationError as exc:
-        return invalid_request_problem(exc)
+        return request_error(exc)
 
 
 async def invoke_declaration(
@@ -197,7 +200,9 @@ async def invoke_declaration(
     services: Services,
 ) -> ToolOutcome[Any]:
     """按声明校验请求、执行迁移阻断策略并调用 handler；两宿主共用这一个入口。"""
-    request = _validated_request(declaration.request_model, arguments)
+    request = _validated_request(
+        declaration.request_model, arguments, declaration.request_error or invalid_request_problem
+    )
     if isinstance(request, ToolProblem):
         return ToolOutcome(problem=request)
     if isinstance(declaration.migration, Blocked) and (problem := await migration_gate(scope, services)) is not None:

@@ -72,12 +72,11 @@ def _seed(engine: sa.Engine) -> None:
 
 
 def test_upgrade_adds_columns_and_backfills_video_task_id(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ) -> None:
     revision, parent = migration_revisions(_MIGRATION_GLOB)
-    config, database = alembic_cfg
-    command.upgrade(config, parent)
+    config, database = alembic_at(parent)
     engine = sa.create_engine(f"sqlite:///{database}")
     try:
         assert not _NEW_COLUMNS & _columns(engine)
@@ -94,8 +93,6 @@ def test_upgrade_adds_columns_and_backfills_video_task_id(
                     "FROM api_calls ORDER BY id"
                 )
             ).fetchall()
-        # video 任务反查到的那条带 task_id 与 generation_task；image 任务与无 api_call_id 的
-        # 任务都不回填；其余新列一律留空。
         assert [(row[0], row[1], row[2]) for row in rows] == [
             (1, "T-video", "generation_task"),
             (2, None, None),
@@ -107,19 +104,17 @@ def test_upgrade_adds_columns_and_backfills_video_task_id(
 
 
 def test_downgrade_drops_usage_record_columns(
-    alembic_cfg: tuple[Config, Path],
+    alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
 ) -> None:
     revision, parent = migration_revisions(_MIGRATION_GLOB)
-    config, database = alembic_cfg
-    command.upgrade(config, revision)
+    config, database = alembic_at(revision)
     engine = sa.create_engine(f"sqlite:///{database}")
     try:
         command.downgrade(config, parent)
 
         assert not _NEW_COLUMNS & _columns(engine)
         assert "idx_api_calls_task_id" not in _indexes(engine)
-        # 同表既有索引不因逐列 DROP 丢失
         assert _indexes(engine) >= {"idx_api_calls_project_name", "idx_api_calls_status"}
     finally:
         engine.dispose()

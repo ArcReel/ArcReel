@@ -1,103 +1,55 @@
 ---
 name: generate-storyboard
-description: 为分镜生成分镜图。当用户说"生成分镜"、"预览分镜画面"、想重新生成某些分镜图、或剧本中有分镜缺少分镜图时使用。自动保持角色和画面连续性。
+description: 为分镜生成、预览、局部编辑、配置尾帧或回滚分镜图。当用户说「生成分镜」「预览分镜提示词」「选尾帧」「重画或修改某些分镜图」或剧本有分镜缺少分镜图时使用。
 ---
 
 # 生成分镜图
 
-通过生成队列创建分镜图，画面比例根据 content_mode 自动设置。
+通过生成队列创建与维护单张分镜图，自动装配角色/场景/道具/商品资产图与上一分镜图以保持画面连续性。生成模式规格见[内容与生成模式参考](../video-workflow/references/generation-modes.md)。
 
-> 生成模式规格详见 `.claude/references/generation-modes.md`。
+## 生成前能力与参考图上限核对
+
+提交前调用 `mcp__arcreel__get_model_capabilities({"media_type": "image"})` 读取 `image.i2i.max_reference_images`（`null` 表示未收录，`0` 表示不接受）。调用 `mcp__arcreel__get_prompt_preview({"target_type": "script_item", "target_id": "E1S05", "script": "episode_1.json"})` 查看最终逐字提示词、`prompts.storyboard_image.reference_count` 与 `previous_storyboard`。超限时减少出场资产、把当前分镜设为 `segment_break=true`（断开上一分镜图参考）、拆分分镜或经 `mcp__arcreel__patch_project` 换用上限更高的图像模型。
 
 ## 工具调用
 
-**重要：生成分镜图必须调用下列 MCP 工具入队。此 skill 不提供任何 Python/Shell 脚本，不得用 BASH 调 `python .../scripts/*.py`。**
-
-通过 MCP 工具入队：
-
 | 操作 | 工具 |
-|------|------|
-| 提交所有缺失分镜图 | `mcp__arcreel__generate_storyboards({"script": "episode_1.json"})` |
-| 重新生成指定 ID | `mcp__arcreel__generate_storyboards({"script": "episode_1.json", "segment_ids": ["E1S05"]})` |
-| 重新生成多个 ID | `mcp__arcreel__generate_storyboards({"script": "episode_1.json", "segment_ids": ["E1S01", "E1S02"]})` |
+| --- | --- |
+| 补齐全部缺失分镜图 | `mcp__arcreel__generate_storyboards({"script": "episode_1.json"})` |
+| 点名重画指定分镜 | `mcp__arcreel__generate_storyboards({"script": "episode_1.json", "segment_ids": ["E1S03", "E1S05"]})` |
+| 预览最终提示词与参考图计数 | `mcp__arcreel__get_prompt_preview({"target_type": "script_item", "target_id": "E1S05", "script": "episode_1.json"})` |
+| 为分镜选择或移除尾帧 | `mcp__arcreel__manage_end_frame({"action": "select", ...})` / `{"action": "remove", ...}` |
+| 局部编辑已有分镜图 | `mcp__arcreel__edit_images({"resource_type": "storyboard", "script_file": "episode_1.json", "edits": [...]})` |
+| 查看与回滚分镜图版本 | `mcp__arcreel__list_resource_versions`、`mcp__arcreel__restore_resource_version`（`resource_type: "storyboard"`） |
 
-> **选择规则**：`segment_ids` 兼容 narration 的 segment_id 与 drama 的 scene_id；未传则提交所有缺失项。
->
-> **依赖**：generation worker 必须在线（图像/视频两条独立通道），worker 负责实际生成与速率控制。
+- `segment_ids` 兼容 `segment_id` / `scene_id` / `shot_id`；省略时只补缺失，`stale` 分镜图复用。
+- **尾帧约束**：`manage_end_frame(action="select")` 从项目内已有图片创建 PNG 快照作为尾帧（参考生视频不支持）；挂尾帧后按 `get_model_capabilities(media_type="video")` 的 `end_frame_unit_durations.with_end_frame` 核对分镜时长，越界时改时长或 `action="remove"` 移除尾帧（移入回收站）。从本机上传新尾帧图片仍由 Web 端完成。
 
 ## 工作流程
 
-1. **加载项目和剧本** — 确认所有角色都有 `character_sheet` 图像
-2. **生成分镜图** — MCP 工具自动检测 content_mode，按相邻关系串联依赖任务
-3. **审核检查点** — 按「审核检查点：审图」派审图子智能体看图，把报告与重新生成建议交给用户确认；用户可批准、要求重新生成，或要求编辑
-4. **更新剧本** — 更新 `storyboard_image` 路径和场景状态
+1. **核对依赖与上限** — 确认出场资产图齐备且参考图数未超限，必要时用 `get_prompt_preview` 预览。
+2. **入队生成** — 调 `mcp__arcreel__generate_storyboards`，服务端按相邻分镜自动串联依赖。
+3. **审核检查点** — 按「审核检查点：审图」审阅新写入的分镜图，将结论交用户确认后再决定批准、编辑、重画或回滚旧版。
 
 ## 审核检查点：审图
 
-分镜图生成完成后，先由只读的审图子智能体 `review-images` 看图，再把结论交给用户确认。审图不会触发生成或编辑，不产生生成费用；子智能体看图的模型调用照常计入 Agent 会话用量。宫格项目在切分落格、写入分镜图之后再审。
+分镜图写入后（宫格项目在切分落格之后），先看图再交用户确认，详见[审图细则](../generate-assets/references/image-review.md)。
 
-1. **派发**：由主 Agent 派发（子智能体不能再派子智能体：本 skill 在生成子智能体里执行时，生成结果交回主 Agent 后由主 Agent 派发）。只派本轮生成成功的分镜，按相邻分镜分组，每组至多 20 张；有多组时在同一条消息里为每组各发起一次 `review-images` 调用，让各组并行。派发消息写明图片类型 `storyboard`、剧本文件（如 `scripts/episode_1.json`）、本组分镜 ID 和用户的关注点。
-2. **交给用户**：把各组报告汇总给用户：哪些可用，哪些建议重新生成或编辑、原因是什么，哪些存疑。称呼分镜用它在本集的位置（如「分镜 5」），不说分镜 ID。有建议重新生成、编辑或存疑的分镜时，用 AskUserQuestion 多选（`multiSelect: true`）请用户勾选要处理的分镜，每个选项写明位置、原因与建议的处理方式。用户确认前不重新生成，也不编辑。
-3. **执行**：按用户勾选的分镜与下一节「编辑 vs 重新生成」处理，调工具时用分镜 ID。处理完成后，可以对新版本再派一次 `review-images` 验收。
+1. **审阅**：内嵌宿主由主 Agent 为本轮生成成功的分镜按相邻顺序、每组至多 20 张并行派发只读子智能体 `review-images`（写明图片类型 `storyboard`、剧本路径如 `scripts/episode_1.json`、本组分镜 ID 与用户关注点）；外部 MCP 宿主直接按[审图细则](../generate-assets/references/image-review.md)调用 `mcp__arcreel__inspect_images` 审阅。
+2. **交给用户**：汇总结论，称呼分镜用本集位置（如「分镜 5」）而非内部 ID。有建议重做、编辑或存疑的分镜时，请用户确认处理清单（内嵌宿主用 `AskUserQuestion` 的 `multiSelect: true` 一次勾选）。用户确认前不重新生成，也不编辑。
+3. **执行**：按用户勾选走下节「编辑 vs 重新生成」或用 `restore_resource_version` 回滚，完成后可对新版本再审一次验收。
 
-用户追问某几张分镜图时，用 `mcp__arcreel__inspect_images` 直接看图回答，不必派发子智能体。
+用户追问某几张分镜图时，直接用 `mcp__arcreel__inspect_images` 看图回答，不必派发子智能体。
 
 ## 审核检查点：编辑 vs 重新生成
 
-- **只想改局部**（如某个分镜的手部畸形、背景杂物、光线偏差），且构图/角色一致性满意 →
-  用 `mcp__arcreel__edit_images({"resource_type": "storyboard", "script_file": "episode_1.json", "edits": [{"id": "E1S05", "instruction": "去掉背景里多余的路人"}]})`
-  保底图微调，不影响 `image_prompt`，一次可批量下发多个分镜
-- **想推翻构图或角色/参考图关系**，或 `image_prompt` 本身要改 → 用
-  `patch_episode_script` 改 `image_prompt` 后，紧接着调 `generate_storyboards` 重新生成
-- 编辑不会更新 `image_prompt`——编辑后再触发 `generate_storyboards` 仍按原 `image_prompt`
-  重画，编辑效果只能从版本历史找回
+- **局部微调**（手部畸形、背景杂物、光线偏差，构图与角色一致满意）→ `mcp__arcreel__edit_images({"resource_type": "storyboard", "script_file": "episode_1.json", "edits": [{"id": "E1S05", "instruction": "去掉背景里多余的路人"}]})`。编辑不修改 `image_prompt`，后续重新生成不会保留局部改动。
+- **推翻构图、修正角色关系或修改 `image_prompt`** → 先 `mcp__arcreel__patch_episode_script` 改 `image_prompt`，再调 `mcp__arcreel__generate_storyboards` 点名重画。
 
-## 角色一致性机制
+## 角色一致性与参考图编号
 
-MCP 工具自动处理以下参考图传入，无需手动指定：
-- **character_sheet**：场景中出场角色的资产图，保持外貌一致
-- **scene_sheet / prop_sheet**：场景中出现的场景 / 道具资产图
-- **商品参考（广告/短片项目）**：分镜 `products_in_shot` 非空时自动注入商品参考并排在所有参考之前（有 product sheet 时 sheet + 原图，无 sheet 时原图直注）；声明行把这些序位标为商品参考图并要求画面中的商品与之完全一致——image_prompt 无需复述商品外观
-- **上一张分镜图**：相邻片段默认引用，排在参考图列表最后，只参考构图与色调
-- 当片段标记 `segment_break=true` 时，跳过上一张分镜图参考
-
-参考图对模型只是一个按顺序排列的图数组，prompt 用「图N」指认它们（N = 参考图在数组中的位置，商品在前，
-然后是角色 / 场景 / 道具资产图，上一张分镜图最后）：
-- 生成端在 `Style` 与 `Scene` 之间插一行 `Reference_Images` 类型声明，例如
-  `图1、图2为角色参考图；图3为场景参考图；图4为上一分镜图，只参考构图与色调。`；商品分镜为
-  `图1为商品参考图，画面中的商品须与之完全一致；……`
-- `image_prompt.scene` 里用 `@[登记名]` 指认资产（衍生形态写 `@[角色/衍生]`），生成端按上述编号把它换成对应的「图N」；
-  该名字须同时写进条目的引用字段（`characters_in_*` / `scenes` / `props` / `products_in_shot`），参考图只由引用字段决定，`@[]` 不会额外带图
-- 未登记或不在引用字段里的 `@[名称]` 按名字原样发送；`generate_episode_script` / `patch_episode_script` 的回执 `warnings` 会列出这类引用，按提示补登记或补引用字段后重新生成
-
-## Prompt 模板
-
-生成端按项目 style、参考图列表与条目 `image_prompt` 渲染最终 prompt（`get_prompt_preview` 可查看逐字文本）：
-
-```
-Style: [项目 style]
-Reference_Images: 图1、图2为角色参考图；图3为场景参考图；图4为上一分镜图，只参考构图与色调。
-Scene: [image_prompt.scene，其中 @[登记名] 已换成对应的图N]
-Composition:
-  shot_type: [image_prompt.composition.shot_type]
-  lighting: [image_prompt.composition.lighting]
-  ambiance: [image_prompt.composition.ambiance]
-Avoid: 水印、多余文字、Logo
-```
-
-> 画面比例通过 API 参数设置，不写入 prompt。
-
-## 生成前检查
-
-- [ ] 所有角色都有已批准的 character_sheet 图像
-- [ ] 场景视觉描述完整
-- [ ] 角色动作已指定
+服务端按固定顺序自动装配参考图（商品参考 → 角色/场景/道具资产图 → 上一分镜图，当 `segment_break=true` 时跳过上一分镜图），并在提示词中将 `@[登记名]`（衍生 `@[角色/衍生]`）替换为对应「图N」。参考图集合仅由条目引用字段决定，`@[]` 不会额外带图；遇到 `patch_episode_script` / `generate_episode_script` 返回的未登记引用警告时先补登记或补引用字段。
 
 ## 错误处理
 
-结果结构与逐 ID 问题码见 `.claude/references/generation-results.md`。
-
-- 单场景失败不影响批次，工具返回 `requested / succeeded / failed / blocked` 的逐 ID 结果
-- 按每一项自带的 `problem.code` 与 `problem.action` 决定重试还是先改输入，不要读文本猜
-- 不传 `segment_ids` 即只补缺；已失效但可用的旧分镜图会被复用，不自动重生
-- 可重试的场景用 `mcp__arcreel__generate_storyboards({"script": "...", "segment_ids": [...]})` 点名重做
+按每项返回的 `problem.code` 与 `problem.action` 处理（详见[生成结果契约](../video-workflow/references/generation-results.md)）；单镜失败不影响同批其余分镜。

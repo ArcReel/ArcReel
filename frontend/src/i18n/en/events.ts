@@ -1,7 +1,3 @@
-// Project change notification copy. `label.*` mirrors the stable `label_key`
-// carried by each change event (see lib/i18n/*/events.py); the remaining keys
-// build the sentence around it. Group sentences only render for counts above
-// one, so `entity.*` and `noun.*` use plural wording.
 export default {
   "label.grid": 'Multi-grid storyboard "{{id}}"',
   "label.grid_split": 'Multi-grid storyboard "{{id}}" split',
@@ -25,10 +21,7 @@ export default {
   "label.project_settings": "Project settings",
   "label.overview": "Project overview",
   "label.episode": "{{episode_name}}",
-  "label.draft_normalized_script": "Normalized script for {{episode_name}}",
-  "label.draft_segment_splitting": "Segment splitting for {{episode_name}}",
-  "label.draft_script_plan": "Script plan draft for {{episode_name}}",
-  "label.draft_prompt_authoring": "Prompt authoring draft for {{episode_name}}",
+  "label.script_plan": "Script plan for {{episode_name}}",
 
   "entity.project": "projects",
   "entity.character": "characters",
@@ -40,11 +33,10 @@ export default {
   "entity.shot": "shots",
   "entity.reference_unit": "video units",
   "entity.episode": "episodes",
+  "entity.script_plan": "script plans",
   "entity.overview": "project overviews",
   "entity.draft": "script plan results",
   "entity.grid": "multi-grid storyboards",
-  // Task terminal states are refresh signals (important=false) and never reach
-  // notification copy; this entry only keeps the mapping exhaustive.
   "entity.task": "tasks",
   "entity.fallback": "items",
 

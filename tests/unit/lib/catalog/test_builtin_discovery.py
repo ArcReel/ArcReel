@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable, Iterable
+from concurrent.futures import FIRST_COMPLETED, wait
+from contextlib import contextmanager
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
+from arcreel_catalog_core import BuiltinProviderListing, BuiltinProviderModel
 from lib.catalog import builtin_discovery
 from lib.catalog import query as catalog
 from tests.catalog_support import install_catalog
@@ -57,7 +63,6 @@ def test_google_form_strips_path_prefix():
 
     request = only_request(route)
     assert request.headers["x-goog-api-key"] == "g-key"
-    # 单次请求的超时与 OpenAI 形态一致（30 秒），不按 SDK 默认值挂着
     assert request.extensions["timeout"]["read"] == 30
     assert ids == ["gemini-3-flash-preview", "veo-3.1-generate-preview"]
 
@@ -84,7 +89,6 @@ def test_classify_lists_amphibious_listing_once_per_model_key_and_infers_unknown
 
 
 def test_classify_carries_the_entry_an_unlisted_model_name_maps_to():
-    # 清单外、名字能对应条目（大小写、别名）的模型带上条目，添加后按它计价；对应不上的没有条目
     rows = {
         r.model_id: r for r in builtin_discovery.classify_model_ids("dashscope", ["Qwen3-Max", "gpt-5.5", "acme-x"])
     }
@@ -108,3 +112,205 @@ def test_classify_unlisted_amphibious_name_maps_within_inferred_media_type(monke
     (row,) = builtin_discovery.classify_model_ids("dashscope", ["relay-painter"])
 
     assert (row.recognized, row.media_type, row.entry.name if row.entry else None) == (False, "image", "gpt-image-2")
+
+
+def _fake_vertex_client_factory(
+    monkeypatch: pytest.MonkeyPatch,
+    location_handlers: dict[str, list[str] | BaseException | Callable[[], Iterable[SimpleNamespace]]],
+    *,
+    seen_calls: list[tuple[str, float]] | None = None,
+) -> list[str]:
+    """Stub Vertex credential loading and per-location probe client."""
+    loaded_paths: list[str] = []
+
+    def fake_load(credentials_path: str | None):
+        loaded_paths.append(credentials_path or "")
+        return "demo-project", object()
+
+    @contextmanager
+    def fake_open(*, project_id=None, credentials=None, location="global", timeout=30.0, **_kwargs):
+        assert project_id == "demo-project"
+        assert credentials is not None
+        if seen_calls is not None:
+            seen_calls.append((location, timeout))
+
+        def _list():
+            handler = location_handlers[location]
+            if callable(handler):
+                return handler()
+            if isinstance(handler, BaseException):
+                raise handler
+            return [SimpleNamespace(name=n) for n in handler]
+
+        yield SimpleNamespace(models=SimpleNamespace(list=_list))
+
+    monkeypatch.setattr(builtin_discovery, "load_vertex_probe_credentials", fake_load)
+    monkeypatch.setattr(builtin_discovery, "open_google_vertex_probe_client", fake_open)
+    return loaded_paths
+
+
+def test_vertex_discovery_merges_global_and_us_central1_and_dedups_before_classification(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Vertex 多区域发现合并 global 与 us-central1，分类前去重且保留单 API 名对应多官方模型条目。"""
+    data = catalog.factory_snapshot()
+    amphibious_api_name = "gemini-amphibious-test"
+    text_entry = next(e for e in data.entries if e.media_type == "text")
+    image_entry = next(e for e in data.entries if e.media_type == "image")
+    existing_vertex = data.builtin_providers["gemini-vertex"]
+    extra_models = (
+        *existing_vertex.models,
+        BuiltinProviderModel(
+            api_model_name=amphibious_api_name,
+            entry=f"{text_entry.maker}/{text_entry.name}",
+            media_type="text",
+        ),
+        BuiltinProviderModel(
+            api_model_name=amphibious_api_name,
+            entry=f"{image_entry.maker}/{image_entry.name}",
+            media_type="image",
+        ),
+    )
+    monkeypatch.setitem(
+        catalog._LEGACY_MODEL_KEYS,
+        ("gemini-vertex", amphibious_api_name, "image"),
+        f"{amphibious_api_name}-image",
+    )
+    install_catalog(
+        monkeypatch,
+        replace(
+            data,
+            builtin_providers={
+                **data.builtin_providers,
+                "gemini-vertex": BuiltinProviderListing(models=extra_models, defaults=existing_vertex.defaults),
+            },
+        ),
+    )
+
+    seen_calls: list[tuple[str, float]] = []
+    loaded = _fake_vertex_client_factory(
+        monkeypatch,
+        {
+            "global": [
+                f"publishers/google/models/{amphibious_api_name}",
+                "publishers/google/models/gemini-2.5-pro",
+            ],
+            "us-central1": [
+                f"publishers/google/models/{amphibious_api_name}",
+                "publishers/google/models/veo-3.1-generate-preview",
+            ],
+        },
+        seen_calls=seen_calls,
+    )
+
+    result = builtin_discovery.discover_model_ids(
+        "gemini-vertex",
+        {"credentials_path": "/fake/vertex.json"},
+        timeout=12.0,
+    )
+
+    assert loaded == ["/fake/vertex.json"]
+    assert sorted(seen_calls) == [("global", 12.0), ("us-central1", 12.0)]
+    assert result.region_failures == ()
+    assert result.model_ids == [
+        amphibious_api_name,
+        "gemini-2.5-pro",
+        "veo-3.1-generate-preview",
+    ]
+
+    classified = builtin_discovery.classify_model_ids("gemini-vertex", result.model_ids)
+    amphibious_rows = [r for r in classified if r.model_id == amphibious_api_name]
+    assert len(amphibious_rows) == 2
+    assert {r.media_type for r in amphibious_rows} == {"text", "image"}
+    assert all(r.recognized and r.model_key is not None for r in amphibious_rows)
+
+
+def test_vertex_discovery_ignores_environment_base_url(monkeypatch: pytest.MonkeyPatch):
+    from google.oauth2.credentials import Credentials
+
+    monkeypatch.setenv("GOOGLE_VERTEX_BASE_URL", "https://override.invalid/")
+    monkeypatch.setattr(
+        builtin_discovery, "load_vertex_probe_credentials", lambda _: ("test-project", Credentials(token="test-token"))
+    )
+    with capture_http(assert_all_called=True) as router:
+        for host in ("aiplatform.googleapis.com", "us-central1-aiplatform.googleapis.com"):
+            router.get(host=host).respond(json={"models": [{"name": "publishers/google/models/example"}]})
+        result = builtin_discovery.discover_model_ids("gemini-vertex", {"credentials_path": "ignored"})
+    assert result.model_ids == ["example"]
+    assert result.region_failures == ()
+
+
+def test_vertex_discovery_returns_partial_results_when_one_region_fails(monkeypatch: pytest.MonkeyPatch):
+    _fake_vertex_client_factory(
+        monkeypatch,
+        {
+            "global": ["publishers/google/models/gemini-2.5-pro"],
+            "us-central1": PermissionError("403 forbidden"),
+        },
+    )
+
+    result = builtin_discovery.discover_model_ids("gemini-vertex", {"credentials_path": "/fake/vertex.json"})
+
+    assert result.model_ids == ["gemini-2.5-pro"]
+    assert len(result.region_failures) == 1
+    assert result.region_failures[0].location == "us-central1"
+    assert isinstance(result.region_failures[0].error, PermissionError)
+
+
+def test_vertex_discovery_enforces_single_total_timeout_and_preserves_fast_region(monkeypatch: pytest.MonkeyPatch):
+    release = threading.Event()
+
+    entered = threading.Event()
+    advanced = threading.Event()
+    finished = threading.Event()
+
+    def slow_region():
+        try:
+            entered.set()
+            assert release.wait(timeout=10)
+            yield SimpleNamespace(name="publishers/google/models/veo-slow")
+            advanced.set()
+        finally:
+            finished.set()
+
+    def expire_after_fast_region(futures, timeout):
+        assert entered.wait(timeout=10)
+        return wait(futures, timeout=timeout, return_when=FIRST_COMPLETED)
+
+    _fake_vertex_client_factory(
+        monkeypatch,
+        {
+            "global": ["publishers/google/models/gemini-2.5-pro"],
+            "us-central1": slow_region,
+        },
+    )
+
+    try:
+        result = builtin_discovery.discover_model_ids(
+            "gemini-vertex",
+            {"credentials_path": "/fake/vertex.json"},
+            wait_fn=expire_after_fast_region,
+        )
+    finally:
+        release.set()
+
+    assert finished.wait(timeout=10)
+    assert not advanced.is_set()
+
+    assert result.model_ids == ["gemini-2.5-pro"]
+    assert len(result.region_failures) == 1
+    assert result.region_failures[0].location == "us-central1"
+    assert isinstance(result.region_failures[0].error, TimeoutError)
+
+
+def test_vertex_discovery_raises_when_all_regions_fail(monkeypatch: pytest.MonkeyPatch):
+    _fake_vertex_client_factory(
+        monkeypatch,
+        {
+            "global": RuntimeError("global down"),
+            "us-central1": RuntimeError("us-central1 down"),
+        },
+    )
+
+    with pytest.raises(RuntimeError, match="global down"):
+        builtin_discovery.discover_model_ids("gemini-vertex", {"credentials_path": "/fake/vertex.json"})

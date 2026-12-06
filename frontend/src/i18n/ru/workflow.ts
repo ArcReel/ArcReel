@@ -1,7 +1,6 @@
 import type enWorkflow from '../en/workflow';
 
 export default {
-  // ---- Panel shell ----
   'panel_title': 'Ход производства',
   'panel_blocker_count_one': '{{count}} проблема требует исправления',
   'panel_blocker_count_few': '{{count}} проблемы требуют исправления',
@@ -18,7 +17,6 @@ export default {
   'technical_detail': 'Технические детали',
   'next_step': 'Далее: {{step}}',
 
-  // ---- Step list ----
   'next_label': 'Далее',
   'alternatives_lead': 'или',
   'summary_row': '{{title}}: {{status}}',
@@ -49,8 +47,6 @@ export default {
   'status_plan_confirmed': 'Подтверждён',
   'status_plan_pending_review': 'Запланирован, ждёт проверки',
   'status_plan_not_used': 'Плана сценария нет',
-  'status_draft_repair': 'Черновик требует исправления',
-  'status_draft_agent': 'У агента есть незавершённая правка',
   'status_items_storyboard_one': '{{count}} кадр',
   'status_items_storyboard_few': '{{count}} кадра',
   'status_items_storyboard_many': '{{count}} кадров',
@@ -142,7 +138,6 @@ export default {
   'act_asset_batch_few': 'Сгенерировать {{count}} листа материалов',
   'act_asset_batch_many': 'Сгенерировать {{count}} листов материалов',
   'act_asset_batch_other': 'Сгенерировать {{count}} листа материалов',
-  'act_edit_draft': 'Исправить вручную',
   'act_go_confirm': 'Проверить',
   'act_go_plan_script': 'Перейти к планированию сценария',
   'act_provide_source': 'Добавить исходный текст серии',
@@ -154,8 +149,6 @@ export default {
   'act_view_products': 'Открыть товары',
   'act_view_source': 'Открыть исходный текст',
   'act_open_settings': 'Открыть настройки',
-  'next_title_resolve_draft_repair': 'Исправить черновик',
-  'next_title_resolve_draft_agent': 'Разобраться с незавершённой правкой агента',
   'next_title_prepare_script_plan': 'Спланировать сценарий с ИИ',
   'next_title_start_blank_script': 'Начать с пустого',
   'next_title_provide_episode_source': 'Добавить исходный текст серии',
@@ -172,9 +165,6 @@ export default {
   'next_title_generate_videos': 'Сгенерировать видео',
   'next_title_create_edit_timeline': 'Монтаж',
   'next_title_wait_for_task': 'Дождаться завершения генерации',
-  'next_detail_resolve_draft_repair': 'Часть результатов ИИ не соответствует требованиям. Пока черновик не исправлен, итоговое содержимое не меняется.',
-  'next_detail_resolve_draft_agent': 'Завершить эту правку может только агент. Можно также отменить её и вернуться к прежнему содержимому.',
-  'next_detail_resolve_draft_unknown': 'В этой серии есть черновик, который нужно обработать.',
   'next_detail_prepare_script_plan': 'Спланируйте сценарий по исходному тексту серии. После планирования нужно проверить содержание.',
   'next_detail_start_blank_script_storyboard': 'Создайте пустой готовый сценарий, затем добавляйте кадры по одному.',
   'next_detail_start_blank_script_unit': 'Создайте пустой готовый сценарий, затем добавляйте видеофрагменты по одному.',
@@ -230,7 +220,6 @@ export default {
   'refusal_formal_script_missing': 'Сначала нужен готовый сценарий',
   'refusal_formal_script_exists': 'У этой серии уже есть готовый сценарий',
   'refusal_no_pending_authoring': 'Нет записей, ждущих промпта',
-  'refusal_prompt_authoring_draft_pending': 'Сначала обработайте черновик промптов',
   'refusal_ad_brief_and_products_missing': 'Сначала заполните творческий бриф или добавьте товар',
   'refusal_no_available_video': 'Сначала сгенерируйте видео',
   'edit_timeline_default_name': 'Полный монтаж',
@@ -239,7 +228,6 @@ export default {
   'refusal_operation_not_applicable': 'Недоступно для этого типа проекта',
   'refusal_unknown': 'Сейчас недоступно',
 
-  // ---- Stale artifacts ----
   'stale_title_one': '{{count}} результат старше текущего содержимого',
   'stale_title_few': '{{count}} результата старше текущего содержимого',
   'stale_title_many': '{{count}} результатов старше текущего содержимого',
@@ -254,7 +242,6 @@ export default {
   'stale_regenerate_all_many': 'Сгенерировать заново все {{count}} результатов',
   'stale_regenerate_all_other': 'Сгенерировать заново все {{count}} результата',
 
-  // ---- Tasks and provider checkpoint ----
   'tasks_title_one': '{{count}} попытка выполняется',
   'tasks_title_few': '{{count}} попытки выполняются',
   'tasks_title_many': '{{count}} попыток выполняются',
@@ -269,7 +256,6 @@ export default {
   'task_type_text_drama_script_plan': 'План сценария',
   'task_type_text_narration_script_plan': 'План сценария',
   'task_type_text_reference_script_plan': 'План сценария',
-  'task_type_text_draft_repair': 'Исправление черновика',
   'task_type_character': 'Персонаж',
   'task_type_scene': 'Сцена',
   'task_type_prop': 'Реквизит',
@@ -284,7 +270,6 @@ export default {
   'task_status_interrupted': 'прервано',
   'checkpoint_submitted': 'Уже отправлено провайдеру — повторная попытка может быть списана ещё раз.',
 
-  // ---- Batch admission ----
   'admission_blocked_intro': 'Этот пакет не создал ни одной задачи, списаний не было. Исправьте пункты ниже и отправьте заново.',
   'admission_withheld_title_one': '{{count}} видеофрагмент в порядке, но задержан вместе с пакетом:',
   'admission_withheld_title_few': '{{count}} видеофрагмента в порядке, но задержаны вместе с пакетом:',
@@ -314,7 +299,6 @@ export default {
   'duration_seconds': '{{value}} с',
   'unit_request_tier': 'запрошено {{request}}',
 
-  // ---- Next-step phrases ----
   'action_unknown': 'следуйте указаниям агента',
   'action_none': 'ничего делать не нужно',
   'action_retry': 'повторите попытку чуть позже',
@@ -331,7 +315,6 @@ export default {
   'action_repair_project_data': 'попросите агента исправить повреждённый файл проекта',
   'action_collect_project_input': 'добавьте исходный текст и настройки проекта',
   'action_create_episode': 'создайте серию',
-  'action_resolve_draft': 'обработайте черновик этой серии',
   'action_start_blank_script': 'начните готовый сценарий с пустого листа',
   'action_provide_episode_source': 'добавьте исходный текст этой серии',
   'action_add_script_items': 'добавьте кадры',
@@ -351,10 +334,10 @@ export default {
   'action_create_edit_timeline': 'создайте таймлайн монтажа и передайте его агенту',
   'action_retry_project_migration': 'исправьте указанные файлы проекта и повторите обновление данных',
 
-  // ---- Problem summaries ----
   'problem_generation_unit_not_found': 'Этого фрагмента больше нет в сценарии.',
   'problem_generation_unit_input_unusable': 'Этому фрагменту не хватает нужных входных данных.',
   'problem_generation_unit_request_invalid': 'Запрос для этого фрагмента некорректен.',
+  'problem_script_prompt_pending': 'Промпт этого фрагмента ещё не написан. Сначала завершите написание промптов.',
   'problem_generation_artifact_state_unavailable': 'Не удаётся прочитать существующий файл этого фрагмента.',
   'problem_generation_enqueue_failed': 'Не удалось поставить этот фрагмент в очередь.',
   'problem_generation_enqueue_interrupted': 'Постановка в очередь прервалась до того, как этот фрагмент получил задачу; уже поставленные задачи продолжают выполняться.',

@@ -24,12 +24,15 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import MappingProxyType
 from typing import BinaryIO, NamedTuple, Protocol, Self, cast
+from weakref import WeakValueDictionary
 
 import portalocker
 
+from lib.artifacts.legacy_history_index import LegacyHistoryIndex
 from lib.infra.content_digest import (
     CONTENT_DIGEST_RE,
     HASH_ALGORITHM,
@@ -40,6 +43,7 @@ from lib.infra.content_digest import (
     prefixed,
     remember_file_digest,
 )
+from lib.infra.project_write_journal import has_sqlite_history, track_write
 from lib.infra.schema_guards import is_str
 from lib.material.work_files import absent_work_file_digest
 from lib.project.asset_types import ASSET_TYPES, asset_name_comparison_key
@@ -539,9 +543,6 @@ class ArtifactManifest:
             )
         if entry is None:
             return ArtifactComparison(status=ArtifactStatus.MISSING, artifact_path=observation.artifact_path)
-        # A claim is evidence for one exact formal path.  Reusing that claim for
-        # a different pointer would turn an unregistered file into a stale-but-
-        # usable artifact.  Digest drift is stale; path drift has no claim.
         if entry.artifact_path != observation.artifact_path:
             return ArtifactComparison(status=ArtifactStatus.MISSING, artifact_path=observation.artifact_path)
         normalized_expected = (
@@ -601,7 +602,6 @@ class InMemoryArtifactManifestAdapter:
             return ArtifactObservation(artifact_path=normalized, present=normalized in self._artifacts)
 
     def inspect_artifact_content(self, artifact_path: str) -> ArtifactObservation:
-        # In-memory artifacts have no bytes, so their claims carry no content facts.
         return self.inspect_artifact(artifact_path)
 
     def get_entry(self, key: ArtifactKey) -> ArtifactManifestEntry | None:
@@ -697,8 +697,6 @@ class _ManifestFileIdentity(NamedTuple):
 
     @classmethod
     def of(cls, file_stat: os.stat_result) -> Self | None:
-        # No inode means no identity.  Windows ``st_ctime`` is a tunnelled creation
-        # time, but its inode is a sequence-numbered file index.
         if not file_stat.st_ino:
             return None
         changed_ns = file_stat.st_ctime_ns if os.name == "posix" else 0
@@ -712,19 +710,23 @@ class _ManifestFileIdentity(NamedTuple):
 class _ParsedManifest:
     """Immutable raw bytes and validated entries of one Manifest version."""
 
-    __slots__ = ("_decoded", "entries", "raw")
+    __slots__ = ("_decoded", "_lock", "entries", "raw")
 
     def __init__(self, raw: bytes, entries: dict[str, ArtifactManifestEntry]) -> None:
+        self._lock = threading.Lock()
         self.raw = raw
         self.entries: Mapping[str, ArtifactManifestEntry] = MappingProxyType(entries)
         self._decoded: Mapping[ArtifactKey, ArtifactManifestEntry] | None = None
 
     def decoded(self) -> Mapping[ArtifactKey, ArtifactManifestEntry]:
-        decoded = self._decoded
-        if decoded is None:
-            decoded = MappingProxyType({ArtifactKey.decode(encoded): entry for encoded, entry in self.entries.items()})
-            self._decoded = decoded
-        return decoded
+        with self._lock:
+            decoded = self._decoded
+            if decoded is None:
+                decoded = MappingProxyType(
+                    {ArtifactKey.decode(encoded): entry for encoded, entry in self.entries.items()}
+                )
+                self._decoded = decoded
+            return decoded
 
 
 @dataclass(frozen=True, slots=True)
@@ -738,9 +740,14 @@ class _ManifestReadCache:
     """Thread-safe LRU of the latest parsed Manifest per project directory identity."""
 
     def __init__(self, limit: int) -> None:
+        self._read_locks: WeakValueDictionary[_ManifestFileIdentity, threading.Lock] = WeakValueDictionary()
         self._limit = limit
         self._slots: OrderedDict[tuple[int, int], _ManifestCacheSlot] = OrderedDict()
         self._lock = threading.Lock()
+
+    def read_lock(self, identity: _ManifestFileIdentity) -> threading.Lock:
+        with self._lock:
+            return self._read_locks.setdefault(identity, threading.Lock())
 
     def get(self, project: tuple[int, int]) -> _ManifestCacheSlot | None:
         with self._lock:
@@ -807,9 +814,11 @@ class ProjectArtifactManifestAdapter:
         project_dir: Path,
         *,
         nofollow_supported: bool = True,
+        legacy_history: LegacyHistoryIndex | None = None,
         clock_ns: Callable[[], int] = time.time_ns,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self._legacy_history = legacy_history
         self._nofollow_supported = nofollow_supported
         self._clock_ns = clock_ns
         self._sleep = sleep
@@ -853,6 +862,86 @@ class ProjectArtifactManifestAdapter:
             raise ArtifactManifestError(f"project directory changed during adapter initialization: {project_dir}")
         self._project_dir = resolved
         self._project_identity = initial_identity
+        self._batch_dir_fds: dict[tuple[str, ...], int | None] | None = None
+
+    @contextlib.contextmanager
+    def batch_inspect(self) -> Generator[None]:
+        """在单次只读快照内复用 POSIX ``O_NOFOLLOW`` 目录描述符，避免逐件产物重复打开父目录。
+
+        每个目录描述符均从已核验身份的项目根以 ``O_NOFOLLOW | O_DIRECTORY`` 打开，
+        保持对项目根的约束；不支持 ``O_NOFOLLOW`` 或非 POSIX 平台自动回退为逐件路径。
+        """
+        if os.name != "posix" or not self._nofollow_flag or self._batch_dir_fds is not None:
+            yield
+            return
+        directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | self._nofollow_flag
+        try:
+            root_fd = os.open(self._project_dir, directory_flags)
+        except OSError:
+            yield
+            return
+        try:
+            self._assert_open_project_root_identity(root_fd)
+        except ArtifactManifestError:
+            with contextlib.suppress(OSError):
+                os.close(root_fd)
+            yield
+            return
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.close(root_fd)
+            raise
+        dir_fds: dict[tuple[str, ...], int | None] = {(): root_fd}
+        self._batch_dir_fds = dir_fds
+        try:
+            yield
+        finally:
+            self._batch_dir_fds = None
+            for fd in dir_fds.values():
+                if fd is not None:
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
+
+    def _resolve_batch_parent_fd(
+        self,
+        normalized: str,
+        parent_parts: tuple[str, ...],
+        directory_flags: int,
+    ) -> tuple[int | None, ArtifactObservation | None]:
+        dir_fds = self._batch_dir_fds
+        assert dir_fds is not None
+        if parent_parts in dir_fds:
+            fd = dir_fds[parent_parts]
+            if fd is None:
+                return None, ArtifactObservation(artifact_path=normalized, present=False)
+            return fd, None
+        current_fd = dir_fds[()]
+        assert current_fd is not None
+        prefix: tuple[str, ...] = ()
+        for part in parent_parts:
+            prefix = (*prefix, part)
+            if prefix in dir_fds:
+                cached = dir_fds[prefix]
+                if cached is None:
+                    dir_fds[parent_parts] = None
+                    return None, ArtifactObservation(artifact_path=normalized, present=False)
+                current_fd = cached
+                continue
+            try:
+                next_fd = os.open(part, directory_flags, dir_fd=current_fd)
+            except FileNotFoundError:
+                dir_fds[prefix] = None
+                dir_fds[parent_parts] = None
+                return None, ArtifactObservation(artifact_path=normalized, present=False)
+            except OSError as exc:
+                return None, self._artifact_blocked(
+                    normalized,
+                    "artifact_symlink" if exc.errno in {errno.ELOOP, errno.ENOTDIR} else "artifact_unreadable",
+                    f"artifact parent cannot be opened safely: {normalized}: {exc}",
+                )
+            dir_fds[prefix] = next_fd
+            current_fd = next_fd
+        return current_fd, None
 
     @property
     def _nofollow_flag(self) -> int:
@@ -915,7 +1004,7 @@ class ProjectArtifactManifestAdapter:
         需要实际字节的读取方先经 ``lib.material.work_files.local_work_files`` 取回；这里只回答在场与内容身份。
         没有 stat：图片类产物不记内容事实。
         """
-        digest = absent_work_file_digest(self._project_dir, normalized)
+        digest = absent_work_file_digest(self._project_dir, normalized, history=self._legacy_history)
         if digest is None:
             return None
         return ArtifactObservation(
@@ -938,7 +1027,6 @@ class ProjectArtifactManifestAdapter:
             os.read(fd, 1)
             return None, None, None
 
-        # 只要摘要的读取按文件 stat 标识复用；需要字节快照或逐块旁路的调用方必须真读。
         reusable = chunk_observer is None and not include_content_bytes
         if reusable and (cached := cached_file_digest(opened_stat)) is not None:
             return cached, None, None
@@ -979,81 +1067,90 @@ class ProjectArtifactManifestAdapter:
         directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | self._nofollow_flag
         file_flags = os.O_RDONLY | self._nofollow_flag | getattr(os, "O_NONBLOCK", 0) | _binary_open_flag()
         with contextlib.ExitStack() as stack:
-            if not self._nofollow_flag and _is_linkish(self._project_dir):
-                return self._artifact_blocked(
-                    normalized,
-                    "artifact_symlink",
-                    f"project directory is a symlink or junction: {self._project_dir}",
-                )
-            try:
-                root_fd = os.open(self._project_dir, directory_flags)
-            except OSError as exc:
-                return self._artifact_blocked(
-                    normalized,
-                    "artifact_unreadable",
-                    f"project directory is unreadable: {exc}",
-                )
-            stack.callback(os.close, root_fd)
-            try:
-                self._assert_open_project_root_identity(root_fd)
-            except ArtifactManifestError as exc:
-                return self._artifact_blocked(normalized, "artifact_unreadable", str(exc))
-            directory_fd = root_fd
-            cursor = self._project_dir
-            for part in parts[:-1]:
-                cursor /= part
-                expected_parent_identity: tuple[int, int] | None = None
-                if not self._nofollow_flag and _is_linkish(cursor):
+            if self._batch_dir_fds is not None and self._nofollow_flag:
+                parent_parts = parts[:-1]
+                parent_fd, parent_result = self._resolve_batch_parent_fd(normalized, parent_parts, directory_flags)
+                if parent_result is not None:
+                    return parent_result
+                assert parent_fd is not None
+                directory_fd = parent_fd
+                cursor = self._project_dir.joinpath(*parent_parts) if parent_parts else self._project_dir
+            else:
+                if not self._nofollow_flag and _is_linkish(self._project_dir):
                     return self._artifact_blocked(
                         normalized,
                         "artifact_symlink",
-                        f"artifact path contains a symlink or junction: {normalized}",
+                        f"project directory is a symlink or junction: {self._project_dir}",
                     )
-                if not self._nofollow_flag:
+                try:
+                    root_fd = os.open(self._project_dir, directory_flags)
+                except OSError as exc:
+                    return self._artifact_blocked(
+                        normalized,
+                        "artifact_unreadable",
+                        f"project directory is unreadable: {exc}",
+                    )
+                stack.callback(os.close, root_fd)
+                try:
+                    self._assert_open_project_root_identity(root_fd)
+                except ArtifactManifestError as exc:
+                    return self._artifact_blocked(normalized, "artifact_unreadable", str(exc))
+                directory_fd = root_fd
+                cursor = self._project_dir
+                for part in parts[:-1]:
+                    cursor /= part
+                    expected_parent_identity: tuple[int, int] | None = None
+                    if not self._nofollow_flag and _is_linkish(cursor):
+                        return self._artifact_blocked(
+                            normalized,
+                            "artifact_symlink",
+                            f"artifact path contains a symlink or junction: {normalized}",
+                        )
+                    if not self._nofollow_flag:
+                        try:
+                            parent_stat = cursor.stat(follow_symlinks=False)
+                        except FileNotFoundError:
+                            return ArtifactObservation(artifact_path=normalized, present=False)
+                        except OSError as exc:
+                            return self._artifact_blocked(
+                                normalized,
+                                "artifact_unreadable",
+                                f"artifact parent cannot be inspected safely: {normalized}: {exc}",
+                            )
+                        expected_parent_identity = (parent_stat.st_dev, parent_stat.st_ino)
                     try:
-                        parent_stat = cursor.stat(follow_symlinks=False)
+                        next_fd = os.open(part, directory_flags, dir_fd=directory_fd)
                     except FileNotFoundError:
                         return ArtifactObservation(artifact_path=normalized, present=False)
                     except OSError as exc:
                         return self._artifact_blocked(
                             normalized,
-                            "artifact_unreadable",
-                            f"artifact parent cannot be inspected safely: {normalized}: {exc}",
+                            "artifact_symlink" if exc.errno in {errno.ELOOP, errno.ENOTDIR} else "artifact_unreadable",
+                            f"artifact parent cannot be opened safely: {normalized}: {exc}",
                         )
-                    expected_parent_identity = (parent_stat.st_dev, parent_stat.st_ino)
-                try:
-                    next_fd = os.open(part, directory_flags, dir_fd=directory_fd)
-                except FileNotFoundError:
-                    return ArtifactObservation(artifact_path=normalized, present=False)
-                except OSError as exc:
-                    return self._artifact_blocked(
-                        normalized,
-                        "artifact_symlink" if exc.errno in {errno.ELOOP, errno.ENOTDIR} else "artifact_unreadable",
-                        f"artifact parent cannot be opened safely: {normalized}: {exc}",
-                    )
-                stack.callback(os.close, next_fd)
-                if expected_parent_identity is not None:
-                    try:
-                        opened_parent_stat = os.fstat(next_fd)
-                        current_parent_stat = cursor.stat(follow_symlinks=False)
-                    except OSError as exc:
-                        return self._artifact_blocked(
-                            normalized,
-                            "artifact_unreadable",
-                            f"artifact parent changed while it was being opened: {normalized}: {exc}",
-                        )
-                    if (
-                        _is_linkish(cursor)
-                        or not stat.S_ISDIR(opened_parent_stat.st_mode)
-                        or (opened_parent_stat.st_dev, opened_parent_stat.st_ino) != expected_parent_identity
-                        or (current_parent_stat.st_dev, current_parent_stat.st_ino) != expected_parent_identity
-                    ):
-                        return self._artifact_blocked(
-                            normalized,
-                            "artifact_symlink",
-                            f"artifact parent changed while it was being opened: {normalized}",
-                        )
-                directory_fd = next_fd
+                    stack.callback(os.close, next_fd)
+                    if expected_parent_identity is not None:
+                        try:
+                            opened_parent_stat = os.fstat(next_fd)
+                            current_parent_stat = cursor.stat(follow_symlinks=False)
+                        except OSError as exc:
+                            return self._artifact_blocked(
+                                normalized,
+                                "artifact_unreadable",
+                                f"artifact parent changed while it was being opened: {normalized}: {exc}",
+                            )
+                        if (
+                            _is_linkish(cursor)
+                            or not stat.S_ISDIR(opened_parent_stat.st_mode)
+                            or (opened_parent_stat.st_dev, opened_parent_stat.st_ino) != expected_parent_identity
+                            or (current_parent_stat.st_dev, current_parent_stat.st_ino) != expected_parent_identity
+                        ):
+                            return self._artifact_blocked(
+                                normalized,
+                                "artifact_symlink",
+                                f"artifact parent changed while it was being opened: {normalized}",
+                            )
+                    directory_fd = next_fd
             final_path = cursor / parts[-1]
             expected_file_identity: tuple[int, int] | None = None
             if not self._nofollow_flag and _is_linkish(final_path):
@@ -1488,6 +1585,18 @@ class ProjectArtifactManifestAdapter:
 
     @contextmanager
     def _locked(self) -> Generator[int | None]:
+        from lib.artifacts.formal_write import project_metadata_lock
+
+        project_lock = (
+            project_metadata_lock(self._project_dir)
+            if has_sqlite_history(self._project_dir)
+            else contextlib.nullcontext()
+        )
+        with project_lock, self._manifest_lock() as root_fd:
+            yield root_fd
+
+    @contextmanager
+    def _manifest_lock(self) -> Generator[int | None]:
         lock_path = self._project_dir / LOCK_FILENAME
         with self._opened_project_root() as root_fd:
             checked_lock_identity: tuple[int, int] | None = None
@@ -1666,12 +1775,14 @@ class ProjectArtifactManifestAdapter:
         *,
         validate_path_ownership: bool = True,
     ) -> tuple[dict[str, ArtifactManifestEntry], bytes | None]:
-        # Writers mutate the result, so this path always reads and parses afresh.
         handle = self._open_manifest(root_fd)
         if handle is None:
             return {}, None
         with handle:
             raw = self._read_open_manifest(handle)
+        slot = _MANIFEST_READ_CACHE.get(self._project_identity)
+        if slot is not None and slot.parsed.raw == raw:
+            return dict(slot.parsed.entries), raw
         return _parse_manifest(raw, validate_path_ownership=validate_path_ownership), raw
 
     def _load_cached(self, root_fd: int | None) -> tuple[_ParsedManifest, os.stat_result] | None:
@@ -1688,15 +1799,20 @@ class ProjectArtifactManifestAdapter:
             _MANIFEST_READ_CACHE.discard(self._project_identity)
             return None
         with handle:
-            file_stat = self._fstat_open_manifest(handle)
-            identity = _ManifestFileIdentity.of(file_stat)
-            slot = None if identity is None else _MANIFEST_READ_CACHE.get(self._project_identity)
-            if slot is not None and slot.settled and slot.identity == identity:
-                return slot.parsed, file_stat
-            raw = self._read_open_manifest(handle)
-            file_stat = self._fstat_open_manifest(handle)
-            if identity is not None and _ManifestFileIdentity.of(file_stat) != identity:
-                identity = None
+            identity = _ManifestFileIdentity.of(self._fstat_open_manifest(handle))
+            with _MANIFEST_READ_CACHE.read_lock(identity) if identity is not None else contextlib.nullcontext():
+                return self._read_cached_handle(handle)
+
+    def _read_cached_handle(self, handle: BinaryIO) -> tuple[_ParsedManifest, os.stat_result]:
+        file_stat = self._fstat_open_manifest(handle)
+        identity = _ManifestFileIdentity.of(file_stat)
+        slot = None if identity is None else _MANIFEST_READ_CACHE.get(self._project_identity)
+        if slot is not None and slot.settled and slot.identity == identity:
+            return slot.parsed, file_stat
+        raw = self._read_open_manifest(handle)
+        file_stat = self._fstat_open_manifest(handle)
+        if identity is not None and _ManifestFileIdentity.of(file_stat) != identity:
+            identity = None
         if slot is not None and slot.parsed.raw == raw:
             parsed = slot.parsed
         else:
@@ -1715,6 +1831,8 @@ class ProjectArtifactManifestAdapter:
             ) from exc
 
     def _remove_manifest_unlocked(self, root_fd: int | None) -> None:
+        track_write(self._project_dir / MANIFEST_FILENAME)
+
         def unlink() -> None:
             if root_fd is None:
                 (self._project_dir / MANIFEST_FILENAME).unlink()  # hard-delete: infra -- 已清空的产物清单 sidecar
@@ -1724,12 +1842,12 @@ class ProjectArtifactManifestAdapter:
         try:
             _retry_while_held_open(unlink, self._sleep)
         except FileNotFoundError:
-            # Deletion is idempotent; another writer may already have removed the empty sidecar.
             pass
         except OSError as exc:
             raise ArtifactManifestError(f"cannot remove empty artifact manifest: {exc}") from exc
 
     def _atomic_replace(self, content: bytes, root_fd: int | None) -> None:
+        track_write(self._project_dir / MANIFEST_FILENAME)
         if root_fd is None:
             fd, tmp_name = tempfile.mkstemp(
                 prefix=f"{MANIFEST_FILENAME}.",
@@ -2137,6 +2255,7 @@ class ArtifactKey:
         return encode_artifact_key_parts(self.kind.value, self.components)
 
     @classmethod
+    @lru_cache(maxsize=32768)
     def decode(cls, value: str) -> Self:
         if not value.startswith(_KEY_PREFIX):
             raise ValueError("artifact key has an unsupported encoding")
@@ -2210,6 +2329,11 @@ def normalize_artifact_path(value: object) -> str:
 
     if not isinstance(value, str) or not value or "\x00" in value or "\\" in value:
         raise ValueError(f"artifact path must be a non-empty project-relative POSIX path: {value!r}")
+    return _normalize_artifact_path(value)
+
+
+@lru_cache(maxsize=32768)
+def _normalize_artifact_path(value: str) -> str:
     try:
         value.encode("utf-8")
     except UnicodeEncodeError as exc:

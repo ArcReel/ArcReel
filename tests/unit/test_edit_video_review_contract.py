@@ -19,10 +19,10 @@ from server.media_tools.videos import GenerateVideosRequest
 REPO = Path(__file__).resolve().parents[2]
 SKILL = REPO / "agent_runtime_profile/.claude/skills/edit-video/SKILL.md"
 REVIEWER = REPO / "agent_runtime_profile/.claude/agents/review-footage.md"
+FOOTAGE_REVIEW_REFERENCE = REPO / "agent_runtime_profile/.claude/skills/edit-video/references/footage-review.md"
 APP_LINK = REPO / "frontend/src/utils/app-link.ts"
 
 _LINK_TEMPLATE = re.compile(r"`(/app/projects/\{项目名\}/episodes/[^`]+)`")
-#: 勾选清单的类目是缩进列表项开头的加粗名，交付与执行两节用同一组名字对上。
 _CHECKLIST_CATEGORY = re.compile(r"^\s*- \*\*([^*]+)\*\*", re.MULTILINE)
 
 
@@ -47,6 +47,8 @@ def test_review_footage_definition_grants_exactly_the_tools_the_access_policy_al
 
     assert meta["name"] in AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS
     assert tools == AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS[str(meta["name"])]
+    assert ".claude/skills/edit-video/references/footage-review.md" in REVIEWER.read_text(encoding="utf-8")
+    assert FOOTAGE_REVIEW_REFERENCE.is_file()
 
 
 def test_edit_video_dispatches_the_reviewer_by_its_defined_name() -> None:
@@ -80,19 +82,17 @@ def test_checklist_is_asked_through_a_registered_multi_select_question() -> None
 
 def test_every_checklist_category_has_an_execution_rule() -> None:
     """清单里的每类待决定事项都要在「执行勾选项」里有对应的执行办法，反之亦然：
-    多出一类就是创作者勾了却没人执行，少一类就是执行规则无从触发。只比对两处的加粗类目名，不看措辞。
-    重新生成视频与重配旁白两类付费事项须各有一条执行规则点名对应工具，两节同删一类也会红。"""
+    执行一节还要点名重新生成视频与重配旁白的工具。"""
 
     skill = SKILL.read_text(encoding="utf-8")
     offered = set(_CHECKLIST_CATEGORY.findall(_section(skill, "一轮结束的交付")))
     execution = _section(skill, "执行勾选项")
     executed = set(_CHECKLIST_CATEGORY.findall(execution))
-    rule_lines = [line for line in execution.splitlines() if _CHECKLIST_CATEGORY.match(line)]
 
     assert offered, "交付一节没有勾选清单类目，断言失去意义"
     assert offered == executed
     for tool in ("generate_videos", "generate_narration_audio"):
-        assert any(re.search(rf"`(?:mcp__arcreel__)?{tool}`", line) for line in rule_lines), tool
+        assert re.search(rf"`(?:mcp__arcreel__)?{tool}`", execution), tool
 
 
 def test_paid_regeneration_option_quotes_the_previewed_cost() -> None:

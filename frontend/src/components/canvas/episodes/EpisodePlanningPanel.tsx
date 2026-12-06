@@ -1,10 +1,12 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bot, CheckCircle2, Loader2, Sparkles } from "lucide-react";
 
 import { API } from "@/api";
 import { EPISODE_PLANNING_SLOTS, enqueueEpisodePlanning } from "@/actions/generation";
 import { prefillAssistant } from "@/components/shared/prefill-assistant";
+import { TextTaskLongWaitHint, TextTaskProgress } from "@/components/shared/TextTaskProgress";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,7 +14,7 @@ import { PopoverDescription, PopoverTitle } from "@/components/ui/popover";
 import { withInstruction } from "@/components/layout/project-guide";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import { isResourceBusy, useTasksStore } from "@/stores/tasks-store";
+import { useActiveEpisodePlan, selectRecentTasks, isResourceBusy, useTasksStore } from "@/stores/tasks-store";
 import type { EpisodesView } from "@/types";
 import { errMsg } from "@/utils/async";
 import { lastInstruction, rememberInstruction } from "@/utils/last-instruction";
@@ -24,16 +26,10 @@ import { PlanningFailureNote } from "./PlanningFailureNote";
 interface Props {
   projectName: string;
   view: EpisodesView;
-  /** 本项目有分集规划在排队或执行。 */
   active: boolean;
-  /** 已提交规划或交给 Agent：调用方据此收起弹层。 */
   onStarted?: () => void;
 }
 
-/**
- * 「分集」视图页头「AI 规划分集」弹层的内容：附加指令、「交给 Agent」与直接调用，进行中显示进度与停止，
- * 上一次规划失败时给出原因与出路，整本规划完后给出体量统计。
- */
 export function EpisodePlanningPanel({ projectName, view, active, onStarted }: Props) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [instruction, setInstruction] = useState(() => lastInstruction(projectName));
@@ -41,23 +37,10 @@ export function EpisodePlanningPanel({ projectName, view, active, onStarted }: P
   const [stopRequested, setStopRequested] = useState(false);
   const [finishingWindow, setFinishingWindow] = useState(false);
   const instructionId = useId();
-  const tasks = useTasksStore((s) => s.tasks);
+  const tasks = useTasksStore(useShallow(selectRecentTasks));
+  const activeTask = useActiveEpisodePlan(projectName);
   const targetSeconds = useProjectsStore((s) => s.currentProjectData?.episode_target_duration ?? null);
   const failure = useMemo(() => (active ? null : lastPlanningFailure(tasks, projectName)), [active, tasks, projectName]);
-  const queuedWindow = tasks.some(
-    (task) =>
-      task.project_name === projectName &&
-      task.task_type === "text_episode_plan" &&
-      task.status === "queued" &&
-      (EPISODE_PLANNING_SLOTS as readonly string[]).includes(task.resource_id),
-  );
-
-  // 停止的时机：执行中的那一窗在请求模型前才把下一窗排进队列，停止若落在这之前就取消不到它；
-  // 停止请求未了结时，再看到排队的窗口就再停一次。
-  useEffect(() => {
-    if (active && stopRequested && queuedWindow) void API.stopEpisodePlanning(projectName).catch(() => undefined);
-  }, [active, stopRequested, queuedWindow, projectName]);
-  // 规划结束即了结停止请求，下一次规划从头开始
   if (!active && (stopRequested || finishingWindow)) {
     setStopRequested(false);
     setFinishingWindow(false);
@@ -65,7 +48,6 @@ export function EpisodePlanningPanel({ projectName, view, active, onStarted }: P
 
   const remaining = remainingUnits(view);
   const started = view.cut_units > 0;
-  // 删除中间的切出集留下的空段不在接续规划的范围里，要用空段上的按钮单独规划
   const hasGaps = view.files.some((file) => file.segments.some((segment) => segment.gap && segment.units > 0));
   const percent = view.units === 0 ? 0 : Math.round((view.cut_units / view.units) * 100);
 
@@ -111,6 +93,12 @@ export function EpisodePlanningPanel({ projectName, view, active, onStarted }: P
           <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-primary" />
           <PopoverTitle>{t("dashboard:episode_planning_running", { percent })}</PopoverTitle>
         </div>
+        {activeTask ? (
+          <div className="flex flex-col gap-1">
+            <TextTaskProgress task={activeTask} showIcon={false} showLongWaitHint={false} />
+            <TextTaskLongWaitHint task={activeTask} />
+          </div>
+        ) : null}
         <PopoverDescription>
           {finishingWindow ? t("dashboard:episode_planning_finishing") : t("dashboard:episode_planning_running_hint")}
         </PopoverDescription>

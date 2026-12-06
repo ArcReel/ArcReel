@@ -37,8 +37,9 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset import Asset, AssetDerivative
 from lib.infra.async_thread import run_noninterruptible_async
 from lib.infra.content_digest import sha256_file
@@ -61,12 +62,12 @@ from lib.material.work_files import (
     evict_idle_work_file,
     fetch_object_content,
     in_use_or_recent,
+    is_connection_relocating_in_process,
 )
 from lib.project.asset_types import ASSET_SPECS
 
 logger = logging.getLogger(__name__)
 
-#: 全局资产库条目作为正式对象引用方与供应商素材关联持有方时的键前缀（``docs/adr/0118`` 的非项目引用方格式）。
 LIBRARY_HOLDER_PREFIX = "asset-library:"
 
 
@@ -121,7 +122,6 @@ class GlobalImage:
         }
 
 
-#: 条目没有图片时写入的列值。
 NO_IMAGE_COLUMNS: dict[str, Any] = {
     "image_path": None,
     "image_digest": None,
@@ -142,9 +142,8 @@ class GlobalImageWriter:
     data_root: Path
     holder: str
     storage: ObjectContentStorage | None
-    session_factory: async_sessionmaker[AsyncSession] | None = None
+    session_factory: AsyncSessionFactory | None = None
     saved: list[GlobalImage] = field(default_factory=list)
-    #: 本次写入落盘的库存储文件（相对数据根），失败时由 :meth:`discard` 删除。
     written: list[str] = field(default_factory=list)
     _committed: bool = field(default=False, init=False)
 
@@ -209,7 +208,7 @@ async def global_image_commit(
     holder: str,
     *,
     saves_images: bool = True,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> AsyncGenerator[GlobalImageWriter]:
     """库条目 ``holder`` 写入新图片的正式提交入口：图片按全局设置保存在本地或对象存储。
 
@@ -230,7 +229,7 @@ async def forget_global_images(
     holder: str,
     images: Iterable[GlobalImage | None],
     *,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> None:
     """条目 ``holder`` 不再使用这些图片（换图或覆盖）：逐张撤下引用，失去全部引用的对象按保留契约统一回收。"""
     for image in images:
@@ -238,9 +237,7 @@ async def forget_global_images(
             await remove_reference(image.stored, holder, image.content_id, session_factory=session_factory)
 
 
-async def release_library_entry(
-    holder: str, *, session_factory: async_sessionmaker[AsyncSession] | None = None
-) -> None:
+async def release_library_entry(holder: str, *, session_factory: AsyncSessionFactory | None = None) -> None:
     """库条目已删除：撤下它名下的全部引用，失去全部引用的对象按保留契约统一回收。"""
     await release_holder(holder, session_factory=session_factory)
 
@@ -255,8 +252,6 @@ def _delete_files(data_root: Path, rel_paths: Iterable[str]) -> None:
             logger.warning("delete global asset file failed: %s", rel_path)
 
 
-# ---- 读取：工作文件取回 -------------------------------------------------------------------------
-
 _FETCH_LOCKS: dict[tuple[int, str], asyncio.Lock] = {}
 
 
@@ -268,13 +263,13 @@ def _fetch_lock(path: Path) -> asyncio.Lock:
     return lock
 
 
-def _default_session_factory() -> async_sessionmaker[AsyncSession]:
+def _default_session_factory() -> AsyncSessionFactory:
     from lib.db import async_session_factory
 
     return async_session_factory
 
 
-async def _remote_image(session_factory: async_sessionmaker[AsyncSession], rel_path: str) -> GlobalImage | None:
+async def _remote_image(session_factory: AsyncSessionFactory, rel_path: str) -> GlobalImage | None:
     async with session_factory() as session:
         for model in (Asset, AssetDerivative):
             stmt = select(model).where(model.image_path == rel_path, model.image_storage.is_not(None)).limit(1)
@@ -303,7 +298,7 @@ def _install(target: Path, digest: str | None, data: bytes) -> None:
 
 
 async def ensure_global_image(
-    data_root: Path, rel_path: str, *, session_factory: async_sessionmaker[AsyncSession] | None = None
+    data_root: Path, rel_path: str, *, session_factory: AsyncSessionFactory | None = None
 ) -> bool:
     """``rel_path`` 是库里远端图片的工作文件且不在本地时，从对象存储取回并按摘要校验。返回是否做了取回。
 
@@ -326,10 +321,9 @@ async def ensure_global_image(
     return True
 
 
-# ---- 清理 -------------------------------------------------------------------------------------
-
-
-def _evict(target: Path, digest: str, idle_before: float) -> tuple[int, int, int]:
+def _evict(target: Path, digest: str, idle_before: float, connection_id: int) -> tuple[int, int, int]:
+    if is_connection_relocating_in_process(connection_id):
+        return 0, 0, 0
     try:
         stat_result = target.stat()
     except OSError:
@@ -338,37 +332,69 @@ def _evict(target: Path, digest: str, idle_before: float) -> tuple[int, int, int
         return 0, 0, 1
     if sha256_file(target) != digest:
         return 0, 0, 0
-    return evict_idle_work_file(target, stat_result, idle_before)
+    return evict_idle_work_file(target, stat_result, idle_before, connection_id)
 
 
 async def cleanup_global_work_files(
     data_root: Path,
     *,
     min_idle: timedelta = DEFAULT_MIN_IDLE,
-    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> CacheCleanupResult:
     """删除库里远端图片闲置超过 ``min_idle`` 的本地工作文件，口径同 ``cleanup_work_cache``。
 
     只删除远端已确认保存（``stored``）、本地内容与摘要一致、此刻没有使用登记的文件；本地图片不受影响。
+    每张图片逐出前在条目锁内复核数据库记录，防止刚转正为永久本地的图片被并发清理误删。
     """
+    from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
+
     session_factory = session_factory or _default_session_factory()
     idle_before = time.time() - min_idle.total_seconds()
+    candidates: list[tuple[type[Asset] | type[AssetDerivative], str, str, GlobalImage]] = []
     async with session_factory() as session:
-        images = [
-            image
-            for model in (Asset, AssetDerivative)
-            for row in (await session.execute(select(model).where(model.image_storage.is_not(None)))).scalars()
-            if (image := GlobalImage.of(row)) is not None and image.stored is not None and image.digest is not None
-        ]
-        stored = await stored_object_keys(session, {image.stored for image in images if image.stored})
+        active_conn = await ObjectStorageConnectionRepository(session).get()
+        relocating_conn_id = active_conn.id if active_conn is not None and active_conn.relocating else None
+        for model in (Asset, AssetDerivative):
+            rows = (await session.execute(select(model).where(model.image_storage.is_not(None)))).scalars()
+            for row in rows:
+                image = GlobalImage.of(row)
+                if image is None or image.stored is None or image.digest is None:
+                    continue
+                if relocating_conn_id is not None and image.stored.connection_id == relocating_conn_id:
+                    continue
+                asset_id = row.id if isinstance(row, Asset) else row.asset_id
+                candidates.append((model, row.id, asset_id, image))
+        stored = await stored_object_keys(
+            session, {image.stored for _model, _row_id, _asset_id, image in candidates if image.stored}
+        )
     removed = freed = kept = 0
-    for image in images:
+    for model, row_id, asset_id, image in candidates:
         if image.stored not in stored or image.digest is None:
             continue
-        count, size, in_use = await asyncio.to_thread(_evict, Path(data_root) / image.path, image.digest, idle_before)
-        removed += count
-        freed += size
-        kept += in_use
+        async with library_entry_lock(asset_id):
+            async with session_factory() as session:
+                current_conn = await ObjectStorageConnectionRepository(session).get()
+                if (
+                    current_conn is not None
+                    and current_conn.relocating
+                    and image.stored.connection_id == current_conn.id
+                ):
+                    continue
+                fresh = await session.get(model, row_id)
+                fresh_image = GlobalImage.of(fresh) if fresh is not None else None
+                if (
+                    fresh_image is None
+                    or fresh_image.stored != image.stored
+                    or fresh_image.path != image.path
+                    or fresh_image.digest != image.digest
+                ):
+                    continue
+            count, size, in_use = await asyncio.to_thread(
+                _evict, Path(data_root) / image.path, image.digest, idle_before, image.stored.connection_id
+            )
+            removed += count
+            freed += size
+            kept += in_use
     if removed:
         logger.info("清理全局资产库远端图片工作文件 %d 个，释放 %d 字节", removed, freed)
     return CacheCleanupResult(removed=removed, freed_bytes=freed, kept_in_use=kept)

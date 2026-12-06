@@ -97,9 +97,22 @@ def test_rules_exhaust_the_six_content_and_generation_mode_combinations() -> Non
         ("ad", "reference_video"),
     }
 
+    expected_script_plans = {
+        ("narration", "storyboard"): ("narration", "script_plan_segments.json"),
+        ("narration", "reference_video"): ("reference_video", "script_plan_reference_units.json"),
+        ("drama", "storyboard"): ("drama", "script_plan_normalized_script.json"),
+        ("drama", "reference_video"): ("reference_video", "script_plan_reference_units.json"),
+        ("ad", "storyboard"): (None, None),
+        ("ad", "reference_video"): (None, None),
+    }
+
     for content_mode, generation_mode in WORKFLOW_RULES:
         rule = workflow_rule(content_mode, generation_mode)
         step_ids = [step.id for step in rule.steps]
+        assert not hasattr(rule, "preprocessor")
+        assert (rule.script_plan_kind, rule.script_plan_artifact) == expected_script_plans[
+            (content_mode, generation_mode)
+        ]
         assert "narration_delivery" not in step_ids
         assert "export" not in step_ids
         assert step_ids[-3:] == ["storyboard", "video", "edit"]
@@ -242,7 +255,6 @@ def test_multiple_admission_repairs_preserve_the_first_structured_action() -> No
         admission=admission.to_payload(),
     )
 
-    # 逐单元问题只在视频一步的准入结论里陈述一次，不再复制到步骤问题与顶层汇总。
     assert [p.code for step in plan.steps for p in step.problems] == []
     assert plan.problems == []
     assert [p["code"] for unit in _step(plan, "video").admission["units"] for p in unit["problems"]] == [

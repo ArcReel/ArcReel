@@ -10,6 +10,8 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useProjectsStore } from "@/stores/projects-store";
+import { createDeferred } from "@/test/deferred";
+import { makeWorkspaceResponse } from "@/test/factories";
 import { AppRoutes } from "@/router";
 
 vi.mock("@/components/layout", () => ({
@@ -53,14 +55,11 @@ describe("AppRoutes", () => {
   beforeEach(() => {
     resetStores();
     useAuthStore.setState({ isAuthenticated: true, isLoading: false });
-    // ConfigStatusLoader 在 AppRoutes 中始终挂载；预置 initialized 让其 fetch() 短路，
-    // 路由测试无需关心配置状态，也避免触发未 mock 的供应商接口与退避重试。
     useConfigStatusStore.setState({ initialized: true });
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
-    // 个别用例切到 fake timers,统一还原,避免污染其它用例。
     vi.useRealTimers();
   });
 
@@ -80,33 +79,32 @@ describe("AppRoutes", () => {
     expect(screen.getByRole("link", { name: "返回首页" })).toHaveAttribute("href", "/app/projects");
   });
 
-  // 旧的 lorebook、clues 入口已移除且不重定向；项目内未注册的子路径保留工作区外壳，空状态由画布显示。
   it.each(["/app/projects/demo/lorebook", "/app/projects/demo/clues", "/app/projects/demo/unknown/"])(
     "keeps the workspace shell for the unregistered workspace path %s",
     async (path) => {
-      vi.spyOn(API, "getProject").mockResolvedValue({
-        project: { title: "Demo", content_mode: "narration", style: "Anime", episodes: [], characters: {}, scenes: {}, props: {} },
-        scripts: {},
-      });
+      vi.spyOn(API, "getWorkspace").mockResolvedValue(
+        makeWorkspaceResponse({ title: "Demo", content_mode: "narration", style: "Anime", episodes: [], characters: {}, scenes: {}, props: {} }),
+      );
       renderAt(path);
       expect(await screen.findByTestId("studio-canvas-router")).toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: "页面未找到" })).not.toBeInTheDocument();
     },
   );
 
-  it("loads project workspace and resets assistant state", async () => {
-    vi.spyOn(API, "getProject").mockResolvedValue({
-      project: {
+  it("loads project workspace and resets assistant state without fetching scripts", async () => {
+    const getScriptSpy = vi.spyOn(API, "getScript");
+    const getProjectSpy = vi.spyOn(API, "getProject");
+    vi.spyOn(API, "getWorkspace").mockResolvedValue(
+      makeWorkspaceResponse({
         title: "Demo Project",
         content_mode: "narration",
         style: "Anime",
-        episodes: [],
+        episodes: [{ episode: 1, title: "EP1", script_file: "scripts/episode_1.json", script_status: "generated" }],
         characters: {},
         scenes: {},
         props: {},
-      },
-      scripts: {},
-    });
+      }),
+    );
 
     useAssistantStore.setState({
       sessions: [
@@ -131,8 +129,14 @@ describe("AppRoutes", () => {
     expect(await screen.findByTestId("studio-layout")).toBeInTheDocument();
     expect(await screen.findByTestId("studio-canvas-router")).toBeInTheDocument();
     await waitFor(() => {
-      expect(API.getProject).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
+      expect(API.getWorkspace).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
+      expect(API.getWorkspace).toHaveBeenCalledWith("demo", {
+        includeEpisodes: false,
+        signal: expect.any(AbortSignal),
+      });
     });
+    expect(getProjectSpy).not.toHaveBeenCalled();
+    expect(getScriptSpy).not.toHaveBeenCalled();
 
     const assistant = useAssistantStore.getState();
     expect(assistant.sessions).toEqual([]);
@@ -154,16 +158,270 @@ describe("AppRoutes", () => {
     expect(useProjectsStore.getState().currentProjectData).toBeNull();
   });
 
-  it("切换界面语言不重跑真实项目的加载", async () => {
-    // 回归：演示项目的常量随 `t` 重灌，但这条依赖不能落到真实项目的加载 effect 上——
-    // 否则切语言会先清空 store 闪一次空态，还连带清掉 Agent 会话状态。
-    vi.spyOn(API, "getProject").mockResolvedValue({
+  it("直达单集页时并行拉取 workspace 与当前集剧本，快速切集丢弃过期响应", async () => {
+    const ws = makeWorkspaceResponse({
+      title: "Demo",
+      content_mode: "narration",
+      style: "Anime",
+      episodes: [
+        { episode: 1, title: "EP1", script_file: "scripts/episode_1.json", script_status: "generated" },
+        { episode: 2, title: "EP2", script_file: "scripts/episode_2.json", script_status: "generated" },
+      ],
+      characters: {},
+      scenes: {},
+      props: {},
+    });
+    const workspace = createDeferred<typeof ws>();
+    const broad = createDeferred<typeof ws>();
+    const projection = (episode: number) => ({
+      ...ws,
       project: {
+        ...ws.project,
+        episodes: ws.project.episodes.map(({ script_status: _status, ...row }) => row),
+      },
+      summary: { ...ws.summary, episodes_summary: null, episodes: ws.summary.episodes.filter((row) => row.episode === episode) },
+    });
+    vi.spyOn(API, "getWorkspace").mockImplementation((_name, options) => {
+      if (options?.episodes?.[0] === 2) return Promise.resolve(projection(2));
+      return options?.episodes ? workspace.promise : broad.promise;
+    });
+    const ep1Deferred = createDeferred<Awaited<ReturnType<typeof API.getScript>>>();
+    const ep2Deferred = createDeferred<Awaited<ReturnType<typeof API.getScript>>>();
+    let ep1Signal: AbortSignal | undefined;
+    const getScriptSpy = vi.spyOn(API, "getScript").mockImplementation((_proj, file, options) => {
+      if (file === "episode_1.json") {
+        ep1Signal = options?.signal;
+        return ep1Deferred.promise;
+      }
+      return ep2Deferred.promise;
+    });
+
+    const { hook, navigate } = memoryLocation({ path: "/app/projects/demo/episodes/1" });
+    render(
+      <Router hook={hook}>
+        <AppRoutes />
+      </Router>,
+    );
+
+    await waitFor(() => {
+      expect(API.getWorkspace).toHaveBeenCalledWith("demo", { episodes: [1], signal: expect.any(AbortSignal) });
+      expect(getScriptSpy).toHaveBeenCalledWith("demo", "episode_1.json", { speculative: true, onVersion: expect.any(Function), signal: expect.any(AbortSignal) });
+    });
+
+    await act(async () => workspace.resolve(projection(1)));
+    expect(useProjectsStore.getState().currentProjectData?.status).toBeUndefined();
+    expect(useProjectsStore.getState().currentProjectData?.episodes[0].script_status).toBe("generated");
+    act(() => navigate("/app/projects/demo/episodes/2"));
+    await waitFor(() => {
+      expect(getScriptSpy).toHaveBeenCalledWith("demo", "episode_2.json", { signal: expect.any(AbortSignal) });
+    });
+    expect(useProjectsStore.getState().currentProjectData?.status).toBeUndefined();
+    expect(useProjectsStore.getState().currentProjectData?.episodes[0].script_status).toBe("generated");
+    expect(useProjectsStore.getState().currentProjectData?.episodes[1].script_status).toBe("generated");
+    expect(ep1Signal?.aborted).toBe(true);
+
+    await act(async () => {
+      ep2Deferred.resolve({ script: { episode: 2, segments: [] }, revision: "r2" } as never);
+    });
+
+    await waitFor(() => {
+      expect(Object.keys(useProjectsStore.getState().currentScripts)).toEqual(["episode_2.json"]);
+      expect(useProjectsStore.getState().activeEpisodeScript.episode).toBe(2);
+    });
+    await act(async () => broad.resolve(ws));
+    expect(getScriptSpy).toHaveBeenCalledTimes(2);
+    await act(async () => ep1Deferred.resolve({ script: { episode: 1, segments: [] }, revision: "r1" } as never));
+    expect(Object.keys(useProjectsStore.getState().currentScripts)).toEqual(["episode_2.json"]);
+    expect(useProjectsStore.getState().activeEpisodeScript.episode).toBe(2);
+  });
+
+  it.each([true, false])("切到未生成剧本分集后更新状态并清空旧脚本（先切集：%s）", async (switchFirst) => {
+    const ws = makeWorkspaceResponse({
+      title: "Demo",
+      content_mode: "narration",
+      style: "Anime",
+      episodes: [
+        { episode: 1, title: "EP1", script_file: "scripts/episode_1.json", script_status: "generated" },
+        { episode: 2, title: "EP2", script_file: "", script_status: "segmented" },
+      ],
+      characters: {},
+      scenes: {},
+      props: {},
+    });
+    const projection = (episode: number) => ({
+      ...ws,
+      project: {
+        ...ws.project,
+        episodes: ws.project.episodes.map(({ script_status: _status, ...row }) => row),
+      },
+      summary: { ...ws.summary, episodes_summary: null, episodes: ws.summary.episodes.filter((row) => row.episode === episode) },
+    });
+    const broad = createDeferred<typeof ws>();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, options) => {
+      expect(options?.signal).toBeInstanceOf(AbortSignal);
+      switch (String(input)) {
+        case "/api/v1/projects/demo/workspace?episodes=1": return Response.json(projection(1));
+        case "/api/v1/projects/demo/workspace?episodes=2": return Response.json(projection(2));
+        case "/api/v1/projects/demo/workspace": return Response.json(await broad.promise);
+        case "/api/v1/projects/demo/scripts/episode_1.json":
+          return Response.json({ script: { episode: 1, segments: [] }, revision: "r1" });
+        default: throw new Error(`Unexpected request ${input}`);
+      }
+    });
+
+    const { hook, navigate } = memoryLocation({ path: "/app/projects/demo/episodes/1" });
+    render(<Router hook={hook}><AppRoutes /></Router>);
+
+    await waitFor(() => {
+      expect(useProjectsStore.getState().activeEpisodeScript.status).toBe("ready");
+      expect(useProjectsStore.getState().activeEpisodeScript.episode).toBe(1);
+    });
+
+    if (switchFirst) await act(async () => navigate("/app/projects/demo/episodes/2"));
+    const episodeTwoRequests = fetchSpy.mock.calls.filter(([url]) => url === "/api/v1/projects/demo/workspace?episodes=2");
+    expect(episodeTwoRequests).toHaveLength(switchFirst ? 1 : 0);
+    expect(useProjectsStore.getState().currentProjectData?.episodes[1].script_status).toBe(switchFirst ? "segmented" : undefined);
+    await act(async () => broad.reject(new Error("timeout")));
+    await waitFor(() => expect(useProjectsStore.getState().projectDetailLoading).toBe(false));
+    if (!switchFirst) act(() => navigate("/app/projects/demo/episodes/2"));
+    await waitFor(() => {
+      expect(useProjectsStore.getState().currentProjectData?.episodes[1].script_status).toBe("segmented");
+      expect(useProjectsStore.getState().activeEpisodeScript.episode).toBeNull();
+      expect(useProjectsStore.getState().currentScripts).toEqual({});
+    });
+  });
+
+  it("全量 workspace 先于按集预览失败时丢弃迟到的按集预览", async () => {
+    const ws = makeWorkspaceResponse({
+      title: "Demo",
+      content_mode: "narration",
+      style: "Anime",
+      episodes: [{ episode: 1, title: "EP1", script_file: "scripts/episode_1.json", script_status: "generated" }],
+      characters: {},
+      scenes: {},
+      props: {},
+    });
+    const partial = createDeferred<typeof ws>();
+    const broad = createDeferred<typeof ws>();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, options) => {
+      expect(options?.signal).toBeInstanceOf(AbortSignal);
+      switch (String(input)) {
+        case "/api/v1/projects/demo/workspace?episodes=1": return Response.json(await partial.promise);
+        case "/api/v1/projects/demo/workspace": return Response.json(await broad.promise);
+        case "/api/v1/projects/demo/scripts/episode_1.json":
+          return Response.json({ script: { episode: 1, segments: [] }, revision: "r1" });
+        default: throw new Error(`Unexpected request ${input}`);
+      }
+    });
+
+    const { hook } = memoryLocation({ path: "/app/projects/demo/episodes/1" });
+    render(<Router hook={hook}><AppRoutes /></Router>);
+
+    await act(async () => broad.reject(new Error("boom")));
+    await waitFor(() => expect(useProjectsStore.getState().projectDetailLoading).toBe(false));
+
+    await act(async () => partial.resolve({
+      ...ws,
+      summary: { ...ws.summary, episodes_summary: null },
+    }));
+    expect(useProjectsStore.getState().currentProjectData).toBeNull();
+  });
+
+  it("冷开工作台首页先消费无分集概览预览，全量到达前切到分集也能按集加载且不被迟到全量覆盖", async () => {
+    const ws = makeWorkspaceResponse({
+      title: "Demo",
+      content_mode: "narration",
+      style: "Anime",
+      episodes: [
+        { episode: 1, title: "EP1", script_file: "scripts/episode_1.json", script_status: "generated" },
+        { episode: 2, title: "EP2", script_file: "scripts/episode_2.json", script_status: "generated" },
+      ],
+      characters: {},
+      scenes: {},
+      props: {},
+    });
+    const strippedEpisodes = ws.project.episodes.map(({ script_status: _s, status: _st, ...row }) => row);
+    const overview = {
+      ...ws,
+      project: { ...ws.project, episodes: strippedEpisodes },
+      summary: { ...ws.summary, episodes: [], episodes_summary: null },
+      asset_fingerprints: {},
+    };
+    const ep2Projection = {
+      ...ws,
+      project: { ...ws.project, episodes: strippedEpisodes },
+      summary: { ...ws.summary, episodes: [ws.summary.episodes[1]], episodes_summary: null, assets: {} },
+    };
+    const overviewDeferred = createDeferred<typeof ws>();
+    const broadDeferred = createDeferred<typeof ws>();
+    const getWorkspaceSpy = vi.spyOn(API, "getWorkspace").mockImplementation((_name, options) => {
+      if (options?.includeEpisodes === false) return overviewDeferred.promise;
+      if (options?.episodes?.[0] === 2) return Promise.resolve(ep2Projection);
+      return broadDeferred.promise;
+    });
+    const getScriptSpy = vi.spyOn(API, "getScript").mockResolvedValue({
+      script: { episode: 2, segments: [] } as never,
+      revision: "r2",
+    });
+
+    const { hook, navigate } = memoryLocation({ path: "/app/projects/demo" });
+    render(<Router hook={hook}><AppRoutes /></Router>);
+
+    await waitFor(() => {
+      expect(getWorkspaceSpy).toHaveBeenCalledWith("demo", {
+        includeEpisodes: false,
+        signal: expect.any(AbortSignal),
+      });
+      expect(getWorkspaceSpy).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
+    });
+
+    await act(async () => overviewDeferred.resolve(overview));
+    expect(useProjectsStore.getState().currentProjectData?.title).toBe("Demo");
+    expect(useProjectsStore.getState().currentProjectData?.status).toBeUndefined();
+    expect(useProjectsStore.getState().projectDetailLoading).toBe(true);
+
+    act(() => navigate("/app/projects/demo/episodes/2"));
+    await waitFor(() => {
+      expect(getWorkspaceSpy).toHaveBeenCalledWith("demo", { episodes: [2], signal: expect.any(AbortSignal) });
+      expect(getScriptSpy).toHaveBeenCalledWith("demo", "episode_2.json", { signal: expect.any(AbortSignal) });
+      expect(useProjectsStore.getState().activeEpisodeScript.episode).toBe(2);
+      expect(useProjectsStore.getState().activeEpisodeScript.status).toBe("ready");
+    });
+
+    await act(async () => broadDeferred.resolve(ws));
+    await waitFor(() => expect(useProjectsStore.getState().projectDetailLoading).toBe(false));
+    expect(useProjectsStore.getState().currentProjectData?.status?.episodes_summary.total).toBe(2);
+    expect(useProjectsStore.getState().activeEpisodeScript.episode).toBe(2);
+    expect(Object.keys(useProjectsStore.getState().currentScripts)).toEqual(["episode_2.json"]);
+    expect(getScriptSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("自定义绑定的剧本读取期间切到同项目概览会结束工作台加载", async () => {
+    vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse({
+      title: "Demo", content_mode: "narration", style: "", characters: {},
+      episodes: [{ episode: 1, title: "EP1", script_file: "scripts/custom.json", script_status: "generated" }],
+    }));
+    const read = createDeferred<Awaited<ReturnType<typeof API.getScript>>>();
+    const script = vi.spyOn(API, "getScript").mockReturnValue(read.promise);
+    const { hook, navigate } = memoryLocation({ path: "/app/projects/demo/episodes/1" });
+    render(<Router hook={hook}><AppRoutes /></Router>);
+    await waitFor(() => expect(script).toHaveBeenCalledWith("demo", "custom.json", { signal: expect.any(AbortSignal) }));
+    act(() => navigate("/app/projects/demo/overview"));
+    await act(async () => read.resolve({ script: { episode: 1, segments: [] } as never, revision: "r1" }));
+    await waitFor(() => expect(useProjectsStore.getState().projectDetailLoading).toBe(false));
+    expect(useProjectsStore.getState().currentScripts).toEqual({});
+  });
+
+  it("切换界面语言不重跑真实项目的加载", async () => {
+    vi.spyOn(API, "getWorkspace").mockResolvedValue(
+      makeWorkspaceResponse({
         title: "Demo Project",
         content_mode: "narration",
-      } as never,
-      scripts: {},
-    });
+        style: "",
+        episodes: [],
+        characters: {},
+      }),
+    );
 
     renderAt("/app/projects/demo");
     await waitFor(() => {
@@ -174,7 +432,7 @@ describe("AppRoutes", () => {
       await i18n.changeLanguage("en");
     });
 
-    expect(API.getProject).toHaveBeenCalledTimes(1);
+    expect(API.getWorkspace).toHaveBeenCalledTimes(2);
     expect(useProjectsStore.getState().currentProjectData?.title).toBe("Demo Project");
 
     await act(async () => {
@@ -183,14 +441,16 @@ describe("AppRoutes", () => {
   });
 
   it("演示项目不发请求，数据随界面语言重灌", async () => {
-    vi.spyOn(API, "getProject").mockResolvedValue({ project: {} as never, scripts: {} });
+    vi.spyOn(API, "getWorkspace").mockResolvedValue(
+      makeWorkspaceResponse({ title: "", content_mode: "narration", style: "", episodes: [], characters: {} }),
+    );
 
     const view = renderAt(`/app/projects/${DEMO_PROJECT_NAME}`);
     await waitFor(() => {
       expect(useProjectsStore.getState().currentProjectName).toBe(DEMO_PROJECT_NAME);
       expect(useProjectsStore.getState().currentProjectData).not.toBeNull();
     });
-    expect(API.getProject).not.toHaveBeenCalled();
+    expect(API.getWorkspace).not.toHaveBeenCalled();
 
     const zhTitle = useProjectsStore.getState().currentProjectData?.title;
     await act(async () => {
@@ -208,7 +468,7 @@ describe("AppRoutes", () => {
 
   it("离开项目会中止在途的详情请求", async () => {
     let capturedSignal: AbortSignal | undefined;
-    vi.spyOn(API, "getProject").mockImplementation(
+    vi.spyOn(API, "getWorkspace").mockImplementation(
       (_name, options) =>
         new Promise((_resolve, reject) => {
           capturedSignal = options?.signal;
@@ -228,21 +488,18 @@ describe("AppRoutes", () => {
   });
 
   it("快速切换项目：旧项目的迟到响应不覆盖新项目的首屏数据", async () => {
-    // 回归：首屏加载收编进 refreshProject 的取消域后，A → B 快速切换时 A 的响应可能
-    // 在切换完成之后才落定（abort 与响应落定同为异步，响应先到时网络层不会 reject）。
-    // 它既不该写回 currentProject，也不该让 B 自己的首屏加载失踪或停在加载态。
-    let resolveA!: (value: Awaited<ReturnType<typeof API.getProject>>) => void;
-    const pendingA = new Promise<Awaited<ReturnType<typeof API.getProject>>>((res) => {
+    let resolveA!: (value: Awaited<ReturnType<typeof API.getWorkspace>>) => void;
+    const pendingA = new Promise<Awaited<ReturnType<typeof API.getWorkspace>>>((res) => {
       resolveA = res;
     });
-    vi.spyOn(API, "getProject").mockImplementation((name) =>
+    vi.spyOn(API, "getWorkspace").mockImplementation((name) =>
       name === "A"
         ? pendingA
-        : Promise.resolve({ project: { title: "B-数据" } as never, scripts: {} }),
+        : Promise.resolve(
+            makeWorkspaceResponse({ title: "B-数据", content_mode: "narration", style: "", episodes: [], characters: {} }),
+          ),
     );
 
-    // 只看最终态不足以证伪「迟到覆盖」——A 的数据即便写进去了，也会被随后跑完的 B 盖回
-    // 去。订阅整段过程，断言 A 的数据一次都没有落进 store。
     const seenTitles: Array<string | undefined> = [];
     const unsubscribe = useProjectsStore.subscribe((s) =>
       seenTitles.push(s.currentProjectData?.title),
@@ -255,13 +512,14 @@ describe("AppRoutes", () => {
       </Router>,
     );
     await waitFor(() => {
-      expect(API.getProject).toHaveBeenCalledWith("A", { signal: expect.any(AbortSignal) });
+      expect(API.getWorkspace).toHaveBeenCalledWith("A", { signal: expect.any(AbortSignal) });
     });
 
     act(() => navigate("/app/projects/B"));
-    // 切换完成后 A 的响应才落定
     await act(async () => {
-      resolveA({ project: { title: "A-迟到数据" } as never, scripts: {} });
+      resolveA(
+        makeWorkspaceResponse({ title: "A-迟到数据", content_mode: "narration", style: "", episodes: [], characters: {} }),
+      );
       await pendingA;
     });
 
@@ -269,7 +527,6 @@ describe("AppRoutes", () => {
       const s = useProjectsStore.getState();
       expect(s.currentProjectName).toBe("B");
       expect(s.currentProjectData?.title).toBe("B-数据");
-      // B 的首屏加载正常收口，不因 A 占着在途/排队名额而停在加载态
       expect(s.projectDetailLoading).toBe(false);
     });
     unsubscribe();
@@ -277,7 +534,7 @@ describe("AppRoutes", () => {
   });
 
   it("keeps project name when loading project details fails", async () => {
-    vi.spyOn(API, "getProject").mockRejectedValue(new Error("network"));
+    vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("network"));
 
     renderAt("/app/projects/fail-demo");
 
@@ -293,8 +550,6 @@ describe("AppRoutes", () => {
   it("redirects unauthenticated nested project URL to top-level /login", async () => {
     useAuthStore.setState({ isAuthenticated: false, isLoading: false });
     renderAt("/app/projects/demo");
-    // 回归：AuthGuard 渲染在 nest 路由内，相对的 /login 会被拼成
-    // /app/projects/demo/login（无匹配 → 404）；用 ~/login 绝对路径才落到 /login。
     expect(await screen.findByTestId("login-page")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "页面未找到" })).not.toBeInTheDocument();
   });
@@ -318,24 +573,19 @@ describe("AppRoutes", () => {
 
   it("ConfigStatusLoader 挂载后拉取配置状态,未初始化时按退避重试", async () => {
     vi.useFakeTimers();
-    // 从未初始化起步,让根级 ConfigStatusLoader 真正执行 fetch/重试逻辑
     useConfigStatusStore.setState(useConfigStatusStore.getInitialState(), true);
-    // 让配置拉取失败 → store 保持未初始化 → loader 按退避重试
     vi.spyOn(API, "getProviders").mockRejectedValue(new Error("backend not ready"));
     vi.spyOn(API, "listCustomProviders").mockRejectedValue(new Error("backend not ready"));
     vi.spyOn(API, "getSystemConfig").mockRejectedValue(new Error("backend not ready"));
 
     renderAt("/app/projects");
 
-    // 挂载即首次拉取
     await vi.advanceTimersByTimeAsync(0);
     expect(API.getProviders).toHaveBeenCalledTimes(1);
 
-    // 第一次退避重试(800ms)
     await vi.advanceTimersByTimeAsync(800);
     expect(API.getProviders).toHaveBeenCalledTimes(2);
 
-    // 第二次退避重试(再 1600ms)
     await vi.advanceTimersByTimeAsync(1600);
     expect(API.getProviders).toHaveBeenCalledTimes(3);
   });

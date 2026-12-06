@@ -19,6 +19,8 @@ from server.routers import assistant
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_session_meta, make_translator
 
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
 PROJECT = "demo"
 PREFIX = f"/api/v1/projects/{PROJECT}/assistant"
 
@@ -92,7 +94,6 @@ class TestAssistantRoutes:
             "session_status": "interrupted",
         }
 
-        # Mock get_session for ownership validation
         session_meta = make_session_meta(id="session-1", project_name=PROJECT)
         with (
             patch.object(
@@ -163,7 +164,6 @@ class TestAssistantRoutes:
         [("resend_queued_message", "/resend"), ("send_queued_message_now", "/send-now")],
     )
     def test_queued_message_reconnect_failures_explain_the_cause(self, service_method: str, path: str):
-        # 对「未发送」消息的重新发送与立即发送都会重建会话连接
         with (
             patch.object(
                 assistant.assistant_service, service_method, new=AsyncMock(side_effect=SessionCapacityError("full"))
@@ -403,4 +403,4 @@ class TestAssistantRoutes:
         assert set(raw_exception) == {"type", "module", "message", "traceback"}
         assert long_detail in raw_exception["message"]
         assert "/opt/arcreel/runtime.py?line=42" in raw_exception["message"]
-        assert failure["raw"]["sdk_stderr"].splitlines()[3].endswith("part=1&X-Amz-Signature=••••")
+        assert failure["raw"]["sdk_stderr"].splitlines()[3] == "https://example.test/file?<redacted>"

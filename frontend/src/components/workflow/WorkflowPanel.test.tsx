@@ -1,3 +1,4 @@
+import { seedTasks } from "@/test/task-state";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { API } from "@/api";
@@ -5,9 +6,9 @@ import { useAdScriptStore } from "@/stores/ad-script-store";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useEpisodeSurfaceStore } from "@/stores/episode-surface-store";
-import { useProjectsStore } from "@/stores/projects-store";
+import { episodeScriptRevisionKey, useProjectsStore } from "@/stores/projects-store";
 import { useScriptPlanStore } from "@/stores/script-plan-store";
-import { useTasksStore } from "@/stores/tasks-store";
+import { defaultTaskStats, useTasksStore } from "@/stores/tasks-store";
 import { useWorkflowStore } from "@/stores/workflow-store";
 import { WorkflowPanel } from "./WorkflowPanel";
 import { makeContent, makePlan, makeStatus, makeStep, makeTask } from "@/test/factories";
@@ -33,7 +34,6 @@ interface Scenario {
   steps?: WorkflowPlanStep[];
 }
 
-/** 一集的制作状态场景：计划的下一步与状态的下一步同一个。 */
 function scenario({ next, content, status, steps }: Scenario): WorkflowPlan {
   const built = makeStatus({ content: makeContent(content), next_action: next, ...status });
   return makePlan({ status: built, next_action: next, next_alternatives: built.next_alternatives, steps: steps ?? [] });
@@ -75,7 +75,6 @@ async function renderPanel(plan: WorkflowPlan, props: Partial<React.ComponentPro
   return screen.findByRole("button", { name: /制作进度/ });
 }
 
-/** 页头只有入口；逐行现状要先点开弹层。 */
 async function renderExpanded(plan: WorkflowPlan, props: Partial<React.ComponentProps<typeof WorkflowPanel>> = {}) {
   const toggle = await renderPanel(plan, props);
   fireEvent.click(toggle);
@@ -223,7 +222,6 @@ describe("WorkflowPanel 准入与置灰", () => {
     const entry = within(plan).getByRole("button", { name: "去规划脚本" });
     expect(entry).toHaveAttribute("aria-disabled", "true");
     expect(entry).toHaveAttribute("title", "需要先补充集原文");
-    // 下一步挂在正式脚本行，给的是从空白开始
     expect(within(screen.getByTestId("workflow-row-script")).getByText("下一步：从空白开始")).toBeInTheDocument();
   });
 
@@ -244,12 +242,12 @@ describe("WorkflowPanel 准入与置灰", () => {
     expect(within(next).queryByRole("button", { name: "交给 Agent" })).not.toBeInTheDocument();
     fireEvent.click(within(next).getByRole("button", { name: "从空白开始" }));
     await waitFor(() => expect(start).toHaveBeenCalledWith("proj", 1));
-    await waitFor(() => expect(refresh).toHaveBeenCalledWith("proj", undefined));
+    await waitFor(() => expect(refresh).toHaveBeenCalledWith("proj", { scope: { episodes: [1] } }));
   });
 
   it("从空白开始建出脚本后项目刷新失败时提示", async () => {
     vi.spyOn(API, "startBlankScript").mockResolvedValue({ success: true, script_file: "episode_1.json" });
-    vi.spyOn(API, "getProject").mockRejectedValue(new Error("offline"));
+    vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("offline"));
     const pushToast = vi.spyOn(useAppStore.getState(), "pushToast");
     await renderExpanded(
       scenario({
@@ -283,13 +281,11 @@ describe("WorkflowPanel 提醒", () => {
     expect(within(assets).getByText("1 张资产图已过期：林默")).toBeInTheDocument();
     expect(within(assets).getByText("1 个资产缺描述，不能生成资产图：祠堂")).toBeInTheDocument();
     expect(within(assets).getByText("1 个引用没有登记：路人")).toBeInTheDocument();
-    // 缺描述的资产不算待生成，但也不说成都有资产图
     expect(within(assets).getByText("本集引用的资产有 1 个还没有资产图")).toBeInTheDocument();
     expect(within(assets).queryByText(/待生成/)).not.toBeInTheDocument();
     expect(within(assets).queryByTestId("workflow-next-step")).not.toBeInTheDocument();
     const next = screen.getByTestId("workflow-next-step");
     expect(within(next).queryByText(/林默|祠堂|路人/)).not.toBeInTheDocument();
-    // 分镜图的生成入口会拒绝引用无图资产的分镜：下一步只附一条数量提示
     expect(within(next).getByText("1 个引用的资产还没有资产图，引用它们的分镜不能生成。")).toBeInTheDocument();
   });
 
@@ -337,14 +333,14 @@ describe("WorkflowPanel 剪辑", () => {
     fireEvent.click(within(screen.getByTestId("workflow-next-step")).getByRole("button", { name: "新建剪辑时间线" }));
 
     await waitFor(() => expect(create).toHaveBeenCalledWith("proj", 1, "完整版 2"));
-    await waitFor(() => expect(refresh).toHaveBeenCalledWith("proj", undefined));
+    await waitFor(() => expect(refresh).toHaveBeenCalledWith("proj", { scope: { episodes: [1] } }));
     await waitFor(() => expect(vi.mocked(API.getWorkflowPlan).mock.calls.length).toBeGreaterThan(plans));
   });
 
   it("新建剪辑时间线后项目刷新失败时只提示刷新失败，不同时报告新建成功", async () => {
     vi.spyOn(API, "listEditTimelines").mockResolvedValue({ timelines: [] });
     vi.spyOn(API, "createEditTimeline").mockResolvedValue(createdTimeline("tl-1", "完整版"));
-    vi.spyOn(API, "getProject").mockRejectedValue(new Error("offline"));
+    vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("offline"));
     const pushToast = vi.spyOn(useAppStore.getState(), "pushToast");
     await renderExpanded(scenario({ next: nextAction("create_edit_timeline"), status: videosReady }));
 
@@ -375,7 +371,6 @@ describe("WorkflowPanel 剪辑", () => {
     expect(within(row).getByRole("button", { name: "新建剪辑时间线" })).toBeInTheDocument();
     expect(overview).toHaveBeenCalledWith("proj", 1, expect.anything());
 
-    // 跳走的入口收起弹层
     fireEvent.click(within(row).getByRole("button", { name: "去出片" }));
     expect(window.location.pathname).toBe("/episodes/1");
     expect(new URLSearchParams(window.location.search).get("tl")).toBe("tl-1");
@@ -403,132 +398,12 @@ describe("WorkflowPanel 剪辑", () => {
   });
 });
 
-describe("WorkflowPanel 草稿", () => {
-  const repairDraft = { kind: "drama_script_plan", path: "drafts/episode_1.json", needs_repair: true };
-
-  it("待修复草稿：交给 Agent 时带上违约清单，或者手动修改 / 丢弃草稿", async () => {
-    vi.spyOn(API, "getEpisodeDraft").mockResolvedValue({
-      doc_type: "drama_script_plan",
-      revision: "rev-1",
-      editable_by: "user",
-      content: {},
-      violations: [{ item_id: "E1S01", message: "时长不在档位内" }],
-      soft_violations: [],
-      formal_exists: false,
-      episode: 1,
-      item_ids: null,
-    } as unknown as Awaited<ReturnType<typeof API.getEpisodeDraft>>);
-    await renderExpanded(
-      scenario({
-        next: nextAction("resolve_draft", { args: { episode_id: 1, draft_kind: "drama_script_plan", needs_repair: true } }),
-        content: { drafts: [repairDraft], formal_script: "absent", script_item_count: null },
-      }),
-    );
-    const plan = screen.getByTestId("workflow-row-plan");
-    expect(within(plan).getByText("待修复草稿")).toBeInTheDocument();
-    const next = within(plan).getByTestId("workflow-next-step");
-    expect(within(next).getByRole("button", { name: "手动修改" })).toBeInTheDocument();
-
-    fireEvent.click(within(next).getByRole("button", { name: "交给 Agent" }));
-    await waitFor(() => expect(useAssistantStore.getState().input).toContain("时长不在档位内"));
-  });
-
-  it("待修复草稿可以直接 AI 修复：按读到的版本提交，附加指令只随本次修复", async () => {
-    useTasksStore.getState().setTasks([]);
-    vi.spyOn(API, "getEpisodeDraft").mockResolvedValue({
-      doc_type: "drama_script_plan",
-      revision: "rev-3",
-      editable_by: "user",
-      content: {},
-      violations: [{ item_id: "E1S01", message: "时长不在档位内" }],
-      soft_violations: [],
-      formal_exists: false,
-      episode: 1,
-      item_ids: null,
-    } as unknown as Awaited<ReturnType<typeof API.getEpisodeDraft>>);
-    const repair = vi
-      .spyOn(API, "repairEpisodeDraft")
-      .mockResolvedValue({ batch: { members: [] } } as unknown as Awaited<ReturnType<typeof API.repairEpisodeDraft>>);
-    await renderExpanded(
-      scenario({
-        next: nextAction("resolve_draft", { args: { episode_id: 1, draft_kind: "drama_script_plan", needs_repair: true } }),
-        content: { drafts: [repairDraft], formal_script: "absent", script_item_count: null },
-      }),
-    );
-    const next = screen.getByTestId("workflow-next-step");
-    fireEvent.change(within(next).getByRole("textbox"), { target: { value: "只调整时长" } });
-    fireEvent.click(within(next).getByRole("button", { name: "AI 修复" }));
-
-    await waitFor(() => expect(repair).toHaveBeenCalledWith("proj", 1, "drama_script_plan", "rev-3", "只调整时长"));
-  });
-
-  it("脚本规划的待修复草稿可以重新规划，打开的弹窗先说明会替换草稿", async () => {
-    useScriptPlanStore.getState().close();
-    await renderExpanded(
-      scenario({
-        next: nextAction("resolve_draft", { args: { episode_id: 1, draft_kind: "drama_script_plan", needs_repair: true } }),
-        content: { drafts: [repairDraft], formal_script: "absent", script_item_count: null },
-      }),
-    );
-    fireEvent.click(within(screen.getByTestId("workflow-next-step")).getByRole("button", { name: "重新规划" }));
-    expect(useScriptPlanStore.getState().request).toEqual({ projectName: "proj", episode: 1, replaces: "draft" });
-  });
-
-  it("丢弃草稿先确认，写明会回到哪份内容，确认后按读到的版本丢弃", async () => {
-    vi.spyOn(API, "getEpisodeDraft").mockResolvedValue({
-      doc_type: "drama_script_plan",
-      revision: "rev-7",
-      editable_by: "user",
-      content: {},
-      violations: [],
-      soft_violations: [],
-      formal_exists: false,
-      episode: 1,
-      item_ids: null,
-    } as unknown as Awaited<ReturnType<typeof API.getEpisodeDraft>>);
-    const discard = vi
-      .spyOn(API, "discardEpisodeDraft")
-      .mockResolvedValue({ episode: 1, doc_type: "drama_script_plan", discarded: true });
-    await renderExpanded(
-      scenario({
-        next: nextAction("resolve_draft", { args: { episode_id: 1, draft_kind: "drama_script_plan", needs_repair: true } }),
-        content: { drafts: [repairDraft], formal_script: "absent", script_item_count: null },
-      }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "丢弃草稿" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "丢弃这份草稿？" });
-    expect(within(dialog).getByText(/本集回到未规划状态/)).toBeInTheDocument();
-    expect(discard).not.toHaveBeenCalled();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "丢弃草稿" }));
-    await waitFor(() => expect(discard).toHaveBeenCalledWith("proj", 1, "drama_script_plan", "rev-7"));
-  });
-
-  it("Agent 的可编辑草稿：交给 Agent 完成，或者丢弃这份修改", async () => {
-    await renderExpanded(
-      scenario({
-        next: nextAction("resolve_draft", { args: { episode_id: 1, draft_kind: "narration_script_plan", needs_repair: false } }),
-        content: {
-          drafts: [{ kind: "narration_script_plan", path: "drafts/episode_1.json", needs_repair: false }],
-          formal_script: "absent",
-          script_item_count: null,
-        },
-        status: { project: { content_mode: "narration", generation_mode: "storyboard", grid_storyboard: false } },
-      }),
-    );
-    const next = screen.getByTestId("workflow-next-step");
-    expect(within(next).getByRole("button", { name: "交给 Agent 完成" })).toBeInTheDocument();
-    expect(within(next).getByRole("button", { name: "丢弃这份修改" })).toBeInTheDocument();
-    expect(within(next).queryByRole("button", { name: "手动修改" })).not.toBeInTheDocument();
-  });
-});
-
 describe("WorkflowPanel 编写提示词", () => {
   const plan = () =>
     scenario({ next: nextAction("author_prompts"), content: { pending_authoring_ids: ["E1S02"] } });
 
   it("AI 编写直接提交全部待编写，并带上附加指令", async () => {
-    useTasksStore.getState().setTasks([]);
+    seedTasks([]);
     const submit = vi
       .spyOn(API, "authorPrompts")
       .mockResolvedValue({ batch: { members: [] } } as unknown as Awaited<ReturnType<typeof API.authorPrompts>>);
@@ -641,12 +516,6 @@ describe("WorkflowPanel 补充集原文", () => {
     await renderExpanded(sourceless({}, "current"));
     expect(within(screen.getByTestId("workflow-row-source")).queryByRole("button", { name: "补充集原文" })).not.toBeInTheDocument();
   });
-
-  it("没有原文但有草稿时，原文行不给补充集原文", async () => {
-    const draft = { kind: "drama_script_plan", path: "drafts/episode_1.json", needs_repair: true };
-    await renderExpanded(sourceless({ drafts: [draft] }, "missing"));
-    expect(within(screen.getByTestId("workflow-row-source")).queryByRole("button", { name: "补充集原文" })).not.toBeInTheDocument();
-  });
 });
 
 describe("WorkflowPanel 广告/短片 AI 生成脚本", () => {
@@ -656,7 +525,7 @@ describe("WorkflowPanel 广告/短片 AI 生成脚本", () => {
   });
 
   it("下一步的 AI 生成脚本直接提交整份生成，附加指令只随本次提交", async () => {
-    useTasksStore.getState().setTasks([]);
+    seedTasks([]);
     const submit = vi
       .spyOn(API, "generateAdScript")
       .mockResolvedValue({ batch: { members: [] } } as unknown as Awaited<ReturnType<typeof API.generateAdScript>>);
@@ -772,7 +641,6 @@ describe("WorkflowPanel 分镜图与视频批量入口", () => {
   });
 });
 
-/** 第 1 集正式脚本只有条目 ID，界面按它们在数组里的位置称呼条目。 */
 function seedEpisodeScript(arrayKey: "segments" | "video_units", ids: string[]) {
   const idKey = arrayKey === "segments" ? "segment_id" : "unit_id";
   useProjectsStore.setState({
@@ -796,7 +664,6 @@ describe("WorkflowPanel 过期产物、任务与准入", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "重新生成 视频单元 3" }));
     expect(onRegenerate).toHaveBeenCalledWith("video", ["E1U2"]);
-    // 查看会跳到画布，弹层随之收起
     fireEvent.click(screen.getByRole("button", { name: "在画布上查看 视频单元 3" }));
     expect(onViewUnit).toHaveBeenCalledWith("E1U2");
     await waitFor(() => expect(screen.queryByTestId("workflow-row-videos")).not.toBeInTheDocument());
@@ -841,6 +708,39 @@ describe("WorkflowPanel 过期产物、任务与准入", () => {
     const note = within(row).getByText("已提交给供应商，重试可能再次计费。").parentElement as HTMLElement;
     expect(within(note).getAllByRole("img").map((badge) => badge.getAttribute("aria-label"))).toEqual(["分镜 2", "分镜 3"]);
     expect(within(row).getByText("下一步：等待生成完成")).toBeInTheDocument();
+  });
+
+  it("仍在运行的任务掉出最近列表后显示当前状态和耗时", async () => {
+    const task = makeTask({
+      task_id: "evicted-video", project_name: "proj", task_type: "video", status: "running",
+      started_at: "2026-03-01T00:00:00Z",
+    });
+    const history = Array.from({ length: 200 }, (_, index) => makeTask({
+      task_id: `workflow-history-${index}`, project_name: "proj", status: "succeeded",
+    }));
+    vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [task], truncated: false });
+    vi.spyOn(API, "listTasks").mockResolvedValue({ items: history, total: 201, page: 1, page_size: 200 });
+    vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: defaultTaskStats });
+
+    const { setRefreshScope, refreshTasks } = useTasksStore.getState();
+    setRefreshScope({ projectName: "proj" });
+    await refreshTasks();
+    try {
+      await renderExpanded(scenario({
+        next: nextAction("wait_for_task", { args: {} }),
+        steps: [makeStep({
+          id: "video",
+          state: "active",
+          tasks: [{ unit_id: "E1S01", task_id: task.task_id, task_type: "video", status: "queued" }],
+        })],
+      }));
+
+      const row = within(screen.getByTestId("workflow-row-videos"));
+      expect(row.getByText("视频 · 生成中")).toBeInTheDocument();
+      expect(row.getByLabelText(/已运行/)).toBeInTheDocument();
+    } finally {
+      act(() => setRefreshScope(null));
+    }
   });
 
   it("脚本结构的问题只在正式脚本行陈述一次，并标出是哪个单元", async () => {
@@ -1017,13 +917,13 @@ describe("WorkflowPanel 过期产物、任务与准入", () => {
 
 describe("WorkflowPanel 刷新纪律", () => {
   beforeEach(() => {
-    useTasksStore.getState().setTasks([]);
+    seedTasks([]);
     vi.useFakeTimers({ shouldAdvanceTime: true });
   });
 
   afterEach(() => {
     vi.useRealTimers();
-    useTasksStore.getState().setTasks([]);
+    seedTasks([]);
   });
 
   async function advanceDebounce(ms: number) {
@@ -1032,7 +932,6 @@ describe("WorkflowPanel 刷新纪律", () => {
     });
   }
 
-  /** 推过防抖窗口，把待发布的指纹变化结算掉。 */
   async function settleDebounce() {
     await advanceDebounce(400);
   }
@@ -1043,10 +942,10 @@ describe("WorkflowPanel 刷新纪律", () => {
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
 
     act(() => {
-      useTasksStore.getState().setTasks([makeTask({ task_id: "other-1", project_name: "another", status: "queued" })]);
+      seedTasks([makeTask({ task_id: "other-1", project_name: "another", status: "queued" })]);
     });
     act(() => {
-      useTasksStore.getState().setTasks([makeTask({ task_id: "other-1", project_name: "another", status: "succeeded" })]);
+      seedTasks([makeTask({ task_id: "other-1", project_name: "another", status: "succeeded" })]);
     });
     await settleDebounce();
 
@@ -1060,7 +959,7 @@ describe("WorkflowPanel 刷新纪律", () => {
 
     for (const status of ["queued", "running", "succeeded"] as const) {
       act(() => {
-        useTasksStore.getState().setTasks([makeTask({ task_id: "t1", project_name: "proj", status })]);
+        seedTasks([makeTask({ task_id: "t1", project_name: "proj", status })]);
       });
     }
     expect(spy).toHaveBeenCalledTimes(1);
@@ -1072,5 +971,117 @@ describe("WorkflowPanel 刷新纪律", () => {
     await settleDebounce();
 
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+  });
+
+  it("掉出最近列表的活跃任务结束后仍触发计划刷新", async () => {
+    const evicted = makeTask({ task_id: "evicted-1", project_name: "proj", status: "running" });
+    const history = Array.from({ length: 200 }, (_, i) =>
+      makeTask({ task_id: `h-${i}`, project_name: "proj", status: "succeeded" }),
+    );
+    const active = vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [evicted], truncated: false });
+    vi.spyOn(API, "listTasks").mockResolvedValue({ items: history, total: 201, page: 1, page_size: 200 });
+    vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: defaultTaskStats });
+    const { setRefreshScope, refreshTasks } = useTasksStore.getState();
+    setRefreshScope({ projectName: "proj" });
+    try {
+      await refreshTasks();
+      const spy = mockPlan(makePlan());
+      render(<WorkflowPanel projectName="proj" episode={1} />);
+      await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+
+      active.mockResolvedValue({ items: [], truncated: false });
+      await act(refreshTasks);
+      await settleDebounce();
+
+      await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+    } finally {
+      act(() => setRefreshScope(null));
+    }
+  });
+
+  it("queued→running 过渡、非当前集任务与未引用资产任务不触发计划重算", async () => {
+    const spy = mockPlan(
+      scenario({
+        next: nextAction("generate_videos"),
+        status: {
+          artifacts: {
+            asset_sheets: { character: { state: "current", current_ids: ["林默"], stale_ids: [], missing_ids: [] } },
+          },
+        },
+      }),
+    );
+    render(<WorkflowPanel projectName="proj" episode={1} />);
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      seedTasks([makeTask({ task_id: "t-ep1", project_name: "proj", task_type: "video", resource_id: "E1S01", status: "queued" })]);
+    });
+    await settleDebounce();
+    expect(spy).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      seedTasks([makeTask({ task_id: "t-ep1", project_name: "proj", task_type: "video", resource_id: "E1S01", status: "running" })]);
+    });
+    await settleDebounce();
+    expect(spy).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      seedTasks([
+        makeTask({ task_id: "t-ep1", project_name: "proj", task_type: "video", resource_id: "E1S01", status: "running" }),
+        makeTask({ task_id: "t-ep2", project_name: "proj", task_type: "video", resource_id: "E2S01", status: "queued" }),
+        makeTask({ task_id: "t-ep2-done", project_name: "proj", task_type: "video", resource_id: "E2S02", status: "succeeded" }),
+        makeTask({ task_id: "t-asset-other", project_name: "proj", task_type: "character", resource_id: "路人甲", status: "succeeded" }),
+      ]);
+    });
+    await settleDebounce();
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("同一写入的集修订变化与任务终态在同一防抖窗口内合并为一次计划刷新", async () => {
+    const spy = mockPlan(makePlan());
+    render(<WorkflowPanel projectName="proj" episode={1} />);
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      seedTasks([makeTask({ task_id: "t1", project_name: "proj", task_type: "video", resource_id: "E1S01", status: "succeeded" })]);
+      useProjectsStore.setState((s) => ({
+        episodeRevisions: { ...s.episodeRevisions, [episodeScriptRevisionKey("proj", 1)]: 1 },
+      }));
+    });
+    await settleDebounce();
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("后台标签页延后计划刷新，切回前台时补取一次", async () => {
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    let visibility: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+    try {
+      const spy = mockPlan(makePlan());
+      render(<WorkflowPanel projectName="proj" episode={1} />);
+      await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+
+      visibility = "hidden";
+      act(() => {
+        seedTasks([makeTask({ task_id: "t1", project_name: "proj", task_type: "video", resource_id: "E1S01", status: "succeeded" })]);
+      });
+      await settleDebounce();
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      visibility = "visible";
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, "visibilityState", originalVisibility);
+      } else {
+        delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState;
+      }
+    }
   });
 });

@@ -8,7 +8,6 @@ from collections.abc import Callable
 import httpx
 import pytest
 import respx
-from sqlalchemy import update
 
 from lib.catalog import official_sync
 from lib.catalog import query as catalog
@@ -21,7 +20,7 @@ from lib.script.grid.models import GridGeneration
 from server.services.admission.cost_estimation import estimate_image_batch_cost
 from server.services.tasks import generation_context, generation_tasks
 from tests.catalog_support import install_catalog, with_dataset_version, with_entry_changes, with_entry_facts
-from tests.fakes import bind_safe_session_factory, bind_session_factory, use_project_manager
+from tests.fakes import bind_session_factory, use_image_assembler, use_project_manager
 from tests.http_capture import capture_http, only_request, request_json
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.official_sync_support import (
@@ -48,7 +47,6 @@ async def test_project_quality_reaches_formal_image_request(tmp_path, db_factory
         with_entry_facts(catalog.factory_snapshot(), "openai", "gpt-image-2", qualities=("low", "medium", "high")),
     )
     project_path = prepare_files(tmp_path)
-    # 复用剧本数据构造器落盘；执行使用真实 ProjectManager，不把数据构造器注入任务。
     seed = _FakePM(project_path)
     seed.project.update(
         image_provider_t2i="openai/gpt-image-2",
@@ -90,16 +88,11 @@ async def test_project_quality_reaches_formal_image_request(tmp_path, db_factory
         body = request_json(only_request(route))
         assert body["quality"] == (quality or "medium")
         assert body["size"] == "1008x1792"
-        # 分镜夹具已有一张旧图，正式提交先补录它再写第 2 版；宫格是首版。
         assert result["version"] == (1 if grid else 2)
         assert (project_path / result["file_path"]).read_bytes() == output
     finally:
         generation_context.reset_backend_cache_for_tests()
 
-
-# ---------------------------------------------------------------------------
-# 官方同步之后：缓存的自定义图片后端随新数据重建（应用启动时注入的清缓存）
-# ---------------------------------------------------------------------------
 
 _QUALITIES = ("low", "medium", "high")
 _RELAY = "https://relay.test/v1"
@@ -164,7 +157,6 @@ async def _estimated_total(tmp_path, db_factory) -> dict[str, float]:
 
 
 def _usd(tokens: int) -> float:
-    # 测试目录数据里 gpt-image-2 的图片输出 token 单价是 $30 / 百万
     return tokens * 30 / 1_000_000
 
 
@@ -175,9 +167,7 @@ def _serve_manifest_failure(router: respx.MockRouter) -> None:
 @pytest.mark.parametrize(
     ("before", "after", "sent", "tokens"),
     [
-        # 同步给绑定条目新增画质取值：存值生效，按 low 估（1K → 138 token）
         ((), _QUALITIES, "low", 138),
-        # 同步移除画质取值：忽略存值，按档位推出 medium（1K → 1234 token）
         (_QUALITIES, (), "medium", 1234),
     ],
     ids=["qualities-added", "qualities-removed"],
@@ -188,7 +178,6 @@ async def test_request_quality_follows_the_estimate_after_official_sync(
     """缓存了自定义图片后端之后，官方同步改了绑定条目的画质取值：下一次请求的画质与当时的费用预估一致。"""
     snapshot = with_entry_facts(catalog.factory_snapshot(), "openai", "gpt-image-2", qualities=before)
     install_catalog(monkeypatch, snapshot)
-    # 同步前执行一次，缓存按旧数据构造的后端
     assert request_json(await _sent_image_request())["quality"] == ("low" if before else "medium")
 
     upstream = with_dataset_version(with_entry_facts(snapshot, "openai", "gpt-image-2", qualities=after), NEWER)
@@ -205,12 +194,18 @@ async def test_request_quality_follows_the_estimate_after_official_sync(
 
 @pytest.mark.parametrize("outcome", ["applied", "unchanged", "failed"])
 async def test_backend_cache_is_kept_unless_the_sync_applies_new_data(relay_project, db_factory, monkeypatch, outcome):
-    """只有装入了新数据才重建后端：用改过的供应商地址区分请求来自缓存的实例还是重建的实例。"""
+    """只有装入了新数据才重建后端。"""
+    builds = 0
+    real_assemble = generation_context.assemble_image
+
+    async def _counted(spec):
+        nonlocal builds
+        builds += 1
+        return await real_assemble(spec)
+
+    use_image_assembler(monkeypatch, _counted)
     await _sent_image_request()
-    moved = "https://relay-moved.test/v1"
-    async with db_factory() as session:
-        await session.execute(update(CustomProvider).where(CustomProvider.id == relay_project).values(base_url=moved))
-        await session.commit()
+    assert builds == 1
 
     current = catalog.official_data()
     serve: Callable[[respx.MockRouter], None]
@@ -225,8 +220,8 @@ async def test_backend_cache_is_kept_unless_the_sync_applies_new_data(relay_proj
     }[outcome]
     await sync_as_app_starts_it(monkeypatch, db_factory, serve, done)
 
-    expected = moved if outcome == "applied" else _RELAY
-    assert str((await _sent_image_request(expected)).url) == f"{expected}/images/generations"
+    await _sent_image_request()
+    assert builds == (2 if outcome == "applied" else 1)
 
 
 @pytest.mark.parametrize("outcome", ["added", "removed", "unchanged", "failed"])
@@ -239,13 +234,12 @@ async def test_official_sync_refreshes_worker_lanes_only_when_applied(file_db_fa
     from tests.integration.lib.generation.worker_support import stub_executors
 
     snapshot = catalog.factory_snapshot()
-    # 使用完整条目和不同供应商清单模拟新增/移除 lane，不改变目录合成的保留条目规则。
     without_audio = replace(snapshot, builtin_providers=catalog_of([], {"grok": []}).builtin_providers)
     audio_listing = snapshot.builtin_providers["minimax"]
     with_audio = replace(snapshot, builtin_providers={"grok": audio_listing})
     initial = with_audio if outcome == "removed" else without_audio
     install_catalog(monkeypatch, initial)
-    bind_safe_session_factory(monkeypatch, file_db_factory)
+    bind_session_factory(monkeypatch, file_db_factory)
     async with file_db_factory() as session:
         await ConfigService(session).set_provider_config("grok", "audio_max_workers", "2")
         await session.commit()
@@ -326,11 +320,19 @@ async def test_sync_rebuilds_cached_image_model_facts_and_builtin_video_entry(re
     resolver = ConfigResolver(db_factory)
 
     async def backends():
-        image = await generation_context._get_or_create_image_backend(
-            make_provider_id(relay_project), {"model": "relay-image"}, resolver
+        from lib.config.resolver import ProviderModel
+        from lib.video_runtime.image_resolution import ImageRuntime
+        from lib.video_runtime.resolution import VideoRuntime
+
+        image_runtime = ImageRuntime(resolver, capture_generation=generation_context._backend_cache.generation)
+        image = await generation_context._image_backend_for(
+            await image_runtime.resolve(
+                {"image_provider_t2i": f"{make_provider_id(relay_project)}/relay-image"}, None, bucket="t2i"
+            )
         )
-        video, _ = await generation_context._get_or_create_video_backend(
-            "grok", {"model": "grok-imagine-video"}, resolver
+        runtime = VideoRuntime(resolver, capture_generation=generation_context._backend_cache.generation)
+        video = await generation_context._video_backend_for(
+            await runtime.materialized(ProviderModel("grok", "grok-imagine-video"))
         )
         return image, video
 

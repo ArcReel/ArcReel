@@ -86,7 +86,6 @@ describe("ProviderAssetUploadDialog", () => {
     expect(await screen.findByText("可用")).toBeInTheDocument();
     expect(screen.getByText("素材 ID：asset-1")).toBeInTheDocument();
     const calls = getLinks.mock.calls.length;
-    // 有定论后不再轮询
     await act(async () => {
       await vi.advanceTimersByTimeAsync(LINK_POLL_INTERVAL_MS * 2);
     });
@@ -147,13 +146,31 @@ describe("ProviderAssetUploadDialog", () => {
     );
 
     renderDialog();
-    // 摘要只说原因与出路，供应商原文折叠在详情里
     expect(await screen.findByText("供应商未完成入库。解除关联后可以重新上传。")).toBeInTheDocument();
     expect(screen.queryByText(/InputImageSensitiveContentDetected/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "详情" }));
     expect(screen.getByText("InputImageSensitiveContentDetected: image rejected")).toBeInTheDocument();
-    expect(screen.getByText(/上传需要经你的对象存储中转/)).toBeInTheDocument();
+    expect(screen.getByText(/上传需要提供外部可拉取的图片地址/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "前往设置" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("section=media-storage"),
+    );
     expect(screen.getByRole("button", { name: "上传到 BytePlus 素材库" })).toBeDisabled();
+  });
+
+  it("未配置对象存储但实例公网回源就绪时允许直接上传到素材库", async () => {
+    vi.spyOn(API, "getProviderAssetLinks").mockResolvedValue(
+      panel([], {
+        object_storage_configured: false,
+        external_image_url_ready: true,
+        external_image_url_mode: "public_relay",
+      }),
+    );
+
+    renderDialog();
+    const uploadBtn = await screen.findByRole("button", { name: "上传到火山素材库" });
+    expect(uploadBtn).toBeEnabled();
+    expect(screen.queryByText(/上传需要提供外部可拉取的图片地址/)).not.toBeInTheDocument();
   });
 
   it("账号换成另一个云账号的 Access Key 后，旧关联单列为历史范围，账号行可以重新上传", async () => {

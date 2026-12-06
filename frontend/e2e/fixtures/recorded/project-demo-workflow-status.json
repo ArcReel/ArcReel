@@ -3,7 +3,7 @@
   "path": "/api/v1/projects/demo/workflow-status",
   "status": 200,
   "body": {
-    "schema_version": 2,
+    "schema_version": 3,
     "project_revision": "sha256-v1:<project-revision>",
     "source_revision": "sha256-v1:5eccc6d32e26075e1eeb38099443419c4b37a2433114dcbf22ed8071e32a3670",
     "project": {
@@ -28,7 +28,6 @@
       "episode_source": "absent",
       "episode_plan_stale": false,
       "expected_stale_script_plan_revision": null,
-      "drafts": [],
       "formal_script": "present",
       "script_item_count": 0,
       "pending_authoring_ids": [],
