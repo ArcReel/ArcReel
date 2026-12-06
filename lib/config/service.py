@@ -77,44 +77,43 @@ class AnthropicEnv:
 async def build_anthropic_env(
     session: AsyncSession,
     *,
-    credential_id: int | None = None,
+    connection_id: int | None = None,
     main_model: str | None = None,
     allow_active_fallback: bool = True,
 ) -> AnthropicEnv:
-    """从 DB 读指定凭证（或回退 active credential），返回 {ENV_KEY: value} 与计价依据快照，**不写 os.environ**。
+    """Resolve ANTHROPIC_* subprocess env and pricing snapshot from ``AgentConnection`` (never mutates os.environ).
 
-    返回值由 OptionsAssembler 的凭证注入（load_provider_env_overrides）注入到 ClaudeAgentOptions.env。凭证只读一次，
-    环境变量与计价依据（凭证 id、倍率、档位绑定）取自同一行：会话按其绑定的凭证计价（docs/adr/0102）。
-
-    指定 ``credential_id`` 时绝不回退到实例级活跃凭证：若该凭证已被删除，抛出 ``MissingAgentCredentialError``。
-    指定 ``main_model`` 时只覆盖主对话模型 ``ANTHROPIC_MODEL``，子智能体等其余路由档位继续遵循该凭证配置。
+    For ``auth_mode == "subscription"``, API key and base URL are intentionally omitted so the
+    engine CLI uses its OAuth subscription credentials instead.
     """
-    from lib.agent.session_config import MissingAgentCredentialError
-    from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
+    from lib.agent.session_config import MissingAgentConnectionError
+    from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 
-    repo = AgentCredentialRepository(session)
-    if credential_id is not None:
-        cred = await repo.get(credential_id)
-        if cred is None:
-            raise MissingAgentCredentialError(credential_id)
+    repo = AgentConnectionRepository(session)
+    if connection_id is not None:
+        conn = await repo.get(connection_id)
+        if conn is None:
+            raise MissingAgentConnectionError(connection_id)
     elif allow_active_fallback:
-        cred = await repo.get_active()
+        conn = await repo.get_active()
     else:
-        cred = None
+        conn = None
 
     settings = await SystemSettingRepository(session).get_all()
     explicit_main = (main_model or "").strip()
 
-    if cred is not None:
-        models = tier_models(cred, settings)
-        env = {
-            "ANTHROPIC_API_KEY": cred.api_key or "",
-            "ANTHROPIC_BASE_URL": cred.base_url or "",
-            **{_TIER_ENV_KEYS[tier]: models[tier] for tier in TIERS},
-        }
+    if conn is not None:
+        models = tier_models(conn, settings)
+        env: dict[str, str] = {}
+        if conn.auth_mode == "api_key":
+            env["ANTHROPIC_API_KEY"] = conn.api_key or ""
+            env["ANTHROPIC_BASE_URL"] = conn.base_url or ""
+        for tier in TIERS:
+            if models[tier]:
+                env[_TIER_ENV_KEYS[tier]] = models[tier]
         if explicit_main:
             env["ANTHROPIC_MODEL"] = explicit_main
-        return AnthropicEnv(env=env, pricing=agent_pricing(cred, settings))
+        return AnthropicEnv(env=env, pricing=agent_pricing(conn, settings))
 
     env = {env_key: settings.get(db_key, "").strip() for db_key, env_key in _ANTHROPIC_ENV_MAP.items()}
     if explicit_main:

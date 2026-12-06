@@ -49,7 +49,6 @@ updates:
       ai-sdks:
         patterns:
           - "anthropic"
-          - "claude-agent-sdk"
           - "grpcio"
           - "mcp"
           - "google-genai"

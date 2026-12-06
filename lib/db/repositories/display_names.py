@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.backends.providers import PROVIDER_ANTHROPIC, PROVIDER_GEMINI
-from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
+from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.i18n import DEFAULT_LOCALE, _, translate_or
 from lib.i18n.display_names import DisplayNames, agent_provider_id, is_agent_provider
@@ -28,10 +28,10 @@ def _builtin_provider_name(provider_id: str) -> str | None:
 
 
 async def _agent_provider_names(session: AsyncSession) -> dict[str, str]:
-    """``agent-<凭证 id>`` → 凭证当前的显示名。"""
+    """``agent-<连接 id>`` → 智能体接入当前的显示名。"""
     return {
-        agent_provider_id(cred.id): cred.display_name
-        for cred in await AgentCredentialRepository(session).list_for_user()
+        agent_provider_id(conn.id): conn.display_name
+        for conn in await AgentConnectionRepository(session).list_for_user()
     }
 
 

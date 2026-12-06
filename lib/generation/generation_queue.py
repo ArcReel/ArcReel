@@ -442,6 +442,11 @@ class GenerationQueue:
         self._session_factory = session_factory or safe_session_factory
         self._project_manager = project_manager
         self._batch_listeners: list[BatchLifecycleListener] = []
+        self._active_submitting_batches: set[str] = set()
+
+    def is_batch_submitting_locally(self, batch_id: str) -> bool:
+        """Return True if this process currently has an in-flight batch submission for ``batch_id``."""
+        return batch_id in self._active_submitting_batches
 
     def add_batch_listener(self, listener: BatchLifecycleListener) -> Callable[[], None]:
         """Register a queue-scoped post-commit batch lifecycle listener; returns an unsubscribe callable."""
@@ -623,6 +628,8 @@ class GenerationQueue:
     ) -> str:
         validate_blocked_items(requested, blocked)
         batch_id = uuid.uuid4().hex
+        if submission_state == "submitting":
+            self._active_submitting_batches.add(batch_id)
         try:
             async with self._task_repo() as repo:
                 await repo.create_batch(
@@ -638,6 +645,7 @@ class GenerationQueue:
                     origin_tool_call_id=origin_tool_call_id,
                 )
         except BaseException as failure:
+            self._active_submitting_batches.discard(batch_id)
             await cleanup_fresh_generation_batch(
                 self,
                 project_name=project_name,
@@ -655,13 +663,25 @@ class GenerationQueue:
         batch_id: str,
         user_id: str = DEFAULT_USER_ID,
     ) -> None:
-        """Flip ``submission_state`` to ``submitted`` and immediately notify terminal evaluators."""
-        async with self._task_repo() as repo:
-            updated = await repo.mark_batch_submitted(
-                project_name=project_name,
-                batch_id=batch_id,
-                user_id=user_id,
-            )
+        """Flip ``submission_state`` to ``submitted`` with bounded retry on transient DB errors."""
+        attempts = 3
+        updated = False
+        try:
+            for attempt in range(attempts):
+                try:
+                    async with self._task_repo() as repo:
+                        updated = await repo.mark_batch_submitted(
+                            project_name=project_name,
+                            batch_id=batch_id,
+                            user_id=user_id,
+                        )
+                    break
+                except Exception:
+                    if attempt == attempts - 1:
+                        raise
+                    await asyncio.sleep(0.05 * (attempt + 1))
+        finally:
+            self._active_submitting_batches.discard(batch_id)
         if not updated:
             raise GenerationBatchNotFound(f"batch '{batch_id}' does not belong to project '{project_name}'")
         _notify_batch_listeners(
@@ -673,6 +693,26 @@ class GenerationQueue:
                 user_id=user_id,
             ),
         )
+
+    async def recover_stranded_submitting_batch(
+        self,
+        *,
+        project_name: str,
+        batch_id: str,
+        user_id: str = DEFAULT_USER_ID,
+    ) -> bool:
+        """Promote a stranded ``submitting`` batch that already has enqueued tasks to ``submitted``."""
+        if batch_id in self._active_submitting_batches:
+            return False
+        async with self._task_repo() as repo:
+            updated = await repo.mark_batch_submitted(
+                project_name=project_name,
+                batch_id=batch_id,
+                user_id=user_id,
+            )
+        if updated:
+            logger.warning("恢复遗留 submitting 批次为 submitted batch_id=%s project=%s", batch_id, project_name)
+        return updated
 
     async def list_batch_ids_for_tasks(self, task_ids: Collection[str]) -> list[str]:
         async with self._task_repo() as repo:
@@ -719,6 +759,7 @@ class GenerationQueue:
         batch_id: str,
         user_id: str = DEFAULT_USER_ID,
     ) -> int:
+        self._active_submitting_batches.discard(batch_id)
         async with self._task_repo() as repo:
             return await repo.delete_fresh_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
 

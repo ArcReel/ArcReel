@@ -44,6 +44,12 @@ class UsageSummaryRow:
     segment_id: str | None
     error_code: str | None
     agent: bool = False
+    billing_mode: str = "metered"
+    api_equivalent_cost: float | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +106,8 @@ class _StatsAccumulator:
             self.failed += 1
         elif row.status == CallStatus.CANCELLED:
             self.cancelled += 1
+        if row.billing_mode == "subscription":
+            return
         if row.cost_amount is None:
             self.unpriced += 1
         elif row.cost_amount > 0:
@@ -177,7 +185,8 @@ def _daily_buckets(
         if row.status in counts[day]:
             counts[day][row.status] += 1
         if (
-            row.cost_amount is not None
+            row.billing_mode != "subscription"
+            and row.cost_amount is not None
             and row.cost_amount > 0
             and row.currency == primary_currency
             and row.media_type in costs[day]
@@ -370,6 +379,36 @@ def _attention(rows: list[UsageSummaryRow]) -> list[dict[str, object]]:
     return sorted(items, key=lambda item: (-_failure_count(item), repr(item)))[:MAX_ATTENTION_ITEMS]
 
 
+def _subscription_plane(rows: list[UsageSummaryRow]) -> dict[str, object]:
+    """Aggregate subscription-plane token usage and API-equivalent reference estimates separately from cash totals."""
+    calls = 0
+    input_tokens = 0
+    output_tokens = 0
+    cache_read_tokens = 0
+    cache_write_tokens = 0
+    equiv_cost: dict[str, float] = {}
+    for row in rows:
+        if row.billing_mode != "subscription":
+            continue
+        calls += 1
+        input_tokens += row.input_tokens
+        output_tokens += row.output_tokens
+        cache_read_tokens += row.cache_read_tokens
+        cache_write_tokens += row.cache_write_tokens
+        if row.api_equivalent_cost is not None and row.api_equivalent_cost > 0:
+            equiv_cost[row.currency] = equiv_cost.get(row.currency, 0.0) + row.api_equivalent_cost
+    return {
+        "calls": calls,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cache_read_tokens": cache_read_tokens,
+        "cache_write_tokens": cache_write_tokens,
+        "api_equivalent_cost": {
+            currency: round(amount, _ROUND_DIGITS) for currency, amount in sorted(equiv_cost.items())
+        },
+    }
+
+
 def build_summary(
     rows: list[UsageSummaryRow],
     *,
@@ -392,6 +431,7 @@ def build_summary(
         "range": {"since": window[0].isoformat(), "until": window[1].isoformat()} if window else None,
         "primary_currency": primary_currency,
         "kpi": kpi.to_dict(),
+        "subscription": _subscription_plane(rows),
         "daily": _daily_buckets(rows, tz=tz, window=window, primary_currency=primary_currency) if window else [],
         "breakdown": _breakdown(rows),
         "attention": _attention(rows),
