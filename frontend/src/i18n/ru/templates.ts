@@ -167,9 +167,8 @@ export default {
   upload_reference: "Загрузить референс стиля",
   supported_formats: "PNG / JPG / WEBP",
   template_default_badge: "По умолчанию",
-  wizard_step_basics: "Основное",
-  wizard_step_generation: "Генерация",
-  wizard_step_style: "Стиль",
+  wizard_step_basics: "Основа проекта",
+  wizard_step_style: "Стиль и ритм",
   next_step: "Далее",
   prev_step: "Назад",
 } satisfies DeepStringify<typeof enTemplates>;

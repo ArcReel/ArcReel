@@ -12,13 +12,12 @@ import { type RefreshProjectResult, useProjectsStore } from "@/stores/projects-s
 import { errMsg } from "@/utils/async";
 import type { ProjectSummary } from "@/types";
 import { CreateProjectModal } from "./CreateProjectModal";
-import { LobbyGreeting } from "./lobby/LobbyGreeting";
 import { LobbyHeader } from "./lobby/LobbyHeader";
 import { LobbyToolbar } from "./lobby/LobbyToolbar";
 import { ProjectCard, type ProjectCardActions } from "./lobby/ProjectCard";
 import { DeletedProjectsDialog } from "./lobby/DeletedProjectsDialog";
 import { DeleteProjectDialog, RenameProjectDialog } from "./lobby/ProjectDialogs";
-import { LOBBY_FILTERS, asProjectStatus, matchesFilter, type LobbyFilter } from "./lobby/lobby-projects";
+import { LOBBY_FILTERS, asProjectStatus, matchesFilter, projectState, type LobbyFilter } from "./lobby/lobby-projects";
 import { useProjectExport } from "@/components/layout/useProjectExport";
 import { useProjectImport } from "./lobby/useProjectImport";
 
@@ -74,30 +73,19 @@ export function ProjectsPage() {
   const projectExport = useProjectExport();
 
   const counts = useMemo(() => {
-    const out: Record<LobbyFilter, number> = { all: 0, in_progress: 0, completed: 0, repair: 0 };
+    const out: Record<LobbyFilter, number> = { all: 0, in_progress: 0, not_started: 0, completed: 0, repair: 0 };
     for (const project of projects) {
-      const status = asProjectStatus(project.status);
-      for (const key of LOBBY_FILTERS) if (matchesFilter(status, key)) out[key] += 1;
+      const state = projectState(asProjectStatus(project.status));
+      for (const key of LOBBY_FILTERS) if (matchesFilter(state, key)) out[key] += 1;
     }
     return out;
-  }, [projects]);
-
-  const episodeTotals = useMemo(() => {
-    let completed = 0;
-    let inProduction = 0;
-    for (const project of projects) {
-      const summary = asProjectStatus(project.status)?.episodes_summary;
-      completed += summary?.completed ?? 0;
-      inProduction += summary?.in_production ?? 0;
-    }
-    return { completed, inProduction };
   }, [projects]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return projects.filter(
       (project) =>
-        matchesFilter(asProjectStatus(project.status), filter) &&
+        matchesFilter(projectState(asProjectStatus(project.status)), filter) &&
         (!q || `${project.title} ${project.name}`.toLowerCase().includes(q)),
     );
   }, [projects, filter, query]);
@@ -107,6 +95,7 @@ export function ProjectsPage() {
     onRename: setRenaming,
     onExport: (project) => projectExport.open(project.name),
     onDelete: setDeleting,
+    onRepaired: reload,
   };
 
   let content;
@@ -192,14 +181,7 @@ export function ProjectsPage() {
         />
       }
     >
-      {!loading && (
-        <LobbyGreeting
-          projectCount={projects.length}
-          inProgressCount={counts.in_progress}
-          episodesCompleted={episodeTotals.completed}
-          episodesInProduction={episodeTotals.inProduction}
-        />
-      )}
+      <h1 className="pb-4 text-xl font-medium">{t("lobby_heading")}</h1>
       {tourActive && <OnboardingDemoCard />}
       {content}
 

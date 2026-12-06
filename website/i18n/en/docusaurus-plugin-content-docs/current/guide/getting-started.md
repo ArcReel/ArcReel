@@ -149,6 +149,8 @@ In an Ad / Short Video project, enter the creative direction and target duration
 
 The content mode determines how the script is structured. The generation route determines whether to generate storyboard images first or generate clips directly from references. Both choices are fixed after creation. See the [mode selection table](./workflows.md#mode-selection-table).
 
+The new-project wizard has two steps. First set the project basics: title, content mode, aspect ratio and generation route. Then pick a visual style and target length. Models and voiceover follow the global settings and stay folded into a one-line summary; expand it when this project needs its own settings.
+
 ## 5. Run the Workflow with the Agent {#run-workflow-with-assistant}
 
 Open the Agent panel on the right side of the project workbench. Send a short message and check that the Agent responds.

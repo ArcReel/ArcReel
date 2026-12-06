@@ -159,7 +159,7 @@ describe("ProjectsPage", () => {
     renderPage();
 
     expect(await screen.findByText("还没有项目")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/从第一部作品开始吧。/);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^项目$/);
     expect(screen.getByRole("button", { name: "导入 ZIP" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "新建项目" })).toHaveLength(2);
     expect(screen.queryByRole("list", { name: "项目" })).not.toBeInTheDocument();
@@ -177,15 +177,13 @@ describe("ProjectsPage", () => {
     expect(await screen.findByTestId("create-project-modal")).toBeInTheDocument();
   });
 
-  it("opens the zip picker from the create button's dropdown", async () => {
+  it("opens the zip picker from the header's import button", async () => {
     vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("demo")] });
     const pick = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
 
     renderPage();
     await projectList();
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "更多新建方式" }));
-    await user.click(await screen.findByRole("menuitem", { name: "导入 ZIP…" }));
+    fireEvent.click(screen.getByRole("button", { name: "导入 ZIP…" }));
 
     expect(pick).toHaveBeenCalled();
   });
@@ -255,49 +253,73 @@ describe("ProjectsPage", () => {
 
     const fresh = within(list).getByRole("link", { name: /Fresh/ });
     expect(fresh).toHaveTextContent("尚未建集");
-    expect(fresh).toHaveTextContent("还没有集 · 刚刚更新");
+    expect(fresh).toHaveTextContent(/尚未建集刚刚更新$/);
   });
 
-  it("flags a project that needs repair and says why", async () => {
+  it("explains a project that needs repair in plain words, folds the raw failure, and retries the upgrade from the card", async () => {
+    const broken = summary("broken", {
+      title: "Broken",
+      episodes: { total: 2 },
+      needsRepair: true,
+      repairReason: "versions/versions.json: invalid version history",
+    });
+    const listProjects = vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [broken] });
+    const retry = vi.spyOn(API, "retryProjectMigration").mockResolvedValue({ success: true });
+
+    renderPage();
+    const item = within(await projectList()).getByRole("listitem");
+    const link = within(item).getByRole("link", { name: /Broken/ });
+
+    expect(link).toHaveTextContent("待修复");
+    expect(within(item).getByText(/项目数据升级没有完成，暂时不能生成/)).toBeVisible();
+    expect(within(item).queryByText("versions/versions.json: invalid version history")).not.toBeInTheDocument();
+    fireEvent.click(within(item).getByRole("button", { name: "技术详情" }));
+    expect(within(item).getByText("versions/versions.json: invalid version history")).toBeVisible();
+
+    listProjects.mockResolvedValue({ projects: [summary("broken", { title: "Broken", episodes: { total: 2 } })] });
+    fireEvent.click(within(item).getByRole("button", { name: "重试升级" }));
+    await waitFor(() => expect(retry).toHaveBeenCalledWith("broken"));
+    await waitFor(() => expect(within(item).queryByRole("button", { name: "重试升级" })).not.toBeInTheDocument());
+  });
+
+  it("reads every card one way: filter counts, status label, progress bar and episode line agree", async () => {
     vi.spyOn(API, "listProjects").mockResolvedValue({
       projects: [
-        summary("broken", {
-          title: "Broken",
-          episodes: { total: 2 },
-          needsRepair: true,
-          repairReason: "迁移步 v7 失败",
-        }),
+        summary("empty", { title: "Empty" }),
+        summary("starting", { title: "Starting", episodes: { total: 1, inProduction: 1 } }),
+        summary("broken", { title: "Broken", episodes: { total: 2, completed: 1 }, needsRepair: true, repairReason: "x" }),
+        summary("done", { title: "Done", episodes: { total: 3, completed: 3 } }),
+        summary("unplanned", { title: "Unplanned", episodes: { total: 10, completed: 10 }, sourceRemaining: true }),
       ],
     });
 
     renderPage();
-    const card = within(await projectList()).getByRole("link", { name: /Broken/ });
+    const list = await projectList();
+    const card = (title: string) => within(list).getByRole("link", { name: new RegExp(title) });
+    const progress = (title: string) =>
+      (card(title).querySelector("[style*='--progress']") as HTMLElement | null)?.style.getPropertyValue("--progress") ?? null;
 
-    expect(card).toHaveTextContent("待修复");
-    expect(card).toHaveTextContent("迁移步 v7 失败");
-  });
-
-  it("counts projects per filter and narrows the grid to the chosen one", async () => {
-    vi.spyOn(API, "listProjects").mockResolvedValue({
-      projects: [
-        summary("empty"),
-        summary("halfway", { episodes: { total: 4, completed: 2 } }),
-        summary("broken", { episodes: { total: 2 }, needsRepair: true, repairReason: "broken" }),
-        summary("done", { episodes: { total: 3, completed: 3 } }),
-        summary("unplanned", { episodes: { total: 10, completed: 10 }, sourceRemaining: true }),
-      ],
-    });
-
-    renderPage();
-    await projectList();
+    expect(card("Empty")).toHaveTextContent("尚未建集");
+    expect(progress("Empty")).toBeNull();
+    expect(card("Starting")).toHaveTextContent("制作中");
+    expect(card("Starting")).toHaveTextContent("已完成 0 / 1 集");
+    expect(progress("Starting")).toBe("0%");
+    expect(card("Broken")).toHaveTextContent("待修复");
+    expect(progress("Broken")).toBeNull();
+    expect(card("Done")).toHaveTextContent("已完成");
+    expect(progress("Done")).toBe("100%");
+    expect(card("Unplanned")).toHaveTextContent("制作中");
+    expect(card("Unplanned")).toHaveTextContent("10 集已完成，尚有原文待分集");
 
     expect(screen.getByRole("button", { name: /^全部\s*5$/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^进行中\s*4$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^制作中\s*2$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^尚未建集\s*1$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^已完成\s*1$/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^待修复\s*1$/ })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /^已完成\s*1$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^制作中\s*2$/ }));
     const shown = within(await projectList()).getAllByRole("link").map((link) => link.getAttribute("href"));
-    expect(shown).toEqual(["/app/projects/done"]);
+    expect(shown).toEqual(["/app/projects/starting", "/app/projects/unplanned"]);
   });
 
   it("keeps the server's most-recent-first order", async () => {

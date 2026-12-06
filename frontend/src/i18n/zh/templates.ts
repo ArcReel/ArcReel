@@ -167,9 +167,8 @@ export default {
   upload_reference: "上传风格参考图",
   supported_formats: "PNG / JPG / WEBP",
   template_default_badge: "默认",
-  wizard_step_basics: "基础信息",
-  wizard_step_generation: "生成设置",
-  wizard_step_style: "风格",
+  wizard_step_basics: "作品设定",
+  wizard_step_style: "风格与节奏",
   next_step: "下一步",
   prev_step: "上一步",
 } satisfies DeepStringify<typeof enTemplates>;

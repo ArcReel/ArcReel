@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ProjectSummary } from "@/types";
 import { ProjectCard } from "./ProjectCard";
@@ -32,5 +32,14 @@ describe("ProjectCard poster", () => {
   it("leaves covers from other sources untouched", () => {
     const inline = "data:image/svg+xml;utf8,<svg/>";
     expect(posterSrc(inline)).toBe(inline);
+  });
+
+  it("falls back to the placeholder when the cover fails, and shows a replaced cover again", () => {
+    const { container, rerender } = render(<ProjectCard project={project("/covers/broken.png")} readOnly />);
+    fireEvent.error(container.querySelector("img") as HTMLImageElement);
+    expect(container.querySelector("img")).toBeNull();
+
+    rerender(<ProjectCard project={project("/covers/fixed.png")} readOnly />);
+    expect(container.querySelector("img")).toHaveAttribute("src", "/covers/fixed.png");
   });
 });

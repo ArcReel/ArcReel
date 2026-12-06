@@ -167,9 +167,8 @@ export default {
   upload_reference: "Tải lên ảnh tham chiếu phong cách",
   supported_formats: "PNG / JPG / WEBP",
   template_default_badge: "Mặc định",
-  wizard_step_basics: "Cơ bản",
-  wizard_step_generation: "Thiết lập tạo",
-  wizard_step_style: "Phong cách",
+  wizard_step_basics: "Thiết lập tác phẩm",
+  wizard_step_style: "Phong cách và nhịp độ",
   next_step: "Tiếp",
   prev_step: "Quay lại",
 } satisfies DeepStringify<typeof enTemplates>;
