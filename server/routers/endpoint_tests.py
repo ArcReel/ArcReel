@@ -538,7 +538,14 @@ async def _model_ref_target(
             catalog.reject_discontinued_entry(model_ref.provider_id, model_ref.model_id, "video", entry)
             return await assemble_video(spec)
 
-        return TrialRunTarget(model_ref.provider_id, model_ref.model_id, build, definition, snapshot=spec.snapshot)
+        return TrialRunTarget(
+            model_ref.provider_id,
+            model_ref.model_id,
+            build,
+            definition,
+            snapshot=spec.snapshot,
+            dedup_key=("model_ref", model_ref.provider_id, model_ref.model_id),
+        )
 
     if not is_custom_provider(model_ref.provider_id):
         if model_ref.provider_id not in PROVIDER_REGISTRY:
@@ -596,6 +603,7 @@ async def _model_ref_target(
                 None,
                 media_type="image",
                 snapshot=builtin_img.snapshot,
+                dedup_key=("model_ref", model_ref.provider_id, model_ref.model_id),
             )
             return img_target, None, None, NO_PATH_OVERRIDES
         raise BadRequestError("endpoint_test_model_unavailable")
@@ -645,6 +653,7 @@ async def _model_ref_target(
         definition,
         media_type="image",
         snapshot=image_spec.snapshot,
+        dedup_key=("model_ref", model_ref.provider_id, model_ref.model_id),
     )
     return target, credentials, definition, image_spec.paths
 

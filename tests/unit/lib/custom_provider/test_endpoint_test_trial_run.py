@@ -59,9 +59,12 @@ async def _fixed_timeout() -> int:
     return 600
 
 
-def _target(model: str = PARAMETERS.model):
+def _target(model: str = PARAMETERS.model, *, name: str | None = None):
     params = replace(PARAMETERS, model=model)
-    return declarative_target(custom_endpoint_definition(), CREDENTIALS, params)
+    definition = custom_endpoint_definition()
+    if name is not None:
+        definition = {**definition, "meta": {**definition["meta"], "name": name}}
+    return declarative_target(definition, CREDENTIALS, params)
 
 
 def _mock_successful_run(router) -> None:
@@ -679,12 +682,14 @@ class TestBuiltinUserAddedOverrides:
 
 
 class TestConcurrencyAndCancel:
-    async def test_a_second_run_for_the_same_target_is_refused(self, trial_runs: TrialRunManager):
+    async def test_a_second_run_for_the_same_inline_endpoint_is_refused_even_with_another_model(
+        self, trial_runs: TrialRunManager
+    ):
         with capture_http() as router, bounded_poll_clock():
             _mock_successful_run(router)
-            first = await trial_runs.start(_target("video-dup"), replace(PARAMETERS, model="video-dup"))
+            first = await trial_runs.start(_target("video-a"), replace(PARAMETERS, model="video-a"))
             with pytest.raises(TrialRunBusyError) as exc_info:
-                await trial_runs.start(_target("video-dup"), replace(PARAMETERS, model="video-dup"))
+                await trial_runs.start(_target("video-b"), replace(PARAMETERS, model="video-b"))
             assert exc_info.value.reason == "target_busy"
             await _await_terminal(trial_runs, first.id)
 
@@ -698,15 +703,13 @@ class TestConcurrencyAndCancel:
         )
         with capture_http() as router, bounded_poll_clock():
             _mock_pending_run(router)
-            runs = [
-                await manager.start(_target(f"video-{i}"), replace(PARAMETERS, model=f"video-{i}")) for i in range(3)
-            ]
+            runs = [await manager.start(_target(name=f"endpoint-{i}"), PARAMETERS) for i in range(3)]
             with pytest.raises(TrialRunBusyError) as exc_info:
-                await manager.start(_target("video-3"), replace(PARAMETERS, model="video-3"))
+                await manager.start(_target(name="endpoint-3"), PARAMETERS)
             assert exc_info.value.reason == "limit_reached"
 
             assert await manager.cancel(runs[0].id) is True
-            fourth = await manager.start(_target("video-3"), replace(PARAMETERS, model="video-3"))
+            fourth = await manager.start(_target(name="endpoint-3"), PARAMETERS)
             for run in [*runs[1:], fourth]:
                 assert await manager.cancel(run.id) is True
 

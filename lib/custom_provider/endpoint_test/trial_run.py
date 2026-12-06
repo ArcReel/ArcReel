@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import re
@@ -40,6 +41,7 @@ from arcreel_market_core.video_backend_contract import (
 )
 from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception, safe_error_summary
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
+from lib.backends.gemini_shared import VertexCredentialsError
 from lib.backends.image_backends.base import (
     ImageCapabilityError,
     ImageGenerationRequest,
@@ -133,6 +135,16 @@ class TrialRunTarget:
     media_type: str = "video"
     gate_capabilities: bool = True
     snapshot: CapabilitySnapshot | None = None
+    dedup_key: tuple[str, ...] | None = None
+
+
+def inline_endpoint_dedup_key(definition: Mapping[str, Any], base_url: str, provider: str) -> tuple[str, ...]:
+    """为内联端点定义构造稳定防重键：按定义本体与目标基址去重，不受单次参数里的模型名变动影响。"""
+    digest = hashlib.sha256(
+        json.dumps(definition, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    scope = base_url.strip().rstrip("/") or provider
+    return ("inline", digest, scope)
 
 
 def _as_float(value: object) -> float | None:
@@ -293,7 +305,7 @@ class TrialRunManager:
         self._runs: dict[str, TrialRun] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._owners: dict[str, str] = {}
-        self._targets: dict[str, tuple[str, str, str]] = {}
+        self._targets: dict[str, tuple[str, ...]] = {}
         self._staging: dict[str, Path] = {}
         self._response_writes: dict[str, set[asyncio.Task[None]]] = {}
         self._settling: set[str] = set()
@@ -351,7 +363,7 @@ class TrialRunManager:
         Raises:
             TrialRunBusyError: 同一目标已有测试连接在跑，或该用户已达最大并发数。
         """
-        target_key = (target.provider, target.model, target.media_type)
+        target_key = target.dedup_key or (target.provider, target.model, target.media_type)
         user_run_ids = [rid for rid, owner in self._owners.items() if owner == user_id]
         if any(self._targets.get(rid) == target_key for rid in user_run_ids):
             raise TrialRunBusyError(user_id, reason="target_busy", limit=self._max_concurrent_per_user)
@@ -561,7 +573,8 @@ class TrialRunManager:
                 | ComfyuiError
                 | VideoCapabilityError
                 | ImageCapabilityError
-                | ModelNotInCatalogError,
+                | ModelNotInCatalogError
+                | VertexCredentialsError,
             ):
                 sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
                 run.error = encode_failure(exc.code, **sanitized_params)
@@ -811,6 +824,7 @@ def declarative_target(
         build_backend=build,
         definition=definition,
         media_type=media_type,
+        dedup_key=inline_endpoint_dedup_key(definition, credentials.base_url, label),
     )
 
 
@@ -890,6 +904,8 @@ def _stage_reports(definition: Mapping[str, Any] | None, capture: _ResponseCaptu
 
 def _trial_diagnostic_code(exc: BaseException) -> ConnectivityErrorCode:
     """将试跑异常归类为与凭证连通性一致的 ``ConnectivityErrorCode``。"""
+    if isinstance(exc, VertexCredentialsError):
+        return "invalid_config"
     if isinstance(exc, VideoCapabilityError | ImageCapabilityError | ModelNotInCatalogError):
         return "unsupported"
     err_code, _ = classify_probe_exception(exc, operation=None, _t=lambda key, **_kw: key)

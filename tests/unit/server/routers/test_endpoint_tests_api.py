@@ -578,25 +578,31 @@ class TestTrialRuns:
         with capture_http() as router:
             submits = _hold_submit(router)
 
-            def payload_for(model: str) -> dict[str, object]:
+            def payload_for(name: str, *, model: str = "video-x") -> dict[str, object]:
+                base = custom_endpoint_definition()
                 return {
-                    "definition": custom_endpoint_definition(),
+                    "definition": {**base, "meta": {**base["meta"], "name": name}},
                     "parameters": {**PARAMETERS, "model": model},
                     "credentials": INLINE_CREDENTIALS,
                 }
 
             started_ids = []
             for idx in range(3):
-                resp = _post(client, "trial-runs", payload_for(f"video-{idx}"))
+                resp = _post(client, "trial-runs", payload_for(f"endpoint-{idx}"))
                 assert resp.status_code == 201
                 started_ids.append(resp.json()["id"])
                 client.portal.call(submits.get)
 
-            fourth = _post(client, "trial-runs", payload_for("video-3"))
+            dup = _post(client, "trial-runs", payload_for("endpoint-0", model="other-model"))
+            assert dup.status_code == 409
+
+            fourth = _post(client, "trial-runs", payload_for("endpoint-3"))
             assert fourth.status_code == 409
+            assert "3" in fourth.json()["detail"]
+            assert fourth.json()["detail"] != dup.json()["detail"]
 
             assert client.post(f"/api/v1/custom-endpoints/trial-runs/{started_ids[0]}/cancel").status_code == 204
-            retried = _post(client, "trial-runs", payload_for("video-3"))
+            retried = _post(client, "trial-runs", payload_for("endpoint-3"))
             assert retried.status_code == 201
             client.portal.call(submits.get)
             for run_id in [*started_ids[1:], retried.json()["id"]]:

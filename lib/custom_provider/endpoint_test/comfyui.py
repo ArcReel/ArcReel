@@ -39,7 +39,7 @@ from .preview import (
     masked_api_key,
     restore_mask_in_url,
 )
-from .trial_run import TrialRunTarget, provider_from_base_url
+from .trial_run import TrialRunTarget, inline_endpoint_dedup_key, provider_from_base_url
 
 UNRESOLVED_PROMPT_ID = "{{ prompt_id }}"
 
@@ -201,6 +201,7 @@ def comfyui_target(
         definition=definition,
         media_type=media_type,
         gate_capabilities=False,
+        dedup_key=inline_endpoint_dedup_key(definition, credentials.base_url, label),
     )
 
 

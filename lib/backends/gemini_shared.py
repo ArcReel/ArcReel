@@ -46,6 +46,7 @@ __all__ = [
     "VERTEX_SCOPES",
     "RateLimiter",
     "VertexCredentialsError",
+    "aclose_gemini_client",
     "create_gemini_client",
     "disable_gemini_interactions_retries",
     "gemini_http_options",
@@ -313,14 +314,14 @@ def create_gemini_client(
     allow_empty_api_key: bool = False,
     transport_layer: TransportLayer | None = None,
     httpx_async_client: httpx.AsyncClient | None = None,
-    http_options: HttpOptions | HttpOptionsDict | None = None,
 ) -> genai.Client:
     """创建 ``google.genai.Client`` 的统一工厂，支持 AI Studio 与 Vertex AI。
 
     统一负责：
     - AI Studio 显式传入 ``vertexai=False`` 与官方默认 ``base_url``，隔离 ``GOOGLE_GENAI_USE_VERTEXAI`` 与
       ``GOOGLE_GEMINI_BASE_URL``；
-    - Vertex AI 显式按 ``location`` 构造区域官方 ``base_url``，隔离 ``GOOGLE_VERTEX_BASE_URL``；
+    - Vertex AI 始终按 ``location`` 构造显式区域官方 ``base_url``，隔离 ``GOOGLE_VERTEX_BASE_URL``
+      （不接受外部 ``base_url`` 覆盖，确保与探针层语义完全一致）；
     - 统一关闭 SDK 内建重试（``attempts=1``）、支持显式超时与自定义 ``httpx_async_client`` / ``transport_layer``；
     - Vertex 路径未显式提供凭证时统一经 :func:`load_vertex_credentials` 加载并校验服务账号文件。
     """
@@ -332,37 +333,39 @@ def create_gemini_client(
         resolved_credentials = credentials
         if resolved_credentials is None or not resolved_project:
             resolved_project, resolved_credentials = load_vertex_credentials(credentials_path)
-        effective_base_url = normalize_base_url(base_url) or resolve_google_vertex_base_url(location)
-        options = (
-            http_options
-            if http_options is not None
-            else gemini_http_options(
-                effective_base_url,
-                transport_layer,
-                timeout=timeout,
-                httpx_async_client=httpx_async_client,
-            )
-        )
-        return _genai.Client(
-            vertexai=True,
-            project=resolved_project,
-            location=location,
-            credentials=resolved_credentials,
-            http_options=options,
-        )
-    resolved_key = ((api_key or "").strip() or "no-key") if allow_empty_api_key else resolve_gemini_api_key(api_key)
-    effective_base_url = normalize_base_url(base_url) or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
-    options = (
-        http_options
-        if http_options is not None
-        else gemini_http_options(
-            effective_base_url,
-            transport_layer,
-            timeout=timeout,
-            httpx_async_client=httpx_async_client,
-        )
+        effective_base_url = resolve_google_vertex_base_url(location)
+        client_kwargs: dict[str, Any] = {
+            "vertexai": True,
+            "project": resolved_project,
+            "location": location,
+            "credentials": resolved_credentials,
+        }
+    else:
+        resolved_key = ((api_key or "").strip() or "no-key") if allow_empty_api_key else resolve_gemini_api_key(api_key)
+        effective_base_url = normalize_base_url(base_url) or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
+        client_kwargs = {"vertexai": False, "api_key": resolved_key}
+
+    options = gemini_http_options(
+        effective_base_url,
+        transport_layer,
+        timeout=timeout,
+        httpx_async_client=httpx_async_client,
     )
-    return _genai.Client(vertexai=False, api_key=resolved_key, http_options=options)
+    return _genai.Client(**client_kwargs, http_options=options)
+
+
+async def aclose_gemini_client(client: genai.Client) -> None:
+    """关闭 ``genai.Client`` 及其通过 :func:`create_gemini_client` 注入的外部 httpx 客户端。"""
+    await client.aio.aclose()
+    client.close()
+    api_client = getattr(client, "_api_client", None)
+    options = getattr(api_client, "_http_options", None)
+    httpx_async = getattr(options, "httpx_async_client", None)
+    if isinstance(httpx_async, httpx.AsyncClient):
+        await httpx_async.aclose()
+    httpx_sync = getattr(options, "httpx_client", None)
+    if isinstance(httpx_sync, httpx.Client):
+        httpx_sync.close()
 
 
 def disable_gemini_interactions_retries(resource: Any) -> Any:

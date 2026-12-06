@@ -151,23 +151,56 @@ export function useModelConnectionTests(
 
   const sessionGenRef = useRef(0);
   const modelGenRef = useRef<Record<string, number>>({});
+  const mountedProviderRef = useRef<string | null>(providerId);
   const abortRef = useRef<AbortController | null>(null);
-  const activeTrialRunIdsRef = useRef<Set<string>>(new Set());
+  const activeTrialRunsRef = useRef<Map<string, { modelId: string; modelGen: number }>>(new Map());
   const activeBatchIdsRef = useRef<readonly string[]>([]);
 
-  const cancelActiveTrialRuns = useCallback(() => {
-    const ids = [...activeTrialRunIdsRef.current];
-    activeTrialRunIdsRef.current.clear();
-    for (const runId of ids) {
-      void API.cancelTrialRun(runId).catch(() => undefined);
-    }
-  }, []);
+  const reportCancelFailure = useCallback(
+    (runId: string, modelId: string, modelGen: number, expectedSessionGen: number, err: unknown) => {
+      if (err instanceof ApiRequestError && err.status === 404) return;
+      if (
+        sessionGenRef.current !== expectedSessionGen ||
+        mountedProviderRef.current !== providerId ||
+        (modelGenRef.current[modelId] ?? 0) !== modelGen
+      ) {
+        return;
+      }
+      setRowStates((prev) => ({
+        ...prev,
+        [modelId]: {
+          status: "failed",
+          latencyMs: null,
+          errorCode: "network_error",
+          message: errMsg(err),
+          trialRunId: runId,
+        },
+      }));
+    },
+    [providerId],
+  );
+
+  const cancelActiveTrialRuns = useCallback(
+    (expectedSessionGen: number | null) => {
+      const entries = [...activeTrialRunsRef.current.entries()];
+      activeTrialRunsRef.current.clear();
+      for (const [runId, info] of entries) {
+        void API.cancelTrialRun(runId).catch((err: unknown) => {
+          if (expectedSessionGen !== null) {
+            reportCancelFailure(runId, info.modelId, info.modelGen, expectedSessionGen, err);
+          }
+        });
+      }
+    },
+    [reportCancelFailure],
+  );
 
   const stop = useCallback(() => {
-    sessionGenRef.current += 1;
+    const stopGen = sessionGenRef.current + 1;
+    sessionGenRef.current = stopGen;
     abortRef.current?.abort();
     abortRef.current = null;
-    cancelActiveTrialRuns();
+    cancelActiveTrialRuns(stopGen);
     const batchIds = activeBatchIdsRef.current;
     activeBatchIdsRef.current = [];
     setRunning(false);
@@ -192,11 +225,13 @@ export function useModelConnectionTests(
   }, [cancelActiveTrialRuns]);
 
   useEffect(() => {
+    mountedProviderRef.current = providerId;
     return () => {
+      mountedProviderRef.current = null;
       sessionGenRef.current += 1;
       abortRef.current?.abort();
       abortRef.current = null;
-      cancelActiveTrialRuns();
+      cancelActiveTrialRuns(null);
       activeBatchIdsRef.current = [];
     };
   }, [providerId, cancelActiveTrialRuns]);
@@ -223,7 +258,7 @@ export function useModelConnectionTests(
       const gen = sessionGenRef.current + 1;
       sessionGenRef.current = gen;
       abortRef.current?.abort();
-      cancelActiveTrialRuns();
+      cancelActiveTrialRuns(null);
       const controller = new AbortController();
       abortRef.current = controller;
       const signal = controller.signal;
@@ -304,11 +339,13 @@ export function useModelConnectionTests(
             {},
           );
           if (!isActive()) {
-            void API.cancelTrialRun(current.id).catch(() => undefined);
+            void API.cancelTrialRun(current.id).catch((err: unknown) => {
+              reportCancelFailure(current.id, model.model_id, startModelGen, gen + 1, err);
+            });
             return;
           }
           trialRunId = current.id;
-          activeTrialRunIdsRef.current.add(trialRunId);
+          activeTrialRunsRef.current.set(trialRunId, { modelId: model.model_id, modelGen: startModelGen });
 
           while (current.status !== "succeeded" && current.status !== "failed") {
             const waited = await abortableDelay(pollIntervalMs, signal);
@@ -316,11 +353,11 @@ export function useModelConnectionTests(
             current = await API.getTrialRun(current.id, { signal });
             if (!isActive()) return;
           }
-          activeTrialRunIdsRef.current.delete(trialRunId);
+          activeTrialRunsRef.current.delete(trialRunId);
           updateRow(model.model_id, rowStateFromTrialRun(current, startedAt), startModelGen);
         } catch (err) {
           if (trialRunId) {
-            activeTrialRunIdsRef.current.delete(trialRunId);
+            activeTrialRunsRef.current.delete(trialRunId);
           }
           if (!isActive() || isAbortError(err)) return;
           if (trialRunId) {
@@ -385,7 +422,7 @@ export function useModelConnectionTests(
         }
       }
     },
-    [providerId, pollIntervalMs, cancelActiveTrialRuns],
+    [providerId, pollIntervalMs, cancelActiveTrialRuns, reportCancelFailure],
   );
 
   return { rowStates, running, batchProgress, runModels, stop, invalidateModel, clearResults };

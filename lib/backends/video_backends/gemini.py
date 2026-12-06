@@ -40,12 +40,11 @@ from lib.backends.gemini_shared import (
     GEMINI_TRANSPORT_ERRORS,
     OFFICIAL_GOOGLE_AISTUDIO_BASE_URL,
     RateLimiter,
+    aclose_gemini_client,
     create_gemini_client,
-    gemini_http_options,
     get_shared_rate_limiter,
     load_vertex_credentials,
     resolve_gemini_api_key,
-    resolve_google_vertex_base_url,
 )
 from lib.backends.providers import PROVIDER_GEMINI
 from lib.backends.transport_layer import TransportLayer
@@ -96,42 +95,26 @@ class GeminiVideoBackend(
         self._api_key: str | None = None
         self._base_url: str | None = None
         self._transport_layer = transport_layer
-        self._http_options: _types.HttpOptions | _types.HttpOptionsDict | None = None
 
         self._video_model = video_model or self.default_model
 
         if self._backend_type == "vertex":
             self._project_id, self._credentials = load_vertex_credentials(credentials_path)
-            self._http_options = gemini_http_options(resolve_google_vertex_base_url("global"), transport_layer)
             self._client = create_gemini_client(
                 backend_type="vertex",
                 project_id=self._project_id,
                 credentials=self._credentials,
-                http_options=self._http_options,
+                transport_layer=transport_layer,
             )
         else:
             self._api_key = resolve_gemini_api_key(api_key)
             self._base_url = normalize_base_url(base_url)
-            self._http_options = gemini_http_options(
-                self._base_url or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL,
-                transport_layer,
-            )
             self._client = create_gemini_client(
                 backend_type="aistudio",
                 api_key=self._api_key,
                 base_url=self._base_url,
-                http_options=self._http_options,
+                transport_layer=transport_layer,
             )
-
-    async def _close_injected_http_clients(self) -> None:
-        # SDK 的 close/aclose 跳过外部传入的 httpx 客户端
-        options = self._http_options
-        if self._transport_layer is None or not isinstance(options, self._types.HttpOptions):
-            return
-        if options.httpx_async_client is not None:
-            await options.httpx_async_client.aclose()
-        if options.httpx_client is not None:
-            options.httpx_client.close()
 
     @property
     def name(self) -> str:
@@ -230,9 +213,7 @@ class GeminiVideoBackend(
             try:
                 return await replay.resume_video(job_id, request)
             finally:
-                await replay._client.aio.aclose()
-                replay._client.close()
-                await replay._close_injected_http_clients()
+                await aclose_gemini_client(replay._client)
         return await self._resume_on_current_client(job_id, request)
 
     async def _resume_on_current_client(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:

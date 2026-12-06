@@ -496,4 +496,27 @@ describe("Unified model connection testing", () => {
     expect(within(row).getByText("查看原始详情")).toBeInTheDocument();
     expect(within(row).getByText("素材上传到 ComfyUI 失败：HTTP 401 Unauthorized")).toBeInTheDocument();
   });
+
+  it("surfaces a non-404 cancel failure instead of leaving the row marked stopped", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({
+      models: [item({ model_id: "img-stop-fail", display_name: "Stop Fail", media_type: "image" })],
+      discoverable: false,
+    });
+    vi.spyOn(API, "createTrialRun").mockResolvedValue(
+      trialRun({ id: "run-stop-fail", status: "running", model: "img-stop-fail" }),
+    );
+    vi.spyOn(API, "getTrialRun").mockImplementation(() => new Promise(() => undefined));
+    vi.spyOn(API, "cancelTrialRun").mockRejectedValue(new Error("network offline"));
+
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    const row = (await screen.findByText("Stop Fail")).closest("li")!;
+    await user.click(within(row).getByRole("button", { name: "测试" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "停止" }));
+    await waitFor(() => expect(within(row).getByText(/network offline/)).toBeInTheDocument());
+    expect(within(row).queryByText("已停止")).not.toBeInTheDocument();
+  });
 });

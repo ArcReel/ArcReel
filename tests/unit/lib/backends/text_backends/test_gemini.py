@@ -484,7 +484,20 @@ async def test_production_google_clients_ignore_host_env_hijack(monkeypatch: pyt
             with create_gemini_client(
                 backend_type="vertex",
                 credentials_path=str(creds_path),
+                base_url="https://should-be-ignored.example.invalid/",
                 location="us-central1",
             ) as regional_client:
                 list(regional_client.models.list())
             assert regional_route.call_count == 1
+
+
+def test_vertex_credentials_error_preserves_i18n_key_in_model_test_and_trial_run():
+    from lib.backends.gemini_shared import VertexCredentialsError
+    from lib.custom_provider.endpoint_test.trial_run import _trial_diagnostic_code
+    from lib.video_runtime.model_test import classify_model_test_exception
+
+    exc = VertexCredentialsError("vertex_json_missing_project_id", "raw chinese fallback")
+    code, msg = classify_model_test_exception(exc, media_type="text", _t=lambda key, **_kw: f"t:{key}")
+    assert code == "invalid_config"
+    assert msg == "t:vertex_json_missing_project_id"
+    assert _trial_diagnostic_code(exc) == "invalid_config"

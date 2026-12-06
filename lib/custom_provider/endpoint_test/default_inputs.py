@@ -42,6 +42,15 @@ def _minimal_test_png_bytes() -> bytes:
     return buf.getvalue()
 
 
+def _with_probe_png(assets: EndpointTestAssets, slot: str, *, as_list: bool = False) -> EndpointTestAssets:
+    png = AssetData("image/png", _minimal_test_png_bytes())
+    by_source = dict(assets.by_source)
+    filenames = dict(assets.filenames)
+    by_source[slot] = [png] if as_list else png
+    filenames[slot] = ["probe.png"]
+    return EndpointTestAssets(by_source=by_source, filenames=filenames)
+
+
 def _sorted_resolutions(resolutions: object) -> list[str]:
     if not isinstance(resolutions, (list, tuple)) or not resolutions:
         return []
@@ -107,12 +116,7 @@ def build_default_trial_inputs(
         next_assets = assets
         has_refs = bool(assets.items("reference_images"))
         if effective.get("text_to_image") is False and effective.get("image_to_image") is True and not has_refs:
-            png = AssetData("image/png", _minimal_test_png_bytes())
-            by_source = dict(assets.by_source)
-            filenames = dict(assets.filenames)
-            by_source["reference_images"] = [png]
-            filenames["reference_images"] = ["probe.png"]
-            next_assets = EndpointTestAssets(by_source=by_source, filenames=filenames)
+            next_assets = _with_probe_png(assets, "reference_images", as_list=True)
         params = EndpointTestParameters(
             model=target.model,
             prompt=DEFAULT_IMAGE_TEST_PROMPT,
@@ -138,20 +142,10 @@ def build_default_trial_inputs(
         base_caps = snapshot_request_capabilities(snapshot, base_conditions, model=target.model)
         if not has_start and not has_refs and not base_caps.text_to_video:
             if base_caps.first_frame:
-                png = AssetData("image/png", _minimal_test_png_bytes())
-                by_source = dict(assets.by_source)
-                filenames = dict(assets.filenames)
-                by_source["start_image"] = png
-                filenames["start_image"] = ["probe.png"]
-                next_assets = EndpointTestAssets(by_source=by_source, filenames=filenames)
+                next_assets = _with_probe_png(assets, "start_image")
                 has_start = True
             elif reference_image_limit(base_caps).accepts_input:
-                png = AssetData("image/png", _minimal_test_png_bytes())
-                by_source = dict(assets.by_source)
-                filenames = dict(assets.filenames)
-                by_source["reference_images"] = [png]
-                filenames["reference_images"] = ["probe.png"]
-                next_assets = EndpointTestAssets(by_source=by_source, filenames=filenames)
+                next_assets = _with_probe_png(assets, "reference_images", as_list=True)
                 has_refs = True
 
         candidate_resolutions: list[str | None] = list(sorted_resolutions) if sorted_resolutions else [resolution]

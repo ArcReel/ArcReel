@@ -32,6 +32,7 @@ from lib.backends.connectivity import (
     classify_probe_exception,
     safe_error_summary,
 )
+from lib.backends.gemini_shared import VertexCredentialsError
 from lib.backends.providers import CALL_TYPE_AUDIO, CallPurpose
 from lib.backends.text_backends.base import TextGenerationRequest
 from lib.backends.text_generator import TextGenerator
@@ -107,6 +108,8 @@ def classify_model_test_exception(
         return "unsupported", _t("model_test_model_discontinued")
     if isinstance(exc, ModelNotInCatalogError):
         return "unsupported", _t("model_test_unsupported_no_backend")
+    if isinstance(exc, VertexCredentialsError):
+        return "invalid_config", _t(exc.code, **exc.params)
 
     if isinstance(exc, BadGatewayError):
         if exc.key == "ark_agent_plan_tts_access_denied":
