@@ -352,8 +352,15 @@ export interface AdScriptTaskResult {
   new_assets?: { type: "character" | "scene" | "prop"; name: string }[];
 }
 
+export interface PromptPreviewGap {
+  code: string;
+  asset_type: string | null;
+  name: string | null;
+}
+
 export interface RenderedPromptPreview {
   unavailable_code?: string;
+  gaps?: PromptPreviewGap[];
   reference_count?: number;
   max_reference_images?: number | null;
   previous_storyboard?: string | null;

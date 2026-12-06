@@ -98,6 +98,10 @@ export function AgentComposer({
   const [slashActiveId, setSlashActiveId] = useState<string | undefined>();
   const slashSkills = useSlashCommands(slash?.filter ?? null);
   const slashOpen = slashSkills.length > 0;
+  const closeSlash = useCallback(() => {
+    setSlash(null);
+    setSlashActive(undefined);
+  }, []);
   const handleSlashIds = useCallback((listId: string | undefined, activeId: string | undefined) => {
     setSlashListId(listId);
     setSlashActiveId(activeId);
@@ -130,7 +134,7 @@ export function AgentComposer({
   const send = useCallback(() => {
     if (!canSend) return;
     invalidatePendingTranscodes();
-    setSlash(null);
+    closeSlash();
     const submittedText = text;
     const submittedImages = images;
     voidCall(
@@ -140,7 +144,7 @@ export function AgentComposer({
         removeImages(submittedImages.map((image) => image.id));
       }),
     );
-  }, [canSend, images, invalidatePendingTranscodes, onSend, removeImages, text]);
+  }, [canSend, closeSlash, images, invalidatePendingTranscodes, onSend, removeImages, text]);
 
   useImperativeHandle(ref, () => ({ send }), [send]);
 
@@ -148,13 +152,13 @@ export function AgentComposer({
     return useAssistantStore.subscribe((state, prev) => {
       if (!state.input || state.input === prev.input) return;
       setText(state.input);
-      setSlash(null);
+      closeSlash();
       void Promise.resolve().then(() => {
         useAssistantStore.getState().setInput("");
       });
       requestAnimationFrame(() => textareaRef.current?.focus());
     });
-  }, []);
+  }, [closeSlash]);
 
   useEffect(() => {
     const appendAll = (appends: ContentBlock[][]) => {
@@ -182,10 +186,10 @@ export function AgentComposer({
         const after = tokenEnd >= 0 ? text.slice(slash.pos + tokenEnd).trimStart() : "";
         setText(`${text.slice(0, slash.pos)}${command} ${after}`);
       }
-      setSlash(null);
+      closeSlash();
       textareaRef.current?.focus();
     },
-    [slash, text],
+    [closeSlash, slash, text],
   );
 
   const moveSlashActive = (step: number) => {
@@ -209,7 +213,7 @@ export function AgentComposer({
       }
       if (event.key === "Escape") {
         event.preventDefault();
-        setSlash(null);
+        closeSlash();
         return;
       }
     }
@@ -224,7 +228,7 @@ export function AgentComposer({
     setText(value);
     const token = findSlashToken(value, event.target.selectionStart ?? value.length);
     setSlash(token);
-    if (!token) setSlashActive(undefined);
+    if (!token || token.filter !== slash?.filter) setSlashActive(undefined);
   };
 
   const handlePaste = (event: React.ClipboardEvent) => {
@@ -333,7 +337,7 @@ export function AgentComposer({
                 composingRef.current = false;
               }}
               onPaste={handlePaste}
-              onBlur={() => setSlash(null)}
+              onBlur={closeSlash}
               placeholder={placeholder}
               aria-label={t("assistant_input")}
               aria-autocomplete="list"
@@ -404,7 +408,7 @@ export function AgentComposer({
           active={slashActive}
           onActiveChange={setSlashActive}
           onSelect={selectSlashCommand}
-          onClose={() => setSlash(null)}
+          onClose={closeSlash}
           onIdsChange={handleSlashIds}
         />
       </div>

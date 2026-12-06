@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.generation.batch_admission import DURATION_CONFIRMATION_CODE
-from lib.i18n import render_message
+from lib.i18n import render_generation_input_error, render_message
 from lib.i18n.display_names import DisplayNames
 from lib.script.reference_video.prompt_render import render_video_unit_prompt, resolve_reference_audio_paths
 from lib.script.reference_video.request_projection import ReferenceUnitRequestProjection
@@ -87,8 +87,15 @@ def render_reference_prompt_preview(
     )
     params = result.pop("unavailable_params")
     if result["unavailable"] is not None:
-        result["unavailable_code"] = result["unavailable"]
-        result["unavailable"] = render_message(result["unavailable"], params, translate, names)
+        code = result["unavailable"]
+        result["unavailable_code"] = code
+        missing = params.get("missing")
+        if code == "reference_asset_missing" and isinstance(missing, (list, tuple)) and missing:
+            result["gaps"] = [
+                {"code": code, "asset_type": asset_type, "name": name}
+                for asset_type, name in missing
+            ]
+        result["unavailable"] = render_generation_input_error(code, params, translate, names)
     result["warnings"] = [
         render_message(warning["key"], warning["params"], translate, names) for warning in result["warnings"]
     ]

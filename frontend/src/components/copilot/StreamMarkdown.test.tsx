@@ -304,3 +304,27 @@ describe("StreamMarkdown 应用内链接", () => {
     },
   );
 });
+
+describe("StreamMarkdown 中文标点强调与历史会话渲染", () => {
+  it("中文全角标点紧贴汉字时的加粗标记正确渲染为强调节点，不漏出原始星号", async () => {
+    const { container } = await renderLoaded(
+      "已完成**第 1 集**的**「分镜图」**和**「视频」**生成，**角色（林溪）**已就绪。",
+    );
+    const strongs = Array.from(container.querySelectorAll('[data-streamdown="strong"]'), (el) => el.textContent);
+    expect(strongs).toEqual(["第 1 集", "「分镜图」", "「视频」", "角色（林溪）"]);
+    expect(container).not.toHaveTextContent("**");
+  });
+
+  it("不影响行内代码中的星号或带下划线的文件名", async () => {
+    const { container } = await renderLoaded("示例 `**「白瓷杯」**` 与文件 scene_E1S01_v1.mp4 保持原样。");
+    expect(container.querySelector("code")?.textContent).toBe("**「白瓷杯」**");
+    expect(container.querySelector("em")).toBeNull();
+    expect(container).toHaveTextContent("scene_E1S01_v1.mp4");
+  });
+
+  it("模块缓存命中后，新挂载的历史消息首帧即以 Markdown 渲染", () => {
+    const { container } = render(<StreamMarkdown content="**「白瓷杯」**已生成" />);
+    expect(container.querySelector(".markdown-body")).not.toBeNull();
+    expect(container.querySelector('[data-streamdown="strong"]')?.textContent).toBe("「白瓷杯」");
+  });
+});

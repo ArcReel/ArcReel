@@ -100,13 +100,14 @@ describe("WorkflowPanel 页头入口", () => {
     );
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     await waitFor(() => expect(toggle).toHaveTextContent("提示词：共 2 个，1 个待编写"));
-    expect(screen.queryByRole("button", { name: "交给 Agent" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "让 Agent 协助" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("workflow-row-prompts")).not.toBeInTheDocument();
 
     fireEvent.click(toggle);
     const next = within(screen.getByTestId("workflow-row-prompts")).getByTestId("workflow-next-step");
-    expect(within(next).getByRole("button", { name: "交给 Agent" })).toBeInTheDocument();
+    expect(within(next).getByRole("button", { name: "让 Agent 协助" })).toBeInTheDocument();
     expect(within(next).getByRole("button", { name: "AI 编写" })).toBeInTheDocument();
+    expect(within(next).getByText(/仅预填到右侧对话框，不会立即扣费/)).toBeInTheDocument();
   });
 
   it("有阻断时入口带上阻断数", async () => {
@@ -131,7 +132,7 @@ describe("WorkflowPanel 页头入口", () => {
       }),
     );
     expect(await screen.findByText("本集已完成")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "交给 Agent" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "让 Agent 协助" })).not.toBeInTheDocument();
   });
 });
 
@@ -197,7 +198,7 @@ describe("WorkflowPanel 准入与置灰", () => {
       }),
     );
     const next = screen.getByTestId("workflow-next-step");
-    const agent = within(next).getByRole("button", { name: "交给 Agent" });
+    const agent = within(next).getByRole("button", { name: "让 Agent 协助" });
     expect(agent).toHaveAttribute("aria-disabled", "true");
     expect(agent).toHaveAttribute("title", "需要先填写创作灵感或添加商品");
     expect(agent).toHaveAccessibleDescription("需要先填写创作灵感或添加商品");
@@ -239,7 +240,7 @@ describe("WorkflowPanel 准入与置灰", () => {
       }),
     );
     const next = screen.getByTestId("workflow-next-step");
-    expect(within(next).queryByRole("button", { name: "交给 Agent" })).not.toBeInTheDocument();
+    expect(within(next).queryByRole("button", { name: "让 Agent 协助" })).not.toBeInTheDocument();
     fireEvent.click(within(next).getByRole("button", { name: "从空白开始" }));
     await waitFor(() => expect(start).toHaveBeenCalledWith("proj", 1));
     await waitFor(() => expect(refresh).toHaveBeenCalledWith("proj", { scope: { episodes: [1] } }));
@@ -317,7 +318,7 @@ describe("WorkflowPanel 剪辑", () => {
     expect(within(next).queryByRole("button", { name: "打开剪辑视图" })).not.toBeInTheDocument();
 
     fireEvent.change(within(next).getByRole("textbox"), { target: { value: "节奏快一点" } });
-    fireEvent.click(within(next).getByRole("button", { name: "交给 Agent 剪辑" }));
+    fireEvent.click(within(next).getByRole("button", { name: "让 Agent 协助剪辑" }));
     expect(useAssistantStore.getState().input).toContain("节奏快一点");
   });
 
@@ -366,8 +367,8 @@ describe("WorkflowPanel 剪辑", () => {
     );
     const row = screen.getByTestId("workflow-row-edit");
     expect(await within(row).findByText("2 条剪辑时间线，最近修改的一条有 3 个问题")).toBeInTheDocument();
-    expect(within(row).getByText("1 份成片比剪辑时间线旧：完整版")).toBeInTheDocument();
-    expect(within(row).getByRole("button", { name: "交给 Agent 剪辑" })).toBeInTheDocument();
+    expect(within(row).getByText("1 份成片在时间线修改前生成：完整版")).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "让 Agent 协助剪辑" })).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "新建剪辑时间线" })).toBeInTheDocument();
     expect(overview).toHaveBeenCalledWith("proj", 1, expect.anything());
 
@@ -390,7 +391,7 @@ describe("WorkflowPanel 剪辑", () => {
       }),
     );
     const row = screen.getByTestId("workflow-row-edit");
-    for (const name of ["交给 Agent 剪辑", "新建剪辑时间线"]) {
+    for (const name of ["让 Agent 协助剪辑", "新建剪辑时间线"]) {
       const entry = within(row).getByRole("button", { name });
       expect(entry).toHaveAttribute("aria-disabled", "true");
       expect(entry).toHaveAttribute("title", "需要先生成视频");
@@ -424,7 +425,7 @@ describe("WorkflowPanel 编写提示词", () => {
     const save = vi.spyOn(API, "savePromptAuthoringInstructions").mockResolvedValue({ success: true });
     await renderExpanded(plan(), { onAuthorPrompts: vi.fn() });
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "少用特写" } });
-    fireEvent.click(within(screen.getByTestId("workflow-next-step")).getByRole("button", { name: "交给 Agent" }));
+    fireEvent.click(within(screen.getByTestId("workflow-next-step")).getByRole("button", { name: "让 Agent 协助" }));
     await waitFor(() => expect(useAssistantStore.getState().input).toContain("少用特写"));
     expect(save).toHaveBeenCalledWith("proj", 1, "少用特写");
   });
@@ -606,15 +607,20 @@ describe("WorkflowPanel 集层资产图入口", () => {
         content: { referenced_assets_without_sheet: ["庭院"] },
       }),
     );
-    fireEvent.click(await screen.findByRole("button", { name: "生成 1 张资产图" }));
+    const batchBtn = await screen.findByRole("button", { name: "生成 1 张资产图…" });
+    const agentBtn = screen.getByRole("button", { name: "让 Agent 协助" });
+    expect(batchBtn).toHaveClass("bg-primary");
+    expect(agentBtn).not.toHaveClass("bg-primary");
+    expect(screen.getByText(/打开批量确认并计费/)).toBeInTheDocument();
+    fireEvent.click(batchBtn);
     await waitFor(() => expect(preview).toHaveBeenCalledWith("proj", { episode_id: 1 }, expect.anything()));
   });
 });
 
 describe("WorkflowPanel 分镜图与视频批量入口", () => {
   it.each([
-    ["generate_storyboards", "补齐分镜图", "storyboards"],
-    ["generate_videos", "补齐视频", "videos"],
+    ["generate_storyboards", "生成 1 张分镜图…", "storyboards"],
+    ["generate_videos", "生成 1 段视频…", "videos"],
   ] as const)("下一步是 %s 时，直接调用打开本集的批量确认", async (action, label, kind) => {
     const preview = vi
       .spyOn(API, "previewStoryboardBatch")
@@ -636,8 +642,8 @@ describe("WorkflowPanel 分镜图与视频批量入口", () => {
         status: { project: { content_mode: "narration", generation_mode: "reference_video", grid_storyboard: false } },
       }),
     );
-    await screen.findByRole("button", { name: "交给 Agent" });
-    expect(screen.queryByRole("button", { name: "补齐视频" })).not.toBeInTheDocument();
+    await screen.findByRole("button", { name: "让 Agent 协助" });
+    expect(screen.queryByRole("button", { name: /生成.*视频/ })).not.toBeInTheDocument();
   });
 });
 
@@ -822,16 +828,16 @@ describe("WorkflowPanel 过期产物、任务与准入", () => {
     expect(within(row).getByRole("button", { name: "查看规划进度" })).toBeInTheDocument();
   });
 
-  it("整批准入交回的下一步可以交给 Agent", async () => {
+  it("整批准入交回的下一步可以让 Agent 协助", async () => {
     await renderExpanded(scenario({ next: nextAction("retry") }));
-    fireEvent.click(await screen.findByRole("button", { name: "交给 Agent" }));
+    fireEvent.click(await screen.findByRole("button", { name: "让 Agent 协助" }));
     expect(useAssistantStore.getState().input).toContain("视频生成前需要解决的问题");
   });
 
   it("缺模型配置时下一步跳到设置，不交给 Agent", async () => {
     await renderExpanded(scenario({ next: nextAction("configure_provider") }));
     expect(await screen.findByRole("button", { name: "去设置" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "交给 Agent" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "让 Agent 协助" })).not.toBeInTheDocument();
   });
 
   it("未设置默认模型时直接打开默认模型分区", async () => {

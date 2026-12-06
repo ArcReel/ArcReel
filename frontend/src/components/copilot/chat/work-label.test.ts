@@ -82,6 +82,30 @@ describe("toolLabel", () => {
       name: "读取文件",
       summary: "scripts/episode_3.json",
     });
+    expect(
+      label("TaskCreate", {
+        subject: "生成第 1 集分镜图",
+        description: "为雨夜场景生成 4 张分镜图",
+        activeForm: "正在生成第 1 集分镜图",
+      }),
+    ).toMatchObject({
+      name: "创建任务",
+      summary: "生成第 1 集分镜图",
+    });
+    expect(
+      label("TaskUpdate", { taskId: "3", subject: "核对角色图", status: "completed" }),
+    ).toMatchObject({
+      name: "更新任务",
+      summary: "核对角色图 · completed · #3",
+    });
+    expect(label("TaskGet", { taskId: "3" })).toMatchObject({
+      name: "查看任务",
+      summary: "#3",
+    });
+    expect(label("TaskList", {})).toMatchObject({
+      name: "查看任务列表",
+      summary: "",
+    });
     const unknown = label("NotebookEdit", { notebook_path: "x".repeat(200) });
     expect(unknown.name).toBe("NotebookEdit");
     expect(unknown.summary.endsWith("…")).toBe(true);

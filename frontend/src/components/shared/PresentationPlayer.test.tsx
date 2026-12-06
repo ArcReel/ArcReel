@@ -109,7 +109,7 @@ describe("PresentationPlayer", () => {
     expect(video).toHaveProperty("volume", 0.5);
     expect(video.querySelector("track")).toHaveAttribute("kind", "captions");
     expect(screen.getByText("当前版本")).toBeInTheDocument();
-    expect(screen.getByText("比当前内容旧")).toBeInTheDocument();
+    expect(screen.getByText("对应旧版内容")).toBeInTheDocument();
     expect(screen.getByText("机械字幕")).toBeInTheDocument();
     expect(API.getPresentation).toHaveBeenCalledWith(
       "demo",
@@ -472,6 +472,68 @@ describe("PresentationPlayer", () => {
       await waitFor(() => expect(screen.queryByText("机械字幕")).not.toBeInTheDocument());
     } finally {
       createElementSpy.mockRestore();
+    }
+  });
+
+  it("keeps custom subtitle clear of native controls, updates on paused seek, and hands off captions in video fullscreen", async () => {
+    const multiCue: PresentationReadModel = {
+      ...post,
+      subtitles: [
+        { start_microseconds: 0, duration_microseconds: 2_000_000, text: "第一行字幕\n第二行字幕", owner: "narrator", speaker: null },
+        { start_microseconds: 2_000_000, duration_microseconds: 4_000_000, text: "拖动后的字幕", owner: "narrator", speaker: null },
+      ],
+    };
+    vi.mocked(API.getPresentation).mockResolvedValue(multiCue);
+
+    const nativeTrack = { kind: "captions", mode: "disabled" };
+    const textTracks = new EventTarget() as EventTarget & { length: number; 0: typeof nativeTrack };
+    Object.defineProperties(textTracks, {
+      length: { configurable: true, value: 1 },
+      0: { configurable: true, value: nativeTrack },
+    });
+    const createElement = document.createElement.bind(document);
+    const createElementSpy = vi
+      .spyOn(document, "createElement")
+      .mockImplementation((tagName: string, options?: ElementCreationOptions) => {
+        const element = createElement(tagName, options);
+        if (element instanceof HTMLVideoElement) {
+          Object.defineProperty(element, "textTracks", { configurable: true, get: () => textTracks });
+        }
+        return element;
+      });
+    const originalFullscreen = Object.getOwnPropertyDescriptor(document, "fullscreenElement");
+    let fullscreenEl: Element | null = null;
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => fullscreenEl });
+
+    try {
+      render(<PresentationPlayer projectName="demo" resourceType="videos" resourceId="E1S01" />);
+      const video = await screen.findByLabelText<HTMLVideoElement>("分镜 2 成片预览");
+      const overlay = screen.getByTestId("presentation-subtitle-overlay");
+      expect(overlay).toHaveClass("bottom-19");
+      expect(overlay).toHaveClass("top-10");
+      expect(overlay).toHaveTextContent("第一行字幕");
+      expect(overlay).toHaveTextContent("第二行字幕");
+
+      video.currentTime = 3;
+      fireEvent.seeked(video);
+      expect(screen.getByTestId("presentation-subtitle-overlay")).toHaveTextContent("拖动后的字幕");
+
+      fullscreenEl = video;
+      act(() => document.dispatchEvent(new Event("fullscreenchange")));
+      expect(nativeTrack.mode).toBe("showing");
+      await waitFor(() => expect(screen.queryByTestId("presentation-subtitle-overlay")).not.toBeInTheDocument());
+
+      fullscreenEl = null;
+      act(() => document.dispatchEvent(new Event("fullscreenchange")));
+      expect(nativeTrack.mode).toBe("disabled");
+      await waitFor(() => expect(screen.getByTestId("presentation-subtitle-overlay")).toHaveTextContent("拖动后的字幕"));
+    } finally {
+      createElementSpy.mockRestore();
+      if (originalFullscreen) {
+        Object.defineProperty(document, "fullscreenElement", originalFullscreen);
+      } else {
+        delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
+      }
     }
   });
 

@@ -1349,6 +1349,7 @@ async def preview_script_item_prompts(
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
 
     def _side(rendered):
+        gaps = rendered.unavailable_params.get("gaps")
         return {
             **(
                 {
@@ -1360,6 +1361,7 @@ async def preview_script_item_prompts(
                 else {}
             ),
             **({"unavailable_code": rendered.unavailable} if rendered.unavailable else {}),
+            **({"gaps": gaps} if isinstance(gaps, list) else {}),
             "text": rendered.text,
             "unavailable": render_generation_input_error(rendered.unavailable, rendered.unavailable_params, _t, names)
             if rendered.unavailable

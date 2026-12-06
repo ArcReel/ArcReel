@@ -92,7 +92,27 @@ class TestRenderKnownCodes:
             "reference_asset_missing", locale=locale, missing_text="character: Alice, product: Cup"
         )
 
-    @pytest.mark.parametrize("locale", ["zh", "en", "vi"])
+    @pytest.mark.parametrize("locale", ["zh", "en", "ru", "vi"])
+    def test_single_reference_gap_localizes_asset_type_and_keeps_machine_gaps(self, locale):
+        gaps = [{"code": "reference_asset_missing", "asset_type": "prop", "name": "白瓷杯"}]
+        encoded = encode_failure("reference_asset_missing", missing_text="prop: 白瓷杯", gaps=gaps)
+        code, params = parse_failure(encoded)
+        assert code == "reference_asset_missing"
+        assert params["gaps"] == gaps
+
+        expected_target = translate_message(
+            "gap_asset_label",
+            locale=locale,
+            asset_type=translate_message("asset_type_prop", locale=locale),
+            name="白瓷杯",
+        )
+        rendered = render_failure(encoded, _translator(locale), make_display_names(locale))
+        assert rendered == translate_message("reference_asset_missing", locale=locale, missing_text=expected_target)
+        assert "prop:" not in rendered
+        if locale == "zh":
+            assert rendered == "道具「白瓷杯」缺少可用资产图"
+
+    @pytest.mark.parametrize("locale", ["zh", "en", "ru", "vi"])
     def test_mixed_gap_codes_render_each_cause(self, locale):
         encoded = encode_failure(
             "reference_asset_missing",
@@ -102,10 +122,22 @@ class TestRenderKnownCodes:
                 {"code": "asset_original_missing", "asset_type": "product", "name": "Cup"},
             ],
         )
-        details = "; ".join(
+        char_target = translate_message(
+            "gap_asset_label",
+            locale=locale,
+            asset_type=translate_message("asset_type_character", locale=locale),
+            name="Alice",
+        )
+        prod_target = translate_message(
+            "gap_asset_label",
+            locale=locale,
+            asset_type=translate_message("asset_type_product", locale=locale),
+            name="Cup",
+        )
+        details = translate_message("gap_multiple_separator", locale=locale).join(
             [
-                translate_message("reference_asset_missing", locale=locale, missing_text="character: Alice"),
-                translate_message("asset_original_missing", locale=locale, missing_text="product: Cup"),
+                translate_message("reference_asset_missing", locale=locale, missing_text=char_target),
+                translate_message("asset_original_missing", locale=locale, missing_text=prod_target),
             ]
         )
 

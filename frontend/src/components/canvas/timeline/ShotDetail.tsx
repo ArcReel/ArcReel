@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Film, ImageIcon, Timer } from "lucide-react";
+import { AlertTriangle, Film, Flag, ImageIcon, MoreHorizontal, Timer } from "lucide-react";
 import { durationOutOfRangeReason, useModelCapabilities, type DurationOutOfRangeReason } from "@/hooks/useModelCapabilities";
 import type {
   NarrationSegment,
@@ -24,8 +24,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   AlertDialog,
@@ -49,7 +54,6 @@ import { ReferencesSection } from "./ReferencesSection";
 import { statusFromAssets } from "./shot-status";
 import { StatusBadge } from "./StatusBadge";
 import { ShotStructureActions, type InsertShotHandler } from "./ShotStructureActions";
-import { SegmentBreakToggle } from "./SegmentBreakToggle";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, isScriptFileBusy } from "@/stores/tasks-store";
@@ -595,37 +599,39 @@ export function ShotDetail({
     setPendingStructSwitch(null);
   };
 
-  const renderFormToggle = (side: PromptSide, isStructured: boolean) => {
-    const needsSave = isStructured && dirty;
-    const blocked = readOnly || !scriptFile || formSwitching !== null || needsSave;
-    const current = isStructured ? "structured" : "text";
-    const group = (
-      <ToggleGroup
-        aria-label={t("prompt_form_group_label")}
-        aria-describedby={needsSave ? formHintId : undefined}
-        variant="outline"
-        size="sm"
-        spacing={0}
-        value={[current]}
-        onValueChange={(next: string[]) => {
-          if (next[0] === "text") void switchToTextForm(side);
-          else if (next[0] === "structured") setPendingStructSwitch(side);
-        }}
-      >
-        <ToggleGroupItem value="structured" disabled={readOnly || (!isStructured && blocked)}>
-          {t("prompt_form_structured")}
-        </ToggleGroupItem>
-        <ToggleGroupItem value="text" disabled={readOnly || (isStructured && blocked)}>
-          {t("prompt_form_text")}
-        </ToggleGroupItem>
-      </ToggleGroup>
-    );
-    if (!needsSave) return group;
+  const renderFormAction = (side: PromptSide, isStructured: boolean) => {
+    if (readOnly || !scriptFile) return null;
+    if (isStructured) {
+      const needsSave = dirty;
+      const disabled = formSwitching !== null || needsSave;
+      const button = (
+        <Button
+          variant="outline"
+          size="xs"
+          disabled={disabled}
+          aria-describedby={needsSave ? formHintId : undefined}
+          onClick={() => void switchToTextForm(side)}
+        >
+          {t("prompt_form_convert_to_text")}
+        </Button>
+      );
+      if (!needsSave) return button;
+      return (
+        <Tooltip>
+          <TooltipTrigger render={<span className="inline-flex" />}>{button}</TooltipTrigger>
+          <TooltipContent>{t("prompt_form_switch_needs_save")}</TooltipContent>
+        </Tooltip>
+      );
+    }
     return (
-      <Tooltip>
-        <TooltipTrigger render={<span className="inline-flex" />}>{group}</TooltipTrigger>
-        <TooltipContent>{t("prompt_form_switch_needs_save")}</TooltipContent>
-      </Tooltip>
+      <Button
+        variant="outline"
+        size="xs"
+        disabled={formSwitching !== null}
+        onClick={() => setPendingStructSwitch(side)}
+      >
+        {t("prompt_form_clear_to_structured")}
+      </Button>
     );
   };
 
@@ -769,7 +775,7 @@ export function ShotDetail({
               </span>
             )}
             {renderPromptPreview("image")}
-            {renderFormToggle("image", imgValue !== null)}
+            {renderFormAction("image", imgValue !== null)}
           </>
         }
       >
@@ -799,7 +805,7 @@ export function ShotDetail({
               </span>
             )}
             {renderPromptPreview("video")}
-            {renderFormToggle("video", vidValue !== null)}
+            {renderFormAction("video", vidValue !== null)}
           </>
         }
       >
@@ -1047,17 +1053,46 @@ export function ShotDetail({
             busy={durationBusy}
           />
           <StatusBadge status={status} />
+          {(isNarration || isDrama) && fields.segment_break === true && (
+            <Badge variant="secondary">
+              <Flag aria-hidden />
+              {t("segment_break_badge")}
+            </Badge>
+          )}
           {!fields.segment_break && previousReference?.segment === segment && previousReference.path === previousStoryboardPath && (
             <span className="text-xs text-muted-foreground">{t("storyboard_previous_reference", { id: previousReference.id })}</span>
           )}
-          {(isNarration || isDrama) && !readOnly && (
-            <SegmentBreakToggle
-              checked={fields.segment_break === true}
-              onChange={(next) => setField("segment_break", next)}
-              disabled={durationBusy}
-            />
-          )}
         </>
+      }
+      optionsMenu={
+        (isNarration || isDrama) && !readOnly ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t("shot_more_options")}
+                  title={t("shot_more_options")}
+                />
+              }
+            >
+              <MoreHorizontal aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuCheckboxItem
+                checked={fields.segment_break === true}
+                disabled={durationBusy}
+                onCheckedChange={(next) => setField("segment_break", next)}
+              >
+                {t("segment_break_toggle")}
+              </DropdownMenuCheckboxItem>
+              <p className="px-2 py-1 text-xs leading-relaxed text-muted-foreground">
+                {t("segment_break_hint")}
+              </p>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null
       }
       onMoveEarlier={onMoveShot ? () => void onMoveShot(segmentId, "earlier") : undefined}
       onMoveLater={onMoveShot ? () => void onMoveShot(segmentId, "later") : undefined}

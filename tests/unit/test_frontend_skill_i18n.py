@@ -1,14 +1,15 @@
-"""Cross-check that every user-invocable agent skill has a frontend display name.
+"""Cross-check that every user-invocable agent skill has frontend display name & description.
 
 The single source of truth is the set of ``SKILL.md`` files under
 ``agent_runtime_profile/.claude/skills/`` whose YAML frontmatter declares
 ``user-invocable: true`` (the default when the field is absent). The frontend
-renders each skill chip via i18n ``dashboard:skill_name_<id>`` where the id is
-the skill directory name with ``-`` replaced by ``_``.
+renders each skill via i18n ``dashboard:skill_name_<id>`` and
+``dashboard:skill_desc_<id>`` where the id is the skill directory name with
+``-`` replaced by ``_``.
 
-If a backend skill ships without a corresponding translation in zh/en/vi, the
-chip falls back to ``/skill-name`` (raw id). This test fails CI in that case
-so the gap is caught at PR time.
+Supported locales are auto-discovered from ``frontend/src/i18n/*/dashboard.ts``.
+If a backend skill ships without corresponding translations in any supported
+locale, this test fails CI so the gap is caught at PR time.
 """
 
 from __future__ import annotations
@@ -23,10 +24,12 @@ from lib.agent.profile_manifest import VALID_CONTENT_MODES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_ROOT = REPO_ROOT / "agent_runtime_profile" / ".claude" / "skills"
+I18N_ROOT = REPO_ROOT / "frontend" / "src" / "i18n"
 DASHBOARD_TS = "frontend/src/i18n/{locale}/dashboard.ts"
-LOCALES = ("zh", "en", "vi")
+LOCALES = tuple(sorted(p.name for p in I18N_ROOT.iterdir() if p.is_dir() and (p / "dashboard.ts").is_file()))
 
-_SKILL_KEY_RE = re.compile(r"""['"](skill_name_[a-z0-9_]+)['"]\s*:""")
+_SKILL_NAME_KEY_RE = re.compile(r"""['"](skill_name_[a-z0-9_]+)['"]\s*:""")
+_SKILL_DESC_KEY_RE = re.compile(r"""['"](skill_desc_[a-z0-9_]+)['"]\s*:""")
 
 
 def _is_user_invocable(skill_md: Path) -> bool:
@@ -71,10 +74,10 @@ def _user_invocable_skill_ids() -> set[str]:
     return ids
 
 
-def _load_skill_name_keys(locale: str) -> set[str]:
+def _load_skill_keys(locale: str, pattern: re.Pattern[str]) -> set[str]:
     path = REPO_ROOT / DASHBOARD_TS.format(locale=locale)
     text = path.read_text(encoding="utf-8")
-    return set(_SKILL_KEY_RE.findall(text))
+    return set(pattern.findall(text))
 
 
 def test_user_invocable_uses_shared_yaml_boolean_parser(tmp_path: Path) -> None:
@@ -87,28 +90,50 @@ def test_user_invocable_uses_shared_yaml_boolean_parser(tmp_path: Path) -> None:
     assert _is_user_invocable(skill) is False
 
 
+def test_supported_locales_discovered() -> None:
+    assert {"zh", "en", "ru", "vi"}.issubset(set(LOCALES))
+
+
 @pytest.mark.parametrize("locale", LOCALES)
-def test_every_user_invocable_skill_has_frontend_display_name(locale: str) -> None:
+@pytest.mark.parametrize(
+    ("prefix", "pattern"),
+    [
+        ("skill_name_", _SKILL_NAME_KEY_RE),
+        ("skill_desc_", _SKILL_DESC_KEY_RE),
+    ],
+)
+def test_every_user_invocable_skill_has_frontend_i18n(
+    locale: str,
+    prefix: str,
+    pattern: re.Pattern[str],
+) -> None:
     skill_ids = _user_invocable_skill_ids()
     assert skill_ids, "未发现任何 user-invocable skill；检查 agent_runtime_profile/.claude/skills/"
 
-    keys = _load_skill_name_keys(locale)
-    expected = {f"skill_name_{sid}" for sid in skill_ids}
+    keys = _load_skill_keys(locale, pattern)
+    expected = {f"{prefix}{sid}" for sid in skill_ids}
     missing = expected - keys
     assert not missing, (
-        f"frontend/src/i18n/{locale}/dashboard.ts 缺少 skill 显示名翻译: {sorted(missing)}。"
+        f"frontend/src/i18n/{locale}/dashboard.ts 缺少 {prefix}* 翻译: {sorted(missing)}。"
         f" 单一真相源在 agent_runtime_profile/.claude/skills/*/SKILL.md（user-invocable: true）。"
     )
 
 
-def test_no_orphan_skill_name_keys_in_any_locale() -> None:
-    """Frontend skill_name_* keys 必须都对应 user-invocable SKILL.md —— 防止过时翻译堆积。"""
+@pytest.mark.parametrize(
+    ("prefix", "pattern"),
+    [
+        ("skill_name_", _SKILL_NAME_KEY_RE),
+        ("skill_desc_", _SKILL_DESC_KEY_RE),
+    ],
+)
+def test_no_orphan_skill_keys_in_any_locale(prefix: str, pattern: re.Pattern[str]) -> None:
+    """Frontend skill_name_* / skill_desc_* keys 必须都对应 user-invocable SKILL.md。"""
     skill_ids = _user_invocable_skill_ids()
-    expected = {f"skill_name_{sid}" for sid in skill_ids}
+    expected = {f"{prefix}{sid}" for sid in skill_ids}
     for locale in LOCALES:
-        keys = _load_skill_name_keys(locale)
+        keys = _load_skill_keys(locale, pattern)
         orphans = keys - expected
         assert not orphans, (
-            f"frontend/src/i18n/{locale}/dashboard.ts 存在与 SKILL.md 不匹配的 skill_name_* key: "
+            f"frontend/src/i18n/{locale}/dashboard.ts 存在与 SKILL.md 不匹配的 {prefix}* key: "
             f"{sorted(orphans)}。请删除或恢复对应 SKILL.md 的 user-invocable 状态。"
         )
