@@ -125,7 +125,7 @@ export function ProjectsPage() {
       if (!activeOperations.current.has(project.name)) setDeleting(project);
     },
     onStartRetry: (name) => {
-      if (projectExport.exporting === name || !startOperation(name, "retry")) return false;
+      if (projectExport.isExporting(name) || !startOperation(name, "retry")) return false;
       if (exportTarget.current === name) projectExport.close();
       return true;
     },
@@ -197,7 +197,7 @@ export function ProjectsPage() {
                   project={project}
                   actions={actions}
                   operation={operations.get(project.name)}
-                  exporting={projectExport.exporting === project.name}
+                  exporting={projectExport.exportingProjects.has(project.name)}
                   refreshEpoch={refreshEpoch}
                 />
               </li>

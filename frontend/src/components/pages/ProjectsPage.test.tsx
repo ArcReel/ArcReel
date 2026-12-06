@@ -430,6 +430,50 @@ describe("ProjectsPage", () => {
     expect(retryButton).toBeEnabled();
   });
 
+  it("keeps a project's retry disabled while exporting even when another project starts and finishes exporting", async () => {
+    vi.spyOn(API, "listProjects").mockResolvedValue({
+      projects: [
+        summary("broken-a", { title: "Broken A", needsRepair: true, repairReason: "missing A" }),
+        summary("broken-b", { title: "Broken B", needsRepair: true, repairReason: "missing B" }),
+      ],
+    });
+    const exportA = createDeferred<Awaited<ReturnType<typeof API.requestExportToken>>>();
+    const exportB = createDeferred<Awaited<ReturnType<typeof API.requestExportToken>>>();
+    vi.spyOn(API, "requestExportToken").mockImplementation((name) =>
+      name === "broken-a" ? exportA.promise : exportB.promise,
+    );
+    const retry = vi.spyOn(API, "retryProjectMigration");
+
+    renderPage();
+    const user = userEvent.setup();
+    const list = await projectList();
+    const cardA = within(list).getByRole("link", { name: /Broken A/ }).closest("article")!;
+    const cardB = within(list).getByRole("link", { name: /Broken B/ }).closest("article")!;
+    const retryA = within(cardA).getByRole("button", { name: "重试升级" });
+    const retryB = within(cardB).getByRole("button", { name: "重试升级" });
+
+    await user.click(within(cardA).getByRole("button", { name: "「Broken A」的更多操作" }));
+    await user.click(await screen.findByRole("menuitem", { name: "导出" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "选择导出范围" })).getByRole("button", { name: "导出" }));
+    expect(retryA).toBeDisabled();
+    expect(retryB).toBeEnabled();
+
+    await user.click(within(cardB).getByRole("button", { name: "「Broken B」的更多操作" }));
+    await user.click(await screen.findByRole("menuitem", { name: "导出" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "选择导出范围" })).getByRole("button", { name: "导出" }));
+    expect(retryA).toBeDisabled();
+    expect(retryB).toBeDisabled();
+
+    await act(async () => exportB.reject(new Error("export B failed")));
+    expect(retryB).toBeEnabled();
+    expect(retryA).toBeDisabled();
+    fireEvent.click(retryA);
+    expect(retry).not.toHaveBeenCalled();
+
+    await act(async () => exportA.reject(new Error("export A failed")));
+    expect(retryA).toBeEnabled();
+  });
+
   it("reads every card one way: filter counts, status label, progress bar and episode line agree", async () => {
     vi.spyOn(API, "listProjects").mockResolvedValue({
       projects: [
