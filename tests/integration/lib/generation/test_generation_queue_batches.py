@@ -517,6 +517,20 @@ async def test_interrupted_submission_without_members_is_deleted(batch_queue: Ge
         await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
 
 
+async def test_cleanup_of_an_unpersisted_batch_adds_no_failure_note(batch_queue: GenerationQueue) -> None:
+    failure = RuntimeError("batch insert failed")
+
+    await cleanup_fresh_generation_batch(
+        batch_queue,
+        project_name="demo",
+        batch_id="never-persisted",
+        user_id=DEFAULT_USER_ID,
+        failure=failure,
+    )
+
+    assert getattr(failure, "__notes__", []) == []
+
+
 async def test_unassociated_requested_member_is_a_durable_enqueue_failure(
     batch_queue: GenerationQueue,
 ) -> None:

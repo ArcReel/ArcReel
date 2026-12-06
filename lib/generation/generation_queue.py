@@ -11,7 +11,7 @@ import logging
 import threading
 import uuid
 from collections.abc import AsyncGenerator, Callable, Collection
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -111,7 +111,8 @@ async def cleanup_fresh_generation_batch(
 
     A batch with no members is deleted. Once any member has been enqueued the batch cannot be
     deleted, and submission has ended, so it settles to ``submitted`` to let its enqueued members
-    reach a terminal state instead of staying ``submitting`` forever.
+    reach a terminal state instead of staying ``submitting`` forever. A batch row that was never
+    persisted has nothing to settle.
     """
 
     try:
@@ -123,13 +124,14 @@ async def cleanup_fresh_generation_batch(
             )
         )
         if not deleted:
-            await run_noninterruptible_async(
-                queue.mark_generation_batch_submitted(
-                    project_name=project_name,
-                    batch_id=batch_id,
-                    user_id=user_id,
+            with suppress(GenerationBatchNotFound):
+                await run_noninterruptible_async(
+                    queue.mark_generation_batch_submitted(
+                        project_name=project_name,
+                        batch_id=batch_id,
+                        user_id=user_id,
+                    )
                 )
-            )
     except BaseException as cleanup_failure:
         failure.add_note(f"fresh batch cleanup also failed: {cleanup_failure}")
 
