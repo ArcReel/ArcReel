@@ -68,7 +68,7 @@ from lib.custom_provider.declarative_image_inputs import external_image_lease_co
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.usage_repo import bound_provider_response
-from lib.generation.task_failure import encode_failure
+from lib.generation.task_failure import FAILURE_CODE_KEYS, encode_failure
 from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_noninterruptible_async, run_noninterruptible_sync, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
@@ -567,18 +567,21 @@ class TrialRunManager:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            if isinstance(
-                exc,
-                DeclarativeRuntimeError
-                | ComfyuiError
-                | VideoCapabilityError
-                | ImageCapabilityError
-                | ModelNotInCatalogError
-                | VertexCredentialsError,
+            if (
+                isinstance(
+                    exc,
+                    DeclarativeRuntimeError
+                    | ComfyuiError
+                    | VideoCapabilityError
+                    | ImageCapabilityError
+                    | ModelNotInCatalogError
+                    | VertexCredentialsError,
+                )
+                and exc.code in FAILURE_CODE_KEYS
             ):
                 sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
                 run.error = encode_failure(exc.code, **sanitized_params)
-            elif isinstance(exc, ApiError):
+            elif isinstance(exc, ApiError) and exc.key in FAILURE_CODE_KEYS:
                 sanitized_params = sanitize_diagnostic_payload(exc.params, redact_text=redact_diagnostic_text)
                 run.error = encode_failure(exc.key, **sanitized_params)
             else:

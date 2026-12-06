@@ -713,6 +713,29 @@ class TestConcurrencyAndCancel:
             for run in [*runs[1:], fourth]:
                 assert await manager.cancel(run.id) is True
 
+    async def test_vertex_credentials_failure_settles_with_code_and_releases_slot(self, trial_runs: TrialRunManager):
+        from lib.backends.gemini_shared import VertexCredentialsError
+
+        async def _broken_backend():
+            raise VertexCredentialsError("vertex_json_missing_project_id", "missing project_id")
+
+        target = TrialRunTarget(
+            provider="gemini-vertex",
+            model="veo-3.1-lite-generate-001",
+            build_backend=_broken_backend,
+            media_type="video",
+            dedup_key=("model_ref", "gemini-vertex", "veo-3.1-lite-generate-001"),
+        )
+        first = await trial_runs.start(target, PARAMETERS)
+        settled = await _await_terminal(trial_runs, first.id)
+        assert settled.status is TrialRunStatus.FAILED
+        assert settled.diagnostic_error_code == "invalid_config"
+        assert settled.error == "[vertex_json_missing_project_id]"
+
+        retried = await trial_runs.start(target, PARAMETERS)
+        settled_retry = await _await_terminal(trial_runs, retried.id)
+        assert settled_retry.status is TrialRunStatus.FAILED
+
     async def test_a_new_run_is_allowed_after_the_previous_one_finishes(self, trial_runs: TrialRunManager):
         with capture_http() as router, bounded_poll_clock():
             _mock_successful_run(router)

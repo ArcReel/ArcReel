@@ -150,6 +150,7 @@ export function useModelConnectionTests(
   }
 
   const sessionGenRef = useRef(0);
+  const stoppedGenRef = useRef<number | null>(null);
   const modelGenRef = useRef<Record<string, number>>({});
   const mountedProviderRef = useRef<string | null>(providerId);
   const abortRef = useRef<AbortController | null>(null);
@@ -157,10 +158,11 @@ export function useModelConnectionTests(
   const activeBatchIdsRef = useRef<readonly string[]>([]);
 
   const reportCancelFailure = useCallback(
-    (runId: string, modelId: string, modelGen: number, expectedSessionGen: number, err: unknown) => {
+    (runId: string, modelId: string, modelGen: number, expectedStopGen: number, err: unknown) => {
       if (err instanceof ApiRequestError && err.status === 404) return;
       if (
-        sessionGenRef.current !== expectedSessionGen ||
+        stoppedGenRef.current !== expectedStopGen ||
+        sessionGenRef.current !== expectedStopGen ||
         mountedProviderRef.current !== providerId ||
         (modelGenRef.current[modelId] ?? 0) !== modelGen
       ) {
@@ -198,6 +200,7 @@ export function useModelConnectionTests(
   const stop = useCallback(() => {
     const stopGen = sessionGenRef.current + 1;
     sessionGenRef.current = stopGen;
+    stoppedGenRef.current = stopGen;
     abortRef.current?.abort();
     abortRef.current = null;
     cancelActiveTrialRuns(stopGen);
@@ -229,6 +232,7 @@ export function useModelConnectionTests(
     return () => {
       mountedProviderRef.current = null;
       sessionGenRef.current += 1;
+      stoppedGenRef.current = null;
       abortRef.current?.abort();
       abortRef.current = null;
       cancelActiveTrialRuns(null);
@@ -257,6 +261,7 @@ export function useModelConnectionTests(
 
       const gen = sessionGenRef.current + 1;
       sessionGenRef.current = gen;
+      stoppedGenRef.current = null;
       abortRef.current?.abort();
       cancelActiveTrialRuns(null);
       const controller = new AbortController();
@@ -339,8 +344,11 @@ export function useModelConnectionTests(
             {},
           );
           if (!isActive()) {
+            const stoppedGen = stoppedGenRef.current;
             void API.cancelTrialRun(current.id).catch((err: unknown) => {
-              reportCancelFailure(current.id, model.model_id, startModelGen, gen + 1, err);
+              if (stoppedGen !== null && stoppedGen === gen + 1) {
+                reportCancelFailure(current.id, model.model_id, startModelGen, stoppedGen, err);
+              }
             });
             return;
           }
@@ -361,7 +369,8 @@ export function useModelConnectionTests(
           }
           if (!isActive() || isAbortError(err)) return;
           if (trialRunId) {
-            void API.cancelTrialRun(trialRunId).catch(() => undefined);
+            await API.cancelTrialRun(trialRunId).catch(() => undefined);
+            if (!isActive()) return;
           }
           const diagnostic = err instanceof ApiRequestError ? err.diagnostic : null;
           if (
