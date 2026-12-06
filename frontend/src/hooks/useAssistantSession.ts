@@ -164,15 +164,10 @@ export function useAssistantSession(projectName: string | null) {
     store.getState().setAnsweringQuestion(false);
   }, [store]);
 
-  const syncPendingApproval = useCallback((approval: PendingApproval | null) => {
-    store.getState().setPendingApproval(approval);
-    store.getState().setRespondingApproval(false);
-  }, [store]);
-
-  const clearPendingQuestion = useCallback(() => {
+  const clearPendingInteractions = useCallback(() => {
     syncPendingQuestion(null);
-    syncPendingApproval(null);
-  }, [syncPendingApproval, syncPendingQuestion]);
+    store.getState().clearPendingApprovals();
+  }, [store, syncPendingQuestion]);
 
   const loadAbortRef = useRef<AbortController | null>(null);
   const defaultsAbortRef = useRef<AbortController | null>(null);
@@ -201,10 +196,10 @@ export function useAssistantSession(projectName: string | null) {
     defaultsAbortRef.current = null;
     deferredResumeRef.current = null;
     streamStatusCursorRef.current = null;
-    clearPendingQuestion();
+    clearPendingInteractions();
     store.getState().setSending(false);
     store.getState().setSwitchingConfig(false);
-  }, [clearPendingQuestion, store]);
+  }, [clearPendingInteractions, store]);
 
   const sessionOperation = useCallback(() => {
     const generation = sessionGeneration.current;
@@ -314,7 +309,7 @@ export function useAssistantSession(projectName: string | null) {
 
           if (TERMINAL.has(status)) {
             store.getState().setInterrupting(false);
-            clearPendingQuestion();
+            clearPendingInteractions();
             if (status !== "interrupted") {
               store.getState().clearDraft();
             }
@@ -351,15 +346,13 @@ export function useAssistantSession(projectName: string | null) {
           const raw = (payload.approval && typeof payload.approval === "object" ? payload.approval : payload) as Record<string, unknown>;
           const pendingApproval = getPendingApprovalFromEvent(raw);
           if (pendingApproval) {
-            syncPendingApproval(pendingApproval);
+            store.getState().upsertPendingApproval(pendingApproval);
           }
         },
         approval_resolved(payload) {
           const id = typeof payload.approval_id === "string" ? payload.approval_id : null;
-          const current = store.getState().pendingApproval;
-          if (current && (!id || current.approval_id === id)) {
-            syncPendingApproval(null);
-          }
+          if (id) store.getState().removePendingApproval(id);
+          else store.getState().clearPendingApprovals();
         },
         session_config(payload) {
           const epoch = typeof payload.config_epoch === "string" ? payload.config_epoch : null;
@@ -421,7 +414,7 @@ export function useAssistantSession(projectName: string | null) {
       });
       streamRef.current = stream;
     },
-    [acceptConfigRevision, clearPendingQuestion, projectName, closeStream, refreshSessions, store, syncPendingApproval, syncPendingQuestion],
+    [acceptConfigRevision, clearPendingInteractions, projectName, closeStream, refreshSessions, store, syncPendingQuestion],
   );
 
   const pendingResumeSignals = useAssistantStore((s) => s.sessionResumeSignals);
@@ -493,7 +486,7 @@ export function useAssistantSession(projectName: string | null) {
       if (typeof sessionObj.id === "string") {
         store.getState().updateSessionMeta(sessionObj as unknown as SessionMeta);
       }
-      clearPendingQuestion();
+      clearPendingInteractions();
 
       if (status !== "running") {
         const data = await API.listAssistantEntries(projectName!, sessionId, -1, { signal });
@@ -510,7 +503,7 @@ export function useAssistantSession(projectName: string | null) {
         connectStream(sessionId);
       }
     }
-  }, [projectName, clearPendingQuestion, connectStream, store]);
+  }, [projectName, clearPendingInteractions, connectStream, store]);
 
   useEffect(() => {
     if (!projectName) {
@@ -546,7 +539,7 @@ export function useAssistantSession(projectName: string | null) {
         }
         if (!sessionId) {
           store.getState().setCurrentSessionId(null);
-          clearPendingQuestion();
+          clearPendingInteractions();
           loadSessionDefaults(projectAbort.signal);
           store.getState().setMessagesLoading(false);
           return;
@@ -586,7 +579,7 @@ export function useAssistantSession(projectName: string | null) {
     projectName,
     abortSessionLoad,
     beginSessionLoad,
-    clearPendingQuestion,
+    clearPendingInteractions,
     closeStream,
     invalidateSession,
     loadSession,
@@ -753,16 +746,18 @@ export function useAssistantSession(projectName: string | null) {
       const { sessionId } = operation;
       if (!projectName || !sessionId || !operation.isCurrent()) return;
 
-      store.getState().setError(null);
-      store.getState().setRespondingApproval(true);
+      const state = store.getState();
+      if (state.pendingApprovals[0]?.approval_id !== approvalId || state.respondingApprovalId === approvalId) return;
+      state.setRespondingApprovalId(approvalId);
+      state.setError(null);
 
       try {
         await API.respondAssistantApproval(projectName, sessionId, approvalId, decision, feedback);
-        if (operation.isCurrent()) store.getState().setPendingApproval(null);
+        if (operation.isCurrent()) store.getState().removePendingApproval(approvalId);
       } catch (err) {
-        if (operation.isCurrent()) store.getState().setError(errMsg(err, t("agent_approval_respond_failed")));
-      } finally {
-        if (operation.isCurrent()) store.getState().setRespondingApproval(false);
+        if (!operation.isCurrent() || store.getState().respondingApprovalId !== approvalId) return;
+        store.getState().setRespondingApprovalId(null);
+        store.getState().setError(errMsg(err, t("agent_approval_respond_failed")));
       }
     },
     [projectName, sessionOperation, store, t],
@@ -850,13 +845,13 @@ export function useAssistantSession(projectName: string | null) {
     store.getState().resetTimeline();
     store.getState().setError(null);
     store.getState().setSessionStatus("idle");
-    clearPendingQuestion();
+    clearPendingInteractions();
     store.getState().setCurrentSessionId(null);
     store.getState().setIsDraftSession(true);
     store.getState().setMessagesLoading(false);
     statusRef.current = "idle";
     loadSessionDefaults(projectAbortRef.current?.signal);
-  }, [projectName, abortSessionLoad, clearPendingQuestion, closeStream, invalidateSession, loadSessionDefaults, store]);
+  }, [projectName, abortSessionLoad, clearPendingInteractions, closeStream, invalidateSession, loadSessionDefaults, store]);
 
   const updateSessionConfig = useCallback(
     async (patch: AgentSessionConfigPatch): Promise<boolean> => {
@@ -868,7 +863,7 @@ export function useAssistantSession(projectName: string | null) {
         state.sessionStatus === "running" ||
         state.queuedMessages.length > 0 ||
         state.pendingQuestion !== null ||
-        state.pendingApproval !== null
+        state.pendingApprovals.length > 0
       ) {
         return false;
       }
@@ -959,7 +954,7 @@ export function useAssistantSession(projectName: string | null) {
     store.getState().setCurrentSessionId(sessionId);
     store.getState().setIsDraftSession(false);
     store.getState().resetTimeline();
-    clearPendingQuestion();
+    clearPendingInteractions();
     store.getState().setError(null);
     store.getState().setMessagesLoading(true);
 
@@ -974,7 +969,7 @@ export function useAssistantSession(projectName: string | null) {
     } finally {
       if (!signal.aborted) store.getState().setMessagesLoading(false);
     }
-  }, [projectName, beginSessionLoad, clearPendingQuestion, closeStream, invalidateSession, loadSession, store, t]);
+  }, [projectName, beginSessionLoad, clearPendingInteractions, closeStream, invalidateSession, loadSession, store, t]);
 
   const rewriteMessage = useCallback(
     async (anchorEntryUuid: string, content: string, images?: ImagePayload[]): Promise<boolean> => {
@@ -1086,7 +1081,7 @@ export function useAssistantSession(projectName: string | null) {
           store.getState().resetTimeline();
           store.getState().setError(null);
           store.getState().setSessionStatus(null);
-          clearPendingQuestion();
+          clearPendingInteractions();
           store.getState().setMessagesLoading(false);
           statusRef.current = "idle";
           loadSessionDefaults(projectAbortRef.current?.signal);
@@ -1110,7 +1105,7 @@ export function useAssistantSession(projectName: string | null) {
   }, [
     projectName,
     abortSessionLoad,
-    clearPendingQuestion,
+    clearPendingInteractions,
     closeStream,
     invalidateSession,
     loadSessionDefaults,

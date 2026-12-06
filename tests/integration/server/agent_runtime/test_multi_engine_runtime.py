@@ -7,6 +7,7 @@ from datetime import UTC
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from lib.agent.permissions import PermissionModeUnsupportedError
@@ -14,6 +15,7 @@ from lib.agent.session_config import MissingAgentConnectionError
 from lib.billing.usage_summary import UsageFilterOptions, build_summary
 from lib.config.env_keys import PROVIDER_SECRET_KEYS
 from lib.db.base import DEFAULT_USER_ID, Base
+from lib.db.models.api_call import ApiCall
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.usage_repo import UsageRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
@@ -44,6 +46,7 @@ from server.agent_runtime.wakeup_delivery import (
     ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT,
     WakeupDeliveryCoordinator,
 )
+from server.auth import EMBEDDED_AGENT_SUB, verify_token
 from server.session_mcp import (
     REVIEW_ROLE_TOOL_IDS,
     SessionMCPHost,
@@ -85,6 +88,7 @@ async def _make_env(tmp_path: Path, driver: FakeEngineDriver):
         session_factory=factory,
         projects=service.pm,
         on_presented=service.session_manager.broadcast_external_entry,
+        held_by_engine=service.session_manager.holds_queued_message,
     )
     return engine, factory, service, queue, data_root
 
@@ -149,6 +153,110 @@ async def test_atomic_config_switch_preserves_state_on_failure(tmp_path: Path) -
         assert meta_after_ok is not None
         assert meta_after_ok.model == "claude-opus-4-6"
         assert meta_after_ok.permission_mode == "auto-accept-edits"
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_reconnect_switch_keeps_live_handle_mcp_token_valid(tmp_path: Path) -> None:
+    driver = FakeEngineDriver()
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
+    registry = SessionMCPTokenRegistry()
+    service.session_manager.configure_session_mcp(registry, lambda: "http://127.0.0.1:9/mcp")
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Primary API",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="anthropic",
+                engine_kind="claude_code",
+                base_url="https://api.anthropic.com",
+                api_key="sk-ant-test-primary",
+                model="claude-sonnet-4-6",
+            )
+            await AgentConnectionRepository(db).set_active(conn.id)
+            await db.commit()
+            conn_id = conn.id
+
+        res = await service.send_or_create("demo", "hello", connection_id_provided=True, connection_id=conn_id)
+        session_id = res["session_id"]
+        await _wait_idle(service, session_id)
+
+        switched = await service.update_session_config(
+            "demo", session_id, reasoning_effort_provided=True, reasoning_effort="high"
+        )
+        assert switched["switch_mode"] == "reconnect"
+        live_token = driver.opened_specs[-1].mcp_bearer_token
+        assert live_token is not None
+        assert registry.resolve(live_token) is not None
+
+        driver.fail_next_start = RuntimeError("reconnect refused")
+        with pytest.raises(SessionConfigSwitchError):
+            await service.update_session_config(
+                "demo", session_id, reasoning_effort_provided=True, reasoning_effort="low"
+            )
+        assert registry.resolve(live_token) is not None
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_path: Path) -> None:
+    driver = FakeEngineDriver()
+    engine, _factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
+    try:
+        res = await service.send_or_create("demo", "first")
+        session_id = res["session_id"]
+        await _wait_idle(service, session_id)
+        managed = service.session_manager.sessions[session_id]
+        handle = driver.handles[-1]
+
+        settle_entered = asyncio.Event()
+        release_settle = asyncio.Event()
+
+        async def _gated_context_usage() -> dict[str, object] | None:
+            settle_entered.set()
+            await release_settle.wait()
+            return None
+
+        handle.get_context_usage = _gated_context_usage
+        statuses: list[str] = []
+        original_broadcast = managed.channel.broadcast
+
+        def _record(payload: dict[str, object]) -> None:
+            if payload.get("type") == "runtime_status":
+                statuses.append(str(payload.get("status")))
+            original_broadcast(payload)
+
+        managed.channel.broadcast = _record
+
+        release_second_turn = asyncio.Event()
+        default_handler = handle._default_turn_handler
+
+        async def _second_turn(ctx: FakeTurnContext) -> None:
+            driver.turn_handler = None
+            ctx.handle.push_event({"type": "system", "subtype": "session_state_changed", "state": "running"})
+            await release_second_turn.wait()
+            await default_handler(ctx)
+
+        await service.send_or_create("demo", "second", session_id=session_id)
+        async with asyncio.timeout(5.0):
+            await settle_entered.wait()
+        driver.turn_handler = _second_turn
+        await service.send_or_create("demo", "third", session_id=session_id)
+        assert managed.status == "running"
+        statuses.clear()
+
+        release_settle.set()
+        await asyncio.sleep(0.05)
+        assert "completed" not in statuses
+        assert managed.status == "running"
+
+        release_second_turn.set()
+        await _wait_idle(service, session_id)
     finally:
         await service.shutdown()
         await engine.dispose()
@@ -287,7 +395,9 @@ async def test_permission_mode_fail_closed_and_env_secret_isolation(tmp_path: Pa
 
         for secret_key in PROVIDER_SECRET_KEYS:
             assert spec.env_overrides.get(secret_key, "") == ""
-        assert spec.env_overrides.get("ARCREEL_API_TOKEN", "") != ""
+        assert verify_token(spec.env_overrides["ARCREEL_API_TOKEN"])["sub"] == EMBEDDED_AGENT_SUB
+        assert spec.env_overrides["ARCREEL_EMBEDDED_AGENT"] == "1"
+        assert spec.env_overrides["ARCREEL_API_BASE"]
     finally:
         await service.shutdown()
         await engine.dispose()
@@ -402,6 +512,18 @@ async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_re
         assert fresh is not None
         assert fresh.status == "dispatched"
 
+        resumed = await service.wakeup_coordinator.reconcile_session(session_id)
+        assert resumed["skipped"] == 1
+        async with factory() as db:
+            still = await WakeupDeliveryRepository(db).get(delivery.delivery_id)
+        assert still is not None
+        assert still.status == "dispatched"
+        assert not any(
+            e.get("subtype") == ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT
+            for e in await service.event_log.list_entries(session_id)
+        )
+
+        await service.session_manager.close_session(session_id, reason="simulated restart")
         counts = await service.wakeup_coordinator.reconcile_on_startup()
         assert counts["suppressed"] >= 1
         entries = await service.event_log.list_entries(session_id)
@@ -584,6 +706,18 @@ async def test_delegated_review_session_mcp_and_archived_readonly_and_approvals(
 
         child_specs = [s for s in driver.opened_specs if s.role == "review"]
         assert len(child_specs) == 1
+        async with factory() as db:
+            child_calls = (
+                (
+                    await db.execute(
+                        select(ApiCall).where(ApiCall.session_id == session_id, ApiCall.prompt == "Review shot 1")
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert child_calls
+        assert {c.billing_mode for c in child_calls} == {"metered"}
         assert child_specs[0].env_overrides.get("ARCREEL_API_TOKEN") == ""
         assert "inspect_images" in REVIEW_ROLE_TOOL_IDS
     finally:

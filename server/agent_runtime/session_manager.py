@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -84,13 +85,14 @@ from server.agent_runtime.models import (
 from server.agent_runtime.result_status import resolve_result_status
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.usage_extraction import ModelTurnUsage, TurnUsageMeter
-from server.auth import create_token
+from server.auth import EMBEDDED_AGENT_SUB, create_token, is_auth_enabled
 from server.sse_channel import IDLE, EvictNonCriticalAndSignal, SseChannel, empty_stream
 
 logger = logging.getLogger(__name__)
 
 APPROVAL_ALWAYS_SETTING_KEY = "agent_approval_always_rules"
-_MAIN_AGENT_JWT_EXPIRY_SECONDS = 3600
+_EMBEDDED_AGENT_TOKEN_EXPIRY_SECONDS = 15 * 60
+_DEFAULT_EMBEDDED_API_BASE = "http://127.0.0.1:1241/api/v1"
 
 
 class SessionCapacityError(Exception):
@@ -261,7 +263,6 @@ def _build_process_env_overrides(
     connection: AgentConnection | None,
     settings: dict[str, str],
     role: Literal["main", "general", "review"],
-    user_id: str,
 ) -> dict[str, str]:
     """Build strict subprocess env overrides isolating media secrets and scoping ``ARCREEL_API_TOKEN``."""
     env: dict[str, str] = {}
@@ -282,16 +283,14 @@ def _build_process_env_overrides(
             if connection.base_url:
                 env["ARCREEL_UPSTREAM_BASE_URL"] = connection.base_url.strip()
 
+    env["ARCREEL_API_TOKEN"] = ""
     if role == "main":
-        try:
+        env["ARCREEL_EMBEDDED_AGENT"] = "1"
+        env["ARCREEL_API_BASE"] = (os.environ.get("ARCREEL_API_BASE") or _DEFAULT_EMBEDDED_API_BASE).rstrip("/")
+        if is_auth_enabled():
             env["ARCREEL_API_TOKEN"] = create_token(
-                user_id or DEFAULT_USER_ID,
-                expiry_seconds=_MAIN_AGENT_JWT_EXPIRY_SECONDS,
+                EMBEDDED_AGENT_SUB, expiry_seconds=_EMBEDDED_AGENT_TOKEN_EXPIRY_SECONDS
             )
-        except Exception:
-            logger.debug("签发主会话短时 ARCREEL_API_TOKEN 失败", exc_info=True)
-    else:
-        env["ARCREEL_API_TOKEN"] = ""
 
     return env
 
@@ -339,6 +338,7 @@ class ManagedSession:
     model: str | None = None
     reasoning_effort: ReasoningEffort | None = None
     mcp_token: str | None = None
+    engine_turn_open: bool = False
     usage_meter: TurnUsageMeter = field(default_factory=lambda: TurnUsageMeter(resumed=False))
     context_usage: ContextUsageSnapshot | None = None
     persisted_context_usage: ContextUsageSnapshot | None = None
@@ -548,6 +548,15 @@ class SessionManager:
             return []
         return [dict(q.payload) for q in managed.pending_questions.values()]
 
+    def holds_queued_message(self, session_id: str, client_key: str) -> bool:
+        """常驻会话的引擎队列里仍有该 client_key 的待处理消息（已交给引擎、尚未开始处理）。"""
+        managed = self.sessions.get(session_id)
+        if managed is None:
+            return False
+        return any(
+            q.client_key == client_key and not q.withdrawn and q.state == "queued" for q in managed.queued_messages
+        )
+
     async def get_pending_approvals_snapshot(self, session_id: str) -> list[dict[str, Any]]:
         managed = self.sessions.get(session_id)
         if managed is None:
@@ -692,7 +701,6 @@ class SessionManager:
             connection=connection,
             settings=settings,
             role="main",
-            user_id=DEFAULT_USER_ID,
         )
 
         mcp_url: str | None = None
@@ -873,11 +881,9 @@ class SessionManager:
         return managed
 
     def _revoke_mcp_token(self, managed: ManagedSession) -> None:
-        if self._mcp_token_registry is not None:
-            if managed.mcp_token:
-                self._mcp_token_registry.revoke(managed.mcp_token)
-            self._mcp_token_registry.revoke_session(managed.session_id)
-            managed.mcp_token = None
+        if self._mcp_token_registry is not None and managed.mcp_token:
+            self._mcp_token_registry.revoke(managed.mcp_token)
+        managed.mcp_token = None
 
     async def _consume_handle_events(self, managed: ManagedSession) -> None:
         try:
@@ -920,13 +926,14 @@ class SessionManager:
         if msg_type == "system" and frame.get("subtype") == "session_state_changed":
             state = str(frame.get("state") or "").strip().lower()
             if state == "running":
+                managed.engine_turn_open = True
                 was_idle = managed.enter_running()
                 if was_idle:
                     await self.meta_store.update_status(managed.session_id, "running")
                     if self._autonomous_turn_listener is not None:
                         with contextlib.suppress(Exception):
                             self._autonomous_turn_listener(managed.project_name, managed.session_id)
-            elif state == "idle":
+            elif state == "idle" and managed.engine_turn_open:
                 await self._settle_turn_idle(managed)
             return
 
@@ -997,6 +1004,7 @@ class SessionManager:
     ) -> None:
         if managed.status != "running" and result_frame is None:
             return
+        managed.engine_turn_open = False
         final_status: SessionStatus = managed.turn_outcome or (
             "interrupted" if managed.interrupt_requested else "completed"
         )
@@ -1012,6 +1020,8 @@ class SessionManager:
                     await self._publish_context_usage(managed, snap)
             except Exception:
                 logger.debug("采集空闲上下文用量失败 session_id=%s", managed.session_id, exc_info=True)
+            if managed.status != final_status:
+                return
         payload: dict[str, Any] = {
             "type": "runtime_status",
             "session_id": managed.session_id,
@@ -1639,12 +1649,14 @@ class DriverDelegatedSessionRunner:
         drivers: DriverRegistry,
         meta_store: SessionMetaStore,
         session_factory=None,
+        ledger: Ledger | None = None,
     ) -> None:
         self._drivers = drivers
         self._meta_store = meta_store
         self._session_factory = (
             session_factory or getattr(meta_store, "_session_factory", None) or async_session_factory
         )
+        self._ledger = ledger or Ledger(session_factory=self._session_factory)
 
     async def run_delegated_session(self, spec: DelegatedSessionSpec) -> DelegatedExecutionOutcome:
         connection, settings, model = await self._resolve_child_connection(spec)
@@ -1656,7 +1668,6 @@ class DriverDelegatedSessionRunner:
             connection=connection,
             settings=settings,
             role=spec.role,
-            user_id=spec.user_id,
         )
         role_prompt = (
             "You are a read-only visual/content review child agent. "
@@ -1685,8 +1696,11 @@ class DriverDelegatedSessionRunner:
 
         handle = await driver.open_session(engine_spec)
         normalizer = SdkMessageNormalizer(capture_failures=False)
+        usage_meter = TurnUsageMeter(resumed=False)
+        result_model_usage: object = None
         final_texts: list[str] = []
         result_text: str | None = None
+        result_seen = False
         is_error = False
 
         try:
@@ -1694,6 +1708,8 @@ class DriverDelegatedSessionRunner:
             await handle.send_message(spec.task, message_uuid=str(uuid4()))
             async for frame in handle.events():
                 msg_type = frame.get("type")
+                if msg_type == "assistant":
+                    usage_meter.observe(frame)
                 for entry in normalizer.normalize(
                     frame,
                     project_name=spec.project_name,
@@ -1707,6 +1723,8 @@ class DriverDelegatedSessionRunner:
                             if text:
                                 final_texts.append(text)
                 elif msg_type == "result":
+                    result_seen = True
+                    result_model_usage = frame.get("model_usage")
                     if frame.get("is_error"):
                         is_error = True
                     raw_res = frame.get("result")
@@ -1716,6 +1734,8 @@ class DriverDelegatedSessionRunner:
         finally:
             with contextlib.suppress(Exception):
                 await handle.close()
+            status = CallStatus.FAILED if is_error or not result_seen else CallStatus.SUCCESS
+            await self._record_child_usage(spec, connection, settings, usage_meter, result_model_usage, status)
 
         summary = result_text or (final_texts[-1] if final_texts else "")
         if is_error:
@@ -1725,6 +1745,34 @@ class DriverDelegatedSessionRunner:
                 error=summary or "Delegated child session failed",
             )
         return DelegatedExecutionOutcome(status="completed", summary=summary or "Completed")
+
+    async def _record_child_usage(
+        self,
+        spec: DelegatedSessionSpec,
+        connection: AgentConnection | None,
+        settings: dict[str, str],
+        usage_meter: TurnUsageMeter,
+        model_usage: object,
+        status: CallStatus,
+    ) -> None:
+        """子会话用量计入发起委派的父会话，按子会话所用接入的计价与 billing_mode 入账。"""
+        turn_usages = usage_meter.close_turn(model_usage)
+        if not turn_usages:
+            return
+        try:
+            await self._ledger.record_agent_turn(
+                project_name=spec.project_name,
+                session_id=spec.parent_session_id,
+                prompt=spec.task,
+                user_id=spec.user_id or DEFAULT_USER_ID,
+                provider=agent_provider_id(connection.id) if connection is not None else PROVIDER_ANTHROPIC,
+                pricing=agent_pricing(connection, settings) if connection is not None else AgentPricing(),
+                status=status,
+                calls=[_agent_model_call(u) for u in turn_usages],
+                billing_mode=connection.billing_mode if connection is not None else "metered",
+            )
+        except Exception:
+            logger.exception("记录委派子会话用量失败 delegated_session_id=%s", spec.delegated_session_id)
 
     async def _resolve_child_connection(
         self,

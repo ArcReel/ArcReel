@@ -152,6 +152,7 @@ class AssistantService:
             session_factory=self._db_session_factory(),
             projects=self.pm,
             on_presented=self.session_manager.broadcast_external_entry,
+            held_by_engine=self.session_manager.holds_queued_message,
         )
         self.stream_heartbeat_seconds = int(os.environ.get("ASSISTANT_STREAM_HEARTBEAT_SECONDS", "20"))
 

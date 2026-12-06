@@ -7,10 +7,8 @@ from typing import Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_market_core.video_backend_contract import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
-from lib.agent.credential_tiers import TIERS, AgentPricing, Tier, agent_pricing, tier_models
 from lib.catalog import query as catalog
 from lib.catalog.builtin_models import disabled_builtin_models
-from lib.config.env_keys import ANTHROPIC_ENV_KEYS
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.repository import ProviderConfigRepository, SystemSettingRepository
 from lib.db.repositories.credential_repository import CredentialRepository
@@ -41,84 +39,6 @@ class ProviderConfigValueError(ValueError):
         self.value = value
         self.code = code
         self.params: dict[str, str] = {"field": key, "value": value}
-
-
-_ANTHROPIC_ENV_MAP: dict[str, str] = {
-    "anthropic_api_key": "ANTHROPIC_API_KEY",
-    "anthropic_base_url": "ANTHROPIC_BASE_URL",
-    "anthropic_model": "ANTHROPIC_MODEL",
-    "anthropic_default_haiku_model": "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-    "anthropic_default_opus_model": "ANTHROPIC_DEFAULT_OPUS_MODEL",
-    "anthropic_default_sonnet_model": "ANTHROPIC_DEFAULT_SONNET_MODEL",
-    "claude_code_subagent_model": "CLAUDE_CODE_SUBAGENT_MODEL",
-}
-assert set(_ANTHROPIC_ENV_MAP.values()) == set(ANTHROPIC_ENV_KEYS), (
-    "_ANTHROPIC_ENV_MAP 与 lib.config.env_keys.ANTHROPIC_ENV_KEYS 漂移"
-)
-
-
-_TIER_ENV_KEYS: dict[Tier, str] = {
-    "model": "ANTHROPIC_MODEL",
-    "haiku": "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-    "sonnet": "ANTHROPIC_DEFAULT_SONNET_MODEL",
-    "opus": "ANTHROPIC_DEFAULT_OPUS_MODEL",
-    "subagent": "CLAUDE_CODE_SUBAGENT_MODEL",
-}
-
-
-@dataclass(frozen=True)
-class AnthropicEnv:
-    """注入 Agent 会话的 ANTHROPIC_* 环境变量，以及取自同一行凭证的计价依据（没有生效凭证时为默认值）。"""
-
-    env: dict[str, str]
-    pricing: AgentPricing
-
-
-async def build_anthropic_env(
-    session: AsyncSession,
-    *,
-    connection_id: int | None = None,
-    main_model: str | None = None,
-    allow_active_fallback: bool = True,
-) -> AnthropicEnv:
-    """Resolve ANTHROPIC_* subprocess env and pricing snapshot from ``AgentConnection`` (never mutates os.environ).
-
-    For ``auth_mode == "subscription"``, API key and base URL are intentionally omitted so the
-    engine CLI uses its OAuth subscription credentials instead.
-    """
-    from lib.agent.session_config import MissingAgentConnectionError
-    from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
-
-    repo = AgentConnectionRepository(session)
-    if connection_id is not None:
-        conn = await repo.get(connection_id)
-        if conn is None:
-            raise MissingAgentConnectionError(connection_id)
-    elif allow_active_fallback:
-        conn = await repo.get_active()
-    else:
-        conn = None
-
-    settings = await SystemSettingRepository(session).get_all()
-    explicit_main = (main_model or "").strip()
-
-    if conn is not None:
-        models = tier_models(conn, settings)
-        env: dict[str, str] = {}
-        if conn.auth_mode == "api_key":
-            env["ANTHROPIC_API_KEY"] = conn.api_key or ""
-            env["ANTHROPIC_BASE_URL"] = conn.base_url or ""
-        for tier in TIERS:
-            if models[tier]:
-                env[_TIER_ENV_KEYS[tier]] = models[tier]
-        if explicit_main:
-            env["ANTHROPIC_MODEL"] = explicit_main
-        return AnthropicEnv(env=env, pricing=agent_pricing(conn, settings))
-
-    env = {env_key: settings.get(db_key, "").strip() for db_key, env_key in _ANTHROPIC_ENV_MAP.items()}
-    if explicit_main:
-        env["ANTHROPIC_MODEL"] = explicit_main
-    return AnthropicEnv(env=env, pricing=AgentPricing())
 
 
 @dataclass

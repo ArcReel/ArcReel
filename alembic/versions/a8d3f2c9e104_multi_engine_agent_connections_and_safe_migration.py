@@ -19,7 +19,6 @@ Create Date: 2026-12-07 05:30:00.000000
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Sequence
 from pathlib import Path
@@ -28,7 +27,6 @@ import sqlalchemy as sa
 
 from alembic import op
 from lib.agent.legacy_transcript_backfill import backfill_legacy_sessions_sync
-from lib.db.base import utc_now
 
 revision: str = "a8d3f2c9e104"
 down_revision: str | Sequence[str] | None = "f9c4e2a1b803"
@@ -43,9 +41,77 @@ def _projects_dir_from_env() -> Path | None:
     return Path(raw) / "projects"
 
 
+def _highest_credential_reference(bind: sa.Connection, *, has_credential_id: bool, has_settings: bool) -> int:
+    if bind.dialect.name == "postgresql":
+        agent_label = "provider ~ '^agent-[0-9]+$'"
+        numeric_value = "value ~ '^[0-9]+$'"
+    else:
+        agent_label = "provider GLOB 'agent-[0-9]*' AND substr(provider, 7) NOT GLOB '*[^0-9]*'"
+        numeric_value = "value != '' AND value NOT GLOB '*[^0-9]*'"
+
+    queries = [f"SELECT max(CAST(substr(provider, 7) AS BIGINT)) FROM api_calls WHERE {agent_label}"]
+    if has_credential_id:
+        queries.append("SELECT max(credential_id) FROM agent_sessions")
+    if has_settings:
+        queries.append(
+            "SELECT max(CAST(value AS BIGINT)) FROM system_setting "
+            f"WHERE key = 'agent_default_credential_id' AND {numeric_value}"
+        )
+    return max(bind.execute(sa.text(query)).scalar_one() or 0 for query in queries)
+
+
+def _carry_id_sequence(bind: sa.Connection, source: str | None, target: str, referenced_id: int = 0) -> None:
+    copied_id = bind.execute(sa.text(f"SELECT max(id) FROM {target}")).scalar_one() or 0
+    highest = max(copied_id, referenced_id)
+    if bind.dialect.name == "sqlite":
+        issued = bind.execute(
+            sa.text("SELECT seq FROM sqlite_sequence WHERE name = :source"), {"source": source}
+        ).scalar_one_or_none()
+        highest = max(highest, issued or 0)
+        if highest > 0:
+            params = {"target": target, "highest": highest}
+            bind.execute(sa.text("UPDATE sqlite_sequence SET seq = max(seq, :highest) WHERE name = :target"), params)
+            bind.execute(
+                sa.text(
+                    "INSERT INTO sqlite_sequence(name, seq) SELECT :target, :highest "
+                    "WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = :target)"
+                ),
+                params,
+            )
+    elif bind.dialect.name == "postgresql":
+        sequence_for = sa.text("SELECT pg_get_serial_sequence(:table_name, 'id')")
+        if source:
+            source_seq = bind.execute(sequence_for, {"table_name": source}).scalar_one()
+            if source_seq:
+                issued = bind.execute(
+                    sa.text(f"SELECT last_value FROM {source_seq} WHERE is_called")
+                ).scalar_one_or_none()
+                highest = max(highest, issued or 0)
+        if highest > 0:
+            target_seq = bind.execute(sequence_for, {"table_name": target}).scalar_one()
+            bind.execute(
+                sa.text(
+                    "SELECT setval(pg_get_serial_sequence(:target, 'id'), greatest(last_value, :highest), true) "
+                    f"FROM {target_seq}"
+                ),
+                {"target": target, "highest": highest},
+            )
+
+
+def _rename_default_setting(bind: sa.Connection, source: str, target: str) -> None:
+    params = {"source": source, "target": target}
+    bind.execute(
+        sa.text(
+            "UPDATE system_setting SET key = :target WHERE key = :source "
+            "AND NOT EXISTS (SELECT 1 FROM system_setting WHERE key = :target)"
+        ),
+        params,
+    )
+    bind.execute(sa.text("DELETE FROM system_setting WHERE key = :source"), {"source": source})
+
+
 def upgrade() -> None:
     bind = op.get_bind()
-    dialect = bind.dialect.name
     inspector = sa.inspect(bind)
     existing_tables = set(inspector.get_table_names())
 
@@ -90,98 +156,29 @@ def upgrade() -> None:
             postgresql_where=sa.text("is_active"),
         )
 
-    if "agent_anthropic_credentials" in existing_tables:
-        old_rows = bind.execute(
+    has_credentials = "agent_anthropic_credentials" in existing_tables
+    if has_credentials:
+        bind.execute(
             sa.text(
-                "SELECT id, user_id, preset_id, display_name, base_url, api_key, "
-                "model, haiku_model, sonnet_model, opus_model, subagent_model, "
-                "is_active, multiplier, tier_bindings, created_at, updated_at "
-                "FROM agent_anthropic_credentials ORDER BY id"
-            )
-        ).fetchall()
-        max_id = 0
-        for r in old_rows:
-            row_id = int(r[0])
-            max_id = max(max_id, row_id)
-            tier_bindings = r[13]
-            if isinstance(tier_bindings, dict):
-                tier_bindings = json.dumps(tier_bindings, ensure_ascii=False)
-
-            insert_sql = (
                 "INSERT INTO agent_connections "
-                "(id, user_id, engine_kind, auth_mode, protocol, billing_mode, engine_override, "
-                "preset_id, display_name, base_url, api_key, model, haiku_model, sonnet_model, "
-                "opus_model, subagent_model, is_active, multiplier, tier_bindings, "
-                "created_at, updated_at) "
-                "VALUES (:id, :user_id, 'claude_code', 'api_key', 'anthropic', 'metered', :engine_override, "
-                ":preset_id, :display_name, :base_url, :api_key, :model, :haiku_model, :sonnet_model, "
-                ":opus_model, :subagent_model, :is_active, :multiplier, "
-                + ("CAST(:tier_bindings AS json)" if dialect == "postgresql" else ":tier_bindings")
-                + ", :created_at, :updated_at)"
+                "(id, user_id, protocol, preset_id, display_name, base_url, api_key, model, haiku_model, "
+                "sonnet_model, opus_model, subagent_model, is_active, multiplier, tier_bindings, created_at, updated_at) "
+                "SELECT id, user_id, 'anthropic', preset_id, display_name, base_url, api_key, model, haiku_model, "
+                "sonnet_model, opus_model, subagent_model, is_active, multiplier, tier_bindings, created_at, updated_at "
+                "FROM agent_anthropic_credentials"
             )
-            bind.execute(
-                sa.text(insert_sql),
-                {
-                    "id": row_id,
-                    "user_id": r[1],
-                    "engine_override": False,
-                    "preset_id": r[2],
-                    "display_name": r[3],
-                    "base_url": r[4],
-                    "api_key": r[5],
-                    "model": r[6],
-                    "haiku_model": r[7],
-                    "sonnet_model": r[8],
-                    "opus_model": r[9],
-                    "subagent_model": r[10],
-                    "is_active": bool(r[11]),
-                    "multiplier": float(r[12]) if r[12] is not None else 1.0,
-                    "tier_bindings": tier_bindings,
-                    "created_at": r[14] or utc_now(),
-                    "updated_at": r[15] or utc_now(),
-                },
-            )
-        if max_id > 0:
-            if dialect == "postgresql":
-                bind.execute(
-                    sa.text("SELECT setval(pg_get_serial_sequence('agent_connections', 'id'), :max_id, true)"),
-                    {"max_id": max_id},
-                )
-            elif dialect == "sqlite":
-                seq_exists = bind.execute(
-                    sa.text("SELECT COUNT(*) FROM sqlite_sequence WHERE name = 'agent_connections'")
-                ).scalar_one()
-                if seq_exists:
-                    bind.execute(
-                        sa.text("UPDATE sqlite_sequence SET seq = :max_id WHERE name = 'agent_connections'"),
-                        {"max_id": max_id},
-                    )
-                else:
-                    bind.execute(
-                        sa.text("INSERT INTO sqlite_sequence (name, seq) VALUES ('agent_connections', :max_id)"),
-                        {"max_id": max_id},
-                    )
+        )
 
-    if "system_setting" in existing_tables:
-        old_default = bind.execute(
-            sa.text("SELECT value, updated_at FROM system_setting WHERE key = 'agent_default_credential_id'")
-        ).fetchall()
-        for val, updated_at in old_default:
-            already = bind.execute(
-                sa.text("SELECT COUNT(*) FROM system_setting WHERE key = 'agent_default_connection_id'"),
-            ).scalar_one()
-            if not already:
-                bind.execute(
-                    sa.text(
-                        "INSERT INTO system_setting (key, value, updated_at) "
-                        "VALUES ('agent_default_connection_id', :val, :updated_at)"
-                    ),
-                    {
-                        "val": val,
-                        "updated_at": updated_at or utc_now(),
-                    },
-                )
-        bind.execute(sa.text("DELETE FROM system_setting WHERE key = 'agent_default_credential_id'"))
+    session_cols = {c["name"] for c in inspector.get_columns("agent_sessions")}
+    has_settings = "system_setting" in existing_tables
+    referenced_id = _highest_credential_reference(
+        bind, has_credential_id="credential_id" in session_cols, has_settings=has_settings
+    )
+    _carry_id_sequence(
+        bind, "agent_anthropic_credentials" if has_credentials else None, "agent_connections", referenced_id
+    )
+    if has_settings:
+        _rename_default_setting(bind, "agent_default_credential_id", "agent_default_connection_id")
 
     with op.batch_alter_table("agent_sessions", schema=None) as batch_op:
         batch_op.add_column(
@@ -197,7 +194,6 @@ def upgrade() -> None:
         batch_op.add_column(sa.Column("migration_status", sa.String(length=64), nullable=True))
         batch_op.add_column(sa.Column("handoff_metadata_json", sa.Text(), nullable=True))
 
-    session_cols = {c["name"] for c in sa.inspect(bind).get_columns("agent_sessions")}
     if "credential_id" in session_cols:
         bind.execute(
             sa.text(
@@ -243,7 +239,7 @@ def upgrade() -> None:
         with op.batch_alter_table("agent_sessions", schema=None) as batch_op:
             batch_op.drop_column("credential_id")
 
-    if "agent_anthropic_credentials" in existing_tables:
+    if has_credentials:
         op.drop_table("agent_anthropic_credentials")
 
     with op.batch_alter_table("api_calls", schema=None) as batch_op:
@@ -289,6 +285,22 @@ def downgrade() -> None:
 
     bind = op.get_bind()
     existing_tables = set(sa.inspect(bind).get_table_names())
+    tiers = "CAST(tier_bindings AS json)" if bind.dialect.name == "postgresql" else "tier_bindings"
+    bind.execute(
+        sa.text(
+            "INSERT INTO agent_anthropic_credentials "
+            "(id, user_id, preset_id, display_name, base_url, api_key, model, haiku_model, sonnet_model, "
+            "opus_model, subagent_model, is_active, multiplier, tier_bindings, created_at, updated_at) "
+            "SELECT id, user_id, preset_id, display_name, coalesce(base_url, ''), coalesce(api_key, ''), "
+            f"model, haiku_model, sonnet_model, opus_model, subagent_model, is_active, multiplier, {tiers}, "
+            "created_at, updated_at FROM agent_connections "
+            "WHERE auth_mode = 'api_key' AND (protocol = 'anthropic' OR protocol IS NULL)"
+        )
+    )
+    _carry_id_sequence(bind, "agent_connections", "agent_anthropic_credentials")
+    if "system_setting" in existing_tables:
+        _rename_default_setting(bind, "agent_default_connection_id", "agent_default_credential_id")
+
     if "agent_session_entries" not in existing_tables:
         op.create_table(
             "agent_session_entries",

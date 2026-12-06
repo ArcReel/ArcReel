@@ -27,7 +27,12 @@ from lib.agent.permissions import (
     resolve_effective_permission_mode,
 )
 from lib.agent.session_config import claude_reasoning_cli_args
-from lib.config.env_keys import ANTHROPIC_ENV_KEYS, OTHER_PROVIDER_ENV_KEYS, PROVIDER_SECRET_KEYS
+from lib.config.env_keys import (
+    ANTHROPIC_ENV_KEYS,
+    OTHER_PROVIDER_ENV_KEYS,
+    PROVIDER_SECRET_KEYS,
+    is_secret_env_name,
+)
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.driver import (
     AccountLimitWindow,
@@ -132,9 +137,9 @@ def _account_ref_from_auth(
 
 
 def _scrubbed_base_env(*, state_dir: str | None = None) -> dict[str, str]:
-    """Build subprocess base environment with media provider secrets and parent CLAUDECODE stripped."""
+    """Build subprocess base environment with provider and secret-named host variables and parent CLAUDECODE stripped."""
     blocked = set(PROVIDER_SECRET_KEYS) | set(OTHER_PROVIDER_ENV_KEYS) | {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"}
-    env = {k: v for k, v in os.environ.items() if k not in blocked}
+    env = {k: v for k, v in os.environ.items() if k not in blocked and not is_secret_env_name(k)}
     if state_dir and state_dir.strip():
         env["CLAUDE_CONFIG_DIR"] = state_dir.strip()
     return env
@@ -313,12 +318,12 @@ class ClaudeCodeSessionHandle:
         conn = self._spec.connection
         is_api_key = conn is not None and conn.auth_mode == "api_key"
         state_dir: str | None = None
-        if conn is not None and conn.state_dir and conn.state_dir.strip():
-            state_dir = conn.state_dir.strip()
-        elif is_api_key and conn is not None:
+        if is_api_key and conn is not None:
             isolated = self._spec.data_root / "runtime" / "claude-api-state" / str(conn.id)
             isolated.mkdir(parents=True, exist_ok=True)
             state_dir = str(isolated)
+        elif conn is not None and conn.state_dir and conn.state_dir.strip():
+            state_dir = conn.state_dir.strip()
 
         env = _scrubbed_base_env(state_dir=state_dir)
         for key in ANTHROPIC_ENV_KEYS:
@@ -398,10 +403,10 @@ class ClaudeCodeSessionHandle:
                 limit=_CLI_STDOUT_BUFFER_LIMIT,
             )
         except FileNotFoundError as exc:
-            self._cleanup_temp_dir()
+            await asyncio.to_thread(self._cleanup_temp_dir)
             raise EngineCLINotFoundError(f"Claude Code CLI not found at {self._cli_path!r}") from exc
         except OSError as exc:
-            self._cleanup_temp_dir()
+            await asyncio.to_thread(self._cleanup_temp_dir)
             raise EngineConnectionError(f"Failed to spawn Claude Code CLI: {exc}") from exc
 
         self._process = proc

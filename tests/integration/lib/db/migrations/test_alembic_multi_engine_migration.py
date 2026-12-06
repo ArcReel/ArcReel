@@ -391,3 +391,145 @@ def test_upgrade_retains_source_records_when_any_session_backfill_fails(
             assert status == MIGRATION_STATUS_FAILED
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("keep_credential", "session_credential_id", "provider", "default_value", "expected_next"),
+    [
+        (True, 4, "agent-5", "2", 6),
+        (True, 2, "agent-98x", "99x", 4),
+        (True, 8, "other-10", "", 9),
+        (False, None, "agent-5", "12", 13),
+    ],
+    ids=["billing", "deleted-credential", "session", "default-without-live-credentials"],
+)
+def test_upgrade_reserves_historical_connection_ids(
+    alembic_at: Callable[[str], tuple[Config, Path]],
+    migration_revisions: Callable[[str], tuple[str, str]],
+    keep_credential: bool,
+    session_credential_id: int | None,
+    provider: str,
+    default_value: str,
+    expected_next: int,
+) -> None:
+    revision, parent = migration_revisions(_GLOB)
+    cfg, db_path = alembic_at(parent)
+    engine = sa.create_engine(f"sqlite:///{db_path}")
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_anthropic_credentials "
+                    "(id, user_id, preset_id, display_name, base_url, api_key, is_active, created_at, updated_at) "
+                    "VALUES (:id, 'default', 'custom', 'old', '', '', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                ),
+                [{"id": 1}, {"id": 3}],
+            )
+            conn.execute(sa.text("DELETE FROM agent_anthropic_credentials WHERE id = 3"))
+            if not keep_credential:
+                conn.execute(sa.text("DELETE FROM agent_anthropic_credentials"))
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_sessions "
+                    "(id, sdk_session_id, project_name, title, status, credential_id, user_id, created_at, updated_at) "
+                    "VALUES ('row', 'sdk-test', 'demo', '', 'idle', :ref, 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                ),
+                {"ref": session_credential_id},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO api_calls "
+                    "(project_name, call_type, model, status, started_at, provider, user_id, created_at, updated_at) "
+                    "VALUES ('demo', 'text', 'model', 'success', CURRENT_TIMESTAMP, :provider, "
+                    "'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                ),
+                {"provider": provider},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO system_setting (key, value, updated_at) "
+                    "VALUES ('agent_default_credential_id', :value, CURRENT_TIMESTAMP)"
+                ),
+                {"value": default_value},
+            )
+
+        command.upgrade(cfg, revision)
+
+        with engine.begin() as conn:
+            new_id = conn.execute(
+                sa.text(
+                    "INSERT INTO agent_connections (display_name, created_at, updated_at) "
+                    "VALUES ('new', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
+                )
+            ).scalar_one()
+            assert new_id == expected_next
+    finally:
+        engine.dispose()
+
+
+def test_downgrade_restores_api_key_credentials_and_default(
+    alembic_at: Callable[[str], tuple[Config, Path]],
+    migration_revisions: Callable[[str], tuple[str, str]],
+) -> None:
+    revision, parent = migration_revisions(_GLOB)
+    cfg, db_path = alembic_at(parent)
+    engine = sa.create_engine(f"sqlite:///{db_path}")
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_anthropic_credentials "
+                    "(id, user_id, preset_id, display_name, base_url, api_key, model, haiku_model, sonnet_model, "
+                    "opus_model, subagent_model, is_active, multiplier, tier_bindings, created_at, updated_at) "
+                    "VALUES (7, 'default', 'custom', 'primary', 'https://example.test', 'test-key', 'primary-model', "
+                    "'fast', 'standard', 'large', 'sub', 1, 0.85, :tiers, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                ),
+                {"tiers": json.dumps({"model": "catalog/model"})},
+            )
+            original = conn.execute(sa.text("SELECT * FROM agent_anthropic_credentials")).mappings().one()
+            conn.execute(
+                sa.text(
+                    "INSERT INTO system_setting (key, value, updated_at) "
+                    "VALUES ('agent_default_credential_id', '7', CURRENT_TIMESTAMP)"
+                )
+            )
+        command.upgrade(cfg, revision)
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_connections (id, display_name, auth_mode, protocol, created_at, updated_at) "
+                    "VALUES (:id, 'extra', :auth, :protocol, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                ),
+                [
+                    {"id": 8, "auth": "api_key", "protocol": None},
+                    {"id": 9, "auth": "api_key", "protocol": "openai"},
+                    {"id": 10, "auth": "subscription", "protocol": None},
+                    {"id": 11, "auth": "subscription", "protocol": None},
+                ],
+            )
+            conn.execute(sa.text("DELETE FROM agent_connections WHERE id = 11"))
+
+        command.downgrade(cfg, parent)
+
+        with engine.begin() as conn:
+            restored = conn.execute(sa.text("SELECT * FROM agent_anthropic_credentials ORDER BY id")).mappings().all()
+            assert [row["id"] for row in restored] == [7, 8]
+            assert restored[0] == original
+            assert (restored[1]["base_url"], restored[1]["api_key"]) == ("", "")
+            settings = conn.execute(
+                sa.text(
+                    "SELECT key, value FROM system_setting "
+                    "WHERE key IN ('agent_default_connection_id', 'agent_default_credential_id')"
+                )
+            ).all()
+            assert settings == [("agent_default_credential_id", "7")]
+            next_id = conn.execute(
+                sa.text(
+                    "INSERT INTO agent_anthropic_credentials "
+                    "(user_id, preset_id, display_name, base_url, api_key, is_active, created_at, updated_at) "
+                    "VALUES ('default', 'custom', 'next', '', '', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
+                )
+            ).scalar_one()
+            assert next_id == 12
+    finally:
+        engine.dispose()

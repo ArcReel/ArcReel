@@ -31,8 +31,8 @@ export function AgentCopilot() {
   const sessionConfig = useAssistantStore((s) => s.sessionConfig);
   const pendingQuestion = useAssistantStore((s) => s.pendingQuestion);
   const answeringQuestion = useAssistantStore((s) => s.answeringQuestion);
-  const pendingApproval = useAssistantStore((s) => s.pendingApproval);
-  const respondingApproval = useAssistantStore((s) => s.respondingApproval);
+  const pendingApproval = useAssistantStore((s) => s.pendingApprovals[0]);
+  const respondingApprovalId = useAssistantStore((s) => s.respondingApprovalId);
   const error = useAssistantStore((s) => s.error);
   const startupFailureOrigin = useAssistantStore((s) => s.startupFailureOrigin);
 
@@ -66,7 +66,6 @@ export function AgentCopilot() {
     Boolean(pendingQuestion) ||
     answeringQuestion ||
     Boolean(pendingApproval) ||
-    respondingApproval ||
     sending;
   const title =
     isDraftSession || !currentSessionId
@@ -194,8 +193,9 @@ export function AgentCopilot() {
 
       {pendingApproval && !pendingQuestion && (
         <AgentApprovalCard
+          key={pendingApproval.approval_id}
           pendingApproval={pendingApproval}
-          responding={respondingApproval}
+          responding={respondingApprovalId === pendingApproval.approval_id}
           error={error}
           onRespond={handleRespondApproval}
         />

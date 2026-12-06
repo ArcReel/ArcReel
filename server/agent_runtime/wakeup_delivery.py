@@ -166,6 +166,7 @@ class WakeupDeliveryCoordinator:
         projects: ProjectManager | None = None,
         receipt_checker: WakeupReceiptChecker | None = None,
         on_presented: Callable[[str, dict[str, Any]], None] | None = None,
+        held_by_engine: Callable[[str, str], bool] | None = None,
     ) -> None:
         self._queue = queue
         self._meta_store = meta_store
@@ -176,6 +177,7 @@ class WakeupDeliveryCoordinator:
         self._projects = projects
         self._receipt_checker = receipt_checker
         self._on_presented = on_presented
+        self._held_by_engine = held_by_engine
         self._unsubscribers: list[Callable[[], None]] = []
         self._tasks: set[asyncio.Task[Any]] = set()
         self._stopped = False
@@ -423,6 +425,11 @@ class WakeupDeliveryCoordinator:
                 async with self._session_factory() as db:
                     await WakeupDeliveryRepository(db).mark_acknowledged(fresh.delivery_id)
                 return "acknowledged"
+
+            if self._held_by_engine is not None and self._held_by_engine(
+                fresh.origin_session_id, wakeup_client_key(fresh.delivery_id)
+            ):
+                return "skipped"
 
             terminal_payload = fresh.terminal_payload
             if terminal_payload is None and fresh.source_kind == "generation_batch":

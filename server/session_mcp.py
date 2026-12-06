@@ -308,6 +308,22 @@ def _outcome_call_result(declaration: AgentToolDeclaration, outcome: ToolOutcome
     )
 
 
+ENGINE_TOOL_USE_ID_META_KEYS: tuple[str, ...] = ("claudecode/toolUseId",)
+
+
+def _engine_tool_use_id(server: Server) -> str | None:
+    try:
+        meta = server.request_context.meta
+    except LookupError:
+        return None
+    extra = meta.model_extra if meta is not None else None
+    for key in ENGINE_TOOL_USE_ID_META_KEYS:
+        raw = (extra or {}).get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return None
+
+
 def _delegate_outcome_result(outcome: ToolOutcome[Any]) -> types.CallToolResult:
     if outcome.problem is not None:
         return _problem_call_result(outcome.problem)
@@ -381,20 +397,7 @@ def build_session_mcp_server(
         if grant is None:
             return _problem_call_result(ToolProblem("unauthorized", "缺少有效的会话级 MCP 令牌"))
 
-        meta_tool_call_id: str | None = None
-        try:
-            req_ctx = server.request_context
-            meta = getattr(req_ctx, "meta", None)
-            if meta is not None:
-                raw_id = getattr(meta, "arcreel_tool_call_id", None)
-                if raw_id is None and isinstance(meta, dict):
-                    raw_id = meta.get("arcreel_tool_call_id")
-                if isinstance(raw_id, str) and raw_id.strip():
-                    meta_tool_call_id = raw_id.strip()
-        except LookupError:
-            meta_tool_call_id = None
-
-        tool_call_id = meta_tool_call_id or f"call-{uuid.uuid4().hex[:16]}"
+        tool_call_id = _engine_tool_use_id(server) or f"call-{uuid.uuid4().hex[:16]}"
         caller = CallerContext(
             user_id=grant.user_id,
             source="session_mcp",
