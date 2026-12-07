@@ -46,7 +46,7 @@ ArcReel 的订阅登录严格委托各引擎官方未修改 CLI 流程，不逆�
 
 在无桌面环境的 Linux 服务器或 Docker 容器中，点击登录后 ArcReel 会直接在网页端提供设备码或「打开授权页 → 粘贴回调 URL」流程，无需 SSH 到宿主机执行命令。
 
-为确保容器重建后登录态不丢失，请在 Compose 配置中挂载各引擎对应的状态卷（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），详见[持久化目录](../ops/deployment.md#sqlite-volumes)。冷恢复会话时，ArcReel 会核对宿主与账号身份，若宿主机已切换为其他账号则阻断发送并提示重选，防止静默串号。
+为确保容器重建后登录态不丢失，请在 Compose 配置中挂载各引擎对应的状态卷（`claude_data`、`codex_data`、`gemini_data`、`pi_data`）；若某条接入配置了默认卷之外的自定义 `state_dir`，也须将该路径一并挂载持久化，详见[持久化目录](../ops/deployment.md#sqlite-volumes)与[备份与恢复](../ops/deployment.md#backup-and-restore)。冷恢复会话时，若底层引擎上报了明确的账号身份（如邮箱或账号标识），ArcReel 会核对宿主与账号身份并在不一致时阻断发送、提示重选，防止静默串号；注意 Antigravity 未返回邮箱时会退回以状态目录推导身份，因此同一状态目录内的账号切换无法被自动识别。
 
 ### 2.3 团队共享实例合规引导 {#team-compliance}
 
@@ -60,8 +60,8 @@ ArcReel 的订阅登录严格委托各引擎官方未修改 CLI 流程，不逆�
 
 - **三级覆盖**：支持「实例级 → 项目级 → 会话级」覆盖，支持 `stdio` 与 `http` 传输类型。
 - **密钥安全存储**：敏感环境变量、请求头与客户端密钥统一存入服务端加密密钥库（`SecretStore`）或通过 `${ENV_VAR}` 展开，配置文件不存明文。
-- **本机 CLI 只读发现与导入**：支持只读扫描本机 Claude Code、Codex、Antigravity 已有 MCP 配置并一键导入；导入时自动剥离硬编码密钥，绝不回写外部 CLI 配置文件。
-- **隔离边界**：第三方 MCP 子进程绝不会收到 `ARCREEL_API_TOKEN` 或媒体供应商密钥；视觉评审子会话（`delegate_task(role="review")`）不挂载任何第三方 MCP 服务，且其内置 `arcreel` 令牌在服务端物理限定为只读工具子集。
+- **本机 CLI 只读发现与导入**：支持只读扫描本机 Claude Code、Codex、Antigravity 已有 MCP 配置并一键导入，绝不回写外部 CLI 配置文件；导入时会按常见敏感键名/请求头名与凭据前缀规则自动剥离硬编码密钥，但未命中内置规则的自定义密钥头（如非标准鉴权头）仍可能保留在普通字段中，导入后请核对环境变量与请求头，将敏感值移入加密密钥字段。
+- **隔离边界**：进程环境变量过滤确保第三方 MCP 子进程不会通过环境变量收到 `ARCREEL_API_TOKEN` 或媒体供应商密钥；但已启用的第三方 MCP 自身凭据对所属会话的 CLI/MCP 运行环境可见，且 `stdio` 子进程与 ArcReel 服务以同一操作系统用户运行，可读取该用户有权限访问的文件（含磁盘凭据文件），详细边界见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)与[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)。视觉评审子会话（`delegate_task(role="review")`）不挂载任何第三方 MCP 服务，且其内置 `arcreel` 令牌在服务端物理限定为只读工具子集；注意该只读令牌仅约束 `arcreel` MCP 工具调用面，不会限制自定义本地 ACP 可执行文件自身的宿主 Shell 或文件系统能力，请勿将其视为通用只读沙箱。
 
 ## 4. 双作用域 LLM Wiki 记忆 {#llm-wiki-memory}
 

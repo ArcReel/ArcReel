@@ -4,12 +4,12 @@ status: accepted
 
 # Agent 费用按归一化 token 自算，认证方式与双平面计费解耦
 
-内嵌 Agent 的按量费用与媒体生成费用采用同一口径：按模型目录价目表与智能体接入倍率，从归一化 token 用量算出参考费用，不采用底层 CLI 按内置价格表估算的费用数字。同时，1.0.0-rc 将「认证方式（订阅登录 / 上游 API 密钥）」与「计费模式（`billing_mode`：`metered` 按量计费 / `subscription` 套餐包含）」显式解耦，形成清晰的双平面用量视图。
+内嵌 Agent 的按量费用与媒体生成费用采用同一口径：按模型目录价目表与智能体接入倍率，从归一化 token 用量算出参考费用，不采用底层 CLI 按内置价格表估算的费用数字。同时，1.0.0-rc 将「认证方式（订阅登录 / 上游 API 密钥）」与「计费方式（`billing_mode`：`metered` 按量计费 / `subscription` 订阅包月）」显式解耦，形成清晰的双平面用量视图。
 
 ## 规则
 
 - **计费模式显式声明与双平面隔离**：每条智能体接入（`agent_connection`）显式持有 `billing_mode`（`metered` / `subscription`）。现金参考花费汇总仅累加 `metered` 接入与媒体生成费用；`subscription` 接入（含官方 OAuth 订阅与包月 API 套餐，如 Coding Plan）绝不计入现金花费汇总，而是单独展示 token 用量、明确标注的 API 等价参考值，并在账号维度独立展示订阅额度窗口。
-- **多引擎用量归一化与按轮记账**：各引擎驱动（Claude Code、Codex、Pi、ACP）上报的 token 用量与累计差分在入账前先经 [usage_extraction.py](../../server/agent_runtime/usage_extraction.py) 按统一口径归一化，驱动无法提供用量时显式标记不可用而非填 0 伪装。每轮每个模型写一条供应商调用记录（`agent-<connection_id>`），按请求落上下文档并分别计价缓存读写；本轮无用量的模型不写。
+- **多引擎用量归一化与按轮记账**：各引擎驱动（Claude Code、Codex、Pi、ACP）上报的 token 用量与累计差分在入账前先经 [usage_extraction.py](../../server/agent_runtime/usage_extraction.py) 按统一口径归一化。每轮每个模型写一条供应商调用记录（`agent-<connection_id>`），按请求落上下文档并分别计价缓存读写；若底层驱动（如部分本地 ACP）本轮未返回用量，`TurnUsageMeter.close_turn()` 返回空列表，记账入口直接跳过入账而不填 0 伪装（缺少记录不代表实际消耗为零）。
 - **倍率与条目绑定随会话冻结**：渠道价差仅用智能体接入倍率表达（默认 `1`），倍率、`billing_mode` 与条目绑定取会话启动/连接时绑定的 `agent_connection` 快照，不取记账时的实例默认接入（见 [ADR 0027](0027-provider-secrets-banned-from-process-env.md) 与 [ADR 0133](0133-agent-session-config-and-credential-isolation.md)）。
 - **未定价与历史兼容**：模型名对应不到模型条目时记为未定价（见 [ADR 0100](0100-price-table-meters-and-dimensions.md)）；底层 CLI 自报的 `costUSD` 不作为权威计费依据。升级迁移保留原有 `agent-<id>` 历史账单标签与已删接入显示语义。
 

@@ -893,11 +893,11 @@ _Avoid_: 助手、创作助手、Copilot。
 _Avoid_: Agent SDK、Agent 供应商。
 
 **智能体接入（agent connection）**：
-ArcReel 保存的出向智能体配置，按认证方式分为「订阅登录」与「上游 API 密钥接入」，并独立声明按量计费（`metered`）或套餐包含（`subscription`）。
+ArcReel 保存的出向智能体配置，按认证方式区分订阅登录与上游 API 密钥接入，并独立区分按量计费或订阅包月。
 _Avoid_: Agent 凭证、Agent 供应商、自定义供应商凭证。
 
 **MCP 服务（MCP server）**：
-按标准 Model Context Protocol 提供工具能力的服务端，包括会话启动时自动挂载的内置会话级服务与用户在设置中登记的第三方 MCP 服务。
+按标准 Model Context Protocol 提供工具能力的服务端，包括 ArcReel 内置服务与用户在设置中登记的第三方 MCP 服务。
 _Avoid_: MCP 插件、MCP 工具列表。
 
 **外部 Agent 接入（external Agent integration）**：

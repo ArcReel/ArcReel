@@ -395,7 +395,7 @@ Explicitly changing the version when upgrading reduces the risk of unintentional
 
 ## 6. Backup and Restore {#backup-and-restore}
 
-ArcReel stores UI session history in `agent_session_event_log` inside the database, while each agent engine's OAuth sign-in and native cold-resume state lives in its own state directory (`claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/` for Docker, or each engine's default directory / configured `state_dir` for native deployments). When migrating a site or restoring to another host, preserve all four engine state directories alongside the data root and database.
+ArcReel stores UI session history in `agent_session_event_log` inside the database, while each agent engine's OAuth sign-in and native cold-resume state lives in its own state directory (`claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/` by default for Docker, or each engine's default directory / configured `state_dir` for native or customized deployments). If any OAuth connection sets `state_dir` outside those four defaults or Compose mounts engine state directories to custom host paths, inspect the effective `docker compose config` and each connection's actual `state_dir`, include those mounted directories in your backup, and restore them to their configured paths when migrating or restoring to another host.
 
 After object storage is enabled under **Save new images to**, the content of remote images lives only in your S3-compatible object storage bucket; backups of the data root and the database contain only their records and a local cache that can be cleaned up. When restoring a backup, the connection must still point to the original bucket, and the objects in the bucket must be kept as well. ArcReel deletes image objects that are no longer used, so objects of projects or versions deleted after the backup may already be gone from the bucket, and those images cannot be read after restoring an older backup. If you need to restore to an earlier point in time, back up the objects under `arcreel-materials/` while writes are stopped (or enable versioning on the bucket), and put them back into the original bucket under the same keys when restoring; see [Save New Images to Object Storage](../guide/asset-storage.md#remote-image-storage).
 
@@ -414,16 +414,23 @@ data_dir="$(cd projects && pwd)"
 docker compose stop arcreel
 ```
 
-Create the backup:
+Create the backup (the script archives whichever default engine state directories currently exist so pre-1.0 deployments that only have `claude_data` succeed cleanly; if `docker compose config` shows any engine state volume or custom `state_dir` mounted outside the current directory, back up those actual host directories as well and verify every command succeeds):
 
 ```bash
+set -euo pipefail
 backup_stamp="$(date +%Y%m%d-%H%M%S)"
 umask 077
 mkdir -p backups
 chmod 700 backups
 
-tar -czf "backups/arcreel-config-${backup_stamp}.tar.gz" \
-  docker-compose.yml .env claude_data codex_data gemini_data pi_data
+config_items=(docker-compose.yml .env)
+for state_dir in claude_data codex_data gemini_data pi_data; do
+  if [ -d "${state_dir}" ]; then
+    config_items+=("${state_dir}")
+  fi
+done
+
+tar -czf "backups/arcreel-config-${backup_stamp}.tar.gz" "${config_items[@]}"
 
 tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
   -C "${data_dir}" .
@@ -447,9 +454,10 @@ To restore:
 
 These database commands apply only when ArcReel connects to the `postgres` service in the same Compose project. For any other PostgreSQL deployment, see [Back Up and Restore External PostgreSQL](#external-postgresql-backup-restore). The examples use `arcreel` as both the database name and user, and read the password from `POSTGRES_PASSWORD` in the PostgreSQL container. If you changed the database name or user, adjust `-d`, `-U`, and authentication in the backup and restore commands to match.
 
-Run these commands from the active production Compose directory. The initial deployment uses `deploy/production/` by default. Even when the instance uses PostgreSQL, each project's version history still lives in the data root at `projects/<project-name>/versions/history.sqlite3` (SQLite WAL mode) and is not included in `pg_dump`. Stop ArcReel while leaving PostgreSQL running before you run `pg_dump` and archive the data root so PostgreSQL, every project's SQLite version database, and media files represent the same point in time, and to avoid archiving a live `history.sqlite3` with mismatched `-wal` state. Archive the data root actually mounted by Compose. For a custom mount, set `data_dir` to the absolute host path.
+Run these commands from the active production Compose directory. The initial deployment uses `deploy/production/` by default. Even when the instance uses PostgreSQL, each project's version history still lives in the data root at `projects/<project-name>/versions/history.sqlite3` (SQLite WAL mode) and is not included in `pg_dump`. Stop ArcReel while leaving PostgreSQL running before you run `pg_dump` and archive the data root so PostgreSQL, every project's SQLite version database, and media files represent the same point in time, and to avoid archiving a live `history.sqlite3` with mismatched `-wal` state. Archive the data root and engine state directories actually mounted by Compose (the script skips new-engine directories absent on pre-1.0 deployments; if `docker compose config` shows any state directory or custom `state_dir` outside the current directory, back up those actual host paths too and verify all backup commands exit cleanly).
 
 ```bash
+set -euo pipefail
 data_dir="$(pwd -P)/projects"
 # Custom data directory example: data_dir="/srv/arcreel/projects"
 umask 077
@@ -463,8 +471,13 @@ docker compose exec -T postgres sh -c \
   'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -h 127.0.0.1 -U arcreel -d arcreel' \
   > "backups/arcreel-db-${backup_stamp}.sql"
 
-tar -czf "backups/arcreel-files-${backup_stamp}.tar.gz" \
-  .env docker-compose.yml claude_data codex_data gemini_data pi_data
+config_items=(.env docker-compose.yml)
+for state_dir in claude_data codex_data gemini_data pi_data; do
+  if [ -d "${state_dir}" ]; then
+    config_items+=("${state_dir}")
+  fi
+done
+tar -czf "backups/arcreel-files-${backup_stamp}.tar.gz" "${config_items[@]}"
 tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
   -C "${data_dir}" .
 
@@ -503,8 +516,9 @@ if [ ! -d "${restore_dir}/projects" ]; then
   mkdir "${restore_dir}/projects"
   tar -xzf "${projects_archive}" -C "${restore_dir}/projects"
 fi
+# Keep restored engine state directories intact and create empty directories for any new engines absent from legacy archives
 for state_dir in claude_data codex_data gemini_data pi_data; do
-  test -d "${restore_dir}/${state_dir}"
+  mkdir -p "${restore_dir}/${state_dir}"
 done
 test ! -e "${restore_dir}/pgdata" && test ! -L "${restore_dir}/pgdata" || exit 1
 ```
@@ -629,7 +643,7 @@ ArcReel 1.0.0-rc targets single-operator and small-team self-hosted deployments 
 Runtime safety relies on the following explicit controls:
 
 - **Four-level ordered permission model**: sessions default to `full-access` for smooth video creation and can be stepped down to `auto-accept-edits` or `approval-required` from the composer or Settings (engines that cannot enforce `approval-required` fail closed and refuse to start);
-- **Process-environment secret isolation**: media provider secrets are banned from the server and child process environments, and third-party MCP subprocesses never receive `ARCREEL_API_TOKEN` or media provider secrets;
+- **Process-environment secret isolation**: media provider secrets are banned from server and child process environment variables, and third-party MCP subprocesses do not receive `ARCREEL_API_TOKEN` or media provider secrets via environment variables. Environment-variable filtering does not provide file-level isolation: `stdio` third-party MCP subprocesses run as the same OS user as ArcReel and can read files accessible to that user (such as Vertex credential files under the data root); enable only trusted MCP servers and see the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md);
 - **Explicit CLI path guard**: configured CLI paths are resolved via `realpath` and rejected if they point inside any project directory or inside the data root outside `runtime/managed-cli`;
 - **Multi-engine state volumes**: separate mounts for `.claude`, `.codex`, `.gemini`, and `.pi` preserve headless remote OAuth sign-in state across container rebuilds.
 

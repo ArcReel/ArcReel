@@ -11,7 +11,7 @@ ArcReel 1.0.0-rc 退役了原绑定 Claude Agent SDK 的原生项目记忆提取
 - **双作用域目录与删除语义**：沿用既有存储位置——项目记忆位于 `<项目目录>/.arcreel/memory/`，删除条目进入项目回收站（见 [ADR 0107](0107-deletion-goes-to-trash-restore-only-adds.md)）；用户记忆位于 `<数据根>/users/<user_id>/memory/`（见 [ADR 0088](0088-data-root-layered-projects-subdirectory.md)）。路径与文件操作由 [agent_memory_paths.py](../../lib/agent/agent_memory_paths.py) 和 [agent_memory_store.py](../../lib/agent/agent_memory_store.py) 统一管理。
 - **LLM Wiki 纯 Markdown 结构**：每个作用域以纯 Markdown 文件为唯一真相源，包含目录索引 `index.md`（兼容既有 `MEMORY.md` 索引的 L0 一句话摘要目录）、追加式更新与健康检查日志 `log.md`，以及带轻量 frontmatter 与 `[[wiki-links]]` 互链的主题页面。共享 `AGENTS.md` 与技能固化 Ingest / Query / Lint 维护规程，由当前已认证的智能体自主维护。
 - **可重建的跨数据库轻量检索**：检索索引落在 ANSI SQLAlchemy 可移植表 `agent_memory_search_docs`（[agent_memory_search.py](../../lib/agent/agent_memory_search.py)），不依赖 SQLite 专属 FTS 扩展，在 SQLite 与 PostgreSQL 上表现一致。通过界面编辑、工具写入、手动改文件或从回收站恢复后自动增量刷新，随时可从磁盘 Markdown 完整重建。
-- **10 个双作用域内置 MCP 记忆工具**：在 [agent_memory.py](../../server/agent_toolset/agent_memory.py) 中按单源声明注册 10 个工具——项目作用域 5 个（`list_project_memory`、`search_project_memory`、`read_project_memory`、`write_project_memory`、`delete_project_memory`）与无项目作用域 5 个（`list_user_memory`、`search_user_memory`、`read_user_memory`、`write_user_memory`、`delete_user_memory`），同时暴露给所有内嵌智能体引擎与外部 `/mcp`。
+- **10 个双作用域内置 MCP 记忆工具**：在 [agent_memory.py](../../server/agent_toolset/agent_memory.py) 中按单源声明注册 10 个工具——项目作用域 5 个（`list_project_memory`、`search_project_memory`、`read_project_memory`、`write_project_memory`、`delete_project_memory`）与无项目作用域 5 个（`list_user_memory`、`search_user_memory`、`read_user_memory`、`write_user_memory`、`delete_user_memory`）。完整 10 个工具对主会话、通用子会话与外部 `/mcp` 开放；视觉评审子会话（`role="review"`）仅暴露 6 个只读记忆工具（双作用域的 `list`、`search`、`read`），不暴露写入与删除工具。
 
 ## Considered Options
 

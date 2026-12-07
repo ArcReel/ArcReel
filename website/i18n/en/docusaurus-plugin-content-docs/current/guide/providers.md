@@ -34,8 +34,8 @@ When adding an Upstream API Key connection, the preset list already covers Anthr
 
 - **API Base URL**: an absolute `http(s)` address without query parameters, fragments, or user info.
 - **Upstream API Key**: the secret required by the upstream service (kept separate from ArcReel's own Access Tokens / API Keys issued for external agents).
-- **Billing Mode**: explicitly choose **Metered** (`metered`) or **Included in Plan** (`subscription`) so subscription packages such as Coding Plan are not mixed into cash reference spend totals.
-- **Default Model**: a model ID actually served by the endpoint. "Discover Models" is currently shown for Anthropic upstream API key connections for reference candidates (enter the model ID manually for other wire protocols). You can use "Send Test Message" to send a minimal, potentially billable probe before saving (cancelling only stops local tracking and the remote request may still finish).
+- **Billing method**: explicitly choose **Metered** (`metered`) or **Subscription** (`subscription`) so subscription and coding-plan keys are not mixed into cash reference spend totals.
+- **Default Model**: a model ID actually served by the endpoint. "Discover Models" is currently shown for Anthropic upstream API key connections for reference candidates (enter the model ID manually for other wire protocols). Before saving, use "Send Test Message" to verify connectivity and protocol alignment: Anthropic, OpenAI Responses, and OpenAI Chat send a minimal, potentially billable message probe (cancelling only stops local tracking and the remote request may still finish), whereas Gemini currently probes `GET /models` to verify model-list reachability without validating the configured model ID (confirm the chosen model in an actual conversation).
 
 #### Connecting an External Protocol Gateway {#agent-external-gateway}
 
@@ -361,7 +361,7 @@ ArcReel obtains unit prices from the Model Catalog and applies available usage a
 
 - **Generation costs** apply the provider multiplier to the catalog price. A model on a custom provider or one you added to a built-in provider can also have a model multiplier. The two multipliers are multiplied together. If the model has no catalog match, [bind a model or enter model information](#model-settings).
 - **Multiplier changes** apply at settlement for generation calls. Costs already recorded are kept. The usual default is 1. Ark Agent Plan and ComfyUI default to 0, so ArcReel does not estimate their costs by default. Ark may separately bill over-quota calls. See [Ark Agent Plan](#capability-matrix).
-- **Agent usage and costs** record normalized token usage per model per turn, including delegated child sessions. When connecting, a session reads `billing_mode`, multiplier, and model bindings from its bound connection: metered (`metered`) connections roll into cash reference spend totals, while plan-included (`subscription`, including OAuth subscriptions and monthly API plans) connections display token usage, clearly labeled API-equivalent reference figures, and account-level quota windows separately. For an unpriced tier, select an entry from the Model Catalog in the Agent connection details.
+- **Agent usage and costs** record normalized token usage per model per turn, including delegated child sessions. When connecting, a session reads `billing_mode`, multiplier, and model bindings from its bound connection: metered (`metered`) connections roll into cash reference spend totals, while subscription (`subscription`, including OAuth subscriptions and monthly API plans) connections display token usage, clearly labeled API-equivalent reference figures, and account-level quota windows separately. For an unpriced tier, select an entry from the Model Catalog in the Agent connection details.
 
 ## 13. Troubleshooting {#troubleshooting}
 

@@ -11,7 +11,8 @@ ArcReel 1.0.0-rc 完成了多智能体引擎运行时解耦、统一 MCP 服务�
 ## 1. 升级前准备 {#before-upgrade}
 
 1. 完整备份数据根（`projects/`）与数据库（SQLite 的 `arcreel.db` 或 PostgreSQL 转储），详见[备份与恢复](../ops/deployment.md#backup-and-restore)。
-2. 若使用 Docker 部署，对照最新版 `deploy/docker-compose.yml` 补充多引擎状态卷挂载（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），并移除旧版 `seccomp:unconfined`、`apparmor:unconfined` 与 `NET_ADMIN` 配置。
+2. 若旧部署曾通过 `CLAUDE_CONFIG_DIR` 将 Claude 会话配置指向自定义目录，升级迁移前请继续保留该环境变量并挂载对应宿主机目录，确保迁移回填程序能定位本地 JSONL 会话文件。
+3. 若使用 Docker 部署，对照最新版 `deploy/docker-compose.yml` 补充多引擎状态卷挂载（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），并移除旧版 `seccomp:unconfined`、`apparmor:unconfined` 与 `NET_ADMIN` 配置。
 
 ## 2. 数据库与配置自动迁移 {#database-migration}
 
@@ -25,7 +26,7 @@ ArcReel 1.0.0-rc 完成了多智能体引擎运行时解耦、统一 MCP 服务�
 
 1.0.0-rc 移除了原 Claude SDK JSONL transcript 数据库镜像，不再支持在旧版 SDK 会话上继续发送新消息：
 
-- 在清理旧 transcript 镜像表前，迁移程序会逐会话完成并校验 `agent_session_event_log` 回填（涵盖数据库模式与本地文件模式历史、子时间线、标题与分支指针）。
+- 在清理旧 transcript 镜像表前，迁移程序会逐会话完成并校验 `agent_session_event_log` 回填（涵盖数据库模式与本地文件模式历史、子时间线、标题与分支指针）。回填仅扫描当前 `CLAUDE_CONFIG_DIR` 与默认配置路径；若旧部署使用过自定义 `CLAUDE_CONFIG_DIR` 而未继续提供，找不到仅存于旧目录的 JSONL 时可能将会话标为空，导致工作台无法显示其历史。
 - 若某个会话回填校验失败，迁移程序会保留其源记录并标记待检查，绝不静默清空历史对话。
 - 回填校验通过的历史旧版会话在工作台以 `legacy_sdk` 只读归档形态完整展示，可随时回看历史对话与工具结果；如需继续创作，请新建会话并选择任意智能体接入。
 
@@ -50,4 +51,4 @@ cp -R .claude/skills/<name> .agents/skills/<name>
 # cp -R .claude/skills/<name>/. .agents/skills/<name>/
 ```
 
-删除旧目录前，先确认 `.agents/skills/<name>/SKILL.md` 已是你的目标版本（且没有产生 `.agents/skills/<name>/<name>` 嵌套目录）。确认无误后，再移除 `.claude/skills/<name>` 下的旧实体目录并重新打开项目，让 ArcReel 为 Claude Code 自动建立指向 `.agents/skills/<name>` 的单技能投影链接，从而只维护一份技能源码。
+删除旧目录前，先确认 `.agents/skills/<name>/SKILL.md` 已是你的目标版本（且没有产生 `.agents/skills/<name>/<name>` 嵌套目录）。确认无误后，再移除 `.claude/skills/<name>` 下的旧实体目录，然后**重启 ArcReel 服务**（触发启动时的 `sync_all_agent_profiles`），并检查 `.claude/skills/<name>` 已自动重建为指向 `.agents/skills/<name>` 的单技能投影链接，从而只维护一份技能源码。

@@ -7,7 +7,7 @@ status: accepted
 消息改写与分支会话不得原地删改历史，以免破坏 [会话事件日志](0048-session-event-log-single-ui-read-source.md) 的追加与续传语义。多引擎架构下，不同引擎对原生会话分叉的能力存在客观差异，因此按驱动声明的 `EngineCapabilities.supports_native_fork` 严格分流，不为不支持的引擎伪造精确前缀分叉：
 
 - **支持原生分叉的引擎（`supports_native_fork=True`，如 Claude Code）**：消息改写从指定历史主线用户消息前的锚点创建分支会话，排除存在未决提问/审批或会切断工具调用与回执配对的位置；新会话继承原引擎与绑定接入，保留原会话与替换指针，删除分支时可接续至后继。校验与发布由 [event_log.py](../../server/agent_runtime/event_log.py) 与 [session_branch.py](../../server/agent_runtime/session_branch.py) 承担。
-- **不支持原生分叉的引擎（`supports_native_fork=False`，如 Codex、Pi 与共享 ACP）**：前端隐藏精确消息改写，改由显式入口 `POST /api/v1/projects/{project_name}/assistant/sessions/{session_id}/branch-from-summary` 提供「基于事件日志摘要新开分支」，从当前会话事件日志提炼摘要作为新会话起始上下文，并在界面明确标注其为摘要分支而非原生精确前缀复刻。
+- **不支持原生分叉的引擎（`supports_native_fork=False`，如 Codex、Pi 与共享 ACP）**：前端隐藏精确消息改写，改由显式入口 `POST /api/v1/projects/{project_name}/assistant/sessions/{session_id}/branch-from-summary` 提供「基于事件日志摘要新开分支」，从锚点之前的事件日志中按有界规则截取上下文（`_start_summary_branch` 仅保留最后 20 条主线用户/助手文本条目，每条最多 400 字符，跳过工具结果与子智能体条目，而非全文摘要）作为新会话起始上下文，并在界面明确标注其为摘要分支而非原生精确前缀复刻。
 - **跨引擎冷恢复与中途切换显式拒收**：1.0.0-rc 不支持同会话中途切换底层智能体引擎或跨引擎冷恢复。当请求的配置切换或恢复会导致 `engine_kind` 变更时，服务端统一以 `agent_cross_engine_switch_unsupported` 明确拒收并引导新建会话；同时在会话元数据 `(engine_kind, connection_id, engine_thread_id, account_ref)` 上保留扩展位供后续版本演进。
 
 ## Considered Options
