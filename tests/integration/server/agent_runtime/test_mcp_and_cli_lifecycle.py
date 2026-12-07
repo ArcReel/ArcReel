@@ -834,14 +834,16 @@ async def test_editor_header_with_default_reaches_claude(session_factory, tmp_pa
         assert protected not in other.text
         assert literal not in other.text
         listing = (await client.get("/api/v1/mcp-servers")).json()
-        assert listing["servers"][0]["headers"] == {"Authorization": template}
-        assert listing["effective"][0]["headers"] == {"Authorization": template}
+        assert template not in json.dumps(listing)
+        assert listing["servers"][0]["headers"] == {}
+        assert listing["servers"][0]["secret_header_keys"] == ["Authorization"]
+        assert listing["effective"][0]["secret_header_keys"] == ["Authorization"]
     async with session_factory() as db:
         row = await db.get(McpServer, other.json()["id"])
         assert row.secret_headers_json["X-Token"].startswith("enc:v1:")
         assert row.secret_headers_json["X-Literal"].startswith("enc:v1:")
         docs, private = await McpServerRepository(db).resolve_effective(host_env={"MCP_TOKEN": "fixture"})
-    assert private.headers == {"X-Token": protected, "X-Literal": literal}
+    assert private.headers == {"X-Token": "fixture", "X-Literal": "literal-fixture"}
     assert docs.headers == {"Authorization": "Bearer fixture"}
     connection = AgentConnection(id=9, display_name="Claude", auth_mode="subscription")
     _, env, config = await _spawned_call(monkeypatch, tmp_path, connection, {}, mcp_servers=(docs,))

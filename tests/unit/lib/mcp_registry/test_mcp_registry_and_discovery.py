@@ -420,6 +420,24 @@ def test_safe_empty_default_uses_host_env():
     assert secret == {"X-Token": "${TOKEN:-sk-private-default}"}
 
 
+@pytest.mark.parametrize(("host_env", "expected"), [({}, "Bearer m7NZ4v2Q9w"), ({"DOCS_TOKEN": "live"}, "Bearer live")])
+def test_sensitive_default_is_encrypted_and_still_expands_at_launch(tmp_path, host_env, expected):
+    template = "Bearer ${DOCS_TOKEN:-m7NZ4v2Q9w}"
+    plain, secret = partition_plain_and_secret_mapping({"Authorization": template}, {}, kind="header")
+    assert plain == {}
+    store = SecretStore(data_root=tmp_path)
+    row = McpServer(
+        name="docs",
+        transport="http",
+        url="https://docs.invalid",
+        enabled=True,
+        override_mode="define",
+        secret_headers_json=store.encrypt_mapping(secret),
+    )
+    [item] = resolve_effective_mcp_servers(instance_rows=[row], secret_store=store, host_env=host_env)
+    assert item.headers == {"Authorization": expected}
+
+
 @pytest.mark.parametrize(
     ("url", "headers"),
     [
@@ -512,6 +530,7 @@ def test_third_party_mcp_omits_host_ssh_agent():
 )
 def test_discovery_classifies_embedded_defaults(tmp_path, template, empty_value):
     headers = {
+        "X-Mode": template,
         "Authorization": "Bearer " + template,
         "X-Private": "${MODE:-sk-fixture-value}",
         "X-Literal": "Bearer fixture-value mode=${MODE:-offline}",
@@ -520,7 +539,7 @@ def test_discovery_classifies_embedded_defaults(tmp_path, template, empty_value)
         json.dumps({"mcpServers": {"docs": {"url": "https://docs.invalid", "headers": headers}}})
     )
     [candidate] = discover_local_cli_mcp_servers(home_dir=tmp_path)
-    assert candidate.headers == {"Authorization": "Bearer " + template}
-    assert set(candidate.stripped_secret_keys) == {"X-Private", "X-Literal"}
+    assert candidate.headers == {"X-Mode": template}
+    assert set(candidate.stripped_secret_keys) == {"Authorization", "X-Private", "X-Literal"}
     assert expand_env_references(template, host_env={}) == "prefix-offline-suffix"
     assert expand_env_references(template, host_env={"MODE": ""}) == empty_value

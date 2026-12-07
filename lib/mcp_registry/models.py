@@ -244,7 +244,10 @@ def looks_like_hardcoded_secret(key: str, value: str, *, kind: Literal["env", "h
     defaults = [
         match["default"].strip() for match in ENV_VAR_TOKEN_RE.finditer(stripped) if match["default"] is not None
     ]
+    sensitive_key = is_sensitive_header_name(key) if kind == "header" else is_sensitive_env_key(key)
     if defaults:
+        if sensitive_key and any(defaults):
+            return True
         if any(default.startswith(_SECRET_VALUE_PREFIXES) or is_sensitive_env_key(default) for default in defaults):
             return True
         scheme, _, body = stripped.partition(" ")
@@ -256,9 +259,7 @@ def looks_like_hardcoded_secret(key: str, value: str, *, kind: Literal["env", "h
         literal = ENV_VAR_TOKEN_RE.sub("", template).strip()
         if "${" not in literal:
             return literal.startswith(_SECRET_VALUE_PREFIXES)
-    if kind == "header" and is_sensitive_header_name(key):
-        return True
-    if kind == "env" and is_sensitive_env_key(key):
+    if sensitive_key:
         return True
     return stripped.startswith(_SECRET_VALUE_PREFIXES)
 
@@ -388,7 +389,7 @@ def _resolve_mapping(
     if decrypt_secrets and encrypted:
         decrypted = secret_store.decrypt_mapping(dict(encrypted))
         for k, v in decrypted.items():
-            merged[str(k)] = v
+            merged[str(k)] = expand_env_references(v, host_env=host_env)
     return merged
 
 
