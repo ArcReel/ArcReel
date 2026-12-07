@@ -13,7 +13,7 @@ MESSAGES: dict[str, str] = {
     "provider_name_kling": "Kling",
     "provider_name_agnes": "Agnes",
     "deleted_provider_display_name": "Nhà cung cấp đã bị xóa",
-    "deleted_agent_provider_display_name": "Nhà cung cấp Agent đã bị xóa",
+    "deleted_agent_provider_display_name": "Kết nối Agent đã bị xóa",
     "provider_desc_gemini-aistudio": "Môi trường phát triển tích hợp trên web do Google phát triển để tạo nguyên mẫu ứng dụng với các mô hình AI tạo sinh.",
     "provider_desc_gemini-vertex": "Dịch vụ học máy do Google Cloud cung cấp, nay đã đổi tên thành Gemini Enterprise Agent Platform.",
     "provider_desc_ark": "Nền tảng dịch vụ mô hình lớn (MaaS) của Volcengine thuộc ByteDance, cung cấp tinh chỉnh, đánh giá và suy luận mô hình cho doanh nghiệp.",

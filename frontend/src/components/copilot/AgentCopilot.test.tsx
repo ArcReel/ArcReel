@@ -124,6 +124,7 @@ describe("AgentCopilot", () => {
       sendMessage,
       rewriteMessage,
       answerQuestion,
+      respondApproval: vi.fn().mockResolvedValue(undefined),
       interrupt,
       createNewSession,
       switchSession,

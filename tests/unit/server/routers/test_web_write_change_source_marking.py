@@ -77,6 +77,7 @@ _EXEMPT: dict[str, str] = {
     "agent_memory:delete_project_memory_file": _NOT_PROJECT_CHANGE,
     "agent_memory:write_project_memory_file": _NOT_PROJECT_CHANGE,
     "assistant:answer_question": _NOT_PROJECT_CHANGE,
+    "assistant:respond_approval": _NOT_PROJECT_CHANGE,
     "assistant:delete_queued_message": _NOT_PROJECT_CHANGE,
     "assistant:delete_session": _NOT_PROJECT_CHANGE,
     "assistant:edit_queued_message": _NOT_PROJECT_CHANGE,

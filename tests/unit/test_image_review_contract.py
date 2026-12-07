@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from server.agent_runtime.agent_access_policy import AgentAccessPolicy
 from server.media_tools.image_review import InspectImagesResult, inspect_images_projection
+from server.session_mcp import REVIEW_ROLE_TOOL_IDS
 
 REPO = Path(__file__).resolve().parents[2]
 PROFILE = REPO / "agent_runtime_profile"
@@ -38,14 +38,18 @@ def _reviewer_name() -> str:
     return str(_frontmatter(REVIEWER)["name"])
 
 
-def test_review_images_definition_grants_exactly_the_tools_the_access_policy_allows() -> None:
-    """frontmatter 的 tools 由 CLI 收窄，访问策略在 hook 上再拒一次；两份名单不一致时总有一层失效。"""
+def test_review_images_definition_grants_only_read_and_review_role_tools() -> None:
+    """frontmatter 仅声明只读内置工具与 review 角色 MCP 工具；不越界暴露写入工具。"""
 
     meta = _frontmatter(REVIEWER)
     tools = {tool.strip() for tool in str(meta["tools"]).split(",")}
+    mcp_tools = {t.removeprefix("mcp__arcreel__") for t in tools if t.startswith("mcp__arcreel__")}
+    builtin_tools = {t for t in tools if not t.startswith("mcp__arcreel__")}
 
-    assert meta["name"] in AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS
-    assert tools == AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS[str(meta["name"])]
+    assert meta["name"] == "review-images"
+    assert builtin_tools == {"Read", "Glob", "Grep"}
+    assert mcp_tools == {"inspect_images"}
+    assert mcp_tools <= REVIEW_ROLE_TOOL_IDS
 
 
 def test_reviewer_pages_through_every_requested_image() -> None:

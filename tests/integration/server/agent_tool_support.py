@@ -64,7 +64,11 @@ class ToolHarness:
         self.data_root = data_root
         self.pm: ProjectManager = pm if pm is not None else ProjectManager(data_root)
         self.config_resolver = config_resolver
-        self.caller = caller or CallerContext(user_id=DEFAULT_USER_ID, source="embedded")
+        self.caller = caller or CallerContext(
+            user_id=DEFAULT_USER_ID,
+            source="session_mcp",
+            batch_waiter=batch_enqueue_and_wait,
+        )
         self.queue = queue or get_generation_queue()
 
     @property
@@ -91,7 +95,7 @@ async def run_declared_tool[ResultT](
     ctx: ToolHarness,
     arguments: dict[str, Any],
     *,
-    batch_waiter: BatchWaiter = ...,
+    batch_waiter: BatchWaiter | None = None,
     **collaborators: Any,
 ) -> ToolOutcome[ResultT]: ...
 
@@ -102,7 +106,7 @@ async def run_declared_tool(
     ctx: ToolHarness,
     arguments: dict[str, Any],
     *,
-    batch_waiter: BatchWaiter = ...,
+    batch_waiter: BatchWaiter | None = None,
     **collaborators: Any,
 ) -> ToolOutcome[Any]: ...
 
@@ -112,13 +116,13 @@ async def run_declared_tool(
     ctx: ToolHarness,
     arguments: dict[str, Any],
     *,
-    batch_waiter: BatchWaiter = batch_enqueue_and_wait,
+    batch_waiter: BatchWaiter | None = None,
     **collaborators: Any,
 ) -> ToolOutcome[Any]:
     """经工具声明的共享入口（两宿主同一入口）调用，拿到 handler 的 ``ToolOutcome``。
 
-    ``declaration`` 可传声明或工具名；内嵌批次等待器随 caller 注入；``collaborators`` 作为 handler 的
-    关键字参数注入领域协作者替身。
+    ``declaration`` 可传声明或工具名；未显式传入 ``batch_waiter`` 时沿用 ``ctx.caller`` 的等待语义；
+    ``collaborators`` 作为 handler 的关键字参数注入领域协作者替身。
     """
 
     if isinstance(declaration, str):
@@ -127,7 +131,7 @@ async def run_declared_tool(
         declaration = found
     if collaborators:
         declaration = replace(declaration, handler=partial(declaration.handler, **collaborators))
-    caller = replace(ctx.caller, batch_waiter=batch_waiter)
+    caller = replace(ctx.caller, batch_waiter=batch_waiter) if batch_waiter is not None else ctx.caller
     return await invoke_declaration(declaration, arguments, ctx.scope, caller, ctx.services)
 
 
@@ -151,7 +155,7 @@ async def run_generate_videos(
     target: dict[str, Any],
     *,
     script: str = "episode_1.json",
-    batch_waiter: BatchWaiter = batch_enqueue_and_wait,
+    batch_waiter: BatchWaiter | None = None,
     **arguments: Any,
 ) -> ToolOutcome[Any]:
     """经 ``generate_videos`` 声明入口生成视频，拿到 handler 的 ``ToolOutcome``。"""

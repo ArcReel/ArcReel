@@ -139,7 +139,7 @@ async def test_workflow_plan_returns_typed_domain_outcome() -> None:
     outcome = await get_workflow_plan(
         ToolRequest(WorkflowPlanRequest(episode_id=1)),
         ProjectScope("demo", Path("/projects")),
-        CallerContext(user_id="u1", source="embedded"),
+        CallerContext(user_id="u1", source="session_mcp"),
         Services(projects=_Projects(project), workflow_planner=_Planner(_status()), capabilities=_Capabilities()),
     )
 
@@ -177,7 +177,7 @@ async def test_video_capabilities_returns_typed_domain_outcome(monkeypatch: pyte
     outcome = await get_model_capabilities(
         ToolRequest(ModelCapabilitiesRequest(media_type="video")),
         ProjectScope("demo", Path("/projects")),
-        CallerContext(user_id="u1", source="embedded"),
+        CallerContext(user_id="u1", source="session_mcp"),
         Services(projects=projects, workflow_planner=_Planner(_status()), capabilities=_Capabilities()),
     )
 
@@ -200,7 +200,7 @@ async def test_video_capabilities_model_not_in_catalog_guides_reselect(monkeypat
     outcome = await get_model_capabilities(
         ToolRequest(ModelCapabilitiesRequest(media_type="video")),
         ProjectScope("demo", Path("/projects")),
-        CallerContext(user_id="u1", source="embedded"),
+        CallerContext(user_id="u1", source="session_mcp"),
         Services(
             projects=_Projects({"generation_mode": "storyboard"}),
             workflow_planner=_Planner(_status()),
@@ -258,6 +258,9 @@ async def test_generation_batch_remains_readable_when_project_migration_is_block
 
 
 async def test_text_task_service_registration_is_cleaned_when_batch_read_fails() -> None:
+    async def waiter(**_kwargs):
+        pytest.fail("batch read should fail before waiting")
+
     class _Queue:
         async def get_active_tasks_for_resources(self, **_kwargs):
             return []
@@ -275,6 +278,7 @@ async def test_text_task_service_registration_is_cleaned_when_batch_read_fails()
             return None
 
         async def get_generation_batch(self, **_kwargs):
+            assert tool_runtime._TEXT_TASK_SERVICES["task-1"][1] is services
             raise RuntimeError("database unavailable")
 
         async def delete_fresh_generation_batch(self, **_kwargs):
@@ -294,7 +298,7 @@ async def test_text_task_service_registration_is_cleaned_when_batch_read_fails()
             unit_id="episode-1",
             payload={},
             scope=ProjectScope("demo", Path("/projects")),
-            caller=CallerContext(user_id="u1", source="embedded"),
+            caller=CallerContext(user_id="u1", source="session_mcp", batch_waiter=waiter),
             services=services,
         )
 
@@ -403,7 +407,7 @@ async def test_patch_episode_script_returns_typed_revision_conflict() -> None:
             )
         ),
         ProjectScope("demo", Path("/projects")),
-        CallerContext(user_id="u1", source="embedded"),
+        CallerContext(user_id="u1", source="session_mcp"),
         Services(projects=projects, workflow_planner=_Planner(_status()), capabilities=_Capabilities()),
     )
 

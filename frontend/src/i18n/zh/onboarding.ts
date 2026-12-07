@@ -10,7 +10,7 @@ export default {
   'settings_providers_title': '配置供应商',
   'settings_providers_body': '文本、图片、视频和音频模型都由这里的供应商提供。至少配置一个供应商：填入密钥，并点「测试」确认可用。',
   'settings_agent_title': '配置 [[brand]] Agent',
-  'settings_agent_body': '[[brand]] Agent 能完成 [[brand]] 中的全部制作任务。在这里添加一个 Agent 供应商并填入密钥。',
+  'settings_agent_body': '[[brand]] Agent 能完成 [[brand]] 中的全部制作任务。在这里添加智能体接入，使用订阅账号登录或填写上游 API 密钥。',
   'lobby_demo_title': '演示项目',
   'lobby_demo_body': '点击卡片打开演示项目，查看制作界面。',
   'workbench_overview_title': '项目概览',

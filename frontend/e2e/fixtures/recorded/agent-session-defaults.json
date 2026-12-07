@@ -3,9 +3,32 @@
   "path": "/api/v1/agent/session-defaults",
   "status": 200,
   "body": {
-    "credential_id": null,
+    "connection_id": null,
     "model": null,
     "reasoning_effort": null,
+    "permission_mode": "full-access",
+    "engine_kind": "claude_code",
+    "capabilities": {
+      "engine_kind": "claude_code",
+      "supported_permission_modes": [
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access"
+      ],
+      "enforces_approval_required": true,
+      "supports_input_receipt": true,
+      "supports_queue_withdrawal": true,
+      "supports_interrupt": true,
+      "supports_cold_resume": true,
+      "supports_native_fork": true,
+      "supports_questions": true,
+      "supports_approvals": true,
+      "supports_hot_model_switch": true,
+      "supports_context_usage": true,
+      "usage_reporting": "per_request",
+      "supports_account_limits": true
+    },
     "reasoning_efforts_known": false,
     "allowed_reasoning_efforts": [
       "off",

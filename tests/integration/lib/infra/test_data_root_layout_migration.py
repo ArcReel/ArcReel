@@ -1,26 +1,15 @@
-"""数据根布局迁移入口：迁移后旧布局的项目、会话与存量数据（调用记录、用户记忆、运行时标记）按当前布局可用，各步骤重跑不改变结果。"""
+"""数据根布局迁移入口：迁移后旧布局的项目与存量数据（调用记录、用户记忆、运行时标记）按当前布局可用，各步骤重跑不改变结果。"""
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 
 import pytest
-from claude_agent_sdk import (
-    delete_session_via_store,
-    fork_session_via_store,
-    get_session_messages_from_store,
-    list_sessions_from_store,
-    project_key_for_directory,
-)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.agent.agent_memory_store import AgentMemoryStore
-from lib.agent.agent_session_store import make_project_key
-from lib.agent.agent_session_store.import_local import migrate_local_transcripts_to_store
-from lib.agent.agent_session_store.store import DbSessionStore
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.usage_repo import SettlementInput, UsageRepository
 from lib.infra.data_root_layout import DataRootLayout
@@ -191,31 +180,6 @@ async def test_user_memory_move_resumes_after_interruption(
     assert _memory(data_root, "default").read("b.md").decode("utf-8") == "后搬"
 
 
-async def test_completed_session_import_is_not_rerun_after_migration(
-    data_root: Path, session_factory: async_sessionmaker[AsyncSession], sdk_config_dir: Path
-) -> None:
-    project_dir = ProjectManager(data_root).create_project("demo", content_mode="narration")
-    transcript_dir = sdk_config_dir / "projects" / project_key_for_directory(str(project_dir))
-    transcript_dir.mkdir(parents=True)
-    (transcript_dir / "00000000-0000-0000-0000-0000000000aa.jsonl").write_text(
-        json.dumps({"type": "user", "uuid": "u1", "timestamp": "2026-05-01T00:00:00Z", "message": {"content": "hi"}})
-        + "\n",
-        encoding="utf-8",
-    )
-    (data_root / ".session_store_migration_done").write_text("{}", encoding="utf-8")
-
-    await _migrate_data_root(data_root, session_factory, sdk_config_dir)
-    stats = await migrate_local_transcripts_to_store(
-        DbSessionStore(session_factory, user_id="default"), data_root=data_root
-    )
-
-    assert stats["imported"] == 0
-    assert stats.get("skipped_via_marker") is True
-
-
-_SESSION_ID = "00000000-0000-0000-0000-0000000000bb"
-
-
 def _write_legacy_project(data_root: Path, name: str, novel: str = "从前有座山") -> None:
     """旧布局的项目：直接放在数据根下。"""
     scratch = ProjectManager(data_root.parent / "scratch")
@@ -226,58 +190,15 @@ def _write_legacy_project(data_root: Path, name: str, novel: str = "从前有座
     project_dir.rename(data_root / name)
 
 
-async def _record_session(store: DbSessionStore, project_dir: Path, session_id: str = _SESSION_ID) -> None:
-    """按项目目录派生的会话存储键写入一段对话，与 SDK 在该目录下运行时写入的键一致。"""
-    user_uuid = f"{session_id[:-4]}0001"
-    await store.append(
-        {"project_key": make_project_key(project_dir), "session_id": session_id},
-        [
-            {
-                "type": "user",
-                "uuid": user_uuid,
-                "parentUuid": None,
-                "sessionId": session_id,
-                "timestamp": "2026-05-01T00:00:00Z",
-                "message": {"role": "user", "content": "画一只猫"},
-            },
-            {
-                "type": "assistant",
-                "uuid": f"{session_id[:-4]}0002",
-                "parentUuid": user_uuid,
-                "sessionId": session_id,
-                "timestamp": "2026-05-01T00:00:01Z",
-                "message": {"role": "assistant", "content": [{"type": "text", "text": "好的"}]},
-            },
-        ],
-    )
-
-
-async def _assert_session_usable(store: DbSessionStore, project_dir: Path) -> None:
-    """会话可恢复、标题可见、可分支、可删除——都按项目当前目录定位。"""
-    directory = str(project_dir)
-    listed = {info.session_id: info for info in await list_sessions_from_store(store, directory=directory)}
-    assert listed[_SESSION_ID].summary == "画一只猫"
-    assert len(await get_session_messages_from_store(store, _SESSION_ID, directory=directory)) == 2
-
-    forked = await fork_session_via_store(store, _SESSION_ID, directory=directory)
-    assert len(await get_session_messages_from_store(store, forked.session_id, directory=directory)) == 2
-
-    await delete_session_via_store(store, _SESSION_ID, directory=directory)
-    remaining = {info.session_id for info in await list_sessions_from_store(store, directory=directory)}
-    assert remaining == {forked.session_id}
-
-
 def _novel(manager: ProjectManager, name: str) -> str:
     return (manager.get_project_path(name) / "source" / "novel.txt").read_text(encoding="utf-8")
 
 
-async def test_legacy_projects_and_their_sessions_are_usable_after_migration(
+async def test_legacy_projects_are_usable_after_migration(
     data_root: Path, session_factory: async_sessionmaker[AsyncSession], sdk_config_dir: Path
 ) -> None:
     _write_legacy_project(data_root, "demo")
     _write_legacy_project(data_root, "second", novel="第二个故事")
-    store = DbSessionStore(session_factory, user_id="default")
-    await _record_session(store, data_root / "demo")
 
     await _migrate_data_root(data_root, session_factory, sdk_config_dir)
 
@@ -285,7 +206,6 @@ async def test_legacy_projects_and_their_sessions_are_usable_after_migration(
     assert manager.list_projects() == ["demo", "second"]
     assert manager.load_project("demo")
     assert _novel(manager, "second") == "第二个故事"
-    await _assert_session_usable(store, manager.get_project_path("demo"))
 
 
 async def test_second_migration_run_does_nothing(
@@ -301,37 +221,17 @@ async def test_second_migration_run_does_nothing(
     assert (data_root / "late" / "project.json").is_file()
 
 
-async def test_migration_resumes_when_projects_moved_but_session_keys_not_rewritten(
-    data_root: Path, session_factory: async_sessionmaker[AsyncSession], sdk_config_dir: Path
-) -> None:
-    _write_legacy_project(data_root, "demo")
-    store = DbSessionStore(session_factory, user_id="default")
-    await _record_session(store, data_root / "demo")
-    projects_dir = DataRootLayout(data_root).projects_dir
-    projects_dir.mkdir()
-    (data_root / "demo").rename(projects_dir / "demo")
-
-    await _migrate_data_root(data_root, session_factory, sdk_config_dir)
-
-    manager = ProjectManager(data_root)
-    assert manager.list_projects() == ["demo"]
-    await _assert_session_usable(store, manager.get_project_path("demo"))
-
-
-async def test_project_named_projects_keeps_its_name_and_sessions(
+async def test_project_named_projects_keeps_its_name(
     data_root: Path, session_factory: async_sessionmaker[AsyncSession], sdk_config_dir: Path
 ) -> None:
     _write_legacy_project(data_root, "projects", novel="与容器同名")
     _write_legacy_project(data_root, "demo")
-    store = DbSessionStore(session_factory, user_id="default")
-    await _record_session(store, data_root / "projects")
 
     await _migrate_data_root(data_root, session_factory, sdk_config_dir)
 
     manager = ProjectManager(data_root)
     assert manager.list_projects() == ["demo", "projects"]
     assert _novel(manager, "projects") == "与容器同名"
-    await _assert_session_usable(store, manager.get_project_path("projects"))
 
 
 async def test_system_named_entries_are_split_between_projects_and_system_data(
@@ -373,8 +273,6 @@ async def test_project_left_mid_schema_swap_moves_with_its_rollback_dir(
     data_root: Path, session_factory: async_sessionmaker[AsyncSession], sdk_config_dir: Path
 ) -> None:
     _write_legacy_project(data_root, "demo", novel="交换窗口里的项目")
-    store = DbSessionStore(session_factory, user_id="default")
-    await _record_session(store, data_root / "demo")
     rollback_name = f".demo.v6-rollback-{'a' * 32}"
     (data_root / "demo").rename(data_root / rollback_name)
 
@@ -388,4 +286,3 @@ async def test_project_left_mid_schema_swap_moves_with_its_rollback_dir(
     manager = ProjectManager(data_root)
     assert manager.list_projects() == ["demo"]
     assert _novel(manager, "demo") == "交换窗口里的项目"
-    await _assert_session_usable(store, manager.get_project_path("demo"))

@@ -293,8 +293,8 @@ def installed_bare_provider_models():
 
 
 @pytest.fixture
-def app_lifespan_stubs(isolated_data_root, monkeypatch):
-    """真实应用 lifespan 用例跳过宿主沙箱探测，用可取消的空循环替代后台轮询。"""
+def app_lifespan_background_stubs(isolated_data_root, monkeypatch):
+    """真实应用 lifespan 用例用可取消的空循环替代后台轮询，会话 MCP 回环保持真实。"""
     import server.app as app_module
     from lib.asset_library import ingest
     from lib.material import maintenance
@@ -322,17 +322,23 @@ def app_lifespan_stubs(isolated_data_root, monkeypatch):
         runner.start()
         return runner
 
+    monkeypatch.setattr(app_module, "start_official_sync", start_offline)
+    monkeypatch.setattr(app_module, "start_asset_ingest", start_idle)
+    monkeypatch.setattr(app_module, "start_material_maintenance", start_idle_maintenance)
+
+
+@pytest.fixture
+def app_lifespan_stubs(app_lifespan_background_stubs, monkeypatch):
+    """在后台轮询替身之上，再把会话 MCP 回环换成不监听端口的空实现。"""
     from contextlib import asynccontextmanager
+
+    import server.app as app_module
 
     @asynccontextmanager
     async def start_noop_session_mcp(fastapi_app):
         fastapi_app.state.session_mcp_server = None
         yield
 
-    monkeypatch.setattr(app_module, "check_sandbox_available", lambda: True)
-    monkeypatch.setattr(app_module, "start_official_sync", start_offline)
-    monkeypatch.setattr(app_module, "start_asset_ingest", start_idle)
-    monkeypatch.setattr(app_module, "start_material_maintenance", start_idle_maintenance)
     monkeypatch.setattr(app_module, "start_session_mcp_loopback", start_noop_session_mcp)
 
 
@@ -535,10 +541,8 @@ def _register_models() -> None:
     不这么做时建表范围取决于被测模块的 import 链，同一 fixture 在不同文件下建出的
     schema 不同。
     """
-    from lib.agent.agent_session_store.models import register_models as register_agent_session_models
     from lib.db.models import register_models as register_db_models
 
-    register_agent_session_models()
     register_db_models()
 
 

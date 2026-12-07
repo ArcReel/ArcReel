@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -176,7 +175,13 @@ class TestNormalizeInterrupt:
             }
         )
         assert entries == [
-            {"type": "system", "subtype": "interrupt", "uuid": "i-1", "timestamp": "2026-01-01T00:00:00Z"}
+            {
+                "type": "system",
+                "subtype": "interrupt",
+                "uuid": "i-1",
+                "native_message_uuid": "i-1",
+                "timestamp": "2026-01-01T00:00:00Z",
+            }
         ]
 
     def test_interrupt_echo_block_content_and_tool_use_variant(self):
@@ -224,6 +229,7 @@ class TestNormalizeCompactSummary:
                 "subtype": "compact_summary",
                 "content": [{"type": "text", "text": "任意措辞的摘要"}],
                 "uuid": "c-1",
+                "native_message_uuid": "c-1",
                 "timestamp": entries[0]["timestamp"],
             }
         ]
@@ -629,6 +635,22 @@ class TestEventLogStore:
         assert [e["seq"] for e in first] == [0]
         assert [e["seq"] for e in second] == [1, 2]
 
+    async def test_retraction_preserves_cursor_and_releases_client_key(self, log_store: EventLogStore):
+        first, _ = await log_store.append_user_entry("s", build_user_entry([]), client_key="retry")
+        cursor = first["seq"]
+        await log_store.retract_unsent_entry("s", cursor)
+        assert not await log_store.has_entries("s")
+        assert await log_store.last_entry("s") is None
+        assert await log_store.find_by_client_key("s", "retry") is None
+        assert await log_store.find_new_session_by_client_key("retry") is None
+        next_entry, created = await log_store.append_user_entry("s", build_user_entry([]), client_key="retry")
+        assert created
+        assert next_entry["seq"] > cursor
+        assert await log_store.list_after("s", cursor) == [next_entry]
+        assert await log_store.list_after("s") == [next_entry]
+        assert await log_store.copy_prefix_before_anchor("s", "child", next_entry["uuid"]) == 0
+        assert await log_store.list_after("child") == []
+
     async def test_seq_isolated_per_session(self, log_store: EventLogStore):
         await log_store.append("s1", [{"type": "user", "uuid": "a"}])
         other = await log_store.append("s2", [{"type": "user", "uuid": "b"}])
@@ -950,532 +972,43 @@ class TestUserMessageLink:
         assert await log_store.find_user_message_link("s1", "user-1") is None
 
 
-class _FakeAdapter:
-    def __init__(self, messages, subagent_timelines=None, subagent_descriptions=None):
-        self._messages = messages
-        self._subagent_timelines = subagent_timelines or {}
-        self._subagent_descriptions = subagent_descriptions or {}
-        self.read_count = 0
-
-    async def read_raw_messages(self, sdk_session_id, project_cwd=None):
-        self.read_count += 1
-        return list(self._messages)
-
-    async def read_subagent_timelines(self, sdk_session_id, project_cwd=None):
-        return {k: list(v) for k, v in self._subagent_timelines.items()}
-
-    async def read_subagent_descriptions(self, sdk_session_id, project_cwd, tool_use_ids):
-        return {k: v for k, v in self._subagent_descriptions.items() if k in tool_use_ids}
-
-
-class TestLazyBackfill:
-    async def test_backfills_from_transcript_once(self, log_store: EventLogStore):
-        adapter = _FakeAdapter(
-            [
-                {"type": "user", "content": "写第一章", "uuid": "u1", "timestamp": "2026-01-01T00:00:00Z"},
-                {
-                    "type": "assistant",
-                    "content": [{"type": "text", "text": "好的"}],
-                    "uuid": "a1",
-                    "timestamp": "2026-01-01T00:00:01Z",
-                },
-                {"type": "result", "subtype": "success", "uuid": "r1"},
-            ]
-        )
-        service = EventLogService(log_store, adapter)
-
-        entries = await service.list_entries("old-session", None)
-        assert [e["type"] for e in entries] == ["user", "assistant"]
-        assert [e["seq"] for e in entries] == [0, 1]
-        assert entries[0]["timestamp"] == "2026-01-01T00:00:00Z"
-
-        again = await service.list_entries("old-session", None)
-        assert len(again) == 2
-        assert adapter.read_count == 1
-
-    async def test_backfill_preserves_historical_assistant_error_as_assistant_message(
-        self,
-        log_store: EventLogStore,
-    ):
-        adapter = _FakeAdapter(
-            [
-                {
-                    "type": "assistant",
-                    "error": "invalid_request",
-                    "model": "<synthetic>",
-                    "content": [{"type": "text", "text": "raw upstream error"}],
-                    "uuid": "a-error",
-                    "timestamp": "2026-07-23T01:02:03Z",
-                    "raw_transcript_payload": {"future_field": "preserved"},
-                }
-            ]
-        )
-        service = EventLogService(log_store, adapter)
-
-        entries = await service.list_entries("old-session", "/data/projects/demo")
-
-        assert len(entries) == 1
-        assert entries[0]["type"] == "assistant"
-        assert entries[0]["content"] == [{"type": "text", "text": "raw upstream error"}]
-
-    async def test_concurrent_first_access_backfills_once(self, log_store: EventLogStore):
-        adapter = _FakeAdapter([{"type": "user", "content": "hi", "uuid": "u1"}])
-        service = EventLogService(log_store, adapter)
-
-        results = await asyncio.gather(*[service.list_entries("old", None) for _ in range(5)])
-        assert all(len(r) == 1 for r in results)
-        assert len(await log_store.list_after("old")) == 1
-
-    async def test_backfilled_session_works_without_mapping(self, log_store: EventLogStore):
-        """没有身份映射行的会话：懒生成照常重建，只是条目不可作改写锚点。"""
-        adapter = _FakeAdapter([{"type": "user", "content": "hi", "uuid": "t1"}])
-        service = EventLogService(log_store, adapter)
-
-        entries = await service.list_entries("old", None)
-
-        assert len(entries) == 1
-        assert await log_store.find_user_message_link("old", entries[0]["uuid"]) is None
-
-    async def test_no_backfill_when_log_already_has_entries(self, log_store: EventLogStore):
-        adapter = _FakeAdapter([{"type": "user", "content": "transcript", "uuid": "t1"}])
-        service = EventLogService(log_store, adapter)
-        await log_store.append("s1", [{"type": "user", "uuid": "live", "content": []}])
-
-        entries = await service.list_entries("s1", None)
-        assert [e["uuid"] for e in entries] == ["live"]
-        assert adapter.read_count == 0
-
-    async def test_cursor_filtering(self, log_store: EventLogStore):
-        adapter = _FakeAdapter([])
-        service = EventLogService(log_store, adapter)
-        await log_store.append("s1", [{"type": "user", "uuid": "a"}, {"type": "assistant", "uuid": "b"}])
-
-        entries = await service.list_entries("s1", None, after_seq=0)
-        assert [e["uuid"] for e in entries] == ["b"]
-
-    async def test_backfill_lock_not_leaked_when_transcript_empty(self, log_store: EventLogStore):
-        """空 transcript 不写入：无协程持有/等待时锁对象随弱引用字典自动回收，
-        不会为每个空/无效会话永久驻留内存；转为有内容后并发首访仍只灌入一次
-        （互斥性质不受回收影响——同一 session_id 的并发等待者共享同一锁对象）。"""
-        adapter = _FakeAdapter([])
-        service = EventLogService(log_store, adapter)
-
-        for i in range(50):
-            await service.ensure_backfilled(f"empty-{i}", None)
-        assert len(service._backfill_locks) == 0
-
-        adapter._messages = [{"type": "user", "content": "hi", "uuid": "u1"}]
-        await asyncio.gather(*[service.ensure_backfilled("old", None) for _ in range(5)])
-        assert len(await log_store.list_after("old")) == 1
-        assert "old" not in service._backfill_locks
-
-    async def test_backfill_skips_message_that_fails_normalization(self, log_store: EventLogStore, monkeypatch):
-        """历史消息规范化单条抛异常时容错跳过，不让整个懒生成因一条脏数据失败。"""
-        adapter = _FakeAdapter(
-            [
-                {"type": "user", "content": "ok-1", "uuid": "u1", "timestamp": "2026-01-01T00:00:00Z"},
-                {"type": "assistant", "content": [{"type": "text", "text": "poison"}], "uuid": "poison"},
-                {"type": "user", "content": "ok-2", "uuid": "u2", "timestamp": "2026-01-01T00:00:02Z"},
-            ]
-        )
-        service = EventLogService(log_store, adapter)
-
-        original_normalize = SdkMessageNormalizer.normalize
-
-        def _boom_on_poison(self, message, **kwargs):
-            if message.get("uuid") == "poison":
-                raise ValueError("boom")
-            return original_normalize(self, message, **kwargs)
-
-        monkeypatch.setattr(SdkMessageNormalizer, "normalize", _boom_on_poison)
-
-        entries = await service.list_entries("session-with-poison", None)
-        assert [e["uuid"] for e in entries] == ["u1", "u2"]
-
-    async def test_backfill_produces_typed_entries_for_interrupt_question_and_task(self, log_store: EventLogStore):
-        """懒生成重放与 live 写入点共用定型逻辑：三族事件产出同样的 typed 条目。"""
-        xml = (
-            "<task-notification>\n<task-id>t1</task-id>\n<tool-use-id>tu-t</tool-use-id>\n"
-            "<status>completed</status>\n<summary>done</summary>\n</task-notification>"
-        )
-        adapter = _FakeAdapter(
-            [
-                {"type": "user", "content": "开始", "uuid": "u1"},
-                {
-                    "type": "assistant",
-                    "uuid": "a1",
-                    "content": [
-                        {
-                            "type": "tool_use",
-                            "id": "tu-q",
-                            "name": "AskUserQuestion",
-                            "input": {"questions": [{"question": "继续吗?"}]},
-                        }
-                    ],
-                },
-                {
-                    "type": "user",
-                    "uuid": "u-ans",
-                    "content": [{"type": "tool_result", "tool_use_id": "tu-q", "content": "answered"}],
-                    "tool_use_result": {"answers": {"继续吗?": "继续"}},
-                },
-                {"type": "user", "content": xml, "uuid": "n1"},
-                {"type": "user", "content": "[Request interrupted by user]", "uuid": "i1"},
-                {"type": "result", "subtype": "error_during_execution", "uuid": "r1"},
-            ]
-        )
-        service = EventLogService(log_store, adapter)
-
-        entries = await service.list_entries("old-session", None)
-        assert [e["type"] for e in entries] == ["user", "assistant", "user", "system", "system"]
-        assert entries[2]["subtype"] == "question_answer"
-        assert entries[2]["answers"] == {"继续吗?": "继续"}
-        assert entries[3]["subtype"] == "task_notification"
-        assert entries[3]["task_id"] == "t1"
-        assert entries[4]["subtype"] == "interrupt"
-
-    async def test_backfill_does_not_reclassify_historical_result_as_failure(self, log_store: EventLogStore):
-        adapter = _FakeAdapter(
-            [
-                {"type": "user", "content": "开始", "uuid": "u1"},
-                {
-                    "type": "result",
-                    "subtype": "error_during_execution",
-                    "errors": ["upstream failed"],
-                    "uuid": "r1",
-                },
-            ]
-        )
-        service = EventLogService(log_store, adapter)
-
-        entries = await service.list_entries("old-session", None)
-
-        assert [entry["type"] for entry in entries] == ["user"]
-
-    async def test_backfill_collapses_adjacent_interrupt_echoes(self, log_store: EventLogStore):
-        """相邻 interrupt echo（SDK 回显 + 竞态副本）在写入点去重，只产出一条。"""
-        adapter = _FakeAdapter(
-            [
-                {"type": "user", "content": "开始", "uuid": "u1"},
-                {"type": "user", "content": "[Request interrupted by user]", "uuid": "i1"},
-                {"type": "user", "content": "[Request interrupted by user for tool use]", "uuid": "i2"},
-                {"type": "user", "content": "再来一轮", "uuid": "u2"},
-                {"type": "user", "content": "[Request interrupted by user]", "uuid": "i3"},
-            ]
-        )
-        service = EventLogService(log_store, adapter)
-
-        entries = await service.list_entries("old-session", None)
-        assert [e["type"] for e in entries] == ["user", "system", "user", "system"]
-        assert entries[1]["subtype"] == "interrupt"
-        assert entries[3]["subtype"] == "interrupt"
-
-
-class TestSubagentBackfillMerge:
-    @staticmethod
-    def _main_messages():
-        return [
-            {"type": "user", "content": "调研一下", "uuid": "u1", "timestamp": "2026-01-01T00:00:00Z"},
-            {
-                "type": "assistant",
-                "content": [
-                    {
-                        "type": "tool_use",
-                        "id": "tu-agent",
-                        "name": "Agent",
-                        "input": {"description": "探索代码", "prompt": "..."},
-                    }
-                ],
-                "uuid": "a1",
-            },
-            {
-                "type": "user",
-                "content": [{"type": "tool_result", "tool_use_id": "tu-agent", "content": "报告全文"}],
-                "uuid": "u2",
-            },
-            {"type": "assistant", "content": [{"type": "text", "text": "总结"}], "uuid": "a2"},
-        ]
-
-    @staticmethod
-    def _sub_messages():
-        return [
-            {"type": "user", "content": "内部 prompt", "uuid": "s-u1"},
-            {
-                "type": "assistant",
-                "content": [{"type": "tool_use", "id": "tu-read", "name": "Read", "input": {"file_path": "/x"}}],
-                "uuid": "s-a1",
-            },
-            {
-                "type": "user",
-                "content": [{"type": "tool_result", "tool_use_id": "tu-read", "content": "内容"}],
-                "uuid": "s-u2",
-            },
-        ]
-
-    async def test_subagent_entries_spliced_at_task_tool_use_position(self, log_store: EventLogStore):
-        adapter = _FakeAdapter(self._main_messages(), {"tu-agent": self._sub_messages()})
-        service = EventLogService(log_store, adapter)
-
-        entries = await service.list_entries("old-session", None)
-
-        uuids = [e["uuid"] for e in entries]
-        assert uuids == ["u1", "a1", "s-u1", "s-a1", "s-u2-tr0", "u2-tr0", "a2"]
-        sub = [e for e in entries if e.get("parent_tool_use_id")]
-        assert {e["parent_tool_use_id"] for e in sub} == {"tu-agent"}
-        assert [e["uuid"] for e in sub] == ["s-u1", "s-a1", "s-u2-tr0"]
-
-    async def test_unanchored_subagent_group_appended_at_end(self, log_store: EventLogStore):
-        adapter = _FakeAdapter(
-            [{"type": "user", "content": "hi", "uuid": "u1"}],
-            {"tu-ghost": [{"type": "assistant", "content": [{"type": "text", "text": "孤儿"}], "uuid": "g1"}]},
-        )
-        service = EventLogService(log_store, adapter)
-
-        entries = await service.list_entries("old-session", None)
-        assert [e["uuid"] for e in entries] == ["u1", "g1", "subagent-outcome-tu-ghost"]
-        assert entries[1]["parent_tool_use_id"] == "tu-ghost"
-
-    @staticmethod
-    def _orphan_outcome(entries):
-        outcomes = [e for e in entries if e.get("subtype") == "subagent_outcome"]
-        assert len(outcomes) == 1
-        assert "parent_tool_use_id" not in outcomes[0]
-        return outcomes[0]
-
-    async def test_unanchored_subagent_that_answered_is_inferred_completed(self, log_store: EventLogStore):
-        """压缩续接后锚点 tool_use 不在主线：描述取子时间线的首条指令（多行合并为一行），结论取最后的回答。"""
-        sub = [
-            {"type": "user", "content": "审片：检查第 8 集\n逐个镜头核对时长", "uuid": "s-u1"},
-            {
-                "type": "assistant",
-                "content": [{"type": "tool_use", "id": "tu-read", "name": "Read", "input": {}}],
-                "uuid": "s-a1",
-            },
-            {
-                "type": "user",
-                "content": [{"type": "tool_result", "tool_use_id": "tu-read", "content": "x"}],
-                "uuid": "s-u2",
-            },
-            {
-                "type": "assistant",
-                "content": [{"type": "text", "text": "全部 12 个镜头通过"}],
-                "uuid": "s-a2",
-                "timestamp": "2026-01-01T00:05:00Z",
-            },
-        ]
-        adapter = _FakeAdapter([{"type": "user", "content": "hi", "uuid": "u1"}], {"tu-ghost": sub})
-        service = EventLogService(log_store, adapter)
-
-        outcome = self._orphan_outcome(await service.list_entries("old-session", None))
-
-        assert outcome["type"] == "system"
-        assert outcome["tool_use_id"] == "tu-ghost"
-        assert outcome["description"] == "审片：检查第 8 集 逐个镜头核对时长"
-        assert outcome["task_status"] == "completed"
-        assert outcome["summary"] == "全部 12 个镜头通过"
-        assert outcome["timestamp"] == "2026-01-01T00:05:00Z"
-
-    async def test_unanchored_subagent_prefers_the_description_from_the_raw_call(self, log_store: EventLogStore):
-        """原始载荷里还留着压缩前的调用参数时，描述用父代理写下的 description。"""
-        sub = [
-            {"type": "user", "content": "逐个镜头核对第 8 集的时长\n列出超时的镜头", "uuid": "s-u1"},
-            {"type": "assistant", "content": [{"type": "text", "text": "全部通过"}], "uuid": "s-a1"},
-        ]
-        adapter = _FakeAdapter(
-            [{"type": "user", "content": "hi", "uuid": "u1"}],
-            {"tu-ghost": sub},
-            {"tu-ghost": "审片：第 8 集\n（时长）"},
-        )
-        service = EventLogService(log_store, adapter)
-
-        outcome = self._orphan_outcome(await service.list_entries("old-session", None))
-
-        assert outcome["description"] == "审片：第 8 集 （时长）"
-
-    async def test_unanchored_subagent_falls_back_when_reading_descriptions_fails(self, log_store: EventLogStore):
-        sub = [
-            {"type": "user", "content": "调研", "uuid": "s-u1"},
-            {"type": "assistant", "content": [{"type": "text", "text": "完成"}], "uuid": "s-a1"},
-        ]
-        adapter = _FakeAdapter([{"type": "user", "content": "hi", "uuid": "u1"}], {"tu-ghost": sub})
-        adapter.read_subagent_descriptions = AsyncMock(side_effect=RuntimeError("boom"))
-        service = EventLogService(log_store, adapter)
-
-        outcome = self._orphan_outcome(await service.list_entries("old-session", None))
-
-        assert outcome["description"] == "调研"
-        assert outcome["task_status"] == "completed"
-
-    async def test_unanchored_subagent_cut_off_mid_tool_call_is_inferred_stopped(self, log_store: EventLogStore):
-        sub = [
-            {"type": "user", "content": "调研", "uuid": "s-u1"},
-            {
-                "type": "assistant",
-                "content": [
-                    {"type": "text", "text": "先读文件"},
-                    {"type": "tool_use", "id": "tu-read", "name": "Read", "input": {}},
-                ],
-                "uuid": "s-a1",
-            },
-        ]
-        adapter = _FakeAdapter([{"type": "user", "content": "hi", "uuid": "u1"}], {"tu-ghost": sub})
-        service = EventLogService(log_store, adapter)
-
-        outcome = self._orphan_outcome(await service.list_entries("old-session", None))
-
-        assert outcome["task_status"] == "stopped"
-        assert outcome["summary"] is None
-
-    async def test_unanchored_subagent_ending_in_api_error_is_inferred_failed(self, log_store: EventLogStore):
-        sub = [
-            {"type": "user", "content": "调研", "uuid": "s-u1"},
-            {
-                "type": "assistant",
-                "error": "rate_limit",
-                "content": [{"type": "text", "text": "API Error: 429"}],
-                "uuid": "s-a1",
-            },
-        ]
-        adapter = _FakeAdapter([{"type": "user", "content": "hi", "uuid": "u1"}], {"tu-ghost": sub})
-        service = EventLogService(log_store, adapter)
-
-        outcome = self._orphan_outcome(await service.list_entries("old-session", None))
-
-        assert outcome["task_status"] == "failed"
-
-    async def test_anchored_subagent_gets_no_inferred_outcome(self, log_store: EventLogStore):
-        adapter = _FakeAdapter(self._main_messages(), {"tu-agent": self._sub_messages()})
-        service = EventLogService(log_store, adapter)
-
-        entries = await service.list_entries("old-session", None)
-
-        assert not [e for e in entries if e.get("subtype") == "subagent_outcome"]
-
-    async def test_compact_summary_at_the_head_of_a_continued_session_is_marked(self, log_store: EventLogStore):
-        adapter = _FakeAdapter(
-            [
-                {"type": "user", "content": "摘要正文", "uuid": "c1", "is_compact_summary": True},
-                {"type": "user", "content": "继续", "uuid": "u1"},
-            ]
-        )
-        service = EventLogService(log_store, adapter)
-
-        entries = await service.list_entries("old-session", None)
-
-        assert [e.get("subtype") for e in entries] == ["compact_summary", None]
-
-    async def test_skill_injection_inside_subagent_typed_with_parent(self, log_store: EventLogStore):
-        sub = [
-            {
-                "type": "assistant",
-                "content": [{"type": "tool_use", "id": "tu-s", "name": "Skill", "input": {"skill": "commit"}}],
-                "uuid": "s-a1",
-            },
-            {"type": "user", "content": [{"type": "text", "text": "Skill content: 正文"}], "uuid": "s-u1"},
-        ]
-        adapter = _FakeAdapter(self._main_messages(), {"tu-agent": sub})
-        service = EventLogService(log_store, adapter)
-
-        entries = await service.list_entries("old-session", None)
-        skill_entries = [e for e in entries if e.get("subtype") == "skill_invocation"]
-        assert len(skill_entries) == 1
-        assert skill_entries[0]["skill_name"] == "commit"
-        assert skill_entries[0]["parent_tool_use_id"] == "tu-agent"
-
-
 class TestResolveUserMessageAnchor:
-    """锚点解析两段化：身份映射优先，未命中按恒等性回退。"""
-
-    async def test_mapping_wins_and_needs_no_transcript(self, log_store: EventLogStore):
-        """活跃路径 mint 的条目 id 与 SDK uuid 天然不同名，只能靠映射对上。"""
-        adapter = _FakeAdapter([{"type": "user", "content": "hi", "uuid": "sdk-1"}])
-        service = EventLogService(log_store, adapter)
+    async def test_mapping_wins(self, log_store: EventLogStore):
+        service = EventLogService(log_store)
         await log_store.record_user_message_link("s1", "user-abc", "sdk-1")
 
-        assert await service.resolve_user_message_anchor("s1", "user-abc", None) == "sdk-1"
-        assert adapter.read_count == 0
+        assert await service.resolve_user_message_anchor("s1", "user-abc") == "sdk-1"
 
-    async def test_falls_back_to_identity_for_a_plain_user_entry(self, log_store: EventLogStore):
-        """无映射的历史用户条目：两个域的 uuid 本就相同，取自身即可。"""
-        adapter = _FakeAdapter(
+    async def test_plain_user_entry_requires_a_native_mapping(self, log_store: EventLogStore):
+        await log_store.append(
+            "s1",
             [
-                {"type": "user", "content": "hi", "uuid": "t1"},
+                {"type": "user", "content": [{"type": "text", "text": "hi"}], "uuid": "t1"},
                 {"type": "assistant", "content": [{"type": "text", "text": "在"}], "uuid": "a1"},
-            ]
+            ],
         )
-        service = EventLogService(log_store, adapter)
+        service = EventLogService(log_store)
 
-        assert await service.resolve_user_message_anchor("s1", "t1", None) == "t1"
+        assert await service.resolve_user_message_anchor("s1", "t1") is None
 
     async def test_assistant_entry_is_refused(self, log_store: EventLogStore):
-        adapter = _FakeAdapter([{"type": "assistant", "content": [{"type": "text", "text": "在"}], "uuid": "a1"}])
-        service = EventLogService(log_store, adapter)
+        await log_store.append("s1", [{"type": "assistant", "content": [{"type": "text", "text": "在"}], "uuid": "a1"}])
+        service = EventLogService(log_store)
 
-        assert await service.resolve_user_message_anchor("s1", "a1", None) is None
+        assert await service.resolve_user_message_anchor("s1", "a1") is None
 
     async def test_typed_user_subtypes_are_refused(self, log_store: EventLogStore):
-        """问答回复带 subtype、uuid 也是派生的；作锚点没有意义。"""
-        adapter = _FakeAdapter(
+        await log_store.append(
+            "s1",
             [
-                {
-                    "type": "assistant",
-                    "uuid": "a1",
-                    "content": [
-                        {
-                            "type": "tool_use",
-                            "id": "tu-q",
-                            "name": "AskUserQuestion",
-                            "input": {"questions": [{"question": "继续吗?"}]},
-                        }
-                    ],
-                },
-                {
-                    "type": "user",
-                    "uuid": "u-ans",
-                    "content": [{"type": "tool_result", "tool_use_id": "tu-q", "content": "answered"}],
-                },
-            ]
-        )
-        service = EventLogService(log_store, adapter)
-
-        assert await service.resolve_user_message_anchor("s1", "u-ans-tr0", None) is None
-        assert await service.resolve_user_message_anchor("s1", "u-ans", None) is None
-
-    async def test_system_shaped_pseudo_user_entries_are_refused(self, log_store: EventLogStore):
-        """transcript 侧的 interrupt 回显与 skill 注入都是 type:"user"，定型后成
-        system 条目：前者原样留用 uuid、后者带 -skill 后缀，两种形状都不作锚点。"""
-        adapter = _FakeAdapter(
-            [
-                {"type": "user", "content": "开始", "uuid": "u1"},
-                {"type": "user", "content": "[Request interrupted by user]", "uuid": "i1"},
-                {"type": "user", "content": "Base directory for this skill: /x/skills/demo", "uuid": "k1"},
-            ]
-        )
-        service = EventLogService(log_store, adapter)
-
-        assert await service.resolve_user_message_anchor("s1", "i1", None) is None
-        assert await service.resolve_user_message_anchor("s1", "k1", None) is None
-        assert await service.resolve_user_message_anchor("s1", "k1-skill0", None) is None
-        assert await service.resolve_user_message_anchor("s1", "u1", None) == "u1"
-
-    async def test_subagent_entry_is_refused(self, log_store: EventLogStore):
-        """子时间线里的用户条目带 parent_tool_use_id，不在主线上。"""
-        adapter = _FakeAdapter(
-            [
-                {
-                    "type": "assistant",
-                    "uuid": "a1",
-                    "content": [{"type": "tool_use", "id": "tu-agent", "name": "Task", "input": {}}],
-                }
+                {"type": "user", "subtype": "question_answer", "uuid": "u-ans-tr0"},
+                {"type": "system", "subtype": "interrupted", "uuid": "i1"},
+                {"type": "user", "uuid": "sub-u1", "parent_tool_use_id": "tu-agent"},
             ],
-            {"tu-agent": [{"type": "user", "content": "子智能体输入", "uuid": "sub-u1"}]},
         )
-        service = EventLogService(log_store, adapter)
+        service = EventLogService(log_store)
 
-        assert await service.resolve_user_message_anchor("s1", "sub-u1", None) is None
-
-    async def test_unknown_uuid_yields_nothing(self, log_store: EventLogStore):
-        adapter = _FakeAdapter([{"type": "user", "content": "hi", "uuid": "t1"}])
-        service = EventLogService(log_store, adapter)
-
-        assert await service.resolve_user_message_anchor("s1", "user-never-seen", None) is None
+        assert await service.resolve_user_message_anchor("s1", "u-ans-tr0") is None
+        assert await service.resolve_user_message_anchor("s1", "i1") is None
+        assert await service.resolve_user_message_anchor("s1", "sub-u1") is None
+        assert await service.resolve_user_message_anchor("s1", "user-never-seen") is None

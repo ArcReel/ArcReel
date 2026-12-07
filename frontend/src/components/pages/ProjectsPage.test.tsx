@@ -199,7 +199,7 @@ describe("ProjectsPage", () => {
     );
   });
 
-  it("does not mark settings incomplete when only the embedded-agent credential is missing", async () => {
+  it("does not mark settings incomplete when only the embedded agent’s upstream API key is missing", async () => {
     vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
     vi.spyOn(API, "getProviders").mockResolvedValue({
       providers: [{

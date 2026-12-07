@@ -453,13 +453,11 @@ def ensure_project(
 async def ensure_db() -> None:
     """建表，并给真实内置供应商配一份假凭证：让报价与能力求值走真实路径（不会发出请求）。"""
 
-    from lib.agent.agent_session_store.models import register_models as register_agent_models
     from lib.db import async_session_factory, get_async_engine
     from lib.db.base import Base
     from lib.db.models import register_models
     from lib.db.repositories.credential_repository import CredentialRepository
 
-    register_agent_models()
     register_models()
     engine = await asyncio.to_thread(get_async_engine)
     async with engine.begin() as conn:

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, Loader2 } from "lucide-react";
+import { AlertTriangle, ChevronDown, Loader2, Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
@@ -9,11 +9,13 @@ import { Button } from "@/components/ui/button";
 import { InputGroupButton } from "@/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { AgentCredential, PresetProvider } from "@/types/agent-credential";
-import type {
-  AgentModelCapabilitiesResponse,
-  AgentSessionConfig,
-  AgentSessionConfigPatch,
+import type { AgentConnection, PresetProvider } from "@/types/agent-connection";
+import {
+  ALL_PERMISSION_MODES,
+  type AgentModelCapabilitiesResponse,
+  type AgentSessionConfig,
+  type AgentSessionConfigPatch,
+  type PermissionMode,
 } from "@/types";
 import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system";
 import { voidCall } from "@/utils/async";
@@ -30,18 +32,18 @@ export interface AgentSessionConfigBarProps {
   onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
 }
 
-function collectModelOptions(credential: AgentCredential | null, preset: PresetProvider | null): string[] {
+function collectModelOptions(connection: AgentConnection | null, preset: PresetProvider | null): string[] {
   const seen = new Set<string>();
   const add = (value: string | null | undefined) => {
     const trimmed = (value ?? "").trim();
     if (trimmed && !seen.has(trimmed)) seen.add(trimmed);
   };
-  if (credential) {
-    add(credential.model);
-    add(credential.sonnet_model);
-    add(credential.opus_model);
-    add(credential.haiku_model);
-    add(credential.subagent_model);
+  if (connection) {
+    add(connection.model);
+    add(connection.sonnet_model);
+    add(connection.opus_model);
+    add(connection.haiku_model);
+    add(connection.subagent_model);
   }
   if (preset) {
     add(preset.default_model);
@@ -52,34 +54,34 @@ function collectModelOptions(credential: AgentCredential | null, preset: PresetP
 
 function resolveTriggerLabel(
   sessionConfig: AgentSessionConfig | null,
-  currentCredential: AgentCredential | null,
+  currentConnection: AgentConnection | null,
   t: (key: string) => string,
 ): string {
-  if (sessionConfig?.credential_missing) return t("agent_credential_missing_trigger");
-  const model = sessionConfig?.model?.trim() || currentCredential?.model?.trim() || "";
+  if (sessionConfig?.connection_missing) return t("agent_connection_missing_trigger");
+  const model = sessionConfig?.model?.trim() || currentConnection?.model?.trim() || "";
   if (model) return model;
-  if (currentCredential?.display_name) return currentCredential.display_name;
+  if (currentConnection?.display_name) return currentConnection.display_name;
   return t("agent_switch_model_cli_default");
 }
 
-function useAgentCredentialsAndPresets(pickerOpen: boolean) {
-  const [credentials, setCredentials] = useState<AgentCredential[]>([]);
+function useAgentConnectionsAndPresets(pickerOpen: boolean) {
+  const [connections, setConnections] = useState<AgentConnection[]>([]);
   const [presets, setPresets] = useState<PresetProvider[]>([]);
-  const credControllerRef = useRef<AbortController | null>(null);
+  const connControllerRef = useRef<AbortController | null>(null);
 
-  const loadCredentials = useCallback(() => {
-    credControllerRef.current?.abort();
+  const loadConnections = useCallback(() => {
+    connControllerRef.current?.abort();
     const controller = new AbortController();
-    credControllerRef.current = controller;
-    API.listAgentCredentials({ signal: controller.signal })
+    connControllerRef.current = controller;
+    API.listAgentConnections({ signal: controller.signal })
       .then((res) => {
-        if (!controller.signal.aborted) setCredentials(res.credentials ?? []);
+        if (!controller.signal.aborted) setConnections(res.connections ?? []);
       })
       .catch(() => {});
   }, []);
 
   useEffect(() => {
-    loadCredentials();
+    loadConnections();
     const presetsController = new AbortController();
     API.listAgentPresetProviders({ signal: presetsController.signal })
       .then((res) => {
@@ -87,28 +89,28 @@ function useAgentCredentialsAndPresets(pickerOpen: boolean) {
       })
       .catch(() => {});
     return () => {
-      credControllerRef.current?.abort();
+      connControllerRef.current?.abort();
       presetsController.abort();
     };
-  }, [loadCredentials]);
+  }, [loadConnections]);
 
   useEffect(() => {
     if (!pickerOpen) return;
-    loadCredentials();
-  }, [pickerOpen, loadCredentials]);
+    loadConnections();
+  }, [pickerOpen, loadConnections]);
 
-  return { credentials, presets };
+  return { connections, presets };
 }
 
-function useCandidateCapabilities(open: boolean, credentialId: number | null, model: string) {
-  const candidateKey = `${credentialId ?? "null"}:${model.trim()}`;
+function useCandidateCapabilities(open: boolean, connectionId: number | null, model: string) {
+  const candidateKey = `${connectionId ?? "null"}:${model.trim()}`;
   const [entry, setEntry] = useState<{ key: string; data: AgentModelCapabilitiesResponse | null } | null>(null);
 
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
     API.getAgentModelCapabilities(
-      { credential_id: credentialId, model: model.trim() || null },
+      { connection_id: connectionId, model: model.trim() || null },
       { signal: controller.signal },
     )
       .then((res) => {
@@ -118,7 +120,7 @@ function useCandidateCapabilities(open: boolean, credentialId: number | null, mo
         if (!controller.signal.aborted) setEntry({ key: candidateKey, data: null });
       });
     return () => controller.abort();
-  }, [open, credentialId, model, candidateKey]);
+  }, [open, connectionId, model, candidateKey]);
 
   return entry?.key === candidateKey ? entry.data : null;
 }
@@ -133,26 +135,52 @@ export function AgentSessionConfigBar({
   onSwitchConfig,
 }: AgentSessionConfigBarProps) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const { credentials, presets } = useAgentCredentialsAndPresets(pickerOpen);
+  const { connections, presets } = useAgentConnectionsAndPresets(pickerOpen);
 
   const {
-    currentCredential, currentEffort, draftCredId, draftModel, draftCredential,
-    hasChanges, credChanged, modelOptions, effortWillReset, showCacheWarning,
-    handleOpenChange, handleDraftCredentialChange, handleDraftModelChange, handleApply,
-  } = useModelPickerDraft({ sessionConfig, hasExistingSession, disabled, switching, pickerOpen,
-    onPickerOpenChange, onSwitchConfig }, credentials, presets);
+    currentConnection,
+    currentEffort,
+    draftConnId,
+    draftModel,
+    draftConnection,
+    hasChanges,
+    connChanged,
+    modelOptions,
+    effortWillReset,
+    showCacheWarning,
+    handleOpenChange,
+    handleDraftConnectionChange,
+    handleDraftModelChange,
+    handleApply,
+  } = useModelPickerDraft(
+    {
+      sessionConfig,
+      hasExistingSession,
+      disabled,
+      switching,
+      pickerOpen,
+      onPickerOpenChange,
+      onSwitchConfig,
+    },
+    connections,
+    presets,
+  );
 
   const controlsDisabled = disabled || switching;
 
-  const credentialSelectItems = useMemo(
-    () => credentials.map((c) => ({ value: String(c.id), label: c.display_name })),
-    [credentials],
+  const connectionSelectItems = useMemo(
+    () =>
+      connections.map((c) => ({
+        value: String(c.id),
+        label: c.display_name,
+      })),
+    [connections],
   );
 
-  const triggerLabel = resolveTriggerLabel(sessionConfig, currentCredential, (key) => t(`dashboard:${key}`));
+  const triggerLabel = resolveTriggerLabel(sessionConfig, currentConnection, (key) => t(`dashboard:${key}`));
 
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1.5 text-foreground">
+    <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-foreground">
       <Popover open={pickerOpen} onOpenChange={handleOpenChange}>
         <PopoverTrigger
           render={
@@ -160,14 +188,14 @@ export function AgentSessionConfigBar({
               size="xs"
               disabled={controlsDisabled}
               data-testid="agent-model-switcher-trigger"
-              aria-label={t("dashboard:agent_switch_model_provider", { current: triggerLabel })}
-              className="min-w-0 max-w-44 justify-start"
+              aria-label={t("dashboard:agent_switch_model_connection", { current: triggerLabel })}
+              className="min-w-0 max-w-40 shrink justify-start"
             />
           }
         >
           {switching ? (
             <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden />
-          ) : sessionConfig?.credential_missing ? (
+          ) : sessionConfig?.connection_missing ? (
             <AlertTriangle className="size-3 shrink-0 text-warn" aria-hidden />
           ) : null}
           <span className="min-w-0 flex-1">
@@ -176,31 +204,31 @@ export function AgentSessionConfigBar({
           <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
         </PopoverTrigger>
         <PopoverContent side="top" align="start" className="w-80">
-          {credentials.length === 0 ? (
-            <p className="text-xs text-muted-foreground">{t("dashboard:agent_switch_no_credentials")}</p>
+          {connections.length === 0 ? (
+            <p className="text-xs text-muted-foreground">{t("dashboard:agent_switch_no_connections")}</p>
           ) : (
             <div className="flex flex-col gap-3">
               <div className="flex flex-col gap-1.5">
-                <label htmlFor="agent-session-provider-select" className="text-xs font-medium text-foreground">
-                  {t("dashboard:agent_switch_provider_label")}
+                <label htmlFor="agent-session-connection-select" className="text-xs font-medium text-foreground">
+                  {t("dashboard:agent_switch_connection_label")}
                 </label>
                 <Select
-                  items={credentialSelectItems}
-                  value={draftCredId !== null ? String(draftCredId) : ""}
-                  onValueChange={handleDraftCredentialChange}
+                  items={connectionSelectItems}
+                  value={draftConnId !== null ? String(draftConnId) : ""}
+                  onValueChange={handleDraftConnectionChange}
                   disabled={controlsDisabled}
                 >
                   <SelectTrigger
-                    id="agent-session-provider-select"
+                    id="agent-session-connection-select"
                     size="sm"
                     className="w-full"
-                    aria-label={t("dashboard:agent_switch_provider_label")}
-                    data-testid="agent-credential-select"
+                    aria-label={t("dashboard:agent_switch_connection_label")}
+                    data-testid="agent-connection-select"
                   >
-                    <SelectValue placeholder={t("dashboard:agent_switch_select_provider")} />
+                    <SelectValue placeholder={t("dashboard:agent_switch_select_connection")} />
                   </SelectTrigger>
                   <SelectContent>
-                    {credentialSelectItems.map((item) => (
+                    {connectionSelectItems.map((item) => (
                       <SelectItem key={item.value} value={item.value}>
                         {item.label}
                       </SelectItem>
@@ -218,7 +246,7 @@ export function AgentSessionConfigBar({
                   value={draftModel}
                   onChange={handleDraftModelChange}
                   options={modelOptions}
-                  placeholder={draftCredential?.model || t("dashboard:agent_switch_model_placeholder")}
+                  placeholder={draftConnection?.model || t("dashboard:agent_switch_model_placeholder")}
                   disabled={controlsDisabled}
                 />
               </div>
@@ -231,8 +259,8 @@ export function AgentSessionConfigBar({
                 >
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                   <span className="min-w-0 wrap-break-word">
-                    {credChanged
-                      ? t("dashboard:agent_switch_credential_cache_warning")
+                    {connChanged
+                      ? t("dashboard:agent_switch_connection_cache_warning")
                       : t("dashboard:agent_switch_model_cache_warning")}
                   </span>
                 </div>
@@ -263,7 +291,7 @@ export function AgentSessionConfigBar({
                 <Button
                   type="button"
                   size="xs"
-                  disabled={controlsDisabled || !hasChanges || draftCredId === null}
+                  disabled={controlsDisabled || !hasChanges || draftConnId === null}
                   onClick={handleApply}
                   data-testid="agent-model-switcher-apply"
                 >
@@ -277,12 +305,78 @@ export function AgentSessionConfigBar({
       </Popover>
 
       <ReasoningEffortSelect sessionConfig={sessionConfig} disabled={controlsDisabled} onSwitchConfig={onSwitchConfig} />
+      <PermissionModeSelect sessionConfig={sessionConfig} disabled={controlsDisabled} onSwitchConfig={onSwitchConfig} />
     </div>
   );
 }
 
+function PermissionModeSelect({
+  sessionConfig,
+  disabled,
+  onSwitchConfig,
+}: Pick<AgentSessionConfigBarProps, "sessionConfig" | "disabled" | "onSwitchConfig">) {
+  const { t } = useTranslation("dashboard");
+  const currentMode: PermissionMode = sessionConfig?.permission_mode ?? "full-access";
+  const caps = sessionConfig?.capabilities;
+
+  const availableModes = useMemo(() => {
+    const raw = caps?.supported_permission_modes ?? [...ALL_PERMISSION_MODES];
+    return raw.filter((mode) => mode !== "approval-required" || (caps?.enforces_approval_required ?? true));
+  }, [caps]);
+
+  const items = useMemo(
+    () =>
+      availableModes.map((mode) => ({
+        value: mode,
+        label: t(`dashboard:agent_permission_mode_${mode.replace(/-/g, "_")}`),
+      })),
+    [availableModes, t],
+  );
+
+  if (items.length <= 1) return null;
+
+  const currentLabel = t("dashboard:agent_permission_mode_label", {
+    mode: t(`dashboard:agent_permission_mode_${currentMode.replace(/-/g, "_")}`),
+  });
+
+  const handleModeChange = (next: string | null) => {
+    if (!next || disabled) return;
+    if (next === currentMode) return;
+    voidCall(onSwitchConfig({ permission_mode: next as PermissionMode }));
+  };
+
+  return (
+    <Select
+      items={items}
+      value={currentMode}
+      onValueChange={handleModeChange}
+      disabled={disabled || Boolean(sessionConfig?.connection_missing)}
+    >
+      <SelectTrigger
+        size="sm"
+        aria-label={currentLabel}
+        title={currentLabel}
+        data-testid="agent-permission-mode-select"
+        className="max-w-28 shrink"
+      >
+        <Shield className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+        <SelectValue className="hidden @min-[24rem]/agent:block" />
+      </SelectTrigger>
+      <SelectContent side="top" align="start">
+        {items.map((item) => (
+          <SelectItem key={item.value} value={item.value}>
+            {item.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 function ReasoningEffortSelect({
-  sessionConfig, disabled, onSwitchConfig,
+  sessionConfig,
+  disabled,
+  onSwitchConfig,
 }: Pick<AgentSessionConfigBarProps, "sessionConfig" | "disabled" | "onSwitchConfig">) {
   const { t } = useTranslation("dashboard");
   const currentEffort = sessionConfig?.reasoning_effort ?? null;
@@ -321,7 +415,7 @@ function ReasoningEffortSelect({
       items={effortItems}
       value={effortValue}
       onValueChange={handleEffortChange}
-      disabled={disabled || Boolean(sessionConfig?.credential_missing)}
+      disabled={disabled || Boolean(sessionConfig?.connection_missing)}
     >
       <SelectTrigger
         size="sm"
@@ -342,29 +436,37 @@ function ReasoningEffortSelect({
   );
 }
 
-function resolveBaseDraft(sessionConfig: AgentSessionConfig | null, credentials: AgentCredential[]) {
-  const currentCredId = sessionConfig?.credential_id ?? credentials.find((c) => c.is_active)?.id ?? null;
-  const currentCredential = credentials.find((c) => c.id === currentCredId) ?? null;
-  const currentModel = sessionConfig?.model ?? currentCredential?.model ?? "";
+function resolveBaseDraft(sessionConfig: AgentSessionConfig | null, connections: AgentConnection[]) {
+  const currentConnId = sessionConfig?.connection_id ?? connections.find((c) => c.is_active)?.id ?? null;
+  const currentConnection = connections.find((c) => c.id === currentConnId) ?? null;
+  const currentModel = sessionConfig?.model ?? currentConnection?.model ?? "";
 
-  const baseCredId = sessionConfig?.credential_missing
-    ? (credentials.find((c) => c.is_active)?.id ?? credentials[0]?.id ?? null)
-    : currentCredId;
-  const baseCredObj = credentials.find((c) => c.id === baseCredId) ?? null;
-  const baseModel = sessionConfig?.credential_missing ? (baseCredObj?.model ?? "") : currentModel;
+  const baseConnId = sessionConfig?.connection_missing
+    ? (connections.find((c) => c.is_active)?.id ?? connections[0]?.id ?? null)
+    : currentConnId;
+  const baseConnObj = connections.find((c) => c.id === baseConnId) ?? null;
+  const baseModel = sessionConfig?.connection_missing ? (baseConnObj?.model ?? "") : currentModel;
 
-  return { baseCredId, baseModel, currentCredential };
+  return { baseConnId, baseModel, currentConnection };
 }
 
 function useModelPickerDraft(
-  { sessionConfig, hasExistingSession, disabled, switching, pickerOpen, onPickerOpenChange, onSwitchConfig }:
-    AgentSessionConfigBarProps,
-  credentials: AgentCredential[], presets: PresetProvider[],
+  {
+    sessionConfig,
+    hasExistingSession,
+    disabled,
+    switching,
+    pickerOpen,
+    onPickerOpenChange,
+    onSwitchConfig,
+  }: AgentSessionConfigBarProps,
+  connections: AgentConnection[],
+  presets: PresetProvider[],
 ) {
-  const [draftOverride, setDraftOverride] = useState<{ credId: number | null; model: string } | null>(null);
+  const [draftOverride, setDraftOverride] = useState<{ connId: number | null; model: string } | null>(null);
 
-  const { baseCredId, baseModel, currentCredential } = resolveBaseDraft(sessionConfig, credentials);
-  const draftCredId = pickerOpen && draftOverride ? draftOverride.credId : baseCredId;
+  const { baseConnId, baseModel, currentConnection } = resolveBaseDraft(sessionConfig, connections);
+  const draftConnId = pickerOpen && draftOverride ? draftOverride.connId : baseConnId;
   const draftModel = pickerOpen && draftOverride ? draftOverride.model : baseModel;
 
   useEffect(() => {
@@ -378,26 +480,26 @@ function useModelPickerDraft(
     onPickerOpenChange(nextOpen);
   };
 
-  const draftCredential = useMemo(
-    () => credentials.find((c) => c.id === draftCredId) ?? null,
-    [credentials, draftCredId],
+  const draftConnection = useMemo(
+    () => connections.find((c) => c.id === draftConnId) ?? null,
+    [connections, draftConnId],
   );
   const draftPreset = useMemo(
-    () => (draftCredential ? presets.find((p) => p.id === draftCredential.preset_id) ?? null : null),
-    [draftCredential, presets],
+    () => (draftConnection?.preset_id ? presets.find((p) => p.id === draftConnection.preset_id) ?? null : null),
+    [draftConnection, presets],
   );
   const modelOptions = useMemo(
-    () => collectModelOptions(draftCredential, draftPreset),
-    [draftCredential, draftPreset],
+    () => collectModelOptions(draftConnection, draftPreset),
+    [draftConnection, draftPreset],
   );
 
-  const previewCap = useCandidateCapabilities(pickerOpen, draftCredId, draftModel);
+  const previewCap = useCandidateCapabilities(pickerOpen, draftConnId, draftModel);
 
-  const credChanged = draftCredId !== sessionConfig?.credential_id;
+  const connChanged = draftConnId !== sessionConfig?.connection_id;
   const normalizedDraftModel = draftModel.trim() || null;
   const normalizedCurrentModel = (sessionConfig?.model ?? "").trim() || null;
   const modelChanged = normalizedDraftModel !== normalizedCurrentModel;
-  const hasChanges = Boolean(sessionConfig?.credential_missing) || credChanged || modelChanged;
+  const hasChanges = Boolean(sessionConfig?.connection_missing) || connChanged || modelChanged;
 
   const currentEffort = sessionConfig?.reasoning_effort ?? null;
   const effortWillReset = Boolean(
@@ -406,25 +508,25 @@ function useModelPickerDraft(
       !previewCap.allowed_reasoning_efforts.includes(currentEffort),
   );
 
-  const showCacheWarning = hasExistingSession && (credChanged || modelChanged);
+  const showCacheWarning = hasExistingSession && (connChanged || modelChanged);
 
-  const handleDraftCredentialChange = (value: string | null) => {
+  const handleDraftConnectionChange = (value: string | null) => {
     if (!value) return;
     const nextId = Number(value);
     if (Number.isNaN(nextId)) return;
-    const nextCred = credentials.find((c) => c.id === nextId) ?? null;
-    setDraftOverride({ credId: nextId, model: nextCred?.model ?? "" });
+    const nextConn = connections.find((c) => c.id === nextId) ?? null;
+    setDraftOverride({ connId: nextId, model: nextConn?.model ?? "" });
   };
 
   const handleDraftModelChange = (nextModel: string) => {
-    setDraftOverride({ credId: draftCredId, model: nextModel });
+    setDraftOverride({ connId: draftConnId, model: nextModel });
   };
 
   const handleApply = () => {
     if (disabled || switching || !hasChanges) return;
     const patch: AgentSessionConfigPatch = {};
-    if (credChanged || sessionConfig?.credential_missing) {
-      patch.credential_id = draftCredId;
+    if (connChanged || sessionConfig?.connection_missing) {
+      patch.connection_id = draftConnId;
       patch.model = normalizedDraftModel;
     } else if (modelChanged) {
       patch.model = normalizedDraftModel;
@@ -440,8 +542,19 @@ function useModelPickerDraft(
   };
 
   return {
-    currentCredential, currentEffort, draftCredId, draftModel, draftCredential,
-    hasChanges, credChanged, modelOptions, effortWillReset, showCacheWarning,
-    handleOpenChange, handleDraftCredentialChange, handleDraftModelChange, handleApply,
+    currentConnection,
+    currentEffort,
+    draftConnId,
+    draftModel,
+    draftConnection,
+    hasChanges,
+    connChanged,
+    modelOptions,
+    effortWillReset,
+    showCacheWarning,
+    handleOpenChange,
+    handleDraftConnectionChange,
+    handleDraftModelChange,
+    handleApply,
   };
 }

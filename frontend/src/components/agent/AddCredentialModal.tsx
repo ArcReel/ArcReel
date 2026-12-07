@@ -1,8 +1,19 @@
-import { Download, ExternalLink, Loader2, Search, SlidersHorizontal, Star } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  CheckCircle,
+  Download,
+  ExternalLink,
+  KeyRound,
+  Loader2,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  Star,
+  UserCheck,
+} from "lucide-react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { API } from "@/api";
+import { API, ApiRequestError } from "@/api";
 import { ProviderPolicyNotice } from "@/components/shared/ProviderPolicyNotice";
 import { AGENT_PRESET_POLICY_NOTICES } from "@/components/shared/providerPolicyNotices";
 import { Button } from "@/components/ui/button";
@@ -23,14 +34,19 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useCredentialForm } from "@/hooks/useCredentialForm";
 import { useAppStore } from "@/stores/app-store";
 import type {
-  CreateAgentCredentialRequest,
+  AgentWireProtocol,
+  CreateAgentConnectionRequest,
+  EngineAuthProbe,
+  OAuthLoginStart,
   PresetProvider,
+  ProtocolRoute,
   TestConnectionResponse,
-} from "@/types/agent-credential";
+} from "@/types/agent-connection";
 import type { CustomProviderInfo } from "@/types/custom-provider";
 import {
   anthropicMessagesUrl,
@@ -44,14 +60,13 @@ import { PresetIcon } from "./PresetIcon";
 import { TestResultPanel } from "./TestResultPanel";
 
 const ANTHROPIC_OFFICIAL_PRESET_ID = "anthropic-official";
-
 interface Props {
   open: boolean;
   mode?: "create" | "edit";
   presets: PresetProvider[];
   customSentinelId: string;
-  initial?: Partial<CreateAgentCredentialRequest>;
-  onSubmit: (req: CreateAgentCredentialRequest) => Promise<void>;
+  initial?: Partial<CreateAgentConnectionRequest>;
+  onSubmit: (req: CreateAgentConnectionRequest) => Promise<void>;
   onClose: () => void;
 }
 
@@ -77,18 +92,59 @@ export function AddCredentialModal({
         initial?.haiku_model || initial?.sonnet_model || initial?.opus_model || initial?.subagent_model,
       ),
   );
+  const [routes, setRoutes] = useState<ProtocolRoute[] | null>(null);
   const [providers, setProviders] = useState<CustomProviderInfo[]>([]);
   const [importSource, setImportSource] = useState<CustomProviderInfo | null>(null);
 
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestConnectionResponse | null>(null);
 
+  const [oauthProbe, setOauthProbe] = useState<EngineAuthProbe | null>(null);
+  const [oauthProbeError, setOauthProbeError] = useState<string | null>(null);
+  const [probingOAuth, setProbingOAuth] = useState(false);
+  const [oauthLogin, setOauthLogin] = useState<OAuthLoginStart | null>(null);
+  const [oauthCallbackInput, setOauthCallbackInput] = useState("");
+  const [busyLoginOperation, setBusyLoginOperation] = useState<number | null>(null);
+  const oauthBusy = busyLoginOperation !== null;
+
   const sessionRef = useRef(0);
+  const loginOperation = useRef(0);
+
+  const probeController = useRef<AbortController | null>(null);
+  const oauthScope = useMemo(() => ({
+    engine_kind: initial?.engine_kind || "claude_code",
+    state_dir: initial?.state_dir ?? undefined,
+    cli_path: initial?.cli_path ?? undefined,
+  }), [initial?.engine_kind, initial?.state_dir, initial?.cli_path]);
+
+  const runOAuthProbe = useCallback(async (options?: { preserveCompletedLogin?: boolean }) => {
+    probeController.current?.abort();
+    const controller = new AbortController();
+    probeController.current = controller;
+    setProbingOAuth(true);
+    setOauthProbeError(null);
+    try {
+      const res = await API.probeAgentOAuth(oauthScope, { signal: controller.signal });
+      if (!controller.signal.aborted) {
+        setOauthProbe(res);
+        setOauthProbeError(null);
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setOauthProbe((prev) => (prev?.logged_in ? null : prev));
+      if (!options?.preserveCompletedLogin) {
+        setOauthLogin((prev) => (prev?.status === "completed" ? null : prev));
+      }
+      setOauthProbeError(errMsg(err));
+    } finally {
+      if (!controller.signal.aborted) setProbingOAuth(false);
+    }
+  }, [oauthScope]);
 
   useEffect(() => {
     if (!open || mode !== "create") return;
     let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开 modal 是外部事件，拉取前须同步清空上一轮列表
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开 modal 重置可选导入列表并探测本机订阅状态
     setProviders([]);
     void (async () => {
       try {
@@ -97,36 +153,45 @@ export function AddCredentialModal({
           setProviders(res.providers.filter((p) => p.api_key_masked));
         }
       } catch {
-        // 静默：导入是可选快捷入口，失败不打断主流程
+        return;
       }
     })();
+    const controller = new AbortController();
+    API.listAgentProtocols({ signal: controller.signal }).then((res) => {
+      if (!controller.signal.aborted) setRoutes(res.protocols);
+    }).catch(() => {});
+    void runOAuthProbe();
     return () => {
+      controller.abort();
       cancelled = true;
     };
-  }, [open, mode]);
+  }, [open, mode, runOAuthProbe]);
 
   useEffect(
     () => () => {
       sessionRef.current += 1;
+      loginOperation.current += 1;
+      probeController.current?.abort();
     },
     [open],
   );
 
+  const isSubscription = form.authMode === "subscription";
+  const isAnthropicApiKey = form.authMode === "api_key" && form.protocol === "anthropic";
+
   const selected: PresetProvider | null = useMemo(() => {
-    if (form.presetId === customSentinelId) return null;
+    if (!isAnthropicApiKey || form.presetId === customSentinelId) return null;
     return presets.find((p) => p.id === form.presetId) ?? null;
-  }, [form.presetId, presets, customSentinelId]);
+  }, [isAnthropicApiKey, form.presetId, presets, customSentinelId]);
   const presetPolicyNotice = selected ? AGENT_PRESET_POLICY_NOTICES[selected.id] : undefined;
 
   const availableModels = modelOptions.length > 0 ? modelOptions : (selected?.suggested_models ?? []);
 
-  const baseUrlRejected = hasUnsupportedUrlComponents(form.baseUrl);
-  const messagesUrlPreview = form.baseUrl.trim() ? anthropicMessagesUrl(form.baseUrl) : "";
+  const baseUrlRejected = isAnthropicApiKey && hasUnsupportedUrlComponents(form.baseUrl);
+  const messagesUrlPreview =
+    isAnthropicApiKey && form.baseUrl.trim() ? anthropicMessagesUrl(form.baseUrl) : "";
 
-  const invalidateDraftTest = () => {
-    setTestResult(null);
-  };
-
+  const invalidateDraftTest = () => setTestResult(null);
   const invalidateDiscoveredModels = () => {
     setModelOptions([]);
     setDiscoverError(null);
@@ -137,6 +202,77 @@ export function AddCredentialModal({
     form.setPreset(id);
     invalidateDiscoveredModels();
     invalidateDraftTest();
+  };
+
+  const applyLoginResult = (result: OAuthLoginStart) => {
+    setOauthLogin(result);
+    setSubmitError(result.status === "failed" ? result.error || t("auth:login_failed") : null);
+    if (result.status === "completed") {
+      setOauthCallbackInput("");
+      setOauthProbe(null);
+      setOauthProbeError(null);
+      void runOAuthProbe({ preserveCompletedLogin: true });
+    }
+  };
+  const applyPolledLogin = useEffectEvent(applyLoginResult);
+
+  const pendingLoginId = oauthLogin?.status === "pending" ? oauthLogin.login_id : null;
+  const loginEngine = oauthLogin?.engine_kind;
+  useEffect(() => {
+    if (!open || !isSubscription || oauthBusy || !pendingLoginId || !loginEngine) return;
+    const controller = new AbortController();
+    const operation = loginOperation.current;
+    let inFlight = false;
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const result = await API.pollAgentOAuthLogin(pendingLoginId, loginEngine, { signal: controller.signal });
+        if (controller.signal.aborted || operation !== loginOperation.current) return;
+        applyPolledLogin(result);
+      } catch (err) {
+        if (controller.signal.aborted || operation !== loginOperation.current) return;
+        setSubmitError(errMsg(err));
+        if (err instanceof ApiRequestError && err.status === 404) setOauthLogin(null);
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = setInterval(() => void poll(), 2000);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [open, isSubscription, oauthBusy, pendingLoginId, loginEngine]);
+
+  const submitLoginAction = async (request: () => Promise<OAuthLoginStart>) => {
+    const operation = ++loginOperation.current;
+    setBusyLoginOperation(operation);
+    setSubmitError(null);
+    setOauthProbeError(null);
+    try {
+      const result = await request();
+      if (operation === loginOperation.current) applyLoginResult(result);
+    } catch (err) {
+      if (operation === loginOperation.current) setSubmitError(errMsg(err));
+    } finally {
+      setBusyLoginOperation((current) => current === operation ? null : current);
+    }
+  };
+
+  const handleStartOAuth = (mode: "browser" | "remote_callback") => {
+    setOauthLogin(null);
+    setOauthCallbackInput("");
+    return submitLoginAction(() => API.startAgentOAuthLogin({ ...oauthScope, mode }));
+  };
+
+  const handleCompleteOAuthCallback = () => {
+    const input = oauthCallbackInput.trim();
+    if (!oauthLogin || !input) return;
+    return submitLoginAction(() => API.completeAgentOAuthCallback(oauthLogin.login_id, {
+      engine_kind: oauthLogin.engine_kind,
+      ...(/^https?:\/\//i.test(input) ? { callback_url: input } : { code: input }),
+    }));
   };
 
   const handleDiscover = async () => {
@@ -234,6 +370,12 @@ export function AddCredentialModal({
     }
   };
 
+  const completedLogin = oauthLogin?.status === "completed" ? oauthLogin : null;
+  const detectedAccount = oauthProbe ? (oauthProbe.logged_in ? oauthProbe : null) : completedLogin;
+  const account = completedLogin ? detectedAccount : detectedAccount ?? initial;
+  const accountChanged = (["account_ref", "account_label", "plan_tier"] as const)
+    .some((key) => (account?.[key] ?? null) !== (initial?.[key] ?? null));
+
   const handleSubmit = async () => {
     if (baseUrlRejected) {
       setSubmitError(t("base_url_unsupported_components"));
@@ -243,18 +385,28 @@ export function AddCredentialModal({
     setSubmitError(null);
     try {
       const req = form.buildRequest();
-      const baseUrlOverride =
-        importSource && form.baseUrl.trim() !== importSource.base_url ? req.base_url : undefined;
-      await onSubmit(
-        importSource
-          ? {
-              ...req,
-              api_key: undefined,
-              base_url: baseUrlOverride,
-              from_custom_provider_id: importSource.id,
-            }
-          : req,
-      );
+      if (isSubscription) {
+        await onSubmit({
+          ...req,
+          engine_kind: form.engineKind || "claude_code",
+          account_ref: account?.account_ref,
+          account_label: account?.account_label,
+          plan_tier: account?.plan_tier,
+        });
+      } else {
+        const baseUrlOverride =
+          importSource && form.baseUrl.trim() !== importSource.base_url ? req.base_url : undefined;
+        await onSubmit(
+          importSource
+            ? {
+                ...req,
+                api_key: undefined,
+                base_url: baseUrlOverride,
+                from_custom_provider_id: importSource.id,
+              }
+            : req,
+        );
+      }
       onClose();
     } catch (err) {
       setSubmitError(errMsg(err));
@@ -263,13 +415,21 @@ export function AddCredentialModal({
     }
   };
 
-  const submitDisabled =
-    submitting ||
-    (mode === "create" && !form.apiKey.trim() && !importSource) ||
-    !form.baseUrl.trim() ||
-    baseUrlRejected ||
-    form.multiplierInvalid ||
-    (mode === "edit" && !form.isDirty(initial));
+  const availableProtocols = routes?.filter((route) => route.available_engine_kinds.length > 0).map((route) => route.protocol)
+    ?? ["anthropic"];
+  const submitDisabled = isSubscription
+    ? submitting || oauthBusy || Boolean(pendingLoginId)
+      || Boolean(oauthProbeError && !detectedAccount)
+      || Boolean(completedLogin && !account?.account_ref && !account?.account_label)
+      || (mode === "create" && oauthProbe !== null && !detectedAccount)
+      || (mode === "edit" && !form.isDirty(initial) && !accountChanged)
+    : submitting ||
+      (mode === "create" && !form.apiKey.trim() && !importSource) ||
+      !form.baseUrl.trim() ||
+      baseUrlRejected ||
+      (mode === "create" && !availableProtocols.includes(form.protocol)) ||
+      (form.billingMode === "metered" && form.multiplierInvalid) ||
+      (mode === "edit" && !form.isDirty(initial));
 
   const closeUnlessSubmitting = (nextOpen: boolean) => {
     if (!nextOpen && !submitting) onClose();
@@ -284,267 +444,502 @@ export function AddCredentialModal({
         </DialogHeader>
         <DialogBody>
           <div className="flex flex-col gap-5">
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-3">
-                <span id="cred-preset-label" className="text-sm font-medium">
-                  {t("select_provider")}
-                </span>
-                {mode === "create" && providers.length > 0 && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={<Button variant="outline" size="xs" data-testid="import-from-provider" />}
-                    >
-                      <Download aria-hidden data-icon="inline-start" />
-                      {t("import_from_provider")}
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-64">
-                      {providers.map((p) => (
-                        <DropdownMenuItem
-                          key={p.id}
-                          onClick={() => handleImportProvider(p)}
-                          data-testid="import-provider-option"
-                        >
-                          <span className="truncate">{p.display_name}</span>
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-              </div>
-              <ToggleGroup
-                aria-labelledby="cred-preset-label"
-                variant="outline"
-                value={[form.presetId]}
-                onValueChange={(next: string[]) => {
-                  if (next[0]) handlePresetClick(next[0]);
-                }}
-                disabled={mode === "edit"}
-                spacing={1.5}
-                className="grid w-full grid-cols-3"
-              >
-                <ToggleGroupItem value={customSentinelId} data-testid="preset-chip" className="justify-start">
-                  <span className="truncate">{t("custom_config")}</span>
-                </ToggleGroupItem>
-                {presets.map((p) => (
-                  <ToggleGroupItem key={p.id} value={p.id} data-testid="preset-chip" className="min-w-0 justify-start">
-                    {p.is_recommended && (
-                      <Star role="img" aria-label={t("common:recommended")} className="fill-current text-primary" />
-                    )}
-                    <PresetIcon iconKey={p.icon_key} size={14} />
-                    <span className="truncate">{p.display_name}</span>
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-              {mode === "edit" && <p className="text-xs text-muted-foreground">{t("preset_locked_in_edit")}</p>}
-            </div>
-
-            <Field label={t("display_name")} htmlFor="cred-name">
-              <Input id="cred-name" value={form.displayName} onChange={(e) => form.setDisplayName(e.target.value)} />
-            </Field>
-
-            <Field label={t("api_base_url")} htmlFor="cred-url">
-              <Input
-                id="cred-url"
-                type="url"
-                inputMode="url"
-                autoComplete="off"
-                spellCheck={false}
-                value={form.baseUrl}
-                onChange={(e) => {
-                  form.setBaseUrl(e.target.value);
-                  invalidateDiscoveredModels();
-                  invalidateDraftTest();
-                }}
-                placeholder="https://api.example.com"
-                aria-invalid={baseUrlRejected}
-                aria-describedby="cred-url-preview"
-              />
-              <p id="cred-url-preview" className="text-xs">
-                {baseUrlRejected ? (
-                  <span className="text-warn">{t("base_url_unsupported_components")}</span>
-                ) : messagesUrlPreview ? (
-                  <span className="text-muted-foreground">
-                    {t("messages_url_preview_hint")}{" "}
-                    <span className="font-mono break-all" translate="no">
-                      {messagesUrlPreview}
-                    </span>
-                  </span>
-                ) : null}
-              </p>
-            </Field>
-
-            <Field
-              label={t("anthropic_api_key")}
-              htmlFor="cred-key"
-              trailing={
-                importSource ? (
-                  <Button variant="link" size="xs" onClick={handleManualKeyEntry} data-testid="api-key-manual-entry">
-                    {t("api_key_manual_entry")}
-                  </Button>
-                ) : selected?.api_key_url ? (
-                  <a
-                    href={selected.api_key_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline"
-                  >
-                    {t("get_api_key")}
-                    <ExternalLink aria-hidden className="size-3" />
-                  </a>
-                ) : null
-              }
-            >
-              <Input
-                mono
-                id="cred-key"
-                type="password"
-                value={form.apiKey}
-                onChange={(e) => {
-                  form.setApiKey(e.target.value);
-                  invalidateDiscoveredModels();
-                  invalidateDraftTest();
-                }}
-                disabled={importSource !== null}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={
-                  importSource
-                    ? t("api_key_from_provider_hint", { name: importSource.display_name })
-                    : mode === "edit"
-                      ? t("api_key_unchanged_hint")
-                      : undefined
-                }
-                aria-describedby={importSource ? "cred-key-import-note" : undefined}
-              />
-              {importSource && (
-                <p id="cred-key-import-note" className="text-xs text-muted-foreground">
-                  {t("api_key_from_provider_note")}
-                </p>
-              )}
-            </Field>
-
-            <Field
-              label={t("default_model")}
-              htmlFor="cred-model"
-              trailing={
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => void handleDiscover()}
-                  disabled={discovering || importSource !== null}
+            {mode === "create" && (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-sm font-medium">{t("agent_auth_mode_label")}</span>
+                <ToggleGroup
+                  variant="outline"
+                  value={[form.authMode]}
+                  onValueChange={(next: string[]) => {
+                    const mode = next[0];
+                    if ((mode !== "subscription" && mode !== "api_key") || mode === form.authMode) return;
+                    loginOperation.current += 1;
+                    setOauthLogin(null);
+                    setOauthCallbackInput("");
+                    setBusyLoginOperation(null);
+                    setSubmitError(null);
+                    form.setAuthMode(mode);
+                    if (mode === "api_key") {
+                      probeController.current?.abort();
+                      setOauthProbe(null);
+                      setOauthProbeError(null);
+                      setProbingOAuth(false);
+                    } else if (probeController.current?.signal.aborted) {
+                      void runOAuthProbe();
+                    }
+                  }}
+                  spacing={1.5}
+                  className="grid w-full grid-cols-2"
                 >
-                  {discovering ? (
-                    <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
-                  ) : (
-                    <Search aria-hidden data-icon="inline-start" />
-                  )}
-                  {discovering ? t("discovering_models") : t("discover_models")}
-                </Button>
-              }
-            >
-              <ModelIdField
-                id="cred-model"
-                value={form.model}
-                onChange={(v) => {
-                  form.setModel(v);
-                  invalidateDraftTest();
-                }}
-                options={availableModels}
-                placeholder={selected?.default_model || ""}
-                aria-describedby={discoverError ? "cred-model-error" : undefined}
-              />
-              {discoverError && (
-                <p id="cred-model-error" className="text-xs text-warn">
-                  {discoverError}
-                </p>
-              )}
-            </Field>
-
-            <div className="rounded-lg border border-border p-1">
-              <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
-                <CollapsibleTrigger render={<Button variant="ghost" className="w-full justify-start" />}>
-                  <SlidersHorizontal aria-hidden data-icon="inline-start" className="text-muted-foreground" />
-                  {t("advanced_model_routing")}
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  <div className="flex flex-col gap-4 px-3 pt-2 pb-3">
-                    <p className="text-xs text-muted-foreground">
-                      {t(
-                        form.presetId === ANTHROPIC_OFFICIAL_PRESET_ID
-                          ? "model_routing_hint_official"
-                          : "model_routing_hint",
-                      )}
-                    </p>
-                    <RoutingField
-                      id="cred-haiku"
-                      label={t("haiku_model")}
-                      desc={t("haiku_desc")}
-                      envVar="ANTHROPIC_DEFAULT_HAIKU_MODEL"
-                      value={form.haikuModel}
-                      onChange={form.setHaikuModel}
-                      options={availableModels}
-                    />
-                    <RoutingField
-                      id="cred-sonnet"
-                      label={t("sonnet_model")}
-                      desc={t("sonnet_desc")}
-                      envVar="ANTHROPIC_DEFAULT_SONNET_MODEL"
-                      value={form.sonnetModel}
-                      onChange={form.setSonnetModel}
-                      options={availableModels}
-                    />
-                    <RoutingField
-                      id="cred-opus"
-                      label={t("opus_model")}
-                      desc={t("opus_desc")}
-                      envVar="ANTHROPIC_DEFAULT_OPUS_MODEL"
-                      value={form.opusModel}
-                      onChange={form.setOpusModel}
-                      options={availableModels}
-                    />
-                    <RoutingField
-                      id="cred-subagent"
-                      label={t("subagent_model")}
-                      desc={t("subagent_desc")}
-                      envVar="CLAUDE_CODE_SUBAGENT_MODEL"
-                      value={form.subagentModel}
-                      onChange={form.setSubagentModel}
-                      options={availableModels}
-                    />
-                  </div>
-                </CollapsibleContent>
-              </Collapsible>
-            </div>
-
-            <Field label={t("cred_multiplier_label")} htmlFor="cred-multiplier">
-              <Input
-                id="cred-multiplier"
-                inputMode="decimal"
-                autoComplete="off"
-                className="w-32"
-                value={form.multiplierText}
-                onChange={(e) => form.setMultiplierText(e.target.value)}
-                aria-invalid={form.multiplierInvalid}
-                aria-describedby="cred-multiplier-hint"
-              />
-              <p
-                id="cred-multiplier-hint"
-                className={form.multiplierInvalid ? "text-xs text-warn" : "text-xs text-muted-foreground"}
-              >
-                {form.multiplierInvalid ? t("cred_multiplier_invalid") : t("cred_multiplier_help")}
-              </p>
-            </Field>
-
-            {(selected?.notes || presetPolicyNotice) && (
-              <div className="flex flex-col gap-1 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-subtle-foreground">
-                {selected?.notes && <p>{selected.notes}</p>}
-                {presetPolicyNotice && (
-                  <ProviderPolicyNotice
-                    notice={presetPolicyNotice}
-                    className={selected?.notes ? "text-xs text-muted-foreground" : undefined}
-                  />
-                )}
+                  <ToggleGroupItem value="subscription" data-testid="auth-mode-subscription" className="justify-start">
+                    <UserCheck aria-hidden className="size-4" />
+                    <span>{t("agent_auth_mode_subscription")}</span>
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="api_key" data-testid="auth-mode-api-key" className="justify-start">
+                    <KeyRound aria-hidden className="size-4" />
+                    <span>{t("agent_auth_mode_api_key")}</span>
+                  </ToggleGroupItem>
+                </ToggleGroup>
               </div>
+            )}
+
+            {isSubscription ? (
+              <div className="flex flex-col gap-4 rounded-lg border border-border bg-muted/30 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-sm font-medium">{t("agent_oauth_claude_title")}</span>
+                    <span className="text-xs text-muted-foreground">{t("agent_oauth_claude_desc")}</span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={probingOAuth}
+                    onClick={() => void runOAuthProbe()}
+                  >
+                    {probingOAuth ? (
+                      <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
+                    ) : (
+                      <RefreshCw aria-hidden data-icon="inline-start" />
+                    )}
+                    {t("agent_oauth_recheck")}
+                  </Button>
+                </div>
+
+                {detectedAccount ? (
+                  <div className="flex items-center gap-2 rounded-md border border-good/40 bg-good/10 px-3 py-2 text-xs text-good">
+                    <CheckCircle aria-hidden className="size-4 shrink-0" />
+                    <span>
+                      {t("agent_oauth_detected_account", {
+                        account: detectedAccount.account_label || detectedAccount.account_ref || "Claude",
+                      })}
+                      {detectedAccount.plan_tier ? ` · ${detectedAccount.plan_tier}` : ""}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {oauthProbeError ? (
+                      <p role="alert" className="text-xs text-destructive">
+                        {oauthProbeError}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        {oauthProbe && !oauthProbe.cli_installed
+                          ? t("agent_oauth_cli_missing")
+                          : t("agent_oauth_not_logged_in")}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={oauthBusy}
+                        onClick={() => void handleStartOAuth("browser")}
+                      >
+                        {t("agent_oauth_login_browser")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={oauthBusy}
+                        onClick={() => void handleStartOAuth("remote_callback")}
+                      >
+                        {t("agent_oauth_login_remote")}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {oauthLogin && oauthLogin.status === "pending" && (
+                  <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-xs">
+                    {oauthLogin.authorize_url && (
+                      <div className="flex flex-col gap-1">
+                        <span className="font-medium">{t("agent_oauth_open_url_hint")}</span>
+                        <a
+                          href={oauthLogin.authorize_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="break-all font-mono text-primary underline-offset-4 hover:underline"
+                        >
+                          {oauthLogin.authorize_url}
+                        </a>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <Input
+                        mono
+                        value={oauthCallbackInput}
+                        onChange={(e) => setOauthCallbackInput(e.target.value)}
+                        placeholder={t("agent_oauth_callback_placeholder")}
+                        disabled={oauthBusy}
+                        className="h-8 flex-1"
+                      />
+                      <Button
+                        type="button"
+                        size="xs"
+                        disabled={oauthBusy || !oauthCallbackInput.trim()}
+                        onClick={() => void handleCompleteOAuthCallback()}
+                      >
+                        {t("agent_oauth_submit_callback")}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <Field label={t("display_name")} htmlFor="cred-name">
+                  <Input
+                    id="cred-name"
+                    value={form.displayName}
+                    onChange={(e) => form.setDisplayName(e.target.value)}
+                    placeholder={detectedAccount?.account_label ? `Claude (${detectedAccount.account_label})` : t("agent_oauth_name_placeholder")}
+                  />
+                </Field>
+              </div>
+            ) : (
+              <>
+                {mode === "create" && (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-sm font-medium">{t("agent_wire_protocol_label")}</span>
+                    <ToggleGroup
+                      variant="outline"
+                      value={[form.protocol]}
+                      onValueChange={(next: string[]) => {
+                        if (next[0]) {
+                          form.setProtocol(next[0] as AgentWireProtocol);
+                          invalidateDraftTest();
+                          invalidateDiscoveredModels();
+                        }
+                      }}
+                      spacing={1.5}
+                      className="grid w-full grid-cols-2 @sm/page:grid-cols-4"
+                    >
+                      {availableProtocols.map((proto) => (
+                        <ToggleGroupItem key={proto} value={proto} data-testid={`protocol-chip-${proto}`}>
+                          <span className="truncate">{t(`agent_protocol_${proto}`)}</span>
+                        </ToggleGroupItem>
+                      ))}
+                    </ToggleGroup>
+                  </div>
+                )}
+
+                {isAnthropicApiKey && (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <span id="cred-preset-label" className="text-sm font-medium">
+                        {t("select_provider")}
+                      </span>
+                      {mode === "create" && providers.length > 0 && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            render={<Button variant="outline" size="xs" data-testid="import-from-provider" />}
+                          >
+                            <Download aria-hidden data-icon="inline-start" />
+                            {t("import_from_provider")}
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-64">
+                            {providers.map((p) => (
+                              <DropdownMenuItem
+                                key={p.id}
+                                onClick={() => handleImportProvider(p)}
+                                data-testid="import-provider-option"
+                              >
+                                <span className="truncate">{p.display_name}</span>
+                              </DropdownMenuItem>
+                            ))}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
+                    </div>
+                    <ToggleGroup
+                      aria-labelledby="cred-preset-label"
+                      variant="outline"
+                      value={[form.presetId]}
+                      onValueChange={(next: string[]) => {
+                        if (next[0]) handlePresetClick(next[0]);
+                      }}
+                      disabled={mode === "edit"}
+                      spacing={1.5}
+                      className="grid w-full grid-cols-3"
+                    >
+                      <ToggleGroupItem value={customSentinelId} data-testid="preset-chip" className="justify-start">
+                        <span className="truncate">{t("custom_config")}</span>
+                      </ToggleGroupItem>
+                      {presets.map((p) => (
+                        <ToggleGroupItem
+                          key={p.id}
+                          value={p.id}
+                          data-testid="preset-chip"
+                          className="min-w-0 justify-start"
+                        >
+                          {p.is_recommended && (
+                            <Star
+                              role="img"
+                              aria-label={t("common:recommended")}
+                              className="fill-current text-primary"
+                            />
+                          )}
+                          <PresetIcon iconKey={p.icon_key} size={14} />
+                          <span className="truncate">{p.display_name}</span>
+                        </ToggleGroupItem>
+                      ))}
+                    </ToggleGroup>
+                    {mode === "edit" && <p className="text-xs text-muted-foreground">{t("preset_locked_in_edit")}</p>}
+                  </div>
+                )}
+
+                <Field label={t("display_name")} htmlFor="cred-name">
+                  <Input id="cred-name" value={form.displayName} onChange={(e) => form.setDisplayName(e.target.value)} />
+                </Field>
+
+                <Field label={t("api_base_url")} htmlFor="cred-url">
+                  <Input
+                    id="cred-url"
+                    type="url"
+                    inputMode="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={form.baseUrl}
+                    onChange={(e) => {
+                      form.setBaseUrl(e.target.value);
+                      invalidateDiscoveredModels();
+                      invalidateDraftTest();
+                    }}
+                    placeholder="https://api.example.com"
+                    aria-invalid={baseUrlRejected}
+                    aria-describedby="cred-url-preview"
+                  />
+                  <p id="cred-url-preview" className="text-xs">
+                    {baseUrlRejected ? (
+                      <span className="text-warn">{t("base_url_unsupported_components")}</span>
+                    ) : messagesUrlPreview ? (
+                      <span className="text-muted-foreground">
+                        {t("messages_url_preview_hint")}{" "}
+                        <span className="font-mono break-all" translate="no">
+                          {messagesUrlPreview}
+                        </span>
+                      </span>
+                    ) : null}
+                  </p>
+                </Field>
+
+                <Field
+                  label={t("agent_auth_mode_api_key")}
+                  htmlFor="cred-key"
+                  trailing={
+                    importSource ? (
+                      <Button variant="link" size="xs" onClick={handleManualKeyEntry} data-testid="api-key-manual-entry">
+                        {t("api_key_manual_entry")}
+                      </Button>
+                    ) : selected?.api_key_url ? (
+                      <a
+                        href={selected.api_key_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline"
+                      >
+                        {t("get_api_key")}
+                        <ExternalLink aria-hidden className="size-3" />
+                      </a>
+                    ) : null
+                  }
+                >
+                  <Input
+                    mono
+                    id="cred-key"
+                    type="password"
+                    value={form.apiKey}
+                    onChange={(e) => {
+                      form.setApiKey(e.target.value);
+                      invalidateDiscoveredModels();
+                      invalidateDraftTest();
+                    }}
+                    disabled={importSource !== null}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={
+                      importSource
+                        ? t("api_key_from_provider_hint", { name: importSource.display_name })
+                        : mode === "edit"
+                          ? t("api_key_unchanged_hint")
+                          : undefined
+                    }
+                    aria-describedby={importSource ? "cred-key-import-note" : undefined}
+                  />
+                  {importSource && (
+                    <p id="cred-key-import-note" className="text-xs text-muted-foreground">
+                      {t("api_key_from_provider_note")}
+                    </p>
+                  )}
+                </Field>
+
+                <Field label={t("agent_billing_mode_label")} htmlFor="cred-billing-mode">
+                  <Select
+                    value={form.billingMode}
+                    onValueChange={(next) => {
+                      if (next === "metered" || next === "subscription") {
+                        form.setBillingMode(next);
+                      }
+                    }}
+                  >
+                    <SelectTrigger id="cred-billing-mode" size="sm" data-testid="billing-mode-select">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="metered">{t("agent_billing_mode_metered")}</SelectItem>
+                      <SelectItem value="subscription">{t("agent_billing_mode_subscription")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">{t("agent_billing_mode_hint")}</p>
+                </Field>
+
+                <Field
+                  label={t("default_model")}
+                  htmlFor="cred-model"
+                  trailing={
+                    isAnthropicApiKey ? (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => void handleDiscover()}
+                        disabled={discovering || importSource !== null}
+                      >
+                        {discovering ? (
+                          <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
+                        ) : (
+                          <Search aria-hidden data-icon="inline-start" />
+                        )}
+                        {discovering ? t("discovering_models") : t("discover_models")}
+                      </Button>
+                    ) : null
+                  }
+                >
+                  <ModelIdField
+                    id="cred-model"
+                    value={form.model}
+                    onChange={(v) => {
+                      form.setModel(v);
+                      invalidateDraftTest();
+                    }}
+                    options={availableModels}
+                    placeholder={selected?.default_model || ""}
+                    aria-describedby={discoverError ? "cred-model-error" : undefined}
+                  />
+                  {discoverError && (
+                    <p id="cred-model-error" className="text-xs text-warn">
+                      {discoverError}
+                    </p>
+                  )}
+                </Field>
+
+                <div className="rounded-lg border border-border p-1">
+                  <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
+                    <CollapsibleTrigger render={<Button variant="ghost" className="w-full justify-start" />}>
+                      <SlidersHorizontal aria-hidden data-icon="inline-start" className="text-muted-foreground" />
+                      {t("advanced_model_routing")}
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <div className="flex flex-col gap-4 px-3 pt-2 pb-3">
+                        {isAnthropicApiKey && (
+                          <>
+                            <p className="text-xs text-muted-foreground">
+                              {t(
+                                form.presetId === ANTHROPIC_OFFICIAL_PRESET_ID
+                                  ? "model_routing_hint_official"
+                                  : "model_routing_hint",
+                              )}
+                            </p>
+                            <RoutingField
+                              id="cred-haiku"
+                              label={t("haiku_model")}
+                              desc={t("haiku_desc")}
+                              envVar="ANTHROPIC_DEFAULT_HAIKU_MODEL"
+                              value={form.haikuModel}
+                              onChange={form.setHaikuModel}
+                              options={availableModels}
+                            />
+                            <RoutingField
+                              id="cred-sonnet"
+                              label={t("sonnet_model")}
+                              desc={t("sonnet_desc")}
+                              envVar="ANTHROPIC_DEFAULT_SONNET_MODEL"
+                              value={form.sonnetModel}
+                              onChange={form.setSonnetModel}
+                              options={availableModels}
+                            />
+                            <RoutingField
+                              id="cred-opus"
+                              label={t("opus_model")}
+                              desc={t("opus_desc")}
+                              envVar="ANTHROPIC_DEFAULT_OPUS_MODEL"
+                              value={form.opusModel}
+                              onChange={form.setOpusModel}
+                              options={availableModels}
+                            />
+                            <RoutingField
+                              id="cred-subagent"
+                              label={t("subagent_model")}
+                              desc={t("subagent_desc")}
+                              envVar="CLAUDE_CODE_SUBAGENT_MODEL"
+                              value={form.subagentModel}
+                              onChange={form.setSubagentModel}
+                              options={availableModels}
+                            />
+                          </>
+                        )}
+                        <Field label={t("agent_engine_override_label")} htmlFor="cred-engine-override">
+                          <Select
+                            value={form.engineKind || "__auto__"}
+                            onValueChange={(val) => form.setEngineKind(val === "__auto__" || !val ? "" : val)}
+                          >
+                            <SelectTrigger id="cred-engine-override" size="sm">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__auto__">{t("agent_engine_override_auto")}</SelectItem>
+                              <SelectItem value="claude_code">Claude Code</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </Field>
+                      </div>
+                    </CollapsibleContent>
+                  </Collapsible>
+                </div>
+
+                {form.billingMode === "metered" && (
+                  <Field label={t("cred_multiplier_label")} htmlFor="cred-multiplier">
+                    <Input
+                      id="cred-multiplier"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      className="w-32"
+                      value={form.multiplierText}
+                      onChange={(e) => form.setMultiplierText(e.target.value)}
+                      aria-invalid={form.multiplierInvalid}
+                      aria-describedby="cred-multiplier-hint"
+                    />
+                    <p
+                      id="cred-multiplier-hint"
+                      className={form.multiplierInvalid ? "text-xs text-warn" : "text-xs text-muted-foreground"}
+                    >
+                      {form.multiplierInvalid ? t("cred_multiplier_invalid") : t("cred_multiplier_help")}
+                    </p>
+                  </Field>
+                )}
+
+                {(selected?.notes || presetPolicyNotice) && (
+                  <div className="flex flex-col gap-1 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-subtle-foreground">
+                    {selected?.notes && <p>{selected.notes}</p>}
+                    {presetPolicyNotice && (
+                      <ProviderPolicyNotice
+                        notice={presetPolicyNotice}
+                        className={selected?.notes ? "text-xs text-muted-foreground" : undefined}
+                      />
+                    )}
+                  </div>
+                )}
+              </>
             )}
 
             {submitError && (
@@ -557,23 +952,25 @@ export function AddCredentialModal({
           </div>
         </DialogBody>
         <DialogFooter>
-          <Button
-            variant="outline"
-            onClick={() => void handleTest()}
-            disabled={
-              testing ||
-              submitting ||
-              importSource !== null ||
-              !form.apiKey.trim() ||
-              !form.baseUrl.trim() ||
-              baseUrlRejected
-            }
-            data-testid="test-connection"
-            className="mr-auto"
-          >
-            {testing ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : null}
-            {testing ? t("cred_testing") : t("cred_test_label")}
-          </Button>
+          {isAnthropicApiKey && (
+            <Button
+              variant="outline"
+              onClick={() => void handleTest()}
+              disabled={
+                testing ||
+                submitting ||
+                importSource !== null ||
+                !form.apiKey.trim() ||
+                !form.baseUrl.trim() ||
+                baseUrlRejected
+              }
+              data-testid="test-connection"
+              className="mr-auto"
+            >
+              {testing ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : null}
+              {testing ? t("cred_testing") : t("cred_test_label")}
+            </Button>
+          )}
           <Button variant="outline" onClick={onClose} disabled={submitting}>
             {t("common:cancel")}
           </Button>

@@ -121,6 +121,8 @@ describe("UsageRecordsSection Agent sessions view", () => {
           cost_amount: null,
           unpriced_reason: "no_entry",
         }),
+        makeUsageAgentSessionRecord({ id: 3, billing_mode: "subscription", cost_amount: null, api_equivalent_cost: 0.25 }),
+        makeUsageAgentSessionRecord({ id: 4, billing_mode: "subscription", cost_amount: null, api_equivalent_cost: null }),
       ],
     });
     renderUsageRecordsSection("section=usage&u_view=agent");
@@ -129,7 +131,11 @@ describe("UsageRecordsSection Agent sessions view", () => {
 
     const table = await screen.findByRole("table", { name: "「分镜讨论」的明细" });
     const rows = within(table).getAllByRole("row");
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(5);
+    expect(rows[3]).toHaveTextContent("订阅");
+    expect(rows[3]).toHaveTextContent("API 等效参考估算 $0.25");
+    expect(rows[4]).toHaveTextContent("订阅");
+    expect(rows[4]).not.toHaveTextContent("未定价");
     const priced = within(rows[1]);
     expect(priced.getByText("250")).toBeInTheDocument();
     expect(priced.getByText("600")).toBeInTheDocument();

@@ -13,6 +13,7 @@ import { SubagentCard } from "./SubagentCard";
 import { TaskProgressBlock } from "./TaskProgressBlock";
 import { AgentFailureCard } from "./AgentFailureCard";
 import { CompactionMarker } from "./CompactionMarker";
+import { WakeupTerminalResultCard } from "./WakeupTerminalResultCard";
 
 
 interface ContentBlockRendererProps {
@@ -99,6 +100,9 @@ export function ContentBlockRenderer({ block, index, streaming, announce }: Cont
 
     case "compact_summary":
       return <CompactionMarker key={block.id ?? `block-${index}`} summary={block.text} />;
+
+    case "wakeup_terminal_result":
+      return <WakeupTerminalResultCard key={block.id ?? block.delivery_id ?? `block-${index}`} block={block} />;
 
     case "image":
       if (block.source?.data && block.source?.media_type) {

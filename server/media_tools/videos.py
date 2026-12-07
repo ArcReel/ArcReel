@@ -706,7 +706,7 @@ async def _run_reference_batch(
         return _preview_outcome(result.admission, builder, log)
     if isinstance(result, BatchAdmissionRefused):
         return _batch_admission_response(result, log, builder, states)
-    if call.caller.source != "embedded" and result.batch is not None:
+    if not call.caller.blocks_for_completion and result.batch is not None:
         return generation_batch_submission_outcome(result.batch)
     batch = builder.build()
     return generation_result_outcome(

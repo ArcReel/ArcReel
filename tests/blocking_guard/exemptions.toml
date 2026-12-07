@@ -7,15 +7,11 @@
 
 [[exemption]]
 key = "server/app.py::_running_app"
-reason = "应用生命周期本身：启动时的沙箱与 Docker 探测、日志文件处理器挂载、首次生成鉴权密码写 .env，关停时的收尾；每个进程各执行一次。"
+reason = "应用生命周期本身：启动时的日志文件处理器挂载、首次生成鉴权密码写 .env，关停时的收尾；每个进程各执行一次。"
 
 [[exemption]]
 key = "server/app.py::_migrate_source_encoding_on_startup"
 reason = "只由 lifespan 启动步骤调用：扫描项目目录、迁移旧源文件编码，每个进程一次。"
-
-[[exemption]]
-key = "lib/agent/agent_session_store/import_local.py::migrate_local_transcripts_to_store"
-reason = "只由 lifespan 启动步骤调用：一次性把本地会话转录导入存储，靠标记文件只执行一次。"
 
 [[exemption]]
 key = "lib/config/migration.py::migrate_json_to_db"

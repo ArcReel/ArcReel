@@ -12,7 +12,7 @@ async def store(db_factory):
 
 class TestSessionMetaStore:
     async def test_session_lifecycle(self, store):
-        session = await store.create(project_name="demo", sdk_session_id="sdk-abc")
+        session = await store.create(project_name="demo", session_id="sdk-abc")
         assert session.project_name == "demo"
         assert session.status == "idle"
         assert session.id == "sdk-abc"
@@ -33,9 +33,9 @@ class TestSessionMetaStore:
         assert await store.get(session.id) is None
 
     async def test_list_with_filters(self, store):
-        await store.create(project_name="project_a", sdk_session_id="sdk-a1")
-        await store.create(project_name="project_a", sdk_session_id="sdk-a2")
-        await store.create(project_name="project_b", sdk_session_id="sdk-b1")
+        await store.create(project_name="project_a", session_id="sdk-a1")
+        await store.create(project_name="project_a", session_id="sdk-a2")
+        await store.create(project_name="project_b", session_id="sdk-b1")
 
         sessions_a = await store.list(project_name="project_a")
         assert len(sessions_a) == 2
@@ -52,9 +52,9 @@ class TestSessionMetaStore:
         assert not deleted
 
     async def test_interrupt_running_sessions(self, store):
-        running = await store.create(project_name="demo", sdk_session_id="sdk-running")
-        completed = await store.create(project_name="demo", sdk_session_id="sdk-completed")
-        idle = await store.create(project_name="demo", sdk_session_id="sdk-idle")
+        running = await store.create(project_name="demo", session_id="sdk-running")
+        completed = await store.create(project_name="demo", session_id="sdk-completed")
+        idle = await store.create(project_name="demo", session_id="sdk-idle")
 
         await store.update_status(running.id, "running")
         await store.update_status(completed.id, "completed")
@@ -68,5 +68,5 @@ class TestSessionMetaStore:
 
     async def test_id_equals_sdk_session_id(self, store):
         """SessionMeta.id 应直接映射 sdk_session_id 值。"""
-        session = await store.create(project_name="demo", sdk_session_id="my-sdk-session-42")
+        session = await store.create(project_name="demo", session_id="my-sdk-session-42")
         assert session.id == "my-sdk-session-42"

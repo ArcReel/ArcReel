@@ -23,7 +23,9 @@ export interface UsageRecord {
   started_at: string;
   finished_at: string | null;
   duration_ms: number | null;
+  billing_mode?: "metered" | "subscription";
   cost_amount: number | null;
+  api_equivalent_cost?: number | null;
   unpriced_reason: string | null;
   currency: string;
   input_tokens: number | null;
@@ -75,6 +77,8 @@ export interface UsageStatsBlock {
   cancelled: number;
   success_rate: number | null;
   cost: Record<string, number>;
+  api_equivalent_cost?: Record<string, number>;
+  subscription_calls?: number;
   unpriced_calls: number;
 }
 
@@ -149,10 +153,20 @@ export interface UsageFilterOptions {
   models: { provider: string; model: string }[];
 }
 
+export interface UsageSubscriptionSummary {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  api_equivalent_cost: Record<string, number>;
+}
+
 export interface UsageSummary {
   range: UsageSummaryRange | null;
   primary_currency: string | null;
   kpi: UsageStatsBlock;
+  subscription?: UsageSubscriptionSummary;
   daily: UsageDailyBucket[];
   breakdown: UsageBreakdown;
   attention: UsageAttention[];
@@ -172,6 +186,8 @@ export interface UsageAgentSession {
   input_tokens: number;
   output_tokens: number;
   cost: Record<string, number>;
+  api_equivalent_cost?: Record<string, number>;
+  subscription_calls?: number;
   unpriced_calls: number;
   first_started_at: string;
   last_started_at: string;
@@ -195,7 +211,9 @@ export interface UsageAgentSessionRecord {
   cache_read_tokens: number | null;
   cache_write_5m_tokens: number | null;
   cache_write_1h_tokens: number | null;
+  billing_mode?: "metered" | "subscription";
   cost_amount: number | null;
+  api_equivalent_cost?: number | null;
   unpriced_reason: string | null;
   currency: string;
 }

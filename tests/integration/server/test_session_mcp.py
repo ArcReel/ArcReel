@@ -276,6 +276,7 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
         submitted = await session.call_tool(
             "generate_assets",
             {"type": "character", "names": ["张三"]},
+            meta={"claudecode/toolUseId": "toolu_engine_batch_1"},
         )
         assert submitted.isError is False
         batch_data = submitted.structuredContent["generation_batch"]
@@ -288,7 +289,7 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
         deliveries = await WakeupDeliveryRepository(db).list_by_batch(batch_data["batch_id"])
     assert len(deliveries) == 1
     assert deliveries[0].origin_session_id == "sess-work"
-    assert deliveries[0].tool_call_id is not None
+    assert deliveries[0].tool_call_id == "toolu_engine_batch_1"
     assert deliveries[0].status == "pending"
 
 

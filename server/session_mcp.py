@@ -69,6 +69,8 @@ from server.agent_toolset.toolset import (
     is_review_allowed,
     is_session_allowed,
 )
+from server.services.project.coalesce import RequestCoalescer, application_reads
+from server.services.project.workflow_planner import DEFAULT_WORKFLOW_CONFIG, WorkflowPlanner
 from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
 logger = logging.getLogger(__name__)
@@ -306,6 +308,22 @@ def _outcome_call_result(declaration: AgentToolDeclaration, outcome: ToolOutcome
     )
 
 
+ENGINE_TOOL_USE_ID_META_KEYS: tuple[str, ...] = ("claudecode/toolUseId",)
+
+
+def _engine_tool_use_id(server: Server) -> str | None:
+    try:
+        meta = server.request_context.meta
+    except LookupError:
+        return None
+    extra = meta.model_extra if meta is not None else None
+    for key in ENGINE_TOOL_USE_ID_META_KEYS:
+        raw = (extra or {}).get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return None
+
+
 def _delegate_outcome_result(outcome: ToolOutcome[Any]) -> types.CallToolResult:
     if outcome.problem is not None:
         return _problem_call_result(outcome.problem)
@@ -325,12 +343,21 @@ def _delegate_outcome_result(outcome: ToolOutcome[Any]) -> types.CallToolResult:
 def _services_for_grant(
     grant: SessionMCPTokenGrant,
     services_factory: Callable[[SessionMCPTokenGrant], Services] | None,
+    reads: RequestCoalescer | None = None,
 ) -> Services:
     if services_factory is not None:
         return services_factory(grant)
     projects = get_project_manager()
     if projects.data_root.resolve() != grant.data_root.resolve():
         projects = ProjectManager(grant.data_root)
+    if reads is not None:
+        defaults = Services.defaults(projects)
+        return Services(
+            projects=projects,
+            workflow_planner=WorkflowPlanner(projects, reads),
+            capabilities=DEFAULT_WORKFLOW_CONFIG,
+            queue=defaults.queue,
+        )
     return Services.defaults(projects)
 
 
@@ -341,6 +368,7 @@ def build_session_mcp_server(
     orchestrator: DelegatedTaskOrchestrator | None = None,
 ) -> Server:
     """Build the low-level MCP ``Server`` whose tools & scope resolve dynamically per bearer token."""
+    captured_reads = application_reads.get()
     declared = {d.name: d for d in declarations}
     session_allowed = {name: d for name, d in declared.items() if is_session_allowed(d)}
     review_allowed = {name: d for name, d in declared.items() if is_review_allowed(d)}
@@ -369,7 +397,7 @@ def build_session_mcp_server(
         if grant is None:
             return _problem_call_result(ToolProblem("unauthorized", "缺少有效的会话级 MCP 令牌"))
 
-        tool_call_id = f"call-{uuid.uuid4().hex[:16]}"
+        tool_call_id = _engine_tool_use_id(server) or f"call-{uuid.uuid4().hex[:16]}"
         caller = CallerContext(
             user_id=grant.user_id,
             source="session_mcp",
@@ -430,7 +458,8 @@ def build_session_mcp_server(
                 )
             )
 
-        services = await asyncio.to_thread(_services_for_grant, grant, services_factory)
+        reads = application_reads.get() or captured_reads
+        services = await asyncio.to_thread(_services_for_grant, grant, services_factory, reads)
         if isinstance(declaration, UnscopedToolDeclaration):
             outcome = await invoke_unscoped_declaration(declaration, arguments, caller, services)
         else:

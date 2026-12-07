@@ -2812,10 +2812,10 @@ describe("useAssistantSession", () => {
   it("clears previous sessionConfig on createNewSession so immediate sendMessage does not leak old credential", async () => {
     const histSession = {
       ...makeSession("session-hist", "idle"),
-      credential_id: 99,
+      connection_id: 99,
       model: "old-model",
       reasoning_effort: "high" as const,
-      credential_missing: false,
+      connection_missing: false,
       reasoning_efforts_known: true,
       allowed_reasoning_efforts: ["low" as const, "high" as const],
       hide_reasoning_effort: false,
@@ -2836,7 +2836,7 @@ describe("useAssistantSession", () => {
 
     const { result } = renderHook(() => useAssistantSession("demo"));
     await waitFor(() => {
-      expect(useAssistantStore.getState().sessionConfig?.credential_id).toBe(99);
+      expect(useAssistantStore.getState().sessionConfig?.connection_id).toBe(99);
     });
 
     act(() => {
@@ -2884,7 +2884,7 @@ describe("useAssistantSession", () => {
     const pending = createDeferred<Awaited<ReturnType<typeof API.getAgentSessionDefaults>>>();
     const load = vi.spyOn(API, "getAgentSessionDefaults").mockReturnValueOnce(pending.promise)
       .mockResolvedValue({
-        credential_id: 3, model: "original", reasoning_effort: null, reasoning_efforts_known: false,
+        connection_id: 3, model: "original", reasoning_effort: null, permission_mode: "full-access", reasoning_efforts_known: false,
         allowed_reasoning_efforts: [], hide_reasoning_effort: false, reasoning_effort_reset: false,
         reasoning_effort_reset_from: null,
       });
@@ -2904,9 +2904,10 @@ describe("useAssistantSession", () => {
     const defaultsDeferred = createDeferred<Awaited<ReturnType<typeof API.getAgentSessionDefaults>>>();
     vi.spyOn(API, "getAgentSessionDefaults").mockReturnValue(defaultsDeferred.promise);
     vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValue({
-      credential_id: 2,
+      connection_id: 2,
       model: "new-draft-model",
       reasoning_effort: "low",
+      permission_mode: "full-access",
       reasoning_efforts_known: true,
       allowed_reasoning_efforts: ["low", "high"],
       hide_reasoning_effort: false,
@@ -2922,19 +2923,20 @@ describe("useAssistantSession", () => {
 
     await act(async () => {
       await result.current.updateSessionConfig({
-        credential_id: 2,
+        connection_id: 2,
         model: "new-draft-model",
         reasoning_effort: "low",
       });
     });
-    expect(useAssistantStore.getState().sessionConfig?.credential_id).toBe(2);
+    expect(useAssistantStore.getState().sessionConfig?.connection_id).toBe(2);
     expect(useAssistantStore.getState().sessionConfig?.model).toBe("new-draft-model");
 
     await act(async () => {
       defaultsDeferred.resolve({
-        credential_id: 1,
+        connection_id: 1,
         model: "stale-default-model",
         reasoning_effort: "max",
+        permission_mode: "full-access",
         reasoning_efforts_known: false,
         allowed_reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
         hide_reasoning_effort: false,
@@ -2944,7 +2946,7 @@ describe("useAssistantSession", () => {
       await defaultsDeferred.promise;
     });
 
-    expect(useAssistantStore.getState().sessionConfig?.credential_id).toBe(2);
+    expect(useAssistantStore.getState().sessionConfig?.connection_id).toBe(2);
     expect(useAssistantStore.getState().sessionConfig?.model).toBe("new-draft-model");
     expect(useAssistantStore.getState().sessionConfig?.reasoning_effort).toBe("low");
   });

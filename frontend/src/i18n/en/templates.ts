@@ -120,7 +120,7 @@ export default {
   text_tier_simple_caption: "Covers project overview and style-image analysis; this tier's model must support image input.",
   text_tier_complex_label: "Complex tasks",
   text_tier_complex_caption: "Covers script generation, episode planning, and content extraction & splitting.",
-  text_tier_agent_boundary: "Agent chat and subagent reasoning are set by the Agent provider configuration.",
+  text_tier_agent_boundary: "The agent connection determines the models used for chat and subagent reasoning.",
   reasoning_effort_label: "Reasoning effort",
   reasoning_effort_aria_label: "{{tier}} reasoning effort",
   reasoning_effort_default: "Model default",

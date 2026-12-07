@@ -7,10 +7,8 @@ from typing import Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_market_core.video_backend_contract import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
-from lib.agent.credential_tiers import TIERS, AgentPricing, Tier, agent_pricing, tier_models
 from lib.catalog import query as catalog
 from lib.catalog.builtin_models import disabled_builtin_models
-from lib.config.env_keys import ANTHROPIC_ENV_KEYS
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.repository import ProviderConfigRepository, SystemSettingRepository
 from lib.db.repositories.credential_repository import CredentialRepository
@@ -41,85 +39,6 @@ class ProviderConfigValueError(ValueError):
         self.value = value
         self.code = code
         self.params: dict[str, str] = {"field": key, "value": value}
-
-
-_ANTHROPIC_ENV_MAP: dict[str, str] = {
-    "anthropic_api_key": "ANTHROPIC_API_KEY",
-    "anthropic_base_url": "ANTHROPIC_BASE_URL",
-    "anthropic_model": "ANTHROPIC_MODEL",
-    "anthropic_default_haiku_model": "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-    "anthropic_default_opus_model": "ANTHROPIC_DEFAULT_OPUS_MODEL",
-    "anthropic_default_sonnet_model": "ANTHROPIC_DEFAULT_SONNET_MODEL",
-    "claude_code_subagent_model": "CLAUDE_CODE_SUBAGENT_MODEL",
-}
-assert set(_ANTHROPIC_ENV_MAP.values()) == set(ANTHROPIC_ENV_KEYS), (
-    "_ANTHROPIC_ENV_MAP 与 lib.config.env_keys.ANTHROPIC_ENV_KEYS 漂移"
-)
-
-
-_TIER_ENV_KEYS: dict[Tier, str] = {
-    "model": "ANTHROPIC_MODEL",
-    "haiku": "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-    "sonnet": "ANTHROPIC_DEFAULT_SONNET_MODEL",
-    "opus": "ANTHROPIC_DEFAULT_OPUS_MODEL",
-    "subagent": "CLAUDE_CODE_SUBAGENT_MODEL",
-}
-
-
-@dataclass(frozen=True)
-class AnthropicEnv:
-    """注入 Agent 会话的 ANTHROPIC_* 环境变量，以及取自同一行凭证的计价依据（没有生效凭证时为默认值）。"""
-
-    env: dict[str, str]
-    pricing: AgentPricing
-
-
-async def build_anthropic_env(
-    session: AsyncSession,
-    *,
-    credential_id: int | None = None,
-    main_model: str | None = None,
-    allow_active_fallback: bool = True,
-) -> AnthropicEnv:
-    """从 DB 读指定凭证（或回退 active credential），返回 {ENV_KEY: value} 与计价依据快照，**不写 os.environ**。
-
-    返回值由 OptionsAssembler 的凭证注入（load_provider_env_overrides）注入到 ClaudeAgentOptions.env。凭证只读一次，
-    环境变量与计价依据（凭证 id、倍率、档位绑定）取自同一行：会话按其绑定的凭证计价（docs/adr/0102）。
-
-    指定 ``credential_id`` 时绝不回退到实例级活跃凭证：若该凭证已被删除，抛出 ``MissingAgentCredentialError``。
-    指定 ``main_model`` 时只覆盖主对话模型 ``ANTHROPIC_MODEL``，子智能体等其余路由档位继续遵循该凭证配置。
-    """
-    from lib.agent.session_config import MissingAgentCredentialError
-    from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
-
-    repo = AgentCredentialRepository(session)
-    if credential_id is not None:
-        cred = await repo.get(credential_id)
-        if cred is None:
-            raise MissingAgentCredentialError(credential_id)
-    elif allow_active_fallback:
-        cred = await repo.get_active()
-    else:
-        cred = None
-
-    settings = await SystemSettingRepository(session).get_all()
-    explicit_main = (main_model or "").strip()
-
-    if cred is not None:
-        models = tier_models(cred, settings)
-        env = {
-            "ANTHROPIC_API_KEY": cred.api_key or "",
-            "ANTHROPIC_BASE_URL": cred.base_url or "",
-            **{_TIER_ENV_KEYS[tier]: models[tier] for tier in TIERS},
-        }
-        if explicit_main:
-            env["ANTHROPIC_MODEL"] = explicit_main
-        return AnthropicEnv(env=env, pricing=agent_pricing(cred, settings))
-
-    env = {env_key: settings.get(db_key, "").strip() for db_key, env_key in _ANTHROPIC_ENV_MAP.items()}
-    if explicit_main:
-        env["ANTHROPIC_MODEL"] = explicit_main
-    return AnthropicEnv(env=env, pricing=AgentPricing())
 
 
 @dataclass

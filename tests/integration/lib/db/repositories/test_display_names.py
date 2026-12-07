@@ -1,6 +1,6 @@
 """显示名目录：内置名称按请求语言翻译，自定义名称取用户填写的值。"""
 
-from lib.db.models.agent_credential import AgentAnthropicCredential
+from lib.db.models.agent_connection import AgentConnection
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.display_names import load_display_names
 from lib.i18n import _
@@ -26,15 +26,22 @@ async def test_catalog_names_builtin_and_custom_providers_in_the_request_locale(
 
 
 async def test_catalog_names_agent_providers_by_credential_and_marks_deleted_ones(async_session):
-    credential = AgentAnthropicCredential(
-        preset_id="deepseek", display_name="我的 DeepSeek", base_url="https://x.test", api_key="sk-x"
+    connection = AgentConnection(
+        auth_mode="api_key",
+        billing_mode="metered",
+        protocol="anthropic",
+        engine_kind="claude_code",
+        preset_id="deepseek",
+        display_name="我的 DeepSeek",
+        base_url="https://x.test",
+        api_key="sk-x",
     )
-    async_session.add(credential)
+    async_session.add(connection)
     await async_session.flush()
 
     for locale in ("zh", "en", "vi"):
         names = await load_display_names(async_session, locale)
 
-        assert names.provider(f"agent-{credential.id}") == "我的 DeepSeek"
-        assert names.provider(f"agent-{credential.id + 1}") == _("deleted_agent_provider_display_name", locale=locale)
+        assert names.provider(f"agent-{connection.id}") == "我的 DeepSeek"
+        assert names.provider(f"agent-{connection.id + 1}") == _("deleted_agent_provider_display_name", locale=locale)
         assert names.provider("agent-plan") == _("deleted_provider_display_name", locale=locale)

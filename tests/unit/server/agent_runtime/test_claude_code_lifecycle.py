@@ -1,0 +1,246 @@
+from __future__ import annotations
+
+import asyncio
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from lib.db.models.agent_connection import AgentConnection
+from server.agent_runtime.driver import EngineSessionSpec
+from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, ClaudeCodeSessionHandle
+from tests.unit.server.agent_runtime.cli_process_support import CliProcess, oauth_cli_process, stub_cli_spawn
+
+
+class WaitingProcess:
+    def __init__(self):
+        self.entered = asyncio.Event()
+        self.exited = asyncio.Event()
+        self.reaped = asyncio.Event()
+        self.returncode = None
+        self.stdout = asyncio.StreamReader()
+
+    async def communicate(self):
+        self.entered.set()
+        await self.exited.wait()
+        return b"", b""
+
+    def terminate(self):
+        self.returncode = -15
+        self.exited.set()
+
+    async def wait(self):
+        await self.exited.wait()
+        self.reaped.set()
+        return self.returncode
+
+
+async def test_auth_probe_cancellation_reaps_process(monkeypatch):
+    proc = WaitingProcess()
+
+    async def spawn(*args, **kwargs):
+        return proc
+
+    stub_cli_spawn(monkeypatch, spawn)
+    task = asyncio.create_task(ClaudeCodeDriver(default_cli_path=sys.executable).probe_auth())
+    async with asyncio.timeout(3):
+        await proc.entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert proc.reaped.is_set()
+
+
+async def test_expired_login_reaped_and_removed_without_polling(monkeypatch):
+    proc = WaitingProcess()
+    proc.stdout.feed_data(b"https://example.test/authorize\n")
+
+    async def spawn(*args, **kwargs):
+        return proc
+
+    stub_cli_spawn(monkeypatch, spawn)
+    driver = ClaudeCodeDriver(default_cli_path=sys.executable, oauth_timeout=0, oauth_retention=0)
+    login = await driver.start_oauth_login()
+    async with asyncio.timeout(3):
+        await proc.reaped.wait()
+        await asyncio.sleep(0)
+    with pytest.raises(KeyError):
+        await driver.poll_oauth_login(login.login_id)
+
+
+async def test_account_limit_cache_is_scoped_to_requested_identity(monkeypatch, tmp_path):
+    driver = ClaudeCodeDriver(default_cli_path=sys.executable)
+    email = "b@example.test"
+    proc = CliProcess((), account_email=email)
+
+    async def fake_cli(_cli, *args, **kwargs):
+        if "--input-format" in args:
+            return proc
+        return oauth_cli_process(args, email=email)
+
+    stub_cli_spawn(monkeypatch, fake_cli)
+    account = (await driver.probe_auth()).account_ref
+    assert account
+    handle = await driver.open_session(
+        EngineSessionSpec(
+            session_id="s",
+            project_name="p",
+            data_root=tmp_path,
+            project_cwd=tmp_path,
+            user_id="u",
+            connection=AgentConnection(auth_mode="subscription", account_ref=account),
+        )
+    )
+    try:
+        await handle.start()
+        proc.emit(type="rate_limit_event", rate_limit_info={"rateLimitType": "5h", "status": "allowed"})
+        proc.emit(type="system", subtype="session_state_changed", state="idle")
+        async with asyncio.timeout(3):
+            await anext(handle.events())
+        assert await driver.get_account_limits(account_ref="A") == []
+        (window,) = await driver.get_account_limits()
+        assert (window.account_ref, window.window_id) == (account, "5h")
+    finally:
+        await handle.close()
+
+
+@pytest.mark.parametrize("verified", [True, False])
+async def test_limits_use_verified_account_when_initialize_omits_identity(monkeypatch, tmp_path, verified):
+    driver = ClaudeCodeDriver(default_cli_path=sys.executable)
+    proc = CliProcess((), account_email=None)
+
+    async def fake_cli(_cli, *args, **kwargs):
+        return proc
+
+    stub_cli_spawn(monkeypatch, fake_cli)
+    handle = await driver.open_session(
+        EngineSessionSpec(
+            session_id="s",
+            project_name="p",
+            data_root=tmp_path,
+            project_cwd=tmp_path,
+            user_id="u",
+            connection=AgentConnection(auth_mode="subscription", account_ref="acct-a"),
+            verified_account_ref="acct-a" if verified else None,
+        )
+    )
+    try:
+        await handle.start()
+        assert handle.account_ref is None
+        proc.emit(type="rate_limit_event", rate_limit_info={"rateLimitType": "5h", "status": "allowed"})
+        proc.emit(type="system", subtype="session_state_changed", state="idle")
+        async with asyncio.timeout(3):
+            await anext(handle.events())
+        windows = await driver.get_account_limits(account_ref="acct-a")
+        assert [(w.account_ref, w.window_id) for w in windows] == ([("acct-a", "5h")] if verified else [])
+    finally:
+        await handle.close()
+
+
+async def test_cancelled_mcp_creation_waits_for_writer_and_removes_artifact(tmp_path: Path, monkeypatch):
+    entered, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    spec = EngineSessionSpec(
+        session_id="s",
+        project_name="p",
+        data_root=tmp_path,
+        project_cwd=tmp_path,
+        user_id="u",
+        mcp_url="http://localhost/mcp",
+        mcp_bearer_token="fixture",
+    )
+    handle = ClaudeCodeSessionHandle(spec=spec, cli_path="unused", limits_cache={})
+    writer_finished = asyncio.Event()
+    write_text = Path.write_text
+
+    def write(path, *args, **kwargs):
+        try:
+            return write_text(path, *args, **kwargs)
+        finally:
+            loop.call_soon_threadsafe(writer_finished.set)
+
+    monkeypatch.setattr(Path, "write_text", write)
+    import tempfile
+
+    def create(*args, **kwargs):
+        loop.call_soon_threadsafe(entered.set)
+        release.wait()
+        path = tmp_path / "config"
+        path.mkdir()
+        return str(path)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", create)
+    task = asyncio.create_task(handle.start())
+    try:
+        async with asyncio.timeout(4):
+            await entered.wait()
+            task.cancel()
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await writer_finished.wait()
+    finally:
+        release.set()
+    assert not (tmp_path / "config").exists()
+
+
+async def test_fake_withdraws_only_messages_still_waiting(tmp_path):
+    from server.agent_runtime.fake_driver import FakeEngineDriver
+
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def run(ctx):
+        entered.set()
+        await release.wait()
+
+    driver = FakeEngineDriver(turn_handler=run)
+    spec = EngineSessionSpec(session_id="s", project_name="p", data_root=tmp_path, project_cwd=tmp_path, user_id="u")
+    handle = await driver.open_session(spec)
+    try:
+        await handle.send_message("first", message_uuid="started")
+        await asyncio.wait_for(entered.wait(), 2)
+        assert not await handle.cancel_queued_message("started")
+        driver.accept_inputs = False
+        await handle.send_message("next", message_uuid="pending")
+        assert await handle.cancel_queued_message("pending")
+        assert not await handle.cancel_queued_message("pending")
+        assert not await handle.cancel_queued_message("unknown")
+    finally:
+        release.set()
+        await handle.close()
+
+
+async def test_both_timed_out_auth_commands_are_reaped(monkeypatch):
+    processes = []
+
+    class TimedOut(WaitingProcess):
+        async def communicate(self):
+            raise TimeoutError
+
+    async def spawn(*args, **kwargs):
+        proc = TimedOut()
+        processes.append(proc)
+        return proc
+
+    stub_cli_spawn(monkeypatch, spawn)
+    probe = await ClaudeCodeDriver(default_cli_path=sys.executable).probe_auth()
+    assert probe.cli_installed
+    assert not probe.logged_in
+    assert len(processes) == 2
+    assert all(proc.reaped.is_set() for proc in processes)
+
+
+async def test_expired_login_stays_pollable_during_retention(monkeypatch):
+    proc = WaitingProcess()
+
+    async def spawn(*args, **kwargs):
+        return proc
+
+    stub_cli_spawn(monkeypatch, spawn)
+    driver = ClaudeCodeDriver(default_cli_path=sys.executable, oauth_timeout=0)
+    login = await driver.start_oauth_login()
+    terminal = await driver.poll_oauth_login(login.login_id)
+    assert terminal.status == "failed"
+    assert terminal.error == "OAuth login expired"
+    assert proc.reaped.is_set()

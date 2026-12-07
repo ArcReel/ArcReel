@@ -7,7 +7,7 @@ import { useAssistantSession } from "@/hooks/useAssistantSession";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import type { AgentCredential } from "@/types/agent-credential";
+import type { AgentConnection } from "@/types/agent-connection";
 import { AgentCopilot } from "./AgentCopilot";
 
 vi.mock("@/hooks/useAssistantSession", () => ({
@@ -16,14 +16,24 @@ vi.mock("@/hooks/useAssistantSession", () => ({
 
 const mockedUseAssistantSession = vi.mocked(useAssistantSession);
 
-function makeCredential(id: number, displayName: string, model: string, isActive = false): AgentCredential {
+function makeCredential(id: number, displayName: string, model: string, isActive = false): AgentConnection {
   return {
     id,
+    auth_mode: "api_key",
+    billing_mode: "metered",
+    protocol: "anthropic",
+    engine_kind: "claude_code",
+    engine_override: false,
     preset_id: "__custom__",
     display_name: displayName,
     icon_key: null,
     base_url: `https://gw-${id}.example`,
     api_key_masked: "sk-***",
+    account_ref: null,
+    account_label: null,
+    plan_tier: null,
+    cli_path: null,
+    state_dir: null,
     model,
     haiku_model: null,
     sonnet_model: null,
@@ -49,15 +59,15 @@ describe("AgentCopilot session config switcher", () => {
     updateSessionConfig.mockClear().mockResolvedValue(true);
 
     useProjectsStore.getState().setCurrentProject("demo", null);
-    vi.spyOn(API, "listAgentCredentials").mockResolvedValue({
-      credentials: [
+    vi.spyOn(API, "listAgentConnections").mockResolvedValue({
+      connections: [
         makeCredential(1, "网关 A", "shared-model", true),
         makeCredential(2, "网关 B", "alt-model", false),
       ],
     });
     vi.spyOn(API, "listAgentPresetProviders").mockResolvedValue({ providers: [], custom_sentinel_id: "__custom__" });
     vi.spyOn(API, "getAgentModelCapabilities").mockResolvedValue({
-      credential_id: 1,
+      connection_id: 1,
       model: "shared-model",
       effective_model: "shared-model",
       entry_display_name: "Shared",
@@ -70,6 +80,7 @@ describe("AgentCopilot session config switcher", () => {
       sendMessage,
       rewriteMessage: vi.fn().mockResolvedValue(true),
       answerQuestion: vi.fn().mockResolvedValue(undefined),
+      respondApproval: vi.fn().mockResolvedValue(undefined),
       interrupt: vi.fn().mockResolvedValue(undefined),
       createNewSession: vi.fn(),
       switchSession: vi.fn().mockResolvedValue(undefined),
@@ -87,13 +98,17 @@ describe("AgentCopilot session config switcher", () => {
       currentSessionId: "s1",
       sessionStatus: "idle",
       sessionConfig: {
-        credential_id: 1,
+        connection_id: 1,
         model: "shared-model",
         reasoning_effort: null,
-        credential_missing: false,
+        connection_missing: false,
         reasoning_efforts_known: false,
         allowed_reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
         hide_reasoning_effort: false,
+        permission_mode: "full-access",
+        account_changed: false,
+        archived_readonly: false,
+        capabilities: null,
       },
     });
     render(<AgentCopilot />);
@@ -108,7 +123,7 @@ describe("AgentCopilot session config switcher", () => {
     expect(warning).toHaveTextContent("上下文缓存将重建，费用可能增加");
     expect(updateSessionConfig).not.toHaveBeenCalled();
 
-    await user.click(screen.getByTestId("agent-credential-select"));
+    await user.click(screen.getByTestId("agent-connection-select"));
     await user.click(await screen.findByRole("option", { name: "网关 B" }));
     expect(screen.getByTestId("agent-switch-cache-warning")).toHaveTextContent(
       "继续对话会将既有对话上下文发送至所选服务",
@@ -117,7 +132,7 @@ describe("AgentCopilot session config switcher", () => {
     await user.click(screen.getByTestId("agent-model-switcher-apply"));
     await waitFor(() => {
       expect(updateSessionConfig).toHaveBeenCalledWith({
-        credential_id: 2,
+        connection_id: 2,
         model: "alt-model",
       });
     });
@@ -128,13 +143,17 @@ describe("AgentCopilot session config switcher", () => {
       currentSessionId: "s1",
       sessionStatus: "running",
       sessionConfig: {
-        credential_id: 1,
+        connection_id: 1,
         model: "shared-model",
         reasoning_effort: null,
-        credential_missing: false,
+        connection_missing: false,
         reasoning_efforts_known: false,
         allowed_reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
         hide_reasoning_effort: false,
+        permission_mode: "full-access",
+        account_changed: false,
+        archived_readonly: false,
+        capabilities: null,
       },
     });
     const { rerender } = render(<AgentCopilot />);
@@ -157,13 +176,17 @@ describe("AgentCopilot session config switcher", () => {
       currentSessionId: "s1",
       sessionStatus: "idle",
       sessionConfig: {
-        credential_id: 1,
+        connection_id: 1,
         model: "plain-model",
         reasoning_effort: null,
-        credential_missing: false,
+        connection_missing: false,
         reasoning_efforts_known: true,
         allowed_reasoning_efforts: [],
         hide_reasoning_effort: true,
+        permission_mode: "full-access",
+        account_changed: false,
+        archived_readonly: false,
+        capabilities: null,
       },
     });
     render(<AgentCopilot />);
@@ -177,24 +200,28 @@ describe("AgentCopilot session config switcher", () => {
       currentSessionId: "s1",
       sessionStatus: "idle",
       sessionConfig: {
-        credential_id: 99,
+        connection_id: 99,
         model: "shared-model",
         reasoning_effort: null,
-        credential_missing: true,
+        connection_missing: true,
         reasoning_efforts_known: false,
         allowed_reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
         hide_reasoning_effort: false,
+        permission_mode: "full-access",
+        account_changed: false,
+        archived_readonly: false,
+        capabilities: null,
       },
     });
     render(<AgentCopilot />);
 
-    expect(screen.getByTestId("agent-credential-missing-banner")).toHaveTextContent("Agent 供应商已被删除");
+    expect(screen.getByTestId("agent-connection-missing-banner")).toHaveTextContent(/智能体接入已被删除/);
     await user.type(screen.getByRole("combobox", { name: "Agent 输入" }), "保留的草稿");
     expect(screen.getByRole("button", { name: "发送消息" })).toBeDisabled();
     expect(sendMessage).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: "重新选择" }));
-    expect(await screen.findByTestId("agent-credential-select")).toBeInTheDocument();
+    expect(await screen.findByTestId("agent-connection-select")).toBeInTheDocument();
   });
 
   it("preserves user draft text when a session config switch fails", async () => {
@@ -204,13 +231,17 @@ describe("AgentCopilot session config switcher", () => {
       currentSessionId: "s1",
       sessionStatus: "idle",
       sessionConfig: {
-        credential_id: 1,
+        connection_id: 1,
         model: "shared-model",
         reasoning_effort: null,
-        credential_missing: false,
+        connection_missing: false,
         reasoning_efforts_known: false,
         allowed_reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
         hide_reasoning_effort: false,
+        permission_mode: "full-access",
+        account_changed: false,
+        archived_readonly: false,
+        capabilities: null,
       },
     });
     render(<AgentCopilot />);
@@ -232,19 +263,23 @@ describe("AgentCopilot session config switcher", () => {
       currentSessionId: "s-nonactive",
       sessionStatus: "idle",
       sessionConfig: {
-        credential_id: 2,
+        connection_id: 2,
         model: "limited-model",
         reasoning_effort: null,
-        credential_missing: false,
+        connection_missing: false,
         reasoning_efforts_known: true,
         allowed_reasoning_efforts: ["low", "high"],
         hide_reasoning_effort: false,
+        permission_mode: "full-access",
+        account_changed: false,
+        archived_readonly: false,
+        capabilities: null,
       },
     });
     render(<AgentCopilot />);
 
     await user.click(screen.getByTestId("agent-model-switcher-trigger"));
-    expect(await screen.findByTestId("agent-credential-select")).toHaveTextContent("网关 B");
+    expect(await screen.findByTestId("agent-connection-select")).toHaveTextContent("网关 B");
     expect(screen.getByRole("combobox", { name: "主对话模型" })).toHaveValue("limited-model");
     expect(screen.queryByTestId("agent-switch-cache-warning")).not.toBeInTheDocument();
   });
@@ -266,33 +301,37 @@ describe("AgentCopilot session config switcher", () => {
       currentSessionId: "s-keep-draft",
       sessionStatus: "idle",
       sessionConfig: {
-        credential_id: 1,
+        connection_id: 1,
         model: "shared-model",
         reasoning_effort: null,
-        credential_missing: false,
+        connection_missing: false,
         reasoning_efforts_known: false,
         allowed_reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
         hide_reasoning_effort: false,
+        permission_mode: "full-access",
+        account_changed: false,
+        archived_readonly: false,
+        capabilities: null,
       },
     });
     render(<AgentCopilot />);
 
     await user.click(screen.getByTestId("agent-model-switcher-trigger"));
-    await user.click(await screen.findByTestId("agent-credential-select"));
+    await user.click(await screen.findByTestId("agent-connection-select"));
     await user.click(await screen.findByRole("option", { name: "网关 B" }));
     const modelInput = screen.getByLabelText("主对话模型");
     fireEvent.change(modelInput, { target: { value: "custom-draft-model" } });
     expect(modelInput).toHaveValue("custom-draft-model");
     await user.click(screen.getByTestId("agent-model-switcher-apply"));
 
-    expect(screen.getByTestId("agent-credential-select")).toHaveTextContent("网关 B");
+    expect(screen.getByTestId("agent-connection-select")).toHaveTextContent("网关 B");
     expect(screen.getByLabelText("主对话模型")).toHaveValue("custom-draft-model");
     resolveSwitch(false);
 
     await waitFor(() => {
       expect(screen.getByTestId("agent-model-switcher-apply")).toBeEnabled();
     });
-    expect(screen.getByTestId("agent-credential-select")).toHaveTextContent("网关 B");
+    expect(screen.getByTestId("agent-connection-select")).toHaveTextContent("网关 B");
     expect(screen.getByLabelText("主对话模型")).toHaveValue("custom-draft-model");
   });
 });

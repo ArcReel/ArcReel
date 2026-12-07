@@ -82,7 +82,7 @@ async def submit_render_task(
             batch_id=batch_id,
             user_id=caller.user_id,
         )
-        if caller.source != "embedded":
+        if not caller.blocks_for_completion:
             batch = await services.queue.get_generation_batch(
                 project_name=scope.project_name, batch_id=batch_id, user_id=caller.user_id
             )

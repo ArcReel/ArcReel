@@ -21,6 +21,7 @@ import json
 import logging
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, active_artifact_currency_resolver
@@ -46,7 +47,18 @@ from server.agent_runtime.session_store import SessionMetaStore
 
 logger = logging.getLogger(__name__)
 
-WakeupDispatchOutcome = Literal["acknowledged", "unconfirmed"]
+WakeupDispatchOutcome = Literal["acknowledged", "queued_unconfirmed", "blocked", "unconfirmed"]
+
+_STRANDED_SUBMITTING_AGE_SECONDS = 60.0
+
+
+class WakeupBlockedError(RuntimeError):
+    """Pre-dispatch blocking condition (deleted connection, account change, archived session)."""
+
+    def __init__(self, reason: str, message: str = "") -> None:
+        self.reason = reason
+        super().__init__(message or reason)
+
 
 WAKEUP_CLIENT_KEY_PREFIX = "wakeup:"
 WAKEUP_PRESENTATION_CLIENT_KEY_PREFIX = "wakeup-presentation:"
@@ -154,6 +166,7 @@ class WakeupDeliveryCoordinator:
         projects: ProjectManager | None = None,
         receipt_checker: WakeupReceiptChecker | None = None,
         on_presented: Callable[[str, dict[str, Any]], None] | None = None,
+        held_by_engine: Callable[[str, str], bool] | None = None,
     ) -> None:
         self._queue = queue
         self._meta_store = meta_store
@@ -164,9 +177,13 @@ class WakeupDeliveryCoordinator:
         self._projects = projects
         self._receipt_checker = receipt_checker
         self._on_presented = on_presented
+        self._held_by_engine = held_by_engine
         self._unsubscribers: list[Callable[[], None]] = []
         self._tasks: set[asyncio.Task[Any]] = set()
         self._stopped = False
+
+    def set_on_presented(self, callback: Callable[[str, dict[str, Any]], None] | None) -> None:
+        self._on_presented = callback
 
     def set_dispatcher(self, dispatcher: WakeupDispatcher) -> None:
         self._dispatcher = dispatcher
@@ -349,7 +366,7 @@ class WakeupDeliveryCoordinator:
                     return "suppressed"
 
         if delivery.source_kind == "generation_batch":
-            batch = await self._load_batch_if_ready(delivery)
+            batch = await self._load_batch_if_ready(delivery, recover_stranded=True, is_startup=is_startup)
             if batch is None:
                 return "skipped"
             assert batch.terminal_payload is not None
@@ -404,7 +421,12 @@ class WakeupDeliveryCoordinator:
                     await WakeupDeliveryRepository(db).mark_suppressed(fresh.delivery_id, reason=ineligible_reason)
                 return "suppressed"
 
-            if await self._is_wakeup_confirmed(fresh):
+            confirmed = await self._is_wakeup_confirmed(fresh)
+            if not confirmed and self._held_by_engine is not None:
+                if self._held_by_engine(fresh.origin_session_id, wakeup_client_key(fresh.delivery_id)):
+                    return "skipped"
+                confirmed = await self._is_wakeup_confirmed(fresh)
+            if confirmed:
                 async with self._session_factory() as db:
                     await WakeupDeliveryRepository(db).mark_acknowledged(fresh.delivery_id)
                 return "acknowledged"
@@ -455,11 +477,19 @@ class WakeupDeliveryCoordinator:
             return "session_deleted"
         if meta.superseded_by is not None:
             return "session_superseded"
+        if meta.archived_readonly:
+            return "session_archived"
         if meta.project_name != delivery.project_name:
             return "project_mismatch"
         return None
 
-    async def _load_batch_if_ready(self, delivery: WakeupDeliveryRecord) -> GenerationBatchReadModel | None:
+    async def _load_batch_if_ready(
+        self,
+        delivery: WakeupDeliveryRecord,
+        *,
+        recover_stranded: bool = False,
+        is_startup: bool = False,
+    ) -> GenerationBatchReadModel | None:
         if not delivery.batch_id:
             return None
         resolver = await asyncio.to_thread(_currency_resolver, self._projects, delivery.project_name)
@@ -472,6 +502,32 @@ class WakeupDeliveryCoordinator:
             )
         except GenerationBatchNotFound:
             return None
+        if (
+            batch.submission_state == "submitting"
+            and recover_stranded
+            and batch.counts.total > 0
+            and not self._queue.is_batch_submitting_locally(delivery.batch_id)
+        ):
+            created_dt = datetime.fromisoformat(delivery.created_at)
+            if created_dt.tzinfo is None:
+                created_dt = created_dt.replace(tzinfo=UTC)
+            now_dt = utc_now()
+            if now_dt.tzinfo is None:
+                now_dt = now_dt.replace(tzinfo=UTC)
+            age_seconds = max(0.0, (now_dt - created_dt).total_seconds())
+            if is_startup or age_seconds >= _STRANDED_SUBMITTING_AGE_SECONDS:
+                promoted = await self._queue.recover_stranded_submitting_batch(
+                    project_name=delivery.project_name,
+                    batch_id=delivery.batch_id,
+                    user_id=delivery.user_id,
+                )
+                if promoted:
+                    batch = await self._queue.get_generation_batch(
+                        project_name=delivery.project_name,
+                        batch_id=delivery.batch_id,
+                        user_id=delivery.user_id,
+                        resolver=resolver,
+                    )
         if batch.submission_state != "submitted" or not batch.done or batch.terminal_payload is None:
             return None
         return batch
@@ -527,8 +583,12 @@ class WakeupDeliveryCoordinator:
                     terminal_payload=terminal_payload,
                 ),
             )
+            blocked_reason: str | None = None
             try:
                 outcome = await self._dispatcher.dispatch_wakeup(envelope)
+            except WakeupBlockedError as exc:
+                blocked_reason = exc.reason
+                outcome = "blocked"
             except Exception:
                 logger.exception(
                     "唤醒派发后出现异常，仅呈现终态结果且绝不重放 delivery_id=%s session_id=%s",
@@ -542,15 +602,19 @@ class WakeupDeliveryCoordinator:
                     await WakeupDeliveryRepository(db).mark_acknowledged(fresh.delivery_id)
                 return "acknowledged"
 
+            if outcome == "queued_unconfirmed":
+                return "dispatched"
+
+            presentation_reason = blocked_reason or "dispatch_unconfirmed_after_crash"
             await self._present_terminal_result_passively(
                 fresh,
                 terminal_payload=terminal_payload,
-                reason="dispatch_unconfirmed_after_crash",
+                reason=presentation_reason,
             )
             async with self._session_factory() as db:
                 await WakeupDeliveryRepository(db).mark_suppressed(
                     fresh.delivery_id,
-                    reason="dispatch_unconfirmed_after_crash",
+                    reason=presentation_reason,
                     terminal_payload=terminal_payload,
                 )
             return "suppressed"
@@ -581,6 +645,7 @@ __all__ = [
     "ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT",
     "WAKEUP_CLIENT_KEY_PREFIX",
     "WAKEUP_PRESENTATION_CLIENT_KEY_PREFIX",
+    "WakeupBlockedError",
     "WakeupDeliveryCoordinator",
     "WakeupDeliveryEnvelope",
     "WakeupDispatchOutcome",
