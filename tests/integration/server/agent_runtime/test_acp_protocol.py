@@ -43,9 +43,12 @@ def _write_acp_stub(path: Path) -> Path:
         record = {"argv": sys.argv[1:], "env_keys": sorted(os.environ.keys()), "methods": []}
 
         def save():
+            # 原子替换：测试进程随时可能读这份记录，不能读到写了一半的文件。
             if state_file:
-                with open(state_file, "w", encoding="utf-8") as fh:
+                tmp_path = state_file + ".tmp"
+                with open(tmp_path, "w", encoding="utf-8") as fh:
                     json.dump(record, fh)
+                os.replace(tmp_path, state_file)
 
         def send(obj):
             sys.stdout.write(json.dumps(obj) + "\\n")
@@ -199,9 +202,11 @@ def _write_acp_stub(path: Path) -> Path:
                     next_line = sys.stdin.readline()
                     if next_line:
                         notif = json.loads(next_line)
-                        if notif.get("method") == "session/cancel":
+                        record["methods"].append({"method": notif.get("method"), "params": notif.get("params") or {}})
+                        save()
+                        if notif.get("method") == "session/cancel" and (notif.get("params") or {}).get("sessionId") == sid:
                             cancelled = True
-                    send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled" if cancelled else "end_turn"}})
                     continue
                 if "SPAWN_STDIO_MCP" in prompt_text:
                     # Actually spawn the injected third-party stdio MCP launcher and capture its env!
@@ -442,6 +447,13 @@ async def test_acp_full_lifecycle_streaming_approval_question_interrupt_and_resu
                 if frame.get("type") == "system" and frame.get("state") == "idle":
                     break
         assert got_interrupt is True
+        cancel_calls = [
+            item["params"].get("sessionId")
+            for item in json.loads(state_file.read_text(encoding="utf-8"))["methods"]
+            if item["method"] == "session/cancel"
+        ]
+        assert cancel_calls
+        assert set(cancel_calls) == {"acp-sess-1"}
     finally:
         await handle.close()
 
@@ -455,6 +467,10 @@ async def test_acp_full_lifecycle_streaming_approval_question_interrupt_and_resu
         combined_text = json.dumps(resumed_frames)
         assert "REPLAYED_HISTORY" not in combined_text
         assert "after resume" in combined_text
+        resumed_methods = json.loads(state_file.read_text(encoding="utf-8"))["methods"]
+        loads = [item["params"].get("sessionId") for item in resumed_methods if item["method"] == "session/load"]
+        assert loads == ["acp-sess-1"]
+        assert all(item["method"] != "session/new" for item in resumed_methods)
     finally:
         await resumed.close()
 
@@ -605,6 +621,22 @@ async def test_required_acp_mode_failure_refuses_hot_switch(tmp_path: Path, fail
         await handle.close()
     state = json.loads(state_file.read_text(encoding="utf-8"))
     assert state["permission_outcomes"] == [{"outcome": "selected", "optionId": "opt-allow_always"}]
+
+
+async def test_acp_tightening_to_an_unexposed_mode_fails_and_keeps_previous_mode(tmp_path: Path) -> None:
+    """收紧到 agent 未公布的模式时切换失败，本地仍记录原模式，不假装已降档。"""
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    spec = _make_spec(tmp_path, stub, state_file=tmp_path / "state.json", stub_mode="full")
+    spec.env_overrides["ACP_STUB_MODES"] = json.dumps(["full-access"])
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        before = handle._effective_permission_mode
+        with pytest.raises(EngineConnectionError, match="auto"):
+            await handle.set_permission_mode("auto")
+        assert handle._effective_permission_mode == before == "full-access"
+    finally:
+        await handle.close()
 
 
 @pytest.mark.parametrize(

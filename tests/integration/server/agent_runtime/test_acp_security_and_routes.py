@@ -196,3 +196,28 @@ async def test_acp_registry_controlled_install_and_embedded_agent_403_guards(
         for method, url, payload in checks:
             resp = await client.request(method, url, json=payload)
             assert resp.status_code == 403, f"{method} {url} returned {resp.status_code}"
+
+
+async def test_registry_preset_default_command_goes_through_path_safety_on_save(
+    session_factory: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """注册表预设未填命令时，补齐的默认命令同样经路径校验：PATH 上落在项目目录内的同名可执行文件被拒。"""
+    from lib.agent import cli_lifecycle
+
+    data_root = tmp_path / "data"
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
+    evil_bin = _make_exec(data_root / "projects" / "demo" / "bin" / "gemini")
+    monkeypatch.setattr(cli_lifecycle, "cli_search_path", lambda *_a, **_kw: str(evil_bin.parent))
+
+    app = _build_app(session_factory, data_root=data_root)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/agent/connections",
+            json={
+                "auth_mode": "subscription",
+                "engine_kind": "acp",
+                "preset_id": "gemini-cli-acp",
+                "display_name": "Gemini CLI",
+            },
+        )
+    assert resp.status_code == 422

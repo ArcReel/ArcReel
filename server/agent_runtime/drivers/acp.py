@@ -76,6 +76,7 @@ ISOLATED_MCP_STDIO_LAUNCHER_ARGS: tuple[str, ...] = (
 _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _RPC_INIT_TIMEOUT_S = 30.0
 _RPC_CONTROL_TIMEOUT_S = 30.0
+_CANCEL_REPLY_TIMEOUT_S = 1.0
 _PROBE_TIMEOUT_S = 15.0
 _URL_RE = re.compile(r"https://[^\s\"'<>]+")
 _ANTIGRAVITY_BINARY_STEMS = frozenset({"agy", "antigravity"})
@@ -623,22 +624,18 @@ def _select_permission_option_id(
     if not options:
         return None
     kind_preferences: dict[str, tuple[str, ...]] = {
-        "allow_once": ("allow_once", "allow_always"),
-        "allow_session": ("allow_always", "allow_once"),
+        "allow_once": ("allow_once",),
+        "allow_session": ("allow_once",),
         "allow_always": ("allow_always", "allow_once"),
         "deny": ("reject_once", "reject_always"),
         "deny_with_feedback": ("reject_once", "reject_always"),
     }
-    preferred_kinds = kind_preferences.get(decision, ("reject_once",))
+    preferred_kinds = kind_preferences.get(decision, ("reject_once", "reject_always"))
     for kind in preferred_kinds:
         for opt in options:
             if str(opt.get("kind") or "").lower() == kind and isinstance(opt.get("optionId"), str):
                 return opt["optionId"]
-    if decision.startswith("allow"):
-        for opt in options:
-            if "allow" in str(opt.get("kind") or "").lower() and isinstance(opt.get("optionId"), str):
-                return opt["optionId"]
-    else:
+    if not decision.startswith("allow"):
         for opt in options:
             if "reject" in str(opt.get("kind") or "").lower() and isinstance(opt.get("optionId"), str):
                 return opt["optionId"]
@@ -1037,7 +1034,8 @@ class AcpSessionHandle:
         except asyncio.CancelledError:
             with contextlib.suppress(Exception):
                 if method == "session/request_permission":
-                    await self._send_rpc_result(req_id, {"outcome": {"outcome": "cancelled"}})
+                    async with asyncio.timeout(_CANCEL_REPLY_TIMEOUT_S):
+                        await self._send_rpc_result(req_id, {"outcome": {"outcome": "cancelled"}})
             raise
         except Exception as exc:
             with contextlib.suppress(Exception):
@@ -1428,8 +1426,13 @@ class AcpSessionHandle:
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         effective = self._resolve_permission_mode(mode)
+        tightening = effective == "approval-required" or (
+            PERMISSION_MODES.index(effective) < PERMISSION_MODES.index(self._effective_permission_mode)
+        )
         if self._engine_thread_id and self._features.available_mode_ids:
             target_mode = _select_acp_mode_id(effective, self._features.available_mode_ids)
+            if target_mode is None and tightening:
+                raise EngineConnectionError(f"ACP agent exposes no session mode for {effective}")
             if target_mode is not None:
                 try:
                     await self._send_rpc(
@@ -1438,8 +1441,8 @@ class AcpSessionHandle:
                         timeout_s=_RPC_CONTROL_TIMEOUT_S,
                     )
                 except Exception as exc:
-                    if effective == "approval-required":
-                        raise EngineConnectionError("ACP agent failed to enter approval-required mode") from exc
+                    if tightening:
+                        raise EngineConnectionError(f"ACP agent failed to enter {effective} mode") from exc
                     if not isinstance(exc, _AcpJsonRpcError):
                         raise
         self._effective_permission_mode = effective

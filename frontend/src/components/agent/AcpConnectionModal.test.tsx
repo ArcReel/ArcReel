@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createDeferred } from "@/test/deferred";
 import type { AcpRegistryResponse, EngineAuthProbe } from "@/types/agent-connection";
 import { AddCredentialModal } from "./AddCredentialModal";
 
@@ -159,6 +160,57 @@ describe("ACP & Antigravity connection modal", () => {
         cli_args: ["--stdio", "$(echo literal)"],
       }),
     );
+  });
+
+  it.each(["antigravity", "acp-local"])("submits an API key after selecting the %s subscription", async (choice) => {
+    respondAt("GET", "/agent/protocols", () => ({
+      protocols: [{
+        protocol: "anthropic", default_engine_kind: "claude_code", supported_engine_kinds: ["claude_code"],
+        available_engine_kinds: ["claude_code"], supports_presets: true,
+      }],
+    }));
+    const onSubmit = vi.fn();
+    render(<AddCredentialModal open presets={[]} customSentinelId="__custom__" onSubmit={onSubmit} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
+    fireEvent.click(screen.getByTestId(`sub-engine-${choice}`));
+    fireEvent.click(screen.getByTestId("auth-mode-api-key"));
+    await screen.findByTestId("protocol-chip-anthropic");
+    fireEvent.change(screen.getByLabelText(/代理地址/), { target: { value: "https://example.com" } });
+    fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "example-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ auth_mode: "api_key", preset_id: "__custom__" }));
+  });
+
+  it("keeps the selected registry entry's pending install when an earlier install completes", async () => {
+    const gemini = registryPayload.entries[1];
+    const opencode = { ...gemini, entry_id: "opencode", display_name: "OpenCode", command: "opencode" };
+    respondAt("GET", "/agent/acp/registry", () => ({ entries: [gemini, opencode] }));
+    const first = createDeferred<void>();
+    const second = createDeferred<void>();
+    for (const [entry, pending] of [[gemini, first], [opencode, second]] as const) {
+      respondAt("POST", `/agent/acp/registry/${entry.entry_id}/install`, async () => {
+        await pending.promise;
+        return {
+          entry_id: entry.entry_id, status: "manual_confirmed", install_hint: `install-${entry.entry_id}`,
+          job_id: null, allow_silent_auto_update: false,
+        };
+      });
+    }
+    render(<AddCredentialModal open presets={[]} customSentinelId="__custom__" onSubmit={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
+    fireEvent.click(screen.getByTestId("sub-engine-acp-local"));
+    for (const entry of [gemini, opencode]) {
+      fireEvent.click(await screen.findByTestId(`acp-registry-entry-${entry.entry_id}`));
+      fireEvent.click(screen.getByTestId("acp-confirm-unverified"));
+      fireEvent.click(screen.getByTestId("acp-install-registry-entry"));
+    }
+    await act(async () => first.resolve());
+    expect(screen.queryByText(/install-gemini-cli-acp/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("acp-install-registry-entry")).toBeDisabled();
+    await act(async () => second.resolve());
+    expect(await screen.findByText(/install-opencode/)).toBeVisible();
+    expect(screen.getByTestId("acp-install-registry-entry")).toBeEnabled();
   });
 
   it("requires explicit confirmation before installing an unverified ACP registry entry", async () => {

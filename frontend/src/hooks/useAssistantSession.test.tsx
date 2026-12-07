@@ -2721,7 +2721,7 @@ describe("useAssistantSession", () => {
     expect(useAssistantStore.getState().currentSessionId).toBe("session-1");
   });
 
-  it("marks a rewrite startup failure by origin so the card does not replay the composer", async () => {
+  it.each(["rewrite", "summary_branch"] as const)("marks a %s startup failure with its origin", async (origin) => {
     mockIdleSession([userEntry(0, "原始消息")]);
     const failure = {
       version: 1,
@@ -2736,7 +2736,7 @@ describe("useAssistantSession", () => {
       },
       raw: {},
     };
-    vi.spyOn(API, "rewriteAssistantMessage").mockRejectedValue(
+    vi.spyOn(API, origin === "rewrite" ? "rewriteAssistantMessage" : "branchAssistantSessionFromSummary").mockRejectedValue(
       new AgentFailureError("Agent 启动失败", failure),
     );
 
@@ -2747,12 +2747,13 @@ describe("useAssistantSession", () => {
     useAssistantStore.getState().setEditingTurnUuid("u-0");
 
     await act(async () => {
-      expect(await result.current.rewriteMessage("u-0", "改写后的消息")).toBe(false);
+      const operation = origin === "rewrite" ? result.current.rewriteMessage("u-0", "改写后的消息") : result.current.branchFromSummary();
+      expect(await operation).toBe(false);
     });
 
     const state = useAssistantStore.getState();
     expect(state.startupFailure).toEqual(failure);
-    expect(state.startupFailureOrigin).toBe("rewrite");
+    expect(state.startupFailureOrigin).toBe(origin);
     expect(state.editingTurnUuid).toBe("u-0");
   });
 

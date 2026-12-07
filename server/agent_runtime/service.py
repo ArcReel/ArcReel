@@ -30,7 +30,7 @@ from lib.config.repository import SystemSettingRepository
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_queue import get_generation_queue
-from lib.i18n import DEFAULT_LOCALE
+from lib.i18n import DEFAULT_LOCALE, _
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from server.agent_runtime.driver import (
@@ -621,6 +621,7 @@ class AssistantService:
         }
 
     _INTERRUPT_SETTLE_TIMEOUT = 30.0
+    _SUMMARY_BRANCH_MAX_LINES = 20
     _INTERRUPT_SETTLE_POLL = 0.05
 
     async def rewrite_message(
@@ -805,13 +806,17 @@ class AssistantService:
 
         entries = await self.event_log.list_entries(session_id)
         selected: list[dict[str, Any]] = []
+        anchor_found = anchor_entry_uuid is None
         for entry in entries:
             if anchor_entry_uuid and entry.get("uuid") == anchor_entry_uuid:
+                anchor_found = True
                 break
             selected.append(entry)
+        if not anchor_found:
+            raise RewriteAnchorError(f"anchor {anchor_entry_uuid} is not an entry of session {session_id}")
 
         summary_lines: list[str] = []
-        for entry in selected[-20:]:
+        for entry in selected:
             etype = entry.get("type")
             if etype not in ("user", "assistant") or entry.get("parent_tool_use_id"):
                 continue
@@ -830,15 +835,19 @@ class AssistantService:
                 continue
             if len(snippet) > 400:
                 snippet = snippet[:399] + "…"
-            speaker = "User" if etype == "user" else "Assistant"
+            speaker = _(
+                "summary_branch_speaker_user" if etype == "user" else "summary_branch_speaker_assistant",
+                locale=locale,
+            )
             summary_lines.append(f"- {speaker}: {snippet}")
+        summary_lines = summary_lines[-self._SUMMARY_BRANCH_MAX_LINES :]
 
-        summary_body = "\n".join(summary_lines) if summary_lines else "(No prior text messages recorded.)"
-        user_text = content.strip()
-        prefix = f"[Branched from event-log summary of session {session_id}]\n{summary_body}"
-        combined_text = f"{prefix}\n\n{user_text}" if user_text else f"{prefix}\n\nContinue from this summary."
+        summary_body = "\n".join(summary_lines) if summary_lines else _("summary_branch_empty", locale=locale)
+        user_text = content.strip() or _("summary_branch_continue", locale=locale)
+        prefix = f"{_('summary_branch_header', locale=locale, session_id=session_id)}\n{summary_body}"
+        combined_text = f"{prefix}\n\n{user_text}"
         prompt = self._prepare_content(combined_text, images)
-        display_title = (meta.title or "Summary branch")[:72]
+        display_title = (meta.title or _("summary_branch_default_title", locale=locale))[:72]
 
         new_session_id = await self.session_manager.send_new_session(
             project_name,

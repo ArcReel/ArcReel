@@ -555,6 +555,7 @@ class CodexSessionHandle:
         self._account_ref: str | None = None
         self._current_model: str | None = spec.model.strip() if spec.model and spec.model.strip() else None
         self._active_turn_id: str | None = None
+        self._finished_turn_ids: set[str] = set()
         self._turn_usage_breakdown: dict[str, Any] | None = None
         self._total_usage_breakdown: dict[str, Any] | None = None
         self._billed_thread_total: dict[str, int] | None = None
@@ -1056,6 +1057,9 @@ class CodexSessionHandle:
             if model_usage is not None:
                 result_frame["model_usage"] = model_usage
 
+            finished_id = turn_map.get("id")
+            if isinstance(finished_id, str):
+                self._finished_turn_ids.add(finished_id)
             self._active_turn_id = None
             self._event_queue.put_nowait(result_frame)
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "idle"})
@@ -1374,6 +1378,9 @@ class CodexSessionHandle:
                         "input": inputs,
                     },
                 )
+                self._event_queue.put_nowait(
+                    {"type": "command_lifecycle", "command_uuid": message_uuid, "state": "accepted"}
+                )
                 return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=False)
             except EngineConnectionError:
                 if self._active_turn_id is not None:
@@ -1394,8 +1401,9 @@ class CodexSessionHandle:
             turn_params["effort"] = effort
         resp = await self._rpc_call("turn/start", turn_params)
         turn = resp.get("turn")
-        if isinstance(turn, Mapping) and isinstance(turn.get("id"), str):
+        if isinstance(turn, Mapping) and isinstance(turn.get("id"), str) and turn["id"] not in self._finished_turn_ids:
             self._active_turn_id = turn["id"]
+        self._event_queue.put_nowait({"type": "command_lifecycle", "command_uuid": message_uuid, "state": "started"})
         self._event_queue.put_nowait(
             {
                 "type": "user",
@@ -1883,7 +1891,7 @@ class CodexDriver:
             local_url = f"http://127.0.0.1:{port}{parsed.path}"
             if parsed.query:
                 local_url = f"{local_url}?{parsed.query}"
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False, trust_env=False) as client:
                 await client.get(local_url)
         elif code and code.strip():
             raise ValueError("Codex remote callback requires pasting the full localhost callback URL")

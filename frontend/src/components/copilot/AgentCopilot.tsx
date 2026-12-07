@@ -194,7 +194,7 @@ export function AgentCopilot() {
           key={currentSessionId ?? "draft"}
           ref={flowRef}
           onSubmitEdit={supportsRewrite ? handleSubmitEdit : undefined}
-          onRetryStartup={startupFailureOrigin === "rewrite" ? undefined : () => composerRef.current?.send()}
+          onRetryStartup={startupFailureOrigin === "send" ? () => composerRef.current?.send() : undefined}
         />
       )}
 

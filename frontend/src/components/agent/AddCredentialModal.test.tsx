@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
+import { createDeferred } from "@/test/deferred";
 import type { PresetProvider, ProtocolRoute } from "@/types/agent-connection";
 
 import { AddCredentialModal } from "./AddCredentialModal";
@@ -647,6 +648,38 @@ describe("AddCredentialModal", () => {
       expect(panel.queryByText(/发现端点|Discovery endpoint|Endpoint discovery/i)).not.toBeInTheDocument();
     });
 
+    it.each(["protocol", "API key"])("discards a late result after changing the %s and keeps the new test pending", async (field) => {
+      vi.mocked(API.listAgentProtocols).mockResolvedValue({
+        protocols: [
+          { protocol: "anthropic", default_engine_kind: "claude_code", supported_engine_kinds: ["claude_code"], available_engine_kinds: ["claude_code"], supports_presets: true },
+          { protocol: "gemini", default_engine_kind: "pi", supported_engine_kinds: ["pi"], available_engine_kinds: ["pi"], supports_presets: false },
+        ],
+      });
+      const first = createDeferred<typeof okResult>();
+      const second = createDeferred<typeof okResult>();
+      const testDraft = vi.spyOn(API, "testAgentConnectionDraft")
+        .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      render(<AddCredentialModal open presets={presets} customSentinelId="__custom__" onSubmit={vi.fn()} onClose={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
+      fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "example-key" } });
+      const button = screen.getByTestId("test-connection");
+      fireEvent.click(button);
+      if (field === "protocol") {
+        fireEvent.click(await screen.findByTestId("protocol-chip-gemini"));
+      } else {
+        fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "updated-key" } });
+      }
+      expect(button).toBeEnabled();
+      fireEvent.click(button);
+      expect(testDraft).toHaveBeenCalledTimes(2);
+      await act(async () => first.resolve(okResult));
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      expect(button).toBeDisabled();
+      await act(async () => second.resolve({ ...okResult, messages_url: "https://example.com/new-result" }));
+      expect(screen.getByRole("status")).toHaveTextContent("https://example.com/new-result");
+      expect(button).toBeEnabled();
+    });
+
     it("keeps the result when the parent re-renders with a new initial object", async () => {
       vi.spyOn(API, "testAgentConnectionDraft").mockResolvedValue(okResult);
       const props = { presets, customSentinelId: "__custom__", onSubmit: vi.fn(), onClose: vi.fn() };
@@ -923,6 +956,22 @@ describe("AddCredentialModal multi-protocol routing and Codex OAuth", () => {
         base_url: "https://api.openai.com/v1",
       }),
     );
+  });
+
+  it("edits an OpenAI Responses connection using the available Pi engine", async () => {
+    vi.mocked(API.listAgentProtocols).mockResolvedValue({
+      protocols: [{ protocol: "openai_responses", default_engine_kind: "codex", supported_engine_kinds: ["codex", "pi"], available_engine_kinds: ["codex", "pi"], supports_presets: false }],
+    });
+    const onSubmit = vi.fn();
+    render(<AddCredentialModal open mode="edit" presets={presets} customSentinelId="__custom__"
+      initial={{ protocol: "openai_responses", engine_kind: "codex", base_url: "https://example.com/v1" }}
+      onSubmit={onSubmit} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: "高级模型路由" }));
+    await userEvent.click(screen.getByTestId("engine-override-select"));
+    expect(screen.queryByRole("option", { name: "Claude Code" })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("option", { name: "Pi" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ protocol: "openai_responses", engine_kind: "pi" }));
   });
 
   it("allows selecting Codex subscription engine and probes/submits codex engine_kind", async () => {

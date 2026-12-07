@@ -33,7 +33,7 @@ export interface CredentialForm {
   setEngineKind: (v: string) => void;
   setCliPath: (v: string) => void;
   setCliArgs: (v: string[]) => void;
-  setPresetIdRaw: (v: string) => void;
+  setSubscriptionPresetId: (v: string) => void;
   setApiKey: (v: string) => void;
   setBaseUrl: (v: string) => void;
   setDisplayName: (v: string) => void;
@@ -60,7 +60,13 @@ export function useCredentialForm(
   const [billingMode, setBillingMode] = useState<AgentBillingMode>(initialBillingMode);
   const [protocol, setProtocolState] = useState<AgentWireProtocol>(initial?.protocol ?? "anthropic");
   const [engineKind, setEngineKind] = useState<string>(initial?.engine_kind ?? "");
-  const [presetId, setPresetId] = useState(initial?.preset_id ?? customSentinelId);
+  const [apiKeyPresetId, setApiKeyPresetId] = useState(
+    initialAuthMode === "api_key" ? initial?.preset_id ?? customSentinelId : customSentinelId,
+  );
+  const [subscriptionPresetId, setSubscriptionPresetId] = useState(
+    initialAuthMode === "subscription" ? initial?.preset_id ?? customSentinelId : customSentinelId,
+  );
+  const presetId = authMode === "api_key" ? apiKeyPresetId : subscriptionPresetId;
   const [cliPath, setCliPath] = useState(initial?.cli_path ?? "");
   const [cliArgs, setCliArgs] = useState<string[]>(initial?.cli_args ? [...initial.cli_args] : []);
   const [apiKey, setApiKey] = useState(initial?.api_key ?? "");
@@ -96,13 +102,13 @@ export function useCredentialForm(
     setEngineKind("");
     clearModels();
     if (next !== "anthropic") {
-      setPresetId(customSentinelId);
+      setApiKeyPresetId(customSentinelId);
     }
   };
 
   const setPreset = (id: string) => {
     if (id === presetId) return;
-    setPresetId(id);
+    setApiKeyPresetId(id);
     clearModels();
     if (id === customSentinelId) {
       setBaseUrl("");
@@ -177,7 +183,7 @@ export function useCredentialForm(
     setEngineKind,
     setCliPath,
     setCliArgs,
-    setPresetIdRaw: setPresetId,
+    setSubscriptionPresetId,
     setApiKey,
     setBaseUrl,
     setDisplayName,

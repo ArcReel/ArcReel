@@ -39,7 +39,7 @@ from server.agent_runtime.event_log import EventLogStore, build_user_entry
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.models import LiveMessage
-from server.agent_runtime.service import AssistantService
+from server.agent_runtime.service import AssistantService, RewriteAnchorError
 from server.agent_runtime.session_manager import (
     AgentStartupError,
     DriverDelegatedSessionRunner,
@@ -300,6 +300,74 @@ async def test_summary_branch_retry_with_same_client_key_replays_accepted_sessio
         assert retry["branch_mode"] == recovered["branch_mode"] == "summary"
         assert retry["origin_session_id"] == origin_id
         assert len(pi.opened_specs) == opened_before + 1
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+def _text_of(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    assert isinstance(content, list)
+    return "\n".join(str(block.get("text") or "") for block in content if isinstance(block, dict))
+
+
+@pytest.mark.asyncio
+async def test_summary_branch_keeps_last_text_entries_localizes_and_rejects_unknown_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """摘要取最后 20 条有文字的消息（工具噪声不挤占窗口），系统文字按 locale 输出；锚点不存在时不建会话。"""
+    pi = FakeEngineDriver(
+        engine_kind="pi",
+        capabilities=EngineCapabilities(engine_kind="pi", supports_cold_resume=True, supports_native_fork=False),
+        current_account_ref=None,
+    )
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, pi)
+    service.session_manager.drivers.register(pi)
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Chat Gateway",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="openai_chat",
+                engine_kind="pi",
+                base_url="https://gateway.example/v1",
+                api_key="sk-chat",
+            )
+            await db.commit()
+            conn_id = conn.id
+        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=conn_id)
+        origin_id = res["session_id"]
+        await _wait_idle(service, origin_id)
+
+        crafted: list[dict[str, object]] = [
+            {"uuid": f"u{i}", "type": "user", "content": [{"type": "text", "text": f"msg-{i}"}]} for i in range(25)
+        ]
+        crafted += [
+            {"uuid": f"t{i}", "type": "assistant", "content": [{"type": "tool_use", "id": f"x{i}"}]} for i in range(30)
+        ]
+        crafted.append({"uuid": "anchor", "type": "user", "content": [{"type": "text", "text": "after-anchor"}]})
+
+        async def fake_entries(_session_id: str) -> list[dict[str, object]]:
+            return crafted
+
+        monkeypatch.setattr(service.event_log, "list_entries", fake_entries)
+        opened_before = len(pi.opened_specs)
+
+        with pytest.raises(RewriteAnchorError):
+            await service.branch_session_from_summary("demo", origin_id, content="", anchor_entry_uuid="missing")
+        assert len(pi.opened_specs) == opened_before
+
+        await service.branch_session_from_summary(
+            "demo", origin_id, content="", anchor_entry_uuid="anchor", locale="en"
+        )
+        sent = _text_of(pi.handles[-1].sent_messages[0]["content"])
+        assert "msg-4\n" not in sent
+        assert "- User: msg-5" in sent
+        assert "- User: msg-24" in sent
+        assert "after-anchor" not in sent
+        assert "Continue from this summary." in sent
     finally:
         await service.shutdown()
         await engine.dispose()

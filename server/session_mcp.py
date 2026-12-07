@@ -317,6 +317,7 @@ ENGINE_TOOL_USE_ID_META_KEYS: tuple[str, ...] = (
     "arcreel/toolUseId",
     "codex/toolUseId",
     "openai/toolUseId",
+    "callId",
 )
 
 

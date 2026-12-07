@@ -376,6 +376,7 @@ class PiSessionHandle:
         self._stdout_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
         self._ui_tasks: dict[str, asyncio.Task[None]] = {}
+        self._pending_queued_inputs: list[tuple[str, str]] = []
         self._write_lock = asyncio.Lock()
         self._pending_rpc: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._rpc_counter = 0
@@ -829,6 +830,9 @@ class PiSessionHandle:
 
         if etype == "message_start":
             msg = frame.get("message")
+            if isinstance(msg, Mapping) and msg.get("role") == "user":
+                self._settle_dequeued_input(msg)
+                return
             if isinstance(msg, Mapping) and msg.get("role") == "assistant":
                 msg_id = f"pi-msg-{uuid.uuid4().hex[:10]}"
                 self._current_stream_msg_id = msg_id
@@ -973,18 +977,43 @@ class PiSessionHandle:
         cmd: dict[str, Any] = {"type": "prompt", "message": text}
         if images:
             cmd["images"] = images
-        if self._is_streaming:
+        queued = self._is_streaming
+        pending = (message_uuid, text)
+        if queued:
             cmd["streamingBehavior"] = "steer" if priority == "now" else "followUp"
-        await self._rpc_command(cmd)
-        return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=self._is_streaming)
+            self._pending_queued_inputs.append(pending)
+        try:
+            await self._rpc_command(cmd)
+        except BaseException:
+            if pending in self._pending_queued_inputs:
+                self._pending_queued_inputs.remove(pending)
+            raise
+        return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=queued)
+
+    def _settle_dequeued_input(self, message: Mapping[str, Any]) -> None:
+        """Pi 取出排队输入开始执行时发出 user 消息的 message_start：据此通知管理器结算对应的排队消息。"""
+        if not self._pending_queued_inputs:
+            return
+        content = message.get("content")
+        if isinstance(content, str):
+            text = content
+        elif isinstance(content, list):
+            text = "\n".join(
+                str(block.get("text") or "")
+                for block in content
+                if isinstance(block, Mapping) and block.get("type") == "text"
+            )
+        else:
+            text = ""
+        index = next((i for i, (_uuid, sent) in enumerate(self._pending_queued_inputs) if sent == text), 0)
+        message_uuid, _text = self._pending_queued_inputs.pop(index)
+        self._event_queue.put_nowait({"type": "command_lifecycle", "command_uuid": message_uuid, "state": "started"})
 
     async def cancel_queued_message(self, message_uuid: str) -> bool:
         del message_uuid
         return False
 
     async def interrupt(self) -> None:
-        # 扩展的审批 / 提问对话框绑定了 Pi 的中断信号，abort 会以未作答结束它们；
-        # 这里同时撤下 ArcReel 侧仍在等待的审批与提问，避免停止后界面上残留待答项。
         pending_ui = list(self._ui_tasks.values())
         for task in pending_ui:
             task.cancel()

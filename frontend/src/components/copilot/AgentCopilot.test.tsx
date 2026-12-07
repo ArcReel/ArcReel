@@ -138,6 +138,21 @@ describe("AgentCopilot", () => {
     });
   });
 
+  it("offers composer retry for a send failure and hides it for a summary branch failure", () => {
+    useAssistantStore.setState({ currentSessionId: "session-1", turns: makeTurns(1) });
+    const failure = {
+      version: 1, phase: "startup" as const, timestamp: "2026-12-01T00:00:00Z",
+      project_name: "demo", session_id: "session-1",
+      summary: { source: "local_exception", type: "ProcessError", message: "Startup failed" }, raw: {},
+    };
+    useAssistantStore.getState().setStartupFailure(failure, "send");
+    render(<AgentCopilot />);
+    expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
+    act(() => useAssistantStore.getState().setStartupFailure(failure, "summary_branch"));
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
+  });
+
   describe("questions", () => {
     it("takes the composer's place, answers a single and a multi choice by number keys, then submits", async () => {
       const user = userEvent.setup();

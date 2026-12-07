@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
 from urllib.parse import urlparse
@@ -511,10 +514,25 @@ def _normalized_base_url(raw: str, _t: Translator) -> str:
 
 def _validated_http_base_url(raw: str, _t: Translator) -> str:
     cleaned = raw.strip().rstrip("/")
-    parsed = urlparse(cleaned)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password:
+    try:
+        parsed = urlparse(cleaned)
+        port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or port == 0 or parsed.username or parsed.password:
         raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid"))
     return cleaned
+
+
+_GEMINI_API_VERSION_SEGMENT = re.compile(r"^v\d+(?:(?:alpha|beta)\d*)?$")
+
+
+def _gemini_versioned_root(base_url: str) -> str:
+    """Gemini SDK 在根地址后追加 ``/v1beta``；探测与之对齐，已带版本段的地址不重复追加。"""
+    last_segment = urlparse(base_url).path.rstrip("/").rsplit("/", 1)[-1]
+    if _GEMINI_API_VERSION_SEGMENT.match(last_segment):
+        return base_url
+    return f"{base_url}/v1beta"
 
 
 def _connection_engine(
@@ -590,7 +608,7 @@ async def _validated_connection_cli_path(
     cleaned = (cli_path or "").strip()
     if not cleaned:
         return None
-    try:
+    with _cli_path_errors_as_422(_t, fallback_path=cleaned):
         await asyncio.to_thread(
             _validate_cli_path_sync,
             cleaned,
@@ -598,13 +616,21 @@ async def _validated_connection_cli_path(
             allow_bare_command=allow_bare_command,
             data_root=DataRootLayout.current().root,
         )
+    return cleaned
+
+
+@contextmanager
+def _cli_path_errors_as_422(_t: Translator, *, fallback_path: str | None = None) -> Generator[None]:
+    """保存入口与各探测入口共用：CLI 路径不安全或不合法一律 422，不落成 500。"""
+    try:
+        yield
     except CliPathUnsafeError as exc:
         raise HTTPException(status_code=422, detail=_t("cli_path_unsafe")) from exc
     except CliPathInvalidError as exc:
         if exc.message_key == "cli_path_missing":
-            raise HTTPException(status_code=422, detail=_t("cli_path_missing", path=exc.path or cleaned)) from exc
+            path = exc.path or fallback_path or ""
+            raise HTTPException(status_code=422, detail=_t("cli_path_missing", path=path)) from exc
         raise HTTPException(status_code=422, detail=_t(exc.message_key)) from exc
-    return cleaned
 
 
 async def _resolve_api_key_source(
@@ -664,8 +690,16 @@ async def create_connection(
     if auth_mode == "api_key":
         protocol = body.protocol or "anthropic"
     engine_kind, engine_override = _connection_engine(auth_mode, protocol, body.engine_kind, _t, registry)
+    requested_cli_path = body.cli_path
+    if auth_mode == "subscription" and engine_kind == "acp":
+        registry_entry = get_acp_registry_entry(preset_id)
+        if registry_entry is not None and registry_entry.entry_id != ANTIGRAVITY_PRESET_ID:
+            if not (requested_cli_path or "").strip():
+                requested_cli_path = registry_entry.command
+            if cli_args is None:
+                cli_args = list(registry_entry.args)
     cli_path = await _validated_connection_cli_path(
-        body.cli_path,
+        requested_cli_path,
         _t,
         cli_args=cli_args,
         allow_bare_command=(engine_kind == "acp"),
@@ -674,13 +708,7 @@ async def create_connection(
         if engine_kind == "acp":
             if preset_id == ACP_CUSTOM_PRESET_ID and not cli_path:
                 raise HTTPException(status_code=422, detail=_t("acp_command_required"))
-            registry_entry = get_acp_registry_entry(preset_id)
-            if registry_entry is not None:
-                if cli_path is None:
-                    cli_path = registry_entry.command if registry_entry.entry_id != ANTIGRAVITY_PRESET_ID else None
-                if cli_args is None and registry_entry.entry_id != ANTIGRAVITY_PRESET_ID:
-                    cli_args = list(registry_entry.args)
-            elif preset_id is None and cli_path is None:
+            if preset_id is None and cli_path is None:
                 preset_id = ANTIGRAVITY_PRESET_ID
 
         is_custom_acp = engine_kind == "acp" and (
@@ -694,7 +722,10 @@ async def create_connection(
         if (not account_ref or not account_label) and not is_custom_acp:
             driver = registry.get(engine_kind)
             if driver is not None:
-                probe = await driver.probe_auth(cli_path=cli_path or cli_paths.get(engine_kind), state_dir=state_dir)
+                with _cli_path_errors_as_422(_t):
+                    probe = await driver.probe_auth(
+                        cli_path=cli_path or cli_paths.get(engine_kind), state_dir=state_dir
+                    )
                 account_ref = account_ref or probe.account_ref
                 account_label = account_label or probe.account_label
                 plan_tier = plan_tier or probe.plan_tier
@@ -959,7 +990,8 @@ async def probe_oauth(
     driver = registry.get(engine_kind)
     if driver is None:
         return EngineAuthProbe(engine_kind=engine_kind, cli_installed=False)
-    return await driver.probe_auth(cli_path=validated_cli_path or cli_paths.get(engine_kind), state_dir=state_dir)
+    with _cli_path_errors_as_422(_t):
+        return await driver.probe_auth(cli_path=validated_cli_path or cli_paths.get(engine_kind), state_dir=state_dir)
 
 
 @router.post("/oauth/login", response_model=OAuthLoginStart, dependencies=[Depends(reject_embedded_agent)])
@@ -972,11 +1004,12 @@ async def start_oauth_login(
     )
     try:
         driver = registry.require(body.engine_kind)
-        return await driver.start_oauth_login(
-            mode=body.mode,
-            cli_path=validated_cli_path or cli_paths.get(body.engine_kind),
-            state_dir=state_dir,
-        )
+        with _cli_path_errors_as_422(_t):
+            return await driver.start_oauth_login(
+                mode=body.mode,
+                cli_path=validated_cli_path or cli_paths.get(body.engine_kind),
+                state_dir=state_dir,
+            )
     except EngineError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -1303,7 +1336,7 @@ async def _probe_non_anthropic_connection(
     validated = _validated_http_base_url(base_url, _t)
     headers: dict[str, str] = {"content-type": "application/json"}
     if protocol == "gemini":
-        probe_url = f"{validated}/models"
+        probe_url = f"{_gemini_versioned_root(validated)}/models"
         headers["x-goog-api-key"] = api_key
         method = "GET"
         payload: dict[str, object] | None = None
@@ -1432,14 +1465,15 @@ async def run_connection_test(
                 messages_url="",
             )
         effective_cli_path = conn.cli_path or cli_paths.get(conn.engine_kind)
-        if isinstance(driver, AcpEngineDriver) and conn.cli_args is not None:
-            probe = await driver.probe_auth(
-                cli_path=effective_cli_path,
-                state_dir=conn.state_dir,
-                cli_args=conn.cli_args,
-            )
-        else:
-            probe = await driver.probe_auth(cli_path=effective_cli_path, state_dir=conn.state_dir)
+        with _cli_path_errors_as_422(_t):
+            if isinstance(driver, AcpEngineDriver) and conn.cli_args is not None:
+                probe = await driver.probe_auth(
+                    cli_path=effective_cli_path,
+                    state_dir=conn.state_dir,
+                    cli_args=conn.cli_args,
+                )
+            else:
+                probe = await driver.probe_auth(cli_path=effective_cli_path, state_dir=conn.state_dir)
         ok = probe.cli_installed and probe.logged_in
         return TestConnectionResponseModel(
             overall="ok" if ok else "fail",

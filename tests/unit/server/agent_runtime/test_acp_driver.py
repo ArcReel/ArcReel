@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 import pytest
 
@@ -15,9 +16,12 @@ from lib.agent.acp_registry import ACP_CUSTOM_PRESET_ID, ANTIGRAVITY_PRESET_ID
 from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError, resolve_effective_permission_mode
 from lib.db.models.agent_connection import AgentConnection
 from lib.mcp_registry.models import ResolvedMcpServer
+from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import EngineConnectionError, EngineSessionSpec
 from server.agent_runtime.drivers.acp import (
     AcpEngineDriver,
+    AcpSessionHandle,
+    _select_permission_option_id,
     build_acp_mcp_servers,
     negotiate_acp_capabilities,
 )
@@ -207,3 +211,50 @@ def test_antigravity_reuses_shared_acp_driver_identity() -> None:
     driver = AcpEngineDriver()
     assert driver.engine_kind == "acp"
     assert ANTIGRAVITY_PRESET_ID == "antigravity"
+
+
+@pytest.mark.parametrize(
+    ("decision", "options", "expected"),
+    [
+        ("allow_once", [("always", "allow_always"), ("no", "reject_once")], None),
+        ("allow_session", [("always", "allow_always"), ("no", "reject_once")], None),
+        ("allow_once", [("once", "allow_once"), ("always", "allow_always")], "once"),
+        ("allow_always", [("once", "allow_once")], "once"),
+        ("allow_always", [("once", "allow_once"), ("always", "allow_always")], "always"),
+        ("deny", [("always", "allow_always"), ("no", "reject_always")], "no"),
+    ],
+)
+def test_permission_option_never_grants_more_than_the_user_chose(
+    decision: str, options: list[tuple[str, str]], expected: str | None
+) -> None:
+    """单次或本会话允许不得映射成 agent 的长期允许；没有等宽或更窄的选项时按取消处理。"""
+    opts = [{"optionId": option_id, "kind": kind, "name": option_id} for option_id, kind in options]
+    assert _select_permission_option_id(opts, decision=decision) == expected
+
+
+@pytest.mark.asyncio
+async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """关闭时取消待答审批：子进程不读 stdin 导致写回阻塞，取消回复限时放弃，不拖住 close()。"""
+    handle = AcpSessionHandle(spec=_make_spec(tmp_path), cli_manager=cast(CliLifecycleManager, object()))
+    entered = asyncio.Event()
+
+    async def pending_approval(_params: dict[str, object]) -> dict[str, object]:
+        entered.set()
+        await asyncio.Event().wait()
+        return {}
+
+    async def stalled_write(_req_id: object, _result: dict[str, object]) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(handle, "_handle_permission_request", pending_approval)
+    monkeypatch.setattr(handle, "_send_rpc_result", stalled_write)
+    task = asyncio.create_task(
+        handle._handle_incoming_request({"id": 7, "method": "session/request_permission", "params": {}})
+    )
+    await entered.wait()
+    task.cancel()
+    async with asyncio.timeout(5):
+        with pytest.raises(asyncio.CancelledError):
+            await task

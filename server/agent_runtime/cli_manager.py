@@ -218,9 +218,15 @@ async def fetch_official_managed_artifact(engine_kind: str, *, version: str | No
             resp = await client.get(manifest_url)
             resp.raise_for_status()
             manifest = resp.json()
-            target_version = (version or "").strip() or str(manifest.get("version") or "").strip()
-            if not target_version:
+            manifest_version = str(manifest.get("version") or "").strip()
+            if not manifest_version:
                 raise CliLifecycleError("Antigravity release manifest is missing a version")
+            requested_version = (version or "").strip()
+            if requested_version and requested_version != manifest_version:
+                raise CliLifecycleError(
+                    f"Antigravity release manifest only describes {manifest_version}, not the requested {requested_version}"
+                )
+            target_version = manifest_version
             plat_key = _current_antigravity_platform_key()
             platforms = manifest.get("platforms") if isinstance(manifest, dict) else None
             plat_entry = platforms.get(plat_key) if isinstance(platforms, dict) else None

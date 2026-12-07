@@ -8,7 +8,8 @@ from lib.agent.session_config import (
     MissingAgentConnectionError,
     UnsupportedAgentReasoningEffortError,
 )
-from server.agent_runtime.driver import EngineAccountMismatchError
+from lib.i18n import _ as translate
+from server.agent_runtime.driver import CapabilityUnsupportedError, EngineAccountMismatchError
 from server.agent_runtime.service import SessionSupersededError
 from server.agent_runtime.session_manager import (
     SessionArchivedError,
@@ -434,3 +435,14 @@ class TestAssistantRouter:
             )
             assert approval_ok.status_code == 200
             assert approval_ok.json()["decision"] == "allow_once"
+
+
+@pytest.mark.parametrize("locale", ["zh", "en", "vi", "ru"])
+def test_capability_errors_render_product_wording_not_internal_identifiers(locale: str) -> None:
+    for capability in [*assistant._CAPABILITY_ERROR_KEYS, "some_future_capability"]:
+        err = assistant._capability_unsupported(CapabilityUnsupportedError(capability, engine_kind="codex"))
+        rendered = translate(err.key, locale=locale, **err.params)
+        assert err.status_code == 422
+        assert "codex" in rendered
+        assert "_" not in rendered
+        assert "{" not in rendered

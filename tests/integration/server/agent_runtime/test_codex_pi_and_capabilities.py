@@ -457,7 +457,7 @@ async def test_codex_rewrite_rejected_before_native_fork(
             )
         assert response.status_code == 422
         assert response.json()["detail"] == make_translator("en")(
-            "agent_capability_unsupported", engine="codex", capability="native_fork"
+            "agent_capability_unsupported_native_fork", engine="codex"
         )
         assert not capture.exists()
     finally:
@@ -730,6 +730,7 @@ async def test_engine_capabilities_gates_and_summary_branch(tmp_path: Path) -> N
         supports_native_fork=False,
     )
     release_turn = asyncio.Event()
+    first_turn_done = asyncio.Event()
 
     async def _gated_turn(ctx) -> None:
         if ctx.content == "first prompt":
@@ -743,6 +744,8 @@ async def test_engine_capabilities_gates_and_summary_branch(tmp_path: Path) -> N
             }
         )
         ctx.emit({"type": "result", "subtype": "success", "is_error": False})
+        if ctx.content == "first prompt":
+            first_turn_done.set()
 
     limited_driver = FakeEngineDriver(
         engine_kind="pi",
@@ -799,7 +802,8 @@ async def test_engine_capabilities_gates_and_summary_branch(tmp_path: Path) -> N
         assert interrupt_err.value.capability == "interrupt"
 
         release_turn.set()
-        await asyncio.sleep(0.1)
+        async with asyncio.timeout(5):
+            await first_turn_done.wait()
 
         with pytest.raises(CapabilityUnsupportedError) as rewrite_err:
             await service.rewrite_message("demo", sid, anchor_entry_uuid="u-1", content="rewrite attempt")
@@ -1121,3 +1125,125 @@ async def test_pi_interrupt_withdraws_pending_approval_before_abort(tmp_path: Pa
     assert commands == [{"type": "abort"}]
     assert written == []
     assert handle._ui_tasks == {}
+
+
+def _codex_handle_with_rpc(tmp_path: Path, rpc: Any) -> CodexSessionHandle:
+    spec = EngineSessionSpec(
+        session_id="sess-codex-input",
+        project_name="demo",
+        project_cwd=tmp_path,
+        data_root=tmp_path,
+        user_id="default",
+        model="gpt-5.4",
+        resume_thread_id="thread-1",
+    )
+    handle = CodexSessionHandle(spec=spec, cli_path=None, limits_cache={}, cli_manager=object())
+    handle._rpc_call = rpc
+    return handle
+
+
+def _drain(handle: CodexSessionHandle) -> list[dict[str, Any]]:
+    frames: list[dict[str, Any]] = []
+    while not handle._event_queue.empty():
+        frame = handle._event_queue.get_nowait()
+        assert isinstance(frame, dict)
+        frames.append(frame)
+    return frames
+
+
+@pytest.mark.asyncio
+async def test_codex_steered_message_reports_acceptance_for_queue_settlement(tmp_path: Path) -> None:
+    """运行中追加的消息被 turn/steer 接受后，发出带原 uuid 的接纳事件，管理器据此移出排队区并入日志。"""
+    calls: list[str] = []
+
+    async def _rpc(method: str, params: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        calls.append(method)
+        return {}
+
+    handle = _codex_handle_with_rpc(tmp_path, _rpc)
+    handle._active_turn_id = "turn-live"
+    await handle.send_message("also do this", message_uuid="msg-steer")
+
+    assert calls == ["turn/steer"]
+    assert _drain(handle) == [{"type": "command_lifecycle", "command_uuid": "msg-steer", "state": "accepted"}]
+
+
+@pytest.mark.asyncio
+async def test_codex_turn_finished_before_start_response_is_not_marked_active(tmp_path: Path) -> None:
+    """turn/start 的响应晚于同一轮的 turn/completed 处理时，不把已结束的轮次记为活动轮次。"""
+    handle: CodexSessionHandle
+
+    async def _rpc(method: str, params: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        assert method == "turn/start"
+        handle._handle_notification({"method": "turn/started", "params": {"turn": {"id": "turn-fast"}}})
+        handle._handle_notification(
+            {"method": "turn/completed", "params": {"turn": {"id": "turn-fast", "status": "failed"}}}
+        )
+        return {"turn": {"id": "turn-fast"}}
+
+    handle = _codex_handle_with_rpc(tmp_path, _rpc)
+    await handle.send_message("hello", message_uuid="msg-1")
+
+    assert handle._active_turn_id is None
+
+
+@pytest.mark.asyncio
+async def test_pi_queued_input_settles_when_pi_dequeues_it(tmp_path: Path) -> None:
+    """运行中发给 Pi 的消息在 Pi 取出执行（user message_start）时才结算，abort 不清空 Pi 队列，接纳时结算会误记。"""
+    spec = EngineSessionSpec(
+        session_id="sess-pi-queue", project_name="demo", project_cwd=tmp_path, data_root=tmp_path, user_id="default"
+    )
+    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    sent: list[dict[str, Any]] = []
+
+    async def _rpc(payload: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        sent.append(payload)
+        return {"success": True}
+
+    handle._rpc_command = _rpc
+    handle._handle_pi_event({"type": "agent_start"})
+    handle._event_queue.get_nowait()
+
+    await handle.send_message("first follow-up", message_uuid="q-1")
+    await handle.send_message("second follow-up", message_uuid="q-2")
+    assert [cmd["streamingBehavior"] for cmd in sent] == ["followUp", "followUp"]
+    assert handle._event_queue.empty()
+
+    handle._handle_pi_event(
+        {
+            "type": "message_start",
+            "message": {"role": "user", "content": [{"type": "text", "text": "second follow-up"}]},
+        }
+    )
+    handle._handle_pi_event({"type": "message_start", "message": {"role": "user", "content": "first follow-up"}})
+    frames = [handle._event_queue.get_nowait() for _ in range(2)]
+    assert frames == [
+        {"type": "command_lifecycle", "command_uuid": "q-2", "state": "started"},
+        {"type": "command_lifecycle", "command_uuid": "q-1", "state": "started"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_codex_oauth_callback_forwarding_bypasses_env_proxies(tmp_path: Path, monkeypatch) -> None:
+    """回调 URL 带授权码：转发到本机回调端口时不使用环境变量里的代理。"""
+    frames = [{"id": 2, "result": {"loginId": "login-1"}}]
+    cli = _make_codex_stub(tmp_path, tmp_path / "codex-rpc.json", login_frames=frames)
+    driver = CodexDriver(default_cli_path=str(cli))
+    login = await driver.start_oauth_login(mode="remote_callback", state_dir=str(tmp_path / "codex-home"))
+    seen: list[tuple[str, bool]] = []
+    real_client = httpx.AsyncClient
+
+    def recording_client(**kwargs):
+        seen_trust = kwargs.get("trust_env", True)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append((str(request.url), seen_trust))
+            return httpx.Response(200)
+
+        return real_client(**kwargs, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(httpx, "AsyncClient", recording_client)
+    await driver.complete_oauth_callback(
+        login.login_id, callback_url="http://localhost:1455/auth/callback?code=secret-code"
+    )
+    assert seen == [("http://127.0.0.1:1455/auth/callback?code=secret-code", False)]

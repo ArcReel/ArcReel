@@ -6,6 +6,31 @@ const APPROVAL_PREFIX = "__ARCREEL_APPROVAL__:";
 const QUESTION_PREFIX = "__ARCREEL_QUESTION__:";
 const MCP_BINDING_STATUS_KEY = "arcreel-mcp-binding";
 const RESERVED_NAMES = new Set(["arcreel"]);
+const MCP_HANDSHAKE_TIMEOUT_MS = 10000;
+const MCP_TOOLS_LIST_MAX_PAGES = 50;
+
+function combineSignals(signal, timeoutMs) {
+  const signals = [];
+  if (signal) signals.push(signal);
+  if (timeoutMs) signals.push(AbortSignal.timeout(timeoutMs));
+  if (signals.length === 0) return undefined;
+  return signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+}
+
+async function listAllTools(client, options) {
+  const tools = [];
+  const seenCursors = new Set();
+  let cursor;
+  for (let page = 0; page < MCP_TOOLS_LIST_MAX_PAGES; page += 1) {
+    const res = await client.rpc("tools/list", cursor === undefined ? {} : { cursor }, options);
+    if (Array.isArray(res?.tools)) tools.push(...res.tools);
+    const next = res?.nextCursor;
+    if (typeof next !== "string" || seenCursors.has(next)) break;
+    seenCursors.add(next);
+    cursor = next;
+  }
+  return tools;
+}
 
 function isLoopbackHost(hostname) {
   const lower = String(hostname || "").toLowerCase();
@@ -60,7 +85,8 @@ class StreamableHttpMcpClient {
     this.nextId = 1;
   }
 
-  async rpc(method, params, isNotification = false) {
+  async rpc(method, params, options = {}) {
+    const isNotification = Boolean(options.notification);
     const id = isNotification ? undefined : this.nextId++;
     const body = isNotification
       ? { jsonrpc: "2.0", method, params: params ?? {} }
@@ -77,6 +103,7 @@ class StreamableHttpMcpClient {
       method: "POST",
       headers,
       body: JSON.stringify(body),
+      signal: combineSignals(options.signal, options.timeoutMs),
     });
     const sid = resp.headers.get("mcp-session-id");
     if (sid) this.sessionId = sid;
@@ -108,20 +135,24 @@ class StreamableHttpMcpClient {
   }
 
   async initialize() {
-    await this.rpc("initialize", {
-      protocolVersion: "2025-03-26",
-      capabilities: {},
-      clientInfo: { name: "arcreel-pi-extension", version: "1.0.0" },
-    });
-    await this.rpc("notifications/initialized", {}, true);
+    const options = { timeoutMs: MCP_HANDSHAKE_TIMEOUT_MS };
+    await this.rpc(
+      "initialize",
+      {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "arcreel-pi-extension", version: "1.0.0" },
+      },
+      options,
+    );
+    await this.rpc("notifications/initialized", {}, { ...options, notification: true });
   }
 
   async listTools() {
-    const res = await this.rpc("tools/list", {});
-    return Array.isArray(res?.tools) ? res.tools : [];
+    return listAllTools(this, { timeoutMs: MCP_HANDSHAKE_TIMEOUT_MS });
   }
 
-  async callTool(name, args, toolCallId) {
+  async callTool(name, args, toolCallId, signal) {
     const params = {
       name,
       arguments: args && typeof args === "object" ? args : {},
@@ -129,7 +160,7 @@ class StreamableHttpMcpClient {
     if (toolCallId) {
       params._meta = { "arcreel/toolUseId": toolCallId };
     }
-    return this.rpc("tools/call", params);
+    return this.rpc("tools/call", params, { signal });
   }
 
   async close() {}
@@ -147,7 +178,7 @@ class StdioMcpClient {
 
   async initialize() {
     this.proc = spawn(this.command, this.args, {
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "ignore"],
       env: process.env,
     });
     this.proc.stdout.setEncoding("utf8");
@@ -178,11 +209,15 @@ class StdioMcpClient {
       }
       this.pending.clear();
     });
-    await this.rpc("initialize", {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: { name: "arcreel-pi-extension", version: "1.0.0" },
-    });
+    await this.rpc(
+      "initialize",
+      {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "arcreel-pi-extension", version: "1.0.0" },
+      },
+      { timeoutMs: MCP_HANDSHAKE_TIMEOUT_MS },
+    );
     this.notify("notifications/initialized", {});
   }
 
@@ -191,28 +226,45 @@ class StdioMcpClient {
     this.proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method, params: params ?? {} })}\n`);
   }
 
-  rpc(method, params) {
+  rpc(method, params, options = {}) {
     return new Promise((resolve, reject) => {
       if (!this.proc?.stdin?.writable) {
         reject(new Error("Stdio MCP stdin unavailable"));
         return;
       }
+      const signal = combineSignals(options.signal, options.timeoutMs);
+      if (signal?.aborted) {
+        reject(new Error(`Stdio MCP ${method} aborted`));
+        return;
+      }
       const id = this.nextId++;
-      this.pending.set(id, { resolve, reject });
+      const onAbort = () => {
+        this.pending.delete(id);
+        reject(new Error(`Stdio MCP ${method} aborted`));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const settle = (fn) => (value) => {
+        signal?.removeEventListener("abort", onAbort);
+        fn(value);
+      };
+      this.pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
       this.proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params: params ?? {} })}\n`);
     });
   }
 
   async listTools() {
-    const res = await this.rpc("tools/list", {});
-    return Array.isArray(res?.tools) ? res.tools : [];
+    return listAllTools(this, { timeoutMs: MCP_HANDSHAKE_TIMEOUT_MS });
   }
 
-  async callTool(name, args) {
-    return this.rpc("tools/call", {
-      name,
-      arguments: args && typeof args === "object" ? args : {},
-    });
+  async callTool(name, args, signal) {
+    return this.rpc(
+      "tools/call",
+      {
+        name,
+        arguments: args && typeof args === "object" ? args : {},
+      },
+      { signal },
+    );
   }
 
   async close() {
@@ -244,7 +296,6 @@ function normalizeMcpResult(result) {
     content.push({ type: "text", text: JSON.stringify(result ?? {}) });
   }
   if (result?.isError) {
-    // Pi 只把 execute 抛出的异常记为失败的工具结果；返回值里的 isError 标记不会被读取。
     const message = content.filter((item) => item.type === "text").map((item) => item.text).join("\n");
     throw new Error(message || "MCP tool returned an error");
   }
@@ -318,8 +369,8 @@ export default async function arcreelPiExtension(pi) {
         description: tool.description || `ArcReel MCP tool ${tool.name}`,
         promptSnippet: `${fullName}: ${(tool.description || tool.name).split("\n")[0]}`,
         parameters: sanitizeJsonSchema(tool.inputSchema),
-        async execute(toolCallId, params) {
-          const result = await arcreelClient.callTool(tool.name, params, toolCallId);
+        async execute(toolCallId, params, signal) {
+          const result = await arcreelClient.callTool(tool.name, params, toolCallId, signal);
           return normalizeMcpResult(result);
         },
       });
@@ -337,8 +388,8 @@ export default async function arcreelPiExtension(pi) {
   if (role !== "review" && Array.isArray(config.thirdPartyServers)) {
     for (const srv of config.thirdPartyServers) {
       if (!srv || !srv.name || RESERVED_NAMES.has(String(srv.name).toLowerCase())) continue;
+      let client = null;
       try {
-        let client = null;
         if (srv.transport === "http" && srv.url) {
           const headerEnvMap = srv.headerEnvVars || {};
           client = new StreamableHttpMcpClient(srv.url, () => {
@@ -354,8 +405,8 @@ export default async function arcreelPiExtension(pi) {
         }
         if (!client) continue;
         await client.initialize();
-        clients.push(client);
         const tools = await client.listTools();
+        clients.push(client);
         for (const tool of tools) {
           const fullName = `mcp__${srv.name}__${tool.name}`;
           pi.registerTool({
@@ -364,14 +415,17 @@ export default async function arcreelPiExtension(pi) {
             description: tool.description || `MCP tool ${srv.name}:${tool.name}`,
             promptSnippet: `${fullName}: ${(tool.description || tool.name).split("\n")[0]}`,
             parameters: sanitizeJsonSchema(tool.inputSchema),
-            async execute(_toolCallId, params) {
-              const result = await client.callTool(tool.name, params);
+            async execute(_toolCallId, params, signal) {
+              const result = await client.callTool(tool.name, params, signal);
               return normalizeMcpResult(result);
             },
           });
         }
       } catch (err) {
         process.stderr.write(`arcreel-pi-extension: failed to attach MCP server ${srv.name}: ${String(err)}\n`);
+        if (client) {
+          await client.close().catch(() => {});
+        }
       }
     }
   }

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import sys
 
+import httpx
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from lib.agent.cli_lifecycle import CliPathUnsafeError
 from lib.config.repository import SystemSettingRepository
 from lib.db import get_async_session
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
@@ -222,6 +224,47 @@ async def test_non_anthropic_test_connection_rejects_metadata_destination(agent_
     )
     assert resp.status_code == 422
     assert "sk-meta" not in resp.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base_url", ["https://relay.example.com:99999/v1", "https://relay.example.com:abc/v1"])
+async def test_non_anthropic_base_url_with_malformed_port_is_rejected(agent_config_client, base_url: str) -> None:
+    """非法端口在解析阶段就以 422 拒绝，不落成 500。"""
+    resp = await agent_config_client.post(
+        "/api/v1/agent/test-connection",
+        json={"protocol": "openai_chat", "api_key": "sk-port", "base_url": base_url},
+    )
+    assert resp.status_code == 422
+    assert "sk-port" not in resp.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    [
+        ("https://generativelanguage.googleapis.com", "https://generativelanguage.googleapis.com/v1beta/models"),
+        ("https://relay.example.com/gemini/v1beta", "https://relay.example.com/gemini/v1beta/models"),
+        ("https://relay.example.com/v1", "https://relay.example.com/v1/models"),
+    ],
+)
+async def test_gemini_probe_targets_the_versioned_models_endpoint(
+    agent_config_client, monkeypatch, base_url: str, expected: str
+) -> None:
+    """Gemini 探测与 SDK 对齐：根地址补 /v1beta，已带版本段的地址不重复追加。"""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"models": []})
+
+    monkeypatch.setattr(
+        agent_config, "artifact_http_client", lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    await agent_config_client.post(
+        "/api/v1/agent/test-connection",
+        json={"protocol": "gemini", "api_key": "sk-gem", "base_url": base_url},
+    )
+    assert seen == [expected]
 
 
 async def _seed_custom_provider(db_factory, *, base_url: str, api_key: str) -> int:
@@ -1029,3 +1072,24 @@ async def test_embedded_agent_cannot_manage_agent_access(
     transport = ASGITransport(app=agent_config_app, raise_app_exceptions=False)
     async with AsyncClient(transport=transport, base_url="http://test") as creator_client:
         assert (await creator_client.request(method, url, json=body)).status_code != 403
+
+
+async def test_unsafe_fallback_cli_path_during_probe_is_422_not_500(agent_config_app, agent_config_client):
+    """探测时回落到的 CLI 落在不安全目录：/oauth/probe、/oauth/login 与创建连接都返回 422。"""
+
+    class UnsafeProbeDriver(FakeEngineDriver):
+        async def probe_auth(self, *args, **kwargs):
+            raise CliPathUnsafeError("Refusing executable inside project directory")
+
+        async def start_oauth_login(self, *args, **kwargs):
+            raise CliPathUnsafeError("Refusing executable inside project directory")
+
+    registry = DriverRegistry({"claude_code": UnsafeProbeDriver(engine_kind="claude_code")})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+
+    probe = await agent_config_client.get("/api/v1/agent/oauth/probe")
+    login = await agent_config_client.post("/api/v1/agent/oauth/login", json={})
+    created = await agent_config_client.post(
+        "/api/v1/agent/connections", json={"auth_mode": "subscription", "engine_kind": "claude_code"}
+    )
+    assert probe.status_code == login.status_code == created.status_code == 422

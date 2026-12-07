@@ -1,5 +1,5 @@
 import { CheckCircle, Download, Loader2, Plus, ShieldAlert, Terminal, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
@@ -36,6 +36,7 @@ export function AcpLocalCommandEditor({
   const [entries, setEntries] = useState<AcpRegistryEntry[]>([]);
   const [loadingRegistry, setLoadingRegistry] = useState(mode === "create");
   const [confirmUnverified, setConfirmUnverified] = useState(false);
+  const installOperation = useRef(0);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [installNotice, setInstallNotice] = useState<string | null>(null);
 
@@ -52,16 +53,31 @@ export function AcpLocalCommandEditor({
       .finally(() => {
         if (!controller.signal.aborted) setLoadingRegistry(false);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      installOperation.current += 1;
+    };
   }, [mode]);
 
   const selectedEntry = entries.find((e) => e.entry_id === presetId) ?? null;
 
+  const selectEntry = (entry: AcpRegistryEntry | null) => {
+    if (entry?.entry_id !== selectedEntry?.entry_id) {
+      installOperation.current += 1;
+      setInstallingId(null);
+    }
+    setInstallNotice(null);
+    setConfirmUnverified(false);
+    onSelectPreset(entry);
+  };
+
   const handleInstallRegistryEntry = async (entry: AcpRegistryEntry) => {
+    const operation = ++installOperation.current;
     setInstallingId(entry.entry_id);
     setInstallNotice(null);
     try {
       const res = await API.installAcpRegistryEntry(entry.entry_id, { confirmed: confirmUnverified });
+      if (operation !== installOperation.current) return;
       const msg =
         res.status === "queued"
           ? t("dashboard:acp_registry_install_queued", { name: entry.display_name })
@@ -69,9 +85,9 @@ export function AcpLocalCommandEditor({
       setInstallNotice(msg);
       useAppStore.getState().pushToast(msg, "success");
     } catch (err) {
-      useAppStore.getState().pushToast(errMsg(err), "error");
+      if (operation === installOperation.current) useAppStore.getState().pushToast(errMsg(err), "error");
     } finally {
-      setInstallingId(null);
+      if (operation === installOperation.current) setInstallingId(null);
     }
   };
 
@@ -97,11 +113,7 @@ export function AcpLocalCommandEditor({
               size="xs"
               variant={presetId === ACP_CUSTOM_PRESET_ID || !selectedEntry ? "default" : "outline"}
               data-testid="acp-source-custom"
-              onClick={() => {
-                setConfirmUnverified(false);
-                setInstallNotice(null);
-                onSelectPreset(null);
-              }}
+              onClick={() => selectEntry(null)}
             >
               <Terminal aria-hidden data-icon="inline-start" />
               {t("dashboard:acp_custom_command_option")}
@@ -113,11 +125,7 @@ export function AcpLocalCommandEditor({
                 size="xs"
                 variant={presetId === entry.entry_id ? "default" : "outline"}
                 data-testid={`acp-registry-entry-${entry.entry_id}`}
-                onClick={() => {
-                  setConfirmUnverified(false);
-                  setInstallNotice(null);
-                  onSelectPreset(entry);
-                }}
+                onClick={() => selectEntry(entry)}
               >
                 <span>{entry.display_name}</span>
                 {entry.installed && <CheckCircle aria-hidden className="size-3 text-good" />}

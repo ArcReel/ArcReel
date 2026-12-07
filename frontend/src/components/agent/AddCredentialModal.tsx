@@ -130,6 +130,7 @@ export function AddCredentialModal({
   const [providers, setProviders] = useState<CustomProviderInfo[]>([]);
   const [importSource, setImportSource] = useState<CustomProviderInfo | null>(null);
 
+  const draftTestOperation = useRef(0);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestConnectionResponse | null>(null);
 
@@ -190,7 +191,7 @@ export function AddCredentialModal({
   useEffect(() => {
     if (!open || mode !== "create") return;
     let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开 modal 重置可选导入列表并加载协议路由
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开 modal 重置可选导入列表
     setProviders([]);
     void (async () => {
       try {
@@ -202,15 +203,19 @@ export function AddCredentialModal({
         return;
       }
     })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, mode]);
+
+  useEffect(() => {
+    if (!open) return;
     const controller = new AbortController();
     API.listAgentProtocols({ signal: controller.signal }).then((res) => {
       if (!controller.signal.aborted) setRoutes(res.protocols);
     }).catch(() => {});
-    return () => {
-      controller.abort();
-      cancelled = true;
-    };
-  }, [open, mode]);
+    return () => controller.abort();
+  }, [open]);
 
   useEffect(() => {
     if (!open || mode !== "create" || subscriptionChoice === "acp_local") return;
@@ -226,6 +231,7 @@ export function AddCredentialModal({
   useEffect(
     () => () => {
       sessionRef.current += 1;
+      draftTestOperation.current += 1;
       loginOperation.current += 1;
       probeController.current?.abort();
     },
@@ -247,13 +253,18 @@ export function AddCredentialModal({
   const messagesUrlPreview =
     isAnthropicApiKey && form.baseUrl.trim() ? anthropicMessagesUrl(form.baseUrl) : "";
 
-  const invalidateDraftTest = () => setTestResult(null);
+  const invalidateDraftTest = () => {
+    draftTestOperation.current += 1;
+    setTesting(false);
+    setTestResult(null);
+  };
   const invalidateDiscoveredModels = () => {
     setModelOptions([]);
     setDiscoverError(null);
   };
 
   const handlePresetClick = (id: string) => {
+    if (id === form.presetId && !importSource) return;
     setImportSource(null);
     form.setPreset(id);
     invalidateDiscoveredModels();
@@ -403,7 +414,7 @@ export function AddCredentialModal({
       setSubmitError(t("base_url_unsupported_components"));
       return;
     }
-    const session = sessionRef.current;
+    const operation = ++draftTestOperation.current;
     setSubmitError(null);
     setTesting(true);
     setTestResult(null);
@@ -416,14 +427,14 @@ export function AddCredentialModal({
         api_key: form.apiKey,
         model: form.model || undefined,
       });
-      if (session !== sessionRef.current) return;
+      if (operation !== draftTestOperation.current) return;
       setTestResult(res);
     } catch (err) {
-      if (session === sessionRef.current) {
+      if (operation === draftTestOperation.current) {
         useAppStore.getState().pushToast(errMsg(err), "error");
       }
     } finally {
-      if (session === sessionRef.current) setTesting(false);
+      if (operation === draftTestOperation.current) setTesting(false);
     }
   };
 
@@ -447,17 +458,17 @@ export function AddCredentialModal({
     setSubscriptionChoice(nextChoice);
     if (nextChoice === "claude_code" || nextChoice === "codex") {
       form.setEngineKind(nextChoice);
-      form.setPresetIdRaw(customSentinelId);
+      form.setSubscriptionPresetId(customSentinelId);
       form.setCliPath("");
       form.setCliArgs([]);
     } else if (nextChoice === "antigravity") {
       form.setEngineKind("acp");
-      form.setPresetIdRaw(ANTIGRAVITY_PRESET_ID);
+      form.setSubscriptionPresetId(ANTIGRAVITY_PRESET_ID);
       form.setCliPath("");
       form.setCliArgs([]);
     } else {
       form.setEngineKind("acp");
-      form.setPresetIdRaw(ACP_CUSTOM_PRESET_ID);
+      form.setSubscriptionPresetId(ACP_CUSTOM_PRESET_ID);
     }
   };
 
@@ -524,7 +535,7 @@ export function AddCredentialModal({
     [t],
   );
   const engineOverrideItems = useMemo(() => {
-    const engines = activeRoute?.available_engine_kinds ?? ["claude_code"];
+    const engines = activeRoute?.available_engine_kinds ?? [];
     return [
       { value: "__auto__", label: t("agent_engine_override_auto") },
       ...engines.map((kind) => ({
@@ -576,6 +587,7 @@ export function AddCredentialModal({
                     setOauthCallbackInput("");
                     setBusyLoginOperation(null);
                     setSubmitError(null);
+                    invalidateDraftTest();
                     form.setAuthMode(mode);
                     if (mode === "api_key") {
                       probeController.current?.abort();
@@ -647,11 +659,11 @@ export function AddCredentialModal({
                     cliArgs={form.cliArgs}
                     onSelectPreset={(entry) => {
                       if (entry === null) {
-                        form.setPresetIdRaw(ACP_CUSTOM_PRESET_ID);
+                        form.setSubscriptionPresetId(ACP_CUSTOM_PRESET_ID);
                         form.setCliPath("");
                         form.setCliArgs([]);
                       } else {
-                        form.setPresetIdRaw(entry.entry_id);
+                        form.setSubscriptionPresetId(entry.entry_id);
                         form.setCliPath(entry.command);
                         form.setCliArgs([...entry.args]);
                         if (!form.displayName.trim()) {

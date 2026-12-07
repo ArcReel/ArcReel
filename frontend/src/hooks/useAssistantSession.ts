@@ -158,6 +158,7 @@ export function useAssistantSession(projectName: string | null) {
   const sessionAbort = useRef<AbortController | null>(null);
   const failedSendRef = useRef<{ clientKey: string; signature: string } | null>(null);
   const pendingEditsRef = useRef(new Set<string>());
+  const summaryBranchAttemptRef = useRef<{ clientKey: string; signature: string } | null>(null);
   const rewriteAttemptRef = useRef<{ clientKey: string; signature: string } | null>(null);
 
   const syncPendingQuestion = useCallback((question: PendingQuestion | null) => {
@@ -261,7 +262,7 @@ export function useAssistantSession(projectName: string | null) {
       .catch(() => { });
   }, [projectName, store]);
 
-  const reconcileAfterStaleRewrite = useCallback((originSessionId: string) => {
+  const reconcileAfterStaleBranch = useCallback((originSessionId: string) => {
     if (!projectName) return;
     const key = deletingKey(projectName, originSessionId);
     if ((deletingCurrentRef.current[key] ?? 0) > 0) {
@@ -1032,7 +1033,7 @@ export function useAssistantSession(projectName: string | null) {
         );
 
         if (!operation.isCurrent()) {
-          if (!projectSignal?.aborted) reconcileAfterStaleRewrite(originSessionId);
+          if (!projectSignal?.aborted) reconcileAfterStaleBranch(originSessionId);
           return false;
         }
         rewriteAttemptRef.current = null;
@@ -1062,7 +1063,7 @@ export function useAssistantSession(projectName: string | null) {
         return true;
       } catch (err) {
         if (!operation.isCurrent()) {
-          if (!projectSignal?.aborted) reconcileAfterStaleRewrite(originSessionId);
+          if (!projectSignal?.aborted) reconcileAfterStaleBranch(originSessionId);
           return false;
         }
         if (err instanceof AgentFailureError) {
@@ -1074,7 +1075,7 @@ export function useAssistantSession(projectName: string | null) {
         return false;
       }
     },
-    [projectName, reconcileAfterStaleRewrite, sessionOperation, switchSession, store, t, writeSessions],
+    [projectName, reconcileAfterStaleBranch, sessionOperation, switchSession, store, t, writeSessions],
   );
 
   const branchFromSummary = useCallback(
@@ -1084,11 +1085,16 @@ export function useAssistantSession(projectName: string | null) {
       if (store.getState().sending) return false;
 
       const operation = sessionOperation();
+      const projectSignal = projectAbortRef.current?.signal;
       if (!operation.isCurrent()) return false;
       store.getState().setSending(true);
       store.getState().setError(null);
       store.getState().setStartupFailure(null);
 
+      const signature = JSON.stringify([projectName, originSessionId, content]);
+      const previous = summaryBranchAttemptRef.current;
+      const attempt = { signature, clientKey: previous?.signature === signature ? previous.clientKey : uid() };
+      summaryBranchAttemptRef.current = attempt;
       try {
         const result = await API.branchAssistantSessionFromSummary(
           projectName,
@@ -1096,9 +1102,13 @@ export function useAssistantSession(projectName: string | null) {
           content,
           undefined,
           undefined,
-          uid(),
+          attempt.clientKey,
         );
-        if (!operation.isCurrent()) return false;
+        if (summaryBranchAttemptRef.current === attempt) summaryBranchAttemptRef.current = null;
+        if (!operation.isCurrent()) {
+          if (!projectSignal?.aborted) reconcileAfterStaleBranch(originSessionId);
+          return false;
+        }
 
         const newSessionId = result.session_id;
         const sessions = store.getState().sessions;
@@ -1122,9 +1132,12 @@ export function useAssistantSession(projectName: string | null) {
         await switchSession(newSessionId);
         return true;
       } catch (err) {
-        if (!operation.isCurrent()) return false;
+        if (!operation.isCurrent()) {
+          if (!projectSignal?.aborted) reconcileAfterStaleBranch(originSessionId);
+          return false;
+        }
         if (err instanceof AgentFailureError) {
-          store.getState().setStartupFailure(err.failure, "send");
+          store.getState().setStartupFailure(err.failure, "summary_branch");
         } else {
           store.getState().setError(errMsg(err, t("agent_branch_from_summary_failed")));
         }
@@ -1132,7 +1145,7 @@ export function useAssistantSession(projectName: string | null) {
         return false;
       }
     },
-    [projectName, sessionOperation, store, switchSession, t, writeSessions],
+    [projectName, reconcileAfterStaleBranch, sessionOperation, store, switchSession, t, writeSessions],
   );
 
   const deleteSession = useCallback(async (sessionId: string): Promise<boolean> => {

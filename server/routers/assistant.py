@@ -62,6 +62,16 @@ from server.routers.agent_config import raise_unsupported_agent_effort
 logger = logging.getLogger(__name__)
 
 
+def _capability_unsupported(exc: CapabilityUnsupportedError) -> UnprocessableError:
+    """按能力给出具体的产品文案；未登记的能力退回通用文案，不向用户展示内部标识。"""
+    if exc.capability in _CAPABILITY_ERROR_KEYS:
+        return UnprocessableError(f"agent_capability_unsupported_{exc.capability}", engine=exc.engine_kind)
+    return UnprocessableError("agent_capability_unsupported", engine=exc.engine_kind)
+
+
+_CAPABILITY_ERROR_KEYS = frozenset({"cold_resume", "native_fork", "queue_withdrawal", "interrupt"})
+
+
 def _account_conflict(exc: EngineAccountMismatchError) -> ConflictError:
     if exc.actual_account_ref is None:
         return ConflictError("agent_session_account_unverified")
@@ -231,9 +241,7 @@ async def send_message(
     except PermissionModeUnsupportedError as exc:
         raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
     except CapabilityUnsupportedError as exc:
-        raise UnprocessableError(
-            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
-        ) from exc
+        raise _capability_unsupported(exc) from exc
     except InvalidAgentReasoningEffortError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
     except UnsupportedAgentReasoningEffortError as exc:
@@ -306,9 +314,7 @@ async def update_session_config(
     except PermissionModeUnsupportedError as exc:
         raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
     except CapabilityUnsupportedError as exc:
-        raise UnprocessableError(
-            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
-        ) from exc
+        raise _capability_unsupported(exc) from exc
     except InvalidAgentConnectionSelectionError as exc:
         raise BadRequestError("request_invalid") from exc
     except InvalidAgentReasoningEffortError as exc:
@@ -378,9 +384,7 @@ async def rewrite_message(
     except SessionSupersededError as exc:
         raise ConflictError("session_already_superseded") from exc
     except CapabilityUnsupportedError as exc:
-        raise UnprocessableError(
-            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
-        ) from exc
+        raise _capability_unsupported(exc) from exc
     except CrossEngineSwitchUnsupportedError as exc:
         raise UnprocessableError("agent_cross_engine_switch_unsupported") from exc
     except RewriteUnavailableError as exc:
@@ -439,12 +443,12 @@ async def branch_from_summary(
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:
         raise _account_conflict(exc) from exc
+    except RewriteAnchorError as exc:
+        raise BadRequestError("summary_branch_anchor_invalid") from exc
     except PermissionModeUnsupportedError as exc:
         raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
     except CapabilityUnsupportedError as exc:
-        raise UnprocessableError(
-            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
-        ) from exc
+        raise _capability_unsupported(exc) from exc
     except SessionCapacityError as exc:
         raise ServiceUnavailableError("session_capacity_exceeded") from exc
     except FileNotFoundError as exc:
@@ -539,9 +543,7 @@ async def list_entries(
     except HTTPException:
         raise
     except CapabilityUnsupportedError as exc:
-        raise UnprocessableError(
-            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
-        ) from exc
+        raise _capability_unsupported(exc) from exc
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except Exception as exc:
@@ -594,9 +596,7 @@ async def interrupt_session(project_name: str, session_id: str, _t: Translator):
     except HTTPException:
         raise
     except CapabilityUnsupportedError as exc:
-        raise UnprocessableError(
-            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
-        ) from exc
+        raise _capability_unsupported(exc) from exc
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except ValueError as exc:
@@ -625,9 +625,7 @@ async def _act_on_queued_message(
     except QueuedMessageWithdrawalPendingError as exc:
         raise ConflictError("queued_message_withdrawal_pending") from exc
     except CapabilityUnsupportedError as exc:
-        raise UnprocessableError(
-            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
-        ) from exc
+        raise _capability_unsupported(exc) from exc
     except SessionCapacityError as exc:
         raise ServiceUnavailableError("session_capacity_exceeded") from exc
     except FileNotFoundError as exc:
@@ -710,9 +708,7 @@ async def answer_question(
     except HTTPException:
         raise
     except CapabilityUnsupportedError as exc:
-        raise UnprocessableError(
-            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
-        ) from exc
+        raise _capability_unsupported(exc) from exc
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except ValueError as exc:
@@ -743,9 +739,7 @@ async def respond_approval(
     except HTTPException:
         raise
     except CapabilityUnsupportedError as exc:
-        raise UnprocessableError(
-            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
-        ) from exc
+        raise _capability_unsupported(exc) from exc
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except ValueError as exc:
