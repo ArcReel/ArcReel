@@ -5,15 +5,9 @@ import threading
 
 import pytest
 
-from lib.agent import cli_lifecycle
 from lib.agent.cli_lifecycle import CliActiveSessionConflictError
 from server.agent_runtime.cli_manager import CliLifecycleManager
 from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
-
-
-@pytest.fixture(autouse=True)
-def fixed_login_shell_path(monkeypatch):
-    monkeypatch.setattr(cli_lifecycle, "get_login_shell_path", lambda **_: None)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
@@ -113,17 +107,29 @@ async def test_update_completion_keeps_event_loop_free_while_lease_lock_is_held(
             locked.set()
             unlock.wait(5)
 
-    async with asyncio.timeout(5):
-        await entered.wait()
-        holder = asyncio.create_task(asyncio.to_thread(hold_lease_lock))
-        await asyncio.to_thread(locked.wait)
-        finish.set()
-        await task
-        await asyncio.sleep(0.05)
-    assert not holder.done()
-    unlock.set()
-    await holder
-    await asyncio.gather(*manager._tasks)
+    release_started = threading.Event()
+    finish_update = manager.leases.finish_update
+
+    def observed_finish_update(paths):
+        release_started.set()
+        finish_update(paths)
+
+    monkeypatch.setattr(manager.leases, "finish_update", observed_finish_update)
+    holder = None
+    try:
+        async with asyncio.timeout(5):
+            await entered.wait()
+            holder = asyncio.create_task(asyncio.to_thread(hold_lease_lock))
+            await asyncio.to_thread(locked.wait)
+            finish.set()
+            await task
+            assert await asyncio.to_thread(release_started.wait, 5)
+        assert not holder.done()
+    finally:
+        unlock.set()
+        if holder is not None:
+            await holder
+        await asyncio.gather(*manager._tasks)
     assert job.status == "completed"
     lease = manager.leases.acquire(engine_kind="claude_code", executable_path=str(binary), session_id="after")
     manager.leases.release(lease.lease_id)
