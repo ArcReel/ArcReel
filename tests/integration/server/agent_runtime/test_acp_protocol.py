@@ -18,7 +18,13 @@ from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError
 from lib.db.models.agent_connection import AgentConnection
 from lib.mcp_registry.models import ResolvedMcpServer
 from server.agent_runtime.cli_manager import CliLifecycleManager
-from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, EngineConnectionError, EngineSessionSpec
+from server.agent_runtime.driver import (
+    ApprovalRequest,
+    ApprovalResolution,
+    CapabilityUnsupportedError,
+    EngineConnectionError,
+    EngineSessionSpec,
+)
 from server.agent_runtime.drivers.acp import AcpEngineDriver
 
 
@@ -451,6 +457,28 @@ async def test_acp_full_lifecycle_streaming_approval_question_interrupt_and_resu
         assert "after resume" in combined_text
     finally:
         await resumed.close()
+
+
+async def test_acp_cold_resume_without_negotiated_support_raises_capability_error(tmp_path: Path) -> None:
+    """协商后不支持会话恢复的 agent：冷恢复抛结构化能力错误，路由据此返回 422 而非通用启动失败。"""
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    leases = CliLeaseManager(data_root=tmp_path / "data")
+    cli_manager = CliLifecycleManager(data_root=tmp_path / "data", leases=leases)
+    spec = _make_spec(
+        tmp_path,
+        stub,
+        state_file=tmp_path / "state_no_resume.json",
+        stub_mode="no_resume",
+        resume_thread_id="acp-sess-1",
+    )
+    handle = await AcpEngineDriver(cli_manager=cli_manager).open_session(spec)
+    try:
+        with pytest.raises(CapabilityUnsupportedError) as excinfo:
+            await handle.start()
+        assert excinfo.value.capability == "cold_resume"
+    finally:
+        await handle.close()
+    assert leases.active_count("acp") == 0
 
 
 async def test_acp_fail_closed_refuses_startup_when_approval_required_unsupported(tmp_path: Path) -> None:

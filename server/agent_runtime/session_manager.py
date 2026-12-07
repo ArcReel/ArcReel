@@ -1020,7 +1020,9 @@ class SessionManager:
             if handle is not None:
                 with contextlib.suppress(Exception):
                     await handle.close()
-            if isinstance(exc, EngineAccountMismatchError) or not isinstance(exc, Exception):
+            if isinstance(exc, (EngineAccountMismatchError, CapabilityUnsupportedError)) or not isinstance(
+                exc, Exception
+            ):
                 raise
             raise _make_agent_startup_error(
                 exc,
@@ -1921,7 +1923,12 @@ class SessionManager:
                         existing_allowed_rules=managed.session_allowed_rules,
                     )
                     switch_mode = "reconnect"
-                except (EngineAccountMismatchError, MissingAgentConnectionError, AgentStartupError):
+                except (
+                    EngineAccountMismatchError,
+                    MissingAgentConnectionError,
+                    AgentStartupError,
+                    CapabilityUnsupportedError,
+                ):
                     raise
                 except Exception as exc:
                     raise SessionConfigSwitchError(f"reconnect config switch failed: {exc}") from exc

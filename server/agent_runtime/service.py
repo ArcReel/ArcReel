@@ -748,8 +748,53 @@ class AssistantService:
         locale: str = DEFAULT_LOCALE,
         client_key: str | None = None,
     ) -> dict[str, Any]:
-        """Start a new session seeded with a structured summary of an existing session's event log."""
+        """Start a new session seeded with a structured summary of an existing session's event log.
+
+        ``client_key`` 与普通新会话入口共用受理去重：重试命中已受理的分支会话时直接重放，
+        不再分配第二个会话、重复派发首轮消息。
+        """
         await asyncio.to_thread(self.pm.get_project_path, project_name)
+        if not client_key:
+            return await self._start_summary_branch(
+                project_name,
+                session_id,
+                content=content,
+                anchor_entry_uuid=anchor_entry_uuid,
+                images=images,
+                locale=locale,
+                client_key=None,
+            )
+
+        existing = await self._find_accepted_new_session(client_key, project_name)
+        if existing is not None:
+            return {**existing, "origin_session_id": session_id, "branch_mode": "summary"}
+        async with self._new_session_locks.lock_for(client_key):
+            existing = await self._find_accepted_new_session(client_key, project_name)
+            if existing is not None:
+                return {**existing, "origin_session_id": session_id, "branch_mode": "summary"}
+            result = await self._start_summary_branch(
+                project_name,
+                session_id,
+                content=content,
+                anchor_entry_uuid=anchor_entry_uuid,
+                images=images,
+                locale=locale,
+                client_key=client_key,
+            )
+            self._record_new_session_client_key(client_key, result["session_id"])
+            return result
+
+    async def _start_summary_branch(
+        self,
+        project_name: str,
+        session_id: str,
+        *,
+        content: str,
+        anchor_entry_uuid: str | None,
+        images: list[ImageAttachment] | None,
+        locale: str,
+        client_key: str | None,
+    ) -> dict[str, Any]:
         meta = await self.meta_store.get(session_id)
         if meta is None or meta.project_name != project_name:
             raise FileNotFoundError(f"session not found: {session_id}")

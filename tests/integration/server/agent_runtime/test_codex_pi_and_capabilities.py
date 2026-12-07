@@ -13,7 +13,6 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from lib.agent.permissions import PermissionModeUnsupportedError
@@ -33,11 +32,13 @@ from server.agent_runtime.driver import (
 from server.agent_runtime.drivers.codex import (
     CODEX_CAPABILITIES,
     CodexDriver,
+    CodexSessionHandle,
     map_codex_policies,
 )
 from server.agent_runtime.drivers.pi import (
     PI_CAPABILITIES,
     PiDriver,
+    PiSessionHandle,
     build_pi_models_config,
     detect_local_arcreel_mcp_shadows,
     verify_arcreel_mcp_binding,
@@ -46,6 +47,7 @@ from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_store import SessionMetaStore
+from server.agent_runtime.usage_extraction import TurnUsageMeter
 from server.auth import EMBEDDED_AGENT_SUB, create_token
 from server.error_handlers import register_error_handlers
 from server.routers import assistant
@@ -820,7 +822,8 @@ async def test_engine_capabilities_gates_and_summary_branch(tmp_path: Path) -> N
         await engine.dispose()
 
 
-def test_protocol_routing_matrix_api_and_embedded_agent_guard(
+@pytest.mark.asyncio
+async def test_protocol_routing_matrix_api_and_embedded_agent_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session_factory
 ) -> None:
     bind_session_factory(monkeypatch, session_factory)
@@ -841,8 +844,8 @@ def test_protocol_routing_matrix_api_and_embedded_agent_guard(
     creator_headers = {"Authorization": f"Bearer {create_token('admin')}"}
     embedded_headers = {"Authorization": f"Bearer {create_token(EMBEDDED_AGENT_SUB)}"}
 
-    with TestClient(test_app) as client:
-        proto_resp = client.get("/api/v1/agent/protocols", headers=creator_headers)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=test_app), base_url="http://test") as client:
+        proto_resp = await client.get("/api/v1/agent/protocols", headers=creator_headers)
         assert proto_resp.status_code == 200
         by_proto = {p["protocol"]: p for p in proto_resp.json()["protocols"]}
         assert by_proto["anthropic"]["default_engine_kind"] == "claude_code"
@@ -853,7 +856,7 @@ def test_protocol_routing_matrix_api_and_embedded_agent_guard(
         assert by_proto["gemini"]["default_engine_kind"] == "pi"
         assert by_proto["gemini"]["available_engine_kinds"] == ["pi"]
 
-        c_codex = client.post(
+        c_codex = await client.post(
             "/api/v1/agent/connections",
             headers=creator_headers,
             json={
@@ -868,7 +871,7 @@ def test_protocol_routing_matrix_api_and_embedded_agent_guard(
         assert c_codex.json()["engine_kind"] == "codex"
         assert c_codex.json()["engine_override"] is False
 
-        c_override = client.post(
+        c_override = await client.post(
             "/api/v1/agent/connections",
             headers=creator_headers,
             json={
@@ -884,7 +887,7 @@ def test_protocol_routing_matrix_api_and_embedded_agent_guard(
         assert c_override.json()["engine_kind"] == "pi"
         assert c_override.json()["engine_override"] is True
 
-        c_chat = client.post(
+        c_chat = await client.post(
             "/api/v1/agent/connections",
             headers=creator_headers,
             json={
@@ -898,7 +901,7 @@ def test_protocol_routing_matrix_api_and_embedded_agent_guard(
         assert c_chat.status_code == 201
         assert c_chat.json()["engine_kind"] == "pi"
 
-        c_gemini = client.post(
+        c_gemini = await client.post(
             "/api/v1/agent/connections",
             headers=creator_headers,
             json={
@@ -912,7 +915,7 @@ def test_protocol_routing_matrix_api_and_embedded_agent_guard(
         assert c_gemini.status_code == 201
         assert c_gemini.json()["engine_kind"] == "pi"
 
-        embedded_create = client.post(
+        embedded_create = await client.post(
             "/api/v1/agent/connections",
             headers=embedded_headers,
             json={
@@ -924,7 +927,7 @@ def test_protocol_routing_matrix_api_and_embedded_agent_guard(
         )
         assert embedded_create.status_code == 403
 
-        embedded_test = client.post(
+        embedded_test = await client.post(
             "/api/v1/agent/test-connection",
             headers=embedded_headers,
             json={
@@ -937,7 +940,7 @@ def test_protocol_routing_matrix_api_and_embedded_agent_guard(
 
         unsafe_data_bin = _write_executable(tmp_path / "data" / "projects" / "p1" / "evil-cli", "#!/bin/sh\necho hi\n")
         for proto, engine in (("openai_responses", "codex"), ("openai_chat", "pi")):
-            unsafe_create = client.post(
+            unsafe_create = await client.post(
                 "/api/v1/agent/connections",
                 headers=creator_headers,
                 json={
@@ -1004,3 +1007,117 @@ async def test_codex_and_pi_enforce_unified_realpath_cli_path_guard(
         with pytest.raises(EngineConnectionError):
             await handle.start()
         await handle.close()
+
+
+def _codex_usage_turn(handle: CodexSessionHandle, turn_id: str, *, last_input: int, total_input: int) -> dict[str, Any]:
+    handle._handle_notification({"method": "turn/started", "params": {"turn": {"id": turn_id}}})
+    usage = {"cachedInputTokens": 0, "cacheWriteInputTokens": 0, "outputTokens": 0}
+    handle._handle_notification(
+        {
+            "method": "thread/tokenUsage/updated",
+            "params": {
+                "tokenUsage": {
+                    "last": {**usage, "inputTokens": last_input},
+                    "total": {**usage, "inputTokens": total_input},
+                }
+            },
+        }
+    )
+    handle._handle_notification(
+        {"method": "item/completed", "params": {"item": {"id": f"msg-{turn_id}", "type": "agentMessage", "text": "ok"}}}
+    )
+    handle._handle_notification(
+        {"method": "turn/completed", "params": {"turn": {"id": turn_id, "status": "completed"}}}
+    )
+    frames: list[dict[str, Any]] = []
+    while not handle._event_queue.empty():
+        frame = handle._event_queue.get_nowait()
+        assert isinstance(frame, dict)
+        frames.append(frame)
+    return {"frames": frames, "result": next(f for f in frames if f.get("type") == "result")}
+
+
+def _bill_turn(meter: TurnUsageMeter, turn: dict[str, Any]) -> dict[str, int]:
+    for frame in turn["frames"]:
+        meter.observe(frame)
+    return {usage.model: usage.total.total_input for usage in meter.close_turn(turn["result"].get("model_usage"))}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resumed", [False, True])
+async def test_codex_hot_model_switch_bills_each_model_only_its_own_thread_usage(tmp_path: Path, resumed: bool) -> None:
+    """Codex 只报线程累计用量：热切换模型后新模型只计本轮增量，冷恢复前的历史用量不计入。"""
+    spec = EngineSessionSpec(
+        session_id="sess-usage",
+        project_name="demo",
+        project_cwd=tmp_path,
+        data_root=tmp_path,
+        user_id="default",
+        model="model-a",
+        resume_thread_id="thread-prior" if resumed else None,
+    )
+    handle = CodexSessionHandle(spec=spec, cli_path=None, limits_cache={}, cli_manager=object())
+    meter = TurnUsageMeter(resumed=resumed)
+    prior = 1000 if resumed else 0
+
+    first = _bill_turn(meter, _codex_usage_turn(handle, "t1", last_input=100, total_input=prior + 100))
+    assert first == {"model-a": 100}
+
+    await handle.set_model("model-b")
+    second = _bill_turn(meter, _codex_usage_turn(handle, "t2", last_input=50, total_input=prior + 150))
+    assert second == {"model-b": 50}
+
+    await handle.set_model("model-a")
+    third = _bill_turn(meter, _codex_usage_turn(handle, "t3", last_input=30, total_input=prior + 180))
+    assert third == {"model-a": 30}
+
+
+@pytest.mark.asyncio
+async def test_pi_interrupt_withdraws_pending_approval_before_abort(tmp_path: Path) -> None:
+    """停止 Pi 时撤下 ArcReel 侧仍在等待的审批，不向 Pi 回写拒绝，再发送 abort。"""
+    approval_started = asyncio.Event()
+    approval_cancelled = asyncio.Event()
+
+    async def _on_approval(_request: Any) -> Any:
+        approval_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            approval_cancelled.set()
+            raise
+
+    spec = EngineSessionSpec(
+        session_id="sess-pi-stop",
+        project_name="demo",
+        project_cwd=tmp_path,
+        data_root=tmp_path,
+        user_id="default",
+        permission_mode="approval-required",
+        on_approval=_on_approval,
+    )
+    handle = PiSessionHandle(spec=spec, cli_path=None, cli_manager=object())
+    written: list[dict[str, Any]] = []
+    commands: list[dict[str, Any]] = []
+
+    async def _write(payload: dict[str, Any]) -> None:
+        written.append(payload)
+
+    async def _rpc(payload: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        assert approval_cancelled.is_set(), "abort 前应先撤下待答审批"
+        commands.append(payload)
+        return {"success": True}
+
+    handle._write_json_line = _write
+    handle._rpc_command = _rpc
+    handle._effective_permission_mode = "approval-required"
+    approval_payload = {"tool_name": "bash", "tool_call_id": "call-1", "tool_input": {"command": "ls"}}
+    handle._dispatch_extension_ui_request(
+        {"id": "ui-1", "method": "select", "title": "__ARCREEL_APPROVAL__:" + json.dumps(approval_payload)}
+    )
+    await asyncio.wait_for(approval_started.wait(), timeout=2)
+
+    await asyncio.wait_for(handle.interrupt(), timeout=2)
+
+    assert commands == [{"type": "abort"}]
+    assert written == []
+    assert handle._ui_tasks == {}

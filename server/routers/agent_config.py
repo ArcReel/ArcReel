@@ -61,6 +61,7 @@ from lib.agent.session_config import (
     resolve_switch_target,
     save_agent_session_defaults,
 )
+from lib.backends.artifact_download_guard import ArtifactDestinationRejectedError, artifact_http_client
 from lib.catalog import query as catalog
 from lib.config.anthropic_probe import DiagnosisCode, run_test
 from lib.config.anthropic_probe import ProbeResult as ProbeResultDC
@@ -1323,7 +1324,7 @@ async def _probe_non_anthropic_connection(
 
     started = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with artifact_http_client(timeout=20.0) as client:
             if method == "GET":
                 resp = await client.get(probe_url, headers=headers)
             else:
@@ -1352,6 +1353,8 @@ async def _probe_non_anthropic_connection(
             suggestion=SuggestionModel(kind="check_api_key") if diagnosis == DiagnosisCode.AUTH_FAILED.value else None,
             messages_url=probe_url,
         )
+    except ArtifactDestinationRejectedError as exc:
+        raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
     except httpx.TimeoutException:
         elapsed = int((time.perf_counter() - started) * 1000)
         return TestConnectionResponseModel(

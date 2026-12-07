@@ -43,6 +43,7 @@ from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
     ApprovalResolution,
+    CapabilityUnsupportedError,
     EngineAuthProbe,
     EngineCapabilities,
     EngineCLINotFoundError,
@@ -828,7 +829,7 @@ class AcpSessionHandle:
 
         if self._spec.resume_thread_id:
             if not self._capabilities.supports_cold_resume:
-                raise EngineConnectionError("ACP agent does not support native session resume")
+                raise CapabilityUnsupportedError("cold_resume", engine_kind="acp")
             resume_method = "session/load" if self._features.supports_load_session else "session/resume"
             self._suppressing_replay = True
             try:

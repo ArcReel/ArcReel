@@ -30,6 +30,7 @@ from server.agent_runtime.driver import (
     AgentEngineDriver,
     ApprovalRequest,
     ApprovalResolution,
+    CapabilityUnsupportedError,
     DriverRegistry,
     EngineAccountMismatchError,
     EngineCapabilities,
@@ -258,6 +259,87 @@ async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_
 
 
 @pytest.mark.asyncio
+async def test_summary_branch_retry_with_same_client_key_replays_accepted_session(tmp_path: Path) -> None:
+    """摘要分支按 client_key 去重：重试（含进程内映射丢失后）重放已受理的分支，不再建第二个会话。"""
+    pi = FakeEngineDriver(
+        engine_kind="pi",
+        capabilities=EngineCapabilities(engine_kind="pi", supports_cold_resume=True, supports_native_fork=False),
+        current_account_ref=None,
+    )
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, pi)
+    service.session_manager.drivers.register(pi)
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Chat Gateway",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="openai_chat",
+                engine_kind="pi",
+                base_url="https://gateway.example/v1",
+                api_key="sk-chat",
+            )
+            await db.commit()
+            conn_id = conn.id
+
+        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=conn_id)
+        origin_id = res["session_id"]
+        await _wait_idle(service, origin_id)
+        opened_before = len(pi.opened_specs)
+
+        first = await service.branch_session_from_summary("demo", origin_id, content="go on", client_key="ck-branch")
+        retry = await service.branch_session_from_summary("demo", origin_id, content="go on", client_key="ck-branch")
+        service._new_session_client_keys.clear()
+        recovered = await service.branch_session_from_summary(
+            "demo", origin_id, content="go on", client_key="ck-branch"
+        )
+
+        assert first["session_id"] != origin_id
+        assert retry["session_id"] == first["session_id"]
+        assert recovered["session_id"] == first["session_id"]
+        assert retry["branch_mode"] == recovered["branch_mode"] == "summary"
+        assert retry["origin_session_id"] == origin_id
+        assert len(pi.opened_specs) == opened_before + 1
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+async def test_negotiated_cold_resume_refusal_reaches_caller_as_capability_error(tmp_path: Path) -> None:
+    """驱动在握手后才拒绝冷恢复时，启动包装层保留结构化能力错误，不改写成通用启动失败。"""
+    acp = FakeEngineDriver(
+        engine_kind="acp",
+        capabilities=EngineCapabilities(engine_kind="acp", supports_cold_resume=True),
+        current_account_ref=None,
+    )
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, acp)
+    service.session_manager.drivers.register(acp)
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Local ACP",
+                auth_mode="local_command",
+                billing_mode="unmetered",
+                protocol=None,
+                engine_kind="acp",
+                engine_override=True,
+            )
+            await db.commit()
+            conn_id = conn.id
+
+        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=conn_id)
+        session_id = res["session_id"]
+        await _wait_idle(service, session_id)
+        await service.session_manager.close_session(session_id, reason="force cold resume")
+
+        acp.fail_next_start = CapabilityUnsupportedError("cold_resume", engine_kind="acp")
+        with pytest.raises(CapabilityUnsupportedError):
+            await service.send_or_create("demo", "continue", session_id=session_id)
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
 async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_path: Path) -> None:
     codex = FakeEngineDriver(
         engine_kind="codex",

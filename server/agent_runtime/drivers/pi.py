@@ -983,6 +983,13 @@ class PiSessionHandle:
         return False
 
     async def interrupt(self) -> None:
+        # 扩展的审批 / 提问对话框绑定了 Pi 的中断信号，abort 会以未作答结束它们；
+        # 这里同时撤下 ArcReel 侧仍在等待的审批与提问，避免停止后界面上残留待答项。
+        pending_ui = list(self._ui_tasks.values())
+        for task in pending_ui:
+            task.cancel()
+        if pending_ui:
+            await asyncio.gather(*pending_ui, return_exceptions=True)
         await self._rpc_command({"type": "abort"}, deadline_seconds=10.0)
 
     async def set_model(self, model: str | None) -> None:

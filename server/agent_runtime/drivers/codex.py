@@ -557,6 +557,8 @@ class CodexSessionHandle:
         self._active_turn_id: str | None = None
         self._turn_usage_breakdown: dict[str, Any] | None = None
         self._total_usage_breakdown: dict[str, Any] | None = None
+        self._billed_thread_total: dict[str, int] | None = None
+        self._model_cumulative_usage: dict[str, dict[str, int]] = {}
         self._model_context_window: int | None = None
         self._stream_started_items: set[str] = set()
         self._emitted_tool_starts: set[str] = set()
@@ -1040,22 +1042,7 @@ class CodexSessionHandle:
             is_error = status == "failed" or bool(error_msg)
             subtype = "interrupted" if status == "interrupted" else ("error" if is_error else "success")
 
-            model_name = self._current_model or "codex"
-            model_usage: dict[str, dict[str, Any]] | None = None
-            if isinstance(self._total_usage_breakdown, Mapping):
-                raw_input = int(self._total_usage_breakdown.get("inputTokens") or 0)
-                cached = int(self._total_usage_breakdown.get("cachedInputTokens") or 0)
-                cache_write = int(self._total_usage_breakdown.get("cacheWriteInputTokens") or 0)
-                output = int(self._total_usage_breakdown.get("outputTokens") or 0)
-                entry: dict[str, Any] = {
-                    "inputTokens": max(raw_input - cached, 0),
-                    "cacheReadInputTokens": max(cached, 0),
-                    "cacheCreationInputTokens": max(cache_write, 0),
-                    "outputTokens": max(output, 0),
-                }
-                if self._model_context_window is not None:
-                    entry["contextWindow"] = self._model_context_window
-                model_usage = {model_name: entry}
+            model_usage = self._attribute_thread_usage(self._current_model or "codex")
 
             result_frame: dict[str, Any] = {
                 "type": "result",
@@ -1443,6 +1430,39 @@ class CodexSessionHandle:
             supported_modes=CODEX_CAPABILITIES.supported_permission_modes,
             enforces_approval_required=CODEX_CAPABILITIES.enforces_approval_required,
         )
+
+    def _attribute_thread_usage(self, model_name: str) -> dict[str, dict[str, Any]] | None:
+        """把线程累计用量的本轮增量记到本轮模型名下，返回各模型自己的累计值。
+
+        Codex 只报告整个线程的累计值；热切换模型后若直接把它记到新模型名下，按模型维护差分基线的
+        计量会把旧模型已结算的用量再按新模型结算一次。首次观测（新会话或冷恢复）整段计入当前模型：
+        冷恢复时计量的基线为空，只记基线不计费。累计值回落时按单轮值计入。
+        """
+        if not isinstance(self._total_usage_breakdown, Mapping):
+            return None
+        raw_input = int(self._total_usage_breakdown.get("inputTokens") or 0)
+        cached = int(self._total_usage_breakdown.get("cachedInputTokens") or 0)
+        current = {
+            "inputTokens": max(raw_input - cached, 0),
+            "cacheReadInputTokens": max(cached, 0),
+            "cacheCreationInputTokens": max(int(self._total_usage_breakdown.get("cacheWriteInputTokens") or 0), 0),
+            "outputTokens": max(int(self._total_usage_breakdown.get("outputTokens") or 0), 0),
+        }
+        previous = self._billed_thread_total
+        if previous is None or any(current[key] < previous.get(key, 0) for key in current):
+            delta = current
+        else:
+            delta = {key: current[key] - previous.get(key, 0) for key in current}
+        self._billed_thread_total = current
+        cumulative = self._model_cumulative_usage.setdefault(model_name, dict.fromkeys(current, 0))
+        for key, value in delta.items():
+            cumulative[key] = cumulative.get(key, 0) + value
+        model_usage: dict[str, dict[str, Any]] = {
+            name: dict(totals) for name, totals in self._model_cumulative_usage.items()
+        }
+        if self._model_context_window is not None:
+            model_usage[model_name]["contextWindow"] = self._model_context_window
+        return model_usage
 
     async def get_context_usage(self) -> dict[str, Any] | None:
         breakdown = self._turn_usage_breakdown or self._total_usage_breakdown

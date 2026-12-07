@@ -212,6 +212,18 @@ async def test_test_connection_rejects_unsupported_base_url(agent_config_client)
     assert "sk-x" not in resp.text
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["openai_chat", "openai_responses", "gemini"])
+async def test_non_anthropic_test_connection_rejects_metadata_destination(agent_config_client, protocol) -> None:
+    """非 Anthropic 协议的测试连接经出站守卫：落在云元数据地址的 base_url 在发出前 422。"""
+    resp = await agent_config_client.post(
+        "/api/v1/agent/test-connection",
+        json={"protocol": protocol, "api_key": "sk-meta", "base_url": "http://169.254.169.254/v1"},
+    )
+    assert resp.status_code == 422
+    assert "sk-meta" not in resp.text
+
+
 async def _seed_custom_provider(db_factory, *, base_url: str, api_key: str) -> int:
     async with db_factory() as session:
         provider = await CustomProviderRepository(session).create_provider(

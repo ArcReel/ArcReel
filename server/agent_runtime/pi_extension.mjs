@@ -243,10 +243,12 @@ function normalizeMcpResult(result) {
   if (content.length === 0) {
     content.push({ type: "text", text: JSON.stringify(result ?? {}) });
   }
-  return {
-    content,
-    details: { isError: Boolean(result?.isError) },
-  };
+  if (result?.isError) {
+    // Pi 只把 execute 抛出的异常记为失败的工具结果；返回值里的 isError 标记不会被读取。
+    const message = content.filter((item) => item.type === "text").map((item) => item.text).join("\n");
+    throw new Error(message || "MCP tool returned an error");
+  }
+  return { content, details: {} };
 }
 
 function sanitizeJsonSchema(schema) {
@@ -406,13 +408,13 @@ export default async function arcreelPiExtension(pi) {
       },
       required: ["questions"],
     },
-    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       if (!ctx?.ui?.input) {
-        return { content: [{ type: "text", text: "Interactive questions unavailable" }], details: { isError: true } };
+        throw new Error("Interactive questions unavailable");
       }
-      const rawAnswer = await ctx.ui.input(`${QUESTION_PREFIX}${JSON.stringify(params)}`, "");
+      const rawAnswer = await ctx.ui.input(`${QUESTION_PREFIX}${JSON.stringify(params)}`, "", { signal });
       if (rawAnswer === undefined) {
-        return { content: [{ type: "text", text: "User cancelled question" }], details: { isError: true } };
+        throw new Error("User cancelled question");
       }
       return { content: [{ type: "text", text: String(rawAnswer) }], details: {} };
     },
@@ -437,12 +439,11 @@ export default async function arcreelPiExtension(pi) {
       tool_call_id: event.toolCallId || null,
       tool_input: event.input && typeof event.input === "object" ? event.input : {},
     };
-    const decision = await ctx.ui.select(`${APPROVAL_PREFIX}${JSON.stringify(payload)}`, [
-      "allow_once",
-      "allow_session",
-      "allow_always",
-      "deny",
-    ]);
+    const decision = await ctx.ui.select(
+      `${APPROVAL_PREFIX}${JSON.stringify(payload)}`,
+      ["allow_once", "allow_session", "allow_always", "deny"],
+      { signal: ctx.signal },
+    );
     if (decision === "allow_once" || decision === "allow_session" || decision === "allow_always") {
       return undefined;
     }
