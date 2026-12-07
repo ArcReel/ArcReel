@@ -537,7 +537,9 @@ class CliLifecycleManager:
 
         def finished(completed: asyncio.Task[None]) -> None:
             self._tasks.discard(completed)
-            self.leases.finish_update(reservation)
+            release = asyncio.create_task(run_sync_transaction(self.leases.finish_update, reservation))
+            self._tasks.add(release)
+            release.add_done_callback(self._tasks.discard)
             if completed.cancelled():
                 job.fail(asyncio.CancelledError())
                 job.finished_at = datetime.now(UTC).isoformat()

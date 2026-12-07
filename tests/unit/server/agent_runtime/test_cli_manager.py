@@ -1,12 +1,19 @@
 import asyncio
 import os
 import signal
+import threading
 
 import pytest
 
+from lib.agent import cli_lifecycle
 from lib.agent.cli_lifecycle import CliActiveSessionConflictError
 from server.agent_runtime.cli_manager import CliLifecycleManager
 from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
+
+
+@pytest.fixture(autouse=True)
+def fixed_login_shell_path(monkeypatch):
+    monkeypatch.setattr(cli_lifecycle, "get_login_shell_path", lambda **_: None)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
@@ -61,6 +68,7 @@ async def test_update_excludes_leases_and_settles_process_group(tmp_path, monkey
                 task.cancel()
             finish.set()
             await asyncio.gather(task, return_exceptions=True)
+            await asyncio.gather(*manager._tasks)
     if stop != "complete":
         assert spawn_options.get("start_new_session")
         assert (Updater.pid, signal.SIGKILL) in signals
@@ -68,6 +76,55 @@ async def test_update_excludes_leases_and_settles_process_group(tmp_path, monkey
         assert job.status == "failed"
     else:
         assert job.status == "completed"
+    lease = manager.leases.acquire(engine_kind="claude_code", executable_path=str(binary), session_id="after")
+    manager.leases.release(lease.lease_id)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
+async def test_update_completion_keeps_event_loop_free_while_lease_lock_is_held(tmp_path, monkeypatch):
+    manager = CliLifecycleManager(data_root=tmp_path)
+    binary = tmp_path / ".local/share/claude/versions/1"
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    class Updater:
+        pid = 123
+        returncode = 0
+
+        async def communicate(self):
+            entered.set()
+            await finish.wait()
+            return b"", None
+
+        async def wait(self):
+            return 0
+
+    async def spawn(*args, **kwargs):
+        return Updater()
+
+    stub_cli_spawn(monkeypatch, spawn)
+    job = await manager.start_controlled_update("claude_code", explicit_path=str(binary))
+    (task,) = manager._tasks
+    locked, unlock = threading.Event(), threading.Event()
+
+    def hold_lease_lock():
+        with manager.leases.transaction():
+            locked.set()
+            unlock.wait(5)
+
+    async with asyncio.timeout(5):
+        await entered.wait()
+        holder = asyncio.create_task(asyncio.to_thread(hold_lease_lock))
+        await asyncio.to_thread(locked.wait)
+        finish.set()
+        await task
+        await asyncio.sleep(0.05)
+    assert not holder.done()
+    unlock.set()
+    await holder
+    await asyncio.gather(*manager._tasks)
+    assert job.status == "completed"
     lease = manager.leases.acquire(engine_kind="claude_code", executable_path=str(binary), session_id="after")
     manager.leases.release(lease.lease_id)
 
