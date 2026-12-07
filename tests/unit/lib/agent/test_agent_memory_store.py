@@ -1,10 +1,13 @@
 """Tests for lib.agent.agent_memory_store."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 
 import pytest
 
+from lib.agent import agent_memory_store
 from lib.agent.agent_memory_store import (
     INDEX_FILENAME,
     MAX_FILE_BYTES,
@@ -398,3 +401,35 @@ class TestProjectMemoryTrash:
 
         assert project_store.read("a.md") == b"a"
         assert project_store.read(INDEX_FILENAME) == b"- [a](a.md)"
+
+
+@pytest.mark.parametrize("project", [False, True])
+def test_concurrent_appends_preserve_both_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project: bool
+) -> None:
+    store = AgentMemoryStore.for_project(tmp_path) if project else AgentMemoryStore(tmp_path / "memory")
+    store.write("log.md", b"base")
+    first_writing, second_started, second_written = Event(), Event(), Event()
+    write = agent_memory_store.atomic_write_bytes
+
+    def pause_first(path: Path, content: bytes) -> None:
+        if content.endswith(b"first"):
+            first_writing.set()
+            assert second_started.wait(5)
+            second_written.wait(0.2)
+        write(path, content)
+        if content.endswith(b"second"):
+            second_written.set()
+
+    def append_second():
+        second_started.set()
+        store.append("log.md", b"second")
+
+    monkeypatch.setattr(agent_memory_store, "atomic_write_bytes", pause_first)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(store.append, "log.md", b"first")
+        assert first_writing.wait(5)
+        second = pool.submit(append_second)
+        first.result()
+        second.result()
+    assert store.read("log.md").splitlines() == [b"base", b"first", b"second"]

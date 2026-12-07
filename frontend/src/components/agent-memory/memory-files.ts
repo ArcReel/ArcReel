@@ -64,19 +64,26 @@ export function memoryEntries(overview: AgentMemoryOverview | null): MemoryEntry
 }
 
 export function resolveWikiLinkTarget(target: string, entries: MemoryEntry[]): string | null {
-  const normalized = target.trim().toLowerCase().replace(/\.md$/, "");
-  if (!normalized) return null;
-  const candidate = `${normalized}.md`;
-  const matched = entries.find((entry) => entry.name.toLowerCase() === candidate);
-  return matched?.name ?? null;
+  const candidate = `${target}.md`;
+  if (entries.some((entry) => entry.name === candidate)) return candidate;
+  const folded = candidate.toLowerCase();
+  const matches = entries.filter((entry) => entry.name.toLowerCase() === folded);
+  return matches.length === 1 ? matches[0].name : null;
 }
 
-export type MemorySelection = { kind: "file"; entry: MemoryEntry } | { kind: "new"; empty: boolean };
+export type SelectedMemoryEntry = MemoryEntry | { kind: "unlisted"; name: string };
+
+export type MemorySelection = { kind: "file"; entry: SelectedMemoryEntry } | { kind: "new"; empty: boolean };
 
 export function resolveSelection(param: string | null, entries: MemoryEntry[]): MemorySelection {
   if (param === NEW_MEMORY_FILE) return { kind: "new", empty: entries.length === 0 };
-  const entry = entries.find((item) => item.name === param) ?? entries[0];
-  return entry ? { kind: "file", entry } : { kind: "new", empty: true };
+  const entry = entries.find((item) => item.name === param);
+  if (entry) return { kind: "file", entry };
+  if (param && FILENAME_PATTERN.test(param) && param.length <= FILENAME_MAX_LENGTH) {
+    return { kind: "file", entry: { kind: "unlisted", name: param } };
+  }
+  const first = entries[0];
+  return first ? { kind: "file", entry: first } : { kind: "new", empty: true };
 }
 
 export type NewNameProblem = "invalid" | "duplicate";

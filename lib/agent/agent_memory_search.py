@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from lib.agent.agent_memory_paths import project_memory_dir
 from lib.agent.agent_memory_store import (
     AgentMemoryStore,
+    expand_wiki_link_targets,
     extract_memory_title,
     extract_wiki_links,
     parse_memory_frontmatter,
@@ -101,7 +102,7 @@ class MemorySearchResult:
 
 def tokenize_query(query: str) -> list[str]:
     """Normalize a search query into unique lowercased terms preserving CJK phrases and ASCII words."""
-    normalized = query.strip().lower()
+    normalized = expand_wiki_link_targets(query).strip().lower()
     if not normalized:
         return []
     raw_terms = [part for part in _TOKEN_SPLIT_RE.split(normalized) if part]
@@ -146,10 +147,10 @@ def _snapshot_markdown_files(directory: Path) -> dict[str, _DiskMemorySnapshot]:
             raw = path.read_bytes()
         except OSError:
             continue
-        text = raw.decode("utf-8", errors="replace")
+        text = raw.decode("utf-8", errors="replace").replace("\x00", "\ufffd")
         frontmatter = parse_memory_frontmatter(raw)
-        title = extract_memory_title(path.name, text, frontmatter)
-        description = (frontmatter.get("description") or "") if frontmatter else ""
+        title = extract_memory_title(path.name, text, frontmatter).replace("\x00", "\ufffd")
+        description = (frontmatter.get("description") or "").replace("\x00", "\ufffd") if frontmatter else ""
         memory_type = frontmatter.get("type") if frontmatter else None
         wiki_links = tuple(extract_wiki_links(text))
         digest = hashlib.sha256(raw).hexdigest()
@@ -417,19 +418,16 @@ async def search_memory_index(
     rows = list(
         (await session.execute(build_search_statement(scope_kind, scope_key, terms, require_all=True))).scalars()
     )
+    full_matches = {row.filename for row in rows}
     if len(terms) > 1 and len(rows) < bounded_limit:
-        seen_names = {row.filename for row in rows}
         partial_rows = (
             await session.execute(build_search_statement(scope_kind, scope_key, terms, require_all=False))
         ).scalars()
-        for row in partial_rows:
-            if row.filename not in seen_names:
-                rows.append(row)
-                seen_names.add(row.filename)
+        rows.extend(row for row in partial_rows if row.filename not in full_matches)
 
     phrase = cleaned_query.lower()
     hits = [_score_and_excerpt(row, phrase, terms) for row in rows]
-    hits.sort(key=lambda item: (-item.score, item.filename))
+    hits.sort(key=lambda item: (item.filename not in full_matches, -item.score, item.filename))
     return MemorySearchResult(
         query=cleaned_query,
         hits=tuple(hits[:bounded_limit]),
@@ -493,8 +491,8 @@ async def sync_project_memory_search_best_effort(
             directory=project_memory_dir(project_dir),
             session_factory=session_factory,
         )
-    except Exception:
-        logger.warning("同步项目记忆检索索引失败 project=%s", project_name, exc_info=True)
+    except Exception as exc:
+        logger.warning("同步项目记忆检索索引失败 project=%s error=%s", project_name, type(exc).__name__)
 
 
 async def sync_user_memory_search_best_effort(
@@ -510,8 +508,8 @@ async def sync_user_memory_search_best_effort(
             directory=directory,
             session_factory=session_factory,
         )
-    except Exception:
-        logger.warning("同步用户记忆检索索引失败 user_id=%s", user_id, exc_info=True)
+    except Exception as exc:
+        logger.warning("同步用户记忆检索索引失败 user_id=%s error=%s", user_id, type(exc).__name__)
 
 
 __all__ = [

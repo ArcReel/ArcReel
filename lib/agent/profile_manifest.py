@@ -457,6 +457,21 @@ def _sync_claude_projection(
             pass
 
 
+def refresh_relocated_skill_projections(project_dir: Path) -> None:
+    """Repair absolute Windows junctions after their project directory moves."""
+    adapter = DEFAULT_PROJECTION_ADAPTER
+    if not adapter.is_windows():
+        return
+    with _project_lock(project_dir):
+        loaded = load_manifest(project_dir)
+        if loaded is None:
+            return
+        manifest, original_bytes = loaded
+        if any(entry.get("mode") == "junction" for entry in manifest.projections.values()):
+            _sync_claude_projection(project_dir, manifest, adapter)
+            save_manifest(project_dir, manifest, original_bytes)
+
+
 @dataclasses.dataclass
 class Manifest:
     schema_version: int
@@ -602,7 +617,7 @@ def load_manifest(project_dir: Path) -> tuple[Manifest, bytes] | None:
     return manifest, raw
 
 
-def _migrate_v1_to_v2(project_dir: Path, legacy: Manifest, stats: dict) -> Manifest:
+def _migrate_v1_to_v2(project_dir: Path, legacy: Manifest, original_bytes: bytes, stats: dict) -> Manifest:
     """One-time cleanup of unmodified legacy ``.claude/`` built-in files; preserves customizations & tombstones."""
     migrated = Manifest.empty()
     migrated.content_mode = legacy.content_mode
@@ -621,7 +636,11 @@ def _migrate_v1_to_v2(project_dir: Path, legacy: Manifest, stats: dict) -> Manif
         return rel.removeprefix(legacy_skills_prefix).split("/", 1)[0]
 
     present: dict[str, Path] = {}
-    customized_skills: set[str] = set()
+    customized_skills = {
+        skill
+        for rel in _unmanaged_claude_files(project_dir, {}) - legacy.entries.keys()
+        if (skill := _legacy_skill_dir(rel)) is not None
+    }
     for rel, entry in legacy.entries.items():
         if entry.get("source") != "profile":
             continue
@@ -631,11 +650,11 @@ def _migrate_v1_to_v2(project_dir: Path, legacy: Manifest, stats: dict) -> Manif
             dest = _ensure_dest_within(project_dir, rel)
         except ValueError:
             continue
-        if dest.is_symlink():
+        if dest != project_dir.resolve() / rel:
             continue
         if not dest.is_file():
             mapped = _mapped_v2_path(rel)
-            if mapped is not None:
+            if mapped is not None and not entry.get("cleanup_pending"):
                 migrated.entries[mapped] = _tombstone_entry()
             continue
         present[rel] = dest
@@ -643,6 +662,7 @@ def _migrate_v1_to_v2(project_dir: Path, legacy: Manifest, stats: dict) -> Manif
         if skill_dir is not None and sha256_file(dest) != entry.get("sha256"):
             customized_skills.add(skill_dir)
 
+    cleanup: list[Path] = []
     for rel, entry in sorted(legacy.entries.items()):
         if entry.get("source") == "tombstone":
             mapped = _mapped_v2_path(rel)
@@ -656,17 +676,19 @@ def _migrate_v1_to_v2(project_dir: Path, legacy: Manifest, stats: dict) -> Manif
         if _legacy_skill_dir(rel) in customized_skills:
             stats["user_modified"] += 1
             continue
-        try:
-            if sha256_file(dest) == entry.get("sha256"):
-                dest.unlink()  # hard-delete: derived -- 存量项目升级一次性清理未修改的旧 .claude 内置文件
-                _prune_empty_dirs(dest.parent, stop_at=project_dir)
-                stats["pruned"] += 1
-                stats["legacy_cleaned"] += 1
-            else:
-                stats["user_modified"] += 1
-        except OSError as exc:
-            logger.warning("legacy cleanup skip %s: %s", rel, exc)
-            stats["errors"] += 1
+        if sha256_file(dest) == entry.get("sha256"):
+            entry["cleanup_pending"] = True
+            cleanup.append(dest)
+        else:
+            stats["user_modified"] += 1
+
+    if cleanup:
+        save_manifest(project_dir, legacy, original_bytes)
+        for dest in cleanup:
+            dest.unlink()  # hard-delete: derived -- 已持久记录待清理的未修改旧 profile 文件
+            _prune_empty_dirs(dest.parent, stop_at=project_dir)
+            stats["pruned"] += 1
+            stats["legacy_cleaned"] += 1
 
     return migrated
 
@@ -713,11 +735,15 @@ def _safe_unlink_if_file(path: Path) -> None:
 
 def _safe_copy(source: Path, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.is_symlink():
-        dest.unlink()  # hard-delete: infra -- 复制前移除目标处的符号链接，防止写穿到链接目标
-    if dest.exists() and dest.is_dir():
+    if dest.is_dir() and not dest.is_symlink():
         raise ValueError(f"dest is a directory, refusing copy: {dest}")
-    shutil.copy2(source, dest)
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+    try:
+        shutil.copy2(source, tmp_path)
+        os.replace(tmp_path, dest)
+    finally:
+        tmp_path.unlink(missing_ok=True)  # hard-delete: temp -- 清理未完成的 profile 副本
 
 
 def _new_stats() -> dict:
@@ -990,7 +1016,7 @@ def sync_profile_to_project(
 
         stats = _new_stats()
         if manifest.schema_version == _LEGACY_MANIFEST_SCHEMA_VERSION:
-            manifest = _migrate_v1_to_v2(project_dir, manifest, stats)
+            manifest = _migrate_v1_to_v2(project_dir, manifest, original_bytes, stats)
             original_bytes = None
             if manifest.content_mode is not None and manifest.content_mode != content_mode:
                 manifest.content_mode = content_mode

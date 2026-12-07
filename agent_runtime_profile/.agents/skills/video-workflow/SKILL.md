@@ -65,7 +65,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 - `generate_storyboards`：提交前按 [generate-storyboard](../generate-storyboard/SKILL.md) 核对图像能力与参考图上限（广告项目同时核对[商品保真](references/ad-mode.md#商品保真检查分镜图--参考生视频前)），再调用 `mcp__arcreel__generate_storyboards({"script": target.script_filename, "segment_ids": requested_ids})`（`requested_ids` 为空时省略 `segment_ids`）。
 - `generate_grid`：调用 `mcp__arcreel__generate_grid({"script": target.script_filename})` 且**省略 `scene_ids`**（补缺并跳过待切分或在途宫格）。宫格为两段式：联合图就绪后请用户审阅（可用 `mcp__arcreel__list_grids` / `mcp__arcreel__regenerate_grid` / `mcp__arcreel__restore_resource_version` 调整），**获用户明确同意后再调用 `mcp__arcreel__split_grids`** 切分落格。切换 `grid_storyboard` 开关（经 `patch_project`）不会让旧分镜图失效，要按新装配重画须带显式 ID。
 
-分镜图写入（宫格在切分落格）后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」经 `delegate_task(role="review")` 审图并将结论交用户确认。
+分镜图写入（宫格在切分落格）后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」审图。内嵌宿主调用 `delegate_task(role="review")`；外部宿主没有该工具时，按[审图细则](../generate-assets/references/image-review.md)直接调用 `mcp__arcreel__inspect_images`。将结论交用户确认。
 
 ## 6. `generate_videos` 与 `repair_video_units` / `patch_episode_script`
 

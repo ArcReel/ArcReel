@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.agent.agent_memory_search import (
-    build_search_statement,
     search_memory_index,
     sync_memory_search_index,
+    sync_project_memory_search_best_effort,
+    sync_user_memory_search_best_effort,
 )
 from lib.agent.agent_memory_store import (
     LEGACY_INDEX_FILENAME,
@@ -27,21 +29,6 @@ from lib.db.models.agent_memory_search import AgentMemorySearchDoc
 from lib.project import project_trash
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
-
-
-def test_search_query_compiles_cleanly_on_both_sqlite_and_postgresql_dialects() -> None:
-    stmt = build_search_statement("project", "demo", ["水墨", "lighting"], require_all=True)
-
-    sqlite_sql = str(stmt.compile(dialect=sqlite.dialect()))
-    pg_sql = str(stmt.compile(dialect=postgresql.dialect()))
-
-    for compiled in (sqlite_sql, pg_sql):
-        upper = compiled.upper()
-        assert "FTS5" not in upper
-        assert "MATCH" not in upper
-        assert "TO_TSVECTOR" not in upper
-        assert "AGENT_MEMORY_SEARCH_DOCS" in upper
-        assert "LIKE" in upper
 
 
 def test_wiki_links_and_legacy_memory_md_compatibility(tmp_path: Path) -> None:
@@ -176,3 +163,42 @@ async def test_concurrent_searches_index_new_file_once(
     assert await asyncio.gather(search(False), search(rebuild)) == [["tone.md"], ["tone.md"]]
     async with file_db_factory() as session:
         assert list(await session.scalars(select(AgentMemorySearchDoc.filename))) == ["tone.md"]
+
+
+@pytest.mark.parametrize("kind", ["project", "user"])
+async def test_index_failure_logs_omit_private_body(tmp_path, monkeypatch, caplog, kind):
+    failure = StatementError("database error", "INSERT", {"body_text": "private note"}, ValueError())
+    monkeypatch.setattr("lib.agent.agent_memory_search.sync_scope_with_factory", AsyncMock(side_effect=failure))
+    sync = sync_project_memory_search_best_effort if kind == "project" else sync_user_memory_search_best_effort
+    await sync("demo", tmp_path)
+    assert caplog.records
+    assert "private note" not in caplog.text
+    assert "StatementError" in caplog.text
+
+
+async def test_wiki_query_resolves_anchored_target_and_preserves_plain_hash(tmp_path):
+    store = AgentMemoryStore(tmp_path / "memory")
+    store.write("alpha.md", b"see [[beta.md#sec|next]]")
+    store.write("beta.md", b"topic")
+    async with async_session_factory() as session:
+
+        async def hits(query):
+            result = await search_memory_index(
+                session, scope_kind="user", scope_key="demo", directory=store.directory, query=query
+            )
+            return {hit.filename for hit in result.hits}
+
+        assert await hits("[[beta.md#sec|next]]") == {"alpha.md", "beta.md"}
+        assert await hits("beta.md#sec") == {"alpha.md"}
+
+
+async def test_limit_preserves_full_match_priority(tmp_path):
+    store = AgentMemoryStore(tmp_path / "memory")
+    store.write("notes.md", b"beta and then alpha")
+    store.write("alpha.md", b"# alpha")
+    async with async_session_factory() as session:
+        for limit in (1, 2):
+            result = await search_memory_index(
+                session, scope_kind="user", scope_key="demo", directory=store.directory, query="alpha beta", limit=limit
+            )
+            assert [hit.filename for hit in result.hits] == ["notes.md", "alpha.md"][:limit]

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import tempfile
 import zipfile
 from pathlib import Path
 
 import pytest
 
+from lib.agent import profile_manifest
 from lib.agent.profile_manifest import (
     CLAUDE_BRIDGE_CONTENT,
     EXPECTED_PROFILE_ID,
@@ -172,6 +175,7 @@ def test_project_archive_excludes_agent_profile_files_and_projection_symlinks(
     assert (project_dir / "AGENTS.md").is_file()
     assert (project_dir / ".claude" / "skills" / "video-workflow").is_symlink()
 
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     archive_service = ProjectArchiveService(pm)
     archive_path, _download_name = archive_service.export_project("demo")
     try:
@@ -243,3 +247,115 @@ def test_legacy_missing_active_entries_become_tombstones(tmp_path: Path) -> None
         for name in ("AGENTS.md", ".agents/skills/edit-video/SKILL.md"):
             assert entries[name]["source"] == "tombstone"
             assert not (project / name).exists()
+
+
+def test_legacy_cleanup_retries_after_disk_full(tmp_path, monkeypatch):
+    profile = _make_profile(tmp_path)
+    project = tmp_path / "project"
+    skill = ".claude/skills/video-workflow/SKILL.md"
+    (project / skill).parent.mkdir(parents=True)
+    entries = {}
+    for rel in ("CLAUDE.md", skill):
+        (project / rel).write_text("v1", encoding="utf-8")
+        entries[rel] = {"source": "profile", "sha256": sha256_file(project / rel)}
+    (project / MANIFEST_FILENAME).write_text(
+        json.dumps({"schema_version": 1, "profile_id": EXPECTED_PROFILE_ID, "entries": entries})
+    )
+    mkdir = Path.mkdir
+
+    def full(path, *args, **kwargs):
+        if path.is_relative_to(project / ".agents"):
+            raise OSError(errno.ENOSPC, "disk full")
+        return mkdir(path, *args, **kwargs)
+
+    save = profile_manifest.save_manifest
+
+    def full_v2(directory, manifest, original_bytes=None):
+        if manifest.schema_version == 2:
+            raise OSError(errno.ENOSPC, "disk full")
+        return save(directory, manifest, original_bytes)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", full)
+        patch.setattr(profile_manifest, "save_manifest", full_v2)
+        with pytest.raises(OSError, match="disk full"):
+            sync_profile_to_project(profile, project, "drama")
+    sync_profile_to_project(profile, project, "drama")
+    assert (project / "AGENTS.md").read_text() == "agents v1 (drama)\n"
+    assert (project / skill).read_text() == "skill v1"
+
+
+def test_unregistered_reference_preserves_entire_legacy_skill(tmp_path):
+    profile = _make_profile(tmp_path)
+    project = tmp_path / "project"
+    skill = project / ".claude/skills/edit-video"
+    (skill / "references").mkdir(parents=True)
+    (skill / "references/local.md").write_text("local")
+    (skill / "SKILL.md").write_text("old builtin")
+    entries = {".claude/skills/edit-video/SKILL.md": {"source": "profile", "sha256": sha256_file(skill / "SKILL.md")}}
+    (project / MANIFEST_FILENAME).write_text(
+        json.dumps({"schema_version": 1, "profile_id": EXPECTED_PROFILE_ID, "entries": entries})
+    )
+    sync_profile_to_project(profile, project, "drama")
+    assert (skill / "SKILL.md").read_text() == "old builtin"
+    assert (skill / "references/local.md").read_text() == "local"
+
+
+def test_import_rebuilds_windows_junction_in_final_directory(tmp_path, monkeypatch):
+    profile = _make_profile(tmp_path)
+    monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    adapter = SkillProjectionAdapter(
+        is_windows=lambda: True,
+        create_windows_junction=lambda source, target: target.symlink_to(source.resolve(), target_is_directory=True),
+        is_windows_junction=lambda path: path.is_symlink(),
+        remove_windows_junction=lambda path: path.unlink(),
+    )
+    monkeypatch.setattr(profile_manifest, "DEFAULT_PROJECTION_ADAPTER", adapter)
+    manager = ProjectManager(tmp_path / "data")
+    monkeypatch.setattr(
+        manager,
+        "sync_agent_profile",
+        lambda project_dir, **kwargs: sync_profile_to_project(
+            profile, project_dir, "drama", projection_adapter=adapter
+        ),
+    )
+    manager.create_project("demo", content_mode="drama")
+    manager.create_project_metadata("demo", "Demo", "", "drama")
+    service = ProjectArchiveService(manager)
+    archive, name = service.export_project("demo")
+    result = service.import_project_archive(
+        archive, uploaded_filename=name, conflict_policy="rename", confirm_report=True
+    )
+    project = manager.get_project_path(result.project_name)
+    link = project / ".claude/skills/video-workflow"
+    assert (link / "SKILL.md").read_text() == "skill v1"
+    assert link.resolve() == (project / ".agents/skills/video-workflow").resolve()
+
+
+def test_restored_project_rebuilds_windows_junction_in_final_directory(tmp_path, monkeypatch):
+    from lib.project import deleted_projects
+
+    profile = _make_profile(tmp_path)
+    adapter = SkillProjectionAdapter(
+        is_windows=lambda: True,
+        create_windows_junction=lambda source, target: target.symlink_to(source.resolve(), target_is_directory=True),
+        is_windows_junction=lambda path: path.is_symlink(),
+        remove_windows_junction=lambda path: path.unlink(),
+    )
+    monkeypatch.setattr(profile_manifest, "DEFAULT_PROJECTION_ADAPTER", adapter)
+    manager = ProjectManager(tmp_path / "data")
+    original = manager.layout.projects_dir / "demo"
+    original.mkdir(parents=True)
+    sync_profile_to_project(profile, original, "drama", projection_adapter=adapter)
+    deleted_projects.move_in(manager.layout, original, "demo#deleted-20261001T000000Z")
+    occupied = manager.layout.projects_dir / "demo"
+    occupied.mkdir()
+
+    restored = deleted_projects.move_out(manager.layout, "demo#deleted-20261001T000000Z")
+    deleted_projects.migrate_restored(restored)
+
+    assert restored.name == "demo-2"
+    link = restored / ".claude/skills/video-workflow"
+    assert (link / "SKILL.md").read_text() == "skill v1"
+    assert link.resolve() == (restored / ".agents/skills/video-workflow").resolve()

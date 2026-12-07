@@ -60,12 +60,12 @@ async def list_trash(project_name: str):
 
 @router.post("/{record_id}/restore")
 async def restore_trash_record(project_name: str, record_id: str):
-    def _sync() -> dict[str, object]:
+    def _sync() -> tuple[Path, dict[str, object]]:
         with project_change_source("webui"):
-            return project_trash.restore(_project_dir(project_name), record_id).to_dict()
+            project_dir = _project_dir(project_name)
+            return project_dir, project_trash.restore(project_dir, record_id).to_dict()
 
-    result = await run_sync_transaction(_sync)
-    project_dir = await asyncio.to_thread(_project_dir, project_name)
+    project_dir, result = await run_sync_transaction(_sync)
     try:
         await reconcile_project_references(project_name, project_dir)
     except Exception:

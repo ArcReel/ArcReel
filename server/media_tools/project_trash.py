@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -114,20 +115,19 @@ async def restore_trash_record(
 ) -> ToolOutcome[dict[str, Any]]:
     record_id = request.value.record_id
 
-    def restore() -> dict[str, Any]:
+    def restore() -> tuple[Path, dict[str, Any]]:
         project_dir = services.projects.get_project_path(scope.project_name)
         original = dict(project_trash.require_record(project_dir, record_id).object)
-        return {**project_trash.restore(project_dir, record_id).to_dict(), "original_object": original}
+        result = project_trash.restore(project_dir, record_id).to_dict()
+        return project_dir, {**result, "original_object": original}
 
     outcome = await _run("restore_trash_record", True, restore)
-    if (
-        outcome.problem is None
-        and isinstance(outcome.value, dict)
-        and outcome.value.get("object", {}).get("kind") == "memory"
-    ):
-        project_dir = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
+    if outcome.problem is not None or outcome.value is None:
+        return outcome
+    project_dir, result = outcome.value
+    if result["object"].get("kind") == "memory":
         await sync_project_memory_search_best_effort(scope.project_name, project_dir, session_factory=services.sessions)
-    return outcome
+    return ToolOutcome(value=result)
 
 
 def delete_project_file_summary(value: dict[str, Any]) -> str:

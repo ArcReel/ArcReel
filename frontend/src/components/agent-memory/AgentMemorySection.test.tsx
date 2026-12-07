@@ -10,6 +10,7 @@ import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { createDeferred } from "@/test/deferred";
 import { useAppStore } from "@/stores/app-store";
 import type { AgentMemoryOverview } from "@/types/agent-memory";
+import { memoryEntries, resolveWikiLinkTarget } from "./memory-files";
 
 const USER = { level: "user" } as const;
 
@@ -395,5 +396,61 @@ describe("AgentMemorySection", () => {
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "重建检索索引" }));
     await waitFor(() => expect(rebuildSpy).toHaveBeenCalledWith(USER));
+  });
+
+  it("窄栏截断长 Wiki 链接时保留按钮全名，未匹配的目标可聚焦查看全文", async () => {
+    const linked = "W".repeat(97);
+    const missing = "M".repeat(97);
+    const data = overview();
+    data.files[0].links = [linked, missing];
+    data.files[1].name = linked + ".md";
+    vi.spyOn(API, "getAgentMemory").mockResolvedValue(data);
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(160);
+    renderSection("section=agent-memory&file=aspect-ratio.md");
+    await screen.findByRole("textbox", { name: "aspect-ratio.md" });
+    const button = screen.getByRole("button", { name: "[[" + linked + "]]" });
+    expect(button.querySelector("[tabindex='0']")).toBeNull();
+    expect(screen.getByText("[[" + missing + "]]")).toHaveAttribute("tabindex", "0");
+  });
+
+  it("检索可打开尚未列在目录内的文件，文件已删除时显示读取错误", async () => {
+    vi.spyOn(API, "getAgentMemory").mockResolvedValue(overview());
+    const searchHit = (filename: string) => ({
+      filename, title: filename, description: null, memory_type: null,
+      score: 1, line: 1, snippet: "story", links: [], modified_at: "2026-09-02T02:00:00Z",
+    });
+    vi.spyOn(API, "searchAgentMemory").mockResolvedValue({
+      query: "story", indexed_files: 4, rebuilt: false, hits: [searchHit("fresh.md"), searchHit("gone.md")],
+    });
+    vi.spyOn(API, "getAgentMemoryFile").mockImplementation(async (_scope, name) => {
+      if (name === "gone.md") throw new Error("文件已删除");
+      return CONTENT[name] ?? "fresh note";
+    });
+    renderSection();
+    const editor = await screen.findByRole("textbox", { name: "MEMORY.md" });
+    fireEvent.change(editor, { target: { value: "draft" } });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "story" } });
+    const results = within(await screen.findByRole("region", { name: "记忆检索结果" }));
+    fireEvent.click(results.getByRole("button", { name: /fresh\.md/ }));
+    const dialog = await screen.findByRole("alertdialog", { name: "「MEMORY.md」有未保存的修改" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "放弃修改" }));
+    expect(await screen.findByRole("textbox", { name: "fresh.md" })).toHaveValue("fresh note");
+    fireEvent.click(results.getByRole("button", { name: /gone\.md/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("文件已删除");
+  });
+});
+
+describe("resolveWikiLinkTarget", () => {
+  const entries = memoryEntries(overview({
+    files: ["foo.md", "foo.md.md", "Plan.md", "plan.md"].map((name) => ({ ...overview().files[0], name })),
+  }));
+  it("保留后端目标末尾剩下的 .md", () => {
+    expect(resolveWikiLinkTarget("foo.md", entries)).toBe("foo.md.md");
+  });
+  it("先按原名匹配，仅在忽略大小写的结果唯一时回退", () => {
+    expect(resolveWikiLinkTarget("plan", entries)).toBe("plan.md");
+    expect(resolveWikiLinkTarget("PLAN", entries)).toBeNull();
+    expect(resolveWikiLinkTarget("FOO", entries)).toBe("foo.md");
   });
 });

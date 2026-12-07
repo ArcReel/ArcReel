@@ -157,6 +157,7 @@ export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace
       confirmLabel: scope.level === "user" ? t("common:delete") : t("file_view_move_to_trash"),
       run: async () => {
         await API.deleteAgentMemoryFile(scope, name);
+        navigate(hrefFor(""), { replace: true });
         await reload();
         bumpRevision();
       },
@@ -175,6 +176,7 @@ export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace
       confirmLabel: t("agent_memory_clear"),
       run: async () => {
         await API.clearAgentMemory(scope);
+        navigate(hrefFor(""), { replace: true });
         await reload();
         bumpRevision();
       },

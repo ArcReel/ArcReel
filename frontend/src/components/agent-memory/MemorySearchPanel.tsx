@@ -77,7 +77,10 @@ export function MemorySearchPanel({ workspace, layout }: { workspace: MemoryWork
   }, [revision, scope, scopeKey, trimmed]);
 
   const openHit = (filename: string) => {
-    confirmLeave(() => navigate(hrefFor(filename), { replace: true }));
+    confirmLeave(() => {
+      navigate(hrefFor(filename), { replace: true });
+      if (!workspace.entries.some((entry) => entry.name === filename)) void workspace.reload();
+    });
   };
 
   return (

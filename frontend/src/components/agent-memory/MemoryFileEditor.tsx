@@ -23,13 +23,19 @@ import type { AgentMemoryScope } from "@/types/agent-memory";
 import { errMsg } from "@/utils/async";
 import { formatShortDateTime } from "@/utils/date-format";
 
-import { INDEX_LINE_LIMIT, memoryFilePath, resolveWikiLinkTarget, type MemoryEntry } from "./memory-files";
+import {
+  INDEX_LINE_LIMIT,
+  memoryFilePath,
+  resolveWikiLinkTarget,
+  type MemoryEntry,
+  type SelectedMemoryEntry,
+} from "./memory-files";
 
 export type MemoryEditorLayout = "pane" | "flow";
 
 interface MemoryFileEditorProps {
   scope: AgentMemoryScope;
-  entry: MemoryEntry;
+  entry: SelectedMemoryEntry;
   entries: MemoryEntry[];
   hrefFor: (file: string) => string;
   dir: string;
@@ -151,7 +157,7 @@ function EditorHeader({
   onDelete,
   onClear,
 }: {
-  entry: MemoryEntry;
+  entry: SelectedMemoryEntry;
   entries: MemoryEntry[];
   hrefFor: (file: string) => string;
   path: string;
@@ -171,7 +177,9 @@ function EditorHeader({
         : t("agent_memory_index_stats", { count: entry.lineCount, limit: INDEX_LINE_LIMIT })
       : entry.kind === "log"
         ? t("agent_memory_log_stats", { count: entry.lineCount })
-        : t("agent_memory_modified_at", { time: formatShortDateTime(entry.modifiedAt) ?? "" });
+        : entry.kind === "topic"
+          ? t("agent_memory_modified_at", { time: formatShortDateTime(entry.modifiedAt) ?? "" })
+          : null;
 
   return (
     <div className="flex items-start gap-3">
@@ -185,13 +193,15 @@ function EditorHeader({
           )}
           {entry.kind === "log" && <Badge variant="secondary">{t("agent_memory_log_badge")}</Badge>}
         </div>
-        <p
-          className={
-            entry.kind === "index" && entry.overLimit ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-          }
-        >
-          {meta}
-        </p>
+        {meta && (
+          <p
+            className={
+              entry.kind === "index" && entry.overLimit ? "text-xs text-destructive" : "text-xs text-muted-foreground"
+            }
+          >
+            {meta}
+          </p>
+        )}
         <TruncatedText text={path} className="font-mono text-xs text-muted-foreground" />
         {entry.kind === "topic" && entry.links.length > 0 && (
           <div className="mt-1 flex flex-wrap items-center gap-1.5" aria-label={t("agent_memory_wiki_links")}>
@@ -204,13 +214,14 @@ function EditorHeader({
                   type="button"
                   variant="outline"
                   size="xs"
+                  className="min-w-0 max-w-full shrink"
                   onClick={() => confirmLeave(() => navigate(hrefFor(resolved), { replace: true }))}
                 >
-                  [[{target}]]
+                  <TruncatedText text={`[[${target}]]`} focusable={false} />
                 </Button>
               ) : (
-                <Badge key={target} variant="outline">
-                  [[{target}]]
+                <Badge key={target} variant="outline" className="min-w-0 max-w-full shrink">
+                  <TruncatedText text={`[[${target}]]`} />
                 </Badge>
               );
             })}

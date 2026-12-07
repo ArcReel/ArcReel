@@ -11,6 +11,7 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from lib.agent.agent_memory_store import AgentMemoryStore
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.version_manager import VersionManager
 from lib.infra.data_root_layout import DataRootLayout
@@ -432,3 +433,22 @@ async def test_overwrite_holds_evicted_version_until_purge(trash_client, trash_p
     uses = {}
     formal_objects._trash_uses(root, uses)
     assert not uses
+
+
+def test_concurrent_project_removal_after_memory_restore(trash_client, trash_project_dir, monkeypatch):
+    project = trash_project_dir
+    store = AgentMemoryStore.for_project(project)
+    store.write("page.md", b"note")
+    store.delete("page.md")
+    [record] = project_trash.list_records(project)
+    restore = project_trash.restore
+
+    def restore_then_remove(path, record_id):
+        result = restore(path, record_id)
+        path.rename(path.with_name("retired"))
+        return result
+
+    monkeypatch.setattr(project_trash, "restore", restore_then_remove)
+    response = trash_client.post(f"{TRASH}/{record.id}/restore")
+    assert response.status_code == 200, response.text
+    assert response.json()["object"]["kind"] == "memory"

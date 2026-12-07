@@ -19,6 +19,7 @@ from types import MappingProxyType
 from typing import Any, NoReturn, Protocol
 
 from arcreel_market_core.validation_messages import MessageRef, ValidationMessage
+from lib.agent.profile_manifest import refresh_relocated_skill_projections
 from lib.artifacts.artifact_activation import (
     ensure_imported_artifact_target_state,
     snapshot_preserved_artifact_manifest,
@@ -887,7 +888,7 @@ class ProjectArchiveService:
                             else:
                                 if conflict_resolution == "overwritten":
                                     conflict_resolution = "none"
-                                prepared_dir.rename(target_dir)
+                                self._install_prepared_project(prepared_dir, target_dir)
                     self._restore_archived_links(archived_links, diagnostics)
 
                     imported_project = self.project_manager.load_project(target_name)
@@ -2788,6 +2789,15 @@ class ProjectArchiveService:
             if prepared_dir.exists():
                 shutil.rmtree(prepared_dir, ignore_errors=True)  # hard-delete: temp -- 导入暂存目录
 
+    @staticmethod
+    def _install_prepared_project(prepared_dir: Path, target_dir: Path) -> None:
+        prepared_dir.rename(target_dir)
+        try:
+            refresh_relocated_skill_projections(target_dir)
+        except BaseException:
+            target_dir.rename(prepared_dir)
+            raise
+
     def _replace_project_dir(self, prepared_dir: Path, target_dir: Path) -> None:
         """覆盖导入等同于删除现有项目再导入：现有项目的记录按删除收尾，旧目录连同项目记忆成为已删除项目。
 
@@ -2801,7 +2811,7 @@ class ProjectArchiveService:
         try:
             with self._retire_project(target_dir) as tombstone:
                 deleted_dir = deleted_projects.move_in(self.project_manager.layout, target_dir, tombstone)
-                prepared_dir.rename(target_dir)
+                self._install_prepared_project(prepared_dir, target_dir)
         except BaseException:
             if deleted_dir is not None and deleted_dir.exists():
                 if target_dir.exists():
