@@ -971,38 +971,50 @@ class TestArkProviderAssets:
         backend._client.content_generation.tasks.create.assert_not_called()
 
     @pytest.mark.parametrize(
-        ("refs", "asset_uris", "expected_index", "sent_as_asset"),
+        ("asset_uris", "frame", "endpoint", "expected_index", "code"),
         [
-            (1, None, 0, False),
-            (1, ["asset://asset-alice-1"], 0, True),
-            (2, None, None, False),
+            ([None], None, Seedance2VideoBackend, 0, "provider_input_image_rejected"),
+            (["asset://a"], None, Seedance2VideoBackend, 0, "provider_input_asset_rejected"),
+            (["asset://a", None], None, Seedance2VideoBackend, None, "provider_input_image_rejected"),
+            (["asset://a", "asset://b"], None, Seedance2VideoBackend, None, "provider_input_asset_rejected"),
+            ([], "start_image", Seedance2VideoBackend, None, "provider_input_frame_rejected"),
+            (["asset://a"], "end_image", Seedance2VideoBackend, None, "provider_input_frame_rejected"),
+            ([None], None, Seedance1VideoBackend, None, "provider_input_image_rejected_plain"),
         ],
-        ids=["single-image", "single-asset", "ambiguous"],
+        ids=["image", "asset", "mixed", "assets", "first-frame", "last-frame-with-ref", "seedance-1"],
     )
-    async def test_input_image_rejection_names_the_image_only_when_certain(
-        self, tmp_path, refs, asset_uris, expected_index, sent_as_asset
+    async def test_input_image_rejection_uses_the_submitted_inputs(
+        self, tmp_path, asset_uris, frame, endpoint, expected_index, code
     ):
-        """方舟不给出被拒图片的位置：只有一张图片时才点名，多张时不猜测。"""
         from lib.backends.provider_assets import ProviderInputImageRejectedError
 
-        backend = self._backend()
-        paths = []
-        for i in range(refs):
-            path = tmp_path / f"ref{i}.png"
-            path.write_bytes(image_bytes())
-            paths.append(path)
-        backend._client.content_generation.tasks.create = MagicMock(side_effect=self._rejection(self._PRIVACY_CODE))
+        backend = endpoint(api_key="k", model="ep-test", base_url=_RELAY_A)
+        image = tmp_path / "image.png"
+        image.write_bytes(image_bytes())
         request = VideoGenerationRequest(
-            prompt="p", output_path=tmp_path / "out.mp4", reference_images=paths, reference_image_asset_uris=asset_uris
+            prompt="p",
+            output_path=tmp_path / "out.mp4",
+            reference_images=[image] * len(asset_uris),
+            reference_image_asset_uris=asset_uris,
+            start_image=image if frame == "start_image" else None,
+            end_image=image if frame == "end_image" else None,
         )
 
-        with pytest.raises(ProviderInputImageRejectedError) as excinfo:
-            await backend.generate(request)
+        error = {"code": self._PRIVACY_CODE, "message": "input image may contain a real person"}
+        with capture_http() as router:
+            router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
+                return_value=httpx.Response(400, json={"error": error})
+            )
+            with pytest.raises(ProviderInputImageRejectedError) as excinfo:
+                await backend.generate(request)
 
         assert excinfo.value.provider_code == self._PRIVACY_CODE
         assert excinfo.value.reference_index == expected_index
-        assert excinfo.value.sent_as_asset is sent_as_asset
-        assert excinfo.value.params["provider_reason"] == "input image may contain a real person"
+        assert excinfo.value.code == code
+        assert excinfo.value.params == {
+            "error_code": self._PRIVACY_CODE,
+            "provider_reason": "input image may contain a real person",
+        }
 
     async def test_input_image_rejection_reported_by_the_task_is_structured(self, tmp_path):
         from lib.backends.provider_assets import ProviderInputImageRejectedError
@@ -1023,6 +1035,23 @@ class TestArkProviderAssets:
                 VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", reference_images=[ref])
             )
         assert excinfo.value.reference_index == 0
+
+    async def test_resumed_image_rejection_has_no_reference_context(self, tmp_path):
+        from lib.backends.provider_assets import ProviderInputImageRejectedError
+
+        backend = Seedance2VideoBackend(api_key="k", model="ep-test", base_url=_RELAY_A)
+        task = _ark_task_json("job") | {
+            "status": "failed",
+            "error": {"code": self._PRIVACY_CODE, "message": "review expired"},
+        }
+        with capture_http() as router:
+            router.get(f"{_RELAY_A}/contents/generations/tasks/job").mock(return_value=httpx.Response(200, json=task))
+            with pytest.raises(ProviderInputImageRejectedError) as caught:
+                await backend.resume_video("job", VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+        assert caught.value.code == "provider_input_image_rejected_plain"
+        assert caught.value.reference_index is None
+        assert caught.value.params == {"error_code": self._PRIVACY_CODE, "provider_reason": "review expired"}
 
     async def test_other_bad_requests_propagate_unchanged(self, tmp_path):
         from volcenginesdkarkruntime._exceptions import ArkBadRequestError

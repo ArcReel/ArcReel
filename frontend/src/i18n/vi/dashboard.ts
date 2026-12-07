@@ -894,6 +894,7 @@ export default {
   'usage_field_params': 'Tham số yêu cầu',
   'usage_field_retry_after': 'Thử lại sau',
   'usage_field_http_status': 'Trạng thái HTTP',
+  'usage_field_provider_error_code': 'Mã lỗi nhà cung cấp',
   'usage_field_input_tokens': 'Đầu vào',
   'usage_field_output_tokens': 'Đầu ra',
   'usage_field_total_tokens': 'Tổng token',

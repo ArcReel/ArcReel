@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Literal
 
 REFERENCE_IMAGE_ROLE = "reference_image"
@@ -55,12 +56,26 @@ def is_input_image_rejection(provider_code: object) -> bool:
     return isinstance(provider_code, str) and provider_code.startswith(_INPUT_IMAGE_REJECTION_PREFIX)
 
 
+class InputImageRejectionCode(StrEnum):
+    REFERENCE = "provider_input_image_rejected"
+    NAMED_REFERENCE = "provider_input_image_rejected_at"
+    ASSET = "provider_input_asset_rejected"
+    NAMED_ASSET = "provider_input_asset_rejected_at"
+    FRAME = "provider_input_frame_rejected"
+    PLAIN = "provider_input_image_rejected_plain"
+
+
+_NAMED_REJECTION_CODES: dict[InputImageRejectionCode, InputImageRejectionCode] = {
+    InputImageRejectionCode.REFERENCE: InputImageRejectionCode.NAMED_REFERENCE,
+    InputImageRejectionCode.ASSET: InputImageRejectionCode.NAMED_ASSET,
+}
+
+
 class ProviderInputImageRejectedError(RuntimeError):
     """供应商以输入图片未通过审核拒绝了请求。
 
     ``reference_index`` 是被拒图片在请求参考图里的下标（0-based），只有能可靠确定时才有值；
-    ``sent_as_asset`` 表示那张图片是以素材引用发出的。编排层据此点名具体的资产图或衍生图，
-    并在被拒的是普通图片时提示用户上传到供应商素材库；不自动上传，也不重试生成。
+    编排层在能确定参考图时补上图片编号与名称。
     """
 
     def __init__(
@@ -69,13 +84,12 @@ class ProviderInputImageRejectedError(RuntimeError):
         provider_code: str,
         provider_reason: str | None,
         reference_index: int | None,
-        sent_as_asset: bool,
+        code: InputImageRejectionCode = InputImageRejectionCode.REFERENCE,
     ) -> None:
         self.provider_code = provider_code
         self.provider_reason = provider_reason
         self.reference_index = reference_index
-        self.sent_as_asset = sent_as_asset
-        self.code = "provider_input_image_rejected"
+        self.code = code
         self.params: dict[str, Any] = {"error_code": provider_code}
         if provider_reason:
             self.params["provider_reason"] = provider_reason
@@ -83,13 +97,15 @@ class ProviderInputImageRejectedError(RuntimeError):
 
     def name_reference(self, *, index: int, name: str) -> ProviderInputImageRejectedError:
         """点名被拒的参考图：``index`` 是提示词里的图片编号（1-based），``name`` 是资产或衍生名称。"""
+        named_code = _NAMED_REJECTION_CODES.get(self.code)
+        if self.reference_index is None or named_code is None:
+            return self
         named = ProviderInputImageRejectedError(
             provider_code=self.provider_code,
             provider_reason=self.provider_reason,
             reference_index=self.reference_index,
-            sent_as_asset=self.sent_as_asset,
+            code=named_code,
         )
-        named.code = "provider_input_asset_rejected_at" if self.sent_as_asset else "provider_input_image_rejected_at"
         named.params = {**self.params, "index": index, "name": name}
         return named
 
@@ -97,6 +113,7 @@ class ProviderInputImageRejectedError(RuntimeError):
 __all__ = [
     "REFERENCE_IMAGE_ROLE",
     "InferenceCredentialRef",
+    "InputImageRejectionCode",
     "ProviderInputImageRejectedError",
     "inference_credential",
     "is_input_image_rejection",

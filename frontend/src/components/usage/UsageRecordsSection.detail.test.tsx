@@ -454,6 +454,28 @@ describe("UsageRecordsSection detail", () => {
     expect(screen.getByText("HTTP 429")).toBeInTheDocument();
   });
 
+  it("shows the provider error code in the failure details instead of the summary", async () => {
+    const providerCode = "InputImageSensitiveContentDetected.PrivacyInformation";
+    vi.spyOn(API, "getUsageRecord").mockResolvedValue(
+      makeUsageRecordDetail({
+        id: 42,
+        status: "failed",
+        error_code: "provider_input_frame_rejected",
+        error_params: { error_code: providerCode, provider_reason: "input image may contain a real person" },
+        error_message: "provider_input_frame_rejected",
+      }),
+    );
+
+    renderUsageRecordsSection("section=usage&record=42");
+    const dialog = within(await screen.findByRole("dialog"));
+
+    expect(
+      dialog.getByText("首尾帧图片未通过供应商审核。首尾帧模式不支持使用供应商素材库，更换或调整对应图片后重新生成"),
+    ).toBeInTheDocument();
+    expect(dialog.getByText("供应商错误码")).toBeInTheDocument();
+    expect(dialog.getByText(providerCode)).toBeInTheDocument();
+  });
+
   it("does not reset pagination when opening or closing a record", async () => {
     vi.mocked(API.getUsageRecords).mockImplementation(async (query) => {
       if (query?.since === undefined) return { items: [], next_cursor: null, total: 0 };

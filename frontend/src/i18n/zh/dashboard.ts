@@ -900,6 +900,7 @@ export default {
   'usage_field_params': '请求参数',
   'usage_field_retry_after': '重试等待',
   'usage_field_http_status': 'HTTP 状态',
+  'usage_field_provider_error_code': '供应商错误码',
   'usage_field_input_tokens': '输入',
   'usage_field_output_tokens': '输出',
   'usage_field_total_tokens': '总 Token',

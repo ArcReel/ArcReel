@@ -48,4 +48,4 @@ skipped                                     （复用既有产物，不在 reque
 - `provider_checkpoint.submitted == true` 表示供应商侧已提交并可能已计费；`task_state == "interrupted"` 表示尚无供应商终态裁决，盲目重发会重复计费，按 `problem.action` 等待原任务结论或接续取件。
 - 产物落盘失败时该 ID 记为 `failed`，已有付费产物原样保留。
 
-供应商审核拒绝输入图片（`provider_input_image_rejected` / `provider_input_image_rejected_at`）或入库异常的处理规则见[项目数据与运营操作](project-operations.md#供应商素材库)。
+供应商审核拒绝输入图片或入库异常的处理规则见[项目数据与运营操作](project-operations.md#供应商素材库第三方远端托管须用户明确授权)。

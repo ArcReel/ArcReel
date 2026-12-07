@@ -919,6 +919,7 @@ export default {
   'usage_field_params': 'Параметры запроса',
   'usage_field_retry_after': 'Повторить через',
   'usage_field_http_status': 'Статус HTTP',
+  'usage_field_provider_error_code': 'Код ошибки провайдера',
   'usage_field_input_tokens': 'Входные',
   'usage_field_output_tokens': 'Выходные',
   'usage_field_total_tokens': 'Всего токенов',

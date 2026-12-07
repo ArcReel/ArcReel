@@ -141,11 +141,14 @@ class TestCredentialRepository:
             secret_key="SK-1",
         )
         await db_session.flush()
-        config: dict[str, str] = {}
+        config = {
+            "api_key": "old-token",
+            "credentials_path": "old.json",
+            "base_url": "https://old.example.com",
+            "video_max_workers": "3",
+        }
         c.overlay_config(config)
-        assert config["access_key"] == "AK-1"
-        assert config["secret_key"] == "SK-1"
-        assert "api_key" not in config
+        assert config == {"access_key": "AK-1", "secret_key": "SK-1", "video_max_workers": "3"}
 
     async def test_update_can_explicitly_clear_secret_fields(self, db_session: AsyncSession):
         """显式传 None 清空 api_key/access_key/secret_key/base_url；省略参数（默认）不动它们。"""

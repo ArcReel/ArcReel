@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from lib.generation.task_failure import PROVIDER_ASSET_FAILURE_CODES
 from lib.i18n import SUPPORTED_LOCALES
 
 _LOCAL_KEYS = {"unauthorized", "source_conflict", "source_unsupported_format"}
@@ -22,7 +23,7 @@ def test_shared_error_placeholders_match(locale):
     frontend = {key: ast.literal_eval(value) for _, key, value in _ENTRY.findall(source)}
     declared = {a or b for a, b in re.findall(r"""^\s*(?:["']([\w.]+)["']|([\w.]+)):\s*""", source, re.M)}
     assert set(frontend) == declared, "A frontend error entry was not parsed"
-    assert frontend
+    assert frontend.keys() >= PROVIDER_ASSET_FAILURE_CODES
     assert frontend.keys() & backend.keys() >= _LOCAL_KEYS
     for key in frontend.keys() & backend.keys() - _LOCAL_KEYS:
         expected = set()

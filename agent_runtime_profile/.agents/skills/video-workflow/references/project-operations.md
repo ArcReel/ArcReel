@@ -46,5 +46,7 @@
 - `mcp__arcreel__query_provider_assets(view="links")` 查图片当前版本的入库关联、可用账号与外部 URL 供给状态；`view="library"` 浏览指定账号下的远端素材。
 - 用户选定远端素材后用 `mcp__arcreel__select_provider_library_asset` 导入为本地新版本并建立关联；经用户同意后用 `mcp__arcreel__release_provider_asset_link` 解除关联（两侧图片均保留）。
 - 收到 `provider_input_image_rejected` 或 `provider_input_image_rejected_at` 时，告知原因与可选入库方案；**仅当用户明确要求上传指定图片时**，才调用 `mcp__arcreel__upload_to_provider_asset_library` 并传 `user_requested=true`。审核拒绝不授权上传、重生成或换供应商。
+- 收到 `provider_input_asset_rejected` 或 `provider_input_asset_rejected_at` 时，提示在供应商控制台检查已关联的素材，或解除关联后换图。
+- 收到 `provider_input_frame_rejected` 时，提示更换或调整首尾帧图片；收到 `provider_input_image_rejected_plain` 时，提示更换或调整输入图片。
 - 收到 `provider_asset_link_processing` 或 `provider_asset_link_failed` 时，如实汇报状态或失败原因，由用户决定继续等待、解绑重传或改发普通图片，禁止自动解绑、重传或重生成。
 - 对象存储连接、供应商素材库账号绑定在 Web 设置页配置；远端素材改名/删除在供应商控制台完成。

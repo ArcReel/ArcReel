@@ -36,7 +36,7 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifestError,
     ArtifactStatus,
 )
-from lib.generation.task_failure import CASCADE_FAILURE_CODE, parse_failure
+from lib.generation.task_failure import CASCADE_FAILURE_CODE, PROVIDER_ASSET_FAILURE_CODES, parse_failure
 from lib.i18n import _ as translate_default
 from lib.project.project_migration_failure import (
     MIGRATION_FAILURE_CODE,
@@ -249,13 +249,9 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "video_reference_images_required": GenerationAction.GENERATE_DEPENDENCY,
     "video_reference_images_unreadable": GenerationAction.GENERATE_DEPENDENCY,
     "video_reference_audio_unreadable": GenerationAction.GENERATE_DEPENDENCY,
-    "provider_asset_link_processing": GenerationAction.FIX_INPUT,
-    "provider_asset_link_failed": GenerationAction.FIX_INPUT,
+    **dict.fromkeys(PROVIDER_ASSET_FAILURE_CODES, GenerationAction.FIX_INPUT),
     "external_image_supply_unavailable": GenerationAction.CONFIGURE_PROVIDER,
     "object_storage_relocating": GenerationAction.CONFIGURE_PROVIDER,
-    "provider_input_image_rejected": GenerationAction.FIX_INPUT,
-    "provider_input_image_rejected_at": GenerationAction.FIX_INPUT,
-    "provider_input_asset_rejected_at": GenerationAction.FIX_INPUT,
     "project_deleted_during_task": GenerationAction.NONE,
     "dispatch_provider_requeue_failed": GenerationAction.RETRY,
     "restart_lost_image": GenerationAction.RETRY,

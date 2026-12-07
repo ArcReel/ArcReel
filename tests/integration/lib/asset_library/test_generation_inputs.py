@@ -8,9 +8,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from arcreel_market_core.video_backend_contract import VideoGenerationRequest
 from lib.artifacts.version_manager import VersionManager
 from lib.asset_library.bindings import account_scope, confirm_binding, get_bindable_credential
 from lib.asset_library.generation_inputs import (
@@ -18,13 +20,18 @@ from lib.asset_library.generation_inputs import (
     ReferenceImageSource,
     choose_reference_image_assets,
 )
-from lib.backends.provider_assets import REFERENCE_IMAGE_ROLE, InferenceCredentialRef
+from lib.backends.backend_assembly import load_builtin_config
+from lib.backends.provider_assets import REFERENCE_IMAGE_ROLE, InferenceCredentialRef, ProviderInputImageRejectedError
+from lib.config.resolver import ConfigResolver
+from lib.config.service import ConfigService
 from lib.db.models.asset_library import ProviderAssetLink
 from lib.db.repositories.asset_library_repo import AssetLibraryRepository
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.infra.content_digest import sha256_file
 from lib.infra.image_utils import IMAGE_FILE_EXTENSIONS
 from lib.material.storage import CONTENT_VERSION_ID
+from lib.video_runtime.builtin import build_builtin_video
+from tests.http_capture import capture_http, only_request, request_json
 
 ARK_DEFAULT = "https://ark.cn-beijing.volces.com/api/v3"
 API_KEY = "TEST-ark-inference-key-0001"
@@ -100,7 +107,7 @@ class _World:
             )
             await session.commit()
 
-    async def choose(self, backend: _Backend, sources: list[ReferenceImageSource]):
+    async def choose(self, backend: object, sources: list[ReferenceImageSource]):
         return await choose_reference_image_assets(
             self.sessions, backend=backend, project_name="demo", project_path=self.project_path, sources=sources
         )
@@ -144,6 +151,36 @@ async def test_usable_link_replaces_only_its_image_and_keeps_order(world: _World
     assert choices[1] is not None
     assert choices[1].asset_uri == "asset://asset-alice-1"
     assert choices[1].content_version_id == alice
+
+
+async def test_builtin_credential_with_default_endpoint_keeps_its_confirmed_binding(world: _World):
+    async with world.sessions() as session:
+        await ConfigService(session).set_provider_config("ark", "base_url", "https://old.example.com/api/v3")
+        await session.commit()
+
+    config = await load_builtin_config(ConfigResolver(world.sessions), "ark", rate_limiter=None)
+    backend = build_builtin_video(config, "doubao-seedance-2-0-260128", "ark", "ark-seedance-2", None)
+    version = world.commit_image("characters", "Alice", b"alice")
+    await world.link(version, state="active", provider_asset_id="asset-alice")
+    [choice] = await world.choose(backend, [world.source("characters/Alice.png", "Alice")])
+
+    assert choice is not None
+    request = VideoGenerationRequest(
+        prompt="p",
+        output_path=world.project_path / "out.mp4",
+        reference_images=[world.project_path / "characters/Alice.png"],
+        reference_image_asset_uris=[choice.asset_uri],
+    )
+    with capture_http() as router:
+        submit = router.post(f"{ARK_DEFAULT}/contents/generations/tasks").mock(
+            return_value=httpx.Response(
+                400, json={"error": {"code": "InputImageSensitiveContentDetected", "message": "image rejected"}}
+            )
+        )
+        with pytest.raises(ProviderInputImageRejectedError):
+            await backend.generate(request)
+        content = request_json(only_request(submit))["content"]
+    assert [item["image_url"]["url"] for item in content if item["type"] == "image_url"] == ["asset://asset-alice"]
 
 
 @pytest.mark.parametrize("suffix", [s for s in IMAGE_FILE_EXTENSIONS if s != ".png"])

@@ -39,6 +39,7 @@ from lib.backends.external_image_inputs import (
 from lib.backends.provider_assets import (
     REFERENCE_IMAGE_ROLE,
     InferenceCredentialRef,
+    InputImageRejectionCode,
     ProviderInputImageRejectedError,
     is_input_image_rejection,
 )
@@ -178,39 +179,6 @@ def _reference_asset_uris(request: VideoGenerationRequest) -> list[str | None]:
     return list(uris)
 
 
-def _input_image_rejection(
-    request: VideoGenerationRequest, provider_code: object, provider_reason: object
-) -> ProviderInputImageRejectedError | None:
-    """方舟以「输入图片未通过审核」拒绝时的结构化错误；其他错误返回 None。
-
-    方舟的错误不给出被拒图片的位置，所以只有请求里恰好一张图片时才能确定是哪一张：这时点名它，
-    其余情况不猜测。
-    """
-    if not is_input_image_rejection(provider_code):
-        return None
-    refs = request.reference_images or []
-    frames = [image for image in (request.start_image, request.end_image) if image]
-    reference_index = 0 if len(refs) == 1 and not frames else None
-    asset_uris = _reference_asset_uris(request)
-    return ProviderInputImageRejectedError(
-        provider_code=str(provider_code),
-        provider_reason=provider_reason if isinstance(provider_reason, str) and provider_reason else None,
-        reference_index=reference_index,
-        sent_as_asset=reference_index is not None and asset_uris[reference_index] is not None,
-    )
-
-
-def _task_failure(task: Any, request: VideoGenerationRequest) -> str | None:
-    """轮询到的终态失败：输入图片被拒时抛结构化错误，其余失败返回原因文本，未失败返回 None。"""
-    if task.status not in ("failed", "expired"):
-        return None
-    error = getattr(task, "error", None)
-    rejection = _input_image_rejection(request, getattr(error, "code", None), getattr(error, "message", None))
-    if rejection is not None:
-        raise rejection
-    return f"Ark 视频生成失败(status={task.status}): {error or 'Unknown error'}"
-
-
 class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
     """Ark (火山方舟) 视频生成后端：Seedance 各代端点的公共实现，请求结构与计量的差异由 :attr:`endpoint` 给出。
 
@@ -324,6 +292,39 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
     def video_capabilities(self) -> VideoCapabilities:
         return self.video_capabilities_for_model(self._model)
 
+    def _input_image_rejection(
+        self, request: VideoGenerationRequest, provider_code: object, provider_reason: object
+    ) -> ProviderInputImageRejectedError | None:
+        """方舟不报告被拒图片的位置。按实发槽位与素材引用选择指引，只有单张参考图可以点名。"""
+        if not is_input_image_rejection(provider_code):
+            return None
+        asset_uris = _reference_asset_uris(request)
+        all_assets = bool(asset_uris) and all(uri is not None for uri in asset_uris)
+        reference_index = None
+        if request.start_image is not None or request.end_image is not None:
+            code = InputImageRejectionCode.FRAME
+        elif asset_uris and (all_assets or REFERENCE_IMAGE_ROLE in self.provider_asset_roles):
+            code = InputImageRejectionCode.ASSET if all_assets else InputImageRejectionCode.REFERENCE
+            reference_index = 0 if len(asset_uris) == 1 else None
+        else:
+            code = InputImageRejectionCode.PLAIN
+        return ProviderInputImageRejectedError(
+            provider_code=str(provider_code),
+            provider_reason=provider_reason if isinstance(provider_reason, str) and provider_reason else None,
+            reference_index=reference_index,
+            code=code,
+        )
+
+    def _task_failure(self, task: Any, request: VideoGenerationRequest) -> str | None:
+        """轮询到的终态失败：输入图片被拒时抛结构化错误，其余失败返回原因文本，未失败返回 None。"""
+        if task.status not in ("failed", "expired"):
+            return None
+        error = getattr(task, "error", None)
+        rejection = self._input_image_rejection(request, getattr(error, "code", None), getattr(error, "message", None))
+        if rejection is not None:
+            raise rejection
+        return f"Ark 视频生成失败(status={task.status}): {error or 'Unknown error'}"
+
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         """生成视频。任务创建和轮询阶段分离重试，避免瞬态错误导致重建任务。"""
         async with external_image_url_session(task_id=request.task_id) as url_session:
@@ -335,7 +336,7 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             except Exception as exc:
                 body = getattr(exc, "body", None)
                 reason = body.get("message") if isinstance(body, dict) else getattr(exc, "message", None)
-                rejection = _input_image_rejection(request, getattr(exc, "code", None), reason)
+                rejection = self._input_image_rejection(request, getattr(exc, "code", None), reason)
                 if rejection is not None:
                     raise rejection from exc
                 raise
@@ -352,6 +353,8 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         """
         try:
             return await self._poll_until_done(job_id, request)
+        except ProviderInputImageRejectedError:
+            raise
         except Exception as exc:
             if _is_ark_not_found(exc):
                 raise ResumeExpiredError(job_id=job_id, provider=PROVIDER_ARK) from exc
@@ -542,7 +545,7 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             result = await poll_with_retry(
                 poll_fn=lambda: asyncio.to_thread(client.content_generation.tasks.get, task_id=task_id),
                 is_done=lambda r: r.status == "succeeded",
-                is_failed=lambda r: _task_failure(r, request),
+                is_failed=lambda r: self._task_failure(r, request),
                 max_wait=request.poll_timeout_seconds,
                 retry_if=_should_retry_ark_poll,
                 label="Ark",

@@ -900,6 +900,7 @@ export default {
   'usage_field_params': 'Request parameters',
   'usage_field_retry_after': 'Retry after',
   'usage_field_http_status': 'HTTP status',
+  'usage_field_provider_error_code': 'Provider error code',
   'usage_field_input_tokens': 'Input',
   'usage_field_output_tokens': 'Output',
   'usage_field_total_tokens': 'Total tokens',

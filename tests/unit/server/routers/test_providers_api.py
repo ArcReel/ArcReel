@@ -944,9 +944,11 @@ class TestTestProviderConnection:
 
     def test_gemini_vertex_missing_file_returns_invalid_config_without_host_path(self, tmp_path):
         missing = str(tmp_path / "secret-dir" / "missing.json")
-        cred = ProviderCredential(id=1, provider="gemini-vertex", name="Vertex", is_active=True)
+        cred = ProviderCredential(
+            id=1, provider="gemini-vertex", name="Vertex", credentials_path=missing, is_active=True
+        )
         svc = MagicMock(spec=ConfigService)
-        svc.get_provider_config = AsyncMock(return_value={"credentials_path": missing})
+        svc.get_provider_config = AsyncMock(return_value={})
         app, _ = _make_session_app()
         with (
             patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
@@ -981,9 +983,11 @@ class TestTestProviderConnection:
             def refresh(self, request):
                 pass
 
-        cred = ProviderCredential(id=1, provider="gemini-vertex", name="Vertex", is_active=True)
+        cred = ProviderCredential(
+            id=1, provider="gemini-vertex", name="Vertex", credentials_path=str(cred_file), is_active=True
+        )
         svc = MagicMock(spec=ConfigService)
-        svc.get_provider_config = AsyncMock(return_value={"credentials_path": str(cred_file)})
+        svc.get_provider_config = AsyncMock(return_value={})
         app, _ = _make_session_app()
         with (
             patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
