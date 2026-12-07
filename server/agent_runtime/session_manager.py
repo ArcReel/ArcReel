@@ -1727,8 +1727,10 @@ class SessionManager:
                     thread_id=resume_thread,
                     has_history=await self.event_log_store.has_entries(session_id),
                 )
-            except (OSError, ValueError) as exc:
+            except ValueError as exc:
                 raise SessionTranscriptTransferError(f"Claude transcript transfer failed: {exc}") from exc
+            except OSError as exc:
+                raise SessionConfigSwitchError(f"Claude transcript copy failed: {exc}") from exc
 
         if managed is not None:
             can_hot_switch = (

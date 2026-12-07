@@ -19,6 +19,7 @@ from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_manager import (
     AgentStartupError,
+    SessionConfigSwitchError,
     SessionTranscriptTransferError,
 )
 from server.agent_runtime.session_store import SessionMetaStore
@@ -85,7 +86,7 @@ async def _completed_session(service, *, connection_id=None):
 
 @pytest.mark.parametrize("source_deleted", [False, True])
 @pytest.mark.parametrize("resident", [True, False])
-@pytest.mark.parametrize("target", ["managed", "host", "missing"])
+@pytest.mark.parametrize("target", ["managed", "host", "missing", "escape", "unwritable"])
 async def test_switch_requires_readable_history_in_managed_target(
     runtime, monkeypatch, resident, target, source_deleted
 ):
@@ -118,6 +119,8 @@ async def test_switch_requires_readable_history_in_managed_target(
     )
     if not resident:
         await service.session_manager.close_session(sid)
+    original = service.session_manager.sessions.get(sid)
+    opened = len(driver.opened_specs)
     relative = Path("projects") / re.sub(r"[^A-Za-z0-9]", "-", str((root / "projects" / "demo").resolve()))
     base = root / "runtime" / "claude-api-state"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(base / str(old.id)))
@@ -125,19 +128,30 @@ async def test_switch_requires_readable_history_in_managed_target(
     dst = base / str(new.id) / relative
     if target != "missing":
         src.mkdir(parents=True)
-        (src / f"{native}.jsonl").write_text("fixture transcript")
+        if target == "escape":
+            outside = root / "outside.jsonl"
+            outside.write_text("outside transcript")
+            (src / f"{native}.jsonl").symlink_to(outside)
+        else:
+            (src / f"{native}.jsonl").write_text("fixture transcript")
         (src / native).mkdir()
         (src / native / "subagent.jsonl").write_text("child")
+    if target == "unwritable":
+        base.joinpath(str(new.id)).write_text("not a directory")
     if source_deleted:
         async with factory() as db:
             assert await AgentConnectionRepository(db).delete(old.id)
             await db.commit()
     switch = service.update_session_config("demo", sid, connection_id_provided=True, connection_id=new.id)
     if target != "managed":
-        with pytest.raises(SessionTranscriptTransferError):
+        with pytest.raises(SessionConfigSwitchError) as raised:
             await switch
+        assert isinstance(raised.value, SessionTranscriptTransferError) is (target != "unwritable")
         assert (await service.meta_store.get(sid)).connection_id == old.id
+        assert service.session_manager.sessions.get(sid) is original
+        assert len(driver.opened_specs) == opened
         assert not (host / ".claude").exists()
+        assert not (dst / f"{native}.jsonl").exists()
         return
     await switch
     assert (dst / f"{native}.jsonl").read_text() == "fixture transcript"
