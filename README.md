@@ -66,6 +66,16 @@
       感谢 APIMart 赞助了本项目！APIMart 是专注 AI 图片/视频生成的低价 API 平台，<strong>GPT-Image-2 低至 $0.006/张，1 美元可出图 160+ 张</strong>。图片、视频一套异步 API 通吃，提交任务拿 ID、回调取结果，跑批万张不超时、换模型不改代码。按量付费、无月费，通过<a href="https://go.apimart.ai/tw-arcreel">此注册链接</a>注册即可开用。
     </td>
   </tr>
+  <tr>
+    <td width="200" align="center" valign="top">
+      <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_ArcReel"><img src="docs/assets/sponsors/compshare.png" alt="优云智算" width="180"></a>
+    </td>
+    <td valign="top">
+      <strong>H3 视频生成服务｜优云智算</strong><br>
+      优云智算提供高性价比 H3 视频生成服务，涵盖文生视频、首尾帧及全能参考。支持最长 <strong>30s 视频、4K 画质，768P 仅 0.08 元/秒</strong>。支持 API 调用、企业高并发、自助开票。<br>
+      🎁 通过 <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_ArcReel">ArcReel 专属链接注册</a>，即可领取免费赠送额度。
+    </td>
+  </tr>
 </table>
 
 ## 界面一览
