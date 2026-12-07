@@ -141,13 +141,29 @@ def _account_ref_from_auth(
     return f"{prefix}:{org or 'personal'}:{digest}"
 
 
-def _scrubbed_base_env(*, state_dir: str | None = None) -> dict[str, str]:
-    """Build subprocess base environment with provider and secret-named host variables and parent CLAUDECODE stripped."""
-    blocked = set(PROVIDER_SECRET_KEYS) | set(OTHER_PROVIDER_ENV_KEYS) | {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"}
+def _cli_env(config_dir: Path | None, overrides: dict[str, str] | None = None) -> dict[str, str]:
+    blocked = PROVIDER_SECRET_KEYS.union(
+        ANTHROPIC_ENV_KEYS, OTHER_PROVIDER_ENV_KEYS, {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"}
+    )
     env = {k: v for k, v in os.environ.items() if k not in blocked and not is_secret_env_name(k)}
-    if state_dir and state_dir.strip():
-        env["CLAUDE_CONFIG_DIR"] = state_dir.strip()
+    if overrides:
+        env.update(overrides)
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    if config_dir is not None:
+        env["CLAUDE_CONFIG_DIR"] = str(config_dir)
     return env
+
+
+def _oauth_config_dir(state_dir: str | None, cwd: Path = Path(".")) -> Path | None:
+    configured = (state_dir or "").strip()
+    if not configured:
+        return None
+    path = (cwd / Path(configured).expanduser()).resolve()
+    return None if path == (Path.home() / ".claude").resolve() else path
+
+
+def _oauth_env(state_dir: str | None) -> dict[str, str]:
+    return _cli_env(_oauth_config_dir(state_dir))
 
 
 def _api_state_dir(connection_id: int, data_root: Path) -> Path:
@@ -157,12 +173,10 @@ def _api_state_dir(connection_id: int, data_root: Path) -> Path:
     return expected
 
 
-def _state_dir(connection: AgentConnection | None, data_root: Path, project_cwd: Path) -> Path:
+def _connection_config_dir(connection: AgentConnection | None, data_root: Path, project_cwd: Path) -> Path | None:
     if connection is not None and connection.auth_mode == "api_key":
         return _api_state_dir(connection.id, data_root)
-    configured = (connection.state_dir or "").strip() if connection is not None else ""
-    path = Path(configured or os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
-    return (project_cwd / path).resolve()
+    return _oauth_config_dir(connection.state_dir if connection else None, project_cwd)
 
 
 def copy_claude_thread_for_switch(
@@ -180,11 +194,11 @@ def copy_claude_thread_for_switch(
         if not old.is_dir() and (thread_id is not None or has_history):
             raise ValueError("The deleted connection's Claude state is unavailable")
     else:
-        old = _state_dir(source, data_root, project_cwd)
-    new = _state_dir(target, data_root, project_cwd)
+        old = _connection_config_dir(source, data_root, project_cwd)
+    new = _connection_config_dir(target, data_root, project_cwd)
     if old == new:
         return
-    if target is None or target.auth_mode != "api_key":
+    if new is None or target is None or target.auth_mode != "api_key":
         raise ValueError("Switching state directories requires an ArcReel-managed API connection")
     if thread_id is None and not has_history:
         return
@@ -195,7 +209,8 @@ def copy_claude_thread_for_switch(
         chr(unit) if unit < 128 and chr(unit).isalnum() else "-" for (unit,) in struct.iter_unpack("<H", cwd)
     )
     project = encoded if len(encoded) <= 200 else encoded[:200] + "-*"
-    matches = list((old / "projects").glob(f"{project}/{thread_id}.jsonl"))
+    source_dir = old or (Path.home() / ".claude").resolve()
+    matches = list((source_dir / "projects").glob(f"{project}/{thread_id}.jsonl"))
     if len(matches) != 1 or matches[0].resolve() != matches[0] or not matches[0].is_file():
         raise ValueError("The original Claude transcript is unavailable")
     transcript = matches[0]
@@ -399,15 +414,10 @@ class ClaudeCodeSessionHandle:
 
     def _build_env(self) -> dict[str, str]:
         conn = self._spec.connection
-        is_api_key = conn is not None and conn.auth_mode == "api_key"
-        state_dir = _state_dir(conn, self._spec.data_root, self._spec.project_cwd)
-        if is_api_key:
-            state_dir.mkdir(parents=True, exist_ok=True)
-        env = _scrubbed_base_env(state_dir=str(state_dir))
-        for key in ANTHROPIC_ENV_KEYS:
-            env.pop(key, None)
-
-        env.update(self._spec.env_overrides)
+        config_dir = _connection_config_dir(conn, self._spec.data_root, self._spec.project_cwd)
+        if config_dir is not None and conn is not None and conn.auth_mode == "api_key":
+            config_dir.mkdir(parents=True, exist_ok=True)
+        env = _cli_env(config_dir, self._spec.env_overrides)
         env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
         env["CLAUDE_CODE_SDK_READS_SESSION_STATE"] = "1"
         env["PWD"] = str(self._spec.project_cwd)
@@ -913,9 +923,7 @@ class ClaudeCodeDriver:
         if not resolved:
             return EngineAuthProbe(engine_kind="claude_code", cli_installed=False)
 
-        env = await asyncio.to_thread(_scrubbed_base_env, state_dir=state_dir)
-        for key in ANTHROPIC_ENV_KEYS:
-            env.pop(key, None)
+        env = await asyncio.to_thread(_oauth_env, state_dir)
 
         cli_version: str | None = None
         try:
@@ -992,9 +1000,7 @@ class ClaudeCodeDriver:
         state_dir: str | None = None,
     ) -> OAuthLoginStart:
         resolved = await asyncio.to_thread(self._find_cli_or_raise, cli_path)
-        env = await asyncio.to_thread(_scrubbed_base_env, state_dir=state_dir)
-        for key in ANTHROPIC_ENV_KEYS:
-            env.pop(key, None)
+        env = await asyncio.to_thread(_oauth_env, state_dir)
         if mode == "remote_callback":
             env["BROWSER"] = "echo"
             env["NO_BROWSER"] = "1"

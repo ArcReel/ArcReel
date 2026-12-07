@@ -419,6 +419,20 @@ async def _create_gateway_credential(client, **extra) -> dict:
     return resp.json()
 
 
+async def test_api_key_subscription_does_not_report_host_oauth_limits(agent_config_client, monkeypatch):
+    registry = DriverRegistry({"claude_code": FakeEngineDriver(engine_kind="claude_code")})
+    monkeypatch.setattr(get_assistant_service().session_manager, "drivers", registry)
+    gateway = await _create_gateway_credential(agent_config_client, billing_mode="subscription")
+
+    accounts = await agent_config_client.get("/api/v1/agent/limits")
+    individual = await agent_config_client.get(f"/api/v1/agent/connections/{gateway['id']}/limits")
+
+    assert accounts.status_code == individual.status_code == 200
+    (account,) = accounts.json()["accounts"]
+    assert account["connection_id"] == gateway["id"]
+    assert account["windows"] == individual.json()["windows"] == []
+
+
 async def test_binding_a_catalog_entry_prices_an_unpriced_tier_and_unbinding_reverts_it(agent_config_client) -> None:
     created = await _create_gateway_credential(agent_config_client)
     assert _tiers(created)["model"]["priced"] is False

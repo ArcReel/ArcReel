@@ -71,6 +71,7 @@ async def test_switch_requires_readable_history_in_managed_target(
         await service.session_manager.close_session(sid)
     relative = Path("projects") / re.sub(r"[^A-Za-z0-9]", "-", str((root / "projects" / "demo").resolve()))
     base = root / "runtime" / "claude-api-state"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(base / str(old.id)))
     src = base / str(old.id) / relative
     dst = base / str(new.id) / relative
     if target != "missing":

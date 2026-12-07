@@ -657,6 +657,17 @@ class AccountLimitsResponse(BaseModel):
     accounts: list[ConnectionLimitsEntry]
 
 
+async def _connection_account_limits(conn: AgentConnection, registry: DriverRegistry) -> list[AccountLimitWindow]:
+    if conn.auth_mode != "subscription" and not conn.account_ref:
+        return []
+    driver = registry.get(conn.engine_kind)
+    if driver is None:
+        return []
+    return await driver.get_account_limits(
+        account_ref=conn.account_ref, cli_path=conn.cli_path, state_dir=conn.state_dir
+    )
+
+
 @router.get("/limits", response_model=AccountLimitsResponse)
 async def get_all_account_limits(
     session: AsyncSession = Depends(get_async_session),
@@ -667,17 +678,11 @@ async def get_all_account_limits(
     for conn in conns:
         if conn.auth_mode != "subscription" and conn.billing_mode != "subscription":
             continue
-        driver = registry.get(conn.engine_kind)
-        windows: list[AccountLimitWindow] = []
-        if driver is not None:
-            try:
-                windows = await driver.get_account_limits(
-                    account_ref=conn.account_ref,
-                    cli_path=conn.cli_path,
-                    state_dir=conn.state_dir,
-                )
-            except Exception:
-                logger.debug("获取账号额度窗口失败 connection_id=%s", conn.id, exc_info=True)
+        try:
+            windows = await _connection_account_limits(conn, registry)
+        except Exception:
+            logger.debug("获取账号额度窗口失败 connection_id=%s", conn.id, exc_info=True)
+            windows = []
         accounts.append(
             ConnectionLimitsEntry(
                 connection_id=conn.id,
@@ -701,14 +706,7 @@ async def get_connection_limits(
     conn = await AgentConnectionRepository(session).get(conn_id)
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
-    driver = _driver_registry().get(conn.engine_kind)
-    windows: list[AccountLimitWindow] = []
-    if driver is not None:
-        windows = await driver.get_account_limits(
-            account_ref=conn.account_ref,
-            cli_path=conn.cli_path,
-            state_dir=conn.state_dir,
-        )
+    windows = await _connection_account_limits(conn, _driver_registry())
     return ConnectionLimitsEntry(
         connection_id=conn.id,
         display_name=conn.display_name,

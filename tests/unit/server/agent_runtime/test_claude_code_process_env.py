@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +11,7 @@ import pytest
 
 from lib.db.models.agent_connection import AgentConnection
 from server.agent_runtime.driver import EngineCLINotFoundError, EngineSessionSpec
-from server.agent_runtime.drivers.claude_code import ClaudeCodeSessionHandle
+from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, ClaudeCodeSessionHandle
 from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
 
 
@@ -42,6 +44,7 @@ async def test_api_key_connection_never_uses_host_state_dir_and_strips_host_secr
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     host_claude = tmp_path / "host-home" / ".claude"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(host_claude))
     monkeypatch.setenv("AUTH_TOKEN_SECRET", "jwt-signing-secret")
     monkeypatch.setenv("SOME_SERVICE_ACCESS_TOKEN", "svc-token")
     monkeypatch.setenv("ARCREEL_HARMLESS_FLAG", "kept")
@@ -58,7 +61,11 @@ async def test_api_key_connection_never_uses_host_state_dir_and_strips_host_secr
         monkeypatch,
         tmp_path,
         connection,
-        {"ANTHROPIC_API_KEY": "sk-upstream", "ARCREEL_API_TOKEN": "embedded-jwt"},
+        {
+            "ANTHROPIC_API_KEY": "sk-upstream",
+            "ARCREEL_API_TOKEN": "embedded-jwt",
+            "CLAUDE_CONFIG_DIR": str(host_claude),
+        },
     )
 
     assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "data" / "runtime" / "claude-api-state" / "7")
@@ -67,6 +74,20 @@ async def test_api_key_connection_never_uses_host_state_dir_and_strips_host_secr
     assert env["ARCREEL_HARMLESS_FLAG"] == "kept"
     assert env["ANTHROPIC_API_KEY"] == "sk-upstream"
     assert env["ARCREEL_API_TOKEN"] == "embedded-jwt"
+
+
+@pytest.mark.parametrize("state_dir", [None, "~/.claude"])
+async def test_default_subscription_uses_native_login(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, state_dir: str | None
+) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "parent-config"))
+    connection = AgentConnection(
+        id=8, display_name="Claude subscription", auth_mode="subscription", state_dir=state_dir
+    )
+
+    env = await _spawned_env(monkeypatch, tmp_path, connection, {})
+
+    assert "CLAUDE_CONFIG_DIR" not in env
 
 
 async def test_subscription_connection_keeps_its_configured_state_dir(
@@ -82,3 +103,26 @@ async def test_subscription_connection_keeps_its_configured_state_dir(
     env = await _spawned_env(monkeypatch, tmp_path, connection, {})
 
     assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "sub-state")
+
+
+@pytest.mark.parametrize("use_default", [True, False])
+async def test_oauth_login_and_status_use_the_same_selected_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, use_default: bool
+) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "parent-config"))
+    config_dirs = {}
+    spawn = asyncio.create_subprocess_exec
+
+    async def fake_cli(_cli: str, *args: str, env: dict[str, str], **kwargs: Any):
+        if args[0] == "auth":
+            config_dirs[args[1]] = env.get("CLAUDE_CONFIG_DIR")
+        return await spawn(sys.executable, "-c", """print('{"loggedIn": true}')""", env=env, **kwargs)
+
+    stub_cli_spawn(monkeypatch, fake_cli)
+    custom = str(tmp_path / "oauth")
+    driver = ClaudeCodeDriver(default_cli_path=sys.executable)
+    login = await driver.start_oauth_login(state_dir="~/.claude" if use_default else custom)
+
+    assert login.status == "completed"
+    expected = None if use_default else custom
+    assert config_dirs == {"login": expected, "status": expected}
