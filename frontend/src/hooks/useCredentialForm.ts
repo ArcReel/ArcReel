@@ -67,7 +67,17 @@ export function useCredentialForm(
   const [multiplierText, setMultiplierText] = useState(String(initial?.multiplier ?? 1));
   const multiplier = parseMultiplier(multiplierText);
 
+  const clearModels = () => {
+    setModel("");
+    setHaikuModel("");
+    setSonnetModel("");
+    setOpusModel("");
+    setSubagentModel("");
+  };
+
   const setAuthMode = (next: AgentAuthMode) => {
+    if (next === authMode) return;
+    clearModels();
     setAuthModeState(next);
     setBillingMode(next === "subscription" ? "subscription" : "metered");
   };
@@ -75,11 +85,7 @@ export function useCredentialForm(
   const setPreset = (id: string) => {
     if (id === presetId) return;
     setPresetId(id);
-    setModel("");
-    setHaikuModel("");
-    setSonnetModel("");
-    setOpusModel("");
-    setSubagentModel("");
+    clearModels();
     if (id === customSentinelId) {
       setBaseUrl("");
       setDisplayName("");

@@ -1,12 +1,19 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
-import type { PresetProvider } from "@/types/agent-connection";
+import type { PresetProvider, ProtocolRoute } from "@/types/agent-connection";
 
 import { AddCredentialModal } from "./AddCredentialModal";
 
 beforeEach(() => {
+  vi.spyOn(API, "listAgentProtocols").mockResolvedValue({
+    protocols: [{
+      protocol: "anthropic", supported_engine_kinds: ["claude_code"], available_engine_kinds: ["claude_code"],
+      default_engine_kind: "claude_code", supports_presets: true,
+    }],
+  });
   vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
 });
 
@@ -46,6 +53,50 @@ const presetsWithSecond: PresetProvider[] = [
 ];
 
 describe("AddCredentialModal", () => {
+  it("offers protocols only when a compatible driver is available", async () => {
+    const route = (protocol: ProtocolRoute["protocol"], engine: string, available: boolean): ProtocolRoute => ({
+      protocol, default_engine_kind: engine, supported_engine_kinds: [engine],
+      available_engine_kinds: available ? [engine] : [], supports_presets: protocol === "anthropic",
+    });
+    vi.mocked(API.listAgentProtocols).mockResolvedValue({
+      protocols: [
+        route("anthropic", "claude_code", true), route("openai_chat", "pi", true),
+        route("openai_responses", "codex", false), route("gemini", "pi", false),
+      ],
+    });
+    render(<AddCredentialModal open presets={presets} customSentinelId="__custom__" onSubmit={vi.fn()} onClose={vi.fn()} />);
+    expect(await screen.findByTestId("protocol-chip-openai_chat")).toBeEnabled();
+    expect(screen.getByTestId("protocol-chip-anthropic")).toBeEnabled();
+    expect(screen.queryByTestId("protocol-chip-openai_responses")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("protocol-chip-gemini")).not.toBeInTheDocument();
+  });
+
+  it("allows subscription billing with a hidden invalid multiplier", async () => {
+    const submit = vi.fn();
+    render(<AddCredentialModal open presets={presets} customSentinelId="__custom__" onSubmit={submit} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /DeepSeek/ }));
+    fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "example" } });
+    fireEvent.change(screen.getByLabelText("倍率"), { target: { value: "-1" } });
+    expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
+    await userEvent.click(screen.getByTestId("billing-mode-select"));
+    await userEvent.click(await screen.findByRole("option", { name: "订阅包月" }));
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ billing_mode: "subscription", multiplier: undefined }));
+  });
+
+  it("discards all gateway model overrides when switching to subscription login", async () => {
+    const submit = vi.fn();
+    render(<AddCredentialModal open presets={presets} customSentinelId="__custom__" onSubmit={submit} onClose={vi.fn()}
+      initial={{ model: "gateway", haiku_model: "haiku", sonnet_model: "sonnet", opus_model: "opus", subagent_model: "sub" }}
+    />);
+    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+      auth_mode: "subscription", model: undefined, haiku_model: undefined, sonnet_model: undefined,
+      opus_model: undefined, subagent_model: undefined,
+    }));
+  });
+
   it("renders custom config chip first", () => {
     render(
       <AddCredentialModal

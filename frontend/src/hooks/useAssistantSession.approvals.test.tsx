@@ -97,6 +97,39 @@ describe("approval cards", () => {
     expect(screen.queryByTestId("agent-approval-card")).not.toBeInTheDocument();
   });
 
+  it("replaces approvals only after a complete replay, including an empty replay", async () => {
+    const stream = await openApprovals();
+    const options = vi.mocked(API.openAssistantEntriesStream).mock.calls[0][0];
+    const pending = () => useAssistantStore.getState().pendingApprovals.map((approval) => approval.approval_id);
+    act(() => {
+      stream.approval("old", "Old");
+      options.onOpen?.();
+      stream.approval("incomplete", "Interrupted replay");
+      options.onOpen?.();
+      stream.approval("new", "Pending");
+    });
+    expect(pending()).toEqual(["old"]);
+    act(() => options.onEvent("status", { status: "running" }));
+    expect(pending()).toEqual(["new"]);
+    act(() => {
+      stream.approval("live", "Live");
+      options.onOpen?.();
+      options.onEvent("status", { status: "running" });
+    });
+    expect(pending()).toEqual([]);
+  });
+
+  it("clears the previous project's approvals before the new session list resolves", async () => {
+    const stream = await openApprovals();
+    act(() => stream.approval("old", "Old"));
+    const list = createDeferred<Awaited<ReturnType<typeof API.listAssistantSessions>>>();
+    vi.mocked(API.listAssistantSessions).mockReturnValue(list.promise);
+    act(() => useProjectsStore.getState().setCurrentProject("other", null));
+    expect(useAssistantStore.getState().pendingApprovals).toEqual([]);
+    await act(async () => list.reject(new Error("offline")));
+    expect(screen.queryByTestId("agent-approval-card")).not.toBeInTheDocument();
+  });
+
   it("lets the next card respond while the previous HTTP request is still settling", async () => {
     const user = userEvent.setup();
     const first = createDeferred<{ success: boolean }>();

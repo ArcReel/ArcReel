@@ -7,7 +7,7 @@ export function WakeupTerminalResultCard({ block }: Readonly<{ block: ContentBlo
   const { t } = useTranslation("dashboard");
   const payload = block.terminal_payload ?? {};
   const operation = block.operation || (typeof payload.operation === "string" ? payload.operation : "");
-  const summary = typeof payload.summary === "string" && payload.summary.trim() ? payload.summary.trim() : null;
+  const summary = typeof payload.summary === "string" ? payload.summary.trim() : "";
   const reason = block.reason || "dispatch_unconfirmed_after_crash";
 
   const reasonKey = `wakeup_reason_${reason}`;
@@ -29,7 +29,9 @@ export function WakeupTerminalResultCard({ block }: Readonly<{ block: ContentBlo
         )}
       </div>
       <p className="text-muted-foreground">{reasonText}</p>
-      {summary && <p className="whitespace-pre-wrap text-foreground">{summary}</p>}
+      {summary && reason !== "delegated_task_interrupted_on_restart" && (
+        <p className="whitespace-pre-wrap wrap-anywhere text-foreground">{summary}</p>
+      )}
       {Object.keys(payload).length > 0 && (
         <details className="text-muted-foreground">
           <summary className="cursor-pointer select-none">{t("wakeup_terminal_payload_details")}</summary>

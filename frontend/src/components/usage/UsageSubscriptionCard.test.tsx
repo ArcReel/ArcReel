@@ -1,7 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 
+import { createDeferred } from "@/test/deferred";
+import { formatDate } from "@/utils/date-format";
 import { API } from "@/api";
 import type { UsageSummary } from "@/types";
 import { UsageSubscriptionCard } from "./UsageSubscriptionCard";
@@ -69,9 +71,33 @@ describe("UsageSubscriptionCard", () => {
     expect(screen.getByTestId("usage-subscription-card")).toBeInTheDocument();
     expect(screen.getByText(/\$0\.1234/)).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByText("Claude Pro")).toBeInTheDocument();
+      expect(screen.getByText("Claude Pro")).toHaveClass("truncate");
+      expect(screen.getByText("5 小时额度")).toBeInTheDocument();
+      const time = formatDate("2026-12-06T23:00:00Z", "zh", { dateStyle: "short", timeStyle: "short" });
+      expect(screen.getByText(`重置时间：${time}`)).toBeInTheDocument();
       expect(screen.getByText(/43%/)).toBeInTheDocument();
     });
+  });
+
+  it("aborts an older quota request on refresh and keeps the latest localized window", async () => {
+    const first = createDeferred<Awaited<ReturnType<typeof API.getAgentLimits>>>();
+    const getLimits = vi.spyOn(API, "getAgentLimits").mockReturnValueOnce(first.promise).mockResolvedValue({
+      accounts: [{
+        connection_id: 1, display_name: "Current", engine_kind: "claude_code", account_ref: null,
+        plan_tier: null, account_label: null,
+        windows: ["weekly", "session", "experimental"].map((window_id) => ({
+          window_id, label: window_id, utilization_percent: 13, resets_at: null, status: "ok",
+        })),
+      }],
+    });
+    const { rerender } = render(<UsageSubscriptionCard summary={baseSummary} />);
+    rerender(<UsageSubscriptionCard summary={{ ...baseSummary }} />);
+    expect(getLimits.mock.calls[0][0]?.signal?.aborted).toBe(true);
+    await screen.findByText("每周额度");
+    await act(async () => first.resolve({ accounts: [] }));
+    expect(screen.getByText("会话额度")).toBeInTheDocument();
+    expect(screen.getByText("其他额度")).toBeInTheDocument();
+    expect(screen.queryByText(/重置时间/)).not.toBeInTheDocument();
   });
 
   it("renders nothing when there are neither subscription calls nor limit accounts", async () => {

@@ -57,6 +57,18 @@ const MANY_AGENT_CONNECTIONS: ApiOverrides = {
 };
 
 const OAUTH_PROBE_NOT_INSTALLED: ApiOverrides = {
+  "GET /api/v1/agent/protocols": {
+    status: 200,
+    body: {
+      protocols: [{
+        protocol: "anthropic",
+        default_engine_kind: "claude_code",
+        supported_engine_kinds: ["claude_code"],
+        available_engine_kinds: ["claude_code"],
+        supports_presets: true,
+      }],
+    },
+  },
   "GET /api/v1/agent/oauth/probe?engine_kind=claude_code": {
     status: 200,
     body: {

@@ -107,6 +107,7 @@ interface AssistantState {
   updateSessionMeta: (session: SessionMeta) => void;
   setPendingQuestion: (question: PendingQuestion | null) => void;
   setAnsweringQuestion: (answering: boolean) => void;
+  replacePendingApprovals: (approvals: PendingApproval[]) => void;
   upsertPendingApproval: (approval: PendingApproval) => void;
   removePendingApproval: (id: string) => void;
   clearPendingApprovals: () => void;
@@ -318,6 +319,11 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       })),
     setPendingQuestion: (question) => set({ pendingQuestion: question }),
     setAnsweringQuestion: (answering) => set({ answeringQuestion: answering }),
+    replacePendingApprovals: (pendingApprovals) => set(({ respondingApprovalId }) => ({
+      pendingApprovals,
+      respondingApprovalId: pendingApprovals.some((item) => item.approval_id === respondingApprovalId)
+        ? respondingApprovalId : null,
+    })),
     upsertPendingApproval: (approval) => set(({ pendingApprovals }) => {
       const index = pendingApprovals.findIndex((item) => item.approval_id === approval.approval_id);
       return {

@@ -10,10 +10,10 @@ import {
   Star,
   UserCheck,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { API } from "@/api";
+import { API, ApiRequestError } from "@/api";
 import { ProviderPolicyNotice } from "@/components/shared/ProviderPolicyNotice";
 import { AGENT_PRESET_POLICY_NOTICES } from "@/components/shared/providerPolicyNotices";
 import { Button } from "@/components/ui/button";
@@ -44,6 +44,7 @@ import type {
   EngineAuthProbe,
   OAuthLoginStart,
   PresetProvider,
+  ProtocolRoute,
   TestConnectionResponse,
 } from "@/types/agent-connection";
 import type { CustomProviderInfo } from "@/types/custom-provider";
@@ -59,13 +60,6 @@ import { PresetIcon } from "./PresetIcon";
 import { TestResultPanel } from "./TestResultPanel";
 
 const ANTHROPIC_OFFICIAL_PRESET_ID = "anthropic-official";
-const WIRE_PROTOCOLS: readonly AgentWireProtocol[] = [
-  "anthropic",
-  "openai_responses",
-  "openai_chat",
-  "gemini",
-];
-
 interface Props {
   open: boolean;
   mode?: "create" | "edit";
@@ -98,6 +92,7 @@ export function AddCredentialModal({
         initial?.haiku_model || initial?.sonnet_model || initial?.opus_model || initial?.subagent_model,
       ),
   );
+  const [routes, setRoutes] = useState<ProtocolRoute[] | null>(null);
   const [providers, setProviders] = useState<CustomProviderInfo[]>([]);
   const [importSource, setImportSource] = useState<CustomProviderInfo | null>(null);
 
@@ -112,17 +107,27 @@ export function AddCredentialModal({
 
   const sessionRef = useRef(0);
 
+  const probeController = useRef<AbortController | null>(null);
+  const oauthScope = useMemo(() => ({
+    engine_kind: initial?.engine_kind || "claude_code",
+    state_dir: initial?.state_dir ?? undefined,
+    cli_path: initial?.cli_path ?? undefined,
+  }), [initial?.engine_kind, initial?.state_dir, initial?.cli_path]);
+
   const runOAuthProbe = useCallback(async () => {
+    probeController.current?.abort();
+    const controller = new AbortController();
+    probeController.current = controller;
     setProbingOAuth(true);
     try {
-      const res = await API.probeAgentOAuth({ engine_kind: "claude_code" });
-      setOauthProbe(res);
+      const res = await API.probeAgentOAuth(oauthScope, { signal: controller.signal });
+      if (!controller.signal.aborted) setOauthProbe(res);
     } catch {
-      setOauthProbe(null);
+      if (!controller.signal.aborted) setOauthProbe(null);
     } finally {
-      setProbingOAuth(false);
+      if (!controller.signal.aborted) setProbingOAuth(false);
     }
-  }, []);
+  }, [oauthScope]);
 
   useEffect(() => {
     if (!open || mode !== "create") return;
@@ -139,8 +144,13 @@ export function AddCredentialModal({
         return;
       }
     })();
+    const controller = new AbortController();
+    API.listAgentProtocols({ signal: controller.signal }).then((res) => {
+      if (!controller.signal.aborted) setRoutes(res.protocols);
+    }).catch(() => {});
     void runOAuthProbe();
     return () => {
+      controller.abort();
       cancelled = true;
     };
   }, [open, mode, runOAuthProbe]);
@@ -148,6 +158,7 @@ export function AddCredentialModal({
   useEffect(
     () => () => {
       sessionRef.current += 1;
+      probeController.current?.abort();
     },
     [open],
   );
@@ -180,43 +191,71 @@ export function AddCredentialModal({
     invalidateDraftTest();
   };
 
-  const handleStartOAuth = async (loginMode: "browser" | "remote_callback") => {
+  const applyLoginResult = (result: OAuthLoginStart) => {
+    setOauthLogin(result);
+    setSubmitError(result.status === "failed" ? result.error || t("auth:login_failed") : null);
+    if (result.status === "completed") {
+      setOauthCallbackInput("");
+      void runOAuthProbe();
+    }
+  };
+  const applyPolledLogin = useEffectEvent(applyLoginResult);
+
+  const pendingLoginId = oauthLogin?.status === "pending" ? oauthLogin.login_id : null;
+  const loginEngine = oauthLogin?.engine_kind;
+  useEffect(() => {
+    if (!open || !isSubscription || oauthBusy || !pendingLoginId || !loginEngine) return;
+    const controller = new AbortController();
+    let inFlight = false;
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const result = await API.pollAgentOAuthLogin(pendingLoginId, loginEngine, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        applyPolledLogin(result);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setSubmitError(errMsg(err));
+        if (err instanceof ApiRequestError && err.status === 404) setOauthLogin(null);
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = setInterval(() => void poll(), 2000);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [open, isSubscription, oauthBusy, pendingLoginId, loginEngine]);
+
+  const submitLoginAction = async (request: () => Promise<OAuthLoginStart>) => {
+    const session = sessionRef.current;
     setOauthBusy(true);
     setSubmitError(null);
     try {
-      const started = await API.startAgentOAuthLogin({ engine_kind: "claude_code", mode: loginMode });
-      setOauthLogin(started);
-      if (started.status === "completed") {
-        await runOAuthProbe();
-      }
+      const result = await request();
+      if (session === sessionRef.current) applyLoginResult(result);
     } catch (err) {
-      setSubmitError(errMsg(err));
+      if (session === sessionRef.current) setSubmitError(errMsg(err));
     } finally {
       setOauthBusy(false);
     }
   };
 
-  const handleCompleteOAuthCallback = async () => {
-    if (!oauthLogin || !oauthCallbackInput.trim()) return;
-    setOauthBusy(true);
-    setSubmitError(null);
-    try {
-      const result = await API.completeAgentOAuthCallback(oauthLogin.login_id, {
-        engine_kind: oauthLogin.engine_kind,
-        callback_url: oauthCallbackInput.trim(),
-      });
-      setOauthLogin(result);
-      if (result.status === "completed") {
-        setOauthCallbackInput("");
-        await runOAuthProbe();
-      } else if (result.error) {
-        setSubmitError(result.error);
-      }
-    } catch (err) {
-      setSubmitError(errMsg(err));
-    } finally {
-      setOauthBusy(false);
-    }
+  const handleStartOAuth = (mode: "browser" | "remote_callback") => {
+    setOauthLogin(null);
+    setOauthCallbackInput("");
+    return submitLoginAction(() => API.startAgentOAuthLogin({ ...oauthScope, mode }));
+  };
+
+  const handleCompleteOAuthCallback = () => {
+    const input = oauthCallbackInput.trim();
+    if (!oauthLogin || !input) return;
+    return submitLoginAction(() => API.completeAgentOAuthCallback(oauthLogin.login_id, {
+      engine_kind: oauthLogin.engine_kind,
+      ...(/^https?:\/\//i.test(input) ? { callback_url: input } : { code: input }),
+    }));
   };
 
   const handleDiscover = async () => {
@@ -314,6 +353,10 @@ export function AddCredentialModal({
     }
   };
 
+  const account = oauthProbe?.logged_in ? oauthProbe : initial;
+  const accountChanged = (["account_ref", "account_label", "plan_tier"] as const)
+    .some((key) => (account?.[key] ?? null) !== (initial?.[key] ?? null));
+
   const handleSubmit = async () => {
     if (baseUrlRejected) {
       setSubmitError(t("base_url_unsupported_components"));
@@ -327,9 +370,9 @@ export function AddCredentialModal({
         await onSubmit({
           ...req,
           engine_kind: form.engineKind || "claude_code",
-          account_ref: oauthProbe?.account_ref ?? initial?.account_ref ?? undefined,
-          account_label: oauthProbe?.account_label ?? initial?.account_label ?? undefined,
-          plan_tier: oauthProbe?.plan_tier ?? initial?.plan_tier ?? undefined,
+          account_ref: account?.account_ref,
+          account_label: account?.account_label,
+          plan_tier: account?.plan_tier,
         });
       } else {
         const baseUrlOverride =
@@ -353,13 +396,16 @@ export function AddCredentialModal({
     }
   };
 
+  const availableProtocols = routes?.filter((route) => route.available_engine_kinds.length > 0).map((route) => route.protocol)
+    ?? ["anthropic"];
   const submitDisabled = isSubscription
-    ? submitting || (mode === "create" && oauthProbe !== null && !oauthProbe.logged_in) || (mode === "edit" && !form.isDirty(initial))
+    ? submitting || (mode === "create" && oauthProbe !== null && !oauthProbe.logged_in) || (mode === "edit" && !form.isDirty(initial) && !accountChanged)
     : submitting ||
       (mode === "create" && !form.apiKey.trim() && !importSource) ||
       !form.baseUrl.trim() ||
       baseUrlRejected ||
-      form.multiplierInvalid ||
+      (mode === "create" && !availableProtocols.includes(form.protocol)) ||
+      (form.billingMode === "metered" && form.multiplierInvalid) ||
       (mode === "edit" && !form.isDirty(initial));
 
   const closeUnlessSubmitting = (nextOpen: boolean) => {
@@ -506,7 +552,7 @@ export function AddCredentialModal({
                     id="cred-name"
                     value={form.displayName}
                     onChange={(e) => form.setDisplayName(e.target.value)}
-                    placeholder={oauthProbe?.account_label ? `Claude (${oauthProbe.account_label})` : "Claude Subscription"}
+                    placeholder={oauthProbe?.account_label ? `Claude (${oauthProbe.account_label})` : t("agent_oauth_name_placeholder")}
                   />
                 </Field>
               </div>
@@ -528,7 +574,7 @@ export function AddCredentialModal({
                       spacing={1.5}
                       className="grid w-full grid-cols-2 @sm/page:grid-cols-4"
                     >
-                      {WIRE_PROTOCOLS.map((proto) => (
+                      {availableProtocols.map((proto) => (
                         <ToggleGroupItem key={proto} value={proto} data-testid={`protocol-chip-${proto}`}>
                           <span className="truncate">{t(`agent_protocol_${proto}`)}</span>
                         </ToggleGroupItem>

@@ -3,10 +3,27 @@ import { Gauge } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
+import { TruncatedText } from "@/components/shared/TruncatedText";
+import { formatDate } from "@/utils/date-format";
 import type { UsageSummary } from "@/types";
 import type { ConnectionLimitsEntry } from "@/types/agent-connection";
 import { costEntries, formatCurrencyAmount } from "@/utils/cost-format";
 import { formatTokenAmount } from "./usage-record-format";
+
+const windowLabels = new Map([
+  ["overage", "usage_limit_overage"],
+  ["session", "usage_limit_session"],
+  ["five_hour", "usage_limit_five_hour"],
+  ["weekly", "usage_limit_weekly"],
+  ["seven_day", "usage_limit_weekly"],
+  ["seven_day_opus", "usage_limit_weekly_opus"],
+  ["seven_day_sonnet", "usage_limit_weekly_sonnet"],
+]);
+
+function resetTime(value: string, language: string) {
+  const date = /^\d{10}$/.test(value) ? new Date(Number(value) * 1000) : value;
+  return formatDate(date, language, { dateStyle: "short", timeStyle: "short" });
+}
 
 interface UsageSubscriptionCardProps {
   summary: UsageSummary | null;
@@ -24,7 +41,7 @@ export function UsageSubscriptionCard({ summary }: UsageSubscriptionCardProps) {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, []);
+  }, [summary]);
 
   const sub = summary?.subscription;
   const hasSubscriptionCalls = Boolean(sub && sub.calls > 0);
@@ -86,8 +103,8 @@ export function UsageSubscriptionCard({ summary }: UsageSubscriptionCardProps) {
           <div className="grid grid-cols-1 gap-2 @md/page:grid-cols-2">
             {accounts.map((acc) => (
               <div key={acc.connection_id} className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/30 p-3 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-foreground">{acc.display_name}</span>
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <TruncatedText className="font-medium text-foreground" text={acc.display_name} />
                   {acc.plan_tier && (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                       {acc.plan_tier}
@@ -101,14 +118,14 @@ export function UsageSubscriptionCard({ summary }: UsageSubscriptionCardProps) {
                     {acc.windows.map((win) => (
                       <li key={win.window_id} className="flex flex-col gap-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-muted-foreground">{win.label}</span>
+                          <span className="text-muted-foreground">{t(windowLabels.get(win.window_id) ?? "usage_limit_other")}</span>
                           <span className="num text-foreground">
                             {win.utilization_percent != null ? `${Math.round(win.utilization_percent)}%` : "—"}
                           </span>
                         </div>
                         {win.resets_at && (
                           <span className="text-xs text-muted-foreground">
-                            {t("usage_subscription_resets_at", { time: win.resets_at })}
+                            {t("usage_subscription_resets_at", { time: resetTime(win.resets_at, i18n.language) })}
                           </span>
                         )}
                       </li>

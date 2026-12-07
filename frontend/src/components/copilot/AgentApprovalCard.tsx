@@ -77,7 +77,7 @@ export function AgentApprovalCard({
             <p className="text-xs text-muted-foreground">{pendingApproval.decision_reason}</p>
           )}
           {pendingApproval.blocked_path && (
-            <p className="font-mono text-xs text-muted-foreground">{pendingApproval.blocked_path}</p>
+            <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{pendingApproval.blocked_path}</p>
           )}
           {previewText && (
             <pre className="relative max-h-32 overflow-y-auto rounded-md border border-border bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere text-foreground">

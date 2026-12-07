@@ -2915,6 +2915,7 @@ class API {
     return openSseStream({
       url: this.getAssistantEntriesStreamUrl(options.projectName, options.sessionId, options.after ?? -1),
       headers: sseHeaders,
+      onOpen: options.onOpen,
       onMessage(message) {
         const payload = parseSseJson(message.data, "session");
         if (payload) options.onEvent(message.event, payload);
@@ -3552,8 +3553,8 @@ class API {
     });
   }
 
-  static async pollAgentOAuthLogin(loginId: string, engineKind = "claude_code"): Promise<OAuthLoginStart> {
-    return this.request(`/agent/oauth/login/${encodeURIComponent(loginId)}?engine_kind=${encodeURIComponent(engineKind)}`);
+  static async pollAgentOAuthLogin(loginId: string, engineKind = "claude_code", options: { signal?: AbortSignal } = {}): Promise<OAuthLoginStart> {
+    return this.request(`/agent/oauth/login/${encodeURIComponent(loginId)}?engine_kind=${encodeURIComponent(engineKind)}`, { signal: options.signal });
   }
 
   static async completeAgentOAuthCallback(

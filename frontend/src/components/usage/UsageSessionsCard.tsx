@@ -351,7 +351,17 @@ function SessionDetail({ sessionId, title }: { sessionId: string; title: string 
                 </td>
                 <td className="num px-2 py-1.5 text-right">{show(record.output_tokens)}</td>
                 <td className="num px-2 py-1.5 text-right whitespace-nowrap">
-                  {record.cost_amount === null ? (
+                  {record.billing_mode === "subscription" ? (
+                    <span className="whitespace-normal text-muted-foreground">
+                      {t("usage_subscription_badge")}
+                      {record.api_equivalent_cost != null && (
+                        <span className="block">
+                          {t("usage_subscription_api_equivalent")}{" "}
+                          {formatCurrencyAmount(record.currency, record.api_equivalent_cost, { maximumFractionDigits: 4 })}
+                        </span>
+                      )}
+                    </span>
+                  ) : record.cost_amount === null ? (
                     <HintedText hint={t(unpricedReasonKey(record.unpriced_reason))}>
                       {t("usage_cost_unpriced")}
                     </HintedText>

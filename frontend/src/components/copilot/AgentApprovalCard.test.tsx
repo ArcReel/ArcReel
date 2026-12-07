@@ -33,6 +33,12 @@ describe("AgentApprovalCard", () => {
     },
   );
 
+  it("wraps the full blocked path inside a narrow card", () => {
+    const path = "/" + "x".repeat(200);
+    render(<AgentApprovalCard pendingApproval={makeApproval({ blocked_path: path })} responding={false} onRespond={vi.fn()} />);
+    expect(screen.getByText(path)).toHaveClass("wrap-anywhere");
+  });
+
   it("emits allow_once, allow_session, allow_always, deny, and deny_with_feedback", () => {
     const onRespond = vi.fn();
     render(<AgentApprovalCard pendingApproval={makeApproval()} responding={false} onRespond={onRespond} />);

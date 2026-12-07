@@ -98,6 +98,9 @@ export function CredentialsSection() {
         opus_model: req.opus_model,
         subagent_model: req.subagent_model,
         multiplier: req.multiplier,
+        account_ref: req.account_ref,
+        account_label: req.account_label,
+        plan_tier: req.plan_tier,
       };
       if (req.api_key) patch.api_key = req.api_key;
       await API.updateAgentConnection(editingConn.id, patch);
@@ -237,6 +240,8 @@ export function CredentialsSection() {
                 preset_id: editingConn.preset_id ?? customSentinelId,
                 display_name: editingConn.display_name,
                 base_url: editingConn.base_url ?? undefined,
+                cli_path: editingConn.cli_path,
+                state_dir: editingConn.state_dir,
                 account_ref: editingConn.account_ref ?? undefined,
                 account_label: editingConn.account_label ?? undefined,
                 plan_tier: editingConn.plan_tier ?? undefined,

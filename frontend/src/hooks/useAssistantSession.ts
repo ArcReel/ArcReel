@@ -282,6 +282,7 @@ export function useAssistantSession(projectName: string | null) {
       closeStream();
       streamSessionRef.current = sessionId;
 
+      let replayedApprovals: Map<string, PendingApproval> | null = null;
       const handlers: Record<string, (payload: Record<string, unknown>) => void> = {
         entry(entry) {
           if (typeof entry.seq === "number" && typeof entry.type === "string") {
@@ -300,6 +301,10 @@ export function useAssistantSession(projectName: string | null) {
           }
         },
         status(data) {
+          if (replayedApprovals) {
+            store.getState().replacePendingApprovals([...replayedApprovals.values()]);
+            replayedApprovals = null;
+          }
           streamStatusCursorRef.current = { sessionId, seq: lastEntrySeq(store.getState().entries) };
           const status = (data.status as string) ?? statusRef.current;
           const wasRunning = statusRef.current === "running";
@@ -346,7 +351,8 @@ export function useAssistantSession(projectName: string | null) {
           const raw = (payload.approval && typeof payload.approval === "object" ? payload.approval : payload) as Record<string, unknown>;
           const pendingApproval = getPendingApprovalFromEvent(raw);
           if (pendingApproval) {
-            store.getState().upsertPendingApproval(pendingApproval);
+            if (replayedApprovals) replayedApprovals.set(pendingApproval.approval_id, pendingApproval);
+            else store.getState().upsertPendingApproval(pendingApproval);
           }
         },
         approval_resolved(payload) {
@@ -403,6 +409,9 @@ export function useAssistantSession(projectName: string | null) {
         projectName: projectName!,
         sessionId,
         after,
+        onOpen() {
+          replayedApprovals = new Map();
+        },
         onEvent(event, payload) {
           const isActiveStream =
             streamRef.current === stream &&
