@@ -312,14 +312,15 @@ async def list_mcp_servers(
 
 
 async def _require_live_project_scope(scope: str, scope_id: str | None) -> None:
-    if scope.strip().lower() != "project" or not (scope_id or "").strip():
+    project_name = (scope_id or "").strip()
+    if scope.strip().lower() != "project" or not project_name:
         return
     try:
-        exists = await asyncio.to_thread(get_project_manager().project_exists, scope_id.strip())
+        exists = await asyncio.to_thread(get_project_manager().project_exists, project_name)
     except ValueError:
         exists = False
     if not exists:
-        raise NotFoundError("project_not_found", name=scope_id.strip())
+        raise NotFoundError("project_not_found", name=project_name)
 
 
 @router.post(

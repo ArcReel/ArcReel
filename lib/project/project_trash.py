@@ -18,7 +18,7 @@ import os
 import re
 import secrets
 import shutil
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -605,7 +605,7 @@ def _is_plain_file(path: Path) -> bool:
 
 
 @contextmanager
-def _file_restore_transaction(project_dir: Path, record: TrashRecord) -> Iterator[None]:
+def _file_restore_transaction(project_dir: Path, record: TrashRecord) -> Generator[None]:
     skills = {
         parts[2]
         for rel in record.files

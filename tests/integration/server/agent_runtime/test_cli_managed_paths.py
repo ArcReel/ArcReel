@@ -83,6 +83,7 @@ async def test_saved_managed_path_survives_pruning(tmp_path, monkeypatch, sessio
         return manager.resolve(engine).executable_path
 
     old = await install("A")
+    connection_id: int | None = None
     async with session_factory() as db:
         if pin == "instance":
             await SystemSettingRepository(db).set(setting, old)
@@ -99,13 +100,13 @@ async def test_saved_managed_path_survives_pruning(tmp_path, monkeypatch, sessio
     spec = EngineSessionSpec(
         session_id="s", project_name="p", data_root=tmp_path, project_cwd=tmp_path, user_id="u", explicit_cli_path=old
     )
-    if prune_on == "release":
-        handle = await driver.open_session(spec)
-        await handle.start()
+    leased = await driver.open_session(spec) if prune_on == "release" else None
+    if leased is not None:
+        await leased.start()
 
     current = await install("B")
-    if prune_on == "release":
-        await handle.close()
+    if leased is not None:
+        await leased.close()
     assert manager.resolve(engine, explicit_path=old).executable_path == old
     assert current != old
     assert manager.resolve(engine).managed_version == "B"
@@ -117,6 +118,7 @@ async def test_saved_managed_path_survives_pruning(tmp_path, monkeypatch, sessio
             if pin == "instance":
                 await SystemSettingRepository(db).delete(setting)
             else:
+                assert connection_id is not None
                 await AgentConnectionRepository(db).update(connection_id, cli_path=None)
             await db.commit()
         assert manager.resolve(engine, explicit_path=old).executable_path == old
