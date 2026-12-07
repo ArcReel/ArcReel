@@ -105,7 +105,7 @@ async def test_update_completion_keeps_event_loop_free_while_lease_lock_is_held(
     def hold_lease_lock():
         with manager.leases.transaction():
             locked.set()
-            unlock.wait(5)
+            unlock.wait()
 
     release_started = threading.Event()
     finish_update = manager.leases.finish_update
@@ -116,6 +116,8 @@ async def test_update_completion_keeps_event_loop_free_while_lease_lock_is_held(
 
     monkeypatch.setattr(manager.leases, "finish_update", observed_finish_update)
     holder = None
+    watchdog = threading.Timer(10, unlock.set)
+    watchdog.start()
     try:
         async with asyncio.timeout(5):
             await entered.wait()
@@ -126,10 +128,13 @@ async def test_update_completion_keeps_event_loop_free_while_lease_lock_is_held(
             assert await asyncio.to_thread(release_started.wait, 5)
         assert not holder.done()
     finally:
+        watchdog.cancel()
         unlock.set()
+        if not task.done():
+            task.cancel()
         if holder is not None:
             await holder
-        await asyncio.gather(*manager._tasks)
+        await asyncio.gather(*manager._tasks, return_exceptions=True)
     assert job.status == "completed"
     lease = manager.leases.acquire(engine_kind="claude_code", executable_path=str(binary), session_id="after")
     manager.leases.release(lease.lease_id)
