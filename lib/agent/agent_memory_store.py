@@ -48,7 +48,7 @@ MEMORY_TYPES = frozenset({"user", "feedback", "project", "reference"})
 FILENAME_MAX_LENGTH = 100
 
 _FILENAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._() -]*\.md$"
-_WIKI_LINK_RE = re.compile(r"\[\[([^\]|#\n]+?)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]")
+_WIKI_LINK_RE = re.compile(r"\[\[([^\[\]|#\n]+?)(?:#[^\[\]|\n]*)?(?:\|[^\[\]\n]*)?\]\]")
 _HEADING_RE = re.compile(r"^\s*#\s+(.+?)\s*$", re.MULTILINE)
 
 

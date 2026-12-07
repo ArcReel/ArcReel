@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
+from time import perf_counter
 
 import pytest
 
@@ -433,3 +434,11 @@ def test_concurrent_appends_preserve_both_records(
         first.result()
         second.result()
     assert store.read("log.md").splitlines() == [b"base", b"first", b"second"]
+
+
+def test_wiki_links_ignore_stray_brackets_and_scan_long_queries_in_linear_time() -> None:
+    assert agent_memory_store.extract_wiki_links("[[[[Page]] [[other.md#sec|alias]]") == ["Page", "other"]
+    hostile = '[["#' * 10_000
+    started = perf_counter()
+    assert agent_memory_store.expand_wiki_link_targets(hostile + "[[Page]]") == hostile + "Page"
+    assert perf_counter() - started < 1
