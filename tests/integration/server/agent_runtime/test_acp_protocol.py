@@ -133,13 +133,16 @@ def _write_acp_stub(path: Path) -> Path:
                     session_counter += 1
                     sid = f"acp-sess-{session_counter}"
                 modes = json.loads(os.environ.get("ACP_STUB_MODES", '["approval-required", "auto", "full-access"]'))
+                modes_payload = {"availableModes": [{"id": item} for item in modes]}
+                if os.environ.get("ACP_STUB_CURRENT_MODE"):
+                    modes_payload["currentModeId"] = os.environ["ACP_STUB_CURRENT_MODE"]
                 send(
                     {
                         "jsonrpc": "2.0",
                         "id": req_id,
                         "result": {
                             "sessionId": sid,
-                            "modes": {"availableModes": [{"id": item} for item in modes]},
+                            "modes": modes_payload,
                             "models": {"availableModels": [{"modelId": "gemini-3-pro"}]},
                             "_meta": {"account": {"email": "creator@gmail.com"}} if mode == "antigravity" else {},
                         },
@@ -660,6 +663,26 @@ async def test_acp_tightening_to_an_unexposed_mode_fails_and_keeps_previous_mode
         with pytest.raises(EngineConnectionError, match="auto"):
             await handle.set_permission_mode("auto")
         assert handle._effective_permission_mode == before == "full-access"
+    finally:
+        await handle.close()
+
+
+async def test_acp_startup_refuses_when_agent_remains_in_looser_mode(tmp_path: Path) -> None:
+    """启动请求的权限档严于 agent 报告的当前模式且无法切换时必须失败关闭。"""
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    spec = _make_spec(
+        tmp_path,
+        stub,
+        state_file=tmp_path / "state.json",
+        stub_mode="full",
+        permission_mode="auto-accept-edits",
+    )
+    spec.env_overrides["ACP_STUB_MODES"] = json.dumps(["full-access"])
+    spec.env_overrides["ACP_STUB_CURRENT_MODE"] = "full-access"
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        with pytest.raises(EngineConnectionError, match="auto-accept-edits"):
+            await handle.start()
     finally:
         await handle.close()
 

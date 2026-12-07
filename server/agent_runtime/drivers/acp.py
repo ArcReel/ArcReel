@@ -110,6 +110,7 @@ class AcpNegotiatedFeatures:
     supports_antigravity_system_prompt_append: bool = False
     supports_set_model: bool = False
     available_mode_ids: tuple[str, ...] | None = None
+    current_mode_id: str | None = None
     available_models: tuple[dict[str, Any], ...] = ()
     agent_name: str | None = None
     agent_version: str | None = None
@@ -248,6 +249,7 @@ def negotiate_acp_capabilities(
             supported_modes = parsed_modes
 
     available_mode_ids: tuple[str, ...] | None = None
+    current_mode_id: str | None = None
     available_models: list[dict[str, Any]] = []
     supports_set_model = isinstance(session_caps.get("setModel"), dict) or isinstance(
         session_caps.get("set_model"), dict
@@ -261,6 +263,9 @@ def negotiate_acp_capabilities(
                 for item in (raw_modes if isinstance(raw_modes, list) else [])
                 if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip()
             )
+        raw_current_mode = modes_obj.get("currentModeId") or modes_obj.get("current_mode_id")
+        if isinstance(raw_current_mode, str) and raw_current_mode.strip():
+            current_mode_id = raw_current_mode.strip()
         models_obj = _extract_dict(session_result, "models")
         raw_models = models_obj.get("availableModels") or models_obj.get("available_models")
         if isinstance(raw_models, list):
@@ -304,6 +309,7 @@ def negotiate_acp_capabilities(
         supports_antigravity_system_prompt_append=supports_ag_sys_append,
         supports_set_model=supports_set_model,
         available_mode_ids=available_mode_ids,
+        current_mode_id=current_mode_id,
         available_models=tuple(available_models),
         agent_name=str(agent_info["name"]).strip() if isinstance(agent_info.get("name"), str) else None,
         agent_version=str(agent_info["version"]).strip() if isinstance(agent_info.get("version"), str) else None,
@@ -591,6 +597,33 @@ def _normalize_usage_dict(raw: Any) -> dict[str, int] | None:
     if cache_write:
         usage["cache_creation_input_tokens"] = cache_write
     return usage
+
+
+def _infer_acp_permission_mode(mode_id: str | None) -> PermissionMode | None:
+    if not mode_id:
+        return None
+    normalized = mode_id.strip().lower()
+    if normalized in ("approval-required", "manual", "ask", "default", "plan", "approval_required", "interactive"):
+        return "approval-required"
+    if normalized in ("auto-accept-edits", "accept-edits", "acceptedits", "code"):
+        return "auto-accept-edits"
+    if normalized == "auto":
+        return "auto"
+    if normalized in ("full-access", "bypass", "bypasspermissions", "yolo"):
+        return "full-access"
+    return None
+
+
+def _remote_startup_permission_baseline(features: AcpNegotiatedFeatures) -> PermissionMode | None:
+    """以 agent 声明的当前模式（或无当前模式时可用模式集合的最宽松上界）作为启动收紧比较基线。"""
+    if features.current_mode_id is not None:
+        return _infer_acp_permission_mode(features.current_mode_id) or "full-access"
+    if features.available_mode_ids:
+        inferred: list[PermissionMode] = [
+            _infer_acp_permission_mode(mid) or "full-access" for mid in features.available_mode_ids
+        ]
+        return max(inferred, key=PERMISSION_MODES.index)
+    return None
 
 
 def _select_acp_mode_id(mode: PermissionMode, available_mode_ids: Sequence[str]) -> str | None:
@@ -884,6 +917,9 @@ class AcpSessionHandle:
             self._engine_thread_id = sid.strip()
 
         self._capabilities, self._features = negotiate_acp_capabilities(init_result, session_result)
+        remote_baseline = _remote_startup_permission_baseline(self._features)
+        if remote_baseline is not None:
+            self._effective_permission_mode = remote_baseline
         await self.set_permission_mode(self._spec.permission_mode)
 
         acct_ref, _ = _derive_acp_account_ref(

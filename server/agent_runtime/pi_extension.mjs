@@ -7,22 +7,27 @@ const QUESTION_PREFIX = "__ARCREEL_QUESTION__:";
 const MCP_BINDING_STATUS_KEY = "arcreel-mcp-binding";
 const RESERVED_NAMES = new Set(["arcreel"]);
 const MCP_HANDSHAKE_TIMEOUT_MS = 10000;
+const THIRD_PARTY_MCP_STARTUP_BUDGET_MS = 10000;
 const MCP_TOOLS_LIST_MAX_PAGES = 50;
 
 function combineSignals(signal, timeoutMs) {
   const signals = [];
   if (signal) signals.push(signal);
-  if (timeoutMs) signals.push(AbortSignal.timeout(timeoutMs));
+  if (timeoutMs !== undefined) {
+    signals.push(timeoutMs <= 0 ? AbortSignal.abort(new Error("MCP timeout exceeded")) : AbortSignal.timeout(timeoutMs));
+  }
   if (signals.length === 0) return undefined;
   return signals.length === 1 ? signals[0] : AbortSignal.any(signals);
 }
 
-async function listAllTools(client, options) {
+async function listAllTools(client, options = {}) {
   const tools = [];
   const seenCursors = new Set();
   let cursor;
   for (let page = 0; page < MCP_TOOLS_LIST_MAX_PAGES; page += 1) {
-    const res = await client.rpc("tools/list", cursor === undefined ? {} : { cursor }, options);
+    const rpcOptions =
+      options.deadlineMs !== undefined ? { timeoutMs: options.deadlineMs - Date.now() } : options;
+    const res = await client.rpc("tools/list", cursor === undefined ? {} : { cursor }, rpcOptions);
     if (Array.isArray(res?.tools)) tools.push(...res.tools);
     const next = res?.nextCursor;
     if (typeof next !== "string" || seenCursors.has(next)) break;
@@ -134,8 +139,8 @@ class StreamableHttpMcpClient {
     return parsed.result;
   }
 
-  async initialize() {
-    const options = { timeoutMs: MCP_HANDSHAKE_TIMEOUT_MS };
+  async initialize(timeoutMs = MCP_HANDSHAKE_TIMEOUT_MS) {
+    const deadlineMs = Date.now() + timeoutMs;
     await this.rpc(
       "initialize",
       {
@@ -143,13 +148,13 @@ class StreamableHttpMcpClient {
         capabilities: {},
         clientInfo: { name: "arcreel-pi-extension", version: "1.0.0" },
       },
-      options,
+      { timeoutMs: deadlineMs - Date.now() },
     );
-    await this.rpc("notifications/initialized", {}, { ...options, notification: true });
+    await this.rpc("notifications/initialized", {}, { timeoutMs: deadlineMs - Date.now(), notification: true });
   }
 
-  async listTools() {
-    return listAllTools(this, { timeoutMs: MCP_HANDSHAKE_TIMEOUT_MS });
+  async listTools(timeoutMs = MCP_HANDSHAKE_TIMEOUT_MS) {
+    return listAllTools(this, { deadlineMs: Date.now() + timeoutMs });
   }
 
   async callTool(name, args, toolCallId, signal) {
@@ -176,11 +181,20 @@ class StdioMcpClient {
     this.buffer = "";
   }
 
-  async initialize() {
+  async initialize(timeoutMs = MCP_HANDSHAKE_TIMEOUT_MS) {
     this.proc = spawn(this.command, this.args, {
       stdio: ["pipe", "pipe", "ignore"],
       env: process.env,
     });
+    const onProcError = (err) => {
+      const error = err instanceof Error ? err : new Error(String(err));
+      for (const { reject } of this.pending.values()) {
+        reject(error);
+      }
+      this.pending.clear();
+    };
+    this.proc.on("error", onProcError);
+    this.proc.stdin.on("error", onProcError);
     this.proc.stdout.setEncoding("utf8");
     this.proc.stdout.on("data", (chunk) => {
       this.buffer += chunk;
@@ -216,7 +230,7 @@ class StdioMcpClient {
         capabilities: {},
         clientInfo: { name: "arcreel-pi-extension", version: "1.0.0" },
       },
-      { timeoutMs: MCP_HANDSHAKE_TIMEOUT_MS },
+      { timeoutMs },
     );
     this.notify("notifications/initialized", {});
   }
@@ -252,11 +266,11 @@ class StdioMcpClient {
     });
   }
 
-  async listTools() {
-    return listAllTools(this, { timeoutMs: MCP_HANDSHAKE_TIMEOUT_MS });
+  async listTools(timeoutMs = MCP_HANDSHAKE_TIMEOUT_MS) {
+    return listAllTools(this, { deadlineMs: Date.now() + timeoutMs });
   }
 
-  async callTool(name, args, signal) {
+  async callTool(name, args, _toolCallId, signal) {
     return this.rpc(
       "tools/call",
       {
@@ -386,8 +400,9 @@ export default async function arcreelPiExtension(pi) {
   }
 
   if (role !== "review" && Array.isArray(config.thirdPartyServers)) {
-    for (const srv of config.thirdPartyServers) {
-      if (!srv || !srv.name || RESERVED_NAMES.has(String(srv.name).toLowerCase())) continue;
+    const startupDeadline = Date.now() + THIRD_PARTY_MCP_STARTUP_BUDGET_MS;
+    const attachThirdParty = async (srv) => {
+      if (!srv || !srv.name || RESERVED_NAMES.has(String(srv.name).toLowerCase())) return;
       let client = null;
       try {
         if (srv.transport === "http" && srv.url) {
@@ -403,9 +418,9 @@ export default async function arcreelPiExtension(pi) {
         } else if (srv.transport === "stdio" && srv.command && Array.isArray(srv.args)) {
           client = new StdioMcpClient(srv.command, srv.args);
         }
-        if (!client) continue;
-        await client.initialize();
-        const tools = await client.listTools();
+        if (!client) return;
+        await client.initialize(startupDeadline - Date.now());
+        const tools = await client.listTools(startupDeadline - Date.now());
         clients.push(client);
         for (const tool of tools) {
           const fullName = `mcp__${srv.name}__${tool.name}`;
@@ -416,7 +431,7 @@ export default async function arcreelPiExtension(pi) {
             promptSnippet: `${fullName}: ${(tool.description || tool.name).split("\n")[0]}`,
             parameters: sanitizeJsonSchema(tool.inputSchema),
             async execute(_toolCallId, params, signal) {
-              const result = await client.callTool(tool.name, params, signal);
+              const result = await client.callTool(tool.name, params, null, signal);
               return normalizeMcpResult(result);
             },
           });
@@ -427,7 +442,8 @@ export default async function arcreelPiExtension(pi) {
           await client.close().catch(() => {});
         }
       }
-    }
+    };
+    await Promise.allSettled(config.thirdPartyServers.map((srv) => attachThirdParty(srv)));
   }
 
   pi.registerTool({

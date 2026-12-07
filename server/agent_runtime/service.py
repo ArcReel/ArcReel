@@ -766,9 +766,6 @@ class AssistantService:
                 client_key=None,
             )
 
-        existing = await self._find_accepted_new_session(client_key, project_name)
-        if existing is not None:
-            return {**existing, "origin_session_id": session_id, "branch_mode": "summary"}
         async with self._new_session_locks.lock_for(client_key):
             existing = await self._find_accepted_new_session(client_key, project_name)
             if existing is not None:

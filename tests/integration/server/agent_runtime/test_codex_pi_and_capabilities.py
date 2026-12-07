@@ -526,14 +526,23 @@ async def test_codex_oauth_poll_redacts_upstream_error(tmp_path: Path, failure_s
         frames = [{"id": 2, "error": {"code": -32000, "message": error}}]
     else:
         frames = [
-            {"id": 2, "result": {"loginId": "login-1"}},
+            {
+                "id": 2,
+                "result": {
+                    "loginId": "login-1",
+                    "authUrl": (
+                        "https://auth.openai.com/oauth/authorize?"
+                        "redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=oauth-st-1"
+                    ),
+                },
+            },
             {"method": "account/login/completed", "params": {"loginId": "login-1", "success": False, "error": error}},
         ]
     cli = _make_codex_stub(tmp_path, tmp_path / "codex-rpc.json", login_frames=frames)
     driver = CodexDriver(default_cli_path=str(cli))
     login = await driver.start_oauth_login(mode="remote_callback", state_dir=str(tmp_path / "codex-home"))
     if login.status == "pending":
-        callback_url = "http://127.0.0.1:1455/auth/callback?code=test"
+        callback_url = "http://127.0.0.1:1455/auth/callback?code=test&state=oauth-st-1"
         respx_mock.get(callback_url).respond(200)
         await driver.complete_oauth_callback(login.login_id, callback_url=callback_url)
     result = await driver.poll_oauth_login(login.login_id)
@@ -1225,8 +1234,19 @@ async def test_pi_queued_input_settles_when_pi_dequeues_it(tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_codex_oauth_callback_forwarding_bypasses_env_proxies(tmp_path: Path, monkeypatch) -> None:
-    """回调 URL 带授权码：转发到本机回调端口时不使用环境变量里的代理。"""
-    frames = [{"id": 2, "result": {"loginId": "login-1"}}]
+    """回调 URL 核对登录流程绑定的端口、路径与 state，转发时不使用环境变量代理。"""
+    frames = [
+        {
+            "id": 2,
+            "result": {
+                "loginId": "login-1",
+                "authUrl": (
+                    "https://auth.openai.com/oauth/authorize?"
+                    "redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=expected-state"
+                ),
+            },
+        }
+    ]
     cli = _make_codex_stub(tmp_path, tmp_path / "codex-rpc.json", login_frames=frames)
     driver = CodexDriver(default_cli_path=str(cli))
     login = await driver.start_oauth_login(mode="remote_callback", state_dir=str(tmp_path / "codex-home"))
@@ -1243,7 +1263,140 @@ async def test_codex_oauth_callback_forwarding_bypasses_env_proxies(tmp_path: Pa
         return real_client(**kwargs, transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(httpx, "AsyncClient", recording_client)
+    with pytest.raises(ValueError, match="port"):
+        await driver.complete_oauth_callback(
+            login.login_id,
+            callback_url="http://localhost:9999/auth/callback?code=secret-code&state=expected-state",
+        )
+    with pytest.raises(ValueError, match="path"):
+        await driver.complete_oauth_callback(
+            login.login_id,
+            callback_url="http://localhost:1455/other/path?code=secret-code&state=expected-state",
+        )
+    with pytest.raises(ValueError, match="state"):
+        await driver.complete_oauth_callback(
+            login.login_id,
+            callback_url="http://localhost:1455/auth/callback?code=secret-code&state=wrong-state",
+        )
+    assert seen == []
+
     await driver.complete_oauth_callback(
-        login.login_id, callback_url="http://localhost:1455/auth/callback?code=secret-code"
+        login.login_id,
+        callback_url="http://localhost:1455/auth/callback?code=secret-code&state=expected-state",
     )
-    assert seen == [("http://127.0.0.1:1455/auth/callback?code=secret-code", False)]
+    assert seen == [("http://127.0.0.1:1455/auth/callback?code=secret-code&state=expected-state", False)]
+
+
+_PI_EXTENSION_PATH = Path(__file__).resolve().parents[4] / "server" / "agent_runtime" / "pi_extension.mjs"
+
+
+@pytest.mark.asyncio
+async def test_pi_extension_http_third_party_abort_and_stdio_spawn_error(tmp_path: Path) -> None:
+    """第三方 HTTP MCP 工具调用转发取消信号，缺失 stdio 命令触发 error 事件时不崩进程。"""
+    ext_path = _PI_EXTENSION_PATH
+    harness = tmp_path / "verify_pi_ext.mjs"
+    await asyncio.to_thread(
+        harness.write_text,
+        f"""
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import {{ pathToFileURL }} from "node:url";
+
+const calls = [];
+let holdRes = null;
+let resolveCallArrived;
+const callArrived = new Promise((resolve) => {{ resolveCallArrived = resolve; }});
+const server = http.createServer((req, res) => {{
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {{
+    const msg = JSON.parse(body || "{{}}");
+    if (msg.method === "initialize") {{
+      res.writeHead(200, {{ "content-type": "application/json" }});
+      res.end(JSON.stringify({{ jsonrpc: "2.0", id: msg.id, result: {{ protocolVersion: "2025-03-26" }} }}));
+      return;
+    }}
+    if (msg.method === "notifications/initialized") {{
+      res.writeHead(200, {{ "content-type": "application/json" }});
+      res.end(JSON.stringify({{ jsonrpc: "2.0", result: {{}} }}));
+      return;
+    }}
+    if (msg.method === "tools/list") {{
+      res.writeHead(200, {{ "content-type": "application/json" }});
+      res.end(JSON.stringify({{
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {{ tools: [{{ name: "slow_tool", description: "slow", inputSchema: {{ type: "object" }} }}] }},
+      }}));
+      return;
+    }}
+    if (msg.method === "tools/call") {{
+      calls.push(msg.params);
+      holdRes = res;
+      resolveCallArrived();
+      return;
+    }}
+    res.writeHead(404);
+    res.end();
+  }});
+}});
+
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const port = server.address().port;
+const cfgPath = path.join({json.dumps(str(tmp_path))}, "bridge.json");
+fs.writeFileSync(cfgPath, JSON.stringify({{
+  role: "main",
+  projectCwd: {json.dumps(str(tmp_path))},
+  arcreelMcpUrl: `http://127.0.0.1:${{port}}/arcreel`,
+  arcreelMcpToken: "tok",
+  thirdPartyServers: [
+    {{ name: "ext_http", transport: "http", url: `http://127.0.0.1:${{port}}/third` }},
+    {{ name: "missing_stdio", transport: "stdio", command: "/nonexistent/arcreel-missing-mcp-bin", args: [] }},
+  ],
+}}));
+process.env.ARCREEL_PI_BRIDGE_CONFIG_PATH = cfgPath;
+
+const tools = new Map();
+const fakePi = {{
+  registerTool(t) {{ tools.set(t.name, t); }},
+  on() {{}},
+  registerCommand() {{}},
+}};
+
+const mod = await import(pathToFileURL({json.dumps(str(ext_path))}).href);
+await mod.default(fakePi);
+
+const thirdTool = tools.get("mcp__ext_http__slow_tool");
+if (!thirdTool) throw new Error("third-party HTTP tool not registered");
+
+const controller = new AbortController();
+const execPromise = thirdTool.execute("tc-1", {{ a: 1 }}, controller.signal);
+await callArrived;
+controller.abort();
+
+let aborted = false;
+try {{
+  await execPromise;
+}} catch {{
+  aborted = true;
+}}
+if (holdRes) holdRes.destroy();
+server.close();
+
+const meta = calls[0]?._meta ?? null;
+console.log(JSON.stringify({{ aborted, meta }}));
+""",
+        "utf-8",
+    )
+    proc = await asyncio.create_subprocess_exec(
+        "node",
+        str(harness),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=15.0)
+    assert proc.returncode == 0, stderr.decode("utf-8", errors="replace")
+    result = json.loads(stdout.decode("utf-8").strip().splitlines()[-1])
+    assert result["aborted"] is True
+    assert result["meta"] is None

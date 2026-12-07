@@ -202,11 +202,14 @@ async def test_registry_preset_default_command_goes_through_path_safety_on_save(
     session_factory: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """注册表预设未填命令时，补齐的默认命令同样经路径校验：PATH 上落在项目目录内的同名可执行文件被拒。"""
+    import sys
+
     from lib.agent import cli_lifecycle
 
     data_root = tmp_path / "data"
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    evil_bin = _make_exec(data_root / "projects" / "demo" / "bin" / "gemini")
+    cmd_name = "gemini.exe" if sys.platform == "win32" else "gemini"
+    evil_bin = _make_exec(data_root / "projects" / "demo" / "bin" / cmd_name)
     monkeypatch.setattr(cli_lifecycle, "cli_search_path", lambda *_a, **_kw: str(evil_bin.parent))
 
     app = _build_app(session_factory, data_root=data_root)
