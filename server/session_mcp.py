@@ -312,7 +312,12 @@ def _outcome_call_result(declaration: AgentToolDeclaration, outcome: ToolOutcome
     )
 
 
-ENGINE_TOOL_USE_ID_META_KEYS: tuple[str, ...] = ("claudecode/toolUseId",)
+ENGINE_TOOL_USE_ID_META_KEYS: tuple[str, ...] = (
+    "claudecode/toolUseId",
+    "arcreel/toolUseId",
+    "codex/toolUseId",
+    "openai/toolUseId",
+)
 
 
 def _engine_tool_use_id(server: Server) -> str | None:

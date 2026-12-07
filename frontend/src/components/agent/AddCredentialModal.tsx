@@ -62,9 +62,26 @@ import { TestResultPanel } from "./TestResultPanel";
 
 const ANTHROPIC_OFFICIAL_PRESET_ID = "anthropic-official";
 const ANTIGRAVITY_PRESET_ID = "antigravity";
-type SubscriptionEngineChoice = "claude_code" | "antigravity" | "acp_local";
+type SubscriptionEngineChoice = "claude_code" | "codex" | "antigravity" | "acp_local";
+
+const PROTOCOL_BASE_URL_PLACEHOLDERS: Record<AgentWireProtocol, string> = {
+  anthropic: "https://api.example.com",
+  openai_responses: "https://api.openai.com/v1",
+  openai_chat: "https://api.openai.com/v1",
+  gemini: "https://generativelanguage.googleapis.com/v1beta",
+};
+
+function engineDisplayName(engineKind: string, t: (key: string) => string): string {
+  if (engineKind === "claude_code") return t("agent_engine_name_claude_code");
+  if (engineKind === "codex") return t("agent_engine_name_codex");
+  if (engineKind === "pi") return t("agent_engine_name_pi");
+  return engineKind;
+}
 
 function initialSubscriptionChoice(initial?: Partial<CreateAgentConnectionRequest>): SubscriptionEngineChoice {
+  if (initial?.engine_kind === "codex") {
+    return "codex";
+  }
   if (initial?.engine_kind === "acp") {
     if (
       initial.preset_id === ACP_CUSTOM_PRESET_ID ||
@@ -131,9 +148,15 @@ export function AddCredentialModal({
   const loginOperation = useRef(0);
 
   const probeController = useRef<AbortController | null>(null);
-  const activeSubEngine = subscriptionChoice === "claude_code" ? "claude_code" : "acp";
+  const activeSubEngine =
+    subscriptionChoice === "claude_code"
+      ? "claude_code"
+      : subscriptionChoice === "codex"
+        ? "codex"
+        : "acp";
   const isLocalAcp = form.authMode === "subscription" && subscriptionChoice === "acp_local";
   const isAntigravity = form.authMode === "subscription" && subscriptionChoice === "antigravity";
+  const isCodexSubscription = form.authMode === "subscription" && subscriptionChoice === "codex";
   const oauthScope = useMemo(() => ({
     engine_kind: activeSubEngine,
     state_dir: initial?.state_dir ?? undefined,
@@ -167,7 +190,7 @@ export function AddCredentialModal({
   useEffect(() => {
     if (!open || mode !== "create") return;
     let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开 modal 重置可选导入列表并探测本机订阅状态
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开 modal 重置可选导入列表并加载协议路由
     setProviders([]);
     void (async () => {
       try {
@@ -183,14 +206,22 @@ export function AddCredentialModal({
     API.listAgentProtocols({ signal: controller.signal }).then((res) => {
       if (!controller.signal.aborted) setRoutes(res.protocols);
     }).catch(() => {});
-    if (subscriptionChoice !== "acp_local") {
-      void runOAuthProbe();
-    }
     return () => {
       controller.abort();
       cancelled = true;
     };
-  }, [open, mode, runOAuthProbe, subscriptionChoice]);
+  }, [open, mode]);
+
+  useEffect(() => {
+    if (!open || mode !== "create" || subscriptionChoice === "acp_local") return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void runOAuthProbe();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, mode, subscriptionChoice, runOAuthProbe]);
 
   useEffect(
     () => () => {
@@ -379,7 +410,8 @@ export function AddCredentialModal({
     const submitBaseUrl = form.baseUrl.trim() || undefined;
     try {
       const res = await API.testAgentConnectionDraft({
-        preset_id: form.presetId,
+        protocol: form.protocol,
+        preset_id: isAnthropicApiKey ? form.presetId : undefined,
         base_url: submitBaseUrl,
         api_key: form.apiKey,
         model: form.model || undefined,
@@ -413,8 +445,8 @@ export function AddCredentialModal({
     setProbingOAuth(false);
     setSubmitError(null);
     setSubscriptionChoice(nextChoice);
-    if (nextChoice === "claude_code") {
-      form.setEngineKind("claude_code");
+    if (nextChoice === "claude_code" || nextChoice === "codex") {
+      form.setEngineKind(nextChoice);
       form.setPresetIdRaw(customSentinelId);
       form.setCliPath("");
       form.setCliArgs([]);
@@ -483,6 +515,24 @@ export function AddCredentialModal({
 
   const availableProtocols = routes?.filter((route) => route.available_engine_kinds.length > 0).map((route) => route.protocol)
     ?? ["anthropic"];
+  const activeRoute = routes?.find((route) => route.protocol === form.protocol);
+  const billingModeItems = useMemo(
+    () => [
+      { value: "metered", label: t("agent_billing_mode_metered") },
+      { value: "subscription", label: t("agent_billing_mode_subscription") },
+    ],
+    [t],
+  );
+  const engineOverrideItems = useMemo(() => {
+    const engines = activeRoute?.available_engine_kinds ?? ["claude_code"];
+    return [
+      { value: "__auto__", label: t("agent_engine_override_auto") },
+      ...engines.map((kind) => ({
+        value: kind,
+        label: engineDisplayName(kind, t),
+      })),
+    ];
+  }, [activeRoute, t]);
   const submitDisabled = isSubscription
     ? isLocalAcp
       ? submitting || !form.cliPath.trim() || (mode === "edit" && !form.isDirty(initial))
@@ -561,15 +611,23 @@ export function AddCredentialModal({
                       value={[subscriptionChoice]}
                       onValueChange={(next: string[]) => {
                         const chosen = next[0];
-                        if (chosen === "claude_code" || chosen === "antigravity" || chosen === "acp_local") {
+                        if (
+                          chosen === "claude_code" ||
+                          chosen === "codex" ||
+                          chosen === "antigravity" ||
+                          chosen === "acp_local"
+                        ) {
                           handleSubscriptionChoiceChange(chosen);
                         }
                       }}
                       spacing={1.5}
-                      className="grid w-full grid-cols-1 @sm/page:grid-cols-3"
+                      className="grid w-full grid-cols-2 @sm/page:grid-cols-4"
                     >
                       <ToggleGroupItem value="claude_code" data-testid="sub-engine-claude">
-                        <span className="truncate">Claude Code</span>
+                        <span className="truncate">{engineDisplayName("claude_code", t)}</span>
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="codex" data-testid="oauth-engine-codex">
+                        <span className="truncate">{engineDisplayName("codex", t)}</span>
                       </ToggleGroupItem>
                       <ToggleGroupItem value="antigravity" data-testid="sub-engine-antigravity">
                         <span className="truncate">{t("agent_engine_antigravity_option")}</span>
@@ -609,10 +667,22 @@ export function AddCredentialModal({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-col gap-0.5">
                         <span className="text-sm font-medium">
-                          {t(isAntigravity ? "agent_oauth_antigravity_title" : "agent_oauth_claude_title")}
+                          {t(
+                            isCodexSubscription
+                              ? "agent_oauth_codex_title"
+                              : isAntigravity
+                                ? "agent_oauth_antigravity_title"
+                                : "agent_oauth_claude_title",
+                          )}
                         </span>
                         <span className="text-xs text-muted-foreground">
-                          {t(isAntigravity ? "agent_oauth_antigravity_desc" : "agent_oauth_claude_desc")}
+                          {t(
+                            isCodexSubscription
+                              ? "agent_oauth_codex_desc"
+                              : isAntigravity
+                                ? "agent_oauth_antigravity_desc"
+                                : "agent_oauth_claude_desc",
+                          )}
                         </span>
                       </div>
                       <Button
@@ -639,7 +709,7 @@ export function AddCredentialModal({
                             account:
                               detectedAccount.account_label ||
                               detectedAccount.account_ref ||
-                              (isAntigravity ? "Antigravity" : "Claude"),
+                              (isCodexSubscription ? "Codex" : isAntigravity ? "Antigravity" : "Claude"),
                           })}
                           {detectedAccount.plan_tier ? ` · ${detectedAccount.plan_tier}` : ""}
                         </span>
@@ -653,8 +723,20 @@ export function AddCredentialModal({
                         ) : (
                           <p className="text-xs text-muted-foreground">
                             {oauthProbe && !oauthProbe.cli_installed
-                              ? t(isAntigravity ? "agent_oauth_antigravity_cli_missing" : "agent_oauth_cli_missing")
-                              : t(isAntigravity ? "agent_oauth_antigravity_not_logged_in" : "agent_oauth_not_logged_in")}
+                              ? t(
+                                  isCodexSubscription
+                                    ? "agent_oauth_codex_cli_missing"
+                                    : isAntigravity
+                                      ? "agent_oauth_antigravity_cli_missing"
+                                      : "agent_oauth_cli_missing",
+                                )
+                              : t(
+                                  isCodexSubscription
+                                    ? "agent_oauth_codex_not_logged_in"
+                                    : isAntigravity
+                                      ? "agent_oauth_antigravity_not_logged_in"
+                                      : "agent_oauth_not_logged_in",
+                                )}
                           </p>
                         )}
                         <div className="flex flex-wrap gap-2">
@@ -682,6 +764,9 @@ export function AddCredentialModal({
 
                     {oauthLogin && oauthLogin.status === "pending" && (
                       <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-xs">
+                        {oauthLogin.instructions && (
+                          <p className="text-muted-foreground">{oauthLogin.instructions}</p>
+                        )}
                         {oauthLogin.authorize_url && (
                           <div className="flex flex-col gap-1">
                             <span className="font-medium">{t("agent_oauth_open_url_hint")}</span>
@@ -726,13 +811,17 @@ export function AddCredentialModal({
                     placeholder={
                       isLocalAcp
                         ? t("acp_local_name_placeholder")
-                        : isAntigravity
+                        : isCodexSubscription
                           ? detectedAccount?.account_label
-                            ? `Antigravity (${detectedAccount.account_label})`
-                            : t("agent_oauth_antigravity_name_placeholder")
-                          : detectedAccount?.account_label
-                            ? `Claude (${detectedAccount.account_label})`
-                            : t("agent_oauth_name_placeholder")
+                            ? `Codex (${detectedAccount.account_label})`
+                            : t("agent_oauth_codex_name_placeholder")
+                          : isAntigravity
+                            ? detectedAccount?.account_label
+                              ? `Antigravity (${detectedAccount.account_label})`
+                              : t("agent_oauth_antigravity_name_placeholder")
+                            : detectedAccount?.account_label
+                              ? `Claude (${detectedAccount.account_label})`
+                              : t("agent_oauth_name_placeholder")
                     }
                   />
                 </Field>
@@ -846,7 +935,7 @@ export function AddCredentialModal({
                       invalidateDiscoveredModels();
                       invalidateDraftTest();
                     }}
-                    placeholder="https://api.example.com"
+                    placeholder={PROTOCOL_BASE_URL_PLACEHOLDERS[form.protocol]}
                     aria-invalid={baseUrlRejected}
                     aria-describedby="cred-url-preview"
                   />
@@ -916,6 +1005,7 @@ export function AddCredentialModal({
 
                 <Field label={t("agent_billing_mode_label")} htmlFor="cred-billing-mode">
                   <Select
+                    items={billingModeItems}
                     value={form.billingMode}
                     onValueChange={(next) => {
                       if (next === "metered" || next === "subscription") {
@@ -927,8 +1017,11 @@ export function AddCredentialModal({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="metered">{t("agent_billing_mode_metered")}</SelectItem>
-                      <SelectItem value="subscription">{t("agent_billing_mode_subscription")}</SelectItem>
+                      {billingModeItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                   <p className="text-xs text-muted-foreground">{t("agent_billing_mode_hint")}</p>
@@ -1030,15 +1123,19 @@ export function AddCredentialModal({
                         )}
                         <Field label={t("agent_engine_override_label")} htmlFor="cred-engine-override">
                           <Select
+                            items={engineOverrideItems}
                             value={form.engineKind || "__auto__"}
                             onValueChange={(val) => form.setEngineKind(val === "__auto__" || !val ? "" : val)}
                           >
-                            <SelectTrigger id="cred-engine-override" size="sm">
+                            <SelectTrigger id="cred-engine-override" size="sm" data-testid="engine-override-select">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="__auto__">{t("agent_engine_override_auto")}</SelectItem>
-                              <SelectItem value="claude_code">Claude Code</SelectItem>
+                              {engineOverrideItems.map((item) => (
+                                <SelectItem key={item.value} value={item.value}>
+                                  {item.label}
+                                </SelectItem>
+                              ))}
                             </SelectContent>
                           </Select>
                         </Field>
@@ -1092,7 +1189,7 @@ export function AddCredentialModal({
           </div>
         </DialogBody>
         <DialogFooter>
-          {isAnthropicApiKey && (
+          {!isSubscription && (
             <Button
               variant="outline"
               onClick={() => void handleTest()}

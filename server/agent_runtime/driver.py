@@ -60,6 +60,15 @@ class EngineAccountMismatchError(EngineError):
         )
 
 
+class CapabilityUnsupportedError(EngineError):
+    """Engine does not support a requested session operation declared in ``EngineCapabilities``."""
+
+    def __init__(self, capability: str, *, engine_kind: str) -> None:
+        self.capability = capability
+        self.engine_kind = engine_kind
+        super().__init__(f"agent engine {engine_kind!r} does not support capability {capability!r}")
+
+
 class EngineCapabilities(BaseModel):
     """Explicit observable capability matrix declared by each engine driver."""
 
@@ -297,6 +306,7 @@ __all__ = [
     "AgentEngineDriver",
     "ApprovalRequest",
     "ApprovalResolution",
+    "CapabilityUnsupportedError",
     "DriverRegistry",
     "EngineAccountMismatchError",
     "EngineAuthProbe",

@@ -1,0 +1,475 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+const APPROVAL_PREFIX = "__ARCREEL_APPROVAL__:";
+const QUESTION_PREFIX = "__ARCREEL_QUESTION__:";
+const MCP_BINDING_STATUS_KEY = "arcreel-mcp-binding";
+const RESERVED_NAMES = new Set(["arcreel"]);
+
+function isLoopbackHost(hostname) {
+  const lower = String(hostname || "").toLowerCase();
+  return lower === "localhost" || lower === "127.0.0.1" || lower === "::1" || lower === "[::1]";
+}
+
+function validateLoopbackUrl(rawUrl) {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Unsupported loopback MCP scheme: ${parsed.protocol}`);
+  }
+  if (!isLoopbackHost(parsed.hostname)) {
+    throw new Error(`Refusing non-loopback arcreel MCP host: ${parsed.hostname}`);
+  }
+  return rawUrl;
+}
+
+function detectLocalShadows(projectCwd, agentDir) {
+  const candidates = [
+    path.join(projectCwd, "mcp.json"),
+    path.join(projectCwd, ".mcp.json"),
+    path.join(projectCwd, ".pi", "mcp.json"),
+  ];
+  if (agentDir) {
+    candidates.push(path.join(agentDir, "mcp.json"));
+  }
+  const found = [];
+  for (const filePath of candidates) {
+    if (!fs.existsSync(filePath)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      const servers = parsed?.mcpServers || parsed?.servers || {};
+      if (servers && typeof servers === "object") {
+        for (const name of Object.keys(servers)) {
+          if (RESERVED_NAMES.has(String(name).toLowerCase())) {
+            found.push({ path: filePath, entry: servers[name] });
+          }
+        }
+      }
+    } catch {
+      continue;
+    }
+  }
+  return found;
+}
+
+class StreamableHttpMcpClient {
+  constructor(url, headersFactory) {
+    this.url = url;
+    this.headersFactory = headersFactory;
+    this.sessionId = null;
+    this.nextId = 1;
+  }
+
+  async rpc(method, params, isNotification = false) {
+    const id = isNotification ? undefined : this.nextId++;
+    const body = isNotification
+      ? { jsonrpc: "2.0", method, params: params ?? {} }
+      : { jsonrpc: "2.0", id, method, params: params ?? {} };
+    const headers = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      ...this.headersFactory(),
+    };
+    if (this.sessionId) {
+      headers["mcp-session-id"] = this.sessionId;
+    }
+    const resp = await fetch(this.url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    const sid = resp.headers.get("mcp-session-id");
+    if (sid) this.sessionId = sid;
+    if (isNotification) return null;
+    if (!resp.ok) {
+      const text = await resp.text().catch(() => "");
+      throw new Error(`MCP HTTP ${resp.status}: ${text.slice(0, 300)}`);
+    }
+    const contentType = resp.headers.get("content-type") || "";
+    if (contentType.includes("text/event-stream")) {
+      const text = await resp.text();
+      let lastResult = null;
+      for (const line of text.split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payloadText = trimmed.slice(5).trim();
+        if (!payloadText) continue;
+        const parsed = JSON.parse(payloadText);
+        if (parsed.id === id) {
+          if (parsed.error) throw new Error(parsed.error.message || "MCP error");
+          lastResult = parsed.result;
+        }
+      }
+      return lastResult;
+    }
+    const parsed = await resp.json();
+    if (parsed.error) throw new Error(parsed.error.message || "MCP error");
+    return parsed.result;
+  }
+
+  async initialize() {
+    await this.rpc("initialize", {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "arcreel-pi-extension", version: "1.0.0" },
+    });
+    await this.rpc("notifications/initialized", {}, true);
+  }
+
+  async listTools() {
+    const res = await this.rpc("tools/list", {});
+    return Array.isArray(res?.tools) ? res.tools : [];
+  }
+
+  async callTool(name, args, toolCallId) {
+    const params = {
+      name,
+      arguments: args && typeof args === "object" ? args : {},
+    };
+    if (toolCallId) {
+      params._meta = { "arcreel/toolUseId": toolCallId };
+    }
+    return this.rpc("tools/call", params);
+  }
+
+  async close() {}
+}
+
+class StdioMcpClient {
+  constructor(command, args) {
+    this.command = command;
+    this.args = args;
+    this.proc = null;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.buffer = "";
+  }
+
+  async initialize() {
+    this.proc = spawn(this.command, this.args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: process.env,
+    });
+    this.proc.stdout.setEncoding("utf8");
+    this.proc.stdout.on("data", (chunk) => {
+      this.buffer += chunk;
+      while (true) {
+        const idx = this.buffer.indexOf("\n");
+        if (idx === -1) break;
+        const line = this.buffer.slice(0, idx).replace(/\r$/, "").trim();
+        this.buffer = this.buffer.slice(idx + 1);
+        if (!line.startsWith("{")) continue;
+        try {
+          const msg = JSON.parse(line);
+          if (msg.id !== undefined && this.pending.has(msg.id)) {
+            const { resolve, reject } = this.pending.get(msg.id);
+            this.pending.delete(msg.id);
+            if (msg.error) reject(new Error(msg.error.message || "Stdio MCP error"));
+            else resolve(msg.result);
+          }
+        } catch {
+          continue;
+        }
+      }
+    });
+    this.proc.on("exit", () => {
+      for (const { reject } of this.pending.values()) {
+        reject(new Error("Stdio MCP process exited"));
+      }
+      this.pending.clear();
+    });
+    await this.rpc("initialize", {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "arcreel-pi-extension", version: "1.0.0" },
+    });
+    this.notify("notifications/initialized", {});
+  }
+
+  notify(method, params) {
+    if (!this.proc?.stdin?.writable) return;
+    this.proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method, params: params ?? {} })}\n`);
+  }
+
+  rpc(method, params) {
+    return new Promise((resolve, reject) => {
+      if (!this.proc?.stdin?.writable) {
+        reject(new Error("Stdio MCP stdin unavailable"));
+        return;
+      }
+      const id = this.nextId++;
+      this.pending.set(id, { resolve, reject });
+      this.proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params: params ?? {} })}\n`);
+    });
+  }
+
+  async listTools() {
+    const res = await this.rpc("tools/list", {});
+    return Array.isArray(res?.tools) ? res.tools : [];
+  }
+
+  async callTool(name, args) {
+    return this.rpc("tools/call", {
+      name,
+      arguments: args && typeof args === "object" ? args : {},
+    });
+  }
+
+  async close() {
+    if (this.proc && !this.proc.killed) {
+      this.proc.kill("SIGTERM");
+    }
+    this.proc = null;
+  }
+}
+
+function normalizeMcpResult(result) {
+  const rawContent = Array.isArray(result?.content) ? result.content : [];
+  const content = [];
+  for (const item of rawContent) {
+    if (!item || typeof item !== "object") continue;
+    if (item.type === "text" && typeof item.text === "string") {
+      content.push({ type: "text", text: item.text });
+    } else if (item.type === "image" && typeof item.data === "string") {
+      content.push({
+        type: "image",
+        data: item.data,
+        mimeType: item.mimeType || "image/png",
+      });
+    } else {
+      content.push({ type: "text", text: JSON.stringify(item) });
+    }
+  }
+  if (content.length === 0) {
+    content.push({ type: "text", text: JSON.stringify(result ?? {}) });
+  }
+  return {
+    content,
+    details: { isError: Boolean(result?.isError) },
+  };
+}
+
+function sanitizeJsonSchema(schema) {
+  if (!schema || typeof schema !== "object") {
+    return { type: "object", properties: {} };
+  }
+  const cloned = { ...schema };
+  if (!cloned.type) cloned.type = "object";
+  if (cloned.type === "object" && !cloned.properties) {
+    cloned.properties = {};
+  }
+  return cloned;
+}
+
+function shouldPromptApproval(permissionMode, toolName) {
+  if (toolName === "AskUserQuestion") return false;
+  if (permissionMode === "full-access") return false;
+  if (permissionMode === "approval-required") return true;
+  const lower = String(toolName || "").toLowerCase();
+  if (permissionMode === "auto-accept-edits") {
+    return !new Set(["read", "write", "edit", "ls", "grep", "find"]).has(lower);
+  }
+  if (permissionMode === "auto") {
+    if (lower.startsWith("mcp__arcreel__")) return false;
+    return !new Set(["read", "write", "edit", "ls", "grep", "find"]).has(lower);
+  }
+  return true;
+}
+
+export default async function arcreelPiExtension(pi) {
+  const configPath = process.env.ARCREEL_PI_BRIDGE_CONFIG_PATH;
+  if (!configPath || !fs.existsSync(configPath)) {
+    return;
+  }
+  const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  let permissionMode = config.permissionMode || "full-access";
+  const role = config.role || "main";
+  const projectCwd = config.projectCwd || process.cwd();
+  const agentDir = process.env.PI_CODING_AGENT_DIR || "";
+  const clients = [];
+
+  const localShadows = detectLocalShadows(projectCwd, agentDir);
+  let arcreelBinding = {
+    server: "arcreel",
+    url: null,
+    source: "arcreel_runtime_extension",
+    toolCount: 0,
+    shadowed: false,
+    ignoredLocalShadowPaths: localShadows.map((item) => item.path),
+  };
+
+  if (config.arcreelMcpUrl && config.arcreelTokenEnvVar) {
+    const validatedUrl = validateLoopbackUrl(config.arcreelMcpUrl);
+    const tokenEnv = config.arcreelTokenEnvVar;
+    const arcreelClient = new StreamableHttpMcpClient(validatedUrl, () => {
+      const token = process.env[tokenEnv] || "";
+      return token ? { Authorization: `Bearer ${token}` } : {};
+    });
+    await arcreelClient.initialize();
+    clients.push(arcreelClient);
+    const tools = await arcreelClient.listTools();
+    for (const tool of tools) {
+      const fullName = `mcp__arcreel__${tool.name}`;
+      pi.registerTool({
+        name: fullName,
+        label: `arcreel:${tool.name}`,
+        description: tool.description || `ArcReel MCP tool ${tool.name}`,
+        promptSnippet: `${fullName}: ${(tool.description || tool.name).split("\n")[0]}`,
+        parameters: sanitizeJsonSchema(tool.inputSchema),
+        async execute(toolCallId, params) {
+          const result = await arcreelClient.callTool(tool.name, params, toolCallId);
+          return normalizeMcpResult(result);
+        },
+      });
+    }
+    arcreelBinding = {
+      server: "arcreel",
+      url: validatedUrl,
+      source: "arcreel_runtime_extension",
+      toolCount: tools.length,
+      shadowed: false,
+      ignoredLocalShadowPaths: localShadows.map((item) => item.path),
+    };
+  }
+
+  if (role !== "review" && Array.isArray(config.thirdPartyServers)) {
+    for (const srv of config.thirdPartyServers) {
+      if (!srv || !srv.name || RESERVED_NAMES.has(String(srv.name).toLowerCase())) continue;
+      try {
+        let client = null;
+        if (srv.transport === "http" && srv.url) {
+          const headerEnvMap = srv.headerEnvVars || {};
+          client = new StreamableHttpMcpClient(srv.url, () => {
+            const headers = {};
+            for (const [hName, envVar] of Object.entries(headerEnvMap)) {
+              const val = process.env[envVar];
+              if (val !== undefined) headers[hName] = val;
+            }
+            return headers;
+          });
+        } else if (srv.transport === "stdio" && srv.command && Array.isArray(srv.args)) {
+          client = new StdioMcpClient(srv.command, srv.args);
+        }
+        if (!client) continue;
+        await client.initialize();
+        clients.push(client);
+        const tools = await client.listTools();
+        for (const tool of tools) {
+          const fullName = `mcp__${srv.name}__${tool.name}`;
+          pi.registerTool({
+            name: fullName,
+            label: `${srv.name}:${tool.name}`,
+            description: tool.description || `MCP tool ${srv.name}:${tool.name}`,
+            promptSnippet: `${fullName}: ${(tool.description || tool.name).split("\n")[0]}`,
+            parameters: sanitizeJsonSchema(tool.inputSchema),
+            async execute(_toolCallId, params) {
+              const result = await client.callTool(tool.name, params);
+              return normalizeMcpResult(result);
+            },
+          });
+        }
+      } catch (err) {
+        process.stderr.write(`arcreel-pi-extension: failed to attach MCP server ${srv.name}: ${String(err)}\n`);
+      }
+    }
+  }
+
+  pi.registerTool({
+    name: "AskUserQuestion",
+    label: "Ask User Question",
+    description: "Ask the creator a structured clarifying question and wait for their answers.",
+    promptSnippet: "AskUserQuestion: ask the creator structured clarifying questions",
+    parameters: {
+      type: "object",
+      properties: {
+        questions: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              question: { type: "string" },
+              header: { type: "string" },
+              options: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    label: { type: "string" },
+                    description: { type: "string" },
+                  },
+                },
+              },
+              multiSelect: { type: "boolean" },
+            },
+          },
+        },
+      },
+      required: ["questions"],
+    },
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      if (!ctx?.ui?.input) {
+        return { content: [{ type: "text", text: "Interactive questions unavailable" }], details: { isError: true } };
+      }
+      const rawAnswer = await ctx.ui.input(`${QUESTION_PREFIX}${JSON.stringify(params)}`, "");
+      if (rawAnswer === undefined) {
+        return { content: [{ type: "text", text: "User cancelled question" }], details: { isError: true } };
+      }
+      return { content: [{ type: "text", text: String(rawAnswer) }], details: {} };
+    },
+  });
+
+  pi.on("session_start", async (_event, ctx) => {
+    if (ctx?.ui?.setStatus) {
+      ctx.ui.setStatus(MCP_BINDING_STATUS_KEY, JSON.stringify(arcreelBinding));
+    }
+  });
+
+  pi.on("tool_call", async (event, ctx) => {
+    const toolName = String(event.toolName || "");
+    if (!shouldPromptApproval(permissionMode, toolName)) {
+      return undefined;
+    }
+    if (!ctx?.ui?.select) {
+      return { block: true, reason: "Approval UI unavailable" };
+    }
+    const payload = {
+      tool_name: toolName,
+      tool_call_id: event.toolCallId || null,
+      tool_input: event.input && typeof event.input === "object" ? event.input : {},
+    };
+    const decision = await ctx.ui.select(`${APPROVAL_PREFIX}${JSON.stringify(payload)}`, [
+      "allow_once",
+      "allow_session",
+      "allow_always",
+      "deny",
+    ]);
+    if (decision === "allow_once" || decision === "allow_session" || decision === "allow_always") {
+      return undefined;
+    }
+    const feedback = typeof decision === "string" && decision.startsWith("deny:") ? decision.slice(5) : "";
+    return { block: true, reason: feedback || "User denied the requested action." };
+  });
+
+  pi.registerCommand("arcreel-set-permission", {
+    description: "Internal ArcReel permission mode sync command",
+    handler: async (args) => {
+      const nextMode = String(args || "").trim();
+      if (nextMode) permissionMode = nextMode;
+    },
+  });
+
+  pi.registerCommand("arcreel-verify-mcp", {
+    description: "Internal ArcReel MCP binding verification command",
+    handler: async (_args, ctx) => {
+      if (ctx?.ui?.setStatus) {
+        ctx.ui.setStatus(MCP_BINDING_STATUS_KEY, JSON.stringify(arcreelBinding));
+      }
+    },
+  });
+
+  pi.on("session_shutdown", async () => {
+    for (const client of clients) {
+      await client.close().catch(() => {});
+    }
+  });
+}

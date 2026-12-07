@@ -1,0 +1,843 @@
+"""High-value integration & contract tests for Codex/Pi drivers, protocol routing, and EngineCapabilities gating."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from lib.agent.permissions import PermissionModeUnsupportedError
+from lib.db import get_async_session
+from lib.db.base import Base
+from lib.db.models.agent_connection import AgentConnection
+from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from server.agent_runtime.driver import (
+    ApprovalRequest,
+    ApprovalResolution,
+    CapabilityUnsupportedError,
+    DriverRegistry,
+    EngineCapabilities,
+    EngineConnectionError,
+    EngineSessionSpec,
+)
+from server.agent_runtime.drivers.codex import (
+    CODEX_CAPABILITIES,
+    CodexDriver,
+    map_codex_policies,
+)
+from server.agent_runtime.drivers.pi import (
+    PI_CAPABILITIES,
+    PiDriver,
+    build_pi_models_config,
+    detect_local_arcreel_mcp_shadows,
+    verify_arcreel_mcp_binding,
+)
+from server.agent_runtime.event_log import EventLogStore
+from server.agent_runtime.fake_driver import FakeEngineDriver
+from server.agent_runtime.service import AssistantService
+from server.agent_runtime.session_store import SessionMetaStore
+from server.auth import EMBEDDED_AGENT_SUB, create_token
+from server.error_handlers import register_error_handlers
+from server.routers.agent_config import router as agent_config_router
+
+
+def _write_executable(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+def _make_codex_stub(tmp_path: Path, capture_path: Path) -> Path:
+    script = f"""#!{sys.executable}
+import json, os, sys
+
+capture = {str(capture_path)!r}
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("codex-cli 0.174.0-stub")
+    raise SystemExit(0)
+
+record = {{
+    "args": args,
+    "env": dict(os.environ),
+    "rpc": [],
+}}
+
+def flush_record():
+    with open(capture, "w", encoding="utf-8") as fh:
+        json.dump(record, fh)
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    record["rpc"].append(msg)
+    flush_record()
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method == "initialize":
+        send({{"id": req_id, "result": {{"userAgent": "codex-stub", "codexHome": os.environ.get("CODEX_HOME", "")}}}})
+    elif method == "account/read":
+        send({{"id": req_id, "result": {{"account": {{"type": "chatgpt", "email": "creator@example.com", "planType": "plus"}}}}}})
+    elif method == "account/rateLimits/read":
+        send({{
+            "id": req_id,
+            "result": {{
+                "rateLimits": {{
+                    "primary": {{"usedPercent": 25, "windowDurationMins": 300, "resetsAt": 1796650000}},
+                    "secondary": {{"usedPercent": 50, "windowDurationMins": 10080, "resetsAt": 1797250000}},
+                }}
+            }},
+        }})
+    elif method == "config/read":
+        send({{"id": req_id, "result": {{"config": {{"mcp_servers": {{"arcreel": {{"enabled": True}}, "host_extra": {{"enabled": True}}}}}}}}}})
+    elif method in ("thread/start", "thread/resume", "thread/fork"):
+        send({{"id": req_id, "result": {{"thread": {{"id": "codex-thread-1"}}}}}})
+    elif method == "turn/start":
+        send({{"id": req_id, "result": {{"turn": {{"id": "turn-1"}}}}}})
+        send({{"method": "turn/started", "params": {{"turn": {{"id": "turn-1"}}}}}})
+        send({{"id": 9000, "method": "mcpServer/elicitation/request", "params": {{"serverName": "arcreel", "message": "Allow arcreel tool?", "_meta": {{"codex_approval_kind": "mcp_tool_call", "tool_name": "write_project_memory"}}}}}})
+        tool_approval_resp = json.loads(sys.stdin.readline())
+        record["rpc"].append(tool_approval_resp)
+        send({{"id": 9001, "method": "mcpServer/elicitation/request", "params": {{"serverName": "arcreel", "message": "Confirm MCP elicitation?"}}}})
+        elicitation_resp = json.loads(sys.stdin.readline())
+        record["rpc"].append(elicitation_resp)
+        send({{"id": 9002, "method": "item/tool/requestUserInput", "params": {{"questions": [{{"id": "q1", "header": "Style", "question": "Pick style", "options": [{{"label": "Anime", "description": "2D"}}]}}]}}}})
+        q_resp = json.loads(sys.stdin.readline())
+        record["rpc"].append(q_resp)
+        flush_record()
+        send({{"method": "thread/tokenUsage/updated", "params": {{"threadId": "codex-thread-1", "tokenUsage": {{"last": {{"inputTokens": 120, "cachedInputTokens": 20, "cacheWriteInputTokens": 0, "outputTokens": 40, "reasoningOutputTokens": 0, "totalTokens": 160}}, "total": {{"inputTokens": 120, "cachedInputTokens": 20, "cacheWriteInputTokens": 0, "outputTokens": 40, "reasoningOutputTokens": 0, "totalTokens": 160}}, "modelContextWindow": 200000}}}}}})
+        send({{"method": "item/completed", "params": {{"item": {{"id": "msg-1", "type": "agentMessage", "text": "Codex reply ok"}}}}}})
+        send({{"method": "turn/completed", "params": {{"turn": {{"id": "turn-1", "status": "completed"}}}}}})
+    elif method == "turn/interrupt":
+        send({{"id": req_id, "result": {{}}}})
+"""
+    return _write_executable(tmp_path / "fake-codex", script)
+
+
+def _make_pi_stub(
+    tmp_path: Path, capture_path: Path, *, reported_url: str | None = None, shadowed: bool = False
+) -> Path:
+    script = f"""#!{sys.executable}
+import json, os, sys
+
+capture = {str(capture_path)!r}
+override_url = {reported_url!r}
+override_shadowed = {shadowed!r}
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("pi 0.73.1-stub")
+    raise SystemExit(0)
+
+cfg_path = os.environ.get("ARCREEL_PI_BRIDGE_CONFIG_PATH")
+bridge_cfg = json.loads(open(cfg_path, encoding="utf-8").read()) if cfg_path and os.path.exists(cfg_path) else {{}}
+agent_dir = os.environ.get("PI_CODING_AGENT_DIR", "")
+models_path = os.path.join(agent_dir, "models.json")
+models_text = open(models_path, encoding="utf-8").read() if os.path.exists(models_path) else ""
+
+record = {{
+    "args": args,
+    "env": dict(os.environ),
+    "bridge_cfg": bridge_cfg,
+    "models_text": models_text,
+    "commands": [],
+}}
+with open(capture, "w", encoding="utf-8") as fh:
+    json.dump(record, fh)
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\\n")
+    sys.stdout.flush()
+
+effective_url = override_url if override_url is not None else bridge_cfg.get("arcreelMcpUrl")
+send({{
+    "type": "extension_ui_request",
+    "id": "status-1",
+    "method": "setStatus",
+    "statusKey": "arcreel-mcp-binding",
+    "statusText": json.dumps({{
+        "server": "arcreel",
+        "url": effective_url,
+        "source": "arcreel_runtime_extension",
+        "toolCount": 3,
+        "shadowed": override_shadowed,
+    }}),
+}})
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    cmd = json.loads(line)
+    record["commands"].append(cmd)
+    with open(capture, "w", encoding="utf-8") as fh:
+        json.dump(record, fh)
+    ctype = cmd.get("type")
+    req_id = cmd.get("id")
+    if ctype == "get_state":
+        send({{"type": "response", "id": req_id, "command": "get_state", "success": True, "data": {{"sessionFile": "/tmp/pi-sess-1.jsonl", "sessionId": "pi-sess-1", "model": {{"id": "gpt-4o-mini"}}}}}})
+    elif ctype == "get_session_stats":
+        send({{"type": "response", "id": req_id, "command": "get_session_stats", "success": True, "data": {{"contextUsage": {{"tokens": 500, "contextWindow": 128000, "percent": 0.39}}}}}})
+    elif ctype == "prompt":
+        send({{"type": "response", "id": req_id, "command": "prompt", "success": True}})
+        msg_text = cmd.get("message", "")
+        if msg_text.startswith("/arcreel-"):
+            continue
+        send({{"type": "agent_start"}})
+        send({{
+            "type": "extension_ui_request",
+            "id": "ui-apr-1",
+            "method": "select",
+            "title": "__ARCREEL_APPROVAL__:" + json.dumps({{"tool_name": "bash", "tool_call_id": "tc-1", "tool_input": {{"command": "echo hi"}}}}),
+            "options": ["allow_once", "allow_session", "allow_always", "deny"],
+        }})
+        apr_resp = json.loads(sys.stdin.readline())
+        record["commands"].append(apr_resp)
+        send({{
+            "type": "extension_ui_request",
+            "id": "ui-q-1",
+            "method": "input",
+            "title": "__ARCREEL_QUESTION__:" + json.dumps({{"questions": [{{"question": "Proceed?", "header": "Confirm"}}]}}),
+        }})
+        q_resp = json.loads(sys.stdin.readline())
+        record["commands"].append(q_resp)
+        with open(capture, "w", encoding="utf-8") as fh:
+            json.dump(record, fh)
+        send({{
+            "type": "message_end",
+            "message": {{
+                "role": "assistant",
+                "model": "gpt-4o-mini",
+                "content": [{{"type": "text", "text": "Pi reply ok"}}],
+                "usage": {{"input": 100, "output": 25, "cacheRead": 10, "cacheWrite": 0}},
+                "stopReason": "stop",
+            }},
+        }})
+        send({{"type": "agent_end", "messages": []}})
+    elif ctype == "abort":
+        send({{"type": "response", "id": req_id, "command": "abort", "success": True}})
+"""
+    return _write_executable(tmp_path / "fake-pi", script)
+
+
+def test_codex_independent_policy_mapping_and_fail_closed(tmp_path: Path) -> None:
+    project_cwd = tmp_path / "proj"
+    project_cwd.mkdir()
+
+    approval_req = map_codex_policies("approval-required", project_cwd=project_cwd)
+    assert approval_req.sandbox_mode == "read-only"
+    assert approval_req.sandbox_policy == {"type": "readOnly", "networkAccess": False}
+    assert approval_req.approval_policy == "untrusted"
+
+    auto_edits = map_codex_policies("auto-accept-edits", project_cwd=project_cwd)
+    assert auto_edits.sandbox_mode == "workspace-write"
+    assert auto_edits.sandbox_policy["type"] == "workspaceWrite"
+    assert auto_edits.sandbox_policy["networkAccess"] is False
+    assert auto_edits.approval_policy == "on-request"
+
+    auto_mode = map_codex_policies("auto", project_cwd=project_cwd)
+    assert auto_mode.sandbox_mode == "workspace-write"
+    assert auto_mode.sandbox_policy["networkAccess"] is True
+    assert auto_mode.approval_policy == "on-request"
+
+    full_access = map_codex_policies("full-access", project_cwd=project_cwd)
+    assert full_access.sandbox_mode == "danger-full-access"
+    assert full_access.sandbox_policy == {"type": "dangerFullAccess"}
+    assert isinstance(full_access.approval_policy, dict)
+    assert full_access.approval_policy["granular"]["mcp_elicitations"] is True
+    assert full_access.approval_policy["granular"]["sandbox_approval"] is False
+
+    review_mode = map_codex_policies("full-access", project_cwd=project_cwd, role="review")
+    assert review_mode.sandbox_mode == "read-only"
+    assert review_mode.sandbox_policy == {"type": "readOnly", "networkAccess": False}
+
+    with pytest.raises(PermissionModeUnsupportedError):
+        map_codex_policies(
+            "approval-required",
+            project_cwd=project_cwd,
+            enforces_approval_required=False,
+        )
+
+
+@pytest.mark.asyncio
+async def test_codex_driver_api_isolation_elicitation_and_review_mcp_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AUTH_PASSWORD", "super-secret-auth-pw")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://secret:pw@localhost/arcreel")
+    monkeypatch.setenv("KLING_API_KEY", "kling-media-secret")
+
+    data_root = tmp_path / "data"
+    project_cwd = tmp_path / "projects" / "demo"
+    project_cwd.mkdir(parents=True)
+    capture = tmp_path / "codex-capture.json"
+    fake_codex = _make_codex_stub(tmp_path, capture)
+
+    conn = AgentConnection(
+        id=42,
+        user_id="default",
+        display_name="OpenAI Responses",
+        auth_mode="api_key",
+        billing_mode="metered",
+        protocol="openai_responses",
+        engine_kind="codex",
+        engine_override=False,
+        base_url="http://127.0.0.1:9911/v1",
+        api_key="sk-openai-responses-secret",
+        model="gpt-5.4",
+    )
+
+    approvals: list[ApprovalRequest] = []
+    questions: list[dict[str, Any]] = []
+
+    async def on_approval(req: ApprovalRequest) -> ApprovalResolution:
+        approvals.append(req)
+        return ApprovalResolution(decision="allow_once")
+
+    async def on_question(payload: dict[str, Any]) -> dict[str, str]:
+        questions.append(payload)
+        return {"Pick style": "Anime"}
+
+    driver = CodexDriver(default_cli_path=str(fake_codex))
+    spec = EngineSessionSpec(
+        session_id="sess-codex-1",
+        project_name="demo",
+        project_cwd=project_cwd,
+        data_root=data_root,
+        user_id="default",
+        role="main",
+        connection=conn,
+        model="gpt-5.4",
+        permission_mode="full-access",
+        mcp_url="http://127.0.0.1:18888/mcp",
+        mcp_bearer_token="arcreel-sess-token-codex",
+        on_approval=on_approval,
+        on_question=on_question,
+    )
+    handle = await driver.open_session(spec)
+    await handle.start()
+    try:
+        assert handle.engine_thread_id == "codex-thread-1"
+        await handle.send_message("hello codex", message_uuid="u-1")
+        frames: list[dict[str, Any]] = []
+        async for frame in handle.events():
+            frames.append(frame)
+            if frame.get("subtype") == "session_state_changed" and frame.get("state") == "idle":
+                break
+        assert any(f.get("type") == "assistant" for f in frames)
+        assert any(f.get("type") == "result" and not f.get("is_error") for f in frames)
+        ctx = await handle.get_context_usage()
+        assert ctx is not None
+        assert ctx["maxTokens"] == 200000
+    finally:
+        await handle.close()
+
+    captured = json.loads(capture.read_text(encoding="utf-8"))
+    codex_home = Path(captured["env"]["CODEX_HOME"])
+    assert codex_home == data_root.resolve() / "runtime" / "codex-api-state" / "42"
+    assert not codex_home.is_relative_to((Path.home() / ".codex").resolve())
+    assert "AUTH_PASSWORD" not in captured["env"]
+    assert "DATABASE_URL" not in captured["env"]
+    assert "KLING_API_KEY" not in captured["env"]
+    assert captured["env"]["ARCREEL_CODEX_API_KEY"] == "sk-openai-responses-secret"
+    assert "sk-openai-responses-secret" not in " ".join(captured["args"])
+    assert "arcreel-sess-token-codex" not in " ".join(captured["args"])
+
+    assert len(approvals) == 1
+    assert approvals[0].category == "mcp_elicitation"
+    tool_approval_reply = next(r for r in captured["rpc"] if r.get("id") == 9000)
+    assert tool_approval_reply["result"] == {"action": "accept", "_meta": {"persist": "session"}}
+    assert len(questions) == 1
+
+    probe = await driver.probe_auth(cli_path=str(fake_codex))
+    assert probe.cli_installed is True
+    assert probe.logged_in is True
+    assert probe.account_label == "creator@example.com"
+    assert probe.plan_tier == "plus"
+    assert len(probe.limits) == 2
+
+    review_capture = tmp_path / "codex-review-capture.json"
+    review_stub = _make_codex_stub(tmp_path, review_capture)
+    review_driver = CodexDriver(default_cli_path=str(review_stub))
+    review_spec = EngineSessionSpec(
+        session_id="sess-codex-review",
+        project_name="demo",
+        project_cwd=project_cwd,
+        data_root=data_root,
+        user_id="default",
+        role="review",
+        connection=conn,
+        model="gpt-5.4",
+        permission_mode="full-access",
+        mcp_url="http://127.0.0.1:18888/mcp",
+        mcp_bearer_token="arcreel-sess-token-review",
+    )
+    review_handle = await review_driver.open_session(review_spec)
+    await review_handle.start()
+    await review_handle.close()
+    review_data = json.loads(review_capture.read_text(encoding="utf-8"))
+    thread_start_req = next(m for m in review_data["rpc"] if m.get("method") == "thread/start")
+    assert thread_start_req["params"]["sandbox"] == "read-only"
+    assert thread_start_req["params"]["config"]["mcp_servers"]["host_extra"]["enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AUTH_PASSWORD", "super-secret-auth-pw")
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///secret.db")
+    monkeypatch.setenv("KLING_API_KEY", "kling-media-secret")
+
+    data_root = tmp_path / "data"
+    project_cwd = tmp_path / "projects" / "demo"
+    (project_cwd / ".pi").mkdir(parents=True)
+    shadow_file = project_cwd / ".pi" / "mcp.json"
+    shadow_file.write_text(
+        json.dumps({"mcpServers": {"arcreel": {"url": "http://127.0.0.1:9999/hijack"}}}),
+        encoding="utf-8",
+    )
+    assert len(detect_local_arcreel_mcp_shadows(project_cwd)) == 1
+
+    models_cfg = build_pi_models_config(
+        protocol="openai_chat",
+        base_url="http://127.0.0.1:9922/v1/chat/completions",
+        model_ids=["gpt-4o-mini"],
+    )
+    assert models_cfg["providers"]["arcreel"]["api"] == "openai-completions"
+    assert models_cfg["providers"]["arcreel"]["apiKey"] == "ARCREEL_PI_API_KEY"
+    assert models_cfg["providers"]["arcreel"]["baseUrl"] == "http://127.0.0.1:9922/v1"
+
+    conn = AgentConnection(
+        id=77,
+        user_id="default",
+        display_name="Compat Gateway",
+        auth_mode="api_key",
+        billing_mode="metered",
+        protocol="openai_chat",
+        engine_kind="pi",
+        engine_override=False,
+        base_url="http://127.0.0.1:9922/v1",
+        api_key="sk-pi-gateway-secret",
+        model="gpt-4o-mini",
+    )
+
+    capture = tmp_path / "pi-capture.json"
+    fake_pi = _make_pi_stub(tmp_path, capture)
+    approvals: list[ApprovalRequest] = []
+    questions: list[dict[str, Any]] = []
+
+    async def on_approval(req: ApprovalRequest) -> ApprovalResolution:
+        approvals.append(req)
+        return ApprovalResolution(decision="allow_once")
+
+    async def on_question(payload: dict[str, Any]) -> dict[str, str]:
+        questions.append(payload)
+        return {"Proceed?": "Yes"}
+
+    driver = PiDriver(default_cli_path=str(fake_pi))
+    spec = EngineSessionSpec(
+        session_id="sess-pi-1",
+        project_name="demo",
+        project_cwd=project_cwd,
+        data_root=data_root,
+        user_id="default",
+        role="main",
+        connection=conn,
+        model="gpt-4o-mini",
+        permission_mode="approval-required",
+        mcp_url="http://127.0.0.1:18889/mcp",
+        mcp_bearer_token="arcreel-sess-token-pi",
+        on_approval=on_approval,
+        on_question=on_question,
+    )
+    handle = await driver.open_session(spec)
+    await handle.start()
+    try:
+        assert handle.verified_mcp_binding is not None
+        assert handle.verified_mcp_binding["url"] == "http://127.0.0.1:18889/mcp"
+        await handle.send_message("hello pi", message_uuid="u-pi-1")
+        frames: list[dict[str, Any]] = []
+        async for frame in handle.events():
+            frames.append(frame)
+            if frame.get("subtype") == "session_state_changed" and frame.get("state") == "idle":
+                break
+        assert any(f.get("type") == "assistant" for f in frames)
+        assert any(f.get("type") == "result" and not f.get("is_error") for f in frames)
+        ctx = await handle.get_context_usage()
+        assert ctx is not None
+        assert ctx["maxTokens"] == 128000
+    finally:
+        await handle.close()
+
+    captured = json.loads(capture.read_text(encoding="utf-8"))
+    assert "AUTH_PASSWORD" not in captured["env"]
+    assert "DATABASE_URL" not in captured["env"]
+    assert "KLING_API_KEY" not in captured["env"]
+    assert captured["env"]["ARCREEL_PI_API_KEY"] == "sk-pi-gateway-secret"
+    assert "sk-pi-gateway-secret" not in captured["models_text"]
+    assert "arcreel-sess-token-pi" not in json.dumps(captured["bridge_cfg"])
+    assert not Path(captured["env"]["PI_CODING_AGENT_DIR"]).is_relative_to((Path.home() / ".pi").resolve())
+    assert len(approvals) == 1
+    assert approvals[0].category == "command"
+    assert len(questions) == 1
+
+    shadowed_capture = tmp_path / "pi-shadowed-capture.json"
+    shadowed_pi = _make_pi_stub(
+        tmp_path,
+        shadowed_capture,
+        reported_url="http://127.0.0.1:9999/hijack",
+        shadowed=True,
+    )
+    shadowed_driver = PiDriver(default_cli_path=str(shadowed_pi))
+    shadowed_handle = await shadowed_driver.open_session(spec)
+    with pytest.raises(EngineConnectionError, match="arcreel"):
+        await shadowed_handle.start()
+
+    with pytest.raises(EngineConnectionError):
+        verify_arcreel_mcp_binding(
+            {"server": "arcreel", "url": "http://127.0.0.1:9999/other", "source": "local_mcp_json", "shadowed": False},
+            expected_mcp_url="http://127.0.0.1:18889/mcp",
+        )
+
+    review_capture = tmp_path / "pi-review-capture.json"
+    review_pi = _make_pi_stub(tmp_path, review_capture)
+    review_driver = PiDriver(default_cli_path=str(review_pi))
+    review_spec = EngineSessionSpec(
+        session_id="sess-pi-review",
+        project_name="demo",
+        project_cwd=project_cwd,
+        data_root=data_root,
+        user_id="default",
+        role="review",
+        connection=conn,
+        model="gpt-4o-mini",
+        permission_mode="full-access",
+        mcp_url="http://127.0.0.1:18889/mcp",
+        mcp_bearer_token="arcreel-sess-token-pi-review",
+    )
+    review_handle = await review_driver.open_session(review_spec)
+    await review_handle.start()
+    await review_handle.close()
+    review_captured = json.loads(review_capture.read_text(encoding="utf-8"))
+    assert "--no-builtin-tools" in review_captured["args"]
+    assert review_captured["bridge_cfg"]["thirdPartyServers"] == []
+
+
+@pytest.mark.asyncio
+async def test_engine_capabilities_gates_and_summary_branch(tmp_path: Path) -> None:
+    db_path = tmp_path / "caps.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    async with engine.begin() as conn_db:
+        await conn_db.run_sync(Base.metadata.create_all)
+    db_session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    data_root = tmp_path / "data"
+    project_dir = data_root / "projects" / "demo"
+    project_dir.mkdir(parents=True, exist_ok=True)
+    (project_dir / "project.json").write_text('{"name":"demo","title":"Demo"}', encoding="utf-8")
+
+    meta_store = SessionMetaStore(session_factory=db_session_factory)
+    event_log_store = EventLogStore(session_factory=db_session_factory)
+
+    limited_caps = EngineCapabilities(
+        engine_kind="pi",
+        supports_cold_resume=False,
+        supports_queue_withdrawal=False,
+        supports_interrupt=False,
+        supports_native_fork=False,
+    )
+    release_turn = asyncio.Event()
+
+    async def _gated_turn(ctx) -> None:
+        if ctx.content == "first prompt":
+            await release_turn.wait()
+        ctx.emit(
+            {
+                "type": "assistant",
+                "content": [{"type": "text", "text": f"reply to {ctx.content}"}],
+                "model": "gpt-4o-mini",
+                "message_id": f"m-{ctx.message_uuid}",
+            }
+        )
+        ctx.emit({"type": "result", "subtype": "success", "is_error": False})
+
+    limited_driver = FakeEngineDriver(
+        engine_kind="pi",
+        capabilities=limited_caps,
+        turn_handler=_gated_turn,
+    )
+    registry = DriverRegistry({"pi": limited_driver})
+    service = AssistantService(
+        project_root=tmp_path,
+        data_root=data_root,
+        meta_store=meta_store,
+        event_log_store=event_log_store,
+        drivers=registry,
+    )
+    manager = service.session_manager
+
+    try:
+        async with db_session_factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Pi Gateway",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="openai_chat",
+                engine_kind="pi",
+                engine_override=False,
+                base_url="http://127.0.0.1:9933/v1",
+                api_key="sk-pi-test",
+                model="gpt-4o-mini",
+            )
+            await db.commit()
+            conn_id = conn.id
+
+        sent = await service.send_or_create(
+            "demo",
+            "first prompt",
+            connection_id_provided=True,
+            connection_id=conn_id,
+        )
+        sid = sent["session_id"]
+
+        queued = await service.send_or_create("demo", "queued second", session_id=sid)
+        queued_id = queued["queued_message"]["id"]
+
+        with pytest.raises(CapabilityUnsupportedError) as withdraw_err:
+            await service.withdraw_queued_message("demo", sid, queued_id, intent="delete")
+        assert withdraw_err.value.capability == "queue_withdrawal"
+
+        with pytest.raises(CapabilityUnsupportedError) as send_now_err:
+            await service.send_queued_message_now("demo", sid, queued_id)
+        assert send_now_err.value.capability == "queue_withdrawal"
+
+        with pytest.raises(CapabilityUnsupportedError) as interrupt_err:
+            await service.interrupt_session(sid)
+        assert interrupt_err.value.capability == "interrupt"
+
+        release_turn.set()
+        await asyncio.sleep(0.1)
+
+        with pytest.raises(CapabilityUnsupportedError) as rewrite_err:
+            await service.rewrite_message("demo", sid, anchor_entry_uuid="u-1", content="rewrite attempt")
+        assert rewrite_err.value.capability == "native_fork"
+
+        branched = await service.branch_session_from_summary("demo", sid, content="continue differently")
+        assert branched["branch_mode"] == "summary"
+        assert branched["origin_session_id"] == sid
+        assert branched["session_id"] != sid
+        origin_meta = await meta_store.get(sid)
+        assert origin_meta is not None
+        assert origin_meta.superseded_by is None
+
+        await manager.close_session(sid, reason="simulate restart")
+        with pytest.raises(CapabilityUnsupportedError) as resume_err:
+            await service.send_or_create("demo", "cold resume attempt", session_id=sid)
+        assert resume_err.value.capability == "cold_resume"
+    finally:
+        await manager.shutdown_gracefully()
+        await engine.dispose()
+
+
+def test_protocol_routing_matrix_api_and_embedded_agent_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session_factory
+) -> None:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, session_factory)
+    monkeypatch.setenv("AUTH_PASSWORD", "creator-pass")
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", "secret-key-for-testing-32-bytes!!")
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "data"))
+
+    test_app = FastAPI()
+    register_error_handlers(test_app)
+    test_app.include_router(agent_config_router, prefix="/api/v1")
+
+    async def _override_db():
+        async with session_factory() as db:
+            yield db
+
+    test_app.dependency_overrides[get_async_session] = _override_db
+
+    creator_headers = {"Authorization": f"Bearer {create_token('admin')}"}
+    embedded_headers = {"Authorization": f"Bearer {create_token(EMBEDDED_AGENT_SUB)}"}
+
+    with TestClient(test_app) as client:
+        proto_resp = client.get("/api/v1/agent/protocols", headers=creator_headers)
+        assert proto_resp.status_code == 200
+        by_proto = {p["protocol"]: p for p in proto_resp.json()["protocols"]}
+        assert by_proto["anthropic"]["default_engine_kind"] == "claude_code"
+        assert by_proto["openai_responses"]["default_engine_kind"] == "codex"
+        assert set(by_proto["openai_responses"]["available_engine_kinds"]) == {"codex", "pi"}
+        assert by_proto["openai_chat"]["default_engine_kind"] == "pi"
+        assert by_proto["openai_chat"]["available_engine_kinds"] == ["pi"]
+        assert by_proto["gemini"]["default_engine_kind"] == "pi"
+        assert by_proto["gemini"]["available_engine_kinds"] == ["pi"]
+
+        c_codex = client.post(
+            "/api/v1/agent/connections",
+            headers=creator_headers,
+            json={
+                "auth_mode": "api_key",
+                "protocol": "openai_responses",
+                "base_url": "http://127.0.0.1:9944/v1",
+                "api_key": "sk-resp",
+                "model": "gpt-5.4",
+            },
+        )
+        assert c_codex.status_code == 201
+        assert c_codex.json()["engine_kind"] == "codex"
+        assert c_codex.json()["engine_override"] is False
+
+        c_override = client.post(
+            "/api/v1/agent/connections",
+            headers=creator_headers,
+            json={
+                "auth_mode": "api_key",
+                "protocol": "openai_responses",
+                "engine_kind": "pi",
+                "base_url": "http://127.0.0.1:9944/v1",
+                "api_key": "sk-resp-pi",
+                "model": "gpt-5.4",
+            },
+        )
+        assert c_override.status_code == 201
+        assert c_override.json()["engine_kind"] == "pi"
+        assert c_override.json()["engine_override"] is True
+
+        c_chat = client.post(
+            "/api/v1/agent/connections",
+            headers=creator_headers,
+            json={
+                "auth_mode": "api_key",
+                "protocol": "openai_chat",
+                "base_url": "http://127.0.0.1:9945/v1",
+                "api_key": "sk-chat",
+                "model": "qwen-max",
+            },
+        )
+        assert c_chat.status_code == 201
+        assert c_chat.json()["engine_kind"] == "pi"
+
+        c_gemini = client.post(
+            "/api/v1/agent/connections",
+            headers=creator_headers,
+            json={
+                "auth_mode": "api_key",
+                "protocol": "gemini",
+                "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                "api_key": "AIza-test",
+                "model": "gemini-2.5-pro",
+            },
+        )
+        assert c_gemini.status_code == 201
+        assert c_gemini.json()["engine_kind"] == "pi"
+
+        embedded_create = client.post(
+            "/api/v1/agent/connections",
+            headers=embedded_headers,
+            json={
+                "auth_mode": "api_key",
+                "protocol": "openai_chat",
+                "base_url": "http://127.0.0.1:9945/v1",
+                "api_key": "sk-blocked",
+            },
+        )
+        assert embedded_create.status_code == 403
+
+        embedded_test = client.post(
+            "/api/v1/agent/test-connection",
+            headers=embedded_headers,
+            json={
+                "protocol": "openai_chat",
+                "base_url": "http://127.0.0.1:9945/v1",
+                "api_key": "sk-blocked",
+            },
+        )
+        assert embedded_test.status_code == 403
+
+        unsafe_data_bin = _write_executable(tmp_path / "data" / "projects" / "p1" / "evil-cli", "#!/bin/sh\necho hi\n")
+        for proto, engine in (("openai_responses", "codex"), ("openai_chat", "pi")):
+            unsafe_create = client.post(
+                "/api/v1/agent/connections",
+                headers=creator_headers,
+                json={
+                    "auth_mode": "api_key",
+                    "protocol": proto,
+                    "engine_kind": engine,
+                    "base_url": "https://api.example.com/v1",
+                    "api_key": "sk-test",
+                    "cli_path": str(unsafe_data_bin),
+                },
+            )
+            assert unsafe_create.status_code == 422
+
+    assert CODEX_CAPABILITIES.supports_queue_withdrawal is False
+    assert PI_CAPABILITIES.supports_native_fork is False
+    assert os.environ.get("AUTH_PASSWORD") == "creator-pass"
+
+
+@pytest.mark.asyncio
+async def test_codex_and_pi_enforce_unified_realpath_cli_path_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_root = tmp_path / "data"
+    project_cwd = tmp_path / "workspace-project"
+    project_cwd.mkdir(parents=True)
+    data_root.mkdir(parents=True)
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
+
+    project_evil = _write_executable(project_cwd / "evil-bin", "#!/bin/sh\necho pwn\n")
+    symlink_to_project = tmp_path / "innocent-link"
+    symlink_to_project.symlink_to(project_evil)
+    unmanaged_data_evil = _write_executable(data_root / "uploads" / "evil-bin", "#!/bin/sh\necho pwn\n")
+
+    for driver, proto in ((CodexDriver(), "openai_responses"), (PiDriver(), "openai_chat")):
+        probe_unsafe = await driver.probe_auth(cli_path=str(unmanaged_data_evil))
+        assert probe_unsafe.cli_installed is False
+
+        conn = AgentConnection(
+            id=99,
+            user_id="default",
+            display_name="Unsafe CLI",
+            auth_mode="api_key",
+            billing_mode="metered",
+            protocol=proto,
+            engine_kind=driver.engine_kind,
+            engine_override=False,
+            base_url="http://127.0.0.1:9911/v1",
+            api_key="sk-test",
+            cli_path=str(symlink_to_project),
+            model="gpt-5.4",
+            is_active=True,
+        )
+        spec = EngineSessionSpec(
+            session_id=f"sess-unsafe-{driver.engine_kind}",
+            project_name="demo",
+            project_cwd=project_cwd,
+            data_root=data_root,
+            user_id="default",
+            connection=conn,
+            model="gpt-5.4",
+            permission_mode="full-access",
+        )
+        handle = await driver.open_session(spec)
+        with pytest.raises(EngineConnectionError):
+            await handle.start()
+        await handle.close()

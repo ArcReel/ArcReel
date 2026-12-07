@@ -32,7 +32,7 @@ from lib.infra.api_errors import (
     UnprocessableError,
 )
 from lib.infra.logging_utils import redact_diagnostic_text
-from server.agent_runtime.driver import ApprovalResolution, EngineAccountMismatchError
+from server.agent_runtime.driver import ApprovalResolution, CapabilityUnsupportedError, EngineAccountMismatchError
 from server.agent_runtime.failure_observation import build_startup_failure_observation
 from server.agent_runtime.models import SessionMeta, WithdrawalIntent
 from server.agent_runtime.service import (
@@ -177,6 +177,12 @@ class RewriteRequest(ImageRequest):
     client_key: str | None = Field(default=None, max_length=128)
 
 
+class BranchFromSummaryRequest(ImageRequest):
+    anchor_entry_uuid: str | None = Field(default=None, max_length=256)
+    content: str = ""
+    client_key: str | None = Field(default=None, max_length=128)
+
+
 class AnswerQuestionRequest(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
 
@@ -224,6 +230,10 @@ async def send_message(
         raise UnprocessableError("agent_permission_mode_invalid", value=exc.value) from exc
     except PermissionModeUnsupportedError as exc:
         raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
+    except CapabilityUnsupportedError as exc:
+        raise UnprocessableError(
+            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
+        ) from exc
     except InvalidAgentReasoningEffortError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
     except UnsupportedAgentReasoningEffortError as exc:
@@ -293,6 +303,10 @@ async def update_session_config(
         raise UnprocessableError("agent_permission_mode_invalid", value=exc.value) from exc
     except PermissionModeUnsupportedError as exc:
         raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
+    except CapabilityUnsupportedError as exc:
+        raise UnprocessableError(
+            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
+        ) from exc
     except InvalidAgentConnectionSelectionError as exc:
         raise BadRequestError("request_invalid") from exc
     except InvalidAgentReasoningEffortError as exc:
@@ -361,6 +375,10 @@ async def rewrite_message(
         raise ConflictError("rewrite_blocked_by_queued_messages") from exc
     except SessionSupersededError as exc:
         raise ConflictError("session_already_superseded") from exc
+    except CapabilityUnsupportedError as exc:
+        raise UnprocessableError(
+            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
+        ) from exc
     except RewriteUnavailableError as exc:
         raise ServiceUnavailableError("rewrite_unavailable") from exc
     except InterruptSettleTimeoutError as exc:
@@ -376,6 +394,58 @@ async def rewrite_message(
         raise HTTPException(status_code=504, detail=_t("sdk_session_timeout")) from exc
     except ValueError as exc:
         logger.warning("会话改写请求非法: %s", exc)
+        raise BadRequestError("request_invalid") from exc
+    except AgentStartupError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=agent_startup_failure_detail(
+                exc,
+                project_name=project_name,
+                session_id=session_id,
+                title=_t("agent_startup_failed_title"),
+            ),
+        ) from exc
+    except Exception as exc:
+        logger.exception("请求处理失败")
+        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
+
+
+@router.post("/sessions/{session_id}/branch-from-summary")
+async def branch_from_summary(
+    project_name: str,
+    session_id: str,
+    req: BranchFromSummaryRequest,
+    request: Request,
+    _t: Translator,
+):
+    try:
+        service = get_assistant_service()
+        return await service.branch_session_from_summary(
+            project_name,
+            session_id,
+            content=req.content,
+            anchor_entry_uuid=req.anchor_entry_uuid,
+            images=req.images,
+            locale=get_locale(request),
+            client_key=req.client_key,
+        )
+    except SessionArchivedError as exc:
+        raise ConflictError("agent_session_archived_readonly") from exc
+    except MissingAgentConnectionError as exc:
+        raise ConflictError("agent_session_connection_deleted") from exc
+    except EngineAccountMismatchError as exc:
+        raise _account_conflict(exc) from exc
+    except PermissionModeUnsupportedError as exc:
+        raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
+    except CapabilityUnsupportedError as exc:
+        raise UnprocessableError(
+            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
+        ) from exc
+    except SessionCapacityError as exc:
+        raise ServiceUnavailableError("session_capacity_exceeded") from exc
+    except FileNotFoundError as exc:
+        raise NotFoundError("session_or_project_not_found") from exc
+    except ValueError as exc:
         raise BadRequestError("request_invalid") from exc
     except AgentStartupError as exc:
         raise HTTPException(
@@ -464,6 +534,10 @@ async def list_entries(
         return await service.list_session_entries(session_id, meta=meta, after_seq=after)
     except HTTPException:
         raise
+    except CapabilityUnsupportedError as exc:
+        raise UnprocessableError(
+            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
+        ) from exc
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except Exception as exc:
@@ -515,6 +589,10 @@ async def interrupt_session(project_name: str, session_id: str, _t: Translator):
         return await service.interrupt_session(session_id, meta=meta)
     except HTTPException:
         raise
+    except CapabilityUnsupportedError as exc:
+        raise UnprocessableError(
+            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
+        ) from exc
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except ValueError as exc:
@@ -540,6 +618,10 @@ async def _act_on_queued_message(
         raise NotFoundError("queued_message_not_found") from exc
     except QueuedMessageWithdrawalPendingError as exc:
         raise ConflictError("queued_message_withdrawal_pending") from exc
+    except CapabilityUnsupportedError as exc:
+        raise UnprocessableError(
+            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
+        ) from exc
     except SessionCapacityError as exc:
         raise ServiceUnavailableError("session_capacity_exceeded") from exc
     except FileNotFoundError as exc:
@@ -621,6 +703,10 @@ async def answer_question(
         )
     except HTTPException:
         raise
+    except CapabilityUnsupportedError as exc:
+        raise UnprocessableError(
+            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
+        ) from exc
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except ValueError as exc:
@@ -650,6 +736,10 @@ async def respond_approval(
         )
     except HTTPException:
         raise
+    except CapabilityUnsupportedError as exc:
+        raise UnprocessableError(
+            "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
+        ) from exc
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except ValueError as exc:

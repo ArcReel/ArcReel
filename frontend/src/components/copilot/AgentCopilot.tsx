@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { Archive, History, PanelRightClose, Plus } from "lucide-react";
+import { Archive, GitBranch, History, PanelRightClose, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { TruncatedText } from "@/components/shared/TruncatedText";
@@ -41,6 +41,7 @@ export function AgentCopilot() {
   const {
     sendMessage,
     rewriteMessage,
+    branchFromSummary,
     answerQuestion,
     respondApproval,
     interrupt,
@@ -61,6 +62,14 @@ export function AgentCopilot() {
   const isArchivedReadonly = Boolean(sessionConfig?.archived_readonly);
   const supportsRewrite =
     !isArchivedReadonly && sessionConfig?.capabilities?.supports_native_fork !== false;
+  const supportsSummaryBranch =
+    !isArchivedReadonly &&
+    !isDraftSession &&
+    Boolean(currentSessionId) &&
+    turns.length > 0 &&
+    sessionConfig?.capabilities?.supports_native_fork === false;
+  const supportsInterrupt = sessionConfig?.capabilities?.supports_interrupt !== false;
+  const supportsQueueWithdrawal = sessionConfig?.capabilities?.supports_queue_withdrawal !== false;
   const inputDisabled =
     isArchivedReadonly ||
     Boolean(pendingQuestion) ||
@@ -151,6 +160,19 @@ export function AgentCopilot() {
             </span>
           )}
         </div>
+        {supportsSummaryBranch && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={isRunning || sending}
+            aria-label={t("dashboard:agent_branch_from_summary_action")}
+            title={t("dashboard:agent_branch_from_summary_action")}
+            data-testid="agent-branch-from-summary"
+            onClick={() => voidCall(branchFromSummary())}
+          >
+            <GitBranch aria-hidden />
+          </Button>
+        )}
         <Button
           variant={historyOpen ? "secondary" : "ghost"}
           size="icon-sm"
@@ -222,6 +244,8 @@ export function AgentCopilot() {
           disabled={inputDisabled}
           running={isRunning}
           sending={sending}
+          supportsInterrupt={supportsInterrupt}
+          supportsQueueWithdrawal={supportsQueueWithdrawal}
           placeholder={isRunning ? t("dashboard:generating_queue_hint") : t("dashboard:input_placeholder")}
           onSend={handleSend}
           onInterrupt={() => voidCall(interrupt())}

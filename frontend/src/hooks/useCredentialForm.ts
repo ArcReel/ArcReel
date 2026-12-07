@@ -58,7 +58,7 @@ export function useCredentialForm(
     initial?.billing_mode ?? (initialAuthMode === "subscription" ? "subscription" : "metered");
   const [authMode, setAuthModeState] = useState<AgentAuthMode>(initialAuthMode);
   const [billingMode, setBillingMode] = useState<AgentBillingMode>(initialBillingMode);
-  const [protocol, setProtocol] = useState<AgentWireProtocol>(initial?.protocol ?? "anthropic");
+  const [protocol, setProtocolState] = useState<AgentWireProtocol>(initial?.protocol ?? "anthropic");
   const [engineKind, setEngineKind] = useState<string>(initial?.engine_kind ?? "");
   const [presetId, setPresetId] = useState(initial?.preset_id ?? customSentinelId);
   const [cliPath, setCliPath] = useState(initial?.cli_path ?? "");
@@ -87,6 +87,17 @@ export function useCredentialForm(
     clearModels();
     setAuthModeState(next);
     setBillingMode(next === "subscription" ? "subscription" : "metered");
+    setEngineKind(next === "subscription" ? "claude_code" : "");
+  };
+
+  const setProtocol = (next: AgentWireProtocol) => {
+    if (next === protocol) return;
+    setProtocolState(next);
+    setEngineKind("");
+    clearModels();
+    if (next !== "anthropic") {
+      setPresetId(customSentinelId);
+    }
   };
 
   const setPreset = (id: string) => {

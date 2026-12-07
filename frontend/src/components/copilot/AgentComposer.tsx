@@ -40,6 +40,8 @@ interface AgentComposerProps {
   disabled: boolean;
   running: boolean;
   sending: boolean;
+  supportsInterrupt?: boolean;
+  supportsQueueWithdrawal?: boolean;
   placeholder: string;
   hidden?: boolean;
   onSend: (text: string, images?: AttachedImage[]) => Promise<boolean>;
@@ -81,6 +83,8 @@ export function AgentComposer({
   disabled,
   running,
   sending,
+  supportsInterrupt = true,
+  supportsQueueWithdrawal = true,
   placeholder,
   hidden,
   onSend,
@@ -279,6 +283,7 @@ export function AgentComposer({
         onSendNow={onSendQueuedNow}
         questionPending={Boolean(hidden)}
         editDisabled={sending}
+        supportsQueueWithdrawal={supportsQueueWithdrawal}
       />
       <div hidden={hidden}>
         {connectionMissing && (
@@ -393,7 +398,7 @@ export function AgentComposer({
                 <Button size="icon-sm" className="ml-auto shrink-0" disabled aria-label={t("send_message_pending")}>
                   <Loader2 aria-hidden className="animate-spin" />
                 </Button>
-              ) : running && !hasContent ? (
+              ) : running && !hasContent && supportsInterrupt ? (
                 <Button variant="outline" size="icon-sm" className="ml-auto shrink-0" onClick={onInterrupt} aria-label={t("stop_session")}>
                   <Square aria-hidden />
                 </Button>

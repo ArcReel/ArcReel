@@ -103,6 +103,20 @@ def build_acp_cli_env() -> dict[str, str]:
     return env
 
 
+def build_codex_cli_env() -> dict[str, str]:
+    env = build_allowlisted_base_env()
+    if path := cli_search_path():
+        env["PATH"] = path
+    return env
+
+
+def build_pi_cli_env() -> dict[str, str]:
+    env = build_allowlisted_base_env()
+    if path := cli_search_path():
+        env["PATH"] = path
+    return env
+
+
 def build_third_party_mcp_env(
     configured_env: Mapping[str, str] | None = None,
     *,
@@ -129,5 +143,7 @@ __all__ = [
     "build_acp_cli_env",
     "build_allowlisted_base_env",
     "build_claude_cli_env",
+    "build_codex_cli_env",
+    "build_pi_cli_env",
     "build_third_party_mcp_env",
 ]

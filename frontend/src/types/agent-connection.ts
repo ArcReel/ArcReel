@@ -187,6 +187,7 @@ export interface TestConnectionResponse {
 }
 
 export interface TestConnectionRequest {
+  protocol?: AgentWireProtocol | null;
   preset_id?: string | null;
   base_url?: string | null;
   api_key: string;

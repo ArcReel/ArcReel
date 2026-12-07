@@ -950,6 +950,7 @@ MESSAGES = {
     "agent_cross_engine_switch_unsupported": "当前会话暂不支持跨引擎切换，请新建会话以使用其他引擎。",
     "agent_permission_mode_invalid": "不支持的权限模式：{value}",
     "agent_permission_mode_unsupported": "当前智能体引擎不支持所请求的权限模式（{mode}），已按安全策略拒绝启动。",
+    "agent_capability_unsupported": "当前智能体引擎（{engine}）不支持此操作（{capability}）。",
     "agent_session_busy_switch_blocked": "会话正在运行或存在排队消息，请等待当前轮次结束并清空排队后再切换配置。",
     "agent_reasoning_effort_unsupported_with_allowed": "模型 {model} 不支持推理强度 {effort}。请选择可用档位：{allowed}。",
     "agent_reasoning_effort_unsupported_none": "模型 {model} 不支持显式推理强度 {effort}。请选择默认（不传参）。",

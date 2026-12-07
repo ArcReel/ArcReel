@@ -1077,6 +1077,64 @@ export function useAssistantSession(projectName: string | null) {
     [projectName, reconcileAfterStaleRewrite, sessionOperation, switchSession, store, t, writeSessions],
   );
 
+  const branchFromSummary = useCallback(
+    async (content = ""): Promise<boolean> => {
+      const originSessionId = store.getState().currentSessionId;
+      if (!projectName || !originSessionId) return false;
+      if (store.getState().sending) return false;
+
+      const operation = sessionOperation();
+      if (!operation.isCurrent()) return false;
+      store.getState().setSending(true);
+      store.getState().setError(null);
+      store.getState().setStartupFailure(null);
+
+      try {
+        const result = await API.branchAssistantSessionFromSummary(
+          projectName,
+          originSessionId,
+          content,
+          undefined,
+          undefined,
+          uid(),
+        );
+        if (!operation.isCurrent()) return false;
+
+        const newSessionId = result.session_id;
+        const sessions = store.getState().sessions;
+        const origin = sessions.find((s) => s.id === originSessionId);
+        const branch: SessionMeta = {
+          id: newSessionId,
+          project_name: projectName,
+          title: origin?.title ?? "",
+          status: "running",
+          engine_kind: origin?.engine_kind ?? store.getState().sessionConfig?.engine_kind,
+          connection_id: origin?.connection_id ?? store.getState().sessionConfig?.connection_id ?? null,
+          model: origin?.model ?? store.getState().sessionConfig?.model ?? null,
+          reasoning_effort: origin?.reasoning_effort ?? store.getState().sessionConfig?.reasoning_effort ?? null,
+          permission_mode: origin?.permission_mode ?? store.getState().sessionConfig?.permission_mode ?? "full-access",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        writeSessions([branch, ...sessions.filter((s) => s.id !== newSessionId)]);
+        store.getState().setSending(false);
+
+        await switchSession(newSessionId);
+        return true;
+      } catch (err) {
+        if (!operation.isCurrent()) return false;
+        if (err instanceof AgentFailureError) {
+          store.getState().setStartupFailure(err.failure, "send");
+        } else {
+          store.getState().setError(errMsg(err, t("agent_branch_from_summary_failed")));
+        }
+        store.getState().setSending(false);
+        return false;
+      }
+    },
+    [projectName, sessionOperation, store, switchSession, t, writeSessions],
+  );
+
   const deleteSession = useCallback(async (sessionId: string): Promise<boolean> => {
     if (!projectName) return false;
     const invalidatedForDelete = store.getState().currentSessionId === sessionId;
@@ -1142,6 +1200,7 @@ export function useAssistantSession(projectName: string | null) {
   return {
     sendMessage,
     rewriteMessage,
+    branchFromSummary,
     answerQuestion,
     respondApproval,
     interrupt,

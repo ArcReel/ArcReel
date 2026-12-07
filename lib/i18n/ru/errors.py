@@ -1003,6 +1003,7 @@ MESSAGES = {
     "agent_cross_engine_switch_unsupported": "Переключение движка внутри активной сессии не поддерживается. Начните новую сессию.",
     "agent_permission_mode_invalid": "Недопустимый режим разрешений: {value}",
     "agent_permission_mode_unsupported": "Выбранный движок агента не поддерживает режим разрешений '{mode}'; запуск отклонён.",
+    "agent_capability_unsupported": "Выбранный движок агента ({engine}) не поддерживает операцию '{capability}'.",
     "agent_session_busy_switch_blocked": "Невозможно изменить настройки сессии во время выполнения или при наличии сообщений в очереди. Дождитесь завершения.",
     "agent_reasoning_effort_unsupported_with_allowed": "Модель {model} не поддерживает уровень рассуждения {effort}. Выберите доступный уровень: {allowed}.",
     "agent_reasoning_effort_unsupported_none": "Модель {model} не поддерживает явное задание уровня рассуждения {effort}. Выберите значение по умолчанию.",

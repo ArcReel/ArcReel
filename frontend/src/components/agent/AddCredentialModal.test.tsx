@@ -878,3 +878,99 @@ describe("AddCredentialModal preset policy notice", () => {
     expect(screen.queryByRole("link", { name: "查看服务条款" })).not.toBeInTheDocument();
   });
 });
+
+describe("AddCredentialModal multi-protocol routing and Codex OAuth", () => {
+  it("routes all four wire protocols, hides engine override by default, and exposes protocol-specific override options in advanced section", async () => {
+    vi.spyOn(API, "listAgentProtocols").mockResolvedValue({
+      protocols: [
+        { protocol: "anthropic", default_engine_kind: "claude_code", supported_engine_kinds: ["claude_code"], available_engine_kinds: ["claude_code"], supports_presets: true },
+        { protocol: "openai_responses", default_engine_kind: "codex", supported_engine_kinds: ["codex", "pi"], available_engine_kinds: ["codex", "pi"], supports_presets: false },
+        { protocol: "openai_chat", default_engine_kind: "pi", supported_engine_kinds: ["pi"], available_engine_kinds: ["pi"], supports_presets: false },
+        { protocol: "gemini", default_engine_kind: "pi", supported_engine_kinds: ["pi"], available_engine_kinds: ["pi"], supports_presets: false },
+      ],
+    });
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <AddCredentialModal
+        open
+        presets={presets}
+        customSentinelId="__custom__"
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("protocol-chip-openai_responses")).toBeInTheDocument();
+      expect(screen.getByTestId("protocol-chip-openai_chat")).toBeInTheDocument();
+      expect(screen.getByTestId("protocol-chip-gemini")).toBeInTheDocument();
+    });
+
+    expect(screen.queryByTestId("engine-override-select")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("protocol-chip-openai_responses"));
+    fireEvent.change(screen.getByLabelText(/代理地址/), { target: { value: "https://api.openai.com/v1" } });
+    fireEvent.change(screen.getByLabelText("上游 API 密钥"), { target: { value: "sk-openai-123" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        auth_mode: "api_key",
+        protocol: "openai_responses",
+        engine_kind: undefined,
+        base_url: "https://api.openai.com/v1",
+      }),
+    );
+  });
+
+  it("allows selecting Codex subscription engine and probes/submits codex engine_kind", async () => {
+    const probeSpy = vi.spyOn(API, "probeAgentOAuth").mockImplementation(async (params) => ({
+      engine_kind: params?.engine_kind ?? "claude_code",
+      cli_installed: true,
+      cli_path: `/usr/local/bin/${params?.engine_kind === "codex" ? "codex" : "claude"}`,
+      cli_version: "1.0.0",
+      logged_in: true,
+      auth_method: params?.engine_kind === "codex" ? "chatgpt" : "claude.ai",
+      account_ref: `${params?.engine_kind ?? "claude_code"}:acct1`,
+      account_label: params?.engine_kind === "codex" ? "codex@example.com" : "claude@example.com",
+      plan_tier: "plus",
+      state_dir: null,
+      limits: [],
+      available_models: [],
+    }));
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <AddCredentialModal
+        open
+        presets={presets}
+        customSentinelId="__custom__"
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
+    fireEvent.click(screen.getByTestId("oauth-engine-codex"));
+
+    await waitFor(() => {
+      expect(probeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ engine_kind: "codex" }),
+        expect.anything(),
+      );
+      expect(screen.getByText(/codex@example.com/)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        auth_mode: "subscription",
+        engine_kind: "codex",
+        account_ref: "codex:acct1",
+      }),
+    );
+  });
+});

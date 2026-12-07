@@ -1008,6 +1008,7 @@ MESSAGES = {
     "agent_cross_engine_switch_unsupported": "Không hỗ trợ chuyển đổi engine ngay trong phiên hiện tại. Hãy tạo phiên mới.",
     "agent_permission_mode_invalid": "Chế độ quyền không hợp lệ: {value}",
     "agent_permission_mode_unsupported": "Engine Agent đã chọn không hỗ trợ chế độ quyền '{mode}'; đã từ chối khởi chạy để đảm bảo an toàn.",
+    "agent_capability_unsupported": "Engine Agent đã chọn ({engine}) không hỗ trợ thao tác '{capability}'.",
     "agent_session_busy_switch_blocked": "Không thể đổi cấu hình phiên khi đang chạy hoặc còn tin nhắn trong hàng đợi. Hãy đợi phiên rảnh rồi thử lại.",
     "agent_reasoning_effort_unsupported_with_allowed": "Mô hình {model} không hỗ trợ mức suy luận {effort}. Hãy chọn một mức có sẵn: {allowed}.",
     "agent_reasoning_effort_unsupported_none": "Mô hình {model} không hỗ trợ chỉ định mức suy luận {effort}. Hãy chọn Mặc định (không đặt).",

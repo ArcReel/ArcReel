@@ -1006,6 +1006,7 @@ MESSAGES = {
     "agent_cross_engine_switch_unsupported": "Switching engines within an active session is not supported. Start a new session for another engine.",
     "agent_permission_mode_invalid": "Invalid permission mode: {value}",
     "agent_permission_mode_unsupported": "The selected agent engine does not support permission mode '{mode}'; startup refused fail-closed.",
+    "agent_capability_unsupported": "The selected agent engine ({engine}) does not support '{capability}'.",
     "agent_session_busy_switch_blocked": "Cannot switch session configuration while a turn is running or messages are queued. Wait until the session is idle.",
     "agent_reasoning_effort_unsupported_with_allowed": "Model {model} does not support reasoning effort {effort}. Choose an available level: {allowed}.",
     "agent_reasoning_effort_unsupported_none": "Model {model} does not support explicit reasoning effort {effort}. Choose Default (unset).",

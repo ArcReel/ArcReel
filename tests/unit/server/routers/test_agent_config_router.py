@@ -835,7 +835,10 @@ async def test_protocols_engines_and_subscription_connection_endpoints(agent_con
 
 
 @pytest.mark.parametrize(("protocol", "engine_kind"), [("openai_chat", "claude_code"), ("openai_responses", None)])
-async def test_create_rejects_unrunnable_engine(agent_config_client, protocol, engine_kind):
+async def test_create_rejects_unrunnable_engine(agent_config_client, agent_config_app, protocol, engine_kind):
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: DriverRegistry(
+        {"claude_code": ClaudeCodeDriver()}
+    )
     url = "/api/v1/agent/connections"
     response = await agent_config_client.post(
         url,
@@ -852,8 +855,11 @@ async def test_create_rejects_unrunnable_engine(agent_config_client, protocol, e
 
 @pytest.mark.parametrize(("protocol", "engine_kind"), [("openai_chat", "claude_code"), ("openai_responses", "codex")])
 async def test_existing_unrunnable_connection_rejected_on_edit_and_activate(
-    agent_config_client, db_factory, protocol, engine_kind
+    agent_config_client, agent_config_app, db_factory, protocol, engine_kind
 ):
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: DriverRegistry(
+        {"claude_code": ClaudeCodeDriver()}
+    )
     url = "/api/v1/agent/connections"
     active = (await agent_config_client.post(url, json={"preset_id": "deepseek", "api_key": "sk"})).json()
     async with db_factory() as db:

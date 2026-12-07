@@ -2861,6 +2861,28 @@ class API {
     );
   }
 
+  static async branchAssistantSessionFromSummary(
+    projectName: string,
+    sessionId: string,
+    content = "",
+    anchorEntryUuid?: string,
+    images?: ImagePayload[],
+    clientKey?: string
+  ): Promise<AcceptedMessageResponse & { origin_session_id: string | null; branch_mode: "summary" }> {
+    return this.request(
+      `${this.assistantBase(projectName)}/sessions/${encodeURIComponent(sessionId)}/branch-from-summary`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          anchor_entry_uuid: anchorEntryUuid || undefined,
+          content,
+          images: images || [],
+          client_key: clientKey || undefined,
+        }),
+      }
+    );
+  }
+
   static async withdrawQueuedMessage(
     projectName: string,
     sessionId: string,

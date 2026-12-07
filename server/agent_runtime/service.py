@@ -34,6 +34,7 @@ from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from server.agent_runtime.driver import (
     ApprovalResolution,
+    CapabilityUnsupportedError,
     DriverRegistry,
     EngineAccountMismatchError,
 )
@@ -671,7 +672,7 @@ class AssistantService:
 
         driver = self.session_manager.drivers.get(meta.engine_kind)
         if driver is None or not driver.capabilities.supports_native_fork:
-            raise RewriteUnavailableError(f"engine {meta.engine_kind!r} does not support native fork/rewrite")
+            raise CapabilityUnsupportedError(engine_kind=meta.engine_kind, capability="native_fork")
 
         if meta.superseded_by is not None:
             replay = await self._replay_rewrite(meta.superseded_by, client_key)
@@ -732,6 +733,89 @@ class AssistantService:
 
         await self._suppress_session_wakeups(session_id, reason="session_superseded")
         return self._accepted_response(new_session_id, accepted, origin_session_id=session_id)
+
+    async def branch_session_from_summary(
+        self,
+        project_name: str,
+        session_id: str,
+        *,
+        content: str = "",
+        anchor_entry_uuid: str | None = None,
+        images: list[ImageAttachment] | None = None,
+        locale: str = DEFAULT_LOCALE,
+        client_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Start a new session seeded with a structured summary of an existing session's event log."""
+        await asyncio.to_thread(self.pm.get_project_path, project_name)
+        meta = await self.meta_store.get(session_id)
+        if meta is None or meta.project_name != project_name:
+            raise FileNotFoundError(f"session not found: {session_id}")
+        if meta.archived_readonly:
+            raise SessionArchivedError(session_id)
+        meta = await self._ensure_session_config_initialized(meta)
+        await self._require_session_connection_exists(meta)
+
+        entries = await self.event_log.list_entries(session_id)
+        selected: list[dict[str, Any]] = []
+        for entry in entries:
+            if anchor_entry_uuid and entry.get("uuid") == anchor_entry_uuid:
+                break
+            selected.append(entry)
+
+        summary_lines: list[str] = []
+        for entry in selected[-20:]:
+            etype = entry.get("type")
+            if etype not in ("user", "assistant") or entry.get("parent_tool_use_id"):
+                continue
+            raw_content = entry.get("content")
+            text_parts: list[str] = []
+            if isinstance(raw_content, str):
+                text_parts.append(raw_content)
+            elif isinstance(raw_content, list):
+                for block in raw_content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        txt = str(block.get("text") or "").strip()
+                        if txt:
+                            text_parts.append(txt)
+            snippet = " ".join(" ".join(text_parts).split()).strip()
+            if not snippet:
+                continue
+            if len(snippet) > 400:
+                snippet = snippet[:399] + "…"
+            speaker = "User" if etype == "user" else "Assistant"
+            summary_lines.append(f"- {speaker}: {snippet}")
+
+        summary_body = "\n".join(summary_lines) if summary_lines else "(No prior text messages recorded.)"
+        user_text = content.strip()
+        prefix = f"[Branched from event-log summary of session {session_id}]\n{summary_body}"
+        combined_text = f"{prefix}\n\n{user_text}" if user_text else f"{prefix}\n\nContinue from this summary."
+        prompt = self._prepare_content(combined_text, images)
+        display_title = (meta.title or "Summary branch")[:72]
+
+        new_session_id = await self.session_manager.send_new_session(
+            project_name,
+            prompt,
+            locale=locale,
+            user_entry=self._build_user_log_entry(prompt),
+            client_key=client_key,
+            connection_id=meta.connection_id,
+            model=meta.model,
+            reasoning_effort=meta.reasoning_effort,
+            permission_mode=meta.permission_mode,
+            fork_parent_session_id=session_id,
+            fork_anchor_uuid=anchor_entry_uuid,
+            title=display_title,
+        )
+        managed = self.session_manager.sessions.get(new_session_id)
+        entry = managed.initial_user_log_entry if managed is not None else None
+        return {
+            "status": "accepted",
+            "session_id": new_session_id,
+            "origin_session_id": session_id,
+            "branch_mode": "summary",
+            "entry": entry,
+            "queued_message": None,
+        }
 
     async def _replay_rewrite(self, new_session_id: str, client_key: str | None) -> dict[str, Any] | None:
         if not client_key:

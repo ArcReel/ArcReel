@@ -22,7 +22,10 @@
           "codex",
           "pi"
         ],
-        "available_engine_kinds": [],
+        "available_engine_kinds": [
+          "codex",
+          "pi"
+        ],
         "supports_presets": false
       },
       {
@@ -31,7 +34,9 @@
         "supported_engine_kinds": [
           "pi"
         ],
-        "available_engine_kinds": [],
+        "available_engine_kinds": [
+          "pi"
+        ],
         "supports_presets": false
       },
       {
@@ -40,7 +45,9 @@
         "supported_engine_kinds": [
           "pi"
         ],
-        "available_engine_kinds": [],
+        "available_engine_kinds": [
+          "pi"
+        ],
         "supports_presets": false
       }
     ]

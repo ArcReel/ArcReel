@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
+from urllib.parse import urlparse
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -420,18 +423,30 @@ class TierBindingRequest(BaseModel):
     entry_binding: str
 
 
+_ENGINE_ICON_KEYS: dict[str, str] = {
+    "claude_code": "claude",
+    "codex": "OpenAI",
+    "pi": "Pi",
+}
+
+_ENGINE_SUBSCRIPTION_LABELS: dict[str, str] = {
+    "claude_code": "Claude",
+    "codex": "Codex",
+    "pi": "Pi",
+}
+
+
 def _connection_icon_key(conn: AgentConnection, preset_icon: str | None) -> str | None:
     if preset_icon:
         return preset_icon
-    if conn.engine_kind == "claude_code":
-        return "claude"
     if conn.engine_kind == "acp":
         entry = get_acp_registry_entry(conn.preset_id)
         if entry is not None:
             return entry.icon_key
         if conn.preset_id != ACP_CUSTOM_PRESET_ID:
             return "Google"
-    return None
+        return None
+    return _ENGINE_ICON_KEYS.get(conn.engine_kind)
 
 
 def _conn_to_response(conn: AgentConnection, settings: dict[str, str]) -> ConnectionResponse:
@@ -491,6 +506,14 @@ def _normalized_base_url(raw: str, _t: Translator) -> str:
         return validate_anthropic_base_url(raw)
     except InvalidAnthropicBaseUrlError as exc:
         raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
+
+
+def _validated_http_base_url(raw: str, _t: Translator) -> str:
+    cleaned = raw.strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password:
+        raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid"))
+    return cleaned
 
 
 def _connection_engine(
@@ -688,7 +711,8 @@ async def create_connection(
             else:
                 display_name = f"Antigravity ({account_label})" if account_label else "Antigravity"
         else:
-            display_name = f"Claude ({account_label})" if account_label else "Claude Subscription"
+            engine_label = _ENGINE_SUBSCRIPTION_LABELS.get(engine_kind, engine_kind)
+            display_name = f"{engine_label} ({account_label})" if account_label else f"{engine_label} Subscription"
     else:
         api_key, requested_base_url = await _resolve_api_key_source(body, _t, session)
         if protocol == "anthropic":
@@ -708,7 +732,7 @@ async def create_connection(
         else:
             if not requested_base_url:
                 raise HTTPException(status_code=422, detail=_t("agent_base_url_required_custom"))
-            base_url = requested_base_url.strip()
+            base_url = _validated_http_base_url(requested_base_url, _t)
             display_name = (body.display_name or "").strip() or f"{protocol} Custom"
 
     bindings = _validated_tier_bindings(body.tier_bindings, _t)
@@ -788,7 +812,7 @@ async def update_connection(
         if existing.protocol == "anthropic":
             fields["base_url"] = _normalized_base_url(fields["base_url"], _t)
         else:
-            fields["base_url"] = str(fields["base_url"]).strip()
+            fields["base_url"] = _validated_http_base_url(str(fields["base_url"]), _t)
     if "engine_kind" in fields:
         fields["engine_kind"], fields["engine_override"] = _connection_engine(
             existing.auth_mode, existing.protocol, fields["engine_kind"], _t, registry
@@ -1223,6 +1247,7 @@ class TestConnectionResponseModel(BaseModel):
 
 
 class TestConnectionRequest(BaseModel):
+    protocol: WireProtocol | None = None
     preset_id: str | None = None
     base_url: str | None = None
     api_key: str
@@ -1264,6 +1289,91 @@ async def _run_and_serialize(
     return _serialize_test_response(result)
 
 
+async def _probe_non_anthropic_connection(
+    *,
+    protocol: str,
+    base_url: str | None,
+    api_key: str,
+    model: str | None,
+    _t: Translator,
+) -> TestConnectionResponseModel:
+    if not base_url:
+        raise HTTPException(status_code=422, detail=_t("agent_base_url_required_custom"))
+    validated = _validated_http_base_url(base_url, _t)
+    headers: dict[str, str] = {"content-type": "application/json"}
+    if protocol == "gemini":
+        probe_url = f"{validated}/models"
+        headers["x-goog-api-key"] = api_key
+        method = "GET"
+        payload: dict[str, object] | None = None
+    elif protocol == "openai_responses":
+        probe_url = f"{validated}/responses" if not validated.endswith("/responses") else validated
+        headers["Authorization"] = f"Bearer {api_key}"
+        method = "POST"
+        payload = {"model": (model or "gpt-5.4").strip(), "input": "ping", "max_output_tokens": 16}
+    else:
+        probe_url = f"{validated}/chat/completions" if not validated.endswith("/chat/completions") else validated
+        headers["Authorization"] = f"Bearer {api_key}"
+        method = "POST"
+        payload = {
+            "model": (model or "gpt-4o-mini").strip(),
+            "messages": [{"role": "user", "content": "ping"}],
+            "max_tokens": 1,
+        }
+
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            if method == "GET":
+                resp = await client.get(probe_url, headers=headers)
+            else:
+                resp = await client.post(probe_url, headers=headers, json=payload)
+        elapsed = int((time.perf_counter() - started) * 1000)
+        ok = 200 <= resp.status_code < 300
+        diagnosis: str | None = None
+        if not ok:
+            if resp.status_code in (401, 403):
+                diagnosis = DiagnosisCode.AUTH_FAILED.value
+            elif resp.status_code == 404:
+                diagnosis = DiagnosisCode.MODEL_NOT_FOUND.value
+            elif resp.status_code == 429:
+                diagnosis = DiagnosisCode.RATE_LIMITED.value
+            else:
+                diagnosis = DiagnosisCode.UNKNOWN.value
+        return TestConnectionResponseModel(
+            overall="ok" if ok else "fail",
+            messages_probe=ProbeResultModel(
+                success=ok,
+                status_code=resp.status_code,
+                latency_ms=elapsed,
+                error=None if ok else f"HTTP {resp.status_code}",
+            ),
+            diagnosis=diagnosis,
+            suggestion=SuggestionModel(kind="check_api_key") if diagnosis == DiagnosisCode.AUTH_FAILED.value else None,
+            messages_url=probe_url,
+        )
+    except httpx.TimeoutException:
+        elapsed = int((time.perf_counter() - started) * 1000)
+        return TestConnectionResponseModel(
+            overall="fail",
+            messages_probe=ProbeResultModel(success=False, status_code=None, latency_ms=elapsed, error="timeout"),
+            diagnosis=DiagnosisCode.TIMEOUT.value,
+            suggestion=None,
+            messages_url=probe_url,
+        )
+    except httpx.HTTPError as exc:
+        elapsed = int((time.perf_counter() - started) * 1000)
+        return TestConnectionResponseModel(
+            overall="fail",
+            messages_probe=ProbeResultModel(
+                success=False, status_code=None, latency_ms=elapsed, error=redact_diagnostic_text(exc)[:200]
+            ),
+            diagnosis=DiagnosisCode.NETWORK.value,
+            suggestion=None,
+            messages_url=probe_url,
+        )
+
+
 @router.post(
     "/test-connection", response_model=TestConnectionResponseModel, dependencies=[Depends(reject_embedded_agent)]
 )
@@ -1271,6 +1381,14 @@ async def run_draft_connection_test(
     body: TestConnectionRequest,
     _t: Translator,
 ) -> TestConnectionResponseModel:
+    if body.protocol is not None and body.protocol != "anthropic":
+        return await _probe_non_anthropic_connection(
+            protocol=body.protocol,
+            base_url=body.base_url,
+            api_key=body.api_key,
+            model=body.model,
+            _t=_t,
+        )
     return await _run_and_serialize(
         preset_id=body.preset_id,
         base_url=body.base_url,
@@ -1331,6 +1449,14 @@ async def run_connection_test(
             diagnosis=None if ok else "oauth_not_logged_in",
             suggestion=None,
             messages_url=probe.cli_path or "",
+        )
+    if conn.protocol and conn.protocol != "anthropic":
+        return await _probe_non_anthropic_connection(
+            protocol=conn.protocol,
+            base_url=conn.base_url,
+            api_key=conn.api_key or "",
+            model=conn.model,
+            _t=_t,
         )
     return await _run_and_serialize(
         preset_id=conn.preset_id,

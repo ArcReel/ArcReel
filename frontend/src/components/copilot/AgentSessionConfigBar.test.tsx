@@ -79,6 +79,7 @@ describe("AgentCopilot session config switcher", () => {
     mockedUseAssistantSession.mockReturnValue({
       sendMessage,
       rewriteMessage: vi.fn().mockResolvedValue(true),
+      branchFromSummary: vi.fn().mockResolvedValue(true),
       answerQuestion: vi.fn().mockResolvedValue(undefined),
       respondApproval: vi.fn().mockResolvedValue(undefined),
       interrupt: vi.fn().mockResolvedValue(undefined),
