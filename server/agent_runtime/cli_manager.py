@@ -16,7 +16,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 import httpx
 
@@ -249,6 +249,12 @@ ManifestFetcher = Callable[[str, str | None], Awaitable[ManagedReleaseArtifact]]
 ArtifactDownloader = Callable[[str, Path], None]
 
 
+class _VersionProbe(Protocol):
+    def __call__(
+        self, executable_path: str, version_args: tuple[str, ...], *, engine_kind: str
+    ) -> Awaitable[str | None]: ...
+
+
 class CliLifecycleManager:
     """Coordinates 3-layer CLI resolution, status probing, active leases, and verified installs/updates."""
 
@@ -259,9 +265,11 @@ class CliLifecycleManager:
         leases: CliLeaseManager | None = None,
         manifest_fetcher: ManifestFetcher | None = None,
         artifact_downloader: ArtifactDownloader | None = None,
+        version_probe: _VersionProbe = _probe_cli_version,
     ) -> None:
         self._data_root = data_root
         self.leases = leases or CliLeaseManager(data_root=data_root)
+        self._version_probe = version_probe
         self._manifest_fetcher = manifest_fetcher
         self._artifact_downloader = artifact_downloader or _default_download_to
         self._jobs: dict[str, CliJobStatus] = {}
@@ -312,7 +320,7 @@ class CliLifecycleManager:
         )
         version: str | None = None
         if resolved.executable_path:
-            version = await _probe_cli_version(resolved.executable_path, spec.version_args, engine_kind=engine_kind)
+            version = await self._version_probe(resolved.executable_path, spec.version_args, engine_kind=engine_kind)
         managed_current = await asyncio.to_thread(read_managed_current, engine_kind, data_root=self.data_root)
         managed_versions = await asyncio.to_thread(list_managed_versions, engine_kind, data_root=self.data_root)
         active_count = await asyncio.to_thread(self.leases.active_count, engine_kind)

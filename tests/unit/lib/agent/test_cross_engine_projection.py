@@ -5,7 +5,6 @@ from __future__ import annotations
 import errno
 import json
 import os
-import tempfile
 import zipfile
 from pathlib import Path
 
@@ -24,6 +23,7 @@ from lib.agent.profile_manifest import (
 from lib.infra.content_digest import sha256_file
 from lib.project.project_manager import ProjectManager
 from server.services.project.project_archive import ProjectArchiveService
+from tests.fakes import use_private_tempdir
 
 
 def _make_profile(root: Path, *, skill_body: str = "skill v1", agents_body: str = "agents v1") -> Path:
@@ -175,7 +175,7 @@ def test_project_archive_excludes_agent_profile_files_and_projection_symlinks(
     assert (project_dir / "AGENTS.md").is_file()
     assert (project_dir / ".claude" / "skills" / "video-workflow").is_symlink()
 
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    use_private_tempdir(monkeypatch, tmp_path)
     archive_service = ProjectArchiveService(pm)
     archive_path, _download_name = archive_service.export_project("demo")
     try:
@@ -304,7 +304,7 @@ def test_unregistered_reference_preserves_entire_legacy_skill(tmp_path):
 def test_import_rebuilds_windows_junction_in_final_directory(tmp_path, monkeypatch):
     profile = _make_profile(tmp_path)
     monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile))
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    use_private_tempdir(monkeypatch, tmp_path)
     adapter = SkillProjectionAdapter(
         is_windows=lambda: True,
         create_windows_junction=lambda source, target: target.symlink_to(source.resolve(), target_is_directory=True),

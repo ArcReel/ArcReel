@@ -120,21 +120,18 @@ def test_restore_summary_names_a_new_entry_id_and_stays_quiet_when_nothing_chang
     assert restore_trash_record_summary(unchanged).strip() == "已恢复："
 
 
-async def test_concurrent_project_removal_after_memory_restore(tmp_path, monkeypatch, bound_db_factory):
+async def test_concurrent_project_removal_after_memory_restore(
+    tmp_path, retire_project_on_trash_change, bound_db_factory
+):
     ctx = _harness(tmp_path)
     project = ctx.project_path
     store = AgentMemoryStore.for_project(project)
     store.write("page.md", b"note")
     store.delete("page.md")
     [record] = project_trash.list_records(project)
-    restore = project_trash.restore
+    retired = retire_project_on_trash_change(project)
 
-    def restore_then_remove(path, record_id):
-        result = restore(path, record_id)
-        path.rename(path.with_name("retired"))
-        return result
-
-    monkeypatch.setattr(project_trash, "restore", restore_then_remove)
     outcome = await run_declared_tool("restore_trash_record", ctx, {"record_id": record.id})
     assert outcome.problem is None
     assert outcome.value["object"]["kind"] == "memory"
+    assert (retired / record.files[0]).read_bytes() == b"note"

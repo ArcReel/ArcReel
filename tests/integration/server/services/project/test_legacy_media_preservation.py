@@ -40,6 +40,7 @@ from server.services.project.project_archive import (
     ProjectArchiveService,
     ProjectArchiveValidationError,
 )
+from tests.fakes import use_private_tempdir
 from tests.invariant_profiles import io_property_settings
 from tests.legacy_project_shapes import (
     LEGACY_PROJECT_SHAPES,
@@ -225,7 +226,7 @@ def test_legacy_media_fields_preserve_readable_bytes_and_unreadable_state(
             alias = tmp_path / "extraction-alias"
             alias.symlink_to(extraction_root, target_is_directory=True)
             extraction_root = alias
-        monkeypatch.setattr(tempfile, "tempdir", str(extraction_root))
+        use_private_tempdir(monkeypatch, extraction_root)
         source_dir = project_dir
         has_registered_manifest = bool(_exportable_manifest_entries(source_dir))
         archive_path = tmp_path / "legacy.zip"
@@ -525,7 +526,7 @@ def test_upgrade_preserves_field_owners(tree: str, crossed: bool, missing: bool,
         assert migrate_project_dir(alias / root.name)
         assert _media_snapshot(root) == expected
         _assert_second_upgrade_stable(root)
-        patch.setattr(tempfile, "tempdir", str(alias))
+        use_private_tempdir(patch, alias)
         manager = ProjectManager(base / "target")
         imported = ProjectArchiveService(manager).import_project_archive(package, confirm_report=True)
         target = manager.get_project_path(imported.project_name)
@@ -669,7 +670,7 @@ def test_episode_source_normalization_preserves_unrecreatable_bytes(
 def test_current_export_keeps_selected_storyboard(uploads: list[bool], later: list[bool]) -> None:
     with tempfile.TemporaryDirectory() as directory, pytest.MonkeyPatch.context() as patch:
         base = Path(directory)
-        patch.setattr(tempfile, "tempdir", str(base))
+        use_private_tempdir(patch, base)
         manager = ProjectManager(base / "source")
         manager.create_project("demo")
         manager.create_project_metadata("demo", "Demo", "Anime", "narration")

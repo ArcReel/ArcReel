@@ -6,6 +6,7 @@ import pytest
 
 from lib.agent.cli_lifecycle import CliActiveSessionConflictError
 from server.agent_runtime.cli_manager import CliLifecycleManager
+from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
@@ -45,7 +46,7 @@ async def test_update_excludes_leases_and_settles_process_group(tmp_path, monkey
         signals.append((pid, sig))
         finish.set()
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    stub_cli_spawn(monkeypatch, spawn)
     monkeypatch.setattr(os, "killpg", kill_group)
     job = await manager.start_controlled_update("claude_code", explicit_path=str(binary))
     (task,) = manager._tasks

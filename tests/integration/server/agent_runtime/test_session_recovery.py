@@ -7,9 +7,11 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.util import await_only
 
+from lib.db.models.mcp_server import McpServer
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, DriverRegistry, EngineCLINotFoundError
@@ -504,7 +506,7 @@ async def test_invalid_rewrite_preserves_running_parent_and_unmapped_first_entry
 
 
 async def test_registry_load_failure_revokes_issued_token(runtime, monkeypatch):
-    _, _, service, _ = runtime
+    _, factory, service, _ = runtime
     registry = SessionMCPTokenRegistry()
     manager = service.session_manager
     manager.configure_session_mcp(registry, lambda: "http://127.0.0.1/mcp")
@@ -516,13 +518,13 @@ async def test_registry_load_failure_revokes_issued_token(runtime, monkeypatch):
         issued.append(token.token)
         return token
 
-    async def fail_read(*args, **kwargs):
-        raise RuntimeError("registry unavailable")
+    async with factory.kw["bind"].begin() as conn:
+        await conn.run_sync(McpServer.__table__.drop)
 
     monkeypatch.setattr(registry, "issue", issue_token)
-    monkeypatch.setattr("server.agent_runtime.session_manager._load_session_mcp_servers", fail_read)
-    with pytest.raises(AgentStartupError):
+    with pytest.raises(AgentStartupError) as error:
         await manager.send_new_session("demo", "first")
+    assert isinstance(error.value.__cause__, OperationalError)
     assert len(issued) == 1
     assert registry.resolve(issued[0]) is None
 

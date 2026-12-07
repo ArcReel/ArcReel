@@ -567,11 +567,10 @@ async def test_cli_mutations_require_creator_identity(session_factory, tmp_path,
     from server.agent_runtime.cli_manager import CliJobStatus
     from server.auth import EMBEDDED_AGENT_SUB, create_token
 
-    manager = CliLifecycleManager(data_root=tmp_path)
+    manager = CliLifecycleManager(data_root=tmp_path, version_probe=AsyncMock(return_value="1"))
     job = CliJobStatus("example", "claude_code", "install", "queued", "queued", 0)
     monkeypatch.setattr(manager, "start_managed_install", AsyncMock(return_value=job))
     monkeypatch.setattr(manager, "start_controlled_update", AsyncMock(return_value=job))
-    monkeypatch.setattr("server.agent_runtime.cli_manager._probe_cli_version", AsyncMock(return_value="1"))
     app = _build_test_app(session_factory, cli_manager=manager)
     del app.dependency_overrides[get_current_user]
     monkeypatch.setenv("AUTH_ENABLED", "true")

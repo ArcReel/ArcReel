@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import sys
 
 import pytest
@@ -445,7 +444,7 @@ async def test_oauth_rejects_relative_state_dir_before_spawning_cli(
     async def unexpected_spawn(*args, **kwargs):
         pytest.fail(f"Unexpected CLI invocation for {endpoint}")
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", unexpected_spawn)
+    stub_cli_spawn(monkeypatch, unexpected_spawn)
     registry = DriverRegistry({"claude_code": ClaudeCodeDriver(default_cli_path=sys.executable)})
     agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
     response = await agent_config_client.request(

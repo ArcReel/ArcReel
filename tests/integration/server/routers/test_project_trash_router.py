@@ -435,20 +435,17 @@ async def test_overwrite_holds_evicted_version_until_purge(trash_client, trash_p
     assert not uses
 
 
-def test_concurrent_project_removal_after_memory_restore(trash_client, trash_project_dir, monkeypatch):
+def test_concurrent_project_removal_after_memory_restore(
+    trash_client, trash_project_dir, retire_project_on_trash_change
+):
     project = trash_project_dir
     store = AgentMemoryStore.for_project(project)
     store.write("page.md", b"note")
     store.delete("page.md")
     [record] = project_trash.list_records(project)
-    restore = project_trash.restore
+    retired = retire_project_on_trash_change(project)
 
-    def restore_then_remove(path, record_id):
-        result = restore(path, record_id)
-        path.rename(path.with_name("retired"))
-        return result
-
-    monkeypatch.setattr(project_trash, "restore", restore_then_remove)
     response = trash_client.post(f"{TRASH}/{record.id}/restore")
     assert response.status_code == 200, response.text
     assert response.json()["object"]["kind"] == "memory"
+    assert (retired / record.files[0]).read_bytes() == b"note"

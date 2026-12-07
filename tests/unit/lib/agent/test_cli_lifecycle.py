@@ -32,7 +32,7 @@ def _make_executable(path: Path, payload: bytes = b"#!/bin/sh\necho ok\n") -> Pa
 
 
 def _install_fake_managed(
-    data_root: Path, version: str, payload: bytes, *, leases: CliLeaseManager | None = None
+    data_root: Path, version: str, payload: bytes, *, leases: CliLeaseManager | None = None, **install_options
 ) -> Path:
     sha = hashlib.sha256(payload).hexdigest()
     artifact = ManagedReleaseArtifact(
@@ -48,6 +48,7 @@ def _install_fake_managed(
         download_to=lambda _url, dest: dest.write_bytes(payload),
         data_root=data_root,
         leases=leases,
+        **install_options,
     )
     assert receipt.version == version
     assert receipt.sha256 == sha
@@ -294,21 +295,17 @@ def test_explicit_old_binary_stays_until_its_last_session_exits(tmp_path):
     assert not binary.exists()
 
 
-def test_release_cannot_prune_version_being_published(tmp_path, monkeypatch):
-    from lib.agent import cli_lifecycle
-
+def test_release_cannot_prune_version_being_published(tmp_path):
     leases = CliLeaseManager(data_root=tmp_path)
     old = _install_fake_managed(tmp_path, "A", b"first", leases=leases)
     lease = leases.acquire(engine_kind="claude_code", executable_path=str(old), session_id="first", version="A")
     release_observed = threading.Event()
     published = threading.Event()
-    write = cli_lifecycle._write_json_atomic
 
-    def write_pointer(path, contents):
-        if path.name == "current.json":
-            published.set()
-            assert release_observed.wait(5)
-        write(path, contents)
+    def publish_directory(staged, dest):
+        os.replace(staged, dest)
+        published.set()
+        assert release_observed.wait(5)
 
     def release():
         assert published.wait(5)
@@ -323,10 +320,9 @@ def test_release_cannot_prune_version_being_published(tmp_path, monkeypatch):
             release_observed.set()
             leases.release(lease.lease_id)
 
-    monkeypatch.setattr(cli_lifecycle, "_write_json_atomic", write_pointer)
     with ThreadPoolExecutor(max_workers=1) as executor:
         releasing = executor.submit(release)
-        new = _install_fake_managed(tmp_path, "B", b"second", leases=leases)
+        new = _install_fake_managed(tmp_path, "B", b"second", leases=leases, publish_directory=publish_directory)
         releasing.result()
     assert new.is_file()
     assert not old.exists()

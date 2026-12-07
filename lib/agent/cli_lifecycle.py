@@ -720,6 +720,7 @@ def install_managed_artifact(
     download_to: Callable[[str, Path], None],
     data_root: Path | None = None,
     leases: CliLeaseManager | None = None,
+    publish_directory: Callable[[Path, Path], None] = os.replace,
 ) -> tuple[Path, ManagedInstallReceipt]:
     """Download, verify SHA-256 checksum, record receipt, and atomically activate a managed CLI version.
 
@@ -797,7 +798,7 @@ def install_managed_artifact(
                 _write_json_atomic(engine_root / receipt_rel, receipt.to_dict())
             else:
                 _write_json_atomic(version_stage / "receipt.json", receipt.to_dict())
-                os.replace(version_stage, final_version_dir)
+                publish_directory(version_stage, final_version_dir)
 
             _write_json_atomic(
                 engine_root / "current.json",
