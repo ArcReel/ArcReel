@@ -15,6 +15,7 @@ import tempfile
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -266,7 +267,7 @@ class ClaudeCodeSessionHandle:
         self._event_queue: asyncio.Queue[dict[str, Any] | BaseException | None] = asyncio.Queue()
         self._stdout_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
-        self._control_tasks: set[asyncio.Task[None]] = set()
+        self._control_tasks: dict[str, asyncio.Task[None]] = {}
         self._write_lock = asyncio.Lock()
         self._pending_controls: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._req_counter = 0
@@ -375,6 +376,9 @@ class ClaudeCodeSessionHandle:
             if self._spec.role == "review":
                 cmd.extend(["--tools", "", "--strict-mcp-config"])
 
+        if not self._spec.resume_thread_id or self._spec.fork_from_thread_id:
+            self._engine_thread_id = str(uuid.uuid4())
+            cmd.append(f"--session-id={self._engine_thread_id}")
         if self._spec.fork_from_thread_id:
             cmd.append(f"--resume={self._spec.fork_from_thread_id}")
             cmd.append("--fork-session")
@@ -382,9 +386,6 @@ class ClaudeCodeSessionHandle:
                 cmd.append(f"--resume-session-at={self._spec.fork_anchor_uuid}")
         elif self._spec.resume_thread_id:
             cmd.append(f"--resume={self._spec.resume_thread_id}")
-        else:
-            self._engine_thread_id = str(uuid.uuid4())
-            cmd.append(f"--session-id={self._engine_thread_id}")
 
         return cmd
 
@@ -520,11 +521,16 @@ class ClaudeCodeSessionHandle:
                     self._handle_control_response(frame)
                     continue
                 if frame_type == "control_request":
-                    task = asyncio.create_task(self._handle_incoming_control(frame))
-                    self._control_tasks.add(task)
-                    task.add_done_callback(self._control_tasks.discard)
+                    request_id = frame.get("request_id")
+                    if not self._closed and isinstance(request_id, str) and request_id not in self._control_tasks:
+                        task = asyncio.create_task(self._handle_incoming_control(frame))
+                        self._control_tasks[request_id] = task
+                        task.add_done_callback(partial(self._forget_control, request_id))
                     continue
                 if frame_type == "control_cancel_request":
+                    request_id = frame.get("request_id")
+                    if isinstance(request_id, str) and (task := self._control_tasks.get(request_id)) is not None:
+                        task.cancel()
                     continue
                 if frame_type == "rate_limit_event":
                     windows = _parse_rate_limit_windows(frame)
@@ -543,7 +549,11 @@ class ClaudeCodeSessionHandle:
             if rc not in (0, None) and not self._closed:
                 err = EngineProcessError(f"Claude Code CLI exited with code {rc}", exit_code=rc)
                 self._fail_pending_controls(err)
+                self._event_queue.put_nowait(err)
             self._event_queue.put_nowait(None)
+
+    def _forget_control(self, request_id: str, _task: asyncio.Task[None]) -> None:
+        self._control_tasks.pop(request_id, None)
 
     def _fail_pending_controls(self, exc: BaseException) -> None:
         for fut in list(self._pending_controls.values()):
@@ -711,11 +721,11 @@ class ClaudeCodeSessionHandle:
                 async with asyncio.timeout(3.0):
                     await self.interrupt()
 
-        for task in list(self._control_tasks):
+        for task in self._control_tasks.values():
             if not task.done():
                 task.cancel()
         if self._control_tasks:
-            await asyncio.gather(*self._control_tasks, return_exceptions=True)
+            await asyncio.gather(*self._control_tasks.values(), return_exceptions=True)
         self._control_tasks.clear()
 
         proc = self._process

@@ -329,7 +329,6 @@ class ManagedSession:
     entry_pipeline: SessionEntryPipeline | None = None
     initial_user_log_entry: dict[str, Any] | None = None
     last_user_prompt: str = ""
-    turn_usage_recorded: bool = True
     agent_pricing: AgentPricing = field(default_factory=AgentPricing)
     billing_mode: str = "metered"
     connection_id: int | None = None
@@ -345,7 +344,7 @@ class ManagedSession:
     context_usage_tracker: ContextUsageTracker = field(default_factory=ContextUsageTracker)
     interrupt_requested: bool = False
     last_activity: float = field(default_factory=time.monotonic)
-    turn_outcome: SessionStatus | None = None
+    turn_result: dict[str, Any] | None = None
     _event_task: asyncio.Task[None] | None = None
     _running_epoch: int = 0
 
@@ -368,7 +367,7 @@ class ManagedSession:
         if self.status == "running":
             return False
         self.status = "running"
-        self.turn_outcome = None
+        self.turn_result = None
         return True
 
     def find_queued_message(
@@ -784,6 +783,17 @@ class SessionManager:
                     managed.session_allowed_rules.add(rule_key)
                     await self._persist_always_allowed_rule(rule_key)
                 return resolution
+            except asyncio.CancelledError:
+                if fut.cancelled() or not fut.done():
+                    managed.channel.broadcast(
+                        {
+                            "type": "approval_resolved",
+                            "session_id": session_id,
+                            "approval_id": request.approval_id,
+                            "decision": "cancelled",
+                        }
+                    )
+                raise
             finally:
                 managed.pending_approvals.pop(request.approval_id, None)
 
@@ -874,11 +884,14 @@ class SessionManager:
                 sdk_stderr="\n".join(stderr_lines),
             ) from exc
 
+        return managed
+
+    def _install_resident(self, managed: ManagedSession) -> None:
+        self.sessions[managed.session_id] = managed
         managed._event_task = asyncio.create_task(
             self._consume_handle_events(managed),
-            name=f"agent-events-{session_id[:8]}",
+            name=f"agent-events-{managed.session_id[:8]}",
         )
-        return managed
 
     def _revoke_mcp_token(self, managed: ManagedSession) -> None:
         if self._mcp_token_registry is not None and managed.mcp_token:
@@ -893,18 +906,27 @@ class SessionManager:
             raise
         except Exception as exc:
             logger.exception("引擎事件流异常 session_id=%s", managed.session_id)
-            managed.status = "error"
-            await self.meta_store.update_status(managed.session_id, "error")
-            managed.channel.broadcast(
-                {
-                    "type": "runtime_status",
-                    "session_id": managed.session_id,
-                    "status": "error",
-                    "subtype": "engine_error",
-                    "is_error": True,
-                    "error": redact_diagnostic_text(exc),
-                }
-            )
+            async with managed.send_lock:
+                try:
+                    await self._record_turn_usage(managed, "error")
+                    await self.meta_store.update_status(managed.session_id, "error")
+                finally:
+                    managed.status = "error"
+                    if self.sessions.get(managed.session_id) is managed:
+                        self.sessions.pop(managed.session_id)
+                        if managed.channel.has_subscribers:
+                            self._pending_channels[managed.session_id] = managed.channel
+                    managed.channel.broadcast(
+                        {
+                            "type": "runtime_status",
+                            "session_id": managed.session_id,
+                            "status": "error",
+                            "subtype": "engine_error",
+                            "is_error": True,
+                            "error": redact_diagnostic_text(exc),
+                        }
+                    )
+                    await self._teardown_managed(managed)
         finally:
             if managed.status == "running":
                 final_status: SessionStatus = "interrupted" if managed.interrupt_requested else "idle"
@@ -938,35 +960,16 @@ class SessionManager:
             return
 
         if msg_type == "command_lifecycle":
-            cmd_uuid = frame.get("command_uuid")
-            cmd_state = str(frame.get("state") or "")
-            if isinstance(cmd_uuid, str):
-                queued = managed.find_queued_message(cli_uuid=cmd_uuid)
-                if queued is not None:
-                    if cmd_state in {"started", "accepted"}:
-                        managed.queued_messages = [q for q in managed.queued_messages if q.id != queued.id]
-                        managed.channel.broadcast(
-                            {"type": "queued_message", "op": "remove", "id": queued.id, "withdrawn": False}
-                        )
-                        if managed.entry_pipeline is not None:
-                            await managed.entry_pipeline.append_user_entry(queued.entry, client_key=queued.client_key)
-                    elif cmd_state in {"cancelled", "dropped"}:
-                        queued.withdrawn = True
-                        managed.queued_messages = [q for q in managed.queued_messages if q.id != queued.id]
-                        managed.channel.broadcast(
-                            {
-                                "type": "queued_message",
-                                "op": "remove",
-                                "id": queued.id,
-                                "withdrawn": True,
-                                "message": queued.to_payload() if queued.withdrawal == "edit" else None,
-                            }
-                        )
+            async with managed.send_lock:
+                await self._handle_command_lifecycle(managed, frame)
             return
 
         if msg_type == "user":
             cli_uuid = frame.get("uuid")
             if isinstance(cli_uuid, str) and cli_uuid in managed.sent_message_entries:
+                content = frame.get("content")
+                if isinstance(content, str | list):
+                    managed.last_user_prompt = _content_text(content)
                 entry_uuid = managed.sent_message_entries[cli_uuid]
                 replayed = {
                     **frame,
@@ -985,28 +988,52 @@ class SessionManager:
             model_usage = frame.get("model_usage")
             managed.context_usage_tracker.observe_result_model_usage(model_usage)
             resolved_status = resolve_result_status(frame, interrupt_requested=managed.interrupt_requested)
-            managed.turn_outcome = resolved_status
             frame = {**frame, "session_status": resolved_status}
+            managed.turn_result = frame
+            managed.interrupt_requested = False
             await self._record_turn_usage(managed, resolved_status, model_usage=model_usage)
             await self._update_context_usage_from_turn(managed)
 
         if managed.entry_pipeline is not None:
             await managed.entry_pipeline.handle_message(frame)
 
-        if msg_type == "result":
-            await self._settle_turn_idle(managed, result_frame=frame)
+    async def _handle_command_lifecycle(self, managed: ManagedSession, frame: dict[str, Any]) -> None:
+        cmd_uuid = frame.get("command_uuid")
+        if not isinstance(cmd_uuid, str):
+            return
+        queued = managed.find_queued_message(cli_uuid=cmd_uuid)
+        if queued is None:
+            return
+        state = frame.get("state")
+        if state in ("started", "accepted"):
+            if state == "started":
+                managed.last_user_prompt = _content_text(queued.content)
+            if managed.entry_pipeline is not None:
+                await managed.entry_pipeline.append_user_entry(queued.entry, client_key=queued.client_key)
+        elif state in ("cancelled", "dropped"):
+            queued.withdrawn = True
+        else:
+            return
+        managed.queued_messages = [q for q in managed.queued_messages if q.id != queued.id]
+        payload: dict[str, Any] = {
+            "type": "queued_message",
+            "op": "remove",
+            "id": queued.id,
+            "withdrawn": queued.withdrawn,
+        }
+        if queued.withdrawn:
+            payload["message"] = queued.to_payload() if queued.withdrawal == "edit" else None
+        managed.channel.broadcast(payload)
 
-    async def _settle_turn_idle(
-        self,
-        managed: ManagedSession,
-        *,
-        result_frame: dict[str, Any] | None = None,
-    ) -> None:
-        if managed.status != "running" and result_frame is None:
+    async def _settle_turn_idle(self, managed: ManagedSession) -> None:
+        if managed.status != "running":
             return
         managed.engine_turn_open = False
-        final_status: SessionStatus = managed.turn_outcome or (
-            "interrupted" if managed.interrupt_requested else "completed"
+        result_frame, managed.turn_result = managed.turn_result, None
+        final_status: SessionStatus = (
+            resolve_result_status(result_frame)
+            if result_frame is not None
+            else ("interrupted" if managed.interrupt_requested else "completed")
         )
         managed.interrupt_requested = False
         managed.status = final_status
@@ -1020,8 +1047,8 @@ class SessionManager:
                     await self._publish_context_usage(managed, snap)
             except Exception:
                 logger.debug("采集空闲上下文用量失败 session_id=%s", managed.session_id, exc_info=True)
-            if managed.status != final_status:
-                return
+        if managed.status != final_status:
+            return
         payload: dict[str, Any] = {
             "type": "runtime_status",
             "session_id": managed.session_id,
@@ -1040,9 +1067,7 @@ class SessionManager:
         *,
         model_usage: object = None,
     ) -> None:
-        if managed.turn_usage_recorded:
-            return
-        managed.turn_usage_recorded = True
+        prompt, managed.last_user_prompt = managed.last_user_prompt, ""
         turn_usages = managed.usage_meter.close_turn(model_usage)
         if not turn_usages:
             return
@@ -1058,7 +1083,7 @@ class SessionManager:
             await self._ledger.record_agent_turn(
                 project_name=managed.project_name,
                 session_id=managed.session_id,
-                prompt=managed.last_user_prompt or None,
+                prompt=prompt or None,
                 user_id=DEFAULT_USER_ID,
                 provider=provider_tag,
                 pricing=managed.agent_pricing,
@@ -1144,16 +1169,15 @@ class SessionManager:
                 client_key=client_key,
             )
             managed.initial_user_log_entry = authoritative
-            self.sessions[session_id] = managed
             managed.channel.broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
 
             cli_uuid = str(uuid4())
             managed.sent_message_entries[cli_uuid] = str(authoritative["uuid"])
             managed.last_user_prompt = _content_text(content)
-            managed.turn_usage_recorded = False
             managed.enter_running()
             await self.meta_store.update_status(session_id, "running")
             await managed.handle.send_message(content, message_uuid=cli_uuid)
+            self._install_resident(managed)
         except BaseException:
             self.sessions.pop(session_id, None)
             await self._teardown_managed(managed)
@@ -1179,7 +1203,10 @@ class SessionManager:
             raise SessionArchivedError(session_id)
         managed = self.sessions.get(session_id)
         if managed is not None:
-            return managed
+            async with managed.send_lock:
+                resident = self.sessions.get(session_id)
+                if resident is not None:
+                    return resident
 
         await self._evict_if_at_capacity(excluding=session_id)
         connection, settings = await self._load_connection_and_settings(meta.connection_id)
@@ -1201,7 +1228,6 @@ class SessionManager:
             fork_anchor_uuid=fork_anchor_uuid,
             expected_account_ref=meta.account_ref,
         )
-        self.sessions[session_id] = managed
         if managed.handle.engine_thread_id or managed.account_ref:
             with contextlib.suppress(Exception):
                 await self.meta_store.update_engine_binding(
@@ -1210,6 +1236,7 @@ class SessionManager:
                     account_ref=managed.account_ref,
                     engine_kind=managed.engine_kind,
                 )
+        self._install_resident(managed)
         return managed
 
     async def send_message(
@@ -1266,7 +1293,6 @@ class SessionManager:
             )
             managed.channel.broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
             managed.last_user_prompt = _content_text(content)
-            managed.turn_usage_recorded = False
             managed.enter_running()
             await self.meta_store.update_status(session_id, "running")
             await managed.handle.send_message(content, message_uuid=cli_uuid)
@@ -1302,7 +1328,6 @@ class SessionManager:
                 )
                 managed.channel.broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
                 managed.last_user_prompt = content
-                managed.turn_usage_recorded = False
                 managed.enter_running()
                 await self.meta_store.update_status(session_id, "running")
                 return InputReceipt(message_uuid=cli_uuid, accepted_by_engine=True, queued=False)
@@ -1557,7 +1582,6 @@ class SessionManager:
         )
 
         if new_managed is not None and managed is not None:
-            self.sessions[session_id] = new_managed
             if new_managed.handle.engine_thread_id:
                 with contextlib.suppress(Exception):
                     await self.meta_store.update_engine_binding(
@@ -1566,6 +1590,7 @@ class SessionManager:
                         account_ref=new_managed.account_ref,
                         engine_kind=new_managed.engine_kind,
                     )
+            self._install_resident(new_managed)
             await self._teardown_managed(managed, close_channel=False)
         elif managed is not None:
             managed.model = target_model
@@ -1620,7 +1645,11 @@ class SessionManager:
         with contextlib.suppress(Exception):
             await managed.handle.close(interrupt_first=managed.status == "running")
 
-        if managed._event_task is not None and not managed._event_task.done():
+        if (
+            managed._event_task is not None
+            and managed._event_task is not asyncio.current_task()
+            and not managed._event_task.done()
+        ):
             managed._event_task.cancel()
             with contextlib.suppress(BaseException):
                 await managed._event_task

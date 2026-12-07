@@ -33,12 +33,14 @@ from server.agent_runtime.driver import (
     EngineAccountMismatchError,
     EngineCapabilities,
 )
-from server.agent_runtime.event_log import EventLogStore
+from server.agent_runtime.event_log import EventLogStore, build_user_entry
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
+from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_manager import (
     DriverDelegatedSessionRunner,
     SessionArchivedError,
+    SessionBusyError,
     SessionConfigSwitchError,
 )
 from server.agent_runtime.session_store import SessionMetaStore
@@ -723,3 +725,75 @@ async def test_delegated_review_session_mcp_and_archived_readonly_and_approvals(
     finally:
         await service.shutdown()
         await engine.dispose()
+
+
+@pytest.fixture
+async def queued_run(tmp_path: Path, request):
+    commands: asyncio.Queue[FakeTurnContext] = asyncio.Queue()
+
+    async def manual_frames(ctx: FakeTurnContext) -> None:
+        commands.put_nowait(ctx)
+
+    driver = FakeEngineDriver(turn_handler=manual_frames)
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
+    manager = service.session_manager
+    try:
+        sid = (await service.send_or_create("demo", "first"))["session_id"]
+        handle = driver.handles[0]
+        first = (await asyncio.wait_for(commands.get(), 3)).message_uuid
+        handle.push_event({"type": "system", "subtype": "session_state_changed", "state": "running"})
+        handle.push_event({"type": "command_lifecycle", "command_uuid": first, "state": "queued"})
+        handle.push_event({"type": "command_lifecycle", "command_uuid": first, "state": "started"})
+        if getattr(request, "param", None) == "wakeup":
+            meta = await service.meta_store.get(sid)
+            assert meta is not None
+            await manager.send_wakeup_message(
+                sid,
+                "second",
+                meta=meta,
+                client_key="wakeup-2",
+                user_entry=build_user_entry([{"type": "text", "text": "second"}]),
+            )
+        else:
+            await service.send_or_create("demo", "second", session_id=sid)
+        second = (await asyncio.wait_for(commands.get(), 3)).message_uuid
+        handle.push_event({"type": "command_lifecycle", "command_uuid": second, "state": "queued"})
+        handle.push_event({"type": "user", "uuid": first, "content": "first"})
+        handle.push_event(
+            {"type": "result", "subtype": "success", "model_usage": {"claude-sonnet-4-6": {"outputTokens": 3}}}
+        )
+        handle.push_event({"type": "command_lifecycle", "command_uuid": first, "state": "completed"})
+        handle.push_event({"type": "command_lifecycle", "command_uuid": second, "state": "started"})
+        handle.push_event({"type": "user", "uuid": second, "content": "second"})
+        async with manager.stream_messages(sid) as stream, asyncio.timeout(3):
+            async for item in stream:
+                if isinstance(item, LiveMessage) and item.message.get("op") == "remove":
+                    break
+        yield sid, second, handle, factory, service
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("queued_run", ["user", "wakeup"], indirect=True)
+async def test_each_queued_result_records_its_own_usage_and_prompt(queued_run) -> None:
+    sid, second, handle, factory, service = queued_run
+    handle.push_event(
+        {"type": "result", "subtype": "success", "model_usage": {"claude-sonnet-4-6": {"outputTokens": 8}}}
+    )
+    handle.push_event({"type": "command_lifecycle", "command_uuid": second, "state": "completed"})
+    handle.push_event({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+    async with service.session_manager.stream_messages(sid) as stream, asyncio.timeout(3):
+        async for item in stream:
+            if isinstance(item, LiveMessage) and item.message.get("type") == "log_turn_complete":
+                break
+    await _wait_idle(service, sid)
+    async with factory() as db:
+        rows = (await db.scalars(select(ApiCall).where(ApiCall.session_id == sid).order_by(ApiCall.id))).all()
+    assert [(row.prompt, row.output_tokens) for row in rows] == [("first", 3), ("second", 5)]
+
+
+async def test_queued_run_blocks_reconfiguration_between_results(queued_run) -> None:
+    sid, _second, _handle, _factory, service = queued_run
+    with pytest.raises(SessionBusyError):
+        await service.update_session_config("demo", sid, reasoning_effort_provided=True, reasoning_effort="high")

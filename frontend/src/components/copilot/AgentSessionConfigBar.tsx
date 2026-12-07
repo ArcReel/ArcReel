@@ -352,10 +352,10 @@ function PermissionModeSelect({
         size="sm"
         aria-label={t("dashboard:agent_permission_mode_label")}
         data-testid="agent-permission-mode-select"
-        className="min-w-0 max-w-28 shrink"
+        className="max-w-28 shrink"
       >
         <Shield className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-        <SelectValue />
+        <SelectValue className="hidden @min-[24rem]/agent:block" />
       </SelectTrigger>
       <SelectContent side="top" align="start">
         {items.map((item) => (

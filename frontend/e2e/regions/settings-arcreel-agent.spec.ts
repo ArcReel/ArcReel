@@ -56,6 +56,26 @@ const MANY_AGENT_PROVIDERS: ApiOverrides = {
   },
 };
 
+const OAUTH_PROBE_NOT_INSTALLED: ApiOverrides = {
+  "GET /api/v1/agent/oauth/probe?engine_kind=claude_code": {
+    status: 200,
+    body: {
+      engine_kind: "claude_code",
+      cli_installed: false,
+      cli_path: null,
+      cli_version: null,
+      logged_in: false,
+      auth_method: null,
+      account_ref: null,
+      account_label: null,
+      plan_tier: null,
+      state_dir: null,
+      limits: [],
+      available_models: [],
+    },
+  },
+};
+
 async function sectionReady(page: Page) {
   await page.getByRole("heading", { name: /智能体接入|Agent 供应商/ }).waitFor();
 }
@@ -96,10 +116,11 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
     viewports: "both",
     a11y: true,
     path: PATH,
+    api: OAUTH_PROBE_NOT_INSTALLED,
     ready: sectionReady,
     act: async (page) => {
-      await page.getByRole("button", { name: "添加供应商" }).click();
-      const dialog = page.getByRole("dialog", { name: "添加供应商" });
+      await page.getByRole("button", { name: "添加接入" }).click();
+      const dialog = page.getByRole("dialog", { name: "添加接入" });
       await dialog.getByRole("button", { name: "高级模型路由" }).click();
       const last = dialog.getByRole("combobox", { name: "子智能体模型" });
       await last.scrollIntoViewIfNeeded();
