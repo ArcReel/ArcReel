@@ -35,6 +35,7 @@ from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers.agent_cli import get_cli_manager
 from server.routers.agent_cli import router as agent_cli_router
+from server.routers.api_keys import router as api_keys_router
 from server.routers.mcp_registry import router as mcp_registry_router
 
 
@@ -440,6 +441,28 @@ async def test_embedded_registry_read_only(session_factory, monkeypatch, method,
         assert (await client.request(method, base + path, json=body)).status_code == 403
         client.headers["Authorization"] = "Bearer " + create_token("creator")
         assert (await client.request(method, base + path, json=body)).status_code in (200, 201, 204)
+
+
+async def test_embedded_agent_cannot_mint_api_key_to_reach_creator_routes(session_factory, monkeypatch):
+    from server.auth import create_token
+
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", "test-only-registry-signer")
+    app = _build_test_app(session_factory)
+    app.include_router(api_keys_router, prefix="/api/v1")
+    del app.dependency_overrides[get_current_user]
+    stdio = {"name": "minted", "command": "sample", "enabled": True}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        embedded = {"Authorization": "Bearer " + create_token("embedded-agent")}
+        assert (await client.post("/api/v1/api-keys", json={"name": "agent"}, headers=embedded)).status_code == 403
+        assert (await client.get("/api/v1/api-keys", headers=embedded)).status_code == 403
+        assert (await client.post("/api/v1/mcp-servers", json=stdio, headers=embedded)).status_code == 403
+
+        creator = {"Authorization": "Bearer " + create_token("creator")}
+        minted = await client.post("/api/v1/api-keys", json={"name": "creator"}, headers=creator)
+        assert minted.status_code == 201
+        assert (await client.delete(f"/api/v1/api-keys/{minted.json()['id']}", headers=embedded)).status_code == 403
+        assert (await client.get("/api/v1/mcp-servers", headers=creator)).json()["servers"] == []
 
 
 async def test_registry_localized_validation(session_factory):

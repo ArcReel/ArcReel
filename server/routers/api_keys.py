@@ -8,7 +8,7 @@ import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
@@ -20,6 +20,7 @@ from server.auth import (
     CurrentUserInfo,
     hash_api_key,
     invalidate_api_key_cache,
+    reject_embedded_agent,
 )
 from server.i18n import Translator
 
@@ -27,7 +28,7 @@ router = APIRouter()
 
 
 def _require_jwt_auth(user: CurrentUserInfo, _t: Callable[..., str]) -> None:
-    """确保请求通过 JWT 认证（非 API Key）。API Key 管理操作不允许由 API Key 本身执行。"""
+    """确保请求通过 JWT 认证（非 API Key）。API Key 管理操作不允许由 API Key 本身执行，内嵌 Agent 令牌由路由守卫拒绝。"""
     if user.sub.startswith("apikey:"):
         raise HTTPException(status_code=403, detail=_t("jwt_auth_required"))
 
@@ -68,7 +69,7 @@ class ApiKeyInfo(BaseModel):
     last_used_at: str | None
 
 
-@router.post("/api-keys", status_code=201)
+@router.post("/api-keys", status_code=201, dependencies=[Depends(reject_embedded_agent)])
 async def create_api_key(
     body: CreateApiKeyRequest,
     user: CurrentUser,
@@ -109,7 +110,7 @@ async def create_api_key(
     )
 
 
-@router.get("/api-keys")
+@router.get("/api-keys", dependencies=[Depends(reject_embedded_agent)])
 async def list_api_keys(
     user: CurrentUser,
     _t: Translator,
@@ -123,7 +124,7 @@ async def list_api_keys(
     return [ApiKeyInfo(**row) for row in rows]
 
 
-@router.delete("/api-keys/{key_id}", status_code=204)
+@router.delete("/api-keys/{key_id}", status_code=204, dependencies=[Depends(reject_embedded_agent)])
 async def delete_api_key(
     key_id: int,
     user: CurrentUser,
