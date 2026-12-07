@@ -103,9 +103,11 @@ export function AddCredentialModal({
   const [probingOAuth, setProbingOAuth] = useState(false);
   const [oauthLogin, setOauthLogin] = useState<OAuthLoginStart | null>(null);
   const [oauthCallbackInput, setOauthCallbackInput] = useState("");
-  const [oauthBusy, setOauthBusy] = useState(false);
+  const [busyLoginOperation, setBusyLoginOperation] = useState<number | null>(null);
+  const oauthBusy = busyLoginOperation !== null;
 
   const sessionRef = useRef(0);
+  const loginOperation = useRef(0);
 
   const probeController = useRef<AbortController | null>(null);
   const oauthScope = useMemo(() => ({
@@ -158,6 +160,7 @@ export function AddCredentialModal({
   useEffect(
     () => () => {
       sessionRef.current += 1;
+      loginOperation.current += 1;
       probeController.current?.abort();
     },
     [open],
@@ -196,6 +199,7 @@ export function AddCredentialModal({
     setSubmitError(result.status === "failed" ? result.error || t("auth:login_failed") : null);
     if (result.status === "completed") {
       setOauthCallbackInput("");
+      setOauthProbe(null);
       void runOAuthProbe();
     }
   };
@@ -206,16 +210,17 @@ export function AddCredentialModal({
   useEffect(() => {
     if (!open || !isSubscription || oauthBusy || !pendingLoginId || !loginEngine) return;
     const controller = new AbortController();
+    const operation = loginOperation.current;
     let inFlight = false;
     const poll = async () => {
       if (inFlight) return;
       inFlight = true;
       try {
         const result = await API.pollAgentOAuthLogin(pendingLoginId, loginEngine, { signal: controller.signal });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || operation !== loginOperation.current) return;
         applyPolledLogin(result);
       } catch (err) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || operation !== loginOperation.current) return;
         setSubmitError(errMsg(err));
         if (err instanceof ApiRequestError && err.status === 404) setOauthLogin(null);
       } finally {
@@ -230,16 +235,16 @@ export function AddCredentialModal({
   }, [open, isSubscription, oauthBusy, pendingLoginId, loginEngine]);
 
   const submitLoginAction = async (request: () => Promise<OAuthLoginStart>) => {
-    const session = sessionRef.current;
-    setOauthBusy(true);
+    const operation = ++loginOperation.current;
+    setBusyLoginOperation(operation);
     setSubmitError(null);
     try {
       const result = await request();
-      if (session === sessionRef.current) applyLoginResult(result);
+      if (operation === loginOperation.current) applyLoginResult(result);
     } catch (err) {
-      if (session === sessionRef.current) setSubmitError(errMsg(err));
+      if (operation === loginOperation.current) setSubmitError(errMsg(err));
     } finally {
-      setOauthBusy(false);
+      setBusyLoginOperation((current) => current === operation ? null : current);
     }
   };
 
@@ -353,7 +358,9 @@ export function AddCredentialModal({
     }
   };
 
-  const account = oauthProbe?.logged_in ? oauthProbe : initial;
+  const completedLogin = oauthLogin?.status === "completed" ? oauthLogin : null;
+  const detectedAccount = oauthProbe ? (oauthProbe.logged_in ? oauthProbe : null) : completedLogin;
+  const account = completedLogin ? detectedAccount : detectedAccount ?? initial;
   const accountChanged = (["account_ref", "account_label", "plan_tier"] as const)
     .some((key) => (account?.[key] ?? null) !== (initial?.[key] ?? null));
 
@@ -399,7 +406,10 @@ export function AddCredentialModal({
   const availableProtocols = routes?.filter((route) => route.available_engine_kinds.length > 0).map((route) => route.protocol)
     ?? ["anthropic"];
   const submitDisabled = isSubscription
-    ? submitting || (mode === "create" && oauthProbe !== null && !oauthProbe.logged_in) || (mode === "edit" && !form.isDirty(initial) && !accountChanged)
+    ? submitting || oauthBusy || Boolean(pendingLoginId)
+      || Boolean(completedLogin && !account?.account_ref && !account?.account_label)
+      || (mode === "create" && oauthProbe !== null && !detectedAccount)
+      || (mode === "edit" && !form.isDirty(initial) && !accountChanged)
     : submitting ||
       (mode === "create" && !form.apiKey.trim() && !importSource) ||
       !form.baseUrl.trim() ||
@@ -428,9 +438,20 @@ export function AddCredentialModal({
                   variant="outline"
                   value={[form.authMode]}
                   onValueChange={(next: string[]) => {
-                    if (next[0] === "subscription" || next[0] === "api_key") {
-                      form.setAuthMode(next[0]);
-                      setSubmitError(null);
+                    const mode = next[0];
+                    if ((mode !== "subscription" && mode !== "api_key") || mode === form.authMode) return;
+                    loginOperation.current += 1;
+                    setOauthLogin(null);
+                    setOauthCallbackInput("");
+                    setBusyLoginOperation(null);
+                    setSubmitError(null);
+                    form.setAuthMode(mode);
+                    if (mode === "api_key") {
+                      probeController.current?.abort();
+                      setOauthProbe(null);
+                      setProbingOAuth(false);
+                    } else if (probeController.current?.signal.aborted) {
+                      void runOAuthProbe();
                     }
                   }}
                   spacing={1.5}
@@ -471,14 +492,14 @@ export function AddCredentialModal({
                   </Button>
                 </div>
 
-                {oauthProbe?.logged_in ? (
+                {detectedAccount ? (
                   <div className="flex items-center gap-2 rounded-md border border-good/40 bg-good/10 px-3 py-2 text-xs text-good">
                     <CheckCircle aria-hidden className="size-4 shrink-0" />
                     <span>
                       {t("agent_oauth_detected_account", {
-                        account: oauthProbe.account_label || oauthProbe.account_ref || "Claude",
+                        account: detectedAccount.account_label || detectedAccount.account_ref || "Claude",
                       })}
-                      {oauthProbe.plan_tier ? ` · ${oauthProbe.plan_tier}` : ""}
+                      {detectedAccount.plan_tier ? ` · ${detectedAccount.plan_tier}` : ""}
                     </span>
                   </div>
                 ) : (
@@ -552,7 +573,7 @@ export function AddCredentialModal({
                     id="cred-name"
                     value={form.displayName}
                     onChange={(e) => form.setDisplayName(e.target.value)}
-                    placeholder={oauthProbe?.account_label ? `Claude (${oauthProbe.account_label})` : t("agent_oauth_name_placeholder")}
+                    placeholder={detectedAccount?.account_label ? `Claude (${detectedAccount.account_label})` : t("agent_oauth_name_placeholder")}
                   />
                 </Field>
               </div>

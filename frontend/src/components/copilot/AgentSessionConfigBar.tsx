@@ -335,6 +335,10 @@ function PermissionModeSelect({
 
   if (items.length <= 1) return null;
 
+  const currentLabel = t("dashboard:agent_permission_mode_label", {
+    mode: t(`dashboard:agent_permission_mode_${currentMode.replace(/-/g, "_")}`),
+  });
+
   const handleModeChange = (next: string | null) => {
     if (!next || disabled) return;
     if (next === currentMode) return;
@@ -350,7 +354,8 @@ function PermissionModeSelect({
     >
       <SelectTrigger
         size="sm"
-        aria-label={t("dashboard:agent_permission_mode_label")}
+        aria-label={currentLabel}
+        title={currentLabel}
         data-testid="agent-permission-mode-select"
         className="max-w-28 shrink"
       >

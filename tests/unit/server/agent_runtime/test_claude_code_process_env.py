@@ -105,9 +105,9 @@ async def test_subscription_connection_keeps_its_configured_state_dir(
     assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "sub-state")
 
 
-@pytest.mark.parametrize("use_default", [True, False])
+@pytest.mark.parametrize("configured", ["~/.claude", "relative", "absolute"])
 async def test_oauth_login_and_status_use_the_same_selected_config(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, use_default: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, configured: str
 ) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "parent-config"))
     config_dirs = {}
@@ -119,10 +119,16 @@ async def test_oauth_login_and_status_use_the_same_selected_config(
         return await spawn(sys.executable, "-c", """print('{"loggedIn": true}')""", env=env, **kwargs)
 
     stub_cli_spawn(monkeypatch, fake_cli)
-    custom = str(tmp_path / "oauth")
+    monkeypatch.chdir(tmp_path)
+    state_dir = str(tmp_path / "oauth") if configured == "absolute" else configured
     driver = ClaudeCodeDriver(default_cli_path=sys.executable)
-    login = await driver.start_oauth_login(state_dir="~/.claude" if use_default else custom)
+    login = await driver.start_oauth_login(state_dir=state_dir)
 
     assert login.status == "completed"
-    expected = None if use_default else custom
+    expected = None if configured == "~/.claude" else str(tmp_path / state_dir)
+    connection = AgentConnection(id=8, auth_mode="subscription", state_dir=state_dir)
+    project = tmp_path / "project"
+    project.mkdir()
+    session_env = await _spawned_env(monkeypatch, project, connection, {})
     assert config_dirs == {"login": expected, "status": expected}
+    assert session_env.get("CLAUDE_CONFIG_DIR") == expected

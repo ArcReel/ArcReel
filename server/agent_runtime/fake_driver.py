@@ -90,7 +90,12 @@ class FakeEngineSessionHandle:
         if not self._closed:
             self._events.put_nowait(frame)
 
+    def end_event_stream(self) -> None:
+        self._events.put_nowait(None)
+
     async def start(self) -> None:
+        if self._driver.before_start is not None:
+            await self._driver.before_start(self)
         if self._driver.fail_next_start is not None:
             exc = self._driver.fail_next_start
             self._driver.fail_next_start = None
@@ -294,7 +299,7 @@ class FakeEngineSessionHandle:
             await asyncio.gather(*self._turn_tasks, return_exceptions=True)
         self._turn_tasks.clear()
         self._waiting.clear()
-        self._events.put_nowait(None)
+        self.end_event_stream()
 
 
 @dataclass
@@ -320,6 +325,7 @@ class FakeEngineDriver:
     default_output_tokens: int = 250
     accept_inputs: bool = True
     turn_handler: TurnHandler | None = None
+    before_start: Callable[[FakeEngineSessionHandle], Awaitable[None]] | None = None
     fail_next_start: BaseException | None = None
     fail_next_send: BaseException | None = None
     fail_next_set_model: BaseException | None = None

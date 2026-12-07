@@ -49,14 +49,15 @@ class SessionBranchService:
             raise SessionBranchError(f"session {session_id} not found")
         if meta.archived_readonly:
             raise SessionBranchError(f"archived legacy session {session_id} cannot be branched")
-        for index, entry in enumerate(await self._event_log.list_entries(session_id)):
+        entries = await self._event_log.list_entries(session_id)
+        for index, entry in enumerate(entries):
             if entry.get("uuid") != anchor_entry_uuid:
                 continue
             if entry.get("type") != "user" or entry.get("subtype") or entry.get("parent_tool_use_id"):
                 break
             if index == 0:
                 return meta, None
-            anchor = await self._event_log.resolve_user_message_anchor(session_id, anchor_entry_uuid)
+            anchor = await self._event_log.resolve_prefix_anchor(session_id, entries[:index])
             if not meta.engine_thread_id or not anchor:
                 raise BranchAnchorError("Native thread or message binding unavailable for the selected prefix")
             return meta, anchor

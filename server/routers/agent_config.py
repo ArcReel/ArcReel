@@ -6,7 +6,8 @@ Route prefix: /api/v1/agent
 from __future__ import annotations
 
 import logging
-from typing import Literal, NoReturn
+from pathlib import Path
+from typing import Annotated, Literal, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -67,10 +68,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/agent", tags=["Agent 配置"])
 
 
-def _driver_registry() -> DriverRegistry:
+def get_driver_registry() -> DriverRegistry:
     from server.routers.assistant import get_assistant_service
 
     return get_assistant_service().session_manager.drivers
+
+
+RegistryDep = Annotated[DriverRegistry, Depends(get_driver_registry)]
 
 
 class PresetProviderResponse(BaseModel):
@@ -130,8 +134,7 @@ class ProtocolsResponse(BaseModel):
 
 
 @router.get("/protocols", response_model=ProtocolsResponse)
-async def list_protocols() -> ProtocolsResponse:
-    registry = _driver_registry()
+async def list_protocols(registry: RegistryDep) -> ProtocolsResponse:
     available = {cap.engine_kind for cap in registry.list_capabilities()}
     return ProtocolsResponse(
         protocols=[
@@ -152,8 +155,8 @@ class EnginesResponse(BaseModel):
 
 
 @router.get("/engines", response_model=EnginesResponse)
-async def list_engines() -> EnginesResponse:
-    return EnginesResponse(engines=_driver_registry().list_capabilities())
+async def list_engines(registry: RegistryDep) -> EnginesResponse:
+    return EnginesResponse(engines=registry.list_capabilities())
 
 
 class TierStatusResponse(BaseModel):
@@ -305,7 +308,7 @@ def _normalized_base_url(raw: str, _t: Translator) -> str:
 
 
 def _connection_engine(
-    auth_mode: str, protocol: str | None, engine_kind: str | None, _t: Translator
+    auth_mode: str, protocol: str | None, engine_kind: str | None, _t: Translator, registry: DriverRegistry
 ) -> tuple[EngineKind, bool]:
     try:
         chosen, override = resolve_engine_for_connection(
@@ -315,15 +318,27 @@ def _connection_engine(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=_t("agent_engine_incompatible")) from exc
-    if _driver_registry().get(chosen) is None:
+    if registry.get(chosen) is None:
         raise HTTPException(status_code=422, detail=_t("agent_engine_unavailable", engine=chosen))
     return chosen, override
 
 
-def _validate_stored_engine(conn: AgentConnection, _t: Translator) -> None:
-    engine, _ = _connection_engine(conn.auth_mode, conn.protocol, conn.engine_kind, _t)
+def _validate_stored_engine(conn: AgentConnection, _t: Translator, registry: DriverRegistry) -> None:
+    engine, _ = _connection_engine(conn.auth_mode, conn.protocol, conn.engine_kind, _t, registry)
     if engine != conn.engine_kind:
         raise HTTPException(status_code=422, detail=_t("agent_engine_incompatible"))
+
+
+def _validated_state_dir(state_dir: str | None, _t: Translator) -> str | None:
+    path = (state_dir or "").strip()
+    if path:
+        try:
+            if Path(path).expanduser().is_absolute():
+                return path
+        except RuntimeError:
+            pass
+        raise HTTPException(status_code=422, detail=_t("agent_state_dir_absolute"))
+    return None
 
 
 async def _resolve_api_key_source(
@@ -355,6 +370,7 @@ async def list_connections(
 
 @router.post("/connections", response_model=ConnectionResponse, status_code=201)
 async def create_connection(
+    registry: RegistryDep,
     body: CreateConnectionRequest,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
@@ -365,6 +381,7 @@ async def create_connection(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    state_dir = _validated_state_dir(body.state_dir, _t)
     protocol: WireProtocol | None = None
     preset_id: str | None = body.preset_id
     base_url: str | None = None
@@ -376,12 +393,12 @@ async def create_connection(
 
     if auth_mode == "api_key":
         protocol = body.protocol or "anthropic"
-    engine_kind, engine_override = _connection_engine(auth_mode, protocol, body.engine_kind, _t)
+    engine_kind, engine_override = _connection_engine(auth_mode, protocol, body.engine_kind, _t, registry)
     if auth_mode == "subscription":
         if not account_ref or not account_label:
-            driver = _driver_registry().get(engine_kind)
+            driver = registry.get(engine_kind)
             if driver is not None:
-                probe = await driver.probe_auth(cli_path=body.cli_path, state_dir=body.state_dir)
+                probe = await driver.probe_auth(cli_path=body.cli_path, state_dir=state_dir)
                 account_ref = account_ref or probe.account_ref
                 account_label = account_label or probe.account_label
                 plan_tier = plan_tier or probe.plan_tier
@@ -427,7 +444,7 @@ async def create_connection(
         account_label=account_label,
         plan_tier=plan_tier,
         cli_path=body.cli_path,
-        state_dir=body.state_dir,
+        state_dir=state_dir,
         model=model,
         haiku_model=body.haiku_model,
         sonnet_model=body.sonnet_model,
@@ -447,6 +464,7 @@ async def create_connection(
 
 @router.patch("/connections/{conn_id}", response_model=ConnectionResponse)
 async def update_connection(
+    registry: RegistryDep,
     conn_id: int,
     body: UpdateConnectionRequest,
     _t: Translator,
@@ -458,6 +476,8 @@ async def update_connection(
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
 
     fields = body.model_dump(exclude_unset=True)
+    if "state_dir" in fields:
+        fields["state_dir"] = _validated_state_dir(body.state_dir, _t)
     for required in ("display_name", "multiplier", "billing_mode"):
         if fields.get(required) is None:
             fields.pop(required, None)
@@ -473,10 +493,10 @@ async def update_connection(
             fields["base_url"] = str(fields["base_url"]).strip()
     if "engine_kind" in fields:
         fields["engine_kind"], fields["engine_override"] = _connection_engine(
-            existing.auth_mode, existing.protocol, fields["engine_kind"], _t
+            existing.auth_mode, existing.protocol, fields["engine_kind"], _t, registry
         )
     else:
-        _validate_stored_engine(existing, _t)
+        _validate_stored_engine(existing, _t, registry)
     if not fields and not binding_changes:
         raise HTTPException(status_code=400, detail=_t("agent_no_fields_to_update"))
     conn = await repo.update(conn_id, **fields)
@@ -557,6 +577,7 @@ def raise_unsupported_agent_effort(exc: UnsupportedAgentReasoningEffortError) ->
 
 @router.post("/connections/{conn_id}/activate", response_model=ActivateResponse)
 async def activate_connection(
+    registry: RegistryDep,
     conn_id: int,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
@@ -565,7 +586,7 @@ async def activate_connection(
     conn = await repo.get(conn_id)
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
-    _validate_stored_engine(conn, _t)
+    _validate_stored_engine(conn, _t, registry)
     prev_active = await repo.get_active()
     try:
         await repo.set_active(conn_id)
@@ -592,20 +613,21 @@ class CompleteOAuthCallbackRequest(BaseModel):
 
 @router.get("/oauth/probe", response_model=EngineAuthProbe)
 async def probe_oauth(
+    registry: RegistryDep,
     engine_kind: str = Query("claude_code"),
     cli_path: str | None = Query(None),
     state_dir: str | None = Query(None),
 ) -> EngineAuthProbe:
-    driver = _driver_registry().get(engine_kind)
+    driver = registry.get(engine_kind)
     if driver is None:
         return EngineAuthProbe(engine_kind=engine_kind, cli_installed=False)
     return await driver.probe_auth(cli_path=cli_path, state_dir=state_dir)
 
 
 @router.post("/oauth/login", response_model=OAuthLoginStart)
-async def start_oauth_login(body: StartOAuthLoginRequest) -> OAuthLoginStart:
+async def start_oauth_login(registry: RegistryDep, body: StartOAuthLoginRequest) -> OAuthLoginStart:
     try:
-        driver = _driver_registry().require(body.engine_kind)
+        driver = registry.require(body.engine_kind)
         return await driver.start_oauth_login(
             mode=body.mode,
             cli_path=body.cli_path,
@@ -617,11 +639,12 @@ async def start_oauth_login(body: StartOAuthLoginRequest) -> OAuthLoginStart:
 
 @router.get("/oauth/login/{login_id}", response_model=OAuthLoginStart)
 async def poll_oauth_login(
+    registry: RegistryDep,
     login_id: str,
     engine_kind: str = Query("claude_code"),
 ) -> OAuthLoginStart:
     try:
-        driver = _driver_registry().require(engine_kind)
+        driver = registry.require(engine_kind)
         return await driver.poll_oauth_login(login_id)
     except EngineError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -629,11 +652,12 @@ async def poll_oauth_login(
 
 @router.post("/oauth/login/{login_id}/callback", response_model=OAuthLoginStart)
 async def complete_oauth_callback(
+    registry: RegistryDep,
     login_id: str,
     body: CompleteOAuthCallbackRequest,
 ) -> OAuthLoginStart:
     try:
-        driver = _driver_registry().require(body.engine_kind)
+        driver = registry.require(body.engine_kind)
         return await driver.complete_oauth_callback(
             login_id,
             callback_url=body.callback_url,
@@ -670,10 +694,10 @@ async def _connection_account_limits(conn: AgentConnection, registry: DriverRegi
 
 @router.get("/limits", response_model=AccountLimitsResponse)
 async def get_all_account_limits(
+    registry: RegistryDep,
     session: AsyncSession = Depends(get_async_session),
 ) -> AccountLimitsResponse:
     conns = await AgentConnectionRepository(session).list_for_user()
-    registry = _driver_registry()
     accounts: list[ConnectionLimitsEntry] = []
     for conn in conns:
         if conn.auth_mode != "subscription" and conn.billing_mode != "subscription":
@@ -699,6 +723,7 @@ async def get_all_account_limits(
 
 @router.get("/connections/{conn_id}/limits", response_model=ConnectionLimitsEntry)
 async def get_connection_limits(
+    registry: RegistryDep,
     conn_id: int,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
@@ -706,7 +731,7 @@ async def get_connection_limits(
     conn = await AgentConnectionRepository(session).get(conn_id)
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
-    windows = await _connection_account_limits(conn, _driver_registry())
+    windows = await _connection_account_limits(conn, registry)
     return ConnectionLimitsEntry(
         connection_id=conn.id,
         display_name=conn.display_name,
@@ -751,11 +776,12 @@ class AgentModelCapabilitiesResponse(BaseModel):
 
 @router.get("/session-defaults", response_model=AgentSessionDefaultsResponse)
 async def get_agent_session_defaults(
+    registry: RegistryDep,
     session: AsyncSession = Depends(get_async_session),
 ) -> AgentSessionDefaultsResponse:
     config, cap, conn = await resolve_agent_session_defaults(session)
     engine_kind = conn.engine_kind if conn is not None else "claude_code"
-    driver = _driver_registry().get(engine_kind)
+    driver = registry.get(engine_kind)
     return AgentSessionDefaultsResponse(
         connection_id=config.connection_id,
         model=config.model,
@@ -771,6 +797,7 @@ async def get_agent_session_defaults(
 
 @router.put("/session-defaults", response_model=AgentSessionDefaultsResponse)
 async def update_agent_session_defaults(
+    registry: RegistryDep,
     body: UpdateAgentSessionDefaultsRequest,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
@@ -803,7 +830,7 @@ async def update_agent_session_defaults(
     await save_agent_session_defaults(session, resolved.config)
     await session.commit()
     engine_kind = resolved.connection.engine_kind if resolved.connection is not None else "claude_code"
-    driver = _driver_registry().get(engine_kind)
+    driver = registry.get(engine_kind)
     return AgentSessionDefaultsResponse(
         connection_id=resolved.config.connection_id,
         model=resolved.config.model,
@@ -922,6 +949,7 @@ async def run_draft_connection_test(
 
 @router.post("/connections/{conn_id}/test", response_model=TestConnectionResponseModel)
 async def run_connection_test(
+    registry: RegistryDep,
     conn_id: int,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
@@ -930,7 +958,7 @@ async def run_connection_test(
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
     if conn.auth_mode == "subscription":
-        driver = _driver_registry().get(conn.engine_kind)
+        driver = registry.get(conn.engine_kind)
         if driver is None:
             return TestConnectionResponseModel(
                 overall="fail",

@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import unicodedata
+from collections import defaultdict
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -57,10 +58,6 @@ class BackfillReport:
     already_populated_sessions: list[str] = field(default_factory=list)
     empty_source_sessions: list[str] = field(default_factory=list)
     failed_sessions: dict[str, str] = field(default_factory=dict)
-
-    @property
-    def all_succeeded(self) -> bool:
-        return not self.failed_sessions
 
 
 def _make_legacy_project_key(cwd: Path) -> str:
@@ -147,6 +144,82 @@ def _is_transcript_message(entry: dict[str, Any]) -> bool:
     return entry.get("isMeta") is not True
 
 
+def _response_id(row: dict[str, Any]) -> str | None:
+    message = row.get("message")
+    response = message.get("id") if row.get("type") == "assistant" and isinstance(message, dict) else None
+    return response if isinstance(response, str) and response else None
+
+
+def _block_ids(row: dict[str, Any], kind: str, key: str) -> set[str]:
+    return {
+        block[key]
+        for block in _extract_raw_content_blocks(row)
+        if block.get("type") == kind and isinstance(block.get(key), str)
+    }
+
+
+def _restore_parallel_turns(
+    chain: _Timeline,
+    by_uuid: dict[str, dict[str, Any]],
+    seen: set[str],
+) -> _Timeline:
+    """Restore sibling assistant blocks and tool results for responses on the SDK parent chain."""
+    anchors = {response: row["uuid"] for row in chain if (response := _response_id(row))}
+    if not anchors or len(seen) == len(by_uuid):
+        return chain
+    calls: dict[str, set[str]] = defaultdict(set)
+    siblings: dict[str, _Timeline] = defaultdict(list)
+    direct: dict[str, _Timeline] = defaultdict(list)
+    strays: _Timeline = []
+    for row in by_uuid.values():
+        if response := _response_id(row):
+            for call in _block_ids(row, "tool_use", "id"):
+                calls[call].add(response)
+            if response in anchors and row["uuid"] not in seen:
+                siblings[response].append(row)
+        elif (
+            row["uuid"] not in seen
+            and row.get("type") == "user"
+            and row.get("parentUuid")
+            and _first_tool_result_use_id(row)
+        ):
+            parent_response = _response_id(by_uuid.get(row["parentUuid"], {}))
+            if parent_response in anchors:
+                direct[parent_response].append(row)
+            else:
+                strays.append(row)
+
+    answered = {call for row in chain for call in _block_ids(row, "tool_result", "tool_use_id")}
+    answered.update(
+        call for rows in direct.values() for row in rows for call in _block_ids(row, "tool_result", "tool_use_id")
+    )
+    for row in strays:
+        ids = _block_ids(row, "tool_result", "tool_use_id")
+        owners = {response for call in ids - answered if len(calls[call]) == 1 for response in calls[call]}
+        if len(owners) == 1:
+            response = owners.pop()
+            anchor = by_uuid.get(anchors.get(response, ""))
+            if anchor and (bool(row.get("isSidechain")), row.get("agentId")) == (
+                bool(anchor.get("isSidechain")),
+                anchor.get("agentId"),
+            ):
+                direct[response].append(row)
+                answered.update(ids)
+
+    def timestamp(row: dict[str, Any]) -> str:
+        value = row.get("timestamp")
+        return value if isinstance(value, str) else ""
+
+    result = []
+    for row in chain:
+        result.append(row)
+        response = _response_id(row)
+        if response and row["uuid"] == anchors[response]:
+            result.extend(sorted(siblings[response], key=timestamp))
+            result.extend(sorted(direct[response], key=timestamp))
+    return result
+
+
 def _reconstruct_linear_chain(raw_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Reconstruct active main-branch messages from raw transcript entries.
 
@@ -158,9 +231,11 @@ def _reconstruct_linear_chain(raw_entries: list[dict[str, Any]]) -> list[dict[st
         return []
 
     by_uuid: dict[str, dict[str, Any]] = {}
-    for entry in candidates:
+    for entry in raw_entries:
         entry_uuid = entry.get("uuid")
         if isinstance(entry_uuid, str) and entry_uuid:
+            if entry_uuid in by_uuid and by_uuid[entry_uuid] != entry:
+                raise ValueError("conflicting transcript entries share a UUID")
             by_uuid[entry_uuid] = entry
 
     if not by_uuid:
@@ -191,7 +266,7 @@ def _reconstruct_linear_chain(raw_entries: list[dict[str, Any]]) -> list[dict[st
         else:
             break
     chain.reverse()
-    return chain
+    return [row for row in _restore_parallel_turns(chain, by_uuid, seen) if _is_transcript_message(row)]
 
 
 def _adapt_raw_transcript_entry(raw: dict[str, Any], *, parent_tool_use_id: str | None = None) -> dict[str, Any]:
@@ -235,6 +310,15 @@ def _whole_task_notifications(blocks: list[dict[str, Any]], text: str) -> list[E
     ):
         return []
     return notices
+
+
+def _is_hidden_local_command(blocks: list[dict[str, Any]]) -> bool:
+    if len(blocks) != 1 or blocks[0].get("type") != "text":
+        return False
+    text = _blocks_text(blocks).strip()
+    return bool(_MODEL_COMMAND_RE.fullmatch(text)) or any(
+        text.startswith(f"<{tag}>") and text.endswith(f"</{tag}>") for tag in _LOCAL_COMMAND_TAGS
+    )
 
 
 class _LegacyNormalizer:
@@ -314,9 +398,7 @@ class _LegacyNormalizer:
                             "timestamp": timestamp,
                         }
                     ]
-                if _MODEL_COMMAND_RE.fullmatch(text) or any(
-                    text.startswith(f"<{tag}>") and text.endswith(f"</{tag}>") for tag in _LOCAL_COMMAND_TAGS
-                ):
+                if _is_hidden_local_command(blocks):
                     return []
             notices = _whole_task_notifications(blocks, text)
             if notices:
@@ -480,36 +562,72 @@ def _parse_json_payload(raw: Any) -> dict[str, Any]:
 type _Timeline = list[dict[str, Any]]
 
 
+@dataclass
+class _ArchiveCoverage:
+    source_paths: dict[str, str] = field(default_factory=dict)
+    events_by_source: dict[str, set[str]] = field(default_factory=dict)
+
+    def inventory(self, subpath: str, rows: _Timeline) -> None:
+        for row in rows:
+            if _is_transcript_message(row):
+                uuid = row.get("uuid")
+                if not isinstance(uuid, str) or not uuid:
+                    raise ValueError("visible transcript message has no source UUID")
+                if self.source_paths.setdefault(uuid, subpath) != subpath:
+                    raise ValueError("source message UUID occurs in multiple timelines")
+
+    def verify(self, archived: _Timeline, user_links: dict[str, str]) -> None:
+        archived_ids = {
+            user_links.get(row["uuid"], row["uuid"]) if row.get("type") == "user" else row["uuid"]
+            for row in archived
+            if isinstance(row.get("uuid"), str)
+        }
+        covered = {uuid for uuid, event_ids in self.events_by_source.items() if event_ids <= archived_ids}
+        missing = self.source_paths.keys() - covered
+        if missing:
+            raise ValueError(f"{len(missing)} source message UUIDs are missing from the archive")
+
+
 def _covers(longer: _Timeline, shorter: _Timeline) -> bool:
     remaining = iter(longer)
     return all(any(row == candidate for candidate in remaining) for row in shorter)
 
 
-def _merge_timeline(first: _Timeline, second: _Timeline) -> _Timeline:
-    if not first or not second or first == second:
-        return first or second
+def _join_fragments(first: _Timeline, second: _Timeline) -> _Timeline | None:
     shorter, longer = sorted((first, second), key=len)
     if _covers(longer, shorter):
-        merged = longer
-    else:
-        for prefix, suffix in ((first, second), (second, first)):
-            start_id = suffix[0].get("uuid")
-            if not start_id:
+        return longer
+    for prefix, suffix in ((first, second), (second, first)):
+        start_id = suffix[0].get("uuid")
+        if not start_id:
+            continue
+        overlap = next((i for i, row in enumerate(prefix) if row.get("uuid") == start_id), len(prefix))
+        if overlap == len(prefix):
+            if not prefix[-1].get("uuid") or prefix[-1]["uuid"] != suffix[0].get("parentUuid"):
                 continue
-            overlap = next((i for i, row in enumerate(prefix) if row.get("uuid") == start_id), len(prefix))
-            if overlap == len(prefix):
-                if not prefix[-1].get("uuid") or prefix[-1]["uuid"] != suffix[0].get("parentUuid"):
-                    continue
-            elif prefix[overlap:] != suffix[: len(prefix) - overlap]:
-                continue
-            merged = prefix[:overlap] + suffix
-            break
+        elif prefix[overlap:] != suffix[: len(prefix) - overlap]:
+            continue
+        return prefix[:overlap] + suffix
+    return None
+
+
+def _merge_fragments(fragments: list[_Timeline]) -> _Timeline:
+    pending = sorted(
+        (rows for rows in fragments if rows),
+        key=lambda rows: (-len(rows), tuple(str(row.get("uuid", "")) for row in rows)),
+    )
+    if not pending:
+        return []
+    merged = pending.pop(0)
+    while pending:
+        for i, rows in enumerate(pending):
+            joined = _join_fragments(merged, rows)
+            if joined is not None:
+                merged = joined
+                pending.pop(i)
+                break
         else:
             raise ValueError("transcript sources disagree on message content or order")
-
-    active = _reconstruct_linear_chain(merged)
-    if not all(_covers(active, _reconstruct_linear_chain(rows)) for rows in (first, second)):
-        raise ValueError("transcript sources have divergent active branches")
     return merged
 
 
@@ -517,26 +635,16 @@ def _raise_read_error(error: OSError) -> Never:
     raise error
 
 
-def _select_project_key(keys: set[str], current: str | None) -> str | None:
-    if current is not None and current in keys:
-        return current
-    if len(keys) > 1:
-        raise ValueError("cannot identify the current transcript project key")
-    return next(iter(keys), None)
-
-
-def _load_local_timelines(
+def _load_local_fragments(
     session_id: str,
     project_name: str,
     projects_dir: Path | None,
     sdk_config_dirs: list[Path] | None,
-    db_keys: set[str],
-) -> tuple[str | None, dict[str, _Timeline]]:
-    if projects_dir is None:
-        projects_dir = DataRootLayout.current().projects_dir
+) -> tuple[str | None, dict[tuple[str, str], list[_Timeline]]]:
+    projects_dir = projects_dir or DataRootLayout.current().projects_dir
+    current_key = _make_legacy_project_key(projects_dir / project_name) if project_name else None
     if sdk_config_dirs is None:
         sdk_config_dirs = _default_legacy_sdk_config_dirs(projects_dir.parent)
-    current_key = _make_legacy_project_key(projects_dir / project_name) if project_name else None
     sources: dict[str, list[tuple[str, Path]]] = {}
     for config_dir in sdk_config_dirs:
         root = config_dir / "projects"
@@ -556,25 +664,19 @@ def _load_local_timelines(
                             subpath = sub_file.relative_to(session_dir).with_suffix("").as_posix()
                             sources.setdefault(directory.name, []).append((subpath, sub_file))
 
-    db_key = _select_project_key(db_keys, current_key)
-    local_key = _select_project_key(set(sources), current_key)
-    if local_key != db_key:
-        if local_key in db_keys:
-            local_key = None
-        elif db_key in sources:
-            db_key = None
-    timelines: dict[str, _Timeline] = {}
-    if local_key is not None:
-        for subpath, path in sources[local_key]:
+    fragments: dict[tuple[str, str], list[_Timeline]] = defaultdict(list)
+    for key, files in sources.items():
+        for subpath, path in files:
             with path.open(encoding="utf-8") as stream:
-                rows = [_parse_json_payload(line) for line in stream if line.strip()]
-            timelines[subpath] = _merge_timeline(timelines.get(subpath, []), rows)
-    return db_key, timelines
+                fragments[key, subpath].append([_parse_json_payload(line) for line in stream if line.strip()])
+    return current_key, fragments
 
 
 def build_event_log_entries_from_raw_transcript(
     main_raw: list[dict[str, Any]],
     subagent_raw_by_agent_id: dict[str, list[dict[str, Any]]],
+    *,
+    coverage: _ArchiveCoverage | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Convert raw Claude SDK transcript rows (main + subagents) into normalized event-log entries and title."""
     anchors: dict[str, str] = {}
@@ -613,8 +715,16 @@ def build_event_log_entries_from_raw_transcript(
     entries: list[dict[str, Any]] = []
     merged_subagents: set[str] = set()
 
+    def append_message(msg: dict[str, Any]) -> None:
+        normalized = normalizer.normalize(msg)
+        if coverage is not None:
+            if not normalized and not _is_hidden_local_command(_normalize_content(msg.get("content"))):
+                raise ValueError("visible transcript message produced no events")
+            coverage.events_by_source[msg["uuid"]] = {event["uuid"] for event in normalized}
+        entries.extend(normalized)
+
     for msg in adapted_main:
-        entries.extend(normalizer.normalize(msg))
+        append_message(msg)
         if msg.get("type") == "assistant":
             for block in _normalize_content(msg.get("content", [])):
                 if block.get("type") != "tool_use":
@@ -623,13 +733,13 @@ def build_event_log_entries_from_raw_transcript(
                 if isinstance(tid, str) and tid in subagent_timelines and tid not in merged_subagents:
                     merged_subagents.add(tid)
                     for sub_msg in subagent_timelines[tid]:
-                        entries.extend(normalizer.normalize(sub_msg))
+                        append_message(sub_msg)
 
     for tid, sub_msgs in subagent_timelines.items():
         if tid in merged_subagents:
             continue
         for sub_msg in sub_msgs:
-            entries.extend(normalizer.normalize(sub_msg))
+            append_message(sub_msg)
         outcome = _infer_subagent_outcome(tid, sub_msgs, description=descriptions.get(tid))
         if outcome is not None:
             entries.append(outcome)
@@ -645,14 +755,7 @@ def build_event_log_entries_from_raw_transcript(
     return entries, inferred_title
 
 
-def _extract_summary_title(summary_data: Any) -> str | None:
-    if isinstance(summary_data, str):
-        try:
-            summary_data = json.loads(summary_data)
-        except ValueError:
-            return None
-    if not isinstance(summary_data, dict):
-        return None
+def _extract_summary_title(summary_data: dict[str, Any]) -> str | None:
     for key in ("customTitle", "summary", "firstPrompt"):
         val = summary_data.get(key)
         if isinstance(val, str) and val.strip():
@@ -667,12 +770,13 @@ def _load_transcript(
     projects_dir: Path | None,
     config_dirs: list[Path] | None,
     tables: set[str],
-) -> tuple[_Timeline, dict[str, _Timeline], str | None]:
+    coverage: _ArchiveCoverage,
+) -> tuple[_Timeline, dict[str, _Timeline], str | None, bool]:
     params = {"sid": session_id}
     db_rows = (
         conn.execute(
             sa.text(
-                "SELECT project_key, subpath, payload FROM agent_session_entries "
+                "SELECT project_key, subpath, uuid, entry_type, payload FROM agent_session_entries "
                 "WHERE session_id = :sid ORDER BY project_key, subpath, seq"
             ),
             params,
@@ -691,30 +795,32 @@ def _load_transcript(
         if "agent_session_summaries" in tables
         else {}
     )
-    read_local = partial(
-        _load_local_timelines,
-        session_id,
-        project_name,
-        projects_dir,
-        config_dirs,
-        {row.project_key for row in db_rows} | summaries.keys(),
-    )
+    read_local = partial(_load_local_fragments, session_id, project_name, projects_dir, config_dirs)
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        key, timelines = read_local()
+        current_key, fragments = read_local()
     else:
-        key, timelines = await_only(asyncio.to_thread(read_local))
+        current_key, fragments = await_only(asyncio.to_thread(read_local))
 
-    db_timelines: dict[str, _Timeline] = {}
-    for project_key, subpath, payload in db_rows:
-        if project_key == key:
-            db_timelines.setdefault(subpath, []).append(_parse_json_payload(payload))
-    for subpath, rows in db_timelines.items():
-        timelines[subpath] = _merge_timeline(rows, timelines.get(subpath, []))
+    mirrors: dict[tuple[str, str], _Timeline] = defaultdict(list)
+    for key, subpath, uuid, entry_type, payload in db_rows:
+        row = _parse_json_payload(payload)
+        if (uuid is not None and uuid != row.get("uuid")) or entry_type != row.get("type"):
+            raise ValueError("mirror row identity differs from transcript payload")
+        mirrors[key, subpath].append(row)
+    for location, rows in mirrors.items():
+        fragments.setdefault(location, []).append(rows)
 
-    if db_rows and not any(timelines.values()):
-        raise ValueError("current project key has no transcript for the mirrored conversation")
+    transcript_keys = {key for (key, _), parts in fragments.items() if any(parts)}
+    if current_key in summaries and transcript_keys and current_key not in transcript_keys:
+        raise ValueError("current project summary has no corresponding transcript")
+    by_subpath: dict[str, list[_Timeline]] = defaultdict(list)
+    for (_, subpath), parts in fragments.items():
+        for rows in parts:
+            coverage.inventory(subpath, rows)
+        by_subpath[subpath].extend(parts)
+    timelines = {subpath: _merge_fragments(parts) for subpath, parts in by_subpath.items()}
 
     main = timelines.pop("", [])
     subagents: dict[str, _Timeline] = {}
@@ -726,7 +832,17 @@ def _load_transcript(
         if agent_id in subagents:
             raise ValueError(f"ambiguous transcript subpath for subagent {agent_id}")
         subagents[agent_id] = timelines[subpath]
-    return main, subagents, _extract_summary_title(summaries.get(key))
+    parsed_summaries = {key: _parse_json_payload(data) for key, data in summaries.items()}
+    if current_key in parsed_summaries:
+        summary = parsed_summaries[current_key]
+    elif len(parsed_summaries) <= 1:
+        summary = next(iter(parsed_summaries.values()), {})
+    else:
+        raise ValueError("cannot identify the current session summary")
+    has_prompt = any(
+        isinstance(prompt := data.get("firstPrompt"), str) and prompt.strip() for data in parsed_summaries.values()
+    )
+    return main, subagents, _extract_summary_title(summary), has_prompt
 
 
 type _LogPlan = list[tuple[int | None, dict[str, Any]]]
@@ -812,8 +928,6 @@ def _write_event_log(conn: sa.Connection, session_id: str, user_id: str, plan: _
                 sa.text("UPDATE agent_session_event_log SET seq = :seq WHERE session_id = :sid AND seq = :old"),
                 {"sid": session_id, "seq": seq, "old": old_seq},
             )
-    if _read_event_log(conn, session_id) != [entry for _, entry in plan]:
-        raise ValueError("persisted event log differs from the verified migration plan")
 
 
 def backfill_legacy_sessions_sync(
@@ -835,13 +949,14 @@ def backfill_legacy_sessions_sync(
     for session_id, project_name, current_title, user_id in sessions:
         try:
             with conn.begin_nested():
-                main, subagents, summary_title = _load_transcript(
-                    conn, session_id, project_name, projects_dir, sdk_config_dirs, tables
+                coverage = _ArchiveCoverage()
+                main, subagents, summary_title, has_prompt = _load_transcript(
+                    conn, session_id, project_name, projects_dir, sdk_config_dirs, tables, coverage
                 )
-                source, inferred_title = build_event_log_entries_from_raw_transcript(main, subagents)
-                if not source and any(_is_transcript_message(row) for row in main):
-                    raise ValueError("transcript contained conversation messages but produced zero event log entries")
+                source, inferred_title = build_event_log_entries_from_raw_transcript(main, subagents, coverage=coverage)
                 existing = _read_event_log(conn, session_id)
+                if has_prompt and not any(row.get("type") in ("user", "assistant") for row in [*source, *existing]):
+                    raise ValueError("session summary has a first prompt but the conversation is missing")
                 user_links = {}
                 if source and existing and "agent_session_user_message_links" in tables:
                     user_links = dict(
@@ -857,11 +972,15 @@ def backfill_legacy_sessions_sync(
                 plan = _reconcile_event_log(existing, source, user_links)
                 if len(plan) > len(existing):
                     _write_event_log(conn, session_id, user_id or DEFAULT_USER_ID, plan)
+                    existing = _read_event_log(conn, session_id)
+                    if existing != [entry for _, entry in plan]:
+                        raise ValueError("persisted event log differs from the verified migration plan")
                     succeeded = report.migrated_sessions
                 elif existing:
                     succeeded = report.already_populated_sessions
                 else:
                     succeeded = report.empty_source_sessions
+                coverage.verify(existing, user_links)
                 conn.execute(
                     sa.text(
                         "UPDATE agent_sessions SET title = :title, migration_status = :status WHERE sdk_session_id = :sid"

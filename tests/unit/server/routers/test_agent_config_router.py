@@ -15,7 +15,6 @@ from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import agent_config
-from server.routers.assistant import get_assistant_service
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import bind_session_factory
 
@@ -34,12 +33,17 @@ def _make_app(session_factory) -> FastAPI:
     return app
 
 
-@pytest_asyncio.fixture
-async def agent_config_client(db_factory, monkeypatch):
+@pytest.fixture
+def agent_config_app(db_factory, monkeypatch):
     bind_session_factory(monkeypatch, db_factory)
     app = _make_app(db_factory)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    transport = ASGITransport(app=app)
+    return app
+
+
+@pytest_asyncio.fixture
+async def agent_config_client(agent_config_app):
+    transport = ASGITransport(app=agent_config_app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
 
@@ -419,9 +423,28 @@ async def _create_gateway_credential(client, **extra) -> dict:
     return resp.json()
 
 
-async def test_api_key_subscription_does_not_report_host_oauth_limits(agent_config_client, monkeypatch):
+async def test_create_connection_rejects_relative_state_dir(agent_config_client):
+    url = "/api/v1/agent/connections"
+    response = await agent_config_client.post(
+        url, json={"auth_mode": "subscription", "state_dir": "profiles/demo", "account_ref": "a", "account_label": "A"}
+    )
+    assert response.status_code == 422
+    assert (await agent_config_client.get(url)).json()["connections"] == []
+
+
+async def test_relative_update_preserves_home_relative_state_dir(agent_config_client):
+    created = await _create_gateway_credential(agent_config_client, state_dir="~/profiles/demo")
+    assert created["state_dir"] == "~/profiles/demo"
+    url = "/api/v1/agent/connections"
+    response = await agent_config_client.patch(f"{url}/{created['id']}", json={"state_dir": "profiles/other"})
+    assert response.status_code == 422
+    (stored,) = (await agent_config_client.get(url)).json()["connections"]
+    assert stored["state_dir"] == created["state_dir"]
+
+
+async def test_api_key_subscription_does_not_report_host_oauth_limits(agent_config_client, agent_config_app):
     registry = DriverRegistry({"claude_code": FakeEngineDriver(engine_kind="claude_code")})
-    monkeypatch.setattr(get_assistant_service().session_manager, "drivers", registry)
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
     gateway = await _create_gateway_credential(agent_config_client, billing_mode="subscription")
 
     accounts = await agent_config_client.get("/api/v1/agent/limits")
@@ -869,11 +892,11 @@ async def test_create_and_activate_clears_previous_session_defaults(agent_config
     assert defaults["model"] == active["model"]
 
 
-async def test_registered_supported_override_can_be_reset_to_protocol_default(agent_config_client, monkeypatch):
+async def test_registered_supported_override_can_be_reset_to_protocol_default(agent_config_client, agent_config_app):
     registry = DriverRegistry(
         {"codex": FakeEngineDriver(engine_kind="codex"), "pi": FakeEngineDriver(engine_kind="pi")}
     )
-    monkeypatch.setattr(get_assistant_service().session_manager, "drivers", registry)
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
     url = "/api/v1/agent/connections"
     response = await agent_config_client.post(
         url,

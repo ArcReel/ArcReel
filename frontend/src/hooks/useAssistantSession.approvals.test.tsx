@@ -119,6 +119,27 @@ describe("approval cards", () => {
     expect(pending()).toEqual([]);
   });
 
+  it.each([true, false])("keeps a completed HTTP approval out of replay (buffered first: %s)", async (bufferedFirst) => {
+    const request = createDeferred<{ success: boolean }>();
+    vi.spyOn(API, "respondAssistantApproval").mockReturnValue(request.promise);
+    const stream = await openApprovals();
+    const options = vi.mocked(API.openAssistantEntriesStream).mock.calls[0][0];
+    act(() => stream.approval("a", "Resolved tool"));
+    await userEvent.click(screen.getByRole("button", { name: "仅本次允许" }));
+    act(() => {
+      options.onOpen?.();
+      if (bufferedFirst) stream.approval("a", "Resolved tool");
+    });
+    await act(async () => request.resolve({ success: true }));
+    act(() => {
+      if (!bufferedFirst) stream.approval("a", "Resolved tool");
+      stream.approval("b", "Pending tool");
+      options.onEvent("status", { status: "running" });
+    });
+    expect(useAssistantStore.getState().pendingApprovals.map((item) => item.approval_id)).toEqual(["b"]);
+    expect(screen.getByTestId("agent-approval-card")).toHaveTextContent("Pending tool");
+  });
+
   it("clears the previous project's approvals before the new session list resolves", async () => {
     const stream = await openApprovals();
     act(() => stream.approval("old", "Old"));

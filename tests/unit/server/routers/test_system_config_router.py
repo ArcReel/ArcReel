@@ -238,8 +238,9 @@ class TestGetSystemConfig:
             )
             await repo.set_active(conn.id)
             await session.commit()
-        app = _make_app_with_mock(_make_mock_svc())
-        app.dependency_overrides.pop(get_async_session)
+        app = FastAPI()
+        app.include_router(system_config_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+        app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             res = await client.get("/api/v1/system/config")
         assert res.status_code == 200

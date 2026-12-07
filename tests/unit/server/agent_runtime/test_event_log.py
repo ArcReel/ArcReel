@@ -175,7 +175,13 @@ class TestNormalizeInterrupt:
             }
         )
         assert entries == [
-            {"type": "system", "subtype": "interrupt", "uuid": "i-1", "timestamp": "2026-01-01T00:00:00Z"}
+            {
+                "type": "system",
+                "subtype": "interrupt",
+                "uuid": "i-1",
+                "native_message_uuid": "i-1",
+                "timestamp": "2026-01-01T00:00:00Z",
+            }
         ]
 
     def test_interrupt_echo_block_content_and_tool_use_variant(self):
@@ -223,6 +229,7 @@ class TestNormalizeCompactSummary:
                 "subtype": "compact_summary",
                 "content": [{"type": "text", "text": "任意措辞的摘要"}],
                 "uuid": "c-1",
+                "native_message_uuid": "c-1",
                 "timestamp": entries[0]["timestamp"],
             }
         ]
@@ -627,6 +634,22 @@ class TestEventLogStore:
         )
         assert [e["seq"] for e in first] == [0]
         assert [e["seq"] for e in second] == [1, 2]
+
+    async def test_retraction_preserves_cursor_and_releases_client_key(self, log_store: EventLogStore):
+        first, _ = await log_store.append_user_entry("s", build_user_entry([]), client_key="retry")
+        cursor = first["seq"]
+        await log_store.retract_unsent_entry("s", cursor)
+        assert not await log_store.has_entries("s")
+        assert await log_store.last_entry("s") is None
+        assert await log_store.find_by_client_key("s", "retry") is None
+        assert await log_store.find_new_session_by_client_key("retry") is None
+        next_entry, created = await log_store.append_user_entry("s", build_user_entry([]), client_key="retry")
+        assert created
+        assert next_entry["seq"] > cursor
+        assert await log_store.list_after("s", cursor) == [next_entry]
+        assert await log_store.list_after("s") == [next_entry]
+        assert await log_store.copy_prefix_before_anchor("s", "child", next_entry["uuid"]) == 0
+        assert await log_store.list_after("child") == []
 
     async def test_seq_isolated_per_session(self, log_store: EventLogStore):
         await log_store.append("s1", [{"type": "user", "uuid": "a"}])

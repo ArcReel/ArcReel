@@ -36,6 +36,7 @@ from lib.db.models.agent_connection import AgentConnection
 from lib.db.models.config import SystemSetting
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.usage_repo import AgentModelCall
+from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRecord
 from lib.i18n import DEFAULT_LOCALE
 from lib.i18n.display_names import agent_provider_id
 from lib.infra.async_thread import run_sync_transaction
@@ -322,6 +323,7 @@ class PendingApproval:
     approval_id: str
     request: ApprovalRequest
     decision_future: asyncio.Future[ApprovalResolution]
+    submitting: bool = False
 
 
 @dataclass
@@ -339,7 +341,6 @@ class ManagedSession:
     session_allowed_rules: set[str] = field(default_factory=set)
     queued_messages: list[QueuedMessage] = field(default_factory=list)
     sent_message_entries: dict[str, str] = field(default_factory=dict)
-    sent_client_keys: dict[str, str] = field(default_factory=dict)
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     entry_pipeline: SessionEntryPipeline | None = None
     initial_user_log_entry: dict[str, Any] | None = None
@@ -420,6 +421,7 @@ class SessionManager:
 
         self.sessions: dict[str, ManagedSession] = {}
         self._pending_messages: dict[str, list[QueuedMessage]] = {}
+        self._unrecorded_inputs: dict[str, dict[str, QueuedMessage | None]] = {}
         self._wakeup_reconcile: Callable[[str], None] | None = None
         self._pending_channels: dict[str, SseChannel] = {}
         self._config_epoch = str(uuid4())
@@ -445,6 +447,7 @@ class SessionManager:
     def forget_config_revision(self, session_id: str) -> None:
         self._config_revisions.pop(session_id, None)
         self._pending_messages.pop(session_id, None)
+        self._unrecorded_inputs.pop(session_id, None)
 
     def configure_session_mcp(
         self,
@@ -596,7 +599,7 @@ class SessionManager:
         return [
             a.request.model_dump(mode="json")
             for a in managed.pending_approvals.values()
-            if not a.decision_future.done()
+            if not a.submitting and not a.decision_future.done()
         ]
 
     def get_context_usage_snapshot(self, session_id: str) -> ContextUsageSnapshot | None:
@@ -618,7 +621,13 @@ class SessionManager:
         entry = await self.event_log_store.find_by_client_key(session_id, client_key)
         if entry is not None:
             return {"entry": entry}
+        if client_key in self._unrecorded_inputs.get(session_id, {}):
+            raise UnrecordedMessageError(client_key)
         return None
+
+    async def confirm_wakeup_received(self, delivery: WakeupDeliveryRecord) -> bool:
+        key = wakeup_client_key(delivery.delivery_id)
+        return self._unrecorded_inputs.get(delivery.origin_session_id, {}).get(key) is not None
 
     async def _load_connection_and_settings(
         self,
@@ -816,15 +825,9 @@ class SessionManager:
                 }
             )
             try:
-                resolution = await fut
-                if resolution.decision == "allow_session":
-                    managed.session_allowed_rules.add(rule_key)
-                elif resolution.decision == "allow_always":
-                    managed.session_allowed_rules.add(rule_key)
-                    await self._persist_always_allowed_rule(rule_key)
-                return resolution
-            except asyncio.CancelledError:
-                if fut.cancelled() or not fut.done():
+                return await fut
+            except (Exception, asyncio.CancelledError):
+                if fut.cancelled() or not fut.done() or fut.exception() is not None:
                     managed.channel.broadcast(
                         {
                             "type": "approval_resolved",
@@ -976,17 +979,18 @@ class SessionManager:
                     )
                     await self._teardown_managed(managed)
         finally:
-            if managed.status == "running":
-                final_status: SessionStatus = "interrupted" if managed.interrupt_requested else "idle"
-                managed.status = final_status
-                with contextlib.suppress(Exception):
-                    await self.meta_store.update_status(managed.session_id, final_status)
-                managed.channel.broadcast(
-                    {"type": "runtime_status", "session_id": managed.session_id, "status": final_status}
-                )
-            if self.sessions.get(managed.session_id) is managed:
-                self._detach_resident(managed)
-                await self._teardown_managed(managed)
+            async with managed.send_lock:
+                if managed.status == "running":
+                    final_status: SessionStatus = "interrupted" if managed.interrupt_requested else "idle"
+                    managed.status = final_status
+                    with contextlib.suppress(Exception):
+                        await self.meta_store.update_status(managed.session_id, final_status)
+                    managed.channel.broadcast(
+                        {"type": "runtime_status", "session_id": managed.session_id, "status": final_status}
+                    )
+                if self.sessions.get(managed.session_id) is managed:
+                    self._detach_resident(managed)
+                    await self._teardown_managed(managed)
 
     async def _handle_engine_frame(self, managed: ManagedSession, frame: dict[str, Any]) -> None:
         managed.last_activity = time.monotonic()
@@ -1012,6 +1016,13 @@ class SessionManager:
 
         if msg_type == "user":
             cli_uuid = frame.get("uuid")
+            if isinstance(cli_uuid, str):
+                unrecorded = self._unrecorded_inputs.get(managed.session_id, {})
+                for accepted in tuple(unrecorded.values()):
+                    if accepted is not None and accepted.cli_uuid == cli_uuid:
+                        managed.sent_message_entries[cli_uuid] = accepted.id
+                        await self._record_accepted_input(managed, accepted)
+                        break
             if isinstance(cli_uuid, str) and cli_uuid in managed.sent_message_entries:
                 content = frame.get("content")
                 if isinstance(content, str | list):
@@ -1043,6 +1054,24 @@ class SessionManager:
         if managed.entry_pipeline is not None:
             await managed.entry_pipeline.handle_message(frame)
 
+    async def _record_accepted_input(self, managed: ManagedSession, message: QueuedMessage) -> None:
+        assert managed.entry_pipeline is not None
+        key = message.client_key
+        if key is not None:
+            self._unrecorded_inputs.setdefault(managed.session_id, {})[key] = message
+        await managed.entry_pipeline.append_user_entry(message.entry, client_key=key)
+        if key is not None:
+            try:
+                recorded = await self.event_log_store.find_by_client_key(managed.session_id, key)
+            except Exception:
+                logger.exception("无法确认已接纳消息的日志条目 session_id=%s", managed.session_id)
+                return
+            if recorded is not None:
+                unrecorded = self._unrecorded_inputs.get(managed.session_id, {})
+                unrecorded.pop(key, None)
+                if not unrecorded:
+                    self._unrecorded_inputs.pop(managed.session_id, None)
+
     async def _handle_command_lifecycle(self, managed: ManagedSession, frame: dict[str, Any]) -> None:
         cmd_uuid = frame.get("command_uuid")
         if not isinstance(cmd_uuid, str):
@@ -1054,8 +1083,7 @@ class SessionManager:
         if state in ("started", "accepted"):
             if state == "started":
                 managed.last_user_prompt = _content_text(queued.content)
-            if managed.entry_pipeline is not None:
-                await managed.entry_pipeline.append_user_entry(queued.entry, client_key=queued.client_key)
+            await self._record_accepted_input(managed, queued)
         elif state in ("cancelled", "dropped"):
             if queued.withdrawal == "send_now" and queued.withdrawing:
                 return
@@ -1075,39 +1103,47 @@ class SessionManager:
         self._notify_wakeup_release(managed.session_id, queued)
 
     async def _settle_turn_idle(self, managed: ManagedSession) -> None:
-        if managed.status != "running":
-            return
-        managed.engine_turn_open = False
-        result_frame, managed.turn_result = managed.turn_result, None
-        final_status: SessionStatus = (
-            resolve_result_status(result_frame)
-            if result_frame is not None
-            else ("interrupted" if managed.interrupt_requested else "completed")
-        )
-        managed.interrupt_requested = False
-        managed.status = final_status
-        await self.meta_store.update_status(managed.session_id, final_status)
-        if managed.handle.capabilities.supports_context_usage:
+        async with managed.send_lock:
+            if managed.status != "running":
+                return
+            managed.engine_turn_open = False
+            result_frame, managed.turn_result = managed.turn_result, None
+            final_status: SessionStatus = (
+                resolve_result_status(result_frame)
+                if result_frame is not None
+                else ("interrupted" if managed.interrupt_requested else "completed")
+            )
+            managed.interrupt_requested = False
+            managed.status = final_status
+            await self.meta_store.update_status(managed.session_id, final_status)
+            epoch = managed._running_epoch
+            revision = self.config_revision(managed.session_id)
+            handle = managed.handle
+            model = managed.model
+        snap = None
+        if handle.capabilities.supports_context_usage:
             try:
                 async with asyncio.timeout(2.0):
-                    raw_usage = await managed.handle.get_context_usage()
-                snap = snapshot_from_sdk_context_usage(raw_usage, fallback_model=managed.model)
-                if snap is not None:
-                    await self._publish_context_usage(managed, snap)
+                    raw_usage = await handle.get_context_usage()
+                snap = snapshot_from_sdk_context_usage(raw_usage, fallback_model=model)
             except Exception:
                 logger.debug("采集空闲上下文用量失败 session_id=%s", managed.session_id, exc_info=True)
-        if managed.status != final_status:
-            return
-        payload: dict[str, Any] = {
-            "type": "runtime_status",
-            "session_id": managed.session_id,
-            "status": final_status,
-        }
-        if result_frame is not None:
-            payload["subtype"] = result_frame.get("subtype")
-            payload["stop_reason"] = result_frame.get("stop_reason")
-            payload["is_error"] = bool(result_frame.get("is_error"))
-        managed.channel.broadcast(payload)
+        async with managed.send_lock:
+            resident = self.sessions.get(managed.session_id)
+            if resident is None or resident.handle is not handle or resident._running_epoch != epoch:
+                return
+            if snap is not None and self.config_revision(managed.session_id) == revision:
+                await self._publish_context_usage(managed, snap)
+            payload: dict[str, Any] = {
+                "type": "runtime_status",
+                "session_id": managed.session_id,
+                "status": final_status,
+            }
+            if result_frame is not None:
+                payload["subtype"] = result_frame.get("subtype")
+                payload["stop_reason"] = result_frame.get("stop_reason")
+                payload["is_error"] = bool(result_frame.get("is_error"))
+            managed.channel.broadcast(payload)
 
     async def _record_turn_usage(
         self,
@@ -1149,7 +1185,7 @@ class SessionManager:
             await self._publish_context_usage(managed, snap)
 
     async def _publish_context_usage(self, managed: ManagedSession, snap: ContextUsageSnapshot) -> None:
-        if snapshot_same_metrics(managed.context_usage, snap):
+        if self.sessions.get(managed.session_id) is not managed or snapshot_same_metrics(managed.context_usage, snap):
             return
         managed.context_usage = snap
         managed.channel.broadcast(
@@ -1402,24 +1438,27 @@ class SessionManager:
             if existing is not None:
                 return InputReceipt(message_uuid=str(existing.get("uuid") or ""), accepted_by_engine=True, queued=False)
 
-            cli_uuid = str(uuid4())
-            managed.sent_message_entries[cli_uuid] = str(user_entry["uuid"])
-            was_running = managed.status == "running"
+            unrecorded = self._unrecorded_inputs.get(session_id, {})
+            if client_key in unrecorded:
+                accepted = unrecorded[client_key]
+                if accepted is None:
+                    raise UnrecordedMessageError(client_key)
+                return InputReceipt(message_uuid=accepted.cli_uuid, accepted_by_engine=True)
 
+            cli_uuid = str(uuid4())
+            queued = QueuedMessage(entry=user_entry, cli_uuid=cli_uuid, content=content, client_key=client_key)
             receipt = await managed.handle.send_message(content, message_uuid=cli_uuid)
-            if receipt.accepted_by_engine and not was_running:
-                authoritative, _ = await self.event_log_store.append_user_entry(
-                    session_id,
-                    user_entry,
-                    client_key=client_key,
-                )
-                managed.channel.broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
+            managed.sent_message_entries[cli_uuid] = queued.id
+            if receipt.accepted_by_engine and managed.status != "running":
                 managed.last_user_prompt = content
                 managed.enter_running()
-                await self.meta_store.update_status(session_id, "running")
-                return InputReceipt(message_uuid=cli_uuid, accepted_by_engine=True, queued=False)
+                await self._record_accepted_input(managed, queued)
+                try:
+                    await self.meta_store.update_status(session_id, "running")
+                except Exception:
+                    logger.exception("已接纳唤醒的会话状态写入失败 session_id=%s", session_id)
+                return receipt
 
-            queued = QueuedMessage(entry=user_entry, cli_uuid=cli_uuid, content=content, client_key=client_key)
             managed.queued_messages.append(queued)
             managed.channel.broadcast({"type": "queued_message", "op": "upsert", "message": queued.to_payload()})
             return InputReceipt(message_uuid=cli_uuid, accepted_by_engine=False, queued=True)
@@ -1446,8 +1485,23 @@ class SessionManager:
         pending = managed.pending_approvals.get(approval_id)
         if pending is None:
             raise FileNotFoundError(f"pending approval {approval_id} not found")
-        if pending.decision_future.done():
+        if pending.submitting or pending.decision_future.done():
             raise FileNotFoundError(f"approval {approval_id} was already resolved")
+        pending.submitting = True
+        rule_key = _approval_rule_key(pending.request.category, pending.request.tool_name)
+        try:
+            if resolution.decision == "allow_always":
+                await self._persist_always_allowed_rule(rule_key)
+        except Exception as exc:
+            if not pending.decision_future.done():
+                pending.decision_future.set_exception(exc)
+            raise
+        finally:
+            pending.submitting = False
+        if pending.decision_future.done():
+            raise FileNotFoundError(f"approval {approval_id} is no longer pending")
+        if resolution.decision in ("allow_session", "allow_always"):
+            managed.session_allowed_rules.add(rule_key)
         pending.decision_future.set_result(resolution)
         managed.channel.broadcast(
             {
@@ -1570,8 +1624,7 @@ class SessionManager:
         queued.withdrawal = "send_now"
         queued.withdrawing = True
         try:
-            cancelled = await managed.handle.cancel_queued_message(queued.cli_uuid)
-            if not cancelled:
+            if queued.state == "queued" and not await managed.handle.cancel_queued_message(queued.cli_uuid):
                 return "accepted"
             async with managed.send_lock:
                 managed.sent_message_entries.pop(queued.cli_uuid, None)
@@ -1732,21 +1785,35 @@ class SessionManager:
 
         new_account_ref = new_managed.account_ref if new_managed is not None else target_account
         try:
-            updated = await self.meta_store.update_config(
-                session_id,
-                connection_id=target_connection_id,
-                model=target_model,
-                reasoning_effort=target_reasoning_effort,
-                permission_mode=effective_permission,
-                engine_kind=target_engine_kind,
-                account_ref=new_account_ref,
-                account_ref_provided=not same_connection,
-                engine_thread_id=new_managed.handle.engine_thread_id if new_managed else None,
-                clear_context_usage=clear_context,
-                defaults=defaults,
-            )
-            if not updated:
-                raise FileNotFoundError(session_id)
+            async with managed.send_lock if managed is not None else contextlib.nullcontext():
+                updated = await self.meta_store.update_config(
+                    session_id,
+                    connection_id=target_connection_id,
+                    model=target_model,
+                    reasoning_effort=target_reasoning_effort,
+                    permission_mode=effective_permission,
+                    engine_kind=target_engine_kind,
+                    account_ref=new_account_ref,
+                    account_ref_provided=not same_connection,
+                    engine_thread_id=new_managed.handle.engine_thread_id if new_managed else None,
+                    clear_context_usage=clear_context,
+                    defaults=defaults,
+                )
+                if not updated:
+                    raise FileNotFoundError(session_id)
+                if new_managed is not None and managed is not None:
+                    self._install_resident(new_managed)
+                elif managed is not None:
+                    managed.model = target_model
+                    managed.reasoning_effort = target_reasoning_effort
+                    managed.permission_mode = effective_permission
+                    if clear_context:
+                        managed.context_usage_tracker.reset()
+                        managed.context_usage = None
+                        managed.persisted_context_usage = None
+
+                rev = self._config_revisions.get(session_id, 0) + 1
+                self._config_revisions[session_id] = rev
         except BaseException as exc:
             if new_managed is not None:
                 await self._teardown_managed(new_managed)
@@ -1759,18 +1826,7 @@ class SessionManager:
             raise
 
         if new_managed is not None and managed is not None:
-            self._install_resident(new_managed)
             await self._teardown_managed(managed, close_channel=False)
-        elif managed is not None:
-            managed.model = target_model
-            managed.reasoning_effort = target_reasoning_effort
-            managed.permission_mode = effective_permission
-            if clear_context:
-                managed.context_usage = None
-                managed.persisted_context_usage = None
-
-        rev = self._config_revisions.get(session_id, 0) + 1
-        self._config_revisions[session_id] = rev
         channel = (
             self.sessions[session_id].channel if session_id in self.sessions else self._pending_channels.get(session_id)
         )
@@ -1801,21 +1857,25 @@ class SessionManager:
         self.sessions.pop(sid)
         if managed.channel.has_subscribers:
             self._pending_channels[sid] = managed.channel
-        if managed.queued_messages:
-            self._pending_messages[sid] = managed.queued_messages
-            for queued in managed.queued_messages:
-                if not queued.withdrawn and queued.state == "queued":
-                    queued.state = "unsent"
-                    managed.channel.broadcast(
-                        {"type": "queued_message", "op": "upsert", "message": queued.to_payload()}
-                    )
-                    self._notify_wakeup_release(sid, queued)
+        for queued in managed.queued_messages:
+            if queued.withdrawn:
+                continue
+            if queued.state == "unsent":
+                self._pending_messages.setdefault(sid, []).append(queued)
+            else:
+                if queued.client_key is not None:
+                    self._unrecorded_inputs.setdefault(sid, {}).setdefault(queued.client_key, None)
+                managed.channel.broadcast({"type": "queued_message", "op": "remove", "id": queued.id})
+                self._notify_wakeup_release(sid, queued)
 
     async def close_session(self, session_id: str, *, reason: str = "") -> None:
         managed = self.sessions.get(session_id)
         if managed is None:
             return
-        self._detach_resident(managed)
+        async with managed.send_lock:
+            if self.sessions.get(session_id) is not managed:
+                return
+            self._detach_resident(managed)
         logger.debug("关闭会话 session_id=%s reason=%s", session_id, reason)
         await self._teardown_managed(managed)
 
@@ -1855,6 +1915,7 @@ class SessionManager:
             await self.close_session(sid, reason="server shutdown")
         self._pending_channels.clear()
         self._pending_messages.clear()
+        self._unrecorded_inputs.clear()
 
 
 class DriverDelegatedSessionRunner:

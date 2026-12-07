@@ -117,6 +117,7 @@ class AssistantService:
         drivers: DriverRegistry | None = None,
         meta_store: SessionMetaStore | None = None,
         event_log_store: EventLogStore | None = None,
+        admission_locks: KeyedLocks | None = None,
     ) -> None:
         self.project_root = Path(project_root)
         self.layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
@@ -143,7 +144,7 @@ class AssistantService:
         self._new_session_client_keys_max = 256
         self._new_session_locks = KeyedLocks()
         self._rewrite_locks = KeyedLocks()
-        self._admission_locks = KeyedLocks()
+        self._admission_locks = admission_locks if admission_locks is not None else KeyedLocks()
         self.wakeup_coordinator = WakeupDeliveryCoordinator(
             queue=get_generation_queue(),
             meta_store=self.meta_store,
@@ -153,6 +154,7 @@ class AssistantService:
             session_factory=self._db_session_factory(),
             projects=self.pm,
             on_presented=self.session_manager.broadcast_external_entry,
+            receipt_checker=self.session_manager,
             held_by_engine=self.session_manager.holds_queued_message,
         )
         self.session_manager.set_wakeup_reconcile_listener(self.wakeup_coordinator.schedule_session_reconcile)

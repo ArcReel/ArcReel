@@ -14,10 +14,10 @@ import random
 import re
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from lib.db import safe_session_factory
@@ -35,6 +35,7 @@ ENTRY_TYPE_USER = "user"
 ENTRY_TYPE_ASSISTANT = "assistant"
 ENTRY_TYPE_TOOL_RESULT = "tool_result"
 ENTRY_TYPE_SYSTEM = "system"
+_RETRACTED = "retracted"
 
 ENTRY_SUBTYPE_INTERRUPT = "interrupt"
 ENTRY_SUBTYPE_TASK_NOTIFICATION = "task_notification"
@@ -329,7 +330,11 @@ class SdkMessageNormalizer:
             return []
 
         if msg_type == "user":
-            return self._normalize_user(message)
+            entries = self._normalize_user(message)
+            if native_uuid := message.get("uuid"):
+                for entry in entries:
+                    entry["native_message_uuid"] = native_uuid
+            return entries
 
         if msg_type == "system" and message.get("subtype") in _TASK_SUBTYPES:
             sys_entry: dict[str, Any] = {
@@ -370,12 +375,9 @@ class SdkMessageNormalizer:
                 _copy_parent(message, summary_entry)
                 return [summary_entry]
             if _is_interrupt_echo(blocks):
-                return [
-                    build_interrupt_entry(
-                        uuid=base_uuid,
-                        timestamp=message.get("timestamp"),
-                    )
-                ]
+                interrupt = build_interrupt_entry(uuid=base_uuid, timestamp=message.get("timestamp"))
+                _copy_parent(message, interrupt)
+                return [interrupt]
             if _is_local_command(blocks):
                 return []
             task_infos = _extract_task_notifications(blocks)
@@ -715,11 +717,13 @@ class EventLogStore:
     async def retract_unsent_entry(self, session_id: str, seq: int) -> None:
         async with self._session_factory() as session:
             await session.execute(
-                sa_delete(AgentSessionEventLogEntry).where(
+                update(AgentSessionEventLogEntry)
+                .where(
                     AgentSessionEventLogEntry.session_id == session_id,
                     AgentSessionEventLogEntry.seq == seq,
                     AgentSessionEventLogEntry.entry_type == ENTRY_TYPE_USER,
                 )
+                .values(entry_type=_RETRACTED, payload={}, client_key=None)
             )
             await session.commit()
 
@@ -770,6 +774,7 @@ class EventLogStore:
                 .where(
                     AgentSessionEventLogEntry.session_id == session_id,
                     AgentSessionEventLogEntry.seq > after_seq,
+                    AgentSessionEventLogEntry.entry_type != _RETRACTED,
                 )
                 .order_by(AgentSessionEventLogEntry.seq)
             )
@@ -829,7 +834,14 @@ class EventLogStore:
 
     async def has_entries(self, session_id: str) -> bool:
         async with self._session_factory() as session:
-            result = await session.execute(select(exists().where(AgentSessionEventLogEntry.session_id == session_id)))
+            result = await session.execute(
+                select(
+                    exists().where(
+                        AgentSessionEventLogEntry.session_id == session_id,
+                        AgentSessionEventLogEntry.entry_type != _RETRACTED,
+                    )
+                )
+            )
             return bool(result.scalar())
 
     async def last_entry(self, session_id: str) -> dict[str, Any] | None:
@@ -837,7 +849,10 @@ class EventLogStore:
         async with self._session_factory() as session:
             result = await session.execute(
                 select(AgentSessionEventLogEntry.seq, AgentSessionEventLogEntry.payload)
-                .where(AgentSessionEventLogEntry.session_id == session_id)
+                .where(
+                    AgentSessionEventLogEntry.session_id == session_id,
+                    AgentSessionEventLogEntry.entry_type != _RETRACTED,
+                )
                 .order_by(AgentSessionEventLogEntry.seq.desc())
                 .limit(1)
             )
@@ -861,7 +876,10 @@ class EventLogStore:
                     AgentSessionEventLogEntry.entry_type,
                     AgentSessionEventLogEntry.payload,
                 )
-                .where(AgentSessionEventLogEntry.session_id == origin_session_id)
+                .where(
+                    AgentSessionEventLogEntry.session_id == origin_session_id,
+                    AgentSessionEventLogEntry.entry_type != _RETRACTED,
+                )
                 .order_by(AgentSessionEventLogEntry.seq)
             )
             rows = result.all()
@@ -939,6 +957,38 @@ class EventLogService:
     ) -> list[dict[str, Any]]:
         _ = project_cwd
         return await self._store.list_after(session_id, after_seq)
+
+    async def resolve_prefix_anchor(self, session_id: str, prefix: list[dict[str, Any]]) -> str | None:
+        """Return the last top-level transcript message represented by the selected prefix."""
+        for entry in reversed(prefix):
+            if entry.get("parent_tool_use_id"):
+                continue
+            if native_uuid := entry.get("native_message_uuid"):
+                return native_uuid
+            entry_uuid = entry.get("uuid")
+            if entry.get("subtype") == ENTRY_SUBTYPE_AGENT_TURN_FAILURE:
+                failed_assistant = entry.get("failure", {}).get("raw", {}).get("assistant_message")
+                if isinstance(failed_assistant, dict):
+                    return failed_assistant.get("uuid")
+            if entry["type"] == ENTRY_TYPE_ASSISTANT:
+                return entry_uuid if entry_uuid and not entry_uuid.startswith("entry-") else None
+            if entry["type"] == ENTRY_TYPE_USER and not entry.get("subtype") and entry_uuid:
+                return await self.resolve_user_message_anchor(session_id, entry_uuid)
+            if entry["type"] == ENTRY_TYPE_TOOL_RESULT or entry.get("subtype") in {
+                ENTRY_SUBTYPE_QUESTION_ANSWER,
+                ENTRY_SUBTYPE_COMPACT_SUMMARY,
+                SYSTEM_SUBTYPE_SKILL_INVOCATION,
+                ENTRY_SUBTYPE_INTERRUPT,
+            }:
+                native_uuid = re.sub(r"-(?:tr|skill)\d+$", "", entry_uuid or "")
+                try:
+                    return str(UUID(native_uuid))
+                except ValueError:
+                    if entry.get("subtype") != ENTRY_SUBTYPE_INTERRUPT:
+                        return None
+            if entry["type"] != ENTRY_TYPE_SYSTEM:
+                return None
+        return None
 
     async def resolve_user_message_anchor(
         self,

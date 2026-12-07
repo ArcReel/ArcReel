@@ -35,6 +35,7 @@ from server.agent_runtime.driver import (
 )
 from server.agent_runtime.event_log import EventLogStore, build_user_entry
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
+from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_manager import (
@@ -59,7 +60,7 @@ from server.session_mcp import (
 from server.tool_runtime import CallerContext, ProjectScope
 
 
-async def _make_env(tmp_path: Path, driver: FakeEngineDriver):
+async def _make_env(tmp_path: Path, driver: FakeEngineDriver, *, admission_locks: KeyedLocks | None = None):
     db_path = tmp_path / "runtime.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
     async with engine.begin() as conn:
@@ -78,6 +79,7 @@ async def _make_env(tmp_path: Path, driver: FakeEngineDriver):
         project_root=tmp_path,
         data_root=data_root,
         drivers=registry,
+        admission_locks=admission_locks,
         meta_store=meta_store,
         event_log_store=event_log_store,
     )
@@ -91,6 +93,7 @@ async def _make_env(tmp_path: Path, driver: FakeEngineDriver):
         session_factory=factory,
         projects=service.pm,
         on_presented=service.session_manager.broadcast_external_entry,
+        receipt_checker=service.session_manager,
         held_by_engine=service.session_manager.holds_queued_message,
     )
     service.session_manager.set_wakeup_reconcile_listener(service.wakeup_coordinator.schedule_session_reconcile)

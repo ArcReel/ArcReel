@@ -33,13 +33,19 @@ export function UsageSubscriptionCard({ summary }: UsageSubscriptionCardProps) {
   const { t, i18n } = useTranslation("dashboard");
   const [accounts, setAccounts] = useState<ConnectionLimitsEntry[]>([]);
 
+  const [refreshFailed, setRefreshFailed] = useState(false);
+
   useEffect(() => {
     const controller = new AbortController();
     API.getAgentLimits({ signal: controller.signal })
       .then((res) => {
-        if (!controller.signal.aborted) setAccounts(res.accounts ?? []);
+        if (controller.signal.aborted) return;
+        setAccounts(res.accounts ?? []);
+        setRefreshFailed(false);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!controller.signal.aborted) setRefreshFailed(true);
+      });
     return () => controller.abort();
   }, [summary]);
 
@@ -97,6 +103,9 @@ export function UsageSubscriptionCard({ summary }: UsageSubscriptionCardProps) {
         </dl>
       )}
 
+      {refreshFailed && (
+        <p role="status" className="text-xs text-warn">{t("usage_subscription_limits_refresh_failed")}</p>
+      )}
       {accounts.length > 0 && (
         <div className="flex flex-col gap-2 border-t border-border pt-3">
           <span className="text-xs font-medium text-muted-foreground">{t("usage_subscription_limits_title")}</span>

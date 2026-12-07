@@ -100,6 +100,25 @@ describe("UsageSubscriptionCard", () => {
     expect(screen.queryByText(/重置时间/)).not.toBeInTheDocument();
   });
 
+  it("marks retained quotas after a failed refresh and clears the warning on success", async () => {
+    const account = {
+      connection_id: 1, display_name: "Quota account", engine_kind: "claude_code",
+      plan_tier: null, account_label: null, account_ref: null, windows: [],
+    };
+    vi.spyOn(API, "getAgentLimits")
+      .mockResolvedValueOnce({ accounts: [account] })
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ accounts: [{ ...account, display_name: "Updated account" }] });
+    const { rerender } = render(<UsageSubscriptionCard summary={baseSummary} />);
+    await screen.findByText("Quota account");
+    rerender(<UsageSubscriptionCard summary={{ ...baseSummary }} />);
+    expect(await screen.findByRole("status")).toHaveTextContent("额度刷新失败");
+    expect(screen.getByText("Quota account")).toBeVisible();
+    rerender(<UsageSubscriptionCard summary={{ ...baseSummary }} />);
+    expect(await screen.findByText("Updated account")).toBeVisible();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("renders nothing when there are neither subscription calls nor limit accounts", async () => {
     vi.spyOn(API, "getAgentLimits").mockResolvedValue({ accounts: [] });
     const { container } = render(

@@ -7,9 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from server.agent_runtime.driver import AccountLimitWindow, EngineAuthProbe, EngineSessionSpec
+from lib.db.models.agent_connection import AgentConnection
+from server.agent_runtime.driver import EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, ClaudeCodeSessionHandle
-from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
+from tests.unit.server.agent_runtime.cli_process_support import CliProcess, stub_cli_spawn
 
 
 class WaitingProcess:
@@ -68,17 +69,40 @@ async def test_expired_login_reaped_and_removed_without_polling(monkeypatch):
         await driver.poll_oauth_login(login.login_id)
 
 
-async def test_account_limit_cache_is_scoped_to_requested_identity(monkeypatch):
-    driver = ClaudeCodeDriver()
-    driver._limits_cache["B"] = [AccountLimitWindow(window_id="5h", label="5h")]
+async def test_account_limit_cache_is_scoped_to_requested_identity(monkeypatch, tmp_path):
+    driver = ClaudeCodeDriver(default_cli_path=sys.executable)
+    proc = CliProcess(())
+    spawn = asyncio.create_subprocess_exec
 
-    async def probe(**kwargs):
-        return EngineAuthProbe(engine_kind="claude_code", cli_installed=True, logged_in=True, account_ref="B")
+    async def fake_cli(_cli, *args, **kwargs):
+        if "--input-format" in args:
+            return proc
+        return await spawn(sys.executable, "-c", """print('{"loggedIn":true,"email":"b@example.test"}')""", **kwargs)
 
-    monkeypatch.setattr(driver, "probe_auth", probe)
-    assert await driver.get_account_limits(account_ref="A") == []
-    (window,) = await driver.get_account_limits()
-    assert window.account_ref == "B"
+    stub_cli_spawn(monkeypatch, fake_cli)
+    account = (await driver.probe_auth()).account_ref
+    assert account
+    handle = await driver.open_session(
+        EngineSessionSpec(
+            session_id="s",
+            project_name="p",
+            data_root=tmp_path,
+            project_cwd=tmp_path,
+            user_id="u",
+            connection=AgentConnection(auth_mode="subscription", account_ref=account),
+        )
+    )
+    try:
+        await handle.start()
+        proc.emit(type="rate_limit_event", rate_limit_info={"rateLimitType": "5h", "status": "allowed"})
+        proc.emit(type="system", subtype="session_state_changed", state="idle")
+        async with asyncio.timeout(3):
+            await anext(handle.events())
+        assert await driver.get_account_limits(account_ref="A") == []
+        (window,) = await driver.get_account_limits()
+        assert (window.account_ref, window.window_id) == (account, "5h")
+    finally:
+        await handle.close()
 
 
 async def test_cancelled_mcp_creation_waits_for_writer_and_removes_artifact(tmp_path: Path, monkeypatch):
@@ -108,21 +132,23 @@ async def test_cancelled_mcp_creation_waits_for_writer_and_removes_artifact(tmp_
 
     def create(*args, **kwargs):
         loop.call_soon_threadsafe(entered.set)
-        release.wait(3)
+        release.wait()
         path = tmp_path / "config"
         path.mkdir()
         return str(path)
 
     monkeypatch.setattr(tempfile, "mkdtemp", create)
     task = asyncio.create_task(handle.start())
-    async with asyncio.timeout(4):
-        await entered.wait()
-        task.cancel()
-        await asyncio.sleep(0)
+    try:
+        async with asyncio.timeout(4):
+            await entered.wait()
+            task.cancel()
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await writer_finished.wait()
+    finally:
         release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        await writer_finished.wait()
     assert not (tmp_path / "config").exists()
 
 

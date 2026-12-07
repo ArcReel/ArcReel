@@ -5,57 +5,21 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
-from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.util import await_only
 
-from lib.config.repository import SystemSettingRepository
 from lib.db.models.api_call import ApiCall
 from server.agent_runtime.driver import ApprovalResolution, DriverRegistry, EngineConnectionError
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver
-from server.agent_runtime.event_log import EventLogStore
+from server.agent_runtime.event_log import EventLogService, EventLogStore
 from server.agent_runtime.models import LiveMessage
-from server.agent_runtime.session_manager import SessionManager
+from server.agent_runtime.session_branch import SessionBranchService
+from server.agent_runtime.session_manager import SessionManager, UnrecordedMessageError
 from server.agent_runtime.session_store import SessionMetaStore
-from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
-
-
-class CliProcess:
-    def __init__(self, argv: tuple[str, ...]) -> None:
-        self.argv = argv
-        self.stdout = asyncio.StreamReader()
-        self.stderr = asyncio.StreamReader()
-        self.stdin = Mock(spec=asyncio.StreamWriter)
-        self.stdin.write.side_effect = self.receive
-        self.stdin.close.side_effect = lambda: self.exit(0)
-        self.stdin.is_closing.side_effect = lambda: self.returncode is not None
-        self.written: list[dict[str, Any]] = []
-        self.response_written = asyncio.Event()
-        self.returncode: int | None = None
-        self.exited = asyncio.Event()
-
-    def receive(self, raw: bytes) -> None:
-        frame = json.loads(raw)
-        self.written.append(frame)
-        if frame["type"] == "control_response":
-            self.response_written.set()
-        if frame["type"] == "control_request":
-            self.emit(type="control_response", response={"subtype": "success", "request_id": frame["request_id"]})
-
-    def emit(self, **frame: Any) -> None:
-        self.stdout.feed_data((json.dumps(frame) + "\n").encode())
-
-    def exit(self, code: int) -> None:
-        self.returncode = code
-        self.stdout.feed_eof()
-        self.stderr.feed_eof()
-        self.exited.set()
-
-    async def wait(self) -> int | None:
-        await self.exited.wait()
-        return self.returncode
+from tests.unit.server.agent_runtime.cli_process_support import CliProcess, database_event, stub_cli_spawn
 
 
 @pytest.fixture
@@ -111,10 +75,32 @@ async def test_process_exit_settles_observed_usage_and_reopens_thread(cli_runtim
 
 async def test_native_fork_persists_cli_thread_for_cold_resume(cli_runtime) -> None:
     manager, processes = cli_runtime
-    parent, sid, anchor = (str(uuid4()) for _ in range(3))
-    meta = await manager.meta_store.create("demo", sid)
-    await manager.send_message(sid, "rewrite", meta=meta, fork_from_thread_id=parent, fork_anchor_uuid=anchor)
-    fork = processes[0]
+    origin = await manager.send_new_session("demo", "first")
+    original_meta = await manager.meta_store.get(origin)
+    parent = original_meta.engine_thread_id
+    anchor = str(uuid4())
+    source = processes[0]
+    async with manager.stream_messages(origin) as stream, asyncio.timeout(3):
+        source.emit(type="system", subtype="session_state_changed", state="running")
+        source.emit(type="assistant", uuid=anchor, message={"content": [{"type": "text", "text": "answer"}]})
+        source.emit(type="system", subtype="session_state_changed", state="idle")
+        async for item in stream:
+            if isinstance(item, LiveMessage) and item.message.get("status") == "completed":
+                break
+    accepted = await manager.send_message(origin, "old second", meta=original_meta)
+    branch = await SessionBranchService(
+        meta_store=manager.meta_store, event_log=EventLogService(manager.event_log_store)
+    ).branch(origin, accepted["entry"]["uuid"])
+    sid = branch.session_id
+    meta = await manager.meta_store.get(sid)
+    await manager.send_message(
+        sid,
+        "rewrite",
+        meta=meta,
+        fork_from_thread_id=branch.fork_from_thread_id,
+        fork_anchor_uuid=branch.fork_anchor_uuid,
+    )
+    fork = processes[1]
     binding = await manager.meta_store.get(sid)
     assert binding.engine_thread_id
     thread_id = str(UUID(binding.engine_thread_id))
@@ -135,7 +121,7 @@ async def test_native_fork_persists_cli_thread_for_cold_resume(cli_runtime) -> N
                 break
     await manager.close_session(sid)
     await manager.send_message(sid, "continue", meta=binding)
-    assert f"--resume={thread_id}" in processes[1].argv
+    assert f"--resume={thread_id}" in processes[2].argv
 
 
 @pytest.mark.parametrize("cancel_question", [True, False], ids=["question", "approval"])
@@ -175,7 +161,7 @@ async def test_control_cancel_removes_only_matching_pending_interaction(cli_runt
     assert responses == ["a" if cancel_question else "q"]
 
 
-async def test_resend_after_exit_recovers_queued_item_and_continues_subscription(cli_runtime, monkeypatch) -> None:
+async def test_disconnect_removes_unconfirmed_write_and_continues_subscription(cli_runtime) -> None:
     manager, processes = cli_runtime
     sid = await manager.send_new_session("demo", "first")
     meta = await manager.meta_store.get(sid)
@@ -183,32 +169,24 @@ async def test_resend_after_exit_recovers_queued_item_and_continues_subscription
     async with manager.stream_messages(sid) as stream, asyncio.timeout(4):
         processes[0].exit(17)
         async for item in stream:
-            if isinstance(item, LiveMessage) and item.message.get("message", {}).get("state") == "unsent":
-                break
-        assert manager.get_queued_messages_snapshot(sid)[0]["id"] == queued["id"]
-        write = CliProcess.receive
-        reject = True
-
-        def reject_once(self, raw):
-            nonlocal reject
-            if reject and json.loads(raw)["type"] == "user":
-                reject = False
-                raise BrokenPipeError
-            write(self, raw)
-
-        monkeypatch.setattr(CliProcess, "receive", reject_once)
-        with pytest.raises(EngineConnectionError):
-            await manager.resend_queued_message(sid, queued["id"], meta=meta)
-        assert manager.get_queued_messages_snapshot(sid)[0]["state"] == "unsent"
-        await manager.resend_queued_message(sid, queued["id"], meta=meta)
-        await manager.resend_queued_message(sid, queued["id"], meta=meta)
-        (frame,) = [f for f in processes[1].written if f["type"] == "user"]
-        assert f"--resume={meta.engine_thread_id}" in processes[1].argv
-        processes[1].emit(type="command_lifecycle", state="started", command_uuid=frame["uuid"])
-        async for item in stream:
             if isinstance(item, LiveMessage) and item.message.get("op") == "remove":
+                assert item.message["id"] == queued["id"]
                 break
-        assert (await manager.event_log_store.find_by_client_key(sid, "second"))["uuid"] == queued["id"]
+        assert not manager.get_queued_messages_snapshot(sid)
+        with pytest.raises(UnrecordedMessageError):
+            await manager.send_message(sid, "second", meta=meta, client_key="second")
+        await manager.send_message(sid, "continue", meta=meta, client_key="next")
+        assert f"--resume={meta.engine_thread_id}" in processes[1].argv
+        assert [f["message"]["content"] for proc in processes for f in proc.written if f["type"] == "user"] == [
+            "first",
+            "second",
+            "continue",
+        ]
+        async for item in stream:
+            if isinstance(item, LiveMessage) and item.message.get("entry", {}).get("content") == [
+                {"type": "text", "text": "continue"}
+            ]:
+                break
 
 
 @pytest.mark.parametrize("busy", [True, False])
@@ -280,36 +258,44 @@ async def test_send_now_cancellation_event_precedes_control_reply(cli_runtime) -
         assert (await manager.event_log_store.find_by_client_key(sid, "urgent"))["uuid"] == item["id"]
 
 
-async def test_resolved_approval_excluded_during_rule_commit_and_conflict_rejected(cli_runtime, monkeypatch) -> None:
+async def test_resolved_approval_excluded_during_rule_commit_and_conflict_rejected(cli_runtime, db_factory) -> None:
     manager, processes = cli_runtime
     sid = await manager.send_new_session("demo", "first", permission_mode="approval-required")
     proc = processes[0]
-    upsert = SystemSettingRepository.upsert
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def gated(repo, key, value):
-        await upsert(repo, key, value)
+    def gate_commit(conn):
         entered.set()
-        await release.wait()
+        await_only(release.wait())
 
-    monkeypatch.setattr(SystemSettingRepository, "upsert", gated)
-    try:
-        async with manager.stream_messages(sid) as stream, asyncio.timeout(4):
-            proc.emit(type="control_request", request_id="a", request={"subtype": "can_use_tool", "tool_name": "Edit"})
-            async for event in stream:
-                if isinstance(event, LiveMessage) and event.message.get("type") == "approval":
-                    break
-            (request,) = await manager.get_pending_approvals_snapshot(sid)
-            await manager.respond_approval(sid, request["approval_id"], ApprovalResolution(decision="allow_always"))
-            await entered.wait()
-            assert await manager.get_pending_approvals_snapshot(sid) == []
-            with pytest.raises(FileNotFoundError):
-                await manager.respond_approval(sid, request["approval_id"], ApprovalResolution(decision="deny"))
-            release.set()
-            await proc.response_written.wait()
-            assert await manager._load_always_allowed_rules()
-    finally:
-        release.set()
+    tool = {"subtype": "can_use_tool", "tool_name": "Edit"}
+    async with manager.stream_messages(sid) as stream, asyncio.timeout(4):
+        proc.emit(type="control_request", request_id="a", request=tool)
+        async for event in stream:
+            if isinstance(event, LiveMessage) and event.message.get("type") == "approval":
+                break
+        (request,) = await manager.get_pending_approvals_snapshot(sid)
+        with database_event(db_factory.kw["bind"].sync_engine, "commit", gate_commit):
+            decision = asyncio.create_task(
+                manager.respond_approval(sid, request["approval_id"], ApprovalResolution(decision="allow_always"))
+            )
+            try:
+                await entered.wait()
+                assert not decision.done()
+                assert await manager.get_pending_approvals_snapshot(sid) == []
+                with pytest.raises(FileNotFoundError):
+                    await manager.respond_approval(sid, request["approval_id"], ApprovalResolution(decision="deny"))
+            finally:
+                release.set()
+                await decision
+        await proc.response_written.wait()
+        await manager.send_new_session("demo", "another session", permission_mode="approval-required")
+        other = processes[-1]
+        other.emit(type="control_request", request_id="b", request=tool)
+        await other.response_written.wait()
+        response = other.written[-1]["response"]
+        assert response["request_id"] == "b"
+        assert response["response"]["behavior"] == "allow"
 
 
 async def test_interrupt_rejection_preserves_engine_failure(cli_runtime) -> None:

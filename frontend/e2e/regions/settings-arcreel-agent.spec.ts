@@ -56,38 +56,6 @@ const MANY_AGENT_CONNECTIONS: ApiOverrides = {
   },
 };
 
-const OAUTH_PROBE_NOT_INSTALLED: ApiOverrides = {
-  "GET /api/v1/agent/protocols": {
-    status: 200,
-    body: {
-      protocols: [{
-        protocol: "anthropic",
-        default_engine_kind: "claude_code",
-        supported_engine_kinds: ["claude_code"],
-        available_engine_kinds: ["claude_code"],
-        supports_presets: true,
-      }],
-    },
-  },
-  "GET /api/v1/agent/oauth/probe?engine_kind=claude_code": {
-    status: 200,
-    body: {
-      engine_kind: "claude_code",
-      cli_installed: false,
-      cli_path: null,
-      cli_version: null,
-      logged_in: false,
-      auth_method: null,
-      account_ref: null,
-      account_label: null,
-      plan_tier: null,
-      state_dir: null,
-      limits: [],
-      available_models: [],
-    },
-  },
-};
-
 async function sectionReady(page: Page) {
   await page.getByRole("heading", { name: "智能体接入" }).waitFor();
 }
@@ -128,7 +96,6 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
     viewports: "both",
     a11y: true,
     path: PATH,
-    api: OAUTH_PROBE_NOT_INSTALLED,
     ready: sectionReady,
     act: async (page) => {
       await page.getByRole("button", { name: "添加接入" }).click();

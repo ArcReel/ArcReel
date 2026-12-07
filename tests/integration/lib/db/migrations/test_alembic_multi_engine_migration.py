@@ -21,6 +21,12 @@ from lib.agent.legacy_transcript_backfill import MIGRATION_STATUS_FAILED, MIGRAT
 _GLOB = "*_multi_engine_agent_connections_and_safe_migration.py"
 
 
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+
 def test_upgrade_migrates_credentials_and_backfills_wiped_db_and_local_sessions(
     alembic_at: Callable[[str], tuple[Config, Path]],
     migration_revisions: Callable[[str], tuple[str, str]],
@@ -586,6 +592,13 @@ class LegacySession:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(json.dumps(msg) for msg in messages) + "\n", encoding="utf-8")
 
+    def summary(self, data: dict, key: str | None = None, sid: str = "sid") -> None:
+        self.db.execute(
+            "INSERT INTO agent_session_summaries (project_key, session_id, mtime_ms, data, user_id, created_at, updated_at) "
+            "VALUES (?, ?, 1, ?, 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            (key or self.project_key, sid, json.dumps(data)),
+        )
+
     def log(self, seq: int, event: dict) -> None:
         self.db.execute(
             "INSERT INTO agent_session_event_log (session_id, seq, entry_type, payload, client_key, "
@@ -628,8 +641,6 @@ def legacy_session(
     config_dir = tmp_path / "agent-config"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_dir))
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     with closing(sqlite3.connect(db_path)) as db:
         db.execute(
             "INSERT INTO agent_sessions (id, sdk_session_id, project_name, title, status, user_id, created_at, updated_at) "
@@ -746,7 +757,7 @@ def test_upgrade_verifies_existing_conversation(legacy_session: LegacySession, c
 
 
 @pytest.mark.parametrize("current_key_known", [True, False])
-def test_upgrade_resolves_project_key_before_reading_transcript(
+def test_upgrade_preserves_conflicting_mirror_content_even_when_current_key_is_known(
     legacy_session: LegacySession, current_key_known: bool
 ) -> None:
     current = legacy_session.project_key if current_key_known else "unknown-a"
@@ -757,17 +768,9 @@ def test_upgrade_resolves_project_key_before_reading_transcript(
             "VALUES (?, 'sid', ?, ?, 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
             (key, mtime, json.dumps({"summary": draft})),
         )
-    status = legacy_session.upgrade()
-    if current_key_known:
-        assert status == MIGRATION_STATUS_OK
-        assert [e["content"] for e in legacy_session.events()] == [[{"type": "text", "text": "Current"}]]
-        assert legacy_session.db.execute("SELECT title FROM agent_sessions WHERE sdk_session_id='sid'").fetchone() == (
-            "Current",
-        )
-    else:
-        assert status == MIGRATION_STATUS_FAILED
-        assert len(legacy_session.retained()) == 2
-        assert legacy_session.events() == []
+    assert legacy_session.upgrade() == MIGRATION_STATUS_FAILED
+    assert len(legacy_session.retained()) == 2
+    assert legacy_session.events() == []
 
 
 def test_upgrade_reads_home_relative_config(legacy_session: LegacySession, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -804,10 +807,14 @@ def test_upgrade_resolves_project_key_with_legacy_data_root_alias(
 ) -> None:
     monkeypatch.delenv("ARCREEL_DATA_DIR")
     monkeypatch.setenv("AI_ANIME_PROJECTS", str(legacy_session.projects_dir.parent))
-    legacy_session.mirror(_message("turn", "Earlier key"), key="old")
-    legacy_session.mirror(_message("turn", "Current key"))
+    turn = _message("turn", "My prompt")
+    legacy_session.mirror(turn, key="old")
+    legacy_session.mirror(turn)
+    legacy_session.summary({"summary": "Earlier title"}, key="old")
+    legacy_session.summary({"summary": "Current title"})
     assert legacy_session.upgrade() == MIGRATION_STATUS_OK
-    assert [e["content"] for e in legacy_session.events()] == [[{"type": "text", "text": "Current key"}]]
+    assert [e["uuid"] for e in legacy_session.events()] == ["turn"]
+    assert legacy_session.db.execute("SELECT title FROM agent_sessions").fetchone() == ("Current title",)
 
 
 @pytest.mark.parametrize("has_anchor", [False, True])
@@ -857,3 +864,136 @@ def test_upgrade_retains_transcript_if_current_key_has_only_a_summary(legacy_ses
     )
     assert legacy_session.upgrade() == MIGRATION_STATUS_FAILED
     assert legacy_session.retained() == [source]
+
+
+@pytest.mark.parametrize("source_table", ["agent_session_entries", "agent_session_summaries"])
+def test_upgrade_keeps_unchecked_orphan_rows(legacy_session: LegacySession, source_table: str) -> None:
+    session = legacy_session
+    if source_table == "agent_session_entries":
+        session.mirror(_message("orphan-prompt", "Recover this prompt"), key="orphan-project")
+        session.db.execute("UPDATE agent_session_entries SET session_id='orphan'")
+    else:
+        session.summary({"firstPrompt": "Recover this prompt"}, sid="orphan")
+    session.mirror(_message("prompt", "Archive this"))
+    session.summary({"firstPrompt": "Archive this"})
+    assert session.upgrade() == MIGRATION_STATUS_OK
+    assert [event["uuid"] for event in session.events()] == ["prompt"]
+    assert session.db.execute(f"SELECT session_id FROM {source_table}").fetchall() == [("orphan",)]
+
+
+def test_upgrade_walks_through_meta_message(legacy_session: LegacySession) -> None:
+    legacy_session.mirror(
+        _message("prompt", "Draft the opening"),
+        _message("meta", "Internal context", parentUuid="prompt", isMeta=True),
+        _message("reply", "Opening draft", "assistant", parentUuid="meta"),
+    )
+    assert legacy_session.upgrade() == MIGRATION_STATUS_OK
+    assert [event["uuid"] for event in legacy_session.events()] == ["prompt", "reply"]
+
+
+@pytest.mark.parametrize("result_order", [(0, 1), (1, 0)])
+def test_upgrade_restores_parallel_tool_turn(legacy_session: LegacySession, result_order: tuple[int, int]) -> None:
+    calls = []
+    for i in range(2):
+        call = _message(
+            f"call-{i}",
+            [{"type": "tool_use", "id": f"toolu_{i}", "name": "Read", "input": {}}],
+            "assistant",
+            parentUuid="prompt" if i == 0 else "call-0",
+        )
+        call["message"]["id"] = "msg_parallel"
+        calls.append(call)
+    results = [
+        _message(
+            f"result-{i}",
+            [{"type": "tool_result", "tool_use_id": f"toolu_{i}", "content": f"File {i}"}],
+            parentUuid=f"call-{i}",
+            sourceToolAssistantUUID=f"call-{i}",
+        )
+        for i in result_order
+    ]
+    legacy_session.mirror(
+        _message("prompt", "Read both files"),
+        *calls,
+        *results,
+        _message("reply", "Read both", "assistant", parentUuid=results[-1]["uuid"]),
+    )
+    assert legacy_session.upgrade() == MIGRATION_STATUS_OK
+    assert [event["uuid"] for event in legacy_session.events()] == [
+        "prompt",
+        "call-0",
+        "call-1",
+        *(f"result-{i}-tr0" for i in result_order),
+        "reply",
+    ]
+
+
+@pytest.mark.parametrize("old_local", [True, False], ids=["old-key-jsonl", "current-key-summary"])
+def test_upgrade_recovers_old_mirror_continuation(legacy_session: LegacySession, old_local: bool) -> None:
+    prompt = _message("prompt", "Draft the opening")
+    reply = _message("reply", "Opening draft", "assistant", parentUuid="prompt")
+    legacy_session.mirror(prompt, reply, key="previous")
+    legacy_session.local(prompt)
+    if old_local:
+        legacy_session.local(prompt, key="previous")
+    else:
+        legacy_session.summary({"firstPrompt": "Draft the opening", "summary": "Opening draft"})
+    assert legacy_session.upgrade() == MIGRATION_STATUS_OK
+    assert [event["uuid"] for event in legacy_session.events()] == ["prompt", "reply"]
+
+
+@pytest.mark.parametrize("first_prompt", ["Draft the opening", " "])
+def test_upgrade_checks_summary_before_accepting_empty_session(
+    legacy_session: LegacySession, first_prompt: str
+) -> None:
+    summary = {"firstPrompt": first_prompt, "summary": "Opening"}
+    legacy_session.summary(summary)
+    status = legacy_session.upgrade()
+    if first_prompt.strip():
+        assert status == MIGRATION_STATUS_FAILED
+        assert (
+            json.loads(legacy_session.db.execute("SELECT data FROM agent_session_summaries").fetchone()[0]) == summary
+        )
+    else:
+        assert status == MIGRATION_STATUS_OK
+    assert legacy_session.events() == []
+
+
+@pytest.mark.parametrize("complete_first", [True, False])
+def test_upgrade_merges_fragments_independently_of_config_order(
+    legacy_session: LegacySession, complete_first: bool
+) -> None:
+    a = _message("a", "Draft")
+    b = _message("b", "Drafted", "assistant", parentUuid="a")
+    c = _message("c", "Continue", parentUuid="b")
+    fragments = [[a, b, c], [a], [c]] if complete_first else [[a], [c], [a, b, c]]
+    data = legacy_session.projects_dir.parent
+    for root, rows in zip(
+        [legacy_session.config_dir, data / "runtime" / "claude-config", data / ".claude-config"],
+        fragments,
+        strict=True,
+    ):
+        legacy_session.config_dir = root
+        legacy_session.local(*rows)
+    assert legacy_session.upgrade() == MIGRATION_STATUS_OK
+    assert [event["uuid"] for event in legacy_session.events()] == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize("additional_source", ["mirror", "local"])
+def test_upgrade_retains_all_sources_for_unarchived_visible_branch(
+    legacy_session: LegacySession, additional_source: str
+) -> None:
+    prompt = _message("prompt", "Draft")
+    reply = _message("reply", "Active reply", "assistant", parentUuid="prompt")
+    other = _message("other", "Alternate reply", "assistant", parentUuid="prompt")
+    legacy_session.mirror(prompt, reply)
+    legacy_session.local(prompt, reply)
+    legacy_session.summary({"firstPrompt": "Draft"})
+    if additional_source == "mirror":
+        legacy_session.mirror(prompt, other, reply, key="old")
+    else:
+        legacy_session.local(prompt, other, reply, key="old")
+    assert legacy_session.upgrade() == MIGRATION_STATUS_FAILED
+    assert len(legacy_session.retained()) == (5 if additional_source == "mirror" else 2)
+    assert legacy_session.db.execute("SELECT COUNT(*) FROM agent_session_summaries").fetchone() == (1,)
+    assert legacy_session.events() == []

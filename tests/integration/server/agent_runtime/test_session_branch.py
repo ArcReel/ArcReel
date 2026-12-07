@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from server.agent_runtime.event_log import EventLogService, EventLogStore
+from server.agent_runtime.event_log import EventLogService, EventLogStore, SdkMessageNormalizer
 from server.agent_runtime.session_branch import BranchAnchorError, SessionBranchError, SessionBranchService
 from server.agent_runtime.session_store import SessionMetaStore
 
@@ -14,7 +14,7 @@ PROJECT_NAME = "demo"
 
 
 async def _seed_session(
-    meta_store: SessionMetaStore, log_store: EventLogStore, *, thread: bool = True, mapping: bool = True
+    meta_store: SessionMetaStore, log_store: EventLogStore, *, thread: bool = True, parent_uuid: str = "asst-1"
 ) -> tuple[str, str, str]:
     sid = str(uuid4())
     u1, u2 = "user-first", "user-second"
@@ -31,13 +31,12 @@ async def _seed_session(
         sid,
         [
             {"type": "user", "uuid": u1, "content": [{"type": "text", "text": "第一问"}]},
-            {"type": "assistant", "uuid": "asst-1", "content": [{"type": "text", "text": "第一答"}]},
+            {"type": "assistant", "uuid": parent_uuid, "content": [{"type": "text", "text": "第一答"}]},
             {"type": "user", "uuid": u2, "content": [{"type": "text", "text": "第二问"}]},
             {"type": "assistant", "uuid": "asst-2", "content": [{"type": "text", "text": "第二答"}]},
         ],
     )
-    if mapping:
-        await log_store.record_user_message_link(sid, u2, "native-second")
+    await log_store.record_user_message_link(sid, u2, "native-second")
     return sid, u1, u2
 
 
@@ -53,7 +52,7 @@ async def test_branch_copies_prefix_and_marks_parent_superseded(db_factory) -> N
 
     assert branched.session_id != sid
     assert branched.resumable is True
-    assert branched.fork_anchor_uuid == "native-second"
+    assert branched.fork_anchor_uuid == "asst-1"
     assert branched.fork_from_thread_id == "native-parent"
 
     child_meta = await meta_store.get(branched.session_id)
@@ -114,11 +113,59 @@ async def test_branch_refuses_non_user_or_archived_or_superseded(db_factory) -> 
     assert await event_log.list_entries(branched.session_id) == []
 
 
-@pytest.mark.parametrize(("thread", "mapping"), [(False, True), (True, False)])
-async def test_nonempty_branch_requires_native_thread_and_anchor(db_factory, thread, mapping):
+@pytest.mark.parametrize(("thread", "parent_uuid"), [(False, "asst-1"), (True, "entry-generated")])
+async def test_nonempty_branch_requires_native_thread_and_anchor(db_factory, thread, parent_uuid):
     meta = SessionMetaStore(session_factory=db_factory)
     log = EventLogStore(session_factory=db_factory)
-    sid, _, anchor = await _seed_session(meta, log, thread=thread, mapping=mapping)
+    sid, _, anchor = await _seed_session(meta, log, thread=thread, parent_uuid=parent_uuid)
     with pytest.raises(BranchAnchorError):
         await SessionBranchService(meta_store=meta, event_log=EventLogService(log)).branch(sid, anchor)
     assert (await meta.get(sid)).superseded_by is None
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_rewrite_uses_parent_tool_result_frame_without_subagent_or_status_ids(db_factory, legacy):
+    meta = SessionMetaStore(session_factory=db_factory)
+    log = EventLogStore(session_factory=db_factory)
+    native = str(uuid4())
+    sid = str(uuid4())
+    await meta.create("demo", sid, engine_thread_id="parent")
+    normalizer = SdkMessageNormalizer()
+    results = normalizer.normalize(
+        {"type": "user", "uuid": native, "content": [{"type": "tool_result", "tool_use_id": "tool", "content": "ok"}]}
+    )
+    if legacy:
+        for entry in results:
+            entry.pop("native_message_uuid")
+    await log.append(
+        sid,
+        [
+            {"type": "assistant", "uuid": "tool-call"},
+            *results,
+            *normalizer.normalize(
+                {
+                    "type": "user",
+                    "uuid": str(uuid4()),
+                    "content": "[Request interrupted by user]",
+                    "parent_tool_use_id": "child",
+                }
+            ),
+            {"type": "assistant", "uuid": "child-reply", "parent_tool_use_id": "child"},
+            {"type": "system", "subtype": "task_progress", "uuid": "progress"},
+            {"type": "user", "uuid": "rewrite"},
+        ],
+    )
+    branch = await SessionBranchService(meta_store=meta, event_log=EventLogService(log)).branch(sid, "rewrite")
+    assert branch.fork_anchor_uuid == native
+
+
+async def test_consecutive_user_messages_use_preceding_native_binding(db_factory):
+    meta = SessionMetaStore(session_factory=db_factory)
+    log = EventLogStore(session_factory=db_factory)
+    sid = str(uuid4())
+    await meta.create("demo", sid, engine_thread_id="parent")
+    await log.append(sid, [{"type": "user", "uuid": "first"}, {"type": "user", "uuid": "rewrite"}])
+    await log.record_user_message_link(sid, "first", "native-first")
+    await log.record_user_message_link(sid, "rewrite", "native-rewrite")
+    branch = await SessionBranchService(meta_store=meta, event_log=EventLogService(log)).branch(sid, "rewrite")
+    assert branch.fork_anchor_uuid == "native-first"

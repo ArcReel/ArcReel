@@ -149,6 +149,7 @@ export function useAssistantSession(projectName: string | null) {
   const store = useAssistantStore;
   const streamRef = useRef<SseStreamHandle | null>(null);
   const streamSessionRef = useRef<string | null>(null);
+  const approvalReplay = useRef<Map<string, PendingApproval | null> | null>(null);
   const statusRef = useRef<string>("idle");
   const streamStatusCursorRef = useRef<{ sessionId: string; seq: number } | null>(null);
   const deferredResumeRef = useRef<{ projectName: string; sessionId: string } | null>(null);
@@ -162,6 +163,11 @@ export function useAssistantSession(projectName: string | null) {
   const syncPendingQuestion = useCallback((question: PendingQuestion | null) => {
     store.getState().setPendingQuestion(question);
     store.getState().setAnsweringQuestion(false);
+  }, [store]);
+
+  const removeApproval = useCallback((id: string) => {
+    approvalReplay.current?.set(id, null);
+    store.getState().removePendingApproval(id);
   }, [store]);
 
   const clearPendingInteractions = useCallback(() => {
@@ -271,6 +277,7 @@ export function useAssistantSession(projectName: string | null) {
       streamRef.current = null;
     }
     streamSessionRef.current = null;
+    approvalReplay.current = null;
   }, []);
 
   const connectStream = useCallback(
@@ -282,7 +289,6 @@ export function useAssistantSession(projectName: string | null) {
       closeStream();
       streamSessionRef.current = sessionId;
 
-      let replayedApprovals: Map<string, PendingApproval> | null = null;
       const handlers: Record<string, (payload: Record<string, unknown>) => void> = {
         entry(entry) {
           if (typeof entry.seq === "number" && typeof entry.type === "string") {
@@ -301,9 +307,10 @@ export function useAssistantSession(projectName: string | null) {
           }
         },
         status(data) {
-          if (replayedApprovals) {
-            store.getState().replacePendingApprovals([...replayedApprovals.values()]);
-            replayedApprovals = null;
+          if (approvalReplay.current) {
+            const pending = [...approvalReplay.current.values()].filter((approval) => approval !== null);
+            approvalReplay.current = null;
+            store.getState().replacePendingApprovals(pending);
           }
           streamStatusCursorRef.current = { sessionId, seq: lastEntrySeq(store.getState().entries) };
           const status = (data.status as string) ?? statusRef.current;
@@ -351,14 +358,19 @@ export function useAssistantSession(projectName: string | null) {
           const raw = (payload.approval && typeof payload.approval === "object" ? payload.approval : payload) as Record<string, unknown>;
           const pendingApproval = getPendingApprovalFromEvent(raw);
           if (pendingApproval) {
-            if (replayedApprovals) replayedApprovals.set(pendingApproval.approval_id, pendingApproval);
-            else store.getState().upsertPendingApproval(pendingApproval);
+            const replay = approvalReplay.current;
+            if (!replay) store.getState().upsertPendingApproval(pendingApproval);
+            else if (replay.get(pendingApproval.approval_id) !== null) replay.set(pendingApproval.approval_id, pendingApproval);
           }
         },
         approval_resolved(payload) {
           const id = typeof payload.approval_id === "string" ? payload.approval_id : null;
-          if (id) store.getState().removePendingApproval(id);
-          else store.getState().clearPendingApprovals();
+          if (id) {
+            removeApproval(id);
+          } else {
+            approvalReplay.current?.clear();
+            store.getState().clearPendingApprovals();
+          }
         },
         session_config(payload) {
           const epoch = typeof payload.config_epoch === "string" ? payload.config_epoch : null;
@@ -410,7 +422,7 @@ export function useAssistantSession(projectName: string | null) {
         sessionId,
         after,
         onOpen() {
-          replayedApprovals = new Map();
+          if (streamRef.current === stream) approvalReplay.current = new Map();
         },
         onEvent(event, payload) {
           const isActiveStream =
@@ -423,7 +435,7 @@ export function useAssistantSession(projectName: string | null) {
       });
       streamRef.current = stream;
     },
-    [acceptConfigRevision, clearPendingInteractions, projectName, closeStream, refreshSessions, store, syncPendingQuestion],
+    [acceptConfigRevision, clearPendingInteractions, projectName, closeStream, refreshSessions, removeApproval, store, syncPendingQuestion],
   );
 
   const pendingResumeSignals = useAssistantStore((s) => s.sessionResumeSignals);
@@ -762,14 +774,14 @@ export function useAssistantSession(projectName: string | null) {
 
       try {
         await API.respondAssistantApproval(projectName, sessionId, approvalId, decision, feedback);
-        if (operation.isCurrent()) store.getState().removePendingApproval(approvalId);
+        if (operation.isCurrent()) removeApproval(approvalId);
       } catch (err) {
         if (!operation.isCurrent() || store.getState().respondingApprovalId !== approvalId) return;
         store.getState().setRespondingApprovalId(null);
         store.getState().setError(errMsg(err, t("agent_approval_respond_failed")));
       }
     },
-    [projectName, sessionOperation, store, t],
+    [projectName, removeApproval, sessionOperation, store, t],
   );
 
   const withdrawQueuedMessage = useCallback(

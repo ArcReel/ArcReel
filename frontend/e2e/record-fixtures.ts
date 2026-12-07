@@ -81,6 +81,8 @@ const RECORDINGS: Recording[] = [
   { file: "system-config-recommendation-changes", method: "GET", path: "/api/v1/system/config/recommendation-changes" },
   { file: "api-keys", method: "GET", path: "/api/v1/api-keys" },
   { file: "agent-connections", method: "GET", path: "/api/v1/agent/connections" },
+  { file: "agent-protocols", method: "GET", path: "/api/v1/agent/protocols" },
+  { file: "agent-oauth-probe", method: "GET", path: "/api/v1/agent/oauth/probe?engine_kind=claude_code" },
   { file: "agent-limits", method: "GET", path: "/api/v1/agent/limits" },
   { file: "agent-preset-providers", method: "GET", path: "/api/v1/agent/preset-providers" },
   { file: "agent-session-defaults", method: "GET", path: "/api/v1/agent/session-defaults" },

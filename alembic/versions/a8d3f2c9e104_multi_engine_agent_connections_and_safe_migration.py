@@ -207,24 +207,22 @@ def upgrade() -> None:
             {"archived": True},
         )
 
+    source_tables = [
+        table for table in ("agent_session_entries", "agent_session_summaries") if table in existing_tables
+    ]
+    if source_tables and bind.dialect.name == "postgresql":
+        bind.execute(sa.text(f"LOCK TABLE {', '.join(source_tables)} IN SHARE ROW EXCLUSIVE MODE"))
     report = backfill_legacy_sessions_sync(bind)
-
-    if report.all_succeeded:
-        if "agent_session_summaries" in existing_tables:
-            op.drop_table("agent_session_summaries")
-        if "agent_session_entries" in existing_tables:
-            op.drop_table("agent_session_entries")
-    else:
-        succeeded_ids = [
-            *report.migrated_sessions,
-            *report.already_populated_sessions,
-            *report.empty_source_sessions,
-        ]
-        for sid in succeeded_ids:
-            if "agent_session_entries" in existing_tables:
-                bind.execute(sa.text("DELETE FROM agent_session_entries WHERE session_id = :sid"), {"sid": sid})
-            if "agent_session_summaries" in existing_tables:
-                bind.execute(sa.text("DELETE FROM agent_session_summaries WHERE session_id = :sid"), {"sid": sid})
+    verified_sessions = [
+        {"sid": sid}
+        for sid in (*report.migrated_sessions, *report.already_populated_sessions, *report.empty_source_sessions)
+    ]
+    for table in source_tables:
+        if verified_sessions:
+            bind.execute(sa.text(f"DELETE FROM {table} WHERE session_id = :sid"), verified_sessions)
+    if not any(bind.execute(sa.text(f"SELECT 1 FROM {table} LIMIT 1")).first() for table in source_tables):
+        for table in source_tables:
+            op.drop_table(table)
 
     if "credential_id" in session_cols:
         with op.batch_alter_table("agent_sessions", schema=None) as batch_op:

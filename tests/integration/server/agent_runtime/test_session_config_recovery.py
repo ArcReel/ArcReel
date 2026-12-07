@@ -12,6 +12,7 @@ from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_store import SessionMetaStore
+from tests.unit.server.agent_runtime.cli_process_support import database_event
 
 
 @pytest.fixture
@@ -59,23 +60,32 @@ async def test_first_send_retains_session_permission_when_inheriting_new_connect
     assert persisted.permission_mode == "approval-required"
 
 
-async def test_completed_config_switch_survives_snapshot_read_failure(runtime, monkeypatch):
+async def test_completed_config_switch_survives_snapshot_read_failure(runtime, file_db_factory):
     service, _driver = runtime
     meta = await service.meta_store.create("demo", "existing", model="old")
+    committed = False
+    failed = False
 
-    read = service.meta_store.get
+    def on_commit(conn):
+        nonlocal committed
+        committed = True
 
-    async def unavailable_after_commit(session_id):
-        current = await read(session_id)
-        if current.model == "new":
+    def fail_snapshot(conn, cursor, statement, parameters, context, executemany):
+        nonlocal failed
+        if committed and statement.startswith("SELECT") and "FROM agent_sessions " in statement:
+            failed = True
             raise OSError("snapshot unavailable")
-        return current
 
-    monkeypatch.setattr(service.meta_store, "get", unavailable_after_commit)
-    result = await service.update_session_config("demo", meta.id, model="new", model_provided=True)
+    engine = file_db_factory.kw["bind"].sync_engine
+    with (
+        database_event(engine, "commit", on_commit),
+        database_event(engine, "before_cursor_execute", fail_snapshot),
+    ):
+        result = await service.update_session_config("demo", meta.id, model="new", model_provided=True)
+    assert failed
     assert result["session"]["model"] == "new"
     assert result["config_revision"] == 1
-    assert (await read(meta.id)).model == "new"
+    assert (await service.meta_store.get(meta.id)).model == "new"
 
 
 async def test_reconnect_resolves_approval_answered_during_snapshot_replay(runtime):

@@ -154,11 +154,11 @@ def _cli_env(config_dir: Path | None, overrides: dict[str, str] | None = None) -
     return env
 
 
-def _oauth_config_dir(state_dir: str | None, cwd: Path = Path(".")) -> Path | None:
+def _oauth_config_dir(state_dir: str | None) -> Path | None:
     configured = (state_dir or "").strip()
     if not configured:
         return None
-    path = (cwd / Path(configured).expanduser()).resolve()
+    path = Path(configured).expanduser().resolve()
     return None if path == (Path.home() / ".claude").resolve() else path
 
 
@@ -173,10 +173,10 @@ def _api_state_dir(connection_id: int, data_root: Path) -> Path:
     return expected
 
 
-def _connection_config_dir(connection: AgentConnection | None, data_root: Path, project_cwd: Path) -> Path | None:
+def _connection_config_dir(connection: AgentConnection | None, data_root: Path) -> Path | None:
     if connection is not None and connection.auth_mode == "api_key":
         return _api_state_dir(connection.id, data_root)
-    return _oauth_config_dir(connection.state_dir if connection else None, project_cwd)
+    return _oauth_config_dir(connection.state_dir if connection else None)
 
 
 def copy_claude_thread_for_switch(
@@ -194,8 +194,8 @@ def copy_claude_thread_for_switch(
         if not old.is_dir() and (thread_id is not None or has_history):
             raise ValueError("The deleted connection's Claude state is unavailable")
     else:
-        old = _connection_config_dir(source, data_root, project_cwd)
-    new = _connection_config_dir(target, data_root, project_cwd)
+        old = _connection_config_dir(source, data_root)
+    new = _connection_config_dir(target, data_root)
     if old == new:
         return
     if new is None or target is None or target.auth_mode != "api_key":
@@ -414,7 +414,7 @@ class ClaudeCodeSessionHandle:
 
     def _build_env(self) -> dict[str, str]:
         conn = self._spec.connection
-        config_dir = _connection_config_dir(conn, self._spec.data_root, self._spec.project_cwd)
+        config_dir = _connection_config_dir(conn, self._spec.data_root)
         if config_dir is not None and conn is not None and conn.auth_mode == "api_key":
             config_dir.mkdir(parents=True, exist_ok=True)
         env = _cli_env(config_dir, self._spec.env_overrides)

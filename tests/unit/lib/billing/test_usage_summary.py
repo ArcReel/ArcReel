@@ -4,12 +4,15 @@
 那些用 HTTP 造数据代价过高、或需要精确数值锚点的边界。
 """
 
+from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 from lib.backends.providers import CallStatus
 from lib.billing.usage_summary import (
@@ -211,3 +214,82 @@ def test_subscription_stats_include_estimates_in_kpi_groups_and_overflow():
     assert project["rows"][0]["api_equivalent_cost"] == {"USD": 1.0}
     assert project["other"]["subscription_calls"] == 2
     assert project["other"]["api_equivalent_cost"] == {"EUR": 0.5}
+
+
+type BillingSample = tuple[int, int, int, bool, str, str, int | None]
+_GROUP = st.integers(0, 60)
+_BILLING_SAMPLE = st.tuples(
+    _GROUP,
+    _GROUP,
+    _GROUP,
+    st.booleans(),
+    st.sampled_from(["metered", "subscription"]),
+    st.sampled_from(["USD", "CNY", "EUR"]),
+    st.one_of(st.none(), st.integers(0, 100)),
+)
+
+
+@pytest.mark.invariant
+@given(
+    samples=st.lists(_BILLING_SAMPLE, min_size=1, max_size=25),
+    extra_groups=st.one_of(st.just(0), st.integers(48, 65)),
+)
+@example(
+    samples=[
+        (0, 2, 3, True, "subscription", "USD", 25),
+        (1, 0, 2, False, "subscription", "CNY", None),
+        (0, 1, 1, False, "metered", "CNY", 37),
+        (1, 1, 3, True, "metered", "USD", None),
+        (0, 1, 5, False, "metered", "EUR", 15),
+    ],
+    extra_groups=55,
+)
+def test_subscription_counts_and_cash_match_independent_groups(samples: list[BillingSample], extra_groups: int):
+    overflow_samples: list[BillingSample] = []
+    for n in range(extra_groups):
+        _, _, _, _, mode, currency, cents = samples[n % len(samples)]
+        group = 100 + n
+        overflow_samples.append((group, group, group, False, mode, currency, cents))
+    samples = [*samples, *overflow_samples]
+    rows = [
+        replace(
+            row(
+                index=i,
+                project_name=f"p{project}",
+                provider=f"v{provider}",
+                model=f"m{model}",
+                currency=currency,
+                cost_amount=None if cents is None else cents / 100,
+            ),
+            agent=agent,
+            billing_mode=mode,
+        )
+        for i, (project, provider, model, agent, mode, currency, cents) in enumerate(samples)
+    ]
+    summary = summarize(rows)
+    cash_cents = Counter()
+    for _, _, _, _, mode, currency, cents in samples:
+        if mode == "metered" and cents:
+            cash_cents[currency] += cents
+    assert summary["kpi"]["cost"] == {currency: cents / 100 for currency, cents in cash_cents.items()}
+    assert summary["kpi"]["unpriced_calls"] == sum(
+        mode == "metered" and cents is None for _, _, _, _, mode, _, cents in samples
+    )
+    subscriptions = [item for item in rows if item.billing_mode == "subscription"]
+    assert summary["subscription"]["calls"] == summary["kpi"]["subscription_calls"] == len(subscriptions)
+
+    for dimension, fields in [
+        ("project", ("project_name",)),
+        ("provider", ("provider", "agent")),
+        ("model", ("provider", "agent", "model")),
+    ]:
+        counts = Counter(
+            tuple("" if field == "provider" and item.agent else getattr(item, field) for field in fields)
+            for item in subscriptions
+        )
+        table = summary["breakdown"][dimension]
+        for detail in table["rows"]:
+            key = tuple(detail[field] for field in fields)
+            assert detail["subscription_calls"] == counts.pop(key, 0)
+        other = table["other"]
+        assert (other["subscription_calls"] if other else 0) == sum(counts.values())
