@@ -33,7 +33,7 @@ from lib.project.project_migrations.backups import is_kept_copy_name
 
 logger = logging.getLogger(__name__)
 
-_PROFILE_SYNCED_ROOT_FILES = frozenset({"CLAUDE.md"})
+_PROFILE_SYNCED_ROOT_FILES = frozenset({"AGENTS.md", "CLAUDE.md"})
 
 
 def project_last_activity_at(

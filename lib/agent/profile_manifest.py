@@ -1,13 +1,15 @@
-"""Profile manifest materialization system.
+"""Cross-engine Agent profile projection and minimal managed baseline manifest.
 
-把 agent_runtime_profile/.claude/ 和 CLAUDE.md 物化到各项目 {project}/.claude/ +
-CLAUDE.md。manifest + sha256 区分三种状态：未改的内置 skill / 用户修改 / 用户主动删除。
+Canonical project source of truth lives in ``AGENTS.md`` and ``.agents/skills/<skill-name>/``
+(natively read by Codex, Antigravity, and Pi). For Claude Code compatibility, each canonical
+skill directory is projected to ``.claude/skills/<skill-name>`` via relative symlink (POSIX) or
+NTFS directory junction (Windows, with automatic copy fallback), paired with a thin ``CLAUDE.md``
+bridge containing ``@AGENTS.md``.
 
-manifest 落在 ``{project_dir}/.arcreel_profile_manifest.json``（项目根，跨 .claude
-和顶层 CLAUDE.md 一并管理）。schema 版本化，``profile_id`` 不匹配等价于 reset。
-
-决策表共 15 行覆盖 ``{P 存/缺} × {D 存/缺} × {M 无/active/tombstone}``，由
-``_apply_decision`` 用 match 实现 exhaustive，任何未列状态显式 NotImplementedError。
+The manifest at ``{project_dir}/.arcreel_profile_manifest.json`` tracks built-in file hashes and
+user deletions (tombstones) so upgrades update unmodified built-in files while preserving user
+customizations and deletions. Legacy ``schema_version == 1`` projects undergo a one-time cleanup
+of unmodified ``.claude/`` built-in files while retaining user-modified and user-only files.
 """
 
 from __future__ import annotations
@@ -15,13 +17,16 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import errno
+import hashlib
 import json
 import logging
 import os
 import shutil
+import stat
+import subprocess
 import tempfile
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
@@ -37,12 +42,17 @@ logger = logging.getLogger(__name__)
 
 MANIFEST_FILENAME = ".arcreel_profile_manifest.json"
 LOCK_FILENAME = ".profile_sync.lock"
-MANIFEST_SCHEMA_VERSION = 1
+MANIFEST_SCHEMA_VERSION = 2
+_LEGACY_MANIFEST_SCHEMA_VERSION = 1
 EXPECTED_PROFILE_ID = "arcreel/builtin"
 LOCK_TIMEOUT_SECONDS = 10
 
-_PROFILE_TREE_ROOT = ".claude"
-_PROFILE_TOP_FILE = "CLAUDE.md"
+_PROFILE_TREE_ROOT = ".agents"
+_PROFILE_TOP_FILE = "AGENTS.md"
+_LEGACY_TREE_ROOT = ".claude"
+_LEGACY_TOP_FILE = "CLAUDE.md"
+_SKILLS_SUBDIR = "skills"
+CLAUDE_BRIDGE_CONTENT = "@AGENTS.md\n"
 
 
 class ProfileMissingError(RuntimeError):
@@ -59,6 +69,11 @@ class ProfileMisconfiguredError(RuntimeError):
 
 ContentMode = Literal["narration", "drama", "ad"]
 VALID_CONTENT_MODES: frozenset[str] = frozenset({"narration", "drama", "ad"})
+ProjectionMode = Literal["symlink", "junction", "copy"]
+
+
+def _is_windows() -> bool:
+    return os.name == "nt"
 
 
 def _is_skippable_dest(rel: str) -> bool:
@@ -67,18 +82,32 @@ def _is_skippable_dest(rel: str) -> bool:
 
 def _walk_files(root: Path, rel_to: Path) -> set[str]:
     out: set[str] = set()
-    if not root.is_dir():
+    if not root.is_dir() or root.is_symlink():
         return out
-    for p in root.rglob("*"):
-        if p.is_file():
-            out.add(p.relative_to(rel_to).as_posix())
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [name for name in dirnames if not (Path(dirpath) / name).is_symlink()]
+        for name in filenames:
+            path = Path(dirpath) / name
+            if path.is_file() and not path.is_symlink():
+                out.add(path.relative_to(rel_to).as_posix())
     return out
 
 
+def _dir_sha256(root: Path) -> str:
+    digest = hashlib.sha256()
+    if not root.is_dir():
+        return digest.hexdigest()
+    files = sorted(_walk_files(root, root))
+    for rel in files:
+        digest.update(rel.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(sha256_file(root / rel).encode("ascii"))
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
 def _parse_variant_suffix(rel: str) -> tuple[str, str | None]:
-    """把 ``foo.narration.md`` 拆成 (logical_rel="foo.md", mode="narration")。
-    非变体文件返回 (rel, None)。只识别 stem 中最后一段。
-    """
+    """把 ``AGENTS.narration.md`` 拆成 (logical_rel="AGENTS.md", mode="narration")。"""
     path = PurePosixPath(rel)
     stem_parts = path.stem.rsplit(".", 1)
     if len(stem_parts) == 2 and stem_parts[1] in VALID_CONTENT_MODES:
@@ -88,13 +117,7 @@ def _parse_variant_suffix(rel: str) -> tuple[str, str | None]:
 
 
 def enumerate_profile_files(profile_dir: Path) -> set[str]:
-    """profile 内所有源文件的 POSIX 相对路径集合（含 CLAUDE.<mode>.md 变体）。
-
-    顶层只收 CLAUDE 家族：``CLAUDE.md`` + ``CLAUDE.<mode>.md``。其它顶层文件被
-    刻意忽略，以与 ``enumerate_dest_files`` 口径对称——否则源端会扫到、目标端
-    枚举不到，state machine 会把那些"目标缺失"的文件判进 tombstone 分支。
-    扩展需要新增顶层逻辑文件时，应同时更新这里和 ``enumerate_dest_files``。
-    """
+    """profile 内所有源文件的 POSIX 相对路径集合（含 AGENTS.<mode>.md 变体与 .agents/**）。"""
     files: set[str] = set()
     if profile_dir.is_dir():
         for p in profile_dir.iterdir():
@@ -111,15 +134,7 @@ def resolve_profile_files_for_mode(
     profile_dir: Path,
     content_mode: ContentMode,
 ) -> dict[str, str]:
-    """把 profile 端文件树投影成 ``{logical_rel: source_rel}`` 映射。
-
-    通用文件：logical_rel == source_rel。
-    变体文件：仅保留匹配 ``content_mode`` 的一份，logical_rel 去掉 ``.<mode>`` 后缀。
-
-    Raises:
-        ValueError: content_mode 不在 ``VALID_CONTENT_MODES``
-        ProfileMisconfiguredError: 任一变体配对缺失 / 通用+变体并存
-    """
+    """把 profile 端文件树投影成 ``{logical_rel: source_rel}`` 映射。"""
     if content_mode not in VALID_CONTENT_MODES:
         raise ValueError(f"content_mode must be one of {VALID_CONTENT_MODES}, got {content_mode!r}")
 
@@ -157,17 +172,7 @@ def resolve_profile_files_for_mode(
 
 @contextlib.contextmanager
 def _project_lock(project_dir: Path):
-    """``portalocker.Lock`` 对 path 内部 ``open()`` 会跟符号链接。攻击者预置
-    ``.profile_sync.lock`` symlink → ``/etc/x`` 时，加锁阶段就会先 truncate 项目外
-    文件。这里改用 ``os.open(O_CREAT|O_WRONLY|O_NOFOLLOW)`` 自己开 fd，确保
-    symlink 形态的锁文件直接 ELOOP 拒绝；拿到真实 fd 后用 portalocker 的 lower-level
-    ``lock()`` / ``unlink()`` 加锁，timeout 自轮询。
-
-    Windows 上 ``os`` 没有 ``O_NOFOLLOW``（POSIX 专属），改用 lstat 预检 +
-    无 flag 的 ``os.open`` 降级。Windows 创建 symlink 需要 SeCreateSymbolicLinkPrivilege
-    或开发者模式，攻击模型本就低；预检与 open 之间的 TOCTOU 窗口与 ArcReel
-    本地用户、portalocker 持锁的部署模型一致。
-    """
+    """Project-scoped sync file lock using O_NOFOLLOW when available."""
     lock_path = project_dir / LOCK_FILENAME
     if lock_path.is_symlink():
         raise ValueError(f"lock path is a symlink, refusing: {lock_path}")
@@ -198,15 +203,6 @@ def _project_lock(project_dir: Path):
 
 
 def _ensure_dest_within(project_dir: Path, rel: str) -> Path:
-    """解析 ``project_dir / rel`` 后必须仍在 ``project_dir`` 内，否则 ``raise``。
-
-    防止恶意 symlink 把物化 I/O 引到项目根之外。攻击模型：导入的归档 / 用户手放
-    的 symlink 让 ``.claude`` 或其祖先目录指向 ``/etc`` 等外部位置，sync 跑
-    ``_safe_copy`` / ``_safe_unlink_if_file`` 时就会读写项目外文件。
-
-    rel 本身已经过 ``_normalize_profile_rel_path``（force_resync）或 enumerate
-    走文件系统真实路径（主入口），形态可信；这层只防 dest 端 symlink 跳板。
-    """
     try:
         return safe_join(project_dir, rel, allow_base=True)
     except PathTraversalError as exc:
@@ -214,13 +210,6 @@ def _ensure_dest_within(project_dir: Path, rel: str) -> Path:
 
 
 def _normalize_profile_rel_path(rel: object) -> str:
-    """force_resync 的 ``paths`` 来自 UI / 外部输入，必须拒掉绝对路径和 ``..``，
-    否则 ``profile_dir / rel`` 和 ``project_dir / rel`` 会逃逸到 profile / 项目
-    根目录之外，读写任意可写文件。
-
-    校验规则：POSIX 相对路径，无 ``..``，不能是 manifest 自身或锁文件。
-    返回规范化后的 POSIX 字符串。
-    """
     if not isinstance(rel, str) or rel == "":
         raise ValueError(f"Invalid profile sync path: {rel!r}")
     pp = PurePosixPath(rel)
@@ -233,9 +222,10 @@ def _normalize_profile_rel_path(rel: object) -> str:
 
 
 def enumerate_dest_files(project_dir: Path) -> set[str]:
-    """项目内 ``.claude/**`` + ``CLAUDE.md`` 集合，跳过 manifest 和锁文件自身。"""
+    """项目内 ``.agents/**`` + ``AGENTS.md`` 集合，跳过 manifest、锁文件与符号链接。"""
     files: set[str] = set()
-    if (project_dir / _PROFILE_TOP_FILE).is_file():
+    dest_top = project_dir / _PROFILE_TOP_FILE
+    if dest_top.is_file() and not dest_top.is_symlink():
         files.add(_PROFILE_TOP_FILE)
     dest_tree = project_dir / _PROFILE_TREE_ROOT
     if dest_tree.is_symlink():
@@ -245,7 +235,7 @@ def enumerate_dest_files(project_dir: Path) -> set[str]:
 
 
 def _enumerate_dest_symlinks(project_dir: Path) -> set[str]:
-    """Return profile symlink entries without traversing directory targets."""
+    """Return canonical profile symlink entries without traversing directory targets."""
     links: set[str] = set()
     dest_top = project_dir / _PROFILE_TOP_FILE
     if dest_top.is_symlink():
@@ -262,12 +252,214 @@ def _enumerate_dest_symlinks(project_dir: Path) -> set[str]:
     return links
 
 
+def _is_windows_junction(path: Path) -> bool:
+    """Detect whether ``path`` is an NTFS directory junction / reparse point."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    is_junction = getattr(os.path, "isjunction", None)
+    if callable(is_junction):
+        try:
+            if is_junction(path):
+                return True
+        except OSError:
+            pass
+    file_attributes = getattr(st, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return bool(reparse_flag and (file_attributes & reparse_flag) and not path.is_symlink())
+
+
+def _create_windows_junction(source: Path, target: Path) -> None:
+    """Create an NTFS directory junction without requiring admin or Developer Mode."""
+    comspec = os.environ.get("COMSPEC") or shutil.which("cmd")
+    if not comspec:
+        raise OSError("cmd.exe not found for NTFS junction creation")
+    result = subprocess.run(
+        [comspec, "/c", "mklink", "/J", str(target), str(source.resolve())],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise OSError(result.stderr.strip() or result.stdout.strip() or f"mklink /J exited {result.returncode}")
+
+
+def _remove_windows_junction(target: Path) -> None:
+    os.rmdir(target)  # hard-delete: derived -- 移除受管 Windows 目录联接，不删目标技能目录
+
+
+def _create_posix_symlink(rel_target: str, link_path: Path) -> None:
+    os.symlink(rel_target, link_path, target_is_directory=True)
+
+
+@dataclasses.dataclass(frozen=True)
+class SkillProjectionAdapter:
+    """Explicit platform seam for skill directory projection (symlink / NTFS junction / copy)."""
+
+    is_windows: Callable[[], bool] = _is_windows
+    create_windows_junction: Callable[[Path, Path], None] = _create_windows_junction
+    remove_windows_junction: Callable[[Path], None] = _remove_windows_junction
+    is_windows_junction: Callable[[Path], bool] = _is_windows_junction
+    create_posix_symlink: Callable[[str, Path], None] = _create_posix_symlink
+
+
+DEFAULT_PROJECTION_ADAPTER = SkillProjectionAdapter()
+
+
+def _copy_skill_tree(source: Path, target: Path, adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER) -> str:
+    if target.is_symlink():
+        target.unlink()  # hard-delete: derived -- 替换旧的技能投影软链
+    elif adapter.is_windows_junction(target):
+        adapter.remove_windows_junction(target)
+    elif target.is_dir():
+        shutil.rmtree(target)  # hard-delete: derived -- 刷新未改动的技能投影副本
+    shutil.copytree(source, target, symlinks=False)
+    return _dir_sha256(source)
+
+
+def _create_skill_projection(
+    source: Path,
+    target: Path,
+    rel_link_target: str,
+    adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER,
+) -> dict[str, str]:
+    """Project one skill directory to ``.claude/skills/<name>`` with automatic copy fallback."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if adapter.is_windows():
+        try:
+            adapter.create_windows_junction(source, target)
+            return {"mode": "junction"}
+        except OSError as exc:
+            logger.info("Windows junction failed for %s (%s); falling back to copy", target, exc)
+            return {"mode": "copy", "sha256": _copy_skill_tree(source, target, adapter)}
+    try:
+        adapter.create_posix_symlink(rel_link_target, target)
+        return {"mode": "symlink"}
+    except OSError as exc:
+        logger.info("POSIX symlink failed for %s (%s); falling back to copy", target, exc)
+        return {"mode": "copy", "sha256": _copy_skill_tree(source, target, adapter)}
+
+
+def _prune_empty_dirs(start: Path, *, stop_at: Path) -> None:
+    current = start
+    while current != stop_at and current.is_relative_to(stop_at):
+        try:
+            current.rmdir()  # hard-delete: derived -- 清理已为空的受管 profile 目录
+        except OSError:
+            break
+        current = current.parent
+
+
+def _canonical_skill_names(project_dir: Path) -> list[str]:
+    skills_dir = project_dir / _PROFILE_TREE_ROOT / _SKILLS_SUBDIR
+    if not skills_dir.is_dir() or skills_dir.is_symlink():
+        return []
+    return [
+        child.name
+        for child in sorted(skills_dir.iterdir())
+        if child.is_dir() and not child.is_symlink() and _walk_files(child, child)
+    ]
+
+
+def _sync_claude_projection(
+    project_dir: Path,
+    manifest: Manifest,
+    adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER,
+) -> None:
+    """Project canonical ``.agents/skills/*`` and ``AGENTS.md`` to Claude Code compatibility paths."""
+    canonical_skills = set(_canonical_skill_names(project_dir))
+    claude_root = project_dir / _LEGACY_TREE_ROOT
+    claude_skills = claude_root / _SKILLS_SUBDIR
+
+    for stale_name in sorted(set(manifest.projections) - canonical_skills):
+        entry = manifest.projections.pop(stale_name)
+        target = claude_skills / stale_name
+        mode = entry.get("mode")
+        if mode == "symlink" and target.is_symlink():
+            target.unlink()  # hard-delete: derived -- 源技能已移除，清理受管投影软链
+        elif mode == "junction" and adapter.is_windows_junction(target):
+            with contextlib.suppress(OSError):
+                adapter.remove_windows_junction(target)
+        elif (
+            mode == "copy"
+            and target.is_dir()
+            and not target.is_symlink()
+            and _dir_sha256(target) == entry.get("sha256")
+        ):
+            shutil.rmtree(target)  # hard-delete: derived -- 源技能已移除，清理未改动投影副本
+        _prune_empty_dirs(claude_skills, stop_at=project_dir)
+
+    if not claude_root.is_symlink() and not claude_skills.is_symlink():
+        for skill_name in sorted(canonical_skills):
+            source = project_dir / _PROFILE_TREE_ROOT / _SKILLS_SUBDIR / skill_name
+            target = claude_skills / skill_name
+            rel_link_target = os.path.join("..", "..", _PROFILE_TREE_ROOT, _SKILLS_SUBDIR, skill_name)
+            recorded = manifest.projections.get(skill_name)
+
+            if adapter.is_windows_junction(target):
+                if target.resolve() == source.resolve():
+                    manifest.projections[skill_name] = {"mode": "junction"}
+                elif recorded is not None:
+                    with contextlib.suppress(OSError):
+                        adapter.remove_windows_junction(target)
+                    manifest.projections[skill_name] = _create_skill_projection(
+                        source, target, rel_link_target, adapter
+                    )
+                continue
+
+            if target.is_symlink():
+                try:
+                    current_target = os.readlink(target)
+                except OSError:
+                    current_target = ""
+                if current_target == rel_link_target:
+                    manifest.projections[skill_name] = {"mode": "symlink"}
+                elif recorded is not None:
+                    target.unlink()  # hard-delete: derived -- 修正受管投影软链目标
+                    manifest.projections[skill_name] = _create_skill_projection(
+                        source, target, rel_link_target, adapter
+                    )
+                continue
+
+            if target.exists():
+                if recorded is not None and recorded.get("mode") == "copy" and target.is_dir():
+                    source_digest = _dir_sha256(source)
+                    dest_digest = _dir_sha256(target)
+                    if dest_digest == source_digest:
+                        manifest.projections[skill_name] = {"mode": "copy", "sha256": source_digest}
+                    elif dest_digest == recorded.get("sha256"):
+                        manifest.projections[skill_name] = {
+                            "mode": "copy",
+                            "sha256": _copy_skill_tree(source, target, adapter),
+                        }
+                continue
+
+            try:
+                manifest.projections[skill_name] = _create_skill_projection(source, target, rel_link_target, adapter)
+            except OSError as exc:
+                logger.warning("skill projection skip %s: %s", skill_name, exc)
+
+    agents_md = project_dir / _PROFILE_TOP_FILE
+    claude_md = project_dir / _LEGACY_TOP_FILE
+    if agents_md.is_file() and not agents_md.is_symlink():
+        if not claude_md.exists() and not claude_md.is_symlink():
+            claude_md.write_text(CLAUDE_BRIDGE_CONTENT, encoding="utf-8")
+    elif claude_md.is_file() and not claude_md.is_symlink():
+        try:
+            if claude_md.read_text(encoding="utf-8") == CLAUDE_BRIDGE_CONTENT:
+                claude_md.unlink()  # hard-delete: derived -- AGENTS.md 已删除，清理 @AGENTS.md 桥接文件
+        except (OSError, UnicodeError):
+            pass
+
+
 @dataclasses.dataclass
 class Manifest:
     schema_version: int
     profile_id: str
     entries: dict[str, dict]
     content_mode: ContentMode | None = None
+    projections: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
 
     @classmethod
     def empty(cls) -> Manifest:
@@ -276,6 +468,7 @@ class Manifest:
             profile_id=EXPECTED_PROFILE_ID,
             entries={},
             content_mode=None,
+            projections={},
         )
 
     def to_jsonable(self) -> dict:
@@ -286,6 +479,8 @@ class Manifest:
         }
         if self.content_mode is not None:
             data["content_mode"] = self.content_mode
+        if self.projections:
+            data["projections"] = dict(sorted(self.projections.items()))
         return data
 
     def normalized_bytes(self) -> bytes:
@@ -298,15 +493,51 @@ class Manifest:
         ).encode("utf-8")
 
 
-def load_manifest(project_dir: Path) -> tuple[Manifest, bytes] | None:
-    """读 manifest 并返回 ``(manifest, raw_bytes)``。
+def _parse_manifest_entries(entries: object, path: Path) -> dict[str, dict] | None:
+    if not isinstance(entries, dict):
+        return None
+    for key, entry in entries.items():
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            logger.warning("manifest %s has malformed entry %r, will reset", path, key)
+            return None
+        source = entry.get("source")
+        if source == "profile":
+            if not isinstance(entry.get("sha256"), str):
+                logger.warning("manifest %s entry %s missing sha256, will reset", path, key)
+                return None
+        elif source != "tombstone":
+            logger.warning("manifest %s entry %s unknown source=%r, will reset", path, key, source)
+            return None
+    return cast(dict[str, dict], entries)
 
-    任一情况返回 None（触发首次迁移分支）：
-    - 文件不存在
-    - JSON 损坏
-    - schema_version 不匹配（destructive wipe 比兼容旧版本逻辑干净）
-    - profile_id 不匹配（换 profile = 换源 = 等价 reset）
-    """
+
+def _parse_projections(raw: object, path: Path) -> dict[str, dict[str, str]] | None:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        logger.warning("manifest %s invalid projections, will reset", path)
+        return None
+    out: dict[str, dict[str, str]] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not isinstance(value, dict):
+            logger.warning("manifest %s malformed projection %r, will reset", path, key)
+            return None
+        mode = value.get("mode")
+        if mode not in {"symlink", "junction", "copy"}:
+            logger.warning("manifest %s unknown projection mode %r, will reset", path, mode)
+            return None
+        item: dict[str, str] = {"mode": mode}
+        if mode == "copy":
+            sha = value.get("sha256")
+            if not isinstance(sha, str):
+                logger.warning("manifest %s copy projection %r missing sha256, will reset", path, key)
+                return None
+            item["sha256"] = sha
+        out[key] = item
+    return out
+
+
+def _load_raw_manifest(project_dir: Path) -> tuple[Manifest, bytes] | None:
     path = project_dir / MANIFEST_FILENAME
     if path.is_symlink():
         logger.warning("manifest %s is a symlink, refusing to follow; will reset", path)
@@ -322,29 +553,19 @@ def load_manifest(project_dir: Path) -> tuple[Manifest, bytes] | None:
         return None
     if not isinstance(data, dict):
         return None
-    if data.get("schema_version") != MANIFEST_SCHEMA_VERSION:
+    schema_version = data.get("schema_version")
+    if schema_version not in (MANIFEST_SCHEMA_VERSION, _LEGACY_MANIFEST_SCHEMA_VERSION):
         logger.info("manifest %s schema_version mismatch, will reset", path)
         return None
     if data.get("profile_id") != EXPECTED_PROFILE_ID:
         logger.info("manifest %s profile_id mismatch, will reset", path)
         return None
-    entries = data.get("entries")
-    if not isinstance(entries, dict):
+    entries = _parse_manifest_entries(data.get("entries"), path)
+    if entries is None:
         return None
-    for key, entry in entries.items():
-        if not isinstance(key, str) or not isinstance(entry, dict):
-            logger.warning("manifest %s has malformed entry %r, will reset", path, key)
-            return None
-        source = entry.get("source")
-        if source == "profile":
-            if not isinstance(entry.get("sha256"), str):
-                logger.warning("manifest %s entry %s missing sha256, will reset", path, key)
-                return None
-        elif source == "tombstone":
-            pass
-        else:
-            logger.warning("manifest %s entry %s unknown source=%r, will reset", path, key, source)
-            return None
+    projections = _parse_projections(data.get("projections"), path)
+    if projections is None:
+        return None
     raw_mode = data.get("content_mode")
     content_mode: ContentMode | None
     if raw_mode is None:
@@ -356,13 +577,67 @@ def load_manifest(project_dir: Path) -> tuple[Manifest, bytes] | None:
         return None
     return (
         Manifest(
-            schema_version=data["schema_version"],
+            schema_version=schema_version,
             profile_id=data["profile_id"],
             entries=entries,
             content_mode=content_mode,
+            projections=projections,
         ),
         raw,
     )
+
+
+def load_manifest(project_dir: Path) -> tuple[Manifest, bytes] | None:
+    """读当前版本的 manifest 并返回 ``(manifest, raw_bytes)``。"""
+    loaded = _load_raw_manifest(project_dir)
+    if loaded is None:
+        return None
+    manifest, raw = loaded
+    if manifest.schema_version != MANIFEST_SCHEMA_VERSION:
+        return None
+    return manifest, raw
+
+
+def _migrate_v1_to_v2(project_dir: Path, legacy: Manifest, stats: dict) -> Manifest:
+    """One-time cleanup of unmodified legacy ``.claude/`` built-in files; preserves customizations & tombstones."""
+    migrated = Manifest.empty()
+    migrated.content_mode = legacy.content_mode
+
+    for rel, entry in sorted(legacy.entries.items()):
+        source = entry.get("source")
+        if source == "tombstone":
+            if rel.startswith(f"{_LEGACY_TREE_ROOT}/{_SKILLS_SUBDIR}/"):
+                mapped = f"{_PROFILE_TREE_ROOT}/{_SKILLS_SUBDIR}/" + rel.removeprefix(
+                    f"{_LEGACY_TREE_ROOT}/{_SKILLS_SUBDIR}/"
+                )
+                migrated.entries[mapped] = dict(entry)
+            elif rel == _LEGACY_TOP_FILE:
+                migrated.entries[_PROFILE_TOP_FILE] = dict(entry)
+            continue
+
+        if source != "profile":
+            continue
+        if rel != _LEGACY_TOP_FILE and not rel.startswith(f"{_LEGACY_TREE_ROOT}/"):
+            continue
+        try:
+            dest = _ensure_dest_within(project_dir, rel)
+        except ValueError:
+            continue
+        if not dest.is_file() or dest.is_symlink():
+            continue
+        try:
+            if sha256_file(dest) == entry.get("sha256"):
+                dest.unlink()  # hard-delete: derived -- 存量项目升级一次性清理未修改的旧 .claude 内置文件
+                _prune_empty_dirs(dest.parent, stop_at=project_dir)
+                stats["pruned"] += 1
+                stats["legacy_cleaned"] += 1
+            else:
+                stats["user_modified"] += 1
+        except OSError as exc:
+            logger.warning("legacy cleanup skip %s: %s", rel, exc)
+            stats["errors"] += 1
+
+    return migrated
 
 
 def save_manifest(
@@ -370,11 +645,7 @@ def save_manifest(
     manifest: Manifest,
     original_bytes: bytes | None = None,
 ) -> bool:
-    """原子写 + in-memory 写前比对。返回是否实际写盘。
-
-    ``original_bytes is None``（首次迁移）直接落盘；否则规范化字节等于 original
-    则跳过写。
-    """
+    """原子写 + in-memory 写前比对。返回是否实际写盘。"""
     new_bytes = manifest.normalized_bytes()
     if original_bytes is not None and new_bytes == original_bytes:
         return False
@@ -405,24 +676,11 @@ def _tombstone_entry() -> dict:
 
 
 def _safe_unlink_if_file(path: Path) -> None:
-    if path.is_file():
+    if path.is_file() and not path.is_symlink():
         path.unlink()  # hard-delete: derived -- 上游移除且用户未改过的 profile 物化文件，可由 profile 重新物化
 
 
 def _safe_copy(source: Path, dest: Path) -> None:
-    """copy src → dest，先剥掉 symlink 形态的 dest。
-
-    TOCTOU 防御：``_ensure_dest_within`` guard 之后到这里之间 dest 可能被外部进程
-    race 替换成 symlink 指向项目外。若直接 ``shutil.copy2`` 会跟 symlink 写到项目外
-    文件——即便参数本身是 resolve 过的绝对路径，``open()`` 写入时仍会按字符串
-    解析。所以 dest 是 symlink 时先 ``unlink``（lstat 不解引用，删的是 symlink
-    本体）再写，把 file-level race 窗口压到 unlink→open 之间的微秒级。
-
-    残余风险：dest 父目录（``.claude`` 或更上层）被 race 替换成指向项目外的
-    symlink 时仍跟。ArcReel 项目目录由 server 自创、普通用户无 shell + portalocker
-    持锁，此攻击需要外部 root 进程，接受残余风险。彻底防需要 openat +
-    O_NOFOLLOW 沿路径每级验证，工程成本超出攻击模型边界。
-    """
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.is_symlink():
         dest.unlink()  # hard-delete: infra -- 复制前移除目标处的符号链接，防止写穿到链接目标
@@ -447,20 +705,60 @@ def _new_stats() -> dict:
         "unchanged": 0,
         "collision": 0,
         "migrated_total": 0,
+        "legacy_cleaned": 0,
     }
 
 
-def _trash_discarded_files(profile_dir: Path, project_dir: Path, mapping: dict[str, str]) -> None:
-    """重置会丢掉的文件（项目独有的、内容与内置 profile 不同的）先成为一条删除记录。
+def _unmanaged_claude_files(project_dir: Path, projections: dict[str, dict[str, str]]) -> set[str]:
+    """Return user-owned real files under ``CLAUDE.md`` or ``.claude/`` (excluding managed links/bridge/copies)."""
+    out: set[str] = set()
+    claude_md = project_dir / _LEGACY_TOP_FILE
+    if claude_md.is_file() and not claude_md.is_symlink():
+        try:
+            if claude_md.read_text(encoding="utf-8") != CLAUDE_BRIDGE_CONTENT:
+                out.add(_LEGACY_TOP_FILE)
+        except (OSError, UnicodeError):
+            out.add(_LEGACY_TOP_FILE)
 
-    只收普通文件；不进入符号链接目录，链接本身不是内容。
-    """
+    claude_root = project_dir / _LEGACY_TREE_ROOT
+    if not claude_root.is_dir() or claude_root.is_symlink():
+        return out
+    for dirpath, dirnames, filenames in os.walk(claude_root, followlinks=False):
+        current = Path(dirpath)
+        kept_dirs: list[str] = []
+        for name in dirnames:
+            child = current / name
+            if child.is_symlink() or _is_windows_junction(child):
+                continue
+            if current == claude_root / _SKILLS_SUBDIR:
+                proj = projections.get(name)
+                if proj is not None and proj.get("mode") == "copy" and _dir_sha256(child) == proj.get("sha256"):
+                    continue
+            kept_dirs.append(name)
+        dirnames[:] = kept_dirs
+        for name in filenames:
+            path = current / name
+            if path.is_file() and not path.is_symlink():
+                rel = path.relative_to(project_dir).as_posix()
+                if not _is_skippable_dest(rel):
+                    out.add(rel)
+    return out
+
+
+def _trash_discarded_files(
+    profile_dir: Path,
+    project_dir: Path,
+    mapping: dict[str, str],
+    projections: dict[str, dict[str, str]],
+) -> None:
+    """重置会丢掉的文件（项目独有的、内容与内置 profile 不同的）先成为一条删除记录。"""
     discarded: list[str] = []
     top = project_dir / _PROFILE_TOP_FILE
     candidates = [top] if top.is_file() and not top.is_symlink() else []
     tree = project_dir / _PROFILE_TREE_ROOT
     if tree.is_dir() and not tree.is_symlink():
-        for dirpath, _dirnames, filenames in os.walk(tree, followlinks=False):
+        for dirpath, dirnames, filenames in os.walk(tree, followlinks=False):
+            dirnames[:] = [name for name in dirnames if not (Path(dirpath) / name).is_symlink()]
             candidates.extend(Path(dirpath) / name for name in filenames)
     for path in candidates:
         rel = path.relative_to(project_dir).as_posix()
@@ -469,12 +767,34 @@ def _trash_discarded_files(profile_dir: Path, project_dir: Path, mapping: dict[s
         source = profile_dir / mapping[rel] if rel in mapping else None
         if source is None or not source.is_file() or sha256_file(source) != sha256_file(path):
             discarded.append(rel)
+
+    discarded.extend(sorted(_unmanaged_claude_files(project_dir, projections)))
     if not discarded:
         return
     with project_metadata_lock(project_dir):
         project_trash.record_deletion(
-            project_dir, {"kind": "agent_profile", "path": _PROFILE_TREE_ROOT}, sorted(discarded)
+            project_dir, {"kind": "agent_profile", "path": _PROFILE_TREE_ROOT}, sorted(set(discarded))
         )
+
+
+def _remove_path_for_reset(path: Path) -> None:
+    if path.is_symlink():
+        path.unlink()  # hard-delete: derived -- 定制已进回收站，其余由 profile 重新物化
+    elif _is_windows_junction(path):
+        _remove_windows_junction(path)
+    elif path.is_file():
+        path.unlink()  # hard-delete: derived -- 定制已进回收站，其余由 profile 重新物化
+    elif path.is_dir():
+        for dirpath, dirnames, _filenames in os.walk(path, followlinks=False):
+            for name in list(dirnames):
+                child = Path(dirpath) / name
+                if child.is_symlink():
+                    child.unlink()  # hard-delete: derived -- 清理受管投影软链
+                    dirnames.remove(name)
+                elif _is_windows_junction(child):
+                    _remove_windows_junction(child)
+                    dirnames.remove(name)
+        shutil.rmtree(path)  # hard-delete: derived -- 定制已进回收站，其余由 profile 重新物化
 
 
 def _full_reset_from_profile(
@@ -483,29 +803,20 @@ def _full_reset_from_profile(
     mapping: dict[str, str],
     *,
     content_mode: ContentMode | None = None,
+    existing_projections: dict[str, dict[str, str]] | None = None,
+    projection_adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER,
 ) -> dict:
-    """删除 dest，从 profile 全量物化，写 manifest baseline。
-
-    场景：manifest 缺失 / 损坏 / schema_version 不匹配 / profile_id 不匹配 /
-    content_mode 不匹配（destructive 切换模式）。
-
-    Args:
-        mapping: ``{logical_rel: source_rel}`` 映射，由 resolve_profile_files_for_mode 生成。
-        content_mode: 写入 manifest 的 content_mode 字段；None 时省略（老 force_resync 路径）。
-    """
+    """删除 dest，从 profile 全量物化 ``.agents/`` + ``AGENTS.md`` 及 Claude 投影，写 manifest baseline。"""
     stats = _new_stats()
 
-    dest_tree = project_dir / _PROFILE_TREE_ROOT
-    dest_top = project_dir / _PROFILE_TOP_FILE
-    _trash_discarded_files(profile_dir, project_dir, mapping)
-    if dest_tree.is_symlink() or dest_tree.is_file():
-        dest_tree.unlink()  # hard-delete: derived -- 定制已进回收站，其余由 profile 重新物化
-    elif dest_tree.is_dir():
-        shutil.rmtree(dest_tree)  # hard-delete: derived -- 定制已进回收站，其余由 profile 重新物化
-    if dest_top.is_symlink() or dest_top.is_file():
-        dest_top.unlink()  # hard-delete: derived -- 定制已进回收站，其余由 profile 重新物化
-    elif dest_top.is_dir():
-        shutil.rmtree(dest_top)  # hard-delete: derived -- 定制已进回收站，其余由 profile 重新物化
+    _trash_discarded_files(profile_dir, project_dir, mapping, existing_projections or {})
+    for target in (
+        project_dir / _PROFILE_TREE_ROOT,
+        project_dir / _PROFILE_TOP_FILE,
+        project_dir / _LEGACY_TREE_ROOT,
+        project_dir / _LEGACY_TOP_FILE,
+    ):
+        _remove_path_for_reset(target)
 
     manifest = Manifest.empty()
     for rel in sorted(mapping):
@@ -523,6 +834,7 @@ def _full_reset_from_profile(
             stats["errors"] += 1
 
     manifest.content_mode = content_mode
+    _sync_claude_projection(project_dir, manifest, projection_adapter)
     save_manifest(project_dir, manifest, original_bytes=None)
     return stats
 
@@ -538,12 +850,6 @@ def _apply_decision(
     manifest: Manifest,
     stats: dict,
 ) -> None:
-    """对单个文件应用决策表。OSError 由调用方捕获。
-
-    Args:
-        rel: dest 端逻辑相对路径（无 .<mode> 后缀），用于写入 manifest.entries 和 dest 路径。
-        source_rel: profile 端实际文件相对路径（可能带 .<mode> 后缀），用于读取 profile 文件。
-    """
     if m is None:
         m_kind = "none"
     elif m.get("source") == "tombstone":
@@ -586,6 +892,7 @@ def _apply_decision(
         case (False, True, "active"):
             if d_hash == m_hash:
                 _safe_unlink_if_file(d)
+                _prune_empty_dirs(d.parent, stop_at=project_dir)
                 manifest.entries[rel] = _tombstone_entry()
                 stats["pruned"] += 1
                 stats["repaired"] += 1
@@ -626,15 +933,10 @@ def sync_profile_to_project(
     profile_dir: Path,
     project_dir: Path,
     content_mode: ContentMode,
+    *,
+    projection_adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER,
 ) -> dict:
-    """profile → project_dir 物化主入口。
-
-    Raises:
-        ProfileMissingError: profile 目录不存在
-        ProfileEmptyError: profile 目录无可物化文件
-        ProfileMisconfiguredError: 变体文件配置违规
-        ValueError: content_mode 非 narration/drama
-    """
+    """profile → project_dir 物化主入口（.agents/skills/ + AGENTS.md + Claude 投影）。"""
     if not profile_dir.exists():
         raise ProfileMissingError(f"Profile dir not found: {profile_dir}")
     mapping = resolve_profile_files_for_mode(profile_dir, content_mode)
@@ -644,10 +946,23 @@ def sync_profile_to_project(
     project_dir.mkdir(parents=True, exist_ok=True)
 
     with _project_lock(project_dir):
-        loaded = load_manifest(project_dir)
+        loaded = _load_raw_manifest(project_dir)
         if loaded is None:
-            return _full_reset_from_profile(profile_dir, project_dir, mapping, content_mode=content_mode)
+            return _full_reset_from_profile(
+                profile_dir,
+                project_dir,
+                mapping,
+                content_mode=content_mode,
+                projection_adapter=projection_adapter,
+            )
         manifest, original_bytes = loaded
+
+        stats = _new_stats()
+        if manifest.schema_version == _LEGACY_MANIFEST_SCHEMA_VERSION:
+            manifest = _migrate_v1_to_v2(project_dir, manifest, stats)
+            original_bytes = None
+            if manifest.content_mode is not None and manifest.content_mode != content_mode:
+                manifest.content_mode = content_mode
 
         if manifest.content_mode is not None and manifest.content_mode != content_mode:
             logger.info(
@@ -656,9 +971,15 @@ def sync_profile_to_project(
                 manifest.content_mode,
                 content_mode,
             )
-            return _full_reset_from_profile(profile_dir, project_dir, mapping, content_mode=content_mode)
+            return _full_reset_from_profile(
+                profile_dir,
+                project_dir,
+                mapping,
+                content_mode=content_mode,
+                existing_projections=manifest.projections,
+                projection_adapter=projection_adapter,
+            )
 
-        stats = _new_stats()
         dest_files = enumerate_dest_files(project_dir)
         all_keys = mapping.keys() | dest_files | manifest.entries.keys()
 
@@ -687,6 +1008,7 @@ def sync_profile_to_project(
                 stats["errors"] += 1
 
         manifest.content_mode = content_mode
+        _sync_claude_projection(project_dir, manifest, projection_adapter)
         save_manifest(project_dir, manifest, original_bytes)
         return stats
 
@@ -696,13 +1018,7 @@ def get_profile_status(
     project_dir: Path,
     content_mode: ContentMode,
 ) -> dict[str, object]:
-    """Return project-local files that a full built-in reset would discard.
-
-    A customization is a tracked file whose content differs from its recorded
-    built-in baseline, a user deletion of a currently shipped file, or a
-    project-only profile file. Unmodified files removed upstream are not
-    customizations and are pruned by normal sync.
-    """
+    """Return project-local files that a full built-in reset would discard."""
     if not profile_dir.exists():
         raise ProfileMissingError(f"Profile dir not found: {profile_dir}")
     mapping = resolve_profile_files_for_mode(profile_dir, content_mode)
@@ -713,11 +1029,12 @@ def get_profile_status(
     dest_files = enumerate_dest_files(project_dir)
     dest_symlinks = _enumerate_dest_symlinks(project_dir)
     if loaded is None:
-        customized_files = sorted(dest_files | dest_symlinks | mapping.keys())
+        legacy_custom = _unmanaged_claude_files(project_dir, {})
+        customized_files = sorted(dest_files | dest_symlinks | legacy_custom | mapping.keys())
         return {"customized": bool(customized_files), "customized_files": customized_files}
 
     manifest, _ = loaded
-    customized = set(dest_symlinks)
+    customized = set(dest_symlinks) | _unmanaged_claude_files(project_dir, manifest.projections)
     for rel in dest_files:
         entry = manifest.entries.get(rel)
         if entry is None:
@@ -748,12 +1065,9 @@ def force_resync_profile(
     content_mode: ContentMode,
     *,
     paths: Iterable[str] | None = None,
+    projection_adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER,
 ) -> dict:
-    """强制按 P 覆盖 D 并更新 manifest，清除 tombstone。
-
-    给 UI"恢复内置 skill"按钮使用。``paths=None`` 表示全量。
-    ``paths`` 是**逻辑路径**（如 ``CLAUDE.md``），内部按 content_mode 查源路径。
-    """
+    """强制按 P 覆盖 D 并更新 manifest 与投影，清除 tombstone。"""
     if not profile_dir.exists():
         raise ProfileMissingError(f"Profile dir not found: {profile_dir}")
     mapping = resolve_profile_files_for_mode(profile_dir, content_mode)
@@ -765,9 +1079,15 @@ def force_resync_profile(
     project_dir.mkdir(parents=True, exist_ok=True)
 
     with _project_lock(project_dir):
-        if paths is None:
-            return _full_reset_from_profile(profile_dir, project_dir, mapping, content_mode=content_mode)
         loaded = load_manifest(project_dir)
+        if paths is None:
+            return _full_reset_from_profile(
+                profile_dir,
+                project_dir,
+                mapping,
+                content_mode=content_mode,
+                existing_projections=loaded[0].projections if loaded is not None else None,
+            )
         if loaded is None:
             manifest, original_bytes = Manifest.empty(), None
         else:
@@ -796,5 +1116,6 @@ def force_resync_profile(
                 stats["errors"] += 1
 
         manifest.content_mode = content_mode
+        _sync_claude_projection(project_dir, manifest, projection_adapter)
         save_manifest(project_dir, manifest, original_bytes)
         return stats

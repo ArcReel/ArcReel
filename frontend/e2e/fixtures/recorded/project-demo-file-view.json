@@ -6,10 +6,17 @@
     "path": "",
     "entries": [
       {
+        "name": ".agents",
+        "path": ".agents",
+        "type": "directory",
+        "size": 4096,
+        "modified_at": "2026-01-01T08:00:00.000Z"
+      },
+      {
         "name": ".claude",
         "path": ".claude",
         "type": "directory",
-        "size": 4096,
+        "size": 0,
         "modified_at": "2026-01-01T08:00:00.000Z"
       },
       {
@@ -123,6 +130,15 @@
         "type": "directory",
         "size": 0,
         "modified_at": "2026-01-01T08:00:00.000Z"
+      },
+      {
+        "name": "AGENTS.md",
+        "path": "AGENTS.md",
+        "type": "file",
+        "size": 4096,
+        "modified_at": "2026-01-01T08:00:00.000Z",
+        "role": "agent_config",
+        "owner": null
       },
       {
         "name": "CLAUDE.md",

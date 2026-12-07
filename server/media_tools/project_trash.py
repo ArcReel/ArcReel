@@ -15,6 +15,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from lib.agent.agent_memory_search import sync_project_memory_search_best_effort
 from lib.i18n import DEFAULT_LOCALE
 from lib.i18n import _ as translate
 from lib.infra.api_errors import ApiError, NotFoundError
@@ -118,7 +119,15 @@ async def restore_trash_record(
         original = dict(project_trash.require_record(project_dir, record_id).object)
         return {**project_trash.restore(project_dir, record_id).to_dict(), "original_object": original}
 
-    return await _run("restore_trash_record", True, restore)
+    outcome = await _run("restore_trash_record", True, restore)
+    if (
+        outcome.problem is None
+        and isinstance(outcome.value, dict)
+        and outcome.value.get("object", {}).get("kind") == "memory"
+    ):
+        project_dir = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
+        await sync_project_memory_search_best_effort(scope.project_name, project_dir, session_factory=services.sessions)
+    return outcome
 
 
 def delete_project_file_summary(value: dict[str, Any]) -> str:

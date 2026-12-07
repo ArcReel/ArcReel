@@ -8,6 +8,7 @@ import pytest
 from lib.agent.agent_memory_store import (
     INDEX_FILENAME,
     MAX_FILE_BYTES,
+    WIKI_LOG_FILENAME,
     AgentMemoryStore,
     is_valid_memory_filename,
     parse_memory_frontmatter,
@@ -85,7 +86,20 @@ class TestOverview:
     def test_missing_directory_reads_as_empty(self, store):
         assert store.overview() == {
             "path": str(store.directory),
-            "index": {"exists": False, "line_count": 0, "byte_size": 0, "over_limit": False},
+            "index": {
+                "exists": False,
+                "filename": INDEX_FILENAME,
+                "line_count": 0,
+                "byte_size": 0,
+                "over_limit": False,
+            },
+            "log": {
+                "exists": False,
+                "filename": WIKI_LOG_FILENAME,
+                "line_count": 0,
+                "byte_size": 0,
+                "modified_at": None,
+            },
             "files": [],
         }
 
@@ -107,6 +121,7 @@ class TestOverview:
         assert [entry["name"] for entry in overview["files"]] == ["notes.md"]
         assert overview["index"] == {
             "exists": True,
+            "filename": INDEX_FILENAME,
             "line_count": 1,
             "byte_size": len(b"- notes.md"),
             "over_limit": False,
@@ -126,6 +141,7 @@ class TestOverview:
 
         assert store.overview()["index"] == {
             "exists": True,
+            "filename": INDEX_FILENAME,
             "line_count": 0,
             "byte_size": 0,
             "over_limit": False,
@@ -376,7 +392,7 @@ class TestProjectMemoryTrash:
         project_store.clear()
 
         [record] = project_trash.list_records(tmp_path)
-        assert record.files == (".arcreel/memory/MEMORY.md", ".arcreel/memory/a.md")
+        assert record.files == (".arcreel/memory/a.md", ".arcreel/memory/index.md")
         assert project_store.overview()["files"] == []
         project_trash.restore(tmp_path, record.id)
 

@@ -4,6 +4,7 @@ import { settingsSectionPath } from "@/app-routes";
 import { SecondaryRail } from "@/components/shared/master-detail/SecondaryRail";
 import type { AgentMemoryScope } from "@/types/agent-memory";
 
+import { MemorySearchPanel } from "./MemorySearchPanel";
 import { MemoryDetail, MemoryLoadState, useMemoryWorkspace } from "./MemoryWorkspace";
 import { MEMORY_FILE_PARAM } from "./memory-files";
 
@@ -27,7 +28,10 @@ export function AgentMemorySection() {
         activeId={workspace.activeId}
         replace
       />
-      <MemoryDetail workspace={workspace} layout="pane" />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <MemorySearchPanel workspace={workspace} layout="pane" />
+        <MemoryDetail workspace={workspace} layout="pane" />
+      </div>
     </div>
   );
 }

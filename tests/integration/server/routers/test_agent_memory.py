@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from lib.agent.agent_memory_paths import project_memory_dir
-from lib.agent.agent_memory_store import INDEX_FILENAME, MAX_FILE_BYTES
+from lib.agent.agent_memory_store import INDEX_FILENAME, MAX_FILE_BYTES, WIKI_LOG_FILENAME
 from lib.i18n.zh import errors as zh_errors
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
@@ -74,7 +74,20 @@ class TestListing:
         assert response.status_code == 200
         assert response.json() == {
             "path": str(memory_dir(base, demo_data_root)),
-            "index": {"exists": False, "line_count": 0, "byte_size": 0, "over_limit": False},
+            "index": {
+                "exists": False,
+                "filename": INDEX_FILENAME,
+                "line_count": 0,
+                "byte_size": 0,
+                "over_limit": False,
+            },
+            "log": {
+                "exists": False,
+                "filename": WIKI_LOG_FILENAME,
+                "line_count": 0,
+                "byte_size": 0,
+                "modified_at": None,
+            },
             "files": [],
         }
 
@@ -94,6 +107,7 @@ class TestListing:
 
         assert payload["index"] == {
             "exists": True,
+            "filename": INDEX_FILENAME,
             "line_count": 1,
             "byte_size": len("- tone.md"),
             "over_limit": False,
@@ -192,7 +206,20 @@ class TestClear:
         assert list(directory.iterdir()) == []
         assert client.get(base).json() == {
             "path": str(directory),
-            "index": {"exists": False, "line_count": 0, "byte_size": 0, "over_limit": False},
+            "index": {
+                "exists": False,
+                "filename": INDEX_FILENAME,
+                "line_count": 0,
+                "byte_size": 0,
+                "over_limit": False,
+            },
+            "log": {
+                "exists": False,
+                "filename": WIKI_LOG_FILENAME,
+                "line_count": 0,
+                "byte_size": 0,
+                "modified_at": None,
+            },
             "files": [],
         }
 
@@ -224,6 +251,34 @@ class TestProjectScoping:
         assert client.delete(f"{PROJECT_BASE}/files/tone.md").status_code == 409
         assert client.post(f"{PROJECT_BASE}/clear").status_code == 409
         assert client.put(f"{USER_BASE}/files/tone.md", content=b"body").status_code == 200
+
+
+class TestSearchAndRebuild:
+    def test_search_syncs_ui_and_external_edits_and_supports_rebuild(self, client, base, demo_data_root):
+        put = client.put(
+            f"{base}/files/style.md",
+            content="---\nname: 画面规范\ndescription: 低饱和电影感\ntype: project\n---\n参见 [[pacing]]，保持冷灰基调。\n".encode(),
+        )
+        assert put.status_code == 200
+
+        search = client.get(f"{base}/search", params={"q": "冷灰基调"})
+        assert search.status_code == 200
+        body = search.json()
+        assert body["indexed_files"] == 1
+        assert [hit["filename"] for hit in body["hits"]] == ["style.md"]
+        assert body["hits"][0]["links"] == ["pacing"]
+
+        (memory_dir(base, demo_data_root) / "style.md").write_text(
+            "---\nname: 画面规范\ndescription: 暖金逆光\ntype: project\n---\n改为暖金逆光质感。\n",
+            encoding="utf-8",
+        )
+        updated = client.get(f"{base}/search", params={"q": "暖金逆光"})
+        assert updated.status_code == 200
+        assert [hit["filename"] for hit in updated.json()["hits"]] == ["style.md"]
+
+        rebuild = client.post(f"{base}/rebuild-index")
+        assert rebuild.status_code == 200
+        assert rebuild.json() == {"rebuilt": True, "indexed_files": 1}
 
 
 class TestAuthentication:

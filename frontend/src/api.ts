@@ -181,7 +181,11 @@ import type {
   PresentationResourceType,
 } from "@/types/presentation";
 import type { Asset, AssetType, AssetCreatePayload, AssetIdentity, AssetListPage, AssetUpdatePayload } from "@/types/asset";
-import type { AgentMemoryOverview, AgentMemoryScope } from "@/types/agent-memory";
+import type {
+  AgentMemoryOverview,
+  AgentMemoryScope,
+  AgentMemorySearchResponse,
+} from "@/types/agent-memory";
 import type {
   DeletedProjectListing,
   FileViewListing,
@@ -747,6 +751,25 @@ class API {
 
   static async clearAgentMemory(scope: AgentMemoryScope): Promise<{ cleared: boolean }> {
     return this.request(`${agentMemoryBase(scope)}/clear`, { method: "POST" });
+  }
+
+  static async searchAgentMemory(
+    scope: AgentMemoryScope,
+    query: string,
+    options: { limit?: number; rebuild?: boolean; signal?: AbortSignal } = {}
+  ): Promise<AgentMemorySearchResponse> {
+    const params = new URLSearchParams({ q: query });
+    if (options.limit !== undefined) params.set("limit", String(options.limit));
+    if (options.rebuild) params.set("rebuild", "true");
+    return this.request(`${agentMemoryBase(scope)}/search?${params.toString()}`, {
+      signal: options.signal,
+    });
+  }
+
+  static async rebuildAgentMemoryIndex(
+    scope: AgentMemoryScope
+  ): Promise<{ rebuilt: boolean; indexed_files: number }> {
+    return this.request(`${agentMemoryBase(scope)}/rebuild-index`, { method: "POST" });
   }
 
   static async deleteProject(name: string): Promise<SuccessResponse> {

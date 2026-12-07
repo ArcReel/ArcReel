@@ -1,6 +1,6 @@
 # 审图细则与报告格式
 
-本审阅 rubric 同步服务内嵌只读审图子智能体 `review-images` 与外部 MCP Agent 审图流程。
+本审阅 rubric 同步服务内嵌只读评审子会话（`delegate_task(role="review")`）与外部 MCP Agent 审图流程。
 
 ## 输入
 

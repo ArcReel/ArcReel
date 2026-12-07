@@ -35,7 +35,7 @@ description: 为分镜生成、预览、局部编辑、配置尾帧或回滚分�
 
 分镜图写入后（宫格项目在切分落格之后），先看图再交用户确认，详见[审图细则](../generate-assets/references/image-review.md)。
 
-1. **审阅**：内嵌宿主由主 Agent 为本轮生成成功的分镜按相邻顺序、每组至多 20 张并行派发只读子智能体 `review-images`（写明图片类型 `storyboard`、剧本路径如 `scripts/episode_1.json`、本组分镜 ID 与用户关注点）；外部 MCP 宿主直接按[审图细则](../generate-assets/references/image-review.md)调用 `mcp__arcreel__inspect_images` 审阅。
+1. **审阅**：内嵌宿主由主 Agent 为本轮生成成功的分镜按相邻顺序、每组至多 20 张并行调用 `delegate_task(role="review")` 派发只读审图子会话（附[审图细则](../generate-assets/references/image-review.md)、写明图片类型 `storyboard`、剧本路径如 `scripts/episode_1.json`、本组分镜 ID 与用户关注点）；外部 MCP 宿主直接按[审图细则](../generate-assets/references/image-review.md)调用 `mcp__arcreel__inspect_images` 审阅。
 2. **交给用户**：汇总结论，称呼分镜用本集位置（如「分镜 5」）而非内部 ID。有建议重做、编辑或存疑的分镜时，请用户确认处理清单（内嵌宿主用 `AskUserQuestion` 的 `multiSelect: true` 一次勾选）。用户确认前不重新生成，也不编辑。
 3. **执行**：按用户勾选走下节「编辑 vs 重新生成」或用 `restore_resource_version` 回滚，完成后可对新版本再审一次验收。
 

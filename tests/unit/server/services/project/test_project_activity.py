@@ -42,6 +42,8 @@ def test_files_rewritten_outside_creative_work_do_not_count(tmp_path):
         "project.json.bak.v16-1790995807",
         "project.lock",
         ".arcreel_artifacts.json",
+        ".agents/skills/demo/SKILL.md",
+        "AGENTS.md",
         ".claude/agents/review.md",
         "CLAUDE.md",
     ):

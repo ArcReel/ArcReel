@@ -13,7 +13,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 | 宿主 | 项目参数与文件读取 | 长任务与等待 | 视觉审阅与重上下文 |
 | --- | --- | --- | --- |
-| **内嵌 ArcReel Agent** | 会话 cwd 已绑定项目根，调用工具省略 `project`，读项目文件可用 `Read` 或内容读取工具 | 长任务工具自动等到终态 | 批量审图/审片派发只读子智能体 `review-images` / `review-footage`；长源文细读或大批量独立准备派发通用子智能体并只收回精简摘要 |
+| **内嵌 ArcReel Agent** | 会话 cwd 已绑定项目根，调用工具省略 `project`，读项目文件可用 `Read` 或内容读取工具 | 生成类长任务异步返回 `generation_batch`，完成后由服务端自动唤醒会话交付终态结果 | 批量审图/审片调用 `delegate_task(role="review")` 派发只读子会话；长源文细读或大批量独立准备调用 `delegate_task(role="general")` 并只收回精简摘要 |
 | **外部 MCP 宿主** | 无本地项目目录；先用 `list_projects` / `create_project` 确定项目，之后每次项目级调用显式传 `project` | 返回 `generation_batch` 时按 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_batch` 至 `done: true`；`wait_for_task` 按 `poll_after_seconds` 复查 `mcp__arcreel__get_workflow_plan`，至多 `max_poll_attempts` 次后报告 `task_ids` 并停止 | 按[审图细则](../generate-assets/references/image-review.md)与[审片细则](../edit-video/references/footage-review.md)直接调 `inspect_images` / `inspect_video_units`（或按宿主能力派发只读审阅子任务） |
 
 ## 按需读取参考
@@ -56,7 +56,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 空资产分类是合法状态，不得据此回退。按集 ID 调一次 `mcp__arcreel__generate_assets({"episode_id": <args.episode_id>})` 生成本集引用且缺图的全部资产（含商品与衍生；需查全项目资产进度调 `mcp__arcreel__get_asset_sheet_status`）。按 `succeeded` / `failed` / `blocked` / `skipped` 逐 ID 汇报；缺 `description` 的 `blocked` 项按[工作流计划契约](references/workflow-plan.md)补齐后重试。
 
-生成成功后按 [generate-assets](../generate-assets/SKILL.md) 的「审核检查点：审图」派发 `review-images`（外部宿主按[审图细则](../generate-assets/references/image-review.md)执行）并将结论交用户确认后再继续。
+生成成功后按 [generate-assets](../generate-assets/SKILL.md) 的「审核检查点：审图」经 `delegate_task(role="review")` 审图（外部宿主按[审图细则](../generate-assets/references/image-review.md)执行）并将结论交用户确认后再继续。
 
 ## 5. `generate_storyboards` / `generate_grid`：分镜图与多宫格
 
@@ -65,7 +65,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 - `generate_storyboards`：提交前按 [generate-storyboard](../generate-storyboard/SKILL.md) 核对图像能力与参考图上限（广告项目同时核对[商品保真](references/ad-mode.md#商品保真检查分镜图--参考生视频前)），再调用 `mcp__arcreel__generate_storyboards({"script": target.script_filename, "segment_ids": requested_ids})`（`requested_ids` 为空时省略 `segment_ids`）。
 - `generate_grid`：调用 `mcp__arcreel__generate_grid({"script": target.script_filename})` 且**省略 `scene_ids`**（补缺并跳过待切分或在途宫格）。宫格为两段式：联合图就绪后请用户审阅（可用 `mcp__arcreel__list_grids` / `mcp__arcreel__regenerate_grid` / `mcp__arcreel__restore_resource_version` 调整），**获用户明确同意后再调用 `mcp__arcreel__split_grids`** 切分落格。切换 `grid_storyboard` 开关（经 `patch_project`）不会让旧分镜图失效，要按新装配重画须带显式 ID。
 
-分镜图写入（宫格在切分落格）后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」派发 `review-images` 并将结论交用户确认。
+分镜图写入（宫格在切分落格）后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」经 `delegate_task(role="review")` 审图并将结论交用户确认。
 
 ## 6. `generate_videos` 与 `repair_video_units` / `patch_episode_script`
 

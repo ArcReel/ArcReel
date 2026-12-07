@@ -439,7 +439,7 @@ def _registry_supported_durations(project: dict[str, Any]) -> list[int] | None:
 class ProjectArchiveService:
     _ARCHIVE_EXCLUDED_ROOTS = frozenset({RENDERS_DIRNAME})
     _ROOT_VISIBLE_ENTRIES = frozenset(DataValidator.ALLOWED_ROOT_ENTRIES - _ARCHIVE_EXCLUDED_ROOTS)
-    _AGENT_RUNTIME_EXCLUDES = frozenset({".claude", "CLAUDE.md"})
+    _AGENT_RUNTIME_EXCLUDES = frozenset({".agents", "AGENTS.md", ".claude", "CLAUDE.md"})
 
     def __init__(
         self,

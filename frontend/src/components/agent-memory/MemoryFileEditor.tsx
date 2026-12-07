@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { Eraser, Loader2, MoreHorizontal, Trash2 } from "lucide-react";
+import { Eraser, Link2, Loader2, MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
 
 import { API } from "@/api";
+import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { UnsavedChangesBar } from "@/components/shared/edit-unit/UnsavedChangesBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
 import { DetailPane } from "@/components/shared/master-detail/DetailPane";
@@ -21,21 +23,35 @@ import type { AgentMemoryScope } from "@/types/agent-memory";
 import { errMsg } from "@/utils/async";
 import { formatShortDateTime } from "@/utils/date-format";
 
-import { INDEX_LINE_LIMIT, memoryFilePath, type MemoryEntry } from "./memory-files";
+import { INDEX_LINE_LIMIT, memoryFilePath, resolveWikiLinkTarget, type MemoryEntry } from "./memory-files";
 
 export type MemoryEditorLayout = "pane" | "flow";
 
 interface MemoryFileEditorProps {
   scope: AgentMemoryScope;
   entry: MemoryEntry;
+  entries: MemoryEntry[];
+  hrefFor: (file: string) => string;
   dir: string;
   layout: MemoryEditorLayout;
   onSaved: () => void;
+  onRebuildIndex: () => void;
   onDelete: () => void;
   onClear: () => void;
 }
 
-export function MemoryFileEditor({ scope, entry, dir, layout, onSaved, onDelete, onClear }: MemoryFileEditorProps) {
+export function MemoryFileEditor({
+  scope,
+  entry,
+  entries,
+  hrefFor,
+  dir,
+  layout,
+  onSaved,
+  onRebuildIndex,
+  onDelete,
+  onClear,
+}: MemoryFileEditorProps) {
   const { t } = useTranslation("dashboard");
   const [content, setContent] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -62,8 +78,11 @@ export function MemoryFileEditor({ scope, entry, dir, layout, onSaved, onDelete,
   const header = (
     <EditorHeader
       entry={entry}
+      entries={entries}
+      hrefFor={hrefFor}
       path={memoryFilePath(dir, filename)}
       heading={layout === "pane" ? "h2" : "h3"}
+      onRebuildIndex={onRebuildIndex}
       onDelete={onDelete}
       onClear={onClear}
     />
@@ -99,10 +118,13 @@ export function MemoryFileEditor({ scope, entry, dir, layout, onSaved, onDelete,
       <LoadedMemoryEditor
         scope={scope}
         entry={entry}
+        entries={entries}
+        hrefFor={hrefFor}
         dir={dir}
         content={content}
         layout={layout}
         onSaved={onSaved}
+        onRebuildIndex={onRebuildIndex}
         onDelete={onDelete}
         onClear={onClear}
       />
@@ -120,26 +142,36 @@ export function MemoryFileEditor({ scope, entry, dir, layout, onSaved, onDelete,
 
 function EditorHeader({
   entry,
+  entries,
+  hrefFor,
   path,
   heading: Heading,
   saving = false,
+  onRebuildIndex,
   onDelete,
   onClear,
 }: {
   entry: MemoryEntry;
+  entries: MemoryEntry[];
+  hrefFor: (file: string) => string;
   path: string;
   heading: "h2" | "h3";
   saving?: boolean;
+  onRebuildIndex: () => void;
   onDelete: () => void;
   onClear: () => void;
 }) {
   const { t } = useTranslation("dashboard");
+  const [, navigate] = useLocation();
+  const confirmLeave = useConfirmLeave();
   const meta =
     entry.kind === "index"
       ? entry.overLimit
         ? t("agent_memory_index_over_limit", { count: entry.lineCount, limit: INDEX_LINE_LIMIT })
         : t("agent_memory_index_stats", { count: entry.lineCount, limit: INDEX_LINE_LIMIT })
-      : t("agent_memory_modified_at", { time: formatShortDateTime(entry.modifiedAt) ?? "" });
+      : entry.kind === "log"
+        ? t("agent_memory_log_stats", { count: entry.lineCount })
+        : t("agent_memory_modified_at", { time: formatShortDateTime(entry.modifiedAt) ?? "" });
 
   return (
     <div className="flex items-start gap-3">
@@ -151,6 +183,7 @@ function EditorHeader({
           {entry.kind === "topic" && entry.type !== null && (
             <Badge variant="secondary">{t(`agent_memory_type_${entry.type}`)}</Badge>
           )}
+          {entry.kind === "log" && <Badge variant="secondary">{t("agent_memory_log_badge")}</Badge>}
         </div>
         <p
           className={
@@ -160,6 +193,29 @@ function EditorHeader({
           {meta}
         </p>
         <TruncatedText text={path} className="font-mono text-xs text-muted-foreground" />
+        {entry.kind === "topic" && entry.links.length > 0 && (
+          <div className="mt-1 flex flex-wrap items-center gap-1.5" aria-label={t("agent_memory_wiki_links")}>
+            <Link2 aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            {entry.links.map((target) => {
+              const resolved = resolveWikiLinkTarget(target, entries);
+              return resolved ? (
+                <Button
+                  key={target}
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => confirmLeave(() => navigate(hrefFor(resolved), { replace: true }))}
+                >
+                  [[{target}]]
+                </Button>
+              ) : (
+                <Badge key={target} variant="outline">
+                  [[{target}]]
+                </Badge>
+              );
+            })}
+          </div>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <Button variant="outline" size="sm" disabled={saving} onClick={onDelete}>
@@ -174,6 +230,10 @@ function EditorHeader({
             <MoreHorizontal aria-hidden />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            <DropdownMenuItem disabled={saving} onClick={onRebuildIndex}>
+              <RefreshCw aria-hidden />
+              {t("agent_memory_rebuild_index")}
+            </DropdownMenuItem>
             <DropdownMenuItem variant="destructive" disabled={saving} onClick={onClear}>
               <Eraser aria-hidden />
               {t("agent_memory_clear_all")}
@@ -188,10 +248,13 @@ function EditorHeader({
 function LoadedMemoryEditor({
   scope,
   entry,
+  entries,
+  hrefFor,
   dir,
   content,
   layout,
   onSaved,
+  onRebuildIndex,
   onDelete,
   onClear,
 }: MemoryFileEditorProps & {
@@ -232,9 +295,12 @@ function LoadedMemoryEditor({
   const header = (
     <EditorHeader
       entry={entry}
+      entries={entries}
+      hrefFor={hrefFor}
       path={memoryFilePath(dir, filename)}
       heading={layout === "pane" ? "h2" : "h3"}
       saving={unit.status === "saving"}
+      onRebuildIndex={onRebuildIndex}
       onDelete={onDelete}
       onClear={onClear}
     />

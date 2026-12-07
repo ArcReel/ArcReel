@@ -1,0 +1,149 @@
+"""High-value tests for portable SQLite/PostgreSQL LLM Wiki memory search and rebuild."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql, sqlite
+
+from lib.agent.agent_memory_search import (
+    build_search_statement,
+    search_memory_index,
+    sync_memory_search_index,
+)
+from lib.agent.agent_memory_store import (
+    LEGACY_INDEX_FILENAME,
+    WIKI_INDEX_FILENAME,
+    WIKI_LOG_FILENAME,
+    AgentMemoryStore,
+    extract_wiki_links,
+)
+from lib.db import async_session_factory
+from lib.db.models.agent_memory_search import AgentMemorySearchDoc
+from lib.project import project_trash
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
+
+def test_search_query_compiles_cleanly_on_both_sqlite_and_postgresql_dialects() -> None:
+    stmt = build_search_statement("project", "demo", ["水墨", "lighting"], require_all=True)
+
+    sqlite_sql = str(stmt.compile(dialect=sqlite.dialect()))
+    pg_sql = str(stmt.compile(dialect=postgresql.dialect()))
+
+    for compiled in (sqlite_sql, pg_sql):
+        upper = compiled.upper()
+        assert "FTS5" not in upper
+        assert "MATCH" not in upper
+        assert "TO_TSVECTOR" not in upper
+        assert "AGENT_MEMORY_SEARCH_DOCS" in upper
+        assert "LIKE" in upper
+
+
+def test_wiki_links_and_legacy_memory_md_compatibility(tmp_path: Path) -> None:
+    store = AgentMemoryStore(tmp_path / "memory")
+    store.write(LEGACY_INDEX_FILENAME, b"- [Tone](tone.md)\n")
+    store.write(
+        "tone.md",
+        b"---\nname: Tone\ndescription: Short punchy lines\ntype: feedback\n---\nSee [[visual-style]] and [[pacing.md|Pacing]].\n",
+    )
+
+    overview = store.overview()
+    assert overview["index"]["exists"] is True
+    assert overview["index"]["filename"] == LEGACY_INDEX_FILENAME
+    assert overview["files"][0]["links"] == ["visual-style", "pacing"]
+    assert extract_wiki_links("[[alpha]] [[Alpha]] [[beta#sec|Beta]]") == ["alpha", "beta"]
+
+    store.write(WIKI_INDEX_FILENAME, "- [[tone]] — Short punchy lines\n".encode())
+    store.append(WIKI_LOG_FILENAME, b"- 2026-12-07 Ingest: added tone.md\n")
+    store.append(WIKI_LOG_FILENAME, b"- 2026-12-07 Lint: verified links\n")
+
+    upgraded = store.overview()
+    assert upgraded["index"]["filename"] == WIKI_INDEX_FILENAME
+    assert upgraded["log"]["exists"] is True
+    assert upgraded["log"]["line_count"] == 2
+    assert {item["name"] for item in upgraded["files"]} == {LEGACY_INDEX_FILENAME, "tone.md"}
+
+
+async def test_search_rebuilds_and_tracks_manual_edits_and_project_trash_restore(tmp_path: Path) -> None:
+    project_dir = tmp_path / "demo"
+    store = AgentMemoryStore.for_project(project_dir)
+    store.write(WIKI_INDEX_FILENAME, "- [[visual-style]] — 水墨古风镜头规范\n".encode())
+    store.write(
+        "visual-style.md",
+        (
+            "---\nname: 视觉风格\ndescription: 水墨留白与低饱和青灰调\ntype: project\n---\n"
+            "# 视觉风格\n\n采用水墨青灰调，关联 [[camera-rules]]。\n"
+        ).encode(),
+    )
+
+    async with async_session_factory() as session:
+        initial = await search_memory_index(
+            session,
+            scope_kind="project",
+            scope_key="demo",
+            directory=store.directory,
+            query="水墨",
+        )
+        assert initial.indexed_files == 2
+        assert [hit.filename for hit in initial.hits] == ["visual-style.md", WIKI_INDEX_FILENAME]
+        assert initial.hits[0].links == ("camera-rules",)
+
+        (store.directory / "visual-style.md").write_text(
+            "---\nname: 视觉风格\ndescription: 赛博霓虹暗调\ntype: project\n---\n# 视觉风格\n\n改为赛博霓虹暗调。\n",
+            encoding="utf-8",
+        )
+        after_manual = await search_memory_index(
+            session,
+            scope_kind="project",
+            scope_key="demo",
+            directory=store.directory,
+            query="赛博霓虹",
+        )
+        assert [hit.filename for hit in after_manual.hits] == ["visual-style.md"]
+
+        store.delete("visual-style.md")
+        after_delete = await search_memory_index(
+            session,
+            scope_kind="project",
+            scope_key="demo",
+            directory=store.directory,
+            query="赛博霓虹",
+        )
+        assert after_delete.hits == ()
+
+        [record] = project_trash.list_records(project_dir)
+        project_trash.restore(project_dir, record.id)
+
+        after_restore = await search_memory_index(
+            session,
+            scope_kind="project",
+            scope_key="demo",
+            directory=store.directory,
+            query="赛博霓虹",
+        )
+        assert [hit.filename for hit in after_restore.hits] == ["visual-style.md"]
+
+        rebuilt_count = await sync_memory_search_index(
+            session,
+            scope_kind="project",
+            scope_key="demo",
+            directory=store.directory,
+            force_rebuild=True,
+        )
+        assert rebuilt_count == 2
+        rows = (
+            (
+                await session.execute(
+                    select(AgentMemorySearchDoc).where(
+                        AgentMemorySearchDoc.scope_kind == "project",
+                        AgentMemorySearchDoc.scope_key == "demo",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert {row.filename for row in rows} == {WIKI_INDEX_FILENAME, "visual-style.md"}

@@ -315,4 +315,85 @@ describe("AgentMemorySection", () => {
 
     expect(await screen.findByRole("textbox", { name: "MEMORY.md" })).toHaveClass("font-mono");
   });
+
+  it("支持 LLM Wiki index.md、log.md、可点击 [[wiki-links]] 跳转与实时检索", async () => {
+    vi.spyOn(API, "getAgentMemory").mockResolvedValue(
+      overview({
+        index: { exists: true, filename: "index.md", line_count: 2, byte_size: 80, over_limit: false },
+        log: {
+          exists: true,
+          filename: "log.md",
+          line_count: 4,
+          byte_size: 160,
+          modified_at: "2026-09-02T02:00:00+00:00",
+        },
+        files: [
+          {
+            name: "aspect-ratio.md",
+            size: 200,
+            modified_at: "2026-08-25T02:00:00+00:00",
+            frontmatter: { name: "aspect-ratio", description: "创作者的默认画幅偏好", type: "user" },
+            links: ["feedback-no-plot-changes"],
+          },
+          {
+            name: "feedback-no-plot-changes.md",
+            size: 320,
+            modified_at: "2026-09-01T02:00:00+00:00",
+            frontmatter: { name: "feedback", description: "改稿时不要改动原文情节", type: "feedback" },
+            links: [],
+          },
+        ],
+      }),
+    );
+    const searchSpy = vi.spyOn(API, "searchAgentMemory").mockResolvedValue({
+      query: "竖屏",
+      indexed_files: 4,
+      rebuilt: false,
+      hits: [
+        {
+          filename: "aspect-ratio.md",
+          title: "aspect-ratio",
+          description: "创作者的默认画幅偏好",
+          memory_type: "user",
+          score: 8.5,
+          line: 5,
+          snippet: "默认竖屏",
+          links: ["feedback-no-plot-changes"],
+          modified_at: "2026-08-25T02:00:00+00:00",
+        },
+      ],
+    });
+    const rebuildSpy = vi.spyOn(API, "rebuildAgentMemoryIndex").mockResolvedValue({
+      rebuilt: true,
+      indexed_files: 4,
+    });
+
+    renderSection();
+
+    const links = within(await fileList()).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual([
+      "index.md索引 2/200 行",
+      "log.md变更日志 4 行",
+      "feedback-no-plot-changes.md改稿时不要改动原文情节",
+      "aspect-ratio.md创作者的默认画幅偏好",
+      "新建记忆文件",
+    ]);
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "检索记忆" }), { target: { value: "竖屏" } });
+    await waitFor(() =>
+      expect(searchSpy).toHaveBeenCalledWith(USER, "竖屏", expect.objectContaining({ limit: 20 })),
+    );
+    const results = await screen.findByRole("region", { name: "记忆检索结果" });
+    fireEvent.click(within(results).getByRole("button", { name: /aspect-ratio\.md/ }));
+
+    expect(await screen.findByRole("textbox", { name: "aspect-ratio.md" })).toHaveValue(CONTENT["aspect-ratio.md"]);
+    fireEvent.click(screen.getByRole("button", { name: "[[feedback-no-plot-changes]]" }));
+    expect(await screen.findByRole("textbox", { name: "feedback-no-plot-changes.md" })).toHaveValue(
+      CONTENT["feedback-no-plot-changes.md"],
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "重建检索索引" }));
+    await waitFor(() => expect(rebuildSpy).toHaveBeenCalledWith(USER));
+  });
 });

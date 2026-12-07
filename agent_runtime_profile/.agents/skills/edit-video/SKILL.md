@@ -39,7 +39,7 @@ description: 在剪辑时间线上剪辑一集、审片挑版本、配 BGM、删
 首轮把时间线用到的每个视频单元（含候选版本）全部审看一遍，细则见[审片细则](references/footage-review.md)。
 
 1. **分组**：从 `get_timeline(view="detail")` 收集去重后的视频单元 ID，按场景或相邻顺序每组 6～10 个；同一单元连同其候选版本归入同一组。
-2. **审阅**：内嵌宿主在同一条消息中为每组并行派发只读审片子智能体 `review-footage`（传剧本路径、本组视频单元 ID 与报告要求，联系表留在子上下文）；外部 MCP 宿主按[审片细则](references/footage-review.md)调用 `mcp__arcreel__inspect_video_units` 完成审阅。报告至少回答：能否使用、可用区间及依据、问题及时间点、版本排序、是否建议重新生成（含提示词修改方向）与剪辑理由。
+2. **审阅**：内嵌宿主在同一条消息中为每组并行调用 `delegate_task(role="review")` 派发只读审片子会话（附[审片细则](references/footage-review.md)，传剧本路径、本组视频单元 ID 与报告要求，联系表留在子上下文）；外部 MCP 宿主按[审片细则](references/footage-review.md)调用 `mcp__arcreel__inspect_video_units` 完成审阅。报告至少回答：能否使用、可用区间及依据、问题及时间点、版本排序、是否建议重新生成（含提示词修改方向）与剪辑理由。
 3. **汇总**：按报告挑版本、定截取与写理由；建议重生的单元记入待创作者决定。
 
 完成标准：时间线用到的每个视频单元均有审片结论，缺项补审。
@@ -65,7 +65,7 @@ description: 在剪辑时间线上剪辑一集、审片挑版本、配 BGM、删
 - **重新生成**
   1. 记下每个选中单元当前版本号（时间线内取 `video_version`，其余调 `list_resource_versions` / `inspect_video_units`）；需改提示词先调 `mcp__arcreel__patch_episode_script`。
   2. 用一次 `mcp__arcreel__generate_videos` 提交全部选中项（`target.scope: "selected"`、`force: true`、原样带预检 `confirmed_request_durations`）。若报价或档位有变则重新告知确认。
-  3. 完成后只把 `succeeded` 单元交给 `review-footage`（外部宿主按[审片细则](references/footage-review.md)）对比旧版本号验收。
+  3. 完成后只把 `succeeded` 单元经 `delegate_task(role="review")`（外部宿主按[审片细则](references/footage-review.md)）对比旧版本号验收。
   4. 新版不如旧版时用 `mcp__arcreel__restore_resource_version({"resource_type": "video", ...})` 切回旧版并重读时间线；按报告重设入出点并 `edit_timeline` 后交付。
 - **改写画外音**：先 `mcp__arcreel__patch_episode_script` 改写画外音，再调 `mcp__arcreel__generate_narration_audio` 传 `segment_ids` 重合成对应配音。
 

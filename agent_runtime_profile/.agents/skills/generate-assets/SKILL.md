@@ -49,7 +49,7 @@ description: 为项目的角色、场景、道具、商品及角色衍生生成�
 
 资产图生成完成后，先看图再交用户确认。审图只读不产生生成费用；详见[审图细则](references/image-review.md)。
 
-1. **审阅**：内嵌宿主由主 Agent 为本轮生成成功的资产按同类型、每组至多 20 张并行派发只读子智能体 `review-images`（写明 `character` / `scene` / `prop` / `product` / `character_derivative`、资产名及用户关注点）；外部 MCP 宿主直接按[审图细则](references/image-review.md)调用 `mcp__arcreel__inspect_images` 完成审阅。
+1. **审阅**：内嵌宿主由主 Agent 为本轮生成成功的资产按同类型、每组至多 20 张并行调用 `delegate_task(role="review")` 派发只读审图子会话（附[审图细则](references/image-review.md)、写明 `character` / `scene` / `prop` / `product` / `character_derivative`、资产名及用户关注点）；外部 MCP 宿主直接按[审图细则](references/image-review.md)调用 `mcp__arcreel__inspect_images` 完成审阅。
 2. **交给用户**：汇总各组结论（可用、建议编辑/重做及原因、存疑）。存在问题或存疑项时，请用户确认要处理的资产及处理方式（内嵌宿主用 `AskUserQuestion` 的 `multiSelect: true` 一次勾选）。用户确认前不重新生成，也不编辑。
 3. **执行**：按用户勾选走下节「编辑 vs 重新生成」或回滚旧版，完成后可对新版本再审一次验收。
 

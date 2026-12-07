@@ -25,7 +25,7 @@ from lib.agent.profile_manifest import VALID_CONTENT_MODES
 from lib.i18n import SUPPORTED_LOCALES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SKILLS_ROOT = REPO_ROOT / "agent_runtime_profile" / ".claude" / "skills"
+SKILLS_ROOT = REPO_ROOT / "agent_runtime_profile" / ".agents" / "skills"
 I18N_ROOT = REPO_ROOT / "frontend" / "src" / "i18n"
 DASHBOARD_TS = "frontend/src/i18n/{locale}/dashboard.ts"
 registry = re.search(
@@ -116,14 +116,14 @@ def test_every_user_invocable_skill_has_frontend_i18n(
     pattern: re.Pattern[str],
 ) -> None:
     skill_ids = _user_invocable_skill_ids()
-    assert skill_ids, "未发现任何 user-invocable skill；检查 agent_runtime_profile/.claude/skills/"
+    assert skill_ids, "未发现任何 user-invocable skill；检查 agent_runtime_profile/.agents/skills/"
 
     keys = _load_skill_keys(locale, pattern)
     expected = {f"{prefix}{sid}" for sid in skill_ids}
     missing = expected - keys
     assert not missing, (
         f"frontend/src/i18n/{locale}/dashboard.ts 缺少 {prefix}* 翻译: {sorted(missing)}。"
-        f" 单一真相源在 agent_runtime_profile/.claude/skills/*/SKILL.md（user-invocable: true）。"
+        f" 单一真相源在 agent_runtime_profile/.agents/skills/*/SKILL.md（user-invocable: true）。"
     )
 
 

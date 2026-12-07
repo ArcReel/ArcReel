@@ -26,12 +26,12 @@ from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 
 REPO = Path(__file__).resolve().parents[4]
 PROFILE = REPO / "agent_runtime_profile"
-SKILL_DIR = PROFILE / ".claude" / "skills" / "video-workflow"
+SKILL_DIR = PROFILE / ".agents" / "skills" / "video-workflow"
 WORKFLOW_SKILL = SKILL_DIR / "SKILL.md"
 REFERENCES = SKILL_DIR / "references"
 WORKFLOW_PLAN_REFERENCE = REFERENCES / "workflow-plan.md"
 GENERATION_RESULTS_REFERENCE = REFERENCES / "generation-results.md"
-VIDEO_SKILL = PROFILE / ".claude" / "skills" / "generate-video" / "SKILL.md"
+VIDEO_SKILL = PROFILE / ".agents" / "skills" / "generate-video" / "SKILL.md"
 
 CONTROLLED_ACTIONS = tuple(action.value for action in WorkflowActionType)
 
@@ -76,12 +76,9 @@ RETIRED_ORCHESTRATION_SUBAGENTS = (
 
 
 def test_retired_orchestration_subagents_and_preprocessor_are_absent_from_profile() -> None:
-    """5 个编排型专用子智能体已彻底撤除，仅保留只读视觉评审壳；档案与规则不得残留旧名或 preprocessor。"""
+    """旧版 .claude/agents 已撤除，视觉评审统一走托管 delegate_task(role='review')；档案不得残留旧名或 preprocessor。"""
 
-    agent_files = sorted(path.stem for path in (PROFILE / ".claude" / "agents").glob("*.md"))
-    assert set(agent_files) == {"review-footage", "review-images"}
-    for retired in RETIRED_ORCHESTRATION_SUBAGENTS:
-        assert not (PROFILE / ".claude" / "agents" / f"{retired}.md").exists()
+    assert not (PROFILE / ".claude").exists()
 
     for rule in WORKFLOW_RULES.values():
         assert not hasattr(rule, "preprocessor")
@@ -254,13 +251,13 @@ def test_profile_has_no_retired_video_tools_or_batch_resume_guidance() -> None:
 def test_every_content_mode_materializes_the_unified_video_workflow_skill(mode: str) -> None:
     mapping = resolve_profile_files_for_mode(PROFILE, mode)
 
-    assert mapping[".claude/skills/video-workflow/SKILL.md"] == ".claude/skills/video-workflow/SKILL.md"
+    assert mapping[".agents/skills/video-workflow/SKILL.md"] == ".agents/skills/video-workflow/SKILL.md"
     assert (
-        mapping[".claude/skills/video-workflow/references/workflow-plan.md"]
-        == ".claude/skills/video-workflow/references/workflow-plan.md"
+        mapping[".agents/skills/video-workflow/references/workflow-plan.md"]
+        == ".agents/skills/video-workflow/references/workflow-plan.md"
     )
-    assert mapping["CLAUDE.md"] == f"CLAUDE.{mode}.md"
-    assert not any(logical.startswith(".claude/skills/manga-workflow/") for logical in mapping)
+    assert mapping["AGENTS.md"] == f"AGENTS.{mode}.md"
+    assert not any(logical.startswith(".agents/skills/manga-workflow/") for logical in mapping)
 
 
 def test_asset_sheet_step_generates_by_episode_id() -> None:
