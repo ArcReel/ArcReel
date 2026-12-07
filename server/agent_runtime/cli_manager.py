@@ -230,17 +230,14 @@ async def _probe_cli_version(executable_path: str, version_args: tuple[str, ...]
 
 async def _terminate_updater(proc: asyncio.subprocess.Process) -> None:
     if os.name == "nt":
-        # taskkill /T includes children started by the package manager.
-        await asyncio.to_thread(
-            subprocess.run, ["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False
-        )
+        kill_process_tree = ["taskkill", "/F", "/T", "/PID", str(proc.pid)]
+        await asyncio.to_thread(subprocess.run, kill_process_tree, capture_output=True, check=False)
         if proc.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
     else:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
-    # Drain the pipes before wait() so a child with a full stdout buffer cannot block cleanup.
     await proc.communicate()
     await proc.wait()
 
@@ -463,9 +460,8 @@ class CliLifecycleManager:
             if reservation:
                 await run_sync_transaction(self.leases.finish_update, reservation)
             raise
-        # Another request may have queued an install while the filesystem lock was held.
-        existing = self.latest_job_for(engine_kind)
-        if existing is not None and existing.status in {"queued", "running"}:
+        concurrent_job = self.latest_job_for(engine_kind)
+        if concurrent_job is not None and concurrent_job.status in {"queued", "running"}:
             await run_sync_transaction(self.leases.finish_update, reservation)
             raise CliJobConflictError("another CLI job is running")
 

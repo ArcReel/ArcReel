@@ -58,8 +58,8 @@ class McpServerRepository:
 
     async def get_for_update(self, server_id: int, *, user_id: str) -> McpServer | None:
         filters = (McpServer.id == server_id, McpServer.user_id == user_id)
-        if self._session.get_bind().dialect.name == "sqlite":
-            # SQLite has no row locks. Acquire its write lock before reading the maps to merge.
+        sqlite_without_row_locks = self._session.get_bind().dialect.name == "sqlite"
+        if sqlite_without_row_locks:
             stmt = (
                 update(McpServer)
                 .where(*filters)

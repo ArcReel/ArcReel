@@ -377,7 +377,6 @@ def _global_npm_prefix(modules: Path) -> Path | None:
         return None
     if platform.system() != "Windows":
         return parent.parent if parent.name == "lib" else None
-    # Windows global and project installs both put node_modules directly under their root.
     custom = os.environ.get("NPM_CONFIG_PREFIX")
     appdata = os.environ.get("APPDATA")
     if custom and parent == Path(custom).expanduser().resolve():
@@ -777,8 +776,10 @@ def install_managed_artifact(
             if current is not None and current[0] == artifact.version:
                 final_version_dir = current[1].parent
             binary = final_version_dir / binary_name
-            if final_version_dir.exists() and (not binary.is_file() or _sha256_file(binary) != binary_sha):
-                # A changed build of the same release must leave existing path leases intact.
+            rebuilt_same_release = final_version_dir.exists() and (
+                not binary.is_file() or _sha256_file(binary) != binary_sha
+            )
+            if rebuilt_same_release:
                 final_version_dir = versions_dir / artifact.version / f"build-{secrets.token_hex(8)}"
 
             exec_rel = (final_version_dir / binary_name).relative_to(engine_root).as_posix()

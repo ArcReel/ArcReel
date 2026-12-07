@@ -309,7 +309,6 @@ def test_release_cannot_prune_version_being_published(tmp_path):
 
     def release():
         assert published.wait(5)
-        # Let publication continue once release either blocks on its lock or finishes pruning.
         if leases._lock.acquire(blocking=False):
             try:
                 leases.release(lease.lease_id)
