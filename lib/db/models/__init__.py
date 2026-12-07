@@ -1,6 +1,6 @@
 """ORM model exports."""
 
-from lib.db.models.agent_credential import AgentAnthropicCredential
+from lib.db.models.agent_connection import AgentConnection
 from lib.db.models.api_call import ApiCall
 from lib.db.models.api_key import ApiKey
 from lib.db.models.asset import Asset, AssetDerivative
@@ -22,12 +22,14 @@ from lib.db.models.session_event import AgentSessionEventLogEntry
 from lib.db.models.session_message_link import AgentSessionUserMessageLink
 from lib.db.models.task import BatchTask, GenerationBatch, Task, WorkerLease
 from lib.db.models.user import User
+from lib.db.models.wakeup_delivery import AgentWakeupDelivery
 
 __all__ = [
-    "AgentAnthropicCredential",
+    "AgentConnection",
     "AgentSession",
     "AgentSessionEventLogEntry",
     "AgentSessionUserMessageLink",
+    "AgentWakeupDelivery",
     "ApiCall",
     "ApiKey",
     "Asset",

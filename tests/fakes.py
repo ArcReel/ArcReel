@@ -10,14 +10,13 @@ import ast
 import asyncio
 import functools
 import importlib
-import inspect
 import itertools
 import json
 import os
 import sqlite3
 import tempfile
 import threading
-from collections.abc import AsyncIterator, Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -74,16 +73,6 @@ async def write_backend_output(path: Path, data: bytes) -> None:
         path.write_bytes(data)
 
     await asyncio.to_thread(_write)
-
-
-async def empty_sdk_response_stream() -> AsyncIterator[dict[str, Any]]:
-    """不产出任何消息即结束的 SDK 响应流。
-
-    fake client 需要「空响应流」时返回本函数的结果；直接写 ``if False: yield`` 会留下
-    静态不可达的分支。
-    """
-    for message in _NO_SDK_MESSAGES:
-        yield message
 
 
 class FakeProjectAssetMutationMixin:
@@ -261,321 +250,6 @@ class FakeTextGenerator:
         if isinstance(response, BaseException):
             raise response
         return TextGenerationResult(text=response, provider="fake", model="fake-text")
-
-
-def assistant_frame(
-    *content: dict[str, Any],
-    uuid: str | None = None,
-    parent_tool_use_id: str | None = None,
-    session_id: str = "default",
-    model: str = "fake-model",
-    message_id: str | None = None,
-    usage: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """CLI 输出的 assistant 原始帧；``content`` 是若干 content block。"""
-    message: dict[str, Any] = {"role": "assistant", "content": list(content), "model": model}
-    if message_id is not None:
-        message["id"] = message_id
-    if usage is not None:
-        message["usage"] = usage
-    return {
-        "type": "assistant",
-        "message": message,
-        "parent_tool_use_id": parent_tool_use_id,
-        "session_id": session_id,
-        "uuid": uuid,
-    }
-
-
-def system_frame(subtype: str, **fields: Any) -> dict[str, Any]:
-    """CLI 输出的 system 原始帧，字段平铺在顶层（SDK 解析后整帧放进 ``SystemMessage.data``）。"""
-    return {"type": "system", "subtype": subtype, **fields}
-
-
-def session_state_message(state: str) -> dict[str, Any]:
-    """CLI 的 ``session_state_changed`` 帧经 SDK 解析、序列化后交给会话层的形状（状态在 ``data`` 里）。
-
-    直接喂给 ``SessionManager._make_actor_message_callback`` 返回的读取回调；经替身发帧用
-    ``system_frame("session_state_changed", state=...)``。
-    """
-    return {
-        "type": "system",
-        "subtype": "session_state_changed",
-        "data": system_frame("session_state_changed", state=state),
-    }
-
-
-def stream_event_frame(
-    event: dict[str, Any],
-    *,
-    uuid: str = "stream-event",
-    session_id: str = "default",
-    parent_tool_use_id: str | None = None,
-) -> dict[str, Any]:
-    return {
-        "type": "stream_event",
-        "uuid": uuid,
-        "session_id": session_id,
-        "event": event,
-        "parent_tool_use_id": parent_tool_use_id,
-    }
-
-
-def result_frame(
-    subtype: str = "success",
-    *,
-    is_error: bool = False,
-    session_id: str = "default",
-    uuid: str | None = None,
-    **fields: Any,
-) -> dict[str, Any]:
-    """CLI 输出的 result 原始帧；``fields`` 补充 ``stop_reason``、``terminal_reason``、``usage`` 等字段。"""
-    return {
-        "type": "result",
-        "subtype": subtype,
-        "duration_ms": 0,
-        "duration_api_ms": 0,
-        "is_error": is_error,
-        "num_turns": 1,
-        "session_id": session_id,
-        "uuid": uuid,
-        **fields,
-    }
-
-
-def command_lifecycle_frame(command_uuid: str, state: str, *, session_id: str = "default") -> dict[str, Any]:
-    """CLI 报告一条带 uuid 送入的用户消息的去向（``queued`` / ``started`` / ``completed`` / ``cancelled`` 等）。"""
-    return {
-        "type": "command_lifecycle",
-        "command_uuid": command_uuid,
-        "state": state,
-        "uuid": f"lifecycle-{command_uuid}-{state}",
-        "session_id": session_id,
-    }
-
-
-ScriptedFrame = dict[str, Any] | Callable[["FakeSDKClient"], dict[str, Any]]
-"""替身发出的帧，或在发出时按替身状态生成帧的函数（用来引用 ArcReel 送入的消息 uuid）。"""
-
-
-def replay_frame(index: int = -1, *, session_id: str = "default") -> Callable[[FakeSDKClient], dict[str, Any]]:
-    """CLI 回放第 ``index`` 条送入的用户消息，保留送入时的 uuid。"""
-
-    def _build(client: FakeSDKClient) -> dict[str, Any]:
-        sent = client.sent_messages[index]
-        return {
-            "type": "user",
-            "message": {"role": "user", "content": sent["message"]["content"]},
-            "parent_tool_use_id": None,
-            "session_id": session_id,
-            "uuid": sent["uuid"],
-            "isReplay": True,
-        }
-
-    return _build
-
-
-_ControlResponse = dict[str, Any] | BaseException | Callable[[dict[str, Any]], dict[str, Any]]
-
-
-class _FakeQuery:
-    """``ClaudeSDKClient._query`` 的替身：原始帧流与控制请求入口。"""
-
-    def __init__(self, client: FakeSDKClient):
-        self._client = client
-
-    async def receive_messages(self) -> AsyncIterator[dict[str, Any]]:
-        client = self._client
-        client._record("receive_messages")
-        while not client._stream_closed:
-            frame = await client._frames.get()
-            if frame is _STREAM_EOF:
-                client._stream_closed = True
-                return
-            yield frame
-
-    async def _send_control_request(self, request: dict[str, Any]) -> dict[str, Any]:
-        client = self._client
-        client._record("control_request")
-        client.control_requests.append(request)
-        subtype = request.get("subtype")
-        if subtype not in client._control_responses:
-            raise AssertionError(f"测试没有为控制请求 {subtype!r} 指定应答")
-        response = client._control_responses[subtype]
-        if isinstance(response, BaseException):
-            raise response
-        if callable(response):
-            return response(request)
-        return response
-
-
-class FakeSDKClient:
-    """Fake Claude Agent SDK client for SessionActor / SessionManager tests.
-
-    替身发出的是 CLI 写到 stdout 的原始帧（用 ``assistant_frame`` 等构造），经
-    ``_query.receive_messages()`` 交给 actor，由真实的 SDK 解析器解析；替身不模拟 CLI 的队列逻辑。
-
-    - `async with`：`__aenter__` 记录 connect 的 current_task，`__aexit__` 记录 disconnect
-    - `method_tasks`: dict[str, list[asyncio.Task]] 记录每个方法被调用时的 task
-    - `frames`：首次 `query()` 后依次发出的首轮原始帧；之后用 `push_frame` 按脚本发帧。帧可以是
-      ``replay_frame()`` 这类在发出时按替身状态生成帧的函数
-    - `sent_messages`：ArcReel 送入的用户消息帧（带 uuid）；`sent_queries` 是其中的消息内容
-    - 一轮在 result 帧处结束；不发 result 帧，这一轮就一直在途
-    - `interrupt_frame`：`interrupt()` 被调用时发出的帧（通常是该轮的 result）
-    - `control_responses`：按控制请求 subtype 指定应答——应答 dict、要抛出的异常，
-      或接收请求返回应答的函数（可在其中 `push_frame`）；发出的请求记录在 `control_requests`
-    - `connect_error`：`__aenter__` 时抛出的异常，用于模拟连接失败
-    """
-
-    def __init__(
-        self,
-        frames: list[ScriptedFrame] | None = None,
-        *,
-        interrupt_frame: dict[str, Any] | None = None,
-        control_responses: Mapping[str, _ControlResponse] | None = None,
-        connect_error: Exception | None = None,
-        set_model_error: Exception | None = None,
-        context_usage: dict[str, Any] | Exception | Callable[[], dict[str, Any] | None] | None = None,
-    ):
-        self._initial_frames = list(frames) if frames else []
-        self._interrupt_frame = interrupt_frame
-        self._control_responses: dict[str, _ControlResponse] = dict(control_responses or {})
-        self._connect_error = connect_error
-        self._set_model_error = set_model_error
-        self._context_usage = context_usage
-        self._frames: asyncio.Queue[Any] = asyncio.Queue()
-        self._query = _FakeQuery(self)
-        self.method_tasks: dict[str, list[asyncio.Task]] = {}
-        self.sent_queries: list = []
-        self.sent_messages: list[dict[str, Any]] = []
-        self.control_requests: list[dict[str, Any]] = []
-        self.set_model_calls: list[str | None] = []
-        self.context_usage_calls: int = 0
-        self.interrupted = False
-        self.disconnected = False
-        self._stream_closed = False
-
-    def _record(self, method: str) -> None:
-        self.method_tasks.setdefault(method, []).append(asyncio.current_task())
-
-    async def __aenter__(self):
-        self._record("connect")
-        if self._connect_error is not None:
-            raise self._connect_error
-        return self
-
-    async def __aexit__(self, exc_type, exc, tb):
-        self._record("disconnect")
-        self.disconnected = True
-        return False
-
-    async def query(self, prompt, session_id: str = "default") -> None:
-        self._record("query")
-        if isinstance(prompt, str):
-            self.sent_queries.append(prompt)
-        else:
-            async for message in prompt:
-                self.sent_messages.append(message)
-                self.sent_queries.append(message["message"]["content"])
-        for frame in self._initial_frames:
-            await self._frames.put(frame(self) if callable(frame) else frame)
-        self._initial_frames.clear()
-
-    async def interrupt(self) -> None:
-        self._record("interrupt")
-        self.interrupted = True
-        if self._interrupt_frame is not None:
-            await self._frames.put(self._interrupt_frame)
-
-    async def set_model(self, model: str | None = None) -> None:
-        self._record("set_model")
-        self.set_model_calls.append(model)
-        if self._set_model_error is not None:
-            raise self._set_model_error
-
-    async def get_context_usage(self) -> dict[str, Any] | None:
-        self._record("get_context_usage")
-        self.context_usage_calls += 1
-        source = self._context_usage
-        if isinstance(source, Exception):
-            raise source
-        if callable(source):
-            result = source()
-            if inspect.isawaitable(result):
-                return await result
-            return result
-        return source
-
-    def push_frame(self, frame: ScriptedFrame) -> None:
-        """测试辅助：运行中让 CLI 发出一条原始帧。"""
-        self._frames.put_nowait(frame(self) if callable(frame) else frame)
-
-    def respond_control(self, subtype: str, response: _ControlResponse) -> None:
-        """测试辅助：指定之后该 subtype 控制请求的应答。"""
-        self._control_responses[subtype] = response
-
-    def close_stream(self) -> None:
-        """测试辅助：模拟 CLI 退出，已发出的帧读完后原始帧流终止。"""
-        self._frames.put_nowait(_STREAM_EOF)
-
-    async def connect(self) -> None:
-        self._record("connect")
-        if self._connect_error is not None:
-            raise self._connect_error
-
-    async def disconnect(self) -> None:
-        self._record("disconnect")
-        self.disconnected = True
-
-
-async def build_managed_with_actor(
-    *,
-    session_id: str = "s1",
-    project_name: str = "demo",
-    status: str = "idle",
-    frames: list[dict] | None = None,
-    on_message_hook=None,
-):
-    """测试辅助：围绕 FakeSDKClient 创建 SessionActor + ManagedSession，并启动 actor。
-
-    返回 (managed, actor, client)。测试完成后调用 `await managed.send_disconnect()`
-    清理，或由调用方自行管理生命周期。
-    """
-    from contextlib import asynccontextmanager
-
-    from server.agent_runtime.message_serialization import message_to_dict
-    from server.agent_runtime.session_actor import SessionActor
-    from server.agent_runtime.session_manager import ManagedSession
-
-    client = FakeSDKClient(frames=frames)
-
-    @asynccontextmanager
-    async def _factory_cm():
-        async with client as c:
-            yield c
-
-    managed_ref: list = [None]
-
-    def _on_message(raw_msg):
-        m = managed_ref[0]
-        if m is None:
-            return
-        msg = message_to_dict(raw_msg)
-        if on_message_hook is not None:
-            on_message_hook(m, msg)
-        else:
-            m._on_actor_message(msg)
-
-    actor = SessionActor(client_factory=_factory_cm, on_message=_on_message)
-    managed = ManagedSession(
-        session_id=session_id,
-        actor=actor,
-        status=status,
-        project_name=project_name,
-    )
-    managed_ref[0] = managed
-    await actor.start()
-    return managed, actor, client
 
 
 def fake_reference_request_facts(
@@ -1271,11 +945,6 @@ def s3_client_error(status: int, code: str, message: str = "failed", operation: 
     )
 
 
-def use_sdk_client(monkeypatch, factory: Callable[..., Any]) -> None:
-    """``SessionManager`` 建 SDK 客户端时改调 *factory*（收 ``options``，通常返回 :class:`FakeSDKClient`）。"""
-    monkeypatch.setattr("server.agent_runtime.session_manager.ClaudeSDKClient", factory)
-
-
 def use_artifact_registration(monkeypatch, register: Callable[..., Any]) -> None:
     """正式产物登记改调 *register*（收 ``project_path, key``），用来记录登记了什么或注入登记失败。
 
@@ -1290,11 +959,6 @@ def use_upload_claim_registration(monkeypatch, register: Callable[..., Any]) -> 
     上传与导入的正式写入在 ``server.services.currency.upload_finalize`` 里登记，提交钩子失败时整次写入回滚。
     """
     monkeypatch.setattr("server.services.currency.upload_finalize.register_current_resource_artifact", register)
-
-
-def use_provider_env(monkeypatch, load: Callable[..., Any]) -> None:
-    """Agent 会话组装选项时读供应商环境变量改调 *load*（async，返回要注入的环境变量），不读库。"""
-    monkeypatch.setattr("server.agent_runtime.options_assembler.load_provider_env_overrides", load)
 
 
 def use_reference_projection(monkeypatch, project: Callable[..., Any]) -> None:

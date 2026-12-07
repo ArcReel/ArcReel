@@ -98,7 +98,7 @@ describe("ShotDetail 旁白片段的台词", () => {
     });
     render(detailElement(legacyDialogueSegment([{ speaker: "阿离", line: "你终于回来了。" }]), { onUpdatePrompt: vi.fn() }));
 
-    const videoToText = screen.getAllByRole("button", { name: "文本" }).at(-1)!;
+    const videoToText = screen.getAllByRole("button", { name: "转为文本编辑" }).at(-1)!;
     fireEvent.click(videoToText);
 
     expect(await screen.findByDisplayValue(/Line: 你终于回来了。/)).toBeInTheDocument();
@@ -189,12 +189,15 @@ describe("ShotDetail 旁白正文", () => {
 });
 
 describe("ShotDetail 改序与章节切分点", () => {
-  it("旁白分镜在详情里前移、后移一位", () => {
+  it("旁白分镜通过「调整顺序」菜单前移、后移一位，与上下翻镜分离", async () => {
     const onMoveShot = vi.fn();
     render(detailElement(makeNarrationSegment(), { onMoveShot, selectedIndex: 1, totalCount: 3 }));
 
-    fireEvent.click(screen.getByRole("button", { name: "前移分镜" }));
-    fireEvent.click(screen.getByRole("button", { name: "后移分镜" }));
+    expect(screen.getByRole("group", { name: "切换分镜" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "调整顺序" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "前移分镜" }));
+    fireEvent.click(screen.getByRole("button", { name: "调整顺序" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "后移分镜" }));
 
     expect(onMoveShot.mock.calls).toEqual([
       ["E1S01", "earlier"],
@@ -202,23 +205,27 @@ describe("ShotDetail 改序与章节切分点", () => {
     ]);
   });
 
-  it("切换章节切分点进入未保存修改，不弹确认，保存时写回", async () => {
+  it("在分镜设置菜单中切换章节切分点进入未保存修改并在页头显示徽章，保存时写回", async () => {
     const onUpdatePrompt = vi.fn().mockResolvedValue(true);
     render(detailElement(makeNarrationSegment({ segment_break: false }), { onUpdatePrompt }));
 
-    const toggle = screen.getByRole("switch", { name: "设为章节切分点" });
-    expect(toggle).not.toBeChecked();
-    fireEvent.click(toggle);
+    expect(screen.queryByText("章节切分点")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "分镜设置" }));
+    const item = await screen.findByRole("menuitemcheckbox", { name: "设为章节切分点" });
+    expect(item).not.toBeChecked();
+    fireEvent.click(item);
 
+    expect(screen.getByText("章节切分点")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(onUpdatePrompt).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(onUpdatePrompt).toHaveBeenCalledWith("E1S01", { segment_break: true }));
   });
 
-  it("只读模式不给章节切分点开关", () => {
-    render(detailElement(makeNarrationSegment()));
+  it("只读模式不给分镜设置菜单，但已标记章节切分点时仍展示边界徽章", () => {
+    render(detailElement(makeNarrationSegment({ segment_break: true })));
 
-    expect(screen.queryByRole("switch", { name: "设为章节切分点" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "分镜设置" })).not.toBeInTheDocument();
+    expect(screen.getByText("章节切分点")).toBeInTheDocument();
   });
 });

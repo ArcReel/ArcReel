@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 
+import { CopyButton } from "@/components/shared/CopyButton";
 import { EpisodeItemRefView } from "@/components/shared/episode-item/EpisodeItemRef";
 import {
   buildProjectThumbnailPreview,
@@ -19,7 +20,8 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, Dia
 import type { UsageRecordDetail } from "@/types";
 import { formatCurrencyAmount } from "@/utils/cost-format";
 import { formatShortDateTime } from "@/utils/date-format";
-import { itemIdsInEpisodeText } from "@/utils/episode-display";
+import { isPositionedItemId } from "@/utils/episode-item";
+import { itemIdWithinEpisode, itemIdsInEpisodeText } from "@/utils/episode-display";
 import {
   COMFYUI_EXPECTED_SUFFIXES,
   MEDIA_META,
@@ -318,6 +320,12 @@ export function UsageRecordDetailModal({
   const retryAfter = detail?.error_params?.retry_after_seconds;
   const failureStatus = detail?.error_params?.status;
   const purpose = purposeKey(detail?.purpose ?? null);
+  const segmentId = detail?.segment_id;
+  const unresolved = segmentId && (
+    detail.segment_ref
+      ? detail.segment_ref.item_position === null && isPositionedItemId(segmentId)
+      : itemIdWithinEpisode(segmentId) !== segmentId
+  );
   const target = detail ? targetParts(detail.segment_id, detail.segment_ref ?? null, detail.purpose, t) : null;
 
   return (
@@ -372,6 +380,12 @@ export function UsageRecordDetailModal({
         <DialogBody>
           <ThumbnailPreviewGroup side="top">
             <div className="flex flex-col gap-4">
+            {unresolved && (
+              <div className="flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
+                <span className="min-w-0 break-all">{t("dashboard:usage_target_unresolved", { id: segmentId })}</span>
+                <CopyButton text={segmentId} label={t("dashboard:usage_target_copy_id")} />
+              </div>
+            )}
             {loading && <p className="text-sm text-muted-foreground">{t("common:loading")}</p>}
             {failed && <p className="text-sm text-destructive">{t("dashboard:usage_load_failed")}</p>}
 

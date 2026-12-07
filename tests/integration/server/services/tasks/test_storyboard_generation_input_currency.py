@@ -121,8 +121,8 @@ async def test_every_gap_is_reported_before_the_provider_is_resolved(tmp_path, m
 
     detail = render_generation_input_error(refused.value.key, refused.value.params, translate, make_display_names())
     assert detail == render_failure(stored, translate, make_display_names())
-    assert "原图读不到：product: 保温杯" in detail
-    assert "参考素材缺失或文件不可用：character: Alice/劲装" in detail
+    assert "原图读不到：商品「保温杯」" in detail
+    assert "角色「Alice/劲装」缺少可用资产图" in detail
     assert "未登记的资产名：Bob" in detail
     assert lane_requests == []
     assert generator.image_calls == []

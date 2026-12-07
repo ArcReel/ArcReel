@@ -45,7 +45,6 @@ export function WizardStepBasics({ value, onChange, titleRef }: WizardStepBasics
   const { t } = useTranslation("dashboard");
   const reactId = useId();
   const titleId = `${reactId}-title`;
-  const titleHintId = `${reactId}-title-hint`;
   const contentModeId = `${reactId}-content-mode`;
   const aspectId = `${reactId}-aspect`;
 
@@ -62,12 +61,8 @@ export function WizardStepBasics({ value, onChange, titleRef }: WizardStepBasics
           onChange={(e) => onChange({ ...value, title: e.target.value })}
           placeholder={t("rebirth_empress_example")}
           aria-required="true"
-          aria-describedby={titleHintId}
           autoComplete="off"
         />
-        <p id={titleHintId} className="text-xs text-muted-foreground">
-          {t("project_id_auto_gen_hint")}
-        </p>
       </div>
 
       <WizardSection title={<span id={contentModeId}>{t("content_mode")}</span>} description={t("wizard_content_mode_hint")}>

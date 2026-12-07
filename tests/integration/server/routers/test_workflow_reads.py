@@ -10,7 +10,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from mcp import ClientSession
+from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 
 from lib.config.resolver import ConfigResolver
@@ -18,16 +18,26 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
 from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowBlocker, WorkflowStatus
-from server import tool_runtime
-from server.agent_runtime import arcreel_mcp
+from server import session_mcp, tool_runtime
 from server.auth import CurrentUserInfo, get_current_user
 from server.remote_mcp import ArcApiKeyVerifier, build_remote_mcp_server, mount_remote_mcp
 from server.routers import projects
 from server.services.project import workflow_planner
 from server.services.project.coalesce import RequestCoalescer, application_reads
+from server.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
 from tests.fakes import use_project_manager
 from tests.integration.lib.workflow.test_workflow_state import _narration_project_with_confirmed_plan
-from tests.integration.server.agent_runtime.test_arcreel_mcp import _call
+
+
+async def _call_session_mcp(server, grant: SessionMCPTokenGrant, name: str, arguments: dict):
+    token = _CURRENT_SESSION_GRANT.set(grant)
+    try:
+        request = types.CallToolRequest(params=types.CallToolRequestParams(name=name, arguments=arguments))
+        result = (await server.request_handlers[types.CallToolRequest](request)).root
+        assert isinstance(result, types.CallToolResult)
+        return result
+    finally:
+        _CURRENT_SESSION_GRANT.reset(token)
 
 
 def _app(pm, monkeypatch, db_factory):
@@ -36,7 +46,7 @@ def _app(pm, monkeypatch, db_factory):
     monkeypatch.setattr(workflow_planner, "get_generation_queue", lambda: queue)
     monkeypatch.setattr(tool_runtime, "get_generation_queue", lambda: queue)
     monkeypatch.setattr(tool_runtime, "get_project_manager", lambda: pm)
-    monkeypatch.setattr(arcreel_mcp, "get_project_manager", lambda: pm)
+    monkeypatch.setattr(session_mcp, "get_project_manager", lambda: pm)
     app = FastAPI()
     app.include_router(projects.router)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="test")
@@ -93,7 +103,15 @@ async def test_mixed_hosts_share_two_rounds_and_independent_keys_progress(tmp_pa
     reads = app.state.project_reads = _Arrivals()
     token = application_reads.set(reads)
     try:
-        embedded = arcreel_mcp.build_arcreel_mcp_server(project_name="demo", data_root=pm.data_root)["instance"]
+        embedded = build_session_mcp_server()
+        session_grant = SessionMCPTokenGrant(
+            token_hash="test",
+            session_id="sess-test",
+            project_name="demo",
+            data_root=pm.data_root,
+            user_id="default",
+            role="main",
+        )
 
         async def verify(token):
             return {"sub": "test"} if token == "arc-test" else None
@@ -155,7 +173,9 @@ async def test_mixed_hosts_share_two_rounds_and_independent_keys_progress(tmp_pa
                     for _ in range(4)
                     for call in (
                         client.post(url, json=args, headers={"Accept-Language": "en"}),
-                        asyncio.to_thread(lambda: asyncio.run(_call(embedded, "get_workflow_plan", args))),
+                        asyncio.to_thread(
+                            lambda: asyncio.run(_call_session_mcp(embedded, session_grant, "get_workflow_plan", args))
+                        ),
                         session.call_tool("get_workflow_plan", {"project": "demo", **args}),
                     )
                 ]
@@ -181,7 +201,7 @@ async def test_mixed_hosts_share_two_rounds_and_independent_keys_progress(tmp_pa
                 if index % 3 == 0:
                     many.append(client.post(url, json=options))
                 elif index % 3 == 1:
-                    many.append(_call(embedded, "get_workflow_plan", options))
+                    many.append(_call_session_mcp(embedded, session_grant, "get_workflow_plan", options))
                 else:
                     many.append(session.call_tool("get_workflow_plan", {"project": "demo", **options}))
             many.append(client.get("/projects/demo/workflow-status", params={"episode": 1}))

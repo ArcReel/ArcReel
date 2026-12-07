@@ -5,9 +5,9 @@ import { CatalogEntryPicker } from "@/components/shared/CatalogEntryPicker";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import type { CatalogEntryHit } from "@/types";
-import type { AgentCredentialTier, AgentCredentialTierStatus } from "@/types/agent-credential";
+import type { AgentConnectionTier, AgentConnectionTierStatus } from "@/types/agent-connection";
 
-const TIER_LABEL_KEY: Record<AgentCredentialTier, string> = {
+const TIER_LABEL_KEY: Record<AgentConnectionTier, string> = {
   model: "default_model",
   haiku: "haiku_model",
   sonnet: "sonnet_model",
@@ -16,15 +16,15 @@ const TIER_LABEL_KEY: Record<AgentCredentialTier, string> = {
 };
 
 interface Props {
-  tiers: AgentCredentialTierStatus[];
+  tiers: AgentConnectionTierStatus[];
   busy?: boolean;
-  onBind: (tier: AgentCredentialTier, entry: CatalogEntryHit) => void;
-  onUnbind: (tier: AgentCredentialTier) => void;
+  onBind: (tier: AgentConnectionTier, entry: CatalogEntryHit) => void;
+  onUnbind: (tier: AgentConnectionTier) => void;
 }
 
 export function CredentialTierPricing({ tiers, busy = false, onBind, onUnbind }: Props) {
   const { t } = useTranslation("dashboard");
-  const [pickingTier, setPickingTier] = useState<AgentCredentialTier | null>(null);
+  const [pickingTier, setPickingTier] = useState<AgentConnectionTier | null>(null);
   return (
     <section aria-label={t("cred_tier_pricing_title")} className="flex flex-col gap-1.5 border-t border-border pt-3">
       <h4 className="text-xs font-medium text-muted-foreground">{t("cred_tier_pricing_title")}</h4>
@@ -76,7 +76,7 @@ export function CredentialTierPricing({ tiers, busy = false, onBind, onUnbind }:
   );
 }
 
-function TierPricingState({ status }: { status: AgentCredentialTierStatus }) {
+function TierPricingState({ status }: { status: AgentConnectionTierStatus }) {
   const { t } = useTranslation("dashboard");
   if (status.model_name === null) return <span />;
   return (

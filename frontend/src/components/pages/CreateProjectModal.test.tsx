@@ -118,6 +118,11 @@ function installStubs(name = "demo-proj") {
 
 const nextButton = () => screen.getByRole("button", { name: /^(下一步|Next)$/ });
 const clickNext = () => fireEvent.click(nextButton());
+const createButton = () => screen.findByRole("button", { name: /^(创建项目|Create Project)$/ });
+
+async function openAdvanced() {
+  fireEvent.click(await screen.findByRole("button", { name: "调整" }));
+}
 
 function fillBasics({ mode = "旁白/解说", route = "分镜图生视频" }: { mode?: string; route?: string } = {}) {
   fireEvent.change(screen.getByRole("textbox", { name: "项目标题" }), { target: { value: "demo" } });
@@ -127,9 +132,9 @@ function fillBasics({ mode = "旁白/解说", route = "分镜图生视频" }: { 
 
 async function walkToStyle() {
   clickNext();
-  await waitFor(() => expect(nextButton()).toBeEnabled());
-  clickNext();
-  return screen.findByRole("button", { name: "创建项目" });
+  const create = await createButton();
+  await waitFor(() => expect(create).toBeEnabled());
+  return create;
 }
 
 function pickCustomStyleFile() {
@@ -139,14 +144,6 @@ function pickCustomStyleFile() {
   Object.defineProperty(fileInput, "files", { value: [file], configurable: true });
   fireEvent.change(fileInput);
   return file;
-}
-
-async function createWithDefaults() {
-  render(<CreateProjectModal />);
-  fillBasics();
-  fireEvent.click(await walkToStyle());
-  await waitFor(() => expect(API.createProject).toHaveBeenCalled());
-  return vi.mocked(API.createProject).mock.calls[0][0];
 }
 
 describe("CreateProjectModal", () => {
@@ -173,15 +170,24 @@ describe("CreateProjectModal", () => {
   it("marks finished steps in the step indicator as the wizard advances", async () => {
     render(<CreateProjectModal />);
     const steps = within(screen.getByRole("list", { name: "创建步骤" }));
-    expect(steps.getByText("基础信息").closest("li")).toHaveAttribute("aria-current", "step");
+    expect(steps.getByText("作品设定").closest("li")).toHaveAttribute("aria-current", "step");
     fillBasics();
     clickNext();
-    await waitFor(() => expect(steps.getByText("生成设置").closest("li")).toHaveAttribute("aria-current", "step"));
+    await waitFor(() => expect(steps.getByText("风格与节奏").closest("li")).toHaveAttribute("aria-current", "step"));
     expect(steps.getByText("（已完成）")).toBeInTheDocument();
   });
 
-  it("creates the project only on the third step and opens it", async () => {
-    const payload = await createWithDefaults();
+  it("creates the project once, only from the last step, and opens it", async () => {
+    render(<CreateProjectModal />);
+    fillBasics();
+    clickNext();
+    const create = await createButton();
+    expect(API.createProject).not.toHaveBeenCalled();
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    fireEvent.click(create);
+    await waitFor(() => expect(API.createProject).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(API.createProject).mock.calls[0][0];
     expect(payload).toEqual(
       expect.objectContaining({
         title: "demo",
@@ -231,12 +237,14 @@ describe("CreateProjectModal", () => {
     render(<CreateProjectModal />);
     fillBasics();
     clickNext();
+    expect(await screen.findByText("生成模型：跟随全局默认 · 旁白配音方式：后期配音")).toBeVisible();
+    await openAdvanced();
     fireEvent.click(await screen.findByRole("radio", { name: "TTS 配音" }));
     expect(screen.getByRole("radio", { name: "跟随全局" })).toBeChecked();
+    expect(screen.getByText("生成模型：跟随全局默认 · 旁白配音方式：TTS 配音，跟随全局设置")).toBeVisible();
     expect(screen.getByText("Cherry")).toBeVisible();
     expect(screen.getByText("1.1")).toBeVisible();
-    clickNext();
-    fireEvent.click(await screen.findByRole("button", { name: "创建项目" }));
+    fireEvent.click(await createButton());
     await waitFor(() => expect(API.createProject).toHaveBeenCalled());
     const [request] = vi.mocked(API.createProject).mock.calls[0];
     expect(request.narration_delivery).toBe("use_tts");
@@ -250,8 +258,11 @@ describe("CreateProjectModal", () => {
     render(<CreateProjectModal />);
     fillBasics();
     clickNext();
-    expect(await screen.findByText("network down")).toBeInTheDocument();
-    expect(nextButton()).toBeEnabled();
+    expect(await createButton()).toBeEnabled();
+    await openAdvanced();
+    expect(await screen.findByText("network down")).toBeVisible();
+    fireEvent.click(await createButton());
+    await waitFor(() => expect(API.createProject).toHaveBeenCalledTimes(1));
   });
 
   it("asks the no-project endpoint for the candidate model and lists its narrowed durations", async () => {
@@ -274,6 +285,7 @@ describe("CreateProjectModal", () => {
     render(<CreateProjectModal />);
     fillBasics({ route: "参考生视频" });
     clickNext();
+    await openAdvanced();
     await waitFor(() =>
       expect(API.getModelVideoCapabilities).toHaveBeenCalledWith(
         "gemini-aistudio/veo-3",
@@ -318,9 +330,7 @@ describe("CreateProjectModal", () => {
     clickNext();
     fireEvent.change(await screen.findByLabelText(/^语速（可选）$/), { target: { value: "6" } });
     fireEvent.change(screen.getByLabelText(/单集目标时长/), { target: { value: "120" } });
-    await waitFor(() => expect(nextButton()).toBeEnabled());
-    clickNext();
-    fireEvent.click(await screen.findByRole("button", { name: "创建项目" }));
+    fireEvent.click(await createButton());
     await waitFor(() =>
       expect(API.createProject).toHaveBeenCalledWith(
         expect.objectContaining({ speech_rate_units_per_second: 6, episode_target_duration: 120 }),
@@ -328,14 +338,39 @@ describe("CreateProjectModal", () => {
     );
   });
 
-  it("blocks step 2 and names the fields to fix while durations are out of range", async () => {
+  it("names the fields to fix and focuses the first one instead of creating while durations are out of range", async () => {
     render(<CreateProjectModal />);
     fillBasics();
     clickNext();
     fireEvent.change(await screen.findByLabelText(/^语速（可选）$/), { target: { value: "99" } });
     fireEvent.change(screen.getByLabelText(/单集目标时长/), { target: { value: "5" } });
-    expect(nextButton()).toBeDisabled();
-    expect(nextButton()).toHaveAccessibleDescription("请修正：单集目标时长、语速");
+    const create = await createButton();
+    expect(create).toHaveAccessibleDescription("请修正：单集目标时长、语速");
+    fireEvent.click(create);
+    expect(screen.getByLabelText(/单集目标时长/)).toHaveFocus();
+    expect(API.createProject).not.toHaveBeenCalled();
+  });
+
+  it("expands the folded model and voiceover settings and focuses the field when a check inside them fails on create", async () => {
+    render(<CreateProjectModal />);
+    fillBasics();
+    clickNext();
+    await openAdvanced();
+    fireEvent.click(await screen.findByRole("radio", { name: "TTS 配音" }));
+    fireEvent.click(screen.getByRole("radio", { name: "项目覆盖" }));
+    const voice = screen.getByLabelText("旁白音色 ID");
+    fireEvent.change(voice, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "收起" }));
+    expect(voice).not.toBeVisible();
+    expect(screen.getByText("有设置需要修正")).toBeVisible();
+
+    const create = await createButton();
+    expect(create).toHaveAccessibleDescription("还需要：旁白音色 ID");
+    fireEvent.click(create);
+    expect(screen.getByRole("button", { name: "收起" })).toHaveAttribute("aria-expanded", "true");
+    expect(voice).toBeVisible();
+    expect(voice).toHaveFocus();
+    expect(API.createProject).not.toHaveBeenCalled();
   });
 
   it("goes back to step 1 with the entered basics kept", async () => {
@@ -344,6 +379,7 @@ describe("CreateProjectModal", () => {
     clickNext();
     fireEvent.click(await screen.findByRole("button", { name: "上一步" }));
     expect(screen.getByRole("textbox", { name: "项目标题" })).toHaveValue("demo");
+    expect(API.createProject).not.toHaveBeenCalled();
     expect(screen.getByRole("radio", { name: /旁白\/解说/ })).toBeChecked();
     expect(nextButton()).toBeEnabled();
   });
@@ -387,6 +423,7 @@ describe("CreateProjectModal", () => {
     render(<CreateProjectModal />);
     fillBasics();
     clickNext();
+    await openAdvanced();
     fireEvent.click(await screen.findByRole("radio", { name: "4 秒" }));
     fireEvent.change(screen.getByRole("combobox", { name: /分辨率/ }), { target: { value: "1080p" } });
     fireEvent.click(screen.getByRole("button", { name: "上一步" }));
@@ -427,11 +464,11 @@ describe("CreateProjectModal", () => {
     render(<CreateProjectModal />);
     fillBasics();
     clickNext();
+    await openAdvanced();
     await user.click(await screen.findByRole("combobox", { name: "画质" }));
     await user.click(await screen.findByRole("option", { name: "high" }));
     expect(screen.getByRole("combobox", { name: "画质" })).toHaveTextContent("high");
-    clickNext();
-    fireEvent.click(await screen.findByRole("button", { name: "创建项目" }));
+    fireEvent.click(await createButton());
 
     await waitFor(() => expect(API.createProject).toHaveBeenCalled());
     const payload = vi.mocked(API.createProject).mock.calls[0][0] as { model_settings?: Record<string, unknown> };
@@ -496,6 +533,7 @@ describe("CreateProjectModal", () => {
     render(<CreateProjectModal />);
     fillBasics();
     clickNext();
+    await openAdvanced();
 
     const t2iPicker = await screen.findByRole("combobox", { name: "文生图 · 分辨率" });
     const i2iPicker = screen.getByRole("combobox", { name: "图生图 · 分辨率" });
@@ -505,8 +543,7 @@ describe("CreateProjectModal", () => {
     expect(screen.queryByRole("option", { name: "4K" })).not.toBeInTheDocument();
     await user.click(await screen.findByRole("option", { name: "2K" }));
 
-    clickNext();
-    fireEvent.click(await screen.findByRole("button", { name: "创建项目" }));
+    fireEvent.click(await createButton());
 
     await waitFor(() => expect(API.createProject).toHaveBeenCalled());
     const payload = vi.mocked(API.createProject).mock.calls[0][0] as { model_settings?: Record<string, unknown> };
@@ -574,6 +611,7 @@ describe("CreateProjectModal", () => {
     render(<CreateProjectModal />);
     fillBasics();
     clickNext();
+    await openAdvanced();
 
     await user.click(await screen.findByRole("combobox", { name: "图生图 · 分辨率" }));
     await user.click(await screen.findByRole("option", { name: "2K" }));
@@ -585,8 +623,7 @@ describe("CreateProjectModal", () => {
     await user.click(screen.getByRole("combobox", { name: "分辨率" }));
     await user.click(await screen.findByRole("option", { name: "4K" }));
 
-    clickNext();
-    fireEvent.click(await screen.findByRole("button", { name: "创建项目" }));
+    fireEvent.click(await createButton());
 
     await waitFor(() => expect(API.createProject).toHaveBeenCalled());
     const payload = vi.mocked(API.createProject).mock.calls[0][0] as { model_settings?: Record<string, unknown> };
@@ -595,7 +632,7 @@ describe("CreateProjectModal", () => {
     });
   });
 
-  it("shows an error toast and stays on step 3 when createProject fails", async () => {
+  it("shows an error toast and stays on the last step when createProject fails", async () => {
     vi.spyOn(API, "createProject").mockRejectedValueOnce(new Error("boom"));
     render(<CreateProjectModal />);
     fillBasics();
@@ -658,7 +695,7 @@ describe("CreateProjectModal", () => {
     expect(navigateMock).toHaveBeenCalledWith("/app/projects/demo-proj");
   });
 
-  it("keeps the uploaded style preview across leaving and returning to step 3, and frees every preview it stops using", async () => {
+  it("keeps the uploaded style preview across leaving and returning to step 2, and frees every preview it stops using", async () => {
     let seq = 0;
     const created = vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:preview-${++seq}`);
     const revoked = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
@@ -674,7 +711,7 @@ describe("CreateProjectModal", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "上一步" }));
     clickNext();
-    await screen.findByRole("button", { name: "创建项目" });
+    await createButton();
 
     const shown = preview();
     expect(shown).not.toBeNull();
@@ -707,9 +744,7 @@ describe("CreateProjectModal ad mode", () => {
     clickNext();
     fireEvent.click(await screen.findByRole("radio", { name: "30 秒" }));
     expect(screen.queryByLabelText(/单集目标时长/)).not.toBeInTheDocument();
-    await waitFor(() => expect(nextButton()).toBeEnabled());
-    clickNext();
-    fireEvent.click(await screen.findByRole("button", { name: "创建项目" }));
+    fireEvent.click(await createButton());
     await waitFor(() => expect(API.createProject).toHaveBeenCalled());
 
     const payload = vi.mocked(API.createProject).mock.calls[0][0];
@@ -718,16 +753,20 @@ describe("CreateProjectModal ad mode", () => {
     expect(navigateMock).toHaveBeenCalledWith("/app/projects/ad-proj");
   });
 
-  it("blocks step 2 until a custom target duration is a positive whole number", async () => {
+  it("holds creation until a custom total length is a positive whole number", async () => {
     render(<CreateProjectModal />);
     fillBasics({ mode: "广告\\/短片" });
     clickNext();
     fireEvent.click(await screen.findByRole("radio", { name: "自定义" }));
-    expect(nextButton()).toHaveAccessibleDescription("请修正：目标总时长");
-    fireEvent.change(screen.getByRole("spinbutton", { name: "自定义目标总时长（秒）" }), { target: { value: "45" } });
-    await waitFor(() => expect(nextButton()).toBeEnabled());
-    clickNext();
-    fireEvent.click(await screen.findByRole("button", { name: "创建项目" }));
+    const create = await createButton();
+    expect(create).toHaveAccessibleDescription("请修正：作品总时长");
+    fireEvent.click(create);
+    expect(API.createProject).not.toHaveBeenCalled();
+    const custom = screen.getByRole("spinbutton", { name: "自定义作品总时长（秒）" });
+    expect(custom).toHaveFocus();
+    fireEvent.change(custom, { target: { value: "45" } });
+    await waitFor(() => expect(create).not.toHaveAccessibleDescription());
+    fireEvent.click(create);
     await waitFor(() =>
       expect(API.createProject).toHaveBeenCalledWith(expect.objectContaining({ target_duration: 45 })),
     );
@@ -772,7 +811,8 @@ describe("CreateProjectModal language switch", () => {
   async function goToStep2() {
     fillBasics();
     clickNext();
-    await waitFor(() => expect(screen.getByRole("button", { name: /下一步|Next/ })).toBeEnabled());
+    await waitFor(async () => expect(await createButton()).toBeEnabled());
+    await openAdvanced();
   }
 
   it("renders the model catalog in the new language after the interface language changes", async () => {
@@ -808,7 +848,7 @@ describe("CreateProjectModal language switch", () => {
     });
 
     expect(screen.getAllByText(/Gemini AI Studio（中文）/).length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: /Next|下一步/ })).toBeEnabled();
+    expect(await createButton()).toBeEnabled();
 
     await act(async () => {
       releaseRefetch?.();

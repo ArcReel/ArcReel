@@ -22,6 +22,7 @@ LIST_RESOURCE_VERSIONS = ToolDeclaration(
     migration=BLOCKED,
     domain_key="resource_versions",
     handler=list_resource_versions,
+    read_only=True,
     summary=list_resource_versions_summary,
 )
 

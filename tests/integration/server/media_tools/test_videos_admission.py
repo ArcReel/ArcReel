@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from lib.db.models.user import User
-from server.tool_runtime import CallerContext, ToolOutcome
+from server.tool_runtime import ToolOutcome
 from tests.factories import make_video_request_facts
 from tests.fakes import use_reference_projection
 from tests.integration.server.agent_tool_support import (
@@ -61,7 +61,9 @@ async def test_generate_videos_episode_scope_batch_is_all_or_nothing_when_a_unit
     async with concurrent_session_factory() as session:
         session.add(User(id="tenant-user", username="tenant-user"))
         await session.commit()
-    fake_ctx.caller = CallerContext(user_id="tenant-user", source="embedded")
+    from dataclasses import replace
+
+    fake_ctx.caller = replace(fake_ctx.caller, user_id="tenant-user")
     other_user = await fake_ctx.queue.enqueue_task(
         project_name="demo",
         task_type="video",

@@ -1,12 +1,19 @@
 import { useState } from "react";
 
 import type {
-  CreateAgentCredentialRequest,
+  AgentAuthMode,
+  AgentBillingMode,
+  AgentWireProtocol,
+  CreateAgentConnectionRequest,
   PresetProvider,
-} from "@/types/agent-credential";
+} from "@/types/agent-connection";
 import { parseMultiplier } from "@/utils/multiplier";
 
 export interface CredentialForm {
+  authMode: AgentAuthMode;
+  billingMode: AgentBillingMode;
+  protocol: AgentWireProtocol;
+  engineKind: string;
   presetId: string;
   apiKey: string;
   baseUrl: string;
@@ -18,6 +25,10 @@ export interface CredentialForm {
   subagentModel: string;
   multiplierText: string;
   multiplierInvalid: boolean;
+  setAuthMode: (v: AgentAuthMode) => void;
+  setBillingMode: (v: AgentBillingMode) => void;
+  setProtocol: (v: AgentWireProtocol) => void;
+  setEngineKind: (v: string) => void;
   setApiKey: (v: string) => void;
   setBaseUrl: (v: string) => void;
   setDisplayName: (v: string) => void;
@@ -28,15 +39,22 @@ export interface CredentialForm {
   setSubagentModel: (v: string) => void;
   setMultiplierText: (v: string) => void;
   setPreset: (id: string) => void;
-  isDirty: (initial: Partial<CreateAgentCredentialRequest> | undefined) => boolean;
-  buildRequest: () => CreateAgentCredentialRequest;
+  isDirty: (initial: Partial<CreateAgentConnectionRequest> | undefined) => boolean;
+  buildRequest: () => CreateAgentConnectionRequest;
 }
 
 export function useCredentialForm(
-  initial: Partial<CreateAgentCredentialRequest> | undefined,
+  initial: Partial<CreateAgentConnectionRequest> | undefined,
   customSentinelId: string,
   presets: PresetProvider[],
 ): CredentialForm {
+  const initialAuthMode: AgentAuthMode = initial?.auth_mode ?? "api_key";
+  const initialBillingMode: AgentBillingMode =
+    initial?.billing_mode ?? (initialAuthMode === "subscription" ? "subscription" : "metered");
+  const [authMode, setAuthModeState] = useState<AgentAuthMode>(initialAuthMode);
+  const [billingMode, setBillingMode] = useState<AgentBillingMode>(initialBillingMode);
+  const [protocol, setProtocol] = useState<AgentWireProtocol>(initial?.protocol ?? "anthropic");
+  const [engineKind, setEngineKind] = useState<string>(initial?.engine_kind ?? "");
   const [presetId, setPresetId] = useState(initial?.preset_id ?? customSentinelId);
   const [apiKey, setApiKey] = useState(initial?.api_key ?? "");
   const [baseUrl, setBaseUrl] = useState(initial?.base_url ?? "");
@@ -49,14 +67,25 @@ export function useCredentialForm(
   const [multiplierText, setMultiplierText] = useState(String(initial?.multiplier ?? 1));
   const multiplier = parseMultiplier(multiplierText);
 
-  const setPreset = (id: string) => {
-    if (id === presetId) return;
-    setPresetId(id);
+  const clearModels = () => {
     setModel("");
     setHaikuModel("");
     setSonnetModel("");
     setOpusModel("");
     setSubagentModel("");
+  };
+
+  const setAuthMode = (next: AgentAuthMode) => {
+    if (next === authMode) return;
+    clearModels();
+    setAuthModeState(next);
+    setBillingMode(next === "subscription" ? "subscription" : "metered");
+  };
+
+  const setPreset = (id: string) => {
+    if (id === presetId) return;
+    setPresetId(id);
+    clearModels();
     if (id === customSentinelId) {
       setBaseUrl("");
       setDisplayName("");
@@ -67,8 +96,10 @@ export function useCredentialForm(
     }
   };
 
-  const isDirty = (init: Partial<CreateAgentCredentialRequest> | undefined): boolean =>
+  const isDirty = (init: Partial<CreateAgentConnectionRequest> | undefined): boolean =>
     apiKey.trim() !== "" ||
+    billingMode !== (init?.billing_mode ?? (initialAuthMode === "subscription" ? "subscription" : "metered")) ||
+    engineKind !== (init?.engine_kind ?? "") ||
     displayName !== (init?.display_name ?? "") ||
     baseUrl !== (init?.base_url ?? "") ||
     model !== (init?.model ?? "") ||
@@ -78,11 +109,15 @@ export function useCredentialForm(
     subagentModel !== (init?.subagent_model ?? "") ||
     multiplier !== (init?.multiplier ?? 1);
 
-  const buildRequest = (): CreateAgentCredentialRequest => ({
-    preset_id: presetId,
-    api_key: apiKey,
+  const buildRequest = (): CreateAgentConnectionRequest => ({
+    auth_mode: authMode,
+    billing_mode: billingMode,
+    protocol: authMode === "api_key" ? protocol : undefined,
+    engine_kind: engineKind || undefined,
+    preset_id: authMode === "api_key" && protocol === "anthropic" ? presetId : undefined,
+    api_key: authMode === "api_key" ? apiKey : undefined,
     display_name: displayName || undefined,
-    base_url: baseUrl || undefined,
+    base_url: authMode === "api_key" ? (baseUrl || undefined) : undefined,
     model: model || undefined,
     haiku_model: haikuModel || undefined,
     sonnet_model: sonnetModel || undefined,
@@ -92,6 +127,10 @@ export function useCredentialForm(
   });
 
   return {
+    authMode,
+    billingMode,
+    protocol,
+    engineKind,
     presetId,
     apiKey,
     baseUrl,
@@ -103,6 +142,10 @@ export function useCredentialForm(
     subagentModel,
     multiplierText,
     multiplierInvalid: multiplier === undefined,
+    setAuthMode,
+    setBillingMode,
+    setProtocol,
+    setEngineKind,
     setApiKey,
     setBaseUrl,
     setDisplayName,

@@ -6,6 +6,7 @@ import type {
   DraftDeltaPayload,
   DraftState,
   FailureObservation,
+  PendingApproval,
   PendingQuestion,
   QueuedMessage,
   SessionMeta,
@@ -61,6 +62,8 @@ interface AssistantState {
 
   pendingQuestion: PendingQuestion | null;
   answeringQuestion: boolean;
+  pendingApprovals: PendingApproval[];
+  respondingApprovalId: string | null;
 
   skills: SkillInfo[];
   skillsLoading: boolean;
@@ -104,6 +107,11 @@ interface AssistantState {
   updateSessionMeta: (session: SessionMeta) => void;
   setPendingQuestion: (question: PendingQuestion | null) => void;
   setAnsweringQuestion: (answering: boolean) => void;
+  replacePendingApprovals: (approvals: PendingApproval[]) => void;
+  upsertPendingApproval: (approval: PendingApproval) => void;
+  removePendingApproval: (id: string) => void;
+  clearPendingApprovals: () => void;
+  setRespondingApprovalId: (id: string | null) => void;
   setSkills: (skills: SkillInfo[]) => void;
   setSkillsLoading: (loading: boolean) => void;
   setEditingTurnUuid: (uuid: string | null) => void;
@@ -170,6 +178,8 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     switchingConfig: false,
     pendingQuestion: null,
     answeringQuestion: false,
+    pendingApprovals: [],
+    respondingApprovalId: null,
     skills: [],
     skillsLoading: false,
     editingTurnUuid: null,
@@ -309,6 +319,25 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       })),
     setPendingQuestion: (question) => set({ pendingQuestion: question }),
     setAnsweringQuestion: (answering) => set({ answeringQuestion: answering }),
+    replacePendingApprovals: (pendingApprovals) => set(({ respondingApprovalId }) => ({
+      pendingApprovals,
+      respondingApprovalId: pendingApprovals.some((item) => item.approval_id === respondingApprovalId)
+        ? respondingApprovalId : null,
+    })),
+    upsertPendingApproval: (approval) => set(({ pendingApprovals }) => {
+      const index = pendingApprovals.findIndex((item) => item.approval_id === approval.approval_id);
+      return {
+        pendingApprovals: index < 0
+          ? [...pendingApprovals, approval]
+          : pendingApprovals.map((item, i) => i === index ? approval : item),
+      };
+    }),
+    removePendingApproval: (id) => set(({ pendingApprovals, respondingApprovalId }) => ({
+      pendingApprovals: pendingApprovals.filter((item) => item.approval_id !== id),
+      respondingApprovalId: respondingApprovalId === id ? null : respondingApprovalId,
+    })),
+    clearPendingApprovals: () => set({ pendingApprovals: [], respondingApprovalId: null }),
+    setRespondingApprovalId: (respondingApprovalId) => set({ respondingApprovalId }),
     setSkills: (skills) => set({ skills }),
     setSkillsLoading: (loading) => set({ skillsLoading: loading }),
     setEditingTurnUuid: (uuid) => set({ editingTurnUuid: uuid }),

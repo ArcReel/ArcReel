@@ -214,7 +214,7 @@ export function GridImageToVideoCanvas({
 
       {view === "board" && hasScript && (
         <EpisodeHeaderActions>
-          <PromptAuthoringButton projectName={projectName} episode={episode} scope="pending" />
+          <PromptAuthoringButton projectName={projectName} episode={episode} scope="pending" collapseNarrow />
           <BatchFillButton
             kind="videos"
             count={videoGap}

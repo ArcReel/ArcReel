@@ -361,12 +361,12 @@ defineRegionScenarios("长文本等待反馈与超长原文引导", [
     path: EPISODE_PATH,
     api: PROMPT_AUTHORING_RUNNING,
     ready: async (page) => {
-      await page.getByRole("button", { name: "编写提示词" }).waitFor();
+      await page.getByRole("button", { name: "补齐本集提示词" }).waitFor();
       await page.getByText("正在等待 claude-sonnet-4 响应").waitFor();
     },
     act: async (page) => {
       await clearAgentOverlay(page);
-      await expect(page.getByRole("button", { name: "编写提示词" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "补齐本集提示词" })).toBeDisabled();
       await expect(page.getByText(LONG_WAIT_HINT)).toBeVisible();
 
       await deliverTaskProgressOnce(

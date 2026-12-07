@@ -49,7 +49,6 @@ from lib.material.work_files import cleanup_work_cache
 from lib.project.asset_types import DERIVATIVES_FIELD
 from lib.project.project_manager import ProjectManager
 from server.agent_toolset.declaration import ToolDeclaration
-from server.agent_toolset.embedded import embedded_server
 from server.agent_toolset.remote import remote_tool
 from server.agent_toolset.toolset import AGENT_TOOLSET
 from server.auth import CurrentUserInfo, get_current_user
@@ -67,7 +66,8 @@ from server.routers import (
 from server.services.currency import upload_finalize
 from server.services.project.provider_asset_import import import_provider_asset
 from server.services.project.workflow_planner import WorkflowPlanner
-from server.tool_runtime import CallerContext, ProjectScope, Services
+from server.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
+from server.tool_runtime import CallerContext, Services
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (
     bind_session_factory,
@@ -1378,16 +1378,24 @@ def _agent_tool(name: str) -> ToolDeclaration[Any, Any]:
 
 
 async def _embedded(services: Services, name: str, arguments: dict[str, Any]) -> tuple[types.CallToolResult, Any]:
-    server = embedded_server(
-        [_agent_tool(name)],
-        name="arcreel",
-        version="1.0.0",
-        scope=ProjectScope(project_name="demo", data_root=services.projects.data_root),
-        caller=CallerContext(user_id="default", source="embedded"),
-        services=services,
-    )["instance"]
-    request = types.CallToolRequest(params=types.CallToolRequestParams(name=name, arguments=arguments))
-    result = (await server.request_handlers[types.CallToolRequest](request)).root
+    server = build_session_mcp_server(
+        declarations=[_agent_tool(name)],
+        services_factory=lambda _grant: services,
+    )
+    grant = SessionMCPTokenGrant(
+        token_hash="test",
+        session_id="sess-test",
+        project_name="demo",
+        data_root=services.projects.data_root,
+        user_id="default",
+        role="main",
+    )
+    token = _CURRENT_SESSION_GRANT.set(grant)
+    try:
+        request = types.CallToolRequest(params=types.CallToolRequestParams(name=name, arguments=arguments))
+        result = (await server.request_handlers[types.CallToolRequest](request)).root
+    finally:
+        _CURRENT_SESSION_GRANT.reset(token)
     assert isinstance(result, types.CallToolResult)
     texts = [block.text for block in result.content if isinstance(block, types.TextContent)]
     return result, json.loads(texts[-1])

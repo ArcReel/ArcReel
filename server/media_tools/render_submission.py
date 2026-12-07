@@ -64,6 +64,8 @@ async def submit_render_task(
         blocked=[],
         source=caller.source,
         user_id=caller.user_id,
+        origin_session_id=caller.session_id,
+        origin_tool_call_id=caller.tool_call_id,
     )
     try:
         enqueued = await enqueue_task_only(
@@ -75,7 +77,12 @@ async def submit_render_task(
             batch_unit_id=request.resource_id,
             queue=services.queue,
         )
-        if caller.source == "mcp":
+        await services.queue.mark_generation_batch_submitted(
+            project_name=scope.project_name,
+            batch_id=batch_id,
+            user_id=caller.user_id,
+        )
+        if not caller.blocks_for_completion:
             batch = await services.queue.get_generation_batch(
                 project_name=scope.project_name, batch_id=batch_id, user_id=caller.user_id
             )

@@ -204,7 +204,7 @@ async def test_list_projects_does_not_persist_readonly_migrations(tmp_path: Path
 
 async def test_entry_handlers_return_typed_problems(tmp_path: Path) -> None:
     services = _services(tmp_path)
-    caller = CallerContext(user_id="test", source="embedded")
+    caller = CallerContext(user_id="test", source="session_mcp")
 
     missing = await upload_source(
         ToolRequest(UploadSourceRequest(filename="novel.txt", content="hello")),
@@ -359,7 +359,7 @@ async def test_upload_source_closes_temporary_file_before_loading(tmp_path: Path
     uploaded = await upload_source(
         ToolRequest(UploadSourceRequest(filename="novel.txt", content="hello")),
         scope,
-        CallerContext(user_id="test", source="embedded"),
+        CallerContext(user_id="test", source="session_mcp"),
         services,
     )
 
@@ -397,7 +397,7 @@ async def test_upload_source_cleans_temporary_file_when_write_fails(tmp_path: Pa
     uploaded = await upload_source(
         ToolRequest(UploadSourceRequest(filename="novel.txt", content="hello")),
         scope,
-        CallerContext(user_id="test", source="embedded"),
+        CallerContext(user_id="test", source="session_mcp"),
         services,
     )
 

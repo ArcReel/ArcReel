@@ -19,11 +19,15 @@ export function StepActButton({ act, onRun, asLink = false, busy = false }: Prop
       ? "destructive"
       : asLink
         ? "link"
-        : act.kind === "agent"
+        : act.emphasis === "primary"
           ? "default"
-          : act.kind === "ai"
+          : act.emphasis === "secondary"
             ? "outline"
-            : "ghost";
+            : act.kind === "agent"
+              ? "default"
+              : act.kind === "ai"
+                ? "outline"
+                : "ghost";
   return (
     <span className={cn("inline-flex", disabled && "cursor-not-allowed opacity-50")}>
       <Button

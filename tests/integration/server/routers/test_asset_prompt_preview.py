@@ -154,7 +154,8 @@ def test_missing_original_makes_the_preview_unavailable(preview_client):
     result = _preview(client, "products/茶杯", "新外观")
 
     assert result["text"] is None
-    assert result["unavailable"] == "声明的原图读不到：product: 茶杯；请重新上传原图，或清除原图字段"
+    assert result["unavailable"] == "声明的原图读不到：商品「茶杯」；请重新上传原图，或清除原图字段"
+    assert result["gaps"] == [{"code": "asset_original_missing", "asset_type": "product", "name": "茶杯"}]
 
 
 @pytest.mark.parametrize("remove", ["file", "registration"])

@@ -52,7 +52,7 @@ export function persistSidebarCollapsed(collapsed: boolean): void {
 export function sidebarAutoCollapseReason(location: string, compact: boolean): "compact" | "episodes" | null {
   if (compact) return "compact";
   const path = location.replace(/(.)\/$/, "$1");
-  if (path === `/${WORKSPACE_ROUTE_EPISODES}` || path.startsWith(`/${WORKSPACE_ROUTE_EPISODES}/`)) return "episodes";
+  if (path.startsWith(`/${WORKSPACE_ROUTE_EPISODES}/`)) return "episodes";
   return null;
 }
 

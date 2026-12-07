@@ -30,7 +30,6 @@ from lib.project import project_trash
 from lib.project.project_manager import ProjectManager
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
-from server.agent_runtime.agent_access_policy import AgentAccessPolicy
 from server.agent_toolset.declaration import invoke_declaration
 from server.agent_toolset.edit_timelines import MANAGE_TIMELINE
 from server.agent_toolset.episode_planning import MANAGE_EPISODE
@@ -584,10 +583,14 @@ async def test_end_frame_grid_and_timeline_delete_contracts(
         REGENERATE_GRID,
         {"grid_id": grid.id},
         scope,
-        CallerContext(source="embedded", user_id=DEFAULT_USER_ID, batch_waiter=None),
+        CallerContext(source="session_mcp", user_id=DEFAULT_USER_ID, batch_waiter=None),
         services,
     )
-    assert failed_regen.problem is not None
+    assert failed_regen.problem is not None or (
+        failed_regen.value is not None
+        and failed_regen.value.generation_result is not None
+        and not failed_regen.value.generation_result.ok
+    )
     restored_grid = gm.get(grid.id)
     assert restored_grid is not None
     assert restored_grid.status == "completed"
@@ -655,16 +658,11 @@ async def test_end_frame_grid_and_timeline_delete_contracts(
 
 
 def test_read_only_subagent_whitelist_stays_isolated() -> None:
-    from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
+    from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS, READ_ONLY_TOOL_IDS, REVIEW_ROLE_TOOL_IDS
 
     review_tools = {"inspect_images", "inspect_video_units"}
     registered = set(ARCREEL_MCP_TOOL_IDS)
-    assert review_tools <= registered
-    for allowed in AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS.values():
-        names = {tool.removeprefix("mcp__arcreel__") for tool in allowed} - {"Read", "Glob", "Grep"}
-        assert names
-        assert names <= registered
-        assert names.isdisjoint(registered - review_tools)
+    assert review_tools <= REVIEW_ROLE_TOOL_IDS <= READ_ONLY_TOOL_IDS <= registered
 
 
 @pytest.mark.parametrize("filters", [{"episode": 2}, {"script": "episode_2.json"}])
@@ -695,7 +693,7 @@ async def test_failed_grid_regeneration_reports_grid_identity(media_grid, task_i
         REGENERATE_GRID,
         {"grid_id": grid.id},
         _scope(services.projects, "media-p"),
-        CallerContext(user_id=DEFAULT_USER_ID, source="embedded", batch_waiter=waiter),
+        CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", batch_waiter=waiter),
         services,
     )
     waiter.assert_awaited_once()
@@ -812,7 +810,9 @@ async def test_failed_regeneration_sanitizes_worker_error_and_summary(media_grid
         REGENERATE_GRID,
         {"grid_id": grid.id},
         _scope(services.projects, "media-p"),
-        CallerContext(user_id=DEFAULT_USER_ID, source="embedded", batch_waiter=AsyncMock(return_value=([], [failure]))),
+        CallerContext(
+            user_id=DEFAULT_USER_ID, source="session_mcp", batch_waiter=AsyncMock(return_value=([], [failure]))
+        ),
         services,
     )
     assert isinstance(result.value, dict)

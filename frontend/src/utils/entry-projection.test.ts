@@ -988,3 +988,57 @@ describe("mergeEntriesBySeq", () => {
     expect(mergeEntriesBySeq(existing, [])).toBe(existing);
   });
 });
+
+describe("wakeup_terminal_result and subagent timeout projection", () => {
+  it("projects wakeup_terminal_result entries as visible blocks instead of dropping them", () => {
+    const entries: TimelineEntry[] = [
+      {
+        seq: 1,
+        type: "system",
+        subtype: "wakeup_terminal_result",
+        uuid: "w-1",
+        operation: "delegate_task:review",
+        source_kind: "delegated_task",
+        reason: "account_changed",
+        delivery_id: "del-1",
+        terminal_payload: { status: "completed", summary: "审图完成" },
+      },
+    ];
+    const turns = projectEntriesToTurns(entries);
+    expect(turns).toHaveLength(1);
+    const block = turns[0].content[0];
+    expect(block).toMatchObject({
+      type: "wakeup_terminal_result",
+      reason: "account_changed",
+      operation: "delegate_task:review",
+    });
+  });
+
+  it("preserves structured timeout status and timeout_seconds on subagent_outcome", () => {
+    const entries: TimelineEntry[] = [
+      {
+        seq: 1,
+        type: "assistant",
+        uuid: "a-1",
+        content: [{ type: "tool_use", id: "tu-del", name: "delegate_task", input: { description: "审图" } }],
+      },
+      {
+        seq: 2,
+        type: "system",
+        subtype: "subagent_outcome",
+        uuid: "o-1",
+        tool_use_id: "tu-del",
+        task_status: "timeout",
+        timeout_seconds: 120,
+        summary: "timed out after 120s",
+      },
+    ];
+    const turns = projectEntriesToTurns(entries);
+    const toolUse = turns.flatMap((t) => t.content).find((b) => b.type === "tool_use");
+    expect(toolUse?.task_info).toMatchObject({
+      type: "task_progress",
+      task_status: "timeout",
+      timeout_seconds: 120,
+    });
+  });
+});

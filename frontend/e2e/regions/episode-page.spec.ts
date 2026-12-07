@@ -381,6 +381,49 @@ defineRegionScenarios("集页页头", [
 
 defineViewportContracts("集页页头", [
   {
+    name: "1280 像素宽度下展开和收起 Agent 均能读全分集信息",
+    viewport: { width: 1280, height: 720 },
+    path: EPISODE_PATH,
+    api: {
+      ...API,
+      ...workspaceOverride({ episodes: [{
+        ...firstEpisode, item_count: 148, duration_seconds: 1234, videos: { total: 148, available: 112 },
+      }] }),
+    },
+    ready: pageReady,
+    act: async (page) => {
+      const facts = header(page).getByText(/时长 20:34/);
+      const agent = page.getByRole("button", { name: "Agent", exact: true });
+      await expect(facts).toBeVisible();
+      for (const pressed of ["true", "false"]) {
+        if (await agent.getAttribute("aria-pressed") !== pressed) await agent.click();
+        await waitForEntrance(header(page));
+        await expect.poll(() => facts.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+    },
+  },
+  {
+    name: "窄画布截断较长的俄语分集信息，保留相邻操作",
+    viewport: { width: 1024, height: 600 },
+    path: EPISODE_PATH,
+    api: STRESS,
+    ready: pageReady,
+    act: async (page) => {
+      await page.evaluate(() => localStorage.setItem("i18nextLng", "ru"));
+      await page.reload();
+      const facts = page.getByText(/Длительность 20:34/);
+      const more = page.getByRole("button", { name: "Другие действия для этой серии" });
+      await expect(facts).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Ориентировочно/ })).toBeVisible();
+      const info = await box(facts.locator(".."));
+      const menu = await box(more);
+      const actions = await box(progress(page));
+      expect(await facts.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+      expect(info.x + info.width).toBeLessThanOrEqual(menu.x);
+      expect(menu.x + menu.width).toBeLessThanOrEqual(actions.x);
+    },
+  },
+  {
     name: "矮屏制作进度弹层的重新生成按钮保持对比度",
     viewport: { width: 1280, height: 600 },
     path: EPISODE_PATH,

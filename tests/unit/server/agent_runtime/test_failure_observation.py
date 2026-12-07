@@ -1,15 +1,20 @@
-import asyncio
 import json
-import sys
+from pathlib import Path
 
 import pytest
-from claude_agent_sdk import ClaudeAgentOptions, CLIConnectionError, CLINotFoundError, ProcessError
-from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 
+from server.agent_runtime.driver import (
+    EngineCLINotFoundError,
+    EngineConnectionError,
+    EngineProcessError,
+    EngineSessionSpec,
+)
+from server.agent_runtime.drivers.claude_code import ClaudeCodeSessionHandle
 from server.agent_runtime.failure_observation import (
     build_startup_failure_observation,
     build_turn_failure_observation,
 )
+from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
 
 
 def test_startup_observation_uses_standard_exception_chain_without_serializing_attributes() -> None:
@@ -122,32 +127,27 @@ def _startup_key(exc: BaseException) -> str:
 
 
 def test_startup_failure_key_follows_the_exception_class_and_its_cause_chain() -> None:
-    assert _startup_key(CLINotFoundError("Claude Code not found")) == "cli_not_found"
-    assert _startup_key(ProcessError("exit", exit_code=1)) == "process_failed"
-    assert _startup_key(CLIConnectionError("closed")) == "cli_connection_failed"
+    assert _startup_key(EngineCLINotFoundError("Claude Code not found")) == "cli_not_found"
+    assert _startup_key(EngineProcessError("exit", exit_code=1)) == "process_failed"
+    assert _startup_key(EngineConnectionError("closed")) == "cli_connection_failed"
     assert _startup_key(TimeoutError()) == "startup_timeout"
     wrapped = RuntimeError("wrapped")
-    wrapped.__cause__ = CLINotFoundError("missing")
+    wrapped.__cause__ = EngineCLINotFoundError("missing")
     assert _startup_key(wrapped) == "cli_not_found"
     assert _startup_key(RuntimeError("cli not found in PATH")) == "startup_failed"
 
 
-class _NoSubprocessEventLoop(asyncio.SelectorEventLoop):
-    """复刻 Windows 的 SelectorEventLoop：沿用 asyncio 基类不支持子进程的实现。"""
+async def test_startup_failure_key_reports_event_loop_without_subprocess_support(tmp_path: Path, monkeypatch) -> None:
+    async def unsupported(*args, **kwargs):
+        raise NotImplementedError
 
-    async def _make_subprocess_transport(self, *args, **kwargs):
-        return await asyncio.BaseEventLoop._make_subprocess_transport(self, *args, **kwargs)
-
-
-def test_startup_failure_key_reports_event_loop_without_subprocess_support(monkeypatch) -> None:
-    """Windows 上 uvicorn --reload 换成 SelectorEventLoop 后，SDK 拉起 CLI 只得到空消息的连接错误。"""
-    monkeypatch.setenv("CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK", "1")
-    transport = SubprocessCLITransport(prompt="", options=ClaudeAgentOptions(cli_path=sys.executable))
-
-    with asyncio.Runner(loop_factory=_NoSubprocessEventLoop) as runner, pytest.raises(CLIConnectionError) as caught:
-        runner.run(transport.connect())
-
-    assert isinstance(caught.value.__cause__, NotImplementedError)
+    stub_cli_spawn(monkeypatch, unsupported)
+    spec = EngineSessionSpec(
+        session_id="session", project_name="demo", project_cwd=tmp_path, data_root=tmp_path, user_id="user"
+    )
+    handle = ClaudeCodeSessionHandle(spec=spec, cli_path="claude", limits_cache={})
+    with pytest.raises(EngineConnectionError) as caught:
+        await handle.start()
     assert _startup_key(caught.value) == "subprocess_unsupported"
 
 

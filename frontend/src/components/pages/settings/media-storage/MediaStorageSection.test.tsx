@@ -769,7 +769,7 @@ describe("MediaStorageSection", () => {
         secret_access_key: "NEW-SK",
       }),
     });
-    expect(await screen.findByText(/旧桶图片已全部收敛为永久本地文件（共 3 个对象、5 处引用）/)).toBeInTheDocument();
+    expect(await screen.findByText(/旧桶在用图片已全部拉回本地（共 3 个对象、5 处引用）/)).toBeInTheDocument();
     expect(screen.getByText(/检测到 1 个本地当前文件被外部改写/)).toBeInTheDocument();
     expect(screen.getByText("next-bucket")).toBeInTheDocument();
   });
@@ -862,9 +862,9 @@ describe("MediaStorageSection", () => {
     const relocDialog = await screen.findByRole("alertdialog", { name: "将旧桶在用图片拉回本地并删除连接" });
     await user.click(within(relocDialog).getByRole("button", { name: "拉回本地并删除" }));
 
-    expect(await within(relocDialog).findByText("收敛中途中断，可排除故障后继续重试")).toBeInTheDocument();
+    expect(await within(relocDialog).findByText("拉回中途中断，排除故障后可以继续")).toBeInTheDocument();
     expect(within(relocDialog).getByRole("button", { name: "继续重试" })).toBeInTheDocument();
-    expect(within(relocDialog).getByRole("button", { name: "取消收敛" })).toBeInTheDocument();
+    expect(within(relocDialog).getByRole("button", { name: "取消拉回" })).toBeInTheDocument();
 
     return { user, relocDialog, missingItem, globalItem, plan, forceSpy };
   }
@@ -922,7 +922,7 @@ describe("MediaStorageSection", () => {
     } finally {
       vi.useRealTimers();
     }
-    expect(await dialog.findByRole("button", { name: "取消收敛" })).toBeEnabled();
+    expect(await dialog.findByRole("button", { name: "取消拉回" })).toBeEnabled();
     expect(dialog.getByRole("checkbox")).toHaveAttribute("aria-disabled", "true");
     await user.click(start);
     expect(start).toBeDisabled();
@@ -934,7 +934,7 @@ describe("MediaStorageSection", () => {
     const { relocDialog } = await openInterruptedRelocation(2);
     expect(await within(relocDialog).findByText(/对象存储连接已变更/)).toBeInTheDocument();
     expect(within(relocDialog).getByRole("button", { name: "继续重试" })).toBeDisabled();
-    expect(within(relocDialog).getByRole("button", { name: "取消收敛" })).toBeDisabled();
+    expect(within(relocDialog).getByRole("button", { name: "取消拉回" })).toBeDisabled();
     expect(within(relocDialog).getByRole("button", { name: "旧桶不可达？强制断开" })).toBeDisabled();
   });
 
@@ -949,7 +949,7 @@ describe("MediaStorageSection", () => {
     expect(retryRun).toBeDisabled();
     await user.click(within(relocDialog).getByRole("button", { name: "刷新" }));
     expect(retryRun).toBeEnabled();
-    expect(within(relocDialog).queryByRole("button", { name: "取消收敛" })).not.toBeInTheDocument();
+    expect(within(relocDialog).queryByRole("button", { name: "取消拉回" })).not.toBeInTheDocument();
     const checkbox = within(relocDialog).getByRole("checkbox");
     await user.click(checkbox);
     expect(checkbox).toBeChecked();
@@ -967,7 +967,7 @@ describe("MediaStorageSection", () => {
     } else {
       await user.click(within(relocDialog).getByRole("button", { name: "关闭" }));
     }
-    expect(await screen.findByText("旧桶图片收敛回本地尚未完成")).toBeInTheDocument();
+    expect(await screen.findByText("旧桶图片还没有全部拉回本地")).toBeInTheDocument();
   });
 
   it("强制断开取消后刷新失败可以重试", async () => {
@@ -980,7 +980,7 @@ describe("MediaStorageSection", () => {
     await user.click(within(force).getByRole("button", { name: "取消" }));
     expect(await screen.findByText("读取连接失败")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "重试" }));
-    expect(await screen.findByText("旧桶图片收敛回本地尚未完成")).toBeInTheDocument();
+    expect(await screen.findByText("旧桶图片还没有全部拉回本地")).toBeInTheDocument();
   });
 
   it.each(["force", "relocate"])("完成 %s 后刷新失败只显示读取错误", async (mode) => {
@@ -997,7 +997,7 @@ describe("MediaStorageSection", () => {
     }
     expect(await screen.findByText("读取连接失败")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(screen.queryByText(/已强制断开旧连接|旧桶图片已全部收敛为永久本地文件/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/已强制断开旧连接|旧桶在用图片已全部拉回本地/)).not.toBeInTheDocument();
   });
 
   it("强制断开清单冲突后重新确认最新清单", async () => {
@@ -1053,22 +1053,22 @@ describe("MediaStorageSection", () => {
     const user = userEvent.setup();
     render(<MediaStorageSection />);
 
-    expect(await screen.findByText("旧桶图片收敛回本地尚未完成")).toBeInTheDocument();
+    expect(await screen.findByText("旧桶图片还没有全部拉回本地")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "测试连接" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "继续收敛并删除" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "继续拉回并删除" })).toBeInTheDocument();
     const targets = screen.getByRole("radiogroup", { name: "新增图片保存位置" });
     expect(within(targets).getByRole("radio", { name: /^对象存储/ })).toHaveAttribute("aria-disabled", "true");
 
     vi.spyOn(API, "getObjectStorageRelocationPlan").mockResolvedValue({ ...relocationPlan, relocating: true });
-    await user.click(screen.getByRole("button", { name: "继续收敛并删除" }));
+    await user.click(screen.getByRole("button", { name: "继续拉回并删除" }));
     const dialog = within(await screen.findByRole("alertdialog"));
     const close = await dialog.findByRole("button", { name: "关闭" });
     await waitFor(() => expect(close).toHaveFocus());
     await user.click(close);
     expect(cancelSpy).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "取消收敛" }));
+    await user.click(screen.getByRole("button", { name: "取消拉回" }));
     expect(cancelSpy).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(screen.queryByText("旧桶图片收敛回本地尚未完成")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("旧桶图片还没有全部拉回本地")).not.toBeInTheDocument());
   });
 
   it("无法读取影响清单时禁用强制断开确认", async () => {
@@ -1127,7 +1127,7 @@ describe("MediaStorageSection", () => {
     render(<MediaStorageSection />);
 
     const region = await screen.findByRole("region", { name: "实例公网访问地址（可选）" });
-    expect(within(region).getByText(/未配置（公网单文件回源路由默认关闭拒绝访问）/)).toBeInTheDocument();
+    expect(within(region).getByText(/未启用，外部无法通过本实例地址读取图片/)).toBeInTheDocument();
     const input = within(region).getByLabelText("实例公网访问地址");
     expect(within(region).getByRole("button", { name: "保存" })).toBeDisabled();
     expect(within(region).getByRole("button", { name: "测试可达性" })).toBeDisabled();
@@ -1140,13 +1140,13 @@ describe("MediaStorageSection", () => {
 
     await user.click(within(region).getByRole("button", { name: "保存" }));
     expect(saveSpy).toHaveBeenCalledWith("https://arcreel.example.com");
-    expect(await within(region).findByText(/已启用（未配置对象存储/)).toBeInTheDocument();
+    expect(await within(region).findByText(/已启用，外部模型和供应商素材库通过本地址读取图片/)).toBeInTheDocument();
 
     await user.clear(input);
     await user.type(input, "https://next.example.com");
     await user.click(within(region).getByRole("button", { name: "保存" }));
     const changeDialog = await screen.findByRole("alertdialog", { name: "更改实例公网访问地址？" });
-    expect(within(changeDialog).getByText(/当前有 2 条仍在有效期内的公网回源链接将受影响/)).toBeInTheDocument();
+    expect(within(changeDialog).getByText(/当前还有 2 个仍有效的图片链接可能受影响/)).toBeInTheDocument();
     await user.click(within(changeDialog).getByRole("button", { name: "取消" }));
     expect(saveSpy).toHaveBeenCalledTimes(1);
 
@@ -1156,11 +1156,11 @@ describe("MediaStorageSection", () => {
       supply_mode: "none",
       object_storage_configured: false,
     });
-    await user.click(within(region).getByRole("button", { name: "清空并关闭" }));
-    const clearDialog = await screen.findByRole("alertdialog", { name: "关闭实例公网回源？" });
-    await user.click(within(clearDialog).getByRole("button", { name: "确认关闭" }));
+    await user.click(within(region).getByRole("button", { name: "清空地址" }));
+    const clearDialog = await screen.findByRole("alertdialog", { name: "清空实例公网访问地址？" });
+    await user.click(within(clearDialog).getByRole("button", { name: "清空地址" }));
     expect(saveSpy).toHaveBeenLastCalledWith(null);
-    expect(await within(region).findByText(/未配置（公网单文件回源路由默认关闭拒绝访问）/)).toBeInTheDocument();
+    expect(await within(region).findByText(/未启用，外部无法通过本实例地址读取图片/)).toBeInTheDocument();
   });
 
   it("实例公网访问地址可达性自测失败时展示摘要与可展开诊断详情", async () => {
@@ -1203,7 +1203,7 @@ describe("MediaStorageSection", () => {
     await user.click(within(region).getByRole("button", { name: "保存" }));
 
     const dialog = await screen.findByRole("alertdialog", { name: "更改实例公网访问地址？" });
-    await user.click(within(dialog).getByRole("button", { name: "确认更改" }));
+    await user.click(within(dialog).getByRole("button", { name: "更改地址" }));
     expect(await within(dialog).findByText("公网地址保存失败")).toBeInTheDocument();
   });
 
@@ -1223,7 +1223,7 @@ describe("MediaStorageSection", () => {
     const user = userEvent.setup();
     render(<MediaStorageSection />);
     const region = await screen.findByRole("region", { name: "实例公网访问地址（可选）" });
-    expect(await within(region).findByText(/已启用（未配置对象存储/)).toBeInTheDocument();
+    expect(await within(region).findByText(/已启用，外部模型和供应商素材库通过本地址读取图片/)).toBeInTheDocument();
 
     const input = within(region).getByLabelText("实例公网访问地址");
     await user.clear(input);
@@ -1249,7 +1249,7 @@ describe("MediaStorageSection", () => {
     await user.type(within(dialog).getByLabelText("Secret Access Key"), "tos-secret-0001");
     await user.click(within(dialog).getByRole("button", { name: "保存" }));
 
-    expect(await within(region).findByText(/已保存，待命中（已配置对象存储时优先使用对象存储预签名/)).toBeInTheDocument();
+    expect(await within(region).findByText(/已保存，备用。外部优先从对象存储取图/)).toBeInTheDocument();
     expect(input).toHaveValue("https://draft.example.com");
   });
 
@@ -1304,7 +1304,7 @@ describe("MediaStorageSection", () => {
     await user.type(input, "https://new.example.com");
     await user.click(within(region).getByRole("button", { name: "保存" }));
     const confirm = await screen.findByRole("alertdialog", { name: "更改实例公网访问地址？" });
-    await user.click(within(confirm).getByRole("button", { name: "确认更改" }));
+    await user.click(within(confirm).getByRole("button", { name: "更改地址" }));
     await waitFor(() => expect(input).toHaveValue("https://new.example.com"));
 
     await act(async () => {

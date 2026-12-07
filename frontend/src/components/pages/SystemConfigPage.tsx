@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearch } from "wouter";
 import {
   AlertTriangle,
@@ -66,20 +66,22 @@ const SECTIONS: Record<SettingsSection, SectionDef> = {
   about: { labelKey: "dashboard:about", icon: Info, tier: "constrained" },
 };
 
+const ADVANCED_GROUP_ID = "advanced";
+
 const SECTION_GROUPS: { id: string; labelKey?: string; sections: SettingsSection[] }[] = [
-  {
-    id: "generation",
-    labelKey: "dashboard:settings_group_generation",
-    sections: ["providers", "default-models", "endpoints", "media-storage", "asset-library"],
-  },
-  {
-    id: "agent",
-    labelKey: "dashboard:settings_group_agent",
-    sections: ["arcreel-agent", "agent-memory", "external-agent", "access-tokens"],
-  },
+  { id: "generation", labelKey: "dashboard:settings_group_generation", sections: ["providers", "default-models"] },
+  { id: "agent", labelKey: "dashboard:settings_group_agent", sections: ["arcreel-agent", "agent-memory", "external-agent"] },
   { id: "standalone", sections: ["market", "usage"] },
-  { id: "system", labelKey: "dashboard:settings_group_system", sections: ["general", "prompt-templates", "about"] },
+  { id: "system", labelKey: "dashboard:settings_group_system", sections: ["general", "about"] },
+  {
+    id: ADVANCED_GROUP_ID,
+    labelKey: "dashboard:settings_group_advanced",
+    sections: ["endpoints", "media-storage", "asset-library", "access-tokens", "prompt-templates"],
+  },
 ];
+
+const ADVANCED_SECTIONS: readonly SettingsSection[] =
+  SECTION_GROUPS.find((group) => group.id === ADVANCED_GROUP_ID)?.sections ?? [];
 
 const SECTION_ONBOARDING_ANCHORS: Partial<Record<SettingsSection, string>> = {
   providers: ONBOARDING_ANCHORS.settingsProviders,
@@ -96,6 +98,13 @@ export function SystemConfigPage() {
   const search = useSearch();
   const activeSection = parseSection(search);
   const goBack = useReturnTo();
+  const advancedActive = ADVANCED_SECTIONS.includes(activeSection);
+  const [advancedOpen, setAdvancedOpen] = useState(advancedActive);
+  const [openedFor, setOpenedFor] = useState(activeSection);
+  if (openedFor !== activeSection) {
+    setOpenedFor(activeSection);
+    if (advancedActive) setAdvancedOpen(true);
+  }
 
   const configIssues = useSectionConfigIssues();
   const fetchConfigStatus = useConfigStatusStore((s) => s.fetch);
@@ -109,27 +118,33 @@ export function SystemConfigPage() {
     () => configIssues.filter((issue) => issue.section === activeSection),
     [configIssues, activeSection],
   );
-  const groups = useMemo<PageSidebarGroup[]>(
-    () =>
-      SECTION_GROUPS.map((group) => ({
-        id: group.id,
-        label: group.labelKey ? t(group.labelKey) : undefined,
-        items: group.sections.map((id) => ({
-          id,
-          label: t(SECTIONS[id].labelKey),
-          icon: SECTIONS[id].icon,
-          href: settingsSectionPath(id),
-          onboardingAnchor: SECTION_ONBOARDING_ANCHORS[id],
-          badge:
-            issueSections.has(id) ? (
-              <span role="img" aria-label={t("dashboard:config_incomplete")} className="text-warn">
-                <AlertTriangle aria-hidden className="size-3.5" />
-              </span>
-            ) : undefined,
-        })),
+  const groups = useMemo<PageSidebarGroup[]>(() => {
+    const issueBadge = (
+      <span role="img" aria-label={t("dashboard:config_incomplete")} className="text-warn">
+        <AlertTriangle aria-hidden className="size-3.5" />
+      </span>
+    );
+    return SECTION_GROUPS.map((group) => ({
+      id: group.id,
+      label: group.labelKey ? t(group.labelKey) : undefined,
+      items: group.sections.map((id) => ({
+        id,
+        label: t(SECTIONS[id].labelKey),
+        icon: SECTIONS[id].icon,
+        href: settingsSectionPath(id),
+        onboardingAnchor: SECTION_ONBOARDING_ANCHORS[id],
+        badge: issueSections.has(id) ? issueBadge : undefined,
       })),
-    [t, issueSections],
-  );
+      collapse:
+        group.id === ADVANCED_GROUP_ID
+          ? {
+              open: advancedOpen,
+              onOpenChange: setAdvancedOpen,
+              collapsedBadge: group.sections.some((id) => issueSections.has(id)) ? issueBadge : undefined,
+            }
+          : undefined,
+    }));
+  }, [t, issueSections, advancedOpen]);
 
   return (
     <PageShell

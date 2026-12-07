@@ -27,7 +27,7 @@ from lib.generation.task_failure import (
 )
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.generation.video_request_facts import VideoRequestFactsError, VideoRequestFactsFailure
-from lib.i18n import MESSAGES
+from lib.i18n import MESSAGES, SUPPORTED_LOCALES
 from lib.i18n import _ as i18n_translate
 from lib.infra import error_params
 from lib.references.reference_compression import ReferencePayloadFloorError
@@ -142,8 +142,16 @@ def test_projection_failure_preserves_canonical_code_and_params_for_localized_ta
 ):
     stored = encode_task_failure_message(ReferenceProjectionBlockedError(problem))
     assert json.loads(stored.split("] ", 1)[1]) == json.loads(json.dumps(expected_params, ensure_ascii=False))
-    for locale in ("zh", "en", "vi"):
-        expected = MESSAGES[locale][problem.code].format(**make_display_names(locale).apply(expected_params))
+    for locale in SUPPORTED_LOCALES:
+        params = make_display_names(locale).apply(expected_params)
+        if problem.code == "reference_asset_missing":
+            params["missing_text"] = i18n_translate(
+                "gap_asset_label",
+                locale=locale,
+                asset_type=i18n_translate("asset_type_character", locale=locale),
+                name="张三",
+            )
+        expected = MESSAGES[locale][problem.code].format(**params)
         assert render_failure(stored, _translator(locale), make_display_names(locale)) == expected
 
 

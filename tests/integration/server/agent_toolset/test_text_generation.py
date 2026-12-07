@@ -1202,10 +1202,15 @@ async def test_normalize_drama_script_registers_the_frozen_explicit_source_basis
 
     use_text_generator(monkeypatch, fake_create)
 
-    result = await run_declared_tool(
-        "generate_script_plan",
-        fake_ctx,
-        {"episode_id": 1, "source": "source/episode_1.txt"},
+    from dataclasses import replace
+
+    from lib.generation.generation_queue_client import batch_enqueue_and_wait
+
+    result = await generate_script_plan(
+        ToolRequest(GenerateScriptPlanRequest(episode_id=1, source="source/episode_1.txt")),
+        fake_ctx.scope,
+        replace(fake_ctx.caller, batch_waiter=batch_enqueue_and_wait),
+        fake_ctx.services,
     )
 
     assert result.problem is None, result
@@ -1282,10 +1287,14 @@ async def test_normalize_drama_script_preserves_legacy_request_basis_when_manife
 
     use_text_generator(monkeypatch, fake_create)
 
+    from dataclasses import replace
+
+    from lib.generation.generation_queue_client import batch_enqueue_and_wait
+
     result = await generate_script_plan(
         ToolRequest(GenerateScriptPlanRequest(episode_id=1, source="source/episode_1.txt")),
         fake_ctx.scope,
-        fake_ctx.caller,
+        replace(fake_ctx.caller, batch_waiter=batch_enqueue_and_wait),
         fake_ctx.services,
     )
 

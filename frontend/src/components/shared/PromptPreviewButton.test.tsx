@@ -12,7 +12,7 @@ function rendered(overrides: Partial<RenderedPromptPreview> = {}): RenderedPromp
 }
 
 function openPreview() {
-  fireEvent.click(screen.getByRole("button", { name: "查看提示词" }));
+  fireEvent.click(screen.getByRole("button", { name: "查看最终提示词" }));
   return screen.getByRole("dialog", { name: "分镜图最终提示词" });
 }
 
@@ -27,6 +27,13 @@ describe("PromptPreviewButton", () => {
     expect(await within(dialog).findByText(/^Style: Anime/)).toBeInTheDocument();
     expect(within(dialog).getByText("按已保存内容渲染")).toBeInTheDocument();
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("未传 notice 时默认展示只读预览说明", async () => {
+    render(<PromptPreviewButton title="分镜图最终提示词" load={() => Promise.resolve(rendered())} />);
+    const dialog = openPreview();
+
+    expect(await within(dialog).findByText(/只读预览/)).toBeInTheDocument();
   });
 
   it("一键复制交付的是最终文本本身", async () => {
@@ -60,13 +67,13 @@ describe("PromptPreviewButton", () => {
     expect(within(dialog).queryByRole("button", { name: "复制最终提示词" })).not.toBeInTheDocument();
   });
 
-  it("请求失败时展示错误，重新渲染可重试", async () => {
+  it("请求失败时展示错误，刷新预览可重试", async () => {
     const load = vi.fn().mockRejectedValueOnce(new Error("渲染失败")).mockResolvedValue(rendered());
     render(<PromptPreviewButton title="分镜图最终提示词" load={load} />);
     const dialog = openPreview();
     expect(await within(dialog).findByText("渲染失败")).toBeInTheDocument();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "重新渲染" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "刷新预览" }));
 
     expect(await within(dialog).findByText(/^Style: Anime/)).toBeInTheDocument();
     expect(within(dialog).queryByText("渲染失败")).not.toBeInTheDocument();
@@ -124,7 +131,7 @@ describe("PromptPreviewButton", () => {
     const saved = createDeferred<boolean>();
     const load = vi.fn().mockResolvedValue(rendered());
     const { unmount } = render(<PromptPreviewButton title="分镜图最终提示词" load={load} saveFirst beforeOpen={() => saved.promise} />);
-    fireEvent.click(screen.getByRole("button", { name: "保存并预览" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存并查看最终提示词" }));
     unmount();
     await act(async () => saved.resolve(true));
     expect(load).not.toHaveBeenCalled();

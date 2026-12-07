@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { findEpisodeItem, itemExcerpt } from "./episode-item";
+import { findEpisodeItem, itemExcerpt, matchesEpisodeItemSearch } from "./episode-item";
 
 const narration = {
   episode: 3,
@@ -81,5 +81,32 @@ describe("itemExcerpt", () => {
 
   it("falls back to the source text for scenes whose visuals are not written yet", () => {
     expect(itemExcerpt({ scene_id: "E1S01", image_prompt: null, source_text: "原文一句" })).toBe("原文一句");
+  });
+});
+
+describe("matchesEpisodeItemSearch", () => {
+  it("matches every item when the query is empty or whitespace-only", () => {
+    expect(matchesEpisodeItemSearch("", { id: "E1S01", position: 1, text: "雨夜街道" })).toBe(true);
+    expect(matchesEpisodeItemSearch("   \t ", { id: "E1U4", position: 2, text: "茶馆二楼" })).toBe(true);
+  });
+
+  it("matches stable IDs case-insensitively after trimming surrounding whitespace", () => {
+    expect(matchesEpisodeItemSearch("  e1s01  ", { id: "E1S01", position: 1, text: "雨夜街道" })).toBe(true);
+    expect(matchesEpisodeItemSearch("S01_2", { id: "E1S01_2", position: 3, text: "拆分镜头" })).toBe(true);
+    expect(matchesEpisodeItemSearch("  e1u12 ", { id: "E1U12", position: 4, text: "人物登场" })).toBe(true);
+    expect(matchesEpisodeItemSearch("e1s99", { id: "E1S01", position: 1, text: "雨夜街道" })).toBe(false);
+  });
+
+  it("keeps pure numeric queries scoped to exact position and body text without matching ID digits", () => {
+    expect(matchesEpisodeItemSearch("1", { id: "E1S01", position: 1, text: "雨夜街道" })).toBe(true);
+    expect(matchesEpisodeItemSearch("1", { id: "E1S02", position: 2, text: "雨夜街道" })).toBe(false);
+    expect(matchesEpisodeItemSearch("  2  ", { id: "E1S02", position: 2, text: "雨夜街道" })).toBe(true);
+    expect(matchesEpisodeItemSearch("2", { id: "E1S12", position: 12, text: "雨夜街道" })).toBe(false);
+    expect(matchesEpisodeItemSearch("2", { id: "E1U12", position: 12, text: "第 2 次开门" })).toBe(true);
+  });
+
+  it("matches body text case-insensitively after trimming", () => {
+    expect(matchesEpisodeItemSearch("  PUB ", { id: "E1U1", position: 1, text: "Enter the pub" })).toBe(true);
+    expect(matchesEpisodeItemSearch("茶馆", { id: "E1S03", position: 3, text: "旧城茶馆二楼" })).toBe(true);
   });
 });

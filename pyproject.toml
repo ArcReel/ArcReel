@@ -1,12 +1,11 @@
 [project]
 name = "arcreel"
 # managed by release-please — do not bump manually
-version = "0.39.0"
+version = "0.40.0"
 description = "AI video generation workspace"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "claude-agent-sdk>=0.2.177",
     "fastapi>=0.138.2",
     "starlette>=1.8.0",
     "google-genai>=2.34.0",
@@ -279,7 +278,7 @@ source_modules = [
     "server.media_tools.voice_samples",
     "server.tool_runtime",
 ]
-forbidden_modules = ["claude_agent_sdk", "mcp"]
+forbidden_modules = ["mcp"]
 
 [tool.deptry]
 exclude = ["venv", "\\.venv", "\\.direnv", "\\.git", "setup\\.py", "\\.worktrees", "\\.claude/worktrees"]

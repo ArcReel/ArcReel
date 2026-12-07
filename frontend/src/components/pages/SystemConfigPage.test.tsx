@@ -126,12 +126,45 @@ describe("SystemConfigPage", () => {
         within(list).getAllByRole("link").map((link) => link.textContent),
       ]);
     expect(groups).toEqual([
-      ["生成", ["供应商", "默认模型", "调用端点", "媒体存储", "供应商素材库"]],
-      ["Agent", ["ArcReel Agent", "Agent 记忆", "外部 Agent 接入", "访问令牌"]],
+      ["生成", ["供应商", "默认模型"]],
+      ["Agent", ["ArcReel Agent", "Agent 记忆", "外部 Agent 接入"]],
       [null, ["市场", "使用记录"]],
-      ["系统", ["通用", "提示词模板", "关于"]],
+      ["系统", ["通用", "关于"]],
     ]);
+    expect(within(nav).getByRole("button", { name: "高级 / 开发者" })).toHaveAttribute("aria-expanded", "false");
     expect(within(nav).getByRole("link", { name: "供应商" })).toHaveAttribute("aria-current", "page");
+
+    fireEvent.click(within(nav).getByRole("button", { name: "高级 / 开发者" }));
+    const advanced = within(nav).getByRole("list", { name: "高级 / 开发者" });
+    expect(within(advanced).getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "调用端点",
+      "媒体存储",
+      "供应商素材库",
+      "访问令牌",
+      "提示词模板",
+    ]);
+  });
+
+  it("深链到高级分区时自动展开该组；收起后组头保留组内的配置异常标记", async () => {
+    useConfigStatusStore.setState({
+      initialized: true,
+      isEmbeddedAgentConfigured: true,
+      issues: [{ key: "storage", section: "media-storage", label: "storage_issue" }],
+    });
+    vi.spyOn(API, "getObjectStorageConnection").mockReturnValue(new Promise(() => {}));
+    vi.spyOn(API, "getPublicBaseUrlSettings").mockReturnValue(new Promise(() => {}));
+    renderPage("/app/settings", "section=media-storage");
+    const nav = screen.getByRole("navigation", { name: "设置" });
+    const toggle = within(nav).getByRole("button", { name: "高级 / 开发者" });
+
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(nav).getByRole("link", { name: /媒体存储/ })).toHaveAttribute("aria-current", "page");
+    expect(within(toggle).queryByRole("img", { name: "配置不完整" })).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(nav).queryByRole("link", { name: /媒体存储/ })).not.toBeInTheDocument();
+    expect(within(toggle).getByRole("img", { name: "配置不完整" })).toBeInTheDocument();
   });
 
   it("从侧栏切换分区时把分区写进地址，不保留上一个分区的定位参数", async () => {
@@ -220,6 +253,7 @@ describe("SystemConfigPage", () => {
       .map((link) => link.textContent);
     expect(flagged).toEqual(["供应商"]);
 
+    await user.click(within(nav).getByRole("button", { name: "高级 / 开发者" }));
     for (const section of ["默认模型", "使用记录", "提示词模板"]) {
       await user.click(within(nav).getByRole("link", { name: section }));
       await waitFor(() => expect(within(nav).getByRole("link", { name: section })).toHaveAttribute("aria-current", "page"));

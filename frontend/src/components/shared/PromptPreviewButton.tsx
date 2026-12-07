@@ -121,9 +121,9 @@ export function PromptPreviewButton<T extends RenderedPromptPreview>({
         <DialogContent size="lg">
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
-            {notice ? <DialogDescription>{notice}</DialogDescription> : null}
+            <DialogDescription>{notice ?? t("prompt_preview_readonly_notice")}</DialogDescription>
           </DialogHeader>
-          <DialogBody>
+          <DialogBody tabIndex={0} role="region" aria-label={title}>
             <div className="flex flex-col gap-3">
               {loading && !result ? (
                 <p className="text-sm text-muted-foreground">{t("prompt_preview_loading")}</p>

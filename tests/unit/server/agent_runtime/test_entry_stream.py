@@ -35,23 +35,11 @@ class _FakeMetaStore:
             self._meta.status = status
 
 
-class _FakeAdapter:
-    def __init__(self, messages=None):
-        self._messages = messages or []
-
-    async def read_raw_messages(self, sdk_session_id=None, project_cwd=None):
-        return list(self._messages)
-
-    async def read_subagent_timelines(self, sdk_session_id=None, project_cwd=None):
-        return {}
-
-    async def read_subagent_descriptions(self, sdk_session_id=None, project_cwd=None, tool_use_ids=()):
-        return {}
-
-
 class _FakeEntrySessionManager:
     def __init__(self, status="running", draft_state=None, pending=None):
         self.streams_stopped = asyncio.Event()
+        self.config_epoch = 0
+        self.sessions: dict = {}
         self.status_value = status
         self.queue: asyncio.Queue = asyncio.Queue()
         self.draft_state = draft_state or {"draft": None, "rev": 0}
@@ -68,6 +56,9 @@ class _FakeEntrySessionManager:
 
     async def get_pending_questions_snapshot(self, session_id):
         return list(self.pending)
+
+    async def get_pending_approvals_snapshot(self, session_id):
+        return []
 
     def get_queued_messages_snapshot(self, session_id):
         return []
@@ -96,14 +87,14 @@ class _FakeEntrySessionManager:
 
 
 @pytest.fixture
-async def entry_service(db_factory, tmp_path):
-    store = EventLogStore(session_factory=db_factory)
+async def entry_service(bound_db_factory, tmp_path):
+    store = EventLogStore(session_factory=bound_db_factory)
 
-    service = AssistantService(project_root=tmp_path)
+    service = AssistantService(project_root=tmp_path, event_log_store=store)
     meta = make_session_meta(id=SESSION_ID, status="running")
     service.meta_store = _FakeMetaStore(meta)
     service.event_log_store = store
-    service.event_log = EventLogService(store, _FakeAdapter())
+    service.event_log = EventLogService(store)
     return service, store
 
 
@@ -375,14 +366,14 @@ class TestStreamEntryEvents:
         stale_meta = make_session_meta(
             id=SESSION_ID,
             status="idle",
-            credential_id=1,
+            connection_id=1,
             model="old-model",
             reasoning_effort="high",
         )
         fresh_meta = make_session_meta(
             id=SESSION_ID,
             status="idle",
-            credential_id=2,
+            connection_id=2,
             model="new-model",
             reasoning_effort=None,
             context_usage=None,
@@ -393,7 +384,7 @@ class TestStreamEntryEvents:
         events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID, meta=stale_meta)]
 
         cfg_event = next(data for name, data, _ in events if name == "session_config")
-        assert cfg_event["credential_id"] == 2
+        assert cfg_event["connection_id"] == 2
         assert cfg_event["model"] == "new-model"
         assert cfg_event["reasoning_effort"] is None
         usage_event = next(data for name, data, _ in events if name == "context_usage")
@@ -529,3 +520,21 @@ async def test_shutdown_stops_session_replay_at_current_entry(entry_service):
         assert (await anext(stream)).event == "entry"
         service.session_manager.stop_streams()
         assert await anext(stream, None) is None
+
+
+async def test_opening_session_stream_schedules_wakeup_reconcile_in_background(entry_service):
+    """会话恢复（打开 entry 流）在订阅就绪后后台对账终态唤醒，不在流内 await 会话锁。"""
+    service, store = entry_service
+    scheduled: list[str] = []
+
+    class _RecordingCoordinator:
+        def schedule_session_reconcile(self, session_id: str) -> None:
+            scheduled.append(session_id)
+
+    service.wakeup_coordinator = _RecordingCoordinator()
+    await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}])
+    async with contextlib.aclosing(service.stream_entry_events(SESSION_ID)) as stream:
+        assert (await anext(stream)).event == "entry"
+        service.session_manager.stop_streams()
+
+    assert scheduled == [SESSION_ID]

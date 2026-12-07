@@ -89,7 +89,7 @@ async function manyReady(page: Page) {
 
 defineRegionScenarios("项目大厅", [
   {
-    name: "打开大厅：问候区、筛选工具栏与项目卡",
+    name: "打开大厅：页头、筛选工具栏与项目卡",
     path: LOBBY_PATH,
     a11y: true,
     ready: async (page) => {
@@ -138,13 +138,31 @@ defineRegionScenarios("项目大厅", [
     },
   },
   {
-    name: "打开「新建项目」的下拉菜单",
+    name: "顶栏直接给出导入 ZIP 与新建项目两个按钮",
     path: LOBBY_PATH,
     api: MANY,
+    viewports: "both",
     ready: manyReady,
     act: async (page) => {
-      await page.getByRole("button", { name: "更多新建方式" }).click();
-      await expect(page.getByRole("menuitem", { name: "导入 ZIP…" })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "导入 ZIP…" })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "新建项目" })).toBeInViewport({ ratio: 1 });
+    },
+  },
+  {
+    name: "待修复卡片：首层给出可读说明与重试入口，展开的长技术原文换行不溢出卡片",
+    path: LOBBY_PATH,
+    api: MANY,
+    viewports: "both",
+    ready: manyReady,
+    act: async (page) => {
+      const card = projectList(page).getByRole("listitem").nth(2);
+      await expect(card.getByText(/项目数据升级没有完成/)).toBeVisible();
+      await expect(card.getByRole("button", { name: "重试升级" })).toBeVisible();
+      await card.getByRole("button", { name: "技术详情" }).click();
+      const raw = card.getByText(LONG_REASON);
+      await expect(raw).toBeVisible();
+      const [cardBox, rawBox] = await Promise.all([card.boundingBox(), raw.boundingBox()]);
+      expect(rawBox!.x + rawBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width + 0.5);
     },
   },
   {

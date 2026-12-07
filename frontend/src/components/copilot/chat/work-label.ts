@@ -85,6 +85,12 @@ const SUMMARY_ENUM_KEYS = {
     grid: "tool_summary_media_type_grid",
     audio: "tool_summary_media_type_audio",
   },
+  task_status: {
+    pending: "tool_task_status_pending",
+    in_progress: "tool_task_status_in_progress",
+    completed: "tool_task_status_completed",
+    deleted: "tool_task_status_deleted",
+  },
   file_scope: {
     all: "tool_summary_file_scope_all",
     source: "tool_summary_file_scope_source",
@@ -169,7 +175,8 @@ export function createSummaryFormat(
     text: str,
     enumLabel: (group, value) => {
       const token = str(value);
-      const key = token ? (SUMMARY_ENUM_KEYS[group] as Partial<Record<string, SummaryEnumKey>>)[token] : undefined;
+      const keys: Partial<Record<string, SummaryEnumKey>> = SUMMARY_ENUM_KEYS[group];
+      const key = Object.hasOwn(keys, token) ? keys[token] : undefined;
       return key ? t(`dashboard:${key}`) : "";
     },
     path: (value) => str(value).split("/").slice(-2).join("/"),
@@ -233,6 +240,10 @@ const BUILTIN_TOOLS: Record<string, { key: string; icon: LucideIcon }> = {
   WebSearch: { key: "tool_builtin_web_search", icon: Globe },
   WebFetch: { key: "tool_builtin_web_fetch", icon: Globe },
   TodoWrite: { key: "tool_builtin_todo_write", icon: ListChecks },
+  TaskCreate: { key: "tool_builtin_task_create", icon: ListChecks },
+  TaskUpdate: { key: "tool_builtin_task_update", icon: ListChecks },
+  TaskList: { key: "tool_builtin_task_list", icon: ListChecks },
+  TaskGet: { key: "tool_builtin_task_get", icon: ListChecks },
   AskUserQuestion: { key: "tool_builtin_ask_user_question", icon: MessageCircleQuestion },
 };
 
@@ -265,6 +276,27 @@ function builtinSummary(name: string, input: ToolInput, t: TFunction, f: Summary
       const completed = todos.filter((todo) => todo.status === "completed").length;
       return todos.length > 0 ? t("dashboard:tool_summary_todo", { completed, total: todos.length }) : "";
     }
+    case "TaskCreate":
+      return (
+        f.text(input.subject) ||
+        f.text(input.title) ||
+        f.text(input.activeForm) ||
+        f.text(input.description)
+      );
+    case "TaskUpdate": {
+      const taskId = f.text(input.taskId);
+      return f.join(
+        f.text(input.subject) || f.text(input.activeForm),
+        f.enumLabel("task_status", input.status) || f.text(input.status),
+        taskId ? `#${taskId}` : "",
+      );
+    }
+    case "TaskGet": {
+      const taskId = f.text(input.taskId);
+      return taskId ? `#${taskId}` : "";
+    }
+    case "TaskList":
+      return "";
     case "AskUserQuestion":
       return f.join(...f.field(input.questions, "question").map(str));
     case "BashOutput":

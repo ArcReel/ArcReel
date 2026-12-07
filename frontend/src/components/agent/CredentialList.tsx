@@ -1,4 +1,4 @@
-import { CheckCircle, Loader2, Pencil, PlayCircle, Trash2 } from "lucide-react";
+import { CheckCircle, KeyRound, Loader2, Pencil, PlayCircle, Trash2, UserCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
@@ -6,24 +6,24 @@ import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { CatalogEntryHit } from "@/types";
-import type { AgentCredential, AgentCredentialTier, TestConnectionResponse } from "@/types/agent-credential";
+import type { AgentConnection, AgentConnectionTier, TestConnectionResponse } from "@/types/agent-connection";
 
 import { CredentialTierPricing } from "./CredentialTierPricing";
 import { PresetIcon } from "./PresetIcon";
 import { TestResultPanel } from "./TestResultPanel";
 
 interface Props {
-  credentials: AgentCredential[];
+  credentials: AgentConnection[];
   busyId?: number | null;
   testedId?: number | null;
   testResult?: TestConnectionResponse | null;
   onActivate: (id: number) => void;
   onTest: (id: number) => void;
-  onEdit: (cred: AgentCredential) => void;
-  onDelete: (cred: AgentCredential) => void;
+  onEdit: (conn: AgentConnection) => void;
+  onDelete: (conn: AgentConnection) => void;
   tierBusyIds?: ReadonlySet<number>;
-  onBindTier: (id: number, tier: AgentCredentialTier, entry: CatalogEntryHit) => void;
-  onUnbindTier: (id: number, tier: AgentCredentialTier) => void;
+  onBindTier: (id: number, tier: AgentConnectionTier, entry: CatalogEntryHit) => void;
+  onUnbindTier: (id: number, tier: AgentConnectionTier) => void;
 }
 
 const NO_BUSY_IDS: ReadonlySet<number> = new Set();
@@ -55,6 +55,7 @@ export function CredentialList({
     <ul className="flex flex-col gap-3">
       {credentials.map((c) => {
         const busy = busyId === c.id;
+        const isSubscription = c.auth_mode === "subscription";
         return (
           <li
             key={c.id}
@@ -66,8 +67,8 @@ export function CredentialList({
           >
             <div className="flex items-start gap-3">
               <PresetIcon iconKey={c.icon_key} size={28} />
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <TruncatedText text={c.display_name} className="text-sm font-medium" />
                   {c.is_active && (
                     <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary/15 px-1.5 py-0.5 text-xs text-primary">
@@ -75,8 +76,30 @@ export function CredentialList({
                       {t("is_active")}
                     </span>
                   )}
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                    {isSubscription ? (
+                      <UserCheck aria-hidden className="size-3" />
+                    ) : (
+                      <KeyRound aria-hidden className="size-3" />
+                    )}
+                    {t(isSubscription ? "agent_auth_mode_subscription" : "agent_auth_mode_api_key")}
+                  </span>
+                  <span className="inline-flex shrink-0 items-center rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                    {t(
+                      c.billing_mode === "subscription"
+                        ? "agent_billing_mode_subscription"
+                        : "agent_billing_mode_metered",
+                    )}
+                  </span>
                 </div>
-                <TruncatedText text={c.base_url} className="font-mono text-xs text-muted-foreground" />
+                {isSubscription ? (
+                  <TruncatedText
+                    text={[c.account_label, c.plan_tier].filter(Boolean).join(" · ") || c.engine_kind}
+                    className="text-xs text-muted-foreground"
+                  />
+                ) : (
+                  <TruncatedText text={c.base_url ?? ""} className="font-mono text-xs text-muted-foreground" />
+                )}
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 <Button variant="outline" size="sm" onClick={() => onTest(c.id)} disabled={busy} aria-busy={busy}>
@@ -131,20 +154,24 @@ export function CredentialList({
                 )}
               </div>
             </div>
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 border-t border-border pt-3 text-xs @md/page:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]">
-              <dt className="text-muted-foreground">{t("cred_api_key")}</dt>
-              <dd className="min-w-0">
-                <TruncatedText text={c.api_key_masked} className="font-mono" />
-              </dd>
-              <dt className="text-muted-foreground">{t("cred_multiplier_label")}</dt>
-              <dd className="tabular-nums">×{c.multiplier}</dd>
-            </dl>
-            <CredentialTierPricing
-              tiers={c.tiers}
-              busy={tierBusyIds.has(c.id)}
-              onBind={(tier, entry) => onBindTier(c.id, tier, entry)}
-              onUnbind={(tier) => onUnbindTier(c.id, tier)}
-            />
+            {!isSubscription && (
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 border-t border-border pt-3 text-xs @md/page:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">{t("agent_auth_mode_api_key")}</dt>
+                <dd className="min-w-0">
+                  <TruncatedText text={c.api_key_masked ?? "—"} className="font-mono" />
+                </dd>
+                <dt className="text-muted-foreground">{t("cred_multiplier_label")}</dt>
+                <dd className="tabular-nums">×{c.multiplier}</dd>
+              </dl>
+            )}
+            {c.billing_mode === "metered" && (
+              <CredentialTierPricing
+                tiers={c.tiers}
+                busy={tierBusyIds.has(c.id)}
+                onBind={(tier, entry) => onBindTier(c.id, tier, entry)}
+                onUnbind={(tier) => onUnbindTier(c.id, tier)}
+              />
+            )}
             {testedId === c.id && testResult && <TestResultPanel result={testResult} />}
           </li>
         );

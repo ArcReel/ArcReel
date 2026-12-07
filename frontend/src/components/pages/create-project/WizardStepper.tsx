@@ -3,15 +3,14 @@ import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
-export type WizardStep = 1 | 2 | 3;
+export type WizardStep = 1 | 2;
 
 const STEP_LABEL_KEYS: Record<WizardStep, string> = {
   1: "templates:wizard_step_basics",
-  2: "templates:wizard_step_generation",
-  3: "templates:wizard_step_style",
+  2: "templates:wizard_step_style",
 };
 
-const STEPS: readonly WizardStep[] = [1, 2, 3];
+const STEPS: readonly WizardStep[] = [1, 2];
 
 export function WizardStepper({ current }: { current: WizardStep }) {
   const { t } = useTranslation(["dashboard", "templates"]);

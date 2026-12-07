@@ -222,7 +222,7 @@ describe("GridPreviewPanel split", () => {
 
     render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
 
-    const splitBtn = await screen.findByText("切分落格");
+    const splitBtn = await screen.findByText("拆分为分镜图");
     fireEvent.click(splitBtn);
 
     await waitFor(() => {
@@ -244,7 +244,7 @@ describe("GridPreviewPanel split", () => {
     });
 
     render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
-    fireEvent.click(await screen.findByText("切分落格"));
+    fireEvent.click(await screen.findByText("拆分为分镜图"));
 
     await waitFor(() => {
       expect(useAppStore.getState().toast?.text).toContain("已切分 2 格");
@@ -263,7 +263,7 @@ describe("GridPreviewPanel split", () => {
 
     render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
 
-    const splitBtn = (await screen.findByText("切分落格")).closest("button");
+    const splitBtn = (await screen.findByText("拆分为分镜图")).closest("button");
     expect(splitBtn?.disabled).toBe(true);
   });
 });
@@ -294,7 +294,7 @@ describe("GridPreviewPanel upload", () => {
       expect(API.uploadGridImage).toHaveBeenCalledWith("demo", "grid-1", expect.any(File));
       expect(useProjectsStore.getState().assetFingerprints["grids/grid-1.png"]).toBe(99);
       expect(useAppStore.getState().gridsRevision).toBe(revisionBefore + 1);
-      expect(useAppStore.getState().toast?.text).toContain("联合图已上传");
+      expect(useAppStore.getState().toast?.text).toContain("宫格图已上传");
     });
   });
 });

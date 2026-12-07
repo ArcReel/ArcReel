@@ -6,7 +6,7 @@ sidebar_position: 5
 
 # Asset Libraries and Object Storage {#object-storage-and-asset-library}
 
-Object storage and provider asset libraries are configured in two separate sections under Settings: **Settings → Media storage** and **Settings → Provider asset library**. Both are optional. Projects use local files by default.
+Object storage and provider asset libraries are configured in two separate sections under Settings: **Settings → Media storage** and **Settings → Provider asset library**, both in the **Advanced / Developer** group at the bottom of the settings sidebar. Both are optional. Projects use local files by default.
 
 - To keep newly saved images in your own S3-compatible bucket (or provide external image URLs for provider asset library uploads and model [image URL input](./providers.md#model-settings)), configure a connection under **Settings → Media storage**; see [Configure Connections and Credentials](#configure-asset-storage) and [Save New Images to Object Storage](#remote-image-storage).
 - To let a model reference images reviewed by the provider, set up an asset library account and bind its inference credential under **Settings → Provider asset library**. Then [upload an image](#upload-to-asset-library) or [select an existing asset](#select-from-asset-library).

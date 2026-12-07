@@ -100,6 +100,17 @@ describe("StudioLayout", () => {
     expect(screen.getByRole("button", { name: "折叠侧栏" })).toHaveAttribute("aria-expanded", "true");
   });
 
+  it("restores the user's expanded sidebar when going back from an episode to the episode list", () => {
+    const { navigate } = renderShell("/episodes");
+    expect(screen.getByRole("button", { name: "折叠侧栏" })).toHaveAttribute("aria-expanded", "true");
+
+    act(() => navigate("/episodes/1"));
+    expect(screen.getByRole("button", { name: "展开侧栏" })).toHaveAttribute("aria-expanded", "false");
+
+    act(() => navigate("/episodes"));
+    expect(screen.getByRole("button", { name: "折叠侧栏" })).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("lists every episode on the icon rail even when the hidden search box still holds a query", () => {
     vi.spyOn(useCostStore.getState(), "debouncedFetch").mockImplementation(() => {});
     useProjectsStore.setState({

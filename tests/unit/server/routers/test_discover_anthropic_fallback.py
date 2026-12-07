@@ -51,7 +51,7 @@ async def test_discover_falls_back_to_active_credential(discover_client, monkeyp
     monkeypatch.setattr("lib.custom_provider.discovery.discover_models", fake_discover)
 
     create_resp = await discover_client.post(
-        "/api/v1/agent/credentials",
+        "/api/v1/agent/connections",
         json={"preset_id": "deepseek", "api_key": "stored-sk"},
     )
     assert create_resp.status_code == 201, create_resp.text

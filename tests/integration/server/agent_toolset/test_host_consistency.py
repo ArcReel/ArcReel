@@ -35,7 +35,6 @@ from lib.project.project_migration_failure import (
     record_migration_failure,
 )
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from server.agent_runtime.arcreel_mcp import build_arcreel_mcp_server
 from server.agent_toolset.content_read import GET_PROJECT_CONTENT, GET_SCRIPT_PLAN_CONTENT
 from server.agent_toolset.declaration import (
     MIGRATION_REFUSAL_NOTE,
@@ -45,9 +44,9 @@ from server.agent_toolset.declaration import (
     ReadCheck,
     ToolDeclaration,
     UnscopedToolDeclaration,
+    invoke_declaration,
     tool_description,
 )
-from server.agent_toolset.embedded import embedded_server
 from server.agent_toolset.envelope import json_value
 from server.agent_toolset.grid_storyboards import GENERATE_GRID
 from server.agent_toolset.image_review import INSPECT_IMAGES
@@ -59,10 +58,22 @@ from server.agent_toolset.script_authoring import (
     GENERATE_SCRIPT_PLAN,
 )
 from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT, PATCH_SCRIPT_PLAN
-from server.agent_toolset.toolset import AGENT_TOOLSET, ARCREEL_MCP_TOOL_IDS, MIGRATION_BLOCKED_TOOL_IDS
+from server.agent_toolset.toolset import (
+    AGENT_TOOLSET,
+    ARCREEL_MCP_TOOL_IDS,
+    MIGRATION_BLOCKED_TOOL_IDS,
+    SESSION_ALLOWED_TOOL_IDS,
+    SESSION_DENIED_UNSCOPED_TOOL_IDS,
+)
 from server.agent_toolset.video_review import INSPECT_VIDEO_UNITS
 from server.remote_mcp import build_remote_mcp_server
 from server.services.project.workflow_planner import WorkflowPlanner
+from server.session_mcp import (
+    _CURRENT_SESSION_GRANT,
+    _SESSION_ASYNC_TASK_NOTE,
+    SessionMCPTokenGrant,
+    build_session_mcp_server,
+)
 from server.tool_runtime import (
     CallerContext,
     GenerationBatchToolRequest,
@@ -197,26 +208,40 @@ def _answering[DeclarationT: ToolDeclaration[Any, Any]](
     return replace(declaration, handler=handler)
 
 
-async def _call_server(server: Server, name: str, arguments: dict[str, Any]) -> types.CallToolResult:
-    """经 in-process server 的请求入口调用，拿到的就是模型能看到的 content 与 isError。"""
-    request = types.CallToolRequest(params=types.CallToolRequestParams(name=name, arguments=arguments))
-    result = (await server.request_handlers[types.CallToolRequest](request)).root
-    assert isinstance(result, types.CallToolResult)
-    return result
+def _grant(data_root: Path, *, user_id: str = "u1") -> SessionMCPTokenGrant:
+    return SessionMCPTokenGrant(
+        token_hash="test",
+        session_id="sess-test",
+        project_name="demo",
+        data_root=data_root,
+        user_id=user_id,
+        role="main",
+    )
+
+
+async def _call_server(
+    server: Server, name: str, arguments: dict[str, Any], *, grant: SessionMCPTokenGrant | None = None
+) -> types.CallToolResult:
+    """经 session MCP server 的请求入口调用，拿到的就是模型能看到的 content 与 isError。"""
+    token = _CURRENT_SESSION_GRANT.set(grant) if grant is not None else None
+    try:
+        request = types.CallToolRequest(params=types.CallToolRequestParams(name=name, arguments=arguments))
+        result = (await server.request_handlers[types.CallToolRequest](request)).root
+        assert isinstance(result, types.CallToolResult)
+        return result
+    finally:
+        if token is not None:
+            _CURRENT_SESSION_GRANT.reset(token)
 
 
 async def _call_embedded(
     declaration: AgentToolDeclaration, arguments: dict[str, Any], services: Services
 ) -> types.CallToolResult:
-    server = embedded_server(
-        [declaration],
-        name="arcreel",
-        version="1.0.0",
-        scope=_scope(services.projects),
-        caller=CallerContext(user_id="u1", source="embedded"),
-        services=services,
-    )["instance"]
-    return await _call_server(server, declaration.name, arguments)
+    server = build_session_mcp_server(
+        declarations=[declaration],
+        services_factory=lambda _g: services,
+    )
+    return await _call_server(server, declaration.name, arguments, grant=_grant(services.projects.data_root))
 
 
 async def _call_remote(
@@ -242,8 +267,14 @@ def _embedded_json(result: types.CallToolResult) -> Any:
 
 
 async def _embedded_listing(seeded_projects: ProjectManager) -> dict[str, types.Tool]:
-    server = build_arcreel_mcp_server(project_name="demo", data_root=seeded_projects.data_root)["instance"]
-    result = (await server.request_handlers[types.ListToolsRequest](types.ListToolsRequest(method="tools/list"))).root
+    server = build_session_mcp_server()
+    token = _CURRENT_SESSION_GRANT.set(_grant(seeded_projects.data_root))
+    try:
+        result = (
+            await server.request_handlers[types.ListToolsRequest](types.ListToolsRequest(method="tools/list"))
+        ).root
+    finally:
+        _CURRENT_SESSION_GRANT.reset(token)
     assert isinstance(result, types.ListToolsResult)
     return {tool.name: tool for tool in result.tools}
 
@@ -254,16 +285,27 @@ async def test_both_host_listings_match_every_declaration(seeded_projects: Proje
     declared = {declaration.name for declaration in AGENT_TOOLSET}
     names = set().union(*_TOOLS_BY_POLICY.values())
     assert len(names) == sum(len(bucket) for bucket in _TOOLS_BY_POLICY.values())
-    assert set(embedded) == set(remote) == declared == set(ARCREEL_MCP_TOOL_IDS) == names
+    assert set(remote) == declared == set(ARCREEL_MCP_TOOL_IDS) == names
+    assert set(embedded) == SESSION_ALLOWED_TOOL_IDS
+    assert declared - set(embedded) == SESSION_DENIED_UNSCOPED_TOOL_IDS
     assert _TOOLS_BY_POLICY[Blocked] == MIGRATION_BLOCKED_TOOL_IDS
 
     for declaration in AGENT_TOOLSET:
         name = declaration.name
-        local, external = embedded[name], remote[name]
+        external = remote[name]
+        if name in SESSION_DENIED_UNSCOPED_TOOL_IDS:
+            assert name not in embedded
+            assert isinstance(declaration, UnscopedToolDeclaration)
+            assert external.description == declaration.description, name
+            continue
+        local = embedded[name]
         assert local.inputSchema == declaration.input_schema, name
         assert "project" not in local.inputSchema["properties"], name
         assert all(spec.get("description") for spec in local.inputSchema["properties"].values()), name
-        assert local.description == tool_description(declaration), name
+        expected_local_desc = tool_description(declaration) + (
+            _SESSION_ASYNC_TASK_NOTE if isinstance(declaration, ToolDeclaration) and declaration.long_task else ""
+        )
+        assert local.description == expected_local_desc, name
         if isinstance(declaration, UnscopedToolDeclaration):
             assert name in _TOOLS_BY_POLICY[UnscopedToolDeclaration], name
             assert external.inputSchema == local.inputSchema, name
@@ -278,8 +320,12 @@ async def test_both_host_listings_match_every_declaration(seeded_projects: Proje
                 "properties": {"project": PROJECT_PROPERTY, **local.inputSchema["properties"]},
                 "required": ["project", *local.inputSchema.get("required", [])],
             }, name
-            assert external.description == local.description + (LONG_TASK_NOTE if declaration.long_task else ""), name
-            assert local.description.endswith(MIGRATION_REFUSAL_NOTE) is (name in MIGRATION_BLOCKED_TOOL_IDS), name
+            assert external.description == tool_description(declaration) + (
+                LONG_TASK_NOTE if declaration.long_task else ""
+            ), name
+            assert tool_description(declaration).endswith(MIGRATION_REFUSAL_NOTE) is (
+                name in MIGRATION_BLOCKED_TOOL_IDS
+            ), name
             output_schema = (
                 declaration.output_model.model_json_schema(mode="serialization") if declaration.output_model else None
             )
@@ -313,9 +359,9 @@ async def test_invalid_arguments_are_rejected_as_the_same_invalid_request_by_bot
 ) -> None:
     declaration = GET_PROJECT_CONTENT
     arguments = {"unexpected": 1}
-    session_server = build_arcreel_mcp_server(project_name="demo", data_root=seeded_projects.data_root)["instance"]
+    session_server = build_session_mcp_server(services_factory=lambda _g: services)
 
-    embedded = await _call_server(session_server, declaration.name, arguments)
+    embedded = await _call_server(session_server, declaration.name, arguments, grant=_grant(seeded_projects.data_root))
     remote = await _call_remote(declaration, {"project": "demo", **arguments}, services)
 
     assert embedded.isError is True
@@ -453,14 +499,14 @@ async def test_plan_patch_returns_the_same_revision_and_issues_in_both_hosts(
     assert any(issue["code"] == "empty_script_plan" for issue in result["blocking_issues"])
 
 
-async def test_list_projects_returns_the_same_unscoped_result_in_both_hosts(services: Services) -> None:
+async def test_list_projects_is_denied_in_session_mcp_and_allowed_in_remote(services: Services) -> None:
     embedded = await _call_embedded(LIST_PROJECTS, {}, services)
     remote = await _call_remote(LIST_PROJECTS, {}, services)
 
-    assert embedded.isError is remote.isError is False
+    assert embedded.isError is True
+    assert _embedded_json(embedded)["problem"]["code"] == "tool_not_allowed_in_session"
+    assert remote.isError is False
     assert remote.structuredContent is not None
-    assert _embedded_json(embedded) == remote.structuredContent
-    assert _texts(embedded) == _texts(remote)
     assert [project["name"] for project in remote.structuredContent["projects"]] == ["demo"]
 
 
@@ -559,18 +605,17 @@ async def test_embedded_terminal_generation_result_has_the_shape_remote_polling_
     declaration = next(declaration for declaration in AGENT_TOOLSET if declaration.name == "generate_assets")
     arguments = {"type": "character", "names": ["李四"]}
     waiter = AsyncMock(return_value=([], []))
-    embedded_caller = CallerContext(user_id="u1", source="embedded", batch_waiter=waiter)
+    embedded_caller = CallerContext(user_id="u1", source="session_mcp", batch_waiter=waiter)
     remote_caller = CallerContext(user_id="u1", source="mcp")
 
-    session_server = embedded_server(
-        [declaration],
-        name="arcreel",
-        version="1.0.0",
-        scope=_scope(seeded_projects),
-        caller=embedded_caller,
-        services=services,
-    )["instance"]
-    embedded = await _call_server(session_server, declaration.name, arguments)
+    assert isinstance(declaration, ToolDeclaration)
+    embedded_outcome = await invoke_declaration(
+        declaration,
+        arguments,
+        _scope(seeded_projects),
+        embedded_caller,
+        services,
+    )
     remote = await remote_tool(
         declaration, projects=seeded_projects, services=services, caller=lambda: remote_caller
     ).run({"project": "demo", **arguments})
@@ -584,10 +629,9 @@ async def test_embedded_terminal_generation_result_has_the_shape_remote_polling_
         services,
     )
 
-    terminal = _embedded_json(embedded)
-    assert embedded.isError is True
-    assert len(_texts(embedded)) == 2
-    assert set(terminal) == {"generation_result", "batch_id"}
+    assert embedded_outcome.value is not None
+    terminal = json_value(embedded_outcome.value)
+    assert {"generation_result", "batch_id"} <= set(terminal)
     assert remote.isError is False
     assert set(remote.structuredContent) == {"generation_batch"}
     assert polled.value is not None

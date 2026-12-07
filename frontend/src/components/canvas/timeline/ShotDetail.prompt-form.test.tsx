@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import { ShotDetail } from "./ShotDetail";
 import { API } from "@/api";
+import { LeaveGuardProvider, useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import type { ItemPromptPreview, NarrationSegment } from "@/types";
 import { createDeferred } from "@/test/deferred";
 import { makeNarrationSegment } from "@/test/factories";
@@ -57,7 +58,7 @@ describe("ShotDetail 提示词形态切换", () => {
     const onUpdatePrompt = vi.fn();
     renderDetail(makeSegment(), { onUpdatePrompt });
 
-    const [imageToText] = screen.getAllByRole("button", { name: "文本" });
+    const [imageToText] = screen.getAllByRole("button", { name: "转为文本编辑" });
     fireEvent.click(imageToText);
 
     await waitFor(() => expect(spy).toHaveBeenCalledWith("demo", "E1S01", "episode_1.json"));
@@ -71,19 +72,74 @@ describe("ShotDetail 提示词形态切换", () => {
     );
   });
 
-  it("文本 → 结构化须显式确认丢弃文本，确认后字段留空不做解析", () => {
+  it("文本 → 结构化须显式确认清空文本，确认后字段留空不做解析", () => {
     renderDetail(makeSegment({ image_prompt: "一段纯文本提示词" }));
 
-    const [imageToStructured] = screen.getAllByRole("button", { name: "结构化" });
+    const imageToStructured = screen.getByRole("button", { name: "清空文本并改用结构化编辑" });
     fireEvent.click(imageToStructured);
 
-    expect(screen.getByText("切换回结构化提示词？")).toBeInTheDocument();
+    const dialog = screen.getByRole("alertdialog", { name: "清空文本并改用结构化编辑？" });
     expect(screen.getByDisplayValue("一段纯文本提示词")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "丢弃并切换" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "清空文本并改用结构化编辑" }));
 
     expect(screen.queryByDisplayValue("一段纯文本提示词")).not.toBeInTheDocument();
     expect(screen.getByText("镜头")).toBeInTheDocument();
+  });
+
+  it("显式形态转换进入草稿态：支持放弃还原、触发 LeaveGuard 离开拦截与保存并生成", async () => {
+    vi.spyOn(API, "previewScriptItemPrompts").mockResolvedValue(preview());
+    const onUpdatePrompt = vi.fn().mockResolvedValue(true);
+    const onGenerateStoryboard = vi.fn();
+    const left = vi.fn();
+    function LeaveTrigger() {
+      const confirmLeave = useConfirmLeave();
+      return (
+        <button type="button" onClick={() => confirmLeave(left)}>
+          触发离开
+        </button>
+      );
+    }
+
+    render(
+      <LeaveGuardProvider>
+        <LeaveTrigger />
+        <ShotDetail
+          segment={makeSegment()}
+          segmentId="E1S01"
+          contentMode="narration"
+          aspectRatio="9:16"
+          projectName="demo"
+          scriptFile="episode_1.json"
+          selectedIndex={0}
+          totalCount={1}
+          onPrev={() => {}}
+          onNext={() => {}}
+          durationOptions={[8]}
+          onUpdatePrompt={onUpdatePrompt}
+          onGenerateStoryboard={onGenerateStoryboard}
+        />
+      </LeaveGuardProvider>,
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: "转为文本编辑" })[0]);
+    expect(await screen.findByDisplayValue(/Scene: 雨夜街道/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "触发离开" }));
+    const guard = await screen.findByRole("alertdialog");
+    expect(left).not.toHaveBeenCalled();
+    fireEvent.click(within(guard).getByRole("button", { name: "继续编辑" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(screen.getByDisplayValue("雨夜街道")).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "转为文本编辑" })[0]);
+    expect(await screen.findByDisplayValue(/Scene: 雨夜街道/)).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /保存并生成/ })[0]);
+    await waitFor(() => expect(onUpdatePrompt).toHaveBeenCalledWith("E1S01", { image_prompt: RENDERED_IMAGE_PROMPT }));
+    await waitFor(() => expect(onGenerateStoryboard).toHaveBeenCalledWith("E1S01"));
+    expect(onUpdatePrompt.mock.invocationCallOrder[0]).toBeLessThan(onGenerateStoryboard.mock.invocationCallOrder[0]);
   });
 
   it("渲染不出最终提示词时不切换形态，就地给出后端的不可用原因", async () => {
@@ -92,7 +148,7 @@ describe("ShotDetail 提示词形态切换", () => {
     const spy = vi.spyOn(API, "previewScriptItemPrompts").mockResolvedValue(unavailable);
     renderDetail(makeSegment());
 
-    const [imageToText] = screen.getAllByRole("button", { name: "文本" });
+    const [imageToText] = screen.getAllByRole("button", { name: "转为文本编辑" });
     fireEvent.click(imageToText);
 
     await waitFor(() => expect(spy).toHaveBeenCalled());
@@ -105,7 +161,7 @@ describe("ShotDetail 提示词形态切换", () => {
 
     fireEvent.change(screen.getByDisplayValue("雨夜街道"), { target: { value: "改过的画面" } });
 
-    for (const button of screen.getAllByRole("button", { name: "文本" })) {
+    for (const button of screen.getAllByRole("button", { name: "转为文本编辑" })) {
       expect(button).toBeDisabled();
     }
   });
@@ -117,7 +173,7 @@ describe("ShotDetail 结构化 → 文本切换在途", () => {
     vi.spyOn(API, "previewScriptItemPrompts").mockReturnValue(pending.promise);
     renderDetail(makeSegment());
 
-    fireEvent.click(screen.getAllByRole("button", { name: "文本" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "转为文本编辑" })[0]);
 
     expect(screen.getByDisplayValue("雨夜街道")).toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: /添加引用/ })).toBeDisabled();
@@ -155,7 +211,7 @@ describe("ShotDetail 结构化 → 文本切换在途", () => {
       }),
     );
 
-    fireEvent.click(screen.getAllByRole("button", { name: "文本" })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: "转为文本编辑" })[1]);
     expect(screen.getByDisplayValue("撑伞走过")).toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: "清除台词" })).toBeDisabled();
 
@@ -173,7 +229,7 @@ describe("ShotDetail 最终提示词预览", () => {
     const spy = vi.spyOn(API, "previewScriptItemPrompts").mockResolvedValue(preview());
     renderDetail(makeSegment());
 
-    const [, videoButton] = screen.getAllByRole("button", { name: "查看提示词" });
+    const [, videoButton] = screen.getAllByRole("button", { name: "查看最终提示词" });
     expect(spy).not.toHaveBeenCalled();
     fireEvent.click(videoButton);
 
@@ -190,7 +246,7 @@ describe("ShotDetail 最终提示词预览", () => {
     const request = vi.spyOn(API, "previewScriptItemPrompts").mockResolvedValue(preview());
     renderDetail(makeSegment(), { onUpdatePrompt: save });
     fireEvent.change(screen.getByDisplayValue("雨夜街道"), { target: { value: "改过的画面" } });
-    fireEvent.click(screen.getAllByRole("button", { name: "保存并预览" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "保存并查看最终提示词" })[0]);
     const dialog = await screen.findByRole("dialog", { name: "分镜图最终提示词" });
     expect(await within(dialog).findByText(/Scene: 雨夜街道/)).toBeInTheDocument();
     expect(save.mock.invocationCallOrder[0]).toBeLessThan(request.mock.invocationCallOrder[0]);
@@ -202,7 +258,7 @@ describe("ShotDetail 最终提示词预览", () => {
     const request = vi.spyOn(API, "previewScriptItemPrompts").mockResolvedValue(preview());
     renderDetail(makeSegment(), { onUpdatePrompt: save });
     fireEvent.change(screen.getByDisplayValue("雨夜街道"), { target: { value: "改过的画面" } });
-    fireEvent.click(screen.getAllByRole("button", { name: "保存并预览" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "保存并查看最终提示词" })[0]);
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(request).not.toHaveBeenCalled();

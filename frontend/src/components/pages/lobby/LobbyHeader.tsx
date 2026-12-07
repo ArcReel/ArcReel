@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Link } from "wouter";
-import { Bot, ChevronDown, FileArchive, Library, Loader2, Plus, Search, Settings, Trash2 } from "lucide-react";
+import { Bot, FileArchive, Library, Loader2, Plus, Search, Settings, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { ROUTE_APP_ASSETS, ROUTE_APP_SETTINGS, settingsSectionPath } from "@/app-routes";
@@ -8,13 +8,6 @@ import { BRAND } from "@/branding";
 import { DocsIconLink } from "@/components/shared/DocsIconLink";
 import { PageHeader } from "@/components/shared/page-shell/PageHeader";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ONBOARDING_ANCHORS } from "@/onboarding/anchors";
@@ -72,27 +65,18 @@ export function LobbyHeader({ query, onQueryChange, onCreate, onImport, importin
             <TooltipContent>{t("dashboard:lobby_deleted_projects")}</TooltipContent>
           </Tooltip>
           <span aria-hidden className="mx-1 h-5 w-px bg-border" />
-          <ButtonGroup>
-            <Button onClick={onCreate} data-onboarding={ONBOARDING_ANCHORS.lobbyCreateProject}>
-              <Plus aria-hidden data-icon="inline-start" />
-              {t("dashboard:lobby_new_project")}
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button size="icon" aria-label={t("dashboard:lobby_more_create_options")} aria-busy={importing} />
-                }
-              >
-                {importing ? <Loader2 aria-hidden className="animate-spin" /> : <ChevronDown aria-hidden />}
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem disabled={importing} onClick={onImport}>
-                  <FileArchive aria-hidden />
-                  {t("dashboard:lobby_import_zip_ellipsis")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </ButtonGroup>
+          <Button variant="outline" disabled={importing} aria-busy={importing} onClick={onImport}>
+            {importing ? (
+              <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
+            ) : (
+              <FileArchive aria-hidden data-icon="inline-start" />
+            )}
+            {t("dashboard:lobby_import_zip_ellipsis")}
+          </Button>
+          <Button onClick={onCreate} data-onboarding={ONBOARDING_ANCHORS.lobbyCreateProject}>
+            <Plus aria-hidden data-icon="inline-start" />
+            {t("dashboard:lobby_new_project")}
+          </Button>
           <DocsIconLink />
           <IconLink
             href={ROUTE_APP_SETTINGS}

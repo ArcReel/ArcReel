@@ -153,7 +153,7 @@ describe("onboarding anchors", () => {
     useOnboardingStore.setState({ active: true });
     renderLobby();
 
-    expect(await screen.findAllByText("爱丽丝梦游仙境")).toHaveLength(2);
+    expect(await screen.findAllByText("爱丽丝梦游仙境")).toHaveLength(1);
     expect(useProjectsStore.getState().projects).toEqual([]);
     expect(API.listProjects).toHaveBeenCalledTimes(1);
   });

@@ -13,7 +13,7 @@ MESSAGES: dict[str, str] = {
     "provider_name_kling": "可灵 Kling",
     "provider_name_agnes": "Agnes",
     "deleted_provider_display_name": "已删除的供应商",
-    "deleted_agent_provider_display_name": "已删除的 Agent 供应商",
+    "deleted_agent_provider_display_name": "已删除的智能体接入",
     "provider_desc_gemini-aistudio": "Google 开发的网页端集成开发环境，用于基于生成式 AI 模型设计应用原型。",
     "provider_desc_gemini-vertex": "Google Cloud 提供的机器学习服务，已更名为 Gemini Enterprise Agent Platform。",
     "provider_desc_ark": "字节跳动旗下火山引擎的大模型服务平台（MaaS），面向企业提供模型精调、评测与推理等服务。",

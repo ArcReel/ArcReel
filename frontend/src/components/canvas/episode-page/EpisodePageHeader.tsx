@@ -53,10 +53,12 @@ export function EpisodePageHeader({
   };
   return (
     <header className="shrink-0 border-b border-border">
-      <div className="flex h-11 items-center gap-3 px-4">
+      <div className="flex h-11 items-center gap-2 px-4 @min-[960px]/canvas:gap-3">
         {head}
-        {sourceEntry}
-        {progress}
+        <div className="flex shrink-0 items-center gap-1.5 @min-[960px]/canvas:gap-2">
+          {sourceEntry}
+          {progress}
+        </div>
       </div>
       <div className="flex h-10 items-center gap-3 px-4">
         <Tabs value={view} onValueChange={(next: EpisodeView) => onViewChange(next)} className="shrink-0">

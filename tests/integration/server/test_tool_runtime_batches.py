@@ -123,13 +123,13 @@ async def test_embedded_submission_keeps_non_default_user_on_batch_and_task(sess
         media_type="image",
         resource_id="E1S01",
         script_file="episode_01.json",
-        source="embedded",
+        source="session_mcp",
         unit_id="E1S01",
     )
 
     submission = await submit_media_generation(
         scope=ProjectScope(project_name="demo", data_root=tmp_path),
-        caller=CallerContext(user_id="embedded-user", source="embedded", batch_waiter=_enqueue_without_wait),
+        caller=CallerContext(user_id="embedded-user", source="session_mcp", batch_waiter=_enqueue_without_wait),
         services=services,
         operation="generate_storyboards",
         preflight=GenerationResultBuilder("generate_storyboards", GenerationSelectionMode.EXPLICIT).build(),
@@ -146,12 +146,12 @@ async def test_embedded_submission_keeps_non_default_user_on_batch_and_task(sess
         await queue.get_generation_batch(project_name="demo", batch_id=submission.batch.batch_id)
 
 
-@pytest.mark.parametrize("source", ["mcp", "embedded"])
+@pytest.mark.parametrize("source", ["mcp", "session_mcp"])
 @pytest.mark.parametrize("cancel_state", ["fresh", "task", "membership"])
 async def test_media_submission_cancellation_only_cleans_a_fresh_batch(
     session_factory,
     tmp_path: Path,
-    source: Literal["mcp", "embedded"],
+    source: Literal["mcp", "session_mcp"],
     cancel_state: str,
 ) -> None:
     reached_cancel_seam = asyncio.Event()
@@ -209,7 +209,7 @@ async def test_media_submission_cancellation_only_cleans_a_fresh_batch(
             caller=CallerContext(
                 user_id="default",
                 source=source,
-                batch_waiter=_enqueue_without_wait if source == "embedded" else None,
+                batch_waiter=_enqueue_without_wait if source == "session_mcp" else None,
             ),
             services=services,
             operation="generate_storyboards",
@@ -263,7 +263,7 @@ async def _storyboard_batch(queue: GenerationQueue, unit_ids: list[str]) -> str:
             requested=[GenerationBatchRequestedItem(unit_id=unit_id) for unit_id in unit_ids],
         ),
         blocked=[],
-        source="embedded",
+        source="session_mcp",
     )
 
 
@@ -283,7 +283,7 @@ async def test_batch_query_and_cancellation_read_the_durable_queue(db_factory, t
     batch_id = await _storyboard_batch(queue, ["E1S01"])
     enqueued = await _enqueue_storyboard(queue, batch_id, "E1S01")
     services, scope = _batch_services(tmp_path, queue)
-    caller = CallerContext(user_id="default", source="embedded")
+    caller = CallerContext(user_id="default", source="session_mcp")
     request = ToolRequest(GenerationBatchToolRequest(batch_id=batch_id))
 
     read = await get_generation_batch(request, scope, caller, services)
@@ -319,7 +319,7 @@ async def test_batch_cancellation_leaves_a_running_member_to_finish(db_factory, 
     assert claimed["task_id"] == running["task_id"]
     queued = await _enqueue_storyboard(queue, batch_id, "E1S02")
     services, scope = _batch_services(tmp_path, queue)
-    caller = CallerContext(user_id="default", source="embedded")
+    caller = CallerContext(user_id="default", source="session_mcp")
     request = ToolRequest(GenerationBatchToolRequest(batch_id=batch_id))
 
     cancelled = await cancel_generation_batch(request, scope, caller, services)

@@ -1,170 +1,127 @@
-"""分支会话服务：消息改写的单一入口（见 ``docs/adr/0058``）。
-
-给定原会话与锚点（该会话内某条用户消息），把锚点之前的 transcript 前缀复制
-到新 session_id 下，原会话标记 superseded 并记录指向新会话的指针。调用方只
-拿到一个可承接首条输入的新 session_id，不感知前缀是怎么拼出来的。
-"""
+"""Native session branching service backed by ``agent_session_event_log`` and driver native fork."""
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from uuid import uuid4
 
-from lib.agent.agent_session_store import make_project_key
-from lib.agent.agent_session_store.prefix_fork import InvalidAnchorError, SessionStoreLike, copy_session_prefix
 from server.agent_runtime.event_log import EventLogService
+from server.agent_runtime.models import SessionMeta
 from server.agent_runtime.session_store import SessionMetaStore
 
 logger = logging.getLogger(__name__)
 
 
 class SessionBranchError(RuntimeError):
-    """分支会话无法建立。"""
+    """Session branch cannot be created."""
 
 
 class BranchAnchorError(SessionBranchError):
-    """锚点不是该会话内一条可分叉的用户消息。
-
-    与其余失败分开，是因为它是调用方能改正的坏请求：事件日志解析不出锚点，
-    或解析出的 uuid 在 transcript 里查无此条 / 载有 tool_result 被切片拒绝。
-    """
+    """Anchor is not a forkable plain user message of the session."""
 
 
 @dataclass(frozen=True, slots=True)
 class BranchedSession:
-    """分支结果：一个已备好、等待首条输入的新会话。
-
-    ``resumable`` 为真时前缀已落库，以 ``resume=session_id`` 启动；为假即空前缀
-    （改写的是第一条消息），新会话就是一个全新会话，以 ``session_id=`` 预指定
-    该 id 启动即可——两条路径的会话身份都是本字段。
-    """
+    """Result of branching a session at an anchor user message."""
 
     session_id: str
     resumable: bool
+    fork_from_thread_id: str | None = None
+    fork_anchor_uuid: str | None = None
 
 
 class SessionBranchService:
-    """把「从某条用户消息处分叉」收敛为一次调用。"""
+    """Create a forked session by cloning event-log prefix entries and binding native fork metadata."""
 
     def __init__(
         self,
         *,
-        store: SessionStoreLike | None,
         meta_store: SessionMetaStore,
         event_log: EventLogService,
-        resolve_project_cwd: Callable[[str], Path | None],
     ) -> None:
-        self._store = store
         self._meta_store = meta_store
         self._event_log = event_log
-        self._resolve_project_cwd = resolve_project_cwd
 
-    async def branch(self, session_id: str, anchor_user_entry_uuid: str) -> BranchedSession:
-        """从 ``anchor_user_entry_uuid`` 处分叉 ``session_id``，返回新会话。
-
-        ``anchor_user_entry_uuid`` 是事件日志里那条用户条目的 uuid，由事件日志
-        解析成 transcript 域的锚点；解析不出即拒绝——锚点必须是本会话自己的
-        一条用户消息。本服务不感知两个 uuid 域的差异。
-        """
-        store = self._store
-        if store is None:
-            raise SessionBranchError(
-                "session branching requires the DB transcript store (ARCREEL_SDK_SESSION_STORE=db)"
-            )
-
+    async def validate_rewrite_anchor(self, session_id: str, anchor_entry_uuid: str) -> tuple[SessionMeta, str | None]:
         meta = await self._meta_store.get(session_id)
         if meta is None:
             raise SessionBranchError(f"session {session_id} not found")
+        if meta.archived_readonly:
+            raise SessionBranchError(f"archived legacy session {session_id} cannot be branched")
+        entries = await self._event_log.list_entries(session_id)
+        for index, entry in enumerate(entries):
+            if entry.get("uuid") != anchor_entry_uuid:
+                continue
+            if entry.get("type") != "user" or entry.get("subtype") or entry.get("parent_tool_use_id"):
+                break
+            if index == 0:
+                return meta, None
+            anchor = await self._event_log.resolve_prefix_anchor(session_id, entries[:index])
+            if not meta.engine_thread_id or not anchor:
+                raise BranchAnchorError("Native thread or message binding unavailable for the selected prefix")
+            return meta, anchor
+        raise BranchAnchorError(f"anchor {anchor_entry_uuid} is not a user message of session {session_id}")
 
-        project_cwd = await asyncio.to_thread(self._resolve_project_cwd, meta.project_name)
-        if project_cwd is None:
-            raise SessionBranchError(f"project {meta.project_name} of session {session_id} is unavailable")
-
-        anchor_uuid = await self._event_log.resolve_user_message_anchor(session_id, anchor_user_entry_uuid, project_cwd)
-        if anchor_uuid is None:
-            raise BranchAnchorError(f"anchor {anchor_user_entry_uuid} is not a user message of session {session_id}")
-
-        # SDK 以 session_id 作路径分量并校验 UUID 形态，非 UUID 会被静默当作
-        # 无此会话；新 id 必须是规范 uuid4 字符串。
+    async def branch(self, session_id: str, anchor_user_entry_uuid: str) -> BranchedSession:
+        meta, anchor_uuid = await self.validate_rewrite_anchor(session_id, anchor_user_entry_uuid)
         new_session_id = str(uuid4())
-        project_key = make_project_key(project_cwd)
         try:
-            copied = await copy_session_prefix(
-                store,
-                project_key=project_key,
-                session_id=session_id,
-                anchor_uuid=anchor_uuid,
-                new_session_id=new_session_id,
+            entries_copied = await self._event_log.store.copy_prefix_before_anchor(
+                session_id,
+                new_session_id,
+                anchor_user_entry_uuid,
             )
+            if entries_copied < 0:
+                raise BranchAnchorError(
+                    f"anchor {anchor_user_entry_uuid} was not found in event log of session {session_id}"
+                )
+
             await self._meta_store.create(
                 meta.project_name,
                 new_session_id,
+                title=meta.title,
                 fork_parent_session_id=session_id,
                 fork_anchor_uuid=anchor_uuid,
-                credential_id=meta.credential_id,
+                engine_kind=meta.engine_kind,
+                connection_id=meta.connection_id,
+                engine_thread_id=None,
+                account_ref=meta.account_ref,
+                permission_mode=meta.permission_mode,
+                archived_readonly=False,
                 model=meta.model,
                 reasoning_effort=meta.reasoning_effort,
             )
             if not await self._meta_store.mark_superseded(session_id, new_session_id):
                 raise SessionBranchError(f"session {session_id} has already been superseded by another branch")
-        except InvalidAnchorError as exc:
-            raise BranchAnchorError(
-                f"anchor {anchor_user_entry_uuid} is not a user message of session {session_id}: {exc}"
-            ) from exc
         except BaseException:
-            await self._discard(store, project_key, session_id, new_session_id)
+            await self.discard(session_id, new_session_id)
             raise
 
+        fork_from_thread_id = meta.engine_thread_id if entries_copied > 0 else None
         logger.info(
-            "branch session: origin=%s new=%s entries=%d subagents=%d",
+            "branch session: origin=%s new=%s entries=%d",
             session_id,
             new_session_id,
-            copied.entries_copied,
-            len(copied.subagent_subpaths),
+            entries_copied,
         )
-        return BranchedSession(session_id=new_session_id, resumable=copied.entries_copied > 0)
+        return BranchedSession(
+            session_id=new_session_id,
+            resumable=entries_copied > 0,
+            fork_from_thread_id=fork_from_thread_id,
+            fork_anchor_uuid=anchor_uuid if entries_copied > 0 else None,
+        )
 
     async def discard(self, origin_session_id: str, new_session_id: str) -> None:
-        """撤回一次已发布的分支，让原会话回到可再次改写的状态。
-
-        供编排层在「分支已建好、改写后的消息却没能派发出去」时收尾：那一步失败
-        即整次改写失败，分支不该留下——原会话的 superseded 指针不撤，用户就再也
-        改写不了它，而那个空转的新会话会顶替它出现在会话列表里。
-        """
-        store = self._store
-        if store is None:
-            return
-        meta = await self._meta_store.get(new_session_id)
-        project_cwd = (
-            await asyncio.to_thread(self._resolve_project_cwd, meta.project_name) if meta is not None else None
-        )
-        project_key = make_project_key(project_cwd) if project_cwd is not None else None
-        await self._discard(store, project_key, origin_session_id, new_session_id)
-
-    async def _discard(
-        self, store: SessionStoreLike, project_key: str | None, origin_session_id: str, new_session_id: str
-    ) -> None:
-        """撤回半成品分支：原会话的指针、新会话的 transcript 与元数据行都清掉。
-
-        清理自身的失败只记日志，不掩盖触发撤回的原始错误。先撤指针再删数据：
-        指针若已落库（例如提交后当场被取消），留着会让原会话指向一个即将不存在
-        的会话，且自己也从会话列表里消失。
-        """
+        """Roll back an incomplete branch so the origin session remains active."""
         try:
             await self._meta_store.clear_superseded(origin_session_id, new_session_id)
         except Exception:
             logger.exception("failed to discard superseded pointer of session %s", origin_session_id)
-        if project_key is None:
-            logger.warning("cannot locate transcript of incomplete branch %s: project key unresolved", new_session_id)
-        else:
-            try:
-                await store.delete({"project_key": project_key, "session_id": new_session_id})
-            except Exception:
-                logger.exception("failed to discard transcript of incomplete branch %s", new_session_id)
+        try:
+            await self._event_log.store.delete_session(new_session_id)
+        except Exception:
+            logger.exception("failed to discard event log of incomplete branch %s", new_session_id)
         try:
             await self._meta_store.delete(new_session_id)
         except Exception:

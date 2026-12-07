@@ -89,7 +89,7 @@ deploy/projects/               data root
 ├── arcreel.db                 default SQLite database (with -wal / -shm)
 ├── logs/                      application logs
 ├── vertex_keys/               Vertex AI credential files
-├── trial_runs/                output of endpoint "Test connection" runs
+├── trial_runs/                output of endpoint "Trial Run" executions
 └── runtime/                   migration markers, generation admission locks, image thumbnail cache, and other runtime state
 ```
 

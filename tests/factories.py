@@ -235,20 +235,6 @@ def make_session_meta(**overrides) -> SessionMeta:
     return SessionMeta(**defaults)
 
 
-def make_sdk_transcript_entry(
-    uuid: str, parent: str | None, entry_type: str, session_id: str, text: str
-) -> dict[str, Any]:
-    """一条 SDK 形态的 transcript 条目，供前缀分叉相关的测试搭建原会话历史。"""
-    return {
-        "uuid": uuid,
-        "parentUuid": parent,
-        "sessionId": session_id,
-        "type": entry_type,
-        "timestamp": "2026-01-01T00:00:00Z",
-        "message": {"role": entry_type, "content": text},
-    }
-
-
 def custom_endpoint_definition(**overrides: Any) -> dict[str, Any]:
     """最小可用的声明式调用端点定义：单张首帧、提交 + 轮询、扁平取值，校验零错误零警告。
 

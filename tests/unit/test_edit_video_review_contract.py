@@ -11,10 +11,9 @@ from pathlib import Path
 
 import yaml
 
-from server.agent_runtime.agent_access_policy import AgentAccessPolicy
-from server.agent_runtime.session_manager import SessionManager
 from server.media_tools.narration_audio import GenerateNarrationAudioRequest
 from server.media_tools.videos import GenerateVideosRequest
+from server.session_mcp import REVIEW_ROLE_TOOL_IDS
 
 REPO = Path(__file__).resolve().parents[2]
 SKILL = REPO / "agent_runtime_profile/.claude/skills/edit-video/SKILL.md"
@@ -39,14 +38,18 @@ def _frontmatter(path: Path) -> dict[str, object]:
     return yaml.safe_load(frontmatter)
 
 
-def test_review_footage_definition_grants_exactly_the_tools_the_access_policy_allows() -> None:
-    """frontmatter 的 tools 由 CLI 收窄，访问策略在 hook 上再拒一次；两份名单不一致时总有一层失效。"""
+def test_review_footage_definition_grants_only_read_and_review_role_tools() -> None:
+    """frontmatter 仅声明只读内置工具与 review 角色 MCP 工具；不越界暴露写入工具。"""
 
     meta = _frontmatter(REVIEWER)
     tools = {tool.strip() for tool in str(meta["tools"]).split(",")}
+    mcp_tools = {t.removeprefix("mcp__arcreel__") for t in tools if t.startswith("mcp__arcreel__")}
+    builtin_tools = {t for t in tools if not t.startswith("mcp__arcreel__")}
 
-    assert meta["name"] in AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS
-    assert tools == AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS[str(meta["name"])]
+    assert meta["name"] == "review-footage"
+    assert builtin_tools == {"Read", "Glob", "Grep"}
+    assert mcp_tools == {"inspect_video_units"}
+    assert mcp_tools <= REVIEW_ROLE_TOOL_IDS
     assert ".claude/skills/edit-video/references/footage-review.md" in REVIEWER.read_text(encoding="utf-8")
     assert FOOTAGE_REVIEW_REFERENCE.is_file()
 
@@ -71,11 +74,10 @@ def test_jump_links_in_the_delivery_use_the_formats_the_app_parses() -> None:
 
 
 def test_checklist_is_asked_through_a_registered_multi_select_question() -> None:
-    """勾选清单经 AskUserQuestion 多选一次问完：工具名与参数都是 SDK 契约，写错 Agent 就问不出清单。"""
+    """勾选清单经 AskUserQuestion 多选一次问完：工具名与参数契约须与技能描述一致。"""
 
     delivery = _section(SKILL.read_text(encoding="utf-8"), "一轮结束的交付")
 
-    assert "AskUserQuestion" in SessionManager.DEFAULT_ALLOWED_TOOLS
     assert "AskUserQuestion" in delivery
     assert "`multiSelect: true`" in delivery
 

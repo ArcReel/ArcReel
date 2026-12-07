@@ -353,7 +353,11 @@ defineRegionScenarios("分集视图", [
       await expectOnlyColumnsScroll(page);
       const text = await box(page.locator("[data-manuscript]"));
       expect(text.width).toBeLessThanOrEqual(641);
-      if (viewport(page).width === 1440) expect(text.width).toBeGreaterThan(600);
+      if (viewport(page).width === 1440) {
+        expect(text.width).toBeGreaterThan(440);
+        await page.getByRole("button", { name: "折叠侧栏" }).click();
+        await expect.poll(async () => (await box(page.locator("[data-manuscript]"))).width).toBeGreaterThan(600);
+      }
       const rail = await box(outline(page));
       expect(rail.width).toBeGreaterThanOrEqual(240);
       expect(rail.width).toBeLessThanOrEqual(300);

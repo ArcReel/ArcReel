@@ -202,9 +202,10 @@ describe("ComfyuiEndpointTestSection", () => {
     vi.spyOn(API, "getTrialRunArtifact").mockResolvedValue(new Blob(["video"]));
     renderSection();
 
+    expect(screen.getByText(/取消只会停止本地跟踪，ComfyUI 可能继续运行任务/)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "真实提交一次" }));
 
-    expect(await screen.findByLabelText("测试连接产物")).toHaveAttribute("src", "blob:trial-artifact");
+    expect(await screen.findByLabelText("试生成产物")).toHaveAttribute("src", "blob:trial-artifact");
     expect(screen.getByText("prompt_id p-1")).toBeInTheDocument();
     expect(screen.getByText("成片 42 秒")).toBeInTheDocument();
     const stages = screen.getByRole("list");
@@ -293,7 +294,7 @@ describe("ComfyuiEndpointTestSection", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "真实提交一次" }));
 
-    expect(await screen.findByRole("img", { name: "测试连接产物" })).toHaveAttribute("src", "blob:trial-artifact");
+    expect(await screen.findByRole("img", { name: "试生成产物" })).toHaveAttribute("src", "blob:trial-artifact");
     expect(screen.queryByText(/成片/)).not.toBeInTheDocument();
   });
 

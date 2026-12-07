@@ -5,7 +5,7 @@ import { recorded } from "../support/recorded.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 import { recordedDemoEpisode, workspaceOverride } from "../support/workspace-override.ts";
 
-const PATH = "/app/projects/demo/files";
+const PATH = "/app/projects/demo/settings?tab=files";
 const LISTING = "GET /api/v1/projects/demo/file-view";
 const EVENT_STREAM: ApiOverrides = {
   "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
@@ -142,7 +142,7 @@ defineRegionScenarios("文件视图", [
     act: async (page) => {
       await tree(page).getByRole("button", { name: /scripts/ }).click();
       await tree(page).getByRole("button", { name: new RegExp(String(scriptFile.name)) }).click();
-      await expect(page.getByRole("heading", { level: 2, name: String(scriptFile.name) })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 3, name: String(scriptFile.name) })).toBeVisible();
       await expect(page.getByRole("link", { name: "打开这一集" })).toBeVisible();
       await expect(page.getByLabel(`${String(scriptFile.name)} 的内容`)).toContainText('"segments": []');
     },
@@ -164,7 +164,7 @@ defineRegionScenarios("文件视图", [
       await expect.poll(() => nav.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
       await nav.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
       await expect(nav.getByRole("button", { name: new RegExp(`${LONG_NAME}_200\\.png`) })).toBeInViewport();
-      await expect(page.getByRole("heading", { level: 2, name: String(scriptFile.name) })).toBeInViewport();
+      await expect(page.getByRole("heading", { level: 3, name: String(scriptFile.name) })).toBeInViewport();
     },
   },
   {
@@ -225,6 +225,9 @@ defineRegionScenarios("文件视图", [
         body: { object: { episode: 1, item_id: "E1S09", position: 2 }, restored: [], download_only: [], degraded: false },
       },
       "GET /api/v1/projects/demo/workspace?episodes=1": workspaceOverride({
+        episodes: [{ ...firstEpisode, title: LONG_EPISODE_TITLE }],
+      })["GET /api/v1/projects/demo/workspace"],
+      "GET /api/v1/projects/demo/workspace?include_episodes=false": workspaceOverride({
         episodes: [{ ...firstEpisode, title: LONG_EPISODE_TITLE }],
       })["GET /api/v1/projects/demo/workspace"],
       "GET /api/v1/projects/demo/trash": {

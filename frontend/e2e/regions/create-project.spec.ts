@@ -73,6 +73,10 @@ async function goNext(page: Page) {
   await nextButton(page).click();
 }
 
+async function openAdvanced(page: Page) {
+  await wizard(page).getByRole("button", { name: "调整" }).click();
+}
+
 async function expectBodyScrollsToEnd(page: Page, last: Locator) {
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
@@ -128,7 +132,7 @@ defineRegionScenarios("新建项目向导", [
       const next = await nextButton(page).boundingBox();
       await dialog.getByRole("switch", { name: "多宫格分镜" }).scrollIntoViewIfNeeded();
 
-      for (const step of ["生成设置", "风格"]) {
+      for (const step of ["风格与节奏"]) {
         await goNext(page);
         await expect(dialog.getByRole("listitem").filter({ hasText: step })).toHaveAttribute("aria-current", "step");
         expect(await dialog.boundingBox()).toEqual(frame);
@@ -152,6 +156,7 @@ defineRegionScenarios("新建项目向导", [
       await fillBasics(page, { route: "参考生视频" });
       await goNext(page);
       const dialog = wizard(page);
+      await openAdvanced(page);
       await dialog.getByRole("radio", { name: "TTS 配音" }).check({ force: true });
       await expect(dialog.getByRole("radio", { name: "跟随全局" })).toBeChecked();
       await expectBodyScrollsToEnd(page, dialog.getByText("1.1", { exact: true }));
@@ -166,6 +171,7 @@ defineRegionScenarios("新建项目向导", [
       await openWizard(page);
       await fillBasics(page);
       await goNext(page);
+      await openAdvanced(page);
       await wizard(page).getByRole("combobox").first().click();
       const listbox = page.getByRole("listbox");
       await waitForEntrance(listbox);
@@ -173,7 +179,7 @@ defineRegionScenarios("新建项目向导", [
     },
   },
   {
-    name: "广告项目自定义目标总时长无效时说明需要修正的字段",
+    name: "广告项目自定义作品总时长无效时说明需要修正的字段，点创建定位到该字段",
     path: LOBBY,
     ready: lobbyReady,
     act: async (page) => {
@@ -182,19 +188,20 @@ defineRegionScenarios("新建项目向导", [
       await goNext(page);
       const dialog = wizard(page);
       await dialog.getByRole("radio", { name: "自定义" }).check({ force: true });
-      await expect(dialog.getByText("请修正：目标总时长")).toBeVisible();
-      await expect(nextButton(page)).toBeDisabled();
+      await expect(dialog.getByText("请修正：作品总时长")).toBeVisible();
+      await nextButton(page).click();
+      await expect(dialog.getByRole("spinbutton", { name: "自定义作品总时长（秒）" })).toBeFocused();
+      await expect(wizard(page)).toBeVisible();
     },
   },
   {
-    name: "风格步骤只有一个滚动容器，模版网格可滚到底",
+    name: "风格与节奏步骤只有一个滚动容器，可滚到底部的模型与配音摘要",
     a11y: true,
     path: LOBBY,
     ready: lobbyReady,
     act: async (page) => {
       await openWizard(page);
       await fillBasics(page);
-      await goNext(page);
       await goNext(page);
       const dialog = wizard(page);
       await expect(nextButton(page)).toHaveText("创建项目");
@@ -210,6 +217,7 @@ defineRegionScenarios("新建项目向导", [
       if (scrollers.length === 1) expect(scrollers[0]).toBe("dialog-body");
       const cards = dialog.getByRole("tabpanel").getByRole("button");
       await expectBodyScrollsToEnd(page, cards.last());
+      await expectBodyScrollsToEnd(page, dialog.getByRole("button", { name: "调整" }));
       await scrollBodyToTop(page);
     },
   },
@@ -220,7 +228,6 @@ defineRegionScenarios("新建项目向导", [
     act: async (page) => {
       await openWizard(page);
       await fillBasics(page);
-      await goNext(page);
       await goNext(page);
       const dialog = wizard(page);
       await dialog.getByRole("tab", { name: /自定义/ }).click();

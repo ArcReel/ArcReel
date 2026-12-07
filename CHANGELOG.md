@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.40.0](https://github.com/ArcReel/ArcReel/compare/v0.39.0...v0.40.0) (2026-12-06)
+
+
+### 🌟 版本亮点
+
+* **供应商连接测试与「获取模型」升级：** 在「设置 → 供应商」的模型列表中，文本、图片、视频、音频模型均支持单行「测试」或勾选后「测试已选」批量实测（最多 3 路并发，可随时「停止」），产生真实费用前会弹出扣费确认并计入使用记录。新增密钥、上传 Vertex AI 服务账号 JSON 或新建自定义供应商保存后自动发起只读验证，失败不阻断保存并展示分类错误原因，补齐 Agnes 等全部内置供应商。「获取模型」弹窗改为按「官方供应商模型」「目录名匹配」「未收录」分组，支持搜索与按模态筛选，Vertex AI 合并查询 `global` 与 `us-central1` 区域。
+* **参考图大图预览与当前参考图：** 参考生视频提示词编辑器新增实时「当前参考图」条带，按序标出「图 1」「图 2」并提示「缺资产图」或「未登记」状态。`@` 引用选单、分镜参考图、引用编辑弹窗、尾帧选择器、多宫格参考图与使用记录详情统一支持悬停看大图、点击全屏看原图。
+* **阿里百炼新调用端点：** 新增「阿里百炼（PixVerse 视频）」与「阿里百炼（Vidu 异步图片）」内置调用端点，分别适配百炼 PixVerse V6 Max 文生/首帧图生视频与 Vidu 异步图像生成；在阿里百炼高级配置中填写「业务空间接口地址（Wan 3.0 / PixVerse / Vidu）」即可启用，首帧与参考图需通过图片 URL 传入。
+* **更多改进：** 展开态的分镜与视频单元列表改为首行显示完整稳定 ID，并统一纯数字按位置、非纯数字按 ID 或正文的搜索规则；统一图片、语音、视频及自定义供应商的单层提交重试，轮询与下载失败不再重提付费任务，Grok 视频改为异步流程；开启对象存储后通过 URL 或供应商素材库传图不再提前拉回远端图片；修复成片预览播完后再次点击播放无反应，多宫格失败提示去除堆栈、路径与凭据并按当前语言展示。
+
+### ✨ 新功能
+
+* **dashscope:** 适配百炼 PixVerse 视频与 Vidu 异步图片调用端点 ([2f23076](https://github.com/ArcReel/ArcReel/commit/2f2307647a679d860a77b6680d1dccfd88fa71f4)), closes [#4199](https://github.com/ArcReel/ArcReel/issues/4199)
+* **editor:** 统一资产与参考小图大图预览并展示参考生视频当前参考图 ([#4290](https://github.com/ArcReel/ArcReel/issues/4290)) ([e465b80](https://github.com/ArcReel/ArcReel/commit/e465b808bc53bd0aab1af12bb9e1f1e298853abb))
+* **frontend:** 分镜与视频单元列表显示完整稳定 ID 并统一搜索规则 ([#4317](https://github.com/ArcReel/ArcReel/issues/4317)) ([47ac5a3](https://github.com/ArcReel/ArcReel/commit/47ac5a3997169a261f1c03a5b835a73144681a11))
+* **providers:** 重构供应商连通性验证、模型发现与全模态统一模型连接测试 ([#4299](https://github.com/ArcReel/ArcReel/issues/4299)) ([7e35ede](https://github.com/ArcReel/ArcReel/commit/7e35ede89aab227127d63b49e97764b1bd3668af))
+
+
+### 🐛 Bug 修复
+
+* **backends:** unify SDK video submission retry boundary with ADR 0123 ([e6314da](https://github.com/ArcReel/ArcReel/commit/e6314da7ac7683049a3721606882ee05472aa98e)), closes [#4229](https://github.com/ArcReel/ArcReel/issues/4229)
+* **backends:** 补齐续跑重试、冻结图预检、歧义提交结构化失败与预填安全修复 ([fe95cac](https://github.com/ArcReel/ArcReel/commit/fe95cac856d72837719979c4ef6cb0d3c64a15b3))
+* **backends:** 避免 Gemini Interactions 视频在提交结果不明时重复创建 ([a4927da](https://github.com/ArcReel/ArcReel/commit/a4927dab16fa2ad7e18039b7c3f30a964c7eaac4)), closes [#4282](https://github.com/ArcReel/ArcReel/issues/4282)
+* **frontend:** 成片预览播完后再次点击播放无反应 ([#3998](https://github.com/ArcReel/ArcReel/issues/3998)) ([1ab44d3](https://github.com/ArcReel/ArcReel/commit/1ab44d3892c5f4778322a0d44a0a2b29e725db2c))
+* **server:** 剥离宫格失败信息中的堆栈、宿主机路径与凭据 ([f8f67e5](https://github.com/ArcReel/ArcReel/commit/f8f67e53a233c2b356181cff90d7beeef7990c9d)), closes [#4270](https://github.com/ArcReel/ArcReel/issues/4270)
+* **server:** 收口宫格错误脱敏、REST 本地化与取消结算测试断言 ([001c6c9](https://github.com/ArcReel/ArcReel/commit/001c6c97968d99224e8801bdda8e4b7a674ff7fd))
+* **tasks:** decouple execution freeze from local image materialization ([7e27628](https://github.com/ArcReel/ArcReel/commit/7e27628a399debc8714d0fea2e827a50cb1ea491)), closes [#4237](https://github.com/ArcReel/ArcReel/issues/4237)
+* **tasks:** harden freeze protection recovery and staging consistency ([f07c8ea](https://github.com/ArcReel/ArcReel/commit/f07c8eaf9f53086f74827d9b33c8c26a09af5bc2))
+* **tests:** relax cancellation settlement timeouts under parallel load ([b5a3465](https://github.com/ArcReel/ArcReel/commit/b5a3465ea302a2d9b077f24a8b0bd38f775960dd)), closes [#4268](https://github.com/ArcReel/ArcReel/issues/4268)
+
+
+### ♻️ 重构
+
+* **providers:** 收敛媒体生成提交重试为单层共享策略，取件失败不再重提 ([#4291](https://github.com/ArcReel/ArcReel/issues/4291)) ([786640a](https://github.com/ArcReel/ArcReel/commit/786640afa8a20f6059de5bdfdda21c91313cd064))
+* **providers:** 放宽试跑有界并发并收口 Google 共享客户端与测试状态机 ([#4301](https://github.com/ArcReel/ArcReel/issues/4301)) ([91c805d](https://github.com/ArcReel/ArcReel/commit/91c805d86d7b28031cd9561449fc7ff367ce140c))
+
 ## [0.39.0](https://github.com/ArcReel/ArcReel/compare/v0.38.0...v0.39.0) (2026-12-03)
 
 

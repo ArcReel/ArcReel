@@ -119,6 +119,7 @@ export interface AssistantEntriesStreamOptions {
   projectName: string;
   sessionId: string;
   after?: number;
+  onOpen?: () => void;
   onEvent: (event: string, payload: Record<string, unknown>) => void;
   onError?: (error: SseStreamError) => void;
 }

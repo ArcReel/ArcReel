@@ -18,9 +18,9 @@ from lib.project.data_validator import DataValidator
 from lib.project.project_manager import ProjectManager
 from lib.script.reference_video.request_projection import unit_reference_declarations
 from lib.script.script_batch_edit import script_revision
-from server.agent_runtime.arcreel_mcp import build_arcreel_mcp_server
 from server.agent_toolset.repair_channel import MERGE_ASSET, PATCH_EPISODE_META, PATCH_PROJECT, RENAME_ASSET
 from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
+from server.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
 from server.tool_runtime import ScriptPatchResult, ToolMessage, ToolOutcome
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
@@ -233,7 +233,15 @@ class TestPatchEpisodeScript:
     async def test_four_operation_union_commits_as_one_batch(self, ctx: ToolHarness, spelling: str) -> None:
         """内嵌信封：摘要在前，其后的 JSON 就是结构化结果，重新生成提示与 mention 警告同时出现在两处。"""
         revision = script_revision(_load(ctx))
-        session_server = build_arcreel_mcp_server(project_name="demo", data_root=ctx.data_root)["instance"]
+        session_server = build_session_mcp_server()
+        grant = SessionMCPTokenGrant(
+            token_hash="test",
+            session_id="sess-test",
+            project_name="demo",
+            data_root=ctx.data_root,
+            user_id="default",
+            role="main",
+        )
         request = types.CallToolRequest(
             params=types.CallToolRequestParams(
                 name="patch_episode_script",
@@ -250,7 +258,11 @@ class TestPatchEpisodeScript:
             )
         )
 
-        result = (await session_server.request_handlers[types.CallToolRequest](request)).root
+        token = _CURRENT_SESSION_GRANT.set(grant)
+        try:
+            result = (await session_server.request_handlers[types.CallToolRequest](request)).root
+        finally:
+            _CURRENT_SESSION_GRANT.reset(token)
 
         assert isinstance(result, types.CallToolResult)
         assert result.isError is False
