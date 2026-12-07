@@ -182,3 +182,64 @@ def test_project_archive_excludes_agent_profile_files_and_projection_symlinks(
         )
     finally:
         archive_path.unlink(missing_ok=True)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink projection")
+def test_stale_projection_cleanup_ignores_entries_outside_claude_skills(tmp_path: Path) -> None:
+    profile = _make_profile(tmp_path)
+    project = tmp_path / "proj-escape"
+    sync_profile_to_project(profile, project, "drama")
+
+    outside_link = project / ".claude" / "user-link"
+    outside_link.symlink_to(project / "AGENTS.md")
+    manifest_path = project / MANIFEST_FILENAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["projections"]["../user-link"] = {"mode": "symlink"}
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    sync_profile_to_project(profile, project, "drama")
+
+    assert outside_link.is_symlink()
+    assert "../user-link" not in json.loads(manifest_path.read_text(encoding="utf-8")).get("projections", {})
+
+
+def test_legacy_customized_skill_keeps_its_unmodified_reference_files(tmp_path: Path) -> None:
+    profile = _make_profile(tmp_path)
+    project = tmp_path / "project"
+    skill = ".claude/skills/edit-video"
+    old = project / skill
+    (old / "references").mkdir(parents=True)
+    (old / "SKILL.md").write_text("local instructions", encoding="utf-8")
+    (old / "references" / "guide.md").write_text("old guide", encoding="utf-8")
+    entries = {
+        f"{skill}/SKILL.md": {"source": "profile", "sha256": "0" * 64},
+        f"{skill}/references/guide.md": {"source": "profile", "sha256": sha256_file(old / "references" / "guide.md")},
+    }
+    (project / MANIFEST_FILENAME).write_text(
+        json.dumps({"schema_version": 1, "profile_id": EXPECTED_PROFILE_ID, "entries": entries}), encoding="utf-8"
+    )
+
+    sync_profile_to_project(profile, project, "drama")
+
+    assert (old / "SKILL.md").read_text(encoding="utf-8") == "local instructions"
+    assert (old / "references" / "guide.md").read_text(encoding="utf-8") == "old guide"
+    assert not old.is_symlink()
+
+
+def test_legacy_missing_active_entries_become_tombstones(tmp_path: Path) -> None:
+    profile = _make_profile(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    legacy_entries = {
+        name: {"source": "profile", "sha256": "0" * 64} for name in ("CLAUDE.md", ".claude/skills/edit-video/SKILL.md")
+    }
+    (project / MANIFEST_FILENAME).write_text(
+        json.dumps({"schema_version": 1, "profile_id": EXPECTED_PROFILE_ID, "entries": legacy_entries}),
+        encoding="utf-8",
+    )
+    for _ in range(2):
+        sync_profile_to_project(profile, project, "drama")
+        entries = json.loads((project / MANIFEST_FILENAME).read_text(encoding="utf-8"))["entries"]
+        for name in ("AGENTS.md", ".agents/skills/edit-video/SKILL.md"):
+            assert entries[name]["source"] == "tombstone"
+            assert not (project / name).exists()

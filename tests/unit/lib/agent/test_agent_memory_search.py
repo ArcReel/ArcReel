@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.agent.agent_memory_search import (
     build_search_statement,
@@ -147,3 +149,30 @@ async def test_search_rebuilds_and_tracks_manual_edits_and_project_trash_restore
             .all()
         )
         assert {row.filename for row in rows} == {WIKI_INDEX_FILENAME, "visual-style.md"}
+
+
+@pytest.mark.parametrize("rebuild", [False, True])
+async def test_concurrent_searches_index_new_file_once(
+    tmp_path: Path, file_db_factory: async_sessionmaker[AsyncSession], rebuild: bool
+) -> None:
+    directory = tmp_path / "memory"
+    AgentMemoryStore(directory).write("tone.md", b"# Tone\nKeep lines short.\n")
+    start = asyncio.Barrier(2)
+
+    async def search(force_rebuild: bool) -> list[str]:
+        async with file_db_factory() as session:
+            await session.connection()
+            await start.wait()
+            result = await search_memory_index(
+                session,
+                scope_kind="project",
+                scope_key="demo",
+                directory=directory,
+                query="short",
+                rebuild=force_rebuild,
+            )
+            return [hit.filename for hit in result.hits]
+
+    assert await asyncio.gather(search(False), search(rebuild)) == [["tone.md"], ["tone.md"]]
+    async with file_db_factory() as session:
+        assert list(await session.scalars(select(AgentMemorySearchDoc.filename))) == ["tone.md"]

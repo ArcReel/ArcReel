@@ -372,8 +372,12 @@ def _sync_claude_projection(
     claude_root = project_dir / _LEGACY_TREE_ROOT
     claude_skills = claude_root / _SKILLS_SUBDIR
 
+    projection_owned = not claude_root.is_symlink() and not claude_skills.is_symlink()
+
     for stale_name in sorted(set(manifest.projections) - canonical_skills):
         entry = manifest.projections.pop(stale_name)
+        if not projection_owned or stale_name in {"", ".", ".."} or Path(stale_name).name != stale_name:
+            continue
         target = claude_skills / stale_name
         mode = entry.get("mode")
         if mode == "symlink" and target.is_symlink():
@@ -390,7 +394,7 @@ def _sync_claude_projection(
             shutil.rmtree(target)  # hard-delete: derived -- 源技能已移除，清理未改动投影副本
         _prune_empty_dirs(claude_skills, stop_at=project_dir)
 
-    if not claude_root.is_symlink() and not claude_skills.is_symlink():
+    if projection_owned:
         for skill_name in sorted(canonical_skills):
             source = project_dir / _PROFILE_TREE_ROOT / _SKILLS_SUBDIR / skill_name
             target = claude_skills / skill_name
@@ -602,20 +606,24 @@ def _migrate_v1_to_v2(project_dir: Path, legacy: Manifest, stats: dict) -> Manif
     """One-time cleanup of unmodified legacy ``.claude/`` built-in files; preserves customizations & tombstones."""
     migrated = Manifest.empty()
     migrated.content_mode = legacy.content_mode
+    legacy_skills_prefix = f"{_LEGACY_TREE_ROOT}/{_SKILLS_SUBDIR}/"
 
-    for rel, entry in sorted(legacy.entries.items()):
-        source = entry.get("source")
-        if source == "tombstone":
-            if rel.startswith(f"{_LEGACY_TREE_ROOT}/{_SKILLS_SUBDIR}/"):
-                mapped = f"{_PROFILE_TREE_ROOT}/{_SKILLS_SUBDIR}/" + rel.removeprefix(
-                    f"{_LEGACY_TREE_ROOT}/{_SKILLS_SUBDIR}/"
-                )
-                migrated.entries[mapped] = dict(entry)
-            elif rel == _LEGACY_TOP_FILE:
-                migrated.entries[_PROFILE_TOP_FILE] = dict(entry)
-            continue
+    def _mapped_v2_path(rel: str) -> str | None:
+        if rel.startswith(legacy_skills_prefix):
+            return f"{_PROFILE_TREE_ROOT}/{_SKILLS_SUBDIR}/" + rel.removeprefix(legacy_skills_prefix)
+        if rel == _LEGACY_TOP_FILE:
+            return _PROFILE_TOP_FILE
+        return None
 
-        if source != "profile":
+    def _legacy_skill_dir(rel: str) -> str | None:
+        if not rel.startswith(legacy_skills_prefix):
+            return None
+        return rel.removeprefix(legacy_skills_prefix).split("/", 1)[0]
+
+    present: dict[str, Path] = {}
+    customized_skills: set[str] = set()
+    for rel, entry in legacy.entries.items():
+        if entry.get("source") != "profile":
             continue
         if rel != _LEGACY_TOP_FILE and not rel.startswith(f"{_LEGACY_TREE_ROOT}/"):
             continue
@@ -623,7 +631,30 @@ def _migrate_v1_to_v2(project_dir: Path, legacy: Manifest, stats: dict) -> Manif
             dest = _ensure_dest_within(project_dir, rel)
         except ValueError:
             continue
-        if not dest.is_file() or dest.is_symlink():
+        if dest.is_symlink():
+            continue
+        if not dest.is_file():
+            mapped = _mapped_v2_path(rel)
+            if mapped is not None:
+                migrated.entries[mapped] = _tombstone_entry()
+            continue
+        present[rel] = dest
+        skill_dir = _legacy_skill_dir(rel)
+        if skill_dir is not None and sha256_file(dest) != entry.get("sha256"):
+            customized_skills.add(skill_dir)
+
+    for rel, entry in sorted(legacy.entries.items()):
+        if entry.get("source") == "tombstone":
+            mapped = _mapped_v2_path(rel)
+            if mapped is not None:
+                migrated.entries[mapped] = dict(entry)
+            continue
+
+        dest = present.get(rel)
+        if dest is None:
+            continue
+        if _legacy_skill_dir(rel) in customized_skills:
+            stats["user_modified"] += 1
             continue
         try:
             if sha256_file(dest) == entry.get("sha256"):

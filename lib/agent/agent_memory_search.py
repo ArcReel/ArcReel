@@ -32,6 +32,7 @@ from lib.agent.agent_memory_store import (
 from lib.db import async_session_factory
 from lib.db.engine import AsyncSessionFactory
 from lib.db.models.agent_memory_search import AgentMemorySearchDoc
+from lib.generation.generation_admission import admission_file_lock
 
 logger = logging.getLogger(__name__)
 
@@ -188,7 +189,19 @@ async def sync_memory_search_index(
     force_rebuild: bool = False,
 ) -> int:
     """Reconcile ``agent_memory_search_docs`` rows for one scope against its Markdown files on disk."""
-    snapshots = await asyncio.to_thread(_snapshot_markdown_files, directory)
+    async with admission_file_lock("agent-memory-search", scope_kind, scope_key):
+        snapshots = await asyncio.to_thread(_snapshot_markdown_files, directory)
+        return await _reconcile_snapshots(session, scope_kind, scope_key, snapshots, force_rebuild=force_rebuild)
+
+
+async def _reconcile_snapshots(
+    session: AsyncSession,
+    scope_kind: MemoryScopeKind,
+    scope_key: str,
+    snapshots: dict[str, _DiskMemorySnapshot],
+    *,
+    force_rebuild: bool,
+) -> int:
     if force_rebuild:
         await session.execute(
             delete(AgentMemorySearchDoc).where(
