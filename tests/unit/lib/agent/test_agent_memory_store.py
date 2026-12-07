@@ -442,3 +442,10 @@ def test_wiki_links_ignore_stray_brackets_and_scan_long_queries_in_linear_time()
     started = perf_counter()
     assert agent_memory_store.expand_wiki_link_targets(hostile + "[[Page]]") == hostile + "Page"
     assert perf_counter() - started < 1
+
+
+def test_memory_title_reads_one_heading_line_and_scans_blank_bodies_in_linear_time() -> None:
+    assert agent_memory_store.extract_memory_title("note.md", "#\n# Real title \r\nbody", None) == "Real title"
+    started = perf_counter()
+    assert agent_memory_store.extract_memory_title("note.md", "\n" * 50_000, None) == "note"
+    assert perf_counter() - started < 1
