@@ -414,31 +414,33 @@ data_dir="$(cd projects && pwd)"
 docker compose stop arcreel
 ```
 
-备份（以下脚本默认归档当前目录下实际存在的默认引擎状态目录，兼容升级前仅有 `claude_data` 的旧部署；若 `docker compose config` 显示某些引擎状态卷或自定义 `state_dir` 挂载在当前目录之外，请同时将那些实际宿主机目录单独归档并核对命令退出码）：
+备份（以下脚本在子 shell 中执行，默认归档当前目录下实际存在的默认引擎状态目录，兼容升级前仅有 `claude_data` 的旧部署；若 `docker compose config` 显示某些引擎状态卷或自定义 `state_dir` 挂载在当前目录之外，或需一并备份对象存储中的图片对象，请在执行下一步重启服务前于停服状态下完成这些归档，并核对所有命令成功退出）：
 
 ```bash
-set -euo pipefail
-backup_stamp="$(date +%Y%m%d-%H%M%S)"
-umask 077
-mkdir -p backups
-chmod 700 backups
+(
+  set -euo pipefail
+  backup_stamp="$(date +%Y%m%d-%H%M%S)"
+  umask 077
+  mkdir -p backups
+  chmod 700 backups
 
-config_items=(docker-compose.yml .env)
-for state_dir in claude_data codex_data gemini_data pi_data; do
-  if [ -d "${state_dir}" ]; then
-    config_items+=("${state_dir}")
-  fi
-done
+  config_items=(docker-compose.yml .env)
+  for state_dir in claude_data codex_data gemini_data pi_data; do
+    if [ -d "${state_dir}" ]; then
+      config_items+=("${state_dir}")
+    fi
+  done
 
-tar -czf "backups/arcreel-config-${backup_stamp}.tar.gz" "${config_items[@]}"
+  tar -czf "backups/arcreel-config-${backup_stamp}.tar.gz" "${config_items[@]}"
 
-tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
-  -C "${data_dir}" .
+  tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
+    -C "${data_dir}" .
+)
 ```
 
 服务停止后再归档整个 `data_dir`，可以让实例数据库 `arcreel.db`、各项目目录下的版本库 `projects/<项目名>/versions/history.sqlite3` 与项目媒体文件保持在同一时点。配置归档与数据归档必须使用相同时间标签并配套保存；`umask 077` 与备份目录模式 `0700` 会限制其中凭据和项目资产的读取权限。`arcreel.db` 与各项目的 `versions/history.sqlite3` 均运行在 WAL 模式下，不要在 ArcReel 写入时直接复制单个 `.db` 或 `.sqlite3` 主文件：已提交事务可能仍留在对应的 `-wal` 文件中，丢失或错配 `-wal`、`-shm` 文件会造成数据丢失甚至损坏。如果无法停服，应使用 SQLite Online Backup API（例如 `sqlite3` 的 `.backup`）或 `VACUUM INTO` 生成一致快照，或通过项目 ZIP 导出获取单个项目的一致归档，而不是直接 `cp` 活动数据库文件。
 
-恢复服务：
+全部备份完成（或修复权限重试后完成，或决定放弃本次备份）后恢复服务：
 
 ```bash
 docker compose start arcreel
@@ -454,7 +456,15 @@ docker compose start arcreel
 
 下面的数据库命令仅适用于 ArcReel 连接到同一套 Compose 的 `postgres` 服务。连接其他 PostgreSQL 时，按[外部 PostgreSQL 的备份与恢复](#external-postgresql-backup-restore)操作。示例的数据库名和用户均为 `arcreel`，密码取 PostgreSQL 容器的 `POSTGRES_PASSWORD`。若修改了库名或用户，请按实际连接调整备份和恢复命令的 `-d`、`-U` 与认证配置。
 
-在当前生产 Compose 目录执行。首次部署默认位于 `deploy/production/`。即使实例数据库使用 PostgreSQL，各项目的版本历史仍保存在数据根下的 `projects/<项目名>/versions/history.sqlite3`（SQLite WAL 模式）中，`pg_dump` 不包含项目版本历史。备份时先停止 ArcReel 应用并保持 PostgreSQL 运行，再执行 `pg_dump` 与数据根归档，以确保 PostgreSQL、各项目版本库与媒体文件处于同一备份时间点，并避免在写入期间打包活动 `history.sqlite3` 造成 `-wal` 错配或损坏。归档 Compose 配置中实际挂载的数据根与引擎状态目录（以下脚本自动跳过旧部署中尚未创建的新引擎状态目录；若 `docker compose config` 显示状态目录或自定义 `state_dir` 位于当前目录之外，请一并归档那些实际宿主机路径，并检查所有备份命令成功退出）。
+在当前生产 Compose 目录执行。首次部署默认位于 `deploy/production/`。即使实例数据库使用 PostgreSQL，各项目的版本历史仍保存在数据根下的 `projects/<项目名>/versions/history.sqlite3`（SQLite WAL 模式）中，`pg_dump` 不包含项目版本历史。备份时先停止 ArcReel 应用并保持 PostgreSQL 运行，在全部备份（SQL 转储、配置与默认状态目录归档、数据根归档，以及任何额外自定义 `state_dir`/宿主机挂载目录与对象存储对象备份）都成功完成后再重启 ArcReel，以确保 PostgreSQL、各项目版本库、引擎状态与媒体文件处于同一备份时间点，并避免在写入期间打包活动 `history.sqlite3` 造成 `-wal` 错配或损坏。
+
+1. 停止 ArcReel（保持 PostgreSQL 运行）：
+
+```bash
+docker compose stop arcreel
+```
+
+2. 在子 shell 中执行数据库与文件归档（自动跳过旧部署中尚未创建的新引擎状态目录；若 `docker compose config` 显示状态目录或自定义 `state_dir` 位于当前目录之外，或启用了图片对象存储，请在执行第 3 步重启服务前于停服状态下完成这些额外归档）：
 
 ```bash
 (
@@ -464,9 +474,6 @@ docker compose start arcreel
   umask 077
   mkdir -p backups
   chmod 700 backups
-
-  docker compose stop arcreel
-  trap 'docker compose start arcreel' EXIT
 
   backup_stamp="$(date +%Y%m%d-%H%M%S)"
 
@@ -486,11 +493,17 @@ docker compose start arcreel
 )
 ```
 
+3. 确认全部备份（含任何自定义挂载目录与对象存储对象备份）均成功退出后，再恢复服务（若中途决定放弃本次备份，同样执行本命令恢复服务）：
+
+```bash
+docker compose start arcreel
+```
+
 SQL、配置和数据根归档使用同一时间标签，须配套保存和恢复。数据根归档已包含日志与 Vertex 凭据。配置归档中的 `docker-compose.yml` 和 `.env` 会保留自定义的 `DATABASE_URL`。`umask 077` 与备份目录模式 `0700` 会让宿主机重定向生成的 SQL 文件和文件归档仅对当前用户可读写。
 
 `pg_dump` 会使用 libpq 的 `PGPASSWORD`。上述命令只在 PostgreSQL 容器内的该次 `pg_dump` 进程中设置它，因此 `docker compose exec -T` 可以非交互执行，也不会把密码展开到宿主机命令行。长期的宿主机备份自动化应改用权限为 `0600` 的 PostgreSQL password file，不要把密码写进脚本或备份文件名。
 
-如果 `tar` 报 `Permission denied`，说明挂载目录中存在由容器内 root 用户创建、宿主机当前用户不可读的文件。可用 `sudo` 重新执行对应的 `tar` 命令，并在完成后限制备份文件的读取权限。
+如果 `tar` 报 `Permission denied`，说明挂载目录中存在由容器内 root 用户创建、宿主机当前用户不可读的文件。请先保持 ArcReel 停止（或先重新停止服务），解决权限问题（或使用 `sudo`），再用新的时间戳从头重跑第 2 步完整备份块并限制备份文件的读取权限，切勿在重启服务后仅补跑单条 `tar`。全部备份成功后，再执行第 3 步恢复服务。
 
 ### 6.3 PostgreSQL 恢复 {#restore-postgresql}
 

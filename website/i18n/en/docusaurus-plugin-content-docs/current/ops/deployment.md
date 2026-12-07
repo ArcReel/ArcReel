@@ -414,31 +414,33 @@ data_dir="$(cd projects && pwd)"
 docker compose stop arcreel
 ```
 
-Create the backup (the script archives whichever default engine state directories currently exist so pre-1.0 deployments that only have `claude_data` succeed cleanly; if `docker compose config` shows any engine state volume or custom `state_dir` mounted outside the current directory, back up those actual host directories as well and verify every command succeeds):
+Create the backup (the script runs in a subshell and archives whichever default engine state directories currently exist so pre-1.0 deployments that only have `claude_data` succeed cleanly; if `docker compose config` shows any engine state volume or custom `state_dir` mounted outside the current directory, or if you also back up object-storage images, complete those archives while ArcReel is still stopped and verify every command succeeds before restarting the service):
 
 ```bash
-set -euo pipefail
-backup_stamp="$(date +%Y%m%d-%H%M%S)"
-umask 077
-mkdir -p backups
-chmod 700 backups
+(
+  set -euo pipefail
+  backup_stamp="$(date +%Y%m%d-%H%M%S)"
+  umask 077
+  mkdir -p backups
+  chmod 700 backups
 
-config_items=(docker-compose.yml .env)
-for state_dir in claude_data codex_data gemini_data pi_data; do
-  if [ -d "${state_dir}" ]; then
-    config_items+=("${state_dir}")
-  fi
-done
+  config_items=(docker-compose.yml .env)
+  for state_dir in claude_data codex_data gemini_data pi_data; do
+    if [ -d "${state_dir}" ]; then
+      config_items+=("${state_dir}")
+    fi
+  done
 
-tar -czf "backups/arcreel-config-${backup_stamp}.tar.gz" "${config_items[@]}"
+  tar -czf "backups/arcreel-config-${backup_stamp}.tar.gz" "${config_items[@]}"
 
-tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
-  -C "${data_dir}" .
+  tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
+    -C "${data_dir}" .
+)
 ```
 
 Archiving the entire `data_dir` after the service has stopped keeps the instance database `arcreel.db`, every project's version database `projects/<project-name>/versions/history.sqlite3`, and project media files at the same point in time. The configuration and data archives must use the same timestamp and be stored together. `umask 077` and backup directory mode `0700` restrict access to the credentials and project assets they contain. Both `arcreel.db` and each project's `versions/history.sqlite3` run in WAL mode; do not copy an individual `.db` or `.sqlite3` main file while ArcReel is writing to it. Committed transactions may still reside in the corresponding `-wal` file, and losing or mismatching `-wal` or `-shm` files can cause data loss or corruption. If downtime is not possible, use the SQLite Online Backup API (such as the `sqlite3` `.backup` command) or `VACUUM INTO` to create a consistent snapshot, or export a project ZIP archive for a single project instead of copying live database files directly with `cp`.
 
-Restart the service:
+Restart the service once all backups have succeeded (or if you abort the backup):
 
 ```bash
 docker compose start arcreel
@@ -454,7 +456,15 @@ To restore:
 
 These database commands apply only when ArcReel connects to the `postgres` service in the same Compose project. For any other PostgreSQL deployment, see [Back Up and Restore External PostgreSQL](#external-postgresql-backup-restore). The examples use `arcreel` as both the database name and user, and read the password from `POSTGRES_PASSWORD` in the PostgreSQL container. If you changed the database name or user, adjust `-d`, `-U`, and authentication in the backup and restore commands to match.
 
-Run these commands from the active production Compose directory. The initial deployment uses `deploy/production/` by default. Even when the instance uses PostgreSQL, each project's version history still lives in the data root at `projects/<project-name>/versions/history.sqlite3` (SQLite WAL mode) and is not included in `pg_dump`. Stop ArcReel while leaving PostgreSQL running before you run `pg_dump` and archive the data root so PostgreSQL, every project's SQLite version database, and media files represent the same point in time, and to avoid archiving a live `history.sqlite3` with mismatched `-wal` state. Archive the data root and engine state directories actually mounted by Compose (the script skips new-engine directories absent on pre-1.0 deployments; if `docker compose config` shows any state directory or custom `state_dir` outside the current directory, back up those actual host paths too and verify all backup commands exit cleanly).
+Run these commands from the active production Compose directory. The initial deployment uses `deploy/production/` by default. Even when the instance uses PostgreSQL, each project's version history still lives in the data root at `projects/<project-name>/versions/history.sqlite3` (SQLite WAL mode) and is not included in `pg_dump`. Stop ArcReel while leaving PostgreSQL running, and keep ArcReel stopped until every backup completes (the SQL dump, configuration and engine state archives, data root archive, plus any extra custom `state_dir`/host-mount or object-storage backups) so PostgreSQL, every project's SQLite version database, engine state, and media files represent the same point in time and live `history.sqlite3` files are never archived with mismatched `-wal` state.
+
+1. Stop ArcReel while leaving PostgreSQL running:
+
+```bash
+docker compose stop arcreel
+```
+
+2. Run the database and file archives in a subshell (skips new-engine directories absent on pre-1.0 deployments; if `docker compose config` shows any state directory or custom `state_dir` outside the current directory, or if object storage is enabled, complete those extra backups while ArcReel is still stopped before step 3):
 
 ```bash
 (
@@ -464,9 +474,6 @@ Run these commands from the active production Compose directory. The initial dep
   umask 077
   mkdir -p backups
   chmod 700 backups
-
-  docker compose stop arcreel
-  trap 'docker compose start arcreel' EXIT
 
   backup_stamp="$(date +%Y%m%d-%H%M%S)"
 
@@ -486,11 +493,17 @@ Run these commands from the active production Compose directory. The initial dep
 )
 ```
 
+3. Restart ArcReel only after all backups (including any custom host mounts and object-storage backups) succeed—or if you decide to abort the backup:
+
+```bash
+docker compose start arcreel
+```
+
 Keep and restore the SQL dump, configuration archive, and data root archive with the same timestamp. The data root includes logs and Vertex credentials. The archived `docker-compose.yml` and `.env` preserve any custom `DATABASE_URL`. `umask 077` and backup directory mode `0700` ensure that the host-created SQL file and file archive are readable and writable only by the current user.
 
 `pg_dump` reads `PGPASSWORD` through libpq. The command above sets it only for that `pg_dump` process inside the PostgreSQL container, allowing `docker compose exec -T` to run non-interactively without expanding the password into the host command line. For long-running host-side backup automation, use a PostgreSQL password file with `0600` permissions instead. Never put the password in a script or backup filename.
 
-If `tar` reports `Permission denied`, the mounted directory contains files created by the container's root user that the current host user cannot read. Rerun the corresponding `tar` command with `sudo`, then restrict read access to the backup file when finished.
+If `tar` reports `Permission denied`, the mounted directory contains files created by the container's root user that the current host user cannot read. Keep ArcReel stopped (or stop it again first), resolve the permission issue (or run with `sudo`), and rerun the entire step 2 backup block with a fresh timestamp before restricting read access to the backup files—never rerun a single `tar` command after restarting ArcReel. Start ArcReel in step 3 only after all backups succeed.
 
 ### 6.3 Restore PostgreSQL {#restore-postgresql}
 
