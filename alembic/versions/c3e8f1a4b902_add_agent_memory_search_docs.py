@@ -1,7 +1,7 @@
 """add agent_memory_search_docs table for portable SQLite/PostgreSQL wiki memory search
 
 Revision ID: c3e8f1a4b902
-Revises: a8d3f2c9e104
+Revises: c3e5f8a2b194
 Create Date: 2026-12-07 12:30:00.000000
 """
 
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c3e8f1a4b902"
-down_revision: str | Sequence[str] | None = "a8d3f2c9e104"
+down_revision: str | Sequence[str] | None = "c3e5f8a2b194"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
