@@ -75,6 +75,7 @@ _EXEMPT: dict[str, str] = {
     "storyboard_batches:preview_storyboard_video_batch": _NO_WRITE,
     "agent_memory:clear_project_memory": _NOT_PROJECT_CHANGE,
     "agent_memory:delete_project_memory_file": _NOT_PROJECT_CHANGE,
+    "agent_memory:rebuild_project_memory_index": _NOT_PROJECT_CHANGE,
     "agent_memory:write_project_memory_file": _NOT_PROJECT_CHANGE,
     "assistant:answer_question": _NOT_PROJECT_CHANGE,
     "assistant:respond_approval": _NOT_PROJECT_CHANGE,

@@ -7,6 +7,8 @@
 - 生命周期判定的「今天」：固定为这份数据的数据集日期，与根 conftest 的 ``use_test_catalog_data`` 一致。
 - 应用版本：固定为 :data:`RECORDED_APP_VERSION`。
 
+此外，智能体 CLI 状态与录制机器上装了哪些 CLI 无关，各引擎一律录成「未安装」，见 :func:`pin_agent_clis`。
+
 系统时钟从测试数据集日期起走，避免真实日期越过全部关停日期后，日期漂移检查失效。
 ``--perturb`` 在固定之前换掉这三项之下的真实来源：系统时钟前移、出厂快照目录置空、pyproject 版本号改写。
 ``record-fixtures.ts --check`` 用它和不加 ``--perturb`` 的后端各录一次，比对两份替身。
@@ -74,6 +76,22 @@ def pin_inputs(data: CatalogData) -> None:
     query.factory_snapshot = recorded_catalog
     lifecycle.utc_today = recorded_today
     app_version.load_app_version = recorded_app_version
+
+
+def pin_agent_clis() -> None:
+    """让 ``/agent/cli/status`` 不随录制机器上装了哪些智能体 CLI 而变：显式路径环境变量与 PATH 查找都视为未安装。
+
+    托管目录在全新的数据目录下本就为空，各引擎都录成「未安装」。
+    """
+    from lib.agent import cli_lifecycle
+
+    for spec in cli_lifecycle.CLI_ENGINE_SPECS.values():
+        os.environ.pop(spec.env_path_var, None)
+
+    def no_cli_on_path(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    cli_lifecycle._find_in_search_path = no_cli_on_path
 
 
 def install_progress_recording() -> None:
@@ -150,6 +168,7 @@ def main() -> None:
         from server.routers.agent_config import get_driver_registry
 
         get_driver_registry().register(ClaudeCodeDriver(default_cli_path=str(Path(workdir) / "missing-claude")))
+        pin_agent_clis()
         install_progress_recording()
         uvicorn.run(app, host=args.host, port=args.port)
 

@@ -467,9 +467,15 @@ def test_review_role_mounts_only_the_pinned_read_only_tool_set() -> None:
         "list_global_assets",
         "list_grids",
         "list_project_files",
+        "list_project_memory",
         "list_resource_versions",
         "list_trash_records",
+        "list_user_memory",
         "read_project_file",
+        "read_project_memory",
+        "read_user_memory",
+        "search_project_memory",
+        "search_user_memory",
     }
 
 

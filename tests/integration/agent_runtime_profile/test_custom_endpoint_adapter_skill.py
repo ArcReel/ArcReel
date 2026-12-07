@@ -17,7 +17,7 @@ from lib import PROJECT_ROOT
 SCRIPT = (
     PROJECT_ROOT
     / "agent_runtime_profile"
-    / ".claude"
+    / ".agents"
     / "skills"
     / "adapt-custom-endpoint"
     / "scripts"

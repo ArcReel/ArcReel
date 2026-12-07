@@ -12,7 +12,7 @@ class TestListAvailableSkills:
         """Should scan agent_runtime_profile/.claude/skills/ instead of .claude/skills/."""
         profile_root = tmp_path / "agent_runtime_profile"
         monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_root))
-        skill_dir = profile_root / ".claude" / "skills" / "test-skill"
+        skill_dir = profile_root / ".agents" / "skills" / "test-skill"
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.md").write_text(
             "---\nname: test-skill\ndescription: A test skill\n---\n",
@@ -54,7 +54,7 @@ class TestListAvailableSkills:
     def test_lists_skill_with_only_content_mode_variants(self, tmp_path, monkeypatch):
         """Variant-only skills (SKILL.<mode>.md without a plain SKILL.md) must appear."""
         profile_root = tmp_path / "agent_runtime_profile"
-        skill_dir = profile_root / ".claude" / "skills" / "video-workflow"
+        skill_dir = profile_root / ".agents" / "skills" / "video-workflow"
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.narration.md").write_text(
             "---\nname: video-workflow\ndescription: Narration variant\n---\n",
@@ -86,7 +86,7 @@ class TestListAvailableSkills:
         import logging
 
         profile_root = tmp_path / "agent_runtime_profile"
-        skill_dir = profile_root / ".claude" / "skills" / "broken-variants"
+        skill_dir = profile_root / ".agents" / "skills" / "broken-variants"
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.narration.md").write_text(
             "---\nname: broken-variants\ndescription: Narration\n---\n",
@@ -112,7 +112,7 @@ class TestListAvailableSkills:
         import logging
 
         profile_root = tmp_path / "agent_runtime_profile"
-        skills_root = profile_root / ".claude" / "skills"
+        skills_root = profile_root / ".agents" / "skills"
         valid = skills_root / "valid"
         invalid = skills_root / "invalid"
         valid.mkdir(parents=True)
@@ -139,7 +139,7 @@ class TestListAvailableSkills:
         import logging
 
         profile_root = tmp_path / "agent_runtime_profile"
-        skills_root = profile_root / ".claude" / "skills"
+        skills_root = profile_root / ".agents" / "skills"
         valid = skills_root / "valid"
         invalid = skills_root / "invalid"
         valid.mkdir(parents=True)
@@ -167,7 +167,7 @@ class TestListAvailableSkills:
         import logging
 
         profile_root = tmp_path / "agent_runtime_profile"
-        skill_dir = profile_root / ".claude" / "skills" / "drifted-skill"
+        skill_dir = profile_root / ".agents" / "skills" / "drifted-skill"
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.narration.md").write_text(
             "---\nname: drifted-skill\ndescription: Narration\nuser-invocable: true\n---\n",
@@ -198,7 +198,7 @@ class TestListAvailableSkills:
 
     def test_parses_quoted_colon_and_multiline_yaml_metadata(self, tmp_path, monkeypatch):
         profile_root = tmp_path / "agent_runtime_profile"
-        skill_dir = profile_root / ".claude" / "skills" / "yaml-skill"
+        skill_dir = profile_root / ".agents" / "skills" / "yaml-skill"
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.md").write_text(
             """---
@@ -242,7 +242,7 @@ user-invocable: true
         import logging
 
         profile_root = tmp_path / "agent_runtime_profile"
-        skill_dir = profile_root / ".claude" / "skills" / "broken"
+        skill_dir = profile_root / ".agents" / "skills" / "broken"
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.md").write_text(
             f"---\n{frontmatter}\n---\nBody must not become a fallback description.\n",

@@ -11,7 +11,7 @@ from lib.agent.profile_manifest import VALID_CONTENT_MODES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_ROOT = REPO_ROOT / "skills"
-EMBEDDED_SKILLS_ROOT = REPO_ROOT / "agent_runtime_profile" / ".claude" / "skills"
+EMBEDDED_SKILLS_ROOT = REPO_ROOT / "agent_runtime_profile" / ".agents" / "skills"
 SYNC_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "sync-public-skills.yml"
 
 EXTERNAL_ONLY_SKILLS = ("setup-arcreel-skills",)
@@ -35,10 +35,10 @@ def test_external_and_embedded_skill_trees_are_disjoint_single_source() -> None:
     embedded_dirs = _skill_dirs(EMBEDDED_SKILLS_ROOT)
 
     assert tuple(sorted(external_dirs)) == EXTERNAL_ONLY_SKILLS
-    assert embedded_dirs, "agent_runtime_profile/.claude/skills/ 应包含共享技能目录"
+    assert embedded_dirs, "agent_runtime_profile/.agents/skills/ 应包含共享技能目录"
     assert "video-workflow" in embedded_dirs
     assert not (set(external_dirs) & set(embedded_dirs)), (
-        "skills/ 与 agent_runtime_profile/.claude/skills/ 不得重复维护同名 skill"
+        "skills/ 与 agent_runtime_profile/.agents/skills/ 不得重复维护同名 skill"
     )
 
 
@@ -56,8 +56,8 @@ def test_every_distributed_skill_has_single_portable_skill_md_and_matching_name(
 def test_sync_workflow_mirrors_all_shared_runtime_skills_and_external_skills() -> None:
     workflow = SYNC_WORKFLOW.read_text(encoding="utf-8")
 
-    assert '"agent_runtime_profile/.claude/skills/**"' in workflow
-    assert "source/agent_runtime_profile/.claude/skills/" in workflow
+    assert '"agent_runtime_profile/.agents/skills/**"' in workflow
+    assert "source/agent_runtime_profile/.agents/skills/" in workflow
     assert "source/skills/" in workflow
 
 

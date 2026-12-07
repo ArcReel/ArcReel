@@ -9,25 +9,20 @@ from scripts.lint_agent_runtime_profile import lint_profile
 
 def _valid_profile(root: Path) -> Path:
     profile = root / "profile"
-    (profile / ".claude" / "skills" / "demo").mkdir(parents=True)
-    (profile / ".claude" / "agents").mkdir(parents=True)
-    (profile / ".claude" / "references").mkdir(parents=True)
+    (profile / ".agents" / "skills" / "demo").mkdir(parents=True)
+    (profile / ".agents" / "references").mkdir(parents=True)
     (profile / "evals").mkdir()
     for mode in ("narration", "drama", "ad"):
-        (profile / f"CLAUDE.{mode}.md").write_text(
-            f"See `.claude/references/mode.md`.\n<!-- {mode} -->\n",
+        (profile / f"AGENTS.{mode}.md").write_text(
+            f"See `.agents/references/mode.md`.\n<!-- {mode} -->\n",
             encoding="utf-8",
         )
-        (profile / ".claude" / "references" / f"mode.{mode}.md").write_text(f"# {mode}\n", encoding="utf-8")
-    (profile / ".claude" / "skills" / "demo" / "SKILL.md").write_text(
+        (profile / ".agents" / "references" / f"mode.{mode}.md").write_text(f"# {mode}\n", encoding="utf-8")
+    (profile / ".agents" / "skills" / "demo" / "SKILL.md").write_text(
         "---\nname: demo\ndescription: 'Calls: tools safely'\n---\nUse `mcp__arcreel__patch_project`.\n",
         encoding="utf-8",
     )
-    (profile / ".claude" / "skills" / "demo" / "compiled.pyc").write_bytes(b"\xcb\x00\x01")
-    (profile / ".claude" / "agents" / "helper.md").write_text(
-        "---\nname: helper\ndescription: >-\n  A multiline helper\n  agent.\n---\n",
-        encoding="utf-8",
-    )
+    (profile / ".agents" / "skills" / "demo" / "compiled.pyc").write_bytes(b"\xcb\x00\x01")
     (profile / "evals" / "cases.json").write_text(
         json.dumps({"evals": [{"id": "unique"}]}),
         encoding="utf-8",
@@ -43,7 +38,7 @@ def test_validates_all_profile_contracts_for_each_mode(tmp_path: Path) -> None:
 
 def test_ignores_supporting_skill_markdown_files(tmp_path: Path) -> None:
     profile = _valid_profile(tmp_path)
-    (profile / ".claude" / "skills" / "demo" / "SKILL_NOTES.md").write_text(
+    (profile / ".agents" / "skills" / "demo" / "SKILL_NOTES.md").write_text(
         "# Supporting notes without frontmatter\n", encoding="utf-8"
     )
 
@@ -52,11 +47,12 @@ def test_ignores_supporting_skill_markdown_files(tmp_path: Path) -> None:
 
 def test_reports_invalid_frontmatter_pointer_mcp_and_eval_ids(tmp_path: Path) -> None:
     profile = _valid_profile(tmp_path)
-    (profile / ".claude" / "agents" / "helper.md").write_text("---\n- invalid\n---\n", encoding="utf-8")
-    skill = profile / ".claude" / "skills" / "demo" / "SKILL.md"
+    (profile / ".agents" / "skills" / "broken").mkdir(parents=True)
+    (profile / ".agents" / "skills" / "broken" / "SKILL.md").write_text("---\n- invalid\n---\n", encoding="utf-8")
+    skill = profile / ".agents" / "skills" / "demo" / "SKILL.md"
     skill.write_text(
         skill.read_text(encoding="utf-8")
-        + "See `.claude/references/missing.md`; call `mcp__arcreel__not_registered`.\n",
+        + "See `.agents/references/missing.md`; call `mcp__arcreel__not_registered`.\n",
         encoding="utf-8",
     )
     (profile / "evals" / "more.json").write_text(json.dumps({"id": "unique"}), encoding="utf-8")
@@ -71,7 +67,7 @@ def test_reports_invalid_frontmatter_pointer_mcp_and_eval_ids(tmp_path: Path) ->
 
 def test_excludes_sentence_punctuation_from_mcp_tool_ids(tmp_path: Path) -> None:
     profile = _valid_profile(tmp_path)
-    skill = profile / ".claude" / "skills" / "demo" / "SKILL.md"
+    skill = profile / ".agents" / "skills" / "demo" / "SKILL.md"
     skill.write_text(
         skill.read_text(encoding="utf-8") + "Use mcp__arcreel__patch_project. Avoid mcp__arcreel__not_registered!\n",
         encoding="utf-8",
@@ -147,7 +143,7 @@ def test_rejects_non_standard_json_constants_in_eval_ids(tmp_path: Path) -> None
 
 def test_normalizes_relative_markdown_pointers(tmp_path: Path) -> None:
     profile = _valid_profile(tmp_path)
-    skill = profile / ".claude" / "skills" / "demo" / "SKILL.md"
+    skill = profile / ".agents" / "skills" / "demo" / "SKILL.md"
     skill.write_text(
         skill.read_text(encoding="utf-8")
         + "See [mode](../../references/mode.md) and [outside](../../../../outside.md).\n",
@@ -162,7 +158,7 @@ def test_normalizes_relative_markdown_pointers(tmp_path: Path) -> None:
 
 def test_validates_titled_and_reference_markdown_links(tmp_path: Path) -> None:
     profile = _valid_profile(tmp_path)
-    skill = profile / ".claude" / "skills" / "demo" / "SKILL.md"
+    skill = profile / ".agents" / "skills" / "demo" / "SKILL.md"
     skill.write_text(
         skill.read_text(encoding="utf-8")
         + '[mode](<../../references/mode.md> "Mode")\n'
@@ -183,9 +179,9 @@ def test_validates_titled_and_reference_markdown_links(tmp_path: Path) -> None:
 
 def test_decodes_url_escaped_markdown_pointers(tmp_path: Path) -> None:
     profile = _valid_profile(tmp_path)
-    reference = profile / ".claude" / "references" / "my guide.md"
+    reference = profile / ".agents" / "references" / "my guide.md"
     reference.write_text("# Guide\n", encoding="utf-8")
-    skill = profile / ".claude" / "skills" / "demo" / "SKILL.md"
+    skill = profile / ".agents" / "skills" / "demo" / "SKILL.md"
     skill.write_text(
         skill.read_text(encoding="utf-8")
         + "See [guide](../../references/my%20guide.md) and [missing](missing%20guide.md).\n",
@@ -200,7 +196,7 @@ def test_decodes_url_escaped_markdown_pointers(tmp_path: Path) -> None:
 
 def test_ignores_external_markdown_uri_schemes(tmp_path: Path) -> None:
     profile = _valid_profile(tmp_path)
-    skill = profile / ".claude" / "skills" / "demo" / "SKILL.md"
+    skill = profile / ".agents" / "skills" / "demo" / "SKILL.md"
     skill.write_text(
         skill.read_text(encoding="utf-8") + "See [docs](HTTPS://example.com/guide.md) or [mail](mailto:guide.md).\n",
         encoding="utf-8",
@@ -211,7 +207,7 @@ def test_ignores_external_markdown_uri_schemes(tmp_path: Path) -> None:
 
 def test_reports_invalid_utf8_across_profile_inputs(tmp_path: Path) -> None:
     profile = _valid_profile(tmp_path)
-    (profile / "CLAUDE.narration.md").write_bytes(b"\xff")
+    (profile / "AGENTS.narration.md").write_bytes(b"\xff")
     (profile / "evals" / "cases.json").write_bytes(b"\xff")
 
     errors = lint_profile(profile, registered_tools={"patch_project"})

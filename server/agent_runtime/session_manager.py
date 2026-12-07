@@ -32,9 +32,11 @@ from lib.config.env_keys import ANTHROPIC_ENV_KEYS, OTHER_PROVIDER_ENV_KEYS, PRO
 from lib.config.repository import SystemSettingRepository
 from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.agent_connection import AgentConnection
 from lib.db.models.config import SystemSetting
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.repositories.mcp_server_repo import McpServerRepository
 from lib.db.repositories.usage_repo import AgentModelCall
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRecord
 from lib.i18n import DEFAULT_LOCALE
@@ -42,6 +44,8 @@ from lib.i18n.display_names import agent_provider_id
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
+from lib.mcp_registry.models import ResolvedMcpServer
+from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.context_usage import (
     ContextUsageTracker,
     snapshot_from_sdk_context_usage,
@@ -269,9 +273,30 @@ def _build_append_system_prompt(*, project_name: str, project_cwd: Path, data_ro
         f"Current ArcReel project: `{project_name}` (workspace directory: `{project_cwd}`).",
         f"Project memory directory: `{mem_dir}`.",
         f"Preferred user response locale: `{locale}`.",
-        "Use the bound `arcreel` MCP tools to inspect and update project assets, scripts, storyboards, timelines, and generation tasks.",
+        "Use the bound `arcreel` MCP tools to inspect and update project assets, scripts, storyboards, timelines, generation tasks, and dual-scope LLM Wiki memory (`list/search/read/write/delete_project_memory` and `list/search/read/write/delete_user_memory`).",
     ]
     return "\n".join(parts)
+
+
+async def _load_session_mcp_servers(
+    session_factory: AsyncSessionFactory,
+    *,
+    data_root: Path,
+    project_name: str,
+    session_id: str | None,
+    user_id: str,
+) -> tuple[ResolvedMcpServer, ...]:
+    """解析会话启动时要注入的已启用 MCP 服务（实例 → 项目 → 会话三层合并，密钥已解密）。"""
+    async with session_factory() as db:
+        repo = McpServerRepository(db, data_root=data_root)
+        resolved = await repo.resolve_effective(
+            project_name=project_name,
+            session_id=session_id,
+            user_id=user_id,
+            include_disabled=False,
+            decrypt_secrets=True,
+        )
+        return tuple(resolved)
 
 
 def _build_process_env_overrides(
@@ -678,13 +703,16 @@ class SessionManager:
         self,
         driver: AgentEngineDriver,
         connection: AgentConnection | None,
+        instance_cli_path: str | None,
     ) -> str | None:
         if connection is None:
             return None
         if connection.auth_mode != "subscription":
             return connection.account_ref
         try:
-            probe = await driver.probe_auth(cli_path=connection.cli_path, state_dir=connection.state_dir)
+            probe = await driver.probe_auth(
+                cli_path=connection.cli_path or instance_cli_path, state_dir=connection.state_dir
+            )
             if probe.logged_in and probe.account_ref:
                 return probe.account_ref
         except Exception:
@@ -741,6 +769,7 @@ class SessionManager:
             verified_account_ref=None,
             mcp_url=None,
             mcp_bearer_token=None,
+            mcp_servers=(),
             on_question=None,
             on_approval=None,
         )
@@ -781,7 +810,8 @@ class SessionManager:
             enforces_approval_required=driver.capabilities.enforces_approval_required,
         )
         is_subscription = connection is not None and connection.auth_mode == "subscription"
-        live_account_ref = await self._resolve_live_account_ref(driver, connection)
+        explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(driver.engine_kind)
+        live_account_ref = await self._resolve_live_account_ref(driver, connection, explicit_cli_path)
         if live_account_ref is not None or not is_subscription:
             self._verify_account_identity(expected_account_ref, live_account_ref)
 
@@ -885,6 +915,14 @@ class SessionManager:
 
         handle = None
         try:
+            effective_mcp_servers = await _load_session_mcp_servers(
+                self._db_session_factory(),
+                data_root=self.data_root,
+                project_name=project_name,
+                session_id=session_id,
+                user_id=DEFAULT_USER_ID,
+            )
+
             spec = EngineSessionSpec(
                 session_id=session_id,
                 project_name=project_name,
@@ -899,6 +937,8 @@ class SessionManager:
                 locale=locale,
                 mcp_url=mcp_url,
                 mcp_bearer_token=mcp_token,
+                mcp_servers=effective_mcp_servers,
+                explicit_cli_path=explicit_cli_path,
                 resume_thread_id=resume_thread_id,
                 fork_from_thread_id=fork_from_thread_id,
                 fork_anchor_uuid=fork_anchor_uuid,
@@ -1863,7 +1903,8 @@ class SessionManager:
                     raise SessionConfigSwitchError(f"reconnect config switch failed: {exc}") from exc
         else:
             is_subscription = connection is not None and connection.auth_mode == "subscription"
-            live_account = await self._resolve_live_account_ref(driver, connection)
+            explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(target_engine_kind)
+            live_account = await self._resolve_live_account_ref(driver, connection, explicit_cli_path)
             expected_account = target_account or (
                 connection.account_ref if is_subscription and connection is not None else None
             )
@@ -1876,6 +1917,7 @@ class SessionManager:
                         stderr_lines.append(line)
 
                 identity_spec = EngineSessionSpec(
+                    explicit_cli_path=explicit_cli_path,
                     session_id=session_id,
                     project_name=meta.project_name,
                     project_cwd=self._project_cwd(meta.project_name),
@@ -2101,6 +2143,16 @@ class DriverDelegatedSessionRunner:
             else "You are a managed general child agent for a bounded subtask. "
             "Complete the assigned task using the provided ArcReel MCP tools and return a concise summary."
         )
+        child_mcp_servers: tuple[ResolvedMcpServer, ...] = ()
+        if spec.role != "review":
+            child_mcp_servers = await _load_session_mcp_servers(
+                self._session_factory,
+                data_root=spec.data_root,
+                project_name=spec.project_name,
+                session_id=spec.parent_session_id,
+                user_id=spec.user_id or DEFAULT_USER_ID,
+            )
+
         engine_spec = EngineSessionSpec(
             session_id=spec.delegated_session_id,
             project_name=spec.project_name,
@@ -2113,6 +2165,8 @@ class DriverDelegatedSessionRunner:
             permission_mode="full-access",
             mcp_url=spec.mcp_url,
             mcp_bearer_token=spec.mcp_bearer_token,
+            mcp_servers=child_mcp_servers,
+            explicit_cli_path=get_explicit_cli_paths_from_settings(settings).get(engine_kind),
             append_system_prompt=role_prompt,
             env_overrides=env_overrides,
             pricing=agent_pricing(connection, settings) if connection is not None else AgentPricing(),

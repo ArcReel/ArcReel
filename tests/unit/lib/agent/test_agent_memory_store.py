@@ -1,13 +1,18 @@
 """Tests for lib.agent.agent_memory_store."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
+from time import perf_counter
 
 import pytest
 
+from lib.agent import agent_memory_store
 from lib.agent.agent_memory_store import (
     INDEX_FILENAME,
     MAX_FILE_BYTES,
+    WIKI_LOG_FILENAME,
     AgentMemoryStore,
     is_valid_memory_filename,
     parse_memory_frontmatter,
@@ -85,7 +90,20 @@ class TestOverview:
     def test_missing_directory_reads_as_empty(self, store):
         assert store.overview() == {
             "path": str(store.directory),
-            "index": {"exists": False, "line_count": 0, "byte_size": 0, "over_limit": False},
+            "index": {
+                "exists": False,
+                "filename": INDEX_FILENAME,
+                "line_count": 0,
+                "byte_size": 0,
+                "over_limit": False,
+            },
+            "log": {
+                "exists": False,
+                "filename": WIKI_LOG_FILENAME,
+                "line_count": 0,
+                "byte_size": 0,
+                "modified_at": None,
+            },
             "files": [],
         }
 
@@ -107,6 +125,7 @@ class TestOverview:
         assert [entry["name"] for entry in overview["files"]] == ["notes.md"]
         assert overview["index"] == {
             "exists": True,
+            "filename": INDEX_FILENAME,
             "line_count": 1,
             "byte_size": len(b"- notes.md"),
             "over_limit": False,
@@ -126,6 +145,7 @@ class TestOverview:
 
         assert store.overview()["index"] == {
             "exists": True,
+            "filename": INDEX_FILENAME,
             "line_count": 0,
             "byte_size": 0,
             "over_limit": False,
@@ -376,9 +396,56 @@ class TestProjectMemoryTrash:
         project_store.clear()
 
         [record] = project_trash.list_records(tmp_path)
-        assert record.files == (".arcreel/memory/MEMORY.md", ".arcreel/memory/a.md")
+        assert record.files == (".arcreel/memory/a.md", ".arcreel/memory/index.md")
         assert project_store.overview()["files"] == []
         project_trash.restore(tmp_path, record.id)
 
         assert project_store.read("a.md") == b"a"
         assert project_store.read(INDEX_FILENAME) == b"- [a](a.md)"
+
+
+@pytest.mark.parametrize("project", [False, True])
+def test_concurrent_appends_preserve_both_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project: bool
+) -> None:
+    store = AgentMemoryStore.for_project(tmp_path) if project else AgentMemoryStore(tmp_path / "memory")
+    store.write("log.md", b"base")
+    first_writing, second_started, second_written = Event(), Event(), Event()
+    write = agent_memory_store.atomic_write_bytes
+
+    def pause_first(path: Path, content: bytes) -> None:
+        if content.endswith(b"first"):
+            first_writing.set()
+            assert second_started.wait(5)
+            second_written.wait(0.2)
+        write(path, content)
+        if content.endswith(b"second"):
+            second_written.set()
+
+    def append_second():
+        second_started.set()
+        store.append("log.md", b"second")
+
+    monkeypatch.setattr(agent_memory_store, "atomic_write_bytes", pause_first)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(store.append, "log.md", b"first")
+        assert first_writing.wait(5)
+        second = pool.submit(append_second)
+        first.result()
+        second.result()
+    assert store.read("log.md").splitlines() == [b"base", b"first", b"second"]
+
+
+def test_wiki_links_ignore_stray_brackets_and_scan_long_queries_in_linear_time() -> None:
+    assert agent_memory_store.extract_wiki_links("[[[[Page]] [[other.md#sec|alias]]") == ["Page", "other"]
+    hostile = '[["#' * 10_000
+    started = perf_counter()
+    assert agent_memory_store.expand_wiki_link_targets(hostile + "[[Page]]") == hostile + "Page"
+    assert perf_counter() - started < 1
+
+
+def test_memory_title_reads_one_heading_line_and_scans_blank_bodies_in_linear_time() -> None:
+    assert agent_memory_store.extract_memory_title("note.md", "#\n# Real title \r\nbody", None) == "Real title"
+    started = perf_counter()
+    assert agent_memory_store.extract_memory_title("note.md", "\n" * 50_000, None) == "note"
+    assert perf_counter() - started < 1

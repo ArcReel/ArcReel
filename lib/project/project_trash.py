@@ -18,11 +18,14 @@ import os
 import re
 import secrets
 import shutil
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Literal
+
+import portalocker
 
 from lib.agent.agent_memory_paths import ARCREEL_DIRNAME
 from lib.artifacts.formal_write import project_metadata_lock
@@ -30,7 +33,7 @@ from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_ledger import SOURCE_TEXT_SUFFIXES
 from lib.infra.api_errors import ConflictError, NotFoundError
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json
-from lib.infra.project_write_journal import active_journal, track_write
+from lib.infra.project_write_journal import active_journal, project_operation, track_write
 from lib.material.storage import MediaLocator
 from lib.project.project_change_hints import (
     emit_project_change_batch,
@@ -371,8 +374,7 @@ def restore(project_dir: Path, record_id: str) -> RestoreResult:
         result = restore_structural(project_dir, record)
         _notify(project_dir)
         return result
-    with project_metadata_lock(project_dir):
-        record = require_record(project_dir, record_id)
+    with _file_restore_transaction(project_dir, record):
         record_dir = trash_dir(project_dir) / record.id
         restored = land_files(
             project_dir,
@@ -602,10 +604,83 @@ def _is_plain_file(path: Path) -> bool:
     return path.is_file() and not path.is_symlink()
 
 
+@contextmanager
+def _file_restore_transaction(project_dir: Path, record: TrashRecord) -> Generator[None]:
+    skills = {
+        parts[2]
+        for rel in record.files
+        if (parts := rel.split("/", 3))[:2] == [".claude", "skills"] and len(parts) == 4
+    }
+    sync_lock = _profile_restore_lock(project_dir) if skills else nullcontext()
+    with sync_lock, project_metadata_lock(project_dir, journal=False):
+        require_unchanged_record(project_dir, record)
+        with ExitStack() as rollback:
+            for name in sorted(skills):
+                _detach_skill_projection(project_dir, name, rollback)
+            with project_operation(project_dir):
+                yield
+            rollback.pop_all()
+
+
+def _profile_restore_lock(project_dir: Path):
+    from lib.agent.profile_manifest import LOCK_FILENAME, LOCK_TIMEOUT_SECONDS
+
+    def open_lock(path: str, flags: int) -> int:
+        if os.path.islink(path):
+            raise ConflictError("trash_restore_target_blocked", path=LOCK_FILENAME)
+        return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+
+    return portalocker.Lock(project_dir / LOCK_FILENAME, mode="ab", timeout=LOCK_TIMEOUT_SECONDS, opener=open_lock)
+
+
+def _detach_skill_projection(project_dir: Path, name: str, rollback: ExitStack) -> None:
+    from lib.agent.profile_manifest import DEFAULT_PROJECTION_ADAPTER as adapter
+
+    relative = f".claude/skills/{name}"
+    check_restore_target(project_dir, relative)
+    link = project_dir / relative
+    junction = adapter.is_windows_junction(link)
+    if not junction and not link.is_symlink():
+        return
+    canonical = project_dir.resolve() / f".agents/skills/{name}"
+    try:
+        owned = link.resolve(strict=True) == canonical and canonical.is_dir()
+    except (OSError, RuntimeError):
+        owned = False
+    if not owned:
+        raise ConflictError("trash_restore_target_blocked", path=relative)
+
+    if junction:
+        adapter.remove_windows_junction(link)
+        rollback.callback(adapter.create_windows_junction, canonical, link)
+    else:
+        destination = os.readlink(link)
+        link.unlink()
+        rollback.callback(link.symlink_to, destination, target_is_directory=True)
+    rollback.callback(_remove_empty_skill_dirs, link)
+
+
+def _remove_empty_skill_dirs(root: Path) -> None:
+    for directory, _, _ in root.walk(top_down=False):
+        directory.rmdir()
+
+
+def require_unchanged_record(project_dir: Path, record: TrashRecord) -> None:
+    """记录仍在、且仍是这次恢复读到的样子；调用方持有项目锁。不在时抛 ``trash_record_not_found``。"""
+    if require_record(project_dir, record.id) != record:
+        raise ConflictError("trash_restore_download_only", id=record.id)
+
+
 def check_restore_target(project_dir: Path, rel: str) -> None:
     """恢复落点 ``rel`` 的途经目录不能是符号链接，否则抛 ``trash_restore_target_blocked``。"""
+    from lib.agent.profile_manifest import DEFAULT_PROJECTION_ADAPTER
+
     target = project_dir / rel
-    if any(parent.is_symlink() for parent in target.parents if parent.is_relative_to(project_dir)):
+    if any(
+        parent.is_symlink() or DEFAULT_PROJECTION_ADAPTER.is_windows_junction(parent)
+        for parent in reversed(target.parents)
+        if parent.is_relative_to(project_dir)
+    ):
         raise ConflictError("trash_restore_target_blocked", path=rel)
 
 

@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths:
       - "skills/**"
-      - "agent_runtime_profile/.claude/skills/**"
+      - "agent_runtime_profile/.agents/skills/**"
 
 permissions:
   contents: read
@@ -47,7 +47,7 @@ jobs:
           rm -rf staging-skills
           mkdir -p staging-skills
           rsync -a --exclude /LICENSE --exclude /README.md source/skills/ staging-skills/
-          rsync -a source/agent_runtime_profile/.claude/skills/ staging-skills/
+          rsync -a source/agent_runtime_profile/.agents/skills/ staging-skills/
           rsync -a --delete staging-skills/ distribution/skills/
           cp source/skills/LICENSE distribution/LICENSE
 

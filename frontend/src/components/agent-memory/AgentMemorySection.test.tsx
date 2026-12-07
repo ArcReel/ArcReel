@@ -10,6 +10,7 @@ import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { createDeferred } from "@/test/deferred";
 import { useAppStore } from "@/stores/app-store";
 import type { AgentMemoryOverview } from "@/types/agent-memory";
+import { memoryEntries, resolveWikiLinkTarget } from "./memory-files";
 
 const USER = { level: "user" } as const;
 
@@ -40,6 +41,13 @@ const CONTENT: Record<string, string> = {
   "aspect-ratio.md": "---\nname: aspect-ratio\n---\n\n默认竖屏\n",
   "feedback-no-plot-changes.md": "---\nname: feedback\n---\n\n不改情节\n",
 };
+
+function searchHit(filename: string) {
+  return {
+    filename, title: filename, description: null, memory_type: null,
+    score: 1, line: 1, snippet: "story", links: [], modified_at: "2026-09-02T02:00:00Z",
+  };
+}
 
 function renderSection(search = "section=agent-memory") {
   const location = memoryLocation({ path: "/app/settings", searchPath: search, record: true });
@@ -314,5 +322,164 @@ describe("AgentMemorySection", () => {
     renderSection();
 
     expect(await screen.findByRole("textbox", { name: "MEMORY.md" })).toHaveClass("font-mono");
+  });
+
+  it("支持 LLM Wiki index.md、log.md、可点击 [[wiki-links]] 跳转与实时检索", async () => {
+    vi.spyOn(API, "getAgentMemory").mockResolvedValue(
+      overview({
+        index: { exists: true, filename: "index.md", line_count: 2, byte_size: 80, over_limit: false },
+        log: {
+          exists: true,
+          filename: "log.md",
+          line_count: 4,
+          byte_size: 160,
+          modified_at: "2026-09-02T02:00:00+00:00",
+        },
+        files: [
+          {
+            name: "aspect-ratio.md",
+            size: 200,
+            modified_at: "2026-08-25T02:00:00+00:00",
+            frontmatter: { name: "aspect-ratio", description: "创作者的默认画幅偏好", type: "user" },
+            links: ["feedback-no-plot-changes"],
+          },
+          {
+            name: "feedback-no-plot-changes.md",
+            size: 320,
+            modified_at: "2026-09-01T02:00:00+00:00",
+            frontmatter: { name: "feedback", description: "改稿时不要改动原文情节", type: "feedback" },
+            links: [],
+          },
+        ],
+      }),
+    );
+    const searchSpy = vi.spyOn(API, "searchAgentMemory").mockResolvedValue({
+      query: "竖屏",
+      indexed_files: 4,
+      rebuilt: false,
+      hits: [
+        {
+          filename: "aspect-ratio.md",
+          title: "aspect-ratio",
+          description: "创作者的默认画幅偏好",
+          memory_type: "user",
+          score: 8.5,
+          line: 5,
+          snippet: "默认竖屏",
+          links: ["feedback-no-plot-changes"],
+          modified_at: "2026-08-25T02:00:00+00:00",
+        },
+      ],
+    });
+    const rebuildSpy = vi.spyOn(API, "rebuildAgentMemoryIndex").mockResolvedValue({
+      rebuilt: true,
+      indexed_files: 4,
+    });
+
+    renderSection();
+
+    const links = within(await fileList()).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual([
+      "index.md索引 2/200 行",
+      "log.md变更日志 4 行",
+      "feedback-no-plot-changes.md改稿时不要改动原文情节",
+      "aspect-ratio.md创作者的默认画幅偏好",
+      "新建记忆文件",
+    ]);
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "检索记忆" }), { target: { value: "竖屏" } });
+    await waitFor(() =>
+      expect(searchSpy).toHaveBeenCalledWith(USER, "竖屏", expect.objectContaining({ limit: 20 })),
+    );
+    const results = await screen.findByRole("region", { name: "记忆检索结果" });
+    fireEvent.click(within(results).getByRole("button", { name: /aspect-ratio\.md/ }));
+
+    expect(await screen.findByRole("textbox", { name: "aspect-ratio.md" })).toHaveValue(CONTENT["aspect-ratio.md"]);
+    fireEvent.click(screen.getByRole("button", { name: "[[feedback-no-plot-changes]]" }));
+    expect(await screen.findByRole("textbox", { name: "feedback-no-plot-changes.md" })).toHaveValue(
+      CONTENT["feedback-no-plot-changes.md"],
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "重建检索索引" }));
+    await waitFor(() => expect(rebuildSpy).toHaveBeenCalledWith(USER));
+  });
+
+  it("窄栏截断长 Wiki 链接时保留按钮全名，未匹配的目标可聚焦查看全文", async () => {
+    const linked = "W".repeat(97);
+    const missing = "M".repeat(97);
+    const data = overview();
+    data.files[0].links = [linked, missing];
+    data.files[1].name = linked + ".md";
+    vi.spyOn(API, "getAgentMemory").mockResolvedValue(data);
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(160);
+    renderSection("section=agent-memory&file=aspect-ratio.md");
+    await screen.findByRole("textbox", { name: "aspect-ratio.md" });
+    const button = screen.getByRole("button", { name: "[[" + linked + "]]" });
+    expect(button.querySelector("[tabindex='0']")).toBeNull();
+    expect(screen.getByText("[[" + missing + "]]")).toHaveAttribute("tabindex", "0");
+  });
+
+  it("打开目录外的检索结果后，目录刷新失败仍保留草稿并允许重试", async () => {
+    const refresh = createDeferred<AgentMemoryOverview>();
+    vi.spyOn(API, "getAgentMemory")
+      .mockResolvedValueOnce(overview())
+      .mockReturnValueOnce(refresh.promise)
+      .mockResolvedValue(overview());
+    vi.spyOn(API, "searchAgentMemory").mockResolvedValue({
+      query: "story", indexed_files: 1, rebuilt: false, hits: [searchHit("fresh.md")],
+    });
+    renderSection();
+
+    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "story" } });
+    fireEvent.click(await screen.findByRole("button", { name: /fresh\.md/ }));
+    const editor = await screen.findByRole("textbox", { name: "fresh.md" });
+    fireEvent.change(editor, { target: { value: "未保存的草稿" } });
+    refresh.reject(new Error("目录刷新失败"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("目录刷新失败");
+    expect(screen.getByRole("textbox", { name: "fresh.md" })).toHaveValue("未保存的草稿");
+    expect(within(await fileList()).getByRole("link", { name: /aspect-ratio/ })).toBeVisible();
+    fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.getByRole("textbox", { name: "fresh.md" })).toHaveValue("未保存的草稿");
+  });
+
+  it("检索可打开尚未列在目录内的文件，文件已删除时显示读取错误", async () => {
+    vi.spyOn(API, "getAgentMemory").mockResolvedValue(overview());
+    vi.spyOn(API, "searchAgentMemory").mockResolvedValue({
+      query: "story", indexed_files: 4, rebuilt: false, hits: [searchHit("fresh.md"), searchHit("gone.md")],
+    });
+    vi.spyOn(API, "getAgentMemoryFile").mockImplementation(async (_scope, name) => {
+      if (name === "gone.md") throw new Error("文件已删除");
+      return CONTENT[name] ?? "fresh note";
+    });
+    renderSection();
+    const editor = await screen.findByRole("textbox", { name: "MEMORY.md" });
+    fireEvent.change(editor, { target: { value: "draft" } });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "story" } });
+    const results = within(await screen.findByRole("region", { name: "记忆检索结果" }));
+    fireEvent.click(results.getByRole("button", { name: /fresh\.md/ }));
+    const dialog = await screen.findByRole("alertdialog", { name: "「MEMORY.md」有未保存的修改" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "放弃修改" }));
+    expect(await screen.findByRole("textbox", { name: "fresh.md" })).toHaveValue("fresh note");
+    fireEvent.click(results.getByRole("button", { name: /gone\.md/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("文件已删除");
+  });
+});
+
+describe("resolveWikiLinkTarget", () => {
+  const entries = memoryEntries(overview({
+    files: ["foo.md", "foo.md.md", "Plan.md", "plan.md"].map((name) => ({ ...overview().files[0], name })),
+  }));
+  it("保留后端目标末尾剩下的 .md", () => {
+    expect(resolveWikiLinkTarget("foo.md", entries)).toBe("foo.md.md");
+  });
+  it("先按原名匹配，仅在忽略大小写的结果唯一时回退", () => {
+    expect(resolveWikiLinkTarget("plan", entries)).toBe("plan.md");
+    expect(resolveWikiLinkTarget("PLAN", entries)).toBeNull();
+    expect(resolveWikiLinkTarget("FOO", entries)).toBe("foo.md");
   });
 });

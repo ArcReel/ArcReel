@@ -29,12 +29,12 @@ from lib.project.project_manager import ProjectManager
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """构造标准测试环境：profile_dir + 数据根 + 单个项目目录。
 
-    profile 内置一个 demo skill 和顶层 CLAUDE.md。
+    profile 内置一个 demo skill 和顶层 AGENTS.md。
     """
     profile_dir = tmp_path / "profile"
-    (profile_dir / ".claude" / "skills" / "demo").mkdir(parents=True)
-    (profile_dir / ".claude" / "skills" / "demo" / "SKILL.md").write_text("demo v1")
-    (profile_dir / "CLAUDE.md").write_text("prompt v1")
+    (profile_dir / ".agents" / "skills" / "demo").mkdir(parents=True)
+    (profile_dir / ".agents" / "skills" / "demo" / "SKILL.md").write_text("demo v1")
+    (profile_dir / "AGENTS.md").write_text("prompt v1")
 
     monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_dir))
 
@@ -54,11 +54,11 @@ def _read_manifest(project_dir: Path) -> dict:
 
 
 def _skill_path(project_dir: Path, name: str = "demo") -> Path:
-    return project_dir / ".claude" / "skills" / name / "SKILL.md"
+    return project_dir / ".agents" / "skills" / name / "SKILL.md"
 
 
 def _profile_skill_path(profile_dir: Path, name: str = "demo") -> Path:
-    return profile_dir / ".claude" / "skills" / name / "SKILL.md"
+    return profile_dir / ".agents" / "skills" / name / "SKILL.md"
 
 
 class TestFirstSyncMigration:
@@ -67,48 +67,48 @@ class TestFirstSyncMigration:
         pm.sync_agent_profile(project_dir)
 
         assert _skill_path(project_dir).read_text() == "demo v1"
-        assert (project_dir / "CLAUDE.md").read_text() == "prompt v1"
+        assert (project_dir / "AGENTS.md").read_text() == "prompt v1"
         manifest = _read_manifest(project_dir)
         assert manifest["schema_version"] == MANIFEST_SCHEMA_VERSION
         assert manifest["profile_id"] == EXPECTED_PROFILE_ID
-        assert ".claude/skills/demo/SKILL.md" in manifest["entries"]
-        assert "CLAUDE.md" in manifest["entries"]
+        assert ".agents/skills/demo/SKILL.md" in manifest["entries"]
+        assert "AGENTS.md" in manifest["entries"]
 
     def test_first_sync_resets_even_with_existing_user_content(self, env):
         """用户决策'忽略已有'：首次接入时直接覆盖 dest。"""
         pm, _, project_dir = env
         _skill_path(project_dir).parent.mkdir(parents=True, exist_ok=True)
         _skill_path(project_dir).write_text("legacy junk")
-        (project_dir / "CLAUDE.md").write_text("legacy prompt")
+        (project_dir / "AGENTS.md").write_text("legacy prompt")
 
         pm.sync_agent_profile(project_dir)
 
         assert _skill_path(project_dir).read_text() == "demo v1"
-        assert (project_dir / "CLAUDE.md").read_text() == "prompt v1"
+        assert (project_dir / "AGENTS.md").read_text() == "prompt v1"
 
     def test_first_sync_replaces_wrong_type_placeholders(self, env):
-        """``.claude`` 是普通文件 / ``CLAUDE.md`` 是目录时，reset 必须先清理掉，
+        """``.claude`` 是普通文件 / ``AGENTS.md`` 是目录时，reset 必须先清理掉，
         否则后续 mkdir()/_safe_copy() 会失败，留下半完成状态 + 不完整 manifest。"""
         pm, _, project_dir = env
-        (project_dir / ".claude").write_text("wrong type — should be a dir")
-        (project_dir / "CLAUDE.md").mkdir()
-        (project_dir / "CLAUDE.md" / "stray.txt").write_text("stray")
+        (project_dir / ".agents").write_text("wrong type — should be a dir")
+        (project_dir / "AGENTS.md").mkdir()
+        (project_dir / "AGENTS.md" / "stray.txt").write_text("stray")
 
         pm.sync_agent_profile(project_dir)
 
-        assert (project_dir / ".claude").is_dir()
+        assert (project_dir / ".agents").is_dir()
         assert _skill_path(project_dir).read_text() == "demo v1"
-        assert (project_dir / "CLAUDE.md").is_file()
-        assert (project_dir / "CLAUDE.md").read_text() == "prompt v1"
+        assert (project_dir / "AGENTS.md").is_file()
+        assert (project_dir / "AGENTS.md").read_text() == "prompt v1"
 
     def test_create_project_invokes_sync(self, env):
         pm, _, _ = env
         new_dir = pm.create_project("brand-new")
 
-        assert (new_dir / ".claude").is_dir()
-        assert not (new_dir / ".claude").is_symlink()
+        assert (new_dir / ".agents").is_dir()
+        assert not (new_dir / ".agents").is_symlink()
         assert (new_dir / MANIFEST_FILENAME).is_file()
-        assert (new_dir / "CLAUDE.md").read_text() == "prompt v1"
+        assert (new_dir / "AGENTS.md").read_text() == "prompt v1"
 
 
 class TestDecisionTable:
@@ -124,7 +124,7 @@ class TestDecisionTable:
         assert not _skill_path(project_dir).exists()
         assert stats["deleted_user"] == 1
         entries = _read_manifest(project_dir)["entries"]
-        assert entries[".claude/skills/demo/SKILL.md"]["source"] == "tombstone"
+        assert entries[".agents/skills/demo/SKILL.md"]["source"] == "tombstone"
 
     def test_decision_3_no_op_when_three_hashes_match(self, env):
         """#3：三态一致 → no-op，manifest 字节不变（写前比对生效）。"""
@@ -190,7 +190,7 @@ class TestDecisionTable:
         assert not _skill_path(project_dir).exists()
         assert stats["pruned"] == 1
         entries = _read_manifest(project_dir)["entries"]
-        assert entries[".claude/skills/demo/SKILL.md"]["source"] == "tombstone"
+        assert entries[".agents/skills/demo/SKILL.md"]["source"] == "tombstone"
 
     def test_decision_8_profile_deletion_orphans_user_modified(self, env):
         """#8：profile 上游删 + 用户改过 → 保留 dest 与基线，供设置页标记定制。"""
@@ -204,13 +204,13 @@ class TestDecisionTable:
         assert _skill_path(project_dir).read_text() == "user owned now"
         assert stats["orphaned"] == 1
         entries = _read_manifest(project_dir)["entries"]
-        assert entries[".claude/skills/demo/SKILL.md"]["source"] == "profile"
+        assert entries[".agents/skills/demo/SKILL.md"]["source"] == "profile"
 
     def test_decision_9_user_only_file_untouched(self, env):
         """#9：项目独有 skill（profile 没有，manifest 无记录）→ 完全不动。"""
         pm, _, project_dir = env
         pm.sync_agent_profile(project_dir)
-        user_skill = project_dir / ".claude" / "skills" / "user_only" / "SKILL.md"
+        user_skill = project_dir / ".agents" / "skills" / "user_only" / "SKILL.md"
         user_skill.parent.mkdir(parents=True)
         user_skill.write_text("private workflow")
 
@@ -219,7 +219,7 @@ class TestDecisionTable:
 
         assert user_skill.read_text() == "private workflow"
         entries = _read_manifest(project_dir)["entries"]
-        assert ".claude/skills/user_only/SKILL.md" not in entries
+        assert ".agents/skills/user_only/SKILL.md" not in entries
 
     def test_decision_10_user_manually_restores_deleted_file(self, env):
         """#10：tombstone 状态下用户手动重写 D → 清 tombstone，下轮按 #9 user_only。"""
@@ -232,7 +232,7 @@ class TestDecisionTable:
         stats = pm.sync_agent_profile(project_dir)
 
         entries = _read_manifest(project_dir)["entries"]
-        assert ".claude/skills/demo/SKILL.md" not in entries
+        assert ".agents/skills/demo/SKILL.md" not in entries
         assert stats["user_only"] >= 1
 
     def test_decision_11_tombstone_steady_state(self, env):
@@ -262,7 +262,7 @@ class TestDecisionTable:
 
         assert _skill_path(project_dir).exists()
         entries = _read_manifest(project_dir)["entries"]
-        assert ".claude/skills/demo/SKILL.md" not in entries
+        assert ".agents/skills/demo/SKILL.md" not in entries
         assert stats["user_only"] >= 1
 
     def test_decision_13_tombstone_persists_when_both_missing(self, env):
@@ -276,7 +276,7 @@ class TestDecisionTable:
         stats = pm.sync_agent_profile(project_dir)
 
         entries = _read_manifest(project_dir)["entries"]
-        assert entries.get(".claude/skills/demo/SKILL.md", {}).get("source") == "tombstone"
+        assert entries.get(".agents/skills/demo/SKILL.md", {}).get("source") == "tombstone"
         assert stats["tombstoned"] >= 1
 
     def test_decision_14_double_delete_creates_tombstone(self, env):
@@ -289,7 +289,7 @@ class TestDecisionTable:
         stats = pm.sync_agent_profile(project_dir)
 
         entries = _read_manifest(project_dir)["entries"]
-        assert entries[".claude/skills/demo/SKILL.md"]["source"] == "tombstone"
+        assert entries[".agents/skills/demo/SKILL.md"]["source"] == "tombstone"
         assert stats["pruned"] == 1
 
     def test_decision_14_tombstone_blocks_future_readd_unless_force_resync(self, env):
@@ -306,17 +306,17 @@ class TestDecisionTable:
 
         assert not _skill_path(project_dir).exists()
         assert stats["tombstoned"] >= 1
-        pm.force_resync_profile(project_dir, paths=[".claude/skills/demo/SKILL.md"])
+        pm.force_resync_profile(project_dir, paths=[".agents/skills/demo/SKILL.md"])
         assert _skill_path(project_dir).read_text() == "demo v2 readded"
 
     def test_decision_15_collision_preserves_user_content(self, env):
         """#15：用户独立创建同名文件（D≠P）→ 保留 D，不写 entry。"""
         pm, profile_dir, project_dir = env
         pm.sync_agent_profile(project_dir)
-        user_x = project_dir / ".claude" / "skills" / "X" / "SKILL.md"
+        user_x = project_dir / ".agents" / "skills" / "X" / "SKILL.md"
         user_x.parent.mkdir(parents=True)
         user_x.write_text("user version A")
-        profile_x = profile_dir / ".claude" / "skills" / "X" / "SKILL.md"
+        profile_x = profile_dir / ".agents" / "skills" / "X" / "SKILL.md"
         profile_x.parent.mkdir(parents=True)
         profile_x.write_text("profile version B")
 
@@ -324,25 +324,25 @@ class TestDecisionTable:
 
         assert user_x.read_text() == "user version A"
         entries = _read_manifest(project_dir)["entries"]
-        assert ".claude/skills/X/SKILL.md" not in entries
+        assert ".agents/skills/X/SKILL.md" not in entries
         assert stats["collision"] == 1
 
     def test_decision_15_collision_when_hashes_match_writes_active_entry(self, env):
         """#15：D=P 时视为已下发，写 active entry，下轮归 #3 unchanged。"""
         pm, profile_dir, project_dir = env
         pm.sync_agent_profile(project_dir)
-        user_x = project_dir / ".claude" / "skills" / "X" / "SKILL.md"
+        user_x = project_dir / ".agents" / "skills" / "X" / "SKILL.md"
         user_x.parent.mkdir(parents=True)
         user_x.write_text("same content")
-        profile_x = profile_dir / ".claude" / "skills" / "X" / "SKILL.md"
+        profile_x = profile_dir / ".agents" / "skills" / "X" / "SKILL.md"
         profile_x.parent.mkdir(parents=True)
         profile_x.write_text("same content")
 
         stats = pm.sync_agent_profile(project_dir)
 
         entries = _read_manifest(project_dir)["entries"]
-        assert ".claude/skills/X/SKILL.md" in entries
-        assert entries[".claude/skills/X/SKILL.md"]["source"] == "profile"
+        assert ".agents/skills/X/SKILL.md" in entries
+        assert entries[".agents/skills/X/SKILL.md"]["source"] == "profile"
         assert stats["collision"] == 1
         stats2 = pm.sync_agent_profile(project_dir)
         assert stats2["collision"] == 0
@@ -355,7 +355,7 @@ class TestForceResync:
         pm.sync_agent_profile(project_dir)
         _skill_path(project_dir).write_text("user customized")
 
-        stats = pm.force_resync_profile(project_dir, paths=[".claude/skills/demo/SKILL.md"])
+        stats = pm.force_resync_profile(project_dir, paths=[".agents/skills/demo/SKILL.md"])
 
         assert _skill_path(project_dir).read_text() == "demo v1"
         assert stats["created"] == 1
@@ -367,7 +367,7 @@ class TestForceResync:
         _profile_skill_path(profile_dir).unlink()
 
         with caplog.at_level("WARNING"):
-            stats = pm.force_resync_profile(project_dir, paths=[".claude/skills/demo/SKILL.md"])
+            stats = pm.force_resync_profile(project_dir, paths=[".agents/skills/demo/SKILL.md"])
 
         assert stats["errors"] == 0
         assert stats["created"] == 0
@@ -377,7 +377,7 @@ class TestForceResync:
         "evil",
         [
             "../escape.txt",
-            ".claude/../../etc/passwd",
+            ".agents/../../etc/passwd",
             "/etc/passwd",
             ".arcreel_profile_manifest.json",
             ".profile_sync.lock",
@@ -402,12 +402,12 @@ class TestForceResync:
         """
         pm, _, project_dir = env
         pm.sync_agent_profile(project_dir)
-        other_skill = project_dir / ".claude" / "skills" / "other" / "SKILL.md"
+        other_skill = project_dir / ".agents" / "skills" / "other" / "SKILL.md"
         other_skill.parent.mkdir(parents=True, exist_ok=True)
         other_skill.write_text("user-customized other skill")
         (project_dir / ".arcreel_profile_manifest.json").unlink()
 
-        stats = pm.force_resync_profile(project_dir, paths=[".claude/skills/demo/SKILL.md"])
+        stats = pm.force_resync_profile(project_dir, paths=[".agents/skills/demo/SKILL.md"])
 
         assert _skill_path(project_dir).read_text() == "demo v1"
         assert other_skill.read_text() == "user-customized other skill"
@@ -416,7 +416,7 @@ class TestForceResync:
         loaded = load_manifest(project_dir)
         assert loaded is not None
         manifest, _ = loaded
-        assert set(manifest.entries.keys()) == {".claude/skills/demo/SKILL.md"}
+        assert set(manifest.entries.keys()) == {".agents/skills/demo/SKILL.md"}
         assert stats["created"] == 1
 
     def test_sync_skips_dest_symlink_escape(self, env):
@@ -433,12 +433,12 @@ class TestForceResync:
         pm.sync_agent_profile(project_dir)
         outside = project_dir.parent.parent / "outside_secret.md"
         outside.write_text("MUST NOT be touched")
-        escape_link = project_dir / ".claude" / "evil_link.md"
+        escape_link = project_dir / ".agents" / "evil_link.md"
         escape_link.symlink_to(outside)
 
         manifest_path = project_dir / MANIFEST_FILENAME
         data = json.loads(manifest_path.read_text())
-        data["entries"][".claude/evil_link.md"] = {
+        data["entries"][".agents/evil_link.md"] = {
             "sha256": "0" * 64,
             "size": 100,
             "source": "profile",
@@ -482,7 +482,7 @@ class TestForceResync:
         stats = pm.sync_agent_profile(project_dir)
 
         assert stats["created"] >= 1
-        assert (project_dir / "CLAUDE.md").exists()
+        assert (project_dir / "AGENTS.md").exists()
 
     def test_sync_refuses_symlink_lock_without_o_nofollow(self, env, monkeypatch: pytest.MonkeyPatch):
         """Windows 降级路径下仍须拒绝 symlink 形态的锁文件，不能因没有
@@ -612,13 +612,13 @@ class TestProfileEntryGuards:
         pm = ProjectManager(projects_root)
         project_dir = projects_root / "proj"
         project_dir.mkdir()
-        (project_dir / ".claude").mkdir()
-        (project_dir / ".claude" / "skill.md").write_text("must not be pruned")
+        (project_dir / ".agents").mkdir()
+        (project_dir / ".agents" / "skill.md").write_text("must not be pruned")
 
         with pytest.raises(ProfileMissingError):
             pm.sync_agent_profile(project_dir)
 
-        assert (project_dir / ".claude" / "skill.md").exists()
+        assert (project_dir / ".agents" / "skill.md").exists()
 
     def test_profile_empty_raises_protective_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         """profile 目录存在但无可物化文件 → ProfileEmptyError。"""
@@ -653,7 +653,7 @@ class TestRepairAllSymlinks:
         pm, _, _ = env
         (pm.projects_dir / ".hidden").mkdir()
         stats = pm.sync_all_agent_profiles()
-        assert not (pm.projects_dir / ".hidden" / ".claude").exists()
+        assert not (pm.projects_dir / ".hidden" / ".agents").exists()
         assert stats["aborted"] is False
 
     def test_repair_all_continues_on_single_project_failure(self, env, monkeypatch: pytest.MonkeyPatch):
@@ -673,7 +673,7 @@ class TestRepairAllSymlinks:
         stats = pm.sync_all_agent_profiles()
 
         assert stats["failed_projects"] == 1
-        assert (pm.projects_dir / "proj2" / ".claude").is_dir()
+        assert (pm.projects_dir / "proj2" / ".agents").is_dir()
         assert stats["aborted"] is False
 
     def test_repair_all_aborts_on_profile_missing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -692,8 +692,8 @@ class TestRepairAllSymlinks:
     def test_skips_entries_that_are_not_projects(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         """只物化到项目：没有 project.json、名字不合法的目录与数据根里的系统条目都不物化。"""
         profile_dir = tmp_path / "profile"
-        (profile_dir / ".claude").mkdir(parents=True)
-        (profile_dir / ".claude" / "x.md").write_text("v1")
+        (profile_dir / ".agents").mkdir(parents=True)
+        (profile_dir / ".agents" / "x.md").write_text("v1")
         monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_dir))
 
         pm = ProjectManager(tmp_path / "data")
@@ -715,22 +715,22 @@ class TestRepairAllSymlinks:
         assert (pm.projects_dir / "proj" / MANIFEST_FILENAME).exists()
         for directory in not_projects:
             assert not (directory / MANIFEST_FILENAME).exists(), directory
-            assert not (directory / ".claude").exists(), directory
+            assert not (directory / ".agents").exists(), directory
 
 
 class TestLegacySymlinkMigration:
     def test_legacy_symlink_replaced_with_materialized_dir(self, env):
         """老版本部署遗留的 symlink → 首次 repair 拆除升级为物化。"""
         pm, profile_dir, project_dir = env
-        (project_dir / ".claude").symlink_to(profile_dir / ".claude")
-        (project_dir / "CLAUDE.md").symlink_to(profile_dir / "CLAUDE.md")
+        (project_dir / ".agents").symlink_to(profile_dir / ".agents")
+        (project_dir / "AGENTS.md").symlink_to(profile_dir / "AGENTS.md")
 
         pm.sync_agent_profile(project_dir)
 
-        assert (project_dir / ".claude").is_dir()
-        assert not (project_dir / ".claude").is_symlink()
-        assert (project_dir / "CLAUDE.md").is_file()
-        assert not (project_dir / "CLAUDE.md").is_symlink()
+        assert (project_dir / ".agents").is_dir()
+        assert not (project_dir / ".agents").is_symlink()
+        assert (project_dir / "AGENTS.md").is_file()
+        assert not (project_dir / "AGENTS.md").is_symlink()
         assert (project_dir / MANIFEST_FILENAME).exists()
 
 

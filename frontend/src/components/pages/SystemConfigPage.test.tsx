@@ -127,7 +127,7 @@ describe("SystemConfigPage", () => {
       ]);
     expect(groups).toEqual([
       ["生成", ["供应商", "默认模型"]],
-      ["Agent", ["ArcReel Agent", "Agent 记忆", "外部 Agent 接入"]],
+      ["Agent", ["ArcReel Agent", "MCP 服务", "Agent 记忆", "外部 Agent 接入"]],
       [null, ["市场", "使用记录"]],
       ["系统", ["通用", "关于"]],
     ]);

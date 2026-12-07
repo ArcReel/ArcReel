@@ -1962,16 +1962,13 @@ class TestProjectArchiveService:
         assert not (pm.get_project_path(result.project_name) / ".arcreel").exists()
 
     def test_import_materializes_claude_with_manifest(self, tmp_path, monkeypatch):
-        """导入项目应物化 .claude 为真目录 + 写 manifest（非 symlink）。
-
-        Profile 同步由 manifest 驱动且不使用 symlink；导入归档无 manifest 时走首次同步。
-        """
-        from lib.agent.profile_manifest import MANIFEST_FILENAME
+        """导入项目应物化 .agents/skills/ + AGENTS.md、生成 Claude 投影并写 manifest。"""
+        from lib.agent.profile_manifest import CLAUDE_BRIDGE_CONTENT, MANIFEST_FILENAME
 
         profile_dir = tmp_path / "agent_runtime_profile"
-        (profile_dir / ".claude" / "skills" / "demo").mkdir(parents=True)
-        (profile_dir / ".claude" / "skills" / "demo" / "SKILL.md").write_text("demo")
-        (profile_dir / "CLAUDE.md").write_text("prompt")
+        (profile_dir / ".agents" / "skills" / "demo").mkdir(parents=True)
+        (profile_dir / ".agents" / "skills" / "demo" / "SKILL.md").write_text("demo")
+        (profile_dir / "AGENTS.md").write_text("prompt")
         monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_dir))
 
         pm = ProjectManager(tmp_path / "projects")
@@ -1986,11 +1983,15 @@ class TestProjectArchiveService:
         )
 
         imported_dir = pm.get_project_path(result.project_name)
-        claude_dir = imported_dir / ".claude"
-        assert claude_dir.is_dir()
-        assert not claude_dir.is_symlink()
+        agents_dir = imported_dir / ".agents"
+        assert agents_dir.is_dir()
+        assert not agents_dir.is_symlink()
+        assert (imported_dir / "AGENTS.md").read_text() == "prompt"
+        assert (imported_dir / "CLAUDE.md").read_text() == CLAUDE_BRIDGE_CONTENT
         assert (imported_dir / MANIFEST_FILENAME).is_file()
-        assert (claude_dir / "skills" / "demo" / "SKILL.md").read_text() == "demo"
+        assert (agents_dir / "skills" / "demo" / "SKILL.md").read_text() == "demo"
+        assert (imported_dir / ".claude" / "skills" / "demo").is_symlink()
+        assert (imported_dir / ".claude" / "skills" / "demo" / "SKILL.md").read_text() == "demo"
 
     def test_import_overwrite_rolls_back_on_install_failure(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path / "projects")

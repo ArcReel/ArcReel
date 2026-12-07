@@ -23,6 +23,7 @@ from typing import Any
 
 import portalocker
 
+from lib.agent.profile_manifest import refresh_relocated_skill_projections
 from lib.db.repositories.project_records import parse_deleted_project_name
 from lib.infra.api_errors import NotFoundError
 from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout
@@ -146,7 +147,13 @@ def migrate_restored(project_dir: Path, *, recorded_episode_ids: RecordedEpisode
     """对恢复回来的项目走一遍启动时的迁移链：源文编码迁移，再升级到当前 schema。
 
     与启动时一样，迁移失败不抛出：裁决落在项目旁，生成入口据此拒绝工作，界面提示迁移失败。
+    目录从墓碑区移回后，Windows 上按绝对路径建的技能 junction 已失效，这里一并重建；重建失败只记日志，
+    下次同步 profile 时会再修。
     """
+    try:
+        refresh_relocated_skill_projections(project_dir)
+    except (OSError, portalocker.LockException):
+        logger.warning("恢复项目后重建技能投影失败 project=%s", project_dir.name, exc_info=True)
     migrate_project_source_encoding_once(project_dir)
     migrate_project_with_verdict(project_dir, recorded_episode_ids=recorded_episode_ids)
 

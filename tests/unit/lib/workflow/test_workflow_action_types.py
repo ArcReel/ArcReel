@@ -50,8 +50,8 @@ def test_frontend_union_matches_the_backend_enum() -> None:
 
 
 PROFILE_ACTION_READERS = (
-    "agent_runtime_profile/.claude/skills/video-workflow/references/workflow-plan.md",
-    "agent_runtime_profile/.claude/skills/generate-script/SKILL.md",
+    "agent_runtime_profile/.agents/skills/video-workflow/references/workflow-plan.md",
+    "agent_runtime_profile/.agents/skills/generate-script/SKILL.md",
 )
 
 
@@ -79,7 +79,7 @@ def test_generate_script_skill_pins_the_author_prompts_contract() -> None:
     默认补缺、``entry_ids`` 只划范围、``rewrite`` 显式重写、覆盖前经 ``overwrite_revision`` 确认，
     这几条规则落在参数上；已取消的 ``scope`` 由请求模型拒绝，skill 里也不得再出现。
     """
-    md = (REPO / "agent_runtime_profile/.claude/skills/generate-script/SKILL.md").read_text(encoding="utf-8")
+    md = (REPO / "agent_runtime_profile/.agents/skills/generate-script/SKILL.md").read_text(encoding="utf-8")
     section = _author_prompts_section(md)
     fields = GenerateEpisodeScriptRequest.model_fields
     overwrite_code = _prompt_overwrite_problem(PromptOverwriteRequiredError("", {"revision": "r"})).code
