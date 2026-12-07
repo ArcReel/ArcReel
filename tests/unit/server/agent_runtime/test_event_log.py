@@ -950,15 +950,13 @@ class TestUserMessageLink:
 
 
 class TestResolveUserMessageAnchor:
-    """锚点解析两段化：身份映射优先，未命中按恒等性回退。"""
-
     async def test_mapping_wins(self, log_store: EventLogStore):
         service = EventLogService(log_store)
         await log_store.record_user_message_link("s1", "user-abc", "sdk-1")
 
         assert await service.resolve_user_message_anchor("s1", "user-abc") == "sdk-1"
 
-    async def test_falls_back_to_identity_for_a_plain_user_entry(self, log_store: EventLogStore):
+    async def test_plain_user_entry_requires_a_native_mapping(self, log_store: EventLogStore):
         await log_store.append(
             "s1",
             [
@@ -968,7 +966,7 @@ class TestResolveUserMessageAnchor:
         )
         service = EventLogService(log_store)
 
-        assert await service.resolve_user_message_anchor("s1", "t1") == "t1"
+        assert await service.resolve_user_message_anchor("s1", "t1") is None
 
     async def test_assistant_entry_is_refused(self, log_store: EventLogStore):
         await log_store.append("s1", [{"type": "assistant", "content": [{"type": "text", "text": "在"}], "uuid": "a1"}])

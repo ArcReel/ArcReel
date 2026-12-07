@@ -13,7 +13,9 @@ from server.agent_runtime.session_store import SessionMetaStore
 PROJECT_NAME = "demo"
 
 
-async def _seed_session(meta_store: SessionMetaStore, log_store: EventLogStore) -> tuple[str, str, str]:
+async def _seed_session(
+    meta_store: SessionMetaStore, log_store: EventLogStore, *, thread: bool = True, mapping: bool = True
+) -> tuple[str, str, str]:
     sid = str(uuid4())
     u1, u2 = "user-first", "user-second"
     await meta_store.create(
@@ -21,6 +23,7 @@ async def _seed_session(meta_store: SessionMetaStore, log_store: EventLogStore) 
         sid,
         title="第一轮讨论",
         connection_id=1,
+        engine_thread_id="native-parent" if thread else None,
         model="claude-sonnet-4-6",
         permission_mode="full-access",
     )
@@ -33,6 +36,8 @@ async def _seed_session(meta_store: SessionMetaStore, log_store: EventLogStore) 
             {"type": "assistant", "uuid": "asst-2", "content": [{"type": "text", "text": "第二答"}]},
         ],
     )
+    if mapping:
+        await log_store.record_user_message_link(sid, u2, "native-second")
     return sid, u1, u2
 
 
@@ -48,7 +53,8 @@ async def test_branch_copies_prefix_and_marks_parent_superseded(db_factory) -> N
 
     assert branched.session_id != sid
     assert branched.resumable is True
-    assert branched.fork_anchor_uuid == u2
+    assert branched.fork_anchor_uuid == "native-second"
+    assert branched.fork_from_thread_id == "native-parent"
 
     child_meta = await meta_store.get(branched.session_id)
     assert child_meta is not None
@@ -105,3 +111,14 @@ async def test_branch_refuses_non_user_or_archived_or_superseded(db_factory) -> 
     assert restored is not None
     assert restored.superseded_by is None
     assert await meta_store.get(branched.session_id) is None
+    assert await event_log.list_entries(branched.session_id) == []
+
+
+@pytest.mark.parametrize(("thread", "mapping"), [(False, True), (True, False)])
+async def test_nonempty_branch_requires_native_thread_and_anchor(db_factory, thread, mapping):
+    meta = SessionMetaStore(session_factory=db_factory)
+    log = EventLogStore(session_factory=db_factory)
+    sid, _, anchor = await _seed_session(meta, log, thread=thread, mapping=mapping)
+    with pytest.raises(BranchAnchorError):
+        await SessionBranchService(meta_store=meta, event_log=EventLogService(log)).branch(sid, anchor)
+    assert (await meta.get(sid)).superseded_by is None

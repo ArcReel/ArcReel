@@ -712,6 +712,17 @@ class EventLogStore:
         created = authoritative.get("uuid") == entry.get("uuid")
         return authoritative, created
 
+    async def retract_unsent_entry(self, session_id: str, seq: int) -> None:
+        async with self._session_factory() as session:
+            await session.execute(
+                sa_delete(AgentSessionEventLogEntry).where(
+                    AgentSessionEventLogEntry.session_id == session_id,
+                    AgentSessionEventLogEntry.seq == seq,
+                    AgentSessionEventLogEntry.entry_type == ENTRY_TYPE_USER,
+                )
+            )
+            await session.commit()
+
     async def find_by_client_key(self, session_id: str, client_key: str) -> dict[str, Any] | None:
         async with self._session_factory() as session:
             result = await session.execute(
@@ -937,13 +948,4 @@ class EventLogService:
     ) -> str | None:
         """把事件日志里的用户条目 uuid 解析为引擎线程内的锚点 uuid。"""
         _ = project_cwd
-        linked = await self._store.find_user_message_link(session_id, entry_uuid)
-        if linked is not None:
-            return linked
-        for entry in await self._store.list_after(session_id):
-            if entry.get("uuid") != entry_uuid:
-                continue
-            if entry.get("type") != ENTRY_TYPE_USER or entry.get("subtype") or entry.get("parent_tool_use_id"):
-                return None
-            return entry_uuid
-        return None
+        return await self._store.find_user_message_link(session_id, entry_uuid)

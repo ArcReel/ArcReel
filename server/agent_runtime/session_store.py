@@ -6,11 +6,13 @@ import logging
 from typing import Any, cast
 
 from pydantic import ValidationError
+from sqlalchemy import update
 
 from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort
 from lib.agent.permissions import DEFAULT_PERMISSION_MODE, PermissionMode, normalize_permission_mode
 from lib.agent.session_config import AgentSessionConfig, save_agent_session_defaults
 from lib.db import safe_session_factory
+from lib.db.models.session import AgentSession
 from lib.db.repositories.session_repo import SessionRepository
 from server.agent_runtime.models import ContextUsageSnapshot, SessionMeta, SessionStatus
 
@@ -171,6 +173,7 @@ class SessionMetaStore:
         engine_kind: str | None = None,
         account_ref: str | None = None,
         account_ref_provided: bool = False,
+        engine_thread_id: str | None = None,
         only_if_uninitialized: bool = False,
         clear_context_usage: bool = False,
         defaults: AgentSessionConfig | None = None,
@@ -190,6 +193,12 @@ class SessionMetaStore:
                 clear_context_usage=clear_context_usage,
                 commit=False,
             )
+            if updated and engine_thread_id is not None:
+                await session.execute(
+                    update(AgentSession)
+                    .where(AgentSession.sdk_session_id == session_id)
+                    .values(engine_thread_id=engine_thread_id)
+                )
             if defaults is not None:
                 if not updated:
                     raise FileNotFoundError(session_id)

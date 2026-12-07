@@ -16,6 +16,7 @@ from server.agent_runtime.driver import (
     EngineAuthProbe,
     EngineCapabilities,
     EngineConnectionError,
+    EngineInputNotSentError,
     EngineSessionSpec,
     InputReceipt,
     OAuthLoginStart,
@@ -70,6 +71,7 @@ class FakeEngineSessionHandle:
         self.interrupted = False
         self.active_model = spec.model
         self.active_permission_mode = self._effective_permission_mode
+        self._waiting: dict[str, asyncio.Task[None] | None] = {}
         self._turn_tasks: set[asyncio.Task[None]] = set()
 
     @property
@@ -103,11 +105,15 @@ class FakeEngineSessionHandle:
         message_uuid: str,
         priority: Literal["now"] | None = None,
     ) -> InputReceipt:
-        self.sent_messages.append({"content": content, "message_uuid": message_uuid, "priority": priority})
+        if self._closed:
+            raise EngineInputNotSentError("Fake engine is closed")
         if self._driver.fail_next_send is not None:
             exc = self._driver.fail_next_send
             self._driver.fail_next_send = None
+            if isinstance(exc, Exception):
+                raise EngineInputNotSentError(str(exc)) from exc
             raise exc
+        self.sent_messages.append({"content": content, "message_uuid": message_uuid, "priority": priority})
         accepted = self._driver.accept_inputs
         receipt = InputReceipt(
             message_uuid=message_uuid,
@@ -115,6 +121,7 @@ class FakeEngineSessionHandle:
             queued=not accepted,
         )
         if not accepted:
+            self._waiting[message_uuid] = None
             return receipt
 
         ctx = FakeTurnContext(
@@ -126,11 +133,13 @@ class FakeEngineSessionHandle:
         )
         handler = self._driver.turn_handler or self._default_turn_handler
         task = asyncio.create_task(self._run_turn(handler, ctx))
+        self._waiting[message_uuid] = task
         self._turn_tasks.add(task)
         task.add_done_callback(self._turn_tasks.discard)
         return receipt
 
     async def _run_turn(self, handler: TurnHandler, ctx: FakeTurnContext) -> None:
+        self._waiting.pop(ctx.message_uuid, None)
         try:
             await handler(ctx)
         except asyncio.CancelledError:
@@ -226,6 +235,11 @@ class FakeEngineSessionHandle:
         self.push_event({"type": "system", "subtype": "session_state_changed", "state": "idle"})
 
     async def cancel_queued_message(self, message_uuid: str) -> bool:
+        if message_uuid not in self._waiting:
+            return False
+        task = self._waiting.pop(message_uuid)
+        if task is not None:
+            task.cancel()
         return True
 
     async def interrupt(self) -> None:
@@ -279,6 +293,7 @@ class FakeEngineSessionHandle:
         if self._turn_tasks:
             await asyncio.gather(*self._turn_tasks, return_exceptions=True)
         self._turn_tasks.clear()
+        self._waiting.clear()
         self._events.put_nowait(None)
 
 
@@ -400,7 +415,9 @@ class FakeEngineDriver:
         cli_path: str | None = None,
         state_dir: str | None = None,
     ) -> list[AccountLimitWindow]:
-        return list(self.limits)
+        if account_ref and account_ref != self.current_account_ref:
+            return []
+        return [w.model_copy(update={"account_ref": self.current_account_ref}) for w in self.limits]
 
 
 __all__ = ["FakeEngineDriver", "FakeEngineSessionHandle", "FakeTurnContext", "TurnHandler"]

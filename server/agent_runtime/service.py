@@ -155,6 +155,7 @@ class AssistantService:
             on_presented=self.session_manager.broadcast_external_entry,
             held_by_engine=self.session_manager.holds_queued_message,
         )
+        self.session_manager.set_wakeup_reconcile_listener(self.wakeup_coordinator.schedule_session_reconcile)
         self.stream_heartbeat_seconds = int(os.environ.get("ASSISTANT_STREAM_HEARTBEAT_SECONDS", "20"))
 
     class _DriverWakeupDispatcher:
@@ -699,6 +700,12 @@ class AssistantService:
             if self.session_manager.get_queued_messages_snapshot(session_id):
                 raise QueuedMessagesPendingError(f"session {session_id} has queued messages")
 
+            try:
+                await self.session_branch.validate_rewrite_anchor(session_id, anchor_entry_uuid)
+            except BranchAnchorError as exc:
+                raise RewriteAnchorError(
+                    f"anchor {anchor_entry_uuid} is not a forkable user message of session {session_id}"
+                ) from exc
             await self._settle_running_session(session_id)
             branched = await self._branch_or_reject(session_id, anchor_entry_uuid)
 

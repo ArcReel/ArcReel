@@ -38,6 +38,7 @@ from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_manager import (
+    AgentStartupError,
     DriverDelegatedSessionRunner,
     SessionArchivedError,
     SessionBusyError,
@@ -92,6 +93,7 @@ async def _make_env(tmp_path: Path, driver: FakeEngineDriver):
         on_presented=service.session_manager.broadcast_external_entry,
         held_by_engine=service.session_manager.holds_queued_message,
     )
+    service.session_manager.set_wakeup_reconcile_listener(service.wakeup_coordinator.schedule_session_reconcile)
     return engine, factory, service, queue, data_root
 
 
@@ -195,7 +197,7 @@ async def test_reconnect_switch_keeps_live_handle_mcp_token_valid(tmp_path: Path
         assert registry.resolve(live_token) is not None
 
         driver.fail_next_start = RuntimeError("reconnect refused")
-        with pytest.raises(SessionConfigSwitchError):
+        with pytest.raises(AgentStartupError):
             await service.update_session_config(
                 "demo", session_id, reasoning_effort_provided=True, reasoning_effort="low"
             )
@@ -207,12 +209,23 @@ async def test_reconnect_switch_keeps_live_handle_mcp_token_valid(tmp_path: Path
 
 @pytest.mark.asyncio
 async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_path: Path) -> None:
-    driver = FakeEngineDriver()
+    release_first = asyncio.Event()
+
+    async def first_turn(ctx: FakeTurnContext) -> None:
+        await release_first.wait()
+        await ctx.handle._default_turn_handler(ctx)
+
+    driver = FakeEngineDriver(turn_handler=first_turn)
     engine, _factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
     try:
         res = await service.send_or_create("demo", "first")
         session_id = res["session_id"]
-        await _wait_idle(service, session_id)
+        async with service.session_manager.stream_messages(session_id) as stream, asyncio.timeout(5):
+            release_first.set()
+            async for item in stream:
+                if isinstance(item, LiveMessage) and item.message.get("status") == "completed":
+                    break
+        driver.turn_handler = None
         managed = service.session_manager.sessions[session_id]
         handle = driver.handles[-1]
 
@@ -241,6 +254,7 @@ async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_
         async def _second_turn(ctx: FakeTurnContext) -> None:
             driver.turn_handler = None
             ctx.handle.push_event({"type": "system", "subtype": "session_state_changed", "state": "running"})
+            ctx.emit({"type": "assistant", "content": [{"type": "text", "text": "third turn entered"}]})
             await release_second_turn.wait()
             await default_handler(ctx)
 
@@ -252,8 +266,13 @@ async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_
         assert managed.status == "running"
         statuses.clear()
 
-        release_settle.set()
-        await asyncio.sleep(0.05)
+        async with service.session_manager.stream_messages(session_id) as stream, asyncio.timeout(5):
+            release_settle.set()
+            async for item in stream:
+                if isinstance(item, LiveMessage) and item.message.get("entry", {}).get("content") == [
+                    {"type": "text", "text": "third turn entered"}
+                ]:
+                    break
         assert "completed" not in statuses
         assert managed.status == "running"
 
@@ -525,6 +544,7 @@ async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_re
             for e in await service.event_log.list_entries(session_id)
         )
 
+        await service.wakeup_coordinator.stop()
         await service.session_manager.close_session(session_id, reason="simulated restart")
         counts = await service.wakeup_coordinator.reconcile_on_startup()
         assert counts["suppressed"] >= 1
@@ -583,7 +603,6 @@ async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_re
 
 @pytest.mark.asyncio
 async def test_delegated_review_session_mcp_and_archived_readonly_and_approvals(tmp_path: Path) -> None:
-    approval_events: list[ApprovalRequest] = []
 
     async def _interactive_handler(ctx: FakeTurnContext) -> None:
         if ctx.spec.role == "main" and isinstance(ctx.content, str) and ctx.content == "need-approval":
@@ -654,26 +673,25 @@ async def test_delegated_review_session_mcp_and_archived_readonly_and_approvals(
         r = await service.send_or_create("demo", "need-approval", connection_id_provided=True, connection_id=conn_id)
         session_id = r["session_id"]
 
-        for _ in range(50):
-            approvals = await service.session_manager.get_pending_approvals_snapshot(session_id)
-            if approvals:
-                approval_events.append(ApprovalRequest.model_validate(approvals[0]))
-                await service.respond_approval(
-                    session_id,
-                    approvals[0]["approval_id"],
-                    ApprovalResolution(decision="allow_session"),
-                )
-                break
-            await asyncio.sleep(0.02)
-        assert len(approval_events) == 1
-
-        for _ in range(50):
-            questions = await service.session_manager.get_pending_questions_snapshot(session_id)
-            if questions:
-                await service.answer_user_question(session_id, questions[0]["question_id"], {"Proceed?": "Yes"})
-                break
-            await asyncio.sleep(0.02)
+        manager = service.session_manager
+        async with manager.stream_messages(session_id) as stream, asyncio.timeout(5):
+            approvals = await manager.get_pending_approvals_snapshot(session_id)
+            if not approvals:
+                async for item in stream:
+                    if isinstance(item, LiveMessage) and item.message.get("type") == "approval":
+                        break
+                approvals = await manager.get_pending_approvals_snapshot(session_id)
+            assert [request["approval_id"] for request in approvals] == ["appr-1"]
+            await service.respond_approval(session_id, "appr-1", ApprovalResolution(decision="allow_session"))
+            async for item in stream:
+                if isinstance(item, LiveMessage) and item.message.get("type") == "ask_user_question":
+                    break
+            questions = await manager.get_pending_questions_snapshot(session_id)
+            assert [question["question_id"] for question in questions] == ["q-1"]
+            await service.answer_user_question(session_id, "q-1", {"Proceed?": "Yes"})
+            assert await manager.get_pending_questions_snapshot(session_id) == []
         await _wait_idle(service, session_id)
+        assert await service.session_manager.get_status(session_id) == "completed"
 
         runner = DriverDelegatedSessionRunner(
             drivers=service.session_manager.drivers,

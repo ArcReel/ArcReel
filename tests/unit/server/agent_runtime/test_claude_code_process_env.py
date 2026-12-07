@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +10,7 @@ import pytest
 from lib.db.models.agent_connection import AgentConnection
 from server.agent_runtime.driver import EngineCLINotFoundError, EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeSessionHandle
+from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
 
 
 async def _spawned_env(
@@ -22,7 +22,7 @@ async def _spawned_env(
         captured.update(env)
         raise FileNotFoundError("claude")
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
+    stub_cli_spawn(monkeypatch, _fake_exec)
     spec = EngineSessionSpec(
         session_id="sess-env",
         project_name="demo",

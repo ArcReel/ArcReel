@@ -315,7 +315,6 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
 
     await startup_http_client()
 
-    await assistant.assistant_service.startup()
     session_manager = assistant.assistant_service.session_manager
     session_manager.reset_streams()
     session_manager.start_patrol()
@@ -353,6 +352,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     )
     try:
         async with remote_mcp_host.run(), start_session_mcp_loopback(app):
+            await assistant.assistant_service.startup()
             yield
     finally:
         await material_maintenance.stop()

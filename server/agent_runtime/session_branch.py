@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from server.agent_runtime.event_log import EventLogService
+from server.agent_runtime.models import SessionMeta
 from server.agent_runtime.session_store import SessionMetaStore
 
 logger = logging.getLogger(__name__)
@@ -42,17 +43,27 @@ class SessionBranchService:
         self._meta_store = meta_store
         self._event_log = event_log
 
-    async def branch(self, session_id: str, anchor_user_entry_uuid: str) -> BranchedSession:
+    async def validate_rewrite_anchor(self, session_id: str, anchor_entry_uuid: str) -> tuple[SessionMeta, str | None]:
         meta = await self._meta_store.get(session_id)
         if meta is None:
             raise SessionBranchError(f"session {session_id} not found")
         if meta.archived_readonly:
             raise SessionBranchError(f"archived legacy session {session_id} cannot be branched")
+        for index, entry in enumerate(await self._event_log.list_entries(session_id)):
+            if entry.get("uuid") != anchor_entry_uuid:
+                continue
+            if entry.get("type") != "user" or entry.get("subtype") or entry.get("parent_tool_use_id"):
+                break
+            if index == 0:
+                return meta, None
+            anchor = await self._event_log.resolve_user_message_anchor(session_id, anchor_entry_uuid)
+            if not meta.engine_thread_id or not anchor:
+                raise BranchAnchorError("Native thread or message binding unavailable for the selected prefix")
+            return meta, anchor
+        raise BranchAnchorError(f"anchor {anchor_entry_uuid} is not a user message of session {session_id}")
 
-        anchor_uuid = await self._event_log.resolve_user_message_anchor(session_id, anchor_user_entry_uuid)
-        if anchor_uuid is None:
-            raise BranchAnchorError(f"anchor {anchor_user_entry_uuid} is not a user message of session {session_id}")
-
+    async def branch(self, session_id: str, anchor_user_entry_uuid: str) -> BranchedSession:
+        meta, anchor_uuid = await self.validate_rewrite_anchor(session_id, anchor_user_entry_uuid)
         new_session_id = str(uuid4())
         try:
             entries_copied = await self._event_log.store.copy_prefix_before_anchor(
@@ -86,7 +97,7 @@ class SessionBranchService:
             await self.discard(session_id, new_session_id)
             raise
 
-        fork_from_thread_id = (meta.engine_thread_id or meta.id) if entries_copied > 0 else None
+        fork_from_thread_id = meta.engine_thread_id if entries_copied > 0 else None
         logger.info(
             "branch session: origin=%s new=%s entries=%d",
             session_id,

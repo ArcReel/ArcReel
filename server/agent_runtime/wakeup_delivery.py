@@ -421,15 +421,15 @@ class WakeupDeliveryCoordinator:
                     await WakeupDeliveryRepository(db).mark_suppressed(fresh.delivery_id, reason=ineligible_reason)
                 return "suppressed"
 
-            if await self._is_wakeup_confirmed(fresh):
+            confirmed = await self._is_wakeup_confirmed(fresh)
+            if not confirmed and self._held_by_engine is not None:
+                if self._held_by_engine(fresh.origin_session_id, wakeup_client_key(fresh.delivery_id)):
+                    return "skipped"
+                confirmed = await self._is_wakeup_confirmed(fresh)
+            if confirmed:
                 async with self._session_factory() as db:
                     await WakeupDeliveryRepository(db).mark_acknowledged(fresh.delivery_id)
                 return "acknowledged"
-
-            if self._held_by_engine is not None and self._held_by_engine(
-                fresh.origin_session_id, wakeup_client_key(fresh.delivery_id)
-            ):
-                return "skipped"
 
             terminal_payload = fresh.terminal_payload
             if terminal_payload is None and fresh.source_kind == "generation_batch":

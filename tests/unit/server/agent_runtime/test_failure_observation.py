@@ -1,12 +1,20 @@
 import json
+from pathlib import Path
 
 import pytest
 
-from server.agent_runtime.driver import EngineCLINotFoundError, EngineConnectionError, EngineProcessError
+from server.agent_runtime.driver import (
+    EngineCLINotFoundError,
+    EngineConnectionError,
+    EngineProcessError,
+    EngineSessionSpec,
+)
+from server.agent_runtime.drivers.claude_code import ClaudeCodeSessionHandle
 from server.agent_runtime.failure_observation import (
     build_startup_failure_observation,
     build_turn_failure_observation,
 )
+from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
 
 
 def test_startup_observation_uses_standard_exception_chain_without_serializing_attributes() -> None:
@@ -129,11 +137,18 @@ def test_startup_failure_key_follows_the_exception_class_and_its_cause_chain() -
     assert _startup_key(RuntimeError("cli not found in PATH")) == "startup_failed"
 
 
-def test_startup_failure_key_reports_event_loop_without_subprocess_support() -> None:
-    """事件循环不支持子进程时，EngineConnectionError 包装 NotImplementedError 被归类为 subprocess_unsupported。"""
-    caught = EngineConnectionError("subprocess failed")
-    caught.__cause__ = NotImplementedError()
-    assert _startup_key(caught) == "subprocess_unsupported"
+async def test_startup_failure_key_reports_event_loop_without_subprocess_support(tmp_path: Path, monkeypatch) -> None:
+    async def unsupported(*args, **kwargs):
+        raise NotImplementedError
+
+    stub_cli_spawn(monkeypatch, unsupported)
+    spec = EngineSessionSpec(
+        session_id="session", project_name="demo", project_cwd=tmp_path, data_root=tmp_path, user_id="user"
+    )
+    handle = ClaudeCodeSessionHandle(spec=spec, cli_path="claude", limits_cache={})
+    with pytest.raises(EngineConnectionError) as caught:
+        await handle.start()
+    assert _startup_key(caught.value) == "subprocess_unsupported"
 
 
 def test_not_implemented_outside_cli_connection_keeps_generic_key() -> None:

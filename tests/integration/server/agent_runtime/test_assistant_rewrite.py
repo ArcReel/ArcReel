@@ -34,7 +34,7 @@ async def test_rewrite_branches_and_dispatches_and_is_idempotent(tmp_path: Path,
     proj_dir.mkdir(parents=True)
     (proj_dir / "project.json").write_text('{"name":"demo","title":"Demo"}', encoding="utf-8")
 
-    driver = FakeEngineDriver()
+    driver = FakeEngineDriver(default_reply="")
     service = AssistantService(
         project_root=tmp_path,
         data_root=data_root,
@@ -79,6 +79,12 @@ async def test_rewrite_branches_and_dispatches_and_is_idempotent(tmp_path: Path,
         new_sid = rewritten["session_id"]
         assert new_sid != sid
         await _wait_idle(service, new_sid)
+
+        child_entries = await service.event_log.list_entries(new_sid)
+        assert any(
+            e.get("type") == "assistant" and e.get("content") == [{"type": "text", "text": "echo: 修改后的第二句"}]
+            for e in child_entries
+        )
 
         parent = await service.meta_store.get(sid)
         assert parent is not None
