@@ -53,6 +53,7 @@ from server.agent_runtime.session_manager import (
     SessionBusyError,
     SessionCapacityError,
     SessionConfigSwitchError,
+    SessionTranscriptTransferError,
     UnrecordedMessageError,
 )
 from server.i18n import Translator, get_locale
@@ -297,6 +298,8 @@ async def update_session_config(
         raise ServiceUnavailableError("session_capacity_exceeded") from exc
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
+    except SessionTranscriptTransferError as exc:
+        raise ConflictError("agent_session_history_transfer_unavailable") from exc
     except SessionConfigSwitchError as exc:
         code = "agent_session_config_switch_failed"
         raise HTTPException(

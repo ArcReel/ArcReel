@@ -923,4 +923,5 @@ MESSAGES = {
     "agent_reasoning_effort_unsupported_with_allowed": "模型 {model} 不支持推理强度 {effort}。请选择可用档位：{allowed}。",
     "agent_reasoning_effort_unsupported_none": "模型 {model} 不支持显式推理强度 {effort}。请选择默认（不传参）。",
     "agent_session_config_switch_failed": "无法应用会话配置切换，已保留原配置。",
+    "agent_session_history_transfer_unavailable": "无法把该会话的历史转移到所选接入，已保留原配置。请新建会话以使用该接入。",
 }

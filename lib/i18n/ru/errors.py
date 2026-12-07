@@ -976,4 +976,5 @@ MESSAGES = {
     "agent_reasoning_effort_unsupported_with_allowed": "Модель {model} не поддерживает уровень рассуждения {effort}. Выберите доступный уровень: {allowed}.",
     "agent_reasoning_effort_unsupported_none": "Модель {model} не поддерживает явное задание уровня рассуждения {effort}. Выберите значение по умолчанию.",
     "agent_session_config_switch_failed": "Не удалось применить новые настройки сессии. Прежние настройки сохранены.",
+    "agent_session_history_transfer_unavailable": "Историю этой сессии нельзя перенести на выбранное подключение. Прежние настройки сохранены. Создайте новую сессию, чтобы использовать это подключение.",
 }

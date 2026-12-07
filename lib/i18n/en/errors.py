@@ -979,4 +979,5 @@ MESSAGES = {
     "agent_reasoning_effort_unsupported_with_allowed": "Model {model} does not support reasoning effort {effort}. Choose an available level: {allowed}.",
     "agent_reasoning_effort_unsupported_none": "Model {model} does not support explicit reasoning effort {effort}. Choose Default (unset).",
     "agent_session_config_switch_failed": "Could not apply the session configuration switch. Previous settings were kept.",
+    "agent_session_history_transfer_unavailable": "This session's history cannot be moved to the selected connection. Previous settings were kept. Start a new session to use that connection.",
 }

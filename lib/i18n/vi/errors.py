@@ -981,4 +981,5 @@ MESSAGES = {
     "agent_reasoning_effort_unsupported_with_allowed": "Mô hình {model} không hỗ trợ mức suy luận {effort}. Hãy chọn một mức có sẵn: {allowed}.",
     "agent_reasoning_effort_unsupported_none": "Mô hình {model} không hỗ trợ chỉ định mức suy luận {effort}. Hãy chọn Mặc định (không đặt).",
     "agent_session_config_switch_failed": "Không thể áp dụng thay đổi cấu hình phiên. Cấu hình trước đó đã được giữ nguyên.",
+    "agent_session_history_transfer_unavailable": "Không thể chuyển lịch sử của phiên này sang kết nối đã chọn. Cấu hình trước đó đã được giữ nguyên. Hãy tạo phiên mới để dùng kết nối đó.",
 }

@@ -130,6 +130,10 @@ class SessionConfigSwitchError(RuntimeError):
     """Atomic session config switch failed; previous handle and config preserved."""
 
 
+class SessionTranscriptTransferError(SessionConfigSwitchError):
+    """Native history cannot move to the target connection; the user must start a new session."""
+
+
 class SessionArchivedError(RuntimeError):
     """Legacy archived session is read-only and cannot continue chatting."""
 
@@ -1655,11 +1659,15 @@ class SessionManager:
         resume_thread = meta.engine_thread_id
         target_account = meta.account_ref if same_connection else (connection.account_ref if connection else None)
         if not same_connection and target_engine_kind == meta.engine_kind == "claude_code":
-            previous_connection, _ = await self._load_connection_and_settings(meta.connection_id)
+            source: AgentConnection | int | None
+            try:
+                source, _ = await self._load_connection_and_settings(meta.connection_id)
+            except MissingAgentConnectionError:
+                source = meta.connection_id
             try:
                 await run_sync_transaction(
                     copy_claude_thread_for_switch,
-                    previous_connection,
+                    source,
                     connection,
                     data_root=self.data_root,
                     project_cwd=self._project_cwd(meta.project_name),
@@ -1667,7 +1675,7 @@ class SessionManager:
                     has_history=await self.event_log_store.has_entries(session_id),
                 )
             except (OSError, ValueError) as exc:
-                raise SessionConfigSwitchError(f"Claude transcript transfer failed: {exc}") from exc
+                raise SessionTranscriptTransferError(f"Claude transcript transfer failed: {exc}") from exc
 
         if managed is not None:
             can_hot_switch = (
@@ -2032,6 +2040,7 @@ __all__ = [
     "SessionCapacityError",
     "SessionConfigSwitchError",
     "SessionManager",
+    "SessionTranscriptTransferError",
     "SwitchMode",
     "UnrecordedMessageError",
     "WithdrawalOutcome",

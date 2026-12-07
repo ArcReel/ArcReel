@@ -12,7 +12,10 @@ from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from server.agent_runtime.driver import EngineCLINotFoundError
 from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.models import LiveMessage
-from server.agent_runtime.session_manager import AgentStartupError, SessionConfigSwitchError
+from server.agent_runtime.session_manager import (
+    AgentStartupError,
+    SessionTranscriptTransferError,
+)
 from server.session_mcp import SessionMCPTokenRegistry
 from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _wait_idle
 
@@ -28,9 +31,12 @@ async def runtime(tmp_path):
         await engine.dispose()
 
 
+@pytest.mark.parametrize("source_deleted", [False, True])
 @pytest.mark.parametrize("resident", [True, False])
 @pytest.mark.parametrize("target", ["managed", "host", "missing"])
-async def test_switch_requires_readable_history_in_managed_target(runtime, monkeypatch, resident, target):
+async def test_switch_requires_readable_history_in_managed_target(
+    runtime, monkeypatch, resident, target, source_deleted
+):
     driver, factory, service, root = runtime
     host = root / "home"
     monkeypatch.setenv("HOME", str(host))
@@ -57,15 +63,12 @@ async def test_switch_requires_readable_history_in_managed_target(runtime, monke
         "session_id"
     ]
     await _wait_idle(service, sid)
-    manager = service.session_manager
-    meta = await service.meta_store.get(sid)
     native = str(uuid4())
     await service.meta_store.update_engine_binding(
         sid, engine_thread_id=native, account_ref=None, engine_kind="claude_code"
     )
-    meta = await service.meta_store.get(sid)
     if not resident:
-        await manager.close_session(sid)
+        await service.session_manager.close_session(sid)
     relative = Path("projects") / re.sub(r"[^A-Za-z0-9]", "-", str((root / "projects" / "demo").resolve()))
     base = root / "runtime" / "claude-api-state"
     src = base / str(old.id) / relative
@@ -75,16 +78,13 @@ async def test_switch_requires_readable_history_in_managed_target(runtime, monke
         (src / f"{native}.jsonl").write_text("fixture transcript")
         (src / native).mkdir()
         (src / native / "subagent.jsonl").write_text("child")
-    switch = manager.switch_session_config(
-        sid,
-        meta,
-        target_connection_id=new.id,
-        target_model=meta.model,
-        target_reasoning_effort=meta.reasoning_effort,
-        target_permission_mode=meta.permission_mode,
-    )
+    if source_deleted:
+        async with factory() as db:
+            assert await AgentConnectionRepository(db).delete(old.id)
+            await db.commit()
+    switch = service.update_session_config("demo", sid, connection_id_provided=True, connection_id=new.id)
     if target != "managed":
-        with pytest.raises(SessionConfigSwitchError):
+        with pytest.raises(SessionTranscriptTransferError):
             await switch
         assert (await service.meta_store.get(sid)).connection_id == old.id
         assert not (host / ".claude").exists()

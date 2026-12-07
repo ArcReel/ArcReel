@@ -150,19 +150,23 @@ def _scrubbed_base_env(*, state_dir: str | None = None) -> dict[str, str]:
     return env
 
 
+def _api_state_dir(connection_id: int, data_root: Path) -> Path:
+    expected = data_root.resolve() / "runtime" / "claude-api-state" / str(connection_id)
+    if expected.resolve() != expected or expected.is_relative_to((Path.home() / ".claude").resolve()):
+        raise ValueError("The Claude API state directory is outside managed storage")
+    return expected
+
+
 def _state_dir(connection: AgentConnection | None, data_root: Path, project_cwd: Path) -> Path:
     if connection is not None and connection.auth_mode == "api_key":
-        expected = data_root.resolve() / "runtime" / "claude-api-state" / str(connection.id)
-        if expected.resolve() != expected or expected.is_relative_to((Path.home() / ".claude").resolve()):
-            raise ValueError("The Claude API state directory is outside managed storage")
-        return expected
+        return _api_state_dir(connection.id, data_root)
     configured = (connection.state_dir or "").strip() if connection is not None else ""
     path = Path(configured or os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
     return (project_cwd / path).resolve()
 
 
 def copy_claude_thread_for_switch(
-    source: AgentConnection | None,
+    source: AgentConnection | int | None,
     target: AgentConnection | None,
     *,
     data_root: Path,
@@ -170,7 +174,13 @@ def copy_claude_thread_for_switch(
     thread_id: str | None,
     has_history: bool,
 ) -> None:
-    old = _state_dir(source, data_root, project_cwd)
+    """Copy the native thread into the target state dir; an ``int`` source names a deleted API connection."""
+    if isinstance(source, int):
+        old = _api_state_dir(source, data_root)
+        if not old.is_dir() and (thread_id is not None or has_history):
+            raise ValueError("The deleted connection's Claude state is unavailable")
+    else:
+        old = _state_dir(source, data_root, project_cwd)
     new = _state_dir(target, data_root, project_cwd)
     if old == new:
         return

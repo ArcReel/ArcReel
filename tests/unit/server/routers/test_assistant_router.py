@@ -14,6 +14,7 @@ from server.agent_runtime.session_manager import (
     SessionBusyError,
     SessionCapacityError,
     SessionConfigSwitchError,
+    SessionTranscriptTransferError,
     UnrecordedMessageError,
 )
 from server.auth import CurrentUserInfo, get_current_user
@@ -112,6 +113,8 @@ class _FakeService:
             raise PermissionModeUnsupportedError(
                 requested="approval-required", engine_kind="claude_code", reason="not supported"
             )
+        if model == "history-locked":
+            raise SessionTranscriptTransferError("The original Claude transcript is unavailable")
         if model == "boom":
             raise SessionConfigSwitchError("switch failed: api_key=secret-value")
         return {
@@ -394,6 +397,9 @@ class TestAssistantRouter:
                 ).status_code
                 == 422
             )
+            locked = client.patch(f"{PREFIX}/sessions/session-1/config", json={"model": "history-locked"})
+            assert locked.status_code == 409
+            assert "新建会话" in str(locked.json()["detail"])
             failed = client.patch(f"{PREFIX}/sessions/session-1/config", json={"model": "boom"})
             assert failed.status_code == 502
             detail = failed.json()["detail"]
