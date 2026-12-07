@@ -19,9 +19,7 @@ Create Date: 2026-12-07 05:30:00.000000
 
 from __future__ import annotations
 
-import os
 from collections.abc import Sequence
-from pathlib import Path
 
 import sqlalchemy as sa
 
@@ -32,13 +30,6 @@ revision: str = "a8d3f2c9e104"
 down_revision: str | Sequence[str] | None = "f9c4e2a1b803"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
-
-
-def _projects_dir_from_env() -> Path | None:
-    raw = os.environ.get("ARCREEL_DATA_DIR", "").strip()
-    if not raw:
-        return None
-    return Path(raw) / "projects"
 
 
 def _highest_credential_reference(bind: sa.Connection, *, has_credential_id: bool, has_settings: bool) -> int:
@@ -216,7 +207,7 @@ def upgrade() -> None:
             {"archived": True},
         )
 
-    report = backfill_legacy_sessions_sync(bind, projects_dir=_projects_dir_from_env())
+    report = backfill_legacy_sessions_sync(bind)
 
     if report.all_succeeded:
         if "agent_session_summaries" in existing_tables:

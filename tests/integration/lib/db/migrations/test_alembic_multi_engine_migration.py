@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+import re
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
@@ -314,7 +319,9 @@ def test_upgrade_migrates_credentials_and_backfills_wiped_db_and_local_sessions(
                 ).fetchall()
             ]
             assert len(db_logs) == 5
-            assert any(e.get("parent_tool_use_id") == "tu-db-sub" for e in db_logs)
+            sub_reply = next(e for e in db_logs if e["uuid"] == "sub-a-1")
+            assert sub_reply["parent_tool_use_id"] == "tu-db-sub"
+            assert sub_reply["content"] == [{"type": "text", "text": "Lore consistent"}]
 
             local_meta = conn.execute(
                 sa.text(
@@ -336,7 +343,9 @@ def test_upgrade_migrates_credentials_and_backfills_wiped_db_and_local_sessions(
                 ).fetchall()
             ]
             assert len(local_logs) == 4
-            assert any(e.get("parent_tool_use_id") == "tu-sub-1" for e in local_logs)
+            sub_reply = next(e for e in local_logs if e["uuid"] == "sub-a-1")
+            assert sub_reply["parent_tool_use_id"] == "tu-sub-1"
+            assert sub_reply["content"] == [{"type": "text", "text": "Shot lighting is clean."}]
 
             call_row = conn.execute(
                 sa.text("SELECT provider, billing_mode, api_equivalent_cost FROM api_calls WHERE session_id = :sid"),
@@ -376,6 +385,16 @@ def test_upgrade_retains_source_records_when_any_session_backfill_fails(
                 )
             )
 
+            summary = {"summary": "Recover interrupted storyboard review", "firstPrompt": "Compare opening shots"}
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_session_summaries "
+                    "(project_key, session_id, mtime_ms, data, user_id, created_at, updated_at) "
+                    "VALUES ('pk-demo', 'sess-corrupt', 1000, :data, 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                ),
+                {"data": json.dumps(summary)},
+            )
+
         command.upgrade(cfg, revision)
 
         with engine.begin() as conn:
@@ -385,6 +404,10 @@ def test_upgrade_retains_source_records_when_any_session_backfill_fails(
                 sa.text("SELECT COUNT(*) FROM agent_session_entries WHERE session_id = 'sess-corrupt'")
             ).scalar_one()
             assert retained == 1
+            retained_summary = conn.execute(
+                sa.text("SELECT data FROM agent_session_summaries WHERE session_id = 'sess-corrupt'")
+            ).scalar_one()
+            assert json.loads(retained_summary) == summary
             status = conn.execute(
                 sa.text("SELECT migration_status FROM agent_sessions WHERE sdk_session_id = 'sess-corrupt'")
             ).scalar_one()
@@ -533,3 +556,304 @@ def test_downgrade_restores_api_key_credentials_and_default(
             assert next_id == 12
     finally:
         engine.dispose()
+
+
+@dataclass
+class LegacySession:
+    db: sqlite3.Connection
+    cfg: Config
+    revision: str
+    projects_dir: Path
+    config_dir: Path
+
+    @property
+    def project_key(self) -> str:
+        return re.sub(r"[^A-Za-z0-9]", "-", str((self.projects_dir / "demo").resolve()))
+
+    def mirror(self, *messages: dict, subpath: str = "", key: str | None = None) -> None:
+        for seq, msg in enumerate(messages):
+            self.db.execute(
+                "INSERT INTO agent_session_entries "
+                "(project_key, session_id, subpath, seq, uuid, entry_type, payload, mtime_ms, "
+                "user_id, created_at, updated_at) VALUES (?, 'sid', ?, ?, ?, ?, ?, 0, "
+                "'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                (key or self.project_key, subpath, seq, msg["uuid"], msg["type"], json.dumps(msg)),
+            )
+
+    def local(self, *messages: dict, subagent: str | None = None, key: str | None = None) -> None:
+        directory = self.config_dir / "projects" / (key or self.project_key)
+        path = directory / "sid" / "subagents" / f"agent-{subagent}.jsonl" if subagent else directory / "sid.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(json.dumps(msg) for msg in messages) + "\n", encoding="utf-8")
+
+    def log(self, seq: int, event: dict) -> None:
+        self.db.execute(
+            "INSERT INTO agent_session_event_log (session_id, seq, entry_type, payload, client_key, "
+            "user_id, created_at, updated_at) VALUES ('sid', ?, ?, ?, ?, 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            (seq, event["type"], json.dumps(event), f"key-{seq}"),
+        )
+
+    def upgrade(self) -> str:
+        self.db.commit()
+        command.upgrade(self.cfg, self.revision)
+        return self.db.execute("SELECT migration_status FROM agent_sessions WHERE sdk_session_id='sid'").fetchone()[0]
+
+    def events(self) -> list[dict]:
+        return [
+            json.loads(row[0])
+            for row in self.db.execute(
+                "SELECT payload FROM agent_session_event_log WHERE session_id='sid' ORDER BY seq"
+            )
+        ]
+
+    def retained(self) -> list[dict]:
+        return [
+            json.loads(row[0])
+            for row in self.db.execute(
+                "SELECT payload FROM agent_session_entries WHERE session_id='sid' ORDER BY project_key, subpath, seq"
+            )
+        ]
+
+
+@pytest.fixture
+def legacy_session(
+    alembic_at: Callable[[str], tuple[Config, Path]],
+    migration_revisions: Callable[[str], tuple[str, str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[LegacySession]:
+    revision, parent = migration_revisions(_GLOB)
+    cfg, db_path = alembic_at(parent)
+    data_dir = tmp_path / "data"
+    config_dir = tmp_path / "agent-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    with closing(sqlite3.connect(db_path)) as db:
+        db.execute(
+            "INSERT INTO agent_sessions (id, sdk_session_id, project_name, title, status, user_id, created_at, updated_at) "
+            "VALUES ('row', 'sid', 'demo', '', 'idle', 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        )
+        yield LegacySession(db, cfg, revision, data_dir / "projects", config_dir)
+
+
+def _message(uuid: str, content: Any, role: str = "user", **extra: Any) -> dict:
+    return {"type": role, "uuid": uuid, "message": {"role": role, "content": content}, **extra}
+
+
+@pytest.mark.parametrize("longer_source", ["local", "db"])
+def test_upgrade_uses_complete_transcript(legacy_session: LegacySession, longer_source: str) -> None:
+    first = _message("first", "First turn")
+    second = _message("second", "Second turn", "assistant", parentUuid="first")
+    legacy_session.mirror(*([first, second] if longer_source == "db" else [first]))
+    legacy_session.local(*([first, second] if longer_source == "local" else [first]))
+    assert legacy_session.upgrade() == MIGRATION_STATUS_OK
+    assert [event["uuid"] for event in legacy_session.events()] == ["first", "second"]
+
+
+@pytest.mark.parametrize("local_main", [True, False])
+def test_upgrade_merges_subagent_sources(legacy_session: LegacySession, local_main: bool) -> None:
+    main = _message(
+        "result",
+        [
+            {"type": "tool_result", "tool_use_id": "call", "content": "Done"},
+        ],
+        toolUseResult={"agentId": "sub"},
+    )
+    child = _message("child", "Inspect storyboard", "assistant")
+    if local_main:
+        legacy_session.mirror(child, subpath="subagents/agent-sub")
+        legacy_session.local(main)
+    else:
+        legacy_session.mirror(main)
+        legacy_session.local(child, subagent="sub")
+    assert legacy_session.upgrade() == MIGRATION_STATUS_OK
+    sub_reply = next(event for event in legacy_session.events() if event["uuid"] == "child")
+    assert sub_reply["parent_tool_use_id"] == "call"
+    assert sub_reply["content"] == [{"type": "text", "text": "Inspect storyboard"}]
+
+
+def test_upgrade_retains_conflicting_transcripts(legacy_session: LegacySession) -> None:
+    original = _message("same", "DB draft")
+    legacy_session.mirror(original)
+    legacy_session.local(_message("same", "Local draft"))
+    assert legacy_session.upgrade() == MIGRATION_STATUS_FAILED
+    assert legacy_session.retained() == [original]
+    assert legacy_session.events() == []
+
+
+@pytest.mark.parametrize("has_main", [True, False])
+def test_upgrade_retains_unanchored_subagent(legacy_session: LegacySession, has_main: bool) -> None:
+    raw = []
+    if has_main:
+        main = _message("call", [{"type": "tool_use", "id": "call", "name": "Agent"}], "assistant")
+        legacy_session.mirror(main)
+        raw.append(main)
+    child = _message("child", "Partial findings", "assistant")
+    legacy_session.mirror(child, subpath="subagents/agent-interrupted")
+    assert legacy_session.upgrade() == MIGRATION_STATUS_FAILED
+    assert legacy_session.retained() == [*raw, child]
+    assert legacy_session.events() == []
+
+
+def test_upgrade_inserts_transcript_before_passive_wakeups(legacy_session: LegacySession) -> None:
+    legacy_session.mirror(_message("turn", "Opening scene"))
+    wakeups = [
+        {
+            "type": "system",
+            "subtype": "wakeup_terminal_result",
+            "uuid": f"wake-{i}",
+            "terminal_payload": {"summary": f"Task {i} complete"},
+        }
+        for i in range(2)
+    ]
+    for seq, wakeup in enumerate(wakeups):
+        legacy_session.log(seq, wakeup)
+    assert legacy_session.upgrade() == MIGRATION_STATUS_OK
+    turn, *rest = legacy_session.events()
+    assert (turn["uuid"], turn["content"]) == ("turn", [{"type": "text", "text": "Opening scene"}])
+    assert rest == wakeups
+    assert legacy_session.db.execute(
+        "SELECT seq, client_key FROM agent_session_event_log WHERE session_id='sid' ORDER BY seq"
+    ).fetchall() == [(0, None), (1, "key-0"), (2, "key-1")]
+
+
+@pytest.mark.parametrize("coverage", ["complete", "partial", "conflicting"])
+def test_upgrade_verifies_existing_conversation(legacy_session: LegacySession, coverage: str) -> None:
+    raw = [_message("first", "A"), _message("second", "B")]
+    legacy_session.mirror(*raw)
+    existing = [
+        {"type": "user", "uuid": msg["uuid"], "content": [{"type": "text", "text": msg["message"]["content"]}]}
+        for msg in raw
+    ]
+    if coverage == "partial":
+        existing.pop()
+    if coverage == "conflicting":
+        existing[1]["content"] = [{"type": "text", "text": "Other"}]
+    for seq, event in enumerate(existing):
+        legacy_session.log(seq, event)
+    status = legacy_session.upgrade()
+    assert legacy_session.events() == existing
+    if coverage == "complete":
+        assert status == MIGRATION_STATUS_OK
+        assert "agent_session_entries" not in {
+            r[0] for r in legacy_session.db.execute("SELECT name FROM sqlite_master")
+        }
+    else:
+        assert status == MIGRATION_STATUS_FAILED
+        assert legacy_session.retained() == raw
+
+
+@pytest.mark.parametrize("current_key_known", [True, False])
+def test_upgrade_resolves_project_key_before_reading_transcript(
+    legacy_session: LegacySession, current_key_known: bool
+) -> None:
+    current = legacy_session.project_key if current_key_known else "unknown-a"
+    for key, draft, mtime in [(current, "Current", 1000), ("z-old", "Obsolete", 2000)]:
+        legacy_session.mirror(_message("turn", draft), key=key)
+        legacy_session.db.execute(
+            "INSERT INTO agent_session_summaries (project_key, session_id, mtime_ms, data, user_id, created_at, updated_at) "
+            "VALUES (?, 'sid', ?, ?, 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            (key, mtime, json.dumps({"summary": draft})),
+        )
+    status = legacy_session.upgrade()
+    if current_key_known:
+        assert status == MIGRATION_STATUS_OK
+        assert [e["content"] for e in legacy_session.events()] == [[{"type": "text", "text": "Current"}]]
+        assert legacy_session.db.execute("SELECT title FROM agent_sessions WHERE sdk_session_id='sid'").fetchone() == (
+            "Current",
+        )
+    else:
+        assert status == MIGRATION_STATUS_FAILED
+        assert len(legacy_session.retained()) == 2
+        assert legacy_session.events() == []
+
+
+def test_upgrade_reads_home_relative_config(legacy_session: LegacySession, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "~/agent-config")
+    legacy_session.local(_message("local", "Home draft"))
+    assert legacy_session.upgrade() == MIGRATION_STATUS_OK
+    assert [e["uuid"] for e in legacy_session.events()] == ["local"]
+
+
+@pytest.mark.parametrize("overlap", [True, False])
+def test_upgrade_joins_continuation_at_a_shared_message_or_parent(legacy_session: LegacySession, overlap: bool) -> None:
+    first = _message("first", "First turn")
+    mid = _message("mid", "Review", "assistant", parentUuid="first")
+    last = _message("last", "Continue", parentUuid="mid")
+    legacy_session.mirror(first, mid)
+    legacy_session.local(*([mid, last] if overlap else [last]))
+    assert legacy_session.upgrade() == MIGRATION_STATUS_OK
+    assert [e["uuid"] for e in legacy_session.events()] == ["first", "mid", "last"]
+
+
+def test_upgrade_retains_sources_with_diverging_active_branches(legacy_session: LegacySession) -> None:
+    first = _message("first", "First turn")
+    previous = _message("previous", "DB branch", "assistant", parentUuid="first")
+    alternate = _message("alternate", "File branch", "assistant", parentUuid="first")
+    legacy_session.mirror(first, previous)
+    legacy_session.local(first, previous, alternate)
+    assert legacy_session.upgrade() == MIGRATION_STATUS_FAILED
+    assert legacy_session.retained() == [first, previous]
+
+
+def test_upgrade_resolves_project_key_with_legacy_data_root_alias(
+    legacy_session: LegacySession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ARCREEL_DATA_DIR")
+    monkeypatch.setenv("AI_ANIME_PROJECTS", str(legacy_session.projects_dir.parent))
+    legacy_session.mirror(_message("turn", "Earlier key"), key="old")
+    legacy_session.mirror(_message("turn", "Current key"))
+    assert legacy_session.upgrade() == MIGRATION_STATUS_OK
+    assert [e["content"] for e in legacy_session.events()] == [[{"type": "text", "text": "Current key"}]]
+
+
+@pytest.mark.parametrize("has_anchor", [False, True])
+def test_upgrade_accounts_for_nested_local_subagent(legacy_session: LegacySession, has_anchor: bool) -> None:
+    main = _message("turn", "Please review the opening")
+    if has_anchor:
+        main = _message(
+            "result",
+            [{"type": "tool_result", "tool_use_id": "call", "content": "Done"}],
+            toolUseResult={"agentId": "review"},
+        )
+    legacy_session.mirror(main)
+    subpath = legacy_session.config_dir / "projects" / legacy_session.project_key / "sid/subagents/workflows/run"
+    subpath.mkdir(parents=True)
+    (subpath / "agent-review.jsonl").write_text(
+        json.dumps(_message("child", "Nested reply", "assistant")), encoding="utf-8"
+    )
+    status = legacy_session.upgrade()
+    if has_anchor:
+        assert status == MIGRATION_STATUS_OK
+        reply = next(event for event in legacy_session.events() if event["uuid"] == "child")
+        assert (reply["parent_tool_use_id"], reply["content"]) == ("call", [{"type": "text", "text": "Nested reply"}])
+    else:
+        assert status == MIGRATION_STATUS_FAILED
+        assert legacy_session.retained() == [main]
+
+
+@pytest.mark.parametrize("db_at_current_path", [True, False])
+def test_upgrade_reconciles_single_mirror_and_relocated_jsonl(
+    legacy_session: LegacySession, db_at_current_path: bool
+) -> None:
+    start = _message("start", "Draft")
+    continuation = _message("reply", "Complete", "assistant", parentUuid="start")
+    legacy_session.mirror(start, key=legacy_session.project_key if db_at_current_path else "former-mirror")
+    legacy_session.local(start, continuation, key="former-jsonl")
+    assert legacy_session.upgrade() == MIGRATION_STATUS_OK
+    assert [event["uuid"] for event in legacy_session.events()] == ["start", "reply"]
+
+
+def test_upgrade_retains_transcript_if_current_key_has_only_a_summary(legacy_session: LegacySession) -> None:
+    source = _message("turn", "Recover this conversation")
+    legacy_session.mirror(source, key="previous")
+    legacy_session.db.execute(
+        "INSERT INTO agent_session_summaries (project_key, session_id, mtime_ms, data, user_id, created_at, updated_at) "
+        "VALUES (?, 'sid', 1, ?, 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+        (legacy_session.project_key, json.dumps({"summary": "Current title"})),
+    )
+    assert legacy_session.upgrade() == MIGRATION_STATUS_FAILED
+    assert legacy_session.retained() == [source]
