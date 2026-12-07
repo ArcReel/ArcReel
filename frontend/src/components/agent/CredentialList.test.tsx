@@ -67,7 +67,7 @@ describe("CredentialList", () => {
     );
     const deleteBtn = screen.getByRole("button", { name: /delete|remove|删除|Xoá/i });
     expect(deleteBtn).toHaveAttribute("aria-disabled", "true");
-    expect(deleteBtn).toHaveAccessibleDescription(/生效中的 ?(?:Agent 供应商|智能体接入)不能删除/);
+    expect(deleteBtn).toHaveAccessibleDescription(/生效中的智能体接入不能删除/);
     deleteBtn.focus();
     expect(deleteBtn).toHaveFocus();
     fireEvent.click(deleteBtn);
@@ -86,7 +86,7 @@ describe("CredentialList", () => {
         onUnbindTier={vi.fn()}
       />,
     );
-    expect(screen.getByText(/还没有 ?(?:Agent 供应商|智能体接入)/)).toBeInTheDocument();
+    expect(screen.getByText(/还没有智能体接入/)).toBeInTheDocument();
   });
 
   it("calls onTest with credential id when test clicked", () => {

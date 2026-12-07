@@ -40,7 +40,7 @@ describe("CredentialsSection", () => {
       messages_url: "https://api.deepseek.com/anthropic/v1/messages",
     });
     render(<CredentialsSection />);
-    fireEvent.click(await screen.findByRole("button", { name: /添加供应商|添加接入/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "添加接入" }));
     fireEvent.click(await screen.findByRole("button", { name: /DeepSeek/i }));
     fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "sk-test" } });
     fireEvent.click(screen.getByTestId("test-connection"));
@@ -49,7 +49,7 @@ describe("CredentialsSection", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole("button", { name: /添加供应商|添加接入/ }));
+    fireEvent.click(screen.getByRole("button", { name: "添加接入" }));
     await screen.findByRole("dialog");
     expect(screen.queryByText(/连通正常/)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/密钥/)).toHaveValue("");

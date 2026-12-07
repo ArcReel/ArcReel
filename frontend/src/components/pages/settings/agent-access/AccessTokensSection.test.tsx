@@ -47,6 +47,7 @@ describe("AccessTokensSection", () => {
     const writeText = stubClipboard();
     render(<AccessTokensSection />);
     await screen.findByText("arc-live****");
+    expect(screen.getByText(/ArcReel 签发的访问令牌（API Key）/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "创建访问令牌" }));
     const dialog = await screen.findByRole("dialog", { name: "创建访问令牌" });

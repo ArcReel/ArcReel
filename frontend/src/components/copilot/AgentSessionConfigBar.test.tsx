@@ -215,7 +215,7 @@ describe("AgentCopilot session config switcher", () => {
     });
     render(<AgentCopilot />);
 
-    expect(screen.getByTestId("agent-connection-missing-banner")).toHaveTextContent(/智能体接入已被删除|Agent 供应商已被删除/);
+    expect(screen.getByTestId("agent-connection-missing-banner")).toHaveTextContent(/智能体接入已被删除/);
     await user.type(screen.getByRole("combobox", { name: "Agent 输入" }), "保留的草稿");
     expect(screen.getByRole("button", { name: "发送消息" })).toBeDisabled();
     expect(sendMessage).not.toHaveBeenCalled();

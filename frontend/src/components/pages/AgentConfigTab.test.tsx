@@ -125,18 +125,18 @@ describe("AgentConfigTab", () => {
     vi.restoreAllMocks();
   });
 
-  it("没有生效的 Agent 供应商时，在本分区就地提示内嵌 Agent 未配置", async () => {
+  it("没有生效的智能体接入时，在本分区就地提示内嵌 Agent 未配置", async () => {
     setupBaseMocks();
     useConfigStatusStore.setState({ initialized: true, isEmbeddedAgentConfigured: false });
     renderSection();
 
     expect(await screen.findByRole("note", { name: "ArcReel Agent 尚未配置" })).toHaveTextContent(
-      "还没有生效的 Agent 供应商",
+      "还没有生效的智能体接入",
     );
-    expect(screen.getByText(/还没有 Agent 供应商/)).toBeInTheDocument();
+    expect(screen.getByText(/还没有智能体接入/)).toBeInTheDocument();
   });
 
-  it("每个 Agent 供应商列出密钥、倍率，以及各档位实际调用的模型与定价状态", async () => {
+  it("每个智能体接入列出上游 API 密钥、倍率，以及各档位实际调用的模型与定价状态", async () => {
     const tier = (overrides: Partial<AgentConnectionTierStatus> & Pick<AgentConnectionTierStatus, "tier">) => ({
       model_name: "claude-sonnet-4",
       entry_display_name: "Claude Sonnet 4",
@@ -166,7 +166,7 @@ describe("AgentConfigTab", () => {
     expect(screen.queryByRole("note", { name: "ArcReel Agent 尚未配置" })).not.toBeInTheDocument();
     const terms = within(item).getAllByRole("term").map((el) => el.textContent);
     const values = within(item).getAllByRole("definition").map((el) => el.textContent);
-    expect(Object.fromEntries(terms.map((term, i) => [term, values[i]]))).toEqual({ 密钥: "sk-ant-***", 倍率: "×0" });
+    expect(Object.fromEntries(terms.map((term, i) => [term, values[i]]))).toEqual({ "上游 API 密钥": "sk-ant-***", 倍率: "×0" });
     const tiers = within(within(item).getByRole("region", { name: "模型档位与定价" })).getAllByRole("listitem");
     expect(tiers.map((el) => el.textContent)).toEqual([
       "默认模型claude-sonnet-4已定价Claude Sonnet 4",
@@ -256,7 +256,7 @@ describe("AgentConfigTab", () => {
       expect(within(screen.getByRole("listitem", { name: "Haiku 模型" })).queryByRole("button", { name: "解除绑定" })).not.toBeInTheDocument();
     });
 
-    it("两个 Agent 供应商的绑定同时在途时，先结束的一个不放开另一个的按钮", async () => {
+    it("两个智能体接入的绑定同时在途时，先结束的一个不放开另一个的按钮", async () => {
       const bound = { entry_display_name: "Claude Haiku 4.5", manually_bound: true, priced: true };
       const first = { ...credentialWith(bound), id: 1, display_name: "网关 A" };
       const second = { ...credentialWith(bound), id: 2, display_name: "网关 B", is_active: false };
@@ -285,7 +285,7 @@ describe("AgentConfigTab", () => {
     });
   });
 
-  it("编辑 Agent 供应商时修改倍率，保存时一并提交", async () => {
+  it("编辑智能体接入时修改倍率，保存时一并提交", async () => {
     setupBaseMocks({ credentials: [makeCredential({ multiplier: 1 })] });
     const update = vi.spyOn(API, "updateAgentConnection").mockResolvedValue(makeCredential({ multiplier: 0 }));
     renderSection();
@@ -302,7 +302,7 @@ describe("AgentConfigTab", () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith(1, expect.objectContaining({ multiplier: 0 })));
   });
 
-  it("删除 Agent 供应商先经确认，确认后从列表移除", async () => {
+  it("删除智能体接入先经确认，确认后从列表移除", async () => {
     const backup = makeCredential({ id: 2, display_name: "备用网关", is_active: false });
     setupBaseMocks({ credentials: [makeCredential(), backup] });
     vi.spyOn(API, "deleteAgentConnection").mockImplementation(async () => {
@@ -313,16 +313,16 @@ describe("AgentConfigTab", () => {
 
     const item = await screen.findByRole("listitem", { name: "备用网关" });
     await user.click(within(item).getByRole("button", { name: "删除" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "删除 Agent 供应商" });
+    const dialog = await screen.findByRole("alertdialog", { name: "删除智能体接入" });
     expect(dialog).toHaveTextContent("备用网关");
-    await user.click(within(dialog).getByRole("button", { name: "删除供应商" }));
+    await user.click(within(dialog).getByRole("button", { name: "删除接入" }));
 
     expect(API.deleteAgentConnection).toHaveBeenCalledWith(2);
     await waitFor(() => expect(screen.queryByRole("listitem", { name: "备用网关" })).not.toBeInTheDocument());
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
-  it("生效中的 Agent 供应商不能删除", async () => {
+  it("生效中的智能体接入不能删除", async () => {
     setupBaseMocks({ credentials: [makeCredential()] });
     renderSection();
 

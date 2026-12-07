@@ -638,7 +638,7 @@ export function AddCredentialModal({
                 </Field>
 
                 <Field
-                  label={t("anthropic_api_key")}
+                  label={t("agent_auth_mode_api_key")}
                   htmlFor="cred-key"
                   trailing={
                     importSource ? (

@@ -15,7 +15,7 @@ function tierStatus(
   return { tier, model_name, entry_display_name, manually_bound, binding_stale, priced: entry_display_name !== null };
 }
 
-const MANY_AGENT_PROVIDERS: ApiOverrides = {
+const MANY_AGENT_CONNECTIONS: ApiOverrides = {
   "GET /api/v1/agent/connections": {
     status: 200,
     body: {
@@ -77,24 +77,24 @@ const OAUTH_PROBE_NOT_INSTALLED: ApiOverrides = {
 };
 
 async function sectionReady(page: Page) {
-  await page.getByRole("heading", { name: /智能体接入|Agent 供应商/ }).waitFor();
+  await page.getByRole("heading", { name: "智能体接入" }).waitFor();
 }
 
 defineRegionScenarios("全局设置 · ArcReel Agent", [
   {
-    name: "没有 Agent 供应商时，本分区就地提示内嵌 Agent 未配置",
+    name: "没有智能体接入时，本分区就地提示内嵌 Agent 未配置",
     a11y: true,
     path: PATH,
     ready: async (page) => {
       await sectionReady(page);
       await page.getByText("ArcReel Agent 尚未配置").waitFor();
-      await page.getByText(/还没有 Agent 供应商/).waitFor();
+      await page.getByText(/还没有智能体接入/).waitFor();
     },
   },
   {
-    name: "Agent 供应商多且名称长时展开高级运行参数，修改后外壳底行的保存按钮可见可用",
+    name: "智能体接入多且名称长时展开高级运行参数，修改后外壳底行的保存按钮可见可用",
     path: PATH,
-    api: MANY_AGENT_PROVIDERS,
+    api: MANY_AGENT_CONNECTIONS,
     ready: async (page) => {
       await sectionReady(page);
       await page.getByRole("listitem", { name: /网关 8 ·/ }).waitFor();
@@ -112,7 +112,7 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
     },
   },
   {
-    name: "添加 Agent 供应商对话框展开模型路由后，内容可滚动到底，底部按钮始终可见",
+    name: "添加智能体接入对话框展开模型路由后，内容可滚动到底，底部按钮始终可见",
     viewports: "both",
     a11y: true,
     path: PATH,
@@ -121,8 +121,9 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
     act: async (page) => {
       await page.getByRole("button", { name: "添加接入" }).click();
       const dialog = page.getByRole("dialog", { name: "添加接入" });
+      await expect(dialog.getByRole("textbox", { name: "上游 API 密钥" })).toBeVisible();
       await dialog.getByRole("button", { name: "高级模型路由" }).click();
-      const last = dialog.getByRole("combobox", { name: "子智能体模型" });
+      const last = dialog.getByRole("combobox", { name: "智能体引擎" });
       await last.scrollIntoViewIfNeeded();
       await expect(last).toBeInViewport({ ratio: 1 });
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
@@ -130,17 +131,18 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
     },
   },
   {
-    name: "删除 Agent 供应商前弹出确认，说明删除的对象",
+    name: "删除智能体接入前弹出确认，说明删除的对象",
     path: PATH,
-    api: MANY_AGENT_PROVIDERS,
+    api: MANY_AGENT_CONNECTIONS,
     ready: async (page) => {
       await sectionReady(page);
       await page.getByRole("listitem", { name: /网关 2 ·/ }).waitFor();
     },
     act: async (page) => {
       await page.getByRole("listitem", { name: /网关 2 ·/ }).getByRole("button", { name: "删除" }).click();
-      const dialog = page.getByRole("alertdialog", { name: "删除 Agent 供应商" });
+      const dialog = page.getByRole("alertdialog", { name: "删除智能体接入" });
       await expect(dialog).toContainText("自建 Anthropic 兼容网关 2");
+      await expect(dialog.getByRole("button", { name: "删除接入" })).toBeVisible();
       await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
     },
   },

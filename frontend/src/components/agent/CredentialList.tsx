@@ -156,7 +156,7 @@ export function CredentialList({
             </div>
             {!isSubscription && (
               <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 border-t border-border pt-3 text-xs @md/page:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]">
-                <dt className="text-muted-foreground">{t("cred_api_key")}</dt>
+                <dt className="text-muted-foreground">{t("agent_auth_mode_api_key")}</dt>
                 <dd className="min-w-0">
                   <TruncatedText text={c.api_key_masked ?? "—"} className="font-mono" />
                 </dd>

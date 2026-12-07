@@ -21,6 +21,16 @@ function entries(modules: Record<string, Messages>): [string, string][] {
 
 describe("locale wording", () => {
   it.each([
+    ["zh", zh, /Agent\s*(供应商|凭证)/i],
+    ["en", en, /\bagent (providers?|credentials?)\b/i],
+    ["vi", vi, /nhà cung cấp Agent|thông tin xác thực Agent/iu],
+    ["ru", ru, /(?:провайдер|поставщик)\p{L}* (?:для )?(?:агента|Agent)|уч[её]тные данные агента/iu],
+  ] as const)("uses current agent connection terminology in %s", (_, modules, obsoleteTerm) => {
+    const offenders = entries(modules).filter(([, text]) => obsoleteTerm.test(text) || /Claude (?:Agent )?SDK/i.test(text));
+    expect(offenders.map(([key]) => key)).toEqual([]);
+  });
+
+  it.each([
     ["zh", zh, "全局资产库", "风格参考图始终保存在本地", "数据库仍保存在本地"],
     ["en", en, "global asset library", "style reference images always stay local", "database stay local"],
     ["vi", vi, "thư viện tài sản chung", "ảnh tham chiếu phong cách luôn lưu cục bộ", "cơ sở dữ liệu vẫn được lưu cục bộ"],

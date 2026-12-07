@@ -285,7 +285,7 @@ describe("AddCredentialModal", () => {
       />,
     );
     expect(
-      screen.getByRole("heading", { name: "编辑 Agent 供应商" }),
+      screen.getByRole("heading", { name: "编辑智能体接入" }),
     ).toBeInTheDocument();
   });
 
@@ -762,7 +762,7 @@ describe("AddCredentialModal 模型下拉回退", () => {
       />,
     );
 
-    expect(screen.getByLabelText(/密钥/)).toHaveClass("font-mono");
+    expect(screen.getByLabelText("上游 API 密钥")).toHaveClass("font-mono");
     expect(document.getElementById("cred-model")).toHaveClass("font-mono");
     expect(screen.getByLabelText(/代理地址/).closest(".font-mono")).toBeNull();
   });
@@ -813,7 +813,7 @@ describe("AddCredentialModal preset policy notice", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Volcengine Ark Agent Plan/i }));
     expect(screen.getByText("按月订阅的豆包/火山方舟 Agent 套餐。")).toBeInTheDocument();
-    expect(screen.getByText(/API Key 仅限本人单席位使用，个人版含数据授权。/)).toBeInTheDocument();
+    expect(screen.getByText(/上游 API 密钥仅限本人单席位使用，个人版含数据授权。/)).toBeInTheDocument();
     const link = screen.getByRole("link", { name: "查看服务条款" });
     expect(link).toHaveAttribute(
       "href",
