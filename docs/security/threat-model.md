@@ -155,13 +155,15 @@ The endpoint is not an OAuth resource server: it publishes no RFC 9728 protected
 - The server fails fast when provider secrets are present in the parent process environment, reducing automatic inheritance by sandboxed child processes.
 - Agent policy denies sensitive-file reads and scrubs provider and secret-like environment variables from sandboxed
   Bash execution. The dedicated short-lived `ARCREEL_API_TOKEN` is intentionally retained so the embedded Agent can
-  call ArcReel's HTTP API. The token carries administrator authority over provider credential configuration, so
-  the scrubbing hides secret values from the sandboxed process but does not bound what an Agent holding the token
-  can do with the stored credentials through the API. Creator-only routes reject the token: writes to the MCP
-  server registry, CLI path and install management, Agent connection management, OAuth probes, account limit
-  queries, and API key management. An Agent therefore cannot persist a launch command or mint a general-purpose credential that outlives the token.
-  Project export download tokens are the exception: one issued before the session token expires stays valid for its
-  own short lifetime, but only downloads the project it was issued for and is not accepted as a bearer token.
+  call ArcReel's HTTP API. The token carries administrator authority over provider credential configuration, so the
+  scrubbing hides secret values from the sandboxed process but does not bound what an Agent holding the token can do
+  with the stored credentials through the API. When authentication is enabled, creator-only routes reject the token:
+  writes to the MCP server registry, CLI path and install management, Agent connection management, OAuth probes,
+  account limit queries, and API key management. An Agent therefore cannot persist a launch command or mint a
+  general-purpose credential that outlives the token. Project export download tokens are the exception: one issued
+  before the session token expires stays valid for its own short lifetime, but only downloads the project it was
+  issued for and is not accepted as a bearer token. With `AUTH_ENABLED=false`, every request is the same anonymous
+  user, management routes require no authentication, and these guarantees do not apply.
 - Known limitation: third-party MCP servers are injected directly into each engine session, so the credentials of
   the third-party MCP servers enabled for a session are visible to that session's CLI process. The stdio launcher
   only keeps ArcReel and media provider secrets out of the MCP subprocesses. Isolating third-party credentials from
