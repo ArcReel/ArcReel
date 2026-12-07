@@ -1,6 +1,6 @@
 # Claude Code auto memory 在 Agent SDK 下的机制与配置面
 
-> 2026-09 固定版本调查，服务于 [#2306](https://github.com/ArcReel/ArcReel/issues/2306)。ArcReel 已落地的记忆分层与路径决策见 [ADR 0074](../adr/0074-agent-memory-two-level-storage.md) 与 [ADR 0088](../adr/0088-data-root-layered-projects-subdirectory.md)。
+> 2026-09 固定版本历史调查，服务于 [#2306](https://github.com/ArcReel/ArcReel/issues/2306)。1.0.0-rc 已退役原 SDK 原生项目记忆，现行双作用域 LLM Wiki 记忆与路径决策见 [ADR 0137](../adr/0137-dual-scope-llm-wiki-agent-memory.md) 与 [ADR 0088](../adr/0088-data-root-layered-projects-subdirectory.md)。
 > 关联：[#2307](https://github.com/ArcReel/ArcReel/issues/2307)（本票）。
 > 版本基线：Python `claude-agent-sdk` 0.2.139，捆绑 CLI 2.1.233（`.venv/lib/python3.12/site-packages/claude_agent_sdk/_cli_version.py`）。文档引用中注明的版本号以 Claude Code CHANGELOG 为准；CLI 源码引用取自捆绑二进制 `claude_agent_sdk/_bundled/claude` 的 `strings` 输出（bun 打包的 Mach-O，标识符已压缩，下文以 `fn:<压缩名>` 标注以便复查）。
 

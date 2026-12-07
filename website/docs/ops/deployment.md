@@ -75,8 +75,11 @@ curl http://localhost:1241/health
 | 宿主机路径 | 容器路径 | 内容 |
 |---|---|---|
 | `deploy/.env` | `/app/.env` | 认证和运行配置 |
-| `deploy/projects/` | `/app/projects` | 数据根：项目、生成资产、默认 SQLite 数据库、日志、Vertex AI 凭据等全部运行数据 |
-| `deploy/claude_data/` | `/root/.claude` | Agent 运行时相关数据 |
+| `deploy/projects/` | `/app/projects` | 数据根：项目、生成资产、默认 SQLite 数据库、日志、托管 CLI、Vertex AI 凭据等全部运行数据 |
+| `deploy/claude_data/` | `/root/.claude` | Claude Code 登录态与运行态数据 |
+| `deploy/codex_data/` | `/root/.codex` | Codex 登录态与运行态数据 |
+| `deploy/gemini_data/` | `/root/.gemini` | Antigravity / Gemini 登录态与运行态数据 |
+| `deploy/pi_data/` | `/root/.pi` | Pi 运行态数据 |
 
 `deploy/projects/` 是 ArcReel 的数据根（`ARCREEL_DATA_DIR`，容器内为 `/app/projects`）。项目存放在其中的 `projects/` 子目录下，其余运行数据与之并列：
 
@@ -158,7 +161,7 @@ curl http://localhost:1241/health
 |---|---|
 | `deploy/production/pgdata/` | PostgreSQL 数据目录 |
 | `deploy/production/projects/` | 数据根：项目、媒体资产、日志、Vertex AI 凭据等，布局与[默认部署](#sqlite-volumes)相同，不含数据库 |
-| `deploy/production/claude_data/` | Agent 运行时数据 |
+| `deploy/production/claude_data/` | Claude Code 运行态与登录态数据（按需同样挂载 `codex_data/`、`gemini_data/`、`pi_data/`） |
 | `deploy/production/.env` | 认证和数据库配置 |
 
 `pgdata/` 仅用于保存 PostgreSQL 集群数据，`projects/` 则是数据根，保存项目元数据、媒体资产及其他运行数据，两者都必须持久化并配套备份。生产部署通过 `DATABASE_URL` 连接 PostgreSQL，不会使用 `deploy/production/projects/arcreel.db`；切勿将 SQLite 文件复制进 `pgdata/`，也不要将这两个目录当作可互相替代的数据库备份。
@@ -614,36 +617,26 @@ server {
 
 证书配置取决于你的基础设施，可以使用 ACME/Let's Encrypt 或云平台托管证书。
 
-## 8. 容器权限与 Agent 沙箱 {#container-permissions-and-sandbox}
+## 8. 容器权限与运行边界 {#container-permissions-and-sandbox}
 
-ArcReel 在 Linux 和 macOS 启动时会严格检查 Agent 沙箱，所需工具缺失或不可用时会拒绝启动。Windows 原生环境没有 `bwrap`，会自动降级为受限的 Bash 命令白名单；该模式只保证项目创建与基础流程，生产部署建议使用 WSL2 或 Docker Desktop。
+ArcReel 1.0.0-rc 面向单用户与小团队自托管定位，已移除旧版对 `bwrap` / `socat` / `sandbox-exec` 内核文件沙箱与放宽容器权限（`seccomp:unconfined`、`apparmor:unconfined`、`NET_ADMIN`）的依赖。官方 Docker Compose 直接使用容器默认安全配置运行，支持 Linux、macOS 与 Windows。
 
-| 环境 | 工具 | 安装 |
-|---|---|---|
-| macOS | `sandbox-exec` | 系统自带，无需额外安装 |
-| Linux 本地开发 | `bwrap` + `socat` | Ubuntu/Debian：`sudo apt install bubblewrap socat`；Fedora：`sudo dnf install bubblewrap socat`；Arch：`sudo pacman -S bubblewrap socat` |
-| Docker | `bwrap` + `socat` | 官方镜像已包含 |
-| Windows 原生 | 无 `bwrap` 沙箱 | 自动降级为 Bash 命令白名单；推荐 WSL2 / Docker Desktop |
+安全防护与运行边界由以下机制承担：
 
-官方 Compose 为 Agent Bash 沙箱配置了：
-
-- `seccomp:unconfined`
-- `apparmor:unconfined`
-- `NET_ADMIN`
-
-这些设置用于支持容器中的 `bwrap` 隔离和嵌套网络命名空间，但也意味着容器获得了比普通 Web 应用更高的权限。
+- **四级有序权限模式**：会话默认以 `full-access` 执行创作工具链，需要逐步把关时可在对话栏或设置页降档至 `auto-accept-edits` 或 `approval-required`（引擎不支持 `approval-required` 时拒绝启动）；
+- **进程环境密钥隔离**：媒体供应商密钥禁止进入服务端与子进程环境，第三方 MCP 子进程绝不获得 `ARCREEL_API_TOKEN` 或媒体供应商密钥；
+- **显式 CLI 路径守卫**：自定义智能体 CLI 路径经 `realpath` 校验，禁止指向项目目录或 `runtime/managed-cli` 之外的数据目录；
+- **多引擎状态卷持久化**：容器按引擎分别挂载 `.claude`、`.codex`、`.gemini`、`.pi`，确保无桌面浏览器环境下完成的远端 OAuth 登录态在容器重建后持续生效。
 
 生产部署建议：
 
-- 使用专用主机或至少使用隔离良好的运行环境；
+- 使用专用主机或隔离良好的运行环境；
 - 不把 Docker Socket 挂载到容器；
 - 不额外挂载不必要的宿主机目录；
-- 限制管理页面访问范围；
-- 及时更新 ArcReel 和基础镜像；
-- 只为 Agent 配置必要的网络和文件访问权限；
+- 限制管理页面访问范围，远程暴露时务必启用认证与 HTTPS；
+- 团队共享实例建议配置上游 API 密钥接入，避免多人共用单一个人订阅 OAuth；
+- 及时更新 ArcReel、托管智能体 CLI 与基础镜像；
 - 对未知来源的项目输入保持谨慎。
-
-虽然 Docker 镜像已内置 `bwrap` 和 `socat`，但宿主机的 user namespace 或 AppArmor 策略仍可能阻止沙箱启动。若启动失败，请根据服务输出的 `SANDBOX_*` 诊断信息逐项修复，切勿改为特权模式绕过检查，也不要在不了解后果的情况下删去官方 Compose 中的沙箱配置。
 
 ## 9. 监控建议 {#monitoring}
 
@@ -696,7 +689,7 @@ docker compose logs --tail=300 arcreel
 
 ### Agent 请求失败 {#agent-request-fails}
 
-- 验证 Agent 凭据；
+- 验证智能体接入配置（OAuth 登录态或上游 API 密钥）；
 - 检查 Base URL 和模型名称；
 - 检查网络和代理；
 - 查看供应商是否限流；

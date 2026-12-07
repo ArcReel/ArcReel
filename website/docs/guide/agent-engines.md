@@ -1,0 +1,73 @@
+---
+id: agent-engines
+title: 智能体引擎、MCP 与记忆
+sidebar_position: 9
+---
+
+# 智能体引擎、MCP 与记忆 {#agent-engines}
+
+ArcReel 1.0.0-rc 将内嵌 ArcReel Agent 的运行时与创作能力层解耦，支持在多个智能体引擎之间自由选型，并为全部引擎提供一致的回环 MCP 工具集、统一第三方 MCP 服务注册表、跨引擎共享技能与双作用域 LLM Wiki 记忆。
+
+## 1. 多智能体引擎与四协议路由 {#engines-and-routing}
+
+ArcReel 内置四类驱动，覆盖五类主流智能体生态：
+
+| 智能体引擎 | 驱动类型 | 支持接入方式 | 原生分叉 |
+| --- | --- | --- | --- |
+| Claude Code | `claude_code` | 官方订阅 OAuth、Anthropic Messages 上游 API 密钥 | 支持 |
+| Codex | `codex` | 官方订阅 OAuth、OpenAI Responses 上游 API 密钥 | 摘要分支 |
+| Pi | `pi` | OpenAI Chat Completions / Gemini / 多协议兼容网关上游 API 密钥 | 摘要分支 |
+| Antigravity | 共享 `acp` | 官方订阅 OAuth（复用共享 ACP 驱动） | 摘要分支 |
+| 自定义本地 ACP | 共享 `acp` | 本地字面量命令或受支持的 ACP 注册条目 | 摘要分支 |
+
+使用「上游 API 密钥接入」时，界面按上游线协议组织，默认按以下规则自动路由承载引擎，并在高级区允许手工覆写：
+
+- **Anthropic Messages** → Claude Code
+- **OpenAI Responses** → Codex
+- **OpenAI Chat Completions 兼容网关 / Gemini / 多协议聚合站** → Pi
+
+> 上游 API 密钥仅通过受控会话子进程环境或会话级临时配置注入，不会写入全局进程环境，也不会修改宿主机既有的 CLI 配置文件。
+
+同一项目下可并发运行绑定不同智能体接入的多个会话。会话内空闲时可在对话栏切换同引擎下的接入、主模型、推理强度与四级权限模式（`approval-required` < `auto-accept-edits` < `auto` < `full-access`，默认 `full-access`）；若需改用另一底层引擎，请新建会话。
+
+### CLI 探测与托管安装 {#cli-lifecycle}
+
+ArcReel 按「显式配置路径 > ArcReel 托管目录（`runtime/managed-cli`） > 登录 Shell PATH」顺序解析智能体 CLI。在「设置 → 智能体接入」可查看各引擎安装状态，一键安装或更新带校验和校验的托管发行版；升级采用活跃会话租约机制，不会中断正在进行的对话。显式配置的 CLI 路径经 `realpath` 校验，禁止指向任意项目目录或 `runtime/managed-cli` 之外的数据目录。
+
+## 2. OAuth 登录与团队合规指引 {#oauth-and-compliance}
+
+ArcReel 的订阅登录严格委托各引擎官方未修改 CLI 流程，不逆向也不代持上游私有 OAuth Client Secret。
+
+### 2.1 本机浏览器登录 {#oauth-local}
+
+在有桌面浏览器的本机环境中，进入「设置 → 智能体接入」添加订阅登录连接，点击登录即可唤起官方浏览器授权流程；若宿主机已在终端完成登录，ArcReel 可直接探测并复用已有登录态。
+
+### 2.2 远端自托管与 Docker 无浏览器登录 {#oauth-remote}
+
+在无桌面环境的 Linux 服务器或 Docker 容器中，点击登录后 ArcReel 会直接在网页端提供设备码或「打开授权页 → 粘贴回调 URL」流程，无需 SSH 到宿主机执行命令。
+
+为确保容器重建后登录态不丢失，请在 Compose 配置中挂载各引擎对应的状态卷（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），详见[持久化目录](../ops/deployment.md#sqlite-volumes)。冷恢复会话时，ArcReel 会核对宿主与账号身份，若宿主机已切换为其他账号则阻断发送并提示重选，防止静默串号。
+
+### 2.3 团队共享实例合规引导 {#team-compliance}
+
+> **团队共享自托管实例建议使用「上游 API 密钥接入」**，不要在多人共享的实例中共用单一个人订阅 OAuth 账号。多数厂商的个人订阅条款仅限本人单席位交互式使用，使用上游 API 密钥接入既符合服务条款，也便于在「使用记录」中独立核算按量参考花费。
+
+## 3. 统一 MCP 服务登记 {#mcp-registry}
+
+内嵌会话启动时自动挂载内置 `arcreel` 回环 Streamable HTTP MCP 服务（仅监听 `127.0.0.1`，使用可吊销 `Authorization: Bearer` 请求头鉴权），与外部 `/mcp` 共享同一套单源 Agent 工具集及统一的异步批次句柄契约。
+
+在「设置 → MCP 服务」中可以统一登记、启停第三方 MCP 服务，一次配置即可被所有内嵌智能体引擎共享：
+
+- **三级覆盖**：支持「实例级 → 项目级 → 会话级」覆盖，支持 `stdio` 与 `http` 传输类型。
+- **密钥安全存储**：敏感环境变量、请求头与客户端密钥统一存入服务端加密密钥库（`SecretStore`）或通过 `${ENV_VAR}` 展开，配置文件不存明文。
+- **本机 CLI 只读发现与导入**：支持只读扫描本机 Claude Code、Codex、Antigravity 已有 MCP 配置并一键导入；导入时自动剥离硬编码密钥，绝不回写外部 CLI 配置文件。
+- **隔离边界**：第三方 MCP 子进程绝不会收到 `ARCREEL_API_TOKEN` 或媒体供应商密钥；视觉评审子会话（`delegate_task(role="review")`）不挂载任何第三方 MCP 服务，且其内置 `arcreel` 令牌在服务端物理限定为只读工具子集。
+
+## 4. 双作用域 LLM Wiki 记忆 {#llm-wiki-memory}
+
+ArcReel 内置项目记忆（`<项目目录>/.arcreel/memory/`）与用户记忆（`<数据根>/users/<user_id>/memory/`）两套作用域，采用纯 Markdown 真相源的 LLM Wiki 模型，对全部智能体引擎与外部 `/mcp` 开放，无需额外配置 LLM 或 Embedding API 密钥，也无需部署外部向量数据库进程：
+
+- **目录结构**：每套作用域包含目录索引 `index.md`（兼容既有 `MEMORY.md` 的 L0 一句话摘要目录）、追加式更新与健康检查日志 `log.md`，以及带轻量 frontmatter 与 `[[wiki-links]]` 互链的主题页面。
+- **10 个双作用域 MCP 工具**：内置 `list/search/read/write/delete` 两组共 10 个工具，分别覆盖项目记忆与用户记忆；由当前已认证智能体按共享 `AGENTS.md` 中的 Ingest / Query / Lint 规程自主维护。
+- **跨数据库即时检索**：检索索引落在可移植表 `agent_memory_search_docs`，在 SQLite 与 PostgreSQL 上表现一致。在 Web 界面记忆面板编辑、通过工具写入、手动修改磁盘文件或从回收站恢复后自动增量刷新，随时可从 Markdown 完整重建。
+- **项目回收站语义**：删除项目记忆条目会移入项目回收站并可在 30 天内恢复；项目记忆不随项目 ZIP 归档导出。

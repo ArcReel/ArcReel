@@ -1,0 +1,49 @@
+---
+id: upgrade-1.0
+title: 1.0.0-rc 升级迁移指南
+sidebar_position: 10
+---
+
+# 1.0.0-rc 升级迁移指南 {#upgrade-1-0}
+
+ArcReel 1.0.0-rc 完成了多智能体引擎运行时解耦、统一 MCP 服务注册表、`.agents/skills/` 技能基线与双作用域 LLM Wiki 记忆升级。本页说明从旧版本升级到 1.0.0-rc 时的自动迁移行为、历史会话只读归档语义，以及自定义技能的手动迁移步骤。
+
+## 1. 升级前准备 {#before-upgrade}
+
+1. 完整备份数据根（`projects/`）与数据库（SQLite 的 `arcreel.db` 或 PostgreSQL 转储），详见[备份与恢复](../ops/deployment.md#backup-and-restore)。
+2. 若使用 Docker 部署，对照最新版 `deploy/docker-compose.yml` 补充多引擎状态卷挂载（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），并移除旧版 `seccomp:unconfined`、`apparmor:unconfined` 与 `NET_ADMIN` 配置。
+
+## 2. 数据库与配置自动迁移 {#database-migration}
+
+启动 1.0.0-rc 后，Alembic 会自动执行一次性升级迁移，不保留旧版 Claude Agent SDK 运行时双栈：
+
+- **100% 保留的数据**：全部项目创作数据、媒体供应商与密钥、对象存储与素材库配置、模型目录、既有项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）。
+- **旧 Agent 凭证自动升级为智能体接入**：原 `agent_anthropic_credentials` 中的配置一次性迁移为新版 Anthropic 协议 `agent_connection`，完整保留主/子/路由模型、系统设置回退值、条目绑定、计价倍率、新会话默认与历史 `agent-<id>` 账单标签；旧表与旧代码路径随即移除。
+- **LLM Wiki 记忆检索索引自动建立**：已有项目记忆与用户记忆文件保持原位置不变，首次访问或同步时自动刷新 `agent_memory_search_docs` 检索索引（兼容 SQLite 与 PostgreSQL）。
+
+## 3. 旧版会话的 `legacy_sdk` 只读归档 {#legacy-sdk-archive}
+
+1.0.0-rc 移除了原 Claude SDK JSONL transcript 数据库镜像，不再支持在旧版 SDK 会话上继续发送新消息：
+
+- 在清理旧 transcript 镜像表前，迁移程序会逐会话完成并校验 `session_event_log` 回填（涵盖数据库模式与本地文件模式历史、子时间线、标题与分支指针）。
+- 若某个会话回填校验失败，迁移程序会保留其源记录并标记待检查，绝不静默清空历史对话。
+- 升级完成后，历史旧版会话在工作台以 `legacy_sdk` 只读归档形态完整展示，可随时回看历史对话与工具结果；如需继续创作，请新建会话并选择任意智能体接入。
+
+## 4. 项目技能与自定义 `.claude/skills/` 迁移 {#custom-skills-migration}
+
+1.0.0-rc 将项目内置技能与创作指令的单一真相源迁至引擎无关的 `.agents/skills/` 与 `AGENTS.md`，并为 Claude Code 自动建立单技能相对软链（POSIX）/ NTFS 目录联接（Windows）及 `CLAUDE.md`（`@AGENTS.md`）桥接。
+
+升级打开存量老项目时：
+
+- **未修改的内置 `.claude/` 文件**会按旧基线自动清理并切换至 `.agents/skills/` + `AGENTS.md`。
+- **你手工新增或定制在 `.claude/skills/<name>` 的自定义技能**会被完整保留，不会被自动删除或覆盖。
+
+如果你希望自己编写的自定义技能同时被 **Codex、Pi、Antigravity 与其他 ACP 引擎**读取，请手动将其复制到 `.agents/skills/<name>`：
+
+```bash
+# 在目标项目目录下执行（将 <name> 替换为你的自定义技能目录名）
+mkdir -p .agents/skills
+cp -R .claude/skills/<name> .agents/skills/<name>
+```
+
+复制完成后，可移除 `.claude/skills/<name>` 下的旧实体目录并重新打开项目，让 ArcReel 为 Claude Code 自动建立指向 `.agents/skills/<name>` 的单技能投影链接，从而只维护一份技能源码。

@@ -41,11 +41,11 @@ sidebar_position: 1
 
 ArcReel 中有两类凭据，职责不同。
 
-#### Agent 凭据 {#assistant-credentials}
+#### 智能体接入 {#assistant-credentials}
 
-Agent（智能体）用于驱动项目对话、内容理解、分集规划、脚本规划（含资产识别）和工作流编排。
+ArcReel Agent（智能体）用于驱动项目对话、内容理解、分集规划、脚本规划（含资产识别）和工作流编排。
 
-可使用 Anthropic 官方服务或 ArcReel 支持的兼容服务，并按需配置 Base URL 和模型名称。Agent 只接受 Anthropic Messages 兼容接口，协议要求与外部网关接入见[供应商与模型配置 · Agent 供应商](./providers.md#agent-protocol)。
+支持通过 Claude Code、Codex、Pi、Antigravity 或自定义本地 ACP 接入，既可使用官方订阅 OAuth 登录，也可按上游线协议（Anthropic Messages、OpenAI Responses、OpenAI Chat Completions / Gemini）填写上游 API 密钥。详细配置见[智能体引擎、MCP 与记忆](./agent-engines.md)与[供应商与模型配置 · 智能体接入](./providers.md#agent-protocol)。
 
 #### 媒体与文本生成凭据 {#media-and-text-credentials}
 
@@ -115,13 +115,13 @@ http://localhost:1241
 
 随后进入 **设置** 页面。
 
-### 3.1 配置 Agent {#configure-assistant}
+### 3.1 配置智能体接入 {#configure-assistant}
 
-在「设置 → ArcReel Agent」中添加凭证并将其设为生效，按供应商提供的信息填写 API Key、接口地址与模型名称。
+在「设置 → 智能体接入」中添加一条接入并将其设为默认生效：可使用本机或远端 OAuth 订阅登录，也可选择上游线协议填写上游 API 密钥、接口地址与模型名称。
 
 ### 3.2 配置媒体供应商 {#configure-media-providers}
 
-在「设置 → 供应商」添加需要的生成凭证，再在「默认模型」选择文本、图片和视频模型。请先确认所选视频模型支持你要使用的[生成模式](./workflows.md#video-production-routes)，再创建项目。生成配置与 Agent 凭证分别保存。全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。
+在「设置 → 供应商」添加需要的生成凭证，再在「默认模型」选择文本、图片和视频模型。请先确认所选视频模型支持你要使用的[生成模式](./workflows.md#video-production-routes)，再创建项目。生成配置与智能体接入分别保存。全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。
 
 ### 3.3 配置并发和费用 {#configure-concurrency-and-cost}
 

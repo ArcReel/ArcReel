@@ -41,11 +41,11 @@ The default workflow uses remote model APIs and normally does not require a loca
 
 ArcReel uses two types of credentials for different purposes.
 
-#### Agent Credentials {#assistant-credentials}
+#### Agent Connections {#assistant-credentials}
 
-The Agent drives project conversations, content understanding, episode planning, script planning (including asset identification), and workflow orchestration.
+ArcReel Agent drives project conversations, content understanding, episode planning, script planning (including asset identification), and workflow orchestration.
 
-You can use Anthropic's official service or a compatible service supported by ArcReel, and configure the Base URL and model name as needed. The Agent only accepts Anthropic Messages-compatible endpoints; see [Provider and Model Configuration · Agent Providers](./providers.md#agent-protocol) for the protocol requirement and external gateway options.
+You can connect via Claude Code, Codex, Pi, Antigravity, or custom local ACP using either official subscription OAuth sign-in or an upstream API key routed by wire protocol (Anthropic Messages, OpenAI Responses, OpenAI Chat Completions / Gemini). See [Agent Engines, MCP, and Memory](./agent-engines.md) and [Provider and Model Configuration · Agent Connections](./providers.md#agent-protocol).
 
 #### Media and Text Generation Credentials {#media-and-text-credentials}
 
@@ -115,13 +115,13 @@ After signing in, first complete the onboarding tour and open the read-only demo
 
 Then open **Settings**.
 
-### 3.1 Configure the Agent {#configure-assistant}
+### 3.1 Configure an Agent Connection {#configure-assistant}
 
-Under Settings → ArcReel Agent, add a credential and activate it. Enter the API key, base URL, and model for the provider.
+Under Settings → Agent Connections, add a connection and set it as active: sign in with subscription OAuth (local or remote headless) or choose an upstream wire protocol and enter the upstream API key, base URL, and model name.
 
 ### 3.2 Configure Media Providers {#configure-media-providers}
 
-Add the generation credentials under Settings → Providers, then choose text, image, and video models under Default Models. Before creating the project, check that the video model supports your [generation route](./workflows.md#video-production-routes). Generation settings and Agent credentials are saved separately. See [Configuration Layers](./providers.md#configuration-layers) for global and project precedence.
+Add the generation credentials under Settings → Providers, then choose text, image, and video models under Default Models. Before creating the project, check that the video model supports your [generation route](./workflows.md#video-production-routes). Generation settings and Agent connections are saved separately. See [Configuration Layers](./providers.md#configuration-layers) for global and project precedence.
 
 ### 3.3 Configure Concurrency and Cost {#configure-concurrency-and-cost}
 

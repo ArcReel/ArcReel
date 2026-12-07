@@ -72,17 +72,18 @@ flowchart TB
 
 ## Agent Runtime {#agent-runtime}
 
-内嵌 Agent 由 `server/agent_runtime/` 封装 Claude Agent SDK，并与远程 MCP 共同遵循四层 Harness 分工（[ADR 0134](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md)）：
+内嵌 Agent 由 `server/agent_runtime/` 通过统一多智能体引擎驱动（`AgentEngineDriver`，覆盖 Claude Code、Codex、Pi 与共享 ACP [含 Antigravity 与自定义本地 ACP]）执行，并与远程 `/mcp` 共同遵循四层 Harness 分工（[ADR 0134](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md)、[ADR 0135](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0135-multi-agent-engine-runtime-and-connection-abstraction.md)）：
 
 | 职责 | 入口 |
 | --- | --- |
-| 读写项目、提交任务、版本恢复与导出 | `server/agent_toolset/` 统一声明工具契约与自解释错误，内嵌 Agent 与远程 MCP 从同一份声明注册工具。 [ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md) |
+| 读写项目、提交任务、记忆检索与导出 | `server/agent_toolset/` 统一声明工具契约与自解释错误，内嵌会话级回环 MCP（`server/session_mcp.py`）与外部 `/mcp` 从同一份声明注册工具，长任务双宿主一律异步提交并返回批次句柄。[ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md)、[ADR 0136](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0136-session-loopback-mcp-and-evolvable-relay-boundary.md) |
 | 权威项目状态、准入与宿主无关下一步 | `get_workflow_plan`（`lib/workflow/`）产出结构化步骤、准入与 `next_action`，不硬编码宿主专属子智能体。 |
 | 创作方法、编排配方与视觉审阅 rubric | `agent_runtime_profile/.agents/skills/` 统一维护单源共享技能（含统一 `video-workflow/SKILL.md` 及各专项技能与审阅参考），并经工作流镜像至公开 `ArcReel/skills` 供外部 Agent 复用。 |
-| 审阅图片与视频素材（只读隔离） | `agent_runtime_profile/.claude/agents/` 仅保留 `review-images` 与 `review-footage` 两个极薄只读视觉评审子智能体，受代码级工具白名单保护并将图像/联系表隔离在子上下文内。 |
-| 串行处理会话操作 | `server/agent_runtime/session_actor.py` 独占会话的 SDK client，通过命令队列串行处理对话、打断与断开操作。 [ADR 0028](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0028-session-actor-single-task-serialization.md) |
+| 跨引擎单层托管编排与只读视觉评审 | 回环 MCP 内置 `delegate_task`（`server/agent_runtime/delegation.py`），`role="review"` 由服务端签发只读 MCP 令牌子集且不挂载第三方 MCP，将高清图与视频联系表隔离在子上下文内。 |
+| 会话串行化与持久化完成唤醒 | 每会话按 `keyed_locks.py` 串行化用户消息、配置切换、分支与自主唤醒；异步批次通过 `submission_state` 与 `wakeup_delivery` 持久化唤醒对账。[ADR 0028](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0028-session-actor-single-task-serialization.md) |
+| 双作用域 LLM Wiki 记忆 | 项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）以纯 Markdown（`index.md`、`log.md`、主题页）为真相源，经可移植表 `agent_memory_search_docs` 在 SQLite 与 PostgreSQL 上提供一致检索。[ADR 0137](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0137-dual-scope-llm-wiki-agent-memory.md) |
 
-`agent_runtime_profile/` 统一管理共享 Skill、只读评审子智能体以及极薄的内嵌宿主壳 `CLAUDE.*.md`（涵盖本地路径/沙箱约定与主 Agent 上下文管理分工）。`lib/agent/profile_manifest.py` 按 [ADR 0128](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0128-project-agent-profile-three-way-sync.md) 将配置三方同步到具体项目中并保留项目侧定制。若要调整随版本交付的默认创作行为，请直接从配置源修改。
+`agent_runtime_profile/` 统一管理共享 Skill 与极薄的内嵌宿主壳 `AGENTS.{drama,narration,ad}.md`。`lib/agent/profile_manifest.py` 按 [ADR 0128](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0128-project-agent-profile-three-way-sync.md) 将配置三方同步到项目 `.agents/skills/` 与 `AGENTS.md`（对 Claude Code 自动建立单技能软链/NTFS 目录联接及 `@AGENTS.md` 桥接）并保留项目侧定制。若要调整随版本交付的默认创作行为，请直接从配置源修改。
 
 ## 项目数据与素材 {#project-and-asset-model}
 
@@ -143,11 +144,11 @@ flowchart TB
 
 Agent 可用 `inspect_images` 和 `inspect_video_units` 只读审阅选定的素材版本。视频联系表和机器检测信号供审阅参考。
 
-## 访问控制与沙箱 {#sandbox-and-security}
+## 访问控制与信任边界 {#sandbox-and-security}
 
 工作台以用户名与密码登录并取得 JWT。外部 Agent 使用可撤销的 `arc-` 访问令牌，通过 `/mcp` 调用工具。创建时返回完整令牌，服务端保存其哈希。设置页提供指向当前实例 `/agent-installation-guide.md` 的接入指引。参见 [ADR 0065](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0065-remote-mcp-trusts-existing-api-keys.md)。
 
-`server/agent_runtime/agent_access_policy.py` 统一定义内嵌 Agent 的访问策略，投影到操作系统沙箱和 SDK 工具钩子。Linux 与 macOS 在沙箱不可用时拒绝启动，Windows 原生环境用 Bash 命令前缀白名单降级。安全保证与限制见[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)与[部署与运维](../ops/deployment.md)。
+内嵌会话采用四级有序权限模式（`approval-required` < `auto-accept-edits` < `auto` < `full-access`，引擎不支持 `approval-required` 时 fail-closed 拒启动）、受控子进程环境隔离（禁止媒体供应商密钥进入进程环境与第三方 MCP 子进程）、显式 CLI 路径 `realpath` 守卫（禁止指向项目目录或 `managed-cli` 之外的数据目录）以及服务端只读评审 MCP 令牌隔离。安全保证与已知边界见 [ADR 0003](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0003-agent-project-json-edits-via-tools.md)、[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)与[部署与运维](../ops/deployment.md)。
 
 ## 扩展入口 {#related-docs}
 

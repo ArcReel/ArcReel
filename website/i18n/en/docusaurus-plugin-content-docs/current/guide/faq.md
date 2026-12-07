@@ -1,7 +1,7 @@
 ---
 id: faq
 title: Frequently Asked Questions
-sidebar_position: 9
+sidebar_position: 11
 ---
 
 # Frequently Asked Questions {#faq}
@@ -48,27 +48,27 @@ Back up first, then follow [Upgrades](../ops/deployment.md#upgrade) to pull the 
 
 ### Where are projects and configuration stored? How do I back them up or migrate them? {#where-is-data}
 
-The default Docker data root is `projects/` under the Compose directory. The same directory contains `.env` and `claude_data/`. If you use PostgreSQL, also back up the database. If you store images in object storage, keep the objects in the bucket. See [Persistent Directories](../ops/deployment.md#sqlite-volumes) and [Backup and Restore](../ops/deployment.md#backup-and-restore).
+The default Docker data root is `projects/` under the Compose directory. The same directory contains `.env` and per-engine state directories (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`). If you use PostgreSQL, also back up the database. If you store images in object storage, keep the objects in the bucket. See [Persistent Directories](../ops/deployment.md#sqlite-volumes) and [Backup and Restore](../ops/deployment.md#backup-and-restore).
 
 ## Initial configuration and the Agent {#setup-and-assistant}
 
 ### Which credentials do I need to configure before starting production? {#required-credentials}
 
-Project chat uses an [Agent provider](./providers.md#assistant-providers). Text, image, video, and narration generation use their own [generation model settings](./providers.md#media-and-text-providers). If generation fails, first check which model Project Settings actually selects.
+Project chat uses an [Agent connection](./providers.md#assistant-providers). Text, image, video, and narration generation use their own [generation model settings](./providers.md#media-and-text-providers). If generation fails, first check which model Project Settings actually selects.
 
 ### How do I make the Agent start or resume production? {#start-or-resume-assistant}
 
 Open the Agent on the right side of the project and simply ask it to “start production” or “continue production.” The Agent checks the project's current state, resumes from the first incomplete stage, and waits for confirmation when the screenplay, assets, or storyboards need review.
 
-If the Agent reports that you are not logged in, cannot start, or have no available model, first open Settings and confirm that an Agent credential is saved, its message-call probe succeeds, and it is active. A model-discovery warning does not necessarily block message calls, but you should verify the actual model ID. You do not need to sign in to a Claude web account separately in the Agent panel.
+If the Agent reports that you are not logged in, cannot start, or have no available model, open Settings → Agent Connections and confirm that the connection is saved and active, its CLI is installed (OAuth signed in, or upstream API key message probe succeeding). A model-discovery warning does not necessarily block message calls, but you should verify the actual model ID.
 
-### What should I do about `Failed to start Claude Code`, a startup timeout, or `Control request timeout`? {#assistant-startup-failure}
+### What should I do about an agent startup failure, startup timeout, or `Control request timeout`? {#assistant-startup-failure}
 
-These messages mean that the Agent process did not start normally or could not initialize in time. They do not indicate an error in the screenplay content. Check the following in order:
+These messages mean that the underlying agent CLI process did not start normally or could not initialize in time. They do not indicate an error in the screenplay content. Check the following in order:
 
-1. Confirm that the Agent credential is active and that the model ID exactly matches an ID actually exposed by the service.
-2. Confirm that the Docker container or server can reach the Agent API and that its proxy, DNS, and TLS configuration works.
-3. Confirm that the Agent sandbox passes its startup checks in Docker, WSL, or the local environment.
+1. Confirm that the Agent connection is active, its CLI is installed (you can install the managed release from Settings), and the model ID matches an ID actually exposed by the service.
+2. Confirm that the Docker container or server can reach the target upstream API or OAuth endpoint and that proxy, DNS, and TLS settings work.
+3. For OAuth connections in Docker, confirm that the engine state volumes (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`) are mounted across container rebuilds.
 4. Download diagnostic logs from the About section of Settings and inspect the specific upstream status code near the time of the error.
 
 A successful connectivity check proves only that a minimal request succeeded. Long sessions may still be affected by quotas, context limits, rate limits, or proxy timeouts.

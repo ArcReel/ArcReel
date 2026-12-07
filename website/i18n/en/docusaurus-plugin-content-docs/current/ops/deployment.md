@@ -75,8 +75,11 @@ The default Compose configuration mounts:
 | Host Path | Container Path | Contents |
 |---|---|---|
 | `deploy/.env` | `/app/.env` | Authentication and runtime configuration |
-| `deploy/projects/` | `/app/projects` | Data root: projects, generated assets, the default SQLite database, logs, Vertex AI credentials, and all other runtime data |
-| `deploy/claude_data/` | `/root/.claude` | Agent runtime data |
+| `deploy/projects/` | `/app/projects` | Data root: projects, generated assets, the default SQLite database, logs, managed CLIs, Vertex AI credentials, and all other runtime data |
+| `deploy/claude_data/` | `/root/.claude` | Claude Code sign-in and runtime state |
+| `deploy/codex_data/` | `/root/.codex` | Codex sign-in and runtime state |
+| `deploy/gemini_data/` | `/root/.gemini` | Antigravity / Gemini sign-in and runtime state |
+| `deploy/pi_data/` | `/root/.pi` | Pi runtime state |
 
 `deploy/projects/` is ArcReel's data root (`ARCREEL_DATA_DIR`, `/app/projects` inside the container). Projects live in its `projects/` subdirectory, and all other runtime data sits alongside it:
 
@@ -158,7 +161,7 @@ curl http://localhost:1241/health
 |---|---|
 | `deploy/production/pgdata/` | PostgreSQL data directory |
 | `deploy/production/projects/` | Data root: projects, media assets, logs, Vertex AI credentials, and so on; same layout as the [default deployment](#sqlite-volumes), without the database |
-| `deploy/production/claude_data/` | Agent runtime data |
+| `deploy/production/claude_data/` | Claude Code runtime and sign-in state (mount `codex_data/`, `gemini_data/`, `pi_data/` similarly as needed) |
 | `deploy/production/.env` | Authentication and database configuration |
 
 `pgdata/` stores only the PostgreSQL cluster, while `projects/` is the data root and stores project metadata, media assets, and the remaining runtime data. Both directories must be persisted and backed up together. The production deployment uses PostgreSQL through `DATABASE_URL` and does not use `deploy/production/projects/arcreel.db`. Do not copy SQLite files into `pgdata/`, and do not treat these two directories as interchangeable database backups.
@@ -614,36 +617,26 @@ server {
 
 Certificate configuration depends on your infrastructure. You can use ACME/Let's Encrypt or certificates managed by your cloud platform.
 
-## 8. Container Permissions and the Agent Sandbox {#container-permissions-and-sandbox}
+## 8. Container Permissions and Runtime Boundaries {#container-permissions-and-sandbox}
 
-ArcReel strictly checks the Agent sandbox at startup on Linux and macOS and refuses to start if the required tools are missing or unavailable. Native Windows does not provide `bwrap`, so ArcReel automatically falls back to a restricted Bash command allowlist. This mode supports only project creation and basic workflows; use WSL2 or Docker Desktop for production deployments.
+ArcReel 1.0.0-rc targets single-operator and small-team self-hosted deployments and has retired the legacy `bwrap` / `socat` / `sandbox-exec` kernel file sandbox and relaxed container privileges (`seccomp:unconfined`, `apparmor:unconfined`, `NET_ADMIN`). The official Docker Compose setup runs under Docker's default security profiles across Linux, macOS, and Windows.
 
-| Environment | Tool | Installation |
-|---|---|---|
-| macOS | `sandbox-exec` | Included with the operating system; no additional installation required |
-| Local development on Linux | `bwrap` + `socat` | Ubuntu/Debian: `sudo apt install bubblewrap socat`; Fedora: `sudo dnf install bubblewrap socat`; Arch: `sudo pacman -S bubblewrap socat` |
-| Docker | `bwrap` + `socat` | Included in the official image |
-| Native Windows | No `bwrap` sandbox | Automatically falls back to a Bash command allowlist; WSL2 / Docker Desktop recommended |
+Runtime safety relies on the following explicit controls:
 
-The official Compose configuration gives the Agent Bash sandbox:
-
-- `seccomp:unconfined`
-- `apparmor:unconfined`
-- `NET_ADMIN`
-
-These settings support `bwrap` isolation and nested network namespaces inside the container, but also give the container more privileges than a typical web application.
+- **Four-level ordered permission model**: sessions default to `full-access` for smooth video creation and can be stepped down to `auto-accept-edits` or `approval-required` from the composer or Settings (engines that cannot enforce `approval-required` fail closed and refuse to start);
+- **Process-environment secret isolation**: media provider secrets are banned from the server and child process environments, and third-party MCP subprocesses never receive `ARCREEL_API_TOKEN` or media provider secrets;
+- **Explicit CLI path guard**: configured CLI paths are resolved via `realpath` and rejected if they point inside any project directory or inside the data root outside `runtime/managed-cli`;
+- **Multi-engine state volumes**: separate mounts for `.claude`, `.codex`, `.gemini`, and `.pi` preserve headless remote OAuth sign-in state across container rebuilds.
 
 Production recommendations:
 
-- Use a dedicated host or, at minimum, a well-isolated runtime environment;
+- Use a dedicated host or a well-isolated runtime environment;
 - Do not mount the Docker socket into the container;
-- Do not mount any additional, unnecessary host directories;
-- Restrict access to administrative pages;
-- Keep ArcReel and the base image up to date;
-- Give the Agent only the network and file access it needs;
+- Do not mount unnecessary host directories;
+- Restrict access to administrative pages and enable authentication plus HTTPS on remote hosts;
+- For team-shared instances, prefer Upstream API Key connections rather than sharing a single personal OAuth subscription;
+- Keep ArcReel, managed agent CLIs, and base images up to date;
 - Treat project input from unknown sources with caution.
-
-Although the Docker image includes `bwrap` and `socat`, user namespace or AppArmor policies on the host may still prevent the sandbox from starting. If startup fails, resolve the `SANDBOX_*` diagnostics shown in the service output. Do not bypass the checks by switching to privileged mode, and do not remove the official Compose sandbox configuration without understanding the consequences.
 
 ## 9. Monitoring Recommendations {#monitoring}
 
@@ -696,7 +689,7 @@ If the container has just started, check whether database migrations are still r
 
 ### Agent Requests Fail {#agent-request-fails}
 
-- Verify the Agent credentials;
+- Verify the Agent connection (OAuth sign-in state or upstream API key);
 - Check the Base URL and model name;
 - Check the network and proxy;
 - Check whether the provider is rate-limiting requests;
