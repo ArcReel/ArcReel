@@ -86,8 +86,6 @@ class SecretStore:
         return isinstance(value, str) and value.startswith(ENCRYPTED_VALUE_PREFIX)
 
     def encrypt(self, plaintext: str) -> str:
-        if self.is_encrypted(plaintext):
-            return plaintext
         token = self._fernet().encrypt(plaintext.encode("utf-8")).decode("ascii")
         return f"{ENCRYPTED_VALUE_PREFIX}{token}"
 

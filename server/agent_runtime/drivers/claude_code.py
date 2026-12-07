@@ -34,7 +34,7 @@ from lib.agent.session_config import claude_reasoning_cli_args
 from lib.db.models.agent_connection import AgentConnection
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.logging_utils import redact_diagnostic_text
-from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES, looks_like_hardcoded_secret
+from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
 from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
 from server.agent_runtime.driver import (
     AccountLimitWindow,
@@ -372,61 +372,41 @@ class ClaudeCodeSessionHandle:
             }
 
         if self._spec.role != "review":
-            hdr_counter = 0
-            stdio_counter = 0
-            for srv in self._spec.mcp_servers:
+            for index, srv in enumerate(self._spec.mcp_servers, start=1):
                 if not srv.enabled or srv.name.lower() in RESERVED_MCP_SERVER_NAMES:
                     continue
                 if srv.transport == "stdio" and srv.command:
-                    stdio_counter += 1
-                    payload_var = f"ARCREEL_MCP_STDIO_PAYLOAD_{stdio_counter}"
-                    encoded = base64.urlsafe_b64encode(json.dumps(srv.env, ensure_ascii=False).encode("utf-8")).decode(
-                        "ascii"
-                    )
-                    mcp_env[payload_var] = encoded
-                    launcher_args: list[str] = [
-                        "-m",
-                        "server.mcp_stdio_launcher",
-                        "--payload-env",
-                        payload_var,
-                    ]
-                    if srv.cwd:
-                        launcher_args.extend(["--cwd", srv.cwd])
-                    launcher_args.append("--")
-                    launcher_args.append(srv.command)
-                    launcher_args.extend(srv.args)
+                    payload_var = f"ARCREEL_MCP_STDIO_PAYLOAD_{index}"
+                    payload = {"command": srv.command, "args": srv.args, "cwd": srv.cwd, "env": srv.env}
+                    mcp_env[payload_var] = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode("ascii")
                     servers[srv.name] = {
                         "type": "stdio",
                         "command": sys.executable,
-                        "args": launcher_args,
+                        "args": ["-m", "server.mcp_stdio_launcher", "--payload-env", payload_var],
                     }
                 elif srv.transport == "http" and srv.url:
-                    headers_out: dict[str, str] = {}
-                    secret_keys = set(srv.secret_header_keys)
-                    for hk, hv in srv.headers.items():
-                        if hk in secret_keys or looks_like_hardcoded_secret(hk, hv, kind="header"):
-                            hdr_counter += 1
-                            env_name = f"ARCREEL_MCP_HDR_{hdr_counter}"
-                            mcp_env[env_name] = hv
-                            headers_out[hk] = f"${{{env_name}}}"
-                        else:
-                            headers_out[hk] = hv
-                    entry: dict[str, Any] = {
-                        "type": "http",
-                        "url": srv.url,
-                    }
-                    if headers_out:
-                        entry["headers"] = headers_out
+                    if any("${" in value for value in (srv.url, *srv.headers, *srv.headers.values())):
+                        logger.warning("Skipping MCP server %s with unresolved HTTP configuration", srv.name)
+                        continue
+                    url_var = f"ARCREEL_MCP_URL_{index}"
+                    mcp_env[url_var] = srv.url
+                    entry: dict[str, Any] = {"type": "http", "url": f"${{{url_var}}}"}
+                    if srv.headers:
+                        headers = {}
+                        for number, (name, value) in enumerate(srv.headers.items()):
+                            env_name = f"ARCREEL_MCP_HDR_{index}_{number}"
+                            mcp_env[env_name] = value
+                            headers[name] = f"${{{env_name}}}"
+                        entry["headers"] = headers
                     servers[srv.name] = entry
 
         self._mcp_env_vars = mcp_env
-        if not servers:
+        if not servers and not self._spec.mcp_servers:
             return None
         tmp_dir = Path(tempfile.mkdtemp(prefix="arcreel-claude-mcp-"))
         self._temp_dir = tmp_dir
         cfg_path = tmp_dir / "mcp-config.json"
-        payload = {"mcpServers": servers}
-        cfg_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        cfg_path.write_text(json.dumps({"mcpServers": servers}, ensure_ascii=False), encoding="utf-8")
         with contextlib.suppress(OSError):
             os.chmod(cfg_path, 0o600)
         return cfg_path

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import sys
 from pathlib import Path
@@ -11,7 +12,8 @@ from typing import Any, Literal
 import pytest
 
 from lib.db.models.agent_connection import AgentConnection
-from lib.mcp_registry.models import ResolvedMcpServer
+from lib.db.models.mcp_server import McpServer
+from lib.mcp_registry.models import ResolvedMcpServer, resolve_effective_mcp_servers
 from server.agent_runtime.driver import EngineCLINotFoundError, EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, ClaudeCodeSessionHandle
 from tests.unit.server.agent_runtime.cli_process_support import oauth_cli_process, stub_cli_spawn
@@ -163,6 +165,7 @@ async def test_main_session_injects_arcreel_and_third_party_mcp_without_plaintex
             effective_scope="project",
             command="npx",
             args=("-y", "some-mcp"),
+            cwd="/tools",
             env={"TOOL_SECRET": "stdio-secret-123"},
             secret_env_keys=("TOOL_SECRET",),
         ),
@@ -191,14 +194,24 @@ async def test_main_session_injects_arcreel_and_third_party_mcp_without_plaintex
     assert servers["arcreel"]["headers"]["Authorization"] == "Bearer ${ARCREEL_SESSION_MCP_TOKEN}"
     assert env["ARCREEL_SESSION_MCP_TOKEN"] == "arcreel-sess-live-token-xyz"
 
-    assert servers["docs-http"]["headers"]["X-Client"] == "arcreel"
+    assert env[servers["docs-http"]["url"][2:-1]] == "https://mcp.example.com/mcp"
+    assert env[servers["docs-http"]["headers"]["X-Client"][2:-1]] == "arcreel"
     assert servers["docs-http"]["headers"]["Authorization"].startswith("${ARCREEL_MCP_HDR_")
     hdr_var = servers["docs-http"]["headers"]["Authorization"][2:-1]
     assert env[hdr_var] == "Bearer super-secret-hdr"
 
     assert servers["local-tools"]["command"] == sys.executable
     assert "server.mcp_stdio_launcher" in servers["local-tools"]["args"]
-    assert "npx" in servers["local-tools"]["args"]
+    launcher_args = servers["local-tools"]["args"]
+    assert launcher_args == ["-m", "server.mcp_stdio_launcher", "--payload-env", "ARCREEL_MCP_STDIO_PAYLOAD_2"]
+    assert json.loads(base64.urlsafe_b64decode(env[launcher_args[-1]])) == {
+        "command": "npx",
+        "args": ["-y", "some-mcp"],
+        "cwd": "/tools",
+        "env": {"TOOL_SECRET": "stdio-secret-123"},
+    }
+    assert "/tools" not in raw_dump
+    assert "some-mcp" not in raw_dump
 
 
 async def test_review_role_never_mounts_third_party_mcp_servers(
@@ -261,3 +274,58 @@ async def test_oauth_login_and_status_use_the_same_selected_config(
     _, session_env, _ = await _spawned_call(monkeypatch, project, connection, {})
     assert config_dirs == {"login": expected, "status": expected}
     assert session_env.get("CLAUDE_CONFIG_DIR") == expected
+
+
+def test_launch_fields_expand_only_in_the_registry_launch_view(tmp_path: Path) -> None:
+    cli = McpServer(
+        name="local",
+        transport="stdio",
+        enabled=True,
+        command="${TOOL}",
+        cwd="${DIR}",
+        args_json=["${MODE}", "${ARCREEL_API_TOKEN}", "${UNSET:-public}", "${ARCREEL_API_TOKEN:-default}"],
+    )
+    http = McpServer(name="remote", transport="http", enabled=True, url="https://${SITE}/mcp")
+    options = {"TOOL": "runner", "DIR": "/work", "MODE": "read", "SITE": "docs.example"}
+    launch, remote = resolve_effective_mcp_servers(instance_rows=[cli, http], host_env=options, data_root=tmp_path)
+    assert (launch.command, launch.cwd, launch.args, remote.url) == (
+        "runner",
+        "/work",
+        ("read", "", "public", ""),
+        "https://docs.example/mcp",
+    )
+    view, remote_view = resolve_effective_mcp_servers(
+        instance_rows=[cli, http], host_env=options, data_root=tmp_path, decrypt_secrets=False
+    )
+    assert (view.command, view.cwd, view.args, remote_view.url) == (
+        cli.command,
+        cli.cwd,
+        tuple(cli.args_json or []),
+        http.url,
+    )
+
+
+@pytest.mark.parametrize("field", ["url", "header"])
+async def test_http_service_with_unresolved_template_is_skipped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, field: str
+) -> None:
+    template = "${TEST_FIELD:-fallback}"
+    server = ResolvedMcpServer(
+        name="remote",
+        display_name=None,
+        transport="http",
+        enabled=True,
+        effective_scope="instance",
+        url="https://example.invalid/" + (template if field == "url" else ""),
+        headers={"X-Client": template if field == "header" else "test"},
+    )
+    cmd, _, config = await _spawned_call(
+        monkeypatch,
+        tmp_path,
+        AgentConnection(id=9, auth_mode="subscription"),
+        {},
+        mcp_servers=(server,),
+    )
+    assert config is not None
+    assert "--strict-mcp-config" in cmd
+    assert config["mcpServers"] == {}

@@ -38,6 +38,38 @@ def test_secret_store_roundtrip_and_tamper_rejection(tmp_path: Path) -> None:
         store.decrypt("enc:v1:tampered-token")
 
 
+def test_secret_store_encrypts_plaintext_that_mimics_ciphertext_prefix(tmp_path: Path) -> None:
+    store = SecretStore(data_root=tmp_path)
+    ciphertext = store.encrypt("enc:v1:user-literal-secret")
+
+    assert ciphertext != "enc:v1:user-literal-secret"
+    assert store.decrypt(ciphertext) == "enc:v1:user-literal-secret"
+
+
+def test_management_view_keeps_env_references_unexpanded(tmp_path: Path) -> None:
+    row = McpServer(
+        id=1,
+        scope="instance",
+        scope_id="",
+        name="gh",
+        transport="stdio",
+        enabled=True,
+        override_mode="define",
+        command="npx",
+        env_json={"GITHUB_TOKEN": "${GITHUB_PAT}"},
+        headers_json={},
+    )
+    host_env = {"GITHUB_PAT": "ghp_host_value"}
+
+    management = resolve_effective_mcp_servers(
+        instance_rows=[row], data_root=tmp_path, host_env=host_env, decrypt_secrets=False
+    )
+    launch = resolve_effective_mcp_servers(instance_rows=[row], data_root=tmp_path, host_env=host_env)
+
+    assert management[0].env == {"GITHUB_TOKEN": "${GITHUB_PAT}"}
+    assert launch[0].env == {"GITHUB_TOKEN": "ghp_host_value"}
+
+
 def test_reserved_arcreel_name_rejected() -> None:
     with pytest.raises(McpRegistryValidationError):
         normalize_mcp_server_name("arcreel")
@@ -302,3 +334,41 @@ def test_readonly_discovery_strips_hardcoded_secrets_and_never_modifies_external
     linear = by_key[("antigravity", "linear")]
     assert linear.headers == {"Authorization": "Bearer ${LINEAR_TOKEN}"}
     assert linear.stripped_secret_keys == ()
+
+
+def test_discovery_strips_credentials_from_args_and_query_parameters(tmp_path: Path) -> None:
+    config = tmp_path / ".claude.json"
+    servers = {
+        "cli": {
+            "command": "npx",
+            "args": [
+                "-y",
+                "@upstash/context7-mcp",
+                "--api-key",
+                "ctx7sk-example",
+                "--token=inline-example",
+                "ghp_positional_example",
+                "--label",
+                "a=b",
+                "--password",
+                "${PASS}",
+                "--auth=${AUTH}",
+            ],
+        },
+        "http": {
+            "url": (
+                "https://mcp.example/mcp?tag=a%20b&exaApiKey=example&tag=%2f&api%5Fkey=example2"
+                "&token=example3&token=${TOKEN}&empty=&switch#guide"
+            ),
+        },
+    }
+    original = json.dumps({"mcpServers": servers})
+    config.write_text(original, encoding="utf-8")
+
+    cli, http = discover_local_cli_mcp_servers(home_dir=tmp_path)
+
+    assert cli.args == ("-y", "@upstash/context7-mcp", "--label", "a=b", "--password", "${PASS}", "--auth=${AUTH}")
+    assert set(cli.stripped_secret_keys) == {"arg:--api-key", "arg:--token", "arg[5]"}
+    assert http.url == "https://mcp.example/mcp?tag=a%20b&tag=%2f&token=${TOKEN}&empty=&switch#guide"
+    assert set(http.stripped_secret_keys) == {"url:exaApiKey", "url:api_key", "url:token"}
+    assert config.read_text(encoding="utf-8") == original

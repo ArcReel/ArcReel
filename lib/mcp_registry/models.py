@@ -31,7 +31,7 @@ VALID_MCP_OAUTH_RELAY_MODES: frozenset[str] = frozenset({"direct", "reverse_rela
 
 RESERVED_MCP_SERVER_NAMES: frozenset[str] = frozenset({"arcreel"})
 MCP_SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-ENV_VAR_TOKEN_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+ENV_VAR_TOKEN_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^{}]*))?\}")
 PURE_ENV_VAR_REF_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 
 ARCREEL_INTERNAL_BLOCKED_ENV_VARS: frozenset[str] = frozenset(
@@ -263,7 +263,7 @@ def expand_env_references(
         var_name = match.group(1)
         if is_blocked_third_party_env_var(var_name):
             return ""
-        return str(source.get(var_name, ""))
+        return source.get(var_name, match.group(2) or "")
 
     return ENV_VAR_TOKEN_RE.sub(_replace, value)
 
@@ -324,7 +324,7 @@ def _resolve_mapping(
     for k, v in (plain or {}).items():
         if not str(k).strip():
             continue
-        merged[str(k)] = expand_env_references(str(v), host_env=host_env)
+        merged[str(k)] = expand_env_references(str(v), host_env=host_env) if decrypt_secrets else str(v)
     if decrypt_secrets and encrypted:
         decrypted = secret_store.decrypt_mapping(dict(encrypted))
         for k, v in decrypted.items():
@@ -476,6 +476,9 @@ def resolve_effective_mcp_servers(
             existing.missing_secret_keys = remaining_missing
             existing.needs_secrets = bool(remaining_missing)
 
+    def launch_value(value: str) -> str:
+        return expand_env_references(value, host_env=host_env) if decrypt_secrets else value
+
     resolved: list[ResolvedMcpServer] = []
     for name in sorted(merged_by_name):
         entry = merged_by_name[name]
@@ -511,11 +514,11 @@ def resolve_effective_mcp_servers(
                 effective_scope=entry.effective_scope,
                 inherited_from_scope=entry.inherited_from_scope,
                 source_server_id=entry.source_server_id,
-                command=entry.command,
-                args=tuple(entry.args),
-                cwd=entry.cwd,
+                command=launch_value(entry.command) if entry.command else entry.command,
+                args=tuple(map(launch_value, entry.args)),
+                cwd=launch_value(entry.cwd) if entry.cwd else entry.cwd,
                 env=resolved_env,
-                url=entry.url,
+                url=launch_value(entry.url) if entry.url else entry.url,
                 headers=resolved_headers,
                 oauth=McpOAuthMetadata(
                     enabled=entry.oauth_enabled,

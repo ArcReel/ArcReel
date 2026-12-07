@@ -130,20 +130,59 @@ async def test_mcp_registry_api_crud_secret_encryption_and_project_override(
         assert del_resp.status_code == 204
 
 
+async def test_import_marks_stripped_args_and_url_secrets_missing_on_readback(
+    session_factory: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "data"))
+    servers = {
+        "cli": {"command": "test-mcp", "args": ["--token=fixture-cli-value", "--verbose"]},
+        "http": {"url": "https://mcp.example/mcp?exaApiKey=fixture-url-value&lang=en"},
+    }
+    (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+    transport = httpx.ASGITransport(app=_build_test_app(session_factory))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        listing = await client.get("/api/v1/mcp-servers/discover")
+        imported = await client.post(
+            "/api/v1/mcp-servers/import",
+            json={"items": [{"source_cli": "claude_code", "name": name} for name in servers]},
+        )
+        readback = await client.get("/api/v1/mcp-servers")
+
+    for response in (listing, imported, readback):
+        assert response.status_code == 200
+        assert "fixture-cli-value" not in response.text
+        assert "fixture-url-value" not in response.text
+    for view in ("servers", "effective"):
+        rows = {row["name"]: row for row in readback.json()[view]}
+        assert rows["cli"]["args"] == ["--verbose"]
+        assert rows["http"]["url"] == "https://mcp.example/mcp?lang=en"
+        assert rows["cli"]["missing_secret_keys"] == ["arg:--token"]
+        assert rows["http"]["missing_secret_keys"] == ["url:exaApiKey"]
+        assert all(row["needs_secrets"] for row in rows.values())
+
+
 def test_mcp_stdio_launcher_real_subprocess_never_receives_arcreel_or_media_secrets(tmp_path: Path) -> None:
-    payload = base64.urlsafe_b64encode(
-        json.dumps(
-            {
-                "MY_MCP_SECRET": "allowed-third-party-secret",
-                "ARCREEL_API_TOKEN": "attempted-override-must-be-dropped",
-                "ARK_API_KEY": "attempted-media-key-must-be-dropped",
-            }
-        ).encode("utf-8")
-    ).decode("ascii")
+    child_code = "import json, os, sys; print(json.dumps([dict(os.environ), sys.argv[1:], os.getcwd()]))"
+    target_dir = tmp_path / "child cwd"
+    target_dir.mkdir()
+    config = {
+        "command": sys.executable,
+        "args": ["-c", child_code, "${LITERAL_TEST_ARG}", "two words"],
+        "cwd": str(target_dir),
+        "env": {
+            "MY_MCP_SECRET": "allowed-third-party-secret",
+            "ARCREEL_API_TOKEN": "attempted-override-must-be-dropped",
+            "ARK_API_KEY": "attempted-media-key-must-be-dropped",
+        },
+    }
+    payload = base64.urlsafe_b64encode(json.dumps(config).encode()).decode("ascii")
 
     parent_env = dict(os.environ)
     parent_env.update(
         {
+            "LITERAL_TEST_ARG": "literal-must-stay-unexpanded",
             "ARCREEL_API_TOKEN": "parent-embedded-jwt-secret",
             "ARCREEL_SESSION_MCP_TOKEN": "arcreel-sess-parent-secret",
             "AUTH_PASSWORD": "parent-admin-password",
@@ -157,7 +196,6 @@ def test_mcp_stdio_launcher_real_subprocess_never_receives_arcreel_or_media_secr
         }
     )
 
-    child_code = "import json, os; print(json.dumps(dict(os.environ)))"
     completed = subprocess.run(
         [
             sys.executable,
@@ -165,10 +203,6 @@ def test_mcp_stdio_launcher_real_subprocess_never_receives_arcreel_or_media_secr
             "server.mcp_stdio_launcher",
             "--payload-env",
             "ARCREEL_MCP_STDIO_PAYLOAD_1",
-            "--",
-            sys.executable,
-            "-c",
-            child_code,
         ],
         capture_output=True,
         text=True,
@@ -177,7 +211,9 @@ def test_mcp_stdio_launcher_real_subprocess_never_receives_arcreel_or_media_secr
         timeout=15,
         check=True,
     )
-    child_env = json.loads(completed.stdout)
+    child_env, child_args, child_cwd = json.loads(completed.stdout)
+    assert child_args == ["${LITERAL_TEST_ARG}", "two words"]
+    assert Path(child_cwd) == target_dir.resolve()
 
     assert child_env["MY_MCP_SECRET"] == "allowed-third-party-secret"
     for forbidden in (

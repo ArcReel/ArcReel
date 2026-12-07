@@ -32,6 +32,7 @@ from lib.config.env_keys import ANTHROPIC_ENV_KEYS, OTHER_PROVIDER_ENV_KEYS, PRO
 from lib.config.repository import SystemSettingRepository
 from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
+from lib.db.engine import AsyncSessionFactory
 from lib.db.models.agent_connection import AgentConnection
 from lib.db.models.config import SystemSetting
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
@@ -275,6 +276,27 @@ def _build_append_system_prompt(*, project_name: str, project_cwd: Path, data_ro
         "Use the bound `arcreel` MCP tools to inspect and update project assets, scripts, storyboards, timelines, generation tasks, and dual-scope LLM Wiki memory (`list/search/read/write/delete_project_memory` and `list/search/read/write/delete_user_memory`).",
     ]
     return "\n".join(parts)
+
+
+async def _load_session_mcp_servers(
+    session_factory: AsyncSessionFactory,
+    *,
+    data_root: Path,
+    project_name: str,
+    session_id: str | None,
+    user_id: str,
+) -> tuple[ResolvedMcpServer, ...]:
+    """解析会话启动时要注入的已启用 MCP 服务（实例 → 项目 → 会话三层合并，密钥已解密）。"""
+    async with session_factory() as db:
+        repo = McpServerRepository(db, data_root=data_root)
+        resolved = await repo.resolve_effective(
+            project_name=project_name,
+            session_id=session_id,
+            user_id=user_id,
+            include_disabled=False,
+            decrypt_secrets=True,
+        )
+        return tuple(resolved)
 
 
 def _build_process_env_overrides(
@@ -758,25 +780,6 @@ class SessionManager:
         assert live_account_ref is not None
         return live_account_ref
 
-    async def _load_effective_mcp_servers(
-        self,
-        *,
-        project_name: str,
-        session_id: str | None,
-        user_id: str = DEFAULT_USER_ID,
-    ) -> tuple[ResolvedMcpServer, ...]:
-        factory = self._db_session_factory()
-        async with factory() as db:
-            repo = McpServerRepository(db, data_root=self.data_root)
-            resolved = await repo.resolve_effective(
-                project_name=project_name,
-                session_id=session_id,
-                user_id=user_id,
-                include_disabled=False,
-                decrypt_secrets=True,
-            )
-            return tuple(resolved)
-
     async def _open_handle_for_session(
         self,
         *,
@@ -906,7 +909,9 @@ class SessionManager:
             finally:
                 managed.pending_approvals.pop(request.approval_id, None)
 
-        effective_mcp_servers = await self._load_effective_mcp_servers(
+        effective_mcp_servers = await _load_session_mcp_servers(
+            self._db_session_factory(),
+            data_root=self.data_root,
             project_name=project_name,
             session_id=session_id,
             user_id=DEFAULT_USER_ID,
@@ -2135,17 +2140,13 @@ class DriverDelegatedSessionRunner:
         )
         child_mcp_servers: tuple[ResolvedMcpServer, ...] = ()
         if spec.role != "review":
-            async with self._session_factory() as db:
-                repo = McpServerRepository(db, data_root=spec.data_root)
-                child_mcp_servers = tuple(
-                    await repo.resolve_effective(
-                        project_name=spec.project_name,
-                        session_id=spec.parent_session_id,
-                        user_id=spec.user_id or DEFAULT_USER_ID,
-                        include_disabled=False,
-                        decrypt_secrets=True,
-                    )
-                )
+            child_mcp_servers = await _load_session_mcp_servers(
+                self._session_factory,
+                data_root=spec.data_root,
+                project_name=spec.project_name,
+                session_id=spec.parent_session_id,
+                user_id=spec.user_id or DEFAULT_USER_ID,
+            )
 
         engine_spec = EngineSessionSpec(
             session_id=spec.delegated_session_id,
