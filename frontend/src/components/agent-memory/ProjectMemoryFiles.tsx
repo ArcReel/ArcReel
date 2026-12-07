@@ -18,7 +18,7 @@ export function ProjectMemoryFiles({ projectName }: { projectName: string }) {
   );
   const workspace = useMemoryWorkspace(scope, hrefFor);
   const loadState = <MemoryLoadState workspace={workspace} />;
-  if (workspace.error !== null || workspace.overview === null) return loadState;
+  if (workspace.overview === null) return loadState;
 
   return (
     <div className="flex items-start gap-6">
@@ -26,6 +26,7 @@ export function ProjectMemoryFiles({ projectName }: { projectName: string }) {
         <SecondaryRailList group={workspace.group} activeId={workspace.activeId} replace />
       </nav>
       <div className="sticky top-6 flex min-w-0 flex-1 flex-col gap-4">
+        {loadState}
         <MemorySearchPanel workspace={workspace} layout="flow" />
         <MemoryDetail workspace={workspace} layout="flow" />
       </div>

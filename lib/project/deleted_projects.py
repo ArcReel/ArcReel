@@ -152,7 +152,7 @@ def migrate_restored(project_dir: Path, *, recorded_episode_ids: RecordedEpisode
     """
     try:
         refresh_relocated_skill_projections(project_dir)
-    except OSError:
+    except (OSError, portalocker.LockException):
         logger.warning("恢复项目后重建技能投影失败 project=%s", project_dir.name, exc_info=True)
     migrate_project_source_encoding_once(project_dir)
     migrate_project_with_verdict(project_dir, recorded_episode_ids=recorded_episode_ids)

@@ -41,7 +41,8 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
       setLoaded({ target, data: next, error: null });
     } catch (err) {
       if (controller.signal.aborted) return;
-      setLoaded({ target, data: null, error: errMsg(err) });
+      const error = errMsg(err);
+      setLoaded((previous) => ({ target, data: previous?.target === target ? previous.data : null, error }));
     } finally {
       // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- 复位已在 finally 中；条件只让被作废的一轮把复位交给接管方
       if (!controller.signal.aborted) setLoading(false);

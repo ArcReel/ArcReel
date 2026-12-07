@@ -302,20 +302,28 @@ class SkillProjectionAdapter:
     remove_windows_junction: Callable[[Path], None] = _remove_windows_junction
     is_windows_junction: Callable[[Path], bool] = _is_windows_junction
     create_posix_symlink: Callable[[str, Path], None] = _create_posix_symlink
+    copy_tree: Callable[[Path, Path], object] = shutil.copytree
 
 
 DEFAULT_PROJECTION_ADAPTER = SkillProjectionAdapter()
 
 
 def _copy_skill_tree(source: Path, target: Path, adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER) -> str:
-    if target.is_symlink():
-        target.unlink()  # hard-delete: derived -- 替换旧的技能投影软链
-    elif adapter.is_windows_junction(target):
-        adapter.remove_windows_junction(target)
-    elif target.is_dir():
-        shutil.rmtree(target)  # hard-delete: derived -- 刷新未改动的技能投影副本
-    shutil.copytree(source, target, symlinks=False)
-    return _dir_sha256(source)
+    with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+        prepared = Path(staging) / "new"
+        previous = Path(staging) / "previous"
+        adapter.copy_tree(source, prepared)
+        digest = _dir_sha256(prepared)
+        has_previous = os.path.lexists(target)
+        if has_previous:
+            target.rename(previous)
+        try:
+            prepared.rename(target)
+        except OSError:
+            if has_previous:
+                previous.rename(target)
+            raise
+        return digest
 
 
 def _create_skill_projection(

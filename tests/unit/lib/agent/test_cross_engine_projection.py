@@ -359,3 +359,69 @@ def test_restored_project_rebuilds_windows_junction_in_final_directory(tmp_path,
     link = restored / ".claude/skills/video-workflow"
     assert (link / "SKILL.md").read_text() == "skill v1"
     assert link.resolve() == (restored / ".agents/skills/video-workflow").resolve()
+
+
+@pytest.mark.parametrize("prior", ["copy", "relocated-junction"])
+def test_partial_skill_copy_retries_after_disk_full(tmp_path, prior):
+    from dataclasses import replace
+
+    profile = _make_profile(tmp_path)
+    project = tmp_path / "original"
+
+    def unavailable(*args):
+        raise OSError("junction unavailable")
+
+    def junction(source, target):
+        target.symlink_to(source.resolve(), target_is_directory=True)
+
+    adapter = SkillProjectionAdapter(
+        is_windows=lambda: True,
+        create_windows_junction=junction if prior == "relocated-junction" else unavailable,
+        is_windows_junction=Path.is_symlink,
+        remove_windows_junction=Path.unlink,
+    )
+    sync_profile_to_project(profile, project, "drama", projection_adapter=adapter)
+    project = project.rename(tmp_path / "restored")
+    _make_profile(tmp_path, skill_body="upgraded")
+
+    def partial_copy(source, target):
+        target.mkdir()
+        (target / "SKILL.md").write_text("partial")
+        raise OSError(errno.ENOSPC, "disk full")
+
+    fallback = replace(adapter, create_windows_junction=unavailable)
+    with pytest.raises(OSError, match="disk full"):
+        sync_profile_to_project(profile, project, "drama", projection_adapter=replace(fallback, copy_tree=partial_copy))
+
+    sync_profile_to_project(profile, project, "drama", projection_adapter=fallback)
+    projected = project / ".claude/skills"
+    assert sorted(p.name for p in projected.iterdir()) == ["edit-video", "video-workflow"]
+    assert (projected / "edit-video/SKILL.md").read_text() == "edit v1"
+    assert (projected / "video-workflow/SKILL.md").read_text() == "upgraded"
+
+
+def test_restored_project_migrates_while_projection_lock_is_held(tmp_path, monkeypatch):
+    import portalocker
+
+    from lib.project import deleted_projects
+    from lib.project.project_migration_failure import MIGRATION_FAILURE_FILENAME
+    from lib.project.project_migrations import CURRENT_SCHEMA_VERSION
+
+    manager = ProjectManager(tmp_path / "data")
+    manager.create_project("demo", content_mode="drama")
+    manager.create_project_metadata("demo", "Demo", "", "drama")
+    original = manager.get_project_path("demo")
+    (original / "source" / "book.txt").write_bytes("旧书".encode("utf-16"))
+    (original / MIGRATION_FAILURE_FILENAME).write_text("{}")
+    entry = "demo#deleted-20261001T000000Z"
+    deleted_projects.move_in(manager.layout, original, entry)
+    restored = deleted_projects.move_out(manager.layout, entry)
+    assert json.loads((restored / "project.json").read_text())["schema_version"] == CURRENT_SCHEMA_VERSION
+    monkeypatch.setattr(profile_manifest, "LOCK_TIMEOUT_SECONDS", 0)
+    monkeypatch.setattr(profile_manifest, "DEFAULT_PROJECTION_ADAPTER", SkillProjectionAdapter(is_windows=lambda: True))
+
+    with portalocker.Lock(restored / profile_manifest.LOCK_FILENAME, timeout=0):
+        deleted_projects.migrate_restored(restored)
+
+    assert (restored / "source/book.txt").read_text(encoding="utf-8") == "旧书"
+    assert not (restored / MIGRATION_FAILURE_FILENAME).exists()

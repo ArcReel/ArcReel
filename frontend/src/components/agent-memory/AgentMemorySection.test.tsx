@@ -42,6 +42,13 @@ const CONTENT: Record<string, string> = {
   "feedback-no-plot-changes.md": "---\nname: feedback\n---\n\n不改情节\n",
 };
 
+function searchHit(filename: string) {
+  return {
+    filename, title: filename, description: null, memory_type: null,
+    score: 1, line: 1, snippet: "story", links: [], modified_at: "2026-09-02T02:00:00Z",
+  };
+}
+
 function renderSection(search = "section=agent-memory") {
   const location = memoryLocation({ path: "/app/settings", searchPath: search, record: true });
   render(
@@ -414,12 +421,34 @@ describe("AgentMemorySection", () => {
     expect(screen.getByText("[[" + missing + "]]")).toHaveAttribute("tabindex", "0");
   });
 
+  it("打开目录外的检索结果后，目录刷新失败仍保留草稿并允许重试", async () => {
+    const refresh = createDeferred<AgentMemoryOverview>();
+    vi.spyOn(API, "getAgentMemory")
+      .mockResolvedValueOnce(overview())
+      .mockReturnValueOnce(refresh.promise)
+      .mockResolvedValue(overview());
+    vi.spyOn(API, "searchAgentMemory").mockResolvedValue({
+      query: "story", indexed_files: 1, rebuilt: false, hits: [searchHit("fresh.md")],
+    });
+    renderSection();
+
+    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "story" } });
+    fireEvent.click(await screen.findByRole("button", { name: /fresh\.md/ }));
+    const editor = await screen.findByRole("textbox", { name: "fresh.md" });
+    fireEvent.change(editor, { target: { value: "未保存的草稿" } });
+    refresh.reject(new Error("目录刷新失败"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("目录刷新失败");
+    expect(screen.getByRole("textbox", { name: "fresh.md" })).toHaveValue("未保存的草稿");
+    expect(within(await fileList()).getByRole("link", { name: /aspect-ratio/ })).toBeVisible();
+    fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.getByRole("textbox", { name: "fresh.md" })).toHaveValue("未保存的草稿");
+  });
+
   it("检索可打开尚未列在目录内的文件，文件已删除时显示读取错误", async () => {
     vi.spyOn(API, "getAgentMemory").mockResolvedValue(overview());
-    const searchHit = (filename: string) => ({
-      filename, title: filename, description: null, memory_type: null,
-      score: 1, line: 1, snippet: "story", links: [], modified_at: "2026-09-02T02:00:00Z",
-    });
     vi.spyOn(API, "searchAgentMemory").mockResolvedValue({
       query: "story", indexed_files: 4, rebuilt: false, hits: [searchHit("fresh.md"), searchHit("gone.md")],
     });
