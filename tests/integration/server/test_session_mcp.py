@@ -383,8 +383,10 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
         ClientSession(read, write) as session,
     ):
         await session.initialize()
-        main_listed = {t.name for t in (await session.list_tools()).tools}
-        assert DELEGATE_TASK_TOOL_NAME in main_listed
+        main_listed = {t.name: t for t in (await session.list_tools()).tools}
+        delegate = main_listed[DELEGATE_TASK_TOOL_NAME]
+        agy_declaration_bytes = delegate.model_dump_json(by_alias=True, exclude_none=True).encode()
+        assert len(agy_declaration_bytes) <= 1100
 
         review_res = await session.call_tool(
             DELEGATE_TASK_TOOL_NAME,

@@ -535,6 +535,31 @@ async def test_review_permission_requests_allow_only_read_operations_once(tmp_pa
             ({"kind": kind, "title": "mcp__arcreel__inspect_images"}, options, "reject_once")
             for kind in ("edit", "delete", "move", "execute", "switch_mode")
         ],
+        (
+            {
+                "kind": "other",
+                "name": "mcp_arcreel_get_project_content",
+                "toolName": None,
+                "title": "Run mcp_arcreel_get_project_content",
+            },
+            options,
+            "allow_once",
+        ),
+        *[
+            ({"kind": kind, "name": "mcp_arcreel_get_project_content"}, options, "reject_once")
+            for kind in ("edit", "write", "delete", "move", "execute", "switch_mode")
+        ],
+        *[
+            ({"kind": kind, "name": name, "title": "mcp__arcreel__inspect_images"}, options, "reject_once")
+            for kind, name in [
+                ("other", "run_command"),
+                ("other", "mcp_foreign_get_project_content"),
+                ("read", "mcp__other__inspect_images"),
+                ("other", "mcp_arcreel_shadow_get_project_content"),
+                ("other", "mcp_arcreel_write_project_memory"),
+            ]
+        ],
+        ({"kind": "other", "toolName": "mcp__arcreel__inspect_images", "name": "run_command"}, options, "reject_once"),
         ({"kind": "other", "title": "unknown_tool"}, options, "reject_once"),
         ({"kind": "execute"}, ["allow_once"], None),
         ({"kind": "read"}, ["allow_always"], None),

@@ -56,6 +56,7 @@ from server.agent_runtime.driver import (
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_agent_cli_env
+from server.agent_toolset.toolset import REVIEW_ROLE_TOOL_IDS
 
 logger = logging.getLogger(__name__)
 
@@ -616,6 +617,24 @@ def _select_acp_mode_id(mode: PermissionMode, available_mode_ids: Sequence[str])
     return None
 
 
+_REVIEW_MCP_NAMES = frozenset(
+    prefix + tool_id for prefix in ("mcp__arcreel__", "mcp_arcreel_") for tool_id in REVIEW_ROLE_TOOL_IDS
+)
+
+
+def _review_allows_tool_call(tool_call: Mapping[str, Any]) -> bool:
+    kind = tool_call.get("kind")
+    read_kind = kind in ("read", "search", "think", "fetch")
+    if not read_kind and kind not in (None, "other"):
+        return False
+    names = [tool_call[key] for key in ("toolName", "name") if tool_call.get(key) is not None]
+    if not names:
+        names = [tool_call.get("title", "")]
+    if any(isinstance(name, str) and name.startswith("mcp_") for name in names):
+        return all(isinstance(name, str) and name in _REVIEW_MCP_NAMES for name in names)
+    return read_kind
+
+
 def _select_permission_option_id(
     options: Sequence[Mapping[str, Any]],
     *,
@@ -1051,11 +1070,7 @@ class AcpSessionHandle:
         raw_input: dict[str, Any] = raw_input_obj if isinstance(raw_input_obj, dict) else {}
 
         if self._spec.role == "review":
-            kind = tool_call.get("kind")
-            mcp_name = str(tool_call.get("toolName") or tool_name)
-            read_only = kind in ("read", "search", "think", "fetch") or (
-                kind in (None, "other") and mcp_name.startswith("mcp__arcreel__")
-            )
+            read_only = _review_allows_tool_call(tool_call)
             if read_only:
                 options = [opt for opt in options if opt.get("kind") == "allow_once"]
             decision = "allow_once" if read_only else "deny"

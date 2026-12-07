@@ -85,11 +85,10 @@ _SESSION_ASYNC_TASK_NOTE = (
     "期间也可随时调用 get_generation_batch 查询进度或 cancel_generation_batch 取消排队任务。"
 )
 _DELEGATE_TASK_DESCRIPTION = (
-    "派发单层托管子会话处理视觉评审或独立子任务（子会话禁止再调用 delegate_task）："
-    "role='review' 在服务端物理仅挂载只读工具子集（inspect_images、inspect_video_units 及只读查询），"
-    "拒写且拒付费生成，支持指定视觉接入/模型；role='general' 承接长源文梳理与多集准备并返回精简摘要。"
-    "mode='async'（默认）立即返回句柄并在完成后自动唤醒主会话；mode='wait' 同步等待短任务完成。"
+    "派发单层子任务。review 只读评审，general 处理独立任务。"
+    "async 返回句柄，完成后唤醒主会话；wait 等待摘要。接入与模型默认沿用主会话。"
 )
+
 
 SessionRole = Literal["main", "general", "review"]
 
