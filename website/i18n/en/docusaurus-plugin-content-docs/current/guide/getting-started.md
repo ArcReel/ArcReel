@@ -117,7 +117,7 @@ Then open **Settings**.
 
 ### 3.1 Configure an Agent Connection {#configure-assistant}
 
-Under Settings → Agent Connections, add a connection and set it as active: sign in with subscription OAuth (local or remote headless) or choose an upstream wire protocol and enter the upstream API key, base URL, and model name.
+Under Settings → ArcReel Agent → Agent Connections, add a connection and set it as active: sign in with subscription OAuth (local or remote headless) or choose an upstream wire protocol and enter the upstream API key, API Base URL, and model name.
 
 ### 3.2 Configure Media Providers {#configure-media-providers}
 

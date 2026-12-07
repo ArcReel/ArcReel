@@ -25,9 +25,9 @@ On first startup of 1.0.0-rc, Alembic runs a one-time upgrade migration without 
 
 1.0.0-rc removes the legacy Claude SDK JSONL transcript database mirror and no longer supports continuing conversations inside legacy SDK sessions:
 
-- Before removing the legacy transcript mirror table, the migration backfills and verifies `session_event_log` for every session (covering both database-stored and local-file histories, subagent timelines, titles, and branch pointers).
+- Before removing the legacy transcript mirror table, the migration backfills and verifies `agent_session_event_log` for every session (covering both database-stored and local-file histories, subagent timelines, titles, and branch pointers).
 - If verification fails for any session, its source record is preserved and flagged for inspection rather than silently cleared.
-- After upgrading, legacy sessions remain fully readable in the workbench as `legacy_sdk` read-only archives. Start a new session with any Agent connection to continue creating.
+- Verified legacy sessions remain fully readable in the workbench as `legacy_sdk` read-only archives. Start a new session with any Agent connection to continue creating.
 
 ## 4. Project Skills and Custom `.claude/skills/` Migration {#custom-skills-migration}
 
@@ -38,12 +38,16 @@ When opening an existing project after upgrading:
 - **Unmodified built-in `.claude/` files** are cleaned up against the legacy baseline and switched to `.agents/skills/` + `AGENTS.md`.
 - **Custom skills you manually created or modified under `.claude/skills/<name>`** are preserved untouched.
 
-If you want your custom skills to be shared across **Codex, Pi, Antigravity, and other ACP engines**, manually copy them to `.agents/skills/<name>`:
+If you want your custom or customized skills to be shared across **Codex, Pi, Antigravity, and other ACP engines**, manually migrate them to `.agents/skills/<name>`. **Watch out for directory name collisions**: if you customized a built-in skill, `.agents/skills/<name>` may already exist after upgrading. Running `cp -R .claude/skills/<name> .agents/skills/<name>` against an existing directory nests it as `.agents/skills/<name>/<name>`, so deleting the old directory afterward would leave the stock `SKILL.md` active. Check whether the target directory already exists and merge or overwrite its top-level files before removing the old directory:
 
 ```bash
-# Run inside the target project directory (replace <name> with your custom skill directory)
+# Run inside the target project directory (replace <name> with your skill directory)
 mkdir -p .agents/skills
+# If .agents/skills/<name> does not exist yet, copy the directory directly:
 cp -R .claude/skills/<name> .agents/skills/<name>
+# If .agents/skills/<name> already exists (for example, a customized built-in skill),
+# diff the files first, then copy the contents into .agents/skills/<name>/ (note the trailing slash):
+# cp -R .claude/skills/<name>/. .agents/skills/<name>/
 ```
 
-After copying, you can remove the duplicate physical directory at `.claude/skills/<name>` and reopen the project so ArcReel projects a per-skill link back to `.agents/skills/<name>` for Claude Code, keeping a single source of truth.
+Before deleting the old directory, verify that `.agents/skills/<name>/SKILL.md` contains your customized version (and that no nested `.agents/skills/<name>/<name>` directory was created). Once verified, remove the old physical directory at `.claude/skills/<name>` and reopen the project so ArcReel projects a per-skill link back to `.agents/skills/<name>` for Claude Code, keeping a single source of truth.

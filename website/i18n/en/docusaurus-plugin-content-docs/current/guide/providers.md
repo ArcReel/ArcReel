@@ -12,7 +12,7 @@ ArcReel treats the Agent, text generation, image generation, video generation, a
 
 ### 1.1 Agent Connections {#assistant-providers}
 
-Under Settings → Agent Connections, add and activate at least one Agent connection for project chat, content analysis, script planning, and task orchestration. ArcReel 1.0.0-rc supports multiple agent engines (Claude Code, Codex, Pi, Antigravity, and custom local ACP) with both **Subscription Sign-In (OAuth)** and **Upstream API Key** modes. See [Agent Engines, MCP, and Memory](./agent-engines.md) for engine selection, OAuth sign-in, MCP registry, and memory setup.
+Under Settings → ArcReel Agent → Agent Connections, add and activate at least one Agent connection for project chat, content analysis, script planning, and task orchestration. ArcReel 1.0.0-rc supports multiple agent engines (Claude Code, Codex, Pi, Antigravity, and custom local ACP) with both **Subscription Sign-In (OAuth)** and **Upstream API Key** modes. See [Agent Engines, MCP, and Memory](./agent-engines.md) for engine selection, OAuth sign-in, MCP registry, and memory setup.
 
 Only one default connection is active at a time in Settings and serves as the default for new sessions. Connection, main chat model, reasoning effort, and permission mode are persisted per session: you can switch among saved connections of the same engine, main models, reasoning effort, or permission mode from the chat composer; to use a different underlying engine, start a new session. Historical sessions resumed after process exit or service restart continue using their bound connection, and if that connection has been deleted, sending is blocked until you select another connection.
 
@@ -35,7 +35,7 @@ When adding an Upstream API Key connection, the preset list already covers Anthr
 - **API Base URL**: an absolute `http(s)` address without query parameters, fragments, or user info.
 - **Upstream API Key**: the secret required by the upstream service (kept separate from ArcReel's own Access Tokens / API Keys issued for external agents).
 - **Billing Mode**: explicitly choose **Metered** (`metered`) or **Included in Plan** (`subscription`) so subscription packages such as Coding Plan are not mixed into cash reference spend totals.
-- **Default Model**: a model ID actually served by the endpoint. You can use "Discover Models" for reference candidates and "Send Test Message" to send a minimal, potentially billable probe before saving (cancelling only stops local tracking and the remote request may still finish).
+- **Default Model**: a model ID actually served by the endpoint. "Discover Models" is currently shown for Anthropic upstream API key connections for reference candidates (enter the model ID manually for other wire protocols). You can use "Send Test Message" to send a minimal, potentially billable probe before saving (cancelling only stops local tracking and the remote request may still finish).
 
 #### Connecting an External Protocol Gateway {#agent-external-gateway}
 

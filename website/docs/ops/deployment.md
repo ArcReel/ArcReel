@@ -161,7 +161,10 @@ curl http://localhost:1241/health
 |---|---|
 | `deploy/production/pgdata/` | PostgreSQL 数据目录 |
 | `deploy/production/projects/` | 数据根：项目、媒体资产、日志、Vertex AI 凭据等，布局与[默认部署](#sqlite-volumes)相同，不含数据库 |
-| `deploy/production/claude_data/` | Claude Code 运行态与登录态数据（按需同样挂载 `codex_data/`、`gemini_data/`、`pi_data/`） |
+| `deploy/production/claude_data/` | Claude Code 运行态与登录态数据 |
+| `deploy/production/codex_data/` | Codex 运行态与登录态数据 |
+| `deploy/production/gemini_data/` | Antigravity / Gemini 运行态与登录态数据 |
+| `deploy/production/pi_data/` | Pi 运行态数据 |
 | `deploy/production/.env` | 认证和数据库配置 |
 
 `pgdata/` 仅用于保存 PostgreSQL 集群数据，`projects/` 则是数据根，保存项目元数据、媒体资产及其他运行数据，两者都必须持久化并配套备份。生产部署通过 `DATABASE_URL` 连接 PostgreSQL，不会使用 `deploy/production/projects/arcreel.db`；切勿将 SQLite 文件复制进 `pgdata/`，也不要将这两个目录当作可互相替代的数据库备份。
@@ -262,7 +265,7 @@ docker compose logs -f postgres
 
 ### 5.1 升级前 {#before-upgrade}
 
-1. 阅读 [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) 和目标 Release 说明；
+1. 阅读 [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) 和目标 Release 说明（从旧版升级到 1.0.0-rc 时一并查看 [1.0.0-rc 升级迁移指南](../guide/upgrade-1.0.md)）；
 2. 确认是否存在破坏性变更；
 3. 备份数据根和数据库，见[备份与恢复](#backup-and-restore)；
 4. 记录当前镜像版本；
@@ -392,7 +395,7 @@ image: arcreel/arcreel:X.Y.Z
 
 ## 6. 备份与恢复 {#backup-and-restore}
 
-迁移整个站点到不同的绝对路径后，应用启动时会按当前项目目录调整已有 Agent 会话的存储位置，保留续聊上下文；已删除项目的会话也会随其恢复到的新名称调整。使用 `ARCREEL_SDK_SESSION_STORE=off` 时，会话仅保存在 SDK 本地目录，迁移时须一并保留该目录（Docker 为 `claude_data/`，原生部署为 `CLAUDE_CONFIG_DIR` 或默认的 `~/.claude`）。同一会话在多个来源位置都有记录，或目标位置已有记录时，不会自动合并；移动失败会记录告警，服务仍会启动。
+ArcReel 的会话历史存储在数据库的 `agent_session_event_log` 中，各智能体引擎的 OAuth 登录态与原生冷恢复状态保存在各自的状态目录（Docker 为 `claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`，原生部署为各引擎默认目录或连接中配置的 `state_dir`）。迁移整个站点或跨主机恢复时，须将全部引擎状态目录与数据根、数据库一并保留。
 
 在「新增图片保存位置」中启用对象存储后，远端图片的实际内容仅保存在你的 S3 兼容对象存储桶中，数据根与数据库备份只包含其记录及可清理的本地缓存。恢复备份时，连接配置仍须指向原来的存储桶，桶内对象也需一并保留。由于 ArcReel 会清理不再使用的图片对象，备份后被删除的项目或版本，其对应对象可能已从桶中移除，恢复较早备份后这些图片将无法读取。如需支持恢复到较早时间点，请在停止写入期间一并备份桶内 `arcreel-materials/` 下的对象（或为存储桶开启版本控制），恢复时再放回原桶与原对象键，详见[新增图片保存到对象存储](../guide/asset-storage.md#remote-image-storage)。
 
@@ -400,7 +403,7 @@ image: arcreel/arcreel:X.Y.Z
 
 ### 6.1 SQLite 部署备份 {#backup-sqlite}
 
-备份整个数据根，其中包括项目、默认 SQLite 数据库、日志和 Vertex 凭据。当前使用的 Compose 文件、`.env` 和 `claude_data/` 也要一并归档。
+备份整个数据根，其中包括项目、默认 SQLite 数据库、日志、托管 CLI 和 Vertex 凭据。当前使用的 Compose 文件、`.env` 和各引擎状态目录（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）也要一并归档。
 
 在当前 Compose 目录执行。首次部署默认位于 `deploy/`，使用同目录下的 `projects/`。先确认宿主机上的实际数据根目录，再停止写入。如果使用了 `ARCREEL_DATA_DIR` 与自定义挂载，请将 `data_dir` 设为该挂载对应的宿主机绝对路径：
 
@@ -420,7 +423,7 @@ mkdir -p backups
 chmod 700 backups
 
 tar -czf "backups/arcreel-config-${backup_stamp}.tar.gz" \
-  docker-compose.yml .env claude_data
+  docker-compose.yml .env claude_data codex_data gemini_data pi_data
 
 tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
   -C "${data_dir}" .
@@ -461,7 +464,7 @@ docker compose exec -T postgres sh -c \
   > "backups/arcreel-db-${backup_stamp}.sql"
 
 tar -czf "backups/arcreel-files-${backup_stamp}.tar.gz" \
-  .env docker-compose.yml claude_data
+  .env docker-compose.yml claude_data codex_data gemini_data pi_data
 tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
   -C "${data_dir}" .
 
@@ -478,7 +481,7 @@ SQL、配置和数据根归档使用同一时间标签，须配套保存和恢�
 
 本节恢复同一套 Compose 管理的 `postgres` 服务。外部数据库见[外部 PostgreSQL 的备份与恢复](#external-postgresql-backup-restore)。
 
-请使用[同一时间戳的归档和 SQL 备份](#backup-postgresql)。在当前生产 Compose 目录下执行，恢复至全新的相邻目录，以便保留原目录中的数据库与文件用于回滚。以下步骤适用于默认的相对挂载路径；若使用自定义挂载，请先修改备份配置，让数据根和 Agent 数据挂载到新部署目录中解包后的 `projects/` 和 `claude_data/`，并将 PostgreSQL 挂载到新部署目录下尚未创建的 `pgdata/`。若启用了图片对象存储，请提前准备好[同一备份时点的对象](#backup-and-restore)，确保恢复后的连接能正常读取原存储桶中的对应图片。
+请使用[同一时间戳的归档和 SQL 备份](#backup-postgresql)。在当前生产 Compose 目录下执行，恢复至全新的相邻目录，以便保留原目录中的数据库与文件用于回滚。以下步骤适用于默认的相对挂载路径；若使用自定义挂载，请先修改备份配置，让数据根和各引擎状态目录挂载到新部署目录中解包后的 `projects/`、`claude_data/`、`codex_data/`、`gemini_data/` 与 `pi_data/`，并将 PostgreSQL 挂载到新部署目录下尚未创建的 `pgdata/`。若启用了图片对象存储，请提前准备好[同一备份时点的对象](#backup-and-restore)，确保恢复后的连接能正常读取原存储桶中的对应图片。
 
 先将归档解压到空目录，核对恢复配置和凭证。文件归档已经包含 `projects/` 时，直接使用其中的数据根。替换命令中的时间戳，并在同一 shell 中完成本节各步。
 
@@ -500,7 +503,9 @@ if [ ! -d "${restore_dir}/projects" ]; then
   mkdir "${restore_dir}/projects"
   tar -xzf "${projects_archive}" -C "${restore_dir}/projects"
 fi
-test -d "${restore_dir}/claude_data"
+for state_dir in claude_data codex_data gemini_data pi_data; do
+  test -d "${restore_dir}/${state_dir}"
+done
 test ! -e "${restore_dir}/pgdata" && test ! -L "${restore_dir}/pgdata" || exit 1
 ```
 

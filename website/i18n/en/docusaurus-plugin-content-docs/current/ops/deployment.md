@@ -161,7 +161,10 @@ curl http://localhost:1241/health
 |---|---|
 | `deploy/production/pgdata/` | PostgreSQL data directory |
 | `deploy/production/projects/` | Data root: projects, media assets, logs, Vertex AI credentials, and so on; same layout as the [default deployment](#sqlite-volumes), without the database |
-| `deploy/production/claude_data/` | Claude Code runtime and sign-in state (mount `codex_data/`, `gemini_data/`, `pi_data/` similarly as needed) |
+| `deploy/production/claude_data/` | Claude Code runtime and sign-in state |
+| `deploy/production/codex_data/` | Codex runtime and sign-in state |
+| `deploy/production/gemini_data/` | Antigravity / Gemini runtime and sign-in state |
+| `deploy/production/pi_data/` | Pi runtime state |
 | `deploy/production/.env` | Authentication and database configuration |
 
 `pgdata/` stores only the PostgreSQL cluster, while `projects/` is the data root and stores project metadata, media assets, and the remaining runtime data. Both directories must be persisted and backed up together. The production deployment uses PostgreSQL through `DATABASE_URL` and does not use `deploy/production/projects/arcreel.db`. Do not copy SQLite files into `pgdata/`, and do not treat these two directories as interchangeable database backups.
@@ -262,7 +265,7 @@ Do not paste complete logs directly into a public issue. Remove the following be
 
 ### 5.1 Before Upgrading {#before-upgrade}
 
-1. Read the [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) and the target release notes;
+1. Read the [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) and the target release notes (when upgrading from a pre-1.0 release to 1.0.0-rc, also read the [1.0.0-rc Upgrade and Migration Guide](../guide/upgrade-1.0.md));
 2. Check for breaking changes;
 3. Back up the data root and the database; see [Backup and Restore](#backup-and-restore);
 4. Record the current image version;
@@ -392,7 +395,7 @@ Explicitly changing the version when upgrading reduces the risk of unintentional
 
 ## 6. Backup and Restore {#backup-and-restore}
 
-After the whole site is moved to a different absolute path, the application relocates the storage of existing Agent sessions to match the current project directories at startup, so conversations can continue with their context. Sessions of deleted projects follow the new name the project is restored under. With `ARCREEL_SDK_SESSION_STORE=off`, sessions are stored only in the SDK's local directory, so keep that directory when migrating (`claude_data/` for Docker, or `CLAUDE_CONFIG_DIR` or the default `~/.claude` for native deployments). When the same session has records in several source locations, or the destination already has a record, they are not merged automatically; a failed move logs a warning, and the service still starts.
+ArcReel stores UI session history in `agent_session_event_log` inside the database, while each agent engine's OAuth sign-in and native cold-resume state lives in its own state directory (`claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/` for Docker, or each engine's default directory / configured `state_dir` for native deployments). When migrating a site or restoring to another host, preserve all four engine state directories alongside the data root and database.
 
 After object storage is enabled under **Save new images to**, the content of remote images lives only in your S3-compatible object storage bucket; backups of the data root and the database contain only their records and a local cache that can be cleaned up. When restoring a backup, the connection must still point to the original bucket, and the objects in the bucket must be kept as well. ArcReel deletes image objects that are no longer used, so objects of projects or versions deleted after the backup may already be gone from the bucket, and those images cannot be read after restoring an older backup. If you need to restore to an earlier point in time, back up the objects under `arcreel-materials/` while writes are stopped (or enable versioning on the bucket), and put them back into the original bucket under the same keys when restoring; see [Save New Images to Object Storage](../guide/asset-storage.md#remote-image-storage).
 
@@ -400,7 +403,7 @@ Before backing up, use `docker compose config` to confirm which database and dat
 
 ### 6.1 Back Up a SQLite Deployment {#backup-sqlite}
 
-Back up the entire data root, including projects, the default SQLite database, logs, and Vertex credentials. Also archive the active Compose files, `.env`, and `claude_data/`.
+Back up the entire data root, including projects, the default SQLite database, logs, managed CLIs, and Vertex credentials. Also archive the active Compose files, `.env`, and the per-engine state directories (`claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/`).
 
 Run the commands from the active Compose directory. The initial deployment uses `deploy/` and its `projects/` subdirectory by default. Find the actual data root on the host, then stop writes. For a custom mount with `ARCREEL_DATA_DIR`, set `data_dir` to the corresponding absolute host path:
 
@@ -420,7 +423,7 @@ mkdir -p backups
 chmod 700 backups
 
 tar -czf "backups/arcreel-config-${backup_stamp}.tar.gz" \
-  docker-compose.yml .env claude_data
+  docker-compose.yml .env claude_data codex_data gemini_data pi_data
 
 tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
   -C "${data_dir}" .
@@ -461,7 +464,7 @@ docker compose exec -T postgres sh -c \
   > "backups/arcreel-db-${backup_stamp}.sql"
 
 tar -czf "backups/arcreel-files-${backup_stamp}.tar.gz" \
-  .env docker-compose.yml claude_data
+  .env docker-compose.yml claude_data codex_data gemini_data pi_data
 tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
   -C "${data_dir}" .
 
@@ -478,7 +481,7 @@ If `tar` reports `Permission denied`, the mounted directory contains files creat
 
 This section restores the `postgres` service managed by the same Compose project. For an external database, see [Back Up and Restore External PostgreSQL](#external-postgresql-backup-restore).
 
-Use the [archives and SQL dump with the same timestamp](#backup-postgresql). Start in the active production Compose directory and restore into a new sibling directory. Keep the original database and files for rollback. The steps use the default relative mount paths. For custom mounts, adjust the restored configuration to mount the extracted `projects/` and `claude_data/` in the new deployment directory, and point PostgreSQL to a new `pgdata/` path that does not yet exist in that directory. If you use image object storage, prepare [the objects from the same backup point](#backup-and-restore). The restored connection needs access to the matching images in the original bucket.
+Use the [archives and SQL dump with the same timestamp](#backup-postgresql). Start in the active production Compose directory and restore into a new sibling directory. Keep the original database and files for rollback. The steps use the default relative mount paths. For custom mounts, adjust the restored configuration to mount the extracted `projects/`, `claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/` directories in the new deployment directory, and point PostgreSQL to a new `pgdata/` path that does not yet exist in that directory. If you use image object storage, prepare [the objects from the same backup point](#backup-and-restore). The restored connection needs access to the matching images in the original bucket.
 
 Extract the archives into an empty directory and check the restored configuration and credentials. If the file archive already contains `projects/`, use that data root. Replace the timestamp below and run all steps in the same shell.
 
@@ -500,7 +503,9 @@ if [ ! -d "${restore_dir}/projects" ]; then
   mkdir "${restore_dir}/projects"
   tar -xzf "${projects_archive}" -C "${restore_dir}/projects"
 fi
-test -d "${restore_dir}/claude_data"
+for state_dir in claude_data codex_data gemini_data pi_data; do
+  test -d "${restore_dir}/${state_dir}"
+done
 test ! -e "${restore_dir}/pgdata" && test ! -L "${restore_dir}/pgdata" || exit 1
 ```
 

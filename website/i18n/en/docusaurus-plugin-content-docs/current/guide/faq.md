@@ -13,18 +13,18 @@ This page covers the most common installation, configuration, production, and tr
 - Media generation depends on third-party model services. Generation speed, availability, content policies, and costs are controlled by providers.
 - Long-form content still requires human review of episode boundaries, character assets, and key plot decisions. ArcReel is designed to empower creators, not eliminate review entirely.
 - Video models differ in their support for reference-image counts, video duration, start and end frames, audio, and regional availability.
-- Native Windows can run parts of the basic workflow, but POSIX capabilities such as the Agent sandbox degrade. Prefer Linux, macOS, WSL2, or Docker.
+- ArcReel runs on Linux, macOS, and Windows; for production deployments, prefer Linux, WSL2, or Docker.
 - Production environments should use PostgreSQL, HTTPS, strong passwords, and regular backups. Do not expose an unprotected port `1241` directly to the public Internet.
 
 ## Installation, deployment, and updates {#install-deploy-update}
 
 ### What is the recommended installation method? Can ArcReel run directly on Windows? {#how-to-install}
 
-For a first installation, follow the [Docker steps in Getting Started](./getting-started.md#deploy-arcreel). On Windows, use WSL2 or Docker Desktop. The Agent sandbox has [limitations on native Windows](../ops/deployment.md#container-permissions-and-sandbox).
+For a first installation, follow the [Docker steps in Getting Started](./getting-started.md#deploy-arcreel). On Windows, you can run natively or use WSL2 / Docker Desktop; see [Container Permissions and Runtime Boundaries](../ops/deployment.md#container-permissions-and-sandbox).
 
 ### What should I do if ArcReel does not open after Docker starts, or the container keeps restarting? {#docker-wont-start}
 
-From the active Compose directory, check `docker compose ps` and `docker compose logs arcreel`, then follow [Service Fails to Start](../ops/deployment.md#service-wont-start). For `SANDBOX_UNAVAILABLE` or `SANDBOX_BWRAP_BROKEN`, see [Container Permissions and the Agent Sandbox](../ops/deployment.md#container-permissions-and-sandbox).
+From the active Compose directory, check `docker compose ps` and `docker compose logs arcreel`, then follow [Service Fails to Start](../ops/deployment.md#service-wont-start). See [Container Permissions and Runtime Boundaries](../ops/deployment.md#container-permissions-and-sandbox) for permission modes and per-engine state volumes.
 
 ### What are the default login credentials? What should I do if I forget the password? {#default-login}
 
@@ -60,13 +60,13 @@ Project chat uses an [Agent connection](./providers.md#assistant-providers). Tex
 
 Open the Agent on the right side of the project and simply ask it to “start production” or “continue production.” The Agent checks the project's current state, resumes from the first incomplete stage, and waits for confirmation when the screenplay, assets, or storyboards need review.
 
-If the Agent reports that you are not logged in, cannot start, or have no available model, open Settings → Agent Connections and confirm that the connection is saved and active, its CLI is installed (OAuth signed in, or upstream API key message probe succeeding). A model-discovery warning does not necessarily block message calls, but you should verify the actual model ID.
+If the Agent reports that you are not logged in, cannot start, or have no available model, open Settings → ArcReel Agent → Agent Connections and confirm that the connection is saved and active, its CLI is installed (OAuth signed in, or upstream API key message probe succeeding). A model-discovery warning does not necessarily block message calls, but you should verify the actual model ID.
 
 ### What should I do about an agent startup failure, startup timeout, or `Control request timeout`? {#assistant-startup-failure}
 
 These messages mean that the underlying agent CLI process did not start normally or could not initialize in time. They do not indicate an error in the screenplay content. Check the following in order:
 
-1. Confirm that the Agent connection is active, its CLI is installed (you can install the managed release from Settings), and the model ID matches an ID actually exposed by the service.
+1. Confirm that the Agent connection is active, its CLI is installed (Claude Code, Codex, and Antigravity can install managed releases from Settings; Pi must be installed manually or configured via an explicit path), and the model ID matches an ID actually exposed by the service.
 2. Confirm that the Docker container or server can reach the target upstream API or OAuth endpoint and that proxy, DNS, and TLS settings work.
 3. For OAuth connections in Docker, confirm that the engine state volumes (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`) are mounted across container rebuilds.
 4. Download diagnostic logs from the About section of Settings and inspect the specific upstream status code near the time of the error.

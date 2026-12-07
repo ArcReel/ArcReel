@@ -32,7 +32,7 @@ You can run multiple sessions bound to different connections concurrently within
 
 ### CLI Detection and Managed Installation {#cli-lifecycle}
 
-ArcReel resolves agent CLIs in the order: **explicit configured path > ArcReel managed directory (`runtime/managed-cli`) > login shell PATH**. Under Settings → Agent Connections you can inspect installation status and one-click install or update checksum-verified managed releases; upgrades use active-session leases so in-flight conversations are never interrupted. Explicit CLI paths are validated with `realpath` and rejected if they point inside any project directory or inside the data root outside `runtime/managed-cli`.
+ArcReel resolves agent CLIs in the order: **explicit configured path > ArcReel managed directory (`runtime/managed-cli`) > login shell PATH**. Under Settings → ArcReel Agent → Agent Connections you can inspect installation status: Claude Code, Codex, and Antigravity support one-click install or update of checksum-verified managed releases (upgrades use active-session leases so in-flight conversations are never interrupted); **Pi does not ship a managed distribution** and must be installed manually (for example `npm install -g @mariozechner/pi-coding-agent`) or configured via an explicit executable path. Explicit CLI paths are validated with `realpath` and rejected if they point inside any project directory or inside the data root outside `runtime/managed-cli`.
 
 ## 2. OAuth Sign-In and Team Compliance Guidance {#oauth-and-compliance}
 
@@ -40,7 +40,7 @@ Subscription sign-in strictly delegates to each engine's official unmodified CLI
 
 ### 2.1 Local Browser Sign-In {#oauth-local}
 
-On a workstation with a desktop browser, open Settings → Agent Connections, add a subscription connection, and start sign-in to launch the official browser authorization flow. If you have already signed in via the host terminal, ArcReel detects and reuses the existing login state.
+On a workstation with a desktop browser, open Settings → ArcReel Agent → Agent Connections, add a subscription connection, and start sign-in to launch the official browser authorization flow. If you have already signed in via the host terminal, ArcReel detects and reuses the existing login state.
 
 ### 2.2 Headless Remote and Docker Sign-In {#oauth-remote}
 
@@ -50,13 +50,13 @@ To preserve sign-in state across container rebuilds, mount the per-engine state 
 
 ### 2.3 Team-Shared Instance Compliance Guidance {#team-compliance}
 
-> **For team-shared self-hosted instances, use Upstream API Key connections** instead of sharing a single personal subscription OAuth account across multiple users. Most personal subscription terms restrict usage to a single seat for interactive use; upstream API key connections stay compliant and keep metered reference spend clearly tracked in Usage Records.
+> **For team-shared self-hosted instances, use commercial / pay-as-you-go (metered) Upstream API Key connections** permitted for team use instead of sharing a single personal subscription OAuth account or a single-seat personal API subscription plan (for example, Volcengine Ark Agent Plan terms also restrict API keys to single-seat personal use). Always follow the provider's terms of service; metered upstream API key connections also keep cash reference spend clearly tracked in Usage Records.
 
 ## 3. Unified MCP Server Registry {#mcp-registry}
 
 Every embedded session automatically mounts the built-in `arcreel` loopback Streamable HTTP MCP server (listening on `127.0.0.1` only, authenticated via revocable `Authorization: Bearer` headers), sharing the exact same single-source Agent toolset and unified async batch-handle contract with external `/mcp`.
 
-Under Settings → MCP Servers, you can register and toggle third-party MCP servers once and share them across all embedded engines:
+Under Settings → MCP Services, you can register and toggle third-party MCP servers once and share them across all embedded engines:
 
 - **Three-layer precedence**: instance → project → session overrides, supporting both `stdio` and `http` transports.
 - **Encrypted secret storage**: sensitive environment variables, headers, and client secrets are stored in the server-side `SecretStore` or expanded via `${ENV_VAR}`, never saved as plaintext in config files.

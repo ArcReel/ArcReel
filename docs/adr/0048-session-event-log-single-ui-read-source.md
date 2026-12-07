@@ -11,7 +11,7 @@ status: accepted
 - **SSE 推送与增量投影**：SSE 事件的 `id` 字段即 `seq`，断线后按 cursor 续传。流的生命周期跟随会话而非单轮对话；turn 结构组装（合并连续 assistant、回填 tool_result、就地更新 task）由前端投影层（[entry-projection.ts](../../frontend/src/utils/entry-projection.ts)）完成。增量投影器与全量入口共用同一实现，依托「按 `seq` 升序、同 `seq` 条目不可变、集合只增不减」的日志契约，仅比较旧前缀首尾端点引用即可增量折叠新增后缀。
 - **前端取消域拆分**：在 Agent 会话 hook（[useAssistantSession.ts](../../frontend/src/hooks/useAssistantSession.ts)）中，项目级读取绑定 `projectAbortRef`，会话自动选择与切换加载绑定独立的 `loadAbortRef`，防止会话切换误伤项目级读取或迟到冷读覆写新选中会话。
 - **流式预览（draft）与子时间线**：流式预览为服务端内存态，消息完成时被同 `message_id` 的日志条目精确替换；托管子会话与原生子智能体消息全量收录为带 `parent_tool_use_id` 的条目，前端按父调用归组为可折叠子时间线卡片。
-- **会话身份绑定与历史归档**：每个会话持久化 `(engine_kind, connection_id, engine_thread_id, account_ref)`，底层引擎自身状态目录仅承担该引擎的原生冷恢复上下文，不作为 UI 读源。1.0.0-rc 升级迁移在删除旧 SDK transcript 表前逐会话完成并校验 `session_event_log` 回填（见 [legacy_transcript_backfill.py](../../lib/agent/legacy_transcript_backfill.py)），历史旧版会话标记为 `legacy_sdk` 只读归档展示。
+- **会话身份绑定与历史归档**：每个会话持久化 `(engine_kind, connection_id, engine_thread_id, account_ref)`，底层引擎自身状态目录仅承担该引擎的原生冷恢复上下文，不作为 UI 读源。1.0.0-rc 升级迁移在删除旧 SDK transcript 表前逐会话完成并校验 `agent_session_event_log` 回填（见 [legacy_transcript_backfill.py](../../lib/agent/legacy_transcript_backfill.py)），历史旧版会话标记为 `legacy_sdk` 只读归档展示。
 
 ## Considered Options
 

@@ -25,9 +25,9 @@ ArcReel 1.0.0-rc 完成了多智能体引擎运行时解耦、统一 MCP 服务�
 
 1.0.0-rc 移除了原 Claude SDK JSONL transcript 数据库镜像，不再支持在旧版 SDK 会话上继续发送新消息：
 
-- 在清理旧 transcript 镜像表前，迁移程序会逐会话完成并校验 `session_event_log` 回填（涵盖数据库模式与本地文件模式历史、子时间线、标题与分支指针）。
+- 在清理旧 transcript 镜像表前，迁移程序会逐会话完成并校验 `agent_session_event_log` 回填（涵盖数据库模式与本地文件模式历史、子时间线、标题与分支指针）。
 - 若某个会话回填校验失败，迁移程序会保留其源记录并标记待检查，绝不静默清空历史对话。
-- 升级完成后，历史旧版会话在工作台以 `legacy_sdk` 只读归档形态完整展示，可随时回看历史对话与工具结果；如需继续创作，请新建会话并选择任意智能体接入。
+- 回填校验通过的历史旧版会话在工作台以 `legacy_sdk` 只读归档形态完整展示，可随时回看历史对话与工具结果；如需继续创作，请新建会话并选择任意智能体接入。
 
 ## 4. 项目技能与自定义 `.claude/skills/` 迁移 {#custom-skills-migration}
 
@@ -38,12 +38,16 @@ ArcReel 1.0.0-rc 完成了多智能体引擎运行时解耦、统一 MCP 服务�
 - **未修改的内置 `.claude/` 文件**会按旧基线自动清理并切换至 `.agents/skills/` + `AGENTS.md`。
 - **你手工新增或定制在 `.claude/skills/<name>` 的自定义技能**会被完整保留，不会被自动删除或覆盖。
 
-如果你希望自己编写的自定义技能同时被 **Codex、Pi、Antigravity 与其他 ACP 引擎**读取，请手动将其复制到 `.agents/skills/<name>`：
+如果你希望自己编写或手工修改过的技能同时被 **Codex、Pi、Antigravity 与其他 ACP 引擎**读取，请手动将其迁移到 `.agents/skills/<name>`。**注意同名冲突**：如果你修改的是某个内置技能，升级后 `.agents/skills/<name>` 目录可能已经存在；此时直接执行 `cp -R .claude/skills/<name> .agents/skills/<name>` 会把旧目录嵌套到 `.agents/skills/<name>/<name>`，删除旧目录后生效的仍是未定制的内置 `SKILL.md`。请先检查目标目录是否存在，合并或替换顶层内容后再删除旧目录：
 
 ```bash
-# 在目标项目目录下执行（将 <name> 替换为你的自定义技能目录名）
+# 在目标项目目录下执行（将 <name> 替换为你的技能目录名）
 mkdir -p .agents/skills
+# 若 .agents/skills/<name> 尚不存在，直接复制整个目录：
 cp -R .claude/skills/<name> .agents/skills/<name>
+# 若 .agents/skills/<name> 已存在（例如手工修改过的内置技能），请先对比差异，
+# 再将 .claude/skills/<name> 下的文件覆盖复制到 .agents/skills/<name>/（注意末尾斜杠）：
+# cp -R .claude/skills/<name>/. .agents/skills/<name>/
 ```
 
-复制完成后，可移除 `.claude/skills/<name>` 下的旧实体目录并重新打开项目，让 ArcReel 为 Claude Code 自动建立指向 `.agents/skills/<name>` 的单技能投影链接，从而只维护一份技能源码。
+删除旧目录前，先确认 `.agents/skills/<name>/SKILL.md` 已是你的目标版本（且没有产生 `.agents/skills/<name>/<name>` 嵌套目录）。确认无误后，再移除 `.claude/skills/<name>` 下的旧实体目录并重新打开项目，让 ArcReel 为 Claude Code 自动建立指向 `.agents/skills/<name>` 的单技能投影链接，从而只维护一份技能源码。

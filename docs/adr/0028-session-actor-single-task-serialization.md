@@ -10,7 +10,7 @@ status: accepted
 - **用户操作与自主唤醒互斥**：用户发送、消息改写、空闲配置切换、中断与服务端完成唤醒共用按会话的串行锁。
 - **生成批次提交完成态与持久化唤醒投递**：
   - 生成批次持久化 `submission_state`（`submitting` → `submitted`），仅当全部成员入队并落为 `submitted` 后才允许执行终态判定与唤醒；提交落定瞬间主动执行一次终态评估，兜底空批次或全员受阻批次。
-  - 持久化 per-session 的 `wakeup_delivery` 投递记录（`pending` → `dispatched` → `acknowledged` / `suppressed`，见 [wakeup_delivery.py](../../server/agent_runtime/wakeup_delivery.py)）。对已删除、已被分支取代或原接入已删除的会话标记 `suppressed` 抑制自主唤醒；服务启动与会话恢复时对账未消费终态投递；若崩于派发之后且底层引擎无法确认接收状态，仅在会话层呈现终态结果，绝不自动重放付费生成工具调用。
+  - 持久化 per-session 的唤醒投递表 `agent_wakeup_deliveries`（`pending` → `dispatched` → `acknowledged` / `suppressed`，见 [wakeup_delivery.py](../../server/agent_runtime/wakeup_delivery.py)）。对已删除、已被分支取代或原接入已删除的会话标记 `suppressed` 抑制自主唤醒；服务启动与会话恢复时对账未消费终态投递；若崩于派发之后且底层引擎无法确认接收状态，仅在会话层呈现终态结果，绝不自动重放付费生成工具调用。
 
 ## Considered Options
 

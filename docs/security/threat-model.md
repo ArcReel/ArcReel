@@ -108,7 +108,7 @@ A compromised Python package, Node package, container image, SDK, ffmpeg build, 
 | Provider → ArcReel download/parser pipeline | URLs, response headers, media bytes | Shared guarded HTTP client where used, path-specific download budgets and limits, staged writes, downstream format checks | SSRF, memory/disk exhaustion, parser compromise |
 | ArcReel → object storage → provider | Object-storage credentials, image bytes, scoped signed object URLs | Connection-bound object references, content digest checks on retrieval, provider access scoped to the signed object URL | Private image disclosure, lost or corrupted image data, misuse of storage credentials |
 | Application → embedded agent engine subprocesses | LLM prompts, project working directory, per-session connection env, loopback MCP bearer token | 4-level permission mode (`approval-required` fail-closed), explicit CLI path `realpath` guard forbidding project and non-`managed-cli` data dirs, isolated subprocess env (`process_env.py`), short-lived creator-route-restricted `ARCREEL_API_TOKEN` | Sensitive-file access, cross-project access, command execution, prompt-injection abuse |
-| Application → loopback session MCP (`/mcp/sessions/...`) & `delegate_task` | LLM-selected structured arguments, revocable Bearer header | Token-bound session/project context, server-side read-only tool subset for `delegate_task(role="review")`, strict validation, project locks and revision checks | Unauthorized project mutation, paid generation during review |
+| Application → loopback session MCP (`127.0.0.1:<port>/mcp`) & `delegate_task` | LLM-selected structured arguments, revocable Bearer header | Token-bound session/project context, server-side read-only tool subset for `delegate_task(role="review")`, strict validation, project locks and revision checks | Unauthorized project mutation, paid generation during review |
 | Application → third-party MCP subprocesses | Third-party MCP credentials (`SecretStore` / `${ENV_VAR}`), stdio/HTTP traffic | `mcp_stdio_launcher.py` strips `ARCREEL_API_TOKEN` and media provider secrets; not mounted in `role="review"` sub-sessions | Third-party credential visibility to session CLI process (Phase 1); same-OS-user filesystem access |
 | Application → bundled ffmpeg | Uploaded or provider-supplied media | Extension checks, argument-list subprocess invocation, `file`-only protocol whitelist on media probes, subprocess deadlines, selected lifecycle cleanup | Native-parser exploitation, CPU/I/O starvation, stuck workers |
 | Container → host/private network | Bind mounts, capabilities, network identity | Default container security profile, mount scope, host permissions, application access controls | Expanded blast radius after process or container compromise |
@@ -290,7 +290,7 @@ Use Low for conditions such as:
 3. Resolve route authorization from the registered application. For file delivery, also verify the exact allowed resource, resolved path, MIME handling, cache policy, and token binding.
 4. On outbound paths, check destination and redirect handling, credential forwarding, deadlines, and actual body limits in the client that performs the request.
 5. For archives, uploads, and media, review path containment and resource use separately. Consider member count, expanded size, path depth, parser time, concurrency, and failure cleanup.
-6. For Agent capabilities, verify the SDK hook, kernel sandbox, and in-process MCP tool paths as applicable. Allowed tool use can still alter or disclose data and incur costs.
+6. For Agent capabilities, verify permission-mode enforcement (`approval-required` fail-closed), explicit CLI path `realpath` validation, loopback session MCP bearer/role scoping (including `role="review"` read-only isolation), and subprocess / third-party MCP environment scrubbing as applicable. Allowed tool use can still alter or disclose data and incur costs.
 7. Label evidence as `Confirmed`, `Conditional`, `Needs validation`, or `Architectural risk`. Report the root cause with its consequences. Use the private advisory process for verified gaps and compare against existing advisories before reporting.
 
 ## Reassessment triggers
@@ -301,7 +301,7 @@ Rebuild or materially revise this threat model when ArcReel:
 - Introduces cookie authentication, OAuth/OIDC, refresh tokens, or browser session cookies.
 - Changes centralized route registration or adds public/self-authenticating routers.
 - Adds public project sharing, signed media URLs, external embeds, or new downloadable file types.
-- Changes agent tools, sandbox settings, network policy, MCP capabilities, protected-write rules, or Windows fallback behavior.
+- Changes agent tools, permission modes, CLI lifecycle or explicit path guards, loopback MCP capabilities or Phase 2 relay, subprocess environment isolation, or cross-platform skill projection.
 - Adds a provider protocol, custom endpoint type, upload path, webhook, URL-fetching feature, or provider-returned artifact type.
 - Changes archive structure, import/export behavior, accepted source formats, or media parsers.
 - Moves credentials to a different store, adds encryption, changes database deployment, introduces backup automation, or changes how object-storage credentials, references, or signed URLs are issued and used.

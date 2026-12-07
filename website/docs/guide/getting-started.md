@@ -117,7 +117,7 @@ http://localhost:1241
 
 ### 3.1 配置智能体接入 {#configure-assistant}
 
-在「设置 → 智能体接入」中添加一条接入并将其设为默认生效：可使用本机或远端 OAuth 订阅登录，也可选择上游线协议填写上游 API 密钥、接口地址与模型名称。
+在「设置 → ArcReel Agent → 智能体接入」中添加一条接入并将其设为默认生效：可使用本机或远端 OAuth 订阅登录，也可选择上游线协议填写上游 API 密钥、API 代理地址与模型名称。
 
 ### 3.2 配置媒体供应商 {#configure-media-providers}
 
