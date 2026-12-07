@@ -58,9 +58,10 @@ async def _spawned_call(
         mcp_servers=mcp_servers,
         env_overrides=env_overrides,
     )
-    handle = ClaudeCodeSessionHandle(spec=spec, cli_path="/nonexistent/claude", limits_cache={})
+    handle = ClaudeCodeSessionHandle(spec=spec, cli_path=sys.executable, limits_cache={})
     with pytest.raises(EngineCLINotFoundError):
         await handle.start()
+    assert captured_cmd
     return captured_cmd, captured_env, captured_mcp_json
 
 
@@ -205,9 +206,10 @@ async def test_main_session_injects_arcreel_and_third_party_mcp_without_plaintex
     assert env[hdr_var] == "Bearer super-secret-hdr"
 
     assert servers["local-tools"]["command"] == sys.executable
-    assert "server.mcp_stdio_launcher" in servers["local-tools"]["args"]
+    assert "server.mcp_stdio_launcher" in servers["local-tools"]["args"][2]
     launcher_args = servers["local-tools"]["args"]
-    assert launcher_args == ["-I", "-m", "server.mcp_stdio_launcher", "--payload-env", "ARCREEL_MCP_STDIO_PAYLOAD_2"]
+    assert launcher_args[:2] == ["-I", "-c"]
+    assert launcher_args[-2:] == ["--payload-env", "ARCREEL_MCP_STDIO_PAYLOAD_2"]
     assert json.loads(base64.urlsafe_b64decode(env[launcher_args[-1]])) == {
         "command": "npx",
         "args": ["-y", "some-mcp"],

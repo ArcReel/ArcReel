@@ -291,6 +291,7 @@ def get_login_shell_path(*, force_refresh: bool = False) -> str | None:
         if _LOGIN_SHELL_PATH_PROBED and not force_refresh:
             return _LOGIN_SHELL_PATH_CACHE
         _LOGIN_SHELL_PATH_PROBED = True
+        _LOGIN_SHELL_PATH_CACHE = None
         shell = os.environ.get("SHELL", "").strip()
         if not shell or not Path(shell).is_file():
             return None
@@ -333,6 +334,14 @@ def _standard_fallback_bin_dirs(home_dir: Path | None = None) -> list[Path]:
     ]
 
 
+def cli_search_path(search_path: str | None = None, *, include_login_shell: bool = True) -> str:
+    base_path = search_path if search_path is not None else os.environ.get("PATH", "")
+    paths = [base_path]
+    if include_login_shell and search_path is None:
+        paths.append(get_login_shell_path() or "")
+    return os.pathsep.join(dict.fromkeys(part for path in paths for part in path.split(os.pathsep) if part))
+
+
 def _find_in_search_path(
     binary_names: Iterable[str],
     *,
@@ -341,17 +350,7 @@ def _find_in_search_path(
     include_login_shell: bool = True,
 ) -> Path | None:
     is_windows = platform.system() == "Windows"
-    path_parts: list[str] = []
-    base_path = search_path if search_path is not None else os.environ.get("PATH", "")
-    if base_path:
-        path_parts.extend(p for p in base_path.split(os.pathsep) if p)
-    if include_login_shell and search_path is None:
-        login_path = get_login_shell_path()
-        if login_path:
-            for part in login_path.split(os.pathsep):
-                if part and part not in path_parts:
-                    path_parts.append(part)
-    combined_path = os.pathsep.join(path_parts)
+    combined_path = cli_search_path(search_path, include_login_shell=include_login_shell)
 
     for name in binary_names:
         target = f"{name}.exe" if is_windows and not name.lower().endswith(".exe") else name
@@ -569,6 +568,13 @@ def resolve_cli_executable(
     )
 
 
+def managed_version_for_path(engine_kind: str, real_path: Path, *, data_root: Path | None = None) -> str | None:
+    versions = _managed_engine_root(engine_kind, data_root).resolve() / "versions"
+    if real_path.is_relative_to(versions) and len(parts := real_path.relative_to(versions).parts) >= 2:
+        return parts[0]
+    return None
+
+
 class CliLeaseManager:
     """Tracks active session leases on CLI versions/binaries so upgrades never disrupt running sessions."""
 
@@ -610,9 +616,7 @@ class CliLeaseManager:
             real = Path(executable_path).resolve()
             if executable_path in self._updating or str(real) in self._updating:
                 raise CliActiveSessionConflictError("CLI update in progress")
-            versions = _managed_engine_root(engine_kind, self._data_root).resolve() / "versions"
-            if real.is_relative_to(versions) and len(parts := real.relative_to(versions).parts) >= 2:
-                version = parts[0]
+            version = managed_version_for_path(engine_kind, real, data_root=self._data_root) or version
             lease = CliLease(
                 lease_id=f"lease-{secrets.token_hex(8)}",
                 engine_kind=engine_kind,
@@ -624,7 +628,7 @@ class CliLeaseManager:
             self._leases[lease.lease_id] = lease
             return lease
 
-    def release(self, lease_id: str) -> CliLease | None:
+    def release(self, lease_id: str, *, keep_versions: Iterable[str] = ()) -> CliLease | None:
         with self._lock:
             lease = self._leases.pop(lease_id, None)
             if lease is not None and lease.version is not None:
@@ -632,6 +636,7 @@ class CliLeaseManager:
                     lease.engine_kind,
                     data_root=self._data_root,
                     leased_versions=self.active_versions(lease.engine_kind),
+                    keep_versions=keep_versions,
                 )
             return lease
 
@@ -663,19 +668,16 @@ def prune_unleased_managed_versions(
     """Delete obsolete managed CLI version directories that are neither active nor leased."""
     root = _managed_engine_root(engine_kind, data_root=data_root)
     versions_dir = root / "versions"
-    if not versions_dir.is_dir():
-        return []
-    protected = set(leased_versions) | set(keep_versions)
+    obsolete = set(list_managed_versions(engine_kind, data_root=data_root)).difference(leased_versions)
     current = read_managed_current(engine_kind, data_root=data_root)
     if current is not None:
-        protected.add(current[0])
+        obsolete.discard(current[0])
+    if not obsolete:
+        return []
 
     removed: list[str] = []
-    for child in list(versions_dir.iterdir()):
-        if not child.is_dir() or child.name in protected:
-            continue
-        if not (child / "receipt.json").is_file():
-            continue
+    for version in sorted(obsolete.difference(keep_versions)):
+        child = versions_dir / version
         with contextlib.suppress(OSError):
             shutil.rmtree(child)  # hard-delete: infra -- 回收已无活跃会话租约的旧版托管 CLI 目录
             removed.append(child.name)
@@ -719,6 +721,7 @@ def install_managed_artifact(
     download_to: Callable[[str, Path], None],
     data_root: Path | None = None,
     leases: CliLeaseManager | None = None,
+    keep_versions: Iterable[str] = (),
     publish_directory: Callable[[Path, Path], None] = os.replace,
 ) -> tuple[Path, ManagedInstallReceipt]:
     """Download, verify SHA-256 checksum, record receipt, and atomically activate a managed CLI version.
@@ -816,7 +819,7 @@ def install_managed_artifact(
                 artifact.engine_kind,
                 data_root=data_root,
                 leased_versions=leased,
-                keep_versions={artifact.version},
+                keep_versions=keep_versions,
             )
     finally:
         with contextlib.suppress(OSError):
@@ -844,10 +847,12 @@ __all__ = [
     "ManagedReleaseArtifact",
     "ResolvedCli",
     "classify_install_channel",
+    "cli_search_path",
     "get_engine_cli_spec",
     "get_login_shell_path",
     "install_managed_artifact",
     "list_managed_versions",
+    "managed_version_for_path",
     "prune_unleased_managed_versions",
     "read_managed_current",
     "resolve_cli_executable",

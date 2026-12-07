@@ -35,7 +35,7 @@ VALID_MCP_OAUTH_RELAY_MODES: frozenset[str] = frozenset({"direct", "reverse_rela
 
 RESERVED_MCP_SERVER_NAMES: frozenset[str] = frozenset({"arcreel"})
 MCP_SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-ENV_VAR_TOKEN_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^{}]*))?\}")
+ENV_VAR_TOKEN_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(?P<operator>:?-)(?P<default>[^{}]*))?\}")
 
 ARCREEL_INTERNAL_BLOCKED_ENV_VARS: frozenset[str] = frozenset(
     {
@@ -133,8 +133,14 @@ def remaining_missing_secrets(
         configured.add("oauth_client_secret")
     configured.update(LAUNCH_SECRET_PREFIX + name for name in secret_env)
     referenced = {
-        LAUNCH_SECRET_PREFIX + match[1] for value in launch_values for match in ENV_VAR_TOKEN_RE.finditer(value)
+        LAUNCH_SECRET_PREFIX + match[1]
+        for value in (*launch_values, *headers.values())
+        for match in ENV_VAR_TOKEN_RE.finditer(value)
     }
+    for name, value in env.items():
+        referenced.update(
+            LAUNCH_SECRET_PREFIX + match[1] for match in ENV_VAR_TOKEN_RE.finditer(value) if match[1] != name
+        )
     return [
         key
         for key in dict.fromkeys(keys)
@@ -209,7 +215,7 @@ def is_env_var_reference(value: str) -> bool:
     if stripped.lower().startswith("bearer "):
         stripped = stripped[7:].strip()
     match = ENV_VAR_TOKEN_RE.fullmatch(stripped)
-    return match is not None and not match.group(2)
+    return match is not None and not match["default"]
 
 
 def is_sensitive_env_key(key: str) -> bool:
@@ -235,11 +241,26 @@ def looks_like_hardcoded_secret(key: str, value: str, *, kind: Literal["env", "h
     stripped = value.strip()
     if not stripped or is_env_var_reference(stripped):
         return False
+    defaults = [
+        match["default"].strip() for match in ENV_VAR_TOKEN_RE.finditer(stripped) if match["default"] is not None
+    ]
+    if defaults:
+        if any(default.startswith(_SECRET_VALUE_PREFIXES) or is_sensitive_env_key(default) for default in defaults):
+            return True
+        scheme, _, body = stripped.partition(" ")
+        template = stripped
+        if scheme.lower() in {"bearer", "basic"}:
+            template = body.lstrip()
+            if "${" not in template.partition(" ")[0]:
+                return True
+        literal = ENV_VAR_TOKEN_RE.sub("", template).strip()
+        if "${" not in literal:
+            return literal.startswith(_SECRET_VALUE_PREFIXES)
     if kind == "header" and is_sensitive_header_name(key):
         return True
     if kind == "env" and is_sensitive_env_key(key):
         return True
-    return any(stripped.startswith(prefix) for prefix in _SECRET_VALUE_PREFIXES)
+    return stripped.startswith(_SECRET_VALUE_PREFIXES)
 
 
 def partition_plain_and_secret_mapping(
@@ -298,10 +319,11 @@ def expand_env_references(
         var_name = match.group(1)
         if is_blocked_third_party_env_var(var_name):
             return ""
-        if service_secrets is not None and var_name in service_secrets:
-            secret = service_secrets[var_name]
-            return quote(secret, safe="") if encode_secret else secret
-        return source.get(var_name, match.group(2) or "")
+        secret = service_secrets.get(var_name) if service_secrets is not None else None
+        value = source.get(var_name) if secret is None else secret
+        if value is None or (not value and match["operator"] == ":-"):
+            return match["default"] or ""
+        return quote(value, safe="") if encode_secret and secret is not None else value
 
     return ENV_VAR_TOKEN_RE.sub(_replace, value)
 
@@ -503,8 +525,14 @@ def resolve_effective_mcp_servers(
                 existing.display_name = row.display_name
 
             if row.override_mode == "define":
-                if existing.transport != row.transport or (
-                    row.url and existing.url and not _same_http_origin(row.url, existing.url)
+                stdio_target_changed = row.transport == "stdio" and (
+                    (row.command is not None and row.command != existing.command)
+                    or (row.args_json is not None and row.args_json != existing.args)
+                )
+                if (
+                    existing.transport != row.transport
+                    or stdio_target_changed
+                    or (row.url and existing.url and not _same_http_origin(row.url, existing.url))
                 ):
                     existing.plain_headers.clear()
                     existing.secret_headers.clear()

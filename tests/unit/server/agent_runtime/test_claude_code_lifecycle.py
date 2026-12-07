@@ -150,7 +150,7 @@ async def test_cancelled_mcp_creation_waits_for_writer_and_removes_artifact(tmp_
         mcp_url="http://localhost/mcp",
         mcp_bearer_token="fixture",
     )
-    handle = ClaudeCodeSessionHandle(spec=spec, cli_path="unused", limits_cache={})
+    handle = ClaudeCodeSessionHandle(spec=spec, cli_path=sys.executable, limits_cache={})
     writer_finished = asyncio.Event()
     write_text = Path.write_text
 

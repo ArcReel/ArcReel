@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from lib.agent.cli_lifecycle import CliLease, CliLeaseManager, resolve_cli_executable
+from lib.agent.cli_lifecycle import CliLease, resolve_cli_executable
 from lib.agent.permissions import (
     PermissionMode,
     classify_tool_approval_category,
@@ -55,7 +55,13 @@ from server.agent_runtime.process_env import build_claude_cli_env
 
 logger = logging.getLogger(__name__)
 
-ISOLATED_MCP_STDIO_LAUNCHER_ARGS = ("-I", "-m", "server.mcp_stdio_launcher")
+_ARCREEL_SOURCE_ROOT = Path(__file__).resolve().parents[3]
+ISOLATED_MCP_STDIO_LAUNCHER_ARGS = (
+    "-I",
+    "-c",
+    f"import sys; sys.path.insert(0, {str(_ARCREEL_SOURCE_ROOT)!r}); "
+    "from server.mcp_stdio_launcher import main; raise SystemExit(main())",
+)
 
 _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _INITIALIZE_TIMEOUT_S = 60.0
@@ -328,12 +334,12 @@ class ClaudeCodeSessionHandle:
         spec: EngineSessionSpec,
         cli_path: str | None,
         limits_cache: dict[str, list[AccountLimitWindow]],
-        lease_manager: CliLeaseManager | None = None,
+        cli_manager: CliLifecycleManager | None = None,
     ) -> None:
         self._spec = spec
         self._cli_path = cli_path
         self._limits_cache = limits_cache
-        self._lease_manager = lease_manager
+        self._cli_manager = cli_manager if cli_manager is not None else get_cli_lifecycle_manager()
         self._cli_lease: CliLease | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._temp_dir: Path | None = None
@@ -495,11 +501,10 @@ class ClaudeCodeSessionHandle:
             raise
 
     async def _start(self) -> None:
-        cli_path = self._cli_path
         if self._cli_lease is not None:
             cli_path = self._cli_lease.executable_path
-        elif self._lease_manager is not None:
-            lease_manager = self._lease_manager
+        else:
+            lease_manager = self._cli_manager.leases
 
             def acquire_cli() -> str:
                 with lease_manager.transaction():
@@ -512,7 +517,6 @@ class ClaudeCodeSessionHandle:
                     return path
 
             cli_path = await run_sync_transaction(acquire_cli)
-        assert cli_path is not None
         mcp_path = await run_sync_transaction(self._prepare_temp_mcp_config)
         env = await run_sync_transaction(self._build_env)
         cmd = self._build_command(cli_path, mcp_path)
@@ -881,11 +885,10 @@ class ClaudeCodeSessionHandle:
         self._fail_pending_controls(EngineConnectionError("Claude Code session closed"))
         self._event_queue.put_nowait(None)
         await run_sync_transaction(self._cleanup_temp_dir)
-        if self._lease_manager is not None and self._cli_lease is not None:
-            lease_manager = self._lease_manager
+        if self._cli_lease is not None:
             lease = self._cli_lease
             self._cli_lease = None
-            await run_sync_transaction(lease_manager.release, lease.lease_id)
+            await self._cli_manager.release_lease(lease)
 
 
 async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
@@ -956,7 +959,7 @@ class ClaudeCodeDriver:
             spec=spec,
             cli_path=explicit or self._default_cli_path,
             limits_cache=self._limits_cache,
-            lease_manager=self._active_cli_manager().leases,
+            cli_manager=self._active_cli_manager(),
         )
 
     async def probe_auth(

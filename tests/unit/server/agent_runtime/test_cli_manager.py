@@ -70,3 +70,39 @@ async def test_update_excludes_leases_and_settles_process_group(tmp_path, monkey
         assert job.status == "completed"
     lease = manager.leases.acquire(engine_kind="claude_code", executable_path=str(binary), session_id="after")
     manager.leases.release(lease.lease_id)
+
+
+async def test_version_timeout_reaps_process_ignoring_terminate(tmp_path, monkeypatch):
+    binary = tmp_path / "claude"
+    binary.touch()
+    signals = []
+    reaped = False
+
+    class HungProbe:
+        async def communicate(self):
+            raise TimeoutError
+
+        def terminate(self):
+            signals.append("terminate")
+
+        def kill(self):
+            signals.append("kill")
+
+        async def wait(self):
+            nonlocal reaped
+            if "kill" not in signals:
+                await asyncio.Event().wait()
+            reaped = True
+            return -9
+
+    async def spawn(*args, **kwargs):
+        return HungProbe()
+
+    stub_cli_spawn(monkeypatch, spawn)
+    manager = CliLifecycleManager(data_root=tmp_path)
+    async with asyncio.timeout(2):
+        status = await manager.get_engine_status("claude_code", explicit_path=str(binary))
+    assert status.installed
+    assert status.version is None
+    assert signals == ["terminate", "kill"]
+    assert reaped

@@ -29,6 +29,7 @@ from lib.mcp_registry.models import (
     normalize_scope,
     normalize_transport,
 )
+from lib.project.project_manager import get_project_manager
 from server.auth import CurrentUserInfo, get_current_user, reject_embedded_agent
 
 router = APIRouter(prefix="/mcp-servers", tags=["MCP 服务"])
@@ -310,6 +311,17 @@ async def list_mcp_servers(
     )
 
 
+async def _require_live_project_scope(scope: str, scope_id: str | None) -> None:
+    if scope.strip().lower() != "project" or not (scope_id or "").strip():
+        return
+    try:
+        exists = await asyncio.to_thread(get_project_manager().project_exists, scope_id.strip())
+    except ValueError:
+        exists = False
+    if not exists:
+        raise NotFoundError("project_not_found", name=scope_id.strip())
+
+
 @router.post(
     "",
     dependencies=[Depends(reject_embedded_agent)],
@@ -321,6 +333,7 @@ async def create_mcp_server(
     db: DbDep,
     user: UserDep,
 ) -> McpServerResponse:
+    await _require_live_project_scope(req.scope, req.scope_id)
     repo = McpServerRepository(db)
     oauth = req.oauth
     try:
@@ -442,6 +455,7 @@ async def import_local_mcp_servers(
     user: UserDep,
 ) -> ImportMcpServersResponse:
     norm_scope, norm_scope_id = normalize_scope(req.scope, req.scope_id)
+    await _require_live_project_scope(norm_scope, norm_scope_id)
 
     discovered = await asyncio.to_thread(discover_local_cli_mcp_servers)
     by_key = {(item.source_cli, item.name): item for item in discovered}

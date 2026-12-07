@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
+from lib.agent.cli_lifecycle import cli_search_path
 from lib.config.env_keys import is_secret_env_name
 from lib.mcp_registry.models import BLOCKED_THIRD_PARTY_MCP_ENV_VARS, is_blocked_third_party_env_var
 
@@ -86,6 +87,8 @@ def build_allowlisted_base_env(host_env: Mapping[str, str] | None = None) -> dic
 
 def build_claude_cli_env() -> dict[str, str]:
     env = build_allowlisted_base_env()
+    if path := cli_search_path():
+        env["PATH"] = path
     key = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
     if key in os.environ:
         env[key] = os.environ[key]
@@ -103,6 +106,7 @@ def build_third_party_mcp_env(
     and all media provider secrets.
     """
     env = build_allowlisted_base_env(host_env)
+    env.pop("SSH_AUTH_SOCK", None)
     for raw_k, raw_v in (configured_env or {}).items():
         key = str(raw_k).strip()
         if not key or is_blocked_third_party_env_var(key):

@@ -12,13 +12,15 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Protocol
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from lib.agent.cli_lifecycle import (
     CLI_ENGINE_SPECS,
@@ -26,6 +28,7 @@ from lib.agent.cli_lifecycle import (
     CliChecksumVerificationError,
     CliInstallChannel,
     CliJobConflictError,
+    CliLease,
     CliLeaseManager,
     CliLifecycleError,
     CliManualUpdateRequiredError,
@@ -36,10 +39,14 @@ from lib.agent.cli_lifecycle import (
     get_engine_cli_spec,
     install_managed_artifact,
     list_managed_versions,
+    managed_version_for_path,
     read_managed_current,
     resolve_cli_executable,
 )
-from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
+from lib.config.repository import SystemSettingRepository
+from lib.db import async_session_factory
+from lib.db.models.agent_connection import AgentConnection
+from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.process_env import build_allowlisted_base_env, build_claude_cli_env
@@ -202,7 +209,9 @@ def _default_download_to(url: str, destination: Path) -> None:
 
 
 async def _probe_cli_version(executable_path: str, version_args: tuple[str, ...], *, engine_kind: str) -> str | None:
-    env = build_claude_cli_env() if engine_kind == "claude_code" else build_allowlisted_base_env()
+    env = (
+        await asyncio.to_thread(build_claude_cli_env) if engine_kind == "claude_code" else build_allowlisted_base_env()
+    )
     try:
         proc = await asyncio.create_subprocess_exec(
             executable_path,
@@ -219,8 +228,15 @@ async def _probe_cli_version(executable_path: str, version_args: tuple[str, ...]
     except TimeoutError:
         with contextlib.suppress(ProcessLookupError):
             proc.terminate()
-        with contextlib.suppress(Exception):
-            await proc.wait()
+        try:
+            async with asyncio.timeout(0.25):
+                await proc.wait()
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(1.0):
+                    await proc.wait()
         return None
     text = stdout.decode("utf-8", errors="replace").strip()
     if not text:
@@ -250,6 +266,33 @@ class _VersionProbe(Protocol):
     def __call__(
         self, executable_path: str, version_args: tuple[str, ...], *, engine_kind: str
     ) -> Awaitable[str | None]: ...
+
+
+async def _read_saved_cli_paths() -> list[str]:
+    async with async_session_factory() as db:
+        settings = await SystemSettingRepository(db).get_prefixed("agent_cli_path_")
+        paths = list(get_explicit_cli_paths_from_settings(settings).values())
+        connection_paths = await db.scalars(
+            select(AgentConnection.cli_path).where(AgentConnection.cli_path.is_not(None))
+        )
+        paths.extend(path.strip() for path in connection_paths if path and path.strip())
+        return paths
+
+
+def _saved_managed_versions(engine_kind: str, data_root: Path, bridge: EventLoopBridge) -> Iterator[str]:
+    try:
+        paths = bridge.run(_read_saved_cli_paths())
+    except SQLAlchemyError:
+        logger.warning("Skipping CLI cleanup for %s because saved paths are unavailable", engine_kind)
+        yield from list_managed_versions(engine_kind, data_root=data_root)
+        return
+    for path in paths:
+        try:
+            real = Path(path).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if version := managed_version_for_path(engine_kind, real, data_root=data_root):
+            yield version
 
 
 class CliLifecycleManager:
@@ -294,6 +337,10 @@ class CliLifecycleManager:
     ) -> ResolvedCli:
         chosen = (explicit_path or "").strip() or (instance_explicit_path or "").strip() or None
         return resolve_cli_executable(engine_kind, explicit_path=chosen, data_root=self.data_root)
+
+    async def release_lease(self, lease: CliLease) -> None:
+        keep = _saved_managed_versions(lease.engine_kind, self.data_root, EventLoopBridge.capture())
+        await run_sync_transaction(self.leases.release, lease.lease_id, keep_versions=keep)
 
     def get_job(self, job_id: str) -> CliJobStatus | None:
         return self._jobs.get(job_id)
@@ -401,12 +448,14 @@ class CliLifecycleManager:
                 job.version = artifact.version
                 job.stage = "downloading_and_verifying"
                 job.progress_percent = 50
+                keep = _saved_managed_versions(job.engine_kind, self.data_root, EventLoopBridge.capture())
                 await run_sync_transaction(
                     lambda: install_managed_artifact(
                         artifact,
                         download_to=self._artifact_downloader,
                         data_root=self.data_root,
                         leases=self.leases,
+                        keep_versions=keep,
                     )
                 )
                 job.stage = "completed"
@@ -509,7 +558,7 @@ class CliLifecycleManager:
                 if not resolved_exec:
                     raise CliLifecycleError(f"update tool not found: {executable}")
                 command = (resolved_exec, *command[1:])
-                env = build_claude_cli_env() if native_claude else build_allowlisted_base_env()
+                env = await asyncio.to_thread(build_claude_cli_env) if native_claude else build_allowlisted_base_env()
                 spawning = asyncio.create_task(
                     asyncio.create_subprocess_exec(
                         *command,

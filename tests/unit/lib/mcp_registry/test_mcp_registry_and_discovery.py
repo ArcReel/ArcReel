@@ -414,10 +414,10 @@ def test_discovery_retains_disabled_codex(tmp_path):
 
 def test_safe_empty_default_uses_host_env():
     plain, secret = partition_plain_and_secret_mapping(
-        {"Authorization": "Bearer ${TOKEN:-}", "X-Token": "${TOKEN:-literal}"}, {}, kind="header"
+        {"Authorization": "Bearer ${TOKEN:-}", "X-Token": "${TOKEN:-sk-private-default}"}, {}, kind="header"
     )
     assert expand_env_references(plain["Authorization"], host_env={"TOKEN": "external"}) == "Bearer external"
-    assert secret == {"X-Token": "${TOKEN:-literal}"}
+    assert secret == {"X-Token": "${TOKEN:-sk-private-default}"}
 
 
 @pytest.mark.parametrize(
@@ -455,3 +455,72 @@ def test_one_invalid_ciphertext_skips_only_affected_service(tmp_path, caplog):
     assert "bad" in caplog.text
     assert "fixture-bad-value" not in caplog.text
     assert len(resolve_effective_mcp_servers(instance_rows=rows, data_root=tmp_path, decrypt_secrets=False)) == 2
+
+
+@pytest.mark.parametrize(
+    ("mode", "command", "args", "inherited"),
+    [
+        ("define", "other", ["docs"], False),
+        ("define", "tool", ["search"], False),
+        ("define", "tool", ["docs"], True),
+        ("toggle", None, [], True),
+    ],
+)
+def test_stdio_target_controls_credential_inheritance(mode, command, args, inherited):
+    store = SecretStore(master_key="registry-test")
+    base = McpServer(
+        name="docs",
+        transport="stdio",
+        enabled=True,
+        override_mode="define",
+        command="tool",
+        args_json=["docs"],
+        secret_env_json=store.encrypt_mapping({"BASE_TOKEN": "base"}),
+    )
+    project = McpServer(
+        name="docs",
+        transport="stdio",
+        enabled=True,
+        override_mode=mode,
+        command=command,
+        args_json=args,
+        secret_env_json=store.encrypt_mapping({"PROJECT_TOKEN": "project"}) if mode == "define" else {},
+    )
+    [effective] = resolve_effective_mcp_servers(
+        instance_rows=[base],
+        project_rows=[project],
+        secret_store=store,
+    )
+    expected = {"BASE_TOKEN": "base"} if inherited else {}
+    if mode == "define":
+        expected["PROJECT_TOKEN"] = "project"
+    assert effective.env == expected
+
+
+def test_third_party_mcp_omits_host_ssh_agent():
+    host = {"SSH_AUTH_SOCK": "/tmp/fixture-agent", "PATH": "/service"}
+    assert build_allowlisted_base_env(host)["SSH_AUTH_SOCK"] == host["SSH_AUTH_SOCK"]
+    assert build_third_party_mcp_env(host_env=host) == {"PATH": "/service"}
+
+
+@pytest.mark.parametrize(
+    ("template", "empty_value"),
+    [
+        ("prefix-${MODE:-offline}-suffix", "prefix-offline-suffix"),
+        ("prefix-${MODE-offline}-suffix", "prefix--suffix"),
+    ],
+)
+def test_discovery_classifies_embedded_defaults(tmp_path, template, empty_value):
+    headers = {
+        "Authorization": "Bearer " + template,
+        "X-Private": "${MODE:-sk-fixture-value}",
+        "X-Literal": "Bearer fixture-value mode=${MODE:-offline}",
+    }
+    (tmp_path / ".claude.json").write_text(
+        json.dumps({"mcpServers": {"docs": {"url": "https://docs.invalid", "headers": headers}}})
+    )
+    [candidate] = discover_local_cli_mcp_servers(home_dir=tmp_path)
+    assert candidate.headers == {"Authorization": "Bearer " + template}
+    assert set(candidate.stripped_secret_keys) == {"X-Private", "X-Literal"}
+    assert expand_env_references(template, host_env={}) == "prefix-offline-suffix"
+    assert expand_env_references(template, host_env={"MODE": ""}) == empty_value

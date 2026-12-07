@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from sqlalchemy import select, update
+from sqlalchemy import select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db.base import DEFAULT_USER_ID
@@ -16,6 +17,7 @@ from lib.infra.secret_store import SecretStore
 from lib.mcp_registry.credentials import protect_launch_credentials, protect_stored_launch_credentials
 from lib.mcp_registry.models import (
     ENV_VAR_TOKEN_RE,
+    LAUNCH_SECRET_PREFIX,
     McpRegistryValidationError,
     McpScope,
     ResolvedMcpServer,
@@ -113,16 +115,24 @@ class McpServerRepository:
         decrypt_secrets: bool = True,
         host_env: Mapping[str, str] | None = None,
     ) -> list[ResolvedMcpServer]:
-        instance_rows = await self.list_rows(scope="instance", scope_id="", user_id=user_id)
-        project_rows = (
-            await self.list_rows(scope="project", scope_id=project_name, user_id=user_id) if project_name else []
+        scopes = [("instance", "")]
+        if project_name:
+            scopes.append(("project", project_name))
+        if session_id:
+            scopes.append(("session", session_id))
+        stmt = (
+            select(McpServer)
+            .where(McpServer.user_id == user_id, tuple_(McpServer.scope, McpServer.scope_id).in_(scopes))
+            .execution_options(populate_existing=True)
         )
-        session_rows = await self.list_rows(scope="session", scope_id=session_id, user_id=user_id) if session_id else []
+        rows_by_scope: dict[str, list[McpServer]] = defaultdict(list)
+        for row in (await self._session.scalars(stmt)).all():
+            rows_by_scope[row.scope].append(row)
         return await asyncio.to_thread(
             resolve_effective_mcp_servers,
-            instance_rows=instance_rows,
-            project_rows=project_rows,
-            session_rows=session_rows,
+            instance_rows=rows_by_scope["instance"],
+            project_rows=rows_by_scope["project"],
+            session_rows=rows_by_scope["session"],
             secret_store=self._secret_store,
             host_env=host_env,
             include_disabled=include_disabled,
@@ -302,7 +312,8 @@ class McpServerRepository:
         if not isinstance(url, _Unset):
             row.url = validate_http_url(url) if isinstance(url, str) and url.strip() else None
 
-        existing_secret_env = dict(row.secret_env_json or {})
+        previous_secret_env = row.secret_env_json or {}
+        existing_secret_env = dict(previous_secret_env)
         protected_args, row.url, launch_secrets = protect_launch_credentials(
             row.args_json,
             row.url,
@@ -393,7 +404,7 @@ class McpServerRepository:
                 raise McpRegistryValidationError("mcp_url_required")
 
         remaining_missing = remaining_missing_secrets(
-            row.missing_secret_keys_json or (),
+            [*(row.missing_secret_keys_json or ()), *(LAUNCH_SECRET_PREFIX + key for key in previous_secret_env)],
             env=row.env_json or {},
             secret_env=existing_secret_env,
             headers=row.headers_json or {},

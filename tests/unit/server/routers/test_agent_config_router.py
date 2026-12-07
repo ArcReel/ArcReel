@@ -998,3 +998,14 @@ async def test_embedded_agent_cannot_manage_agent_access(
     response = await agent_config_client.request(method, url, json=body)
     assert response.status_code == 403
     assert (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"] == []
+
+    async def creator_spawn(program, *args, **kwargs):
+        return oauth_cli_process(args)
+
+    stub_cli_spawn(monkeypatch, creator_spawn)
+    agent_config_app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(
+        id="default", sub="testuser", role="admin"
+    )
+    transport = ASGITransport(app=agent_config_app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as creator_client:
+        assert (await creator_client.request(method, url, json=body)).status_code != 403

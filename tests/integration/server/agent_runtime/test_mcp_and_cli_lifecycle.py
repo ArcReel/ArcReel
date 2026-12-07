@@ -24,6 +24,7 @@ from lib.db.models.agent_connection import AgentConnection
 from lib.db.models.mcp_server import McpServer
 from lib.db.repositories.mcp_server_repo import McpServerRepository
 from lib.infra.data_root_layout import DataRootLayout
+from lib.project.project_manager import ProjectManager
 from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.delegation import DelegatedSessionSpec
 from server.agent_runtime.driver import DriverRegistry
@@ -38,6 +39,7 @@ from server.routers.agent_cli import get_cli_manager
 from server.routers.agent_cli import router as agent_cli_router
 from server.routers.api_keys import router as api_keys_router
 from server.routers.mcp_registry import router as mcp_registry_router
+from tests.fakes import use_project_manager
 
 
 @pytest.fixture(autouse=True)
@@ -76,6 +78,9 @@ async def test_mcp_registry_api_crud_secret_encryption_and_project_override(
     session_factory: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "data"))
+    manager = ProjectManager(str(tmp_path / "data" / "projects"))
+    manager.create_project("demo-proj")
+    use_project_manager(monkeypatch, manager)
     test_app = _build_test_app(session_factory)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=test_app), base_url="http://test") as client:
         create_resp = await client.post(
@@ -205,7 +210,7 @@ def test_mcp_stdio_launcher_real_subprocess_never_receives_arcreel_or_media_secr
     }
     payload = base64.urlsafe_b64encode(json.dumps(config).encode()).decode("ascii")
 
-    parent_env = dict(os.environ)
+    parent_env = {key: value for key, value in os.environ.items() if not key.startswith("PYTHON")}
     parent_env.update(
         {
             "LITERAL_TEST_ARG": "literal-must-stay-unexpanded",
@@ -466,6 +471,22 @@ async def test_embedded_agent_cannot_mint_api_key_to_reach_creator_routes(sessio
         assert (await client.get("/api/v1/mcp-servers", headers=creator)).json()["servers"] == []
 
 
+async def test_project_scoped_writes_require_a_live_project(session_factory, monkeypatch, tmp_path):
+    manager = ProjectManager(str(tmp_path / "projects"))
+    manager.create_project("live")
+    use_project_manager(monkeypatch, manager)
+    app = _build_test_app(session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        stdio = {"name": "tools", "command": "sample", "scope": "project"}
+        assert (await client.post("/api/v1/mcp-servers", json={**stdio, "scope_id": "gone"})).status_code == 404
+        imported = await client.post(
+            "/api/v1/mcp-servers/import", json={"scope": "project", "scope_id": "gone", "items": []}
+        )
+        assert imported.status_code == 404
+        assert (await client.post("/api/v1/mcp-servers", json={**stdio, "scope_id": "live"})).status_code == 201
+        assert [row["scope_id"] for row in (await client.get("/api/v1/mcp-servers")).json()["servers"]] == ["live"]
+
+
 async def test_registry_localized_validation(session_factory):
     app = _build_test_app(session_factory)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
@@ -518,8 +539,8 @@ async def test_plain_replacement_retires_ciphertext(session_factory, tmp_path):
             secret_env={"TOKEN": "old"},
             secret_headers={"Authorization": "old", "X-Keep": "keep"},
         )
-        await repo.update(row, env={"TOKEN": "${NEW}"}, headers={"authorization": "Bearer ${NEW}"})
-        [item] = await repo.resolve_effective(host_env={"NEW": "new"})
+        await repo.update(row, env={"TOKEN": "${TOKEN}"}, headers={"authorization": "Bearer ${NEW}"})
+        [item] = await repo.resolve_effective(host_env={"TOKEN": "new", "NEW": "new"})
         assert item.env == {"TOKEN": "new"}
         assert item.headers == {"authorization": "Bearer new", "X-Keep": "keep"}
 
@@ -709,3 +730,120 @@ async def test_legacy_literal_is_hidden_on_read_and_encrypted_on_editor_save(ses
         assert stored.secret_env_json["TOKEN"].startswith("enc:v1:")
         [resolved] = await repo.resolve_effective()
         assert resolved.args == ("--token=old-literal-value",)
+
+
+@pytest.mark.parametrize(
+    ("field", "reference", "removed"),
+    [
+        ("args", ["--token=${TOKEN}"], []),
+        ("url", "https://docs.invalid/?token=${TOKEN}", "https://docs.invalid/"),
+        ("env", {"ALIAS": "${TOKEN}"}, {}),
+        ("headers", {"Authorization": "Bearer ${TOKEN}"}, {}),
+    ],
+)
+async def test_clearing_referenced_launch_secret_restores_missing_state(
+    session_factory, tmp_path, field, reference, removed
+):
+    definition = {"args": ["--token=${TOKEN}"], "command": "fixture"}
+    if field in {"url", "headers"}:
+        definition = {"url": "https://docs.invalid/?token=${TOKEN}", "transport": "http"}
+    async with session_factory() as db:
+        repo = McpServerRepository(db, data_root=tmp_path)
+        row = await repo.create(
+            name="docs", source="imported:claude_code", missing_secret_keys=["launch:TOKEN"], **definition
+        )
+        await repo.update(row, secret_env={"TOKEN": "value"})
+        if field == "env":
+            await repo.update(row, args=[], env=reference)
+        elif field == "headers":
+            await repo.update(row, url="https://docs.invalid/", headers=reference)
+        assert not row.needs_secrets
+
+        await repo.update(row, clear_secret_env_keys=["TOKEN"])
+        assert row.needs_secrets
+        assert row.missing_secret_keys_json == ["launch:TOKEN"]
+        assert not await repo.resolve_effective(host_env={"TOKEN": "unrelated"})
+        await repo.update(row, secret_env={"TOKEN": "replacement"})
+        assert not row.needs_secrets
+        assert len(await repo.resolve_effective()) == 1
+        await repo.update(row, clear_secret_env_keys=["TOKEN"])
+        await repo.update(row, **{field: removed})
+        assert not row.needs_secrets
+        assert len(await repo.resolve_effective()) == 1
+
+
+async def test_effective_reads_current_scopes_in_one_query(concurrent_session_factory):
+    from sqlalchemy import event
+
+    async with concurrent_session_factory() as reader:
+        repo = McpServerRepository(reader)
+        cached = await repo.create(name="docs", transport="http", url="https://before.invalid", enabled=False)
+        await reader.commit()
+        async with concurrent_session_factory() as writer:
+            other = McpServerRepository(writer)
+            row = await other.get(cached.id)
+            await other.update(row, url="https://after.invalid")
+            await other.create(name="docs", transport="http", override_mode="toggle", scope="project", scope_id="demo")
+            await writer.commit()
+
+        statements = []
+        engine = concurrent_session_factory.kw["bind"].sync_engine
+
+        def record_select(conn, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", record_select)
+        try:
+            [current] = await repo.resolve_effective(project_name="demo", session_id="session")
+        finally:
+            event.remove(engine, "before_cursor_execute", record_select)
+        assert (current.url, len(statements)) == ("https://after.invalid", 1)
+
+
+async def test_editor_header_with_default_reaches_claude(session_factory, tmp_path, monkeypatch):
+    from tests.unit.server.agent_runtime.test_claude_code_process_env import _spawned_call
+
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "data"))
+    template = "Bearer ${MCP_TOKEN:-offline}"
+    protected = "${MCP_TOKEN:-sk-fixture-default}"
+    literal = "literal-${MCP_TOKEN:-offline}"
+    transport = httpx.ASGITransport(app=_build_test_app(session_factory))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.post(
+            "/api/v1/mcp-servers",
+            json={
+                "name": "docs",
+                "transport": "http",
+                "url": "https://docs.invalid",
+                "headers": {"Authorization": template},
+            },
+        )
+        assert res.status_code == 201
+        other = await client.post(
+            "/api/v1/mcp-servers",
+            json={
+                "name": "private",
+                "transport": "http",
+                "url": "https://private.invalid",
+                "headers": {"X-Token": protected},
+                "secret_headers": {"X-Literal": literal},
+            },
+        )
+        assert other.status_code == 201
+        assert protected not in other.text
+        assert literal not in other.text
+        listing = (await client.get("/api/v1/mcp-servers")).json()
+        assert listing["servers"][0]["headers"] == {"Authorization": template}
+        assert listing["effective"][0]["headers"] == {"Authorization": template}
+    async with session_factory() as db:
+        row = await db.get(McpServer, other.json()["id"])
+        assert row.secret_headers_json["X-Token"].startswith("enc:v1:")
+        assert row.secret_headers_json["X-Literal"].startswith("enc:v1:")
+        docs, private = await McpServerRepository(db).resolve_effective(host_env={"MCP_TOKEN": "fixture"})
+    assert private.headers == {"X-Token": protected, "X-Literal": literal}
+    assert docs.headers == {"Authorization": "Bearer fixture"}
+    connection = AgentConnection(id=9, display_name="Claude", auth_mode="subscription")
+    _, env, config = await _spawned_call(monkeypatch, tmp_path, connection, {}, mcp_servers=(docs,))
+    reference = config["mcpServers"]["docs"]["headers"]["Authorization"]
+    assert env[reference[2:-1]] == "Bearer fixture"
