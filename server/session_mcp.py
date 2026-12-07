@@ -76,6 +76,7 @@ from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutco
 logger = logging.getLogger(__name__)
 
 SESSION_MCP_PATH = "/mcp"
+SESSION_MCP_RELAY_PREFIX = "/mcp/relay"
 SESSION_TOKEN_PREFIX = "arcreel-sess-"
 _MAX_REQUEST_BODY_BYTES = SourceLoader.DEFAULT_MAX_BYTES * 6 + 1024 * 1024
 _SESSION_ASYNC_TASK_NOTE = (
@@ -105,6 +106,7 @@ class SessionMCPTokenGrant:
     role: SessionRole
     parent_session_id: str | None = None
     parent_tool_call_id: str | None = None
+    allowed_relay_servers: frozenset[str] = frozenset()
     created_at: float = 0.0
 
     @property
@@ -140,6 +142,7 @@ class SessionMCPTokenRegistry:
         role: SessionRole = "main",
         parent_session_id: str | None = None,
         parent_tool_call_id: str | None = None,
+        allowed_relay_servers: Iterable[str] = (),
     ) -> IssuedSessionToken:
         if not session_id.strip():
             raise ValueError("session_id must be non-empty")
@@ -158,6 +161,7 @@ class SessionMCPTokenRegistry:
             role=role,
             parent_session_id=parent_session_id,
             parent_tool_call_id=parent_tool_call_id,
+            allowed_relay_servers=frozenset(allowed_relay_servers),
             created_at=time.monotonic(),
         )
         with self._lock:
@@ -528,6 +532,31 @@ class _SessionMCPPrefixApp:
         await self._manager.handle_request(scope, receive, send)
 
 
+class _OAuthRelayPlaceholderApp:
+    """Phase-2 reserved loopback route for selective per-server HTTP OAuth reverse relay."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        grant = _CURRENT_SESSION_GRANT.get()
+        server_name = str(scope.get("path_params", {}).get("server_name") or "")
+        if grant is None or (grant.allowed_relay_servers and server_name not in grant.allowed_relay_servers):
+            await JSONResponse(
+                {
+                    "error": "relay_forbidden",
+                    "error_description": "Session token is not authorized for this MCP relay server",
+                },
+                status_code=403,
+            )(scope, receive, send)
+            return
+        await JSONResponse(
+            {
+                "error": "oauth_relay_not_enabled",
+                "error_description": "HTTP OAuth reverse relay gateway is reserved for Phase 2",
+                "server_name": server_name,
+            },
+            status_code=501,
+        )(scope, receive, send)
+
+
 class SessionMCPHost:
     """ASGI host for the session-scoped loopback Streamable HTTP MCP endpoint."""
 
@@ -569,8 +598,14 @@ class SessionMCPHost:
             security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False),
         )
         endpoint = _SessionMCPPrefixApp(manager)
+        relay_endpoint = _OAuthRelayPlaceholderApp()
         router_app = Starlette(
             routes=[
+                Route(
+                    f"{SESSION_MCP_RELAY_PREFIX}/{{server_name}}",
+                    endpoint=relay_endpoint,
+                    methods=["GET", "POST", "DELETE"],
+                ),
                 Route(SESSION_MCP_PATH, endpoint=endpoint, methods=["GET", "POST", "DELETE"]),
                 Mount(SESSION_MCP_PATH, app=endpoint),
             ]
@@ -696,6 +731,7 @@ __all__ = [
     "SESSION_ALLOWED_TOOL_IDS",
     "SESSION_DENIED_UNSCOPED_TOOL_IDS",
     "SESSION_MCP_PATH",
+    "SESSION_MCP_RELAY_PREFIX",
     "SESSION_TOKEN_PREFIX",
     "IssuedSessionToken",
     "SessionMCPHost",

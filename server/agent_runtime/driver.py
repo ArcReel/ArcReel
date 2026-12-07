@@ -21,6 +21,7 @@ from lib.i18n import DEFAULT_LOCALE
 
 if TYPE_CHECKING:
     from lib.db.models.agent_connection import AgentConnection
+    from lib.mcp_registry.models import ResolvedMcpServer
 
 
 class EngineError(RuntimeError):
@@ -172,6 +173,8 @@ class EngineSessionSpec:
     locale: str = DEFAULT_LOCALE
     mcp_url: str | None = None
     mcp_bearer_token: str | None = None
+    mcp_servers: tuple[ResolvedMcpServer, ...] = ()
+    explicit_cli_path: str | None = None
     resume_thread_id: str | None = None
     fork_from_thread_id: str | None = None
     fork_anchor_uuid: str | None = None

@@ -1344,7 +1344,7 @@ class AssistantService:
     def list_available_skills(self, project_name: str | None = None) -> list[dict[str, str]]:
         if project_name:
             self.pm.get_project_path(project_name)
-        source_roots = {"agent": agent_profile_dir() / ".claude" / "skills"}
+        source_roots = {"agent": agent_profile_dir() / ".agents" / "skills"}
         skills: list[dict[str, str]] = []
         seen_keys: set[str] = set()
         for scope, root in source_roots.items():

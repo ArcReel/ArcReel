@@ -91,8 +91,13 @@ pytestmark = pytest.mark.usefixtures("bound_db_factory")
 _TOOLS_BY_POLICY = {
     UnscopedToolDeclaration: {
         "create_project",
+        "delete_user_memory",
         "list_global_assets",
         "list_projects",
+        "list_user_memory",
+        "read_user_memory",
+        "search_user_memory",
+        "write_user_memory",
     },
     Blocked: {
         "apply_global_assets",
@@ -101,6 +106,7 @@ _TOOLS_BY_POLICY = {
         "confirm_script_review",
         "delete_asset",
         "delete_project_file",
+        "delete_project_memory",
         "edit_images",
         "edit_source_text",
         "edit_timeline",
@@ -137,6 +143,7 @@ _TOOLS_BY_POLICY = {
         "split_grids",
         "upload_source",
         "upload_to_provider_asset_library",
+        "write_project_memory",
     },
     ReadCheck: {
         "get_asset_sheet_status",
@@ -154,15 +161,18 @@ _TOOLS_BY_POLICY = {
         "get_project_cost",
         "list_active_tasks",
         "list_project_files",
+        "list_project_memory",
         "list_trash_records",
         "merge_asset",
         "patch_episode_meta",
         "patch_project",
         "query_provider_assets",
         "read_project_file",
+        "read_project_memory",
         "release_provider_asset_link",
         "rename_asset",
         "retry_project_migration",
+        "search_project_memory",
     },
 }
 

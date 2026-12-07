@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from lib.agent.agent_memory_store import AgentMemoryStore
 from lib.artifacts.version_manager import VersionManager
 from lib.project import project_trash
 from lib.project.project_manager import ProjectManager
@@ -117,3 +118,20 @@ def test_restore_summary_names_a_new_entry_id_and_stays_quiet_when_nothing_chang
 
     assert "编号已换：E1S03 → E1S04" in restore_trash_record_summary(renumbered)
     assert restore_trash_record_summary(unchanged).strip() == "已恢复："
+
+
+async def test_concurrent_project_removal_after_memory_restore(
+    tmp_path, retire_project_on_trash_change, bound_db_factory
+):
+    ctx = _harness(tmp_path)
+    project = ctx.project_path
+    store = AgentMemoryStore.for_project(project)
+    store.write("page.md", b"note")
+    store.delete("page.md")
+    [record] = project_trash.list_records(project)
+    retired = retire_project_on_trash_change(project)
+
+    outcome = await run_declared_tool("restore_trash_record", ctx, {"record_id": record.id})
+    assert outcome.problem is None
+    assert outcome.value["object"]["kind"] == "memory"
+    assert (retired / record.files[0]).read_bytes() == b"note"

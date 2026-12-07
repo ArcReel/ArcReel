@@ -41,6 +41,21 @@ from tests.integration.server.agent_tool_support import CLAIMED_BASIS_DIGEST, To
 
 
 @pytest.fixture
+def retire_project_on_trash_change(request):
+    def register(project: Path) -> Path:
+        retired = project.with_name("retired")
+
+        def on_change(project_name, _source, changes):
+            if project_name == project.name and any(change["entity_type"] == "trash" for change in changes):
+                project.rename(retired)
+
+        request.addfinalizer(register_project_change_batch_listener(on_change))
+        return retired
+
+    return register
+
+
+@pytest.fixture
 def configure_storyboard_image_model(monkeypatch):
     async def configure(sessions: async_sessionmaker[AsyncSession], limit: int) -> tuple[str, str]:
         bind_session_factory(monkeypatch, sessions)

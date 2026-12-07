@@ -50,6 +50,7 @@ from lib.db.base import utc_now
 from lib.db.engine import AsyncSessionFactory
 from lib.db.models.object_storage import FormalObject, FormalObjectRef, ObjectStorageConnection
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
+from lib.db.repositories.project_records import parse_deleted_project_name, purge_retired_project_records
 from lib.infra.api_errors import BadGatewayError, ConflictError
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async, run_sync_transaction
 from lib.infra.content_digest import sha256_file
@@ -757,7 +758,12 @@ def _trash_uses(project_path: Path, uses: _Uses) -> None:
 
 
 async def _replace_holder_uses(
-    session_factory: AsyncSessionFactory, holder: str, uses: _Uses, states: frozenset[str]
+    session_factory: AsyncSessionFactory,
+    holder: str,
+    uses: _Uses,
+    states: frozenset[str],
+    *,
+    purge_retired_project: bool = False,
 ) -> set[int]:
     """把引用方 ``holder`` 在 ``states`` 里的引用改成恰好是 ``uses``，返回被撤下引用的对象 ID。不删除对象。
 
@@ -801,6 +807,8 @@ async def _replace_holder_uses(
                     object_id=object_id, project_name=holder, content_version_id=content_version_id, state=state
                 )
             )
+        if purge_retired_project:
+            await purge_retired_project_records(session, holder)
         await session.commit()
         return released
 
@@ -1129,7 +1137,9 @@ async def release_holder(holder: str, session_factory: AsyncSessionFactory | Non
     进行中提交的占用不撤，由该提交结算。
     """
     session_factory = session_factory or _default_session_factory()
-    released = await _replace_holder_uses(session_factory, holder, {}, _HELD_STATES)
+    released = await _replace_holder_uses(
+        session_factory, holder, {}, _HELD_STATES, purge_retired_project=parse_deleted_project_name(holder) is not None
+    )
     return await collect_unreferenced_objects(released, session_factory)
 
 
@@ -1147,7 +1157,6 @@ async def retain_formal_objects(
 
     单个项目失败只记日志，不影响其余项目。
     """
-    from lib.db.repositories.project_records import parse_deleted_project_name
     from lib.infra.data_root_layout import list_project_dirs
     from lib.project.project_trash import RETENTION
 

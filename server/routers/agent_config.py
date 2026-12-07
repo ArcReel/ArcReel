@@ -53,6 +53,7 @@ from lib.db.models.agent_connection import AgentConnection
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import BadRequestError, UnprocessableError
+from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     DriverRegistry,
@@ -61,6 +62,7 @@ from server.agent_runtime.driver import (
     EngineError,
     OAuthLoginStart,
 )
+from server.auth import reject_embedded_agent
 from server.i18n import Translator
 
 logger = logging.getLogger(__name__)
@@ -75,6 +77,14 @@ def get_driver_registry() -> DriverRegistry:
 
 
 RegistryDep = Annotated[DriverRegistry, Depends(get_driver_registry)]
+
+
+async def _instance_cli_paths(session: AsyncSession = Depends(get_async_session)) -> dict[str, str]:
+    settings = await SystemSettingRepository(session).get_prefixed("agent_cli_path_")
+    return get_explicit_cli_paths_from_settings(settings)
+
+
+InstanceCliPaths = Annotated[dict[str, str], Depends(_instance_cli_paths)]
 
 
 class PresetProviderResponse(BaseModel):
@@ -368,9 +378,12 @@ async def list_connections(
     return ConnectionListResponse(connections=[_conn_to_response(c, settings) for c in conns])
 
 
-@router.post("/connections", response_model=ConnectionResponse, status_code=201)
+@router.post(
+    "/connections", response_model=ConnectionResponse, status_code=201, dependencies=[Depends(reject_embedded_agent)]
+)
 async def create_connection(
     registry: RegistryDep,
+    cli_paths: InstanceCliPaths,
     body: CreateConnectionRequest,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
@@ -398,7 +411,9 @@ async def create_connection(
         if not account_ref or not account_label:
             driver = registry.get(engine_kind)
             if driver is not None:
-                probe = await driver.probe_auth(cli_path=body.cli_path, state_dir=state_dir)
+                probe = await driver.probe_auth(
+                    cli_path=body.cli_path or cli_paths.get(engine_kind), state_dir=state_dir
+                )
                 account_ref = account_ref or probe.account_ref
                 account_label = account_label or probe.account_label
                 plan_tier = plan_tier or probe.plan_tier
@@ -462,7 +477,9 @@ async def create_connection(
     return _conn_to_response(conn, await SystemSettingRepository(session).get_all())
 
 
-@router.patch("/connections/{conn_id}", response_model=ConnectionResponse)
+@router.patch(
+    "/connections/{conn_id}", response_model=ConnectionResponse, dependencies=[Depends(reject_embedded_agent)]
+)
 async def update_connection(
     registry: RegistryDep,
     conn_id: int,
@@ -508,7 +525,11 @@ async def update_connection(
     return _conn_to_response(conn, await SystemSettingRepository(session).get_all())
 
 
-@router.put("/connections/{conn_id}/tiers/{tier}/binding", response_model=ConnectionResponse)
+@router.put(
+    "/connections/{conn_id}/tiers/{tier}/binding",
+    response_model=ConnectionResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def bind_tier(
     conn_id: int,
     tier: Tier,
@@ -526,7 +547,11 @@ async def bind_tier(
     return _conn_to_response(conn, await SystemSettingRepository(session).get_all())
 
 
-@router.delete("/connections/{conn_id}/tiers/{tier}/binding", response_model=ConnectionResponse)
+@router.delete(
+    "/connections/{conn_id}/tiers/{tier}/binding",
+    response_model=ConnectionResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def unbind_tier(
     conn_id: int,
     tier: Tier,
@@ -540,7 +565,7 @@ async def unbind_tier(
     return _conn_to_response(conn, await SystemSettingRepository(session).get_all())
 
 
-@router.delete("/connections/{conn_id}", status_code=204)
+@router.delete("/connections/{conn_id}", status_code=204, dependencies=[Depends(reject_embedded_agent)])
 async def delete_connection(
     conn_id: int,
     _t: Translator,
@@ -575,7 +600,9 @@ def raise_unsupported_agent_effort(exc: UnsupportedAgentReasoningEffortError) ->
     ) from exc
 
 
-@router.post("/connections/{conn_id}/activate", response_model=ActivateResponse)
+@router.post(
+    "/connections/{conn_id}/activate", response_model=ActivateResponse, dependencies=[Depends(reject_embedded_agent)]
+)
 async def activate_connection(
     registry: RegistryDep,
     conn_id: int,
@@ -611,9 +638,10 @@ class CompleteOAuthCallbackRequest(BaseModel):
     code: str | None = None
 
 
-@router.get("/oauth/probe", response_model=EngineAuthProbe)
+@router.get("/oauth/probe", response_model=EngineAuthProbe, dependencies=[Depends(reject_embedded_agent)])
 async def probe_oauth(
     registry: RegistryDep,
+    cli_paths: InstanceCliPaths,
     _t: Translator,
     engine_kind: str = Query("claude_code"),
     cli_path: str | None = Query(None),
@@ -623,17 +651,19 @@ async def probe_oauth(
     driver = registry.get(engine_kind)
     if driver is None:
         return EngineAuthProbe(engine_kind=engine_kind, cli_installed=False)
-    return await driver.probe_auth(cli_path=cli_path, state_dir=state_dir)
+    return await driver.probe_auth(cli_path=cli_path or cli_paths.get(engine_kind), state_dir=state_dir)
 
 
-@router.post("/oauth/login", response_model=OAuthLoginStart)
-async def start_oauth_login(registry: RegistryDep, body: StartOAuthLoginRequest, _t: Translator) -> OAuthLoginStart:
+@router.post("/oauth/login", response_model=OAuthLoginStart, dependencies=[Depends(reject_embedded_agent)])
+async def start_oauth_login(
+    registry: RegistryDep, cli_paths: InstanceCliPaths, body: StartOAuthLoginRequest, _t: Translator
+) -> OAuthLoginStart:
     state_dir = _validated_state_dir(body.state_dir, _t)
     try:
         driver = registry.require(body.engine_kind)
         return await driver.start_oauth_login(
             mode=body.mode,
-            cli_path=body.cli_path,
+            cli_path=body.cli_path or cli_paths.get(body.engine_kind),
             state_dir=state_dir,
         )
     except EngineError as exc:
@@ -653,7 +683,9 @@ async def poll_oauth_login(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.post("/oauth/login/{login_id}/callback", response_model=OAuthLoginStart)
+@router.post(
+    "/oauth/login/{login_id}/callback", response_model=OAuthLoginStart, dependencies=[Depends(reject_embedded_agent)]
+)
 async def complete_oauth_callback(
     registry: RegistryDep,
     login_id: str,
@@ -684,20 +716,25 @@ class AccountLimitsResponse(BaseModel):
     accounts: list[ConnectionLimitsEntry]
 
 
-async def _connection_account_limits(conn: AgentConnection, registry: DriverRegistry) -> list[AccountLimitWindow]:
+async def _connection_account_limits(
+    conn: AgentConnection, registry: DriverRegistry, cli_paths: dict[str, str]
+) -> list[AccountLimitWindow]:
     if conn.auth_mode != "subscription" and not conn.account_ref:
         return []
     driver = registry.get(conn.engine_kind)
     if driver is None:
         return []
     return await driver.get_account_limits(
-        account_ref=conn.account_ref, cli_path=conn.cli_path, state_dir=conn.state_dir
+        account_ref=conn.account_ref,
+        cli_path=conn.cli_path or cli_paths.get(conn.engine_kind),
+        state_dir=conn.state_dir,
     )
 
 
-@router.get("/limits", response_model=AccountLimitsResponse)
+@router.get("/limits", response_model=AccountLimitsResponse, dependencies=[Depends(reject_embedded_agent)])
 async def get_all_account_limits(
     registry: RegistryDep,
+    cli_paths: InstanceCliPaths,
     session: AsyncSession = Depends(get_async_session),
 ) -> AccountLimitsResponse:
     conns = await AgentConnectionRepository(session).list_for_user()
@@ -706,7 +743,7 @@ async def get_all_account_limits(
         if conn.auth_mode != "subscription" and conn.billing_mode != "subscription":
             continue
         try:
-            windows = await _connection_account_limits(conn, registry)
+            windows = await _connection_account_limits(conn, registry, cli_paths)
         except Exception:
             logger.debug("获取账号额度窗口失败 connection_id=%s", conn.id, exc_info=True)
             windows = []
@@ -724,9 +761,12 @@ async def get_all_account_limits(
     return AccountLimitsResponse(accounts=accounts)
 
 
-@router.get("/connections/{conn_id}/limits", response_model=ConnectionLimitsEntry)
+@router.get(
+    "/connections/{conn_id}/limits", response_model=ConnectionLimitsEntry, dependencies=[Depends(reject_embedded_agent)]
+)
 async def get_connection_limits(
     registry: RegistryDep,
+    cli_paths: InstanceCliPaths,
     conn_id: int,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
@@ -734,7 +774,7 @@ async def get_connection_limits(
     conn = await AgentConnectionRepository(session).get(conn_id)
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
-    windows = await _connection_account_limits(conn, registry)
+    windows = await _connection_account_limits(conn, registry, cli_paths)
     return ConnectionLimitsEntry(
         connection_id=conn.id,
         display_name=conn.display_name,
@@ -798,7 +838,9 @@ async def get_agent_session_defaults(
     )
 
 
-@router.put("/session-defaults", response_model=AgentSessionDefaultsResponse)
+@router.put(
+    "/session-defaults", response_model=AgentSessionDefaultsResponse, dependencies=[Depends(reject_embedded_agent)]
+)
 async def update_agent_session_defaults(
     registry: RegistryDep,
     body: UpdateAgentSessionDefaultsRequest,
@@ -936,7 +978,9 @@ async def _run_and_serialize(
     return _serialize_test_response(result)
 
 
-@router.post("/test-connection", response_model=TestConnectionResponseModel)
+@router.post(
+    "/test-connection", response_model=TestConnectionResponseModel, dependencies=[Depends(reject_embedded_agent)]
+)
 async def run_draft_connection_test(
     body: TestConnectionRequest,
     _t: Translator,
@@ -950,9 +994,14 @@ async def run_draft_connection_test(
     )
 
 
-@router.post("/connections/{conn_id}/test", response_model=TestConnectionResponseModel)
+@router.post(
+    "/connections/{conn_id}/test",
+    response_model=TestConnectionResponseModel,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def run_connection_test(
     registry: RegistryDep,
+    cli_paths: InstanceCliPaths,
     conn_id: int,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
@@ -975,7 +1024,9 @@ async def run_connection_test(
                 suggestion=None,
                 messages_url="",
             )
-        probe = await driver.probe_auth(cli_path=conn.cli_path, state_dir=conn.state_dir)
+        probe = await driver.probe_auth(
+            cli_path=conn.cli_path or cli_paths.get(conn.engine_kind), state_dir=conn.state_dir
+        )
         ok = probe.cli_installed and probe.logged_in
         return TestConnectionResponseModel(
             overall="ok" if ok else "fail",

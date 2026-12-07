@@ -479,7 +479,7 @@ def profile_env(tmp_path_factory):
     Tests exercising another profile location set ``ARCREEL_PROFILE_DIR`` explicitly.
     """
     profile_dir = tmp_path_factory.mktemp("agent-runtime-profile")
-    (profile_dir / "CLAUDE.md").write_text("", encoding="utf-8")
+    (profile_dir / "AGENTS.md").write_text("", encoding="utf-8")
 
     previous = os.environ.get("ARCREEL_PROFILE_DIR")
     os.environ["ARCREEL_PROFILE_DIR"] = str(profile_dir)

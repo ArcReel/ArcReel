@@ -116,6 +116,29 @@ describe("useAgentMemory", () => {
     expect(result.current.overview).toEqual(OVERVIEW);
   });
 
+  it("删除或清空成功后即使刷新失败也不再列出已移除的文件", async () => {
+    vi.spyOn(API, "getAgentMemory")
+      .mockResolvedValueOnce(OVERVIEW)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new Error("offline"));
+    const { result } = renderHook(() => useAgentMemory({ level: "user" }));
+    await waitFor(() => expect(result.current.overview).toEqual(OVERVIEW));
+
+    await act(async () => {
+      result.current.forget("tone.md");
+      await result.current.reload();
+    });
+    expect(result.current.error).toBe("offline");
+    expect(result.current.overview?.files).toEqual([]);
+    expect(result.current.overview?.index.exists).toBe(true);
+
+    await act(async () => {
+      result.current.forget();
+      await result.current.reload();
+    });
+    expect(result.current.overview?.index.exists).toBe(false);
+  });
+
   it("卸载时作废在途请求", async () => {
     const signals: (AbortSignal | undefined)[] = [];
     vi.spyOn(API, "getAgentMemory").mockImplementation((_scope, options = {}) => {

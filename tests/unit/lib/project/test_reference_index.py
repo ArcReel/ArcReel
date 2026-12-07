@@ -155,6 +155,8 @@ def indexed_project_dir(tmp_path: Path) -> Path:
         ("source/raw/draft.docx", FileReference(FileRole.UNREFERENCED, FileOwner("source"))),
         ("storyboards/scene_E1S09.png", FileReference(FileRole.UNREFERENCED)),
         ("run_video_gen.py", FileReference(FileRole.UNREFERENCED)),
+        ("AGENTS.md", FileReference(FileRole.AGENT_CONFIG)),
+        (".agents/skills/own-skill/SKILL.md", FileReference(FileRole.AGENT_CONFIG)),
         ("CLAUDE.md", FileReference(FileRole.AGENT_CONFIG)),
         (".claude/skills/own-skill/SKILL.md", FileReference(FileRole.AGENT_CONFIG)),
         (".arcreel/memory/MEMORY.md", FileReference(FileRole.MEMORY, FileOwner("memory", id="MEMORY.md"))),

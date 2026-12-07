@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from server.agent_toolset.agent_memory import AGENT_MEMORY_TOOLS
 from server.agent_toolset.asset_library import ASSET_LIBRARY_TOOLS
 from server.agent_toolset.content_read import CONTENT_READ_TOOLS
 from server.agent_toolset.declaration import AgentToolDeclaration, Blocked, ToolDeclaration, UnscopedToolDeclaration
@@ -49,6 +50,7 @@ AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *EPISODE_PLANNING_TOOLS,
     *WORKFLOW_COMPLETION_TOOLS,
     *PROJECT_TRASH_TOOLS,
+    *AGENT_MEMORY_TOOLS,
 )
 
 ARCREEL_MCP_TOOL_IDS: tuple[str, ...] = tuple(declaration.name for declaration in AGENT_TOOLSET)

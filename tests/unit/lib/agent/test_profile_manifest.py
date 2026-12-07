@@ -31,12 +31,12 @@ def test_enumerate_profile_files_includes_top_md_and_claude_tree(
     tmp_path: Path,
 ) -> None:
     profile = tmp_path / "profile"
-    (profile / ".claude" / "skills" / "demo").mkdir(parents=True)
-    (profile / ".claude" / "skills" / "demo" / "SKILL.md").write_text("x")
-    (profile / "CLAUDE.md").write_text("top")
+    (profile / ".agents" / "skills" / "demo").mkdir(parents=True)
+    (profile / ".agents" / "skills" / "demo" / "SKILL.md").write_text("x")
+    (profile / "AGENTS.md").write_text("top")
 
     files = enumerate_profile_files(profile)
-    assert files == {"CLAUDE.md", ".claude/skills/demo/SKILL.md"}
+    assert files == {"AGENTS.md", ".agents/skills/demo/SKILL.md"}
 
 
 def test_enumerate_profile_files_empty_when_missing_roots(tmp_path: Path) -> None:
@@ -48,11 +48,11 @@ def test_enumerate_profile_files_empty_when_missing_roots(tmp_path: Path) -> Non
 def test_enumerate_profile_files_includes_claude_variants(tmp_path: Path) -> None:
     profile = tmp_path / "profile"
     profile.mkdir()
-    (profile / "CLAUDE.narration.md").write_text("n")
-    (profile / "CLAUDE.drama.md").write_text("d")
+    (profile / "AGENTS.narration.md").write_text("n")
+    (profile / "AGENTS.drama.md").write_text("d")
 
     files = enumerate_profile_files(profile)
-    assert files == {"CLAUDE.narration.md", "CLAUDE.drama.md"}
+    assert files == {"AGENTS.narration.md", "AGENTS.drama.md"}
 
 
 def test_enumerate_profile_files_ignores_unrelated_top_files(tmp_path: Path) -> None:
@@ -60,25 +60,25 @@ def test_enumerate_profile_files_ignores_unrelated_top_files(tmp_path: Path) -> 
     时把目标当作 d_exists=False 误判进 tombstone 分支。"""
     profile = tmp_path / "profile"
     profile.mkdir()
-    (profile / "CLAUDE.md").write_text("top")
+    (profile / "AGENTS.md").write_text("top")
     (profile / "README.md").write_text("noise")
     (profile / "CHANGELOG.md").write_text("noise")
     (profile / "foo.narration.md").write_text("noise variant")
 
     files = enumerate_profile_files(profile)
-    assert files == {"CLAUDE.md"}
+    assert files == {"AGENTS.md"}
 
 
 def test_enumerate_dest_files_skips_manifest_self_and_lock(tmp_path: Path) -> None:
     project = tmp_path / "proj"
-    (project / ".claude").mkdir(parents=True)
-    (project / ".claude" / "skill.md").write_text("x")
-    (project / "CLAUDE.md").write_text("top")
+    (project / ".agents").mkdir(parents=True)
+    (project / ".agents" / "skill.md").write_text("x")
+    (project / "AGENTS.md").write_text("top")
     (project / MANIFEST_FILENAME).write_text("{}")
     (project / LOCK_FILENAME).write_text("")
 
     files = enumerate_dest_files(project)
-    assert files == {"CLAUDE.md", ".claude/skill.md"}
+    assert files == {"AGENTS.md", ".agents/skill.md"}
     assert MANIFEST_FILENAME not in files
     assert LOCK_FILENAME not in files
 
@@ -86,11 +86,11 @@ def test_enumerate_dest_files_skips_manifest_self_and_lock(tmp_path: Path) -> No
 def test_enumerate_files_uses_posix_separator(tmp_path: Path) -> None:
     """跨平台共享 docker volume 时 manifest key 不能用反斜杠。"""
     profile = tmp_path / "profile"
-    (profile / ".claude" / "skills" / "a" / "b").mkdir(parents=True)
-    (profile / ".claude" / "skills" / "a" / "b" / "c.md").write_text("x")
+    (profile / ".agents" / "skills" / "a" / "b").mkdir(parents=True)
+    (profile / ".agents" / "skills" / "a" / "b" / "c.md").write_text("x")
 
     files = enumerate_profile_files(profile)
-    assert ".claude/skills/a/b/c.md" in files
+    assert ".agents/skills/a/b/c.md" in files
     for rel in files:
         assert "\\" not in rel
 
@@ -266,7 +266,7 @@ def test_load_manifest_entry_not_dict_returns_none(tmp_path: Path, bad_entry) ->
     payload = {
         "schema_version": MANIFEST_SCHEMA_VERSION,
         "profile_id": EXPECTED_PROFILE_ID,
-        "entries": {".claude/x.md": bad_entry},
+        "entries": {".agents/x.md": bad_entry},
     }
     (project / MANIFEST_FILENAME).write_text(json.dumps(payload))
     assert load_manifest(project) is None
@@ -279,7 +279,7 @@ def test_load_manifest_entry_unknown_source_returns_none(tmp_path: Path) -> None
     payload = {
         "schema_version": MANIFEST_SCHEMA_VERSION,
         "profile_id": EXPECTED_PROFILE_ID,
-        "entries": {".claude/x.md": {"source": "alien", "sha256": "abc"}},
+        "entries": {".agents/x.md": {"source": "alien", "sha256": "abc"}},
     }
     (project / MANIFEST_FILENAME).write_text(json.dumps(payload))
     assert load_manifest(project) is None
@@ -292,7 +292,7 @@ def test_load_manifest_profile_entry_without_sha_returns_none(tmp_path: Path) ->
     payload = {
         "schema_version": MANIFEST_SCHEMA_VERSION,
         "profile_id": EXPECTED_PROFILE_ID,
-        "entries": {".claude/x.md": {"source": "profile"}},
+        "entries": {".agents/x.md": {"source": "profile"}},
     }
     (project / MANIFEST_FILENAME).write_text(json.dumps(payload))
     assert load_manifest(project) is None
@@ -302,7 +302,7 @@ def test_load_manifest_permission_error_propagates(tmp_path: Path, monkeypatch: 
     """PermissionError / 其他 OSError 必须向上抛，不能被吞成 None 触发破坏性 reset。
 
     场景：磁盘暂时性 I/O 故障 / 文件被其他进程锁 / 权限被改坏。这些都不应升级成
-    "manifest 缺失 → 全量重置 .claude/CLAUDE.md"。
+    "manifest 缺失 → 全量重置 .claude/AGENTS.md"。
     """
     project = tmp_path / "proj"
     project.mkdir()
@@ -326,7 +326,7 @@ def test_load_manifest_permission_error_propagates(tmp_path: Path, monkeypatch: 
     "evil",
     [
         "../escape",
-        ".claude/../../etc/passwd",
+        ".agents/../../etc/passwd",
         "/etc/passwd",
         MANIFEST_FILENAME,
         LOCK_FILENAME,
@@ -349,7 +349,7 @@ def test_normalize_rel_path_rejects_non_string(bad) -> None:
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        (".claude/skills/demo/SKILL.md", ".claude/skills/demo/SKILL.md"),
+        (".agents/skills/demo/SKILL.md", ".agents/skills/demo/SKILL.md"),
         ("a//b", "a/b"),
         ("a/./b", "a/b"),
     ],
@@ -380,15 +380,15 @@ def test_valid_content_modes_constant() -> None:
 def _make_profile(tmp_path: Path) -> Path:
     """构造典型 profile：通用文件 + narration/drama/ad 变体配对。"""
     profile = tmp_path / "profile"
-    (profile / ".claude" / "skills" / "video-workflow").mkdir(parents=True)
-    (profile / ".claude" / "agents").mkdir(parents=True)
-    (profile / ".claude" / "agents" / "review-images.md").write_text("common")
-    (profile / "CLAUDE.narration.md").write_text("narration top")
-    (profile / "CLAUDE.drama.md").write_text("drama top")
-    (profile / "CLAUDE.ad.md").write_text("ad top")
-    (profile / ".claude" / "skills" / "video-workflow" / "SKILL.narration.md").write_text("nar skill")
-    (profile / ".claude" / "skills" / "video-workflow" / "SKILL.drama.md").write_text("dra skill")
-    (profile / ".claude" / "skills" / "video-workflow" / "SKILL.ad.md").write_text("ad skill")
+    (profile / ".agents" / "skills" / "video-workflow").mkdir(parents=True)
+    (profile / ".agents" / "agents").mkdir(parents=True)
+    (profile / ".agents" / "agents" / "review-images.md").write_text("common")
+    (profile / "AGENTS.narration.md").write_text("narration top")
+    (profile / "AGENTS.drama.md").write_text("drama top")
+    (profile / "AGENTS.ad.md").write_text("ad top")
+    (profile / ".agents" / "skills" / "video-workflow" / "SKILL.narration.md").write_text("nar skill")
+    (profile / ".agents" / "skills" / "video-workflow" / "SKILL.drama.md").write_text("dra skill")
+    (profile / ".agents" / "skills" / "video-workflow" / "SKILL.ad.md").write_text("ad skill")
     return profile
 
 
@@ -399,9 +399,9 @@ def test_resolve_for_narration_picks_narration_variants(tmp_path: Path) -> None:
     mapping = resolve_profile_files_for_mode(profile, "narration")
 
     assert mapping == {
-        "CLAUDE.md": "CLAUDE.narration.md",
-        ".claude/agents/review-images.md": ".claude/agents/review-images.md",
-        ".claude/skills/video-workflow/SKILL.md": ".claude/skills/video-workflow/SKILL.narration.md",
+        "AGENTS.md": "AGENTS.narration.md",
+        ".agents/agents/review-images.md": ".agents/agents/review-images.md",
+        ".agents/skills/video-workflow/SKILL.md": ".agents/skills/video-workflow/SKILL.narration.md",
     }
 
 
@@ -411,8 +411,8 @@ def test_resolve_for_drama_picks_drama_variants(tmp_path: Path) -> None:
     profile = _make_profile(tmp_path)
     mapping = resolve_profile_files_for_mode(profile, "drama")
 
-    assert mapping[".claude/skills/video-workflow/SKILL.md"] == ".claude/skills/video-workflow/SKILL.drama.md"
-    assert mapping["CLAUDE.md"] == "CLAUDE.drama.md"
+    assert mapping[".agents/skills/video-workflow/SKILL.md"] == ".agents/skills/video-workflow/SKILL.drama.md"
+    assert mapping["AGENTS.md"] == "AGENTS.drama.md"
 
 
 def test_resolve_for_ad_picks_ad_variants(tmp_path: Path) -> None:
@@ -421,8 +421,8 @@ def test_resolve_for_ad_picks_ad_variants(tmp_path: Path) -> None:
     profile = _make_profile(tmp_path)
     mapping = resolve_profile_files_for_mode(profile, "ad")
 
-    assert mapping["CLAUDE.md"] == "CLAUDE.ad.md"
-    assert mapping[".claude/skills/video-workflow/SKILL.md"] == ".claude/skills/video-workflow/SKILL.ad.md"
+    assert mapping["AGENTS.md"] == "AGENTS.ad.md"
+    assert mapping[".agents/skills/video-workflow/SKILL.md"] == ".agents/skills/video-workflow/SKILL.ad.md"
 
 
 def test_repo_profile_resolves_for_every_content_mode() -> None:
@@ -432,8 +432,8 @@ def test_repo_profile_resolves_for_every_content_mode() -> None:
     repo_profile = Path(__file__).resolve().parents[4] / "agent_runtime_profile"
     for mode in sorted(VALID_CONTENT_MODES):
         mapping = resolve_profile_files_for_mode(repo_profile, mode)
-        assert mapping["CLAUDE.md"] == f"CLAUDE.{mode}.md"
-        assert mapping[".claude/skills/video-workflow/SKILL.md"] == ".claude/skills/video-workflow/SKILL.md"
+        assert mapping["AGENTS.md"] == f"AGENTS.{mode}.md"
+        assert mapping[".agents/skills/video-workflow/SKILL.md"] == ".agents/skills/video-workflow/SKILL.md"
 
 
 def test_sync_ad_project_writes_ad_variant(tmp_path: Path) -> None:
@@ -445,9 +445,9 @@ def test_sync_ad_project_writes_ad_variant(tmp_path: Path) -> None:
 
     sync_profile_to_project(profile, project, content_mode="ad")
 
-    assert (project / "CLAUDE.md").read_text() == "ad top"
-    assert (project / ".claude" / "skills" / "video-workflow" / "SKILL.md").read_text() == "ad skill"
-    assert not (project / "CLAUDE.ad.md").exists()
+    assert (project / "AGENTS.md").read_text() == "ad top"
+    assert (project / ".agents" / "skills" / "video-workflow" / "SKILL.md").read_text() == "ad skill"
+    assert not (project / "AGENTS.ad.md").exists()
 
 
 def test_resolve_unpaired_variant_raises(tmp_path: Path) -> None:
@@ -456,7 +456,7 @@ def test_resolve_unpaired_variant_raises(tmp_path: Path) -> None:
 
     profile = tmp_path / "profile"
     profile.mkdir()
-    (profile / "CLAUDE.narration.md").write_text("only narration")
+    (profile / "AGENTS.narration.md").write_text("only narration")
 
     with pytest.raises(ProfileMisconfiguredError, match="missing variant"):
         resolve_profile_files_for_mode(profile, "narration")
@@ -468,9 +468,9 @@ def test_resolve_common_plus_variant_collision_raises(tmp_path: Path) -> None:
 
     profile = tmp_path / "profile"
     profile.mkdir()
-    (profile / "CLAUDE.md").write_text("common")
-    (profile / "CLAUDE.narration.md").write_text("variant")
-    (profile / "CLAUDE.drama.md").write_text("variant")
+    (profile / "AGENTS.md").write_text("common")
+    (profile / "AGENTS.narration.md").write_text("variant")
+    (profile / "AGENTS.drama.md").write_text("variant")
 
     with pytest.raises(ProfileMisconfiguredError, match=r"common.*variant"):
         resolve_profile_files_for_mode(profile, "narration")
@@ -489,11 +489,11 @@ def test_resolve_double_dot_filename_not_treated_as_variant(tmp_path: Path) -> N
     from lib.agent.profile_manifest import resolve_profile_files_for_mode
 
     profile = tmp_path / "profile"
-    (profile / ".claude").mkdir(parents=True)
-    (profile / ".claude" / "weird.narration.bar.md").write_text("not a variant")
+    (profile / ".agents").mkdir(parents=True)
+    (profile / ".agents" / "weird.narration.bar.md").write_text("not a variant")
 
     mapping = resolve_profile_files_for_mode(profile, "narration")
-    assert mapping == {".claude/weird.narration.bar.md": ".claude/weird.narration.bar.md"}
+    assert mapping == {".agents/weird.narration.bar.md": ".agents/weird.narration.bar.md"}
 
 
 def test_manifest_empty_has_none_content_mode() -> None:
@@ -573,10 +573,10 @@ def test_sync_narration_project_writes_narration_variant(tmp_path: Path) -> None
 
     sync_profile_to_project(profile, project, content_mode="narration")
 
-    assert (project / "CLAUDE.md").read_text() == "narration top"
-    assert (project / ".claude" / "skills" / "video-workflow" / "SKILL.md").read_text() == "nar skill"
-    assert not (project / "CLAUDE.narration.md").exists()
-    assert not (project / "CLAUDE.drama.md").exists()
+    assert (project / "AGENTS.md").read_text() == "narration top"
+    assert (project / ".agents" / "skills" / "video-workflow" / "SKILL.md").read_text() == "nar skill"
+    assert not (project / "AGENTS.narration.md").exists()
+    assert not (project / "AGENTS.drama.md").exists()
 
 
 def test_sync_drama_project_writes_drama_variant(tmp_path: Path) -> None:
@@ -586,7 +586,7 @@ def test_sync_drama_project_writes_drama_variant(tmp_path: Path) -> None:
     project = _fresh_project(tmp_path / "proj_root")
 
     sync_profile_to_project(profile, project, content_mode="drama")
-    assert (project / "CLAUDE.md").read_text() == "drama top"
+    assert (project / "AGENTS.md").read_text() == "drama top"
 
 
 def test_sync_writes_manifest_content_mode(tmp_path: Path) -> None:
@@ -608,14 +608,14 @@ def test_sync_mode_mismatch_triggers_reset(tmp_path: Path) -> None:
     project = _fresh_project(tmp_path / "proj_root")
 
     sync_profile_to_project(profile, project, content_mode="narration")
-    assert (project / "CLAUDE.md").read_text() == "narration top"
+    assert (project / "AGENTS.md").read_text() == "narration top"
 
     sync_profile_to_project(profile, project, content_mode="drama")
-    assert (project / "CLAUDE.md").read_text() == "drama top"
+    assert (project / "AGENTS.md").read_text() == "drama top"
 
 
 def test_sync_legacy_manifest_migrates_without_reset(tmp_path: Path) -> None:
-    """老 manifest（无 content_mode）+ 未改的 CLAUDE.md → 决策 #4 升级 + 写入 mode。"""
+    """老 manifest（无 content_mode）+ 未改的 AGENTS.md → 决策 #4 升级 + 写入 mode。"""
     from lib.agent.profile_manifest import sync_profile_to_project
 
     profile = _make_profile(tmp_path)
@@ -628,7 +628,7 @@ def test_sync_legacy_manifest_migrates_without_reset(tmp_path: Path) -> None:
     sync_profile_to_project(profile, project, content_mode="narration")
     after = json.loads(manifest_path.read_text())
     assert after["content_mode"] == "narration"
-    assert (project / "CLAUDE.md").read_text() == "narration top"
+    assert (project / "AGENTS.md").read_text() == "narration top"
 
 
 def test_sync_invalid_mode_raises(tmp_path: Path) -> None:
@@ -641,17 +641,17 @@ def test_sync_invalid_mode_raises(tmp_path: Path) -> None:
 
 
 def test_force_resync_picks_correct_variant(tmp_path: Path) -> None:
-    """传逻辑路径 'CLAUDE.md'，按 mode 选对应变体源文件。"""
+    """传逻辑路径 'AGENTS.md'，按 mode 选对应变体源文件。"""
     from lib.agent.profile_manifest import force_resync_profile, sync_profile_to_project
 
     profile = _make_profile(tmp_path)
     project = _fresh_project(tmp_path / "proj_root")
     sync_profile_to_project(profile, project, content_mode="narration")
 
-    (project / "CLAUDE.md").write_text("user-edited")
+    (project / "AGENTS.md").write_text("user-edited")
 
-    force_resync_profile(profile, project, content_mode="narration", paths=["CLAUDE.md"])
-    assert (project / "CLAUDE.md").read_text() == "narration top"
+    force_resync_profile(profile, project, content_mode="narration", paths=["AGENTS.md"])
+    assert (project / "AGENTS.md").read_text() == "narration top"
 
 
 def test_force_resync_full_uses_mapping(tmp_path: Path) -> None:
@@ -661,7 +661,7 @@ def test_force_resync_full_uses_mapping(tmp_path: Path) -> None:
     profile = _make_profile(tmp_path)
     project = _fresh_project(tmp_path / "proj_root")
     force_resync_profile(profile, project, content_mode="drama")
-    assert (project / "CLAUDE.md").read_text() == "drama top"
+    assert (project / "AGENTS.md").read_text() == "drama top"
 
 
 @pytest.mark.parametrize("mode", ["narration", "drama", "ad"])
@@ -671,33 +671,33 @@ def test_variants_to_common_upgrade_preserves_modified_legacy_files_and_reports_
     profile = _make_profile(tmp_path)
     project = _fresh_project(tmp_path / "proj_root")
     sync_profile_to_project(profile, project, content_mode=mode)
-    old_agent = project / ".claude" / "agents" / "review-images.md"
+    old_agent = project / ".agents" / "agents" / "review-images.md"
     old_agent.write_text("user customized legacy agent", encoding="utf-8")
 
-    for path in profile.glob("CLAUDE.*.md"):
+    for path in profile.glob("AGENTS.*.md"):
         path.unlink()
-    workflow = profile / ".claude" / "skills" / "video-workflow"
+    workflow = profile / ".agents" / "skills" / "video-workflow"
     for path in workflow.glob("SKILL.*.md"):
         path.unlink()
-    (profile / "CLAUDE.md").write_text("common top", encoding="utf-8")
+    (profile / "AGENTS.md").write_text("common top", encoding="utf-8")
     (workflow / "SKILL.md").write_text("common skill", encoding="utf-8")
-    (profile / ".claude" / "agents" / "review-images.md").unlink()
-    references = profile / ".claude" / "references"
+    (profile / ".agents" / "agents" / "review-images.md").unlink()
+    references = profile / ".agents" / "references"
     references.mkdir()
     for variant in ("narration", "drama", "ad"):
         (references / f"workflow-mode.{variant}.md").write_text(variant, encoding="utf-8")
 
     sync_profile_to_project(profile, project, content_mode=mode)
 
-    assert (project / "CLAUDE.md").read_text(encoding="utf-8") == "common top"
-    assert (project / ".claude" / "skills" / "video-workflow" / "SKILL.md").read_text(
+    assert (project / "AGENTS.md").read_text(encoding="utf-8") == "common top"
+    assert (project / ".agents" / "skills" / "video-workflow" / "SKILL.md").read_text(
         encoding="utf-8"
     ) == "common skill"
-    assert (project / ".claude" / "references" / "workflow-mode.md").read_text(encoding="utf-8") == mode
+    assert (project / ".agents" / "references" / "workflow-mode.md").read_text(encoding="utf-8") == mode
     assert old_agent.read_text(encoding="utf-8") == "user customized legacy agent"
     assert get_profile_status(profile, project, content_mode=mode) == {
         "customized": True,
-        "customized_files": [".claude/agents/review-images.md"],
+        "customized_files": [".agents/agents/review-images.md"],
     }
 
 
@@ -707,28 +707,28 @@ def test_full_force_reset_discards_all_customized_files_and_restores_builtin(tmp
     profile = _make_profile(tmp_path)
     project = _fresh_project(tmp_path / "proj_root")
     sync_profile_to_project(profile, project, content_mode="narration")
-    (project / "CLAUDE.md").write_text("custom", encoding="utf-8")
-    user_only = project / ".claude" / "skills" / "private" / "SKILL.md"
+    (project / "AGENTS.md").write_text("custom", encoding="utf-8")
+    user_only = project / ".agents" / "skills" / "private" / "SKILL.md"
     user_only.parent.mkdir(parents=True)
     user_only.write_text("private", encoding="utf-8")
     assert get_profile_status(profile, project, content_mode="narration") == {
         "customized": True,
-        "customized_files": [".claude/skills/private/SKILL.md", "CLAUDE.md"],
+        "customized_files": [".agents/skills/private/SKILL.md", "AGENTS.md"],
     }
 
     force_resync_profile(profile, project, content_mode="narration")
 
-    assert (project / "CLAUDE.md").read_text(encoding="utf-8") == "narration top"
+    assert (project / "AGENTS.md").read_text(encoding="utf-8") == "narration top"
     assert not user_only.exists()
     assert get_profile_status(profile, project, content_mode="narration") == {
         "customized": False,
         "customized_files": [],
     }
     [record] = project_trash.list_records(project)
-    assert record.files == (".claude/skills/private/SKILL.md", "CLAUDE.md")
+    assert record.files == (".agents/skills/private/SKILL.md", "AGENTS.md")
     project_trash.restore(project, record.id)
     assert user_only.read_text(encoding="utf-8") == "private"
-    assert (project / "CLAUDE (1).md").read_text(encoding="utf-8") == "custom"
+    assert (project / "AGENTS (1).md").read_text(encoding="utf-8") == "custom"
 
 
 def test_profile_reset_preserves_project_private_area(tmp_path: Path) -> None:
@@ -753,11 +753,11 @@ def test_profile_status_reports_user_deletion_before_next_sync(tmp_path: Path) -
     profile = _make_profile(tmp_path)
     project = _fresh_project(tmp_path / "proj_root")
     sync_profile_to_project(profile, project, content_mode="narration")
-    (project / "CLAUDE.md").unlink()
+    (project / "AGENTS.md").unlink()
 
     assert get_profile_status(profile, project, content_mode="narration") == {
         "customized": True,
-        "customized_files": ["CLAUDE.md"],
+        "customized_files": ["AGENTS.md"],
     }
 
 
@@ -767,11 +767,11 @@ def test_profile_status_reports_newly_projected_file_missing_from_manifest(tmp_p
     profile = _make_profile(tmp_path)
     project = _fresh_project(tmp_path / "proj_root")
     sync_profile_to_project(profile, project, content_mode="narration")
-    (profile / ".claude" / "agents" / "new.md").write_text("new built-in", encoding="utf-8")
+    (profile / ".agents" / "agents" / "new.md").write_text("new built-in", encoding="utf-8")
 
     assert get_profile_status(profile, project, content_mode="narration") == {
         "customized": True,
-        "customized_files": [".claude/agents/new.md"],
+        "customized_files": [".agents/agents/new.md"],
     }
 
 
@@ -789,9 +789,9 @@ def test_profile_status_reports_missing_builtins_without_trusted_manifest(
     assert get_profile_status(profile, project, content_mode="narration") == {
         "customized": True,
         "customized_files": [
-            ".claude/agents/review-images.md",
-            ".claude/skills/video-workflow/SKILL.md",
-            "CLAUDE.md",
+            ".agents/agents/review-images.md",
+            ".agents/skills/video-workflow/SKILL.md",
+            "AGENTS.md",
         ],
     }
 
@@ -804,12 +804,12 @@ def test_profile_status_reports_nested_directory_symlink(tmp_path: Path) -> None
     sync_profile_to_project(profile, project, content_mode="narration")
     outside = tmp_path / "outside"
     outside.mkdir()
-    custom = project / ".claude" / "skills" / "custom"
+    custom = project / ".agents" / "skills" / "custom"
     custom.symlink_to(outside, target_is_directory=True)
 
     assert get_profile_status(profile, project, content_mode="narration") == {
         "customized": True,
-        "customized_files": [".claude/skills/custom"],
+        "customized_files": [".agents/skills/custom"],
     }
 
 
@@ -821,7 +821,7 @@ def test_profile_status_rejects_symlinked_profile_tree(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret.md").write_text("secret", encoding="utf-8")
-    (project / ".claude").symlink_to(outside, target_is_directory=True)
+    (project / ".agents").symlink_to(outside, target_is_directory=True)
 
     with pytest.raises(ValueError, match="profile tree is a symlink"):
         get_profile_status(profile, project, content_mode="narration")
@@ -851,15 +851,15 @@ def test_create_project_with_drama_mode_materializes_drama_variant(
 ) -> None:
     pm, _ = _setup_pm_with_profile(tmp_path, monkeypatch)
     project_dir = pm.create_project("demo", content_mode="drama")
-    assert (project_dir / "CLAUDE.md").read_text() == "drama top"
-    assert (project_dir / ".claude" / "skills" / "video-workflow" / "SKILL.md").read_text() == "dra skill"
+    assert (project_dir / "AGENTS.md").read_text() == "drama top"
+    assert (project_dir / ".agents" / "skills" / "video-workflow" / "SKILL.md").read_text() == "dra skill"
 
 
 def test_create_project_default_is_narration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """老 caller 不传 content_mode → 默认 narration（与产品默认一致）。"""
     pm, _ = _setup_pm_with_profile(tmp_path, monkeypatch)
     project_dir = pm.create_project("demo")
-    assert (project_dir / "CLAUDE.md").read_text() == "narration top"
+    assert (project_dir / "AGENTS.md").read_text() == "narration top"
 
 
 def test_sync_agent_profile_reads_content_mode_from_project_json(
@@ -870,7 +870,7 @@ def test_sync_agent_profile_reads_content_mode_from_project_json(
     pj_path = project_dir / "project.json"
     pj_path.write_text(json.dumps({"title": "demo", "content_mode": "drama"}))
     pm.sync_agent_profile(project_dir)
-    assert (project_dir / "CLAUDE.md").read_text() == "drama top"
+    assert (project_dir / "AGENTS.md").read_text() == "drama top"
 
 
 def test_sync_agent_profile_missing_mode_fallback_narration(
@@ -881,7 +881,7 @@ def test_sync_agent_profile_missing_mode_fallback_narration(
     pj_path = project_dir / "project.json"
     pj_path.write_text(json.dumps({"title": "demo"}))
     pm.sync_agent_profile(project_dir)
-    assert (project_dir / "CLAUDE.md").read_text() == "narration top"
+    assert (project_dir / "AGENTS.md").read_text() == "narration top"
 
 
 def test_sync_agent_profile_invalid_mode_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -914,8 +914,8 @@ def test_sync_all_agent_profiles_isolates_corrupt_project(tmp_path: Path, monkey
     stats = pm.sync_all_agent_profiles()
     assert stats.get("aborted") is not True
     assert stats["failed_projects"] == 1
-    assert (pm.projects_dir / "good" / "CLAUDE.md").read_text() == "narration top"
-    assert (bad_dir / "CLAUDE.md").read_text() == "drama top"
+    assert (pm.projects_dir / "good" / "AGENTS.md").read_text() == "narration top"
+    assert (bad_dir / "AGENTS.md").read_text() == "drama top"
 
 
 def test_sync_all_agent_profiles_per_project_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -924,5 +924,5 @@ def test_sync_all_agent_profiles_per_project_mode(tmp_path: Path, monkeypatch: p
     pm.create_project("b", content_mode="drama")
     stats = pm.sync_all_agent_profiles()
     assert stats.get("aborted") is not True
-    assert (pm.projects_dir / "a" / "CLAUDE.md").read_text() == "narration top"
-    assert (pm.projects_dir / "b" / "CLAUDE.md").read_text() == "drama top"
+    assert (pm.projects_dir / "a" / "AGENTS.md").read_text() == "narration top"
+    assert (pm.projects_dir / "b" / "AGENTS.md").read_text() == "drama top"

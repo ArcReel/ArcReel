@@ -1,22 +1,20 @@
-"""Agent 记忆的两根对称 REST 路由：用户记忆与项目记忆。
-
-两级记忆的接口形状完全一致，差别只在记忆目录从哪里派生：用户记忆由
-``CurrentUser.id`` 派生（URL 不带 user_id，当前恒为 ``default``），项目记忆由项目
-目录派生。两组端点因此共用同一份处理逻辑，只各自提供一个 ``AgentMemoryStore``。
-
-拆成两个 APIRouter 而不是一个：项目记忆的写方法要挂 ``require_project_migration_ok``，
-而该依赖从路由的 ``project_name`` 路径参数取项目，挂到不带该参数的用户记忆路由上会
-直接抛 RuntimeError。
-"""
+"""Agent 记忆的两根对称 REST 路由：用户记忆与项目记忆（含全文检索与索引重建）。"""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
 
+from lib.agent.agent_memory_search import (
+    search_scope_with_factory,
+    sync_project_memory_search_best_effort,
+    sync_scope_with_factory,
+    sync_user_memory_search_best_effort,
+)
 from lib.agent.agent_memory_store import AgentMemoryStore
 from lib.infra.api_errors import BadRequestError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
@@ -59,6 +57,39 @@ async def list_user_memory(user: CurrentUser):
     return await _run(lambda: _user_store(user), lambda store: store.overview())
 
 
+@user_router.get("/search")
+async def search_user_memory(
+    user: CurrentUser,
+    q: str = Query(default=""),
+    limit: int = Query(default=20, ge=1, le=100),
+    rebuild: bool = Query(default=False),
+):
+    """检索当前用户的记忆 Wiki（自动与磁盘 Markdown 同步，兼容 SQLite 与 PostgreSQL）。"""
+    store = await asyncio.to_thread(_user_store, user)
+    result = await search_scope_with_factory(
+        scope_kind="user",
+        scope_key=user.id,
+        directory=store.directory,
+        query=q,
+        limit=limit,
+        rebuild=rebuild,
+    )
+    return result.to_dict()
+
+
+@user_router.post("/rebuild-index")
+async def rebuild_user_memory_index(user: CurrentUser):
+    """从磁盘 Markdown 全量重建当前用户的记忆检索索引。"""
+    store = await asyncio.to_thread(_user_store, user)
+    indexed_files = await sync_scope_with_factory(
+        scope_kind="user",
+        scope_key=user.id,
+        directory=store.directory,
+        force_rebuild=True,
+    )
+    return {"rebuilt": True, "indexed_files": indexed_files}
+
+
 @user_router.get("/files/{filename}")
 async def read_user_memory_file(filename: str, user: CurrentUser):
     """读取当前用户的单个记忆文件。"""
@@ -67,23 +98,35 @@ async def read_user_memory_file(filename: str, user: CurrentUser):
 
 @user_router.put("/files/{filename}")
 async def write_user_memory_file(filename: str, request: Request, user: CurrentUser):
-    """幂等写入当前用户的单个记忆文件。"""
+    """幂等写入当前用户的单个记忆文件并同步检索索引。"""
     content = await request.body()
-    await _run(lambda: _user_store(user), lambda store: store.write(filename, content))
+    directory = await _run(
+        lambda: _user_store(user),
+        lambda store: (store.write(filename, content), store.directory)[1],
+    )
+    await sync_user_memory_search_best_effort(user.id, directory)
     return {"name": filename}
 
 
 @user_router.delete("/files/{filename}")
 async def delete_user_memory_file(filename: str, user: CurrentUser):
-    """删除当前用户的单个记忆文件。"""
-    await _run(lambda: _user_store(user), lambda store: store.delete(filename))
+    """删除当前用户的单个记忆文件并同步检索索引。"""
+    directory = await _run(
+        lambda: _user_store(user),
+        lambda store: (store.delete(filename), store.directory)[1],
+    )
+    await sync_user_memory_search_best_effort(user.id, directory)
     return {"name": filename}
 
 
 @user_router.post("/clear")
 async def clear_user_memory(user: CurrentUser):
-    """清空当前用户的整个记忆目录。"""
-    await _run(lambda: _user_store(user), lambda store: store.clear())
+    """清空当前用户的整个记忆目录并同步检索索引。"""
+    directory = await _run(
+        lambda: _user_store(user),
+        lambda store: (store.clear(), store.directory)[1],
+    )
+    await sync_user_memory_search_best_effort(user.id, directory)
     return {"cleared": True}
 
 
@@ -91,6 +134,39 @@ async def clear_user_memory(user: CurrentUser):
 async def list_project_memory(project_name: str):
     """列出项目的记忆目录内容。"""
     return await _run(lambda: _project_store(project_name), lambda store: store.overview())
+
+
+@project_router.get("/search")
+async def search_project_memory(
+    project_name: str,
+    q: str = Query(default=""),
+    limit: int = Query(default=20, ge=1, le=100),
+    rebuild: bool = Query(default=False),
+):
+    """检索项目的记忆 Wiki（自动与磁盘 Markdown 同步，兼容 SQLite 与 PostgreSQL）。"""
+    store = await asyncio.to_thread(_project_store, project_name)
+    result = await search_scope_with_factory(
+        scope_kind="project",
+        scope_key=project_name,
+        directory=store.directory,
+        query=q,
+        limit=limit,
+        rebuild=rebuild,
+    )
+    return result.to_dict()
+
+
+@project_router.post("/rebuild-index")
+async def rebuild_project_memory_index(project_name: str):
+    """从磁盘 Markdown 全量重建项目的记忆检索索引。"""
+    store = await asyncio.to_thread(_project_store, project_name)
+    indexed_files = await sync_scope_with_factory(
+        scope_kind="project",
+        scope_key=project_name,
+        directory=store.directory,
+        force_rebuild=True,
+    )
+    return {"rebuilt": True, "indexed_files": indexed_files}
 
 
 @project_router.get("/files/{filename}")
@@ -101,21 +177,36 @@ async def read_project_memory_file(project_name: str, filename: str):
 
 @project_router.put("/files/{filename}")
 async def write_project_memory_file(project_name: str, filename: str, request: Request):
-    """幂等写入项目的单个记忆文件。"""
+    """幂等写入项目的单个记忆文件并同步检索索引。"""
     content = await request.body()
-    await _run(lambda: _project_store(project_name), lambda store: store.write(filename, content))
+    project_dir = await _run(
+        lambda: _project_store(project_name),
+        lambda store: (store.write(filename, content), store.project_dir)[1],
+    )
+    if project_dir is not None:
+        await sync_project_memory_search_best_effort(project_name, project_dir)
     return {"name": filename}
 
 
 @project_router.delete("/files/{filename}")
 async def delete_project_memory_file(project_name: str, filename: str):
-    """删除项目的单个记忆文件。"""
-    await _run(lambda: _project_store(project_name), lambda store: store.delete(filename))
+    """删除项目的单个记忆文件（移入项目回收站）并同步检索索引。"""
+    project_dir = await _run(
+        lambda: _project_store(project_name),
+        lambda store: (store.delete(filename), store.project_dir)[1],
+    )
+    if project_dir is not None:
+        await sync_project_memory_search_best_effort(project_name, project_dir)
     return {"name": filename}
 
 
 @project_router.post("/clear")
 async def clear_project_memory(project_name: str):
-    """清空项目的整个记忆目录。"""
-    await _run(lambda: _project_store(project_name), lambda store: store.clear())
+    """清空项目的整个记忆目录（移入项目回收站）并同步检索索引。"""
+    project_dir = await _run(
+        lambda: _project_store(project_name),
+        lambda store: (store.clear(), store.project_dir)[1],
+    )
+    if project_dir is not None:
+        await sync_project_memory_search_best_effort(project_name, project_dir)
     return {"cleared": True}

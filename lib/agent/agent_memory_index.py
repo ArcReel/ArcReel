@@ -1,20 +1,14 @@
-"""记忆索引 ``MEMORY.md`` 的加载口径：行数、字节数、超限判定与截断的单一实现。
-
-两级记忆共用这一套口径。会话装配注入用户记忆索引时按它截断，记忆列表接口按它
-报 ``line_count`` / ``byte_size`` / ``over_limit``——同一份索引因此在文件柜里显示的
-``N/200`` 与 Agent 实际读到的内容一致，``over_limit`` 为真等价于「装配时会被截断」。
-
-口径取自原生 auto memory（CLI 2.1.259：``MEMORY.md``、200 行、25 000）。行数与字节
-都按 ``strip()`` 之后的正文算：首尾空行不进上下文，也就不该占额度。字节按 UTF-8 实际
-字节，而非原生那处 JS 字符串 ``.length``（UTF-16 码元，中文一字算 1）——中文索引下
-按 UTF-8 算更保守，也与「25 000 字节」的字面一致。
-"""
+"""记忆索引 ``index.md``（兼容既有 ``MEMORY.md``）的加载口径：行数、字节数、超限判定与截断的单一实现。"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-INDEX_FILENAME = "MEMORY.md"
+WIKI_INDEX_FILENAME = "index.md"
+LEGACY_INDEX_FILENAME = "MEMORY.md"
+WIKI_LOG_FILENAME = "log.md"
+INDEX_FILENAME = WIKI_INDEX_FILENAME
+INDEX_FILENAMES = (WIKI_INDEX_FILENAME, LEGACY_INDEX_FILENAME)
 
 INDEX_MAX_LINES = 200
 INDEX_MAX_BYTES = 25_000
@@ -46,13 +40,8 @@ def memory_index_stats(text: str) -> MemoryIndexStats:
     return MemoryIndexStats(line_count=trimmed.count("\n") + 1, byte_size=len(trimmed.encode("utf-8")))
 
 
-def truncate_memory_index(text: str) -> str:
-    """把索引正文截到加载上限内，超限时追加一行提示。
-
-    先按行截到 200 行，再按 UTF-8 字节截到 25 000 以内的最后一个换行——两道都做，
-    因为单行可以很长，只截行数护不住上下文。按字节切时 ``errors="ignore"`` 只丢掉
-    被切开的那个码位，不会留下半个字符。
-    """
+def truncate_memory_index(text: str, *, filename: str = WIKI_INDEX_FILENAME) -> str:
+    """把索引正文截到加载上限内，超限时追加一行提示。"""
     trimmed = text.strip()
     if not trimmed:
         return ""
@@ -68,7 +57,7 @@ def truncate_memory_index(text: str) -> str:
         head = head[:newline_at] if newline_at > 0 else head
         kept = head.decode("utf-8", errors="ignore")
     notice = _TRUNCATION_NOTICE.format(
-        filename=INDEX_FILENAME,
+        filename=filename,
         line_count=stats.line_count,
         byte_size=stats.byte_size,
         max_lines=INDEX_MAX_LINES,

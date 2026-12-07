@@ -11,14 +11,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Allow unprivileged user namespaces on runner host
-      shell: bash
-      run: |
-        if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] \
-          && [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" == "1" ]]; then
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-        fi
-
     - name: Smoke test container offline
       shell: bash
       env:
@@ -44,9 +36,6 @@ runs:
 
         docker run -d --name "$CONTAINER" \
           --network none \
-          --security-opt seccomp=unconfined \
-          --security-opt apparmor=unconfined \
-          --cap-add NET_ADMIN \
           -v "$DATA_DIR:/app/projects" \
           -e AUTH_USERNAME=ci \
           -e AUTH_PASSWORD=ci-password \

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query
 
+from lib.agent.agent_memory_search import sync_project_memory_search_best_effort
 from lib.infra.api_errors import BadRequestError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.material.formal_objects import reconcile_and_collect, reconcile_project_references
@@ -59,15 +60,19 @@ async def list_trash(project_name: str):
 
 @router.post("/{record_id}/restore")
 async def restore_trash_record(project_name: str, record_id: str):
-    def _sync() -> dict[str, object]:
+    def _sync() -> tuple[Path, dict[str, object]]:
         with project_change_source("webui"):
-            return project_trash.restore(_project_dir(project_name), record_id).to_dict()
+            project_dir = _project_dir(project_name)
+            return project_dir, project_trash.restore(project_dir, record_id).to_dict()
 
-    result = await run_sync_transaction(_sync)
+    project_dir, result = await run_sync_transaction(_sync)
     try:
-        await reconcile_project_references(project_name, await asyncio.to_thread(_project_dir, project_name))
+        await reconcile_project_references(project_name, project_dir)
     except Exception:
         logger.warning("回收站恢复后重算正式对象引用失败 project=%s", project_name, exc_info=True)
+    restored_obj = result.get("object")
+    if isinstance(restored_obj, dict) and restored_obj.get("kind") == "memory":
+        await sync_project_memory_search_best_effort(project_name, project_dir)
     return result
 
 

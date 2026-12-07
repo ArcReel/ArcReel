@@ -69,7 +69,7 @@ def configure(data_root: Path) -> None:
         sentinel.touch()
     profile = data_root / "profile"
     profile.mkdir(exist_ok=True)
-    (profile / "CLAUDE.md").touch()
+    (profile / "AGENTS.md").touch()
     os.environ["ARCREEL_DATA_DIR"] = str(data_root)
     os.environ["ARCREEL_PROFILE_DIR"] = str(profile)
     os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{data_root / 'perf.db'}"
