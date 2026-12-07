@@ -255,10 +255,10 @@
 - #28 · 2026-12-03 · 合并后修复：`Dockerfile` 自 055d90d82 起使用 `uv sync --no-dev --no-install-project` 与 `CMD ["uv", "run", "uvicorn", ...]`，导致容器启动时联网同步开发依赖（#4271 的 79e000a5a、575d5e562 改为构建期 `uv sync --locked --no-dev` 并直接调用虚拟环境 `uvicorn`，补 `tests/unit/scripts/test_dockerfile.py`；#4273 的 5f84612fe 补断网容器写入冒烟 `.github/actions/docker-smoke/action.yml`）；根因：构建期未锁定安装项目本体且启动入口经 `uv run` 触发运行期同步；没拦住：检查没接上（原 CI `docker-verify` 允许容器联网，`uv run` 静默下载后健康检查仍通过）
 
 ### 读取仓库内多语文件时 `Path.read_text()` / `Path.write_text()` 必须显式传入 `encoding="utf-8"`
-模式：`ruff` 已启用 `PLW1514`，但该规则仅覆盖内置 `open()` 而不检查 `pathlib.Path.read_text()` / `write_text()`；在 macOS/Linux 默认 UTF-8 下测试全绿，但在未设 `PYTHONUTF8` 的 Windows 上读取含中文/俄文/越文的文件时会在导入期抛出 `UnicodeDecodeError` 中断测试收集
+模式：`ruff` 已启用 `PLW1514`，但该规则仅能识别直接 `Path("...").read_text()` / `write_text()`，无法识别经 `/` 拼接或变量派生的路径表达式（如 `(I18N_ROOT / "index.ts").read_text()`）；在 macOS/Linux 默认 UTF-8 下测试全绿，但在未设 `PYTHONUTF8` 的 Windows 上读取含中文/俄文/越文的文件时会在导入期抛出 `UnicodeDecodeError` 中断测试收集
 代价：Windows 源码环境测试收集直接失败（严重度：常规）
-判定方式：机械（拟用 `scripts/audit_conventions.py` AST 规则检查 `Path.read_text`/`write_text` 缺少 `encoding` 参数）
-- #4357 · 2026-12-07 · 审查发现：`tests/unit/test_frontend_skill_i18n.py` 导入时调用 `(I18N_ROOT / "index.ts").read_text()` 未指定编码，读入含 `Русский` 的文件在 Windows cp1252 下解码失败（#4314 的实现，#4357 的 60740497d 补齐 `encoding="utf-8"`）；根因：`ruff PLW1514` 未覆盖 `Path.read_text()`；没拦住：检查没接上
+判定方式：机械（拟用 `scripts/audit_conventions.py` AST 规则补齐派生路径表达式上 `read_text`/`write_text` 缺少 `encoding` 参数的检查）
+- #4357 · 2026-12-07 · 审查发现：`tests/unit/test_frontend_skill_i18n.py` 导入时调用 `(I18N_ROOT / "index.ts").read_text()` 未指定编码，读入含 `Русский` 的文件在 Windows cp1252 下解码失败（#4314 的实现，#4357 的 60740497d 补齐 `encoding="utf-8"`）；根因：`ruff PLW1514` 未识别经 `/` 拼接的派生 `Path` 表达式；没拦住：检查没接上
 
 ## 前端异步状态在作用域切换与重叠操作下归属不清
 
@@ -942,10 +942,10 @@
 
 ## 已晋升
 ### 新增结构化任务失败异常时，同步登记 `FAILURE_CODE_KEYS` 并走编码往返验证
-去向：`tests/unit/lib/generation/test_task_failure.py`（`TestStructuredFailureCodeRegistry`，随 2026-12-07 巡检落地）：从 `lib/generation/task_failure_encoding.py` 与 `lib/custom_provider/endpoint_test/trial_run.py` 的 `isinstance` 分支自动发现所有按 `.code` 编码的异常类，校验类属性、`__init__` 赋值、全仓构造点（含别名与模块常量）及直接 `encode_failure` / `_try_encode_failure` 调用的全部失败码均已登记进 `FAILURE_CODE_KEYS`（与既有 `test_generation_result.py` 的 `_TASK_FAILURE_ACTIONS` 一致性及 `test_task_failure.py` 的多语渲染往返闭合），并含多写法反例测试
+去向：`tests/unit/lib/generation/test_task_failure.py`（`TestStructuredFailureCodeRegistry`，随 2026-12-07 巡检落地）：扫描 `lib/` 与 `server/` 源码自动发现所有经 `encode_failure(exc.code)` / `_try_encode_failure(exc.code)` 编码的入口与异常类（含 `isinstance` 分支、`except` 处理器与模块限定类型名），校验这些异常类的类属性、`__init__` 静态赋值、全仓静态/常量构造点及直接 `encode_failure` / `_try_encode_failure` 静态字面量调用均已登记进 `FAILURE_CODE_KEYS`（与既有 `test_generation_result.py` 的 `_TASK_FAILURE_ACTIONS` 一致性及 `test_task_failure.py` 的多语渲染往返闭合），并含多写法反例测试；动态拼接字符串（如 `f"{media_type}_default_model_not_set"`）与通用 `ApiError.key` 不在本静态扫描覆盖范围内，仍由各自往返单测守护
 模式：在任务或试跑的执行与异常收尾链路新增带专有失败码的异常（或将既有异常并入 `encode_failure` 分支）时，只检查译文存在或只单测分类辅助函数，未同步登记进 `FAILURE_CODE_KEYS`（与 `_TASK_FAILURE_ACTIONS`），也未走完真实编码与收尾路径；导致任务静默降级为通用失败与默认重试动作，或在 `encode_failure` 抛 `KeyError` 逃逸跳过终态收尾与并发槽位释放
 代价：API 与 Agent 消费方拿到错误的失败码与恢复动作，或收尾逻辑被跳过引发并发槽位泄漏（严重度：常规）
-判定方式：机械（已由 `tests/unit/lib/generation/test_task_failure.py::TestStructuredFailureCodeRegistry` 机械拦截）
+判定方式：机械（静态/常量 `.code` 异常与直接 `encode_failure` 调用已由 `tests/unit/lib/generation/test_task_failure.py::TestStructuredFailureCodeRegistry` 机械拦截）
 - #4284 · 2026-12-05 · 审查发现：#4284 初版新增的 `AmbiguousSubmitError` 经队列往返后落为 `generation_task_failed`（`action=retry`）而非 `submit_ambiguous`（`action=none`）（#4284 的 fe95cac85 补齐编码、四语文案与往返回归；后续 #4291 的 786640afa 按 #4287 裁决移除了 `AmbiguousSubmitError`，通用队列编解码往返机制仍在）；根因：只在异常文本保留前缀而漏接 `encode_task_failure_message`、`FAILURE_CODE_KEYS` 与 `_TASK_FAILURE_ACTIONS`；没拦住：检查没接上，既有测试只校验 `str(exc)` 未验证队列往返后的 `problem.action`
 - #4301 · 2026-12-06 · 审查发现：将 `VertexCredentialsError` 并入 `lib/custom_provider/endpoint_test/trial_run.py` 的 `encode_failure` 分支后，3 个 Vertex 凭证失败码未登记进 `FAILURE_CODE_KEYS`，会在 `_execute` 异常分支抛 `KeyError` 跳过 `_finish` 释放并发名额（#4300 的实现，#4301 的 91c805d86 登记 3 个码、加 `in FAILURE_CODE_KEYS` 保护并补端到端回归）；根因：`encode_failure` 对未登记码 fail-fast 抛 `KeyError`，且单测只测了 `_trial_diagnostic_code` 未走完 `TrialRunManager.start` 终态收尾；没拦住：检查没接上
 
