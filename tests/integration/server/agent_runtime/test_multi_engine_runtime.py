@@ -297,6 +297,24 @@ async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_
 
         with pytest.raises(CrossEngineSwitchUnsupportedError):
             await service.send_or_create("demo", "continue", session_id=session_id)
+
+        async with factory() as db:
+            delivery = await WakeupDeliveryRepository(db).create(
+                origin_session_id=session_id,
+                project_name="demo",
+                operation="delegate_task:review",
+                source_kind="delegated_task",
+                delegated_session_id="sub-engine",
+                user_id=DEFAULT_USER_ID,
+            )
+        outcome = await service.wakeup_coordinator.on_delegated_task_terminal(
+            delivery.delivery_id,
+            {"kind": "delegated_task", "status": "completed", "summary": "review ok"},
+        )
+        assert outcome == "suppressed"
+        entries = await service.event_log.list_entries(session_id)
+        wakeup_entries = [e for e in entries if e.get("subtype") == ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT]
+        assert wakeup_entries[-1]["reason"] == "engine_changed"
         assert pi.opened_specs == []
     finally:
         await service.shutdown()

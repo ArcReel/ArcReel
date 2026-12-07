@@ -618,6 +618,8 @@ async def _act_on_queued_message(
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:
         raise _account_conflict(exc) from exc
+    except CrossEngineSwitchUnsupportedError as exc:
+        raise UnprocessableError("agent_cross_engine_switch_unsupported") from exc
     except QueuedMessageNotFoundError as exc:
         raise NotFoundError("queued_message_not_found") from exc
     except QueuedMessageWithdrawalPendingError as exc:

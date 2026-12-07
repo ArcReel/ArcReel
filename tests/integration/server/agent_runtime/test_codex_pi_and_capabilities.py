@@ -61,7 +61,13 @@ def _write_executable(path: Path, body: str) -> Path:
     return path
 
 
-def _make_codex_stub(tmp_path: Path, capture_path: Path, *, login_frames: list[dict] | None = None) -> Path:
+def _make_codex_stub(
+    tmp_path: Path,
+    capture_path: Path,
+    *,
+    login_frames: list[dict] | None = None,
+    config_read_fails: bool = False,
+) -> Path:
     script = f"""#!{sys.executable}
 import json, os, sys
 
@@ -112,6 +118,8 @@ for line in sys.stdin:
                 }}
             }},
         }})
+    elif method == "config/read" and {config_read_fails!r}:
+        send({{"id": req_id, "error": {{"code": -32601, "message": "config/read unavailable"}}}})
     elif method == "config/read":
         send({{"id": req_id, "result": {{"config": {{"mcp_servers": {{"arcreel": {{"enabled": True}}, "host_extra": {{"enabled": True}}}}}}}}}})
     elif method in ("thread/start", "thread/resume", "thread/fork"):
@@ -477,6 +485,35 @@ async def test_codex_driver_refuses_explicit_native_fork(tmp_path: Path) -> None
         assert not capture.exists()
     finally:
         await handle.close()
+
+
+@pytest.mark.asyncio
+async def test_codex_review_refuses_start_when_mcp_set_unverifiable(tmp_path: Path) -> None:
+    capture = tmp_path / "codex-rpc.json"
+    driver = CodexDriver(default_cli_path=str(_make_codex_stub(tmp_path, capture, config_read_fails=True)))
+    project_cwd = tmp_path / "demo"
+    project_cwd.mkdir()
+    handle = await driver.open_session(
+        EngineSessionSpec(
+            session_id="review-unverified",
+            project_name="demo",
+            project_cwd=project_cwd,
+            data_root=tmp_path / "data",
+            user_id="default",
+            role="review",
+            permission_mode="full-access",
+            mcp_url="http://127.0.0.1:18888/mcp",
+            mcp_bearer_token="arcreel-review-token",
+        )
+    )
+    try:
+        with pytest.raises(EngineConnectionError, match="MCP"):
+            await handle.start()
+    finally:
+        await handle.close()
+    methods = [m.get("method") for m in json.loads(capture.read_text(encoding="utf-8"))["rpc"]]
+    assert "config/read" in methods
+    assert "thread/start" not in methods
 
 
 @pytest.mark.asyncio

@@ -763,18 +763,20 @@ class CodexSessionHandle:
 
         thread_config: dict[str, Any] = {}
         if self._spec.role == "review":
-            with contextlib.suppress(Exception):
+            try:
                 cfg_resp = await self._rpc_call("config/read", {"includeLayers": False}, deadline_seconds=10.0)
-                cfg = cfg_resp.get("config")
-                mcp_map = cfg.get("mcp_servers") if isinstance(cfg, Mapping) else None
-                if isinstance(mcp_map, Mapping):
-                    disabled = {
-                        name: {"enabled": False}
-                        for name in mcp_map
-                        if isinstance(name, str) and name.lower() not in RESERVED_MCP_SERVER_NAMES
-                    }
-                    if disabled:
-                        thread_config["mcp_servers"] = disabled
+            except Exception as exc:
+                raise EngineConnectionError("Codex review session could not verify its MCP server set") from exc
+            cfg = cfg_resp.get("config")
+            mcp_map = cfg.get("mcp_servers") if isinstance(cfg, Mapping) else None
+            if isinstance(mcp_map, Mapping):
+                disabled = {
+                    name: {"enabled": False}
+                    for name in mcp_map
+                    if isinstance(name, str) and name.lower() not in RESERVED_MCP_SERVER_NAMES
+                }
+                if disabled:
+                    thread_config["mcp_servers"] = disabled
 
         thread_params: dict[str, Any] = {
             "cwd": str(self._spec.project_cwd),

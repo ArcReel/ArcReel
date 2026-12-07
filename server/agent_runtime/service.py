@@ -20,6 +20,7 @@ from lib.agent.profile_frontmatter import FrontmatterError, parse_profile_metada
 from lib.agent.profile_manifest import VALID_CONTENT_MODES
 from lib.agent.session_config import (
     AgentSessionConfig,
+    CrossEngineSwitchUnsupportedError,
     MissingAgentConnectionError,
     evaluate_agent_model_capability,
     resolve_agent_session_defaults,
@@ -197,6 +198,8 @@ class AssistantService:
                 raise WakeupBlockedError("connection_deleted", str(exc)) from exc
             except EngineAccountMismatchError as exc:
                 raise WakeupBlockedError("account_changed", str(exc)) from exc
+            except CrossEngineSwitchUnsupportedError as exc:
+                raise WakeupBlockedError("engine_changed", str(exc)) from exc
             except SessionArchivedError as exc:
                 raise WakeupBlockedError("session_archived", str(exc)) from exc
 
