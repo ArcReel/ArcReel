@@ -72,6 +72,8 @@ class FakeEngineSessionHandle:
         self.active_model = spec.model
         self.active_permission_mode = self._effective_permission_mode
         self._waiting: dict[str, asyncio.Task[None] | None] = {}
+        self._started: set[str] = set()
+        self._cancelled: set[str] = set()
         self._turn_tasks: set[asyncio.Task[None]] = set()
 
     @property
@@ -145,6 +147,7 @@ class FakeEngineSessionHandle:
 
     async def _run_turn(self, handler: TurnHandler, ctx: FakeTurnContext) -> None:
         self._waiting.pop(ctx.message_uuid, None)
+        self._started.add(ctx.message_uuid)
         try:
             await handler(ctx)
         except asyncio.CancelledError:
@@ -242,9 +245,12 @@ class FakeEngineSessionHandle:
     async def cancel_queued_message(self, message_uuid: str) -> bool:
         if message_uuid not in self._waiting:
             return False
-        task = self._waiting.pop(message_uuid)
         if self._driver.before_cancel_queued is not None:
             await self._driver.before_cancel_queued(self, message_uuid)
+        if message_uuid in self._started or message_uuid in self._cancelled:
+            return False
+        self._cancelled.add(message_uuid)
+        task = self._waiting.pop(message_uuid, None)
         if task is not None:
             task.cancel()
         return True

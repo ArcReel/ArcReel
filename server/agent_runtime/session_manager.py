@@ -417,16 +417,16 @@ class SessionManager:
         data_root: Path | None = None,
         event_log_store: EventLogStore | None = None,
         drivers: DriverRegistry | None = None,
-        max_sessions: int = 20,
-        idle_timeout_seconds: float = 1800.0,
+        max_sessions: int | None = None,
+        idle_timeout_seconds: float | None = None,
     ) -> None:
         self.project_root = Path(project_root)
         self.data_root = Path(data_root) if data_root is not None else DataRootLayout.current().root
         self.meta_store = meta_store
         self.event_log_store = event_log_store or EventLogStore()
         self.drivers = drivers or _default_driver_registry()
-        self.max_sessions = max(1, max_sessions)
-        self.idle_timeout_seconds = idle_timeout_seconds
+        self.max_sessions: int | None = max(1, max_sessions) if max_sessions is not None else None
+        self.idle_timeout_seconds: float | None = idle_timeout_seconds
 
         self.sessions: dict[str, ManagedSession] = {}
         self._pending_messages: dict[str, list[QueuedMessage]] = {}
@@ -497,8 +497,33 @@ class SessionManager:
             await asyncio.sleep(60.0)
             await self.evict_idle_sessions()
 
+    async def _resolve_max_sessions(self) -> int:
+        if self.max_sessions is not None:
+            return max(1, self.max_sessions)
+        try:
+            factory = self._db_session_factory()
+            async with factory() as db:
+                raw = await SystemSettingRepository(db).get("agent_max_concurrent_sessions")
+            return max(1, int(raw)) if raw else 5
+        except Exception:
+            logger.warning("读取 agent_max_concurrent_sessions 配置失败，使用默认值 5", exc_info=True)
+            return 5
+
+    async def _resolve_idle_timeout_seconds(self) -> float:
+        if self.idle_timeout_seconds is not None:
+            return float(self.idle_timeout_seconds)
+        try:
+            factory = self._db_session_factory()
+            async with factory() as db:
+                raw = await SystemSettingRepository(db).get("agent_session_cleanup_delay_seconds")
+            return float(max(10, int(raw))) if raw else 300.0
+        except Exception:
+            logger.warning("读取 agent_session_cleanup_delay_seconds 配置失败，使用默认值 300", exc_info=True)
+            return 300.0
+
     async def evict_idle_sessions(self) -> None:
-        cutoff = time.monotonic() - self.idle_timeout_seconds
+        idle_timeout = await self._resolve_idle_timeout_seconds()
+        cutoff = time.monotonic() - idle_timeout
         for managed in list(self.sessions.values()):
             if managed.can_evict(idle_before=cutoff):
                 await self._close_resident(managed, reason="idle timeout", only_if_idle=True, idle_before=cutoff)
@@ -693,12 +718,41 @@ class SessionManager:
             await repo.upsert(APPROVAL_ALWAYS_SETTING_KEY, json.dumps(sorted(rules)))
 
     async def _evict_if_at_capacity(self, *, excluding: str | None = None) -> None:
-        while len(self.sessions) >= self.max_sessions:
+        max_sessions = await self._resolve_max_sessions()
+        while len(self.sessions) >= max_sessions:
             candidates = (m for sid, m in self.sessions.items() if sid != excluding and m.can_evict())
             oldest = min(candidates, key=lambda m: m.last_activity, default=None)
             if oldest is None:
                 raise SessionCapacityError("all session slots are busy")
             await self._close_resident(oldest, reason="capacity eviction", only_if_idle=True)
+
+    async def _verify_live_account_via_initialize(
+        self,
+        *,
+        driver: AgentEngineDriver,
+        spec: EngineSessionSpec,
+        expected_account_ref: str,
+    ) -> str:
+        identity_spec = replace(
+            spec,
+            resume_thread_id=None,
+            fork_from_thread_id=None,
+            fork_anchor_uuid=None,
+            verified_account_ref=None,
+            mcp_url=None,
+            mcp_bearer_token=None,
+            on_question=None,
+            on_approval=None,
+        )
+        identity_handle = await driver.open_session(identity_spec)
+        try:
+            await identity_handle.start()
+            live_account_ref = identity_handle.account_ref
+            self._verify_account_identity(expected_account_ref, live_account_ref)
+        finally:
+            await identity_handle.close()
+        assert live_account_ref is not None
+        return live_account_ref
 
     async def _open_handle_for_session(
         self,
@@ -867,23 +921,14 @@ class SessionManager:
                 and live_account_ref is None
                 and (resume_thread_id or fork_from_thread_id)
             ):
-                identity_spec = replace(
-                    spec,
-                    resume_thread_id=None,
-                    fork_from_thread_id=None,
-                    fork_anchor_uuid=None,
-                    mcp_url=None,
-                    mcp_bearer_token=None,
-                    on_question=None,
-                    on_approval=None,
+                live_account_ref = await self._verify_live_account_via_initialize(
+                    driver=driver,
+                    spec=spec,
+                    expected_account_ref=expected_account_ref,
                 )
-                identity_handle = await driver.open_session(identity_spec)
-                try:
-                    await identity_handle.start()
-                    live_account_ref = identity_handle.account_ref
-                    self._verify_account_identity(expected_account_ref, live_account_ref)
-                finally:
-                    await identity_handle.close()
+
+            if is_subscription and live_account_ref is not None:
+                spec = replace(spec, verified_account_ref=live_account_ref)
 
             handle = await driver.open_session(spec)
             channel = existing_channel or self._get_or_create_channel(session_id)
@@ -1817,8 +1862,56 @@ class SessionManager:
                 except Exception as exc:
                     raise SessionConfigSwitchError(f"reconnect config switch failed: {exc}") from exc
         else:
+            is_subscription = connection is not None and connection.auth_mode == "subscription"
             live_account = await self._resolve_live_account_ref(driver, connection)
-            self._verify_account_identity(target_account, live_account)
+            expected_account = target_account or (
+                connection.account_ref if is_subscription and connection is not None else None
+            )
+            if is_subscription and expected_account and live_account is None:
+                stderr_lines: list[str] = []
+
+                def _on_identity_stderr(line: str) -> None:
+                    logger.warning("agent engine stderr (%s): %s", target_engine_kind, redact_diagnostic_text(line))
+                    if len(stderr_lines) < 200:
+                        stderr_lines.append(line)
+
+                identity_spec = EngineSessionSpec(
+                    session_id=session_id,
+                    project_name=meta.project_name,
+                    project_cwd=self._project_cwd(meta.project_name),
+                    data_root=self.data_root,
+                    user_id=DEFAULT_USER_ID,
+                    role="main",
+                    connection=connection,
+                    model=target_model,
+                    reasoning_effort=target_reasoning_effort,
+                    permission_mode=effective_permission,
+                    locale=locale,
+                    env_overrides=_build_process_env_overrides(
+                        connection=connection,
+                        settings=settings,
+                        role="main",
+                    ),
+                    pricing=agent_pricing(connection, settings) if connection is not None else AgentPricing(),
+                    on_stderr=_on_identity_stderr,
+                )
+                try:
+                    live_account = await self._verify_live_account_via_initialize(
+                        driver=driver,
+                        spec=identity_spec,
+                        expected_account_ref=expected_account,
+                    )
+                except EngineAccountMismatchError:
+                    raise
+                except Exception as exc:
+                    raise _make_agent_startup_error(
+                        exc,
+                        project_name=meta.project_name,
+                        session_id=session_id,
+                        sdk_stderr="\n".join(stderr_lines),
+                    ) from exc
+            else:
+                self._verify_account_identity(target_account, live_account)
             target_account = live_account
 
         new_account_ref = new_managed.account_ref if new_managed is not None else target_account

@@ -179,6 +179,19 @@ describe("subscription login", () => {
     expect(screen.queryByText(/Creator B/)).not.toBeInTheDocument();
   });
 
+  it("clears the stale detected account and blocks submission when recheck fails", async () => {
+    probe.mockResolvedValueOnce(loggedIn).mockRejectedValueOnce(new Error("probe failed"));
+    const { props } = openSubscription();
+    expect(await screen.findByText(/已检测到登录账号：Creator B/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "添加" })).toBeEnabled();
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "重新检测" })));
+    expect(screen.queryByText(/Creator B/)).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("probe failed");
+    expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
+    expect(props.onSubmit).not.toHaveBeenCalled();
+  });
+
   async function startOverlappingProbes() {
     const older = createDeferred<EngineAuthProbe>();
     const newer = createDeferred<EngineAuthProbe>();

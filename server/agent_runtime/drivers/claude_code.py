@@ -628,8 +628,9 @@ class ClaudeCodeSessionHandle:
                     continue
                 if frame_type == "rate_limit_event":
                     windows = _parse_rate_limit_windows(frame)
-                    if self._account_ref and windows:
-                        self._limits_cache[self._account_ref] = windows
+                    account_ref = self._account_ref or self._spec.verified_account_ref
+                    if account_ref and windows:
+                        self._limits_cache[account_ref] = windows
                     continue
 
                 self._event_queue.put_nowait(_normalize_cli_message(frame))

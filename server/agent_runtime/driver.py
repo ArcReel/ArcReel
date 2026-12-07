@@ -175,6 +175,7 @@ class EngineSessionSpec:
     resume_thread_id: str | None = None
     fork_from_thread_id: str | None = None
     fork_anchor_uuid: str | None = None
+    verified_account_ref: str | None = None
     append_system_prompt: str = ""
     max_turns: int | None = None
     env_overrides: dict[str, str] = field(default_factory=dict)

@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import time
 
 import pytest
 from sqlalchemy.util import await_only
 
+from lib.config.repository import SystemSettingRepository
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from server.agent_runtime.driver import EngineAccountMismatchError
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, resolve_claude_cli_path
@@ -84,11 +86,33 @@ async def test_subscription_recovery_requires_live_identity(tmp_path, monkeypatc
         binding = (await service.meta_store.get(sid)).engine_thread_id
         assert binding
         probed, initialized = probe_email, init_email
+        can_update_cold = can_resume or probe_email == "a@example.test"
+        if can_update_cold:
+            await service.update_session_config("demo", sid, model_provided=True, model="claude-sonnet-4-6")
+            assert (await service.meta_store.get(sid)).model == "claude-sonnet-4-6"
+            assert all(f"--resume={binding}" not in proc.argv for proc in processes[1:])
+        else:
+            with pytest.raises(EngineAccountMismatchError) as config_error:
+                await service.update_session_config("demo", sid, model_provided=True, model="claude-sonnet-4-6")
+            assert (config_error.value.actual_account_ref is None) == (probe_email is None and init_email is None)
+            assert (await service.meta_store.get(sid)).model != "claude-sonnet-4-6"
+            assert all(f"--resume={binding}" not in proc.argv for proc in processes[1:])
         if can_resume:
             result = await service.send_or_create("demo", "continue", session_id=sid)
             assert result["session_id"] == sid
             assert f"--resume={binding}" in processes[-1].argv
             assert any(frame.get("type") == "user" for frame in processes[-1].written)
+            if init_email is None:
+                assert service.session_manager.sessions[sid].handle.account_ref is None
+                async with service.session_manager.stream_messages(sid) as stream, asyncio.timeout(3):
+                    processes[-1].emit(
+                        type="rate_limit_event", rate_limit_info={"rateLimitType": "5h", "status": "allowed"}
+                    )
+                    processes[-1].emit(type="system", subtype="session_state_changed", state="running")
+                    processes[-1].emit(type="system", subtype="session_state_changed", state="idle")
+                    await wait_message(stream, "runtime_status", status="completed")
+                (window,) = await driver.get_account_limits(account_ref=account)
+                assert (window.account_ref, window.window_id) == (account, "5h")
         else:
             with pytest.raises(EngineAccountMismatchError) as error:
                 await service.send_or_create("demo", "continue", session_id=sid)
@@ -199,5 +223,52 @@ async def test_eviction_rechecks_session_after_inflight_send(tmp_path, eviction)
             assert await manager.get_status("existing") == "running"
             assert manager.sessions["existing"].handle is driver.handles[0]
     finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+async def test_saved_session_concurrency_and_cleanup_delay_settings_apply_dynamically(tmp_path):
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def turn(ctx: FakeTurnContext):
+        ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
+        if ctx.content == "hold":
+            started.set()
+            await release.wait()
+        ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+
+    driver = FakeEngineDriver(turn_handler=turn)
+    engine, factory, service, _, _ = await _make_env(tmp_path, driver)
+    manager = service.session_manager
+    try:
+        async with factory() as db:
+            repo = SystemSettingRepository(db)
+            await repo.upsert("agent_max_concurrent_sessions", "1")
+            await repo.upsert("agent_session_cleanup_delay_seconds", "10")
+            await db.commit()
+
+        async with asyncio.timeout(5):
+            first = (await service.send_or_create("demo", "hold"))["session_id"]
+            await started.wait()
+            with pytest.raises(SessionCapacityError):
+                await service.send_or_create("demo", "blocked")
+
+            async with factory() as db:
+                await SystemSettingRepository(db).upsert("agent_max_concurrent_sessions", "2")
+                await db.commit()
+
+            second = (await service.send_or_create("demo", "quick"))["session_id"]
+            release.set()
+            async with manager.stream_messages(first) as stream:
+                if await manager.get_status(first) == "running":
+                    await wait_message(stream, "runtime_status", status="completed")
+
+            manager.sessions[first].last_activity = time.monotonic() - 60.0
+            manager.sessions[second].last_activity = time.monotonic()
+            await manager.evict_idle_sessions()
+            assert first not in manager.sessions
+            assert second in manager.sessions
+    finally:
+        release.set()
         await service.shutdown()
         await engine.dispose()

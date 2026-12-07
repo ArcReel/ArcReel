@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -86,7 +87,18 @@ async def _completed_session(service, *, connection_id=None):
 
 @pytest.mark.parametrize("source_deleted", [False, True])
 @pytest.mark.parametrize("resident", [True, False])
-@pytest.mark.parametrize("target", ["managed", "host", "missing", "escape", "unwritable"])
+@pytest.mark.parametrize(
+    "target",
+    [
+        "managed",
+        "host",
+        "missing",
+        pytest.param(
+            "escape", marks=pytest.mark.skipif(sys.platform == "win32", reason="symlinks require admin on Windows")
+        ),
+        "unwritable",
+    ],
+)
 async def test_switch_requires_readable_history_in_managed_target(
     runtime, monkeypatch, resident, target, source_deleted
 ):

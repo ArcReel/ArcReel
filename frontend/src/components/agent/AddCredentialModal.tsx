@@ -100,6 +100,7 @@ export function AddCredentialModal({
   const [testResult, setTestResult] = useState<TestConnectionResponse | null>(null);
 
   const [oauthProbe, setOauthProbe] = useState<EngineAuthProbe | null>(null);
+  const [oauthProbeError, setOauthProbeError] = useState<string | null>(null);
   const [probingOAuth, setProbingOAuth] = useState(false);
   const [oauthLogin, setOauthLogin] = useState<OAuthLoginStart | null>(null);
   const [oauthCallbackInput, setOauthCallbackInput] = useState("");
@@ -116,16 +117,25 @@ export function AddCredentialModal({
     cli_path: initial?.cli_path ?? undefined,
   }), [initial?.engine_kind, initial?.state_dir, initial?.cli_path]);
 
-  const runOAuthProbe = useCallback(async () => {
+  const runOAuthProbe = useCallback(async (options?: { preserveCompletedLogin?: boolean }) => {
     probeController.current?.abort();
     const controller = new AbortController();
     probeController.current = controller;
     setProbingOAuth(true);
+    setOauthProbeError(null);
     try {
       const res = await API.probeAgentOAuth(oauthScope, { signal: controller.signal });
-      if (!controller.signal.aborted) setOauthProbe(res);
-    } catch {
-      return;
+      if (!controller.signal.aborted) {
+        setOauthProbe(res);
+        setOauthProbeError(null);
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setOauthProbe((prev) => (prev?.logged_in ? null : prev));
+      if (!options?.preserveCompletedLogin) {
+        setOauthLogin((prev) => (prev?.status === "completed" ? null : prev));
+      }
+      setOauthProbeError(errMsg(err));
     } finally {
       if (!controller.signal.aborted) setProbingOAuth(false);
     }
@@ -200,7 +210,8 @@ export function AddCredentialModal({
     if (result.status === "completed") {
       setOauthCallbackInput("");
       setOauthProbe(null);
-      void runOAuthProbe();
+      setOauthProbeError(null);
+      void runOAuthProbe({ preserveCompletedLogin: true });
     }
   };
   const applyPolledLogin = useEffectEvent(applyLoginResult);
@@ -238,6 +249,7 @@ export function AddCredentialModal({
     const operation = ++loginOperation.current;
     setBusyLoginOperation(operation);
     setSubmitError(null);
+    setOauthProbeError(null);
     try {
       const result = await request();
       if (operation === loginOperation.current) applyLoginResult(result);
@@ -407,6 +419,7 @@ export function AddCredentialModal({
     ?? ["anthropic"];
   const submitDisabled = isSubscription
     ? submitting || oauthBusy || Boolean(pendingLoginId)
+      || Boolean(oauthProbeError && !detectedAccount)
       || Boolean(completedLogin && !account?.account_ref && !account?.account_label)
       || (mode === "create" && oauthProbe !== null && !detectedAccount)
       || (mode === "edit" && !form.isDirty(initial) && !accountChanged)
@@ -449,6 +462,7 @@ export function AddCredentialModal({
                     if (mode === "api_key") {
                       probeController.current?.abort();
                       setOauthProbe(null);
+                      setOauthProbeError(null);
                       setProbingOAuth(false);
                     } else if (probeController.current?.signal.aborted) {
                       void runOAuthProbe();
@@ -504,11 +518,17 @@ export function AddCredentialModal({
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2">
-                    <p className="text-xs text-muted-foreground">
-                      {oauthProbe && !oauthProbe.cli_installed
-                        ? t("agent_oauth_cli_missing")
-                        : t("agent_oauth_not_logged_in")}
-                    </p>
+                    {oauthProbeError ? (
+                      <p role="alert" className="text-xs text-destructive">
+                        {oauthProbeError}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        {oauthProbe && !oauthProbe.cli_installed
+                          ? t("agent_oauth_cli_missing")
+                          : t("agent_oauth_not_logged_in")}
+                      </p>
+                    )}
                     <div className="flex flex-wrap gap-2">
                       <Button
                         type="button"

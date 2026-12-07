@@ -305,3 +305,34 @@ async def test_committed_permanent_rule_is_reported_when_engine_cancels(conversa
             assert (await response)["status"] == "rule_saved"
         following = await first.request_approval(request.model_copy(update={"approval_id": "two"}))
         assert following.decision == "allow_once"
+
+
+async def test_fake_driver_cancel_returns_false_when_turn_starts_during_hook(tmp_path):
+    started = asyncio.Event()
+
+    async def turn(ctx):
+        started.set()
+
+    async def wait_for_start(_handle, _uuid):
+        await started.wait()
+
+    driver = FakeEngineDriver(turn_handler=turn)
+    driver.before_cancel_queued = wait_for_start
+    from server.agent_runtime.driver import EngineSessionSpec
+
+    handle = await driver.open_session(
+        EngineSessionSpec(
+            session_id="s",
+            project_name="demo",
+            project_cwd=tmp_path,
+            data_root=tmp_path,
+            user_id="default",
+        )
+    )
+    try:
+        await handle.start()
+        await handle.send_message("hello", message_uuid="msg-1")
+        async with asyncio.timeout(3):
+            assert await handle.cancel_queued_message("msg-1") is False
+    finally:
+        await handle.close()

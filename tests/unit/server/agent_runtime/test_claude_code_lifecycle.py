@@ -105,6 +105,39 @@ async def test_account_limit_cache_is_scoped_to_requested_identity(monkeypatch, 
         await handle.close()
 
 
+@pytest.mark.parametrize("verified", [True, False])
+async def test_limits_use_verified_account_when_initialize_omits_identity(monkeypatch, tmp_path, verified):
+    driver = ClaudeCodeDriver(default_cli_path=sys.executable)
+    proc = CliProcess((), account_email=None)
+
+    async def fake_cli(_cli, *args, **kwargs):
+        return proc
+
+    stub_cli_spawn(monkeypatch, fake_cli)
+    handle = await driver.open_session(
+        EngineSessionSpec(
+            session_id="s",
+            project_name="p",
+            data_root=tmp_path,
+            project_cwd=tmp_path,
+            user_id="u",
+            connection=AgentConnection(auth_mode="subscription", account_ref="acct-a"),
+            verified_account_ref="acct-a" if verified else None,
+        )
+    )
+    try:
+        await handle.start()
+        assert handle.account_ref is None
+        proc.emit(type="rate_limit_event", rate_limit_info={"rateLimitType": "5h", "status": "allowed"})
+        proc.emit(type="system", subtype="session_state_changed", state="idle")
+        async with asyncio.timeout(3):
+            await anext(handle.events())
+        windows = await driver.get_account_limits(account_ref="acct-a")
+        assert [(w.account_ref, w.window_id) for w in windows] == ([("acct-a", "5h")] if verified else [])
+    finally:
+        await handle.close()
+
+
 async def test_cancelled_mcp_creation_waits_for_writer_and_removes_artifact(tmp_path: Path, monkeypatch):
     entered, release = asyncio.Event(), threading.Event()
     loop = asyncio.get_running_loop()
