@@ -75,7 +75,7 @@ class ProviderInputImageRejectedError(RuntimeError):
     """供应商以输入图片未通过审核拒绝了请求。
 
     ``reference_index`` 是被拒图片在请求参考图里的下标（0-based），只有能可靠确定时才有值；
-    ``sent_as_asset`` 表示请求里的图片全部以素材引用发出。编排层在能确定参考图时补上图片编号与名称。
+    编排层在能确定参考图时补上图片编号与名称。
     """
 
     def __init__(
@@ -94,10 +94,6 @@ class ProviderInputImageRejectedError(RuntimeError):
         if provider_reason:
             self.params["provider_reason"] = provider_reason
         super().__init__(f"{provider_code}: {provider_reason or ''}".strip())
-
-    @property
-    def sent_as_asset(self) -> bool:
-        return self.code in {InputImageRejectionCode.ASSET, InputImageRejectionCode.NAMED_ASSET}
 
     def name_reference(self, *, index: int, name: str) -> ProviderInputImageRejectedError:
         """点名被拒的参考图：``index`` 是提示词里的图片编号（1-based），``name`` 是资产或衍生名称。"""

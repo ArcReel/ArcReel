@@ -1012,7 +1012,6 @@ class TestArkProviderAssets:
         assert excinfo.value.provider_code == self._PRIVACY_CODE
         assert excinfo.value.reference_index == expected_index
         assert excinfo.value.code == code
-        assert excinfo.value.sent_as_asset is (code == "provider_input_asset_rejected")
         assert excinfo.value.params == {
             "error_code": self._PRIVACY_CODE,
             "provider_reason": "input image may contain a real person",
@@ -1053,7 +1052,6 @@ class TestArkProviderAssets:
 
         assert caught.value.code == "provider_input_image_rejected_plain"
         assert caught.value.reference_index is None
-        assert not caught.value.sent_as_asset
         assert caught.value.params == {"error_code": self._PRIVACY_CODE, "provider_reason": "review expired"}
 
     async def test_other_bad_requests_propagate_unchanged(self, tmp_path):
