@@ -5,6 +5,7 @@ import { Link } from "wouter";
 
 import { API } from "@/api";
 import { settingsSectionPath } from "@/app-routes";
+import { AgentCliSection } from "@/components/agent/AgentCliSection";
 import { CredentialsSection } from "@/components/agent/CredentialsSection";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
@@ -70,6 +71,7 @@ export function AgentConfigTab() {
       </header>
       <ConfigIssueNotice issues={issues} />
       <CredentialsSection />
+      <AgentCliSection />
       <RuntimeSettings />
       <p className="text-sm text-muted-foreground">
         <Trans

@@ -88,6 +88,17 @@ import type {
   MediaType,
   ProviderConfigDetail,
   ConnectivityCheckResult,
+  CliEngineStatus,
+  CliJobStatus,
+  CliStatusListResponse,
+  CreateMcpServerRequest,
+  DiscoveredMcpServer,
+  ImportMcpServersRequest,
+  ImportMcpServersResponse,
+  McpScope,
+  McpServerItem,
+  McpServerListResponse,
+  UpdateMcpServerRequest,
   ProviderModelTestResult,
   ProviderCredential,
   UsageAgentSessionDetail,
@@ -3576,6 +3587,91 @@ class API {
     options: { signal?: AbortSignal } = {},
   ): Promise<ConnectionLimitsEntry> {
     return this.request(`/agent/connections/${id}/limits`, { signal: options.signal });
+  }
+
+  static async listAgentCliStatuses(options: { signal?: AbortSignal } = {}): Promise<CliStatusListResponse> {
+    return this.request("/agent/cli/status", { signal: options.signal });
+  }
+
+  static async setAgentCliPath(engineKind: string, cliPath: string | null): Promise<CliEngineStatus> {
+    return this.request(`/agent/cli/${encodeURIComponent(engineKind)}/path`, {
+      method: "PUT",
+      body: JSON.stringify({ cli_path: cliPath }),
+    });
+  }
+
+  static async installAgentCli(engineKind: string, version?: string | null): Promise<CliJobStatus> {
+    return this.request(`/agent/cli/${encodeURIComponent(engineKind)}/install`, {
+      method: "POST",
+      body: JSON.stringify(version ? { version } : {}),
+    });
+  }
+
+  static async updateAgentCli(engineKind: string, version?: string | null): Promise<CliJobStatus> {
+    return this.request(`/agent/cli/${encodeURIComponent(engineKind)}/update`, {
+      method: "POST",
+      body: JSON.stringify(version ? { version } : {}),
+    });
+  }
+
+  static async getAgentCliJob(jobId: string, options: { signal?: AbortSignal } = {}): Promise<CliJobStatus> {
+    return this.request(`/agent/cli/jobs/${encodeURIComponent(jobId)}`, { signal: options.signal });
+  }
+
+  static async listMcpServers(
+    params: {
+      scope?: McpScope;
+      scope_id?: string;
+      project_name?: string;
+      session_id?: string;
+      include_effective?: boolean;
+    } = {},
+    options: { signal?: AbortSignal } = {},
+  ): Promise<McpServerListResponse> {
+    const query = new URLSearchParams();
+    if (params.scope) query.set("scope", params.scope);
+    if (params.scope_id !== undefined) query.set("scope_id", params.scope_id);
+    if (params.project_name) query.set("project_name", params.project_name);
+    if (params.session_id) query.set("session_id", params.session_id);
+    if (params.include_effective !== undefined) query.set("include_effective", String(params.include_effective));
+    const qs = query.toString();
+    return this.request(`/mcp-servers${qs ? `?${qs}` : ""}`, { signal: options.signal });
+  }
+
+  static async createMcpServer(data: CreateMcpServerRequest): Promise<McpServerItem> {
+    return this.request("/mcp-servers", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  static async updateMcpServer(id: number, data: UpdateMcpServerRequest): Promise<McpServerItem> {
+    return this.request(`/mcp-servers/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    });
+  }
+
+  static async deleteMcpServer(id: number): Promise<void> {
+    return this.request(`/mcp-servers/${id}`, { method: "DELETE" });
+  }
+
+  static async discoverLocalMcpServers(
+    params: { scope?: McpScope; scope_id?: string } = {},
+    options: { signal?: AbortSignal } = {},
+  ): Promise<{ discovered: DiscoveredMcpServer[] }> {
+    const query = new URLSearchParams();
+    if (params.scope) query.set("scope", params.scope);
+    if (params.scope_id) query.set("scope_id", params.scope_id);
+    const qs = query.toString();
+    return this.request(`/mcp-servers/discover${qs ? `?${qs}` : ""}`, { signal: options.signal });
+  }
+
+  static async importLocalMcpServers(data: ImportMcpServersRequest): Promise<ImportMcpServersResponse> {
+    return this.request("/mcp-servers/import", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
   }
 
 

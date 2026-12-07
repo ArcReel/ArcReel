@@ -13,6 +13,7 @@ import {
   Library,
   Plug,
   ScrollText,
+  Server,
   SlidersHorizontal,
   Store,
   Waypoints,
@@ -22,6 +23,7 @@ import { useTranslation } from "react-i18next";
 
 import { SETTINGS_SECTIONS, settingsSectionPath, type SettingsSection } from "@/app-routes";
 import { AgentMemorySection } from "@/components/agent-memory/AgentMemorySection";
+import { McpServersSection } from "@/components/agent/McpServersSection";
 import { PageHeader } from "@/components/shared/page-shell/PageHeader";
 import { PageShell, type ContainerTier } from "@/components/shared/page-shell/PageShell";
 import { PageSidebar, type PageSidebarGroup } from "@/components/shared/page-shell/PageSidebar";
@@ -56,6 +58,7 @@ const SECTIONS: Record<SettingsSection, SectionDef> = {
   "media-storage": { labelKey: "dashboard:settings_media_storage", icon: HardDrive, tier: "constrained" },
   "asset-library": { labelKey: "dashboard:settings_asset_library", icon: Library, tier: "constrained" },
   "arcreel-agent": { labelKey: "dashboard:settings_arcreel_agent", icon: Bot, tier: "constrained" },
+  "mcp-servers": { labelKey: "dashboard:settings_mcp_servers", icon: Server, tier: "constrained" },
   "agent-memory": { labelKey: "dashboard:settings_agent_memory", icon: Brain, tier: "bleed" },
   "external-agent": { labelKey: "dashboard:settings_external_agent", icon: Cable, tier: "constrained" },
   "access-tokens": { labelKey: "dashboard:settings_access_tokens", icon: KeyRound, tier: "constrained" },
@@ -70,7 +73,11 @@ const ADVANCED_GROUP_ID = "advanced";
 
 const SECTION_GROUPS: { id: string; labelKey?: string; sections: SettingsSection[] }[] = [
   { id: "generation", labelKey: "dashboard:settings_group_generation", sections: ["providers", "default-models"] },
-  { id: "agent", labelKey: "dashboard:settings_group_agent", sections: ["arcreel-agent", "agent-memory", "external-agent"] },
+  {
+    id: "agent",
+    labelKey: "dashboard:settings_group_agent",
+    sections: ["arcreel-agent", "mcp-servers", "agent-memory", "external-agent"],
+  },
   { id: "standalone", sections: ["market", "usage"] },
   { id: "system", labelKey: "dashboard:settings_group_system", sections: ["general", "about"] },
   {
@@ -176,6 +183,8 @@ function SectionContent({ section }: { section: SettingsSection }) {
       return <AssetLibrarySection />;
     case "arcreel-agent":
       return <AgentConfigTab />;
+    case "mcp-servers":
+      return <McpServersSection />;
     case "agent-memory":
       return <AgentMemorySection />;
     case "external-agent":

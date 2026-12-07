@@ -21,3 +21,5 @@ export * from "./storyboard-batch";
 export * from "./edit-render";
 export * from "./file-view";
 export * from "./asset-library";
+export * from "./agent-cli";
+export * from "./mcp-registry";
