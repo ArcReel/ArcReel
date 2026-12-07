@@ -846,6 +846,7 @@ async def test_editor_header_with_default_reaches_claude(session_factory, tmp_pa
     assert private.headers == {"X-Token": "fixture", "X-Literal": literal}
     assert docs.headers == {"Authorization": "Bearer fixture"}
     connection = AgentConnection(id=9, display_name="Claude", auth_mode="subscription")
-    _, env, config = await _spawned_call(monkeypatch, tmp_path, connection, {}, mcp_servers=(docs,))
+    _, env, config = await _spawned_call(monkeypatch, tmp_path, connection, {}, mcp_servers=(docs, private))
     reference = config["mcpServers"]["docs"]["headers"]["Authorization"]
     assert env[reference[2:-1]] == "Bearer fixture"
+    assert "private" not in config["mcpServers"]
