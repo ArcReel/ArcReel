@@ -162,6 +162,10 @@ The endpoint is not an OAuth resource server: it publishes no RFC 9728 protected
   queries, and API key management. An Agent therefore cannot persist a launch command or mint a general-purpose credential that outlives the token.
   Project export download tokens are the exception: one issued before the session token expires stays valid for its
   own short lifetime, but only downloads the project it was issued for and is not accepted as a bearer token.
+- Known limitation: third-party MCP servers are injected directly into each engine session, so the credentials of
+  the third-party MCP servers enabled for a session are visible to that session's CLI process. The stdio launcher
+  only keeps ArcReel and media provider secrets out of the MCP subprocesses. Isolating third-party credentials from
+  the CLI process depends on the planned loopback relay (`build_relay_mcp_url`), which keeps them on the server.
 - Vertex credential files are written with restrictive permissions where supported.
 
 The database holds built-in provider, custom-provider, Agent, and object-storage credentials. Access to the database or its backups must be treated as access to stored credentials. API masking protects only response payloads.
