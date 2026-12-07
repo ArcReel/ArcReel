@@ -2,30 +2,24 @@
 status: accepted
 ---
 
-# 会话事件日志：UI 时间线唯一读源，与 SDK transcript 职责分离
+# 会话事件日志：ArcReel 自主会话身份与 UI 时间线唯一读源
 
-如果 Agent 对话的 UI 真相分散在多个来源（SDK transcript、内存 buffer、流式预览）且缺乏共享的消息身份，一致性就只能靠内容比对做启发式拼接，消息丢失、重复以及渲染不一致会在各种边界情形下持续出现。决定新增**会话事件日志**（按会话维护单调递增 seq 的独立持久化表）作为 UI 时间线唯一读源：
+如果 Agent 对话的 UI 真相分散在底层引擎私有存储、内存 buffer 与流式预览中且缺乏共享身份，多引擎接入与断线重连的一致性就只能靠启发式拼接。决定由 ArcReel 持有自主 `session_id` 主身份，并以**会话事件日志**（按会话维护单调递增 `seq` 的独立持久化表）作为 UI 时间线与历史回看唯一读源；1.0.0-rc 彻底移除原 Claude SDK transcript 数据库镜像（原 ADR 0029）。
 
-- 条目在**写入点定型**——task 通知、中断、skill 调用、subagent 归属等语义识别只在入日志一处发生并持久化；skill 条目只记名与入参，注入全文不进日志。
-- **用户消息的身份在发送时分配，在被 Agent 接纳时入日志**：POST 由服务端分配消息 uuid 并随消息交给 CLI，消息先成为**排队消息**——与 draft 同为服务端内存态、随会话清理、不入日志，经 POST 响应与 entry 流下发；CLI 报告开始处理它（`command_lifecycle` 的 `started`）时才写入日志、分配 seq，位置即它实际进入对话的时刻。CLI 的用户消息回放只按 uuid 关联 transcript 身份，不产生条目。前端不渲染任何本地合成消息，重试靠请求侧幂等键（排队期间由内存表承担，入日志后由日志承担）。新会话的首条消息例外：它在 CLI 报告 `init` 时写入 seq 0，不经排队，沿用建会话的幂等与 seq 0 携带幂等键的日志兜底；新会话在它之前没有任何输出，写入位置与接纳位置一致。
-- **SSE 推送 entry 流与增量投影**：SSE 事件的 `id` 字段即 seq，断线后按 cursor 续传。流的生命周期跟随会话而非单轮对话：状态变化只推送 `status` 事件、不关闭流；turn 结构组装（合并连续 assistant、回填 tool_result、就地更新 task）由前端投影层（[entry-projection.ts](../../frontend/src/utils/entry-projection.ts)）完成。增量投影器与全量入口共用同一实现，保证冷读重放与实时流追加口径一致；投影器依托「按 seq 升序、同 seq 条目不可变、集合只增不减」的日志契约，仅比较旧前缀首尾端点引用即可判定是否增量折叠新增后缀（中部插入会移动尾端点索引，触发整体重放），展示结果按 turn 版本缓存。
-- **前端拆分项目级读取与会话选择加载的取消域**：在 Agent 会话 hook（[useAssistantSession.ts](../../frontend/src/hooks/useAssistantSession.ts)）中，会话列表与技能列表归属项目级读取，绑定项目级取消信号（`projectAbortRef`），仅在切换项目或组件卸载时中止，列表写回另核对本地写入代数以防旧读取覆盖新列表；会话自动选择与切换加载绑定独立的会话加载取消信号（`loadAbortRef`），避免会话操作误伤在途的项目级读取，同时阻止同项目内迟到的旧会话冷读覆写新选中的会话。打开非 `running` 会话时先冷读事件日志，打开 `running` 会话时直接由常驻流回放；同一会话已有未关闭流句柄时直接复用，断线重建交给流式客户端。该取消域拆分只覆盖受保护的项目级读取与会话选择加载，不代表所有 POST 收尾都经同一取消信号校验。
-- **流式预览（draft）是服务端内存态**，身份为消息的 `message_id`，消息完成时被同 `message_id` 的日志条目精确替换；不入日志，崩溃即丢（与 agent 记忆一致）。
-- **subagent 消息全量收录**为带 parent_tool_use_id 的条目，前端按 parent 归组为可折叠子任务卡片，主时间线只显示卡片。
-- 日志是 transcript 的**物化视图**：可从 transcript 重放重建，旧会话首次访问时懒生成；漂移的修复手段是重建，不做双向同步。
-- **SDK transcript 职责限于 SDK resume**（agent 记忆），不得混入 UI 专有条目（会被 resume 喂回 agent）。
+- **条目在写入点定型**：工具调用、任务唤醒通知、中断、skill 调用、澄清提问、权限审批与托管子会话（`delegate_task`）归属等语义只在入日志一处定型并持久化；skill 条目只记名与入参，注入全文不进日志。
+- **用户消息身份与排队接纳**：POST 由服务端分配消息 UUID，在支持排队的引擎上先作为服务端内存态排队消息下发，待驱动报告接纳后写入日志并分配 `seq`；新会话首条消息在初始化时写入 `seq 0`。前端不渲染本地合成消息，重试靠请求侧幂等键。
+- **SSE 推送与增量投影**：持久化到事件日志的 `entry` 事件以 `seq` 作为 SSE `id` 字段，断线后可按 cursor 续传；非日志临时事件（如 `status` 事件及 `stream_startup_failure_events` 推送的启动失败 `entry`）不写入事件日志且不带 `seq`/`id`，不可按 cursor 重放。流的生命周期跟随会话而非单轮对话；turn 结构组装（合并连续 assistant、回填 tool_result、就地更新 task）由前端投影层（[entry-projection.ts](../../frontend/src/utils/entry-projection.ts)）完成。增量投影器与全量入口共用同一实现，依托「按 `seq` 升序、同 `seq` 条目不可变、集合只增不减」的日志契约，仅比较旧前缀首尾端点引用即可增量折叠新增后缀。
+- **前端取消域拆分**：在 Agent 会话 hook（[useAssistantSession.ts](../../frontend/src/hooks/useAssistantSession.ts)）中，项目级读取绑定 `projectAbortRef`，会话自动选择与切换加载绑定独立的 `loadAbortRef`，防止会话切换误伤项目级读取或迟到冷读覆写新选中会话。
+- **流式预览（draft）与子时间线**：流式预览为服务端内存态，消息完成时被同 `message_id` 的日志条目精确替换；托管子会话与原生子智能体消息全量收录为带 `parent_tool_use_id` 的条目，前端按父调用归组为可折叠子时间线卡片。
+- **会话身份绑定与历史归档**：每个会话持久化 `(engine_kind, connection_id, engine_thread_id, account_ref)`，底层引擎自身状态目录仅承担该引擎的原生冷恢复上下文，不作为 UI 读源。1.0.0-rc 升级迁移在删除旧 SDK transcript 表前逐会话完成并校验 `agent_session_event_log` 回填（见 [legacy_transcript_backfill.py](../../lib/agent/legacy_transcript_backfill.py)），历史旧版会话标记为 `legacy_sdk` 只读归档展示。
 
-## 明确不采用
+## Considered Options
 
-- **收敛去重逻辑而不统一消息身份**：内容比对的边界渗漏无法消除。
-- **POST 时即写日志、按发送时刻定位**：CLI 会把轮次进行中送达的消息延后到工具边界并入，或排到本轮之后；按发送时刻定位会让发送之后、接纳之前的 Agent 输出排在这条消息后面，读起来像是在回应它，也与从 transcript 重建出的位置不一致。
-- **以 CLI 回放为接纳时刻**：一轮的首条消息要到 Agent 首次输出前才回放，空闲会话发出的消息会在排队状态停留整个启动与首字延迟。
-- **直接以 transcript 为 UI 日志**：写入时机由 SDK 控制，无法在用户发送消息时分配身份；UI 专有条目污染 resume；subagent 独立 subpath 与 UI 时序不同构。
-- **新旧协议 feature flag 双轨**：前端须并行维护两套 store 逻辑。
+- **保留 SDK JSONL transcript 数据库镜像双写（原 ADR 0029）**：否决。该镜像强绑定单一 Claude SDK 私有格式，无法复用到 Codex、Pi 与 ACP；升级迁移前逐会话完成事件日志回填并校验通过后即以只读归档保留，回填校验失败（例如数据库记录与本地 transcript 分支不一致）的会话保留原记录并标记 `backfill_failed_needs_review` 待人工排查，不静默清空。注意若旧本地 JSONL 仅存于未继续提供的自定义 `CLAUDE_CONFIG_DIR` 且会话缺少带 `firstPrompt` 的摘要，回填会将空来源标为 `migrated_readonly` 而非待检查，因此升级前须按[1.0.0-rc 升级迁移指南](../../website/docs/guide/upgrade-1.0.md#before-upgrade)保留并挂载原配置目录。
+- **POST 时即写日志或直接以引擎本地存储为 UI 读源**：否决。前者在排队/自主唤醒并发时会导致时序错位，后者会让多引擎前端渲染割裂。
 
 ## Consequences
 
-- 新增 UI 事件类型必须在写入点定型；渲染端与读取端不做语义嗅探、不做去重——UI 一致性问题的修复手段是修正写入点定型逻辑或重放重建日志。
-- 事件日志表与 transcript 表并存是有意双写：前者是 UI 读模型、后者是 agent 记忆，二者内容重叠但协议与时序不同构，合表即回到本 ADR 要消除的耦合。
-- transcript 的 eager flush（`docs/adr/0029`）仅为崩溃后 SDK resume 不丢上下文服务；UI 重连快照由事件日志承担。
-- 增量投影依赖调用方遵守按 seq 升序、同 seq 条目不可变、集合只增不减的序列契约，展示层不得原地改写投影器的折叠累积态；当输入变短或旧前缀首尾端点引用不再匹配时，投影器回退整段重放（原地替换中间条目且保持首尾引用不变不会触发重放）。
+- 新增 UI 事件类型必须在写入点定型；渲染端与读取端不做语义嗅探、不做内容去重。
+- 跨引擎不支持原生分叉时，[基于事件日志摘要的新开分支](0058-session-branch-prefix-fork.md) 直接以会话事件日志为摘要来源。
+- 增量投影依赖调用方遵守按 `seq` 升序、同 `seq` 条目不可变、集合只增不减的契约；展示层不得原地改写投影器累积态。

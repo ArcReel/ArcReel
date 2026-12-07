@@ -23,7 +23,7 @@ from server.error_handlers import register_error_handlers
 from server.routers import agent_config
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import bind_session_factory
-from tests.unit.server.agent_runtime.cli_process_support import oauth_cli_process, stub_cli_spawn
+from tests.unit.server.agent_runtime.cli_process_support import oauth_cli_process, set_effective_uid, stub_cli_spawn
 
 
 def _make_app(session_factory) -> FastAPI:
@@ -1093,3 +1093,15 @@ async def test_unsafe_fallback_cli_path_during_probe_is_422_not_500(agent_config
         "/api/v1/agent/connections", json={"auth_mode": "subscription", "engine_kind": "claude_code"}
     )
     assert probe.status_code == login.status_code == created.status_code == 422
+
+
+async def test_session_defaults_show_available_claude_permission_modes(agent_config_client, monkeypatch):
+    set_effective_uid(monkeypatch, 0)
+    path = "/api/v1/agent/session-defaults"
+    initial = await agent_config_client.get(path)
+    updated = await agent_config_client.put(path, json={"permission_mode": "full-access"})
+    for response in (initial, updated):
+        assert response.status_code == 200
+        body = response.json()
+        assert body["permission_mode"] == "auto-accept-edits"
+        assert body["capabilities"]["supported_permission_modes"] == ["approval-required", "auto-accept-edits"]

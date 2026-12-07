@@ -717,7 +717,7 @@ MESSAGES = {
     "agent_api_key_source_conflict": "从自定义供应商导入时不能同时提供 api_key",
     "agent_import_provider_no_key": "所选自定义供应商未配置 api_key",
     "agent_state_dir_absolute": "Claude 状态目录必须使用绝对路径或以 ~ 开头的主目录路径",
-    "agent_base_url_invalid": "Agent 凭证地址不支持查询参数、锚点或用户名密码，请填写形如 https://host/path 的地址",
+    "agent_base_url_invalid": "智能体接入地址不支持查询参数、锚点或用户名密码，请填写形如 https://host/path 的地址",
     "agent_no_fields_to_update": "没有需要更新的字段",
     "agent_connection_not_found": "智能体接入不存在",
     "agent_credential_not_found": "智能体接入不存在",

@@ -4,14 +4,14 @@ status: accepted
 
 # 供应商密钥按调用注入并限制子进程继承
 
-供应商密钥存于应用的凭证存储。全局环境既会向子进程传播，也无法表达会话间不同的生效凭证。保护分三层。
+供应商密钥存于应用的凭证存储。全局环境既会向子进程传播，也无法表达会话间不同的生效凭证。保护分三层：
 
-1. 服务启动时拒绝父进程环境中已知的供应商密钥。清单见 [环境变量约定](../../lib/config/env_keys.py)。
-2. SDK 子进程获得本会话的 Anthropic 凭证。其余供应商变量由会话装配覆盖为空值。
-3. macOS 和 Linux 上的 Bash hook 清除已知的密钥变量及匹配敏感命名规则的变量。原生 Windows 由 [访问策略](../../server/agent_runtime/agent_access_policy.py) 按受限脚本入口进行命令裁决，启动检查与 SDK 环境覆盖仍然有效。
+1. **服务启动期 fail-fast**：服务启动时拒绝父进程环境中已知的供应商密钥（由 `server.app.assert_no_provider_secrets_in_environ()` 执行）。清单见 [环境变量约定](../../lib/config/env_keys.py)。
+2. **会话子进程受控环境注入**：多引擎驱动在启动会话子进程时，通过 [process_env.py](../../server/agent_runtime/process_env.py) 构建隔离的子进程环境，仅注入本会话绑定的上游 API 密钥接入变量（或官方 OAuth 所需的受控状态目录），其余已知媒体供应商密钥与敏感变量一律清除，绝不写入全局 `os.environ`，也不改写用户本机 CLI 配置文件。
+3. **第三方 MCP 子进程隔离**：用户登记的第三方 stdio MCP 服务由 [mcp_stdio_launcher.py](../../server/mcp_stdio_launcher.py) 启动，显式剥离 `ARCREEL_API_TOKEN` 与全部媒体供应商密钥，确保第三方 MCP 子进程无法继承 ArcReel 内部管理凭证或媒体供应商密钥（见 [ADR 0136](0136-session-loopback-mcp-and-evolvable-relay-boundary.md)）。
 
-Bash 保留用于 ArcReel HTTP API 的短时凭证。此环境清理限制直接继承，API 权限的信任边界见 [ADR 0069](0069-embedded-agent-http-api-access.md)。
+内嵌智能体会话仍按需保留用于 ArcReel HTTP API 的短期凭证 `ARCREEL_API_TOKEN`，其权限与信任边界见 [ADR 0069](0069-embedded-agent-http-api-access.md)。
 
-## Agent 凭证
+## 智能体接入
 
-Claude Agent SDK 的 Anthropic 兼容凭证独立于媒体供应商和调用端点注册表。每次启动 Agent 客户端时，[会话装配](../../server/agent_runtime/options_assembler.py) 从数据库读取生效凭证，通过 SDK 会话环境注入。切换凭证只影响之后启动的客户端，已运行的客户端继续使用既有环境。该连接的计费也以其启动快照为准，见 [ADR 0102](0102-agent-cost-computed-per-request-from-tokens.md)。
+智能体接入（`agent_connection`）独立于媒体供应商和调用端点注册表，支持「订阅登录（OAuth）」与「上游 API 密钥接入」双模式（见 [ADR 0135](0135-multi-agent-engine-runtime-and-connection-abstraction.md)）。每次启动或重连会话时，会话运行时从数据库读取该会话绑定的智能体接入配置，按所选引擎驱动注入会话子进程环境或临时配置。切换实例默认接入只影响后续新会话，已运行或历史会话继续使用各自绑定的接入与计费口径，见 [ADR 0102](0102-agent-cost-computed-per-request-from-tokens.md) 与 [ADR 0133](0133-agent-session-config-and-credential-isolation.md)。

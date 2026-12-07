@@ -773,7 +773,7 @@ MESSAGES = {
     "agent_api_key_source_conflict": "api_key cannot be provided when importing from a custom provider",
     "agent_import_provider_no_key": "The selected custom provider has no api_key configured",
     "agent_state_dir_absolute": "Use an absolute path or a home directory path starting with ~ for the Claude state directory",
-    "agent_base_url_invalid": "Agent credential URLs cannot carry query strings, fragments or userinfo; use a plain https://host/path address",
+    "agent_base_url_invalid": "Agent connection URLs cannot carry query strings, fragments or userinfo; use a plain https://host/path address",
     "agent_no_fields_to_update": "No fields to update",
     "agent_connection_not_found": "Agent connection not found",
     "agent_credential_not_found": "Agent connection not found",

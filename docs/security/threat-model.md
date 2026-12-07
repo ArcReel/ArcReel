@@ -29,7 +29,7 @@ This profile is not currently supported. If mutually untrusted people use the sa
 ### Credentials and authentication material
 
 - Provider API keys, access keys, secret keys, custom-provider secrets, and Vertex JSON credential files.
-- Anthropic and Claude agent credentials, SDK session data, and any secrets injected into agent execution.
+- Agent connection credentials (upstream API keys, OAuth state directories for Claude Code, Codex, Antigravity/Gemini, and Pi), third-party MCP server secrets stored in `SecretStore`, and any secrets injected into agent execution.
 - JWT bearer tokens, `arc-` API keys, download tokens, authentication passwords, and token-signing secrets.
 - Database, object-storage, and reverse-proxy credentials, signed object URLs, and deployment secrets.
 
@@ -54,7 +54,7 @@ This profile is not currently supported. If mutually untrusted people use the sa
 ### Runtime and host assets
 
 - The application process and container filesystem.
-- Bind-mounted project, log, environment, Vertex, and Claude data.
+- Bind-mounted project, log, environment, Vertex, and multi-engine CLI state data (`.claude`, `.codex`, `.gemini`, `.pi`).
 - Host and private-network services reachable after an application, native-parser, sandbox, or container-boundary compromise.
 
 ## Threat actors and capabilities
@@ -107,11 +107,11 @@ A compromised Python package, Node package, container image, SDK, ffmpeg build, 
 | FastAPI → external providers | Credentials, prompts, media, base URLs, job IDs | Authentication, provider registry, configured endpoints, path-specific HTTP timeouts | SSRF, secret forwarding, malformed responses, unexpected cost |
 | Provider → ArcReel download/parser pipeline | URLs, response headers, media bytes | Shared guarded HTTP client where used, path-specific download budgets and limits, staged writes, downstream format checks | SSRF, memory/disk exhaustion, parser compromise |
 | ArcReel → object storage → provider | Object-storage credentials, image bytes, scoped signed object URLs | Connection-bound object references, content digest checks on retrieval, provider access scoped to the signed object URL | Private image disclosure, lost or corrupted image data, misuse of storage credentials |
-| Application → SDK built-in file tools | LLM-selected `Read`, `Write`, `Edit`, `Glob`, and `Grep` paths | `PreToolUse` hooks backed by `AgentAccessPolicy` | Sensitive-file access, cross-project access, protected-file modification |
-| Application → sandboxed Bash | Commands, paths, environment, and network destinations | Kernel sandbox profile, `AgentAccessPolicy`, command policy, environment scrubbing | Sensitive-file access, cross-project access, command execution, network abuse |
-| Application → in-process MCP tools | LLM-selected structured arguments | Closure-bound project context, strict validation, protected workflows | Sandbox bypass through main-process capability |
+| Application → embedded agent engine subprocesses | LLM prompts, project working directory, per-session connection env, loopback MCP bearer token | 4-level permission mode (`approval-required` fail-closed), explicit CLI path `realpath` guard forbidding project and non-`managed-cli` data dirs, isolated subprocess env (`process_env.py`), short-lived creator-route-restricted `ARCREEL_API_TOKEN` | Sensitive-file access, cross-project access, command execution, prompt-injection abuse |
+| Application → loopback session MCP (`127.0.0.1:<port>/mcp`) & `delegate_task` | LLM-selected structured arguments, revocable Bearer header | Token-bound session/project context, server-side read-only tool subset for `delegate_task(role="review")`, strict validation, project locks and revision checks | Unauthorized project mutation, paid generation during review |
+| Application → third-party MCP subprocesses | Third-party MCP credentials (`SecretStore` / `${ENV_VAR}`), stdio/HTTP traffic | `mcp_stdio_launcher.py` strips `ARCREEL_API_TOKEN` and media provider secrets; not mounted in `role="review"` sub-sessions | Third-party credential visibility to session CLI process (Phase 1); same-OS-user filesystem access |
 | Application → bundled ffmpeg | Uploaded or provider-supplied media | Extension checks, argument-list subprocess invocation, `file`-only protocol whitelist on media probes, subprocess deadlines, selected lifecycle cleanup | Native-parser exploitation, CPU/I/O starvation, stuck workers |
-| Container → host/private network | Bind mounts, capabilities, network identity | Mount scope, host permissions, Agent sandbox, application access policy | Expanded blast radius after process or sandbox compromise |
+| Container → host/private network | Bind mounts, capabilities, network identity | Default container security profile, mount scope, host permissions, application access controls | Expanded blast radius after process or container compromise |
 | Reverse proxy/logging layer | Tokens, paths, query strings, forwarded headers | TLS, header policy, redaction, access-log configuration | Credential leakage, scheme confusion, unexpected exposure |
 
 ## Controls by trust boundary
@@ -151,29 +151,10 @@ The endpoint is not an OAuth resource server: it publishes no RFC 9728 protected
 
 ### Secret handling
 
-- API responses mask stored secrets. No route returns a stored provider or Agent `api_key` in plaintext. Creating an Agent credential from a custom provider (`from_custom_provider_id` on `POST /api/v1/agent/credentials`) copies that provider's key server-side; the key never passes through the client. The new credential uses the base URL given in the request, or the provider's base URL when none is given.
-- The server fails fast when provider secrets are present in the parent process environment, reducing automatic inheritance by sandboxed child processes.
-- Agent policy denies sensitive-file reads and scrubs provider and secret-like environment variables from sandboxed
-  Bash execution. The dedicated short-lived `ARCREEL_API_TOKEN` is intentionally retained so the embedded Agent can
-  call ArcReel's HTTP API. The token carries administrator authority over provider credential configuration, so the
-  scrubbing hides secret values from the sandboxed process but does not bound what an Agent holding the token can do
-  with the stored credentials through the API. When authentication is enabled, creator-only routes reject the token:
-  writes to the MCP server registry, CLI status probes, CLI path and install management, Agent connection
-  management, OAuth probes, account limit queries, and API key management. An Agent therefore cannot use these
-  routes to persist a launch command or mint a general-purpose credential that outlives the token. Project export
-  download tokens are the exception: one issued before the session token expires stays valid for its own short
-  lifetime, but only downloads the project it was issued for and is not accepted as a bearer token. With
-  `AUTH_ENABLED=false`, every request is the same anonymous user, management routes require no authentication, and
-  these guarantees do not apply. They do not cover the Agent's file tools: in `full-access` mode tool calls run
-  without approval, so the Agent can write project files such as `.claude/settings.json`, which later Claude Code
-  sessions load as project settings.
-- Known limitation: third-party MCP servers are injected directly into each engine session, so the credentials of
-  the third-party MCP servers enabled for a session are visible to that session's CLI process. The stdio launcher
-  only filters environment variables: it removes ArcReel and media provider secrets from the MCP subprocess
-  environment, but the subprocess runs as the same OS user without file access restrictions and can read any file
-  that user can read, including Vertex credential files. Restrictive file permissions do not prevent same-user
-  reads. Isolating third-party credentials from the CLI process depends on the planned loopback relay
-  (`build_relay_mcp_url`), which keeps them on the server.
+- API responses mask stored secrets. No route returns a stored provider or Agent connection `api_key` in plaintext. Creating an Agent connection from a custom provider copies that provider's key server-side; the key never passes through the client.
+- The server fails fast when provider secrets are present in the parent process environment, preventing automatic inheritance by agent engine or third-party MCP child processes.
+- Embedded agent subprocesses receive a scrubbed environment (`server/agent_runtime/process_env.py`) containing only the session's bound connection variables and, when authentication is enabled, the dedicated short-lived `ARCREEL_API_TOKEN` (15-minute session JWT) so the embedded Agent can call ArcReel's HTTP API for custom-endpoint adaptation. When authentication is enabled, creator-only routes reject the session token: writes to the MCP server registry, CLI status probes, CLI path and install management, Agent connection management, OAuth probes, account limit queries, and API key management. An Agent therefore cannot use these routes to persist a launch command or mint a general-purpose credential that outlives the token. Project export download tokens are the exception: one issued before the session token expires stays valid for its own short lifetime, but only downloads the project it was issued for and is not accepted as a bearer token. With `AUTH_ENABLED=false`, every request is the same anonymous user, management routes require no authentication, and these guarantees do not apply. They do not cover the Agent's local filesystem access in `full-access` mode, where tool calls run without approval.
+- Known Phase 1 boundary for third-party MCP credentials: third-party MCP servers are injected directly into each engine session, so the credentials of the third-party MCP servers enabled for a session are visible to that session's CLI process environment. `server/mcp_stdio_launcher.py` removes `ARCREEL_API_TOKEN` and media provider secrets from the MCP subprocess environment, but the subprocess runs as the same OS user without kernel file-access restrictions and can read any file that user can read, including Vertex credential files. Isolating third-party credentials from the CLI process depends on the planned Phase 2 loopback relay (`build_relay_mcp_url`), which keeps them on the server (see [ADR 0136](../adr/0136-session-loopback-mcp-and-evolvable-relay-boundary.md)).
 - Vertex credential files are written with restrictive permissions where supported.
 
 The database holds built-in provider, custom-provider, Agent, and object-storage credentials. Access to the database or its backups must be treated as access to stored credentials. API masking protects only response payloads.
@@ -200,22 +181,12 @@ Extraction occurs in a temporary staging directory. Imported project data is rep
 
 ### Agent controls
 
-On supported Linux and macOS deployments, ArcReel verifies sandbox tooling at startup rather than silently running without it. `AgentAccessPolicy` centralizes rules that are projected into both application-level SDK hooks and the kernel sandbox:
+ArcReel 1.0.0-rc targets single-operator and small-team self-hosted deployments and has retired the legacy Claude-SDK-only kernel file sandbox (`bwrap` / `sandbox-exec`), `PreToolUse` path denylists, and `AgentAccessPolicy`. Agent safety relies on the following explicit controls and documented trust boundaries (see [ADR 0003](../adr/0003-agent-project-json-edits-via-tools.md) and [ADR 0135](../adr/0135-multi-agent-engine-runtime-and-connection-abstraction.md)):
 
-- Current-project read and write boundaries.
-- Cross-project read denial.
-- Sensitive-file denial.
-- Protected-write workflows.
-- Sandbox filesystem deny rules.
-- Unrestricted sandbox outbound network for provider documentation and custom-endpoint adaptation: the domain
-  allowlist is the single wildcard `*`, and `allowLocalBinding` additionally opens host loopback.
-- Secret-like environment scrubbing. This is not a boundary against an Agent that holds `ARCREEL_API_TOKEN`; see [Secret handling](#secret-handling).
-- Windows command-whitelist fallback behavior.
-- Prevention of unsandboxed command fallback.
-
-SDK built-in `Read`, `Write`, `Edit`, `Glob`, and `Grep` tools execute outside the Bash subprocess tree and are constrained by `PreToolUse` hooks, not by the kernel sandbox. Bash and its descendants are constrained by the kernel sandbox on supported platforms. In-process MCP tools also run outside the OS sandbox and require independent project binding and argument validation.
-
-When authentication is enabled, the embedded Agent receives a 15-minute administrator session JWT. Its network policy permits outbound requests to arbitrary domains and access to host loopback services. Filesystem confinement does not contain prompt injection through these channels. Signing-key rotation invalidates an outstanding JWT and all web sessions. The privileges, lifetime, and accepted exposure are defined in [ADR 0069](../adr/0069-embedded-agent-http-api-access.md).
+- **4-level permission mode with fail-closed enforcement**: Sessions use an ordered permission enum (`approval-required` < `auto-accept-edits` < `auto` < `full-access`, defaulting to `full-access`). If an engine cannot enforce `approval-required`, explicitly requesting `approval-required` fails closed and refuses to start. Under `full-access`, protecting authoritative project data relies on MCP domain tools, shared `AGENTS.md` instructions, and server-side project locks and revision checks rather than host-level filesystem sandboxing.
+- **Explicit CLI path `realpath` guard**: `lib/agent/cli_lifecycle.py` resolves configured explicit CLI paths via `realpath` and rejects executables inside any project directory or inside the data root outside ArcReel's verified `runtime/managed-cli` directory, preventing agent-written files from being configured as executable entrypoints.
+- **Loopback session MCP & read-only review isolation**: Embedded sessions call ArcReel tools over a loopback-only Streamable HTTP endpoint (`127.0.0.1`) authenticated via revocable `Authorization: Bearer` headers (never in URL paths). `delegate_task(role="review")` issues a read-only MCP token subset, mounts no third-party MCP servers, and restricts built-in tools on known drivers. **Residual boundary**: for opaque custom local ACP agents, ArcReel cannot strip host filesystem or shell capabilities intrinsic to that external executable; custom local ACP binaries are trusted operator-configured executables.
+- **Subprocess environment isolation**: Media provider secrets are banned from the server environment and scrubbed from engine and third-party MCP subprocesses (`ADR 0027`). When authentication is enabled, the embedded Agent receives a 15-minute creator-route-restricted session JWT (`ARCREEL_API_TOKEN`) for custom-endpoint adaptation; third-party MCP subprocesses never receive it (`ADR 0069`). Signing-key rotation invalidates outstanding JWTs and all web sessions.
 
 ### Provider configuration and outbound requests
 
@@ -259,13 +230,10 @@ User-uploaded and provider-supplied media crosses into the bundled ffmpeg and wo
 
 The current Docker deployment:
 
-- Runs without an explicit non-root application user.
+- Runs as root by default. The Claude Code CLI prohibits `bypassPermissions` as root. The driver advertises `approval-required` and `auto-accept-edits` and resolves the default `full-access` request to `auto-accept-edits`. In interactive sessions, CLI approval requests still go through the session approval handler. Claude Code delegated child sessions (`delegate_task`) have no approval handler: as root, approval requests are allowed only for the token-scoped ArcReel loopback MCP tools, and shell, other built-in, and third-party MCP tool requests are denied. File edits that `acceptEdits` accepts without a request remain available to `general` children; `review` children have no built-in tools. Existing volumes keep their permissions.
 - Publishes port 1241.
-- Disables Docker's default seccomp and AppArmor profiles for the application container.
-- Adds `NET_ADMIN` for nested sandbox networking.
-- Mounts the environment file, the data root, and Claude data. Logs and Vertex keys are part of the data root. See the [default](../../deploy/docker-compose.yml) and [PostgreSQL](../../deploy/production/docker-compose.yml) deployment definitions.
-
-These settings support nested bubblewrap operation but reduce Docker's strength as an independent containment layer. The Claude/bubblewrap sandbox and application policy are therefore primary controls.
+- Uses Docker's default seccomp and AppArmor profiles without requiring `NET_ADMIN` or nested bubblewrap.
+- Mounts the environment file, the data root (`projects`), and per-engine CLI state directories (`.claude`, `.codex`, `.gemini`, `.pi`). Logs and Vertex keys are part of the data root. See the [default](../../deploy/docker-compose.yml) and [PostgreSQL](../../deploy/production/docker-compose.yml) deployment definitions.
 
 ## Severity calibration
 
@@ -322,7 +290,7 @@ Use Low for conditions such as:
 3. Resolve route authorization from the registered application. For file delivery, also verify the exact allowed resource, resolved path, MIME handling, cache policy, and token binding.
 4. On outbound paths, check destination and redirect handling, credential forwarding, deadlines, and actual body limits in the client that performs the request.
 5. For archives, uploads, and media, review path containment and resource use separately. Consider member count, expanded size, path depth, parser time, concurrency, and failure cleanup.
-6. For Agent capabilities, verify the SDK hook, kernel sandbox, and in-process MCP tool paths as applicable. Allowed tool use can still alter or disclose data and incur costs.
+6. For Agent capabilities, verify permission-mode enforcement (`approval-required` fail-closed), explicit CLI path `realpath` validation, loopback session MCP bearer/role scoping (including `role="review"` read-only isolation), and subprocess / third-party MCP environment scrubbing as applicable. Allowed tool use can still alter or disclose data and incur costs.
 7. Label evidence as `Confirmed`, `Conditional`, `Needs validation`, or `Architectural risk`. Report the root cause with its consequences. Use the private advisory process for verified gaps and compare against existing advisories before reporting.
 
 ## Reassessment triggers
@@ -333,7 +301,7 @@ Rebuild or materially revise this threat model when ArcReel:
 - Introduces cookie authentication, OAuth/OIDC, refresh tokens, or browser session cookies.
 - Changes centralized route registration or adds public/self-authenticating routers.
 - Adds public project sharing, signed media URLs, external embeds, or new downloadable file types.
-- Changes agent tools, sandbox settings, network policy, MCP capabilities, protected-write rules, or Windows fallback behavior.
+- Changes agent tools, permission modes, CLI lifecycle or explicit path guards, loopback MCP capabilities or Phase 2 relay, subprocess environment isolation, or cross-platform skill projection.
 - Adds a provider protocol, custom endpoint type, upload path, webhook, URL-fetching feature, or provider-returned artifact type.
 - Changes archive structure, import/export behavior, accepted source formats, or media parsers.
 - Moves credentials to a different store, adds encryption, changes database deployment, introduces backup automation, or changes how object-storage credentials, references, or signed URLs are issued and used.

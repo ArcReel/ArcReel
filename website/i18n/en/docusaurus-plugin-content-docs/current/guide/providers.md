@@ -8,54 +8,42 @@ sidebar_position: 3
 
 ArcReel treats the Agent, text generation, image generation, video generation, and TTS as separate capabilities. You can choose different providers for different projects and media types instead of tying the entire production pipeline to one platform.
 
-## 1. Start by Distinguishing Two Provider Categories {#two-provider-categories}
+## 1. Start by Distinguishing Two Configuration Categories {#two-provider-categories}
 
-### 1.1 Agent Providers {#assistant-providers}
+### 1.1 Agent Connections {#assistant-providers}
 
-Under Settings → ArcReel Agent, add and activate an Agent provider credential for project chat, content analysis, script planning, and task orchestration. The Agent uses the Claude Agent SDK and can connect to Anthropic or a compatible gateway.
+Under Settings → ArcReel Agent → Agent Connections, add and activate at least one Agent connection for project chat, content analysis, script planning, and task orchestration. ArcReel 1.0.0-rc supports multiple agent engines (Claude Code, Codex, Pi, Antigravity, and custom local ACP) with both **Subscription Sign-In (OAuth)** and **Upstream API Key** modes. See [Agent Engines, MCP, and Memory](./agent-engines.md) for engine selection, OAuth sign-in, MCP registry, and memory setup.
 
-Each Agent provider is an Anthropic-compatible gateway; only one credential is active at a time in Settings and serves as the default for new sessions when no per-session override has been saved. Credential, main chat model, and reasoning effort are persisted per session: you can switch the saved Agent credential, main model, and reasoning effort directly from the chat composer, while subagents and other routing tiers continue to follow the credential bound to that session. A successful switch updates the default for subsequent new sessions without changing the instance-level active credential or other existing sessions; historical sessions resumed after their actor process exits or after a service restart still use their bound credential, and if that credential has been deleted, sending is blocked until you select another credential. Activating a different Agent credential in Settings resets the new-session default to follow it without altering any existing session's binding.
+Only one default connection is active at a time in Settings and serves as the default for new sessions. Connection, main chat model, reasoning effort, and permission mode are persisted per session: you can switch among saved connections of the same engine, main models, reasoning effort, or permission mode from the chat composer; to use a different underlying engine, start a new session. Historical sessions resumed after process exit or service restart continue using their bound connection, and if that connection has been deleted, sending is blocked until you select another connection.
 
-#### Models, Providers, and API Protocols {#agent-protocol}
+#### Wire Protocols and Automatic Engine Routing {#agent-protocol}
 
-A model, a provider, and an API protocol are three different things: a model is a generation capability released by a model maker, a provider serves calls to that model, and an API protocol is the request-and-response convention between the two sides. The same model can be offered by multiple providers, and the same provider can use different protocols for different capabilities.
+A model, a provider, and an API protocol are three different things: a model is a generation capability released by a model maker, a provider serves calls to that model, and an API protocol is the request-and-response convention between the two sides.
 
-The built-in Agent calls only the Anthropic Messages protocol: it sends requests to "API Base URL + `/v1/messages`" and expects an Anthropic-format response. Text tasks support OpenAI-compatible and other protocols, but that does not carry over to the Agent — a provider that only offers an OpenAI Chat Completions-compatible interface cannot be used directly as an Agent provider.
+When adding an **Upstream API Key** connection, choose the wire protocol exposed by your upstream service and ArcReel automatically routes it to the matching engine (with an optional override in the Advanced section):
 
-#### Connecting a Compatible Gateway {#agent-gateway}
+| Upstream Wire Protocol | Default Engine | Typical Services |
+| --- | --- | --- |
+| Anthropic Messages | Claude Code | Anthropic official, GLM, DeepSeek, Kimi, MiniMax, Xiaomi MiMo, Volcengine Ark Coding Plan / Agent Plan, etc. |
+| OpenAI Responses | Codex | OpenAI official and Responses-compatible gateways |
+| OpenAI Chat Completions / Gemini / Multi-protocol gateways | Pi | OpenAI Chat Completions gateways, Gemini, and multi-protocol aggregators |
 
-Prefer providers that expose an Anthropic Messages-compatible endpoint directly. The preset list already covers Anthropic and compatible endpoints from GLM, DeepSeek, Kimi, MiniMax, Xiaomi MiMo, and Volcengine Ark Coding Plan and Agent Plan: picking a preset fills in the URL, so you only need the key and the default model.
+#### Connecting Upstream API Keys and Compatible Gateways {#agent-gateway}
 
-For a compatible endpoint not covered by the presets, choose "Custom" and fill in the fields yourself:
+When adding an Upstream API Key connection, the preset list already covers Anthropic and common compatible endpoints. For other endpoints, choose the matching wire protocol and fill in:
 
-- "API Base URL": the gateway URL of the compatible endpoint. The full Messages URL the Agent will call is previewed under the field; you can also paste a complete `…/v1/messages` endpoint copied from the provider's documentation — the trailing segment is stripped on save. The URL must be an absolute http(s) address without query parameters, fragments, or user info.
-- "Key": the credential the endpoint requires.
-- "Default Model": a model name the endpoint actually serves. "Advanced Model Routing" can route capability tiers and subagents to different models. Each tier resolves in order: the value set on the credential for that tier, then the matching legacy system setting (for example `anthropic_default_haiku_model` for the Haiku tier), then — if it is still empty — a provider-type default, where non-official providers use the default model name and the Anthropic preset leaves the choice to Claude Code.
-- With the URL and key filled in, "Discover Models" reads the endpoint's `/v1/models` to fill candidate model names — for reference only: if the endpoint does not implement this interface, or the list does not match the models actually available, enter the model name manually per its documentation.
-
-Verify with "Send Test Message" before saving: it sends a minimal, potentially billable request to the Messages URL the Agent will call (up to 30 seconds; cancelling only stops local tracking and the remote request may still finish) and checks that the response is in Anthropic format. A successful response in a different format reports "This endpoint speaks OpenAI-compat protocol", meaning the URL points at an endpoint using another protocol; model-related hints mean you should check the model name first; for rate limits and timeouts, retry later as hinted — a timeout means the endpoint is reachable, so you can save and retry; otherwise, check the key and URL against the status code and raw error.
+- **API Base URL**: an absolute `http(s)` address without query parameters, fragments, or user info.
+- **Upstream API Key**: the secret required by the upstream service (kept separate from ArcReel's own Access Tokens / API Keys issued for external agents).
+- **Billing method**: explicitly choose **Metered** (`metered`) or **Subscription** (`subscription`) so subscription and coding-plan keys are not mixed into cash reference spend totals.
+- **Default Model**: a model ID actually served by the endpoint. "Discover Models" is currently shown for Anthropic upstream API key connections for reference candidates (enter the model ID manually for other wire protocols). Before saving, use "Send Test Message" to verify connectivity and protocol alignment: Anthropic, OpenAI Responses, and OpenAI Chat send a minimal, potentially billable message probe (cancelling only stops local tracking and the remote request may still finish), whereas Gemini currently probes `GET /models` to verify model-list reachability without validating the configured model ID (confirm the chosen model in an actual conversation).
 
 #### Connecting an External Protocol Gateway {#agent-external-gateway}
 
-If a provider does not offer an Anthropic Messages-compatible endpoint but you still want it to drive the Agent, you can run an external protocol-conversion gateway that wraps other-protocol model services behind a compatible endpoint, then connect it via "Custom" as described above. Common options and their official documentation:
-
-- LiteLLM: [Claude Agent SDK with LiteLLM](https://docs.litellm.ai/docs/tutorials/claude_agent_sdk)
-- Claude Code Router: [project README](https://github.com/musistudio/claude-code-router/blob/main/README.md)
-
-Using LiteLLM as an example:
-
-1. Write a `config.yaml` and start the proxy per the LiteLLM documentation. Set the master key before starting — via the `LITELLM_MASTER_KEY` environment variable or `general_settings.master_key` in `config.yaml`; current LiteLLM versions refuse to start when the master key is unset, empty, or a known unsafe value. The proxy listens on `http://localhost:4000` by default — that address is the Anthropic-compatible endpoint it exposes;
-2. Under Settings → ArcReel Agent, add an Agent provider and choose "Custom";
-3. Set "API Base URL" to `http://localhost:4000` (it must be reachable from the ArcReel service: in a container deployment, `localhost` refers to the container itself, so use the gateway host's address as reachable from ArcReel);
-4. Set "Key" to the master key from step 1; to use a virtual key instead, the proxy also needs a PostgreSQL database (`DATABASE_URL` or `general_settings.database_url`), and keys are created via `/key/generate`;
-5. Set "Default Model" to a `model_name` exposed by `model_list` in `config.yaml`;
-6. Save after "Send Test Message" passes, then set the provider as active.
-
-An external protocol gateway is an optional workaround, not a built-in ArcReel feature: compatibility depends on the model, the provider, and the gateway version (including details such as streaming responses and tool calls). ArcReel has not verified these combinations end to end and does not treat them as an officially supported way to connect. For the gateway's setup, upgrades, and supported models, follow each project's official documentation; after connecting, confirm it works via "Send Test Message" and a few real conversations before using it in projects.
+Because ArcReel now natively supports Anthropic Messages, OpenAI Responses, OpenAI Chat Completions, and Gemini wire protocols through its multi-engine drivers, an external protocol-conversion gateway is usually unnecessary. If you still route a custom protocol through a proxy such as LiteLLM, add an Upstream API Key connection matching the protocol exposed by the proxy, use an address reachable from the ArcReel container or host, and verify it with "Send Test Message" and a real conversation before production use.
 
 ### 1.2 Media and Text Providers {#media-and-text-providers}
 
-Under Settings → Providers, configure credentials for text, images, video, and text-to-speech (TTS). Then choose the model for each use under Default Models. Generation models use their own provider settings, independently of the Agent provider.
+Under Settings → Providers, configure credentials for text, images, video, and text-to-speech (TTS). Then choose the model for each use under Default Models. Generation models use their own provider settings, independently of Agent connections.
 
 ## 2. Find Available Providers and Models {#capability-matrix}
 
@@ -373,7 +361,7 @@ ArcReel obtains unit prices from the Model Catalog and applies available usage a
 
 - **Generation costs** apply the provider multiplier to the catalog price. A model on a custom provider or one you added to a built-in provider can also have a model multiplier. The two multipliers are multiplied together. If the model has no catalog match, [bind a model or enter model information](#model-settings).
 - **Multiplier changes** apply at settlement for generation calls. Costs already recorded are kept. The usual default is 1. Ark Agent Plan and ComfyUI default to 0, so ArcReel does not estimate their costs by default. Ark may separately bill over-quota calls. See [Ark Agent Plan](#capability-matrix).
-- **Agent costs** use actual token usage, including subagent calls, and appear as one record per model per turn. When connecting, a session reads the multiplier and model bindings from its bound credential. For an unpriced tier, select an entry from the Model Catalog in the Agent provider details. Clearing the binding restores matching by the actual model name.
+- **Agent usage and costs** record normalized token usage per model per turn, including delegated child sessions. When connecting, a session reads `billing_mode`, multiplier, and model bindings from its bound connection: metered (`metered`) connections roll into cash reference spend totals, while subscription (`subscription`, including OAuth subscriptions and monthly API plans) connections display token usage, clearly labeled API-equivalent reference figures, and account-level quota windows separately. For an unpriced tier, select an entry from the Model Catalog in the Agent connection details.
 
 ## 13. Troubleshooting {#troubleshooting}
 

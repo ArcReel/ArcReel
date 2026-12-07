@@ -44,7 +44,7 @@ _Avoid_: 模型行。
 _Avoid_: 裸称「别名」。
 
 **条目绑定（entry binding）**：
-用户为自定义供应商模型或 Agent 凭证档位指定的模型条目对应关系。
+用户为自定义供应商模型或**智能体接入**档位指定的**模型条目**对应关系。
 _Internal_: 内部实现概念；普通创作界面不直接透出，仅在自定义模型与端点高级配置中按需使用。
 _Avoid_: 条目引用、名称匹配。
 
@@ -143,7 +143,7 @@ _UI_: 试生成（提交前须标明可能计费或占用算力，并说明取�
 _Avoid_: 测试连接、试跑。
 
 **发送测试消息（test message）**：
-向文本模型或 Agent 供应商发送一次真实探测请求，以检验模型、推理强度或协议兼容性。可能产生费用或占用算力；取消仅停止本地跟踪，远端请求可能继续执行。
+向文本模型或**智能体接入**发送一次真实探测请求，以检验模型、推理强度或协议兼容性。可能产生费用或占用算力；取消仅停止本地跟踪，远端请求可能继续执行。
 _UI_: 发送测试消息（提交前须标明可能计费或占用算力，并说明取消后远端可能继续执行）。
 _Avoid_: 测试连接。
 
@@ -161,11 +161,6 @@ _Avoid_: 模型调用协议。
 **生效凭证（active credential）**：
 同一供应商下由用户选定、当前供调用使用的唯一一套凭证。
 _Avoid_: 默认凭证、已启用凭证。
-
-**Agent 凭证（agent_credential）**：
-ArcReel Agent 访问 Anthropic 兼容网关的认证与模型配置。
-_UI_: Agent 供应商。
-_Avoid_: 自定义供应商凭证。
 
 ### 市场
 
@@ -893,6 +888,18 @@ _Avoid_: 演示物。
 ArcReel 内置的对话式创作智能体，协助创作者组织内容并调用创作能力。
 _Avoid_: 助手、创作助手、Copilot。
 
+**智能体引擎（agent engine）**：
+承载 **ArcReel Agent** 对话循环与工具调用的可执行运行时类型，包括 Claude Code、Codex、Pi 与共享 ACP（含 Antigravity 与自定义本地 ACP）。
+_Avoid_: Agent SDK、Agent 供应商。
+
+**智能体接入（agent connection）**：
+ArcReel 保存的出向智能体配置，按认证方式区分订阅登录与上游 API 密钥接入，并独立区分按量计费或订阅包月。
+_Avoid_: Agent 凭证、Agent 供应商、自定义供应商凭证。
+
+**MCP 服务（MCP server）**：
+按标准 Model Context Protocol 提供工具能力的服务端，包括 ArcReel 内置服务与用户在设置中登记的第三方 MCP 服务。
+_Avoid_: MCP 插件、MCP 工具列表。
+
 **外部 Agent 接入（external Agent integration）**：
 将 ArcReel 之外的受信任 Agent 接入 ArcReel 创作能力。
 
@@ -977,8 +984,8 @@ _Avoid_: 开发者 .claude 配置。
 ### 认证与凭证
 
 **访问令牌（API Key）**：
-ArcReel 为自动化访问签发的凭证，用于执行业务操作和大部分配置操作。
-_Avoid_: 供应商密钥、API 令牌、API 密钥。
+ArcReel 为自动化访问与**外部 Agent 接入**签发的凭证，用于执行业务操作和大部分配置操作；与配置出向模型时填写的「上游 API 密钥」区分。
+_Avoid_: 供应商密钥、上游 API 密钥、API 令牌、API 密钥。
 
 **下载 token（download token）**：
 为项目导出签发、只在导出端点有效的短时凭证。

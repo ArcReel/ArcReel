@@ -75,8 +75,11 @@ curl http://localhost:1241/health
 | 宿主机路径 | 容器路径 | 内容 |
 |---|---|---|
 | `deploy/.env` | `/app/.env` | 认证和运行配置 |
-| `deploy/projects/` | `/app/projects` | 数据根：项目、生成资产、默认 SQLite 数据库、日志、Vertex AI 凭据等全部运行数据 |
-| `deploy/claude_data/` | `/root/.claude` | Agent 运行时相关数据 |
+| `deploy/projects/` | `/app/projects` | 数据根：项目、生成资产、默认 SQLite 数据库、日志、托管 CLI、Vertex AI 凭据等全部运行数据 |
+| `deploy/claude_data/` | `/root/.claude` | Claude Code 登录态与运行态数据 |
+| `deploy/codex_data/` | `/root/.codex` | Codex 登录态与运行态数据 |
+| `deploy/gemini_data/` | `/root/.gemini` | Antigravity / Gemini 登录态与运行态数据 |
+| `deploy/pi_data/` | `/root/.pi` | Pi 运行态数据 |
 
 `deploy/projects/` 是 ArcReel 的数据根（`ARCREEL_DATA_DIR`，容器内为 `/app/projects`）。项目存放在其中的 `projects/` 子目录下，其余运行数据与之并列：
 
@@ -158,7 +161,10 @@ curl http://localhost:1241/health
 |---|---|
 | `deploy/production/pgdata/` | PostgreSQL 数据目录 |
 | `deploy/production/projects/` | 数据根：项目、媒体资产、日志、Vertex AI 凭据等，布局与[默认部署](#sqlite-volumes)相同，不含数据库 |
-| `deploy/production/claude_data/` | Agent 运行时数据 |
+| `deploy/production/claude_data/` | Claude Code 运行态与登录态数据 |
+| `deploy/production/codex_data/` | Codex 运行态与登录态数据 |
+| `deploy/production/gemini_data/` | Antigravity / Gemini 运行态与登录态数据 |
+| `deploy/production/pi_data/` | Pi 运行态数据 |
 | `deploy/production/.env` | 认证和数据库配置 |
 
 `pgdata/` 仅用于保存 PostgreSQL 集群数据，`projects/` 则是数据根，保存项目元数据、媒体资产及其他运行数据，两者都必须持久化并配套备份。生产部署通过 `DATABASE_URL` 连接 PostgreSQL，不会使用 `deploy/production/projects/arcreel.db`；切勿将 SQLite 文件复制进 `pgdata/`，也不要将这两个目录当作可互相替代的数据库备份。
@@ -259,7 +265,7 @@ docker compose logs -f postgres
 
 ### 5.1 升级前 {#before-upgrade}
 
-1. 阅读 [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) 和目标 Release 说明；
+1. 阅读 [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) 和目标 Release 说明（从旧版升级到 1.0.0-rc 时一并查看 [1.0.0-rc 升级迁移指南](../guide/upgrade-1.0.md)）；
 2. 确认是否存在破坏性变更；
 3. 备份数据根和数据库，见[备份与恢复](#backup-and-restore)；
 4. 记录当前镜像版本；
@@ -389,7 +395,7 @@ image: arcreel/arcreel:X.Y.Z
 
 ## 6. 备份与恢复 {#backup-and-restore}
 
-迁移整个站点到不同的绝对路径后，应用启动时会按当前项目目录调整已有 Agent 会话的存储位置，保留续聊上下文；已删除项目的会话也会随其恢复到的新名称调整。使用 `ARCREEL_SDK_SESSION_STORE=off` 时，会话仅保存在 SDK 本地目录，迁移时须一并保留该目录（Docker 为 `claude_data/`，原生部署为 `CLAUDE_CONFIG_DIR` 或默认的 `~/.claude`）。同一会话在多个来源位置都有记录，或目标位置已有记录时，不会自动合并；移动失败会记录告警，服务仍会启动。
+ArcReel 的会话历史存储在数据库的 `agent_session_event_log` 中，各智能体引擎的 OAuth 登录态与原生冷恢复状态保存在各自的状态目录（Docker 默认为 `claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`，原生部署或连接中自定义了 `state_dir` 时为其实际配置的目录）。如果任何 OAuth 接入将 `state_dir` 设在四个默认目录之外，或 Compose 将状态目录挂载到了其他宿主机路径，请先核对生效的 `docker compose config` 与各接入实际使用的 `state_dir`，在迁移或跨主机恢复时将这些实际挂载目录一并归档，并在恢复时还原到对应路径。
 
 在「新增图片保存位置」中启用对象存储后，远端图片的实际内容仅保存在你的 S3 兼容对象存储桶中，数据根与数据库备份只包含其记录及可清理的本地缓存。恢复备份时，连接配置仍须指向原来的存储桶，桶内对象也需一并保留。由于 ArcReel 会清理不再使用的图片对象，备份后被删除的项目或版本，其对应对象可能已从桶中移除，恢复较早备份后这些图片将无法读取。如需支持恢复到较早时间点，请在停止写入期间一并备份桶内 `arcreel-materials/` 下的对象（或为存储桶开启版本控制），恢复时再放回原桶与原对象键，详见[新增图片保存到对象存储](../guide/asset-storage.md#remote-image-storage)。
 
@@ -397,7 +403,7 @@ image: arcreel/arcreel:X.Y.Z
 
 ### 6.1 SQLite 部署备份 {#backup-sqlite}
 
-备份整个数据根，其中包括项目、默认 SQLite 数据库、日志和 Vertex 凭据。当前使用的 Compose 文件、`.env` 和 `claude_data/` 也要一并归档。
+备份整个数据根，其中包括项目、默认 SQLite 数据库、日志、托管 CLI 和 Vertex 凭据。当前使用的 Compose 文件、`.env` 和各引擎状态目录（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）也要一并归档。
 
 在当前 Compose 目录执行。首次部署默认位于 `deploy/`，使用同目录下的 `projects/`。先确认宿主机上的实际数据根目录，再停止写入。如果使用了 `ARCREEL_DATA_DIR` 与自定义挂载，请将 `data_dir` 设为该挂载对应的宿主机绝对路径：
 
@@ -408,24 +414,33 @@ data_dir="$(cd projects && pwd)"
 docker compose stop arcreel
 ```
 
-备份：
+备份（以下脚本在子 shell 中执行，默认归档当前目录下实际存在的默认引擎状态目录，兼容升级前仅有 `claude_data` 的旧部署；若 `docker compose config` 显示某些引擎状态卷或自定义 `state_dir` 挂载在当前目录之外，或需一并备份对象存储中的图片对象，请在执行下一步重启服务前于停服状态下完成这些归档，并核对所有命令成功退出）：
 
 ```bash
-backup_stamp="$(date +%Y%m%d-%H%M%S)"
-umask 077
-mkdir -p backups
-chmod 700 backups
+(
+  set -euo pipefail
+  backup_stamp="$(date +%Y%m%d-%H%M%S)"
+  umask 077
+  mkdir -p backups
+  chmod 700 backups
 
-tar -czf "backups/arcreel-config-${backup_stamp}.tar.gz" \
-  docker-compose.yml .env claude_data
+  config_items=(docker-compose.yml .env)
+  for state_dir in claude_data codex_data gemini_data pi_data; do
+    if [ -d "${state_dir}" ]; then
+      config_items+=("${state_dir}")
+    fi
+  done
 
-tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
-  -C "${data_dir}" .
+  tar -czf "backups/arcreel-config-${backup_stamp}.tar.gz" "${config_items[@]}"
+
+  tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
+    -C "${data_dir}" .
+)
 ```
 
 服务停止后再归档整个 `data_dir`，可以让实例数据库 `arcreel.db`、各项目目录下的版本库 `projects/<项目名>/versions/history.sqlite3` 与项目媒体文件保持在同一时点。配置归档与数据归档必须使用相同时间标签并配套保存；`umask 077` 与备份目录模式 `0700` 会限制其中凭据和项目资产的读取权限。`arcreel.db` 与各项目的 `versions/history.sqlite3` 均运行在 WAL 模式下，不要在 ArcReel 写入时直接复制单个 `.db` 或 `.sqlite3` 主文件：已提交事务可能仍留在对应的 `-wal` 文件中，丢失或错配 `-wal`、`-shm` 文件会造成数据丢失甚至损坏。如果无法停服，应使用 SQLite Online Backup API（例如 `sqlite3` 的 `.backup`）或 `VACUUM INTO` 生成一致快照，或通过项目 ZIP 导出获取单个项目的一致归档，而不是直接 `cp` 活动数据库文件。
 
-恢复服务：
+全部备份完成（或修复权限重试后完成，或决定放弃本次备份）后恢复服务：
 
 ```bash
 docker compose start arcreel
@@ -441,27 +456,46 @@ docker compose start arcreel
 
 下面的数据库命令仅适用于 ArcReel 连接到同一套 Compose 的 `postgres` 服务。连接其他 PostgreSQL 时，按[外部 PostgreSQL 的备份与恢复](#external-postgresql-backup-restore)操作。示例的数据库名和用户均为 `arcreel`，密码取 PostgreSQL 容器的 `POSTGRES_PASSWORD`。若修改了库名或用户，请按实际连接调整备份和恢复命令的 `-d`、`-U` 与认证配置。
 
-在当前生产 Compose 目录执行。首次部署默认位于 `deploy/production/`。即使实例数据库使用 PostgreSQL，各项目的版本历史仍保存在数据根下的 `projects/<项目名>/versions/history.sqlite3`（SQLite WAL 模式）中，`pg_dump` 不包含项目版本历史。备份时先停止 ArcReel 应用并保持 PostgreSQL 运行，再执行 `pg_dump` 与数据根归档，以确保 PostgreSQL、各项目版本库与媒体文件处于同一备份时间点，并避免在写入期间打包活动 `history.sqlite3` 造成 `-wal` 错配或损坏。归档 Compose 配置中实际挂载的数据根；若使用自定义挂载，先将 `data_dir` 改成对应的宿主机绝对路径。
+在当前生产 Compose 目录执行。首次部署默认位于 `deploy/production/`。即使实例数据库使用 PostgreSQL，各项目的版本历史仍保存在数据根下的 `projects/<项目名>/versions/history.sqlite3`（SQLite WAL 模式）中，`pg_dump` 不包含项目版本历史。备份时先停止 ArcReel 应用并保持 PostgreSQL 运行，在全部备份（SQL 转储、配置与默认状态目录归档、数据根归档，以及任何额外自定义 `state_dir`/宿主机挂载目录与对象存储对象备份）都成功完成后再重启 ArcReel，以确保 PostgreSQL、各项目版本库、引擎状态与媒体文件处于同一备份时间点，并避免在写入期间打包活动 `history.sqlite3` 造成 `-wal` 错配或损坏。
+
+1. 停止 ArcReel（保持 PostgreSQL 运行）：
 
 ```bash
-data_dir="$(pwd -P)/projects"
-# 自定义数据目录示例：data_dir="/srv/arcreel/projects"
-umask 077
-mkdir -p backups
-chmod 700 backups
 docker compose stop arcreel
+```
 
-backup_stamp="$(date +%Y%m%d-%H%M%S)"
+2. 在子 shell 中执行数据库与文件归档（自动跳过旧部署中尚未创建的新引擎状态目录；若 `docker compose config` 显示状态目录或自定义 `state_dir` 位于当前目录之外，或启用了图片对象存储，请在执行第 3 步重启服务前于停服状态下完成这些额外归档）：
 
-docker compose exec -T postgres sh -c \
-  'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -h 127.0.0.1 -U arcreel -d arcreel' \
-  > "backups/arcreel-db-${backup_stamp}.sql"
+```bash
+(
+  set -euo pipefail
+  data_dir="$(pwd -P)/projects"
+  # 自定义数据目录示例：data_dir="/srv/arcreel/projects"
+  umask 077
+  mkdir -p backups
+  chmod 700 backups
 
-tar -czf "backups/arcreel-files-${backup_stamp}.tar.gz" \
-  .env docker-compose.yml claude_data
-tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
-  -C "${data_dir}" .
+  backup_stamp="$(date +%Y%m%d-%H%M%S)"
 
+  docker compose exec -T postgres sh -c \
+    'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -h 127.0.0.1 -U arcreel -d arcreel' \
+    > "backups/arcreel-db-${backup_stamp}.sql"
+
+  config_items=(.env docker-compose.yml)
+  for state_dir in claude_data codex_data gemini_data pi_data; do
+    if [ -d "${state_dir}" ]; then
+      config_items+=("${state_dir}")
+    fi
+  done
+  tar -czf "backups/arcreel-files-${backup_stamp}.tar.gz" "${config_items[@]}"
+  tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
+    -C "${data_dir}" .
+)
+```
+
+3. 确认全部备份（含任何自定义挂载目录与对象存储对象备份）均成功退出后，再恢复服务（若中途决定放弃本次备份，同样执行本命令恢复服务）：
+
+```bash
 docker compose start arcreel
 ```
 
@@ -469,13 +503,13 @@ SQL、配置和数据根归档使用同一时间标签，须配套保存和恢�
 
 `pg_dump` 会使用 libpq 的 `PGPASSWORD`。上述命令只在 PostgreSQL 容器内的该次 `pg_dump` 进程中设置它，因此 `docker compose exec -T` 可以非交互执行，也不会把密码展开到宿主机命令行。长期的宿主机备份自动化应改用权限为 `0600` 的 PostgreSQL password file，不要把密码写进脚本或备份文件名。
 
-如果 `tar` 报 `Permission denied`，说明挂载目录中存在由容器内 root 用户创建、宿主机当前用户不可读的文件。可用 `sudo` 重新执行对应的 `tar` 命令，并在完成后限制备份文件的读取权限。
+如果 `tar` 报 `Permission denied`，说明挂载目录中存在由容器内 root 用户创建、宿主机当前用户不可读的文件。请先保持 ArcReel 停止（或先重新停止服务），解决权限问题（或使用 `sudo`），再用新的时间戳从头重跑第 2 步完整备份块并限制备份文件的读取权限，切勿在重启服务后仅补跑单条 `tar`。全部备份成功后，再执行第 3 步恢复服务。
 
 ### 6.3 PostgreSQL 恢复 {#restore-postgresql}
 
 本节恢复同一套 Compose 管理的 `postgres` 服务。外部数据库见[外部 PostgreSQL 的备份与恢复](#external-postgresql-backup-restore)。
 
-请使用[同一时间戳的归档和 SQL 备份](#backup-postgresql)。在当前生产 Compose 目录下执行，恢复至全新的相邻目录，以便保留原目录中的数据库与文件用于回滚。以下步骤适用于默认的相对挂载路径；若使用自定义挂载，请先修改备份配置，让数据根和 Agent 数据挂载到新部署目录中解包后的 `projects/` 和 `claude_data/`，并将 PostgreSQL 挂载到新部署目录下尚未创建的 `pgdata/`。若启用了图片对象存储，请提前准备好[同一备份时点的对象](#backup-and-restore)，确保恢复后的连接能正常读取原存储桶中的对应图片。
+请使用[同一时间戳的归档和 SQL 备份](#backup-postgresql)。在当前生产 Compose 目录下执行，恢复至全新的相邻目录，以便保留原目录中的数据库与文件用于回滚。以下步骤适用于默认的相对挂载路径；若使用自定义挂载，请先修改备份配置，让数据根和各引擎状态目录挂载到新部署目录中解包后的 `projects/`、`claude_data/`、`codex_data/`、`gemini_data/` 与 `pi_data/`，并将 PostgreSQL 挂载到新部署目录下尚未创建的 `pgdata/`。若启用了图片对象存储，请提前准备好[同一备份时点的对象](#backup-and-restore)，确保恢复后的连接能正常读取原存储桶中的对应图片。
 
 先将归档解压到空目录，核对恢复配置和凭证。文件归档已经包含 `projects/` 时，直接使用其中的数据根。替换命令中的时间戳，并在同一 shell 中完成本节各步。
 
@@ -497,7 +531,10 @@ if [ ! -d "${restore_dir}/projects" ]; then
   mkdir "${restore_dir}/projects"
   tar -xzf "${projects_archive}" -C "${restore_dir}/projects"
 fi
-test -d "${restore_dir}/claude_data"
+# 保留归档中已恢复的引擎状态目录；旧版归档不含新引擎目录时补建空目录，兼容旧备份恢复
+for state_dir in claude_data codex_data gemini_data pi_data; do
+  mkdir -p "${restore_dir}/${state_dir}"
+done
 test ! -e "${restore_dir}/pgdata" && test ! -L "${restore_dir}/pgdata" || exit 1
 ```
 
@@ -614,36 +651,26 @@ server {
 
 证书配置取决于你的基础设施，可以使用 ACME/Let's Encrypt 或云平台托管证书。
 
-## 8. 容器权限与 Agent 沙箱 {#container-permissions-and-sandbox}
+## 8. 容器权限与运行边界 {#container-permissions-and-sandbox}
 
-ArcReel 在 Linux 和 macOS 启动时会严格检查 Agent 沙箱，所需工具缺失或不可用时会拒绝启动。Windows 原生环境没有 `bwrap`，会自动降级为受限的 Bash 命令白名单；该模式只保证项目创建与基础流程，生产部署建议使用 WSL2 或 Docker Desktop。
+ArcReel 1.0.0-rc 面向单用户与小团队自托管定位，已移除旧版对 `bwrap` / `socat` / `sandbox-exec` 内核文件沙箱与放宽容器权限（`seccomp:unconfined`、`apparmor:unconfined`、`NET_ADMIN`）的依赖。官方 Docker Compose 直接使用容器默认安全配置运行，支持 Linux、macOS 与 Windows。
 
-| 环境 | 工具 | 安装 |
-|---|---|---|
-| macOS | `sandbox-exec` | 系统自带，无需额外安装 |
-| Linux 本地开发 | `bwrap` + `socat` | Ubuntu/Debian：`sudo apt install bubblewrap socat`；Fedora：`sudo dnf install bubblewrap socat`；Arch：`sudo pacman -S bubblewrap socat` |
-| Docker | `bwrap` + `socat` | 官方镜像已包含 |
-| Windows 原生 | 无 `bwrap` 沙箱 | 自动降级为 Bash 命令白名单；推荐 WSL2 / Docker Desktop |
+安全防护与运行边界由以下机制承担：
 
-官方 Compose 为 Agent Bash 沙箱配置了：
-
-- `seccomp:unconfined`
-- `apparmor:unconfined`
-- `NET_ADMIN`
-
-这些设置用于支持容器中的 `bwrap` 隔离和嵌套网络命名空间，但也意味着容器获得了比普通 Web 应用更高的权限。
+- **四级有序权限模式**：会话默认请求 `full-access`，可在对话栏或设置页选择更严格的模式。如果引擎无法执行显式请求的 `approval-required`，会话会拒绝启动。官方容器默认以 root 运行，Claude Code CLI 禁止 root 使用 `bypassPermissions`。服务进程以 root 运行时，Claude Code 驱动仅声明 `approval-required` 和 `auto-accept-edits`，默认请求会降级到 `auto-accept-edits`；以非 root 用户运行时不做此限制，默认请求保持 `full-access`。对话栏显示生效模式，可切换为 `approval-required` 逐项审批。root 下的 Claude Code 委派子会话（`delegate_task`）没有审批入口：需要审批的调用中仅放行 ArcReel 回环 MCP 工具，shell、其他内置工具与第三方 MCP 会被拒绝；`acceptEdits` 自动接受的文件编辑不受影响。已有卷可沿用原权限。
+- **进程环境密钥隔离**：媒体供应商密钥禁止进入服务端与子进程环境变量，第三方 MCP 子进程不会通过环境变量获得 `ARCREEL_API_TOKEN` 或媒体供应商密钥；注意环境变量过滤不构成文件级隔离，`stdio` 第三方 MCP 子进程与 ArcReel 服务以同一操作系统用户运行，可以读取该用户可读的文件（例如数据根下的 Vertex 凭据文件），请仅启用受信任的第三方 MCP 服务，详见[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)；
+- **显式 CLI 路径守卫**：自定义智能体 CLI 路径经 `realpath` 校验，禁止指向项目目录或 `runtime/managed-cli` 之外的数据目录；
+- **多引擎状态卷持久化**：容器按引擎分别挂载 `.claude`、`.codex`、`.gemini`、`.pi`，确保无桌面浏览器环境下完成的远端 OAuth 登录态在容器重建后持续生效。
 
 生产部署建议：
 
-- 使用专用主机或至少使用隔离良好的运行环境；
+- 使用专用主机或隔离良好的运行环境；
 - 不把 Docker Socket 挂载到容器；
 - 不额外挂载不必要的宿主机目录；
-- 限制管理页面访问范围；
-- 及时更新 ArcReel 和基础镜像；
-- 只为 Agent 配置必要的网络和文件访问权限；
+- 限制管理页面访问范围，远程暴露时务必启用认证与 HTTPS；
+- 团队共享实例建议配置上游 API 密钥接入，避免多人共用单一个人订阅 OAuth；
+- 及时更新 ArcReel、托管智能体 CLI 与基础镜像；
 - 对未知来源的项目输入保持谨慎。
-
-虽然 Docker 镜像已内置 `bwrap` 和 `socat`，但宿主机的 user namespace 或 AppArmor 策略仍可能阻止沙箱启动。若启动失败，请根据服务输出的 `SANDBOX_*` 诊断信息逐项修复，切勿改为特权模式绕过检查，也不要在不了解后果的情况下删去官方 Compose 中的沙箱配置。
 
 ## 9. 监控建议 {#monitoring}
 
@@ -696,7 +723,7 @@ docker compose logs --tail=300 arcreel
 
 ### Agent 请求失败 {#agent-request-fails}
 
-- 验证 Agent 凭据；
+- 验证智能体接入配置（OAuth 登录态或上游 API 密钥）；
 - 检查 Base URL 和模型名称；
 - 检查网络和代理；
 - 查看供应商是否限流；

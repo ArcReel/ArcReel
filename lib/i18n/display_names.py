@@ -21,7 +21,7 @@ AGENT_PROVIDER_PREFIX = "agent-"
 
 
 def is_agent_provider(provider_id: str) -> bool:
-    """``provider_id`` 是否为 Agent 供应商记账的形态（``agent-<凭证 id>``）。"""
+    """``provider_id`` 是否为智能体接入记账的形态（``agent-<接入 id>``）。"""
     return provider_id.startswith(AGENT_PROVIDER_PREFIX) and provider_id[len(AGENT_PROVIDER_PREFIX) :].isdecimal()
 
 
@@ -36,7 +36,7 @@ class DisplayNames:
     ``providers`` 以供应商 ID 为键；``models`` 以 ``(供应商 ID, 模型 ID)`` 为键；``entries`` 以条目引用为键，
     只收显示名唯一的引用（两栖条目各媒体类型的显示名不同时不收）。
     ``deleted_provider`` 是目录里查不到的供应商的泛称；``deleted_agent_provider`` 是查不到的
-    Agent 供应商（``agent-<凭证 id>``，凭证已删除）的泛称，未提供时与 ``deleted_provider`` 相同。
+    智能体接入（``agent-<接入 id>``，接入已删除）的泛称，未提供时与 ``deleted_provider`` 相同。
     """
 
     providers: Mapping[str, str]
@@ -54,7 +54,7 @@ class DisplayNames:
         object.__setattr__(self, "_models_by_id", unique)
 
     def provider(self, provider_id: str) -> str:
-        """供应商名；目录里查不到时返回「已删除的供应商」，Agent 供应商返回「已删除的 Agent 供应商」。"""
+        """供应商名；目录里查不到时返回「已删除的供应商」，智能体接入返回「已删除的智能体接入」。"""
         name = self.providers.get(provider_id)
         if name is not None:
             return name

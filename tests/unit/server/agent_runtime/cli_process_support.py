@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from typing import Any
@@ -66,6 +67,13 @@ def oauth_cli_process(args: tuple[str, ...], *, email: str = "b@example.test") -
             raise AssertionError(f"Unexpected OAuth CLI arguments: {args}")
     process.exit(0)
     return process
+
+
+def set_effective_uid(monkeypatch: pytest.MonkeyPatch, uid: int | None) -> None:
+    if uid is None:
+        monkeypatch.delattr(os, "geteuid", raising=False)
+    else:
+        monkeypatch.setattr(os, "geteuid", lambda: uid, raising=False)
 
 
 def stub_cli_spawn(monkeypatch: pytest.MonkeyPatch, spawn: Callable[..., Awaitable[object]]) -> None:

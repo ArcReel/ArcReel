@@ -19,7 +19,12 @@ from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.session_branch import SessionBranchService
 from server.agent_runtime.session_manager import SessionManager, UnrecordedMessageError
 from server.agent_runtime.session_store import SessionMetaStore
-from tests.unit.server.agent_runtime.cli_process_support import CliProcess, database_event, stub_cli_spawn
+from tests.unit.server.agent_runtime.cli_process_support import (
+    CliProcess,
+    database_event,
+    set_effective_uid,
+    stub_cli_spawn,
+)
 
 
 @pytest.fixture
@@ -360,3 +365,31 @@ async def test_unbound_cold_session_requires_empty_history_for_fresh_thread(cli_
         thread = (await manager.meta_store.get(sid)).engine_thread_id
         assert thread != sid
         assert f"--session-id={thread}" in processes[0].argv
+
+
+@pytest.mark.parametrize("initial_uid", [0, 1000])
+async def test_default_permission_tracks_identity_across_cold_resume(cli_runtime, monkeypatch, initial_uid):
+    manager, processes = cli_runtime
+    set_effective_uid(monkeypatch, initial_uid)
+    sid = await manager.send_new_session("demo", "first")
+    meta = await manager.meta_store.get(sid)
+    argv = processes[0].argv
+    if initial_uid == 0:
+        assert meta.permission_mode == "auto-accept-edits"
+        assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
+        assert "--allow-dangerously-skip-permissions" not in argv
+        assert "bypassPermissions" not in argv
+    else:
+        assert meta.permission_mode == "full-access"
+        assert argv[argv.index("--permission-mode") + 1] == "bypassPermissions"
+        assert "--allow-dangerously-skip-permissions" in argv
+
+    await manager.close_session(sid)
+    set_effective_uid(monkeypatch, 0)
+    await manager.send_message(sid, "continue", meta=meta)
+    resumed = processes[1].argv
+    assert f"--resume={meta.engine_thread_id}" in resumed
+    assert resumed[resumed.index("--permission-mode") + 1] == "acceptEdits"
+    assert "--allow-dangerously-skip-permissions" not in resumed
+    assert "bypassPermissions" not in resumed
+    assert (await manager.meta_store.get(sid)).permission_mode == "auto-accept-edits"

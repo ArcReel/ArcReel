@@ -1169,13 +1169,16 @@ async def get_agent_session_defaults(
     config, cap, conn = await resolve_agent_session_defaults(session)
     engine_kind = conn.engine_kind if conn is not None else "claude_code"
     driver = registry.get(engine_kind)
+    capabilities = driver.capabilities if driver is not None else None
     return AgentSessionDefaultsResponse(
         connection_id=config.connection_id,
         model=config.model,
         reasoning_effort=config.reasoning_effort,
-        permission_mode=config.permission_mode,
+        permission_mode=capabilities.display_permission_mode(config.permission_mode)
+        if capabilities
+        else config.permission_mode,
         engine_kind=engine_kind,
-        capabilities=driver.capabilities if driver is not None else None,
+        capabilities=capabilities,
         reasoning_efforts_known=cap.reasoning_efforts_known,
         allowed_reasoning_efforts=list(cap.allowed_reasoning_efforts),
         hide_reasoning_effort=cap.hide_reasoning_effort,
@@ -1220,13 +1223,16 @@ async def update_agent_session_defaults(
     await session.commit()
     engine_kind = resolved.connection.engine_kind if resolved.connection is not None else "claude_code"
     driver = registry.get(engine_kind)
+    capabilities = driver.capabilities if driver is not None else None
     return AgentSessionDefaultsResponse(
         connection_id=resolved.config.connection_id,
         model=resolved.config.model,
         reasoning_effort=resolved.config.reasoning_effort,
-        permission_mode=resolved.config.permission_mode,
+        permission_mode=capabilities.display_permission_mode(resolved.config.permission_mode)
+        if capabilities
+        else resolved.config.permission_mode,
         engine_kind=engine_kind,
-        capabilities=driver.capabilities if driver is not None else None,
+        capabilities=capabilities,
         reasoning_efforts_known=resolved.capability.reasoning_efforts_known,
         allowed_reasoning_efforts=list(resolved.capability.allowed_reasoning_efforts),
         hide_reasoning_effort=resolved.capability.hide_reasoning_effort,

@@ -1,7 +1,7 @@
 ---
 id: faq
 title: 常见问题
-sidebar_position: 9
+sidebar_position: 11
 ---
 
 # 常见问题 {#faq}
@@ -13,18 +13,18 @@ sidebar_position: 9
 - 媒体生成依赖第三方模型服务，生成速度、可用性、内容策略和成本受供应商影响。
 - 长篇内容仍需要人工审核分集、角色资产和关键剧情节点，ArcReel 的目标是增强创作者，而不是完全取消审核。
 - 不同视频模型对参考图数量、视频时长、首尾帧、音频和地区可用性的支持不同。
-- Windows 原生环境可以运行部分基础流程，但 Agent 沙箱等 POSIX 能力会降级；优先使用 Linux、macOS、WSL2 或 Docker。
+- ArcReel 支持在 Linux、macOS 与 Windows 运行；生产部署优先推荐 Linux、WSL2 或 Docker。
 - 生产环境应使用 PostgreSQL、HTTPS、强密码和定期备份，不建议直接把未加保护的 `1241` 端口暴露到公网。
 
 ## 安装、部署与更新 {#install-deploy-update}
 
 ### 推荐怎样安装？Windows 可以直接运行吗？ {#how-to-install}
 
-首次使用建议按[入门教程的 Docker 步骤](./getting-started.md#deploy-arcreel)部署。Windows 用户推荐使用 WSL2 或 Docker Desktop，原生 Windows 环境下的 Agent 沙箱存在[运行限制](../ops/deployment.md#container-permissions-and-sandbox)。
+首次使用建议按[入门教程的 Docker 步骤](./getting-started.md#deploy-arcreel)部署。Windows 用户可直接运行或使用 WSL2 / Docker Desktop，运行与权限边界见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)。
 
 ### Docker 启动后打不开，或者容器反复重启怎么办？ {#docker-wont-start}
 
-在使用的 Compose 目录查看 `docker compose ps` 与 `docker compose logs arcreel`，先查[服务无法启动](../ops/deployment.md#service-wont-start)。`SANDBOX_UNAVAILABLE` 或 `SANDBOX_BWRAP_BROKEN` 按[容器权限与 Agent 沙箱](../ops/deployment.md#container-permissions-and-sandbox)处理。
+在使用的 Compose 目录查看 `docker compose ps` 与 `docker compose logs arcreel`，先查[服务无法启动](../ops/deployment.md#service-wont-start)；容器权限与多引擎状态卷配置见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)。
 
 ### 默认登录账号是什么？忘记密码怎么办？ {#default-login}
 
@@ -48,27 +48,27 @@ docker compose up -d --force-recreate
 
 ### 项目和配置存在哪里？怎样备份或迁移？ {#where-is-data}
 
-默认 Docker 部署的数据根为 Compose 目录下的 `projects/`，同目录下还有 `.env` 和 `claude_data/`。使用 PostgreSQL 部署时还需备份数据库，启用图片对象存储后还需保留存储桶中的对象。参见[持久化目录](../ops/deployment.md#sqlite-volumes)和[备份与恢复](../ops/deployment.md#backup-and-restore)。
+默认 Docker 部署的数据根为 Compose 目录下的 `projects/`，同目录下还有 `.env` 与各引擎状态目录（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）。使用 PostgreSQL 部署时还需备份数据库，启用图片对象存储后还需保留存储桶中的对象。参见[持久化目录](../ops/deployment.md#sqlite-volumes)和[备份与恢复](../ops/deployment.md#backup-and-restore)。
 
 ## 首次配置与 Agent {#setup-and-assistant}
 
 ### 开始制作前需要配置哪些凭据？ {#required-credentials}
 
-项目对话使用独立的 [Agent 供应商](./providers.md#assistant-providers)，文本、图片、视频和配音则使用各自的[生成模型配置](./providers.md#media-and-text-providers)。如果生成失败，请先检查项目设置中实际选用的模型。
+项目对话使用独立的[智能体接入](./providers.md#assistant-providers)，文本、图片、视频和配音则使用各自的[生成模型配置](./providers.md#media-and-text-providers)。如果生成失败，请先检查项目设置中实际选用的模型。
 
 ### 怎样让 Agent 开始或继续制作？ {#start-or-resume-assistant}
 
-在项目右侧打开 Agent，直接说明“开始制作”或“继续制作”即可。Agent 会检查项目当前状态，从尚未完成的阶段继续，并在需要审核剧本、资产或分镜时等待确认。
+在项目右侧打开 Agent，直接说明「开始制作」或「继续制作」即可。Agent 会检查项目当前状态，从尚未完成的阶段继续，并在需要审核剧本、资产或分镜时等待确认。
 
-如果 Agent 提示未登录、无法启动或没有可用模型，先到设置页确认 Agent 凭据已经保存、消息调用探测成功且处于激活状态。模型发现告警不一定阻断消息调用，但应核对实际模型 ID。无需在 Agent 面板另行登录 Claude 网页账号。
+如果 Agent 提示未登录、无法启动或没有可用模型，先到「设置 → ArcReel Agent → 智能体接入」确认目标智能体接入已保存并生效、对应 CLI 已安装就绪（OAuth 接入已登录，上游 API 密钥接入消息探测通过）。模型发现告警不一定阻断消息调用，但应核对实际模型 ID。
 
-### 出现 `Failed to start Claude Code`、启动超时或 `Control request timeout` 怎么办？ {#assistant-startup-failure}
+### 出现智能体启动失败、启动超时或 `Control request timeout` 怎么办？ {#assistant-startup-failure}
 
-这些提示表示 Agent 进程没有正常启动或未能及时完成初始化，不等同于剧本内容错误。依次检查：
+这些提示表示底层智能体 CLI 进程没有正常启动或未能及时完成初始化，不等同于剧本内容错误。依次检查：
 
-1. Agent 凭据是否已激活，模型 ID 是否与服务端实际开放的 ID 完全一致。
-2. Docker 容器或服务器能否访问 Agent API，代理、DNS 和 TLS 是否正常。
-3. Docker/WSL/本地环境的 Agent 沙箱是否通过启动检查。
+1. 智能体接入是否已生效，对应智能体 CLI 是否已安装（Claude Code、Codex 与 Antigravity 可在设置页一键安装托管版本，Pi 需手动安装或配置显式路径），模型 ID 是否与服务端实际开放的 ID 一致。
+2. Docker 容器或服务器能否访问目标上游 API 或 OAuth 授权地址，代理、DNS 和 TLS 是否正常。
+3. OAuth 接入在容器重建后是否挂载了对应引擎的状态卷（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）。
 4. 在设置页「关于」中下载诊断日志，查看报错时间点附近的具体上游状态码。
 
 连通性检查只代表最小请求成功；长会话仍可能受到额度、上下文长度、限流或代理超时影响。

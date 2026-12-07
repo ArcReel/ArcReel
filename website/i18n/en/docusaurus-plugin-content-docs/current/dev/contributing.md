@@ -24,8 +24,7 @@ ArcReel assumes that contributors develop with a coding Agent. `AGENTS.md` at th
 ```bash
 # Prerequisites: Python 3.12+, Node.js 26.14.0+, uv, pnpm (ffmpeg ships with the Python dependency imageio-ffmpeg)
 # The documentation site website/ pins its Node version in website/.node-version
-# Operating system: Linux / macOS / Windows WSL2; native Windows can run project creation and basic workflows,
-# but the Agent sandbox on Windows degrades to a command-prefix allowlist (see docs/adr/0026); WSL2/Docker is recommended for production
+# Operating system: Linux / macOS / Windows (Linux/WSL2/Docker is recommended for production)
 
 # Install dependencies
 uv sync

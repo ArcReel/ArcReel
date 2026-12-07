@@ -775,7 +775,7 @@ MESSAGES = {
     "agent_api_key_source_conflict": "Không thể cung cấp api_key khi nhập từ nhà cung cấp tùy chỉnh",
     "agent_import_provider_no_key": "Nhà cung cấp tùy chỉnh đã chọn chưa cấu hình api_key",
     "agent_state_dir_absolute": "Thư mục trạng thái Claude phải dùng đường dẫn tuyệt đối hoặc đường dẫn thư mục nhà bắt đầu bằng ~",
-    "agent_base_url_invalid": "Địa chỉ chứng thực Agent không hỗ trợ tham số truy vấn, fragment hay tên người dùng/mật khẩu; hãy dùng dạng https://host/path",
+    "agent_base_url_invalid": "Địa chỉ kết nối Agent không hỗ trợ tham số truy vấn, fragment hay tên người dùng/mật khẩu; hãy dùng dạng https://host/path",
     "agent_no_fields_to_update": "Không có trường nào để cập nhật",
     "agent_connection_not_found": "Không tìm thấy kết nối Agent",
     "agent_credential_not_found": "Không tìm thấy kết nối Agent",

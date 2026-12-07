@@ -72,17 +72,18 @@ Forms place the save bar at the bottom of the page shell or detail pane. Canvas 
 
 ## Agent Runtime {#agent-runtime}
 
-`server/agent_runtime/` wraps the Claude Agent SDK for the embedded Agent and shares a four-layer Harness architecture with remote MCP ([ADR 0134](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md)):
+`server/agent_runtime/` executes the embedded Agent through a unified multi-engine driver contract (`AgentEngineDriver`, covering Claude Code, Codex, Pi, and shared ACP including Antigravity and custom local ACP) and shares a four-layer Harness architecture with remote `/mcp` ([ADR 0134](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md), [ADR 0135](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0135-multi-agent-engine-runtime-and-connection-abstraction.md)):
 
 | Responsibility | Entry point |
 | --- | --- |
-| Read and write projects, submit tasks, restore versions, and export | `server/agent_toolset/` declares tool contracts and self-explaining errors once. The embedded Agent and remote MCP register tools from the same declarations. [ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md) |
+| Read and write projects, submit tasks, search memory, and export | `server/agent_toolset/` declares tool contracts and self-explaining errors once. The session-scoped loopback MCP (`server/session_mcp.py`) and external `/mcp` register tools from the same declarations, and long tasks always submit asynchronously and return a batch handle on both hosts. [ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md), [ADR 0136](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0136-session-loopback-mcp-and-evolvable-relay-boundary.md) |
 | Authoritative project state, admission, and host-agnostic next steps | `get_workflow_plan` (`lib/workflow/`) emits structured steps, admission status, and `next_action` without hardcoding host-specific subagents. |
 | Creative methodology, recipes, and visual review rubrics | `agent_runtime_profile/.agents/skills/` is the single source of truth for shared skills (including the unified `video-workflow/SKILL.md`, stage skills, and review references), mirrored to public `ArcReel/skills` for external MCP agents. |
-| Review images and video footage (read-only isolation) | `agent_runtime_profile/.claude/agents/` keeps only two thin read-only visual review subagents (`review-images`, `review-footage`) enforced by a code-level read-only tool allowlist to isolate bulky image/contact-sheet context. |
-| Serialize session operations | `server/agent_runtime/session_actor.py` owns the session SDK client and queues turns, interrupts, and disconnects. [ADR 0028](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0028-session-actor-single-task-serialization.md) |
+| Cross-engine single-layer orchestration and read-only visual review | Loopback MCP exposes `delegate_task` (`server/agent_runtime/delegation.py`). `role="review"` issues a server-enforced read-only MCP token subset without third-party MCP servers, isolating bulky images and contact sheets in a child context. |
+| Session serialization and persistent completion wakeups | Per-session locks (`keyed_locks.py`) serialize user messages, config switches, branching, and autonomous wakeups; async batches reconcile via `submission_state` and `wakeup_delivery`. [ADR 0028](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0028-session-actor-single-task-serialization.md) |
+| Dual-scope LLM Wiki memory | Project memory (`.arcreel/memory/`) and user memory (`users/<user_id>/memory/`) store pure Markdown (`index.md`, `log.md`, topic pages) as the source of truth, with portable search via `agent_memory_search_docs` across SQLite and PostgreSQL. [ADR 0137](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0137-dual-scope-llm-wiki-agent-memory.md) |
 
-`agent_runtime_profile/` owns the shared skills, read-only review subagents, and thin embedded host shells (`CLAUDE.*.md`, covering local path/sandbox conventions and main-Agent context management). `lib/agent/profile_manifest.py` performs three-way sync ([ADR 0128](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0128-project-agent-profile-three-way-sync.md)) into projects while preserving local customizations. To change the creative behavior shipped with a release, edit the configuration source directly.
+`agent_runtime_profile/` owns the shared skills and thin embedded host shells (`AGENTS.{drama,narration,ad}.md`). `lib/agent/profile_manifest.py` performs three-way sync ([ADR 0128](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0128-project-agent-profile-three-way-sync.md)) into `.agents/skills/` and `AGENTS.md` (with per-skill symlinks or Windows NTFS junctions plus an `@AGENTS.md` bridge for Claude Code) while preserving local customizations. To change the creative behavior shipped with a release, edit the configuration source directly.
 
 ## Project data and materials {#project-and-asset-model}
 
@@ -143,11 +144,11 @@ An episode can have several named edit timelines. `lib/edit_timeline/` manages r
 
 The Agent can use `inspect_images` and `inspect_video_units` to review selected material versions. Video contact sheets and machine-detected signals support review.
 
-## Access control and sandboxing {#sandbox-and-security}
+## Access control and trust boundaries {#sandbox-and-security}
 
 The workspace uses username and password sign-in to obtain a JWT. External agents call tools at `/mcp` using revocable `arc-` access tokens. The server returns the full token at creation and stores its hash. Settings links to the instance's `/agent-installation-guide.md` for connection steps. See [ADR 0065](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0065-remote-mcp-trusts-existing-api-keys.md).
 
-`server/agent_runtime/agent_access_policy.py` defines the embedded Agent's access policy for the operating-system sandbox and SDK tool hooks. On Linux and macOS, startup requires a working sandbox. Native Windows uses a Bash command-prefix allowlist. See the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md) and [Deployment and Operations](../ops/deployment.md) for guarantees and limits.
+Embedded sessions use a four-level ordered permission model (`approval-required` < `auto-accept-edits` < `auto` < `full-access`, failing closed when an engine cannot enforce `approval-required`), isolated subprocess environments (banning media provider secrets from the process environment and third-party MCP subprocesses), an explicit CLI path `realpath` guard forbidding project directories and non-`managed-cli` data-root paths, and server-side read-only MCP token isolation for `delegate_task(role="review")`. See [ADR 0003](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0003-agent-project-json-edits-via-tools.md), the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md), and [Deployment and Operations](../ops/deployment.md) for guarantees and limits.
 
 ## Extension points {#related-docs}
 

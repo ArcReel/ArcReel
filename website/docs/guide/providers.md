@@ -8,54 +8,42 @@ sidebar_position: 3
 
 ArcReel 把 Agent（智能体）、文本生成、图像生成、视频生成和 TTS 分成独立能力。你可以为不同项目和媒体类型选择不同供应商，而不必把整条生产链绑定到一家平台。
 
-## 1. 先区分两类供应商 {#two-provider-categories}
+## 1. 先区分两类配置 {#two-provider-categories}
 
-### 1.1 Agent 供应商 {#assistant-providers}
+### 1.1 智能体接入 {#assistant-providers}
 
-在「设置 → ArcReel Agent」添加并启用一个 Agent 供应商凭证，用于项目对话、内容分析、脚本规划和任务编排。Agent 基于 Claude Agent SDK，可以接 Anthropic 官方服务或兼容网关。
+在「设置 → ArcReel Agent → 智能体接入」添加并启用至少一条智能体接入，用于项目对话、内容分析、脚本规划和任务编排。ArcReel 1.0.0-rc 支持多智能体引擎（Claude Code、Codex、Pi、Antigravity 与自定义本地 ACP），并同时支持**订阅登录（OAuth）**与**上游 API 密钥接入**两种模式。完整引擎选型、OAuth 登录与 MCP/记忆配置见[智能体引擎、MCP 与记忆](./agent-engines.md)。
 
-每个 Agent 供应商对应一个 Anthropic 兼容网关；设置页中同一时间只有一个生效凭证，用作尚未单独切换过配置的新会话默认来源。凭证、主对话模型与推理强度随会话持久化：对话过程中可在输入栏直接切换当前会话使用的已保存 Agent 凭证、主对话模型与推理强度，子智能体等其余路由档位继续遵循该会话所选凭证的配置。成功切换后会更新后续新建会话的默认配置，但不改动实例级生效凭证与其他历史会话；历史会话在子进程退出或服务重启后恢复时仍使用其绑定的凭证，若所引凭证已被删除，则阻断发送并提示重新选择。在设置页启用另一个 Agent 凭证时，后续新会话将跟随该新启用凭证，已有会话保持原绑定不变。
+设置页中同一时间只有一条默认生效接入，用作尚未单独切换过配置的新会话默认来源。智能体接入、主对话模型、推理强度与权限模式随会话持久化：对话过程中可在输入栏切换同引擎下的已保存接入、主模型、推理强度或权限模式；若需更换底层智能体引擎，请新建会话。历史会话在进程退出或服务重启后仍沿用原绑定接入，若所引接入已被删除，则阻断发送并提示重新选择。
 
-#### 模型、供应商与接口协议 {#agent-protocol}
+#### 线协议与自动引擎路由 {#agent-protocol}
 
-模型、供应商与接口协议是三件事：模型是模型厂商发布的生成能力，供应商是提供模型调用服务的一方，接口协议是双方约定的请求与响应格式。同一个模型可以由多家供应商提供，同一家供应商也可以对不同能力使用不同协议。
+模型、供应商与接口协议是三件事：模型是模型厂商发布的生成能力，供应商是提供模型调用服务的一方，接口协议是双方约定的请求与响应格式。
 
-内置 Agent 只按 Anthropic Messages 协议调用：它向「API 代理地址 + `/v1/messages`」发请求，并要求收到 Anthropic 协议格式的响应。普通文本任务支持 OpenAI 兼容等多种协议，不代表 Agent 也能使用同一地址——只提供 OpenAI Chat Completions 兼容接口的供应商，不能直接当作 Agent 供应商使用。
+使用「上游 API 密钥接入」时，你只需按上游服务提供的线协议选择接入类型，ArcReel 会自动路由到匹配的承载引擎（在高级折叠区可按需覆写）：
 
-#### 接入兼容网关 {#agent-gateway}
+| 上游线协议 | 默认承载引擎 | 适用服务 |
+| --- | --- | --- |
+| Anthropic Messages | Claude Code | Anthropic 官方、GLM、DeepSeek、Kimi、MiniMax、Xiaomi MiMo、火山方舟 Coding Plan / Agent Plan 等 |
+| OpenAI Responses | Codex | OpenAI 官方与支持 Responses 协议的网关 |
+| OpenAI Chat Completions / Gemini / 多协议兼容网关 | Pi | OpenAI Chat Completions 兼容网关、Gemini 及多协议聚合站 |
 
-优先选择直接提供 Anthropic Messages 兼容入口的供应商。添加 Agent 供应商时，预设列表已经收录 Anthropic 官方与 GLM、DeepSeek、Kimi、MiniMax、Xiaomi MiMo、火山方舟 Coding Plan 和 Agent Plan 等兼容入口：选中预设后地址自动填好，只需填入密钥和默认模型。
+#### 接入上游 API 密钥与兼容网关 {#agent-gateway}
 
-要接入的兼容入口不在预设中时，选择「自定义配置」自行填写：
+添加「上游 API 密钥接入」时，预设列表已收录 Anthropic 官方及常见兼容入口；若入口不在预设中，选择对应线协议并填写：
 
-- 「API 代理地址」填兼容入口的网关地址。输入框下方实时显示 Agent 实际请求的完整 Messages 地址；从供应商文档复制整条 `…/v1/messages` 端点时可以直接粘贴，保存时末尾这一段会被去掉。地址须是 http(s) 绝对地址，不能带查询参数、锚点或用户名密码。
-- 「密钥」填该入口要求的凭证。
-- 「默认模型」填该入口实际提供的模型名。「高级模型路由」可以把不同能力等级与子智能体分流到其他模型；每个档位按顺序取值：先用凭证上该档位填写的值，留空时回退到对应的旧系统设置（如 Haiku 档位的 `anthropic_default_haiku_model`），仍为空再按供应商类型处理——非官方供应商使用默认模型名，Anthropic 官方预设交给 Claude Code 决定。
-- 填好地址与密钥后可用「获取模型列表」从入口的 `/v1/models` 读取它报告的模型填充候选，仅供参考：入口不实现这个接口、或列表与实际可用模型不一致时，按其文档手动填写模型名。
-
-保存前用「发送测试消息」验证：它向 Agent 实际请求的 Messages 地址发一次可能计费的最小请求（上限 30 秒），并检查响应是否为 Anthropic 协议格式（取消仅停止本地跟踪，远端请求可能继续执行）。返回成功但格式不符时提示「该端点返回 OpenAI 兼容协议」，说明地址指向了其他协议的入口；模型相关提示优先核对模型名；限流与超时按提示稍后重试，超时说明服务可达、可直接保存后重试；其余情况对照状态码与原始错误信息核对密钥与地址。
+- 「API 代理地址」填网关地址，须为不带查询参数、锚点或用户名密码的 `http(s)` 绝对地址。
+- 「上游 API 密钥」填该入口要求的密钥（与 ArcReel 为外部 Agent 签发的「访问令牌（API Key）」分开管理）。
+- 「计费方式」显式区分「按量计费（`metered`）」与「订阅包月（`subscription`）」，确保包月订阅和 Coding Plan 等套餐密钥不误计入现金参考花费汇总。
+- 「默认模型」填该入口实际提供的模型名；Anthropic 协议的上游 API 密钥接入支持使用「获取模型列表」读取候选仅供参考（其他线协议请按服务商文档手工填写模型名）。保存前可用「发送测试消息」验证连通性与协议匹配：Anthropic、OpenAI Responses 与 OpenAI Chat 协议会发送一次可能计费的最小消息请求（取消仅停止本地跟踪，远端请求可能继续执行）；Gemini 协议当前仅请求 `GET /models` 检查列表可访问性，不校验所填模型名，仍需在真实对话中验证所选模型可用。
 
 #### 接入外部协议转换网关 {#agent-external-gateway}
 
-供应商不提供 Anthropic Messages 兼容入口、但你仍想用它驱动 Agent 时，可以自行运行一个提供该入口的外部协议转换网关，把其他协议的模型服务包装成兼容接口，再按上文「自定义配置」接入。常见方案与其官方文档入口：
-
-- LiteLLM：[Claude Agent SDK with LiteLLM](https://docs.litellm.ai/docs/tutorials/claude_agent_sdk)
-- Claude Code Router：[项目说明](https://github.com/musistudio/claude-code-router/blob/main/README.md)
-
-以 LiteLLM 为例：
-
-1. 按 LiteLLM 文档编写 `config.yaml` 并启动代理：启动前必须先设置 master key，可以用环境变量 `LITELLM_MASTER_KEY`，也可以在 `config.yaml` 中设置 `general_settings.master_key`；当前版本的 LiteLLM 在 master key 未设置、为空或是已知不安全值时拒绝启动。代理默认监听 `http://localhost:4000`，它就是对外提供的 Anthropic 兼容入口地址；
-2. 在「设置 → ArcReel Agent」添加 Agent 供应商，选择「自定义配置」；
-3. 「API 代理地址」填 `http://localhost:4000`（须是 ArcReel 服务实际可达的地址：容器部署时 `localhost` 指容器自身，应填网关所在主机对 ArcReel 可达的地址）；
-4. 「密钥」填第 1 步设置的 master key；改用虚拟密钥（virtual key）时，代理还须配置 PostgreSQL 数据库（`DATABASE_URL` 或 `general_settings.database_url`），并通过 `/key/generate` 创建密钥；
-5. 「默认模型」填 `config.yaml` 中 `model_list` 暴露的 `model_name`；
-6. 「发送测试消息」通过后保存，并将该供应商设为生效。
-
-外部协议转换网关是可选方案，不是 ArcReel 的内置功能：兼容性取决于模型、供应商与网关版本（包括流式响应与工具调用等细节），ArcReel 未对这些组合做端到端验证，不作为官方支持的接入方式。网关的搭建、升级与模型支持范围以各项目官方文档为准；接入后先用「发送测试消息」和几轮真实对话确认可用，再投入项目使用。
+对于 Anthropic、OpenAI Responses、OpenAI Chat Completions 与 Gemini 协议，ArcReel 现已通过对应智能体引擎原生支持，通常不再需要额外架设外部协议转换网关。若仍有特殊私有协议需要经 LiteLLM 等代理转发，可按其暴露的协议类型选择对应的上游 API 密钥接入并填写代理地址（容器部署时填写网关所在主机对容器可达的地址），通过「发送测试消息」和真实对话确认后再投入使用。
 
 ### 1.2 媒体与文本供应商 {#media-and-text-providers}
 
-在「设置 → 供应商」配置文本、图片、视频和语音合成（TTS）用的凭证，再在「默认模型」选择每种用途所需的模型。生成模型使用各自的供应商配置，独立于 Agent 供应商。
+在「设置 → 供应商」配置文本、图片、视频和语音合成（TTS）用的凭证，再在「默认模型」选择每种用途所需的模型。生成模型使用各自的供应商配置，独立于智能体接入。
 
 ## 2. 查看可用的供应商与模型 {#capability-matrix}
 
@@ -373,7 +361,7 @@ ArcReel 从模型目录取单价，按可取得的用量和请求条件计量，
 
 - **生成费用**按目录单价乘以供应商倍率。自定义供应商的模型和在内置供应商下自己添加的模型还可设置模型倍率，两级倍率相乘。模型未对应到目录条目时，可以[关联模型或补充模型信息](#model-settings)。
 - **倍率更新**在生成调用结算时生效，已经记下的费用不重算。倍率通常默认为 1。方舟 Agent Plan 和 ComfyUI 的默认倍率为 0，表示 ArcReel 默认不估算费用。方舟超额调用可能账单另计，见[方舟 Agent Plan](#capability-matrix)。
-- **Agent 费用**按实际调用模型的 token 用量计价，每轮对话中每个模型各记一条，包含子智能体的请求。会话在连接建立时按该会话绑定的凭证读取倍率与模型绑定。未定价的档位可在 Agent 供应商详情中从模型目录选择条目。解除绑定后恢复按实际模型名对应。
+- **Agent 用量与费用**按归一化 token 用量记录，每轮对话中每个模型各记一条，包含托管子会话的请求。会话连接建立时按绑定接入读取 `billing_mode`、倍率与条目绑定：按量计费（`metered`）接入计入现金参考花费汇总，订阅包月（`subscription`，含订阅 OAuth 与包月 API 套餐）单独展示 token 用量、API 等价参考值与账号级额度窗口，不混入现金花费汇总。未定价的档位可在智能体接入详情中从模型目录选择条目。
 
 ## 13. 故障排查 {#troubleshooting}
 
