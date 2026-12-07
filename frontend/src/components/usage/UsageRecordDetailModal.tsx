@@ -319,6 +319,7 @@ export function UsageRecordDetailModal({
   }
   const retryAfter = detail?.error_params?.retry_after_seconds;
   const failureStatus = detail?.error_params?.status;
+  const providerErrorCode = detail?.error_params?.error_code;
   const purpose = purposeKey(detail?.purpose ?? null);
   const segmentId = detail?.segment_id;
   const unresolved = segmentId && (
@@ -411,6 +412,9 @@ export function UsageRecordDetailModal({
                       )}
                       {typeof failureStatus === "number" && (
                         <Field label={t("dashboard:usage_field_http_status")} value={failureStatus} />
+                      )}
+                      {typeof providerErrorCode === "string" && (
+                        <Field label={t("dashboard:usage_field_provider_error_code")} value={providerErrorCode} />
                       )}
                     </div>
                   </Group>
