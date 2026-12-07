@@ -159,11 +159,13 @@ The endpoint is not an OAuth resource server: it publishes no RFC 9728 protected
   scrubbing hides secret values from the sandboxed process but does not bound what an Agent holding the token can do
   with the stored credentials through the API. When authentication is enabled, creator-only routes reject the token:
   writes to the MCP server registry, CLI path and install management, Agent connection management, OAuth probes,
-  account limit queries, and API key management. An Agent therefore cannot persist a launch command or mint a
-  general-purpose credential that outlives the token. Project export download tokens are the exception: one issued
-  before the session token expires stays valid for its own short lifetime, but only downloads the project it was
-  issued for and is not accepted as a bearer token. With `AUTH_ENABLED=false`, every request is the same anonymous
-  user, management routes require no authentication, and these guarantees do not apply.
+  account limit queries, and API key management. An Agent therefore cannot use these routes to persist a launch
+  command or mint a general-purpose credential that outlives the token. Project export download tokens are the
+  exception: one issued before the session token expires stays valid for its own short lifetime, but only downloads
+  the project it was issued for and is not accepted as a bearer token. With `AUTH_ENABLED=false`, every request is
+  the same anonymous user, management routes require no authentication, and these guarantees do not apply. They do
+  not cover the Agent's file tools: in `full-access` mode tool calls run without approval, so the Agent can write
+  project files such as `.claude/settings.json`, which later Claude Code sessions load as project settings.
 - Known limitation: third-party MCP servers are injected directly into each engine session, so the credentials of
   the third-party MCP servers enabled for a session are visible to that session's CLI process. The stdio launcher
   only filters environment variables: it removes ArcReel and media provider secrets from the MCP subprocess
