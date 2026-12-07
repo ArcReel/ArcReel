@@ -24,7 +24,7 @@ from lib.agent.permissions import (
     PermissionMode,
     resolve_effective_permission_mode,
 )
-from lib.agent.session_config import AgentSessionConfig, MissingAgentConnectionError
+from lib.agent.session_config import AgentSessionConfig, CrossEngineSwitchUnsupportedError, MissingAgentConnectionError
 from lib.backends.providers import PROVIDER_ANTHROPIC, CallStatus
 from lib.billing.ledger import Ledger
 from lib.billing.metering import Usage, token_usage
@@ -1418,6 +1418,10 @@ class SessionManager:
         engine_kind = connection.engine_kind if connection is not None else meta.engine_kind
         driver = self.drivers.require(engine_kind)
         resume_thread_id = meta.engine_thread_id if resumable and not fork_from_thread_id else None
+
+        bound_engine = meta.engine_kind
+        if (resume_thread_id or fork_from_thread_id) and bound_engine not in (None, "legacy_sdk", engine_kind):
+            raise CrossEngineSwitchUnsupportedError(current_engine=bound_engine, target_engine=engine_kind)
 
         if resumable and not fork_from_thread_id and await self.event_log_store.has_entries(session_id):
             if not driver.capabilities.supports_cold_resume:

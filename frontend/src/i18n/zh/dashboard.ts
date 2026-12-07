@@ -1648,6 +1648,7 @@ export default {
   agent_oauth_login_browser: "打开浏览器登录",
   agent_oauth_login_remote: "获取远程授权链接",
   agent_oauth_open_url_hint: "请在浏览器中打开以下官方授权链接，完成后粘贴回调地址：",
+  agent_oauth_device_code_hint: "打开授权链接后输入一次性设备码：{{code}}",
   agent_oauth_callback_placeholder: "粘贴回调 URL 或授权码…",
   agent_oauth_submit_callback: "完成登录",
   diagnosis_cli_missing: "未检测到对应的引擎 CLI。",

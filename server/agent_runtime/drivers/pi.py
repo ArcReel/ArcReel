@@ -44,7 +44,7 @@ from server.agent_runtime.driver import (
 )
 from server.agent_runtime.drivers.claude_code import ISOLATED_MCP_STDIO_LAUNCHER_ARGS
 from server.agent_runtime.message_serialization import utc_now_iso
-from server.agent_runtime.process_env import build_pi_cli_env
+from server.agent_runtime.process_env import build_agent_cli_env
 
 logger = logging.getLogger(__name__)
 
@@ -510,7 +510,7 @@ class PiSessionHandle:
         self._bridge_config_path = bridge_cfg_path
         extra_env["ARCREEL_PI_BRIDGE_CONFIG_PATH"] = str(bridge_cfg_path)
 
-        env = build_pi_cli_env()
+        env = build_agent_cli_env()
         env.update(self._spec.env_overrides)
         env.update(extra_env)
 
@@ -1137,7 +1137,7 @@ class PiDriver:
             return EngineAuthProbe(engine_kind="pi", cli_installed=False)
         if not resolved:
             return EngineAuthProbe(engine_kind="pi", cli_installed=False)
-        env = await asyncio.to_thread(build_pi_cli_env)
+        env = await asyncio.to_thread(build_agent_cli_env)
         cli_version = await _probe_version(resolved, env)
         return EngineAuthProbe(
             engine_kind="pi",

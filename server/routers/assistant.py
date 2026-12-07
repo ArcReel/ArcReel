@@ -238,6 +238,8 @@ async def send_message(
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
     except UnsupportedAgentReasoningEffortError as exc:
         raise_unsupported_agent_effort(exc)
+    except CrossEngineSwitchUnsupportedError as exc:
+        raise UnprocessableError("agent_cross_engine_switch_unsupported") from exc
     except SessionSupersededError as exc:
         raise ConflictError("session_already_superseded") from exc
     except UnrecordedMessageError as exc:
@@ -379,6 +381,8 @@ async def rewrite_message(
         raise UnprocessableError(
             "agent_capability_unsupported", capability=exc.capability, engine=exc.engine_kind
         ) from exc
+    except CrossEngineSwitchUnsupportedError as exc:
+        raise UnprocessableError("agent_cross_engine_switch_unsupported") from exc
     except RewriteUnavailableError as exc:
         raise ServiceUnavailableError("rewrite_unavailable") from exc
     except InterruptSettleTimeoutError as exc:

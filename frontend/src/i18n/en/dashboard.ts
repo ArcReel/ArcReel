@@ -1648,6 +1648,7 @@ export default {
   agent_oauth_login_browser: "Sign in with browser",
   agent_oauth_login_remote: "Get remote login URL",
   agent_oauth_open_url_hint: "Open the authorization URL in your browser and paste the callback URL below:",
+  agent_oauth_device_code_hint: "After opening the authorization URL, enter this one-time device code: {{code}}",
   agent_oauth_callback_placeholder: "Paste callback URL or authorization code...",
   agent_oauth_submit_callback: "Complete login",
   diagnosis_cli_missing: "Engine CLI executable was not found.",

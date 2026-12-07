@@ -1694,6 +1694,7 @@ export default {
   agent_oauth_login_browser: "Войти через браузер",
   agent_oauth_login_remote: "Получить ссылку для удалённого входа",
   agent_oauth_open_url_hint: "Откройте ссылку в браузере и вставьте URL обратного вызова ниже:",
+  agent_oauth_device_code_hint: "Откройте ссылку авторизации и введите одноразовый код устройства: {{code}}",
   agent_oauth_callback_placeholder: "Вставьте URL обратного вызова или код...",
   agent_oauth_submit_callback: "Завершить вход",
   diagnosis_cli_missing: "Исполняемый файл CLI движка не найден.",

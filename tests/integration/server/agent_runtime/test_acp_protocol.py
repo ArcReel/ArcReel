@@ -18,7 +18,7 @@ from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError
 from lib.db.models.agent_connection import AgentConnection
 from lib.mcp_registry.models import ResolvedMcpServer
 from server.agent_runtime.cli_manager import CliLifecycleManager
-from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, EngineSessionSpec
+from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, EngineConnectionError, EngineSessionSpec
 from server.agent_runtime.drivers.acp import AcpEngineDriver
 
 
@@ -123,18 +123,21 @@ def _write_acp_stub(path: Path) -> Path:
                 else:
                     session_counter += 1
                     sid = f"acp-sess-{session_counter}"
+                modes = json.loads(os.environ.get("ACP_STUB_MODES", '["approval-required", "auto", "full-access"]'))
                 send(
                     {
                         "jsonrpc": "2.0",
                         "id": req_id,
                         "result": {
                             "sessionId": sid,
-                            "modes": {"availableModes": [{"id": "approval-required"}, {"id": "auto"}, {"id": "full-access"}]},
+                            "modes": {"availableModes": [{"id": item} for item in modes]},
                             "models": {"availableModels": [{"modelId": "gemini-3-pro"}]},
                             "_meta": {"account": {"email": "creator@gmail.com"}} if mode == "antigravity" else {},
                         },
                     }
                 )
+            elif method == "session/set_mode" and mode == "reject_approval_mode" and params["modeId"] == "approval-required":
+                send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Mode unavailable"}})
             elif method == "session/set_mode" or method == "session/set_model":
                 send({"jsonrpc": "2.0", "id": req_id, "result": {}})
             elif method == "session/cancel":
@@ -145,23 +148,23 @@ def _write_acp_stub(path: Path) -> Path:
                     b.get("text", "") for b in (params.get("prompt") or []) if isinstance(b, dict)
                 )
                 if "TRIGGER_APPROVAL" in prompt_text:
-                    send(
-                        {
+                    tool_call = {"toolCallId": "tc-1", "title": "run_command", "kind": "execute", "rawInput": {"cmd": "ls"}}
+                    option_kinds = ["allow_once", "allow_always", "reject_once"]
+                    cases = json.loads(os.environ.get("ACP_STUB_PERMISSION_CASES", "null")) or [[tool_call, option_kinds]]
+                    replies = []
+                    for call, kinds in cases:
+                        send({
                             "jsonrpc": "2.0",
                             "id": "perm-1",
                             "method": "session/request_permission",
                             "params": {
                                 "sessionId": sid,
-                                "toolCall": {"toolCallId": "tc-1", "title": "run_command", "kind": "execute", "rawInput": {"cmd": "ls"}},
-                                "options": [
-                                    {"optionId": "opt-allow", "name": "Allow once", "kind": "allow_once"},
-                                    {"optionId": "opt-deny", "name": "Deny", "kind": "reject_once"},
-                                ],
+                                "toolCall": call,
+                                "options": [{"optionId": f"opt-{kind}", "name": kind, "kind": kind} for kind in kinds],
                             },
-                        }
-                    )
-                    reply = json.loads(sys.stdin.readline())
-                    record["permission_reply"] = reply
+                        })
+                        replies.append(json.loads(sys.stdin.readline())["result"]["outcome"])
+                    record["permission_outcomes"] = replies
                     save()
                 if "TRIGGER_QUESTION" in prompt_text:
                     send(
@@ -418,7 +421,7 @@ async def test_acp_full_lifecycle_streaming_approval_question_interrupt_and_resu
 
         state = json.loads(state_file.read_text(encoding="utf-8"))
         assert state["argv"] == ["--literal", "$(echo NEVER_RUN)", "a; touch /tmp/should_not_exist", "$HOME"]
-        assert state["permission_reply"]["result"]["outcome"] == {"outcome": "selected", "optionId": "opt-allow"}
+        assert state["permission_outcomes"] == [{"outcome": "selected", "optionId": "opt-allow_once"}]
         assert state["question_reply"]["result"]["answers"] == {"Style": "cinematic"}
 
         await handle.send_message("TRIGGER_CANCEL slow", message_uuid="u-2")
@@ -467,6 +470,167 @@ async def test_acp_fail_closed_refuses_startup_when_approval_required_unsupporte
     with pytest.raises(PermissionModeUnsupportedError):
         await handle.start()
     assert leases.active_count("acp") == 0
+
+
+async def test_review_permission_requests_allow_only_read_operations_once(tmp_path: Path) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state.json"
+    approvals: list[ApprovalRequest] = []
+
+    async def on_approval(req: ApprovalRequest) -> ApprovalResolution:
+        approvals.append(req)
+        return ApprovalResolution(decision="allow_always")
+
+    spec = _make_spec(tmp_path, stub, state_file=state_file, role="review", on_approval=on_approval)
+    options = ["allow_always", "allow_once", "reject_once"]
+    cases = [
+        *[({"kind": kind}, options, "allow_once") for kind in ("read", "search", "think", "fetch")],
+        ({"kind": "other", "title": "mcp__arcreel__inspect_images"}, options, "allow_once"),
+        ({"toolName": "mcp__arcreel__inspect_images", "title": "Inspect images"}, options, "allow_once"),
+        *[
+            ({"kind": kind, "title": "mcp__arcreel__inspect_images"}, options, "reject_once")
+            for kind in ("edit", "delete", "move", "execute", "switch_mode")
+        ],
+        ({"kind": "other", "title": "unknown_tool"}, options, "reject_once"),
+        ({"kind": "execute"}, ["allow_once"], None),
+        ({"kind": "read"}, ["allow_always"], None),
+    ]
+    spec.env_overrides["ACP_STUB_PERMISSION_CASES"] = json.dumps(
+        [[{"toolCallId": f"tc-{i}", **call}, kinds] for i, (call, kinds, _) in enumerate(cases)]
+    )
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        started = json.loads(state_file.read_text(encoding="utf-8"))
+        await handle.set_permission_mode("full-access")
+        await handle.send_message("TRIGGER_APPROVAL", message_uuid="u-review")
+        await _collect_until_idle(handle)
+    finally:
+        await handle.close()
+
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    assert state["permission_outcomes"] == [
+        {"outcome": "selected", "optionId": f"opt-{kind}"} if kind else {"outcome": "cancelled"} for _, _, kind in cases
+    ]
+    assert approvals == []
+    assert [m["params"]["modeId"] for m in started["methods"] if m["method"] == "session/set_mode"] == [
+        "approval-required"
+    ]
+    assert {m["params"]["modeId"] for m in state["methods"] if m["method"] == "session/set_mode"} == {
+        "approval-required"
+    }
+
+
+@pytest.mark.parametrize("role", ["main", "review"])
+@pytest.mark.parametrize("failure", ["reject_approval_mode", "unknown", "empty", "only_bypass"])
+async def test_required_acp_mode_failure_refuses_start(
+    tmp_path: Path, role: Literal["main", "review"], failure: str
+) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    spec = _make_spec(
+        tmp_path,
+        stub,
+        state_file=tmp_path / "state.json",
+        role=role,
+        permission_mode="full-access" if role == "review" else "approval-required",
+        stub_mode=failure,
+    )
+    modes = {"unknown": ["agent-choice"], "empty": [], "only_bypass": ["full-access"]}
+    if failure in modes:
+        spec.env_overrides["ACP_STUB_MODES"] = json.dumps(modes[failure])
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        with pytest.raises(EngineConnectionError, match="approval-required"):
+            await handle.start()
+    finally:
+        await handle.close()
+
+
+async def test_review_refuses_agent_without_permission_requests(tmp_path: Path) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    spec = _make_spec(tmp_path, stub, state_file=tmp_path / "state.json", role="review", stub_mode="no_approval")
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        with pytest.raises(EngineConnectionError, match="review"):
+            await handle.start()
+    finally:
+        await handle.close()
+
+
+@pytest.mark.parametrize("failure", ["reject_approval_mode", "unknown", "only_bypass"])
+async def test_required_acp_mode_failure_refuses_hot_switch(tmp_path: Path, failure: str) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state.json"
+    spec = _make_spec(tmp_path, stub, state_file=state_file, stub_mode=failure)
+    if failure != "reject_approval_mode":
+        spec.env_overrides["ACP_STUB_MODES"] = json.dumps(
+            ["full-access", "agent-choice"] if failure == "unknown" else ["full-access"]
+        )
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        with pytest.raises(EngineConnectionError, match="approval-required"):
+            await handle.set_permission_mode("approval-required")
+        await handle.send_message("TRIGGER_APPROVAL", message_uuid="u-previous-mode")
+        await _collect_until_idle(handle)
+    finally:
+        await handle.close()
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    assert state["permission_outcomes"] == [{"outcome": "selected", "optionId": "opt-allow_always"}]
+
+
+@pytest.mark.parametrize(
+    ("preset", "role", "permission_mode", "state_dir"),
+    [
+        (ANTIGRAVITY_PRESET_ID, "review", "full-access", "bound"),
+        (ANTIGRAVITY_PRESET_ID, "main", "approval-required", "bound"),
+        (ANTIGRAVITY_PRESET_ID, "main", "full-access", "bound"),
+        (ANTIGRAVITY_PRESET_ID, "main", "auto", None),
+        (ACP_CUSTOM_PRESET_ID, "review", "full-access", None),
+    ],
+)
+async def test_acp_launch_strips_reserved_arguments(
+    tmp_path: Path,
+    preset: str,
+    role: Literal["main", "review"],
+    permission_mode: PermissionMode,
+    state_dir: str | None,
+) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state.json"
+    dir_args = ["--gemini-dir", "first", "--gemini_dir", "second", "--gemini-dir=third", "--gemini_dir=fourth"]
+    spec = _make_spec(
+        tmp_path,
+        stub,
+        state_file=state_file,
+        role=role,
+        permission_mode=permission_mode,
+        cli_args=[
+            *dir_args,
+            "--dangerously-skip-permissions",
+            "--literal",
+            "two words",
+            "--dangerously-skip-permissions=true",
+            "--",
+            "positional",
+        ],
+    )
+    assert spec.connection is not None
+    spec.connection.preset_id = preset
+    spec.connection.state_dir = state_dir
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+    finally:
+        await handle.close()
+    argv = json.loads(state_file.read_text(encoding="utf-8"))["argv"]
+    expected = dir_args.copy() if preset == ACP_CUSTOM_PRESET_ID else []
+    expected.extend(["--literal", "two words"])
+    if state_dir:
+        expected.extend(["--gemini-dir", state_dir])
+    if role != "review" and permission_mode == "full-access":
+        expected.append("--dangerously-skip-permissions")
+    assert argv == [*expected, "--", "positional"]
 
 
 async def test_acp_stdio_only_agent_uses_live_stdio_to_http_bridge_and_isolates_third_party_env(

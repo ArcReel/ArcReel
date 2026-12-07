@@ -15,7 +15,7 @@ const account = { account_ref: "account-B", account_label: "Creator B", plan_tie
 const loggedIn = { ...loggedOut, ...account, logged_in: true };
 const pending: OAuthLoginStart = {
   login_id: "login-1", engine_kind: "claude_code", mode: "browser", status: "pending",
-  authorize_url: "https://example.com/authorize", instructions: null,
+  authorize_url: "https://example.com/authorize", user_code: null,
   account_ref: null, account_label: null, plan_tier: null, error: null,
 };
 const completed: OAuthLoginStart = { ...pending, ...account, status: "completed" };

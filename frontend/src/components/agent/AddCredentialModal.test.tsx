@@ -973,4 +973,49 @@ describe("AddCredentialModal multi-protocol routing and Codex OAuth", () => {
       }),
     );
   });
+  it("shows the Codex device code through a translated hint instead of server prose", async () => {
+    vi.spyOn(API, "probeAgentOAuth").mockResolvedValue({
+      engine_kind: "codex",
+      cli_installed: true,
+      cli_path: "/usr/local/bin/codex",
+      cli_version: "1.0.0",
+      logged_in: false,
+      auth_method: null,
+      account_ref: null,
+      account_label: null,
+      plan_tier: null,
+      state_dir: null,
+      limits: [],
+      available_models: [],
+    });
+    vi.spyOn(API, "startAgentOAuthLogin").mockResolvedValue({
+      login_id: "login-1",
+      engine_kind: "codex",
+      mode: "remote_callback",
+      status: "pending",
+      authorize_url: "https://auth.openai.com/codex/device",
+      user_code: "ABCD-1234",
+      account_ref: null,
+      account_label: null,
+      plan_tier: null,
+      error: null,
+    });
+    vi.spyOn(API, "pollAgentOAuthLogin").mockImplementation(() => new Promise(() => {}));
+
+    render(
+      <AddCredentialModal
+        open
+        presets={presets}
+        customSentinelId="__custom__"
+        onSubmit={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
+    fireEvent.click(screen.getByTestId("oauth-engine-codex"));
+    fireEvent.click(await screen.findByRole("button", { name: "获取远程授权链接" }));
+
+    expect(await screen.findByText("打开授权链接后输入一次性设备码：ABCD-1234")).toBeInTheDocument();
+  });
 });

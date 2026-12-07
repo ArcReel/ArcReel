@@ -49,7 +49,7 @@ from server.agent_runtime.driver import (
 )
 from server.agent_runtime.drivers.claude_code import ISOLATED_MCP_STDIO_LAUNCHER_ARGS
 from server.agent_runtime.message_serialization import utc_now_iso
-from server.agent_runtime.process_env import build_codex_cli_env
+from server.agent_runtime.process_env import build_agent_cli_env
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ CODEX_CAPABILITIES = EngineCapabilities(
     supports_queue_withdrawal=False,
     supports_interrupt=True,
     supports_cold_resume=True,
-    supports_native_fork=True,
+    supports_native_fork=False,
     supports_questions=True,
     supports_approvals=True,
     supports_hot_model_switch=True,
@@ -224,7 +224,7 @@ def _connection_codex_home(connection: AgentConnection | None, data_root: Path) 
 
 
 def _codex_env(codex_home: Path | None, overrides: Mapping[str, str] | None = None) -> dict[str, str]:
-    env = build_codex_cli_env()
+    env = build_agent_cli_env()
     if overrides:
         env.update(overrides)
     env.pop("CODEX_HOME", None)
@@ -693,6 +693,8 @@ class CodexSessionHandle:
             raise
 
     async def _start(self) -> None:
+        if self._spec.fork_from_thread_id is not None:
+            raise EngineConnectionError("Codex does not support native forks at message anchors")
         if self._cli_lease is not None:
             cli_path = self._cli_lease.executable_path
         else:
@@ -787,10 +789,7 @@ class CodexSessionHandle:
         if thread_config:
             thread_params["config"] = thread_config
 
-        if self._spec.fork_from_thread_id:
-            thread_params["threadId"] = self._spec.fork_from_thread_id
-            resp = await self._rpc_call("thread/fork", thread_params)
-        elif self._spec.resume_thread_id:
+        if self._spec.resume_thread_id:
             thread_params["threadId"] = self._spec.resume_thread_id
             resp = await self._rpc_call("thread/resume", thread_params)
         else:
@@ -1766,7 +1765,9 @@ class CodexDriver:
                             if frame.get("error"):
                                 err = frame["error"]
                                 state.status = "failed"
-                                state.error = str(err.get("message") if isinstance(err, Mapping) else err)
+                                state.error = redact_diagnostic_text(
+                                    err.get("message") if isinstance(err, Mapping) else err
+                                )
                                 ready.set()
                                 return
                             res = frame.get("result")
@@ -1799,7 +1800,7 @@ class CodexDriver:
                             else:
                                 err_text = params.get("error") if isinstance(params, Mapping) else None
                                 state.status = "failed"
-                                state.error = str(err_text or "Codex OAuth login failed")
+                                state.error = redact_diagnostic_text(err_text or "Codex OAuth login failed")
                             return
 
                     if state.status == "pending":
@@ -1891,22 +1892,13 @@ class CodexDriver:
 
     @staticmethod
     def _to_oauth_response(state: _CodexOAuthLoginProcess) -> OAuthLoginStart:
-        if state.user_code:
-            instructions = f"打开授权链接并输入一次性设备码：{state.user_code}"
-        elif state.mode == "remote_callback":
-            instructions = (
-                "请在本地浏览器打开授权链接完成 ChatGPT / Codex 登录；"
-                "若浏览器跳转到无法访问的 localhost 回调页，请复制完整回调 URL 粘贴到下方。"
-            )
-        else:
-            instructions = "已触发 Codex 官方 OAuth 登录流程，请在浏览器完成授权。"
         return OAuthLoginStart(
             login_id=state.login_id,
             engine_kind="codex",
             mode=state.mode,
             status=state.status,
             authorize_url=state.authorize_url,
-            instructions=instructions,
+            user_code=state.user_code,
             account_ref=state.account_ref,
             account_label=state.account_label,
             plan_tier=state.plan_tier,

@@ -764,8 +764,10 @@ export function AddCredentialModal({
 
                     {oauthLogin && oauthLogin.status === "pending" && (
                       <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-xs">
-                        {oauthLogin.instructions && (
-                          <p className="text-muted-foreground">{oauthLogin.instructions}</p>
+                        {oauthLogin.user_code && (
+                          <p className="text-muted-foreground">
+                            {t("agent_oauth_device_code_hint", { code: oauthLogin.user_code })}
+                          </p>
                         )}
                         {oauthLogin.authorize_url && (
                           <div className="flex flex-col gap-1">

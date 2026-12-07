@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -47,7 +48,10 @@ from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_store import SessionMetaStore
 from server.auth import EMBEDDED_AGENT_SUB, create_token
 from server.error_handlers import register_error_handlers
+from server.routers import assistant
 from server.routers.agent_config import router as agent_config_router
+from tests.factories import make_translator
+from tests.fakes import bind_session_factory
 
 
 def _write_executable(path: Path, body: str) -> Path:
@@ -57,7 +61,7 @@ def _write_executable(path: Path, body: str) -> Path:
     return path
 
 
-def _make_codex_stub(tmp_path: Path, capture_path: Path) -> Path:
+def _make_codex_stub(tmp_path: Path, capture_path: Path, *, login_frames: list[dict] | None = None) -> Path:
     script = f"""#!{sys.executable}
 import json, os, sys
 
@@ -92,6 +96,10 @@ for line in sys.stdin:
     req_id = msg.get("id")
     if method == "initialize":
         send({{"id": req_id, "result": {{"userAgent": "codex-stub", "codexHome": os.environ.get("CODEX_HOME", "")}}}})
+    elif method == "account/login/start":
+        for frame in {login_frames or []!r}:
+            send(frame)
+        break
     elif method == "account/read":
         send({{"id": req_id, "result": {{"account": {{"type": "chatgpt", "email": "creator@example.com", "planType": "plus"}}}}}})
     elif method == "account/rateLimits/read":
@@ -397,6 +405,126 @@ async def test_codex_driver_api_isolation_elicitation_and_review_mcp_isolation(
 
 
 @pytest.mark.asyncio
+async def test_codex_rewrite_rejected_before_native_fork(
+    tmp_path: Path, file_db_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bind_session_factory(monkeypatch, file_db_factory)
+    data_root = tmp_path / "data"
+    project_dir = data_root / "projects" / "demo"
+    project_dir.mkdir(parents=True)
+    (project_dir / "project.json").write_text('{"name":"demo"}', encoding="utf-8")
+    capture = tmp_path / "codex-rpc.json"
+    driver = CodexDriver(default_cli_path=str(_make_codex_stub(tmp_path, capture)))
+    service = AssistantService(
+        project_root=tmp_path,
+        data_root=data_root,
+        drivers=DriverRegistry({"codex": driver}),
+        meta_store=SessionMetaStore(session_factory=file_db_factory),
+        event_log_store=EventLogStore(session_factory=file_db_factory),
+    )
+    origin = await service.meta_store.create(
+        "demo", "origin", engine_kind="codex", engine_thread_id="source-thread", model="gpt-5.4"
+    )
+    await service.event_log_store.append(
+        origin.id,
+        [
+            {"type": "user", "uuid": "u1"},
+            {"type": "assistant", "uuid": "a1"},
+            {"type": "user", "uuid": "u2"},
+            {"type": "assistant", "uuid": "a2"},
+        ],
+    )
+    monkeypatch.setattr(assistant, "assistant_service", service)
+    app = FastAPI()
+    app.include_router(assistant.router, prefix="/api/v1/projects/{project_name}/assistant")
+    register_error_handlers(app)
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                f"/api/v1/projects/demo/assistant/sessions/{origin.id}/rewrite",
+                headers={"Accept-Language": "en"},
+                json={"anchor_entry_uuid": "u2", "content": "revised prompt"},
+            )
+        assert response.status_code == 422
+        assert response.json()["detail"] == make_translator("en")(
+            "agent_capability_unsupported", engine="codex", capability="native_fork"
+        )
+        assert not capture.exists()
+    finally:
+        await service.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_codex_driver_refuses_explicit_native_fork(tmp_path: Path) -> None:
+    capture = tmp_path / "codex-rpc.json"
+    driver = CodexDriver(default_cli_path=str(_make_codex_stub(tmp_path, capture)))
+    project_cwd = tmp_path / "demo"
+    project_cwd.mkdir()
+    handle = await driver.open_session(
+        EngineSessionSpec(
+            session_id="fork",
+            project_name="demo",
+            project_cwd=project_cwd,
+            data_root=tmp_path / "data",
+            user_id="default",
+            fork_from_thread_id="source-thread",
+            fork_anchor_uuid="a1",
+        )
+    )
+    try:
+        with pytest.raises(EngineConnectionError, match="fork"):
+            await handle.start()
+        assert not capture.exists()
+    finally:
+        await handle.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure_stage", ["start", "completed"])
+async def test_codex_oauth_poll_redacts_upstream_error(tmp_path: Path, failure_stage: str, respx_mock) -> None:
+    error = "Login denied for Bearer sk-test-oauth-secret at https://example.test/?access_token=query-secret"
+    if failure_stage == "start":
+        frames = [{"id": 2, "error": {"code": -32000, "message": error}}]
+    else:
+        frames = [
+            {"id": 2, "result": {"loginId": "login-1"}},
+            {"method": "account/login/completed", "params": {"loginId": "login-1", "success": False, "error": error}},
+        ]
+    cli = _make_codex_stub(tmp_path, tmp_path / "codex-rpc.json", login_frames=frames)
+    driver = CodexDriver(default_cli_path=str(cli))
+    login = await driver.start_oauth_login(mode="remote_callback", state_dir=str(tmp_path / "codex-home"))
+    if login.status == "pending":
+        callback_url = "http://127.0.0.1:1455/auth/callback?code=test"
+        respx_mock.get(callback_url).respond(200)
+        await driver.complete_oauth_callback(login.login_id, callback_url=callback_url)
+    result = await driver.poll_oauth_login(login.login_id)
+    assert result.status == "failed"
+    assert result.error is not None
+    assert "Login denied" in result.error
+    assert "sk-test-oauth-secret" not in result.model_dump_json()
+    assert "query-secret" not in result.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_codex_oauth_exposes_device_code_as_structured_field(tmp_path: Path) -> None:
+    frames = [
+        {
+            "id": 2,
+            "result": {
+                "loginId": "login-1",
+                "verificationUrl": "https://auth.openai.com/codex/device",
+                "userCode": "ABCD-1234",
+            },
+        }
+    ]
+    cli = _make_codex_stub(tmp_path, tmp_path / "codex-rpc.json", login_frames=frames)
+    driver = CodexDriver(default_cli_path=str(cli))
+    login = await driver.start_oauth_login(mode="remote_callback", state_dir=str(tmp_path / "codex-home"))
+    assert login.authorize_url == "https://auth.openai.com/codex/device"
+    assert login.user_code == "ABCD-1234"
+
+
+@pytest.mark.asyncio
 async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -658,8 +786,6 @@ async def test_engine_capabilities_gates_and_summary_branch(tmp_path: Path) -> N
 def test_protocol_routing_matrix_api_and_embedded_agent_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session_factory
 ) -> None:
-    from tests.fakes import bind_session_factory
-
     bind_session_factory(monkeypatch, session_factory)
     monkeypatch.setenv("AUTH_PASSWORD", "creator-pass")
     monkeypatch.setenv("AUTH_TOKEN_SECRET", "secret-key-for-testing-32-bytes!!")

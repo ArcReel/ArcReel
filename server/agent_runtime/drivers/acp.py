@@ -54,7 +54,7 @@ from server.agent_runtime.driver import (
     OAuthLoginStart,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
-from server.agent_runtime.process_env import build_acp_cli_env
+from server.agent_runtime.process_env import build_agent_cli_env
 
 logger = logging.getLogger(__name__)
 
@@ -78,30 +78,6 @@ _RPC_CONTROL_TIMEOUT_S = 30.0
 _PROBE_TIMEOUT_S = 15.0
 _URL_RE = re.compile(r"https://[^\s\"'<>]+")
 _ANTIGRAVITY_BINARY_STEMS = frozenset({"agy", "antigravity"})
-_NON_APPROVAL_MODE_TOKENS = frozenset(
-    {
-        "bypass",
-        "bypasspermissions",
-        "dangerously-skip-permissions",
-        "dontask",
-        "full-access",
-        "full_access",
-        "yolo",
-        "unrestricted",
-    }
-)
-_APPROVAL_MODE_TOKENS = frozenset(
-    {
-        "approval-required",
-        "approval_required",
-        "ask",
-        "default",
-        "interactive",
-        "manual",
-        "plan",
-    }
-)
-
 ACP_BASE_CAPABILITIES = EngineCapabilities(
     engine_kind="acp",
     supported_permission_modes=["approval-required", "auto-accept-edits", "auto", "full-access"],
@@ -130,7 +106,7 @@ class AcpNegotiatedFeatures:
     supports_fork_session: bool = False
     supports_antigravity_system_prompt_append: bool = False
     supports_set_model: bool = False
-    available_mode_ids: tuple[str, ...] = ()
+    available_mode_ids: tuple[str, ...] | None = None
     available_models: tuple[dict[str, Any], ...] = ()
     agent_name: str | None = None
     agent_version: str | None = None
@@ -268,18 +244,18 @@ def negotiate_acp_capabilities(
         if parsed_modes is not None:
             supported_modes = parsed_modes
 
-    available_mode_ids: list[str] = []
+    available_mode_ids: tuple[str, ...] | None = None
     available_models: list[dict[str, Any]] = []
     supports_set_model = isinstance(session_caps.get("setModel"), dict) or isinstance(
         session_caps.get("set_model"), dict
     )
     if isinstance(session_result, Mapping):
         modes_obj = _extract_dict(session_result, "modes")
-        raw_modes = modes_obj.get("availableModes") or modes_obj.get("available_modes")
-        if isinstance(raw_modes, list):
-            available_mode_ids.extend(
+        if "availableModes" in modes_obj or "available_modes" in modes_obj:
+            raw_modes = modes_obj.get("availableModes", modes_obj.get("available_modes"))
+            available_mode_ids = tuple(
                 item["id"].strip()
-                for item in raw_modes
+                for item in (raw_modes if isinstance(raw_modes, list) else [])
                 if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip()
             )
         models_obj = _extract_dict(session_result, "models")
@@ -293,12 +269,8 @@ def negotiate_acp_capabilities(
                 if isinstance(opt, dict) and opt.get("id") == "model":
                     supports_set_model = True
 
-        if available_mode_ids:
-            normalized_ids = {m.lower() for m in available_mode_ids}
-            has_approval_mode = bool(normalized_ids.intersection(_APPROVAL_MODE_TOKENS))
-            all_non_approval = normalized_ids.issubset(_NON_APPROVAL_MODE_TOKENS)
-            if all_non_approval and not has_approval_mode:
-                enforces_approval_required = False
+        if available_mode_ids is not None and _select_acp_mode_id("approval-required", available_mode_ids) is None:
+            enforces_approval_required = False
 
     if not enforces_approval_required:
         supported_modes = [mode for mode in supported_modes if mode != "approval-required"]
@@ -313,7 +285,7 @@ def negotiate_acp_capabilities(
         supports_queue_withdrawal=False,
         supports_interrupt=True,
         supports_cold_resume=supports_cold_resume,
-        supports_native_fork=supports_fork_session,
+        supports_native_fork=False,
         supports_questions=True,
         supports_approvals=enforces_approval_required,
         supports_hot_model_switch=supports_set_model,
@@ -328,7 +300,7 @@ def negotiate_acp_capabilities(
         supports_fork_session=supports_fork_session,
         supports_antigravity_system_prompt_append=supports_ag_sys_append,
         supports_set_model=supports_set_model,
-        available_mode_ids=tuple(available_mode_ids),
+        available_mode_ids=available_mode_ids,
         available_models=tuple(available_models),
         agent_name=str(agent_info["name"]).strip() if isinstance(agent_info.get("name"), str) else None,
         agent_version=str(agent_info["version"]).strip() if isinstance(agent_info.get("version"), str) else None,
@@ -472,22 +444,40 @@ def _resolve_acp_launch_argv(
         literal_args = list(conn_cli_args) if conn_cli_args is not None else []
 
     is_antigravity = _is_antigravity_target(preset_id=preset_id, executable_path=executable)
-    if is_antigravity:
-        if not literal_args:
-            literal_args = ["acp", "--stdio", "--process-per-session"]
-        elif literal_args[0] == "acp" and "--process-per-session" not in literal_args:
-            literal_args.append("--process-per-session")
-
-        state_dir = (conn.state_dir or "").strip() if conn is not None and conn.state_dir else None
-        if state_dir and "--gemini-dir" not in literal_args and "--gemini_dir" not in literal_args:
-            literal_args.extend(["--gemini-dir", state_dir])
-
-        if spec.permission_mode == "full-access" and "--dangerously-skip-permissions" not in literal_args:
-            literal_args.append("--dangerously-skip-permissions")
-    elif not literal_args:
+    if not is_antigravity and not literal_args:
         entry = get_acp_registry_entry(preset_id)
         if entry is not None:
             literal_args = list(entry.args)
+
+    if is_antigravity or spec.role == "review":
+        filtered = []
+        skip_dir_value = False
+        for arg in literal_args:
+            if skip_dir_value:
+                skip_dir_value = False
+                if not arg.startswith("--"):
+                    continue
+            flag, separator, _ = arg.partition("=")
+            if flag == "--dangerously-skip-permissions":
+                continue
+            if is_antigravity and flag in {"--gemini-dir", "--gemini_dir"}:
+                skip_dir_value = not separator
+                continue
+            filtered.append(arg)
+        literal_args = filtered
+
+    if is_antigravity:
+        owned_args = []
+        if not literal_args:
+            literal_args = ["acp", "--stdio", "--process-per-session"]
+        elif literal_args[0] == "acp" and "--process-per-session" not in literal_args:
+            owned_args.append("--process-per-session")
+        if conn and conn.state_dir and conn.state_dir.strip():
+            owned_args.extend(["--gemini-dir", conn.state_dir.strip()])
+        if spec.role != "review" and spec.permission_mode == "full-access":
+            owned_args.append("--dangerously-skip-permissions")
+        boundary = literal_args.index("--") if "--" in literal_args else len(literal_args)
+        literal_args[boundary:boundary] = owned_args
 
     return executable, literal_args, is_antigravity
 
@@ -605,7 +595,15 @@ def _select_acp_mode_id(mode: PermissionMode, available_mode_ids: Sequence[str])
         return None
     by_lower = {item.lower(): item for item in available_mode_ids}
     preferences: dict[PermissionMode, tuple[str, ...]] = {
-        "approval-required": ("approval-required", "manual", "ask", "default", "plan"),
+        "approval-required": (
+            "approval-required",
+            "manual",
+            "ask",
+            "default",
+            "plan",
+            "approval_required",
+            "interactive",
+        ),
         "auto-accept-edits": ("auto-accept-edits", "accept-edits", "acceptedits", "code", "default"),
         "auto": ("auto", "default"),
         "full-access": ("full-access", "bypass", "bypasspermissions", "yolo", "auto"),
@@ -720,7 +718,7 @@ class AcpSessionHandle:
         self._is_antigravity = False
         self._capabilities: EngineCapabilities = ACP_BASE_CAPABILITIES
         self._features: AcpNegotiatedFeatures = AcpNegotiatedFeatures()
-        self._effective_permission_mode: PermissionMode = spec.permission_mode
+        self._effective_permission_mode = self._resolve_permission_mode(spec.permission_mode)
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._account_ref: str | None = None
         self._active_model: str | None = spec.model
@@ -781,7 +779,7 @@ class AcpSessionHandle:
         self._spawned_argv = (executable, *literal_args)
 
         def build_env() -> dict[str, str]:
-            env = build_acp_cli_env()
+            env = build_agent_cli_env()
             env.update(self._spec.env_overrides)
             env["PWD"] = str(self._spec.project_cwd)
             return env
@@ -820,12 +818,7 @@ class AcpSessionHandle:
             timeout_s=_RPC_INIT_TIMEOUT_S,
         )
         self._capabilities, self._features = negotiate_acp_capabilities(init_result)
-        self._effective_permission_mode = resolve_effective_permission_mode(
-            self._spec.permission_mode,
-            engine_kind="acp",
-            supported_modes=self._capabilities.supported_permission_modes,
-            enforces_approval_required=self._capabilities.enforces_approval_required,
-        )
+        self._effective_permission_mode = self._resolve_permission_mode(self._spec.permission_mode)
 
         mcp_servers = build_acp_mcp_servers(
             self._spec,
@@ -874,12 +867,7 @@ class AcpSessionHandle:
             self._engine_thread_id = sid.strip()
 
         self._capabilities, self._features = negotiate_acp_capabilities(init_result, session_result)
-        self._effective_permission_mode = resolve_effective_permission_mode(
-            self._spec.permission_mode,
-            engine_kind="acp",
-            supported_modes=self._capabilities.supported_permission_modes,
-            enforces_approval_required=self._capabilities.enforces_approval_required,
-        )
+        await self.set_permission_mode(self._spec.permission_mode)
 
         acct_ref, _ = _derive_acp_account_ref(
             is_antigravity=self._is_antigravity,
@@ -888,16 +876,6 @@ class AcpSessionHandle:
         )
         if acct_ref is not None:
             self._account_ref = acct_ref
-
-        if self._features.available_mode_ids:
-            target_mode = _select_acp_mode_id(self._effective_permission_mode, self._features.available_mode_ids)
-            if target_mode is not None:
-                with contextlib.suppress(_AcpJsonRpcError):
-                    await self._send_rpc(
-                        "session/set_mode",
-                        {"sessionId": self._engine_thread_id, "modeId": target_mode},
-                        timeout_s=_RPC_CONTROL_TIMEOUT_S,
-                    )
 
         if self._spec.model and self._spec.model.strip() and self._capabilities.supports_hot_model_switch:
             with contextlib.suppress(_AcpJsonRpcError):
@@ -1073,41 +1051,45 @@ class AcpSessionHandle:
         raw_input_obj = tool_call.get("rawInput")
         raw_input: dict[str, Any] = raw_input_obj if isinstance(raw_input_obj, dict) else {}
 
-        if self._effective_permission_mode == "full-access":
-            selected = _select_permission_option_id(options, decision="allow_always")
-            if selected is not None:
-                return {"outcome": {"outcome": "selected", "optionId": selected}}
-            return {"outcome": {"outcome": "cancelled"}}
+        if self._spec.role == "review":
+            kind = tool_call.get("kind")
+            mcp_name = str(tool_call.get("toolName") or tool_name)
+            read_only = kind in ("read", "search", "think", "fetch") or (
+                kind in (None, "other") and mcp_name.startswith("mcp__arcreel__")
+            )
+            if read_only:
+                options = [opt for opt in options if opt.get("kind") == "allow_once"]
+            decision = "allow_once" if read_only else "deny"
+        elif self._effective_permission_mode == "full-access":
+            decision = "allow_always"
+        elif self._spec.on_approval is None:
+            decision = "deny"
+        else:
+            category_hint = str(tool_call.get("kind") or tool_name)
+            category = (
+                "command"
+                if category_hint in {"execute", "command", "terminal"}
+                else "file_read"
+                if category_hint in {"read", "search"}
+                else "file_write"
+                if category_hint in {"edit", "write", "delete", "move"}
+                else classify_tool_approval_category(tool_name)
+            )
+            approval = ApprovalRequest(
+                approval_id=f"apr-{uuid.uuid4().hex[:12]}",
+                session_id=self._spec.session_id,
+                category=category,
+                tool_name=tool_name,
+                title=str(tool_call.get("title") or tool_name),
+                description=str(params.get("description") or ""),
+                tool_input=raw_input,
+                tool_use_id=str(tool_call.get("toolCallId")) if tool_call.get("toolCallId") else None,
+                created_at=utc_now_iso(),
+            )
+            resolution: ApprovalResolution = await self._spec.on_approval(approval)
+            decision = resolution.decision
 
-        if self._spec.on_approval is None:
-            rejected = _select_permission_option_id(options, decision="deny")
-            if rejected is not None:
-                return {"outcome": {"outcome": "selected", "optionId": rejected}}
-            return {"outcome": {"outcome": "cancelled"}}
-
-        category_hint = str(tool_call.get("kind") or tool_name)
-        category = (
-            "command"
-            if category_hint in {"execute", "command", "terminal"}
-            else "file_read"
-            if category_hint in {"read", "search"}
-            else "file_write"
-            if category_hint in {"edit", "write", "delete", "move"}
-            else classify_tool_approval_category(tool_name)
-        )
-        approval = ApprovalRequest(
-            approval_id=f"apr-{uuid.uuid4().hex[:12]}",
-            session_id=self._spec.session_id,
-            category=category,
-            tool_name=tool_name,
-            title=str(tool_call.get("title") or tool_name),
-            description=str(params.get("description") or ""),
-            tool_input=raw_input,
-            tool_use_id=str(tool_call.get("toolCallId")) if tool_call.get("toolCallId") else None,
-            created_at=utc_now_iso(),
-        )
-        resolution: ApprovalResolution = await self._spec.on_approval(approval)
-        selected = _select_permission_option_id(options, decision=resolution.decision)
+        selected = _select_permission_option_id(options, decision=decision)
         if selected is not None:
             return {"outcome": {"outcome": "selected", "optionId": selected}}
         return {"outcome": {"outcome": "cancelled"}}
@@ -1425,22 +1407,40 @@ class AcpSessionHandle:
         )
         self._active_model = cleaned
 
-    async def set_permission_mode(self, mode: PermissionMode) -> None:
-        effective = resolve_effective_permission_mode(
+    def _resolve_permission_mode(self, mode: PermissionMode) -> PermissionMode:
+        if self._spec.role == "review":
+            if not self._capabilities.enforces_approval_required:
+                raise EngineConnectionError("ACP review session requires an agent that enforces approval-required")
+            return "approval-required"
+        if (
+            mode == "approval-required"
+            and self._features.available_mode_ids is not None
+            and not self._capabilities.enforces_approval_required
+        ):
+            raise EngineConnectionError("ACP agent does not offer an enforceable approval-required mode")
+        return resolve_effective_permission_mode(
             mode,
             engine_kind="acp",
             supported_modes=self._capabilities.supported_permission_modes,
             enforces_approval_required=self._capabilities.enforces_approval_required,
         )
+
+    async def set_permission_mode(self, mode: PermissionMode) -> None:
+        effective = self._resolve_permission_mode(mode)
         if self._engine_thread_id and self._features.available_mode_ids:
             target_mode = _select_acp_mode_id(effective, self._features.available_mode_ids)
             if target_mode is not None:
-                with contextlib.suppress(_AcpJsonRpcError):
+                try:
                     await self._send_rpc(
                         "session/set_mode",
                         {"sessionId": self._engine_thread_id, "modeId": target_mode},
                         timeout_s=_RPC_CONTROL_TIMEOUT_S,
                     )
+                except Exception as exc:
+                    if effective == "approval-required":
+                        raise EngineConnectionError("ACP agent failed to enter approval-required mode") from exc
+                    if not isinstance(exc, _AcpJsonRpcError):
+                        raise
         self._effective_permission_mode = effective
 
     async def get_context_usage(self) -> dict[str, Any] | None:
@@ -1593,7 +1593,7 @@ class AcpEngineDriver:
             if state_dir and state_dir.strip():
                 probe_args.extend(["--gemini-dir", state_dir.strip()])
 
-        env = await asyncio.to_thread(build_acp_cli_env)
+        env = await asyncio.to_thread(build_agent_cli_env)
         cli_version: str | None = None
         if is_ag:
             try:
@@ -1761,7 +1761,7 @@ class AcpEngineDriver:
         if not resolved.executable_path:
             raise EngineCLINotFoundError("Antigravity CLI (`agy`) not found.")
 
-        env = await asyncio.to_thread(build_acp_cli_env)
+        env = await asyncio.to_thread(build_agent_cli_env)
         if mode == "remote_callback":
             env["BROWSER"] = "/bin/echo" if sys.platform != "win32" else "echo"
             env["NO_BROWSER"] = "1"
@@ -1877,18 +1877,12 @@ class AcpEngineDriver:
 
     @staticmethod
     def _to_oauth_response(state: _AcpOAuthLoginProcess) -> OAuthLoginStart:
-        instructions = (
-            "请在浏览器打开 Google 授权链接完成登录，并将跳转后的完整回调 URL 或授权码粘贴到下方提交。"
-            if state.mode == "remote_callback"
-            else "请在浏览器打开 Google 授权链接完成 Antigravity 登录，并将授权码或回调 URL 粘贴回下方。"
-        )
         return OAuthLoginStart(
             login_id=state.login_id,
             engine_kind="acp",
             mode=state.mode,
             status=state.status,
             authorize_url=state.authorize_url,
-            instructions=instructions,
             account_ref=state.account_ref,
             account_label=state.account_label,
             plan_tier=state.plan_tier,

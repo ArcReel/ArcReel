@@ -133,7 +133,7 @@ export interface OAuthLoginStart {
   mode: "browser" | "remote_callback";
   status: "pending" | "completed" | "failed";
   authorize_url: string | null;
-  instructions: string | null;
+  user_code: string | null;
   account_ref: string | null;
   account_label: string | null;
   plan_tier: string | null;

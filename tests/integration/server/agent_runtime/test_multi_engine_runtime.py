@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from lib.agent.permissions import PermissionModeUnsupportedError
-from lib.agent.session_config import MissingAgentConnectionError
+from lib.agent.session_config import CrossEngineSwitchUnsupportedError, MissingAgentConnectionError
 from lib.billing.usage_summary import UsageFilterOptions, build_summary
 from lib.config.env_keys import PROVIDER_SECRET_KEYS
 from lib.db.base import DEFAULT_USER_ID, Base
@@ -253,6 +253,52 @@ async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_
     finally:
         release_settle.set()
         finish_next.set()
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_path: Path) -> None:
+    codex = FakeEngineDriver(
+        engine_kind="codex",
+        capabilities=EngineCapabilities(engine_kind="codex", supports_cold_resume=True),
+        current_account_ref=None,
+    )
+    pi = FakeEngineDriver(
+        engine_kind="pi",
+        capabilities=EngineCapabilities(engine_kind="pi", supports_cold_resume=True),
+        current_account_ref=None,
+    )
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, codex)
+    service.session_manager.drivers.register(codex)
+    service.session_manager.drivers.register(pi)
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Responses Gateway",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="openai_responses",
+                engine_kind="codex",
+                base_url="https://gateway.example/v1",
+                api_key="sk-responses",
+            )
+            await db.commit()
+            conn_id = conn.id
+
+        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=conn_id)
+        session_id = res["session_id"]
+        await _wait_idle(service, session_id)
+        await service.session_manager.close_session(session_id, reason="force cold resume")
+
+        async with factory() as db:
+            await AgentConnectionRepository(db).update(conn_id, engine_kind="pi", engine_override=True)
+            await db.commit()
+
+        with pytest.raises(CrossEngineSwitchUnsupportedError):
+            await service.send_or_create("demo", "continue", session_id=session_id)
+        assert pi.opened_specs == []
+    finally:
         await service.shutdown()
         await engine.dispose()
 

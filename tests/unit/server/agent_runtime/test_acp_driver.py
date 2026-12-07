@@ -78,6 +78,13 @@ def test_negotiate_antigravity_capabilities_and_resume_matrix() -> None:
     assert features.agent_name == "Antigravity ACP Server"
 
 
+def test_agent_fork_advertisement_does_not_enable_native_fork() -> None:
+    caps, features = negotiate_acp_capabilities({"agentCapabilities": {"sessionCapabilities": {"fork": {}}}})
+
+    assert features.supports_fork_session is True
+    assert caps.supports_native_fork is False
+
+
 @pytest.mark.parametrize(
     ("init_result", "session_result"),
     [

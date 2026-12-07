@@ -1644,6 +1644,7 @@ export default {
   agent_oauth_login_browser: "Đăng nhập bằng trình duyệt",
   agent_oauth_login_remote: "Lấy liên kết đăng nhập từ xa",
   agent_oauth_open_url_hint: "Mở liên kết ủy quyền trong trình duyệt rồi dán URL gọi lại bên dưới:",
+  agent_oauth_device_code_hint: "Sau khi mở liên kết ủy quyền, hãy nhập mã thiết bị dùng một lần: {{code}}",
   agent_oauth_callback_placeholder: "Dán URL gọi lại hoặc mã ủy quyền...",
   agent_oauth_submit_callback: "Hoàn tất đăng nhập",
   diagnosis_cli_missing: "Không tìm thấy tệp thực thi CLI của engine.",

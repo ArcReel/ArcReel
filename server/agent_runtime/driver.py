@@ -158,7 +158,7 @@ class OAuthLoginStart(BaseModel):
     mode: Literal["browser", "remote_callback"]
     status: Literal["pending", "completed", "failed"]
     authorize_url: str | None = None
-    instructions: str | None = None
+    user_code: str | None = None
     account_ref: str | None = None
     account_label: str | None = None
     plan_tier: str | None = None

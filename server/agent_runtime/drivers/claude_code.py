@@ -1201,18 +1201,12 @@ class ClaudeCodeDriver:
 
     @staticmethod
     def _to_oauth_response(state: _OAuthLoginProcess) -> OAuthLoginStart:
-        instructions = (
-            "请在本地浏览器打开授权链接完成登录；若浏览器跳转到无法访问的 localhost 回调页，请复制完整回调 URL 粘贴到下方。"
-            if state.mode == "remote_callback"
-            else "已触发本机 Claude Code OAuth 登录流程，请在浏览器完成授权。"
-        )
         return OAuthLoginStart(
             login_id=state.login_id,
             engine_kind="claude_code",
             mode=state.mode,
             status=state.status,
             authorize_url=state.authorize_url,
-            instructions=instructions,
             account_ref=state.account_ref,
             account_label=state.account_label,
             plan_tier=state.plan_tier,
