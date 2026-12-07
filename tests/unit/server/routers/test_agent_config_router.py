@@ -981,6 +981,8 @@ async def test_oauth_uses_instance_cli_path_without_request_override(
         ("PUT", "/session-defaults", {}),
         ("POST", "/test-connection", {"preset_id": "anthropic", "api_key": "k"}),
         ("POST", "/connections/1/test", None),
+        ("GET", "/limits", None),
+        ("GET", "/connections/1/limits", None),
     ],
 )
 async def test_embedded_agent_cannot_manage_agent_access(

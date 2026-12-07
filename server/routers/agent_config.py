@@ -731,7 +731,7 @@ async def _connection_account_limits(
     )
 
 
-@router.get("/limits", response_model=AccountLimitsResponse)
+@router.get("/limits", response_model=AccountLimitsResponse, dependencies=[Depends(reject_embedded_agent)])
 async def get_all_account_limits(
     registry: RegistryDep,
     cli_paths: InstanceCliPaths,
@@ -761,7 +761,9 @@ async def get_all_account_limits(
     return AccountLimitsResponse(accounts=accounts)
 
 
-@router.get("/connections/{conn_id}/limits", response_model=ConnectionLimitsEntry)
+@router.get(
+    "/connections/{conn_id}/limits", response_model=ConnectionLimitsEntry, dependencies=[Depends(reject_embedded_agent)]
+)
 async def get_connection_limits(
     registry: RegistryDep,
     cli_paths: InstanceCliPaths,

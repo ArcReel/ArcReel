@@ -158,8 +158,8 @@ The endpoint is not an OAuth resource server: it publishes no RFC 9728 protected
   call ArcReel's HTTP API. The token carries administrator authority over provider credential configuration, so
   the scrubbing hides secret values from the sandboxed process but does not bound what an Agent holding the token
   can do with the stored credentials through the API. Creator-only routes reject the token: writes to the MCP
-  server registry, CLI path and install management, Agent connection management and OAuth probes, and API key
-  management. An Agent therefore cannot persist a launch command or mint a credential that outlives the token.
+  server registry, CLI path and install management, Agent connection management, OAuth probes, account limit
+  queries, and API key management. An Agent therefore cannot persist a launch command or mint a credential that outlives the token.
 - Vertex credential files are written with restrictive permissions where supported.
 
 The database holds built-in provider, custom-provider, Agent, and object-storage credentials. Access to the database or its backups must be treated as access to stored credentials. API masking protects only response payloads.
