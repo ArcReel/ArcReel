@@ -145,7 +145,10 @@ async def test_startup_failure_key_reports_event_loop_without_subprocess_support
     spec = EngineSessionSpec(
         session_id="session", project_name="demo", project_cwd=tmp_path, data_root=tmp_path, user_id="user"
     )
-    handle = ClaudeCodeSessionHandle(spec=spec, cli_path="claude", limits_cache={})
+    cli = tmp_path / "claude"
+    cli.write_text("#!/bin/sh\n")
+    cli.chmod(0o755)
+    handle = ClaudeCodeSessionHandle(spec=spec, cli_path=str(cli), limits_cache={})
     with pytest.raises(EngineConnectionError) as caught:
         await handle.start()
     assert _startup_key(caught.value) == "subprocess_unsupported"
