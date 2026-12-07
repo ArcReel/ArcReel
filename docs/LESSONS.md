@@ -2,7 +2,7 @@
 
 记录值得改进环境的错，由定期巡检维护、计数与晋升；候选经 PR 上的 `lesson-candidate` 评论提交。条目格式、计数、阈值与退出规则见 `lessons` 与 `lessons-sweep` skill，项目配置在 [`docs/agents/lessons-sweep.md`](agents/lessons-sweep.md)。
 
-<!-- reviewed-through: 237d628a77dbec94217598fda2bcfd647b4d9656 2026-12-05 -->
+<!-- reviewed-through: 1fcf3eb51f65de569d40449029f9fdd41a61ab27 2026-12-07 -->
 
 ## 异步任务的结果与异常在每条路径上都有人接
 
@@ -48,19 +48,6 @@
 - 评审未晋升 · 2026-12-05 · 在 PR #4280 合并前由审查拦下并在 `f07c8eaf9` 经 `warn_on_freeze_release_error` 统一隔离单条、无会话与批量释放异常及补回归；冻结保护清理出口全仓仅此一处，继续计数
 
 ## 改动没有覆盖全部同类位点
-
-### 调用端点的能力声明从 backend 实际的请求构造派生，不另写一份
-模式：注册端点时直接照抄相邻端点的能力字段，或沿用旧端点声明；端点声明的能力（参考音频、音轨开关）与 backend 实际发出的请求和计量各写一份，彼此对不上
-代价：已实现的能力在设置页保存时被拒；或界面允许勾选的选项实际不会发给上游，费用预估也与选择不符（严重度：常规）
-判定方式：需要判断（单个维度可写注册表不变式测试，各维度的派生来源不同）
-- #3688 · 2026-11-06 · 合并后修复：百炼通用视频端点 `dashscope-video` 声明音轨可控，但请求从不发送音轨参数，计量也一律按有声处理（#3688 拆分端点时原样保留，#3693，#3713 的 01d40ed30 改为按端点是否发送音轨开关派生）；没拦住：没有对应规则
-- #3716 · 2026-11-06 · stage QA 发现：Vidu Q4 端点注册时漏设 `reference_audio_capable`，尽管 backend 已实现参考音频组装，保存 `reference_audio_mode=direct` 仍返回 422（#3703，d822a2d28 改为按 backend 的参考音频段数派生）；根因：注册表测试只比对手写的端点集合，不比对 backend 的声明；没拦住：检查没接上
-
-### 往项目目录写入新一类文件时，扫描项目目录的诊断与索引引用写入方的命名定义
-模式：迁移等写入方在项目根目录留下新命名的文件（如带版本与时间戳后缀的备份），按白名单扫描项目目录的导入诊断与引用索引却不认识它们
-代价：导入一个旧项目包就出现十几条「未识别的附加文件」警告，掩盖真正的问题（严重度：常规）
-判定方式：机械（拟用导入测试：每个旧 schema 版本的最小项目包导入后，诊断结果中无未识别条目）
-- #3654 · 2026-11-06 · 合并后修复：迁移每一步生成的 `project.json.bak.v<N>-*` 备份被 `DataValidator` 逐个报成未识别条目（AFK 批次 QA 发现，#3711 的 123a78e69 让诊断与 `reference_index` 统一引用 `backups.is_versioned_backup_name`）；没拦住：有规则但没被执行（general.md「一个值的格式或取值范围只在一处定义，产出方、校验方与消费方都引用它」）
 
 ### 给推断规则加约束时，覆盖同一语义的每条推断入口
 模式：同一语义既能从字段别名推断，也能沿常量连线回溯推断；只在其中一条入口限定消费者，另一条入口仍会把不该匹配的节点识别成目标
@@ -165,6 +152,32 @@
 - #4267 · 2026-12-02 · 审查发现：`generate_character_voice_sample` 在同角色已有不同音色或台词的在途 `voice_sample` 任务时被 `GenerationQueue.enqueue_task` 静默去重并错配返回新参数（#4267 的 4c2018e54 补齐 `_voice_sample_request_facts` 与回归）；根因：`lib/generation/generation_queue.py::_guard_deduped` 为按 `task_type` 零散 `if` 分支，未强制新任务类型声明去重口径；没拦住：没有对应规则
 - 评审未晋升 · 2026-12-02 · 在 PR #4267 合并前由集成审查拦下并在 `4c2018e54` 补齐 `_voice_sample_request_facts` 与冲突回归；全仓任务类型注册尚未收口为单一注册表，单次出现暂不扩面改造去重注册表，继续计数
 
+### 第三方 SDK 隔离宿主机环境变量时，核对所有协议分支对应的 `*_BASE_URL` 环境变量
+模式：在协议边界为 OpenAI 与 Google AI Studio 显式传入默认 `base_url` 以隔离 `OPENAI_BASE_URL` / `GOOGLE_GEMINI_BASE_URL`，却遗漏同一 SDK 在 `vertexai=True` 分支读取的 `GOOGLE_VERTEX_BASE_URL`
+代价：宿主机环境变量劫持带服务账号鉴权的 Vertex AI 请求，导致凭据流量发往非预期地址或跨区域发现全部落入同一端点（严重度：数据·安全·真实花费）
+判定方式：需要判断
+- #4299 · 2026-12-06 · 审查发现：`open_google_vertex_probe_client` 未在 `http_options` 传入区域官方 `base_url`，被 `google.genai._base_url.get_base_url` 读取 `GOOGLE_VERTEX_BASE_URL` 覆盖（#4296 的实现，#4299 的 7e35ede89 补齐区域官方 `base_url` 并在 #4301 的 91c805d86 收口至 `lib/backends/gemini_shared.py::resolve_google_vertex_base_url`）；根因：仅按常用环境变量清单做了隔离，未核对 SDK 实际协议分支实现；没拦住：没有对应规则
+- 评审未晋升 · 2026-12-07 · 在 PR #4299 合并前由审查拦下并在 #4301（`91c805d86`）统一收口至 `lib/backends/gemini_shared.py` 及补环境变量隔离回归；单次出现，继续计数
+
+### 任何可能触发上游真实模型调用的测试入口（含单个文本模型）都在发出请求前展示计费与远端继续执行确认
+模式：按术语与计费规范治理测试入口时，只改写了详情抽屉按钮与批量确认弹窗文案，未同步核查行内快捷入口的前置确认守卫（如单文本模型豁免确认），导致低频入口仍可无提示发出真实计费调用
+代价：用户点击行内测试后在无费用与远端继续执行提示的情况下产生真实模型调用与费用（严重度：数据·安全·真实花费）
+判定方式：需要判断
+- #4355 · 2026-12-06 · 审查发现：`ProviderModelList` 行内单个文本模型测试按钮绕过 `needsBillingConfirmation` 直接发起真实请求（#4313 的实现，#4355 的 2f4a2e22a 移除单文本模型豁免并补回归）；根因：`useModelConnectionTests.ts` 原先豁免了单文本模型确认；没拦住：有规则但没被执行
+- 评审未晋升 · 2026-12-07 · 在 PR #4355 合并前由 Stage 1 审查拦下并在 `2f4a2e22a` 将全部模型测试入口统一收口至 `needsBillingConfirmation` 与补回归；单次出现，继续计数
+
+### 调用方来源的处理口径集中在 `CallerContext` 谓词上，不散落字面量比较
+模式：新增一种 `CallerContext.source` 时，各工具里 `source == "mcp"` / `!= "embedded"` 等字面量判定只改到一部分，同一能力按来源走出不同返回形状或归属
+代价：外部与会话级 MCP 拿到不同的批次契约，修订作者归属错误（严重度：常规）
+判定方式：机械（拟用 `scripts/audit_conventions.py` 检查 `caller.source` 的字面量比较）
+- #4358 · 2026-12-07 · 审查发现：参考生视频路径与时间线作者对 `session_mcp` 沿用 `== "mcp"` / `== "embedded"` 判定（#4303 的实现，#4358 的 0eab08439 收口为 `CallerContext` 谓词并补回归）；根因：来源口径散落在 6 处字面量；没拦住：没有对应规则
+
+### 领域术语迁移时逐语言检查可见文案
+模式：只更新主路径的标题，其他页面、弹窗与译文继续使用退役名称，部分测试允许新旧文案同时通过
+代价：同一设置对象在不同操作中显示为两种名称，需重新核验受影响的页面和语言（严重度：常规）
+判定方式：机械（拟用 Vitest 扫描各语言包的可见字符串，并按组件操作断言当前名称）
+- #4359 · 2026-12-07 · QA 发现：QA-03 在接入设置与弹窗发现旧称，四个语言包均可复现（#4304 的实现，#4359 的 b1bfd064e 统一四语术语并收紧断言）；根因：术语散落在设置、引导和模板等命名空间；没拦住：没有对应规则
+
 ## 异常的捕获范围与传递
 
 ### 带用户指引的异常，存量调用链上的宽捕获也逐个放行
@@ -174,12 +187,6 @@
 - #3787 · 2026-11-12 · 合并后修复：草稿 AI 修复与五类入队文本任务在缺少文本默认模型时落为 `draft_repair_failed` 等通用码，动作为重试（#3802 的 038290834 修复）；根因：`NoAvailableProviderError` 在多层宽捕获里未被单列；没拦住：没有对应规则（backend.md「带用户指引或携带身份的异常，在既有宽捕获之前单独处理」只约束新增或改动抛出点，不覆盖早于规则的存量入口）
 
 ## 仓库约定与自动化没有接上检查
-
-### 新增、拆分或删除调用端点时，端点文档索引随注册表逐个同名更新
-模式：调用端点注册表的 id 拆分或改名后，只同步了部分端点的文档索引，其余新 id 缺少同名索引，旧 id 的索引文件也残留未清
-代价：索引指向已不存在的端点，新端点查不到官方来源与消费代码（严重度：常规）
-判定方式：机械（拟用测试比对 `ENDPOINT_REGISTRY` 的键与 `docs/api-docs/endpoints/*.md` 的文件名及 README 链接）
-- #3688 · 2026-11-05 · 审查发现：Seedream、百炼、可灵、Vidu 拆分后 25 个新 id 缺索引，5 个旧 id 的文件残留，dc36d4f7d 补齐；根因：只有 Seedance 的拆分同步了文档；没拦住：有规则但没被执行（`docs/api-docs/AGENTS.md` 第 4 条要求每个规范 id 都能从 README 到达同名索引，没有检查比对）
 
 ### 修改目录数据校验器时，在目录数据仓库的构建脚本测试上也跑一遍
 模式：给 `arcreel_catalog_core` 新增构建侧约束时，只核对了已发布的数据；但目录数据仓库的构建脚本测试也会构造目录数据，同样经过 ArcReel main 上的校验器
@@ -246,6 +253,12 @@
 代价：受限或离线网络环境容器启动失败，生产启动变慢并引入开发依赖（严重度：常规）
 判定方式：机械（拟用 Dockerfile 静态检查与断网容器启动冒烟验证）
 - #28 · 2026-12-03 · 合并后修复：`Dockerfile` 自 055d90d82 起使用 `uv sync --no-dev --no-install-project` 与 `CMD ["uv", "run", "uvicorn", ...]`，导致容器启动时联网同步开发依赖（#4271 的 79e000a5a、575d5e562 改为构建期 `uv sync --locked --no-dev` 并直接调用虚拟环境 `uvicorn`，补 `tests/unit/scripts/test_dockerfile.py`；#4273 的 5f84612fe 补断网容器写入冒烟 `.github/actions/docker-smoke/action.yml`）；根因：构建期未锁定安装项目本体且启动入口经 `uv run` 触发运行期同步；没拦住：检查没接上（原 CI `docker-verify` 允许容器联网，`uv run` 静默下载后健康检查仍通过）
+
+### 读取仓库内多语文件时 `Path.read_text()` / `Path.write_text()` 必须显式传入 `encoding="utf-8"`
+模式：`ruff` 已启用 `PLW1514`，但该规则仅覆盖内置 `open()` 而不检查 `pathlib.Path.read_text()` / `write_text()`；在 macOS/Linux 默认 UTF-8 下测试全绿，但在未设 `PYTHONUTF8` 的 Windows 上读取含中文/俄文/越文的文件时会在导入期抛出 `UnicodeDecodeError` 中断测试收集
+代价：Windows 源码环境测试收集直接失败（严重度：常规）
+判定方式：机械（拟用 `scripts/audit_conventions.py` AST 规则检查 `Path.read_text`/`write_text` 缺少 `encoding` 参数）
+- #4357 · 2026-12-07 · 审查发现：`tests/unit/test_frontend_skill_i18n.py` 导入时调用 `(I18N_ROOT / "index.ts").read_text()` 未指定编码，读入含 `Русский` 的文件在 Windows cp1252 下解码失败（#4314 的实现，#4357 的 60740497d 补齐 `encoding="utf-8"`）；根因：`ruff PLW1514` 未覆盖 `Path.read_text()`；没拦住：检查没接上
 
 ## 前端异步状态在作用域切换与重叠操作下归属不清
 
@@ -326,6 +339,20 @@
 - #4224 · 2026-11-29 · 审查发现：`frontend/src/stores/projects-store.ts` 引入 `hydrateOverviewWorkspace` 预览后，`runRefresh` 仍用 `prior === null` 判初载，在排队刷新竞态下强制重载活动分集脚本（#4195 的实现，#4224 的 083258d48 补齐预览态初载判定并加回归）；根因：新增并行写入同一状态的预览路径时未按串行队列全部可达时序核对初载哨兵；没拦住：没有对应规则
 - 评审未晋升 · 2026-11-30 · 在 PR #4224 合并前由审查拦下并补排队初载草稿保留回归；工作区部分预览注水全仓仅 `projects-store.ts` 一处，继续计数
 
+### 发起有副作用或计费的上游创建请求不挂 UI 取消 AbortSignal，响应返回后按失效代际显式取消
+模式：前端在调用 `POST /trial-runs` 等会触发真实计费任务的创建接口时直接传入停止按钮的 `AbortSignal`，用户在服务端已创建任务但响应尚未回传的窗口内点击停止，浏览器中止连接并丢弃返回的 `run_id`，导致后续取消接口无法触发
+代价：用户已点击停止且界面显示已停止，但远端付费试跑继续执行并占用单用户试跑槽位（严重度：数据·安全·真实花费）
+判定方式：需要判断
+- #4299 · 2026-12-06 · 审查发现：`frontend/src/components/pages/settings/useModelConnectionTests.ts` 将 `signal` 传入 `API.createTrialRun`，停止窗口内会丢失 `run.id`（#4298 的实现，#4299 的 7e35ede89 移除创建请求的 `signal` 并在响应返回后按失效代际调用取消，补回归）；根因：将只读轮询与有副作用创建请求共用同一取消信号；没拦住：无，已被 `docs/standards/frontend.md`「发起的写入请求本身不接这个 signal」与审查拦下
+- 评审未晋升 · 2026-12-07 · 在 PR #4299 合并前已由 `docs/standards/frontend.md` 既有规则拦下并在 `7e35ede89` 改为响应返回后按失效代际显式取消及补回归，现有规则拦截已足够；继续计数
+
+### 会卸载编辑单元的分页切换边界，切回表单前必须作废父级缓存的旧加载快照
+模式：把非表单分页（如「项目文件」）并入全屏设置页并在进入该分页时卸载表单编辑单元组件，但父组件保留了首次加载的 `loaded` 快照且不随子表单保存更新；切回表单分页时若直接用旧 `loaded.source` 挂载并异步重拉，用户在重拉完成前编辑任意字段，`useEditUnit` 会把旧快照中的未改动字段留在草稿里并在下次保存时静默覆写已保存值
+代价：用户在设置页保存修改后往返非表单分页再微调其他字段，此前已保存的设置被静默回滚覆写（严重度：数据·安全·真实花费）
+判定方式：需要判断
+- #4355 · 2026-12-06 · 审查发现：`ProjectSettingsPage` 从 `files` 分页切回表单分页时用保存前的 `loaded.source` 挂载 `LoadedProjectSettings`（#4313 的实现，#4355 的 2f4a2e22a 在切换边界清空 `loaded` 快照并补往返保存回归）；根因：进入与离开 `files` 分页未作废父级缓存的 `loaded` 快照；没拦住：没有对应规则
+- 评审未晋升 · 2026-12-07 · 在 PR #4355 合并前由审查拦下并在 `2f4a2e22a` 清空跨分页 `loaded` 快照及补往返保存回归；父级缓存快照下条件卸载 `useEditUnit` 宿主全仓仅 `ProjectSettingsPage` 一处，继续计数
+
 ## 对象身份的判定与分配
 
 ### 硬删除前逐个文件核对可重建的字节
@@ -379,12 +406,6 @@
 - #3614 · 2026-11-03 · 审查发现：不透明模型 ID 绑定 Seedance 条目后素材槽位可用但参考图上限为 0（ticket #3563，997745461 修复）；修复后可灵、Agnes、Grok、Gemini、OpenAI 的请求构造仍按 API 模型名判断（2abb3f5d0），百炼视频请求与 Gemini 音轨又补了一轮（e8b93930b）；根因：投影用例使用构造的请求事实遮住了实际能力；没拦住：有规则但没被执行（general.md「改变某个能力维度的来源或处理口径时，列出全部读点一起改」）
 - #4091 · 2026-11-25 · 审查发现：内置可灵 720p 恒有声旧覆盖在发包时省略 `sound=on`（#4091 的 5435d31ee 修复并补真实装配与出站 HTTP 集成测试）；根因：请求档位限制优先于归一化后的旧覆盖，既有供应商测试直接注入生效能力，端点差分未覆盖含旧覆盖的生产入口；没拦住：检查没接上
 
-### 参数化用例的每一组参数都执行到断言
-模式：期望值改变后改写用例，把断言包进只对部分参数成立的条件分支，其余参数组合不执行任何断言，用例恒为通过
-代价：被测的名字边界与路由回归失去保护（严重度：常规）
-判定方式：机械（拟用 `audit_tests` 检出断言全部位于条件分支内的测试函数）
-- #3688 · 2026-11-05 · 审查发现：`test_happyhorse_boundary_and_decoration` 的断言只在期望值以 `wan` 开头时执行，而三组参数无一满足（8e223b93c 引入，dc36d4f7d 改为无条件断言）；根因：端点拆分后期望值改变，改写时用条件分支绕开了不再成立的断言；没拦住：检查没接上
-
 ### 可恢复删除与写入回滚的用例比对操作前后读取方看到的状态
 模式：恢复或回滚用例只核对结构字段、图片与版本历史，不比对读取方依赖的派生状态（产物清单、资产图状态）；快照漏收或失败回滚遗漏的清单变更因此测不出
 代价：已有资产图在恢复或失败回滚后显示为待生成或过期，引用它的生成被阻断或诱导用户重新生成（严重度：常规）
@@ -392,12 +413,6 @@
 - #3662 · 2026-11-06 · 合并后修复：删除最后一条产物登记时清单随之删除，删除记录的结构快照只枚举删除后仍存在的结构文件，恢复后资产图状态由 current 变成 missing（Spec #3559 stage 2 QA 发现，#3711 的 426f32aca 修复并经状态接口比对 current、stale 与上传三种资产图）；根因：快照没有收下恢复后可用所需的清单；没拦住：有规则但没被执行（backend.md「删除记录收下对象本身与恢复后可用所需的元数据，文件只收对象独占的」），检查也没接上，原恢复用例不断言资产图状态
 - #4086 · 2026-11-24 · QA 发现：批量应用全局资产时第二项关联复制失败，文件、项目记录与版本历史均回滚但产物清单未回滚，旧资产图被标为过期（#4086 的 5eea9312f 改为复制成功后再登记清单并补状态 API 读回回归）；根因：回调内先登记产物清单再执行可失败的关联复制；没拦住：检查没接上
 - 评审未晋升 · 2026-11-25 · 两次问题均已在各自集成测试补上状态接口读回断言；没有单一静态检查能判定所有恢复或回滚用例是否覆盖了全部派生读模型，写成测试规范属于需要判断，尚未满 3 次，继续计数
-
-### backend 用例只替换网络层，让参数经过真实 SDK 的请求转换
-模式：backend 单测直接替换 SDK 客户端的调用方法，只断言传给它的参数；SDK 内部对参数的转换与校验（大小写、枚举映射）未被执行，目录取值与 SDK 要求不一致时用例照样通过
-代价：该供应商携带对应参数的生成请求全部在 SDK 内抛错（严重度：常规）
-判定方式：机械（拟用 pytest：按目录里的每个取值经真实 SDK 构造请求，仅替换传输层）
-- #3675 · 2026-11-06 · 合并后修复：目录为 `grok-imagine-image` 配的分辨率是 `1K`/`2K`，Grok 图片后端原样传给 `client.image.sample`，但 xai-sdk 1.20.0 的 `convert_image_resolution_to_pb` 只认小写，带分辨率的请求全部报 `ValueError`；单测 `test_image_size_passed_as_is` 断言的恰恰是原样传入（#3713 的 a3f1c0a57 修复）；没拦住：检查没接上（用例替换了 SDK 的调用方法）
 
 ### 升级兼容性测试以旧版实际的解析结果作期望
 模式：把当前目录的推荐当作升级前的结果，迁移逻辑与测试期望取自同一份新版数据；测试只能证明新代码与自己写入的值自洽，却漏掉了旧版的版本闸、用户停用状态与启动失败边界
@@ -616,11 +631,31 @@
 - #4125 · 2026-12-03 · 合并后修复：`SQLiteHistory.create`（8930a3c60 引入）在临时库启用 WAL 后建表写数据并仅硬链接主文件，关闭时未 checkpoint 导致发布后的 `history.sqlite3` 缺少 `undo_file`（#4272 的 c895f689d 改为先在 `DELETE` 模式提交再启用 WAL、显式 `wal_checkpoint(TRUNCATE)` 并以 `immutable=1` 校验主文件独立可读，补 `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` 集成回归）；根因：初始化写入停留在临时库 `-wal` 文件中而发布步骤只复制主文件；没拦住：检查没接上，既有历史库测试依赖默认关闭时 checkpoint 且未单独验证主文件副本
 - 评审未晋升 · 2026-12-04 · #4272（c895f689d）已在 `SQLiteHistory.create` 改为非 WAL 提交后启 WAL 与 `immutable=1` 主文件校验，并补禁用关闭时 checkpoint 的集成回归（#4273 亦补容器断网写入冒烟）；全仓在临时路径构建并硬链接发布 SQLite 主文件仅此一处，单次出现，继续计数
 
-### 新增结构化任务失败异常时，走队列编解码往返验证失败码与恢复动作
-模式：为任务执行链路新增带专有失败码或恢复动作的异常时，单测只断言异常文本包含标记前缀，未覆盖 `encode_task_failure_message` → `problem_from_task_failure` 队列往返，导致未登记的异常静默降级为通用失败与默认重试动作
-代价：API 与 Agent 消费方拿到错误的失败码与恢复动作，无法按预期提示用户处置（严重度：常规）
-判定方式：机械（拟对新增任务失败异常覆盖 `encode_task_failure_message` → `problem_from_task_failure` 队列往返单元测试并断言失败码与 `action`）
-- #4284 · 2026-12-05 · 审查发现：#4284 初版新增的 `AmbiguousSubmitError` 经队列往返后落为 `generation_task_failed`（`action=retry`）而非 `submit_ambiguous`（`action=none`）（#4284 的 fe95cac85 补齐编码、四语文案与往返回归；后续 #4291 的 786640afa 按 #4287 裁决移除了 `AmbiguousSubmitError`，通用队列编解码往返机制仍在）；根因：只在异常文本保留前缀而漏接 `encode_task_failure_message`、`FAILURE_CODE_KEYS` 与 `_TASK_FAILURE_ACTIONS`；没拦住：检查没接上，既有测试只校验 `str(exc)` 未验证队列往返后的 `problem.action`
+### 播放边界的回归测试覆盖停止后的下一次播放
+模式：播放器用同一终点判断处理播放进度和用户点击播放；只测试抵达边界会暂停，容易漏掉再次播放也被立即暂停以及缓冲恢复误触发重播的情况
+代价：用户看完分镜后必须手动拖动进度条或刷新页面才能重播（严重度：常规）
+判定方式：机械（拟用媒体事件序列的组件测试，分别断言视频与旁白的停靠、重播位置和播放状态）
+- #1865 · 2026-12-06 · 合并后修复：#3997 报告成片预览播完后点播放无反应（#1865 的 46e77e052 引入，#3998 的 1ab44d389 区分播放中抵达边界与边界上主动点击播放并补回归）；根因：主动播放与播放中抵达终点走同一个暂停判断；没拦住：没有对应规则，原用例断言在呈现终点暂停后即结束
+
+### 把视图搬到另一个路由层级时，为它发出的跨路由 store 信号补一条「目标页挂载后仍生效」的测试
+模式：原本同路由内即时消费的 store 信号（如定位请求），搬到外层路由后要跨过目标页的挂载副作用（挂载或项目切换时的清理），模块级单测只断言信号内容仍然全部通过
+代价：跳转后不定位到目标，功能静默失效（严重度：常规）
+判定方式：机械（拟用 Vitest 集成测试：在工作台外发出定位后挂载工作台布局，断言选中目标条目）
+- #4355 · 2026-12-06 · 自查：项目文件迁入项目设置后，文件对象链接跳回分镜时选中第一镜而非目标镜（#4313 的实现，#4355 的 2f4a2e22a 让跨路由定位携带项目名并补 `useProjectEventsSSE.test.tsx` 回归）；根因：`useProjectEventsSSE` 挂载与项目名变化时清空定位请求；没拦住：没有对应规则
+
+### 用真实日志输出验证延迟格式化与凭据脱敏
+模式：日志过滤器清洗仍含 `%s` 占位符的模板，脱敏规则恰好吞掉占位符导致参数与模板失配，触发标准库日志格式化异常
+代价：整条诊断日志丢失，标准库的错误报告还可能向 stderr 回显原始凭据（严重度：数据·安全·真实花费）
+判定方式：机械（拟用 pytest 同时断言控制台与文件输出含预期脱敏消息、均无原始凭据）
+- #4358 · 2026-12-07 · QA 发现：QA-03 复现授权头参数化日志丢行，普通 Bearer 参数还会在错误输出中回显（#4358 的 0eab08439 改为在参数插值后再执行脱敏并补控制台与文件输出回归）；根因：`lib/infra/logging_config.py` 在插值前对模板应用整行脱敏；没拦住：没有对应规则
+- 评审未晋升 · 2026-12-07 · 在 PR #4358 合并前由 QA 拦下并在 `0eab08439` 改为插值后脱敏及补真实控制台/文件 handler 回归；全局日志脱敏过滤器全仓仅 `lib/infra/logging_config.py` 一处，继续计数
+
+### 对 CLI 的原生凭据和目录覆写分别验证子进程环境
+模式：将宿主默认配置目录作为显式环境变量传给 CLI，或让父进程环境变量参与跨接入的目录比较
+代价：已登录的订阅会话认证失败；错误的目录比较还可能放行本应阻断的接入切换（严重度：数据·安全·真实花费）
+判定方式：机械（拟用 pytest 检查 CLI 子进程环境，并在父进程变量指向原接入时验证切换被拒绝）
+- #4359 · 2026-12-07 · QA 发现：QA-06 在 macOS 实机复现默认 Claude 订阅认证失败（#4304 的实现，#4359 的 b1bfd064e 按接入区分默认订阅与隔离目录、跨接入迁移忽略父进程变量并补单测）；根因：显式设置默认 `CLAUDE_CONFIG_DIR` 改变了 CLI 对 Keychain 凭据的选择；没拦住：没有对应规则，原有用例只断言自定义目录和 API 密钥目录
+- 评审未晋升 · 2026-12-07 · 在 PR #4359 合并前由 macOS 实机 QA 拦下并在 `b1bfd064e` 补齐默认订阅与隔离目录子进程环境回归；当前仓库仅落地 `ClaudeCodeDriver` 一家 CLI 驱动，单次出现，继续计数
 
 ## 项目迁移把输入当作已稳定、已校验
 
@@ -752,6 +787,34 @@
 - #4117 · 2026-11-25 · 集成审查发现：规划器记录截断后的响应，原测试甚至要求日志包含响应正文（#4124 的 99a1f4772、c78c2178b 修复并在 `test_episode_planner.py` 补合成标记 `caplog` 断言）；根因：校验失败路径沿用早期排错约定；没拦住：没有对应规则
 - 评审未晋升 · 2026-11-27 · 在 PR #4124 合并前由集成审查拦下并补合成标记日志边界断言；仅出现一次，继续计数
 
+### OpenAI HTTP 请求钩子重写 `Authorization` 时必须保留 `httpx` 跨源重定向剥除行为，并兼容 `with_options(base_url=...)`
+模式：为隔离宿主机 `OPENAI_CUSTOM_HEADERS`，在底层 `httpx` request event hook 中无条件写入 `Authorization`，导致 `httpx` 在跨源 3xx 重定向前主动剥除的 `Authorization` 头又被重新附带给第三方跳转目标；而若按构造期 `base_url` 锁死 origin，又会破坏 `AsyncOpenAI.with_options(base_url=submitted_base_url)` 共享同一 `http_client` 续跑历史任务的正当请求；同时测试中若误将 `OPENAI_CUSTOM_HEADERS` 写成 JSON 而非 `openai` SDK 实际解析的换行 `Name: Value` 格式，会令隔离测试失效
+代价：跨源重定向时将用户 API Key 泄露给非预期域名，或破坏在途变更 `base_url` 后的视频任务续跑（严重度：数据·安全·真实花费）
+判定方式：需要判断
+- #4299 · 2026-12-06 · 审查发现：`lib/backends/openai_shared.py` 与 `lib/backends/probe_clients.py` 的请求钩子在 Round 1 无条件重设 `Authorization`（跨源重定向泄露凭据），Round 2 锁死构造期 origin 导致 `test_resume_polls_and_downloads_from_submitted_base_url` 失败，且首轮单测用 JSON 构造 `OPENAI_CUSTOM_HEADERS` 未命中 SDK 解析（#4299 的 7e35ede89 修复并补跨源重定向、`with_options` 与真实换行环境变量格式回归）；根因：未核对 `httpx._redirect_headers`、`openai._client` 环境变量解析及 `with_options(base_url=...)` 的共享客户端语义；没拦住：没有对应规则
+- 评审未晋升 · 2026-12-07 · 在 PR #4299 合并前由审查拦下并在 `7e35ede89` 补齐跨源重定向剥除、`with_options` 兼容与真实环境变量格式回归；OpenAI 客户端已由 `SDK-CLIENT-FACTORY` 强制收敛到 `openai_shared.py` 与 `probe_clients.py`，单次出现，继续计数
+
+### 自定义供应商连通性探针读取上游响应体必须走流式字节上限与非 2xx 拒绝，禁止整包缓冲
+模式：向用户自定义端点发起连通性探测（如 ComfyUI `/system_stats`）时直接调用 `client.get()` 整包缓冲响应后再 `resp.json()`，或在改为流式读取后误用仅覆盖 4xx/5xx 的 `resp.is_error` 而漏掉 3xx 重定向响应
+代价：恶意或被劫持的上游端点可通过大体积分块响应在超时窗口内耗尽进程内存，或借 302 空 JSON 误报连通成功（严重度：数据·安全·真实花费）
+判定方式：需要判断
+- #4299 · 2026-12-06 · 审查发现：`lib/backends/connectivity.py::_probe_custom_comfyui` 在 Round 2 被安全审查报出未设响应体字节上限，Round 3 改为流式后误用 `resp.is_error` 被报出未拒绝 3xx（#4299 的 7e35ede89 改用 `read_body_capped` 与 `not resp.is_success` 并补回归）；根因：复用 `artifact_http_client` 时未同步复用同模块的 `read_body_capped` 与 `is_success` 判定；没拦住：没有对应规则
+- 评审未晋升 · 2026-12-07 · 在 PR #4299 合并前由安全与代码审查拦下并在 `7e35ede89` 改为流式上限读取与非 2xx 拒绝及补回归；自定义连通性探针集中在 `lib/backends/connectivity.py` 一处，单次出现，继续计数
+
+### 只读 Agent 工具调用链禁止走带隐式迁移写回的加载入口
+模式：标注 `read_only=True` 并开放给审看子会话的 Agent 工具在读取剧本时调用会执行旧字段迁移写盘的 `load_script()`，而非只读的 `load_script_readonly()`，导致只读查询静默改写磁盘剧本甚至绕过迁移失败项目的写入保护
+代价：审看等只读角色在未获写权限下改写项目正式剧本文件（严重度：数据·安全·真实花费）
+判定方式：机械（拟用测试或静态检查校验 `read_only=True` 工具处理器的调用链不调用会写盘的 `load_script`）
+- #4358 · 2026-12-07 · 审查发现：`server/agent_toolset/orientation.py::get_model_capabilities` 与 `get_project_cost` 均为 `read_only=True` 却调用 `load_script()`（#4303 的实现，#4358 的 0eab08439 全量排查 `read_only=True` 处理器并改为 `load_script_readonly`）；根因：复用剧本加载入口时未区分只读加载与隐式迁移写回；没拦住：没有对应规则
+- 评审未晋升 · 2026-12-07 · 在 PR #4358 合并前由审查拦下并在 `0eab08439` 全量排查并修复全部 `read_only=True` 处理器的剧本加载入口；单次出现，继续计数
+
+### 替换旧运行时时逐项对账它承载的安全不变量
+模式：整体替换会话运行时（例如 SDK 换成自研驱动）时，只按功能面迁移，旧栈隐式承载的安全约束被静默丢掉（如令牌主体与有效期、子进程环境剔除密钥、给内嵌脚本注入的环境变量）
+代价：内嵌智能体获得用户身份的长效令牌绕过 `reject_embedded_agent` 守护的删除路由，宿主密钥进入 CLI 子进程，或 API 密钥模式写入宿主 `~/.claude`（严重度：数据·安全·真实花费）
+判定方式：需要判断
+- #4359 · 2026-12-07 · 审查发现：新 `_build_process_env_overrides` 以用户身份签发 1 小时令牌且未注入 `ARCREEL_EMBEDDED_AGENT` / `ARCREEL_API_BASE`，`_scrubbed_base_env` 未按密钥名模式剔除宿主变量（#4304 的实现，#4359 的 b1bfd064e 恢复内嵌安全不变量并补集成回归）；根因：旧栈安全约束分散在 SDK 选项构造与 `AgentAccessPolicy` 中，删除时未逐项对账；没拦住：没有对应规则
+- 评审未晋升 · 2026-12-07 · 在 PR #4359 合并前由集成审查拦下并在 `b1bfd064e` 恢复全部内嵌令牌、环境变量与密钥剥离不变量及补集成回归；整栈替换运行时属低频单次事件，继续计数
+
 ## 共享内容的回收早于最后一个使用者
 
 ### 租约终态清理在同一锁内事务原子删除保护引用，写盘 await 后激活前复核配置前提
@@ -863,7 +926,29 @@
 判定方式：需要判断
 - #4238 · 2026-11-30 · 自查：#4238（合入的 `0e67c57fb`）在收敛期连续 5 轮仅修改两个集成测试文件以追改 CodeRabbit Minor 测试断言建议，生产代码零改动却反复触发全量闸门与新一轮建议（后续 #4244 的 `2b24351f0` 落盘 `docs/agents/review-adjudication.md` 明确驳回局部猜测性断言建议）；根因：将引用测试规范的 Minor 断言加固建议误判为缺陷，未核对生产代码真实路径并以回复结案；没拦住：有规则但没被执行
 
+### 付费连接测试的默认参数从最小支持档位与请求级约束求值，不复用日常保存档位
+模式：为一键媒体模型测试生成默认参数时，优先读取面向日常创作保存的 `snapshot.default_resolution`（如 4K），或直接取全局 `durations` 最小值而忽略 `duration_constraints`
+代价：连接测试按高价分辨率发起真实付费调用，或为正常模型构造被上游拒绝的非法时长参数（严重度：数据·安全·真实花费）
+判定方式：需要判断
+- #4299 · 2026-12-06 · 审查发现：`lib/custom_provider/endpoint_test/default_inputs.py::build_default_trial_inputs` 优先采用 `snapshot.default_resolution` 且未调用 `apply_duration_constraints`（#4298 的实现，#4299 的 7e35ede89 改为按最小支持分辨率与时长约束求值并补回归）；根因：未复用生成链路已有的分辨率档位比较与时长约束求值；没拦住：无，已被 `docs/standards/general.md`「预填与默认值从实际生效的上下文中取合法值」与审查拦下
+- 评审未晋升 · 2026-12-07 · 在 PR #4299 合并前已由 `docs/standards/general.md` 既有规则拦下并在 `7e35ede89` 补齐最小档位与时长约束求值回归；试生成默认参数构造全仓仅 `default_inputs.py` 一处，继续计数
+
+### 破坏性数据回填迁移在删源前按原始源记录逐条核对归档覆盖，无法证明覆盖时保留源并标待检
+模式：数据库或历史记录迁移在把多来源旧数据（DB 镜像、多配置目录 JSONL、会话摘要）回填到新表后直接删除旧源表与旧镜像，初期仅凭「目标归档非空」判断回填成功，遗漏跨 `isMeta` 父链截断、并行工具结果、旧项目键镜像与非空 `firstPrompt` 摘要等场景
+代价：历史对话消息在迁移中被静默丢弃且原源表被删无法恢复，且同一迁移在 PR 内连续返工 3 轮（严重度：数据·安全·真实花费）
+判定方式：需要判断
+- #4359 · 2026-12-07 · 审查发现：`lib/agent/legacy_transcript_backfill.py` 与 Alembic 迁移 `a8d3f2c9e104` 在 PR #4359 中历经 3 轮审查暴露 6 类静默丢消息后删源路径（#4304 的实现，#4359 的 b1bfd064e 改为逐会话按原始消息 UUID 核对已归档与显式过滤集合，任一源未覆盖即保留源并标 `backfill_failed_needs_review`，仅在未核对行数为 0 时删源表并补回归）；根因：把「新表非空」当作覆盖充分条件，未对原始源集合做闭环对账；没拦住：没有对应规则
+- 评审未晋升 · 2026-12-07 · 在 PR #4359 合并前由审查拦下并在 `b1bfd064e` 改为逐原始消息 UUID 闭环核对且仅零未核对行时删源及补回归；删除源表的破坏性数据回填迁移低频且首次出现，继续计数
+
 ## 已晋升
+### 新增结构化任务失败异常时，同步登记 `FAILURE_CODE_KEYS` 并走编码往返验证
+去向：`tests/unit/lib/generation/test_task_failure.py`（`TestStructuredFailureCodeRegistry`，随 2026-12-07 巡检落地）：从 `lib/generation/task_failure_encoding.py` 与 `lib/custom_provider/endpoint_test/trial_run.py` 的 `isinstance` 分支自动发现所有按 `.code` 编码的异常类，校验类属性、`__init__` 赋值、全仓构造点（含别名与模块常量）及直接 `encode_failure` / `_try_encode_failure` 调用的全部失败码均已登记进 `FAILURE_CODE_KEYS`（与既有 `test_generation_result.py` 的 `_TASK_FAILURE_ACTIONS` 一致性及 `test_task_failure.py` 的多语渲染往返闭合），并含多写法反例测试
+模式：在任务或试跑的执行与异常收尾链路新增带专有失败码的异常（或将既有异常并入 `encode_failure` 分支）时，只检查译文存在或只单测分类辅助函数，未同步登记进 `FAILURE_CODE_KEYS`（与 `_TASK_FAILURE_ACTIONS`），也未走完真实编码与收尾路径；导致任务静默降级为通用失败与默认重试动作，或在 `encode_failure` 抛 `KeyError` 逃逸跳过终态收尾与并发槽位释放
+代价：API 与 Agent 消费方拿到错误的失败码与恢复动作，或收尾逻辑被跳过引发并发槽位泄漏（严重度：常规）
+判定方式：机械（已由 `tests/unit/lib/generation/test_task_failure.py::TestStructuredFailureCodeRegistry` 机械拦截）
+- #4284 · 2026-12-05 · 审查发现：#4284 初版新增的 `AmbiguousSubmitError` 经队列往返后落为 `generation_task_failed`（`action=retry`）而非 `submit_ambiguous`（`action=none`）（#4284 的 fe95cac85 补齐编码、四语文案与往返回归；后续 #4291 的 786640afa 按 #4287 裁决移除了 `AmbiguousSubmitError`，通用队列编解码往返机制仍在）；根因：只在异常文本保留前缀而漏接 `encode_task_failure_message`、`FAILURE_CODE_KEYS` 与 `_TASK_FAILURE_ACTIONS`；没拦住：检查没接上，既有测试只校验 `str(exc)` 未验证队列往返后的 `problem.action`
+- #4301 · 2026-12-06 · 审查发现：将 `VertexCredentialsError` 并入 `lib/custom_provider/endpoint_test/trial_run.py` 的 `encode_failure` 分支后，3 个 Vertex 凭证失败码未登记进 `FAILURE_CODE_KEYS`，会在 `_execute` 异常分支抛 `KeyError` 跳过 `_finish` 释放并发名额（#4300 的实现，#4301 的 91c805d86 登记 3 个码、加 `in FAILURE_CODE_KEYS` 保护并补端到端回归）；根因：`encode_failure` 对未登记码 fail-fast 抛 `KeyError`，且单测只测了 `_trial_diagnostic_code` 未走完 `TrialRunManager.start` 终态收尾；没拦住：检查没接上
+
 ### 付费提交的重试与产物取件重试分界，不经外层或 SDK 默认重试重复提交
 去向：docs/standards/providers.md「媒体提交只走单层共享策略并与取件重试分界，禁止叠加外层或 SDK 内建重试」与 `scripts/audit_conventions.py`（`MEDIA-BACKEND-RETRY-DECORATOR`、`SDK-CLIENT-FACTORY`）（#3777 首次暂缓后，#4227 与 #4236 在 Vidu 与 Ark 生图入口先后暴露绕过共享提交重试策略、叠加外层/SDK 默认重试及 2xx 解析错误误判确定拒绝，3 次独立出现写进供应商规范；随后 #4284 关闭 #4229、#4282，#4291 关闭 #4287，将全部媒体通道收敛为单层共享提交策略并补齐静态守卫与跨尝试歧义锁存、2xx 流式读体边界约束）
 模式：非幂等媒体提交与产物取件共用外层重试器或沿用第三方 SDK 默认 `max_retries`（含同 SDK 下子资源独立客户端重试参数与低版本传输层隐式补发），或绕过共享提交重试策略，在读超时、网关 `502`/`504` 或产物 GET / 2xx 流式读体失败时重复提交付费生成请求；或将收到 2xx 后的响应解析异常与跨尝试超时/5xx 歧义归入「确定拒绝」/普通成功，提前回收外部取图租约或重新进入外层 413 降档重提窗口
@@ -887,6 +972,7 @@
 - #4256 · 2026-12-01 · 审查发现：`server/routers/system_config.py::run_text_model_connection_test` 捕获 `except Exception` 后直接将 `str(exc)` 截断写入日志并返回 `message`/`error_detail`（#4256 的 58043b22f 改为经 `redact_diagnostic_text` 脱敏并补回归）；根因：新建试跑接口未接入共享脱敏出口；没拦住：有规则但没被执行（`docs/standards/backend.md` 既有脱敏规则未显式覆盖 HTTP 响应出口且缺少机械检查）
 - #4267 · 2026-12-02 · 审查发现：`server/media_tools/grid.py::list_grids` 直接返回 `GridGeneration.to_dict()`，将 `execute_grid_task` 写入 `error_message` 的 `traceback.format_exc()` 原文透传给远程 MCP 调用方（#4267 的 4c2018e54 改经 `problem_from_task_failure(raw_error).detail` 输出，但核验发现该函数对非结构化文本仍原样保留 `traceback.format_exc()`，已开 #4270 跟进并由 #4278 的 f8f67e53a、001c6c979 收口）；根因：持久化对象保存了面向排障的完整堆栈，工具层直接复用 `to_dict()` 且后续替换的投影函数不会剥离非结构化堆栈；没拦住：没有对应规则
 - #4291 · 2026-12-05 · 审查发现：`lib/infra/retry.py::retry_async` 与 `lib/backends/backend_runtime.py::poll_with_retry` 在警告日志直接输出 `str(exc)[:200]`，SDK 502 回显 `Authorization: Bearer` 凭据时会进入日志（#4291 的 786640afa 改为经 `redact_diagnostic_text` 脱敏并补回归）；根因：新增 `submit_sdk` 接入共享 `retry_async` 时未在共享重试与轮询日志出口调用 `redact_diagnostic_text`；没拦住：无，已被 `docs/standards/backend.md` 既有脱敏规则拦下
+- #4358 · 2026-12-07 · 审查发现：`server/agent_runtime/delegation.py` 在 `delegate_task` 同步与异步路径将执行器异常原文 `str(exc)` 写入工具结果、子时间线与 `agent_wakeup_deliveries`（#4303 的实现，#4358 的 0eab08439 改为经 `redact_diagnostic_text` 脱敏并补回归）；根因：新编排层未接入既有脱敏出口；没拦住：无，已被 `docs/standards/backend.md`「凭据与内部诊断脱敏覆盖异常堆栈、SDK 子 logger、持久化与公开响应出口」拦下
 
 ### 按模型标识查供应商模型时同时匹配目标媒体类型，未命中不回退为空能力
 去向：docs/standards/providers.md「按模型标识查供应商模型时同时匹配目标媒体类型，未命中不回退为空能力」（#3761 首次暂缓后，#4113 在 `lib/config/tts.py` 再次调用 `get_model_by_ids` 漏传 `media_type` 并将未命中回退为空能力，内置目录与自定义模型查询均有同类风险且涉及错误模型固化，写进供应商规范在审查期把关）

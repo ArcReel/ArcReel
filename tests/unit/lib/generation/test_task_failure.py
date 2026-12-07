@@ -1,6 +1,12 @@
 """Unit tests for structured task-failure encoding/rendering."""
 
+import ast
+import importlib
+import inspect
 import json
+import textwrap
+from collections.abc import Mapping
+from pathlib import Path
 
 import pytest
 from sqlalchemy.exc import StatementError
@@ -513,3 +519,242 @@ def test_missing_text_default_encodes_params_and_renders_guidance(locale: str) -
     assert render_failure(encoded, _translator(locale), make_display_names(locale)) == translate_message(
         "text_default_model_not_set", locale=locale
     )
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_ENCODER_FILES = (
+    "lib/generation/task_failure_encoding.py",
+    "lib/custom_provider/endpoint_test/trial_run.py",
+)
+_CODE_SCAN_ROOTS = ("lib", "server")
+
+
+def _flatten_isinstance_names(node: ast.expr) -> set[str]:
+    if isinstance(node, ast.Name):
+        return {node.id}
+    if isinstance(node, ast.Attribute):
+        return {node.attr}
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _flatten_isinstance_names(node.left) | _flatten_isinstance_names(node.right)
+    if isinstance(node, ast.Tuple):
+        names: set[str] = set()
+        for elt in node.elts:
+            names |= _flatten_isinstance_names(elt)
+        return names
+    return set()
+
+
+def _resolve_import_map(tree: ast.Module, rel_path: str) -> dict[str, tuple[str, str]]:
+    pkg_parts = rel_path.removesuffix(".py").split("/")[:-1]
+    imports: dict[str, tuple[str, str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = pkg_parts[: len(pkg_parts) - (node.level - 1)]
+                mod = ".".join((*base, node.module)) if node.module else ".".join(base)
+            else:
+                mod = node.module or ""
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                imports[alias.asname or alias.name] = (mod, alias.name)
+    return imports
+
+
+def _discover_code_encoded_exceptions() -> dict[str, type[BaseException]]:
+    """从任务与试跑编码入口的 ``isinstance`` 分支自动发现所有按 ``.code`` 编码的异常类。"""
+    discovered: dict[str, type[BaseException]] = {}
+    for rel in _ENCODER_FILES:
+        file_found = 0
+        tree = ast.parse((_REPO_ROOT / rel).read_text(encoding="utf-8"), filename=rel)
+        imports = _resolve_import_map(tree, rel)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.If):
+                continue
+            uses_exc_code = any(
+                isinstance(n, ast.Attribute) and n.attr == "code"
+                for n in ast.walk(ast.Module(body=node.body, type_ignores=[]))
+            )
+            if not uses_exc_code:
+                continue
+            for test_node in ast.walk(node.test):
+                if (
+                    isinstance(test_node, ast.Call)
+                    and isinstance(test_node.func, ast.Name)
+                    and test_node.func.id == "isinstance"
+                    and len(test_node.args) == 2
+                ):
+                    for local_name in _flatten_isinstance_names(test_node.args[1]):
+                        if local_name not in imports:
+                            continue
+                        mod_name, attr_name = imports[local_name]
+                        cls = getattr(importlib.import_module(mod_name), attr_name)
+                        if isinstance(cls, type) and issubclass(cls, BaseException):
+                            discovered[cls.__name__] = cls
+                            file_found += 1
+        assert file_found > 0, f"未能从 {rel} 自动发现按 .code 编码的异常类"
+    return discovered
+
+
+def _static_string_values(node: ast.expr, consts: dict[str, str]) -> list[str]:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, ast.Name) and node.id in consts:
+        return [consts[node.id]]
+    if isinstance(node, ast.IfExp):
+        return _static_string_values(node.body, consts) + _static_string_values(node.orelse, consts)
+    return []
+
+
+def _module_string_constants(tree: ast.Module, imports: dict[str, tuple[str, str]]) -> dict[str, str]:
+    consts: dict[str, str] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            if isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
+                consts[stmt.targets[0].id] = stmt.value.value
+        elif (
+            isinstance(stmt, ast.AnnAssign)
+            and isinstance(stmt.target, ast.Name)
+            and isinstance(stmt.value, ast.Constant)
+            and isinstance(stmt.value.value, str)
+        ):
+            consts[stmt.target.id] = stmt.value.value
+    for local_name, (mod_name, attr_name) in imports.items():
+        if local_name in consts or not mod_name or not attr_name.isupper():
+            continue
+        try:
+            val = getattr(importlib.import_module(mod_name), attr_name, None)
+        except Exception:
+            continue
+        if isinstance(val, str):
+            consts[local_name] = val
+    return consts
+
+
+def _scan_unregistered_failure_codes(
+    source: str,
+    rel_path: str,
+    *,
+    code_param_exceptions: frozenset[str],
+    registered: Mapping[str, str] = FAILURE_CODE_KEYS,
+) -> list[str]:
+    tree = ast.parse(source, filename=rel_path)
+    imports = _resolve_import_map(tree, rel_path)
+    consts = _module_string_constants(tree, imports)
+    target_names = code_param_exceptions | {"encode_failure", "_try_encode_failure"}
+    aliases: dict[str, str] = {name: name for name in target_names}
+    for local_name, (_, orig_name) in imports.items():
+        if orig_name in target_names:
+            aliases[local_name] = orig_name
+
+    unregistered: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name):
+            canonical = aliases.get(node.func.id)
+        elif isinstance(node.func, ast.Attribute):
+            canonical = node.func.attr if node.func.attr in target_names else None
+        else:
+            canonical = None
+        if canonical is None:
+            continue
+        code_expr = next((kw.value for kw in node.keywords if kw.arg == "code"), None)
+        if code_expr is None and node.args:
+            code_expr = node.args[0]
+        if code_expr is None:
+            continue
+        unregistered.extend(
+            (node.lineno, f"{rel_path}:{node.lineno} {canonical}({code!r})")
+            for code in _static_string_values(code_expr, consts)
+            if code not in registered
+        )
+    return [msg for _, msg in sorted(unregistered)]
+
+
+class TestStructuredFailureCodeRegistry:
+    def test_all_encoded_exception_codes_and_direct_encode_calls_are_registered(self) -> None:
+        discovered = _discover_code_encoded_exceptions()
+        assert discovered, "未能从编码入口自动发现任何结构化失败异常类"
+
+        missing: list[str] = []
+        code_param_exceptions: set[str] = set()
+        for cls_name, cls in sorted(discovered.items()):
+            cls_code = getattr(cls, "code", None)
+            if isinstance(cls_code, str) and cls_code not in FAILURE_CODE_KEYS:
+                missing.append(f"{cls_name}.code={cls_code!r}")
+            sig = inspect.signature(cls.__init__)
+            if "code" in sig.parameters:
+                code_param_exceptions.add(cls_name)
+                default = sig.parameters["code"].default
+                if isinstance(default, str) and default not in FAILURE_CODE_KEYS:
+                    missing.append(f"{cls_name}.__init__(code={default!r})")
+            try:
+                init_src = inspect.getsource(cls.__init__)
+            except (OSError, TypeError):
+                init_src = ""
+            if init_src:
+                init_tree = ast.parse(textwrap.dedent(init_src))
+                for node in ast.walk(init_tree):
+                    target = None
+                    value = None
+                    if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                        target, value = node.targets[0], node.value
+                    elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                        target, value = node.target, node.value
+                    if (
+                        isinstance(target, ast.Attribute)
+                        and isinstance(target.value, ast.Name)
+                        and target.value.id == "self"
+                        and target.attr == "code"
+                        and value is not None
+                    ):
+                        missing.extend(
+                            f"{cls_name}.__init__ self.code={lit!r}"
+                            for lit in _static_string_values(value, {})
+                            if lit not in FAILURE_CODE_KEYS
+                        )
+
+        frozen_targets = frozenset(code_param_exceptions)
+        scan_tokens = frozen_targets | {"encode_failure", "_try_encode_failure"}
+        for root_name in _CODE_SCAN_ROOTS:
+            for path in sorted((_REPO_ROOT / root_name).rglob("*.py")):
+                src = path.read_text(encoding="utf-8")
+                if not any(tok in src for tok in scan_tokens):
+                    continue
+                rel = path.relative_to(_REPO_ROOT).as_posix()
+                missing.extend(_scan_unregistered_failure_codes(src, rel, code_param_exceptions=frozen_targets))
+
+        assert missing == [], f"以下结构化失败码未登记进 FAILURE_CODE_KEYS: {missing}"
+
+    def test_scanner_catches_unregistered_codes_across_call_forms(self) -> None:
+        sample = """
+from lib.backends.gemini_shared import VertexCredentialsError as VCE
+from lib.backends import gemini_shared as gs
+from lib.generation.task_failure import encode_failure as enc
+
+BAD_CONST = "unregistered_const_code"
+
+def trigger(flag: bool):
+    if flag:
+        raise VCE("unregistered_vertex_code", "boom")
+    raise VertexCredentialsError(code=BAD_CONST, message="boom")
+
+def via_module():
+    raise gs.VertexCredentialsError("unregistered_module_code", "boom")
+
+def direct(flag: bool):
+    return enc("unregistered_direct_a" if flag else "unregistered_direct_b")
+"""
+        findings = _scan_unregistered_failure_codes(
+            sample,
+            "lib/sample.py",
+            code_param_exceptions=frozenset({"VertexCredentialsError"}),
+        )
+        assert findings == [
+            "lib/sample.py:10 VertexCredentialsError('unregistered_vertex_code')",
+            "lib/sample.py:11 VertexCredentialsError('unregistered_const_code')",
+            "lib/sample.py:14 VertexCredentialsError('unregistered_module_code')",
+            "lib/sample.py:17 encode_failure('unregistered_direct_a')",
+            "lib/sample.py:17 encode_failure('unregistered_direct_b')",
+        ]
