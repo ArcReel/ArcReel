@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -181,7 +183,7 @@ def test_unverified_engines_never_allow_managed_auto_install(tmp_path: Path) -> 
         )
 
 
-def test_realpath_ownership_classification_across_channels(tmp_path: Path) -> None:
+def test_realpath_ownership_classification_across_channels(tmp_path: Path, monkeypatch) -> None:
     home = tmp_path / "home"
     native_real = _make_executable(home / ".local" / "share" / "claude" / "versions" / "2.1.337")
     native_link = home / ".local" / "bin" / "claude"
@@ -198,7 +200,9 @@ def test_realpath_ownership_classification_across_channels(tmp_path: Path) -> No
     assert policy == "controlled_channel"
     assert update_cmd == (str(native_link), "update")
 
-    npm_bin = _make_executable(tmp_path / "lib" / "node_modules" / "@anthropic-ai" / "claude-code" / "cli.js")
+    monkeypatch.setenv("NPM_CONFIG_PREFIX", str(tmp_path))
+    package_root = (tmp_path if os.name == "nt" else tmp_path / "lib") / "node_modules"
+    npm_bin = _make_executable(package_root / "@anthropic-ai" / "claude-code" / "cli.js")
     _, npm_channel, npm_policy, npm_cmd = classify_install_channel(
         executable_path=npm_bin,
         engine_kind="claude_code",
@@ -207,7 +211,7 @@ def test_realpath_ownership_classification_across_channels(tmp_path: Path) -> No
     )
     assert npm_channel == "npm"
     assert npm_policy == "controlled_channel"
-    assert npm_cmd == ("npm", "install", "-g", "@anthropic-ai/claude-code@latest")
+    assert npm_cmd == ("npm", "install", "-g", "--prefix", str(tmp_path), "@anthropic-ai/claude-code@latest")
 
     pi_npm_bin = _make_executable(tmp_path / "lib" / "node_modules" / "@mariozechner" / "pi-coding-agent" / "cli.js")
     _, pi_channel, pi_policy, pi_cmd = classify_install_channel(
@@ -230,3 +234,133 @@ def test_realpath_ownership_classification_across_channels(tmp_path: Path) -> No
     assert agy_channel == "unknown"
     assert agy_policy == "manual_only"
     assert agy_cmd is None
+
+
+def test_stale_env_path_falls_through_but_saved_path_is_strict(tmp_path):
+    stale = str(tmp_path / "missing")
+    binary = _make_executable(tmp_path / "bin" / ("claude.exe" if os.name == "nt" else "claude"))
+
+    def resolve(saved=None):
+        return resolve_cli_executable(
+            "claude_code",
+            explicit_path=saved,
+            data_root=tmp_path,
+            search_path=str(binary.parent),
+            env={"ARCREEL_CLAUDE_CLI_PATH": stale},
+        )
+
+    assert resolve().executable_path == str(binary)
+    managed = _install_fake_managed(tmp_path, "A", b"first")
+    assert resolve().executable_path == str(managed)
+    assert resolve(stale).executable_path is None
+
+
+@pytest.mark.parametrize("parent", ["project", "pnpm/project", "bun/project", "project/lib"])
+def test_project_npm_install_requires_manual_update(tmp_path, parent):
+    project = tmp_path / parent
+    project.mkdir(parents=True)
+    (project / "package.json").write_text("{}")
+    binary = _make_executable(project / "node_modules/@openai/codex/bin/codex.js")
+    resolved = resolve_cli_executable("codex", explicit_path=str(binary), data_root=tmp_path)
+    assert (resolved.install_channel, resolved.update_policy, resolved.update_command) == ("npm", "manual_only", None)
+
+
+def test_pinned_managed_path_does_not_offer_an_in_place_update(tmp_path):
+    binary = _install_fake_managed(tmp_path, "A", b"first")
+    resolved = resolve_cli_executable("claude_code", explicit_path=str(binary), data_root=tmp_path)
+    assert (resolved.source, resolved.install_channel, resolved.update_policy) == ("explicit", "managed", "manual_only")
+
+
+def test_verified_reinstall_reuses_active_binary(tmp_path):
+    leases = CliLeaseManager(data_root=tmp_path)
+    binary = _install_fake_managed(tmp_path, "A", b"first", leases=leases)
+    original = binary.stat()
+    _install_fake_managed(tmp_path, "A", b"first", leases=leases)
+    assert os.path.samestat(original, binary.stat())
+
+
+def test_explicit_old_binary_stays_until_its_last_session_exits(tmp_path):
+    leases = CliLeaseManager(data_root=tmp_path)
+    binary = _install_fake_managed(tmp_path, "A", b"first", leases=leases)
+    first = leases.acquire(engine_kind="claude_code", executable_path=str(binary), version="A", session_id="first")
+    _install_fake_managed(tmp_path, "B", b"second", leases=leases)
+    pinned = resolve_cli_executable("claude_code", explicit_path=str(binary), data_root=tmp_path)
+    second = leases.acquire(
+        engine_kind="claude_code", executable_path=str(binary), version=pinned.managed_version, session_id="second"
+    )
+    leases.release(first.lease_id)
+    assert binary.is_file()
+    leases.release(second.lease_id)
+    assert not binary.exists()
+
+
+def test_release_cannot_prune_version_being_published(tmp_path, monkeypatch):
+    from lib.agent import cli_lifecycle
+
+    leases = CliLeaseManager(data_root=tmp_path)
+    old = _install_fake_managed(tmp_path, "A", b"first", leases=leases)
+    lease = leases.acquire(engine_kind="claude_code", executable_path=str(old), session_id="first", version="A")
+    release_observed = threading.Event()
+    published = threading.Event()
+    write = cli_lifecycle._write_json_atomic
+
+    def write_pointer(path, contents):
+        if path.name == "current.json":
+            published.set()
+            assert release_observed.wait(5)
+        write(path, contents)
+
+    def release():
+        assert published.wait(5)
+        # Let publication continue once release either blocks on its lock or finishes pruning.
+        if leases._lock.acquire(blocking=False):
+            try:
+                leases.release(lease.lease_id)
+            finally:
+                leases._lock.release()
+                release_observed.set()
+        else:
+            release_observed.set()
+            leases.release(lease.lease_id)
+
+    monkeypatch.setattr(cli_lifecycle, "_write_json_atomic", write_pointer)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        releasing = executor.submit(release)
+        new = _install_fake_managed(tmp_path, "B", b"second", leases=leases)
+        releasing.result()
+    assert new.is_file()
+    assert not old.exists()
+
+
+def test_republished_version_switches_paths_and_preserves_leased_content(tmp_path):
+    leases = CliLeaseManager(data_root=tmp_path)
+    old = _install_fake_managed(tmp_path, "A", b"first", leases=leases)
+    lease = leases.acquire(engine_kind="claude_code", executable_path=str(old), session_id="old")
+    new = _install_fake_managed(tmp_path, "A", b"new content", leases=leases)
+    assert old.read_bytes() == b"first"
+    assert new.read_bytes() == b"new content"
+    current = read_managed_current("claude_code", data_root=tmp_path)
+    assert current is not None
+    assert current[:2] == ("A", new)
+    assert _install_fake_managed(tmp_path, "A", b"new content", leases=leases) == new
+    other = leases.acquire(engine_kind="claude_code", executable_path=str(new), session_id="other")
+    _install_fake_managed(tmp_path, "B", b"next", leases=leases)
+    leases.release(lease.lease_id)
+    assert new.is_file()
+    leases.release(other.lease_id)
+    assert not new.exists()
+
+
+def test_windows_global_npm_prefix_requires_matching_install_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr("lib.agent.cli_lifecycle.platform.system", lambda: "Windows")
+    prefix = tmp_path / "global"
+    monkeypatch.setenv("NPM_CONFIG_PREFIX", str(prefix))
+    relative = "node_modules/@openai/codex/bin/codex.js"
+    binary = _make_executable(prefix / relative)
+    local = _make_executable(tmp_path / "project" / relative)
+    for path, policy in ((binary, "controlled_channel"), (local, "manual_only")):
+        resolved = resolve_cli_executable("codex", explicit_path=str(path), data_root=tmp_path)
+        assert resolved.update_policy == policy
+        assert resolved.update_command == (
+            ("npm", "install", "-g", "--prefix", str(prefix), "@openai/codex@latest") if path == binary else None
+        )

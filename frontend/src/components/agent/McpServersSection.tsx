@@ -22,6 +22,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
+  AlertDialogBody,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -55,7 +56,14 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
   const [effective, setEffective] = useState<EffectiveMcpServerItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [busyNames, setBusyNames] = useState<ReadonlySet<string>>(() => new Set());
+  const setBusy = (name: string, busy: boolean) =>
+    setBusyNames((current) => {
+      const next = new Set(current);
+      if (busy) next.add(name);
+      else next.delete(name);
+      return next;
+    });
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogSession, setDialogSession] = useState(0);
@@ -78,12 +86,14 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
           : { scope: "instance", scope_id: "", include_effective: true },
         { signal: controller.signal },
       );
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       setServers(res.servers ?? []);
       setEffective(res.effective ?? []);
+      return true;
     } catch (err) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       setLoadError(errMsg(err));
+      return false;
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
@@ -101,6 +111,10 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
     return map;
   }, [servers]);
 
+  const effectiveNames = new Set(effective.map((item) => item.name));
+  const orphanOverrides = servers.filter((row) => !effectiveNames.has(row.name));
+  const visibleCount = isProjectScope ? effective.length + orphanOverrides.length : servers.length;
+
   const openAddDialog = () => {
     setEditingServer(null);
     setDialogSession((n) => n + 1);
@@ -113,32 +127,34 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
     setDialogOpen(true);
   };
 
+  const refreshAndNotify = async (message: string) => {
+    if (await loadServers()) useAppStore.getState().pushToast(message, "success");
+  };
+
   const handleCreate = async (req: CreateMcpServerRequest) => {
     await API.createMcpServer(req);
-    useAppStore.getState().pushToast(t("dashboard:mcp_saved_toast"), "success");
-    await loadServers();
+    await refreshAndNotify(t("dashboard:mcp_saved_toast"));
   };
 
   const handleUpdate = async (id: number, req: UpdateMcpServerRequest) => {
     await API.updateMcpServer(id, req);
-    useAppStore.getState().pushToast(t("dashboard:mcp_saved_toast"), "success");
-    await loadServers();
+    await refreshAndNotify(t("dashboard:mcp_saved_toast"));
   };
 
   const handleToggleInstance = async (server: McpServerItem, checked: boolean) => {
-    setBusyKey(`id:${server.id}`);
+    setBusy(server.name, true);
     try {
       await API.updateMcpServer(server.id, { enabled: checked });
       await loadServers();
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
     } finally {
-      setBusyKey(null);
+      setBusy(server.name, false);
     }
   };
 
   const handleToggleProjectEffective = async (item: EffectiveMcpServerItem, checked: boolean) => {
-    setBusyKey(`name:${item.name}`);
+    setBusy(item.name, true);
     try {
       const local = localByName.get(item.name);
       if (local) {
@@ -157,34 +173,34 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
     } finally {
-      setBusyKey(null);
+      setBusy(item.name, false);
     }
   };
 
   const handleResetProjectOverride = async (local: McpServerItem) => {
-    setBusyKey(`id:${local.id}`);
+    setBusy(local.name, true);
     try {
       await API.deleteMcpServer(local.id);
-      useAppStore.getState().pushToast(t("dashboard:mcp_override_reset_toast"), "success");
-      await loadServers();
+      await refreshAndNotify(t("dashboard:mcp_override_reset_toast"));
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
     } finally {
-      setBusyKey(null);
+      setBusy(local.name, false);
     }
   };
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || busyNames.has(deleteTarget.name)) return;
+    setBusy(deleteTarget.name, true);
     setDeleting(true);
     try {
       await API.deleteMcpServer(deleteTarget.id);
       setDeleteTarget(null);
-      useAppStore.getState().pushToast(t("dashboard:mcp_deleted_toast"), "success");
-      await loadServers();
+      await refreshAndNotify(t("dashboard:mcp_deleted_toast"));
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
     } finally {
+      setBusy(deleteTarget.name, false);
       setDeleting(false);
     }
   };
@@ -235,34 +251,52 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
           <Loader2 aria-hidden className="size-4 animate-spin" />
           {t("common:loading")}
         </div>
+      ) : visibleCount === 0 ? (
+        <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-8 text-center">
+          <Server aria-hidden className="size-6 text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">{t("dashboard:mcp_empty_state")}</p>
+        </div>
       ) : isProjectScope ? (
-        effective.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-8 text-center">
-            <Server aria-hidden className="size-6 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">{t("dashboard:mcp_empty_state")}</p>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {effective.map((item) => {
-              const local = localByName.get(item.name);
-              const isOverridden = item.effective_scope === "project" && item.inherited_from_scope === "instance";
-              const isProjectOnly = item.effective_scope === "project" && item.inherited_from_scope === null;
-              const isBusy = busyKey === `name:${item.name}` || (local != null && busyKey === `id:${local.id}`);
-              const secretCount = item.secret_env_keys.length + item.secret_header_keys.length;
+        <div className="flex flex-col gap-3">
+          {orphanOverrides.map((row) => (
+            <div
+              key={row.id}
+              className="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-border p-4"
+            >
+              <TruncatedText text={row.display_name || row.name} />
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={busyNames.has(row.name)}
+                onClick={() => void handleResetProjectOverride(row)}
+              >
+                <RotateCcw aria-hidden data-icon="inline-start" />
+                {t("dashboard:mcp_reset_override")}
+              </Button>
+            </div>
+          ))}
+          {effective.map((item) => {
+            const local = localByName.get(item.name);
+            const isOverridden = item.effective_scope === "project" && item.inherited_from_scope === "instance";
+            const isProjectOnly = item.effective_scope === "project" && item.inherited_from_scope === null;
+            const isBusy = busyNames.has(item.name);
+            const secretCount = item.secret_env_keys.length + item.secret_header_keys.length;
 
-              return (
-                <div key={item.name} className="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium">{item.display_name || item.name}</span>
-                        {item.display_name && <span className="text-xs text-muted-foreground">{item.name}</span>}
-                        <Badge variant="secondary">{item.transport}</Badge>
-                        {isOverridden ? (
-                          <Badge variant="outline">{t("dashboard:mcp_scope_project_override")}</Badge>
-                        ) : isProjectOnly ? (
-                          <Badge variant="outline">{t("dashboard:mcp_scope_project")}</Badge>
-                        ) : (
+            return (
+              <div key={item.name} className="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <TruncatedText className="font-medium" text={item.display_name || item.name} />
+                      {item.display_name && (
+                        <TruncatedText className="text-xs text-muted-foreground" text={item.name} />
+                      )}
+                      <Badge variant="secondary">{item.transport}</Badge>
+                      {isOverridden ? (
+                        <Badge variant="outline">{t("dashboard:mcp_scope_project_override")}</Badge>
+                      ) : isProjectOnly ? (
+                        <Badge variant="outline">{t("dashboard:mcp_scope_project")}</Badge>
+                      ) : (
                           <Badge variant="outline">{t("dashboard:mcp_scope_inherited")}</Badge>
                         )}
                         {secretCount > 0 && (
@@ -279,7 +313,9 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
                         )}
                       </div>
                       <TruncatedText
-                        text={item.transport === "http" ? (item.url ?? "") : [item.command ?? "", ...item.args].join(" ")}
+                        text={
+                          item.transport === "http" ? (item.url ?? "") : [item.command ?? "", ...item.args].join(" ")
+                        }
                         className="text-xs text-muted-foreground"
                       />
                     </div>
@@ -302,22 +338,17 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
                           {t("dashboard:mcp_reset_override")}
                         </Button>
                       )}
+                      {local?.override_mode === "define" && (
+                        <Button variant="outline" size="xs" onClick={() => openEditDialog(local)} disabled={isBusy}>
+                          <Edit3 aria-hidden data-icon="inline-start" />
+                          {t("common:edit")}
+                        </Button>
+                      )}
                       {isProjectOnly && local && (
-                        <>
-                          <Button variant="outline" size="xs" onClick={() => openEditDialog(local)} disabled={isBusy}>
-                            <Edit3 aria-hidden data-icon="inline-start" />
-                            {t("common:edit")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            onClick={() => setDeleteTarget(local)}
-                            disabled={isBusy}
-                          >
-                            <Trash2 aria-hidden data-icon="inline-start" />
-                            {t("common:delete")}
-                          </Button>
-                        </>
+                        <Button variant="outline" size="xs" onClick={() => setDeleteTarget(local)} disabled={isBusy}>
+                          <Trash2 aria-hidden data-icon="inline-start" />
+                          {t("common:delete")}
+                        </Button>
                       )}
                     </div>
                   </div>
@@ -325,24 +356,20 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
               );
             })}
           </div>
-        )
-      ) : servers.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-8 text-center">
-          <Server aria-hidden className="size-6 text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">{t("dashboard:mcp_empty_state")}</p>
-        </div>
       ) : (
         <div className="flex flex-col gap-3">
           {servers.map((server) => {
-            const isBusy = busyKey === `id:${server.id}`;
+            const isBusy = busyNames.has(server.name);
             const secretCount = server.secret_env_keys.length + server.secret_header_keys.length;
             return (
               <div key={server.id} className="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium">{server.display_name || server.name}</span>
-                      {server.display_name && <span className="text-xs text-muted-foreground">{server.name}</span>}
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <TruncatedText className="font-medium" text={server.display_name || server.name} />
+                      {server.display_name && (
+                        <TruncatedText className="text-xs text-muted-foreground" text={server.name} />
+                      )}
                       <Badge variant="secondary">{server.transport}</Badge>
                       {server.oauth.enabled && <Badge variant="outline">OAuth</Badge>}
                       {secretCount > 0 && (
@@ -409,22 +436,27 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
         onSaveUpdate={handleUpdate}
       />
 
-      <McpImportDialog
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        scope={scope}
-        scopeId={scopeId}
-        onImported={loadServers}
-      />
+      {importOpen && (
+        <McpImportDialog
+          open={importOpen}
+          onOpenChange={setImportOpen}
+          scope={scope}
+          scopeId={scopeId}
+          onImported={loadServers}
+          refreshError={loadError}
+        />
+      )}
 
       <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => !open && !deleting && setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("dashboard:mcp_delete_title")}</AlertDialogTitle>
-            <AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogBody tabIndex={0} role="region" aria-label={t("dashboard:mcp_delete_title")}>
+            <AlertDialogDescription className="wrap-break-word">
               {t("dashboard:mcp_delete_desc", { name: deleteTarget?.display_name || deleteTarget?.name || "" })}
             </AlertDialogDescription>
-          </AlertDialogHeader>
+          </AlertDialogBody>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>{t("common:cancel")}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={() => void handleConfirmDelete()} disabled={deleting}>

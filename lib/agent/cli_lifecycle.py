@@ -16,7 +16,7 @@ import tarfile
 import threading
 import time
 import zipfile
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,17 +41,36 @@ _LOGIN_SHELL_PATH_PROBED = False
 class CliLifecycleError(RuntimeError):
     """Base error for Agent CLI lifecycle management."""
 
+    message_key = "cli_operation_failed"
+    status_code = 400
+
 
 class CliChecksumVerificationError(CliLifecycleError):
     """Raised when a managed CLI release lacks a valid checksum or fails SHA-256 verification."""
+
+    message_key = "cli_checksum_failed"
+    status_code = 502
 
 
 class CliManualUpdateRequiredError(CliLifecycleError):
     """Raised when attempting to auto-update a CLI whose provenance requires explicit manual update."""
 
+    message_key = "cli_manual_required"
+    status_code = 422
+
 
 class CliActiveSessionConflictError(CliLifecycleError):
     """Raised when an in-place self-installed CLI update would interrupt an active session."""
+
+    message_key = "cli_in_use"
+    status_code = 409
+
+
+class CliJobConflictError(CliLifecycleError):
+    """Another job for the same engine is already in progress."""
+
+    message_key = "cli_job_conflict"
+    status_code = 409
 
 
 @dataclass(frozen=True, slots=True)
@@ -352,6 +371,22 @@ def _find_in_search_path(
     return None
 
 
+def _global_npm_prefix(modules: Path) -> Path | None:
+    parent = modules.parent
+    if "node_modules" in parent.parts or (parent / "package.json").is_file():
+        return None
+    if platform.system() != "Windows":
+        return parent.parent if parent.name == "lib" else None
+    # Windows global and project installs both put node_modules directly under their root.
+    custom = os.environ.get("NPM_CONFIG_PREFIX")
+    appdata = os.environ.get("APPDATA")
+    if custom and parent == Path(custom).expanduser().resolve():
+        return parent
+    if appdata and parent == (Path(appdata) / "npm").resolve():
+        return parent
+    return None
+
+
 def classify_install_channel(
     *,
     executable_path: Path,
@@ -386,25 +421,44 @@ def classify_install_channel(
     ):
         return real_str, "native_updater", "manual_only", None
 
-    if any(token in lower for token in ("/opt/homebrew/", "/usr/local/cellar/", "/home/linuxbrew/", "/linuxbrew/")):
+    modules = next((directory for directory in real.parents if directory.name == "node_modules"), None)
+    pnpm_home = os.environ.get("PNPM_HOME", "").strip().lower().replace("\\", "/").rstrip("/")
+    pnpm_global = "/pnpm/global/" in lower or bool(pnpm_home and lower.startswith(f"{pnpm_home}/global/"))
+    bun_global = "/.bun/install/global/" in lower
+    if modules is not None and not (pnpm_global or bun_global):
+        prefix = _global_npm_prefix(modules)
+        if (
+            prefix is not None
+            and spec.npm_package
+            and spec.allow_package_manager_auto_update
+            and real.is_relative_to(modules / spec.npm_package)
+        ):
+            return (
+                real_str,
+                "npm",
+                "controlled_channel",
+                ("npm", "install", "-g", "--prefix", str(prefix), f"{spec.npm_package}@latest"),
+            )
+        return real_str, "npm", "manual_only", None
+
+    if modules is None and any(
+        token in lower for token in ("/opt/homebrew/", "/usr/local/cellar/", "/home/linuxbrew/", "/linuxbrew/")
+    ):
         if spec.brew_formula and spec.allow_package_manager_auto_update:
             return real_str, "homebrew", "controlled_channel", ("brew", "upgrade", spec.brew_formula)
         return real_str, "homebrew", "manual_only", None
 
-    pnpm_home = os.environ.get("PNPM_HOME", "").strip().lower().replace("\\", "/")
-    if "/pnpm/" in lower or (pnpm_home and lower.startswith(pnpm_home)):
+    if pnpm_global or "/pnpm/" in lower or (pnpm_home and lower.startswith(f"{pnpm_home}/")):
         if spec.npm_package and spec.allow_package_manager_auto_update:
             return real_str, "pnpm", "controlled_channel", ("pnpm", "add", "-g", f"{spec.npm_package}@latest")
         return real_str, "pnpm", "manual_only", None
 
-    if "/.bun/" in lower or "/bun/" in lower:
+    if bun_global or "/.bun/" in lower or "/bun/" in lower:
         if spec.npm_package and spec.allow_package_manager_auto_update:
             return real_str, "bun", "controlled_channel", ("bun", "add", "-g", f"{spec.npm_package}@latest")
         return real_str, "bun", "manual_only", None
 
-    if "/node_modules/" in lower or "/.npm-global/" in lower or "/.nvm/" in lower or "/.volta/" in lower:
-        if spec.npm_package and spec.allow_package_manager_auto_update:
-            return real_str, "npm", "controlled_channel", ("npm", "install", "-g", f"{spec.npm_package}@latest")
+    if "/.npm-global/" in lower or "/.nvm/" in lower or "/.volta/" in lower:
         return real_str, "npm", "manual_only", None
 
     return real_str, "unknown", "manual_only", None
@@ -436,7 +490,7 @@ def resolve_cli_executable(
                 else shutil.which(chosen_explicit)
             )
             resolved = Path(found).absolute() if found else None
-        if resolved is None:
+        if resolved is None and (explicit_path or "").strip():
             return ResolvedCli(
                 engine_kind=engine_kind,
                 executable_path=None,
@@ -445,27 +499,28 @@ def resolve_cli_executable(
                 install_channel="none",
                 update_policy="manual_only",
             )
-        real_str, channel, policy, update_cmd = classify_install_channel(
-            executable_path=resolved,
-            engine_kind=engine_kind,
-            data_root=data_root,
-            home_dir=home_dir,
-        )
-        managed_ver: str | None = None
-        if channel == "managed":
-            current = read_managed_current(engine_kind, data_root=data_root)
-            if current is not None and current[1].resolve() == Path(real_str):
-                managed_ver = current[0]
-        return ResolvedCli(
-            engine_kind=engine_kind,
-            executable_path=str(resolved),
-            real_path=real_str,
-            source="explicit",
-            install_channel=channel,
-            update_policy=policy,
-            managed_version=managed_ver,
-            update_command=update_cmd,
-        )
+        if resolved is not None:
+            real_str, channel, policy, update_cmd = classify_install_channel(
+                executable_path=resolved,
+                engine_kind=engine_kind,
+                data_root=data_root,
+                home_dir=home_dir,
+            )
+            managed_ver: str | None = None
+            if channel == "managed":
+                current = read_managed_current(engine_kind, data_root=data_root)
+                if current is not None and current[1].resolve() == Path(real_str):
+                    managed_ver = current[0]
+            return ResolvedCli(
+                engine_kind=engine_kind,
+                executable_path=str(resolved),
+                real_path=real_str,
+                source="explicit",
+                install_channel=channel,
+                update_policy="manual_only" if channel == "managed" else policy,
+                managed_version=managed_ver,
+                update_command=update_cmd,
+            )
 
     managed = read_managed_current(engine_kind, data_root=data_root)
     if managed is not None:
@@ -500,7 +555,7 @@ def resolve_cli_executable(
             real_path=real_str,
             source="path",
             install_channel=channel,
-            update_policy=policy,
+            update_policy="manual_only" if channel == "managed" else policy,
             managed_version=None,
             update_command=update_cmd,
         )
@@ -522,6 +577,27 @@ class CliLeaseManager:
         self._data_root = data_root
         self._lock = threading.RLock()
         self._leases: dict[str, CliLease] = {}
+        self._updating: set[str] = set()
+
+    @contextlib.contextmanager
+    def transaction(self) -> Generator[None]:
+        """Serialize managed publication, resolution/lease registration, and pruning."""
+        with self._lock:
+            yield
+
+    def begin_update(self, executable_path: str) -> frozenset[str]:
+        with self._lock:
+            paths = frozenset((executable_path, os.path.realpath(executable_path)))
+            if self._updating.intersection(paths) or any(
+                lease.executable_path in paths for lease in self._leases.values()
+            ):
+                raise CliActiveSessionConflictError("CLI is in use")
+            self._updating.update(paths)
+            return paths
+
+    def finish_update(self, paths: frozenset[str]) -> None:
+        with self._lock:
+            self._updating.difference_update(paths)
 
     def acquire(
         self,
@@ -531,28 +607,34 @@ class CliLeaseManager:
         session_id: str,
         version: str | None = None,
     ) -> CliLease:
-        lease = CliLease(
-            lease_id=f"lease-{secrets.token_hex(8)}",
-            engine_kind=engine_kind,
-            version=version,
-            executable_path=os.path.realpath(executable_path) if os.path.exists(executable_path) else executable_path,
-            session_id=session_id,
-            acquired_at=time.monotonic(),
-        )
         with self._lock:
+            real = Path(executable_path).resolve()
+            if executable_path in self._updating or str(real) in self._updating:
+                raise CliActiveSessionConflictError("CLI update in progress")
+            versions = _managed_engine_root(engine_kind, self._data_root).resolve() / "versions"
+            if real.is_relative_to(versions) and len(parts := real.relative_to(versions).parts) >= 2:
+                version = parts[0]
+            lease = CliLease(
+                lease_id=f"lease-{secrets.token_hex(8)}",
+                engine_kind=engine_kind,
+                version=version,
+                executable_path=str(real),
+                session_id=session_id,
+                acquired_at=time.monotonic(),
+            )
             self._leases[lease.lease_id] = lease
-        return lease
+            return lease
 
     def release(self, lease_id: str) -> CliLease | None:
         with self._lock:
             lease = self._leases.pop(lease_id, None)
-        if lease is not None and lease.version is not None:
-            prune_unleased_managed_versions(
-                lease.engine_kind,
-                data_root=self._data_root,
-                leased_versions=self.active_versions(lease.engine_kind),
-            )
-        return lease
+            if lease is not None and lease.version is not None:
+                prune_unleased_managed_versions(
+                    lease.engine_kind,
+                    data_root=self._data_root,
+                    leased_versions=self.active_versions(lease.engine_kind),
+                )
+            return lease
 
     def active_versions(self, engine_kind: str) -> set[str]:
         with self._lock:
@@ -688,52 +770,57 @@ def install_managed_artifact(
             os.chmod(staged_binary, 0o755)
         binary_sha = _sha256_file(staged_binary).lower()
 
-        exec_rel = f"versions/{artifact.version}/{binary_name}"
-        receipt_rel = f"versions/{artifact.version}/receipt.json"
-        receipt = ManagedInstallReceipt(
-            engine_kind=artifact.engine_kind,
-            version=artifact.version,
-            executable_relpath=exec_rel,
-            source_url=artifact.url,
-            sha256=actual_sha,
-            binary_sha256=binary_sha,
-            installed_at=datetime.now(UTC).isoformat(),
-            platform_name=platform.system().lower(),
-            arch=platform.machine().lower(),
-        )
-        _write_json_atomic(version_stage / "receipt.json", receipt.to_dict())
+        with leases.transaction() if leases is not None else contextlib.nullcontext():
+            final_version_dir = versions_dir / artifact.version
+            current = read_managed_current(artifact.engine_kind, data_root=data_root)
+            if current is not None and current[0] == artifact.version:
+                final_version_dir = current[1].parent
+            binary = final_version_dir / binary_name
+            if final_version_dir.exists() and (not binary.is_file() or _sha256_file(binary) != binary_sha):
+                # A changed build of the same release must leave existing path leases intact.
+                final_version_dir = versions_dir / artifact.version / f"build-{secrets.token_hex(8)}"
 
-        final_version_dir = versions_dir / artifact.version
-        if final_version_dir.exists():
-            if leases is not None and artifact.version in leases.active_versions(artifact.engine_kind):
-                raise CliActiveSessionConflictError(
-                    f"managed CLI version {artifact.engine_kind}@{artifact.version} has an active session lease"
-                )
-            shutil.rmtree(final_version_dir)  # hard-delete: infra -- 替换无活跃租约的同版本托管 CLI 目录
-        os.replace(version_stage, final_version_dir)
+            exec_rel = (final_version_dir / binary_name).relative_to(engine_root).as_posix()
+            receipt_rel = (final_version_dir / "receipt.json").relative_to(engine_root).as_posix()
+            receipt = ManagedInstallReceipt(
+                engine_kind=artifact.engine_kind,
+                version=artifact.version,
+                executable_relpath=exec_rel,
+                source_url=artifact.url,
+                sha256=actual_sha,
+                binary_sha256=binary_sha,
+                installed_at=datetime.now(UTC).isoformat(),
+                platform_name=platform.system().lower(),
+                arch=platform.machine().lower(),
+            )
+            if final_version_dir.exists():
+                _write_json_atomic(engine_root / receipt_rel, receipt.to_dict())
+            else:
+                _write_json_atomic(version_stage / "receipt.json", receipt.to_dict())
+                os.replace(version_stage, final_version_dir)
 
-        _write_json_atomic(
-            engine_root / "current.json",
-            {
-                "engine_kind": artifact.engine_kind,
-                "version": artifact.version,
-                "executable": exec_rel,
-                "receipt": receipt_rel,
-                "activated_at": datetime.now(UTC).isoformat(),
-            },
-        )
+            _write_json_atomic(
+                engine_root / "current.json",
+                {
+                    "engine_kind": artifact.engine_kind,
+                    "version": artifact.version,
+                    "executable": exec_rel,
+                    "receipt": receipt_rel,
+                    "activated_at": datetime.now(UTC).isoformat(),
+                },
+            )
+            leased = leases.active_versions(artifact.engine_kind) if leases is not None else set()
+            prune_unleased_managed_versions(
+                artifact.engine_kind,
+                data_root=data_root,
+                leased_versions=leased,
+                keep_versions={artifact.version},
+            )
     finally:
         with contextlib.suppress(OSError):
             if staging_dir.exists():
                 shutil.rmtree(staging_dir)  # hard-delete: temp -- 清理托管 CLI 下载校验临时暂存目录
 
-    leased = leases.active_versions(artifact.engine_kind) if leases is not None else set()
-    prune_unleased_managed_versions(
-        artifact.engine_kind,
-        data_root=data_root,
-        leased_versions=leased,
-        keep_versions={artifact.version},
-    )
     return engine_root / exec_rel, receipt
 
 
@@ -744,6 +831,7 @@ __all__ = [
     "CliChecksumVerificationError",
     "CliEngineSpec",
     "CliInstallChannel",
+    "CliJobConflictError",
     "CliLease",
     "CliLeaseManager",
     "CliLifecycleError",

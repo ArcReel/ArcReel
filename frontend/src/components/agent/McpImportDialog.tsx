@@ -26,7 +26,8 @@ interface McpImportDialogProps {
   onOpenChange: (open: boolean) => void;
   scope: McpScope;
   scopeId: string;
-  onImported: () => Promise<void>;
+  onImported: () => Promise<boolean>;
+  refreshError: string | null;
 }
 
 function sourceCliLabel(source: CliDiscoverySource): string {
@@ -44,13 +45,21 @@ function candidateKey(item: Pick<DiscoveredMcpServer, "source_cli" | "name">): s
   return `${item.source_cli}::${item.name}`;
 }
 
-export function McpImportDialog({ open, onOpenChange, scope, scopeId, onImported }: McpImportDialogProps) {
+export function McpImportDialog({
+  open,
+  onOpenChange,
+  scope,
+  scopeId,
+  onImported,
+  refreshError,
+}: McpImportDialogProps) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [items, setItems] = useState<DiscoveredMcpServer[]>([]);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [importedCount, setImportedCount] = useState<number | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
 
   const discover = useCallback(async () => {
@@ -93,20 +102,19 @@ export function McpImportDialog({ open, onOpenChange, scope, scopeId, onImported
     const chosen = items
       .filter((item) => selected.has(candidateKey(item)))
       .map((item) => ({ source_cli: item.source_cli, name: item.name }));
-    if (chosen.length === 0) return;
+    if (chosen.length === 0 && importedCount === null) return;
 
     setImporting(true);
     setError(null);
     try {
-      const res = await API.importLocalMcpServers({
-        scope,
-        scope_id: scopeId,
-        items: chosen,
-      });
-      useAppStore
-        .getState()
-        .pushToast(t("dashboard:mcp_import_done", { count: res.imported.length }), "success");
-      await onImported();
+      let count = importedCount;
+      if (count === null) {
+        const res = await API.importLocalMcpServers({ scope, scope_id: scopeId, items: chosen });
+        count = res.imported.length;
+        setImportedCount(count);
+      }
+      if (!(await onImported())) return;
+      useAppStore.getState().pushToast(t("dashboard:mcp_import_done", { count }), "success");
       onOpenChange(false);
     } catch (err) {
       setError(errMsg(err));
@@ -129,9 +137,9 @@ export function McpImportDialog({ open, onOpenChange, scope, scopeId, onImported
               <AlertDescription>{t("dashboard:mcp_import_readonly_notice")}</AlertDescription>
             </Alert>
 
-            {error && (
+            {(error || (importedCount !== null && refreshError)) && (
               <p role="alert" className="text-sm text-destructive">
-                {error}
+                {error || refreshError}
               </p>
             )}
 
@@ -155,7 +163,7 @@ export function McpImportDialog({ open, onOpenChange, scope, scopeId, onImported
                       <Checkbox
                         checked={checked}
                         onCheckedChange={() => toggleItem(key)}
-                        disabled={importing}
+                        disabled={importing || importedCount !== null}
                         className="mt-0.5"
                       />
                       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -168,7 +176,9 @@ export function McpImportDialog({ open, onOpenChange, scope, scopeId, onImported
                           )}
                         </div>
                         <TruncatedText
-                          text={item.transport === "http" ? (item.url ?? "") : [item.command ?? "", ...item.args].join(" ")}
+                          text={
+                            item.transport === "http" ? (item.url ?? "") : [item.command ?? "", ...item.args].join(" ")
+                          }
                           className="text-xs text-muted-foreground"
                         />
                         {item.stripped_secret_keys.length > 0 && (
@@ -193,13 +203,16 @@ export function McpImportDialog({ open, onOpenChange, scope, scopeId, onImported
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={importing}>
             {t("common:cancel")}
           </Button>
-          <Button onClick={() => void handleImport()} disabled={importing || selected.size === 0}>
+          <Button
+            onClick={() => void handleImport()}
+            disabled={importing || (importedCount === null && selected.size === 0)}
+          >
             {importing ? (
               <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
             ) : (
               <Download aria-hidden data-icon="inline-start" />
             )}
-            {t("dashboard:mcp_import_confirm", { count: selected.size })}
+            {importedCount === null ? t("dashboard:mcp_import_confirm", { count: selected.size }) : t("common:retry")}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -703,13 +703,16 @@ class SessionManager:
         self,
         driver: AgentEngineDriver,
         connection: AgentConnection | None,
+        instance_cli_path: str | None,
     ) -> str | None:
         if connection is None:
             return None
         if connection.auth_mode != "subscription":
             return connection.account_ref
         try:
-            probe = await driver.probe_auth(cli_path=connection.cli_path, state_dir=connection.state_dir)
+            probe = await driver.probe_auth(
+                cli_path=connection.cli_path or instance_cli_path, state_dir=connection.state_dir
+            )
             if probe.logged_in and probe.account_ref:
                 return probe.account_ref
         except Exception:
@@ -807,7 +810,8 @@ class SessionManager:
             enforces_approval_required=driver.capabilities.enforces_approval_required,
         )
         is_subscription = connection is not None and connection.auth_mode == "subscription"
-        live_account_ref = await self._resolve_live_account_ref(driver, connection)
+        explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(driver.engine_kind)
+        live_account_ref = await self._resolve_live_account_ref(driver, connection, explicit_cli_path)
         if live_account_ref is not None or not is_subscription:
             self._verify_account_identity(expected_account_ref, live_account_ref)
 
@@ -909,17 +913,16 @@ class SessionManager:
             finally:
                 managed.pending_approvals.pop(request.approval_id, None)
 
-        effective_mcp_servers = await _load_session_mcp_servers(
-            self._db_session_factory(),
-            data_root=self.data_root,
-            project_name=project_name,
-            session_id=session_id,
-            user_id=DEFAULT_USER_ID,
-        )
-
-        explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(driver.engine_kind)
         handle = None
         try:
+            effective_mcp_servers = await _load_session_mcp_servers(
+                self._db_session_factory(),
+                data_root=self.data_root,
+                project_name=project_name,
+                session_id=session_id,
+                user_id=DEFAULT_USER_ID,
+            )
+
             spec = EngineSessionSpec(
                 session_id=session_id,
                 project_name=project_name,
@@ -1900,7 +1903,8 @@ class SessionManager:
                     raise SessionConfigSwitchError(f"reconnect config switch failed: {exc}") from exc
         else:
             is_subscription = connection is not None and connection.auth_mode == "subscription"
-            live_account = await self._resolve_live_account_ref(driver, connection)
+            explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(target_engine_kind)
+            live_account = await self._resolve_live_account_ref(driver, connection, explicit_cli_path)
             expected_account = target_account or (
                 connection.account_ref if is_subscription and connection is not None else None
             )
@@ -1913,6 +1917,7 @@ class SessionManager:
                         stderr_lines.append(line)
 
                 identity_spec = EngineSessionSpec(
+                    explicit_cli_path=explicit_cli_path,
                     session_id=session_id,
                     project_name=meta.project_name,
                     project_cwd=self._project_cwd(meta.project_name),

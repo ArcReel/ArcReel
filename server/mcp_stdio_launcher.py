@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 
@@ -35,6 +36,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if platform.system() != "Windows":
         os.execvpe(cmd[0], cmd, clean_env)
+    if not os.path.isabs(cmd[0]):
+        executable = shutil.which(cmd[0], path=clean_env.get("PATH", os.defpath))
+        if executable is None:
+            sys.stderr.write("server.mcp_stdio_launcher: configured executable not found\n")
+            return 127
+        cmd[0] = os.path.abspath(executable)
     completed = subprocess.run(cmd, env=clean_env, check=False)
     return int(completed.returncode)
 

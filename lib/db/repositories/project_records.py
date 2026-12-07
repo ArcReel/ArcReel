@@ -11,12 +11,14 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 
-from sqlalchemy import case, select, update
+from sqlalchemy import case, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db.base import utc_now
+from lib.db.models.agent_memory_search import AgentMemorySearchDoc
 from lib.db.models.api_call import ApiCall
 from lib.db.models.asset_library import ProviderAssetLink
+from lib.db.models.mcp_server import McpServer
 from lib.db.models.object_storage import FormalObjectRef
 from lib.db.models.session import AgentSession
 from lib.db.models.task import GenerationBatch, Task
@@ -45,6 +47,25 @@ def parse_deleted_project_name(tombstone: str) -> tuple[str, datetime] | None:
     if match is None:
         return None
     return match[1], datetime.strptime(match[2], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+
+
+async def _move_project_mcp(session: AsyncSession, source: str, target: str) -> None:
+    await session.execute(
+        update(McpServer).where(McpServer.scope == "project", McpServer.scope_id == source).values(scope_id=target)
+    )
+
+
+async def _clear_project_memory_index(session: AsyncSession, project_name: str) -> None:
+    await session.execute(
+        delete(AgentMemorySearchDoc).where(
+            AgentMemorySearchDoc.scope_kind == "project", AgentMemorySearchDoc.scope_key == project_name
+        )
+    )
+
+
+async def purge_retired_project_records(session: AsyncSession, tombstone: str) -> None:
+    await _clear_project_memory_index(session, tombstone)
+    await session.execute(delete(McpServer).where(McpServer.scope == "project", McpServer.scope_id == tombstone))
 
 
 async def retire_project_records(session: AsyncSession, project_name: str) -> tuple[str, list[str]]:
@@ -77,11 +98,14 @@ async def retire_project_records(session: AsyncSession, project_name: str) -> tu
         if model is FormalObjectRef:
             stmt = stmt.where(FormalObjectRef.state != "pending")
         await session.execute(stmt.values(project_name=tombstone))
+    await _move_project_mcp(session, project_name, tombstone)
+    await _clear_project_memory_index(session, project_name)
     return tombstone, running_task_ids
 
 
 async def restore_project_records(session: AsyncSession, tombstone: str, project_name: str) -> None:
     """把挂在墓碑名 ``tombstone`` 下的全部记录改回 ``project_name``。不提交；删除时取消的任务保持已取消。"""
+    await _move_project_mcp(session, tombstone, project_name)
     for model in _PROJECT_KEYED_MODELS:
         await session.execute(update(model).where(model.project_name == tombstone).values(project_name=project_name))
 
@@ -95,6 +119,7 @@ async def retired_agent_session_ids(session: AsyncSession, tombstone: str) -> li
 __all__ = [
     "is_deleted_project_name",
     "parse_deleted_project_name",
+    "purge_retired_project_records",
     "restore_project_records",
     "retire_project_records",
     "retired_agent_session_ids",

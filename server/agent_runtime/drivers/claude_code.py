@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from lib.agent.cli_lifecycle import CliLease, CliLeaseManager, ResolvedCli, resolve_cli_executable
+from lib.agent.cli_lifecycle import CliLease, CliLeaseManager, resolve_cli_executable
 from lib.agent.permissions import (
     PermissionMode,
     classify_tool_approval_category,
@@ -51,7 +51,7 @@ from server.agent_runtime.driver import (
     OAuthLoginStart,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
-from server.agent_runtime.process_env import build_allowlisted_base_env
+from server.agent_runtime.process_env import build_claude_cli_env
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,16 @@ def resolve_claude_cli_path(explicit_path: str | None = None, *, data_root: Path
     return resolve_cli_executable("claude_code", explicit_path=explicit_path, data_root=data_root).executable_path
 
 
+def _require_claude_cli_path(explicit_path: str | None, *, data_root: Path | None = None) -> str:
+    path = resolve_claude_cli_path(explicit_path, data_root=data_root)
+    if not path:
+        raise EngineCLINotFoundError(
+            "Claude Code CLI not found. Install Claude Code via Settings or `curl -fsSL https://claude.ai/install.sh | bash`, "
+            "or specify the CLI path in connection settings."
+        )
+    return path
+
+
 def _account_ref_from_auth(
     *,
     org_id: str | None,
@@ -106,7 +116,7 @@ def _account_ref_from_auth(
 
 
 def _cli_env(config_dir: Path | None, overrides: dict[str, str] | None = None) -> dict[str, str]:
-    env = build_allowlisted_base_env()
+    env = build_claude_cli_env()
     if overrides:
         env.update(overrides)
     env.pop("CLAUDE_CONFIG_DIR", None)
@@ -314,16 +324,14 @@ class ClaudeCodeSessionHandle:
         self,
         *,
         spec: EngineSessionSpec,
-        cli_path: str,
+        cli_path: str | None,
         limits_cache: dict[str, list[AccountLimitWindow]],
         lease_manager: CliLeaseManager | None = None,
-        managed_version: str | None = None,
     ) -> None:
         self._spec = spec
         self._cli_path = cli_path
         self._limits_cache = limits_cache
         self._lease_manager = lease_manager
-        self._managed_version = managed_version
         self._cli_lease: CliLease | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._temp_dir: Path | None = None
@@ -424,9 +432,9 @@ class ClaudeCodeSessionHandle:
         env["PWD"] = str(self._spec.project_cwd)
         return env
 
-    def _build_command(self, mcp_config_path: Path | None) -> list[str]:
+    def _build_command(self, cli_path: str, mcp_config_path: Path | None) -> list[str]:
         cmd = [
-            self._cli_path,
+            cli_path,
             "--output-format",
             "stream-json",
             "--verbose",
@@ -485,18 +493,27 @@ class ClaudeCodeSessionHandle:
             raise
 
     async def _start(self) -> None:
-        if self._lease_manager is not None and self._cli_lease is None:
+        cli_path = self._cli_path
+        if self._cli_lease is not None:
+            cli_path = self._cli_lease.executable_path
+        elif self._lease_manager is not None:
             lease_manager = self._lease_manager
-            self._cli_lease = await asyncio.to_thread(
-                lease_manager.acquire,
-                engine_kind="claude_code",
-                executable_path=self._cli_path,
-                session_id=self._spec.session_id,
-                version=self._managed_version,
-            )
+
+            def acquire_cli() -> str:
+                with lease_manager.transaction():
+                    path = _require_claude_cli_path(self._cli_path, data_root=self._spec.data_root)
+                    self._cli_lease = lease_manager.acquire(
+                        engine_kind="claude_code",
+                        executable_path=path,
+                        session_id=self._spec.session_id,
+                    )
+                    return path
+
+            cli_path = await run_sync_transaction(acquire_cli)
+        assert cli_path is not None
         mcp_path = await run_sync_transaction(self._prepare_temp_mcp_config)
         env = await run_sync_transaction(self._build_env)
-        cmd = self._build_command(mcp_path)
+        cmd = self._build_command(cli_path, mcp_path)
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -508,7 +525,7 @@ class ClaudeCodeSessionHandle:
                 limit=_CLI_STDOUT_BUFFER_LIMIT,
             )
         except FileNotFoundError as exc:
-            raise EngineCLINotFoundError(f"Claude Code CLI not found at {self._cli_path!r}") from exc
+            raise EngineCLINotFoundError(f"Claude Code CLI not found at {cli_path!r}") from exc
         except (OSError, NotImplementedError) as exc:
             raise EngineConnectionError(f"Failed to spawn Claude Code CLI: {exc}") from exc
 
@@ -924,20 +941,8 @@ class ClaudeCodeDriver:
     def capabilities(self) -> EngineCapabilities:
         return CLAUDE_CODE_CAPABILITIES
 
-    def _resolve_cli_or_raise(self, explicit_path: str | None = None, *, data_root: Path | None = None) -> ResolvedCli:
-        chosen = explicit_path or self._default_cli_path
-        resolved = resolve_cli_executable("claude_code", explicit_path=chosen, data_root=data_root)
-        if not resolved.executable_path:
-            raise EngineCLINotFoundError(
-                "Claude Code CLI not found. Install Claude Code via Settings or `curl -fsSL https://claude.ai/install.sh | bash`, "
-                "or specify the CLI path in connection settings."
-            )
-        return resolved
-
     def _find_cli_or_raise(self, explicit_path: str | None = None, *, data_root: Path | None = None) -> str:
-        resolved = self._resolve_cli_or_raise(explicit_path, data_root=data_root)
-        assert resolved.executable_path is not None
-        return resolved.executable_path
+        return _require_claude_cli_path(explicit_path or self._default_cli_path, data_root=data_root)
 
     async def open_session(self, spec: EngineSessionSpec) -> ClaudeCodeSessionHandle:
         explicit = (
@@ -945,14 +950,11 @@ class ClaudeCodeDriver:
             if spec.connection is not None and spec.connection.cli_path
             else spec.explicit_cli_path
         )
-        resolved = await asyncio.to_thread(self._resolve_cli_or_raise, explicit, data_root=spec.data_root)
-        assert resolved.executable_path is not None
         return ClaudeCodeSessionHandle(
             spec=spec,
-            cli_path=resolved.executable_path,
+            cli_path=explicit or self._default_cli_path,
             limits_cache=self._limits_cache,
             lease_manager=self._active_cli_manager().leases,
-            managed_version=resolved.managed_version,
         )
 
     async def probe_auth(

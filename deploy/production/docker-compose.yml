@@ -32,7 +32,6 @@ services:
       - ./codex_data:/root/.codex
       - ./gemini_data:/root/.gemini
       - ./pi_data:/root/.pi
-      - ./managed_cli:/app/projects/runtime/managed-cli
     depends_on:
       postgres:
         condition: service_healthy

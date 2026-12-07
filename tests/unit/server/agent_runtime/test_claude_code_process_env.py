@@ -16,6 +16,7 @@ from lib.db.models.mcp_server import McpServer
 from lib.mcp_registry.models import ResolvedMcpServer, resolve_effective_mcp_servers
 from server.agent_runtime.driver import EngineCLINotFoundError, EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, ClaudeCodeSessionHandle
+from server.agent_runtime.process_env import build_third_party_mcp_env
 from tests.unit.server.agent_runtime.cli_process_support import oauth_cli_process, stub_cli_spawn
 
 
@@ -73,6 +74,7 @@ async def test_api_key_connection_uses_allowlist_and_managed_state_dir(
     monkeypatch.setenv("AUTH_TOKEN_SECRET", "jwt-signing-secret")
     monkeypatch.setenv("SOME_SERVICE_ACCESS_TOKEN", "svc-token")
     monkeypatch.setenv("ARK_API_KEY", "media-ark-secret")
+    monkeypatch.setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
     monkeypatch.setenv("UNKNOWN_HOST_LEAK", "must-not-inherit")
     monkeypatch.setenv("LANG", "zh_CN.UTF-8")
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
@@ -102,6 +104,8 @@ async def test_api_key_connection_uses_allowlist_and_managed_state_dir(
     assert "AUTH_TOKEN_SECRET" not in env
     assert "SOME_SERVICE_ACCESS_TOKEN" not in env
     assert "ARK_API_KEY" not in env
+    assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+    assert "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" not in build_third_party_mcp_env()
     assert "UNKNOWN_HOST_LEAK" not in env
     assert env["LANG"] == "zh_CN.UTF-8"
     assert env["HTTPS_PROXY"] == "http://127.0.0.1:7890"

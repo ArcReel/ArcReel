@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronRight, Loader2, Lock, Plus, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -44,6 +45,10 @@ interface McpServerDialogProps {
   onSaveUpdate: (id: number, req: UpdateMcpServerRequest) => Promise<void>;
 }
 
+function isLaunchSecret(server: McpServerItem, key: string): boolean {
+  return server.transport === "stdio" || Boolean(server.missing_launch_secret_keys?.includes(key));
+}
+
 function toKvRows(record: Record<string, string> | undefined): KvRow[] {
   return Object.entries(record ?? {}).map(([key, value], idx) => ({ id: idx + 1, key, value }));
 }
@@ -81,7 +86,7 @@ export function McpServerDialog({
   const [envRows, setEnvRows] = useState<KvRow[]>(() => toKvRows(initial?.env));
   const [secretEnvRows, setSecretEnvRows] = useState<KvRow[]>(() =>
     (initial?.missing_secret_keys ?? [])
-      .filter((k) => k !== "oauth_client_secret" && initial?.transport === "stdio")
+      .filter((k) => k !== "oauth_client_secret" && initial != null && isLaunchSecret(initial, k))
       .map((key, idx) => ({ id: idx + 1, key, value: "" })),
   );
   const [clearedSecretEnvKeys, setClearedSecretEnvKeys] = useState<string[]>([]);
@@ -89,7 +94,7 @@ export function McpServerDialog({
   const [headerRows, setHeaderRows] = useState<KvRow[]>(() => toKvRows(initial?.headers));
   const [secretHeaderRows, setSecretHeaderRows] = useState<KvRow[]>(() =>
     (initial?.missing_secret_keys ?? [])
-      .filter((k) => k !== "oauth_client_secret" && initial?.transport === "http")
+      .filter((k) => k !== "oauth_client_secret" && initial != null && !isLaunchSecret(initial, k))
       .map((key, idx) => ({ id: idx + 1, key, value: "" })),
   );
   const [clearedSecretHeaderKeys, setClearedSecretHeaderKeys] = useState<string[]>([]);
@@ -118,26 +123,51 @@ export function McpServerDialog({
     setter((prev) => [...prev, { id, key: "", value: "" }]);
   };
 
+  const draft = JSON.stringify([
+    name,
+    displayName,
+    transport,
+    enabled,
+    command,
+    argsText,
+    cwd,
+    url,
+    envRows,
+    secretEnvRows,
+    clearedSecretEnvKeys,
+    headerRows,
+    secretHeaderRows,
+    clearedSecretHeaderKeys,
+    oauthEnabled,
+    oauthRelayMode,
+    oauthClientId,
+    oauthClientSecret,
+    clearOauthSecret,
+    oauthAuthUrl,
+    oauthTokenUrl,
+    oauthScopes,
+  ]);
+  const [initialDraft] = useState(draft);
+  const confirmLeave = useConfirmLeave();
+  const close = () => onOpenChange(false);
   const handleSubmit = async () => {
     setError(null);
     const trimmedName = name.trim();
     if (!isEditing && !trimmedName) {
       setError(t("dashboard:mcp_name_required"));
-      return;
+      return false;
     }
     if (transport === "stdio" && !command.trim()) {
       setError(t("dashboard:mcp_command_required"));
-      return;
+      return false;
     }
     if (transport === "http" && !url.trim()) {
       setError(t("dashboard:mcp_url_required"));
-      return;
+      return false;
     }
 
-    const argsList = argsText
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const originalArgs = initial?.args ?? [];
+    const argsList = argsText === originalArgs.join("\n") ? originalArgs : argsText ? argsText.split("\n") : [];
     const scopesList = oauthScopes
       .split(/[\s,]+/)
       .map((s) => s.trim())
@@ -168,7 +198,7 @@ export function McpServerDialog({
           args: transport === "stdio" ? argsList : [],
           cwd: transport === "stdio" ? cwd.trim() || null : null,
           env: transport === "stdio" ? rowsToRecord(envRows) : {},
-          secret_env: transport === "stdio" ? rowsToRecord(secretEnvRows) : {},
+          secret_env: rowsToRecord(secretEnvRows),
           clear_secret_env_keys: clearedSecretEnvKeys,
           url: transport === "http" ? url.trim() : null,
           headers: transport === "http" ? rowsToRecord(headerRows) : {},
@@ -189,7 +219,7 @@ export function McpServerDialog({
           args: transport === "stdio" ? argsList : [],
           cwd: transport === "stdio" ? cwd.trim() || null : null,
           env: transport === "stdio" ? rowsToRecord(envRows) : {},
-          secret_env: transport === "stdio" ? rowsToRecord(secretEnvRows) : {},
+          secret_env: rowsToRecord(secretEnvRows),
           url: transport === "http" ? url.trim() : null,
           headers: transport === "http" ? rowsToRecord(headerRows) : {},
           secret_headers: transport === "http" ? rowsToRecord(secretHeaderRows) : {},
@@ -197,16 +227,21 @@ export function McpServerDialog({
         };
         await onSaveCreate(req);
       }
-      onOpenChange(false);
+      close();
+      return true;
     } catch (err) {
       setError(errMsg(err));
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  useLeaveGuard({ dirty: open && draft !== initialDraft, saving, save: handleSubmit, discard: close });
+  const requestClose = () => confirmLeave(close);
+
   return (
-    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
+    <Dialog open={open} onOpenChange={(next) => !next && !saving && requestClose()}>
       <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>{isEditing ? t("dashboard:mcp_edit_title") : t("dashboard:mcp_add_title")}</DialogTitle>
@@ -215,7 +250,10 @@ export function McpServerDialog({
         <DialogBody>
           <div className="@container flex flex-col gap-5">
             {error && (
-              <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+              <p
+                role="alert"
+                className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+              >
                 {error}
               </p>
             )}
@@ -272,12 +310,7 @@ export function McpServerDialog({
               </div>
 
               <div className="flex items-center gap-2.5">
-                <Switch
-                  id="mcp-server-enabled"
-                  checked={enabled}
-                  onCheckedChange={setEnabled}
-                  disabled={saving}
-                />
+                <Switch id="mcp-server-enabled" checked={enabled} onCheckedChange={setEnabled} disabled={saving} />
                 <label htmlFor="mcp-server-enabled" className="text-sm font-medium">
                   {t("dashboard:mcp_field_enabled")}
                 </label>
@@ -394,6 +427,20 @@ export function McpServerDialog({
                   keyPlaceholder="Authorization"
                 />
 
+                {(secretEnvRows.length > 0 || existingSecretEnvKeys.length > 0) && (
+                  <SecretKeyValueEditor
+                    title={t("dashboard:mcp_query_secrets")}
+                    hint={t("dashboard:mcp_field_secret_hint")}
+                    existingKeys={existingSecretEnvKeys}
+                    onClearExisting={(key) => setClearedSecretEnvKeys((prev) => [...prev, key])}
+                    rows={secretEnvRows}
+                    setRows={setSecretEnvRows}
+                    onAdd={() => addRow(setSecretEnvRows)}
+                    disabled={saving}
+                    keyPlaceholder="GITHUB_TOKEN"
+                  />
+                )}
+
                 <div className="rounded-lg border border-border p-1">
                   <Collapsible defaultOpen={oauthEnabled}>
                     <CollapsibleTrigger render={<Button variant="ghost" className="w-full justify-start" />}>
@@ -434,7 +481,9 @@ export function McpServerDialog({
                                 </SelectTrigger>
                                 <SelectContent>
                                   <SelectItem value="direct">{t("dashboard:mcp_oauth_relay_direct")}</SelectItem>
-                                  <SelectItem value="reverse_relay">{t("dashboard:mcp_oauth_relay_gateway")}</SelectItem>
+                                  <SelectItem value="reverse_relay">
+                                    {t("dashboard:mcp_oauth_relay_gateway")}
+                                  </SelectItem>
                                 </SelectContent>
                               </Select>
                             </div>
@@ -537,7 +586,7 @@ export function McpServerDialog({
           </div>
         </DialogBody>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+          <Button variant="outline" onClick={requestClose} disabled={saving}>
             {t("common:cancel")}
           </Button>
           <Button onClick={() => void handleSubmit()} disabled={saving}>

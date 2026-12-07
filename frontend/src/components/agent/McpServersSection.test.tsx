@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
+import { useAppStore } from "@/stores/app-store";
+import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
 import type { McpServerItem } from "@/types";
 
@@ -42,6 +45,7 @@ const sampleServer: McpServerItem = {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  useAppStore.setState({toast:null});
 });
 
 describe("McpServersSection", () => {
@@ -128,4 +132,164 @@ describe("AgentCliSection", () => {
     expect(screen.getByRole("button", { name: "安装托管版本" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "检查并更新" })).toBeInTheDocument();
   });
+});
+
+it("edits the local definition of an inherited name", async () => {
+  const local = { ...sampleServer, scope: "project" as const, scope_id: "demo" };
+  vi.spyOn(API, "listMcpServers").mockResolvedValue({
+    servers: [local],
+    effective: [{ ...local, effective_scope: "project", inherited_from_scope: "instance", source_server_id: 1 }],
+  });
+  render(<McpServersSection scope="project" scopeId="demo" />);
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+  expect(screen.getByLabelText("显示名称")).toHaveValue("Context7 Docs");
+});
+
+it("resets a project toggle after its instance definition was removed", async () => {
+  const local = { ...sampleServer, scope: "project" as const, scope_id: "demo", override_mode: "toggle" as const };
+  vi.spyOn(API, "listMcpServers").mockResolvedValue({ servers: [local], effective: [] });
+  const remove = vi.spyOn(API, "deleteMcpServer").mockResolvedValue(undefined);
+  render(<McpServersSection scope="project" scopeId="demo" />);
+  fireEvent.click(await screen.findByRole("button", { name: "恢复继承" }));
+  expect(remove).toHaveBeenCalledWith(local.id);
+});
+
+it("preserves original argument boundaries when saving a display name", async () => {
+  const local = {
+    ...sampleServer,
+    transport: "stdio" as const,
+    command: "sample",
+    args: ["", " padded ", "with\nnewline"],
+  };
+  vi.spyOn(API, "listMcpServers").mockResolvedValue({ servers: [local], effective: [] });
+  const patch = vi.spyOn(API, "updateMcpServer").mockResolvedValue(local);
+  render(<McpServersSection />);
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+  fireEvent.change(screen.getByLabelText("显示名称"), { target: { value: "Changed" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  expect(patch).toHaveBeenCalledWith(local.id, expect.objectContaining({ args: local.args }));
+});
+
+it("guards unsaved edits when leaving the dialog", async () => {
+  vi.spyOn(API, "listMcpServers").mockResolvedValue({ servers: [sampleServer], effective: [] });
+  render(
+    <LeaveGuardProvider>
+      <McpServersSection />
+    </LeaveGuardProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+  fireEvent.change(screen.getByLabelText("显示名称"), { target: { value: "Draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(await screen.findByText("有未保存的修改")).toBeInTheDocument();
+});
+
+it("keeps both service rows busy during overlapping writes", async () => {
+  vi.spyOn(API, "listMcpServers").mockResolvedValue({
+    servers: [sampleServer, { ...sampleServer, id: 2, name: "other" }],
+    effective: [],
+  });
+  const first = createDeferred<typeof sampleServer>();
+  const second = createDeferred<typeof sampleServer>();
+  vi.spyOn(API, "updateMcpServer").mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  render(<McpServersSection />);
+  const [a, b] = await screen.findAllByRole("switch");
+  fireEvent.click(a);
+  fireEvent.click(b);
+  expect(screen.getAllByRole("button", { name: "编辑" })[0]).toBeDisabled();
+  first.resolve(sampleServer);
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "编辑" })[0]).toBeEnabled());
+  expect(screen.getAllByRole("button", { name: "编辑" })[1]).toBeDisabled();
+  second.resolve(sampleServer);
+});
+
+it("shows only the refresh error after a saved edit", async () => {
+  vi.spyOn(API, "listMcpServers")
+    .mockResolvedValueOnce({ servers: [sampleServer], effective: [] })
+    .mockRejectedValue(new Error("refresh failed"));
+  vi.spyOn(API, "updateMcpServer").mockResolvedValue(sampleServer);
+  render(<McpServersSection />);
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  expect(await screen.findByText(/refresh failed/)).toBeInTheDocument();
+  expect(useAppStore.getState().toast?.tone).not.toBe("success");
+});
+
+it("retries only the refresh after an import succeeded", async () => {
+  vi.spyOn(API, "listMcpServers")
+    .mockResolvedValueOnce({ servers: [], effective: [] })
+    .mockRejectedValueOnce(new Error("refresh failed"))
+    .mockResolvedValue({ servers: [sampleServer], effective: [] });
+  vi.spyOn(API, "discoverLocalMcpServers").mockResolvedValue({
+    discovered: [
+      {
+        ...sampleServer,
+        source_cli: "codex",
+        source_path: "config.toml",
+        stripped_secret_keys: [],
+        oauth_enabled: false,
+        oauth_client_id: null,
+        already_configured: false,
+      },
+    ],
+  });
+  const post = vi.spyOn(API, "importLocalMcpServers").mockResolvedValue({ imported: [sampleServer], skipped: [] });
+  render(<McpServersSection />);
+  fireEvent.click(screen.getByRole("button", { name: "从本机 CLI 导入" }));
+  await screen.findByRole("checkbox");
+  fireEvent.click(screen.getByRole("button", { name: /导入所选/ }));
+  expect(await screen.findByRole("button", { name: "重试" })).toBeInTheDocument();
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(useAppStore.getState().toast?.tone).not.toBe("success");
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+it("puts the variable length deletion description in a keyboard scroll region", async () => {
+  vi.spyOn(API, "listMcpServers").mockResolvedValue({ servers: [sampleServer], effective: [] });
+  render(<McpServersSection />);
+  fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+  const region = screen.getByRole("region", { name: "删除 MCP 服务" });
+  expect(region).toHaveAttribute("tabindex", "0");
+  expect(region).toHaveTextContent("Context7 Docs");
+});
+
+it("fills query secrets and independent HTTP headers into their own fields", async () => {
+  const row = {
+    ...sampleServer,
+    url: "https://docs.invalid?apiKey=${API_KEY}&tag=${TOKEN}",
+    needs_secrets: true,
+    missing_secret_keys: ["API_KEY", "TOKEN"],
+    missing_launch_secret_keys: ["API_KEY"],
+  };
+  vi.spyOn(API, "listMcpServers").mockResolvedValue({ servers: [row], effective: [] });
+  const patch = vi.spyOn(API, "updateMcpServer").mockResolvedValue(row);
+  render(<McpServersSection />);
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+  for (const key of row.missing_secret_keys) {
+    const input = screen.getByDisplayValue(key);
+    const value = input.parentElement!.querySelector('input[type="password"]')!;
+    fireEvent.change(value, { target: { value: key + "-value" } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  expect(patch).toHaveBeenCalledWith(
+    row.id,
+    expect.objectContaining({
+      secret_env: { API_KEY: "API_KEY-value" },
+      secret_headers: { TOKEN: "TOKEN-value" },
+    }),
+  );
+});
+
+it.each(["instance", "project"] as const)("makes clipped %s names keyboard accessible", async (scope) => {
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
+  const row = { ...sampleServer, scope, name: "a".repeat(64), display_name: "b".repeat(128) };
+  vi.spyOn(API, "listMcpServers").mockResolvedValue({
+    servers: [row],
+    effective: [{ ...row, effective_scope: scope, inherited_from_scope: null, source_server_id: row.id }],
+  });
+  render(<McpServersSection scope={scope} scopeId={scope === "project" ? "demo" : ""} />);
+  expect(await screen.findByText(row.name)).toHaveAttribute("tabindex", "0");
+  expect(screen.getByText(row.display_name)).toHaveAttribute("tabindex", "0");
 });

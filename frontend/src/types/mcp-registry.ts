@@ -46,6 +46,7 @@ export interface McpServerItem {
   source: string;
   needs_secrets: boolean;
   missing_secret_keys: string[];
+  missing_launch_secret_keys?: string[];
   created_at: string | null;
   updated_at: string | null;
 }

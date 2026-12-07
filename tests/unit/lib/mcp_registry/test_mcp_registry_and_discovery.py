@@ -367,8 +367,91 @@ def test_discovery_strips_credentials_from_args_and_query_parameters(tmp_path: P
 
     cli, http = discover_local_cli_mcp_servers(home_dir=tmp_path)
 
-    assert cli.args == ("-y", "@upstash/context7-mcp", "--label", "a=b", "--password", "${PASS}", "--auth=${AUTH}")
-    assert set(cli.stripped_secret_keys) == {"arg:--api-key", "arg:--token", "arg[5]"}
-    assert http.url == "https://mcp.example/mcp?tag=a%20b&tag=%2f&token=${TOKEN}&empty=&switch#guide"
-    assert set(http.stripped_secret_keys) == {"url:exaApiKey", "url:api_key", "url:token"}
+    assert cli.args == (
+        "-y",
+        "@upstash/context7-mcp",
+        "--api-key",
+        "${API_KEY}",
+        "--token=${TOKEN}",
+        "${ARG_5}",
+        "--label",
+        "a=b",
+        "--password",
+        "${PASS}",
+        "--auth=${AUTH}",
+    )
+    assert set(cli.stripped_secret_keys) == {"API_KEY", "TOKEN", "ARG_5"}
+    assert (
+        http.url
+        == "https://mcp.example/mcp?tag=a%20b&exaApiKey=${EXA_API_KEY}&tag=%2f&api%5Fkey=${API_KEY}&token=${TOKEN_2}&token=${TOKEN}&empty=&switch#guide"
+    )
+    assert set(http.stripped_secret_keys) == {"EXA_API_KEY", "API_KEY", "TOKEN_2"}
     assert config.read_text(encoding="utf-8") == original
+
+
+def test_discovery_skips_sse(tmp_path):
+    (tmp_path / ".claude.json").write_text(
+        json.dumps({"mcpServers": {"legacy": {"transport": "sse", "url": "https://legacy.invalid"}}})
+    )
+    assert not discover_local_cli_mcp_servers(home_dir=tmp_path)
+
+
+@pytest.mark.parametrize("suffix", ["", "?tag=ok"])
+def test_discovery_removes_url_userinfo(tmp_path, suffix):
+    (tmp_path / ".claude.json").write_text(
+        json.dumps({"mcpServers": {"docs": {"url": "https://example-user:example-pw@docs.invalid/mcp" + suffix}}})
+    )
+    [docs] = discover_local_cli_mcp_servers(home_dir=tmp_path)
+    assert docs.url == "https://docs.invalid/mcp" + suffix
+
+
+def test_discovery_retains_disabled_codex(tmp_path):
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/config.toml").write_text('[mcp_servers.docs]\ncommand="example"\nenabled=false\n')
+    [docs] = discover_local_cli_mcp_servers(home_dir=tmp_path)
+    assert docs.enabled is False
+
+
+def test_safe_empty_default_uses_host_env():
+    plain, secret = partition_plain_and_secret_mapping(
+        {"Authorization": "Bearer ${TOKEN:-}", "X-Token": "${TOKEN:-literal}"}, {}, kind="header"
+    )
+    assert expand_env_references(plain["Authorization"], host_env={"TOKEN": "external"}) == "Bearer external"
+    assert secret == {"X-Token": "${TOKEN:-literal}"}
+
+
+@pytest.mark.parametrize(
+    ("url", "headers"),
+    [
+        ("https://docs.invalid:443/new", {"authorization": "Bearer new", "X-Extra": "info"}),
+        ("https://other.invalid/new", {"authorization": "Bearer new"}),
+    ],
+)
+def test_override_origin_and_logical_header_precedence(tmp_path, url, headers):
+    store = SecretStore(data_root=tmp_path)
+    common = {"name": "docs", "transport": "http", "enabled": True, "override_mode": "define"}
+    base = McpServer(
+        **common,
+        url="https://docs.invalid",
+        secret_headers_json={"Authorization": store.encrypt("old")},
+        headers_json={"X-Extra": "info"},
+        oauth_client_secret_enc=store.encrypt("old-oauth"),
+    )
+    project = McpServer(**common, url=url, headers_json={"authorization": "Bearer ${TOKEN}"})
+    [item] = resolve_effective_mcp_servers(
+        instance_rows=[base], project_rows=[project], secret_store=store, host_env={"TOKEN": "new"}
+    )
+    assert item.headers == headers
+    assert item.oauth.client_secret == ("old-oauth" if "X-Extra" in headers else None)
+
+
+def test_one_invalid_ciphertext_skips_only_affected_service(tmp_path, caplog):
+    common = {"transport": "http", "url": "https://sample.invalid", "enabled": True, "override_mode": "define"}
+    rows = [
+        McpServer(name="bad", **common, secret_headers_json={"Authorization": "fixture-bad-value"}),
+        McpServer(name="good", **common),
+    ]
+    assert [r.name for r in resolve_effective_mcp_servers(instance_rows=rows, data_root=tmp_path)] == ["good"]
+    assert "bad" in caplog.text
+    assert "fixture-bad-value" not in caplog.text
+    assert len(resolve_effective_mcp_servers(instance_rows=rows, data_root=tmp_path, decrypt_secrets=False)) == 2

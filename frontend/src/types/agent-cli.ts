@@ -13,6 +13,7 @@ export interface CliJobStatus {
   version: string | null;
   message: string | null;
   error: string | null;
+  diagnostic?: string | null;
   started_at: string;
   finished_at: string | null;
 }

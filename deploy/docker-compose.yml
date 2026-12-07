@@ -16,7 +16,6 @@ services:
       - ./codex_data:/root/.codex
       - ./gemini_data:/root/.gemini
       - ./pi_data:/root/.pi
-      - ./managed_cli:/app/projects/runtime/managed-cli
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:1241/health"]

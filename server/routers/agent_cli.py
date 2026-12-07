@@ -6,22 +6,21 @@ import asyncio
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.agent.cli_lifecycle import (
-    CliActiveSessionConflictError,
-    CliChecksumVerificationError,
     CliInstallChannel,
     CliLifecycleError,
-    CliManualUpdateRequiredError,
     CliResolutionSource,
     CliUpdatePolicy,
     get_engine_cli_spec,
 )
 from lib.config.repository import SystemSettingRepository
 from lib.db import get_async_session
+from lib.infra.api_errors import ApiError, NotFoundError, UnprocessableError
+from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.cli_manager import (
     CliEngineStatus,
     CliJobState,
@@ -30,6 +29,8 @@ from server.agent_runtime.cli_manager import (
     get_cli_lifecycle_manager,
     get_explicit_cli_paths_from_settings,
 )
+from server.auth import reject_embedded_agent
+from server.i18n import Translator
 
 router = APIRouter(prefix="/agent/cli", tags=["Agent CLI 生命周期"])
 
@@ -53,6 +54,7 @@ class CliJobResponse(BaseModel):
     version: str | None = None
     message: str | None = None
     error: str | None = None
+    diagnostic: str | None = None
     started_at: str = ""
     finished_at: str | None = None
 
@@ -89,7 +91,7 @@ class CliActionRequest(BaseModel):
     version: str | None = None
 
 
-def _job_to_response(job: CliJobStatus) -> CliJobResponse:
+def _job_to_response(job: CliJobStatus, translate: Translator) -> CliJobResponse:
     return CliJobResponse(
         job_id=job.job_id,
         engine_kind=job.engine_kind,
@@ -99,13 +101,14 @@ def _job_to_response(job: CliJobStatus) -> CliJobResponse:
         progress_percent=job.progress_percent,
         version=job.version,
         message=job.message,
-        error=job.error,
+        error=translate(job.error) if job.error else None,
+        diagnostic=job.diagnostic,
         started_at=job.started_at,
         finished_at=job.finished_at,
     )
 
 
-def _status_to_response(item: CliEngineStatus) -> CliEngineStatusResponse:
+def _status_to_response(item: CliEngineStatus, translate: Translator) -> CliEngineStatusResponse:
     return CliEngineStatusResponse(
         engine_kind=item.engine_kind,
         display_name=item.display_name,
@@ -123,7 +126,7 @@ def _status_to_response(item: CliEngineStatus) -> CliEngineStatusResponse:
         active_lease_count=item.active_lease_count,
         update_command=list(item.update_command) if item.update_command else None,
         manual_install_hint=item.manual_install_hint,
-        active_job=CliJobResponse.model_validate(item.active_job) if item.active_job else None,
+        active_job=_job_to_response(item.active_job, translate) if item.active_job else None,
     )
 
 
@@ -131,15 +134,15 @@ def _require_engine_spec(engine_kind: str):
     try:
         return get_engine_cli_spec(engine_kind)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise NotFoundError("cli_engine_unknown", engine=engine_kind) from exc
 
 
 @router.get("/status", response_model=CliStatusListResponse)
-async def list_cli_statuses(db: DbDep, manager: CliManagerDep) -> CliStatusListResponse:
+async def list_cli_statuses(db: DbDep, manager: CliManagerDep, translate: Translator) -> CliStatusListResponse:
     settings = await SystemSettingRepository(db).get_all()
     explicit_paths = get_explicit_cli_paths_from_settings(settings)
     statuses = await manager.get_all_statuses(explicit_paths=explicit_paths)
-    return CliStatusListResponse(engines=[_status_to_response(s) for s in statuses])
+    return CliStatusListResponse(engines=[_status_to_response(s, translate) for s in statuses])
 
 
 def _validate_explicit_cli_path(cleaned: str) -> tuple[bool, bool]:
@@ -147,21 +150,24 @@ def _validate_explicit_cli_path(cleaned: str) -> tuple[bool, bool]:
     return candidate.is_absolute(), candidate.is_file()
 
 
-@router.put("/{engine_kind}/path", response_model=CliEngineStatusResponse)
+@router.put(
+    "/{engine_kind}/path", response_model=CliEngineStatusResponse, dependencies=[Depends(reject_embedded_agent)]
+)
 async def set_explicit_cli_path(
     engine_kind: str,
     req: SetExplicitCliPathRequest,
     db: DbDep,
     manager: CliManagerDep,
+    translate: Translator,
 ) -> CliEngineStatusResponse:
     spec = _require_engine_spec(engine_kind)
     cleaned = (req.cli_path or "").strip()
     if cleaned:
         is_abs, exists = await asyncio.to_thread(_validate_explicit_cli_path, cleaned)
         if not is_abs:
-            raise HTTPException(status_code=422, detail="CLI path must be an absolute path")
+            raise UnprocessableError("cli_path_absolute")
         if not exists:
-            raise HTTPException(status_code=422, detail=f"CLI executable not found at {cleaned}")
+            raise UnprocessableError("cli_path_missing", path=cleaned)
 
     repo = SystemSettingRepository(db)
     if cleaned:
@@ -171,32 +177,32 @@ async def set_explicit_cli_path(
     await db.commit()
 
     refreshed = await manager.get_engine_status(engine_kind, explicit_path=cleaned or None)
-    return _status_to_response(refreshed)
+    return _status_to_response(refreshed, translate)
 
 
-@router.post("/{engine_kind}/install", response_model=CliJobResponse)
+@router.post("/{engine_kind}/install", response_model=CliJobResponse, dependencies=[Depends(reject_embedded_agent)])
 async def install_managed_cli(
     engine_kind: str,
     manager: CliManagerDep,
+    translate: Translator,
     req: CliActionRequest | None = None,
 ) -> CliJobResponse:
     _require_engine_spec(engine_kind)
     try:
         job = await manager.start_managed_install(engine_kind, version=req.version if req else None)
-    except CliManualUpdateRequiredError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except CliChecksumVerificationError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except CliLifecycleError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return _job_to_response(job)
+        raise ApiError(exc.message_key, status_code=exc.status_code).with_diagnostic(
+            {"message": redact_diagnostic_text(exc)}
+        ) from exc
+    return _job_to_response(job, translate)
 
 
-@router.post("/{engine_kind}/update", response_model=CliJobResponse)
+@router.post("/{engine_kind}/update", response_model=CliJobResponse, dependencies=[Depends(reject_embedded_agent)])
 async def update_agent_cli(
     engine_kind: str,
     db: DbDep,
     manager: CliManagerDep,
+    translate: Translator,
     req: CliActionRequest | None = None,
 ) -> CliJobResponse:
     spec = _require_engine_spec(engine_kind)
@@ -208,21 +214,19 @@ async def update_agent_cli(
             explicit_path=explicit_path,
             version=req.version if req else None,
         )
-    except CliActiveSessionConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except CliManualUpdateRequiredError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except CliLifecycleError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return _job_to_response(job)
+        raise ApiError(exc.message_key, status_code=exc.status_code).with_diagnostic(
+            {"message": redact_diagnostic_text(exc)}
+        ) from exc
+    return _job_to_response(job, translate)
 
 
 @router.get("/jobs/{job_id}", response_model=CliJobResponse)
-async def get_cli_job(job_id: str, manager: CliManagerDep) -> CliJobResponse:
+async def get_cli_job(job_id: str, manager: CliManagerDep, translate: Translator) -> CliJobResponse:
     job = manager.get_job(job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="CLI job not found")
-    return _job_to_response(job)
+        raise NotFoundError("cli_job_missing")
+    return _job_to_response(job, translate)
 
 
 __all__ = ["get_cli_manager", "router"]

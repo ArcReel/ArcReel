@@ -12,6 +12,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
+import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -62,18 +63,92 @@ function channelBadgeKey(channel: CliInstallChannel): string {
   }
 }
 
+function CliJobProgress({
+  job,
+  onJob,
+  reload,
+}: {
+  job: CliJobStatus;
+  onJob: (latest: CliJobStatus) => void;
+  reload: () => Promise<void>;
+}) {
+  const { t } = useTranslation(["dashboard", "common"]);
+  const jobActive = job.status === "queued" || job.status === "running";
+  const jobId = job.job_id;
+
+  useEffect(() => {
+    if (!jobActive) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+
+    async function poll() {
+      try {
+        const latest = await API.getAgentCliJob(jobId, { signal });
+        if (signal.aborted) return;
+        onJob(latest);
+        if (latest.status === "completed" || latest.status === "failed") {
+          if (latest.status === "completed") {
+            useAppStore.getState().pushToast(
+              t("dashboard:agent_cli_job_completed", { name: latest.engine_kind }), "success",
+            );
+          } else if (latest.error) {
+            useAppStore.getState().pushToast(latest.error, "error");
+          }
+          await reload();
+          return;
+        }
+      } catch {
+        if (signal.aborted) return;
+        await reload();
+      }
+      if (!signal.aborted) timer = setTimeout(() => void poll(), 800);
+    }
+
+    timer = setTimeout(() => void poll(), 800);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [jobActive, jobId, onJob, reload, t]);
+
+  return (
+    <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-muted/30 p-2.5">
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-muted-foreground">
+          {jobActive
+            ? t("dashboard:agent_cli_job_running", { stage: job.stage })
+            : t("dashboard:agent_cli_job_failed")}
+        </span>
+        <span className="tabular-nums text-muted-foreground">{job.progress_percent}%</span>
+      </div>
+      {jobActive && <Progress value={job.progress_percent} />}
+      {job.error && (
+        <p role="alert" className="text-xs text-destructive wrap-break-word">
+          {job.error}
+        </p>
+      )}
+      {job.diagnostic && (
+        <details className="text-xs text-muted-foreground">
+          <summary>{t("common:error_details")}</summary>
+          <p className="wrap-break-word" translate="no">{job.diagnostic}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function AgentCliSection() {
   const { t } = useTranslation(["dashboard", "common"]);
   const [engines, setEngines] = useState<CliEngineStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [busyEngine, setBusyEngine] = useState<string | null>(null);
+  const [busyEngines, setBusyEngines] = useState<Set<string>>(new Set());
   const [pathTarget, setPathTarget] = useState<CliEngineStatus | null>(null);
   const [pathDraft, setPathDraft] = useState("");
   const [savingPath, setSavingPath] = useState(false);
 
   const loadController = useRef<AbortController | null>(null);
-  const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadStatuses = useCallback(async (showSpinner = false) => {
     loadController.current?.abort();
@@ -98,84 +173,30 @@ export function AgentCliSection() {
     void loadStatuses(true);
     return () => {
       loadController.current?.abort();
-      if (pollTimer.current) clearTimeout(pollTimer.current);
     };
   }, [loadStatuses]);
 
-  const pollJob = useCallback(
-    (initialJob: CliJobStatus) => {
-      if (pollTimer.current) clearTimeout(pollTimer.current);
-      if (initialJob.status !== "queued" && initialJob.status !== "running") return;
+  const applyJob = useCallback((job: CliJobStatus) => {
+    setEngines((prev) => prev.map((item) =>
+      item.engine_kind === job.engine_kind ? { ...item, active_job: job } : item,
+    ));
+  }, []);
 
-      const scheduleNext = (jobId: string) => {
-        pollTimer.current = setTimeout(() => {
-          void (async () => {
-            try {
-              const latest = await API.getAgentCliJob(jobId);
-              setEngines((prev) =>
-                prev.map((engine) =>
-                  engine.engine_kind === latest.engine_kind ? { ...engine, active_job: latest } : engine,
-                ),
-              );
-              if (latest.status === "queued" || latest.status === "running") {
-                scheduleNext(latest.job_id);
-              } else {
-                if (latest.status === "completed") {
-                  useAppStore
-                    .getState()
-                    .pushToast(t("dashboard:agent_cli_job_completed", { name: latest.engine_kind }), "success");
-                } else if (latest.error) {
-                  useAppStore.getState().pushToast(latest.error, "error");
-                }
-                await loadStatuses(false);
-              }
-            } catch {
-              await loadStatuses(false);
-            }
-          })();
-        }, 800);
-      };
-
-      scheduleNext(initialJob.job_id);
-    },
-    [loadStatuses, t],
-  );
-
-  const handleInstall = useCallback(
-    async (engine: CliEngineStatus) => {
-      setBusyEngine(engine.engine_kind);
-      try {
-        const job = await API.installAgentCli(engine.engine_kind);
-        setEngines((prev) =>
-          prev.map((item) => (item.engine_kind === engine.engine_kind ? { ...item, active_job: job } : item)),
-        );
-        pollJob(job);
-      } catch (err) {
-        useAppStore.getState().pushToast(errMsg(err), "error");
-      } finally {
-        setBusyEngine(null);
-      }
-    },
-    [pollJob],
-  );
-
-  const handleUpdate = useCallback(
-    async (engine: CliEngineStatus) => {
-      setBusyEngine(engine.engine_kind);
-      try {
-        const job = await API.updateAgentCli(engine.engine_kind);
-        setEngines((prev) =>
-          prev.map((item) => (item.engine_kind === engine.engine_kind ? { ...item, active_job: job } : item)),
-        );
-        pollJob(job);
-      } catch (err) {
-        useAppStore.getState().pushToast(errMsg(err), "error");
-      } finally {
-        setBusyEngine(null);
-      }
-    },
-    [pollJob],
-  );
+  const runAction = async (engine: string, action: "install" | "update") => {
+    setBusyEngines((previous) => new Set(previous).add(engine));
+    try {
+      const job = action === "install" ? await API.installAgentCli(engine) : await API.updateAgentCli(engine);
+      applyJob(job);
+    } catch (err) {
+      useAppStore.getState().pushToast(errMsg(err), "error");
+    } finally {
+      setBusyEngines((previous) => {
+        const next = new Set(previous);
+        next.delete(engine);
+        return next;
+      });
+    }
+  };
 
   const openPathDialog = (engine: CliEngineStatus) => {
     setPathTarget(engine);
@@ -183,19 +204,30 @@ export function AgentCliSection() {
   };
 
   const handleSavePath = async () => {
-    if (!pathTarget) return;
+    if (!pathTarget) return true;
     setSavingPath(true);
     try {
       const updated = await API.setAgentCliPath(pathTarget.engine_kind, pathDraft.trim() || null);
       setEngines((prev) => prev.map((item) => (item.engine_kind === updated.engine_kind ? updated : item)));
       setPathTarget(null);
       useAppStore.getState().pushToast(t("dashboard:agent_cli_path_saved"), "success");
+      return true;
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
+      return false;
     } finally {
       setSavingPath(false);
     }
   };
+
+  const confirmLeave = useConfirmLeave();
+  const closePath = () => setPathTarget(null);
+  useLeaveGuard({
+    dirty: pathTarget !== null && pathDraft.trim() !== (pathTarget.explicit_path ?? ""),
+    saving: savingPath,
+    save: handleSavePath,
+    discard: closePath,
+  });
 
   return (
     <section aria-labelledby="agent-cli-section-title" className="flex flex-col gap-4">
@@ -234,7 +266,7 @@ export function AgentCliSection() {
           {engines.map((engine) => {
             const job = engine.active_job;
             const jobActive = job?.status === "queued" || job?.status === "running";
-            const actionBusy = busyEngine === engine.engine_kind || jobActive;
+            const actionBusy = busyEngines.has(engine.engine_kind) || jobActive;
             const canControlledUpdate =
               engine.installed &&
               (engine.update_policy === "managed_verified" || engine.update_policy === "controlled_channel");
@@ -298,7 +330,7 @@ export function AgentCliSection() {
                       <Button
                         variant={engine.installed ? "outline" : "default"}
                         size="sm"
-                        onClick={() => void handleInstall(engine)}
+                        onClick={() => void runAction(engine.engine_kind, "install")}
                         disabled={actionBusy}
                       >
                         {actionBusy ? (
@@ -313,7 +345,7 @@ export function AgentCliSection() {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => void handleUpdate(engine)}
+                        onClick={() => void runAction(engine.engine_kind, "update")}
                         disabled={actionBusy}
                       >
                         {actionBusy ? (
@@ -328,22 +360,7 @@ export function AgentCliSection() {
                 </div>
 
                 {job && (jobActive || job.status === "failed") && (
-                  <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-muted/30 p-2.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-muted-foreground">
-                        {jobActive
-                          ? t("dashboard:agent_cli_job_running", { stage: job.stage })
-                          : t("dashboard:agent_cli_job_failed")}
-                      </span>
-                      <span className="tabular-nums text-muted-foreground">{job.progress_percent}%</span>
-                    </div>
-                    {jobActive && <Progress value={job.progress_percent} />}
-                    {job.error && (
-                      <p role="alert" className="text-xs text-destructive wrap-break-word">
-                        {job.error}
-                      </p>
-                    )}
-                  </div>
+                  <CliJobProgress job={job} onJob={applyJob} reload={loadStatuses} />
                 )}
               </div>
             );
@@ -351,7 +368,7 @@ export function AgentCliSection() {
         </div>
       )}
 
-      <Dialog open={pathTarget !== null} onOpenChange={(open) => !open && !savingPath && setPathTarget(null)}>
+      <Dialog open={pathTarget !== null} onOpenChange={(open) => !open && !savingPath && confirmLeave(closePath)}>
         <DialogContent size="default">
           <DialogHeader>
             <DialogTitle>
@@ -377,7 +394,7 @@ export function AgentCliSection() {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setPathTarget(null)} disabled={savingPath}>
+            <Button variant="outline" onClick={() => confirmLeave(closePath)} disabled={savingPath}>
               {t("common:cancel")}
             </Button>
             {pathTarget?.explicit_path && (

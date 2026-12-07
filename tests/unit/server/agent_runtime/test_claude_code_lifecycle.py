@@ -244,3 +244,61 @@ async def test_expired_login_stays_pollable_during_retention(monkeypatch):
     assert terminal.status == "failed"
     assert terminal.error == "OAuth login expired"
     assert proc.reaped.is_set()
+
+
+async def test_cancelled_start_releases_registered_cli_lease(monkeypatch, tmp_path):
+    from server.agent_runtime.cli_manager import CliLifecycleManager
+
+    manager = CliLifecycleManager(data_root=tmp_path)
+    driver = ClaudeCodeDriver(default_cli_path=sys.executable, cli_manager=manager)
+    handle = await driver.open_session(
+        EngineSessionSpec(session_id="s", project_name="p", data_root=tmp_path, project_cwd=tmp_path, user_id="u")
+    )
+    acquired, resume = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    acquire = manager.leases.acquire
+
+    def gated_acquire(**kwargs):
+        lease = acquire(**kwargs)
+        loop.call_soon_threadsafe(acquired.set)
+        assert resume.wait(5)
+        return lease
+
+    monkeypatch.setattr(manager.leases, "acquire", gated_acquire)
+    task = asyncio.create_task(handle.start())
+    try:
+        async with asyncio.timeout(5):
+            await acquired.wait()
+            task.cancel()
+            resume.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    finally:
+        resume.set()
+    assert manager.leases.active_count("claude_code") == 0
+
+
+async def test_start_uses_current_binary_after_previous_version_was_pruned(monkeypatch, tmp_path):
+    from server.agent_runtime.cli_manager import CliLifecycleManager
+    from tests.unit.lib.agent.test_cli_lifecycle import _install_fake_managed
+
+    manager = CliLifecycleManager(data_root=tmp_path)
+    monkeypatch.delenv("ARCREEL_CLAUDE_CLI_PATH", raising=False)
+    _install_fake_managed(tmp_path, "A", b"first", leases=manager.leases)
+    handle = await ClaudeCodeDriver(cli_manager=manager).open_session(
+        EngineSessionSpec(session_id="s", project_name="p", data_root=tmp_path, project_cwd=tmp_path, user_id="u")
+    )
+    latest = _install_fake_managed(tmp_path, "B", b"second", leases=manager.leases)
+    commands = []
+
+    async def spawn(path, *args, **kwargs):
+        commands.append(path)
+        return CliProcess(args)
+
+    stub_cli_spawn(monkeypatch, spawn)
+    try:
+        await handle.start()
+        assert commands == [str(latest)]
+        assert manager.leases.active_versions("claude_code") == {"B"}
+    finally:
+        await handle.close()

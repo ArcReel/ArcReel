@@ -8,15 +8,14 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import unquote_plus
+from urllib.parse import urlsplit
 
+from lib.mcp_registry.credentials import protect_launch_credentials
 from lib.mcp_registry.models import (
     MCP_SERVER_NAME_RE,
     RESERVED_MCP_SERVER_NAMES,
     McpTransport,
     is_blocked_third_party_env_var,
-    is_env_var_reference,
-    is_sensitive_env_key,
     looks_like_hardcoded_secret,
 )
 
@@ -33,6 +32,7 @@ class DiscoveredMcpServer:
     source_path: str
     name: str
     transport: McpTransport
+    enabled: bool = True
     command: str | None = None
     args: tuple[str, ...] = ()
     cwd: str | None = None
@@ -40,6 +40,7 @@ class DiscoveredMcpServer:
     url: str | None = None
     headers: dict[str, str] = field(default_factory=dict)
     stripped_secret_keys: tuple[str, ...] = ()
+    launch_secret_keys: tuple[str, ...] = ()
     oauth_enabled: bool = False
     oauth_client_id: str | None = None
     oauth_authorization_url: str | None = None
@@ -71,47 +72,6 @@ def _sanitize_key_values(
     return clean, stripped
 
 
-def _has_literal_credential(key: str, value: str) -> bool:
-    return is_sensitive_env_key(key.replace("-", "_")) and bool(value.strip()) and not is_env_var_reference(value)
-
-
-def _sanitize_args(args: tuple[str, ...], stripped_keys: list[str]) -> tuple[str, ...]:
-    removed: set[int] = set()
-    for index, arg in enumerate(args):
-        if arg.startswith("-"):
-            flag, equals, value = arg.partition("=")
-            value_index = index if equals else index + 1
-            if value_index >= len(args):
-                continue
-            if not equals:
-                value = args[value_index]
-            if _has_literal_credential(flag, value):
-                if index not in removed:
-                    stripped_keys.append(f"arg:{flag}")
-                removed.update((index, value_index))
-        elif index not in removed and looks_like_hardcoded_secret("", arg, kind="env"):
-            stripped_keys.append(f"arg[{index}]")
-            removed.add(index)
-    return tuple(arg for index, arg in enumerate(args) if index not in removed)
-
-
-def _sanitize_url(url: str, stripped_keys: list[str]) -> str:
-    before_fragment, hash_mark, fragment = url.partition("#")
-    base, question_mark, query = before_fragment.partition("?")
-    if not question_mark:
-        return url
-
-    kept: list[str] = []
-    for parameter in query.split("&"):
-        raw_key, _, raw_value = parameter.partition("=")
-        key = unquote_plus(raw_key)
-        if _has_literal_credential(key, unquote_plus(raw_value)):
-            stripped_keys.append(f"url:{key}")
-        else:
-            kept.append(parameter)
-    return base + ("?" + "&".join(kept) if kept else "") + hash_mark + fragment
-
-
 def _extract_server_entry(
     *,
     source_cli: CliDiscoverySource,
@@ -131,8 +91,10 @@ def _extract_server_entry(
     raw_cmd = raw_cfg.get("command")
     raw_type = str(raw_cfg.get("type") or raw_cfg.get("transport") or "").strip().lower()
 
+    if raw_type == "sse":
+        return None
     transport: McpTransport
-    if raw_type in {"http", "streamable-http", "streamable_http", "sse"} or (
+    if raw_type in {"http", "streamable-http", "streamable_http"} or (
         isinstance(raw_url, str) and raw_url.strip() and not raw_cmd
     ):
         transport = "http"
@@ -190,15 +152,24 @@ def _extract_server_entry(
         url_str = str(raw_url or "").strip()
         if not url_str:
             return None
-        url_str = _sanitize_url(url_str, stripped_keys)
+        try:
+            parsed = urlsplit(url_str)
+        except ValueError:
+            return None
+        if "@" in parsed.netloc:
+            url_str = parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[-1]).geturl()
+        _, url_str, launch_secrets = protect_launch_credentials((), url_str, reserved=(*headers_clean, *stripped_keys))
+        stripped_keys.extend(launch_secrets)
         return DiscoveredMcpServer(
             source_cli=source_cli,
             source_path=str(source_path),
             name=name,
             transport="http",
+            enabled=raw_cfg.get("enabled") is not False,
             url=url_str,
             headers=headers_clean,
             stripped_secret_keys=tuple(dict.fromkeys(stripped_keys)),
+            launch_secret_keys=tuple(launch_secrets),
             oauth_enabled=oauth_enabled,
             oauth_client_id=oauth_client_id,
             oauth_authorization_url=oauth_auth_url,
@@ -208,7 +179,8 @@ def _extract_server_entry(
 
     raw_args = raw_cfg.get("args")
     args = tuple(str(a) for a in raw_args) if isinstance(raw_args, list) else ()
-    args = _sanitize_args(args, stripped_keys)
+    protected_args, _, launch_secrets = protect_launch_credentials(args, None, reserved=(*env_clean, *stripped_keys))
+    stripped_keys.extend(launch_secrets)
     raw_cwd = raw_cfg.get("cwd")
     cwd = str(raw_cwd).strip() if isinstance(raw_cwd, str) and raw_cwd.strip() else None
     return DiscoveredMcpServer(
@@ -217,10 +189,12 @@ def _extract_server_entry(
         name=name,
         transport="stdio",
         command=str(raw_cmd).strip(),
-        args=args,
+        args=tuple(protected_args),
+        enabled=raw_cfg.get("enabled") is not False,
         cwd=cwd,
         env=env_clean,
         stripped_secret_keys=tuple(dict.fromkeys(stripped_keys)),
+        launch_secret_keys=tuple(launch_secrets),
     )
 
 

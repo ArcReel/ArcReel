@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from lib.config.env_keys import (
     ANTHROPIC_ENV_KEYS,
@@ -17,7 +18,10 @@ from lib.config.env_keys import (
     is_secret_env_name,
 )
 from lib.db.models.mcp_server import McpServer
-from lib.infra.secret_store import SECRET_ENCRYPTION_KEY_ENV, SecretStore
+from lib.infra.api_errors import UnprocessableError
+from lib.infra.secret_store import SECRET_ENCRYPTION_KEY_ENV, SecretStore, SecretStoreDecryptionError
+
+logger = logging.getLogger(__name__)
 
 McpScope = Literal["instance", "project", "session"]
 McpTransport = Literal["stdio", "http"]
@@ -32,7 +36,6 @@ VALID_MCP_OAUTH_RELAY_MODES: frozenset[str] = frozenset({"direct", "reverse_rela
 RESERVED_MCP_SERVER_NAMES: frozenset[str] = frozenset({"arcreel"})
 MCP_SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 ENV_VAR_TOKEN_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^{}]*))?\}")
-PURE_ENV_VAR_REF_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 
 ARCREEL_INTERNAL_BLOCKED_ENV_VARS: frozenset[str] = frozenset(
     {
@@ -112,28 +115,55 @@ _SECRET_VALUE_PREFIXES: tuple[str, ...] = (
 )
 
 
-class McpRegistryValidationError(ValueError):
+LAUNCH_SECRET_PREFIX = "launch:"
+
+
+def remaining_missing_secrets(
+    keys: Sequence[str],
+    *,
+    env: Mapping[str, str],
+    secret_env: Mapping[str, str],
+    headers: Mapping[str, str],
+    secret_headers: Mapping[str, str],
+    has_oauth_secret: bool,
+    launch_values: Sequence[str],
+) -> list[str]:
+    configured = set(env) | set(secret_env) | set(headers) | set(secret_headers)
+    if has_oauth_secret:
+        configured.add("oauth_client_secret")
+    configured.update(LAUNCH_SECRET_PREFIX + name for name in secret_env)
+    referenced = {
+        LAUNCH_SECRET_PREFIX + match[1] for value in launch_values for match in ENV_VAR_TOKEN_RE.finditer(value)
+    }
+    return [
+        key
+        for key in dict.fromkeys(keys)
+        if key and key not in configured and (not key.startswith(LAUNCH_SECRET_PREFIX) or key in referenced)
+    ]
+
+
+class McpRegistryValidationError(UnprocessableError, ValueError):
     """Raised when an MCP server configuration violates registry validation rules."""
 
 
 def normalize_mcp_server_name(raw: str) -> str:
     name = raw.strip()
     if not name or not MCP_SERVER_NAME_RE.fullmatch(name):
-        raise McpRegistryValidationError(f"invalid MCP server name: {raw!r}")
+        raise McpRegistryValidationError("mcp_name_invalid")
     if name.lower() in RESERVED_MCP_SERVER_NAMES:
-        raise McpRegistryValidationError(f"MCP server name {name!r} is reserved")
+        raise McpRegistryValidationError("mcp_name_reserved")
     return name
 
 
 def normalize_scope(scope: str, scope_id: str | None) -> tuple[McpScope, str]:
     cleaned_scope = scope.strip().lower()
     if cleaned_scope not in VALID_MCP_SCOPES:
-        raise McpRegistryValidationError(f"invalid scope: {scope!r}")
+        raise McpRegistryValidationError("mcp_scope_invalid")
     cleaned_id = (scope_id or "").strip()
     if cleaned_scope == "instance":
         return "instance", ""
     if not cleaned_id:
-        raise McpRegistryValidationError(f"scope_id is required for scope {cleaned_scope!r}")
+        raise McpRegistryValidationError("mcp_scope_id_required")
     if cleaned_scope == "project":
         return "project", cleaned_id
     return "session", cleaned_id
@@ -141,45 +171,45 @@ def normalize_scope(scope: str, scope_id: str | None) -> tuple[McpScope, str]:
 
 def normalize_transport(transport: str) -> McpTransport:
     cleaned = transport.strip().lower()
-    if cleaned in {"streamable-http", "streamable_http", "sse"}:
+    if cleaned in {"streamable-http", "streamable_http"}:
         cleaned = "http"
     if cleaned not in VALID_MCP_TRANSPORTS:
-        raise McpRegistryValidationError(f"invalid transport: {transport!r}")
+        raise McpRegistryValidationError("mcp_transport_invalid")
     return "stdio" if cleaned == "stdio" else "http"
 
 
 def normalize_override_mode(mode: str | None) -> McpOverrideMode:
     cleaned = (mode or "define").strip().lower()
     if cleaned not in VALID_MCP_OVERRIDE_MODES:
-        raise McpRegistryValidationError(f"invalid override_mode: {mode!r}")
+        raise McpRegistryValidationError("mcp_override_invalid")
     return "toggle" if cleaned == "toggle" else "define"
 
 
 def normalize_oauth_relay_mode(mode: str | None) -> McpOAuthRelayMode:
     cleaned = (mode or "direct").strip().lower()
     if cleaned not in VALID_MCP_OAUTH_RELAY_MODES:
-        raise McpRegistryValidationError(f"invalid oauth_relay_mode: {mode!r}")
+        raise McpRegistryValidationError("mcp_oauth_relay_invalid")
     return "reverse_relay" if cleaned == "reverse_relay" else "direct"
 
 
 def validate_http_url(url: str) -> str:
     cleaned = url.strip()
-    parsed = urlparse(cleaned)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise McpRegistryValidationError(f"invalid HTTP MCP URL: {url!r}")
+    try:
+        parsed = urlparse(cleaned)
+        _ = parsed.port
+    except ValueError as exc:
+        raise McpRegistryValidationError("mcp_url_invalid") from exc
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+        raise McpRegistryValidationError("mcp_url_invalid")
     return cleaned
 
 
 def is_env_var_reference(value: str) -> bool:
     stripped = value.strip()
-    if not stripped:
-        return False
-    if PURE_ENV_VAR_REF_RE.fullmatch(stripped):
-        return True
     if stripped.lower().startswith("bearer "):
-        rest = stripped[7:].strip()
-        return bool(PURE_ENV_VAR_REF_RE.fullmatch(rest))
-    return False
+        stripped = stripped[7:].strip()
+    match = ENV_VAR_TOKEN_RE.fullmatch(stripped)
+    return match is not None and not match.group(2)
 
 
 def is_sensitive_env_key(key: str) -> bool:
@@ -239,6 +269,9 @@ def partition_plain_and_secret_mapping(
             continue
         plain.pop(k, None)
         secrets_map[k] = v
+    if kind == "header":
+        explicit_keys = {k.lower() for k in secrets_map}
+        plain = {k: v for k, v in plain.items() if k.lower() not in explicit_keys}
     return plain, secrets_map
 
 
@@ -255,6 +288,8 @@ def expand_env_references(
     value: str,
     *,
     host_env: Mapping[str, str] | None = None,
+    service_secrets: Mapping[str, str] | None = None,
+    encode_secret: bool = False,
 ) -> str:
     """Expand ``${ENV_VAR}`` placeholders while refusing ArcReel internal and media provider secrets."""
     source = host_env if host_env is not None else os.environ
@@ -263,6 +298,9 @@ def expand_env_references(
         var_name = match.group(1)
         if is_blocked_third_party_env_var(var_name):
             return ""
+        if service_secrets is not None and var_name in service_secrets:
+            secret = service_secrets[var_name]
+            return quote(secret, safe="") if encode_secret else secret
         return source.get(var_name, match.group(2) or "")
 
     return ENV_VAR_TOKEN_RE.sub(_replace, value)
@@ -360,6 +398,41 @@ class _MergeState:
     missing_secret_keys: list[str]
 
 
+def _http_origin(url: str) -> tuple[str, str | None, int] | None:
+    try:
+        parsed = urlparse(url)
+        if "${" in parsed.netloc:
+            return None
+        port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return None
+    return parsed.scheme, parsed.hostname, port
+
+
+def _same_http_origin(left: str, right: str) -> bool:
+    origin = _http_origin(left)
+    return origin is not None and origin == _http_origin(right)
+
+
+def _merge_values(
+    plain: dict[str, str],
+    encrypted: dict[str, str],
+    next_plain: dict[str, str],
+    next_encrypted: dict[str, str],
+    *,
+    headers: bool = False,
+) -> None:
+    key_of = str.lower if headers else str
+    replaced = {key_of(key) for key in (*next_plain, *next_encrypted)}
+    for mapping in (plain, encrypted):
+        for key in list(mapping):
+            if key_of(key) in replaced:
+                del mapping[key]
+    encrypted_keys = {key_of(key) for key in next_encrypted}
+    plain.update((k, v) for k, v in next_plain.items() if key_of(k) not in encrypted_keys)
+    encrypted.update(next_encrypted)
+
+
 def resolve_effective_mcp_servers(
     *,
     instance_rows: Sequence[McpServer],
@@ -430,6 +503,19 @@ def resolve_effective_mcp_servers(
                 existing.display_name = row.display_name
 
             if row.override_mode == "define":
+                if existing.transport != row.transport or (
+                    row.url and existing.url and not _same_http_origin(row.url, existing.url)
+                ):
+                    existing.plain_headers.clear()
+                    existing.secret_headers.clear()
+                    existing.plain_env.clear()
+                    existing.secret_env.clear()
+                    existing.oauth_client_secret_enc = None
+                    existing.oauth_client_id = None
+                    existing.oauth_authorization_url = None
+                    existing.oauth_token_url = None
+                    existing.oauth_scopes.clear()
+                    existing.missing_secret_keys.clear()
                 existing.transport = normalize_transport(row.transport)
                 if row.command is not None:
                     existing.command = row.command
@@ -452,58 +538,78 @@ def resolve_effective_mcp_servers(
                 if row.oauth_scopes_json is not None:
                     existing.oauth_scopes = list(row.oauth_scopes_json)
 
-            existing.plain_env.update(row_plain_env)
-            existing.secret_env.update(row_secret_env)
-            existing.plain_headers.update(row_plain_headers)
-            existing.secret_headers.update(row_secret_headers)
+            for key in row.missing_secret_keys_json or ():
+                if key.startswith(LAUNCH_SECRET_PREFIX):
+                    existing.secret_env.pop(key.removeprefix(LAUNCH_SECRET_PREFIX), None)
+            _merge_values(existing.plain_env, existing.secret_env, row_plain_env, row_secret_env)
+            _merge_values(
+                existing.plain_headers, existing.secret_headers, row_plain_headers, row_secret_headers, headers=True
+            )
 
-            remaining_missing = [
-                key
-                for key in existing.missing_secret_keys
-                if key not in existing.secret_env
-                and key not in existing.secret_headers
-                and key not in existing.plain_env
-                and key not in existing.plain_headers
-            ]
-            if row.missing_secret_keys_json:
-                for key in row.missing_secret_keys_json:
-                    if (
-                        key not in remaining_missing
-                        and key not in existing.secret_env
-                        and key not in existing.secret_headers
-                    ):
-                        remaining_missing.append(key)
-            existing.missing_secret_keys = remaining_missing
-            existing.needs_secrets = bool(remaining_missing)
+            existing.missing_secret_keys = remaining_missing_secrets(
+                [*existing.missing_secret_keys, *(row.missing_secret_keys_json or ())],
+                env=existing.plain_env,
+                secret_env=existing.secret_env,
+                headers=existing.plain_headers,
+                secret_headers=existing.secret_headers,
+                has_oauth_secret=bool(existing.oauth_client_secret_enc),
+                launch_values=(*existing.args, existing.url or ""),
+            )
+            existing.needs_secrets = bool(existing.missing_secret_keys)
 
-    def launch_value(value: str) -> str:
-        return expand_env_references(value, host_env=host_env) if decrypt_secrets else value
+    def launch_value(value: str, secrets: Mapping[str, str] | None = None, *, query: bool = False) -> str:
+        if not decrypt_secrets:
+            return value
+        return expand_env_references(value, host_env=host_env, service_secrets=secrets, encode_secret=query)
 
     resolved: list[ResolvedMcpServer] = []
     for name in sorted(merged_by_name):
         entry = merged_by_name[name]
-        if not include_disabled and not entry.enabled:
+        if (not include_disabled and not entry.enabled) or (
+            decrypt_secrets and any(key.startswith(LAUNCH_SECRET_PREFIX) for key in entry.missing_secret_keys)
+        ):
             continue
 
-        oauth_secret_plain: str | None = None
-        if decrypt_secrets and entry.oauth_client_secret_enc:
-            oauth_secret_plain = store.decrypt(entry.oauth_client_secret_enc)
+        try:
+            oauth_secret_plain: str | None = None
+            if decrypt_secrets and entry.oauth_client_secret_enc:
+                oauth_secret_plain = store.decrypt(entry.oauth_client_secret_enc)
 
-        resolved_env = _resolve_mapping(
-            entry.plain_env,
-            entry.secret_env,
-            secret_store=store,
-            host_env=host_env,
-            decrypt_secrets=decrypt_secrets,
+            resolved_env = _resolve_mapping(
+                entry.plain_env,
+                entry.secret_env,
+                secret_store=store,
+                host_env=host_env,
+                decrypt_secrets=decrypt_secrets,
+            )
+            resolved_env = {k: v for k, v in resolved_env.items() if not is_blocked_third_party_env_var(k)}
+            resolved_headers = _resolve_mapping(
+                entry.plain_headers,
+                entry.secret_headers,
+                secret_store=store,
+                host_env=host_env,
+                decrypt_secrets=decrypt_secrets,
+            )
+
+        except (SecretStoreDecryptionError, UnicodeError):
+            logger.warning("Skipping MCP service %s because its credentials could not be decrypted", name)
+            continue
+
+        service_secrets = (
+            {key: resolved_env[key] for key in entry.secret_env if key in resolved_env} if decrypt_secrets else {}
         )
-        resolved_env = {k: v for k, v in resolved_env.items() if not is_blocked_third_party_env_var(k)}
-        resolved_headers = _resolve_mapping(
-            entry.plain_headers,
-            entry.secret_headers,
-            secret_store=store,
-            host_env=host_env,
-            decrypt_secrets=decrypt_secrets,
-        )
+
+        url = entry.url
+        if url and decrypt_secrets:
+            prefix, mark, fragment = url.partition("#")
+            base, question, query = prefix.partition("?")
+            url = (
+                launch_value(base, service_secrets)
+                + question
+                + launch_value(query, service_secrets, query=True)
+                + mark
+                + launch_value(fragment, service_secrets)
+            )
 
         resolved.append(
             ResolvedMcpServer(
@@ -515,10 +621,10 @@ def resolve_effective_mcp_servers(
                 inherited_from_scope=entry.inherited_from_scope,
                 source_server_id=entry.source_server_id,
                 command=launch_value(entry.command) if entry.command else entry.command,
-                args=tuple(map(launch_value, entry.args)),
+                args=tuple(launch_value(arg, service_secrets) for arg in entry.args),
                 cwd=launch_value(entry.cwd) if entry.cwd else entry.cwd,
                 env=resolved_env,
-                url=launch_value(entry.url) if entry.url else entry.url,
+                url=url,
                 headers=resolved_headers,
                 oauth=McpOAuthMetadata(
                     enabled=entry.oauth_enabled,
@@ -530,7 +636,7 @@ def resolve_effective_mcp_servers(
                     scopes=tuple(entry.oauth_scopes),
                 ),
                 needs_secrets=entry.needs_secrets,
-                missing_secret_keys=tuple(entry.missing_secret_keys),
+                missing_secret_keys=tuple(key.removeprefix(LAUNCH_SECRET_PREFIX) for key in entry.missing_secret_keys),
                 secret_env_keys=tuple(sorted(entry.secret_env.keys())),
                 secret_header_keys=tuple(sorted(entry.secret_headers.keys())),
                 has_oauth_client_secret=bool(entry.oauth_client_secret_enc),

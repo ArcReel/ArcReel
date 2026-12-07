@@ -501,3 +501,77 @@ async def test_invalid_rewrite_preserves_running_parent_and_unmapped_first_entry
         assert rewritten["session_id"] != sid
         assert driver.opened_specs[-1].fork_from_thread_id is None
         assert driver.opened_specs[-1].resume_thread_id is None
+
+
+async def test_registry_load_failure_revokes_issued_token(runtime, monkeypatch):
+    _, _, service, _ = runtime
+    registry = SessionMCPTokenRegistry()
+    manager = service.session_manager
+    manager.configure_session_mcp(registry, lambda: "http://127.0.0.1/mcp")
+    issued = []
+    issue = registry.issue
+
+    def issue_token(**kwargs):
+        token = issue(**kwargs)
+        issued.append(token.token)
+        return token
+
+    async def fail_read(*args, **kwargs):
+        raise RuntimeError("registry unavailable")
+
+    monkeypatch.setattr(registry, "issue", issue_token)
+    monkeypatch.setattr("server.agent_runtime.session_manager._load_session_mcp_servers", fail_read)
+    with pytest.raises(AgentStartupError):
+        await manager.send_new_session("demo", "first")
+    assert len(issued) == 1
+    assert registry.resolve(issued[0]) is None
+
+
+@pytest.mark.parametrize("connection_path", [None, "connection-cli"])
+async def test_subscription_probe_uses_effective_cli_path(runtime, monkeypatch, connection_path):
+    from lib.config.repository import SystemSettingRepository
+
+    driver, factory, service, root = runtime
+    async with factory() as db:
+        conn = await AgentConnectionRepository(db).create(
+            display_name="Subscription",
+            auth_mode="subscription",
+            billing_mode="subscription",
+            engine_kind="claude_code",
+            cli_path=connection_path,
+            account_ref=driver.current_account_ref,
+        )
+        await SystemSettingRepository(db).upsert("agent_cli_path_claude_code", str(root / "instance-cli"))
+        await db.commit()
+    paths = []
+    probe = driver.probe_auth
+
+    async def observe(**kwargs):
+        paths.append(kwargs["cli_path"])
+        return await probe(**kwargs)
+
+    monkeypatch.setattr(driver, "probe_auth", observe)
+    await _completed_session(service, connection_id=conn.id)
+    assert paths == [connection_path or str(root / "instance-cli")]
+
+
+async def test_nonresident_identity_initialize_receives_instance_cli(runtime):
+    from lib.config.repository import SystemSettingRepository
+
+    driver, factory, service, root = runtime
+    instance_path = str(root / "instance-cli")
+    async with factory() as db:
+        conn = await AgentConnectionRepository(db).create(
+            display_name="Subscription",
+            auth_mode="subscription",
+            billing_mode="subscription",
+            engine_kind="claude_code",
+            account_ref=driver.current_account_ref,
+        )
+        await SystemSettingRepository(db).upsert("agent_cli_path_claude_code", instance_path)
+        await db.commit()
+    sid = await _completed_session(service, connection_id=conn.id)
+    await service.session_manager.close_session(sid)
+    driver.logged_in = False
+    await service.update_session_config("demo", sid, reasoning_effort_provided=True, reasoning_effort="high")
+    assert driver.opened_specs[-1].explicit_cli_path == instance_path

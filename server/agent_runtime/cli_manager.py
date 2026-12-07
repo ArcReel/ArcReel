@@ -5,9 +5,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import platform
 import secrets
 import shutil
+import signal
+import subprocess
+import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,9 +23,9 @@ import httpx
 from lib.agent.cli_lifecycle import (
     CLI_ENGINE_SPECS,
     MANAGED_ENGINE_KINDS,
-    CliActiveSessionConflictError,
     CliChecksumVerificationError,
     CliInstallChannel,
+    CliJobConflictError,
     CliLeaseManager,
     CliLifecycleError,
     CliManualUpdateRequiredError,
@@ -35,10 +39,10 @@ from lib.agent.cli_lifecycle import (
     read_managed_current,
     resolve_cli_executable,
 )
-from lib.infra.async_thread import run_sync_transaction
+from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
-from server.agent_runtime.process_env import build_allowlisted_base_env
+from server.agent_runtime.process_env import build_allowlisted_base_env, build_claude_cli_env
 
 logger = logging.getLogger(__name__)
 
@@ -61,23 +65,23 @@ class CliJobStatus:
     version: str | None = None
     message: str | None = None
     error: str | None = None
+    diagnostic: str | None = None
     started_at: str = ""
     finished_at: str | None = None
+    requested_version: str | None = None
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "job_id": self.job_id,
-            "engine_kind": self.engine_kind,
-            "action": self.action,
-            "status": self.status,
-            "stage": self.stage,
-            "progress_percent": self.progress_percent,
-            "version": self.version,
-            "message": self.message,
-            "error": self.error,
-            "started_at": self.started_at,
-            "finished_at": self.finished_at,
-        }
+    def fail(self, exc: BaseException) -> None:
+        self.status = self.stage = "failed"
+        if isinstance(exc, CliLifecycleError):
+            self.error = exc.message_key
+        elif isinstance(exc, TimeoutError):
+            self.error = "cli_operation_timeout"
+        elif isinstance(exc, asyncio.CancelledError):
+            self.error = "cli_operation_cancelled"
+        else:
+            self.error = "cli_operation_failed"
+        self.diagnostic = redact_diagnostic_text(exc) or type(exc).__name__
+        logger.warning("CLI %s failed for %s: %s", self.action, self.engine_kind, self.diagnostic)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +102,7 @@ class CliEngineStatus:
     active_lease_count: int
     update_command: tuple[str, ...] | None
     manual_install_hint: str
-    active_job: dict[str, object] | None = None
+    active_job: CliJobStatus | None = None
 
 
 def _current_claude_platform_key() -> str:
@@ -197,8 +201,8 @@ def _default_download_to(url: str, destination: Path) -> None:
                 fh.write(chunk)
 
 
-async def _probe_cli_version(executable_path: str, version_args: tuple[str, ...]) -> str | None:
-    env = build_allowlisted_base_env()
+async def _probe_cli_version(executable_path: str, version_args: tuple[str, ...], *, engine_kind: str) -> str | None:
+    env = build_claude_cli_env() if engine_kind == "claude_code" else build_allowlisted_base_env()
     try:
         proc = await asyncio.create_subprocess_exec(
             executable_path,
@@ -222,6 +226,23 @@ async def _probe_cli_version(executable_path: str, version_args: tuple[str, ...]
     if not text:
         return None
     return text.splitlines()[0].strip()[:120]
+
+
+async def _terminate_updater(proc: asyncio.subprocess.Process) -> None:
+    if os.name == "nt":
+        # taskkill /T includes children started by the package manager.
+        await asyncio.to_thread(
+            subprocess.run, ["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False
+        )
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    # Drain the pipes before wait() so a child with a full stdout buffer cannot block cleanup.
+    await proc.communicate()
+    await proc.wait()
 
 
 ManifestFetcher = Callable[[str, str | None], Awaitable[ManagedReleaseArtifact]]
@@ -291,10 +312,10 @@ class CliLifecycleManager:
         )
         version: str | None = None
         if resolved.executable_path:
-            version = await _probe_cli_version(resolved.executable_path, spec.version_args)
+            version = await _probe_cli_version(resolved.executable_path, spec.version_args, engine_kind=engine_kind)
         managed_current = await asyncio.to_thread(read_managed_current, engine_kind, data_root=self.data_root)
         managed_versions = await asyncio.to_thread(list_managed_versions, engine_kind, data_root=self.data_root)
-        active_job = self.latest_job_for(engine_kind)
+        active_count = await asyncio.to_thread(self.leases.active_count, engine_kind)
         return CliEngineStatus(
             engine_kind=engine_kind,
             display_name=spec.display_name,
@@ -309,10 +330,10 @@ class CliLifecycleManager:
             supports_managed_distribution=spec.supports_managed_distribution,
             managed_version=managed_current[0] if managed_current is not None else None,
             managed_versions=tuple(managed_versions),
-            active_lease_count=self.leases.active_count(engine_kind),
+            active_lease_count=active_count,
             update_command=resolved.update_command,
             manual_install_hint=spec.manual_install_hint,
-            active_job=active_job.to_dict() if active_job is not None else None,
+            active_job=self.latest_job_for(engine_kind),
         )
 
     async def get_all_statuses(self, *, explicit_paths: Mapping[str, str] | None = None) -> list[CliEngineStatus]:
@@ -335,8 +356,13 @@ class CliLifecycleManager:
                 f"{spec.display_name} does not provide a checksum-verified official managed distribution; "
                 f"install manually ({spec.manual_install_hint})"
             )
+        version = (version or "").strip() or None
         existing = self.latest_job_for(engine_kind)
         if existing is not None and existing.status in {"queued", "running"}:
+            if existing.action != "install" or (
+                version is not None and version not in {existing.requested_version, existing.version}
+            ):
+                raise CliJobConflictError("another CLI installation or update is running")
             return existing
 
         job = CliJobStatus(
@@ -347,6 +373,7 @@ class CliLifecycleManager:
             stage="queued",
             progress_percent=0,
             version=version,
+            requested_version=version,
             started_at=datetime.now(UTC).isoformat(),
         )
         self._jobs[job.job_id] = job
@@ -382,10 +409,7 @@ class CliLifecycleManager:
                 job.status = "completed"
                 job.message = f"Installed {job.engine_kind} {artifact.version}"
             except Exception as exc:
-                job.status = "failed"
-                job.stage = "failed"
-                job.error = redact_diagnostic_text(exc)
-                logger.warning("Managed CLI install failed engine=%s: %s", job.engine_kind, job.error)
+                job.fail(exc)
             finally:
                 job.finished_at = datetime.now(UTC).isoformat()
 
@@ -411,17 +435,31 @@ class CliLifecycleManager:
                 f"{spec.display_name} ({resolved.install_channel}) requires manual update: {spec.manual_install_hint}"
             )
 
-        if resolved.executable_path and await asyncio.to_thread(
-            self.leases.has_active_lease_for_path, resolved.executable_path
-        ):
-            raise CliActiveSessionConflictError(
-                f"{spec.display_name} has active running sessions using {resolved.executable_path}; "
-                "finish active sessions or switch to managed installation before updating in-place"
-            )
-
         existing = self.latest_job_for(engine_kind)
         if existing is not None and existing.status in {"queued", "running"}:
+            if existing.action != "update":
+                raise CliJobConflictError("another CLI installation is running")
             return existing
+
+        assert resolved.executable_path is not None
+        path = resolved.executable_path
+        reservation: frozenset[str] = frozenset()
+
+        def reserve() -> None:
+            nonlocal reservation
+            reservation = self.leases.begin_update(path)
+
+        try:
+            await run_sync_transaction(reserve)
+        except asyncio.CancelledError:
+            if reservation:
+                await run_sync_transaction(self.leases.finish_update, reservation)
+            raise
+        # Another request may have queued an install while the filesystem lock was held.
+        existing = self.latest_job_for(engine_kind)
+        if existing is not None and existing.status in {"queued", "running"}:
+            await run_sync_transaction(self.leases.finish_update, reservation)
+            raise CliJobConflictError("another CLI job is running")
 
         job = CliJobStatus(
             job_id=f"cli-job-{secrets.token_hex(6)}",
@@ -435,14 +473,26 @@ class CliLifecycleManager:
         self._jobs[job.job_id] = job
         self._latest_job_by_engine[engine_kind] = job.job_id
         task = asyncio.create_task(
-            self._run_channel_update(job, resolved.update_command),
+            self._run_channel_update(
+                job,
+                resolved.update_command,
+                native_claude=engine_kind == "claude_code" and resolved.install_channel == "native_updater",
+            ),
             name=f"cli-update-{engine_kind}",
         )
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+
+        def finished(completed: asyncio.Task[None]) -> None:
+            self._tasks.discard(completed)
+            self.leases.finish_update(reservation)
+            if completed.cancelled():
+                job.fail(asyncio.CancelledError())
+                job.finished_at = datetime.now(UTC).isoformat()
+
+        task.add_done_callback(finished)
         return job
 
-    async def _run_channel_update(self, job: CliJobStatus, command: tuple[str, ...]) -> None:
+    async def _run_channel_update(self, job: CliJobStatus, command: tuple[str, ...], *, native_claude: bool) -> None:
         async with self._lock_for(job.engine_kind):
             job.status = "running"
             job.stage = "running_updater"
@@ -455,15 +505,25 @@ class CliLifecycleManager:
                 if not resolved_exec:
                     raise CliLifecycleError(f"update tool not found: {executable}")
                 command = (resolved_exec, *command[1:])
-                env = build_allowlisted_base_env()
-                proc = await asyncio.create_subprocess_exec(
-                    *command,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                    env=env,
+                env = build_claude_cli_env() if native_claude else build_allowlisted_base_env()
+                spawning = asyncio.create_task(
+                    asyncio.create_subprocess_exec(
+                        *command,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.STDOUT,
+                        env=env,
+                        start_new_session=sys.platform != "win32",
+                        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0,
+                    )
                 )
-                async with asyncio.timeout(180.0):
-                    stdout, _ = await proc.communicate()
+                try:
+                    proc = await asyncio.shield(spawning)
+                    async with asyncio.timeout(180.0):
+                        stdout, _ = await proc.communicate()
+                except (TimeoutError, asyncio.CancelledError):
+                    proc = await run_noninterruptible_async(spawning)
+                    await run_noninterruptible_async(_terminate_updater(proc))
+                    raise
                 output = redact_diagnostic_text(stdout.decode("utf-8", errors="replace").strip())
                 if proc.returncode != 0:
                     raise CliLifecycleError(f"updater exited with code {proc.returncode}: {output[-300:]}")
@@ -472,10 +532,7 @@ class CliLifecycleManager:
                 job.progress_percent = 100
                 job.message = output.splitlines()[-1][:200] if output else "Update completed"
             except Exception as exc:
-                job.status = "failed"
-                job.stage = "failed"
-                job.error = redact_diagnostic_text(exc)
-                logger.warning("Controlled CLI update failed engine=%s: %s", job.engine_kind, job.error)
+                job.fail(exc)
             finally:
                 job.finished_at = datetime.now(UTC).isoformat()
 

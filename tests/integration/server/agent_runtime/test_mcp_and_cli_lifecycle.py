@@ -32,9 +32,17 @@ from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.session_manager import DriverDelegatedSessionRunner, SessionManager
 from server.agent_runtime.session_store import SessionMetaStore
 from server.auth import CurrentUserInfo, get_current_user
+from server.error_handlers import register_error_handlers
 from server.routers.agent_cli import get_cli_manager
 from server.routers.agent_cli import router as agent_cli_router
 from server.routers.mcp_registry import router as mcp_registry_router
+
+
+@pytest.fixture(autouse=True)
+def _bind_runtime_session(session_factory, monkeypatch):
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, session_factory)
 
 
 def _make_exec(path: Path, body: str = "#!/bin/sh\necho 1.2.3\n") -> Path:
@@ -47,6 +55,7 @@ def _make_exec(path: Path, body: str = "#!/bin/sh\necho 1.2.3\n") -> Path:
 
 def _build_test_app(session_factory: Any, *, cli_manager: CliLifecycleManager | None = None) -> FastAPI:
     test_app = FastAPI()
+    register_error_handlers(test_app)
     test_app.include_router(mcp_registry_router, prefix="/api/v1")
     test_app.include_router(agent_cli_router, prefix="/api/v1")
 
@@ -138,7 +147,7 @@ async def test_import_marks_stripped_args_and_url_secrets_missing_on_readback(
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "data"))
     servers = {
         "cli": {"command": "test-mcp", "args": ["--token=fixture-cli-value", "--verbose"]},
-        "http": {"url": "https://mcp.example/mcp?exaApiKey=fixture-url-value&lang=en"},
+        "http": {"url": "https://fixture-user:fixture-pw@mcp.example/mcp?exaApiKey=fixture-url-value&lang=en"},
     }
     (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
     transport = httpx.ASGITransport(app=_build_test_app(session_factory))
@@ -150,16 +159,31 @@ async def test_import_marks_stripped_args_and_url_secrets_missing_on_readback(
         )
         readback = await client.get("/api/v1/mcp-servers")
 
+        async with session_factory() as db:
+            assert not await McpServerRepository(db).resolve_effective(host_env={"TOKEN": "unrelated"})
+
+        for row in readback.json()["servers"]:
+            [key] = row["missing_launch_secret_keys"]
+            assert row["missing_secret_keys"] == [key]
+            patched = await client.patch(f"/api/v1/mcp-servers/{row['id']}", json={"secret_env": {key: "new-value"}})
+            assert patched.status_code == 200
+            assert not patched.json()["needs_secrets"]
+        async with session_factory() as db:
+            cli, web = await McpServerRepository(db).resolve_effective()
+            assert cli.args == ("--token=new-value", "--verbose")
+            assert web.url == "https://mcp.example/mcp?exaApiKey=new-value&lang=en"
+
     for response in (listing, imported, readback):
         assert response.status_code == 200
         assert "fixture-cli-value" not in response.text
         assert "fixture-url-value" not in response.text
+        assert "fixture-pw" not in response.text
     for view in ("servers", "effective"):
         rows = {row["name"]: row for row in readback.json()[view]}
-        assert rows["cli"]["args"] == ["--verbose"]
-        assert rows["http"]["url"] == "https://mcp.example/mcp?lang=en"
-        assert rows["cli"]["missing_secret_keys"] == ["arg:--token"]
-        assert rows["http"]["missing_secret_keys"] == ["url:exaApiKey"]
+        assert rows["cli"]["args"] == ["--token=${TOKEN}", "--verbose"]
+        assert rows["http"]["url"] == "https://mcp.example/mcp?exaApiKey=${EXA_API_KEY}&lang=en"
+        assert rows["cli"]["missing_secret_keys"] == ["TOKEN"]
+        assert rows["http"]["missing_secret_keys"] == ["EXA_API_KEY"]
         assert all(row["needs_secrets"] for row in rows.values())
 
 
@@ -317,7 +341,16 @@ async def test_agent_cli_api_status_explicit_path_install_and_manual_policy(
     payload = b"#!/bin/sh\necho '2.5.0 (Claude Code)'\n"
     expected_sha = hashlib.sha256(payload).hexdigest()
 
+    manifest_entered = asyncio.Event()
+    allow_manifest = asyncio.Event()
+    install_finished = asyncio.Event()
+
     async def _fake_manifest(engine_kind: str, version: str | None) -> ManagedReleaseArtifact:
+        task = asyncio.current_task()
+        assert task is not None
+        task.add_done_callback(lambda _: install_finished.set())
+        manifest_entered.set()
+        await allow_manifest.wait()
         return ManagedReleaseArtifact(
             engine_kind=engine_kind,
             version=version or "2.5.0",
@@ -359,14 +392,16 @@ async def test_agent_cli_api_status_explicit_path_install_and_manual_policy(
         assert install_resp.status_code == 200
         job_id = install_resp.json()["job_id"]
 
-        final_job: dict[str, Any] = {}
-        for _ in range(50):
-            job_resp = await client.get(f"/api/v1/agent/cli/jobs/{job_id}")
-            assert job_resp.status_code == 200
-            final_job = job_resp.json()
-            if final_job["status"] in {"completed", "failed"}:
-                break
-            await asyncio.sleep(0.02)
+        await asyncio.wait_for(manifest_entered.wait(), 5)
+        try:
+            conflict = await client.post("/api/v1/agent/cli/claude_code/install", json={"version": "another"})
+            assert conflict.status_code == 409
+        finally:
+            allow_manifest.set()
+            await asyncio.wait_for(install_finished.wait(), 5)
+        job_resp = await client.get(f"/api/v1/agent/cli/jobs/{job_id}")
+        assert job_resp.status_code == 200
+        final_job = job_resp.json()
         assert final_job["status"] == "completed"
 
         status_resp = await client.get("/api/v1/agent/cli/status")
@@ -375,3 +410,279 @@ async def test_agent_cli_api_status_explicit_path_install_and_manual_policy(
         assert claude_status["installed"] is True
         assert claude_status["resolved_source"] == "managed"
         assert claude_status["managed_version"] == "2.5.0"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "", {"name": "sample", "transport": "http", "url": "https://sample.invalid"}),
+        ("PATCH", "/1", {"enabled": False}),
+        ("DELETE", "/1", None),
+        ("POST", "/import", {"items": []}),
+    ],
+)
+async def test_embedded_registry_read_only(session_factory, monkeypatch, method, path, body):
+    from server.auth import create_token
+
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", "test-only-registry-signer")
+    app = _build_test_app(session_factory)
+    del app.dependency_overrides[get_current_user]
+    base = "/api/v1/mcp-servers"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        client.headers["Authorization"] = "Bearer " + create_token("creator")
+        if method in {"DELETE", "PATCH"}:
+            seeded = await client.post(base, json={"name": "seeded", "command": "sample"})
+            assert seeded.status_code == 201
+            path = f"/{seeded.json()['id']}"
+        client.headers["Authorization"] = "Bearer " + create_token("embedded-agent")
+        assert (await client.get(base)).status_code == 200
+        assert (await client.request(method, base + path, json=body)).status_code == 403
+        client.headers["Authorization"] = "Bearer " + create_token("creator")
+        assert (await client.request(method, base + path, json=body)).status_code in (200, 201, 204)
+
+
+async def test_registry_localized_validation(session_factory):
+    app = _build_test_app(session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        base = "/api/v1/mcp-servers"
+        for req, code in [
+            ({"name": "arcreel", "command": "example"}, 422),
+            ({"name": "demo", "command": "example"}, 201),
+            ({"name": "demo", "command": "example"}, 409),
+        ]:
+            res = await client.post(base, json=req, headers={"Accept-Language": "zh"})
+            assert res.status_code == code
+            if code != 201:
+                assert any("\u4e00" <= c <= "\u9fff" for c in res.json()["detail"])
+        res = await client.patch(base + "/999", json={"enabled": False})
+        assert res.status_code == 404
+        assert "服务" in res.json()["detail"]
+
+
+async def test_invalid_ipv6_url_is_422(session_factory):
+    app = _build_test_app(session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.post("/api/v1/mcp-servers", json={"name": "demo", "transport": "http", "url": "http://[::1"})
+        assert res.status_code == 422
+
+
+async def test_manual_launch_credentials_round_trip(session_factory, tmp_path):
+    async with session_factory() as db:
+        repo = McpServerRepository(db, data_root=tmp_path)
+        cli = await repo.create(name="cli", command="example", args=["--token=demo-secret"])
+        web = await repo.create(name="web", transport="http", url="https://sample.invalid")
+        await repo.update(web, url="https://sample.invalid?apiKey=a%2Fb%26c")
+        assert cli.args_json == ["--token=${TOKEN}"]
+        assert web.url == "https://sample.invalid?apiKey=${API_KEY}"
+        assert cli.secret_env_json
+        assert cli.secret_env_json["TOKEN"].startswith("enc:v1:")
+        assert web.secret_env_json
+        assert web.secret_env_json["API_KEY"].startswith("enc:v1:")
+        a, b = await repo.resolve_effective(host_env={"TOKEN": "host"})
+        assert a.args == ("--token=demo-secret",)
+        assert b.url == "https://sample.invalid?apiKey=a%2Fb%26c"
+        assert b.headers == {}
+
+
+async def test_plain_replacement_retires_ciphertext(session_factory, tmp_path):
+    async with session_factory() as db:
+        repo = McpServerRepository(db, data_root=tmp_path)
+        row = await repo.create(
+            name="example",
+            command="example",
+            secret_env={"TOKEN": "old"},
+            secret_headers={"Authorization": "old", "X-Keep": "keep"},
+        )
+        await repo.update(row, env={"TOKEN": "${NEW}"}, headers={"authorization": "Bearer ${NEW}"})
+        [item] = await repo.resolve_effective(host_env={"NEW": "new"})
+        assert item.env == {"TOKEN": "new"}
+        assert item.headers == {"authorization": "Bearer new", "X-Keep": "keep"}
+
+
+async def test_concurrent_patch_merges_secret_keys(concurrent_session_factory, tmp_path):
+    app = _build_test_app(concurrent_session_factory)
+    async with concurrent_session_factory() as db:
+        row = await McpServerRepository(db, data_root=tmp_path).create(name="example", command="example")
+        await db.commit()
+        url = f"/api/v1/mcp-servers/{row.id}"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        results = await asyncio.gather(
+            *(client.patch(url, json={"secret_headers": {key: "fixture"}}) for key in ("First", "Second", "Third"))
+        )
+        assert all(r.status_code == 200 for r in results)
+        [result] = (await client.get("/api/v1/mcp-servers")).json()["servers"]
+        assert result["secret_header_keys"] == ["First", "Second", "Third"]
+
+
+async def test_retire_and_restore_registry_records(session_factory, tmp_path):
+    from lib.db.repositories.project_records import restore_project_records, retire_project_records
+
+    async with session_factory() as db:
+        repo = McpServerRepository(db, data_root=tmp_path)
+        for scope in ("instance", "project", "session"):
+            await repo.create(name="demo", command="example", scope=scope, scope_id="demo")
+        tombstone, _ = await retire_project_records(db, "demo")
+        assert not await repo.list_rows(scope="project", scope_id="demo")
+        await restore_project_records(db, tombstone, "demo-2")
+        assert len(await repo.list_rows(scope="project", scope_id="demo-2")) == 1
+        assert len(await repo.list_rows(scope="session", scope_id="demo")) == 1
+        assert len(await repo.list_rows(scope="instance")) == 1
+
+
+async def test_retirement_removes_only_project_memory(session_factory):
+    from lib.db.base import utc_now
+    from lib.db.models.agent_memory_search import AgentMemorySearchDoc
+    from lib.db.repositories.project_records import retire_project_records
+
+    async with session_factory() as db:
+        for kind in ("project", "user"):
+            db.add(AgentMemorySearchDoc(scope_kind=kind, scope_key="demo", filename="page.md", updated_at=utc_now()))
+        await db.flush()
+        await retire_project_records(db, "demo")
+        assert await db.get(AgentMemorySearchDoc, ("project", "demo", "page.md")) is None
+        assert await db.get(AgentMemorySearchDoc, ("user", "demo", "page.md")) is not None
+
+
+def test_windows_launcher_resolves_configured_path(tmp_path, monkeypatch):
+    from server import mcp_stdio_launcher
+
+    tool = _make_exec(tmp_path / "sample.exe")
+    config = {"command": tool.name, "args": [], "env": {"PATH": str(tmp_path)}, "cwd": None}
+    monkeypatch.setenv("TEST_MCP_PAYLOAD", base64.urlsafe_b64encode(json.dumps(config).encode()).decode())
+    monkeypatch.setattr(mcp_stdio_launcher.platform, "system", lambda: "Windows")
+
+    def run(cmd, **kwargs):
+        assert Path(cmd[0]) == tool.resolve()
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(mcp_stdio_launcher.subprocess, "run", run)
+    assert mcp_stdio_launcher.main(["--payload-env", "TEST_MCP_PAYLOAD"]) == 0
+
+
+@pytest.mark.parametrize(("method", "action"), [("PUT", "path"), ("POST", "install"), ("POST", "update")])
+async def test_cli_mutations_require_creator_identity(session_factory, tmp_path, monkeypatch, method, action):
+    from unittest.mock import AsyncMock
+
+    from server.agent_runtime.cli_manager import CliJobStatus
+    from server.auth import EMBEDDED_AGENT_SUB, create_token
+
+    manager = CliLifecycleManager(data_root=tmp_path)
+    job = CliJobStatus("example", "claude_code", "install", "queued", "queued", 0)
+    monkeypatch.setattr(manager, "start_managed_install", AsyncMock(return_value=job))
+    monkeypatch.setattr(manager, "start_controlled_update", AsyncMock(return_value=job))
+    monkeypatch.setattr("server.agent_runtime.cli_manager._probe_cli_version", AsyncMock(return_value="1"))
+    app = _build_test_app(session_factory, cli_manager=manager)
+    del app.dependency_overrides[get_current_user]
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        route = f"/api/v1/agent/cli/claude_code/{action}"
+        for subject, expected in ((EMBEDDED_AGENT_SUB, 403), ("admin", 200)):
+            headers = {"Authorization": f"Bearer {create_token(subject)}"}
+            response = await client.request(method, route, json={}, headers=headers)
+            assert response.status_code == expected
+            assert (await client.get("/api/v1/agent/cli/status", headers=headers)).status_code == 200
+
+
+async def test_cli_path_and_job_errors_follow_request_language(session_factory, tmp_path, monkeypatch):
+    from lib.agent.cli_lifecycle import CliChecksumVerificationError
+    from server.agent_runtime.cli_manager import CliJobStatus
+
+    manager = CliLifecycleManager(data_root=tmp_path)
+    failed = CliJobStatus("sample", "codex", "install", "running", "verifying", 50)
+    failed.fail(CliChecksumVerificationError("digest mismatch"))
+    monkeypatch.setattr(manager, "get_job", lambda job_id: failed if job_id == "sample" else None)
+    app = _build_test_app(session_factory, cli_manager=manager)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        for lang, expected in [("zh", "绝对路径"), ("en", "absolute path")]:
+            response = await client.put(
+                "/api/v1/agent/cli/claude_code/path", json={"cli_path": "relative"}, headers={"Accept-Language": lang}
+            )
+            assert response.status_code == 422
+            assert expected in response.json()["detail"]
+            failed_job = await client.get("/api/v1/agent/cli/jobs/sample", headers={"Accept-Language": lang})
+            assert failed_job.status_code == 200
+            assert ("校验" if lang == "zh" else "verification") in failed_job.json()["error"]
+            assert failed_job.json()["diagnostic"] == "digest mismatch"
+        job = await client.get("/api/v1/agent/cli/jobs/missing", headers={"Accept-Language": "zh"})
+        assert job.status_code == 404
+        assert "任务" in job.json()["detail"]
+
+
+async def test_purge_removes_only_tombstone_secrets_and_memory(session_factory):
+    from lib.db.base import utc_now
+    from lib.db.models.agent_memory_search import AgentMemorySearchDoc
+    from lib.material.formal_objects import release_holder
+
+    tombstone = "demo#deleted-20261207T120000Z"
+    async with session_factory() as db:
+        repo = McpServerRepository(db)
+        for project in (tombstone, "demo"):
+            await repo.create(name="example", scope="project", scope_id=project, command="example")
+            db.add(
+                AgentMemorySearchDoc(scope_kind="project", scope_key=project, filename="page.md", updated_at=utc_now())
+            )
+        await db.commit()
+    await release_holder(tombstone, session_factory)
+    async with session_factory() as db:
+        assert await db.get(AgentMemorySearchDoc, ("project", tombstone, "page.md")) is None
+        assert await db.get(AgentMemorySearchDoc, ("project", "demo", "page.md")) is not None
+        [row] = await McpServerRepository(db).list_rows(scope="project")
+        assert row.scope_id == "demo"
+
+
+async def test_import_retains_disabled_codex_definition(session_factory, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/config.toml").write_text('[mcp_servers.paused]\ncommand="example"\nenabled=false\n')
+    app = _build_test_app(session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.post(
+            "/api/v1/mcp-servers/import", json={"items": [{"source_cli": "codex", "name": "paused"}]}
+        )
+        assert res.status_code == 200
+        assert res.json()["imported"][0]["enabled"] is False
+    async with session_factory() as db:
+        assert not await McpServerRepository(db).resolve_effective()
+
+
+async def test_legacy_import_cannot_acknowledge_a_lost_argument_location(session_factory):
+    async with session_factory() as db:
+        row = await McpServerRepository(db).create(
+            name="legacy", command="example", source="imported:codex", missing_secret_keys=["arg:--token"]
+        )
+        await db.commit()
+        row_id = row.id
+    app = _build_test_app(session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.patch(f"/api/v1/mcp-servers/{row_id}", json={"secret_env": {"arg:--token": "fixture"}})
+        assert res.status_code == 422
+        assert "重新导入" in res.json()["detail"]
+        [visible] = (await client.get("/api/v1/mcp-servers")).json()["servers"]
+        assert visible["needs_secrets"]
+
+
+async def test_legacy_literal_is_hidden_on_read_and_encrypted_on_editor_save(session_factory, tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path))
+    async with session_factory() as db:
+        row = await McpServerRepository(db).create(name="example", command="sample")
+        row.args_json = ["--token=old-literal-value"]
+        await db.commit()
+    app = _build_test_app(session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        listing = await client.get("/api/v1/mcp-servers")
+        assert "old-literal-value" not in listing.text
+        [visible] = listing.json()["servers"]
+        saved = await client.patch(
+            f"/api/v1/mcp-servers/{visible['id']}", json={"args": visible["args"], "display_name": "changed"}
+        )
+        assert saved.status_code == 200
+    async with session_factory() as db:
+        repo = McpServerRepository(db)
+        [stored] = await repo.list_rows()
+        assert stored.args_json == ["--token=${TOKEN}"]
+        assert stored.secret_env_json
+        assert stored.secret_env_json["TOKEN"].startswith("enc:v1:")
+        [resolved] = await repo.resolve_effective()
+        assert resolved.args == ("--token=old-literal-value",)

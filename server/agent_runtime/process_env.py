@@ -84,6 +84,14 @@ def build_allowlisted_base_env(host_env: Mapping[str, str] | None = None) -> dic
     return {k: v for k, v in source.items() if _is_allowlisted_host_env(k)}
 
 
+def build_claude_cli_env() -> dict[str, str]:
+    env = build_allowlisted_base_env()
+    key = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+    if key in os.environ:
+        env[key] = os.environ[key]
+    return env
+
+
 def build_third_party_mcp_env(
     configured_env: Mapping[str, str] | None = None,
     *,
@@ -107,5 +115,6 @@ __all__ = [
     "CLI_ENV_ALLOWLIST",
     "CLI_ENV_ALLOWLIST_PREFIXES",
     "build_allowlisted_base_env",
+    "build_claude_cli_env",
     "build_third_party_mcp_env",
 ]
