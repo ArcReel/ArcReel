@@ -116,6 +116,7 @@ _SECRET_VALUE_PREFIXES: tuple[str, ...] = (
 
 
 LAUNCH_SECRET_PREFIX = "launch:"
+ENCRYPTED_TEMPLATE_PREFIX = "arcreel-template:v1:"
 
 
 def remaining_missing_secrets(
@@ -279,7 +280,7 @@ def partition_plain_and_secret_mapping(
             continue
         v = str(raw_v)
         if looks_like_hardcoded_secret(k, v, kind=kind):
-            secrets_map[k] = v
+            secrets_map[k] = ENCRYPTED_TEMPLATE_PREFIX + v if ENV_VAR_TOKEN_RE.search(v) else v
         else:
             plain[k] = v
     for raw_k, raw_v in (secret_input or {}).items():
@@ -389,7 +390,8 @@ def _resolve_mapping(
     if decrypt_secrets and encrypted:
         decrypted = secret_store.decrypt_mapping(dict(encrypted))
         for k, v in decrypted.items():
-            merged[str(k)] = expand_env_references(v, host_env=host_env)
+            template = v.removeprefix(ENCRYPTED_TEMPLATE_PREFIX)
+            merged[str(k)] = v if template == v else expand_env_references(template, host_env=host_env)
     return merged
 
 

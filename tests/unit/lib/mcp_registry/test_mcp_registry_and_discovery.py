@@ -417,7 +417,7 @@ def test_safe_empty_default_uses_host_env():
         {"Authorization": "Bearer ${TOKEN:-}", "X-Token": "${TOKEN:-sk-private-default}"}, {}, kind="header"
     )
     assert expand_env_references(plain["Authorization"], host_env={"TOKEN": "external"}) == "Bearer external"
-    assert secret == {"X-Token": "${TOKEN:-sk-private-default}"}
+    assert set(secret) == {"X-Token"}
 
 
 @pytest.mark.parametrize(("host_env", "expected"), [({}, "Bearer m7NZ4v2Q9w"), ({"DOCS_TOKEN": "live"}, "Bearer live")])
@@ -436,6 +436,25 @@ def test_sensitive_default_is_encrypted_and_still_expands_at_launch(tmp_path, ho
     )
     [item] = resolve_effective_mcp_servers(instance_rows=[row], secret_store=store, host_env=host_env)
     assert item.headers == {"Authorization": expected}
+
+
+def test_literal_secret_values_are_not_expanded_at_launch(tmp_path):
+    literal = "Bearer literal-${NOT_SET}-suffix"
+    plain, secret = partition_plain_and_secret_mapping({}, {"Authorization": literal}, kind="header")
+    store = SecretStore(data_root=tmp_path)
+    row = McpServer(
+        name="docs",
+        transport="http",
+        url="https://docs.invalid/?token=${TOKEN}",
+        enabled=True,
+        override_mode="define",
+        headers_json=plain,
+        secret_headers_json=store.encrypt_mapping(secret),
+        secret_env_json=store.encrypt_mapping({"TOKEN": "literal-${NOT_SET}-&+"}),
+    )
+    [item] = resolve_effective_mcp_servers(instance_rows=[row], secret_store=store, host_env={})
+    assert item.headers == {"Authorization": literal}
+    assert item.url == "https://docs.invalid/?token=literal-%24%7BNOT_SET%7D-%26%2B"
 
 
 @pytest.mark.parametrize(
