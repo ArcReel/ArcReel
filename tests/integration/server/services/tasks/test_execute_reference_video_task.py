@@ -2541,19 +2541,20 @@ async def test_unusable_provider_asset_link_fails_before_submission(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("reference_index", "sent_as_asset", "expected"),
+    ("reference_index", "code_name", "expected", "suggests_upload"),
     [
-        (1, False, "供应商审核未通过图片2（酒馆）"),
-        (0, True, "以素材库素材发出的图片1（张三）"),
-        (None, False, "供应商审核未通过这次请求的输入图片"),
+        (1, "REFERENCE", "图片2（酒馆）未通过供应商审核", True),
+        (0, "ASSET", "已入库的图片1（张三）仍未通过供应商审核", False),
+        (None, "ASSET", "已入库的参考图仍未通过供应商审核", False),
+        (None, "REFERENCE", "参考图未通过供应商审核", True),
     ],
-    ids=["plain-image", "asset", "unmapped"],
+    ids=["plain-image", "asset", "multi-asset", "unmapped"],
 )
 async def test_input_image_rejection_names_the_reference_image_and_points_to_upload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reference_index, sent_as_asset, expected
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reference_index, code_name, expected, suggests_upload
 ):
     """普通图片被拒时点名那张资产图并提示上传到素材库；以素材发出的被拒不提示上传；不能确定时不点名。"""
-    from lib.backends.provider_assets import ProviderInputImageRejectedError
+    from lib.backends.provider_assets import InputImageRejectionCode, ProviderInputImageRejectedError
     from lib.generation.task_failure import render_failure
     from lib.generation.task_failure_encoding import encode_task_failure_message
     from server.services.tasks import reference_video_tasks as rvt
@@ -2567,7 +2568,7 @@ async def test_input_image_rejection_names_the_reference_image_and_points_to_upl
             provider_code="InputImageSensitiveContentDetected.PrivacyInformation",
             provider_reason="input image may contain a real person",
             reference_index=reference_index,
-            sent_as_asset=sent_as_asset,
+            code=InputImageRejectionCode[code_name],
         )
 
     fake_generator = MagicMock()
@@ -2583,8 +2584,9 @@ async def test_input_image_rejection_names_the_reference_image_and_points_to_upl
     rendered = render_failure(encode_task_failure_message(excinfo.value), _, make_display_names())
     assert rendered is not None
     assert expected in rendered
-    assert "InputImageSensitiveContentDetected.PrivacyInformation" in rendered
-    assert ("上传到供应商素材库" in rendered) is (not sent_as_asset)
+    assert excinfo.value.params["error_code"] == "InputImageSensitiveContentDetected.PrivacyInformation"
+    assert "InputImageSensitiveContentDetected" not in rendered
+    assert ("上传到供应商素材库" in rendered) is suggests_upload
 
 
 @pytest.mark.asyncio
