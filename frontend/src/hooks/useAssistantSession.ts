@@ -158,7 +158,7 @@ export function useAssistantSession(projectName: string | null) {
   const sessionAbort = useRef<AbortController | null>(null);
   const failedSendRef = useRef<{ clientKey: string; signature: string } | null>(null);
   const pendingEditsRef = useRef(new Set<string>());
-  const summaryBranchAttemptRef = useRef<Map<string, string>>(new Map());
+  const summaryBranchAttemptRef = useRef<Map<string, { clientKey: string }>>(new Map());
   const rewriteAttemptRef = useRef<{ clientKey: string; signature: string } | null>(null);
 
   const syncPendingQuestion = useCallback((question: PendingQuestion | null) => {
@@ -1092,9 +1092,9 @@ export function useAssistantSession(projectName: string | null) {
       store.getState().setStartupFailure(null);
 
       const signature = JSON.stringify([projectName, originSessionId, content]);
-      const existingKey = summaryBranchAttemptRef.current.get(signature);
-      const clientKey = existingKey ?? uid();
-      summaryBranchAttemptRef.current.set(signature, clientKey);
+      const existing = summaryBranchAttemptRef.current.get(signature);
+      const attempt = { clientKey: existing?.clientKey ?? uid() };
+      summaryBranchAttemptRef.current.set(signature, attempt);
       try {
         const result = await API.branchAssistantSessionFromSummary(
           projectName,
@@ -1102,9 +1102,9 @@ export function useAssistantSession(projectName: string | null) {
           content,
           undefined,
           undefined,
-          clientKey,
+          attempt.clientKey,
         );
-        if (summaryBranchAttemptRef.current.get(signature) === clientKey) {
+        if (summaryBranchAttemptRef.current.get(signature) === attempt) {
           summaryBranchAttemptRef.current.delete(signature);
         }
         if (!operation.isCurrent()) {

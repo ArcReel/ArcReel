@@ -127,4 +127,78 @@ describe("useAssistantSession summary branch", () => {
     expect(keys[1]).not.toBe(keys[0]);
     expect(keys[2]).toBe(keys[0]);
   });
+
+  it("preserves a newer retry attempt bucket when an earlier stale branch request resolves", async () => {
+    const sessions = [makeSession("session-1", "idle"), makeSession("session-2", "idle")];
+    vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions });
+    vi.spyOn(API, "getAssistantSession").mockImplementation(async (_, id) => ({ session: makeSession(id, "idle") }));
+    vi.spyOn(API, "listAssistantEntries").mockImplementation(async (_, id) => makeEntriesResponse({ session_id: id }));
+    const firstDeferred = createDeferred<Awaited<ReturnType<typeof API.branchAssistantSessionFromSummary>>>();
+    const secondDeferred = createDeferred<Awaited<ReturnType<typeof API.branchAssistantSessionFromSummary>>>();
+    const branch = vi
+      .spyOn(API, "branchAssistantSessionFromSummary")
+      .mockReturnValueOnce(firstDeferred.promise)
+      .mockReturnValueOnce(secondDeferred.promise)
+      .mockRejectedValueOnce(new Error("third attempt"));
+    const { result } = renderHook(() => useAssistantSession("demo"));
+    await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
+
+    let firstReq!: Promise<boolean>;
+    act(() => {
+      firstReq = result.current.branchFromSummary("same-prompt");
+    });
+    await act(async () => {
+      await result.current.switchSession("session-2");
+      await result.current.switchSession("session-1");
+    });
+    let secondReq!: Promise<boolean>;
+    act(() => {
+      secondReq = result.current.branchFromSummary("same-prompt");
+    });
+
+    await act(async () => {
+      firstDeferred.resolve({
+        status: "accepted",
+        branch_mode: "summary",
+        session_id: "branch-1",
+        origin_session_id: "session-1",
+        entry: userEntry(0, "摘要"),
+        queued_message: null,
+      });
+      await firstReq;
+    });
+    await act(async () => {
+      secondDeferred.reject(new Error("network lost"));
+      await secondReq;
+    });
+    await act(async () => {
+      await result.current.branchFromSummary("same-prompt");
+    });
+
+    const keys = branch.mock.calls.map((call) => call[5]);
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toEqual(expect.any(String));
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).toBe(keys[0]);
+  });
+
+  it("serializes client_key in the fetch body and reuses it across retries", async () => {
+    mockIdleSession();
+    const sentBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      sentBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      throw new TypeError("Failed to fetch");
+    });
+    const { result } = renderHook(() => useAssistantSession("demo"));
+    await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
+
+    await act(async () => {
+      await result.current.branchFromSummary("retry-body");
+      await result.current.branchFromSummary("retry-body");
+    });
+
+    expect(sentBodies).toHaveLength(2);
+    expect(sentBodies[0].client_key).toEqual(expect.any(String));
+    expect(sentBodies[1].client_key).toBe(sentBodies[0].client_key);
+  });
 });

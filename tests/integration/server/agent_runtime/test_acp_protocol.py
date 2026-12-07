@@ -667,8 +667,9 @@ async def test_acp_tightening_to_an_unexposed_mode_fails_and_keeps_previous_mode
         await handle.close()
 
 
-async def test_acp_startup_refuses_when_agent_remains_in_looser_mode(tmp_path: Path) -> None:
-    """启动请求的权限档严于 agent 报告的当前模式且无法切换时必须失败关闭。"""
+@pytest.mark.parametrize("current_mode", ["full-access", None, "custom-unrestricted"])
+async def test_acp_startup_refuses_when_agent_remains_in_looser_mode(tmp_path: Path, current_mode: str | None) -> None:
+    """启动请求的权限档严于 agent 报告（或可推断上界）的远端模式且无法切换时必须失败关闭。"""
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     spec = _make_spec(
         tmp_path,
@@ -678,7 +679,8 @@ async def test_acp_startup_refuses_when_agent_remains_in_looser_mode(tmp_path: P
         permission_mode="auto-accept-edits",
     )
     spec.env_overrides["ACP_STUB_MODES"] = json.dumps(["full-access"])
-    spec.env_overrides["ACP_STUB_CURRENT_MODE"] = "full-access"
+    if current_mode is not None:
+        spec.env_overrides["ACP_STUB_CURRENT_MODE"] = current_mode
     handle = await AcpEngineDriver().open_session(spec)
     try:
         with pytest.raises(EngineConnectionError, match="auto-accept-edits"):
