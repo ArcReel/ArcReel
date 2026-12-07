@@ -28,7 +28,6 @@ from lib.agent.cli_lifecycle import CliLease, resolve_cli_executable
 from lib.agent.permissions import (
     PermissionMode,
     classify_tool_approval_category,
-    resolve_effective_permission_mode,
 )
 from lib.agent.session_config import claude_reasoning_cli_args
 from lib.db.models.agent_connection import AgentConnection
@@ -91,6 +90,18 @@ CLAUDE_CODE_CAPABILITIES = EngineCapabilities(
     usage_reporting="per_request",
     supports_account_limits=True,
 )
+
+
+def _is_running_as_root() -> bool:
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def _claude_code_capabilities() -> EngineCapabilities:
+    if _is_running_as_root():
+        return CLAUDE_CODE_CAPABILITIES.model_copy(
+            update={"supported_permission_modes": ["approval-required", "auto-accept-edits"]}
+        )
+    return CLAUDE_CODE_CAPABILITIES
 
 
 def resolve_claude_cli_path(
@@ -369,11 +380,8 @@ class ClaudeCodeSessionHandle:
         self._closed = False
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._account_ref: str | None = None
-        self._effective_permission_mode: PermissionMode = resolve_effective_permission_mode(
-            spec.permission_mode,
-            engine_kind="claude_code",
-            supported_modes=CLAUDE_CODE_CAPABILITIES.supported_permission_modes,
-            enforces_approval_required=CLAUDE_CODE_CAPABILITIES.enforces_approval_required,
+        self._effective_permission_mode: PermissionMode = self.capabilities.resolve_permission_mode(
+            spec.permission_mode
         )
 
     @property
@@ -386,7 +394,7 @@ class ClaudeCodeSessionHandle:
 
     @property
     def capabilities(self) -> EngineCapabilities:
-        return CLAUDE_CODE_CAPABILITIES
+        return _claude_code_capabilities()
 
     def _prepare_temp_mcp_config(self) -> Path | None:
         servers: dict[str, dict[str, Any]] = {}
@@ -828,12 +836,7 @@ class ClaudeCodeSessionHandle:
         await self._send_control_request({"subtype": "set_model", "model": model})
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
-        effective = resolve_effective_permission_mode(
-            mode,
-            engine_kind="claude_code",
-            supported_modes=CLAUDE_CODE_CAPABILITIES.supported_permission_modes,
-            enforces_approval_required=CLAUDE_CODE_CAPABILITIES.enforces_approval_required,
-        )
+        effective = self.capabilities.resolve_permission_mode(mode)
         cli_mode = _CLAUDE_PERMISSION_MODE_MAP[effective]
         await self._send_control_request({"subtype": "set_permission_mode", "mode": cli_mode})
         self._effective_permission_mode = effective
@@ -963,7 +966,7 @@ class ClaudeCodeDriver:
 
     @property
     def capabilities(self) -> EngineCapabilities:
-        return CLAUDE_CODE_CAPABILITIES
+        return _claude_code_capabilities()
 
     def _find_cli_or_raise(self, explicit_path: str | None = None, *, data_root: Path | None = None) -> str:
         return _require_claude_cli_path(explicit_path or self._default_cli_path, data_root=data_root)

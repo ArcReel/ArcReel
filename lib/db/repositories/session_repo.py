@@ -136,6 +136,7 @@ class SessionRepository(BaseRepository):
         engine_thread_id: str | None = None,
         account_ref: str | None = None,
         engine_kind: str | None = None,
+        permission_mode: str | None = None,
     ) -> bool:
         values: dict[str, Any] = {"updated_at": AgentSession.updated_at}
         if engine_thread_id is not None:
@@ -144,6 +145,8 @@ class SessionRepository(BaseRepository):
             values["account_ref"] = account_ref
         if engine_kind is not None:
             values["engine_kind"] = engine_kind
+        if permission_mode is not None:
+            values["permission_mode"] = permission_mode
         result = await self.session.execute(
             update(AgentSession).where(AgentSession.sdk_session_id == session_id).values(**values)
         )

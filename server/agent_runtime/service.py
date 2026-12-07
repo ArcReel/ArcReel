@@ -15,7 +15,7 @@ from fastapi import Request
 from fastapi.sse import ServerSentEvent
 
 from lib.agent.agent_profile import agent_profile_dir
-from lib.agent.permissions import DEFAULT_PERMISSION_MODE, resolve_effective_permission_mode
+from lib.agent.permissions import DEFAULT_PERMISSION_MODE
 from lib.agent.profile_frontmatter import FrontmatterError, parse_profile_metadata
 from lib.agent.profile_manifest import VALID_CONTENT_MODES
 from lib.agent.session_config import (
@@ -319,6 +319,9 @@ class AssistantService:
                         "connection_missing": missing,
                         "account_changed": account_changed,
                         "capabilities": capabilities,
+                        "permission_mode": capabilities.display_permission_mode(meta.permission_mode)
+                        if capabilities is not None and not meta.archived_readonly
+                        else meta.permission_mode,
                         "reasoning_efforts_known": False if missing else cap.reasoning_efforts_known,
                         "allowed_reasoning_efforts": list(cap.allowed_reasoning_efforts),
                         "hide_reasoning_effort": False if missing else cap.hide_reasoning_effort,
@@ -1096,12 +1099,7 @@ class AssistantService:
                         "connection_id": resolved.config.connection_id,
                         "model": resolved.config.model,
                         "reasoning_effort": resolved.config.reasoning_effort,
-                        "permission_mode": resolve_effective_permission_mode(
-                            resolved.config.permission_mode,
-                            engine_kind=engine_kind,
-                            supported_modes=driver.capabilities.supported_permission_modes,
-                            enforces_approval_required=driver.capabilities.enforces_approval_required,
-                        ),
+                        "permission_mode": driver.capabilities.resolve_permission_mode(resolved.config.permission_mode),
                         "engine_kind": engine_kind,
                         "account_ref": account_ref,
                         "engine_thread_id": resident.handle.engine_thread_id

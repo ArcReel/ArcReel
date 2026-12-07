@@ -230,7 +230,7 @@ User-uploaded and provider-supplied media crosses into the bundled ffmpeg and wo
 
 The current Docker deployment:
 
-- Runs without an explicit non-root application user.
+- Runs as root by default. The Claude Code CLI prohibits `bypassPermissions` as root. The driver advertises `approval-required` and `auto-accept-edits` and resolves the default `full-access` request to `auto-accept-edits`. CLI approval requests still go through the session approval handler. Existing volumes keep their permissions.
 - Publishes port 1241.
 - Uses Docker's default seccomp and AppArmor profiles without requiring `NET_ADMIN` or nested bubblewrap.
 - Mounts the environment file, the data root (`projects`), and per-engine CLI state directories (`.claude`, `.codex`, `.gemini`, `.pi`). Logs and Vertex keys are part of the data root. See the [default](../../deploy/docker-compose.yml) and [PostgreSQL](../../deploy/production/docker-compose.yml) deployment definitions.

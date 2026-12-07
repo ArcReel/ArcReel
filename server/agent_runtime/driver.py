@@ -16,6 +16,8 @@ from lib.agent.permissions import (
     ApprovalCategory,
     ApprovalDecision,
     PermissionMode,
+    PermissionModeUnsupportedError,
+    resolve_effective_permission_mode,
 )
 from lib.i18n import DEFAULT_LOCALE
 
@@ -88,6 +90,21 @@ class EngineCapabilities(BaseModel):
     supports_context_usage: bool = True
     usage_reporting: Literal["per_request", "per_turn", "unavailable"] = "per_request"
     supports_account_limits: bool = False
+
+    def resolve_permission_mode(self, requested: PermissionMode) -> PermissionMode:
+        return resolve_effective_permission_mode(
+            requested,
+            engine_kind=self.engine_kind,
+            supported_modes=self.supported_permission_modes,
+            enforces_approval_required=self.enforces_approval_required,
+        )
+
+    def display_permission_mode(self, configured: PermissionMode) -> PermissionMode:
+        """Preview a safe downgrade while keeping unstartable configurations readable."""
+        try:
+            return self.resolve_permission_mode(configured)
+        except PermissionModeUnsupportedError:
+            return configured
 
 
 class ApprovalRequest(BaseModel):

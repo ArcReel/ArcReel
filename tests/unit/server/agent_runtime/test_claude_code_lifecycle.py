@@ -10,7 +10,12 @@ import pytest
 from lib.db.models.agent_connection import AgentConnection
 from server.agent_runtime.driver import EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, ClaudeCodeSessionHandle
-from tests.unit.server.agent_runtime.cli_process_support import CliProcess, oauth_cli_process, stub_cli_spawn
+from tests.unit.server.agent_runtime.cli_process_support import (
+    CliProcess,
+    oauth_cli_process,
+    set_effective_uid,
+    stub_cli_spawn,
+)
 
 
 class WaitingProcess:
@@ -303,5 +308,36 @@ async def test_start_uses_current_binary_after_previous_version_was_pruned(monke
         await handle.start()
         assert commands == [str(latest)]
         assert manager.leases.active_versions("claude_code") == {"B"}
+    finally:
+        await handle.close()
+
+
+@pytest.mark.parametrize("uid", [0, 1000, None], ids=["root", "nonroot", "no-geteuid"])
+async def test_permission_modes_follow_process_identity(monkeypatch, tmp_path, uid):
+    set_effective_uid(monkeypatch, uid)
+    driver = ClaudeCodeDriver(default_cli_path=sys.executable)
+    modes = ["approval-required", "auto-accept-edits"]
+    if uid != 0:
+        modes.extend(["auto", "full-access"])
+    assert driver.capabilities.supported_permission_modes == modes
+
+    async def spawn(*args, **kwargs):
+        return proc
+
+    proc = CliProcess(())
+    stub_cli_spawn(monkeypatch, spawn)
+    spec = EngineSessionSpec(session_id="s", project_name="p", data_root=tmp_path, project_cwd=tmp_path, user_id="u")
+    handle = await driver.open_session(spec)
+    assert handle.capabilities == driver.capabilities
+    try:
+        await handle.start()
+        await handle.set_permission_mode("full-access")
+        request = proc.written[-1]["request"]
+        assert request == {"subtype": "set_permission_mode", "mode": "acceptEdits" if uid == 0 else "bypassPermissions"}
+        proc.emit(type="control_request", request_id="edit", request={"subtype": "can_use_tool", "tool_name": "Edit"})
+        await asyncio.wait_for(proc.response_written.wait(), 3)
+        response = proc.written[-1]["response"]
+        assert response["request_id"] == "edit"
+        assert response["response"]["behavior"] == ("deny" if uid == 0 else "allow")
     finally:
         await handle.close()

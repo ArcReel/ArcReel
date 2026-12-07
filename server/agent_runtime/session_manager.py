@@ -22,7 +22,6 @@ from lib.agent.credential_tiers import AgentPricing, agent_pricing, build_anthro
 from lib.agent.permissions import (
     DEFAULT_PERMISSION_MODE,
     PermissionMode,
-    resolve_effective_permission_mode,
 )
 from lib.agent.session_config import AgentSessionConfig, CrossEngineSwitchUnsupportedError, MissingAgentConnectionError
 from lib.backends.providers import PROVIDER_ANTHROPIC, CallStatus
@@ -810,12 +809,7 @@ class SessionManager:
         existing_allowed_rules: set[str] | None = None,
     ) -> ManagedSession:
         driver = self.drivers.require(engine_kind)
-        effective_permission = resolve_effective_permission_mode(
-            permission_mode,
-            engine_kind=driver.engine_kind,
-            supported_modes=driver.capabilities.supported_permission_modes,
-            enforces_approval_required=driver.capabilities.enforces_approval_required,
-        )
+        effective_permission = driver.capabilities.resolve_permission_mode(permission_mode)
         is_subscription = connection is not None and connection.auth_mode == "subscription"
         explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(driver.engine_kind)
         live_account_ref = await self._resolve_live_account_ref(driver, connection, explicit_cli_path)
@@ -1448,12 +1442,17 @@ class SessionManager:
             expected_account_ref=meta.account_ref,
         )
         try:
-            if managed.handle.engine_thread_id or managed.account_ref:
+            if (
+                managed.handle.engine_thread_id
+                or managed.account_ref
+                or managed.permission_mode != meta.permission_mode
+            ):
                 updated = await self.meta_store.update_engine_binding(
                     session_id,
                     engine_thread_id=managed.handle.engine_thread_id,
                     account_ref=managed.account_ref,
                     engine_kind=managed.engine_kind,
+                    permission_mode=managed.permission_mode,
                 )
                 if not updated:
                     raise FileNotFoundError(session_id)
@@ -1827,12 +1826,7 @@ class SessionManager:
         connection, settings = await self._load_connection_and_settings(target_connection_id)
         target_engine_kind = connection.engine_kind if connection is not None else meta.engine_kind
         driver = self.drivers.require(target_engine_kind)
-        effective_permission = resolve_effective_permission_mode(
-            target_permission_mode,
-            engine_kind=driver.engine_kind,
-            supported_modes=driver.capabilities.supported_permission_modes,
-            enforces_approval_required=driver.capabilities.enforces_approval_required,
-        )
+        effective_permission = driver.capabilities.resolve_permission_mode(target_permission_mode)
 
         same_connection = target_connection_id == meta.connection_id
         same_model = target_model == meta.model
