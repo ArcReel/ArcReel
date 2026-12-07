@@ -137,7 +137,7 @@ def _require_engine_spec(engine_kind: str):
         raise NotFoundError("cli_engine_unknown", engine=engine_kind) from exc
 
 
-@router.get("/status", response_model=CliStatusListResponse)
+@router.get("/status", response_model=CliStatusListResponse, dependencies=[Depends(reject_embedded_agent)])
 async def list_cli_statuses(db: DbDep, manager: CliManagerDep, translate: Translator) -> CliStatusListResponse:
     settings = await SystemSettingRepository(db).get_all()
     explicit_paths = get_explicit_cli_paths_from_settings(settings)

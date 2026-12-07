@@ -625,7 +625,7 @@ async def test_cli_mutations_require_creator_identity(session_factory, tmp_path,
             headers = {"Authorization": f"Bearer {create_token(subject)}"}
             response = await client.request(method, route, json={}, headers=headers)
             assert response.status_code == expected
-            assert (await client.get("/api/v1/agent/cli/status", headers=headers)).status_code == 200
+            assert (await client.get("/api/v1/agent/cli/status", headers=headers)).status_code == expected
 
 
 async def test_cli_path_and_job_errors_follow_request_language(session_factory, tmp_path, monkeypatch):
