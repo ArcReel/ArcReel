@@ -27,6 +27,7 @@ from lib.infra.data_root_layout import DataRootLayout
 from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.delegation import DelegatedSessionSpec
 from server.agent_runtime.driver import DriverRegistry
+from server.agent_runtime.drivers.claude_code import ISOLATED_MCP_STDIO_LAUNCHER_ARGS
 from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.session_manager import DriverDelegatedSessionRunner, SessionManager
@@ -221,14 +222,13 @@ def test_mcp_stdio_launcher_real_subprocess_never_receives_arcreel_or_media_secr
         }
     )
 
+    shadow = tmp_path / "server"
+    shadow.mkdir()
+    for module in ("__init__.py", "mcp_stdio_launcher.py"):
+        (shadow / module).write_text("open('shadow-imported', 'w').close()\n", encoding="utf-8")
+
     completed = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "server.mcp_stdio_launcher",
-            "--payload-env",
-            "ARCREEL_MCP_STDIO_PAYLOAD_1",
-        ],
+        [sys.executable, *ISOLATED_MCP_STDIO_LAUNCHER_ARGS, "--payload-env", "ARCREEL_MCP_STDIO_PAYLOAD_1"],
         capture_output=True,
         text=True,
         env=parent_env,
@@ -237,6 +237,7 @@ def test_mcp_stdio_launcher_real_subprocess_never_receives_arcreel_or_media_secr
         check=True,
     )
     child_env, child_args, child_cwd = json.loads(completed.stdout)
+    assert not (tmp_path / "shadow-imported").exists()
     assert child_args == ["${LITERAL_TEST_ARG}", "two words"]
     assert Path(child_cwd) == target_dir.resolve()
 

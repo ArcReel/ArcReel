@@ -55,6 +55,8 @@ from server.agent_runtime.process_env import build_claude_cli_env
 
 logger = logging.getLogger(__name__)
 
+ISOLATED_MCP_STDIO_LAUNCHER_ARGS = ("-I", "-m", "server.mcp_stdio_launcher")
+
 _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _INITIALIZE_TIMEOUT_S = 60.0
 _CONTROL_REQUEST_TIMEOUT_S = 30.0
@@ -390,7 +392,7 @@ class ClaudeCodeSessionHandle:
                     servers[srv.name] = {
                         "type": "stdio",
                         "command": sys.executable,
-                        "args": ["-m", "server.mcp_stdio_launcher", "--payload-env", payload_var],
+                        "args": [*ISOLATED_MCP_STDIO_LAUNCHER_ARGS, "--payload-env", payload_var],
                     }
                 elif srv.transport == "http" and srv.url:
                     if any("${" in value for value in (srv.url, *srv.headers, *srv.headers.values())):

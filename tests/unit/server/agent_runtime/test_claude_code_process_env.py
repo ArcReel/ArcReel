@@ -207,7 +207,7 @@ async def test_main_session_injects_arcreel_and_third_party_mcp_without_plaintex
     assert servers["local-tools"]["command"] == sys.executable
     assert "server.mcp_stdio_launcher" in servers["local-tools"]["args"]
     launcher_args = servers["local-tools"]["args"]
-    assert launcher_args == ["-m", "server.mcp_stdio_launcher", "--payload-env", "ARCREEL_MCP_STDIO_PAYLOAD_2"]
+    assert launcher_args == ["-I", "-m", "server.mcp_stdio_launcher", "--payload-env", "ARCREEL_MCP_STDIO_PAYLOAD_2"]
     assert json.loads(base64.urlsafe_b64decode(env[launcher_args[-1]])) == {
         "command": "npx",
         "args": ["-y", "some-mcp"],
