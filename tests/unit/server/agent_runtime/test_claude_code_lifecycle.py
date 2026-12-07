@@ -10,6 +10,7 @@ import pytest
 from lib.db.models.agent_connection import AgentConnection
 from server.agent_runtime.driver import EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, ClaudeCodeSessionHandle
+from server.agent_toolset.toolset import AGENT_TOOLSET
 from tests.unit.server.agent_runtime.cli_process_support import (
     CliProcess,
     oauth_cli_process,
@@ -341,3 +342,87 @@ async def test_permission_modes_follow_process_identity(monkeypatch, tmp_path, u
         assert response["response"]["behavior"] == ("deny" if uid == 0 else "allow")
     finally:
         await handle.close()
+
+
+_UNATTENDED_TOOL_CASES = [
+    ("mcp__arcreel__inspect_images", True),
+    ("mcp__arcreel__get_project_overview", True),
+    ("Bash", False),
+    ("Write", False),
+    ("mcp__thirdparty__search", False),
+    ("mcp__arcreel__x__inspect_images", False),
+    ("mcp__arcreel___inspect_images", False),
+    ("mcp__arcreel__", False),
+]
+
+
+async def _can_use_tool_behaviors(monkeypatch, tmp_path, *, role, permission_mode, tool_names=None) -> dict[str, str]:
+    async def spawn(*args, **kwargs):
+        return proc
+
+    proc = CliProcess(())
+    stub_cli_spawn(monkeypatch, spawn)
+    spec = EngineSessionSpec(
+        session_id="child",
+        project_name="p",
+        data_root=tmp_path,
+        project_cwd=tmp_path,
+        user_id="u",
+        role=role,
+        permission_mode=permission_mode,
+    )
+    handle = await ClaudeCodeDriver(default_cli_path=sys.executable).open_session(spec)
+    behaviors: dict[str, str] = {}
+    try:
+        await handle.start()
+        names = tool_names if tool_names is not None else [name for name, _ in _UNATTENDED_TOOL_CASES]
+        for index, tool_name in enumerate(names):
+            proc.response_written.clear()
+            proc.emit(
+                type="control_request",
+                request_id=f"r{index}",
+                request={"subtype": "can_use_tool", "tool_name": tool_name, "input": {}},
+            )
+            await asyncio.wait_for(proc.response_written.wait(), 3)
+            response = proc.written[-1]["response"]
+            assert response["request_id"] == f"r{index}"
+            behaviors[tool_name] = response["response"]["behavior"]
+    finally:
+        await handle.close()
+    return behaviors
+
+
+@pytest.mark.parametrize("role", ["general", "review"])
+async def test_root_delegated_child_allows_only_arcreel_loopback_tools(monkeypatch, tmp_path, role):
+    set_effective_uid(monkeypatch, 0)
+    behaviors = await _can_use_tool_behaviors(monkeypatch, tmp_path, role=role, permission_mode="full-access")
+    assert behaviors == {name: "allow" if allowed else "deny" for name, allowed in _UNATTENDED_TOOL_CASES}
+
+
+@pytest.mark.parametrize("uid", [1000, None], ids=["nonroot", "no-geteuid"])
+@pytest.mark.parametrize("role", ["general", "review"])
+async def test_nonroot_delegated_child_keeps_full_access(monkeypatch, tmp_path, uid, role):
+    set_effective_uid(monkeypatch, uid)
+    behaviors = await _can_use_tool_behaviors(monkeypatch, tmp_path, role=role, permission_mode="full-access")
+    assert set(behaviors.values()) == {"allow"}
+
+
+@pytest.mark.parametrize(
+    ("role", "permission_mode"),
+    [("main", "full-access"), ("general", "auto-accept-edits"), ("review", "auto-accept-edits")],
+)
+async def test_root_unattended_allowance_requires_delegated_full_access_request(
+    monkeypatch, tmp_path, role, permission_mode
+):
+    set_effective_uid(monkeypatch, 0)
+    behaviors = await _can_use_tool_behaviors(monkeypatch, tmp_path, role=role, permission_mode=permission_mode)
+    assert set(behaviors.values()) == {"deny"}
+
+
+async def test_root_delegated_child_allows_every_declared_arcreel_tool(monkeypatch, tmp_path):
+    set_effective_uid(monkeypatch, 0)
+    tool_names = [f"mcp__arcreel__{declaration.name}" for declaration in AGENT_TOOLSET]
+    behaviors = await _can_use_tool_behaviors(
+        monkeypatch, tmp_path, role="general", permission_mode="full-access", tool_names=tool_names
+    )
+    assert behaviors == dict.fromkeys(tool_names, "allow")
