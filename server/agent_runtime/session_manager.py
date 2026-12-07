@@ -24,7 +24,7 @@ from lib.agent.permissions import (
     PermissionMode,
     resolve_effective_permission_mode,
 )
-from lib.agent.session_config import AgentSessionConfig, MissingAgentConnectionError
+from lib.agent.session_config import AgentSessionConfig, CrossEngineSwitchUnsupportedError, MissingAgentConnectionError
 from lib.backends.providers import PROVIDER_ANTHROPIC, CallStatus
 from lib.billing.ledger import Ledger
 from lib.billing.metering import Usage, token_usage
@@ -60,6 +60,7 @@ from server.agent_runtime.driver import (
     AgentEngineDriver,
     ApprovalRequest,
     ApprovalResolution,
+    CapabilityUnsupportedError,
     DriverRegistry,
     EngineAccountMismatchError,
     EngineConnectionError,
@@ -68,7 +69,10 @@ from server.agent_runtime.driver import (
     EngineSessionSpec,
     InputReceipt,
 )
+from server.agent_runtime.drivers.acp import AcpEngineDriver
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, copy_claude_thread_for_switch
+from server.agent_runtime.drivers.codex import CodexDriver
+from server.agent_runtime.drivers.pi import PiDriver
 from server.agent_runtime.entry_pipeline import SessionEntryPipeline
 from server.agent_runtime.event_log import (
     REPLAYED_USER_ECHO_ENTRY_UUID_KEY,
@@ -263,6 +267,9 @@ def _make_session_channel() -> SseChannel:
 def _default_driver_registry() -> DriverRegistry:
     registry = DriverRegistry()
     registry.register(ClaudeCodeDriver())
+    registry.register(CodexDriver())
+    registry.register(PiDriver())
+    registry.register(AcpEngineDriver())
     return registry
 
 
@@ -1013,7 +1020,9 @@ class SessionManager:
             if handle is not None:
                 with contextlib.suppress(Exception):
                     await handle.close()
-            if isinstance(exc, EngineAccountMismatchError) or not isinstance(exc, Exception):
+            if isinstance(exc, (EngineAccountMismatchError, CapabilityUnsupportedError)) or not isinstance(
+                exc, Exception
+            ):
                 raise
             raise _make_agent_startup_error(
                 exc,
@@ -1313,6 +1322,9 @@ class SessionManager:
         model: str | None = None,
         reasoning_effort: ReasoningEffort | None = None,
         permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
+        fork_parent_session_id: str | None = None,
+        fork_anchor_uuid: str | None = None,
+        title: str | None = None,
     ) -> str:
         """Create a brand-new ArcReel-owned session, open its engine handle, and send the first turn."""
         await self._evict_if_at_capacity()
@@ -1322,7 +1334,7 @@ class SessionManager:
         entry = user_entry or build_user_entry(
             [{"type": "text", "text": content}] if isinstance(content, str) else content
         )
-        title = _extract_title_from_content(content)
+        resolved_title = title or _extract_title_from_content(content)
 
         managed = await self._open_handle_for_session(
             session_id=session_id,
@@ -1339,7 +1351,9 @@ class SessionManager:
             await self.meta_store.create(
                 project_name,
                 session_id,
-                title=title,
+                title=resolved_title,
+                fork_parent_session_id=fork_parent_session_id,
+                fork_anchor_uuid=fork_anchor_uuid,
                 engine_kind=managed.engine_kind,
                 connection_id=managed.connection_id,
                 engine_thread_id=managed.handle.engine_thread_id,
@@ -1404,16 +1418,19 @@ class SessionManager:
         await self._evict_if_at_capacity(excluding=session_id)
         connection, settings = await self._load_connection_and_settings(meta.connection_id)
         engine_kind = connection.engine_kind if connection is not None else meta.engine_kind
+        driver = self.drivers.require(engine_kind)
         resume_thread_id = meta.engine_thread_id if resumable and not fork_from_thread_id else None
 
-        if (
-            resumable
-            and not fork_from_thread_id
-            and not resume_thread_id
-            and await self.event_log_store.has_entries(session_id)
-        ):
-            exc = EngineConnectionError("Cannot restore recorded history without a native thread binding")
-            raise _make_agent_startup_error(exc, project_name=meta.project_name, session_id=session_id) from exc
+        bound_engine = meta.engine_kind
+        if (resume_thread_id or fork_from_thread_id) and bound_engine not in (None, "legacy_sdk", engine_kind):
+            raise CrossEngineSwitchUnsupportedError(current_engine=bound_engine, target_engine=engine_kind)
+
+        if resumable and not fork_from_thread_id and await self.event_log_store.has_entries(session_id):
+            if not driver.capabilities.supports_cold_resume:
+                raise CapabilityUnsupportedError("cold_resume", engine_kind=driver.engine_kind)
+            if not resume_thread_id:
+                exc = EngineConnectionError("Cannot restore recorded history without a native thread binding")
+                raise _make_agent_startup_error(exc, project_name=meta.project_name, session_id=session_id) from exc
 
         managed = await self._open_handle_for_session(
             session_id=session_id,
@@ -1632,6 +1649,9 @@ class SessionManager:
         if queued.state == "queued":
             if managed is None:
                 raise QueuedMessageNotFoundError(message_id)
+            if not managed.handle.capabilities.supports_queue_withdrawal:
+                queued.withdrawal = None
+                raise CapabilityUnsupportedError("queue_withdrawal", engine_kind=managed.engine_kind)
             queued.withdrawing = True
             try:
                 cancelled = await managed.handle.cancel_queued_message(queued.cli_uuid)
@@ -1744,6 +1764,8 @@ class SessionManager:
             raise QueuedMessageNotFoundError(message_id)
         if queued.withdrawing:
             raise QueuedMessageWithdrawalPendingError(message_id)
+        if queued.state == "queued" and not managed.handle.capabilities.supports_queue_withdrawal:
+            raise CapabilityUnsupportedError("queue_withdrawal", engine_kind=managed.engine_kind)
         queued.withdrawal = "send_now"
         queued.withdrawing = True
         try:
@@ -1771,6 +1793,8 @@ class SessionManager:
         async with managed.send_lock:
             if managed.status != "running" or managed.interrupt_requested:
                 return managed.status
+            if not managed.handle.capabilities.supports_interrupt:
+                raise CapabilityUnsupportedError("interrupt", engine_kind=managed.engine_kind)
             managed.interrupt_requested = True
             try:
                 await managed.handle.interrupt()
@@ -1880,6 +1904,8 @@ class SessionManager:
                         raise
                     raise SessionConfigSwitchError(f"hot config switch failed: {exc}") from exc
             else:
+                if await self.event_log_store.has_entries(session_id) and not driver.capabilities.supports_cold_resume:
+                    raise CapabilityUnsupportedError("cold_resume", engine_kind=driver.engine_kind)
                 try:
                     new_managed = await self._open_handle_for_session(
                         session_id=session_id,
@@ -1897,7 +1923,12 @@ class SessionManager:
                         existing_allowed_rules=managed.session_allowed_rules,
                     )
                     switch_mode = "reconnect"
-                except (EngineAccountMismatchError, MissingAgentConnectionError, AgentStartupError):
+                except (
+                    EngineAccountMismatchError,
+                    MissingAgentConnectionError,
+                    AgentStartupError,
+                    CapabilityUnsupportedError,
+                ):
                     raise
                 except Exception as exc:
                     raise SessionConfigSwitchError(f"reconnect config switch failed: {exc}") from exc

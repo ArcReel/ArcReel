@@ -85,10 +85,16 @@ def build_allowlisted_base_env(host_env: Mapping[str, str] | None = None) -> dic
     return {k: v for k, v in source.items() if _is_allowlisted_host_env(k)}
 
 
-def build_claude_cli_env() -> dict[str, str]:
+def build_agent_cli_env() -> dict[str, str]:
+    """Build the allowlisted subprocess environment shared by every agent engine CLI."""
     env = build_allowlisted_base_env()
     if path := cli_search_path():
         env["PATH"] = path
+    return env
+
+
+def build_claude_cli_env() -> dict[str, str]:
+    env = build_agent_cli_env()
     key = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
     if key in os.environ:
         env[key] = os.environ[key]
@@ -118,6 +124,7 @@ def build_third_party_mcp_env(
 __all__ = [
     "CLI_ENV_ALLOWLIST",
     "CLI_ENV_ALLOWLIST_PREFIXES",
+    "build_agent_cli_env",
     "build_allowlisted_base_env",
     "build_claude_cli_env",
     "build_third_party_mcp_env",

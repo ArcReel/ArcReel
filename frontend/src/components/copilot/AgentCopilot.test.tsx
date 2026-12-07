@@ -103,6 +103,7 @@ function makeSession(id: string, title: string, overrides: Partial<SessionMeta> 
 describe("AgentCopilot", () => {
   const sendMessage = vi.fn().mockResolvedValue(undefined);
   const rewriteMessage = vi.fn().mockResolvedValue(true);
+  const branchFromSummary = vi.fn().mockResolvedValue(true);
   const answerQuestion = vi.fn().mockResolvedValue(undefined);
   const interrupt = vi.fn().mockResolvedValue(undefined);
   const createNewSession = vi.fn();
@@ -123,6 +124,7 @@ describe("AgentCopilot", () => {
     mockedUseAssistantSession.mockReturnValue({
       sendMessage,
       rewriteMessage,
+      branchFromSummary,
       answerQuestion,
       respondApproval: vi.fn().mockResolvedValue(undefined),
       interrupt,
@@ -134,6 +136,21 @@ describe("AgentCopilot", () => {
       sendQueuedMessageNow,
       updateSessionConfig,
     });
+  });
+
+  it("offers composer retry for a send failure and hides it for a summary branch failure", () => {
+    useAssistantStore.setState({ currentSessionId: "session-1", turns: makeTurns(1) });
+    const failure = {
+      version: 1, phase: "startup" as const, timestamp: "2026-12-01T00:00:00Z",
+      project_name: "demo", session_id: "session-1",
+      summary: { source: "local_exception", type: "ProcessError", message: "Startup failed" }, raw: {},
+    };
+    useAssistantStore.getState().setStartupFailure(failure, "send");
+    render(<AgentCopilot />);
+    expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
+    act(() => useAssistantStore.getState().setStartupFailure(failure, "summary_branch"));
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
   });
 
   describe("questions", () => {
@@ -743,6 +760,65 @@ describe("AgentCopilot", () => {
       expect(sendMessage).toHaveBeenCalledWith("继续", undefined);
       expect(viewport.scrollTop).toBe(end);
       await waitFor(() => expect(jump).toHaveAttribute("data-active", "false"));
+    });
+  });
+
+  describe("EngineCapabilities UI gating", () => {
+    it("shows explicit summary-branch action when native fork is unsupported and hides unsupported interrupt/queue-withdrawal controls", () => {
+      useAssistantStore.setState({
+        currentSessionId: "session-pi-1",
+        isDraftSession: false,
+        sessionStatus: "running",
+        turns: [{ type: "user", uuid: "u-1", content: [{ type: "text", text: "Hello Pi" }] }],
+        queuedMessages: [
+          { id: "q-eng", content: [{ type: "text", text: "already in engine" }], timestamp: "2026-12-07T00:00:00Z", state: "queued" },
+          { id: "q-local", content: [{ type: "text", text: "still local" }], timestamp: "2026-12-07T00:00:01Z", state: "unsent" },
+        ],
+        sessionConfig: {
+          engine_kind: "pi",
+          connection_id: 1,
+          model: "gpt-4o-mini",
+          reasoning_effort: null,
+          permission_mode: "full-access",
+          capabilities: {
+            engine_kind: "pi",
+            supported_permission_modes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
+            enforces_approval_required: true,
+            supports_input_receipt: true,
+            supports_queue_withdrawal: false,
+            supports_interrupt: false,
+            supports_cold_resume: true,
+            supports_native_fork: false,
+            supports_questions: true,
+            supports_approvals: true,
+            supports_hot_model_switch: true,
+            supports_context_usage: true,
+            usage_reporting: "per_request",
+            supports_account_limits: false,
+          },
+          connection_missing: false,
+          account_changed: false,
+          archived_readonly: false,
+          reasoning_efforts_known: false,
+          allowed_reasoning_efforts: [],
+          hide_reasoning_effort: true,
+        },
+      });
+
+      render(<AgentCopilot />);
+
+      expect(screen.queryByRole("button", { name: "停止" })).not.toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: "编辑" })).toHaveLength(1);
+      expect(screen.getAllByRole("button", { name: "删除" })).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "立即发送" })).not.toBeInTheDocument();
+
+      act(() => {
+        useAssistantStore.setState({ sessionStatus: "completed" });
+      });
+      const summaryBtn = screen.getByTestId("agent-branch-from-summary");
+      expect(summaryBtn).toBeEnabled();
+      fireEvent.click(summaryBtn);
+      expect(branchFromSummary).toHaveBeenCalledTimes(1);
     });
   });
 });

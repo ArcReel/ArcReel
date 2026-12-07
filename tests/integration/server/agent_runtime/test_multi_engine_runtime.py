@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from lib.agent.permissions import PermissionModeUnsupportedError
-from lib.agent.session_config import MissingAgentConnectionError
+from lib.agent.session_config import CrossEngineSwitchUnsupportedError, MissingAgentConnectionError
 from lib.billing.usage_summary import UsageFilterOptions, build_summary
 from lib.config.env_keys import PROVIDER_SECRET_KEYS
 from lib.db.base import DEFAULT_USER_ID, Base
@@ -30,6 +30,7 @@ from server.agent_runtime.driver import (
     AgentEngineDriver,
     ApprovalRequest,
     ApprovalResolution,
+    CapabilityUnsupportedError,
     DriverRegistry,
     EngineAccountMismatchError,
     EngineCapabilities,
@@ -38,7 +39,7 @@ from server.agent_runtime.event_log import EventLogStore, build_user_entry
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.models import LiveMessage
-from server.agent_runtime.service import AssistantService
+from server.agent_runtime.service import AssistantService, RewriteAnchorError
 from server.agent_runtime.session_manager import (
     AgentStartupError,
     DriverDelegatedSessionRunner,
@@ -253,6 +254,219 @@ async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_
     finally:
         release_settle.set()
         finish_next.set()
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_summary_branch_retry_with_same_client_key_replays_accepted_session(tmp_path: Path) -> None:
+    """摘要分支按 client_key 去重：重试（含进程内映射丢失后）重放已受理的分支，不再建第二个会话。"""
+    pi = FakeEngineDriver(
+        engine_kind="pi",
+        capabilities=EngineCapabilities(engine_kind="pi", supports_cold_resume=True, supports_native_fork=False),
+        current_account_ref=None,
+    )
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, pi)
+    service.session_manager.drivers.register(pi)
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Chat Gateway",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="openai_chat",
+                engine_kind="pi",
+                base_url="https://gateway.example/v1",
+                api_key="sk-chat",
+            )
+            await db.commit()
+            conn_id = conn.id
+
+        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=conn_id)
+        origin_id = res["session_id"]
+        await _wait_idle(service, origin_id)
+        opened_before = len(pi.opened_specs)
+
+        first = await service.branch_session_from_summary("demo", origin_id, content="go on", client_key="ck-branch")
+        retry = await service.branch_session_from_summary("demo", origin_id, content="go on", client_key="ck-branch")
+        service._new_session_client_keys.clear()
+        recovered = await service.branch_session_from_summary(
+            "demo", origin_id, content="go on", client_key="ck-branch"
+        )
+
+        assert first["session_id"] != origin_id
+        assert retry["session_id"] == first["session_id"]
+        assert recovered["session_id"] == first["session_id"]
+        assert retry["branch_mode"] == recovered["branch_mode"] == "summary"
+        assert retry["origin_session_id"] == origin_id
+        assert len(pi.opened_specs) == opened_before + 1
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+def _text_of(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    assert isinstance(content, list)
+    return "\n".join(str(block.get("text") or "") for block in content if isinstance(block, dict))
+
+
+@pytest.mark.asyncio
+async def test_summary_branch_keeps_last_text_entries_localizes_and_rejects_unknown_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """摘要取最后 20 条有文字的消息（工具噪声不挤占窗口），系统文字按 locale 输出；锚点不存在时不建会话。"""
+    pi = FakeEngineDriver(
+        engine_kind="pi",
+        capabilities=EngineCapabilities(engine_kind="pi", supports_cold_resume=True, supports_native_fork=False),
+        current_account_ref=None,
+    )
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, pi)
+    service.session_manager.drivers.register(pi)
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Chat Gateway",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="openai_chat",
+                engine_kind="pi",
+                base_url="https://gateway.example/v1",
+                api_key="sk-chat",
+            )
+            await db.commit()
+            conn_id = conn.id
+        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=conn_id)
+        origin_id = res["session_id"]
+        await _wait_idle(service, origin_id)
+
+        crafted: list[dict[str, object]] = [
+            {"uuid": f"u{i}", "type": "user", "content": [{"type": "text", "text": f"msg-{i}"}]} for i in range(25)
+        ]
+        crafted += [
+            {"uuid": f"t{i}", "type": "assistant", "content": [{"type": "tool_use", "id": f"x{i}"}]} for i in range(30)
+        ]
+        crafted.append({"uuid": "anchor", "type": "user", "content": [{"type": "text", "text": "after-anchor"}]})
+
+        async def fake_entries(_session_id: str) -> list[dict[str, object]]:
+            return crafted
+
+        monkeypatch.setattr(service.event_log, "list_entries", fake_entries)
+        opened_before = len(pi.opened_specs)
+
+        with pytest.raises(RewriteAnchorError):
+            await service.branch_session_from_summary("demo", origin_id, content="", anchor_entry_uuid="missing")
+        assert len(pi.opened_specs) == opened_before
+
+        await service.branch_session_from_summary(
+            "demo", origin_id, content="", anchor_entry_uuid="anchor", locale="en"
+        )
+        sent = _text_of(pi.handles[-1].sent_messages[0]["content"])
+        assert "msg-4\n" not in sent
+        assert "- User: msg-5" in sent
+        assert "- User: msg-24" in sent
+        assert "after-anchor" not in sent
+        assert "Continue from this summary." in sent
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+async def test_negotiated_cold_resume_refusal_reaches_caller_as_capability_error(tmp_path: Path) -> None:
+    """驱动在握手后才拒绝冷恢复时，启动包装层保留结构化能力错误，不改写成通用启动失败。"""
+    acp = FakeEngineDriver(
+        engine_kind="acp",
+        capabilities=EngineCapabilities(engine_kind="acp", supports_cold_resume=True),
+        current_account_ref=None,
+    )
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, acp)
+    service.session_manager.drivers.register(acp)
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Local ACP",
+                auth_mode="local_command",
+                billing_mode="unmetered",
+                protocol=None,
+                engine_kind="acp",
+                engine_override=True,
+            )
+            await db.commit()
+            conn_id = conn.id
+
+        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=conn_id)
+        session_id = res["session_id"]
+        await _wait_idle(service, session_id)
+        await service.session_manager.close_session(session_id, reason="force cold resume")
+
+        acp.fail_next_start = CapabilityUnsupportedError("cold_resume", engine_kind="acp")
+        with pytest.raises(CapabilityUnsupportedError):
+            await service.send_or_create("demo", "continue", session_id=session_id)
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_path: Path) -> None:
+    codex = FakeEngineDriver(
+        engine_kind="codex",
+        capabilities=EngineCapabilities(engine_kind="codex", supports_cold_resume=True),
+        current_account_ref=None,
+    )
+    pi = FakeEngineDriver(
+        engine_kind="pi",
+        capabilities=EngineCapabilities(engine_kind="pi", supports_cold_resume=True),
+        current_account_ref=None,
+    )
+    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, codex)
+    service.session_manager.drivers.register(codex)
+    service.session_manager.drivers.register(pi)
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Responses Gateway",
+                auth_mode="api_key",
+                billing_mode="metered",
+                protocol="openai_responses",
+                engine_kind="codex",
+                base_url="https://gateway.example/v1",
+                api_key="sk-responses",
+            )
+            await db.commit()
+            conn_id = conn.id
+
+        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=conn_id)
+        session_id = res["session_id"]
+        await _wait_idle(service, session_id)
+        await service.session_manager.close_session(session_id, reason="force cold resume")
+
+        async with factory() as db:
+            await AgentConnectionRepository(db).update(conn_id, engine_kind="pi", engine_override=True)
+            await db.commit()
+
+        with pytest.raises(CrossEngineSwitchUnsupportedError):
+            await service.send_or_create("demo", "continue", session_id=session_id)
+
+        async with factory() as db:
+            delivery = await WakeupDeliveryRepository(db).create(
+                origin_session_id=session_id,
+                project_name="demo",
+                operation="delegate_task:review",
+                source_kind="delegated_task",
+                delegated_session_id="sub-engine",
+                user_id=DEFAULT_USER_ID,
+            )
+        outcome = await service.wakeup_coordinator.on_delegated_task_terminal(
+            delivery.delivery_id,
+            {"kind": "delegated_task", "status": "completed", "summary": "review ok"},
+        )
+        assert outcome == "suppressed"
+        entries = await service.event_log.list_entries(session_id)
+        wakeup_entries = [e for e in entries if e.get("subtype") == ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT]
+        assert wakeup_entries[-1]["reason"] == "engine_changed"
+        assert pi.opened_specs == []
+    finally:
         await service.shutdown()
         await engine.dispose()
 

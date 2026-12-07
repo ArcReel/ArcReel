@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
+import { createDeferred } from "@/test/deferred";
 import type { PresetProvider, ProtocolRoute } from "@/types/agent-connection";
 
 import { AddCredentialModal } from "./AddCredentialModal";
@@ -647,6 +648,38 @@ describe("AddCredentialModal", () => {
       expect(panel.queryByText(/发现端点|Discovery endpoint|Endpoint discovery/i)).not.toBeInTheDocument();
     });
 
+    it.each(["protocol", "API key"])("discards a late result after changing the %s and keeps the new test pending", async (field) => {
+      vi.mocked(API.listAgentProtocols).mockResolvedValue({
+        protocols: [
+          { protocol: "anthropic", default_engine_kind: "claude_code", supported_engine_kinds: ["claude_code"], available_engine_kinds: ["claude_code"], supports_presets: true },
+          { protocol: "gemini", default_engine_kind: "pi", supported_engine_kinds: ["pi"], available_engine_kinds: ["pi"], supports_presets: false },
+        ],
+      });
+      const first = createDeferred<typeof okResult>();
+      const second = createDeferred<typeof okResult>();
+      const testDraft = vi.spyOn(API, "testAgentConnectionDraft")
+        .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      render(<AddCredentialModal open presets={presets} customSentinelId="__custom__" onSubmit={vi.fn()} onClose={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
+      fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "example-key" } });
+      const button = screen.getByTestId("test-connection");
+      fireEvent.click(button);
+      if (field === "protocol") {
+        fireEvent.click(await screen.findByTestId("protocol-chip-gemini"));
+      } else {
+        fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "updated-key" } });
+      }
+      expect(button).toBeEnabled();
+      fireEvent.click(button);
+      expect(testDraft).toHaveBeenCalledTimes(2);
+      await act(async () => first.resolve(okResult));
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      expect(button).toBeDisabled();
+      await act(async () => second.resolve({ ...okResult, messages_url: "https://example.com/new-result" }));
+      expect(screen.getByRole("status")).toHaveTextContent("https://example.com/new-result");
+      expect(button).toBeEnabled();
+    });
+
     it("keeps the result when the parent re-renders with a new initial object", async () => {
       vi.spyOn(API, "testAgentConnectionDraft").mockResolvedValue(okResult);
       const props = { presets, customSentinelId: "__custom__", onSubmit: vi.fn(), onClose: vi.fn() };
@@ -876,5 +909,162 @@ describe("AddCredentialModal preset policy notice", () => {
     fireEvent.click(screen.getByRole("button", { name: /Volcengine Ark Coding Plan/i }));
     expect(screen.getByText("火山方舟 Coding Plan 套餐。")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "查看服务条款" })).not.toBeInTheDocument();
+  });
+});
+
+describe("AddCredentialModal multi-protocol routing and Codex OAuth", () => {
+  it("routes all four wire protocols, hides engine override by default, and exposes protocol-specific override options in advanced section", async () => {
+    vi.spyOn(API, "listAgentProtocols").mockResolvedValue({
+      protocols: [
+        { protocol: "anthropic", default_engine_kind: "claude_code", supported_engine_kinds: ["claude_code"], available_engine_kinds: ["claude_code"], supports_presets: true },
+        { protocol: "openai_responses", default_engine_kind: "codex", supported_engine_kinds: ["codex", "pi"], available_engine_kinds: ["codex", "pi"], supports_presets: false },
+        { protocol: "openai_chat", default_engine_kind: "pi", supported_engine_kinds: ["pi"], available_engine_kinds: ["pi"], supports_presets: false },
+        { protocol: "gemini", default_engine_kind: "pi", supported_engine_kinds: ["pi"], available_engine_kinds: ["pi"], supports_presets: false },
+      ],
+    });
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <AddCredentialModal
+        open
+        presets={presets}
+        customSentinelId="__custom__"
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("protocol-chip-openai_responses")).toBeInTheDocument();
+      expect(screen.getByTestId("protocol-chip-openai_chat")).toBeInTheDocument();
+      expect(screen.getByTestId("protocol-chip-gemini")).toBeInTheDocument();
+    });
+
+    expect(screen.queryByTestId("engine-override-select")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("protocol-chip-openai_responses"));
+    fireEvent.change(screen.getByLabelText(/代理地址/), { target: { value: "https://api.openai.com/v1" } });
+    fireEvent.change(screen.getByLabelText("上游 API 密钥"), { target: { value: "sk-openai-123" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        auth_mode: "api_key",
+        protocol: "openai_responses",
+        engine_kind: undefined,
+        base_url: "https://api.openai.com/v1",
+      }),
+    );
+  });
+
+  it("edits an OpenAI Responses connection using the available Pi engine", async () => {
+    vi.mocked(API.listAgentProtocols).mockResolvedValue({
+      protocols: [{ protocol: "openai_responses", default_engine_kind: "codex", supported_engine_kinds: ["codex", "pi"], available_engine_kinds: ["codex", "pi"], supports_presets: false }],
+    });
+    const onSubmit = vi.fn();
+    render(<AddCredentialModal open mode="edit" presets={presets} customSentinelId="__custom__"
+      initial={{ protocol: "openai_responses", engine_kind: "codex", base_url: "https://example.com/v1" }}
+      onSubmit={onSubmit} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: "高级模型路由" }));
+    await userEvent.click(screen.getByTestId("engine-override-select"));
+    expect(screen.queryByRole("option", { name: "Claude Code" })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("option", { name: "Pi" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ protocol: "openai_responses", engine_kind: "pi" }));
+  });
+
+  it("allows selecting Codex subscription engine and probes/submits codex engine_kind", async () => {
+    const probeSpy = vi.spyOn(API, "probeAgentOAuth").mockImplementation(async (params) => ({
+      engine_kind: params?.engine_kind ?? "claude_code",
+      cli_installed: true,
+      cli_path: `/usr/local/bin/${params?.engine_kind === "codex" ? "codex" : "claude"}`,
+      cli_version: "1.0.0",
+      logged_in: true,
+      auth_method: params?.engine_kind === "codex" ? "chatgpt" : "claude.ai",
+      account_ref: `${params?.engine_kind ?? "claude_code"}:acct1`,
+      account_label: params?.engine_kind === "codex" ? "codex@example.com" : "claude@example.com",
+      plan_tier: "plus",
+      state_dir: null,
+      limits: [],
+      available_models: [],
+    }));
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <AddCredentialModal
+        open
+        presets={presets}
+        customSentinelId="__custom__"
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
+    fireEvent.click(screen.getByTestId("oauth-engine-codex"));
+
+    await waitFor(() => {
+      expect(probeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ engine_kind: "codex" }),
+        expect.anything(),
+      );
+      expect(screen.getByText(/codex@example.com/)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        auth_mode: "subscription",
+        engine_kind: "codex",
+        account_ref: "codex:acct1",
+      }),
+    );
+  });
+  it("shows the Codex device code through a translated hint instead of server prose", async () => {
+    vi.spyOn(API, "probeAgentOAuth").mockResolvedValue({
+      engine_kind: "codex",
+      cli_installed: true,
+      cli_path: "/usr/local/bin/codex",
+      cli_version: "1.0.0",
+      logged_in: false,
+      auth_method: null,
+      account_ref: null,
+      account_label: null,
+      plan_tier: null,
+      state_dir: null,
+      limits: [],
+      available_models: [],
+    });
+    vi.spyOn(API, "startAgentOAuthLogin").mockResolvedValue({
+      login_id: "login-1",
+      engine_kind: "codex",
+      mode: "remote_callback",
+      status: "pending",
+      authorize_url: "https://auth.openai.com/codex/device",
+      user_code: "ABCD-1234",
+      account_ref: null,
+      account_label: null,
+      plan_tier: null,
+      error: null,
+    });
+    vi.spyOn(API, "pollAgentOAuthLogin").mockImplementation(() => new Promise(() => {}));
+
+    render(
+      <AddCredentialModal
+        open
+        presets={presets}
+        customSentinelId="__custom__"
+        onSubmit={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
+    fireEvent.click(screen.getByTestId("oauth-engine-codex"));
+    fireEvent.click(await screen.findByRole("button", { name: "获取远程授权链接" }));
+
+    expect(await screen.findByText("打开授权链接后输入一次性设备码：ABCD-1234")).toBeInTheDocument();
   });
 });

@@ -94,7 +94,17 @@ export function CredentialList({
                 </div>
                 {isSubscription ? (
                   <TruncatedText
-                    text={[c.account_label, c.plan_tier].filter(Boolean).join(" · ") || c.engine_kind}
+                    text={
+                      [
+                        c.account_label,
+                        c.plan_tier,
+                        !c.account_label && c.cli_path
+                          ? [c.cli_path, ...(c.cli_args ?? [])].join(" ")
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || c.engine_kind
+                    }
                     className="text-xs text-muted-foreground"
                   />
                 ) : (

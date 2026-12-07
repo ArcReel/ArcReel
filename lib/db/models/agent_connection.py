@@ -53,6 +53,7 @@ class AgentConnection(TimestampMixin, Base):
     multiplier: Mapped[float] = mapped_column(Float, nullable=False, default=1.0, server_default=text("1"))
     tier_bindings: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
     cli_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cli_args: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     state_dir: Mapped[str | None] = mapped_column(Text, nullable=True)
     account_ref: Mapped[str | None] = mapped_column(String(256), nullable=True)
     account_label: Mapped[str | None] = mapped_column(String(256), nullable=True)

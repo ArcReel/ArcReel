@@ -93,13 +93,28 @@ CLAUDE_CODE_CAPABILITIES = EngineCapabilities(
 )
 
 
-def resolve_claude_cli_path(explicit_path: str | None = None, *, data_root: Path | None = None) -> str | None:
+def resolve_claude_cli_path(
+    explicit_path: str | None = None,
+    *,
+    data_root: Path | None = None,
+    project_cwd: Path | None = None,
+) -> str | None:
     """Resolve Claude Code CLI binary: explicit path > ArcReel managed dir > login shell PATH."""
-    return resolve_cli_executable("claude_code", explicit_path=explicit_path, data_root=data_root).executable_path
+    return resolve_cli_executable(
+        "claude_code",
+        explicit_path=explicit_path,
+        data_root=data_root,
+        project_cwd=project_cwd,
+    ).executable_path
 
 
-def _require_claude_cli_path(explicit_path: str | None, *, data_root: Path | None = None) -> str:
-    path = resolve_claude_cli_path(explicit_path, data_root=data_root)
+def _require_claude_cli_path(
+    explicit_path: str | None,
+    *,
+    data_root: Path | None = None,
+    project_cwd: Path | None = None,
+) -> str:
+    path = resolve_claude_cli_path(explicit_path, data_root=data_root, project_cwd=project_cwd)
     if not path:
         raise EngineCLINotFoundError(
             "Claude Code CLI not found. Install Claude Code via Settings or `curl -fsSL https://claude.ai/install.sh | bash`, "
@@ -508,7 +523,11 @@ class ClaudeCodeSessionHandle:
 
             def acquire_cli() -> str:
                 with lease_manager.transaction():
-                    path = _require_claude_cli_path(self._cli_path, data_root=self._spec.data_root)
+                    path = _require_claude_cli_path(
+                        self._cli_path,
+                        data_root=self._spec.data_root,
+                        project_cwd=self._spec.project_cwd,
+                    )
                     self._cli_lease = lease_manager.acquire(
                         engine_kind="claude_code",
                         executable_path=path,
@@ -1182,18 +1201,12 @@ class ClaudeCodeDriver:
 
     @staticmethod
     def _to_oauth_response(state: _OAuthLoginProcess) -> OAuthLoginStart:
-        instructions = (
-            "请在本地浏览器打开授权链接完成登录；若浏览器跳转到无法访问的 localhost 回调页，请复制完整回调 URL 粘贴到下方。"
-            if state.mode == "remote_callback"
-            else "已触发本机 Claude Code OAuth 登录流程，请在浏览器完成授权。"
-        )
         return OAuthLoginStart(
             login_id=state.login_id,
             engine_kind="claude_code",
             mode=state.mode,
             status=state.status,
             authorize_url=state.authorize_url,
-            instructions=instructions,
             account_ref=state.account_ref,
             account_label=state.account_label,
             plan_tier=state.plan_tier,

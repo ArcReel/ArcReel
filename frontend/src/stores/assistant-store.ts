@@ -25,7 +25,7 @@ import {
   type DraftMirror,
 } from "@/utils/entry-projection";
 
-export type StartupFailureOrigin = "send" | "rewrite";
+export type StartupFailureOrigin = "send" | "rewrite" | "summary_branch";
 
 export type SessionResumeSignal =
   | { kind: "resumed"; projectName: string; sessionId: string }

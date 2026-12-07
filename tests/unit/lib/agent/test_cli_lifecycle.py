@@ -10,16 +10,26 @@ from pathlib import Path
 
 import pytest
 
+from lib.agent.acp_registry import (
+    ANTIGRAVITY_PRESET_ID,
+    assert_acp_registry_install_allowed,
+    get_acp_registry_entry,
+)
 from lib.agent.cli_lifecycle import (
     CliChecksumVerificationError,
     CliLeaseManager,
     CliManualUpdateRequiredError,
+    CliPathInvalidError,
+    CliPathUnsafeError,
     ManagedReleaseArtifact,
     classify_install_channel,
     install_managed_artifact,
     list_managed_versions,
     read_managed_current,
     resolve_cli_executable,
+    validate_executable_path_safety,
+    validate_explicit_cli_path,
+    validate_literal_argv,
 )
 
 
@@ -171,9 +181,9 @@ def test_active_session_lease_protects_running_version_during_upgrade(tmp_path: 
 
 def test_unverified_engines_never_allow_managed_auto_install(tmp_path: Path) -> None:
     artifact = ManagedReleaseArtifact(
-        engine_kind="acp",
+        engine_kind="pi",
         version="1.0.0",
-        url="https://example.invalid/agy",
+        url="https://example.invalid/pi",
         sha256="a" * 64,
     )
     with pytest.raises(CliManualUpdateRequiredError):
@@ -182,6 +192,131 @@ def test_unverified_engines_never_allow_managed_auto_install(tmp_path: Path) -> 
             download_to=lambda _url, dest: dest.write_bytes(b"x"),
             data_root=tmp_path,
         )
+
+
+def test_acp_managed_distribution_verifies_checksum_and_honors_active_leases(tmp_path: Path) -> None:
+    data_root = tmp_path / "data"
+    leases = CliLeaseManager(data_root=data_root)
+    payload_v1 = b"#!/bin/sh\necho agy-1.5.16\n"
+    payload_v2 = b"#!/bin/sh\necho agy-1.6.0\n"
+
+    bad_artifact = ManagedReleaseArtifact(
+        engine_kind="acp",
+        version="1.5.16",
+        url="https://example.invalid/agy/1.5.16",
+        sha256="0" * 64,
+        archive_type="binary",
+        binary_name="agy",
+    )
+    with pytest.raises(CliChecksumVerificationError):
+        install_managed_artifact(
+            bad_artifact,
+            download_to=lambda _url, dest: dest.write_bytes(payload_v1),
+            data_root=data_root,
+            leases=leases,
+        )
+
+    v1_path, receipt_v1 = install_managed_artifact(
+        ManagedReleaseArtifact(
+            engine_kind="acp",
+            version="1.5.16",
+            url="https://example.invalid/agy/1.5.16",
+            sha256=hashlib.sha256(payload_v1).hexdigest(),
+            archive_type="binary",
+            binary_name="agy",
+        ),
+        download_to=lambda _url, dest: dest.write_bytes(payload_v1),
+        data_root=data_root,
+        leases=leases,
+    )
+    assert receipt_v1.engine_kind == "acp"
+    lease = leases.acquire(engine_kind="acp", executable_path=str(v1_path), session_id="acp-sess-1", version="1.5.16")
+
+    v2_path, _ = install_managed_artifact(
+        ManagedReleaseArtifact(
+            engine_kind="acp",
+            version="1.6.0",
+            url="https://example.invalid/agy/1.6.0",
+            sha256=hashlib.sha256(payload_v2).hexdigest(),
+            archive_type="binary",
+            binary_name="agy",
+        ),
+        download_to=lambda _url, dest: dest.write_bytes(payload_v2),
+        data_root=data_root,
+        leases=leases,
+    )
+    assert v1_path.is_file()
+    assert v2_path.is_file()
+    leases.release(lease.lease_id)
+    assert not v1_path.exists()
+    assert list_managed_versions("acp", data_root=data_root) == ["1.6.0"]
+
+
+def test_acp_registry_unverified_entries_require_confirmation_and_forbid_silent_auto_update() -> None:
+    ag = get_acp_registry_entry(ANTIGRAVITY_PRESET_ID)
+    assert ag is not None
+    assert_acp_registry_install_allowed(ag, confirmed=False, auto_update=True)
+
+    unverified = get_acp_registry_entry("gemini-cli-acp")
+    assert unverified is not None
+    assert unverified.requires_explicit_confirmation is True
+    with pytest.raises(CliManualUpdateRequiredError):
+        assert_acp_registry_install_allowed(unverified, confirmed=False, auto_update=False)
+    with pytest.raises(CliManualUpdateRequiredError):
+        assert_acp_registry_install_allowed(unverified, confirmed=True, auto_update=True)
+    assert_acp_registry_install_allowed(unverified, confirmed=True, auto_update=False)
+
+
+def test_executable_path_safety_rejects_project_unmanaged_data_and_symlinks(tmp_path: Path) -> None:
+    data_root = tmp_path / "data"
+    project_dir = data_root / "projects" / "demo"
+    external_project = tmp_path / "external-project"
+    evil_in_project = _make_executable(project_dir / "evil.sh")
+    evil_in_memory = _make_executable(data_root / "users" / "default" / "memory" / "evil.sh")
+    evil_in_runtime = _make_executable(data_root / "runtime" / "evil.sh")
+    evil_in_ext_project = _make_executable(external_project / "evil.sh")
+    safe_external = _make_executable(tmp_path / "bin" / "safe-acp")
+    safe_managed = _install_fake_managed(data_root, "1.0.0", b"#!/bin/sh\necho ok\n")
+
+    symlink_to_project = tmp_path / "bin" / "innocent-link"
+    symlink_to_project.symlink_to(evil_in_project)
+
+    escape_from_managed = data_root / "runtime" / "managed-cli" / "escape-link"
+    escape_from_managed.parent.mkdir(parents=True, exist_ok=True)
+    escape_from_managed.symlink_to(evil_in_project)
+
+    for forbidden in (evil_in_project, evil_in_memory, evil_in_runtime, symlink_to_project, escape_from_managed):
+        with pytest.raises(CliPathUnsafeError):
+            validate_executable_path_safety(forbidden, data_root=data_root, project_cwd=project_dir)
+        with pytest.raises(CliPathUnsafeError):
+            validate_explicit_cli_path(str(forbidden), data_root=data_root, project_cwd=project_dir)
+        with pytest.raises(CliPathUnsafeError):
+            validate_literal_argv([str(forbidden), "--acp"], data_root=data_root, project_cwd=project_dir)
+        with pytest.raises(CliPathUnsafeError):
+            resolve_cli_executable("acp", explicit_path=str(forbidden), data_root=data_root, project_cwd=project_dir)
+
+    with pytest.raises(CliPathUnsafeError):
+        validate_executable_path_safety(evil_in_ext_project, data_root=data_root, project_cwd=external_project)
+
+    with pytest.raises(CliPathInvalidError):
+        validate_literal_argv(["./relative-acp", "--acp"], data_root=data_root)
+
+    assert (
+        validate_executable_path_safety(safe_external, data_root=data_root, project_cwd=project_dir)
+        == safe_external.resolve()
+    )
+    assert (
+        validate_executable_path_safety(safe_managed, data_root=data_root, project_cwd=project_dir)
+        == safe_managed.resolve()
+    )
+    exe, literal_args = validate_literal_argv(
+        [str(safe_external), "$(whoami)", "a; rm -rf /", "$HOME"],
+        data_root=data_root,
+        project_cwd=project_dir,
+        require_exists=True,
+    )
+    assert exe == str(safe_external.absolute())
+    assert literal_args == ["$(whoami)", "a; rm -rf /", "$HOME"]
 
 
 def test_realpath_ownership_classification_across_channels(tmp_path: Path, monkeypatch) -> None:
@@ -238,6 +373,7 @@ def test_realpath_ownership_classification_across_channels(tmp_path: Path, monke
 
 
 def test_stale_env_path_falls_through_but_saved_path_is_strict(tmp_path):
+    data_root = tmp_path / "data"
     stale = str(tmp_path / "missing")
     binary = _make_executable(tmp_path / "bin" / ("claude.exe" if os.name == "nt" else "claude"))
 
@@ -245,24 +381,25 @@ def test_stale_env_path_falls_through_but_saved_path_is_strict(tmp_path):
         return resolve_cli_executable(
             "claude_code",
             explicit_path=saved,
-            data_root=tmp_path,
+            data_root=data_root,
             search_path=str(binary.parent),
             env={"ARCREEL_CLAUDE_CLI_PATH": stale},
         )
 
     assert resolve().executable_path == str(binary)
-    managed = _install_fake_managed(tmp_path, "A", b"first")
+    managed = _install_fake_managed(data_root, "A", b"first")
     assert resolve().executable_path == str(managed)
     assert resolve(stale).executable_path is None
 
 
 @pytest.mark.parametrize("parent", ["project", "pnpm/project", "bun/project", "project/lib"])
 def test_project_npm_install_requires_manual_update(tmp_path, parent):
+    data_root = tmp_path / "data"
     project = tmp_path / parent
     project.mkdir(parents=True)
     (project / "package.json").write_text("{}")
     binary = _make_executable(project / "node_modules/@openai/codex/bin/codex.js")
-    resolved = resolve_cli_executable("codex", explicit_path=str(binary), data_root=tmp_path)
+    resolved = resolve_cli_executable("codex", explicit_path=str(binary), data_root=data_root)
     assert (resolved.install_channel, resolved.update_policy, resolved.update_command) == ("npm", "manual_only", None)
 
 
@@ -347,6 +484,7 @@ def test_republished_version_switches_paths_and_preserves_leased_content(tmp_pat
 
 
 def test_windows_global_npm_prefix_requires_matching_install_directory(tmp_path, monkeypatch):
+    data_root = tmp_path / "data"
     monkeypatch.setattr("lib.agent.cli_lifecycle.platform.system", lambda: "Windows")
     prefix = tmp_path / "global"
     monkeypatch.setenv("NPM_CONFIG_PREFIX", str(prefix))
@@ -354,7 +492,7 @@ def test_windows_global_npm_prefix_requires_matching_install_directory(tmp_path,
     binary = _make_executable(prefix / relative)
     local = _make_executable(tmp_path / "project" / relative)
     for path, policy in ((binary, "controlled_channel"), (local, "manual_only")):
-        resolved = resolve_cli_executable("codex", explicit_path=str(path), data_root=tmp_path)
+        resolved = resolve_cli_executable("codex", explicit_path=str(path), data_root=data_root)
         assert resolved.update_policy == policy
         assert resolved.update_command == (
             ("npm", "install", "-g", "--prefix", str(prefix), "@openai/codex@latest") if path == binary else None

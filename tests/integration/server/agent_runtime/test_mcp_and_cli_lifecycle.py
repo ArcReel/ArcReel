@@ -392,7 +392,7 @@ async def test_agent_cli_api_status_explicit_path_install_and_manual_policy(
         clear_resp = await client.put("/api/v1/agent/cli/claude_code/path", json={"cli_path": None})
         assert clear_resp.status_code == 200
 
-        manual_resp = await client.post("/api/v1/agent/cli/acp/install", json={})
+        manual_resp = await client.post("/api/v1/agent/cli/pi/install", json={})
         assert manual_resp.status_code == 422
 
         install_resp = await client.post("/api/v1/agent/cli/claude_code/install", json={})

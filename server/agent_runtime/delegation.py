@@ -48,39 +48,13 @@ DelegatedMode = Literal["async", "wait"]
 class DelegateTaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    role: DelegatedRole = Field(
-        description=(
-            "子会话角色：review 仅挂载服务端物理只读工具子集（审图、审片与只读核查，拒写且拒付费生成）；"
-            "general 挂载常规项目工具集（长源文梳理、多集并行准备并返回精简摘要）。"
-        )
-    )
-    task: str = Field(min_length=1, max_length=20000, description="交给子会话执行的清晰任务说明与输出要求")
-    mode: DelegatedMode = Field(
-        default="async",
-        description=(
-            "执行模式：async 立即返回子会话句柄，完成后经持久化 wakeup_delivery 唤醒主会话；"
-            "wait 同步等待短任务完成并返回摘要。"
-        ),
-    )
-    title: str | None = Field(default=None, max_length=200, description="可选短标题，用于子时间线展示")
-    connection_id: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=128,
-        description="可选指定子会话使用的智能体接入 ID（如为 role='review' 指定视觉接入）；省略时沿用主会话配置",
-    )
-    model: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=128,
-        description="可选指定子会话模型 ID（如为 role='review' 指定视觉评审模型）；省略时沿用主会话或接入默认",
-    )
-    timeout_seconds: float | None = Field(
-        default=None,
-        gt=0,
-        le=MAX_WAIT_TIMEOUT_SECONDS,
-        description=f"仅 mode='wait' 可选：最长等待秒数（默认 {int(DEFAULT_WAIT_TIMEOUT_SECONDS)}，上限 {int(MAX_WAIT_TIMEOUT_SECONDS)}）",
-    )
+    role: DelegatedRole
+    task: str = Field(min_length=1, max_length=20000)
+    mode: DelegatedMode = "async"
+    title: str | None = Field(default=None, max_length=200)
+    connection_id: str | None = Field(default=None, min_length=1, max_length=128)
+    model: str | None = Field(default=None, min_length=1, max_length=128)
+    timeout_seconds: float | None = Field(default=None, gt=0, le=MAX_WAIT_TIMEOUT_SECONDS, description="仅用于 wait")
 
     @model_validator(mode="after")
     def _validate_mode_options(self) -> DelegateTaskRequest:

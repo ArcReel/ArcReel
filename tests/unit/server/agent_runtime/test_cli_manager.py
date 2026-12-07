@@ -13,7 +13,7 @@ from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
 @pytest.mark.parametrize("stop", ["timeout", "cancel", "complete"])
 async def test_update_excludes_leases_and_settles_process_group(tmp_path, monkeypatch, stop):
-    manager = CliLifecycleManager(data_root=tmp_path)
+    manager = CliLifecycleManager(data_root=tmp_path / "data")
     binary = tmp_path / ".local/share/claude/versions/1"
     binary.parent.mkdir(parents=True)
     binary.touch()
@@ -76,7 +76,7 @@ async def test_update_excludes_leases_and_settles_process_group(tmp_path, monkey
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
 async def test_update_completion_keeps_event_loop_free_while_lease_lock_is_held(tmp_path, monkeypatch):
-    manager = CliLifecycleManager(data_root=tmp_path)
+    manager = CliLifecycleManager(data_root=tmp_path / "data")
     binary = tmp_path / ".local/share/claude/versions/1"
     binary.parent.mkdir(parents=True)
     binary.touch()
@@ -167,10 +167,40 @@ async def test_version_timeout_reaps_process_ignoring_terminate(tmp_path, monkey
         return HungProbe()
 
     stub_cli_spawn(monkeypatch, spawn)
-    manager = CliLifecycleManager(data_root=tmp_path)
+    manager = CliLifecycleManager(data_root=tmp_path / "data")
     async with asyncio.timeout(2):
         status = await manager.get_engine_status("claude_code", explicit_path=str(binary))
     assert status.installed
     assert status.version is None
     assert signals == ["terminate", "kill"]
     assert reaped
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requested", [None, "1.5.16", "1.4.0"])
+async def test_antigravity_manifest_only_installs_the_version_it_describes(
+    monkeypatch: pytest.MonkeyPatch, requested: str | None
+) -> None:
+    """Antigravity 清单只描述最新一版：指定其他版本时拒绝，而不是把最新制品登记成请求的版本。"""
+    import httpx
+
+    from server.agent_runtime import cli_manager
+
+    plat = cli_manager._current_antigravity_platform_key()
+    manifest = {
+        "version": "1.5.16",
+        "platforms": {plat: {"url": "https://example.invalid/agy", "sha256": "a" * 64}},
+    }
+    real_client = httpx.AsyncClient
+
+    def _client(**kwargs):
+        kwargs.pop("transport", None)
+        return real_client(transport=httpx.MockTransport(lambda _req: httpx.Response(200, json=manifest)), **kwargs)
+
+    monkeypatch.setattr(cli_manager.httpx, "AsyncClient", _client)
+    if requested == "1.4.0":
+        with pytest.raises(cli_manager.CliLifecycleError):
+            await cli_manager.fetch_official_managed_artifact("acp", version=requested)
+        return
+    artifact = await cli_manager.fetch_official_managed_artifact("acp", version=requested)
+    assert artifact.version == "1.5.16"

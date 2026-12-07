@@ -240,6 +240,8 @@ import type {
 } from "@/types/storyboard-batch";
 import type {
   AccountLimitsResponse,
+  AcpRegistryInstallResponse,
+  AcpRegistryResponse,
   AgentConnection,
   AgentConnectionTier,
   ConnectionLimitsEntry,
@@ -2859,6 +2861,28 @@ class API {
     );
   }
 
+  static async branchAssistantSessionFromSummary(
+    projectName: string,
+    sessionId: string,
+    content = "",
+    anchorEntryUuid?: string,
+    images?: ImagePayload[],
+    clientKey?: string
+  ): Promise<AcceptedMessageResponse & { origin_session_id: string | null; branch_mode: "summary" }> {
+    return this.request(
+      `${this.assistantBase(projectName)}/sessions/${encodeURIComponent(sessionId)}/branch-from-summary`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          anchor_entry_uuid: anchorEntryUuid || undefined,
+          content,
+          images: images || [],
+          client_key: clientKey || undefined,
+        }),
+      }
+    );
+  }
+
   static async withdrawQueuedMessage(
     projectName: string,
     sessionId: string,
@@ -3468,6 +3492,20 @@ class API {
 
   static async listAgentProtocols(options: { signal?: AbortSignal } = {}): Promise<ProtocolsResponse> {
     return this.request("/agent/protocols", { signal: options.signal });
+  }
+
+  static async listAcpRegistry(options: { signal?: AbortSignal } = {}): Promise<AcpRegistryResponse> {
+    return this.request("/agent/acp/registry", { signal: options.signal });
+  }
+
+  static async installAcpRegistryEntry(
+    entryId: string,
+    payload: { confirmed: boolean; version?: string | null },
+  ): Promise<AcpRegistryInstallResponse> {
+    return this.request(`/agent/acp/registry/${encodeURIComponent(entryId)}/install`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   }
 
   static async listAgentEngines(options: { signal?: AbortSignal } = {}): Promise<{ engines: EngineCapabilities[] }> {

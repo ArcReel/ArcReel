@@ -20,6 +20,7 @@ from lib.agent.profile_frontmatter import FrontmatterError, parse_profile_metada
 from lib.agent.profile_manifest import VALID_CONTENT_MODES
 from lib.agent.session_config import (
     AgentSessionConfig,
+    CrossEngineSwitchUnsupportedError,
     MissingAgentConnectionError,
     evaluate_agent_model_capability,
     resolve_agent_session_defaults,
@@ -29,11 +30,12 @@ from lib.config.repository import SystemSettingRepository
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_queue import get_generation_queue
-from lib.i18n import DEFAULT_LOCALE
+from lib.i18n import DEFAULT_LOCALE, _
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from server.agent_runtime.driver import (
     ApprovalResolution,
+    CapabilityUnsupportedError,
     DriverRegistry,
     EngineAccountMismatchError,
 )
@@ -196,6 +198,8 @@ class AssistantService:
                 raise WakeupBlockedError("connection_deleted", str(exc)) from exc
             except EngineAccountMismatchError as exc:
                 raise WakeupBlockedError("account_changed", str(exc)) from exc
+            except CrossEngineSwitchUnsupportedError as exc:
+                raise WakeupBlockedError("engine_changed", str(exc)) from exc
             except SessionArchivedError as exc:
                 raise WakeupBlockedError("session_archived", str(exc)) from exc
 
@@ -617,6 +621,7 @@ class AssistantService:
         }
 
     _INTERRUPT_SETTLE_TIMEOUT = 30.0
+    _SUMMARY_BRANCH_MAX_LINES = 20
     _INTERRUPT_SETTLE_POLL = 0.05
 
     async def rewrite_message(
@@ -671,7 +676,7 @@ class AssistantService:
 
         driver = self.session_manager.drivers.get(meta.engine_kind)
         if driver is None or not driver.capabilities.supports_native_fork:
-            raise RewriteUnavailableError(f"engine {meta.engine_kind!r} does not support native fork/rewrite")
+            raise CapabilityUnsupportedError(engine_kind=meta.engine_kind, capability="native_fork")
 
         if meta.superseded_by is not None:
             replay = await self._replay_rewrite(meta.superseded_by, client_key)
@@ -732,6 +737,139 @@ class AssistantService:
 
         await self._suppress_session_wakeups(session_id, reason="session_superseded")
         return self._accepted_response(new_session_id, accepted, origin_session_id=session_id)
+
+    async def branch_session_from_summary(
+        self,
+        project_name: str,
+        session_id: str,
+        *,
+        content: str = "",
+        anchor_entry_uuid: str | None = None,
+        images: list[ImageAttachment] | None = None,
+        locale: str = DEFAULT_LOCALE,
+        client_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Start a new session seeded with a structured summary of an existing session's event log.
+
+        ``client_key`` 与普通新会话入口共用受理去重：重试命中已受理的分支会话时直接重放，
+        不再分配第二个会话、重复派发首轮消息。
+        """
+        await asyncio.to_thread(self.pm.get_project_path, project_name)
+        if not client_key:
+            return await self._start_summary_branch(
+                project_name,
+                session_id,
+                content=content,
+                anchor_entry_uuid=anchor_entry_uuid,
+                images=images,
+                locale=locale,
+                client_key=None,
+            )
+
+        async with self._new_session_locks.lock_for(client_key):
+            existing = await self._find_accepted_new_session(client_key, project_name)
+            if existing is not None:
+                return {**existing, "origin_session_id": session_id, "branch_mode": "summary"}
+            result = await self._start_summary_branch(
+                project_name,
+                session_id,
+                content=content,
+                anchor_entry_uuid=anchor_entry_uuid,
+                images=images,
+                locale=locale,
+                client_key=client_key,
+            )
+            self._record_new_session_client_key(client_key, result["session_id"])
+            return result
+
+    async def _start_summary_branch(
+        self,
+        project_name: str,
+        session_id: str,
+        *,
+        content: str,
+        anchor_entry_uuid: str | None,
+        images: list[ImageAttachment] | None,
+        locale: str,
+        client_key: str | None,
+    ) -> dict[str, Any]:
+        meta = await self.meta_store.get(session_id)
+        if meta is None or meta.project_name != project_name:
+            raise FileNotFoundError(f"session not found: {session_id}")
+        if meta.archived_readonly:
+            raise SessionArchivedError(session_id)
+        meta = await self._ensure_session_config_initialized(meta)
+        await self._require_session_connection_exists(meta)
+
+        entries = await self.event_log.list_entries(session_id)
+        selected: list[dict[str, Any]] = []
+        anchor_found = anchor_entry_uuid is None
+        for entry in entries:
+            if anchor_entry_uuid and entry.get("uuid") == anchor_entry_uuid:
+                anchor_found = True
+                break
+            selected.append(entry)
+        if not anchor_found:
+            raise RewriteAnchorError(f"anchor {anchor_entry_uuid} is not an entry of session {session_id}")
+
+        summary_lines: list[str] = []
+        for entry in selected:
+            etype = entry.get("type")
+            if etype not in ("user", "assistant") or entry.get("parent_tool_use_id"):
+                continue
+            raw_content = entry.get("content")
+            text_parts: list[str] = []
+            if isinstance(raw_content, str):
+                text_parts.append(raw_content)
+            elif isinstance(raw_content, list):
+                for block in raw_content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        txt = str(block.get("text") or "").strip()
+                        if txt:
+                            text_parts.append(txt)
+            snippet = " ".join(" ".join(text_parts).split()).strip()
+            if not snippet:
+                continue
+            if len(snippet) > 400:
+                snippet = snippet[:399] + "…"
+            speaker = _(
+                "summary_branch_speaker_user" if etype == "user" else "summary_branch_speaker_assistant",
+                locale=locale,
+            )
+            summary_lines.append(f"- {speaker}: {snippet}")
+        summary_lines = summary_lines[-self._SUMMARY_BRANCH_MAX_LINES :]
+
+        summary_body = "\n".join(summary_lines) if summary_lines else _("summary_branch_empty", locale=locale)
+        user_text = content.strip() or _("summary_branch_continue", locale=locale)
+        prefix = f"{_('summary_branch_header', locale=locale, session_id=session_id)}\n{summary_body}"
+        combined_text = f"{prefix}\n\n{user_text}"
+        prompt = self._prepare_content(combined_text, images)
+        display_title = (meta.title or _("summary_branch_default_title", locale=locale))[:72]
+
+        new_session_id = await self.session_manager.send_new_session(
+            project_name,
+            prompt,
+            locale=locale,
+            user_entry=self._build_user_log_entry(prompt),
+            client_key=client_key,
+            connection_id=meta.connection_id,
+            model=meta.model,
+            reasoning_effort=meta.reasoning_effort,
+            permission_mode=meta.permission_mode,
+            fork_parent_session_id=session_id,
+            fork_anchor_uuid=anchor_entry_uuid,
+            title=display_title,
+        )
+        managed = self.session_manager.sessions.get(new_session_id)
+        entry = managed.initial_user_log_entry if managed is not None else None
+        return {
+            "status": "accepted",
+            "session_id": new_session_id,
+            "origin_session_id": session_id,
+            "branch_mode": "summary",
+            "entry": entry,
+            "queued_message": None,
+        }
 
     async def _replay_rewrite(self, new_session_id: str, client_key: str | None) -> dict[str, Any] | None:
         if not client_key:

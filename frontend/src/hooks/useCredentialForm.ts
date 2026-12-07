@@ -15,6 +15,8 @@ export interface CredentialForm {
   protocol: AgentWireProtocol;
   engineKind: string;
   presetId: string;
+  cliPath: string;
+  cliArgs: string[];
   apiKey: string;
   baseUrl: string;
   displayName: string;
@@ -29,6 +31,9 @@ export interface CredentialForm {
   setBillingMode: (v: AgentBillingMode) => void;
   setProtocol: (v: AgentWireProtocol) => void;
   setEngineKind: (v: string) => void;
+  setCliPath: (v: string) => void;
+  setCliArgs: (v: string[]) => void;
+  setSubscriptionPresetId: (v: string) => void;
   setApiKey: (v: string) => void;
   setBaseUrl: (v: string) => void;
   setDisplayName: (v: string) => void;
@@ -53,9 +58,17 @@ export function useCredentialForm(
     initial?.billing_mode ?? (initialAuthMode === "subscription" ? "subscription" : "metered");
   const [authMode, setAuthModeState] = useState<AgentAuthMode>(initialAuthMode);
   const [billingMode, setBillingMode] = useState<AgentBillingMode>(initialBillingMode);
-  const [protocol, setProtocol] = useState<AgentWireProtocol>(initial?.protocol ?? "anthropic");
+  const [protocol, setProtocolState] = useState<AgentWireProtocol>(initial?.protocol ?? "anthropic");
   const [engineKind, setEngineKind] = useState<string>(initial?.engine_kind ?? "");
-  const [presetId, setPresetId] = useState(initial?.preset_id ?? customSentinelId);
+  const [apiKeyPresetId, setApiKeyPresetId] = useState(
+    initialAuthMode === "api_key" ? initial?.preset_id ?? customSentinelId : customSentinelId,
+  );
+  const [subscriptionPresetId, setSubscriptionPresetId] = useState(
+    initialAuthMode === "subscription" ? initial?.preset_id ?? customSentinelId : customSentinelId,
+  );
+  const presetId = authMode === "api_key" ? apiKeyPresetId : subscriptionPresetId;
+  const [cliPath, setCliPath] = useState(initial?.cli_path ?? "");
+  const [cliArgs, setCliArgs] = useState<string[]>(initial?.cli_args ? [...initial.cli_args] : []);
   const [apiKey, setApiKey] = useState(initial?.api_key ?? "");
   const [baseUrl, setBaseUrl] = useState(initial?.base_url ?? "");
   const [displayName, setDisplayName] = useState(initial?.display_name ?? "");
@@ -80,11 +93,22 @@ export function useCredentialForm(
     clearModels();
     setAuthModeState(next);
     setBillingMode(next === "subscription" ? "subscription" : "metered");
+    setEngineKind(next === "subscription" ? "claude_code" : "");
+  };
+
+  const setProtocol = (next: AgentWireProtocol) => {
+    if (next === protocol) return;
+    setProtocolState(next);
+    setEngineKind("");
+    clearModels();
+    if (next !== "anthropic") {
+      setApiKeyPresetId(customSentinelId);
+    }
   };
 
   const setPreset = (id: string) => {
     if (id === presetId) return;
-    setPresetId(id);
+    setApiKeyPresetId(id);
     clearModels();
     if (id === customSentinelId) {
       setBaseUrl("");
@@ -100,6 +124,8 @@ export function useCredentialForm(
     apiKey.trim() !== "" ||
     billingMode !== (init?.billing_mode ?? (initialAuthMode === "subscription" ? "subscription" : "metered")) ||
     engineKind !== (init?.engine_kind ?? "") ||
+    cliPath !== (init?.cli_path ?? "") ||
+    JSON.stringify(cliArgs) !== JSON.stringify(init?.cli_args ?? []) ||
     displayName !== (init?.display_name ?? "") ||
     baseUrl !== (init?.base_url ?? "") ||
     model !== (init?.model ?? "") ||
@@ -114,10 +140,17 @@ export function useCredentialForm(
     billing_mode: billingMode,
     protocol: authMode === "api_key" ? protocol : undefined,
     engine_kind: engineKind || undefined,
-    preset_id: authMode === "api_key" && protocol === "anthropic" ? presetId : undefined,
+    preset_id:
+      authMode === "api_key" && protocol === "anthropic"
+        ? presetId
+        : authMode === "subscription" && engineKind === "acp"
+          ? presetId || undefined
+          : undefined,
     api_key: authMode === "api_key" ? apiKey : undefined,
     display_name: displayName || undefined,
     base_url: authMode === "api_key" ? (baseUrl || undefined) : undefined,
+    cli_path: authMode === "subscription" && cliPath.trim() ? cliPath.trim() : undefined,
+    cli_args: authMode === "subscription" && engineKind === "acp" ? cliArgs : undefined,
     model: model || undefined,
     haiku_model: haikuModel || undefined,
     sonnet_model: sonnetModel || undefined,
@@ -132,6 +165,8 @@ export function useCredentialForm(
     protocol,
     engineKind,
     presetId,
+    cliPath,
+    cliArgs,
     apiKey,
     baseUrl,
     displayName,
@@ -146,6 +181,9 @@ export function useCredentialForm(
     setBillingMode,
     setProtocol,
     setEngineKind,
+    setCliPath,
+    setCliArgs,
+    setSubscriptionPresetId,
     setApiKey,
     setBaseUrl,
     setDisplayName,

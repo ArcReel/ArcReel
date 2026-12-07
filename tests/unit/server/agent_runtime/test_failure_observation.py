@@ -142,10 +142,14 @@ async def test_startup_failure_key_reports_event_loop_without_subprocess_support
         raise NotImplementedError
 
     stub_cli_spawn(monkeypatch, unsupported)
+    data_root = tmp_path / "data"
+    project_cwd = data_root / "projects" / "demo"
+    project_cwd.mkdir(parents=True)
     spec = EngineSessionSpec(
-        session_id="session", project_name="demo", project_cwd=tmp_path, data_root=tmp_path, user_id="user"
+        session_id="session", project_name="demo", project_cwd=project_cwd, data_root=data_root, user_id="user"
     )
-    cli = tmp_path / "claude"
+    cli = tmp_path / "bin" / "claude"
+    cli.parent.mkdir(parents=True)
     cli.write_text("#!/bin/sh\n")
     cli.chmod(0o755)
     handle = ClaudeCodeSessionHandle(spec=spec, cli_path=str(cli), limits_cache={})

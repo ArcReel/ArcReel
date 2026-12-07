@@ -5,16 +5,39 @@ Route prefix: /api/v1/agent
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
+import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
+from urllib.parse import urlparse
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import ReasoningEffort
+from lib.agent.acp_registry import (
+    ACP_CUSTOM_PRESET_ID,
+    ANTIGRAVITY_PRESET_ID,
+    AcpDistributionPolicy,
+    assert_acp_registry_install_allowed,
+    get_acp_registry_entry,
+    list_acp_registry_entries,
+)
 from lib.agent.agent_provider_catalog import CUSTOM_SENTINEL_ID, get_preset, list_presets
+from lib.agent.cli_lifecycle import (
+    CliLifecycleError,
+    CliManualUpdateRequiredError,
+    CliPathInvalidError,
+    CliPathUnsafeError,
+    resolve_cli_executable,
+    validate_literal_argv,
+)
 from lib.agent.credential_tiers import Tier, tier_statuses
 from lib.agent.permissions import (
     InvalidPermissionModeError,
@@ -41,6 +64,7 @@ from lib.agent.session_config import (
     resolve_switch_target,
     save_agent_session_defaults,
 )
+from lib.backends.artifact_download_guard import ArtifactDestinationRejectedError, artifact_http_client
 from lib.catalog import query as catalog
 from lib.config.anthropic_probe import DiagnosisCode, run_test
 from lib.config.anthropic_probe import ProbeResult as ProbeResultDC
@@ -52,8 +76,10 @@ from lib.db.base import dt_to_iso
 from lib.db.models.agent_connection import AgentConnection
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from lib.infra.api_errors import BadRequestError, UnprocessableError
-from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
+from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError, UnprocessableError
+from lib.infra.data_root_layout import DataRootLayout
+from lib.infra.logging_utils import redact_diagnostic_text
+from server.agent_runtime.cli_manager import get_cli_lifecycle_manager, get_explicit_cli_paths_from_settings
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     DriverRegistry,
@@ -62,6 +88,7 @@ from server.agent_runtime.driver import (
     EngineError,
     OAuthLoginStart,
 )
+from server.agent_runtime.drivers.acp import AcpEngineDriver
 from server.auth import reject_embedded_agent
 from server.i18n import Translator
 
@@ -164,6 +191,144 @@ class EnginesResponse(BaseModel):
     engines: list[EngineCapabilities]
 
 
+class AcpRegistryEntryResponse(BaseModel):
+    entry_id: str
+    display_name: str
+    description: str
+    icon_key: str | None = None
+    command: str
+    args: list[str] = Field(default_factory=list)
+    supports_google_oauth: bool = False
+    distribution_policy: AcpDistributionPolicy
+    has_verified_checksum: bool = False
+    locks_transitive_deps: bool = False
+    allow_silent_auto_update: bool = False
+    requires_explicit_confirmation: bool = True
+    install_hint: str = ""
+    homepage_url: str | None = None
+    installed: bool = False
+    resolved_path: str | None = None
+
+
+class AcpRegistryResponse(BaseModel):
+    entries: list[AcpRegistryEntryResponse]
+
+
+class AcpRegistryInstallRequest(BaseModel):
+    confirmed: bool = False
+    version: str | None = None
+
+
+class AcpRegistryInstallResponse(BaseModel):
+    entry_id: str
+    status: Literal["queued", "manual_confirmed"]
+    job_id: str | None = None
+    install_hint: str = ""
+    allow_silent_auto_update: bool = False
+
+
+def _probe_acp_registry_entry(
+    entry_id: str,
+    command: str,
+    *,
+    explicit_acp_path: str | None,
+    data_root: Path,
+) -> tuple[bool, str | None]:
+    try:
+        if entry_id == ANTIGRAVITY_PRESET_ID:
+            resolved = resolve_cli_executable("acp", explicit_path=explicit_acp_path, data_root=data_root)
+            return resolved.executable_path is not None, resolved.executable_path
+        exe, _ = validate_literal_argv([command], data_root=data_root, require_exists=True)
+        return True, exe
+    except (CliPathInvalidError, CliPathUnsafeError):
+        return False, None
+
+
+@router.get("/acp/registry", response_model=AcpRegistryResponse, dependencies=[Depends(reject_embedded_agent)])
+async def list_acp_registry(cli_paths: InstanceCliPaths) -> AcpRegistryResponse:
+    data_root = DataRootLayout.current().root
+    explicit_acp = cli_paths.get("acp")
+    entries = list_acp_registry_entries()
+    probes = await asyncio.gather(
+        *(
+            asyncio.to_thread(
+                _probe_acp_registry_entry,
+                entry.entry_id,
+                entry.command,
+                explicit_acp_path=explicit_acp,
+                data_root=data_root,
+            )
+            for entry in entries
+        )
+    )
+    return AcpRegistryResponse(
+        entries=[
+            AcpRegistryEntryResponse(
+                entry_id=entry.entry_id,
+                display_name=entry.display_name,
+                description=entry.description,
+                icon_key=entry.icon_key,
+                command=entry.command,
+                args=list(entry.args),
+                supports_google_oauth=entry.supports_google_oauth,
+                distribution_policy=entry.distribution_policy,
+                has_verified_checksum=entry.has_verified_checksum,
+                locks_transitive_deps=entry.locks_transitive_deps,
+                allow_silent_auto_update=entry.allow_silent_auto_update,
+                requires_explicit_confirmation=entry.requires_explicit_confirmation,
+                install_hint=entry.install_hint,
+                homepage_url=entry.homepage_url,
+                installed=installed,
+                resolved_path=resolved_path,
+            )
+            for entry, (installed, resolved_path) in zip(entries, probes, strict=True)
+        ]
+    )
+
+
+@router.post(
+    "/acp/registry/{entry_id}/install",
+    response_model=AcpRegistryInstallResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
+async def install_acp_registry_entry(
+    entry_id: str,
+    body: AcpRegistryInstallRequest,
+    _t: Translator,
+) -> AcpRegistryInstallResponse:
+    entry = get_acp_registry_entry(entry_id)
+    if entry is None:
+        raise NotFoundError("acp_registry_unknown", entry_id=entry_id)
+    try:
+        assert_acp_registry_install_allowed(entry, confirmed=body.confirmed, auto_update=False)
+    except CliManualUpdateRequiredError as exc:
+        raise UnprocessableError("acp_registry_confirm_required") from exc
+
+    if entry.distribution_policy == "managed_verified":
+        manager = get_cli_lifecycle_manager()
+        try:
+            job = await manager.start_managed_install("acp", version=body.version)
+        except CliLifecycleError as exc:
+            raise ApiError(exc.message_key, status_code=exc.status_code).with_diagnostic(
+                {"message": redact_diagnostic_text(exc)}
+            ) from exc
+        return AcpRegistryInstallResponse(
+            entry_id=entry.entry_id,
+            status="queued",
+            job_id=job.job_id,
+            install_hint=entry.install_hint,
+            allow_silent_auto_update=entry.allow_silent_auto_update,
+        )
+
+    return AcpRegistryInstallResponse(
+        entry_id=entry.entry_id,
+        status="manual_confirmed",
+        job_id=None,
+        install_hint=entry.install_hint,
+        allow_silent_auto_update=False,
+    )
+
+
 @router.get("/engines", response_model=EnginesResponse)
 async def list_engines(registry: RegistryDep) -> EnginesResponse:
     return EnginesResponse(engines=registry.list_capabilities())
@@ -194,6 +359,7 @@ class ConnectionResponse(BaseModel):
     account_label: str | None
     plan_tier: str | None
     cli_path: str | None
+    cli_args: list[str] | None = None
     state_dir: str | None
     model: str | None
     haiku_model: str | None
@@ -224,6 +390,7 @@ class CreateConnectionRequest(BaseModel):
     account_label: str | None = None
     plan_tier: str | None = None
     cli_path: str | None = None
+    cli_args: list[str] | None = None
     state_dir: str | None = None
     model: str | None = None
     haiku_model: str | None = None
@@ -245,6 +412,7 @@ class UpdateConnectionRequest(BaseModel):
     account_label: str | None = None
     plan_tier: str | None = None
     cli_path: str | None = None
+    cli_args: list[str] | None = None
     state_dir: str | None = None
     model: str | None = None
     haiku_model: str | None = None
@@ -259,6 +427,32 @@ class TierBindingRequest(BaseModel):
     entry_binding: str
 
 
+_ENGINE_ICON_KEYS: dict[str, str] = {
+    "claude_code": "claude",
+    "codex": "OpenAI",
+    "pi": "Pi",
+}
+
+_ENGINE_SUBSCRIPTION_LABELS: dict[str, str] = {
+    "claude_code": "Claude",
+    "codex": "Codex",
+    "pi": "Pi",
+}
+
+
+def _connection_icon_key(conn: AgentConnection, preset_icon: str | None) -> str | None:
+    if preset_icon:
+        return preset_icon
+    if conn.engine_kind == "acp":
+        entry = get_acp_registry_entry(conn.preset_id)
+        if entry is not None:
+            return entry.icon_key
+        if conn.preset_id != ACP_CUSTOM_PRESET_ID:
+            return "Google"
+        return None
+    return _ENGINE_ICON_KEYS.get(conn.engine_kind)
+
+
 def _conn_to_response(conn: AgentConnection, settings: dict[str, str]) -> ConnectionResponse:
     preset = get_preset(conn.preset_id) if conn.preset_id and conn.preset_id != CUSTOM_SENTINEL_ID else None
     return ConnectionResponse(
@@ -270,13 +464,14 @@ def _conn_to_response(conn: AgentConnection, settings: dict[str, str]) -> Connec
         engine_kind=conn.engine_kind,
         engine_override=bool(conn.engine_override),
         preset_id=conn.preset_id,
-        icon_key=preset.icon_key if preset else ("claude" if conn.engine_kind == "claude_code" else None),
+        icon_key=_connection_icon_key(conn, preset.icon_key if preset else None),
         base_url=conn.base_url,
         api_key_masked=mask_secret(conn.api_key) if conn.api_key else None,
         account_ref=conn.account_ref,
         account_label=conn.account_label,
         plan_tier=conn.plan_tier,
         cli_path=conn.cli_path,
+        cli_args=list(conn.cli_args) if conn.cli_args is not None else None,
         state_dir=conn.state_dir,
         model=conn.model,
         haiku_model=conn.haiku_model,
@@ -317,6 +512,29 @@ def _normalized_base_url(raw: str, _t: Translator) -> str:
         raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
 
 
+def _validated_http_base_url(raw: str, _t: Translator) -> str:
+    cleaned = raw.strip().rstrip("/")
+    try:
+        parsed = urlparse(cleaned)
+        port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or port == 0 or parsed.username or parsed.password:
+        raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid"))
+    return cleaned
+
+
+_GEMINI_API_VERSION_SEGMENT = re.compile(r"^v\d+(?:(?:alpha|beta)\d*)?$")
+
+
+def _gemini_versioned_root(base_url: str) -> str:
+    """Gemini SDK 在根地址后追加 ``/v1beta``；探测与之对齐，已带版本段的地址不重复追加。"""
+    last_segment = urlparse(base_url).path.rstrip("/").rsplit("/", 1)[-1]
+    if _GEMINI_API_VERSION_SEGMENT.match(last_segment):
+        return base_url
+    return f"{base_url}/v1beta"
+
+
 def _connection_engine(
     auth_mode: str, protocol: str | None, engine_kind: str | None, _t: Translator, registry: DriverRegistry
 ) -> tuple[EngineKind, bool]:
@@ -349,6 +567,70 @@ def _validated_state_dir(state_dir: str | None, _t: Translator) -> str | None:
             pass
         raise HTTPException(status_code=422, detail=_t("agent_state_dir_absolute"))
     return None
+
+
+def _validated_cli_args(cli_args: list[str] | None, _t: Translator) -> list[str] | None:
+    if cli_args is None:
+        return None
+    if len(cli_args) > 128:
+        raise HTTPException(status_code=422, detail=_t("acp_args_invalid"))
+    cleaned: list[str] = []
+    for item in cli_args:
+        if "\x00" in item:
+            raise HTTPException(status_code=422, detail=_t("acp_args_invalid"))
+        cleaned.append(item)
+    return cleaned
+
+
+def _validate_cli_path_sync(
+    cleaned: str,
+    *,
+    cli_args: list[str] | None,
+    allow_bare_command: bool,
+    data_root: Path,
+) -> None:
+    if not allow_bare_command and not Path(cleaned).expanduser().is_absolute():
+        raise CliPathInvalidError(f"CLI path must be absolute: {cleaned!r}", message_key="cli_path_absolute")
+    validate_literal_argv(
+        [cleaned, *(cli_args or [])],
+        data_root=data_root,
+        require_exists=False,
+    )
+
+
+async def _validated_connection_cli_path(
+    cli_path: str | None,
+    _t: Translator,
+    *,
+    cli_args: list[str] | None = None,
+    allow_bare_command: bool = False,
+) -> str | None:
+    cleaned = (cli_path or "").strip()
+    if not cleaned:
+        return None
+    with _cli_path_errors_as_422(_t, fallback_path=cleaned):
+        await asyncio.to_thread(
+            _validate_cli_path_sync,
+            cleaned,
+            cli_args=cli_args,
+            allow_bare_command=allow_bare_command,
+            data_root=DataRootLayout.current().root,
+        )
+    return cleaned
+
+
+@contextmanager
+def _cli_path_errors_as_422(_t: Translator, *, fallback_path: str | None = None) -> Generator[None]:
+    """保存入口与各探测入口共用：CLI 路径不安全或不合法一律 422，不落成 500。"""
+    try:
+        yield
+    except CliPathUnsafeError as exc:
+        raise HTTPException(status_code=422, detail=_t("cli_path_unsafe")) from exc
+    except CliPathInvalidError as exc:
+        if exc.message_key == "cli_path_missing":
+            path = exc.path or fallback_path or ""
+            raise HTTPException(status_code=422, detail=_t("cli_path_missing", path=path)) from exc
+        raise HTTPException(status_code=422, detail=_t(exc.message_key)) from exc
 
 
 async def _resolve_api_key_source(
@@ -395,6 +677,7 @@ async def create_connection(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     state_dir = _validated_state_dir(body.state_dir, _t)
+    cli_args = _validated_cli_args(body.cli_args, _t)
     protocol: WireProtocol | None = None
     preset_id: str | None = body.preset_id
     base_url: str | None = None
@@ -407,20 +690,61 @@ async def create_connection(
     if auth_mode == "api_key":
         protocol = body.protocol or "anthropic"
     engine_kind, engine_override = _connection_engine(auth_mode, protocol, body.engine_kind, _t, registry)
+    requested_cli_path = body.cli_path
+    if auth_mode == "subscription" and engine_kind == "acp":
+        registry_entry = get_acp_registry_entry(preset_id)
+        if registry_entry is not None and registry_entry.entry_id != ANTIGRAVITY_PRESET_ID:
+            if not (requested_cli_path or "").strip():
+                requested_cli_path = registry_entry.command
+            if cli_args is None:
+                cli_args = list(registry_entry.args)
+    cli_path = await _validated_connection_cli_path(
+        requested_cli_path,
+        _t,
+        cli_args=cli_args,
+        allow_bare_command=(engine_kind == "acp"),
+    )
     if auth_mode == "subscription":
-        if not account_ref or not account_label:
+        if engine_kind == "acp":
+            if preset_id == ACP_CUSTOM_PRESET_ID and not cli_path:
+                raise HTTPException(status_code=422, detail=_t("acp_command_required"))
+            if preset_id is None and cli_path is None:
+                preset_id = ANTIGRAVITY_PRESET_ID
+
+        is_custom_acp = engine_kind == "acp" and (
+            preset_id == ACP_CUSTOM_PRESET_ID
+            or (
+                preset_id is not None
+                and preset_id != ANTIGRAVITY_PRESET_ID
+                and get_acp_registry_entry(preset_id) is not None
+            )
+        )
+        if (not account_ref or not account_label) and not is_custom_acp:
             driver = registry.get(engine_kind)
             if driver is not None:
-                probe = await driver.probe_auth(
-                    cli_path=body.cli_path or cli_paths.get(engine_kind), state_dir=state_dir
-                )
+                with _cli_path_errors_as_422(_t):
+                    probe = await driver.probe_auth(
+                        cli_path=cli_path or cli_paths.get(engine_kind), state_dir=state_dir
+                    )
                 account_ref = account_ref or probe.account_ref
                 account_label = account_label or probe.account_label
                 plan_tier = plan_tier or probe.plan_tier
 
-        display_name = (body.display_name or "").strip() or (
-            f"Claude ({account_label})" if account_label else "Claude Subscription"
-        )
+        if (body.display_name or "").strip():
+            display_name = (body.display_name or "").strip()
+        elif engine_kind == "acp":
+            registry_entry = get_acp_registry_entry(preset_id)
+            if registry_entry is not None:
+                display_name = (
+                    f"{registry_entry.display_name} ({account_label})" if account_label else registry_entry.display_name
+                )
+            elif cli_path:
+                display_name = f"ACP ({Path(cli_path).name})"
+            else:
+                display_name = f"Antigravity ({account_label})" if account_label else "Antigravity"
+        else:
+            engine_label = _ENGINE_SUBSCRIPTION_LABELS.get(engine_kind, engine_kind)
+            display_name = f"{engine_label} ({account_label})" if account_label else f"{engine_label} Subscription"
     else:
         api_key, requested_base_url = await _resolve_api_key_source(body, _t, session)
         if protocol == "anthropic":
@@ -440,7 +764,7 @@ async def create_connection(
         else:
             if not requested_base_url:
                 raise HTTPException(status_code=422, detail=_t("agent_base_url_required_custom"))
-            base_url = requested_base_url.strip()
+            base_url = _validated_http_base_url(requested_base_url, _t)
             display_name = (body.display_name or "").strip() or f"{protocol} Custom"
 
     bindings = _validated_tier_bindings(body.tier_bindings, _t)
@@ -458,7 +782,8 @@ async def create_connection(
         account_ref=account_ref,
         account_label=account_label,
         plan_tier=plan_tier,
-        cli_path=body.cli_path,
+        cli_path=cli_path,
+        cli_args=cli_args,
         state_dir=state_dir,
         model=model,
         haiku_model=body.haiku_model,
@@ -495,6 +820,18 @@ async def update_connection(
     fields = body.model_dump(exclude_unset=True)
     if "state_dir" in fields:
         fields["state_dir"] = _validated_state_dir(body.state_dir, _t)
+    if "cli_args" in fields:
+        fields["cli_args"] = _validated_cli_args(body.cli_args, _t)
+    if "cli_path" in fields:
+        target_engine = fields.get("engine_kind") or existing.engine_kind
+        fields["cli_path"] = await _validated_connection_cli_path(
+            body.cli_path,
+            _t,
+            cli_args=fields.get("cli_args", existing.cli_args),
+            allow_bare_command=(target_engine == "acp"),
+        )
+        if existing.preset_id == ACP_CUSTOM_PRESET_ID and not fields["cli_path"]:
+            raise HTTPException(status_code=422, detail=_t("acp_command_required"))
     for required in ("display_name", "multiplier", "billing_mode"):
         if fields.get(required) is None:
             fields.pop(required, None)
@@ -507,7 +844,7 @@ async def update_connection(
         if existing.protocol == "anthropic":
             fields["base_url"] = _normalized_base_url(fields["base_url"], _t)
         else:
-            fields["base_url"] = str(fields["base_url"]).strip()
+            fields["base_url"] = _validated_http_base_url(str(fields["base_url"]), _t)
     if "engine_kind" in fields:
         fields["engine_kind"], fields["engine_override"] = _connection_engine(
             existing.auth_mode, existing.protocol, fields["engine_kind"], _t, registry
@@ -629,6 +966,7 @@ class StartOAuthLoginRequest(BaseModel):
     engine_kind: str = "claude_code"
     mode: Literal["browser", "remote_callback"] = "browser"
     cli_path: str | None = None
+    cli_args: list[str] | None = None
     state_dir: str | None = None
 
 
@@ -648,10 +986,12 @@ async def probe_oauth(
     state_dir: str | None = Query(None),
 ) -> EngineAuthProbe:
     state_dir = _validated_state_dir(state_dir, _t)
+    validated_cli_path = await _validated_connection_cli_path(cli_path, _t, allow_bare_command=(engine_kind == "acp"))
     driver = registry.get(engine_kind)
     if driver is None:
         return EngineAuthProbe(engine_kind=engine_kind, cli_installed=False)
-    return await driver.probe_auth(cli_path=cli_path or cli_paths.get(engine_kind), state_dir=state_dir)
+    with _cli_path_errors_as_422(_t):
+        return await driver.probe_auth(cli_path=validated_cli_path or cli_paths.get(engine_kind), state_dir=state_dir)
 
 
 @router.post("/oauth/login", response_model=OAuthLoginStart, dependencies=[Depends(reject_embedded_agent)])
@@ -659,13 +999,17 @@ async def start_oauth_login(
     registry: RegistryDep, cli_paths: InstanceCliPaths, body: StartOAuthLoginRequest, _t: Translator
 ) -> OAuthLoginStart:
     state_dir = _validated_state_dir(body.state_dir, _t)
+    validated_cli_path = await _validated_connection_cli_path(
+        body.cli_path, _t, allow_bare_command=(body.engine_kind == "acp")
+    )
     try:
         driver = registry.require(body.engine_kind)
-        return await driver.start_oauth_login(
-            mode=body.mode,
-            cli_path=body.cli_path or cli_paths.get(body.engine_kind),
-            state_dir=state_dir,
-        )
+        with _cli_path_errors_as_422(_t):
+            return await driver.start_oauth_login(
+                mode=body.mode,
+                cli_path=validated_cli_path or cli_paths.get(body.engine_kind),
+                state_dir=state_dir,
+            )
     except EngineError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -937,6 +1281,7 @@ class TestConnectionResponseModel(BaseModel):
 
 
 class TestConnectionRequest(BaseModel):
+    protocol: WireProtocol | None = None
     preset_id: str | None = None
     base_url: str | None = None
     api_key: str
@@ -978,6 +1323,93 @@ async def _run_and_serialize(
     return _serialize_test_response(result)
 
 
+async def _probe_non_anthropic_connection(
+    *,
+    protocol: str,
+    base_url: str | None,
+    api_key: str,
+    model: str | None,
+    _t: Translator,
+) -> TestConnectionResponseModel:
+    if not base_url:
+        raise HTTPException(status_code=422, detail=_t("agent_base_url_required_custom"))
+    validated = _validated_http_base_url(base_url, _t)
+    headers: dict[str, str] = {"content-type": "application/json"}
+    if protocol == "gemini":
+        probe_url = f"{_gemini_versioned_root(validated)}/models"
+        headers["x-goog-api-key"] = api_key
+        method = "GET"
+        payload: dict[str, object] | None = None
+    elif protocol == "openai_responses":
+        probe_url = f"{validated}/responses" if not validated.endswith("/responses") else validated
+        headers["Authorization"] = f"Bearer {api_key}"
+        method = "POST"
+        payload = {"model": (model or "gpt-5.4").strip(), "input": "ping", "max_output_tokens": 16}
+    else:
+        probe_url = f"{validated}/chat/completions" if not validated.endswith("/chat/completions") else validated
+        headers["Authorization"] = f"Bearer {api_key}"
+        method = "POST"
+        payload = {
+            "model": (model or "gpt-4o-mini").strip(),
+            "messages": [{"role": "user", "content": "ping"}],
+            "max_tokens": 1,
+        }
+
+    started = time.perf_counter()
+    try:
+        async with artifact_http_client(timeout=20.0) as client:
+            if method == "GET":
+                resp = await client.get(probe_url, headers=headers)
+            else:
+                resp = await client.post(probe_url, headers=headers, json=payload)
+        elapsed = int((time.perf_counter() - started) * 1000)
+        ok = 200 <= resp.status_code < 300
+        diagnosis: str | None = None
+        if not ok:
+            if resp.status_code in (401, 403):
+                diagnosis = DiagnosisCode.AUTH_FAILED.value
+            elif resp.status_code == 404:
+                diagnosis = DiagnosisCode.MODEL_NOT_FOUND.value
+            elif resp.status_code == 429:
+                diagnosis = DiagnosisCode.RATE_LIMITED.value
+            else:
+                diagnosis = DiagnosisCode.UNKNOWN.value
+        return TestConnectionResponseModel(
+            overall="ok" if ok else "fail",
+            messages_probe=ProbeResultModel(
+                success=ok,
+                status_code=resp.status_code,
+                latency_ms=elapsed,
+                error=None if ok else f"HTTP {resp.status_code}",
+            ),
+            diagnosis=diagnosis,
+            suggestion=SuggestionModel(kind="check_api_key") if diagnosis == DiagnosisCode.AUTH_FAILED.value else None,
+            messages_url=probe_url,
+        )
+    except ArtifactDestinationRejectedError as exc:
+        raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
+    except httpx.TimeoutException:
+        elapsed = int((time.perf_counter() - started) * 1000)
+        return TestConnectionResponseModel(
+            overall="fail",
+            messages_probe=ProbeResultModel(success=False, status_code=None, latency_ms=elapsed, error="timeout"),
+            diagnosis=DiagnosisCode.TIMEOUT.value,
+            suggestion=None,
+            messages_url=probe_url,
+        )
+    except httpx.HTTPError as exc:
+        elapsed = int((time.perf_counter() - started) * 1000)
+        return TestConnectionResponseModel(
+            overall="fail",
+            messages_probe=ProbeResultModel(
+                success=False, status_code=None, latency_ms=elapsed, error=redact_diagnostic_text(exc)[:200]
+            ),
+            diagnosis=DiagnosisCode.NETWORK.value,
+            suggestion=None,
+            messages_url=probe_url,
+        )
+
+
 @router.post(
     "/test-connection", response_model=TestConnectionResponseModel, dependencies=[Depends(reject_embedded_agent)]
 )
@@ -985,6 +1417,14 @@ async def run_draft_connection_test(
     body: TestConnectionRequest,
     _t: Translator,
 ) -> TestConnectionResponseModel:
+    if body.protocol is not None and body.protocol != "anthropic":
+        return await _probe_non_anthropic_connection(
+            protocol=body.protocol,
+            base_url=body.base_url,
+            api_key=body.api_key,
+            model=body.model,
+            _t=_t,
+        )
     return await _run_and_serialize(
         preset_id=body.preset_id,
         base_url=body.base_url,
@@ -1024,9 +1464,16 @@ async def run_connection_test(
                 suggestion=None,
                 messages_url="",
             )
-        probe = await driver.probe_auth(
-            cli_path=conn.cli_path or cli_paths.get(conn.engine_kind), state_dir=conn.state_dir
-        )
+        effective_cli_path = conn.cli_path or cli_paths.get(conn.engine_kind)
+        with _cli_path_errors_as_422(_t):
+            if isinstance(driver, AcpEngineDriver) and conn.cli_args is not None:
+                probe = await driver.probe_auth(
+                    cli_path=effective_cli_path,
+                    state_dir=conn.state_dir,
+                    cli_args=conn.cli_args,
+                )
+            else:
+                probe = await driver.probe_auth(cli_path=effective_cli_path, state_dir=conn.state_dir)
         ok = probe.cli_installed and probe.logged_in
         return TestConnectionResponseModel(
             overall="ok" if ok else "fail",
@@ -1039,6 +1486,14 @@ async def run_connection_test(
             diagnosis=None if ok else "oauth_not_logged_in",
             suggestion=None,
             messages_url=probe.cli_path or "",
+        )
+    if conn.protocol and conn.protocol != "anthropic":
+        return await _probe_non_anthropic_connection(
+            protocol=conn.protocol,
+            base_url=conn.base_url,
+            api_key=conn.api_key or "",
+            model=conn.model,
+            _t=_t,
         )
     return await _run_and_serialize(
         preset_id=conn.preset_id,

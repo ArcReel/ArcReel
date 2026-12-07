@@ -19,7 +19,8 @@ import os
 import signal
 import sys
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import anyio
 import httpx
@@ -55,6 +56,7 @@ from server.session_mcp import (
     SessionMCPHost,
     SessionMCPLoopbackServer,
     SessionMCPTokenRegistry,
+    _engine_tool_use_id,
 )
 from server.session_mcp_stdio_bridge import (
     ENV_SESSION_MCP_TOKEN,
@@ -381,8 +383,10 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
         ClientSession(read, write) as session,
     ):
         await session.initialize()
-        main_listed = {t.name for t in (await session.list_tools()).tools}
-        assert DELEGATE_TASK_TOOL_NAME in main_listed
+        main_listed = {t.name: t for t in (await session.list_tools()).tools}
+        delegate = main_listed[DELEGATE_TASK_TOOL_NAME]
+        agy_declaration_bytes = delegate.model_dump_json(by_alias=True, exclude_none=True).encode()
+        assert len(agy_declaration_bytes) <= 1100
 
         review_res = await session.call_tool(
             DELEGATE_TASK_TOOL_NAME,
@@ -582,3 +586,18 @@ async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
     assert outcome.value.summary.startswith("RuntimeError: ")
     assert "同步委派子任务执行失败" in caplog.text
     assert fake_key not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("meta", "expected"),
+    [
+        ({"claudecode/toolUseId": "toolu_1"}, "toolu_1"),
+        ({"callId": "call_codex_1"}, "call_codex_1"),
+        ({"callId": "  "}, None),
+        ({}, None),
+    ],
+)
+def test_engine_tool_use_id_reads_codex_call_id_meta(meta: dict[str, str], expected: str | None) -> None:
+    """Codex 的 MCP tools/call 以 _meta.callId 携带工具调用 id，批次唤醒据此回挂到原工具调用。"""
+    server = SimpleNamespace(request_context=SimpleNamespace(meta=SimpleNamespace(model_extra=meta)))
+    assert _engine_tool_use_id(cast(Any, server)) == expected

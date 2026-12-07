@@ -55,11 +55,45 @@ import {
 } from "@/utils/anthropic-url";
 import { errMsg } from "@/utils/async";
 
+import { ACP_CUSTOM_PRESET_ID, AcpLocalCommandEditor } from "./AcpLocalCommandEditor";
 import { ModelIdField } from "./ModelIdField";
 import { PresetIcon } from "./PresetIcon";
 import { TestResultPanel } from "./TestResultPanel";
 
 const ANTHROPIC_OFFICIAL_PRESET_ID = "anthropic-official";
+const ANTIGRAVITY_PRESET_ID = "antigravity";
+type SubscriptionEngineChoice = "claude_code" | "codex" | "antigravity" | "acp_local";
+
+const PROTOCOL_BASE_URL_PLACEHOLDERS: Record<AgentWireProtocol, string> = {
+  anthropic: "https://api.example.com",
+  openai_responses: "https://api.openai.com/v1",
+  openai_chat: "https://api.openai.com/v1",
+  gemini: "https://generativelanguage.googleapis.com/v1beta",
+};
+
+function engineDisplayName(engineKind: string, t: (key: string) => string): string {
+  if (engineKind === "claude_code") return t("agent_engine_name_claude_code");
+  if (engineKind === "codex") return t("agent_engine_name_codex");
+  if (engineKind === "pi") return t("agent_engine_name_pi");
+  return engineKind;
+}
+
+function initialSubscriptionChoice(initial?: Partial<CreateAgentConnectionRequest>): SubscriptionEngineChoice {
+  if (initial?.engine_kind === "codex") {
+    return "codex";
+  }
+  if (initial?.engine_kind === "acp") {
+    if (
+      initial.preset_id === ACP_CUSTOM_PRESET_ID ||
+      (initial.preset_id && initial.preset_id !== ANTIGRAVITY_PRESET_ID) ||
+      (initial.cli_args && initial.cli_args.length > 0)
+    ) {
+      return "acp_local";
+    }
+    return "antigravity";
+  }
+  return "claude_code";
+}
 interface Props {
   open: boolean;
   mode?: "create" | "edit";
@@ -96,6 +130,7 @@ export function AddCredentialModal({
   const [providers, setProviders] = useState<CustomProviderInfo[]>([]);
   const [importSource, setImportSource] = useState<CustomProviderInfo | null>(null);
 
+  const draftTestOperation = useRef(0);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestConnectionResponse | null>(null);
 
@@ -105,17 +140,29 @@ export function AddCredentialModal({
   const [oauthLogin, setOauthLogin] = useState<OAuthLoginStart | null>(null);
   const [oauthCallbackInput, setOauthCallbackInput] = useState("");
   const [busyLoginOperation, setBusyLoginOperation] = useState<number | null>(null);
+  const [subscriptionChoice, setSubscriptionChoice] = useState<SubscriptionEngineChoice>(() =>
+    initialSubscriptionChoice(initial),
+  );
   const oauthBusy = busyLoginOperation !== null;
 
   const sessionRef = useRef(0);
   const loginOperation = useRef(0);
 
   const probeController = useRef<AbortController | null>(null);
+  const activeSubEngine =
+    subscriptionChoice === "claude_code"
+      ? "claude_code"
+      : subscriptionChoice === "codex"
+        ? "codex"
+        : "acp";
+  const isLocalAcp = form.authMode === "subscription" && subscriptionChoice === "acp_local";
+  const isAntigravity = form.authMode === "subscription" && subscriptionChoice === "antigravity";
+  const isCodexSubscription = form.authMode === "subscription" && subscriptionChoice === "codex";
   const oauthScope = useMemo(() => ({
-    engine_kind: initial?.engine_kind || "claude_code",
+    engine_kind: activeSubEngine,
     state_dir: initial?.state_dir ?? undefined,
     cli_path: initial?.cli_path ?? undefined,
-  }), [initial?.engine_kind, initial?.state_dir, initial?.cli_path]);
+  }), [activeSubEngine, initial?.state_dir, initial?.cli_path]);
 
   const runOAuthProbe = useCallback(async (options?: { preserveCompletedLogin?: boolean }) => {
     probeController.current?.abort();
@@ -144,7 +191,7 @@ export function AddCredentialModal({
   useEffect(() => {
     if (!open || mode !== "create") return;
     let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开 modal 重置可选导入列表并探测本机订阅状态
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开 modal 重置可选导入列表
     setProviders([]);
     void (async () => {
       try {
@@ -156,20 +203,35 @@ export function AddCredentialModal({
         return;
       }
     })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, mode]);
+
+  useEffect(() => {
+    if (!open) return;
     const controller = new AbortController();
     API.listAgentProtocols({ signal: controller.signal }).then((res) => {
       if (!controller.signal.aborted) setRoutes(res.protocols);
     }).catch(() => {});
-    void runOAuthProbe();
+    return () => controller.abort();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || mode !== "create" || subscriptionChoice === "acp_local") return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void runOAuthProbe();
+    });
     return () => {
-      controller.abort();
       cancelled = true;
     };
-  }, [open, mode, runOAuthProbe]);
+  }, [open, mode, subscriptionChoice, runOAuthProbe]);
 
   useEffect(
     () => () => {
       sessionRef.current += 1;
+      draftTestOperation.current += 1;
       loginOperation.current += 1;
       probeController.current?.abort();
     },
@@ -191,13 +253,18 @@ export function AddCredentialModal({
   const messagesUrlPreview =
     isAnthropicApiKey && form.baseUrl.trim() ? anthropicMessagesUrl(form.baseUrl) : "";
 
-  const invalidateDraftTest = () => setTestResult(null);
+  const invalidateDraftTest = () => {
+    draftTestOperation.current += 1;
+    setTesting(false);
+    setTestResult(null);
+  };
   const invalidateDiscoveredModels = () => {
     setModelOptions([]);
     setDiscoverError(null);
   };
 
   const handlePresetClick = (id: string) => {
+    if (id === form.presetId && !importSource) return;
     setImportSource(null);
     form.setPreset(id);
     invalidateDiscoveredModels();
@@ -347,26 +414,27 @@ export function AddCredentialModal({
       setSubmitError(t("base_url_unsupported_components"));
       return;
     }
-    const session = sessionRef.current;
+    const operation = ++draftTestOperation.current;
     setSubmitError(null);
     setTesting(true);
     setTestResult(null);
     const submitBaseUrl = form.baseUrl.trim() || undefined;
     try {
       const res = await API.testAgentConnectionDraft({
-        preset_id: form.presetId,
+        protocol: form.protocol,
+        preset_id: isAnthropicApiKey ? form.presetId : undefined,
         base_url: submitBaseUrl,
         api_key: form.apiKey,
         model: form.model || undefined,
       });
-      if (session !== sessionRef.current) return;
+      if (operation !== draftTestOperation.current) return;
       setTestResult(res);
     } catch (err) {
-      if (session === sessionRef.current) {
+      if (operation === draftTestOperation.current) {
         useAppStore.getState().pushToast(errMsg(err), "error");
       }
     } finally {
-      if (session === sessionRef.current) setTesting(false);
+      if (operation === draftTestOperation.current) setTesting(false);
     }
   };
 
@@ -375,6 +443,34 @@ export function AddCredentialModal({
   const account = completedLogin ? detectedAccount : detectedAccount ?? initial;
   const accountChanged = (["account_ref", "account_label", "plan_tier"] as const)
     .some((key) => (account?.[key] ?? null) !== (initial?.[key] ?? null));
+
+  const handleSubscriptionChoiceChange = (nextChoice: SubscriptionEngineChoice) => {
+    if (nextChoice === subscriptionChoice) return;
+    loginOperation.current += 1;
+    probeController.current?.abort();
+    setOauthLogin(null);
+    setOauthCallbackInput("");
+    setBusyLoginOperation(null);
+    setOauthProbe(null);
+    setOauthProbeError(null);
+    setProbingOAuth(false);
+    setSubmitError(null);
+    setSubscriptionChoice(nextChoice);
+    if (nextChoice === "claude_code" || nextChoice === "codex") {
+      form.setEngineKind(nextChoice);
+      form.setSubscriptionPresetId(customSentinelId);
+      form.setCliPath("");
+      form.setCliArgs([]);
+    } else if (nextChoice === "antigravity") {
+      form.setEngineKind("acp");
+      form.setSubscriptionPresetId(ANTIGRAVITY_PRESET_ID);
+      form.setCliPath("");
+      form.setCliArgs([]);
+    } else {
+      form.setEngineKind("acp");
+      form.setSubscriptionPresetId(ACP_CUSTOM_PRESET_ID);
+    }
+  };
 
   const handleSubmit = async () => {
     if (baseUrlRejected) {
@@ -386,13 +482,26 @@ export function AddCredentialModal({
     try {
       const req = form.buildRequest();
       if (isSubscription) {
-        await onSubmit({
-          ...req,
-          engine_kind: form.engineKind || "claude_code",
-          account_ref: account?.account_ref,
-          account_label: account?.account_label,
-          plan_tier: account?.plan_tier,
-        });
+        if (isLocalAcp) {
+          await onSubmit({
+            ...req,
+            engine_kind: "acp",
+            preset_id: form.presetId || ACP_CUSTOM_PRESET_ID,
+            cli_path: form.cliPath.trim(),
+            cli_args: form.cliArgs,
+          });
+        } else {
+          await onSubmit({
+            ...req,
+            engine_kind: activeSubEngine,
+            preset_id: isAntigravity ? ANTIGRAVITY_PRESET_ID : undefined,
+            cli_path: undefined,
+            cli_args: undefined,
+            account_ref: account?.account_ref,
+            account_label: account?.account_label,
+            plan_tier: account?.plan_tier,
+          });
+        }
       } else {
         const baseUrlOverride =
           importSource && form.baseUrl.trim() !== importSource.base_url ? req.base_url : undefined;
@@ -417,12 +526,32 @@ export function AddCredentialModal({
 
   const availableProtocols = routes?.filter((route) => route.available_engine_kinds.length > 0).map((route) => route.protocol)
     ?? ["anthropic"];
+  const activeRoute = routes?.find((route) => route.protocol === form.protocol);
+  const billingModeItems = useMemo(
+    () => [
+      { value: "metered", label: t("agent_billing_mode_metered") },
+      { value: "subscription", label: t("agent_billing_mode_subscription") },
+    ],
+    [t],
+  );
+  const engineOverrideItems = useMemo(() => {
+    const engines = activeRoute?.available_engine_kinds ?? [];
+    return [
+      { value: "__auto__", label: t("agent_engine_override_auto") },
+      ...engines.map((kind) => ({
+        value: kind,
+        label: engineDisplayName(kind, t),
+      })),
+    ];
+  }, [activeRoute, t]);
   const submitDisabled = isSubscription
-    ? submitting || oauthBusy || Boolean(pendingLoginId)
-      || Boolean(oauthProbeError && !detectedAccount)
-      || Boolean(completedLogin && !account?.account_ref && !account?.account_label)
-      || (mode === "create" && oauthProbe !== null && !detectedAccount)
-      || (mode === "edit" && !form.isDirty(initial) && !accountChanged)
+    ? isLocalAcp
+      ? submitting || !form.cliPath.trim() || (mode === "edit" && !form.isDirty(initial))
+      : submitting || oauthBusy || Boolean(pendingLoginId)
+        || Boolean(oauthProbeError && !detectedAccount)
+        || Boolean(completedLogin && !account?.account_ref && !account?.account_label)
+        || (mode === "create" && oauthProbe !== null && !detectedAccount)
+        || (mode === "edit" && !form.isDirty(initial) && !accountChanged)
     : submitting ||
       (mode === "create" && !form.apiKey.trim() && !importSource) ||
       !form.baseUrl.trim() ||
@@ -458,6 +587,7 @@ export function AddCredentialModal({
                     setOauthCallbackInput("");
                     setBusyLoginOperation(null);
                     setSubmitError(null);
+                    invalidateDraftTest();
                     form.setAuthMode(mode);
                     if (mode === "api_key") {
                       probeController.current?.abort();
@@ -485,107 +615,206 @@ export function AddCredentialModal({
 
             {isSubscription ? (
               <div className="flex flex-col gap-4 rounded-lg border border-border bg-muted/30 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-sm font-medium">{t("agent_oauth_claude_title")}</span>
-                    <span className="text-xs text-muted-foreground">{t("agent_oauth_claude_desc")}</span>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    disabled={probingOAuth}
-                    onClick={() => void runOAuthProbe()}
-                  >
-                    {probingOAuth ? (
-                      <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
-                    ) : (
-                      <RefreshCw aria-hidden data-icon="inline-start" />
-                    )}
-                    {t("agent_oauth_recheck")}
-                  </Button>
-                </div>
-
-                {detectedAccount ? (
-                  <div className="flex items-center gap-2 rounded-md border border-good/40 bg-good/10 px-3 py-2 text-xs text-good">
-                    <CheckCircle aria-hidden className="size-4 shrink-0" />
-                    <span>
-                      {t("agent_oauth_detected_account", {
-                        account: detectedAccount.account_label || detectedAccount.account_ref || "Claude",
-                      })}
-                      {detectedAccount.plan_tier ? ` · ${detectedAccount.plan_tier}` : ""}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    {oauthProbeError ? (
-                      <p role="alert" className="text-xs text-destructive">
-                        {oauthProbeError}
-                      </p>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">
-                        {oauthProbe && !oauthProbe.cli_installed
-                          ? t("agent_oauth_cli_missing")
-                          : t("agent_oauth_not_logged_in")}
-                      </p>
-                    )}
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={oauthBusy}
-                        onClick={() => void handleStartOAuth("browser")}
-                      >
-                        {t("agent_oauth_login_browser")}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={oauthBusy}
-                        onClick={() => void handleStartOAuth("remote_callback")}
-                      >
-                        {t("agent_oauth_login_remote")}
-                      </Button>
-                    </div>
+                {mode === "create" && (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-sm font-medium">{t("agent_subscription_engine_label")}</span>
+                    <ToggleGroup
+                      variant="outline"
+                      value={[subscriptionChoice]}
+                      onValueChange={(next: string[]) => {
+                        const chosen = next[0];
+                        if (
+                          chosen === "claude_code" ||
+                          chosen === "codex" ||
+                          chosen === "antigravity" ||
+                          chosen === "acp_local"
+                        ) {
+                          handleSubscriptionChoiceChange(chosen);
+                        }
+                      }}
+                      spacing={1.5}
+                      className="grid w-full grid-cols-2 @sm/page:grid-cols-4"
+                    >
+                      <ToggleGroupItem value="claude_code" data-testid="sub-engine-claude">
+                        <span className="truncate">{engineDisplayName("claude_code", t)}</span>
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="codex" data-testid="oauth-engine-codex">
+                        <span className="truncate">{engineDisplayName("codex", t)}</span>
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="antigravity" data-testid="sub-engine-antigravity">
+                        <span className="truncate">{t("agent_engine_antigravity_option")}</span>
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="acp_local" data-testid="sub-engine-acp-local">
+                        <span className="truncate">{t("agent_engine_acp_local_option")}</span>
+                      </ToggleGroupItem>
+                    </ToggleGroup>
                   </div>
                 )}
 
-                {oauthLogin && oauthLogin.status === "pending" && (
-                  <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-xs">
-                    {oauthLogin.authorize_url && (
-                      <div className="flex flex-col gap-1">
-                        <span className="font-medium">{t("agent_oauth_open_url_hint")}</span>
-                        <a
-                          href={oauthLogin.authorize_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="break-all font-mono text-primary underline-offset-4 hover:underline"
-                        >
-                          {oauthLogin.authorize_url}
-                        </a>
+                {isLocalAcp ? (
+                  <AcpLocalCommandEditor
+                    mode={mode}
+                    presetId={form.presetId || ACP_CUSTOM_PRESET_ID}
+                    cliPath={form.cliPath}
+                    cliArgs={form.cliArgs}
+                    onSelectPreset={(entry) => {
+                      if (entry === null) {
+                        form.setSubscriptionPresetId(ACP_CUSTOM_PRESET_ID);
+                        form.setCliPath("");
+                        form.setCliArgs([]);
+                      } else {
+                        form.setSubscriptionPresetId(entry.entry_id);
+                        form.setCliPath(entry.command);
+                        form.setCliArgs([...entry.args]);
+                        if (!form.displayName.trim()) {
+                          form.setDisplayName(entry.display_name);
+                        }
+                      }
+                    }}
+                    onChangeCliPath={form.setCliPath}
+                    onChangeCliArgs={form.setCliArgs}
+                  />
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-sm font-medium">
+                          {t(
+                            isCodexSubscription
+                              ? "agent_oauth_codex_title"
+                              : isAntigravity
+                                ? "agent_oauth_antigravity_title"
+                                : "agent_oauth_claude_title",
+                          )}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {t(
+                            isCodexSubscription
+                              ? "agent_oauth_codex_desc"
+                              : isAntigravity
+                                ? "agent_oauth_antigravity_desc"
+                                : "agent_oauth_claude_desc",
+                          )}
+                        </span>
                       </div>
-                    )}
-                    <div className="flex items-center gap-2">
-                      <Input
-                        mono
-                        value={oauthCallbackInput}
-                        onChange={(e) => setOauthCallbackInput(e.target.value)}
-                        placeholder={t("agent_oauth_callback_placeholder")}
-                        disabled={oauthBusy}
-                        className="h-8 flex-1"
-                      />
                       <Button
                         type="button"
+                        variant="outline"
                         size="xs"
-                        disabled={oauthBusy || !oauthCallbackInput.trim()}
-                        onClick={() => void handleCompleteOAuthCallback()}
+                        disabled={probingOAuth}
+                        onClick={() => void runOAuthProbe()}
                       >
-                        {t("agent_oauth_submit_callback")}
+                        {probingOAuth ? (
+                          <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
+                        ) : (
+                          <RefreshCw aria-hidden data-icon="inline-start" />
+                        )}
+                        {t("agent_oauth_recheck")}
                       </Button>
                     </div>
-                  </div>
+
+                    {detectedAccount ? (
+                      <div className="flex items-center gap-2 rounded-md border border-good/40 bg-good/10 px-3 py-2 text-xs text-good">
+                        <CheckCircle aria-hidden className="size-4 shrink-0" />
+                        <span>
+                          {t("agent_oauth_detected_account", {
+                            account:
+                              detectedAccount.account_label ||
+                              detectedAccount.account_ref ||
+                              (isCodexSubscription ? "Codex" : isAntigravity ? "Antigravity" : "Claude"),
+                          })}
+                          {detectedAccount.plan_tier ? ` · ${detectedAccount.plan_tier}` : ""}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {oauthProbeError ? (
+                          <p role="alert" className="text-xs text-destructive">
+                            {oauthProbeError}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            {oauthProbe && !oauthProbe.cli_installed
+                              ? t(
+                                  isCodexSubscription
+                                    ? "agent_oauth_codex_cli_missing"
+                                    : isAntigravity
+                                      ? "agent_oauth_antigravity_cli_missing"
+                                      : "agent_oauth_cli_missing",
+                                )
+                              : t(
+                                  isCodexSubscription
+                                    ? "agent_oauth_codex_not_logged_in"
+                                    : isAntigravity
+                                      ? "agent_oauth_antigravity_not_logged_in"
+                                      : "agent_oauth_not_logged_in",
+                                )}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={oauthBusy}
+                            onClick={() => void handleStartOAuth("browser")}
+                          >
+                            {t("agent_oauth_login_browser")}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={oauthBusy}
+                            onClick={() => void handleStartOAuth("remote_callback")}
+                          >
+                            {t("agent_oauth_login_remote")}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {oauthLogin && oauthLogin.status === "pending" && (
+                      <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-xs">
+                        {oauthLogin.user_code && (
+                          <p className="text-muted-foreground">
+                            {t("agent_oauth_device_code_hint", { code: oauthLogin.user_code })}
+                          </p>
+                        )}
+                        {oauthLogin.authorize_url && (
+                          <div className="flex flex-col gap-1">
+                            <span className="font-medium">{t("agent_oauth_open_url_hint")}</span>
+                            <a
+                              href={oauthLogin.authorize_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="break-all font-mono text-primary underline-offset-4 hover:underline"
+                            >
+                              {oauthLogin.authorize_url}
+                            </a>
+                          </div>
+                        )}
+                        <div className="flex items-center gap-2">
+                          <Input
+                            mono
+                            value={oauthCallbackInput}
+                            onChange={(e) => setOauthCallbackInput(e.target.value)}
+                            placeholder={t("agent_oauth_callback_placeholder")}
+                            disabled={oauthBusy}
+                            className="h-8 flex-1"
+                          />
+                          <Button
+                            type="button"
+                            size="xs"
+                            disabled={oauthBusy || !oauthCallbackInput.trim()}
+                            onClick={() => void handleCompleteOAuthCallback()}
+                          >
+                            {t("agent_oauth_submit_callback")}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 <Field label={t("display_name")} htmlFor="cred-name">
@@ -593,7 +822,21 @@ export function AddCredentialModal({
                     id="cred-name"
                     value={form.displayName}
                     onChange={(e) => form.setDisplayName(e.target.value)}
-                    placeholder={detectedAccount?.account_label ? `Claude (${detectedAccount.account_label})` : t("agent_oauth_name_placeholder")}
+                    placeholder={
+                      isLocalAcp
+                        ? t("acp_local_name_placeholder")
+                        : isCodexSubscription
+                          ? detectedAccount?.account_label
+                            ? `Codex (${detectedAccount.account_label})`
+                            : t("agent_oauth_codex_name_placeholder")
+                          : isAntigravity
+                            ? detectedAccount?.account_label
+                              ? `Antigravity (${detectedAccount.account_label})`
+                              : t("agent_oauth_antigravity_name_placeholder")
+                            : detectedAccount?.account_label
+                              ? `Claude (${detectedAccount.account_label})`
+                              : t("agent_oauth_name_placeholder")
+                    }
                   />
                 </Field>
               </div>
@@ -706,7 +949,7 @@ export function AddCredentialModal({
                       invalidateDiscoveredModels();
                       invalidateDraftTest();
                     }}
-                    placeholder="https://api.example.com"
+                    placeholder={PROTOCOL_BASE_URL_PLACEHOLDERS[form.protocol]}
                     aria-invalid={baseUrlRejected}
                     aria-describedby="cred-url-preview"
                   />
@@ -776,6 +1019,7 @@ export function AddCredentialModal({
 
                 <Field label={t("agent_billing_mode_label")} htmlFor="cred-billing-mode">
                   <Select
+                    items={billingModeItems}
                     value={form.billingMode}
                     onValueChange={(next) => {
                       if (next === "metered" || next === "subscription") {
@@ -787,8 +1031,11 @@ export function AddCredentialModal({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="metered">{t("agent_billing_mode_metered")}</SelectItem>
-                      <SelectItem value="subscription">{t("agent_billing_mode_subscription")}</SelectItem>
+                      {billingModeItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                   <p className="text-xs text-muted-foreground">{t("agent_billing_mode_hint")}</p>
@@ -890,15 +1137,19 @@ export function AddCredentialModal({
                         )}
                         <Field label={t("agent_engine_override_label")} htmlFor="cred-engine-override">
                           <Select
+                            items={engineOverrideItems}
                             value={form.engineKind || "__auto__"}
                             onValueChange={(val) => form.setEngineKind(val === "__auto__" || !val ? "" : val)}
                           >
-                            <SelectTrigger id="cred-engine-override" size="sm">
+                            <SelectTrigger id="cred-engine-override" size="sm" data-testid="engine-override-select">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="__auto__">{t("agent_engine_override_auto")}</SelectItem>
-                              <SelectItem value="claude_code">Claude Code</SelectItem>
+                              {engineOverrideItems.map((item) => (
+                                <SelectItem key={item.value} value={item.value}>
+                                  {item.label}
+                                </SelectItem>
+                              ))}
                             </SelectContent>
                           </Select>
                         </Field>
@@ -952,7 +1203,7 @@ export function AddCredentialModal({
           </div>
         </DialogBody>
         <DialogFooter>
-          {isAnthropicApiKey && (
+          {!isSubscription && (
             <Button
               variant="outline"
               onClick={() => void handleTest()}
