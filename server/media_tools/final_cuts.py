@@ -7,13 +7,12 @@ without creating a batch; the render task checks again when it starts.
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from lib.edit_timeline.errors import EditTimelineError
-from lib.final_cut.basis import BURNED_SUBTITLES, NO_SUBTITLES
+from lib.final_cut.basis import BURNED_SUBTITLES, NO_SUBTITLES, final_cut_download_url
 from lib.final_cut.errors import FinalCutError
 from lib.final_cut.service import FinalCutRender, FinalCutService
 from lib.generation.generation_batch import GenerationBatchReadModel
@@ -25,11 +24,6 @@ from server.services.tasks.render_tasks import final_cut_task_request
 from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
 
 _OPERATION = "render_final_cut"
-
-
-def final_cut_download_url(project_name: str, artifact_path: str, version: int) -> str:
-    """成片的下载地址；``v`` 随版本变化，旧版本的缓存不会遮住新文件。"""
-    return f"/api/v1/files/{quote(project_name, safe='')}/{quote(artifact_path)}?v={version}"
 
 
 class RenderFinalCutRequest(BaseModel):

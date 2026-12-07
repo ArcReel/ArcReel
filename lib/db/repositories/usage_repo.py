@@ -509,26 +509,32 @@ class UsageRepository(BaseRepository):
         pricing: AgentPricing,
         status: CallStatus,
         calls: list[AgentModelCall],
+        billing_mode: str = "metered",
     ) -> list[int]:
         """Agent 会话的一轮：每个模型写一条终态行，返回各行 id（docs/adr/0102）。
 
-        同一轮的几行共用 ``session_id``、prompt 与写入时间。费用是该模型本轮各请求之和，按 ``pricing``（会话连接时
-        注入的 Agent 凭证及其当时的倍率与条目绑定）计价，不随 ``status`` 归零：中断与失败的轮次里已完成的
-        请求同样产生了花费。对应不到条目时照常写入 token，费用记为未定价。
+        ``billing_mode="subscription"`` 时不计入现金成本（``cost_amount=NULL``），
+        将目录推算参考值单独落入 ``api_equivalent_cost``，与按量付费现金总额物理隔离。
         """
         now = utc_now()
+        is_subscription = billing_mode == "subscription"
         rows: list[ApiCall] = []
         for call in calls:
             cost = price_agent_call(
                 model=call.model,
                 entry_binding=pricing.entry_binding_for(call.model),
                 requests=call.requests,
-                multiplier=pricing.multiplier,
+                multiplier=1.0 if is_subscription else pricing.multiplier,
             )
-            if isinstance(cost, Priced):
-                cost_amount, currency, unpriced_reason = cost.amount, cost.currency, None
+            if is_subscription:
+                cost_amount = null()
+                api_equivalent_cost = cost.amount if isinstance(cost, Priced) else null()
+                currency = cost.currency if isinstance(cost, Priced) else "USD"
+                unpriced_reason = None
+            elif isinstance(cost, Priced):
+                cost_amount, api_equivalent_cost, currency, unpriced_reason = cost.amount, null(), cost.currency, None
             else:
-                cost_amount, currency, unpriced_reason = null(), "USD", str(cost.reason)
+                cost_amount, api_equivalent_cost, currency, unpriced_reason = null(), null(), "USD", str(cost.reason)
                 logger.warning(
                     "Agent 模型对应不到可计价的条目，费用记为未定价 provider=%s model=%s reason=%s",
                     provider,
@@ -549,7 +555,9 @@ class UsageRepository(BaseRepository):
                     user_id=user_id,
                     purpose=CallPurpose.ASSISTANT_SESSION,
                     session_id=session_id,
+                    billing_mode="subscription" if is_subscription else "metered",
                     cost_amount=cost_amount,
+                    api_equivalent_cost=api_equivalent_cost,
                     currency=currency,
                     unpriced_reason=unpriced_reason,
                     usage_tokens=call.input_tokens + call.output_tokens,
@@ -644,6 +652,7 @@ class UsageRepository(BaseRepository):
                 ApiCall.project_name == project_name,
                 or_(ApiCall.status.in_((CallStatus.SUCCESS, CallStatus.FAILED)), _cancelled_agent_turn()),
                 ApiCall.cost_amount > 0,
+                or_(ApiCall.billing_mode.is_(None), ApiCall.billing_mode != "subscription"),
             )
             .group_by(ApiCall.segment_id, ApiCall.call_type, ApiCall.currency)
         )
@@ -671,6 +680,7 @@ class UsageRepository(BaseRepository):
                     _cancelled_agent_turn(),
                 ),
                 ApiCall.cost_amount.is_(None),
+                or_(ApiCall.billing_mode.is_(None), ApiCall.billing_mode != "subscription"),
             )
             .group_by(ApiCall.call_type, ApiCall.provider, ApiCall.model)
         )
@@ -807,6 +817,13 @@ class UsageRepository(BaseRepository):
             ApiCall.segment_id,
             ApiCall.error_code,
             ApiCall.purpose,
+            ApiCall.billing_mode,
+            ApiCall.api_equivalent_cost,
+            ApiCall.input_tokens,
+            ApiCall.output_tokens,
+            ApiCall.cache_read_tokens,
+            ApiCall.cache_write_5m_tokens,
+            ApiCall.cache_write_1h_tokens,
         ).where(ApiCall.status != CallStatus.PENDING, *usage_filter_clauses(filters or UsageFilters()))
         stmt = self._scope_query(stmt, ApiCall)
 
@@ -824,6 +841,12 @@ class UsageRepository(BaseRepository):
                 segment_id=row.segment_id,
                 error_code=row.error_code,
                 agent=row.purpose == CallPurpose.ASSISTANT_SESSION,
+                billing_mode=row.billing_mode or "metered",
+                api_equivalent_cost=row.api_equivalent_cost,
+                input_tokens=int(row.input_tokens or 0),
+                output_tokens=int(row.output_tokens or 0),
+                cache_read_tokens=int(row.cache_read_tokens or 0),
+                cache_write_tokens=int(row.cache_write_5m_tokens or 0) + int(row.cache_write_1h_tokens or 0),
             )
             for row in (await self.session.execute(stmt)).all()
         ]
@@ -896,7 +919,8 @@ class UsageRepository(BaseRepository):
 
         session_ids = [row.session_id for row in page]
         in_page = [*clauses, ApiCall.session_id.in_(session_ids)]
-        unpriced = ApiCall.cost_amount.is_(None)
+        is_sub = ApiCall.billing_mode == "subscription"
+        unpriced = and_(ApiCall.cost_amount.is_(None), or_(ApiCall.billing_mode.is_(None), ~is_sub))
         totals_stmt = (
             select(
                 ApiCall.session_id,
@@ -906,6 +930,7 @@ class UsageRepository(BaseRepository):
                 func.coalesce(func.sum(ApiCall.output_tokens), 0).label("output_tokens"),
                 func.min(ApiCall.started_at).label("first_started_at"),
                 func.sum(case((unpriced, 1), else_=0)).label("unpriced_calls"),
+                func.sum(case((is_sub, 1), else_=0)).label("subscription_calls"),
             )
             .where(*in_page)
             .group_by(ApiCall.session_id)
@@ -914,12 +939,25 @@ class UsageRepository(BaseRepository):
 
         costs_stmt = (
             select(ApiCall.session_id, ApiCall.currency, func.sum(ApiCall.cost_amount))
-            .where(*in_page, ApiCall.cost_amount.is_not(None))
+            .where(
+                *in_page,
+                ApiCall.cost_amount.is_not(None),
+                or_(ApiCall.billing_mode.is_(None), ApiCall.billing_mode != "subscription"),
+            )
             .group_by(ApiCall.session_id, ApiCall.currency)
         )
         costs: dict[str, dict[str, float]] = {}
         for session_id, currency, amount in (await self.session.execute(self._scope_query(costs_stmt, ApiCall))).all():
             costs.setdefault(session_id, {})[currency or "USD"] = float(amount or 0.0)
+
+        equiv_stmt = (
+            select(ApiCall.session_id, ApiCall.currency, func.sum(ApiCall.api_equivalent_cost))
+            .where(*in_page, ApiCall.billing_mode == "subscription", ApiCall.api_equivalent_cost.is_not(None))
+            .group_by(ApiCall.session_id, ApiCall.currency)
+        )
+        equiv_costs: dict[str, dict[str, float]] = {}
+        for session_id, currency, amount in (await self.session.execute(self._scope_query(equiv_stmt, ApiCall))).all():
+            equiv_costs.setdefault(session_id, {})[currency or "USD"] = float(amount or 0.0)
 
         models_stmt = (
             select(ApiCall.session_id, ApiCall.model, func.min(ApiCall.started_at).label("first_seen"))
@@ -948,6 +986,8 @@ class UsageRepository(BaseRepository):
                     "input_tokens": int(row.input_tokens),
                     "output_tokens": int(row.output_tokens),
                     "cost": costs.get(head.session_id, {}),
+                    "api_equivalent_cost": equiv_costs.get(head.session_id, {}),
+                    "subscription_calls": int(row.subscription_calls or 0),
                     "unpriced_calls": int(row.unpriced_calls),
                     "first_started_at": _record_iso(row.first_started_at),
                     "last_started_at": _record_iso(head.last_started_at),
@@ -1134,7 +1174,9 @@ def _record_to_dict(row: ApiCall, task_type: str | None) -> dict[str, Any]:
         "started_at": _record_iso(row.started_at),
         "finished_at": _record_iso(row.finished_at),
         "duration_ms": row.duration_ms,
+        "billing_mode": row.billing_mode or "metered",
         "cost_amount": row.cost_amount,
+        "api_equivalent_cost": row.api_equivalent_cost,
         "unpriced_reason": row.unpriced_reason,
         "currency": row.currency,
         "input_tokens": row.input_tokens,
@@ -1184,7 +1226,9 @@ def _session_record_to_dict(row: ApiCall) -> dict[str, Any]:
         "cache_read_tokens": row.cache_read_tokens,
         "cache_write_5m_tokens": row.cache_write_5m_tokens,
         "cache_write_1h_tokens": row.cache_write_1h_tokens,
+        "billing_mode": row.billing_mode or "metered",
         "cost_amount": row.cost_amount,
+        "api_equivalent_cost": row.api_equivalent_cost,
         "unpriced_reason": row.unpriced_reason,
         "currency": row.currency,
     }

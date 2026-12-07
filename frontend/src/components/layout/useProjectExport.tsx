@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { ArchiveDiagnosticsDialog } from "@/components/shared/ArchiveDiagnosticsDialog";
@@ -17,20 +17,27 @@ interface ProjectExport {
   open: (projectName: string) => void;
   close: () => void;
   exporting: string | null;
+  exportingProjects: ReadonlyMap<string, number>;
+  isExporting: (projectName: string) => boolean;
   element: ReactNode;
 }
 
 export function useProjectExport({ editViewEpisode, onOpenEditView }: ProjectExportOptions = {}): ProjectExport {
   const { t } = useTranslation("dashboard");
   const [target, setTarget] = useState<string | null>(null);
-  const [exporting, setExporting] = useState<string | null>(null);
+  const [exportingCounts, setExportingCounts] = useState(() => new Map<string, number>());
+  const exportingCountsRef = useRef(exportingCounts);
   const [diagnostics, setDiagnostics] = useState<ExportDiagnostics | null>(null);
 
   const close = useCallback(() => setTarget(null), []);
+  const isExporting = useCallback((projectName: string) => (exportingCountsRef.current.get(projectName) ?? 0) > 0, []);
 
   const exportProject = async (projectName: string, scope: ExportScope) => {
     setTarget(null);
-    setExporting(projectName);
+    const started = new Map(exportingCountsRef.current);
+    started.set(projectName, (started.get(projectName) ?? 0) + 1);
+    exportingCountsRef.current = started;
+    setExportingCounts(started);
     try {
       const { download_token, diagnostics: found } = await API.requestExportToken(projectName, scope);
       triggerBrowserDownload(API.getExportDownloadUrl(projectName, download_token, scope));
@@ -42,7 +49,12 @@ export function useProjectExport({ editViewEpisode, onOpenEditView }: ProjectExp
     } catch (err) {
       useAppStore.getState().pushNotification(t("export_failed", { message: errMsg(err) }), "error");
     } finally {
-      setExporting(null);
+      const finished = new Map(exportingCountsRef.current);
+      const remaining = (finished.get(projectName) ?? 1) - 1;
+      if (remaining > 0) finished.set(projectName, remaining);
+      else finished.delete(projectName);
+      exportingCountsRef.current = finished;
+      setExportingCounts(finished);
     }
   };
 
@@ -81,7 +93,9 @@ export function useProjectExport({ editViewEpisode, onOpenEditView }: ProjectExp
   return {
     open: setTarget,
     close,
-    exporting,
+    exporting: exportingCounts.keys().next().value ?? null,
+    exportingProjects: exportingCounts,
+    isExporting,
     element,
   };
 }

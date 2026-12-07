@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import null
 
 from lib.backends.providers import CallPurpose, CallStatus
-from lib.db.models.agent_credential import AgentAnthropicCredential
+from lib.db.models.agent_connection import AgentConnection
 from lib.db.models.api_call import ApiCall
 from lib.db.models.session import AgentSession
 
@@ -61,12 +61,19 @@ def agent_call(session_id: str, minutes: int, model: str, provider: str, **overr
 async def agent_client(db_factory, usage_app):
     """同一时段内：生成调用、两个 Agent 会话（其中一个含未定价记录）、凭证已删除的会话、历史 anthropic 会话。"""
     async with db_factory() as session:
-        credential = AgentAnthropicCredential(
-            preset_id="deepseek", display_name="我的 DeepSeek", base_url="https://x.test", api_key="sk-x"
+        connection = AgentConnection(
+            auth_mode="api_key",
+            billing_mode="metered",
+            protocol="anthropic",
+            engine_kind="claude_code",
+            preset_id="deepseek",
+            display_name="我的 DeepSeek",
+            base_url="https://x.test",
+            api_key="sk-x",
         )
-        session.add(credential)
+        session.add(connection)
         await session.flush()
-        assert f"agent-{credential.id}" == LIVE_PROVIDER
+        assert f"agent-{connection.id}" == LIVE_PROVIDER
         live = LIVE_PROVIDER
         deleted = DELETED_PROVIDER
 
@@ -279,7 +286,7 @@ class TestSummary:
 class TestDeletedAgentProvider:
     @pytest.mark.parametrize(
         ("locale", "expected"),
-        [("zh", "已删除的 Agent 供应商"), ("en", "Deleted Agent provider"), ("vi", "Nhà cung cấp Agent đã bị xóa")],
+        [("zh", "已删除的智能体接入"), ("en", "Deleted agent connection"), ("vi", "Kết nối Agent đã bị xóa")],
     )
     def test_deleted_credential_shows_the_generic_name_in_the_request_language(self, agent_client, locale, expected):
         deleted = DELETED_PROVIDER

@@ -12,7 +12,7 @@ from PIL import Image
 from lib.project.project_manager import ProjectManager
 from server.agent_toolset.envelope import ToolEnvelope, encode_outcome
 from server.agent_toolset.video_review import INSPECT_VIDEO_UNITS
-from server.media_tools.video_review import MAX_FRAMES_PER_CALL
+from server.media_tools.video_review import DEFAULT_UNITS_PER_PAGE, MAX_FRAMES_PER_CALL, MAX_UNITS_PER_PAGE
 from tests.factories import install_current_video, make_signal_clip, run_bundled_ffmpeg
 from tests.integration.server.agent_tool_support import ToolHarness, problem_of, run_declared_tool
 
@@ -190,7 +190,7 @@ async def test_the_per_call_frame_budget_is_shared_across_units(tmp_path: Path) 
     for unit_id in unit_ids:
         install_current_video(ctx.project_path, "videos", unit_id, source)
 
-    outcome, envelope = await _inspect(ctx, {"unit_ids": unit_ids, "frames": 12})
+    outcome, envelope = await _inspect(ctx, {"unit_ids": unit_ids, "frames": 12, "limit": 13})
 
     assert outcome.problem is None, outcome.problem
     result = envelope.structured["inspect_video_units"]
@@ -198,6 +198,41 @@ async def test_the_per_call_frame_budget_is_shared_across_units(tmp_path: Path) 
     total = sum(len(sheet["times"]) for unit in result["units"] for sheet in unit["sheets"])
     assert total <= MAX_FRAMES_PER_CALL
     assert result["total_frames"] == total
+
+
+async def test_default_page_limit_bounds_video_units_and_paginates(tmp_path: Path) -> None:
+    unit_ids = [f"E1S{index:02d}" for index in range(1, 7)]
+    ctx = _harness(tmp_path, unit_ids)
+    source = _solid_video(tmp_path / "red.mp4", "red")
+    for unit_id in unit_ids:
+        install_current_video(ctx.project_path, "videos", unit_id, source)
+
+    page1, env1 = await _inspect(ctx, {"unit_ids": unit_ids, "frames": 2})
+    assert page1.problem is None, page1.problem
+    r1 = env1.structured["inspect_video_units"]
+    assert [u["unit_id"] for u in r1["units"]] == unit_ids[:DEFAULT_UNITS_PER_PAGE]
+    assert r1["pagination"] == {
+        "total": 6,
+        "offset": 0,
+        "limit": DEFAULT_UNITS_PER_PAGE,
+        "returned": DEFAULT_UNITS_PER_PAGE,
+        "has_more": True,
+        "next_offset": DEFAULT_UNITS_PER_PAGE,
+    }
+    assert f"offset={DEFAULT_UNITS_PER_PAGE}" in env1.texts[0]
+
+    page2, env2 = await _inspect(ctx, {"unit_ids": unit_ids, "frames": 2, "offset": DEFAULT_UNITS_PER_PAGE})
+    assert page2.problem is None, page2.problem
+    r2 = env2.structured["inspect_video_units"]
+    assert [u["unit_id"] for u in r2["units"]] == unit_ids[DEFAULT_UNITS_PER_PAGE:]
+    assert r2["pagination"] == {
+        "total": 6,
+        "offset": DEFAULT_UNITS_PER_PAGE,
+        "limit": DEFAULT_UNITS_PER_PAGE,
+        "returned": 2,
+        "has_more": False,
+        "next_offset": None,
+    }
 
 
 async def test_frame_counts_report_the_frames_actually_drawn_when_shots_exceed_the_budget(tmp_path: Path) -> None:
@@ -220,14 +255,16 @@ async def test_frame_counts_report_the_frames_actually_drawn_when_shots_exceed_t
     assert result["total_frames"] == sum(unit["frame_count"] for unit in result["units"])
 
 
-async def test_more_units_than_the_frame_budget_is_refused(tmp_path: Path) -> None:
+async def test_limit_exceeding_max_units_per_page_is_refused(tmp_path: Path) -> None:
     ctx = _harness(tmp_path, ["E1S01"])
-    unit_ids = [f"E1S{index:03d}" for index in range(MAX_FRAMES_PER_CALL + 1)]
 
-    problem = problem_of(await run_declared_tool(INSPECT_VIDEO_UNITS, ctx, {"unit_ids": unit_ids, "frames": 1}))
+    problem = problem_of(
+        await run_declared_tool(
+            INSPECT_VIDEO_UNITS, ctx, {"unit_ids": ["E1S01"], "frames": 1, "limit": MAX_UNITS_PER_PAGE + 1}
+        )
+    )
 
-    assert problem.code == "frame_budget_exceeded"
-    assert problem.params == {"max_frames_per_call": MAX_FRAMES_PER_CALL}
+    assert problem.code == "invalid_request"
 
 
 @pytest.mark.parametrize("frames", [0, 25])

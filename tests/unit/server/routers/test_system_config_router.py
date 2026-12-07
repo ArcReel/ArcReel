@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from lib.catalog import query as catalog
@@ -19,6 +20,7 @@ from lib.catalog.builtin_models import disabled_without_state
 from lib.config.service import ConfigService, ProviderStatus
 from lib.db import get_async_session
 from lib.db.base import Base
+from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from server.auth import CurrentUserInfo, get_current_user
 from server.dependencies import get_config_service
 from server.error_handlers import register_error_handlers
@@ -226,6 +228,24 @@ class TestGetSystemConfig:
             res = client.get("/api/v1/system/config")
         ak = res.json()["settings"]["anthropic_api_key"]
         assert ak["is_set"] is False
+        assert ak["masked"] is None
+
+    async def test_active_subscription_connection_marks_agent_configured(self, db_factory):
+        async with db_factory() as session:
+            repo = AgentConnectionRepository(session)
+            conn = await repo.create(
+                display_name="Subscription", auth_mode="subscription", billing_mode="subscription", protocol=None
+            )
+            await repo.set_active(conn.id)
+            await session.commit()
+        app = FastAPI()
+        app.include_router(system_config_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+        app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            res = await client.get("/api/v1/system/config")
+        assert res.status_code == 200
+        ak = res.json()["settings"]["anthropic_api_key"]
+        assert ak["is_set"] is True
         assert ak["masked"] is None
 
     def test_settings_reflect_stored_values(self):

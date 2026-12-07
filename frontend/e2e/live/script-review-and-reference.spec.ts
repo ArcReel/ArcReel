@@ -138,7 +138,7 @@ test("drama script review loads blocking issues inline, unlocks confirm after sa
   await page.getByRole("button", { name: "AI 规划", exact: true }).click();
 
   await expect(page.getByText("1 项确认阻断项")).toBeVisible({ timeout: 15_000 });
-  const confirmButton = page.getByRole("button", { name: "确认并继续" });
+  const confirmButton = page.getByRole("button", { name: "确认脚本" });
   await expect(confirmButton).toBeDisabled();
   await health.assertClean();
 
@@ -489,7 +489,7 @@ test("v20 project migrated to current schema moves retired invalid drafts to tra
   await expect(page.getByText("待确认", { exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "小说原文" })).toHaveValue(sourceText);
 
-  const confirmButton = page.getByRole("button", { name: "确认并继续" });
+  const confirmButton = page.getByRole("button", { name: "确认脚本" });
   await expect(confirmButton).toBeEnabled();
   await confirmButton.click();
   await expect(page.getByRole("button", { name: "已确认" })).toBeDisabled({ timeout: 15_000 });

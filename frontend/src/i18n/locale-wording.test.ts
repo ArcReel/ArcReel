@@ -21,6 +21,16 @@ function entries(modules: Record<string, Messages>): [string, string][] {
 
 describe("locale wording", () => {
   it.each([
+    ["zh", zh, /Agent\s*(供应商|凭证)/i],
+    ["en", en, /\bagent (providers?|credentials?)\b/i],
+    ["vi", vi, /nhà cung cấp Agent|thông tin xác thực Agent/iu],
+    ["ru", ru, /(?:провайдер|поставщик)\p{L}* (?:для )?(?:агента|Agent)|уч[её]тные данные агента/iu],
+  ] as const)("uses current agent connection terminology in %s", (_, modules, obsoleteTerm) => {
+    const offenders = entries(modules).filter(([, text]) => obsoleteTerm.test(text) || /Claude (?:Agent )?SDK/i.test(text));
+    expect(offenders.map(([key]) => key)).toEqual([]);
+  });
+
+  it.each([
     ["zh", zh, "全局资产库", "风格参考图始终保存在本地", "数据库仍保存在本地"],
     ["en", en, "global asset library", "style reference images always stay local", "database stay local"],
     ["vi", vi, "thư viện tài sản chung", "ảnh tham chiếu phong cách luôn lưu cục bộ", "cơ sở dữ liệu vẫn được lưu cục bộ"],
@@ -30,6 +40,19 @@ describe("locale wording", () => {
     expect(description).toContain(library);
     expect(description).not.toContain(obsolete);
     expect(description).toContain(localData);
+  });
+
+  it.each([
+    ["zh", zh, /发送至所选服务/, /平面/],
+    ["en", en, /send existing context to the selected service/, /plane/i],
+    ["ru", ru, /контекст будет отправлен выбранному сервису/, /контур/i],
+    ["vi", vi, /ngữ cảnh hiện có sẽ được gửi đến dịch vụ đã chọn/, /mặt phẳng/i],
+  ] as const)("explains cross-service context sharing and billing in %s", (locale, modules, disclosure, internalTerm) => {
+    const labels = modules[`./${locale}/dashboard.ts`];
+    expect(labels.agent_switch_connection_cache_warning).toMatch(disclosure);
+    for (const key of ["agent_billing_mode_label", "agent_billing_mode_hint", "usage_subscription_plane_title", "usage_subscription_badge"]) {
+      expect(labels[key]).not.toMatch(internalTerm);
+    }
   });
 
   it("uses a full-width colon after Chinese text in the zh pack", () => {

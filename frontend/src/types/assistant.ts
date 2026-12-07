@@ -1,7 +1,55 @@
-
 import type { ReasoningEffort } from "./system";
 
 export type SessionStatus = "idle" | "running" | "completed" | "error" | "interrupted";
+
+export type PermissionMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+
+export const ALL_PERMISSION_MODES: readonly PermissionMode[] = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+] as const;
+
+export type ApprovalCategory = "command" | "file_read" | "file_write" | "mcp_elicitation" | "generic";
+
+export type ApprovalDecision =
+  | "allow_once"
+  | "allow_session"
+  | "allow_always"
+  | "deny"
+  | "deny_with_feedback";
+
+export interface EngineCapabilities {
+  engine_kind: string;
+  supported_permission_modes: PermissionMode[];
+  enforces_approval_required: boolean;
+  supports_input_receipt: boolean;
+  supports_queue_withdrawal: boolean;
+  supports_interrupt: boolean;
+  supports_cold_resume: boolean;
+  supports_native_fork: boolean;
+  supports_questions: boolean;
+  supports_approvals: boolean;
+  supports_hot_model_switch: boolean;
+  supports_context_usage: boolean;
+  usage_reporting: "per_request" | "per_turn" | "unavailable";
+  supports_account_limits: boolean;
+}
+
+export interface PendingApproval {
+  approval_id: string;
+  session_id: string;
+  category: ApprovalCategory;
+  tool_name: string;
+  title?: string;
+  description?: string;
+  tool_input?: Record<string, unknown>;
+  blocked_path?: string | null;
+  decision_reason?: string | null;
+  tool_use_id?: string | null;
+  created_at?: string;
+}
 
 export type ContextUsageSource = "sdk_context_usage" | "main_turn_fallback";
 
@@ -19,10 +67,18 @@ export interface SessionMeta {
   project_name: string;
   title: string;
   status: SessionStatus;
-  credential_id?: number | null;
+  engine_kind?: string;
+  connection_id?: number | null;
+  engine_thread_id?: string | null;
+  account_ref?: string | null;
+  permission_mode?: PermissionMode;
+  archived_readonly?: boolean;
+  migration_status?: string | null;
   model?: string | null;
   reasoning_effort?: ReasoningEffort | null;
-  credential_missing?: boolean;
+  connection_missing?: boolean;
+  account_changed?: boolean;
+  capabilities?: EngineCapabilities | null;
   reasoning_efforts_known?: boolean;
   allowed_reasoning_efforts?: ReasoningEffort[];
   hide_reasoning_effort?: boolean;
@@ -32,19 +88,25 @@ export interface SessionMeta {
 }
 
 export interface AgentSessionConfig {
-  credential_id: number | null;
+  engine_kind?: string;
+  connection_id: number | null;
   model: string | null;
   reasoning_effort: ReasoningEffort | null;
-  credential_missing: boolean;
+  permission_mode: PermissionMode;
+  connection_missing: boolean;
+  account_changed: boolean;
+  archived_readonly: boolean;
+  capabilities: EngineCapabilities | null;
   reasoning_efforts_known: boolean;
   allowed_reasoning_efforts: ReasoningEffort[];
   hide_reasoning_effort: boolean;
 }
 
 export interface AgentSessionConfigPatch {
-  credential_id?: number | null;
+  connection_id?: number | null;
   model?: string | null;
   reasoning_effort?: ReasoningEffort | null;
+  permission_mode?: PermissionMode;
 }
 
 export interface AgentSessionConfigSwitchResponse {
@@ -60,9 +122,12 @@ export interface AgentSessionConfigSwitchResponse {
 }
 
 export interface AgentSessionDefaultsResponse {
-  credential_id: number | null;
+  connection_id: number | null;
   model: string | null;
   reasoning_effort: ReasoningEffort | null;
+  permission_mode: PermissionMode;
+  engine_kind?: string | null;
+  capabilities?: EngineCapabilities | null;
   reasoning_efforts_known: boolean;
   allowed_reasoning_efforts: ReasoningEffort[];
   hide_reasoning_effort: boolean;
@@ -71,7 +136,7 @@ export interface AgentSessionDefaultsResponse {
 }
 
 export interface AgentModelCapabilitiesResponse {
-  credential_id: number | null;
+  connection_id: number | null;
   model: string | null;
   effective_model: string | null;
   entry_display_name: string | null;
@@ -97,6 +162,7 @@ export interface ContentBlock {
     | "question_answer"
     | "agent_failure"
     | "compact_summary"
+    | "wakeup_terminal_result"
     | "image";
   text?: string;
   thinking?: string;
@@ -117,9 +183,17 @@ export interface ContentBlock {
   description?: string;
   summary?: string;
   task_status?: string;
+  timeout_seconds?: number;
   usage?: { total_tokens?: number; tool_uses?: number; duration_ms?: number };
   answers?: Record<string, string>;
   failure?: FailureObservation;
+  delivery_id?: string;
+  source_kind?: string;
+  operation?: string;
+  batch_id?: string | null;
+  delegated_session_id?: string | null;
+  reason?: string;
+  terminal_payload?: Record<string, unknown>;
 }
 
 export interface FailureObservation {
@@ -171,11 +245,19 @@ export interface TimelineEntry {
   description?: string;
   summary?: string | null;
   task_status?: string | null;
+  timeout_seconds?: number | null;
   usage?: { total_tokens?: number; tool_uses?: number; duration_ms?: number } | null;
   skill_name?: string | null;
   skill_args?: string | null;
   answers?: Record<string, string> | null;
   failure?: FailureObservation;
+  delivery_id?: string;
+  source_kind?: string;
+  operation?: string;
+  batch_id?: string | null;
+  delegated_session_id?: string | null;
+  reason?: string;
+  terminal_payload?: Record<string, unknown>;
 }
 
 export type QueuedMessageState = "queued" | "unsent";

@@ -61,9 +61,9 @@ describe("TextReasoningEffortControl", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "切为默认（不传参）" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "切为模型默认" })).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole("button", { name: "切为默认（不传参）" }));
+    fireEvent.click(screen.getByRole("button", { name: "切为模型默认" }));
     expect(onChange).toHaveBeenCalledWith("default");
   });
 
@@ -98,7 +98,7 @@ describe("TextReasoningEffortControl", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("无法加载模型的推理强度选项");
     expect(screen.getByTestId("text-reasoning-select-simple")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
-    expect(await screen.findByRole("button", { name: "切为默认（不传参）" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "切为模型默认" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
     expect(lookup).toHaveBeenCalledTimes(2);
   });
@@ -217,7 +217,7 @@ describe("TextReasoningEffortControl", () => {
 
     fireEvent.click(screen.getByTestId("text-model-test-btn-complex"));
     expect(await screen.findByText(/可能产生少量费用/)).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "测试文本模型连接" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("region", { name: "发送测试消息？" })).toHaveAttribute("tabindex", "0");
     expect(testSpy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId("text-model-test-confirm-complex"));

@@ -22,7 +22,6 @@ from lib.generation.generation_result import (
 )
 from lib.workflow.workflow_rules import WORKFLOW_RULES
 from lib.workflow.workflow_state import WorkflowActionType, WorkflowTarget
-from server.agent_runtime.agent_access_policy import AgentAccessPolicy
 from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 
 REPO = Path(__file__).resolve().parents[4]
@@ -80,7 +79,7 @@ def test_retired_orchestration_subagents_and_preprocessor_are_absent_from_profil
     """5 个编排型专用子智能体已彻底撤除，仅保留只读视觉评审壳；档案与规则不得残留旧名或 preprocessor。"""
 
     agent_files = sorted(path.stem for path in (PROFILE / ".claude" / "agents").glob("*.md"))
-    assert set(agent_files) == set(AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS)
+    assert set(agent_files) == {"review-footage", "review-images"}
     for retired in RETIRED_ORCHESTRATION_SUBAGENTS:
         assert not (PROFILE / ".claude" / "agents" / f"{retired}.md").exists()
 

@@ -38,6 +38,7 @@ LIST_CHARACTER_DERIVATIVES = ToolDeclaration(
     migration=READ_CHECK,
     domain_key="character_derivatives",
     handler=list_character_derivatives,
+    read_only=True,
 )
 
 RENAME_CHARACTER_DERIVATIVE = ToolDeclaration(

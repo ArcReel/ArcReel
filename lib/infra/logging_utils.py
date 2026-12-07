@@ -68,6 +68,7 @@ _PRESIGNED_URL_QUERY_RE = re.compile(
 )
 _URL_PASSWORD_RE = re.compile(r"(?i)([a-z][a-z0-9+.-]*://[^/@\s:]*:)([^@/\s]+)(@)")
 _API_KEY_VALUE_RE = re.compile(r"(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{8,}")
+_SESSION_MCP_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])arcreel-sess-[A-Za-z0-9_-]{8,}")
 _PROSE_CREDENTIAL_RE = re.compile(
     r"(?i)(\b(?:api|access|secret|auth|private|signing)[ _-]?(?:key|token)s?\b(?:[ \t]+[A-Za-z]+){0,2}[ \t]*[:=]\s*)"
     r"([\'\"]?)[^\s,;&\'\"]+\2"
@@ -110,6 +111,14 @@ def redact_url_credentials(value: str) -> str:
     return _SIGNED_QUERY_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", cleaned)
 
 
+def redact_bearer_and_session_tokens(value: str) -> str:
+    """遮蔽日志中的 Authorization/Bearer 请求头与会话级 MCP 令牌。"""
+    cleaned = _AUTH_LINE_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", value)
+    cleaned = _INLINE_AUTH_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", cleaned)
+    cleaned = _BEARER_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", cleaned)
+    return _SESSION_MCP_TOKEN_RE.sub(_MASKED, cleaned)
+
+
 def redact_diagnostic_text(value: object) -> str:
     """完整保留诊断文本，只遮蔽可直接用于认证或签名的值。"""
     try:
@@ -129,6 +138,7 @@ def redact_diagnostic_text(value: object) -> str:
     )
     rendered = redact_url_credentials(rendered)
     rendered = _URL_PASSWORD_RE.sub(lambda match: f"{match.group(1)}{_MASKED}{match.group(3)}", rendered)
+    rendered = _SESSION_MCP_TOKEN_RE.sub(_MASKED, rendered)
     return _API_KEY_VALUE_RE.sub(_MASKED, rendered)
 
 

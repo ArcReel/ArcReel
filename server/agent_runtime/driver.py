@@ -1,0 +1,309 @@
+"""Multi-engine AgentEngineDriver contract, capability matrix, and driver registry."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, Protocol
+
+from pydantic import BaseModel, Field
+
+from arcreel_catalog_core import ReasoningEffort
+from lib.agent.credential_tiers import AgentPricing
+from lib.agent.permissions import (
+    DEFAULT_PERMISSION_MODE,
+    ApprovalCategory,
+    ApprovalDecision,
+    PermissionMode,
+)
+from lib.i18n import DEFAULT_LOCALE
+
+if TYPE_CHECKING:
+    from lib.db.models.agent_connection import AgentConnection
+
+
+class EngineError(RuntimeError):
+    """Base error raised by an AgentEngineDriver."""
+
+
+class EngineCLINotFoundError(EngineError):
+    """Engine CLI executable could not be located."""
+
+
+class EngineConnectionError(EngineError):
+    """Failed to connect to or initialize an engine session."""
+
+
+class EngineInputNotSentError(EngineConnectionError):
+    """Input failed before any byte reached the engine transport."""
+
+
+class EngineProcessError(EngineError):
+    """Engine subprocess exited unexpectedly."""
+
+    def __init__(self, message: str, *, exit_code: int | None = None, stderr: str = "") -> None:
+        self.exit_code = exit_code
+        self.stderr = stderr
+        super().__init__(message)
+
+
+class EngineAccountMismatchError(EngineError):
+    """Host/connection OAuth account identity changed since the session was created."""
+
+    def __init__(self, *, expected_account_ref: str, actual_account_ref: str | None) -> None:
+        self.expected_account_ref = expected_account_ref
+        self.actual_account_ref = actual_account_ref
+        super().__init__(
+            f"session account identity mismatch: expected {expected_account_ref!r}, got {actual_account_ref!r}"
+        )
+
+
+class EngineCapabilities(BaseModel):
+    """Explicit observable capability matrix declared by each engine driver."""
+
+    engine_kind: str
+    supported_permission_modes: list[PermissionMode] = Field(
+        default_factory=lambda: ["approval-required", "auto-accept-edits", "auto", "full-access"]
+    )
+    enforces_approval_required: bool = True
+    supports_input_receipt: bool = True
+    supports_queue_withdrawal: bool = True
+    supports_interrupt: bool = True
+    supports_cold_resume: bool = True
+    supports_native_fork: bool = True
+    supports_questions: bool = True
+    supports_approvals: bool = True
+    supports_hot_model_switch: bool = True
+    supports_context_usage: bool = True
+    usage_reporting: Literal["per_request", "per_turn", "unavailable"] = "per_request"
+    supports_account_limits: bool = False
+
+
+class ApprovalRequest(BaseModel):
+    """Unified approval prompt across all 5 interaction categories."""
+
+    approval_id: str
+    session_id: str
+    category: ApprovalCategory
+    tool_name: str
+    title: str = ""
+    description: str = ""
+    tool_input: dict[str, Any] = Field(default_factory=dict)
+    blocked_path: str | None = None
+    decision_reason: str | None = None
+    tool_use_id: str | None = None
+    created_at: str = ""
+
+
+class ApprovalResolution(BaseModel):
+    """User's resolution for a pending approval request."""
+
+    decision: ApprovalDecision
+    feedback: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class InputReceipt:
+    """Explicit acknowledgement returned by an engine when accepting a user/wakeup turn."""
+
+    message_uuid: str
+    accepted_by_engine: bool
+    queued: bool = False
+
+
+class AccountLimitWindow(BaseModel):
+    """Account-level quota / rate-limit window for subscription usage views."""
+
+    window_id: str
+    label: str
+    utilization_percent: float | None = None
+    resets_at: str | None = None
+    status: Literal["ok", "warning", "limited", "unknown"] = "unknown"
+    account_ref: str | None = None
+
+
+class EngineAuthProbe(BaseModel):
+    """Detected CLI installation and subscription OAuth login status for an engine."""
+
+    engine_kind: str
+    cli_installed: bool
+    cli_path: str | None = None
+    cli_version: str | None = None
+    logged_in: bool = False
+    auth_method: str | None = None
+    account_ref: str | None = None
+    account_label: str | None = None
+    plan_tier: str | None = None
+    state_dir: str | None = None
+    limits: list[AccountLimitWindow] = Field(default_factory=list)
+    available_models: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class OAuthLoginStart(BaseModel):
+    """State snapshot of an official CLI OAuth subscription login flow."""
+
+    login_id: str
+    engine_kind: str
+    mode: Literal["browser", "remote_callback"]
+    status: Literal["pending", "completed", "failed"]
+    authorize_url: str | None = None
+    instructions: str | None = None
+    account_ref: str | None = None
+    account_label: str | None = None
+    plan_tier: str | None = None
+    error: str | None = None
+
+
+@dataclass
+class EngineSessionSpec:
+    """Complete self-contained specification handed to an ``AgentEngineDriver`` to open a session."""
+
+    session_id: str
+    project_name: str
+    project_cwd: Path
+    data_root: Path
+    user_id: str
+    role: Literal["main", "general", "review"] = "main"
+    connection: AgentConnection | None = None
+    model: str | None = None
+    reasoning_effort: ReasoningEffort | None = None
+    permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
+    locale: str = DEFAULT_LOCALE
+    mcp_url: str | None = None
+    mcp_bearer_token: str | None = None
+    resume_thread_id: str | None = None
+    fork_from_thread_id: str | None = None
+    fork_anchor_uuid: str | None = None
+    verified_account_ref: str | None = None
+    append_system_prompt: str = ""
+    max_turns: int | None = None
+    env_overrides: dict[str, str] = field(default_factory=dict)
+    pricing: AgentPricing = field(default_factory=AgentPricing)
+    on_stderr: Callable[[str], None] | None = None
+    on_question: Callable[[dict[str, Any]], Awaitable[dict[str, str]]] | None = None
+    on_approval: Callable[[ApprovalRequest], Awaitable[ApprovalResolution]] | None = None
+
+
+class EngineSessionHandle(Protocol):
+    """Live session handle owned by ``SessionManager``."""
+
+    @property
+    def engine_thread_id(self) -> str | None: ...
+
+    @property
+    def account_ref(self) -> str | None: ...
+
+    @property
+    def capabilities(self) -> EngineCapabilities: ...
+
+    async def start(self) -> None: ...
+
+    async def send_message(
+        self,
+        content: str | list[dict[str, Any]],
+        *,
+        message_uuid: str,
+        priority: Literal["now"] | None = None,
+    ) -> InputReceipt: ...
+
+    async def cancel_queued_message(self, message_uuid: str) -> bool: ...
+
+    async def interrupt(self) -> None: ...
+
+    async def set_model(self, model: str | None) -> None: ...
+
+    async def set_permission_mode(self, mode: PermissionMode) -> None: ...
+
+    async def get_context_usage(self) -> dict[str, Any] | None: ...
+
+    def events(self) -> AsyncIterator[dict[str, Any]]: ...
+
+    async def close(self, *, interrupt_first: bool = False) -> None: ...
+
+
+class AgentEngineDriver(Protocol):
+    """Unified multi-engine runtime driver abstraction."""
+
+    @property
+    def engine_kind(self) -> str: ...
+
+    @property
+    def capabilities(self) -> EngineCapabilities: ...
+
+    async def open_session(self, spec: EngineSessionSpec) -> EngineSessionHandle: ...
+
+    async def probe_auth(
+        self,
+        *,
+        cli_path: str | None = None,
+        state_dir: str | None = None,
+    ) -> EngineAuthProbe: ...
+
+    async def start_oauth_login(
+        self,
+        *,
+        mode: Literal["browser", "remote_callback"] = "browser",
+        cli_path: str | None = None,
+        state_dir: str | None = None,
+    ) -> OAuthLoginStart: ...
+
+    async def poll_oauth_login(self, login_id: str) -> OAuthLoginStart: ...
+
+    async def complete_oauth_callback(
+        self,
+        login_id: str,
+        *,
+        callback_url: str | None = None,
+        code: str | None = None,
+    ) -> OAuthLoginStart: ...
+
+    async def get_account_limits(
+        self,
+        *,
+        account_ref: str | None = None,
+        cli_path: str | None = None,
+        state_dir: str | None = None,
+    ) -> list[AccountLimitWindow]: ...
+
+
+class DriverRegistry:
+    """Registry mapping ``engine_kind`` strings to concrete ``AgentEngineDriver`` instances."""
+
+    def __init__(self, drivers: dict[str, AgentEngineDriver] | None = None) -> None:
+        self._drivers: dict[str, AgentEngineDriver] = dict(drivers or {})
+
+    def register(self, driver: AgentEngineDriver) -> None:
+        self._drivers[driver.engine_kind] = driver
+
+    def get(self, engine_kind: str) -> AgentEngineDriver | None:
+        return self._drivers.get(engine_kind)
+
+    def require(self, engine_kind: str) -> AgentEngineDriver:
+        driver = self._drivers.get(engine_kind)
+        if driver is None:
+            raise EngineConnectionError(f"agent engine {engine_kind!r} is not installed or enabled in this build")
+        return driver
+
+    def list_capabilities(self) -> list[EngineCapabilities]:
+        return [driver.capabilities for driver in self._drivers.values()]
+
+
+__all__ = [
+    "AccountLimitWindow",
+    "AgentEngineDriver",
+    "ApprovalRequest",
+    "ApprovalResolution",
+    "DriverRegistry",
+    "EngineAccountMismatchError",
+    "EngineAuthProbe",
+    "EngineCLINotFoundError",
+    "EngineCapabilities",
+    "EngineConnectionError",
+    "EngineError",
+    "EngineProcessError",
+    "EngineSessionHandle",
+    "EngineSessionSpec",
+    "InputReceipt",
+    "OAuthLoginStart",
+]

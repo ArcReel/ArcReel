@@ -1,5 +1,5 @@
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Upload, X } from "lucide-react";
 import { cn } from "cn";
@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   DEFAULT_TEMPLATE_ID,
   getTemplatesByCategory,
+  warmStyleThumbnails,
   type StyleCategory,
 } from "@/data/style-templates";
 
@@ -23,6 +24,7 @@ export interface StylePickerValue {
 export interface StylePickerProps {
   value: StylePickerValue;
   onChange: (next: StylePickerValue) => void;
+  dense?: boolean;
 }
 
 type StyleTab = "custom" | StyleCategory;
@@ -39,6 +41,18 @@ interface TemplateCardProps {
 
 function TemplateCard({ thumbnail, label, tagline, isSelected, isDefault, defaultLabel, onClick }: TemplateCardProps) {
   const [broken, setBroken] = useState(false);
+  const [shown, setShown] = useState(false);
+  const reveal = useCallback((img: HTMLImageElement) => {
+    void (typeof img.decode === "function" ? img.decode() : Promise.resolve())
+      .catch(() => undefined)
+      .then(() => setShown(true));
+  }, []);
+  const imageRef = useCallback(
+    (img: HTMLImageElement | null) => {
+      if (img?.complete && img.naturalWidth > 0) reveal(img);
+    },
+    [reveal],
+  );
   return (
     <button
       type="button"
@@ -50,15 +64,20 @@ function TemplateCard({ thumbnail, label, tagline, isSelected, isDefault, defaul
         isSelected ? "ring-2 ring-primary" : "ring-border hover:ring-input",
       )}
     >
+      {!shown && !broken && <span aria-hidden className="absolute inset-0 animate-pulse bg-foreground/5" />}
       {!broken && (
         <img
+          ref={imageRef}
           src={thumbnail}
           alt=""
-          width={240}
-          height={320}
-          loading="lazy"
+          width={360}
+          height={480}
           decoding="async"
-          className="size-full object-cover"
+          className={cn(
+            "size-full object-cover transition-opacity duration-base",
+            shown ? "opacity-100" : "opacity-0",
+          )}
+          onLoad={(event) => reveal(event.currentTarget)}
           onError={() => setBroken(true)}
         />
       )}
@@ -92,10 +111,11 @@ function useFilePreview(file: File | null): string | null {
   return preview?.file === file ? preview.url : null;
 }
 
-export function StylePicker({ value, onChange }: StylePickerProps) {
+export function StylePicker({ value, onChange, dense = false }: StylePickerProps) {
   const { t } = useTranslation(["common", "templates"]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const filePreview = useFilePreview(value.uploadedFile);
+  useEffect(warmStyleThumbnails, []);
   const preview = value.uploadedFile ? filePreview : value.uploadedPreview;
 
   const activeTab: StyleTab = value.mode === "custom" ? "custom" : value.activeCategory;
@@ -126,19 +146,21 @@ export function StylePicker({ value, onChange }: StylePickerProps) {
   };
 
   const templateGrid = (category: StyleCategory) => (
-    <div className="grid grid-cols-4 gap-3">
-      {getTemplatesByCategory(category).map((tpl) => (
-        <TemplateCard
-          key={tpl.id}
-          thumbnail={tpl.thumbnail}
-          label={t(`templates:name.${tpl.id}`)}
-          tagline={t(`templates:tagline.${tpl.id}`, "")}
-          isSelected={value.templateId === tpl.id}
-          isDefault={tpl.id === DEFAULT_TEMPLATE_ID}
-          defaultLabel={t("templates:template_default_badge")}
-          onClick={() => onChange({ ...value, mode: "template", templateId: tpl.id })}
-        />
-      ))}
+    <div className="@container">
+      <div className={dense ? "grid grid-cols-4 gap-2 @xl:grid-cols-6" : "grid grid-cols-4 gap-3"}>
+        {getTemplatesByCategory(category).map((tpl) => (
+          <TemplateCard
+            key={tpl.id}
+            thumbnail={tpl.thumbnail}
+            label={t(`templates:name.${tpl.id}`)}
+            tagline={t(`templates:tagline.${tpl.id}`, "")}
+            isSelected={value.templateId === tpl.id}
+            isDefault={tpl.id === DEFAULT_TEMPLATE_ID}
+            defaultLabel={t("templates:template_default_badge")}
+            onClick={() => onChange({ ...value, mode: "template", templateId: tpl.id })}
+          />
+        ))}
+      </div>
     </div>
   );
 

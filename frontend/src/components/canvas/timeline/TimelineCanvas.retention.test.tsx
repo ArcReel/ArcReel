@@ -36,8 +36,10 @@ describe("TimelineCanvas 定位到分镜", () => {
     const { rerender } = render(board(twoShots(), { onMoveShot }));
     fireEvent.change(screen.getByDisplayValue("E1S01 画面"), { target: { value: "改序前的修改" } });
 
+    fireEvent.click(screen.getByRole("button", { name: "调整顺序" }));
+    const moveLater = await screen.findByRole("menuitem", { name: "后移分镜" });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "后移分镜" }));
+      fireEvent.click(moveLater);
     });
     rerender(board(twoShots("E1S02", "E1S01"), { onMoveShot }));
 

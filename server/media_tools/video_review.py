@@ -30,6 +30,8 @@ from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutco
 
 _OPERATION = "inspect_video_units"
 
+DEFAULT_UNITS_PER_PAGE = 4
+MAX_UNITS_PER_PAGE = 16
 MAX_FRAMES_PER_UNIT = MAX_SHOT_FRAMES
 MAX_FRAMES_PER_CALL = 96
 DEFAULT_FRAMES_PER_UNIT = 8
@@ -61,6 +63,17 @@ class InspectVideoUnitsRequest(BaseModel):
             f"{MAX_FRAMES_PER_UNIT}）"
         ),
     )
+    limit: StrictInt = Field(
+        default=DEFAULT_UNITS_PER_PAGE,
+        ge=1,
+        le=MAX_UNITS_PER_PAGE,
+        description=f"每页最多返回的视频单元数（默认 {DEFAULT_UNITS_PER_PAGE}，上限 {MAX_UNITS_PER_PAGE}），避免单次联系表过多撑爆上下文",
+    )
+    offset: StrictInt = Field(
+        default=0,
+        ge=0,
+        description="分页起始偏移（从 0 开始）；续拉下一页时传入上一页返回的 pagination.next_offset",
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,12 +96,23 @@ class InspectedUnit:
 class InspectVideoUnitsResult:
     frame_budget_per_unit: int
     units: tuple[InspectedUnit, ...]
+    total: int = 0
+    offset: int = 0
+    limit: int = DEFAULT_UNITS_PER_PAGE
     model_review: None = field(default=None)
     """预留给服务端原生视频 MLLM 审阅，恒为 None。"""
 
     @property
     def total_frames(self) -> int:
         return sum(unit.frame_count for unit in self.units)
+
+    @property
+    def has_more(self) -> bool:
+        return self.offset + len(self.units) < self.total
+
+    @property
+    def next_offset(self) -> int | None:
+        return self.offset + len(self.units) if self.has_more else None
 
 
 def _snapshot_of(
@@ -142,13 +166,8 @@ async def inspect_video_units(
     services: Services,
 ) -> ToolOutcome[InspectVideoUnitsResult]:
     unit_ids = list(dict.fromkeys(request.value.unit_ids))
-    if len(unit_ids) > MAX_FRAMES_PER_CALL:
-        return tool_problem(
-            f"一次最多看 {MAX_FRAMES_PER_CALL} 帧，{len(unit_ids)} 个视频单元每个至少一帧已超出上限，请分批调用",
-            code="frame_budget_exceeded",
-            params={"max_frames_per_call": MAX_FRAMES_PER_CALL},
-        )
-    frames = min(request.value.frames, MAX_FRAMES_PER_CALL // len(unit_ids))
+    offset = request.value.offset
+    limit = request.value.limit
     try:
 
         def find_missing_units() -> tuple[dict[str, Any], list[str]]:
@@ -162,6 +181,20 @@ async def inspect_video_units(
                 f"视频单元不存在：{', '.join(missing)}", code="video_unit_not_found", params={"unit_ids": missing}
             )
 
+        total = len(unit_ids)
+        page_unit_ids = unit_ids[offset : offset + limit]
+        if not page_unit_ids:
+            return ToolOutcome(
+                value=InspectVideoUnitsResult(
+                    frame_budget_per_unit=request.value.frames,
+                    units=(),
+                    total=total,
+                    offset=offset,
+                    limit=limit,
+                )
+            )
+        frames = min(request.value.frames, MAX_FRAMES_PER_CALL // len(page_unit_ids))
+
         resource_type = "reference_videos" if is_reference_video_project(project) else "videos"
 
         def resolve_versions() -> (
@@ -171,7 +204,7 @@ async def inspect_video_units(
             versions = VersionManager(project_path)
             targets: list[tuple[str, int | None, Path | None]] = []
             available_by_unit: dict[str, list[int]] = {}
-            for unit_id in unit_ids:
+            for unit_id in page_unit_ids:
                 version = request.value.version
                 available = available_by_unit[unit_id] = _available_versions(versions, resource_type, unit_id)
                 if version is None:
@@ -213,7 +246,15 @@ async def inspect_video_units(
             )
         )
         units = [replace(unit, available_versions=tuple(available_by_unit[unit.unit_id])) for unit in units]
-        return ToolOutcome(value=InspectVideoUnitsResult(frame_budget_per_unit=frames, units=tuple(units)))
+        return ToolOutcome(
+            value=InspectVideoUnitsResult(
+                frame_budget_per_unit=frames,
+                units=tuple(units),
+                total=total,
+                offset=offset,
+                limit=limit,
+            )
+        )
     except FfmpegUnavailableError as exc:
         return tool_problem(f"随包 ffmpeg 不可用，无法出联系表：{exc}", code="ffmpeg_unavailable")
     except Exception as exc:
@@ -265,11 +306,22 @@ def inspect_video_units_projection(value: InspectVideoUnitsResult) -> dict[str, 
         if unit.detail is not None:
             entry["detail"] = unit.detail
         units.append(entry)
+    total = value.total or len(units)
+    has_more = value.offset + len(units) < total
+    next_offset = value.offset + len(units) if has_more else None
     return {
         "inspect_video_units": {
             "frame_budget_per_unit": value.frame_budget_per_unit,
             "total_frames": value.total_frames,
             "units": units,
+            "pagination": {
+                "total": total,
+                "offset": value.offset,
+                "limit": value.limit,
+                "returned": len(units),
+                "has_more": has_more,
+                "next_offset": next_offset,
+            },
             "model_review": value.model_review,
         }
     }
@@ -283,13 +335,19 @@ def inspect_video_units_summary(value: InspectVideoUnitsResult) -> str:
     sheets = len(_sheets_in_order(value))
     unseen = [unit.unit_id for unit in value.units if unit.status != "ok"]
     text = f"已为 {len(value.units) - len(unseen)} 个视频单元出 {sheets} 张联系表，共 {value.total_frames} 帧（每单元预算 {value.frame_budget_per_unit} 帧，镜头多的单元会超出预算），图片按 image 序号附在后面"
-    return f"{text}；没有可看的画面：{', '.join(unseen)}" if unseen else text
+    if unseen:
+        text = f"{text}；没有可看的画面：{', '.join(unseen)}"
+    if value.has_more:
+        text = f"{text}（当前页 offset={value.offset}、returned={len(value.units)}/{value.total}，下一页请传 offset={value.next_offset}）"
+    return text
 
 
 __all__ = [
     "DEFAULT_FRAMES_PER_UNIT",
+    "DEFAULT_UNITS_PER_PAGE",
     "MAX_FRAMES_PER_CALL",
     "MAX_FRAMES_PER_UNIT",
+    "MAX_UNITS_PER_PAGE",
     "InspectVideoUnitsRequest",
     "InspectVideoUnitsResult",
     "inspect_video_units",

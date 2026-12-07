@@ -182,18 +182,14 @@ export function ProviderModelList({
   const requestTest = useCallback(
     (targets: readonly ProviderModelItem[], options: { isBatch?: boolean; hasUnsavedChanges?: boolean } = {}) => {
       const snapshot = [...targets];
-      if (snapshot.length === 0 || testRunner.running) return;
-      if (needsBillingConfirmation(snapshot, { isBatch: options.isBatch })) {
-        setConfirmState({
-          targets: snapshot,
-          isBatch: Boolean(options.isBatch) || snapshot.length > 1,
-          hasUnsavedChanges: options.hasUnsavedChanges,
-        });
-        return;
-      }
-      voidCall(testRunner.runModels(snapshot, { isBatch: options.isBatch }));
+      if (testRunner.running || !needsBillingConfirmation(snapshot)) return;
+      setConfirmState({
+        targets: snapshot,
+        isBatch: Boolean(options.isBatch) || snapshot.length > 1,
+        hasUnsavedChanges: options.hasUnsavedChanges,
+      });
     },
-    [testRunner],
+    [testRunner.running],
   );
 
   const selectedModels = useMemo(

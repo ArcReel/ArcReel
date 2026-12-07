@@ -9,8 +9,14 @@ import pytest
 
 from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactKey, ArtifactStatus
 from lib.generation.generation_batch import (
+    EpisodePlanningTerminalPayload,
+    FinalCutTerminalPayload,
+    GenerationBatchBlockedItem,
     GenerationBatchRequestedItem,
     GenerationBatchRequestSnapshot,
+    JianyingDraftTerminalPayload,
+    MediaBatchTerminalPayload,
+    ScriptAuthoringTerminalPayload,
     build_generation_batch_admission,
     build_generation_batch_read_model,
 )
@@ -303,3 +309,171 @@ def test_a_dependency_must_name_a_member_of_the_same_batch() -> None:
             selection=GenerationSelectionMode.MISSING_ONLY,
             requested=[GenerationBatchRequestedItem(unit_id="character/张三/黑衣", depends_on="character/张三")],
         )
+
+
+def test_submitting_batch_never_resolves_done_even_when_empty_or_partially_settled() -> None:
+    empty_batch = {**_batch(), "submission_state": "submitting"}
+    empty_read = build_generation_batch_read_model(empty_batch, [], queue_depth={})
+    assert empty_read.submission_state == "submitting"
+    assert empty_read.done is False
+    assert empty_read.poll_after_seconds is not None
+    assert empty_read.generation_result is None
+    assert empty_read.terminal_payload is None
+
+    partial_batch = {**_batch("E1S01", "E1S02"), "submission_state": "submitting"}
+    partial_read = build_generation_batch_read_model(
+        partial_batch,
+        [_succeeded("E1S01", {"file_path": "storyboards/E1S01.png"})],
+        queue_depth={},
+    )
+    assert partial_read.done is False
+    assert [(m.unit_id, m.status) for m in partial_read.members] == [("E1S01", "succeeded"), ("E1S02", "queued")]
+
+    blocked_item = GenerationBatchBlockedItem(
+        item={
+            "unit_id": "E1S01",
+            "state": GenerationItemState.BLOCKED,
+            "problem": {"code": "admission_blocked", "detail": "missing prompt", "action": "fix_input"},
+        },
+        admission={},
+    ).model_dump(mode="json")
+    all_blocked_submitting = {**_batch("E1S01"), "blocked": [blocked_item], "submission_state": "submitting"}
+    assert build_generation_batch_read_model(all_blocked_submitting, [], queue_depth={}).done is False
+
+    all_blocked_submitted = {**all_blocked_submitting, "submission_state": "submitted"}
+    settled = build_generation_batch_read_model(all_blocked_submitted, [], queue_depth={})
+    assert settled.done is True
+    assert isinstance(settled.terminal_payload, MediaBatchTerminalPayload)
+    assert settled.terminal_payload.ok is False
+    assert settled.terminal_payload.generation_result.blocked == ["E1S01"]
+
+
+def test_typed_terminal_payload_preserves_script_partial_episode_cursor_and_final_cut_url() -> None:
+    script_batch = {**_batch("episode-1"), "operation": "generate_episode_script", "submission_state": "submitted"}
+    script_read = build_generation_batch_read_model(
+        script_batch,
+        [
+            {
+                "unit_id": "episode-1",
+                "task_id": "task-script",
+                "task_type": "text_episode_script",
+                "status": "succeeded",
+                "deduped": False,
+                "result": {
+                    "message": "部分单元编写完成",
+                    "outcome": "partial",
+                    "written_ids": ["E1U1"],
+                    "failed_units": [{"unit_id": "E1U2", "reason": "timeout"}],
+                    "warnings": [{"key": "partial_authoring"}],
+                },
+            }
+        ],
+        queue_depth={},
+    )
+    assert script_read.done is True
+    assert isinstance(script_read.terminal_payload, ScriptAuthoringTerminalPayload)
+    assert script_read.terminal_payload.status == "partial"
+    assert script_read.terminal_payload.outcome == "partial"
+    assert script_read.terminal_payload.ok is False
+    assert script_read.terminal_payload.written_ids == ["E1U1"]
+    assert script_read.terminal_payload.failed_units == [{"unit_id": "E1U2", "reason": "timeout"}]
+    assert script_read.terminal_payload.message == "部分单元编写完成"
+
+    plan_batch = {**_batch("episode-plan"), "operation": "plan_episodes", "submission_state": "submitted"}
+    plan_read = build_generation_batch_read_model(
+        plan_batch,
+        [
+            {
+                "unit_id": "episode-plan",
+                "task_id": "task-plan",
+                "task_type": "text_episode_plan",
+                "status": "succeeded",
+                "deduped": False,
+                "result": {
+                    "message": "已规划 2 集",
+                    "episodes": [{"episode": 1, "title": "开场"}, {"episode": 2, "title": "冲突"}],
+                    "cursor": {"file": "source/novel.txt", "char_offset": 50000},
+                    "source_exhausted": True,
+                    "total_planned": 2,
+                    "ledger_stats": {"covered_chars": 50000},
+                },
+            }
+        ],
+        queue_depth={},
+    )
+    assert plan_read.done is True
+    assert isinstance(plan_read.terminal_payload, EpisodePlanningTerminalPayload)
+    assert plan_read.terminal_payload.ok is True
+    assert plan_read.terminal_payload.cursor == {"file": "source/novel.txt", "char_offset": 50000}
+    assert plan_read.terminal_payload.source_exhausted is True
+    assert plan_read.terminal_payload.total_planned == 2
+
+    replan_read = build_generation_batch_read_model(
+        plan_batch,
+        [
+            {
+                "unit_id": "episode-plan",
+                "task_id": "task-replan",
+                "task_type": "text_episode_plan",
+                "status": "succeeded",
+                "deduped": False,
+                "result": {"message": "新的分集方案追加了 2 集，共 5 集。", "planned": 2, "total": 5, "complete": True},
+            }
+        ],
+        queue_depth={},
+    )
+    assert isinstance(replan_read.terminal_payload, EpisodePlanningTerminalPayload)
+    assert replan_read.terminal_payload.total_planned == 5
+    assert replan_read.terminal_payload.source_exhausted is True
+
+    fc_batch = {
+        **_batch("tl-1.without_narration.burned_subtitles"),
+        "operation": "render_final_cut",
+        "project_name": "my demo",
+    }
+    fc_read = build_generation_batch_read_model(
+        fc_batch,
+        [
+            {
+                "unit_id": "tl-1.without_narration.burned_subtitles",
+                "task_id": "task-fc",
+                "task_type": "render_final_cut",
+                "status": "succeeded",
+                "deduped": False,
+                "result": {
+                    "file_path": "renders/ep1/final_cut.mp4",
+                    "final_cut": {
+                        "timeline_id": "tl-1",
+                        "revision": 3,
+                        "version": 2,
+                        "artifact_path": "renders/ep1/final_cut.mp4",
+                    },
+                },
+            }
+        ],
+        queue_depth={},
+    )
+    assert fc_read.done is True
+    assert isinstance(fc_read.terminal_payload, FinalCutTerminalPayload)
+    assert fc_read.terminal_payload.ok is True
+    assert fc_read.terminal_payload.download_url == "/api/v1/files/my%20demo/renders/ep1/final_cut.mp4?v=2"
+
+    draft_batch = {**_batch("tl-1.jianying_draft.without_narration"), "operation": "export_jianying_draft"}
+    draft_read = build_generation_batch_read_model(
+        draft_batch,
+        [
+            {
+                "unit_id": "tl-1.jianying_draft.without_narration",
+                "task_id": "task-draft",
+                "task_type": "render_jianying_draft",
+                "status": "succeeded",
+                "deduped": False,
+                "result": {"jianying_draft": {"timeline_id": "tl-1", "version": 1, "duration": 12.5}},
+            }
+        ],
+        queue_depth={},
+    )
+    assert draft_read.done is True
+    assert isinstance(draft_read.terminal_payload, JianyingDraftTerminalPayload)
+    assert draft_read.terminal_payload.ok is True
+    assert draft_read.terminal_payload.jianying_draft == {"timeline_id": "tl-1", "version": 1, "duration": 12.5}

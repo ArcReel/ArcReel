@@ -86,7 +86,7 @@ async def test_missing_original_is_refused_before_the_provider_is_resolved(tmp_p
     assert parse_failure(stored)[0] == "asset_original_missing"
     assert (
         render_failure(stored, _zh, make_display_names())
-        == "声明的原图读不到：character: Alice；请重新上传原图，或清除原图字段"
+        == "声明的原图读不到：角色「Alice」；请重新上传原图，或清除原图字段"
     )
     assert lanes == []
     assert generator.image_calls == []

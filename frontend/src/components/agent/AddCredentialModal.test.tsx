@@ -1,12 +1,19 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
-import type { PresetProvider } from "@/types/agent-credential";
+import type { PresetProvider, ProtocolRoute } from "@/types/agent-connection";
 
 import { AddCredentialModal } from "./AddCredentialModal";
 
 beforeEach(() => {
+  vi.spyOn(API, "listAgentProtocols").mockResolvedValue({
+    protocols: [{
+      protocol: "anthropic", supported_engine_kinds: ["claude_code"], available_engine_kinds: ["claude_code"],
+      default_engine_kind: "claude_code", supports_presets: true,
+    }],
+  });
   vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
 });
 
@@ -46,6 +53,50 @@ const presetsWithSecond: PresetProvider[] = [
 ];
 
 describe("AddCredentialModal", () => {
+  it("offers protocols only when a compatible driver is available", async () => {
+    const route = (protocol: ProtocolRoute["protocol"], engine: string, available: boolean): ProtocolRoute => ({
+      protocol, default_engine_kind: engine, supported_engine_kinds: [engine],
+      available_engine_kinds: available ? [engine] : [], supports_presets: protocol === "anthropic",
+    });
+    vi.mocked(API.listAgentProtocols).mockResolvedValue({
+      protocols: [
+        route("anthropic", "claude_code", true), route("openai_chat", "pi", true),
+        route("openai_responses", "codex", false), route("gemini", "pi", false),
+      ],
+    });
+    render(<AddCredentialModal open presets={presets} customSentinelId="__custom__" onSubmit={vi.fn()} onClose={vi.fn()} />);
+    expect(await screen.findByTestId("protocol-chip-openai_chat")).toBeEnabled();
+    expect(screen.getByTestId("protocol-chip-anthropic")).toBeEnabled();
+    expect(screen.queryByTestId("protocol-chip-openai_responses")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("protocol-chip-gemini")).not.toBeInTheDocument();
+  });
+
+  it("allows subscription billing with a hidden invalid multiplier", async () => {
+    const submit = vi.fn();
+    render(<AddCredentialModal open presets={presets} customSentinelId="__custom__" onSubmit={submit} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /DeepSeek/ }));
+    fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "example" } });
+    fireEvent.change(screen.getByLabelText("倍率"), { target: { value: "-1" } });
+    expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
+    await userEvent.click(screen.getByTestId("billing-mode-select"));
+    await userEvent.click(await screen.findByRole("option", { name: "订阅包月" }));
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ billing_mode: "subscription", multiplier: undefined }));
+  });
+
+  it("discards all gateway model overrides when switching to subscription login", async () => {
+    const submit = vi.fn();
+    render(<AddCredentialModal open presets={presets} customSentinelId="__custom__" onSubmit={submit} onClose={vi.fn()}
+      initial={{ model: "gateway", haiku_model: "haiku", sonnet_model: "sonnet", opus_model: "opus", subagent_model: "sub" }}
+    />);
+    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+      auth_mode: "subscription", model: undefined, haiku_model: undefined, sonnet_model: undefined,
+      opus_model: undefined, subagent_model: undefined,
+    }));
+  });
+
   it("renders custom config chip first", () => {
     render(
       <AddCredentialModal
@@ -108,7 +159,7 @@ describe("AddCredentialModal", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
-    fireEvent.change(screen.getByLabelText("密钥"), {
+    fireEvent.change(screen.getByLabelText(/密钥/), {
       target: { value: "sk-test" },
     });
     fireEvent.click(screen.getByRole("button", { name: /add|添加|confirm/i }));
@@ -133,7 +184,7 @@ describe("AddCredentialModal", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
-    fireEvent.change(screen.getByLabelText("密钥"), {
+    fireEvent.change(screen.getByLabelText(/密钥/), {
       target: { value: "sk-test" },
     });
     fireEvent.click(screen.getByRole("button", { name: /获取模型列表|discover/i }));
@@ -154,7 +205,7 @@ describe("AddCredentialModal", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
-    fireEvent.change(screen.getByLabelText("密钥"), {
+    fireEvent.change(screen.getByLabelText(/密钥/), {
       target: { value: "sk-test" },
     });
     fireEvent.change(screen.getByLabelText(/base[_ ]url|代理地址/i), {
@@ -178,7 +229,7 @@ describe("AddCredentialModal", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
-    fireEvent.change(screen.getByLabelText("密钥"), {
+    fireEvent.change(screen.getByLabelText(/密钥/), {
       target: { value: "sk-test" },
     });
     fireEvent.change(screen.getByLabelText(/base[_ ]url|代理地址/i), {
@@ -237,7 +288,7 @@ describe("AddCredentialModal", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
     fireEvent.change(
-      screen.getByLabelText("密钥"),
+      screen.getByLabelText(/密钥/),
       { target: { value: "sk-test" } },
     );
     fireEvent.click(screen.getByRole("button", { name: /add|添加|confirm/i }));
@@ -285,7 +336,7 @@ describe("AddCredentialModal", () => {
       />,
     );
     expect(
-      screen.getByRole("heading", { name: "编辑 Agent 供应商" }),
+      screen.getByRole("heading", { name: "编辑智能体接入" }),
     ).toBeInTheDocument();
   });
 
@@ -449,7 +500,7 @@ describe("AddCredentialModal", () => {
     };
 
     const apiKeyInput = () =>
-      screen.getByLabelText("密钥") as HTMLInputElement;
+      screen.getByLabelText(/密钥/) as HTMLInputElement;
 
     it("prefills base_url and leaves the key to the server", async () => {
       await renderAndImport();
@@ -577,7 +628,7 @@ describe("AddCredentialModal", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
       fireEvent.change(
-        screen.getByLabelText("密钥"),
+        screen.getByLabelText(/密钥/),
         { target: { value: "sk-test" } },
       );
       fireEvent.click(screen.getByTestId("test-connection"));
@@ -601,7 +652,7 @@ describe("AddCredentialModal", () => {
       const props = { presets, customSentinelId: "__custom__", onSubmit: vi.fn(), onClose: vi.fn() };
       const { rerender } = render(<AddCredentialModal open {...props} initial={{}} />);
       fireEvent.click(screen.getByRole("button", { name: /DeepSeek/i }));
-      fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-test" } });
+      fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "sk-test" } });
       fireEvent.click(screen.getByTestId("test-connection"));
       await screen.findByText(/test[_ ]ok|连通正常|Kết nối/i);
 
@@ -650,7 +701,7 @@ describe("AddCredentialModal", () => {
       );
       fillBaseUrl("https://relay.example.com/anthropic?api_key=sk-x");
       fireEvent.change(
-        screen.getByLabelText("密钥"),
+        screen.getByLabelText(/密钥/),
         { target: { value: "sk-test" } },
       );
 
@@ -762,7 +813,7 @@ describe("AddCredentialModal 模型下拉回退", () => {
       />,
     );
 
-    expect(screen.getByLabelText("密钥")).toHaveClass("font-mono");
+    expect(screen.getByLabelText("上游 API 密钥")).toHaveClass("font-mono");
     expect(document.getElementById("cred-model")).toHaveClass("font-mono");
     expect(screen.getByLabelText(/代理地址/).closest(".font-mono")).toBeNull();
   });
@@ -813,7 +864,7 @@ describe("AddCredentialModal preset policy notice", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Volcengine Ark Agent Plan/i }));
     expect(screen.getByText("按月订阅的豆包/火山方舟 Agent 套餐。")).toBeInTheDocument();
-    expect(screen.getByText(/API Key 仅限本人单席位使用，个人版含数据授权。/)).toBeInTheDocument();
+    expect(screen.getByText(/上游 API 密钥仅限本人单席位使用，个人版含数据授权。/)).toBeInTheDocument();
     const link = screen.getByRole("link", { name: "查看服务条款" });
     expect(link).toHaveAttribute(
       "href",

@@ -20,6 +20,7 @@ from lib.backends.providers import CallStatus
 from lib.db.base import DEFAULT_USER_ID, as_utc, dt_to_iso, utc_now
 from lib.db.models.api_call import ApiCall
 from lib.db.models.task import BatchTask, GenerationBatch, Task, WorkerLease
+from lib.db.models.wakeup_delivery import AgentWakeupDelivery
 from lib.db.repositories.base import BaseRepository, rowcount
 from lib.episode.episode_ids import parse_episode_resource_id
 from lib.generation.task_failure import bound_reason, collapse_cascade_reason, encode_failure, parse_failure
@@ -315,6 +316,9 @@ class TaskRepository(BaseRepository):
         blocked: list[dict[str, Any]],
         source: str,
         user_id: str,
+        submission_state: str = "submitting",
+        origin_session_id: str | None = None,
+        origin_tool_call_id: str | None = None,
     ) -> None:
         self.session.add(
             GenerationBatch(
@@ -324,11 +328,57 @@ class TaskRepository(BaseRepository):
                 requested_json=_json_dumps(requested),
                 blocked_json=_json_dumps(blocked),
                 source=source,
+                submission_state=submission_state,
+                origin_session_id=origin_session_id,
+                origin_tool_call_id=origin_tool_call_id,
                 user_id=user_id,
                 created_at=utc_now(),
             )
         )
+        if origin_session_id:
+            await self.session.flush()
+            self.session.add(
+                AgentWakeupDelivery(
+                    delivery_id=uuid.uuid4().hex,
+                    origin_session_id=origin_session_id,
+                    project_name=project_name,
+                    user_id=user_id,
+                    tool_call_id=origin_tool_call_id,
+                    source_kind="generation_batch",
+                    batch_id=batch_id,
+                    operation=operation,
+                    status="pending",
+                    dispatch_attempt_count=0,
+                )
+            )
         await self.session.commit()
+
+    async def mark_batch_submitted(
+        self,
+        *,
+        project_name: str,
+        batch_id: str,
+        user_id: str,
+    ) -> bool:
+        result = await self.session.execute(
+            update(GenerationBatch)
+            .where(
+                GenerationBatch.batch_id == batch_id,
+                GenerationBatch.project_name == project_name,
+                GenerationBatch.user_id == user_id,
+            )
+            .values(submission_state="submitted")
+        )
+        await self.session.commit()
+        return rowcount(result) == 1
+
+    async def list_batch_ids_for_tasks(self, task_ids: Collection[str]) -> list[str]:
+        if not task_ids:
+            return []
+        result = await self.session.execute(
+            select(BatchTask.batch_id).where(BatchTask.task_id.in_(tuple(task_ids))).distinct()
+        )
+        return [str(batch_id) for batch_id in result.scalars().all()]
 
     async def save_batch_snapshot(
         self,
@@ -429,6 +479,9 @@ class TaskRepository(BaseRepository):
             "requested": json.loads(batch.requested_json),
             "blocked": json.loads(batch.blocked_json),
             "source": batch.source,
+            "submission_state": batch.submission_state,
+            "origin_session_id": batch.origin_session_id,
+            "origin_tool_call_id": batch.origin_tool_call_id,
             "user_id": batch.user_id,
             "created_at": dt_to_iso(batch.created_at),
             "memberships": memberships,
@@ -450,8 +503,11 @@ class TaskRepository(BaseRepository):
                 ~select(BatchTask.task_id).where(BatchTask.batch_id == GenerationBatch.batch_id).exists(),
             )
         )
+        deleted = rowcount(result)
+        if deleted == 1:
+            await self.session.execute(sa_delete(AgentWakeupDelivery).where(AgentWakeupDelivery.batch_id == batch_id))
         await self.session.commit()
-        return rowcount(result)
+        return deleted
 
     async def get_active_tasks_for_resources(
         self,

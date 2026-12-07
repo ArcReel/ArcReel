@@ -254,16 +254,16 @@ defineRegionScenarios("项目设置", [
     },
   },
   {
-    name: "Agent 配置（压力）：很多定制文件，打开重置确认",
-    path: settings("agent"),
+    name: "Agent 配置状态行（压力）：很多定制文件，打开恢复确认",
+    path: settings("memory"),
     api: CUSTOMIZED_PROFILE,
     ready: async (page) => {
-      await tabReady(page, "Agent 配置");
+      await tabReady(page, "项目记忆");
       await page.getByText("CLAUDE.md").waitFor();
     },
     act: async (page) => {
-      await page.getByRole("button", { name: "重置为内置配置" }).click();
-      await page.getByRole("alertdialog", { name: "重置 Agent 配置？" }).waitFor();
+      await page.getByRole("button", { name: "恢复内置配置" }).click();
+      await page.getByRole("alertdialog", { name: "恢复内置 Agent 配置？" }).waitFor();
     },
   },
   {

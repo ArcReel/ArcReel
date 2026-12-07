@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
 from server.media_tools.image_review import (
+    DEFAULT_IMAGES_PER_PAGE,
     MAX_IMAGE_EDGE,
     MAX_IMAGES_PER_CALL,
     InspectImagesRequest,
@@ -16,13 +17,14 @@ from server.media_tools.image_review import (
 INSPECT_IMAGES = ToolDeclaration(
     name="inspect_images",
     description=(
-        f"查看资产图或分镜图（以缩放至长边 ≤{MAX_IMAGE_EDGE}px JPEG 图片块返回，单次最多 {MAX_IMAGES_PER_CALL} 张）。"
-        "一次调用仅看同一 resource_type，version 省略时取 current；返回各图 status、available_versions 与登记提示词。只读，不收费。"
+        f"查看资产图或分镜图（以缩放至长边 ≤{MAX_IMAGE_EDGE}px JPEG 图片块返回，默认每页 {DEFAULT_IMAGES_PER_PAGE} 张、单次上限 {MAX_IMAGES_PER_CALL} 张，支持 offset/limit 分页拉取）。"
+        "一次调用仅看同一 resource_type，version 省略时取 current；返回各图 status、available_versions、登记提示词与 pagination。只读，不收费。"
     ),
     request_model=InspectImagesRequest,
     migration=BLOCKED,
     domain_key="inspect_images",
     handler=inspect_images,
+    read_only=True,
     summary=inspect_images_summary,
     projection=inspect_images_projection,
     images=inspect_images_images,

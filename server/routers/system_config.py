@@ -514,12 +514,14 @@ async def get_system_config(
         else ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO
     )
     anthropic_key = all_s.get("anthropic_api_key", "")
+    active_conn = None
     if not anthropic_key:
-        from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
+        from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 
-        active_cred = await AgentCredentialRepository(session).get_active()
-        if active_cred is not None:
-            anthropic_key = active_cred.api_key
+        active_conn = await AgentConnectionRepository(session).get_active()
+        if active_conn is not None and active_conn.api_key:
+            anthropic_key = active_conn.api_key
+    agent_configured = bool(anthropic_key) or (active_conn is not None and active_conn.auth_mode == "subscription")
 
     narration_speed = ConfigService.parse_narration_speed(all_s.get("narration_speed", ""))
 
@@ -539,7 +541,7 @@ async def get_system_config(
             all_s.get("video_poll_timeout_seconds") or str(DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS)
         ),
         "anthropic_api_key": {
-            "is_set": bool(anthropic_key),
+            "is_set": agent_configured,
             "masked": mask_secret(anthropic_key) if anthropic_key else None,
         },
         "anthropic_base_url": all_s.get("anthropic_base_url") or None,

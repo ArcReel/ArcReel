@@ -1492,11 +1492,11 @@ async def discover_anthropic_models_endpoint(
 
     cred = None
     if needs_key or needs_url:
-        from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
+        from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 
-        cred = await AgentCredentialRepository(session).get_active()
+        cred = await AgentConnectionRepository(session).get_active()
 
-    api_key = body_key if not needs_key else (cred.api_key if cred else "").strip()
+    api_key = body_key if not needs_key else ((cred.api_key or "") if cred else "").strip()
     if not api_key:
         raise HTTPException(status_code=400, detail=_t("anthropic_discovery_no_key"))
 

@@ -1,0 +1,19 @@
+{
+  "method": "GET",
+  "path": "/api/v1/agent/oauth/probe?engine_kind=claude_code",
+  "status": 200,
+  "body": {
+    "engine_kind": "claude_code",
+    "cli_installed": false,
+    "cli_path": null,
+    "cli_version": null,
+    "logged_in": false,
+    "auth_method": null,
+    "account_ref": null,
+    "account_label": null,
+    "plan_tier": null,
+    "state_dir": null,
+    "limits": [],
+    "available_models": []
+  }
+}

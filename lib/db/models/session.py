@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Index, Integer, String, Text
+from sqlalchemy import Boolean, Index, Integer, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lib.db.base import Base, TimestampMixin, UserOwnedMixin
@@ -19,7 +19,18 @@ class AgentSession(TimestampMixin, UserOwnedMixin, Base):
     superseded_by: Mapped[str | None] = mapped_column(String, nullable=True)
     fork_parent_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     fork_anchor_uuid: Mapped[str | None] = mapped_column(String, nullable=True)
-    credential_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    engine_kind: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="claude_code", server_default="claude_code"
+    )
+    connection_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    engine_thread_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    account_ref: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    permission_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="full-access", server_default="full-access"
+    )
+    archived_readonly: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    migration_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    handoff_metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     reasoning_effort: Mapped[str | None] = mapped_column(String(32), nullable=True)
     context_usage_json: Mapped[str | None] = mapped_column(Text, nullable=True)

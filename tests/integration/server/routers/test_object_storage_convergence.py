@@ -1309,9 +1309,7 @@ async def test_force_disconnect_blocks_db_reference_missed_during_project_restor
 
     async def restore(tombstone: str) -> None:
         restored = await asyncio.to_thread(deleted_projects.move_out, layout, tombstone)
-        await project_retirement.restore_retired_project(
-            convergence_sessions, tombstone, restored, sdk_config_dir=layout.root
-        )
+        await project_retirement.restore_retired_project(convergence_sessions, tombstone, restored)
 
     iterdir = Path.iterdir
     restores = []

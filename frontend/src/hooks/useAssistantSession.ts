@@ -11,16 +11,21 @@ import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system";
 import type {
   AgentSessionConfig,
   AgentSessionConfigPatch,
+  ApprovalDecision,
   ContextUsageSnapshot,
   DraftDeltaPayload,
   DraftState,
+  EngineCapabilities,
   ImagePayload,
+  PendingApproval,
   PendingQuestion,
+  PermissionMode,
   QueuedMessage,
   QueuedMessageWithdrawal,
   SessionMeta,
   TimelineEntry,
 } from "@/types";
+import { ALL_PERMISSION_MODES } from "@/types";
 
 
 const TERMINAL = new Set(["completed", "error", "interrupted"]);
@@ -76,16 +81,30 @@ function parseContextUsage(raw: unknown): ContextUsageSnapshot | null {
   };
 }
 
+function parsePermissionMode(raw: unknown): PermissionMode {
+  if (typeof raw === "string" && (ALL_PERMISSION_MODES as readonly string[]).includes(raw)) {
+    return raw as PermissionMode;
+  }
+  return "full-access";
+}
+
 function sessionMetaToConfig(meta: Record<string, unknown>): AgentSessionConfig {
   const known = Boolean(meta.reasoning_efforts_known);
   const allowed = Array.isArray(meta.allowed_reasoning_efforts)
     ? parseAllowedEfforts(meta.allowed_reasoning_efforts)
     : [...ALL_REASONING_EFFORTS];
   return {
-    credential_id: typeof meta.credential_id === "number" ? meta.credential_id : null,
+    engine_kind: typeof meta.engine_kind === "string" ? meta.engine_kind : undefined,
+    connection_id: typeof meta.connection_id === "number" ? meta.connection_id : null,
     model: typeof meta.model === "string" && meta.model.trim() ? meta.model : null,
     reasoning_effort: parseReasoningEffort(meta.reasoning_effort),
-    credential_missing: Boolean(meta.credential_missing),
+    permission_mode: parsePermissionMode(meta.permission_mode),
+    connection_missing: Boolean(meta.connection_missing),
+    account_changed: Boolean(meta.account_changed),
+    archived_readonly: Boolean(meta.archived_readonly),
+    capabilities: (meta.capabilities && typeof meta.capabilities === "object"
+      ? (meta.capabilities as EngineCapabilities)
+      : null),
     reasoning_efforts_known: known,
     allowed_reasoning_efforts: allowed,
     hide_reasoning_effort: typeof meta.hide_reasoning_effort === "boolean"
@@ -130,6 +149,7 @@ export function useAssistantSession(projectName: string | null) {
   const store = useAssistantStore;
   const streamRef = useRef<SseStreamHandle | null>(null);
   const streamSessionRef = useRef<string | null>(null);
+  const approvalReplay = useRef<Map<string, PendingApproval | null> | null>(null);
   const statusRef = useRef<string>("idle");
   const streamStatusCursorRef = useRef<{ sessionId: string; seq: number } | null>(null);
   const deferredResumeRef = useRef<{ projectName: string; sessionId: string } | null>(null);
@@ -145,9 +165,15 @@ export function useAssistantSession(projectName: string | null) {
     store.getState().setAnsweringQuestion(false);
   }, [store]);
 
-  const clearPendingQuestion = useCallback(() => {
+  const removeApproval = useCallback((id: string) => {
+    approvalReplay.current?.set(id, null);
+    store.getState().removePendingApproval(id);
+  }, [store]);
+
+  const clearPendingInteractions = useCallback(() => {
     syncPendingQuestion(null);
-  }, [syncPendingQuestion]);
+    store.getState().clearPendingApprovals();
+  }, [store, syncPendingQuestion]);
 
   const loadAbortRef = useRef<AbortController | null>(null);
   const defaultsAbortRef = useRef<AbortController | null>(null);
@@ -176,10 +202,10 @@ export function useAssistantSession(projectName: string | null) {
     defaultsAbortRef.current = null;
     deferredResumeRef.current = null;
     streamStatusCursorRef.current = null;
-    clearPendingQuestion();
+    clearPendingInteractions();
     store.getState().setSending(false);
     store.getState().setSwitchingConfig(false);
-  }, [clearPendingQuestion, store]);
+  }, [clearPendingInteractions, store]);
 
   const sessionOperation = useCallback(() => {
     const generation = sessionGeneration.current;
@@ -251,6 +277,7 @@ export function useAssistantSession(projectName: string | null) {
       streamRef.current = null;
     }
     streamSessionRef.current = null;
+    approvalReplay.current = null;
   }, []);
 
   const connectStream = useCallback(
@@ -280,6 +307,11 @@ export function useAssistantSession(projectName: string | null) {
           }
         },
         status(data) {
+          if (approvalReplay.current) {
+            const pending = [...approvalReplay.current.values()].filter((approval) => approval !== null);
+            approvalReplay.current = null;
+            store.getState().replacePendingApprovals(pending);
+          }
           streamStatusCursorRef.current = { sessionId, seq: lastEntrySeq(store.getState().entries) };
           const status = (data.status as string) ?? statusRef.current;
           const wasRunning = statusRef.current === "running";
@@ -289,7 +321,7 @@ export function useAssistantSession(projectName: string | null) {
 
           if (TERMINAL.has(status)) {
             store.getState().setInterrupting(false);
-            clearPendingQuestion();
+            clearPendingInteractions();
             if (status !== "interrupted") {
               store.getState().clearDraft();
             }
@@ -322,6 +354,24 @@ export function useAssistantSession(projectName: string | null) {
             syncPendingQuestion(pendingQuestion);
           }
         },
+        approval(payload) {
+          const raw = (payload.approval && typeof payload.approval === "object" ? payload.approval : payload) as Record<string, unknown>;
+          const pendingApproval = getPendingApprovalFromEvent(raw);
+          if (pendingApproval) {
+            const replay = approvalReplay.current;
+            if (!replay) store.getState().upsertPendingApproval(pendingApproval);
+            else if (replay.get(pendingApproval.approval_id) !== null) replay.set(pendingApproval.approval_id, pendingApproval);
+          }
+        },
+        approval_resolved(payload) {
+          const id = typeof payload.approval_id === "string" ? payload.approval_id : null;
+          if (id) {
+            removeApproval(id);
+          } else {
+            approvalReplay.current?.clear();
+            store.getState().clearPendingApprovals();
+          }
+        },
         session_config(payload) {
           const epoch = typeof payload.config_epoch === "string" ? payload.config_epoch : null;
           const revision = typeof payload.config_revision === "number" ? payload.config_revision : 0;
@@ -337,10 +387,15 @@ export function useAssistantSession(projectName: string | null) {
           if (existing) {
             store.getState().updateSessionMeta({
               ...existing,
-              credential_id: next.credential_id,
+              engine_kind: next.engine_kind ?? existing.engine_kind,
+              connection_id: next.connection_id,
               model: next.model,
               reasoning_effort: next.reasoning_effort,
-              credential_missing: next.credential_missing,
+              permission_mode: next.permission_mode,
+              connection_missing: next.connection_missing,
+              account_changed: next.account_changed,
+              archived_readonly: next.archived_readonly,
+              capabilities: next.capabilities,
               reasoning_efforts_known: next.reasoning_efforts_known,
               allowed_reasoning_efforts: next.allowed_reasoning_efforts,
               hide_reasoning_effort: next.hide_reasoning_effort,
@@ -366,6 +421,9 @@ export function useAssistantSession(projectName: string | null) {
         projectName: projectName!,
         sessionId,
         after,
+        onOpen() {
+          if (streamRef.current === stream) approvalReplay.current = new Map();
+        },
         onEvent(event, payload) {
           const isActiveStream =
             streamRef.current === stream &&
@@ -377,7 +435,7 @@ export function useAssistantSession(projectName: string | null) {
       });
       streamRef.current = stream;
     },
-    [acceptConfigRevision, clearPendingQuestion, projectName, closeStream, refreshSessions, store, syncPendingQuestion],
+    [acceptConfigRevision, clearPendingInteractions, projectName, closeStream, refreshSessions, removeApproval, store, syncPendingQuestion],
   );
 
   const pendingResumeSignals = useAssistantStore((s) => s.sessionResumeSignals);
@@ -412,10 +470,15 @@ export function useAssistantSession(projectName: string | null) {
           if (projectAbortOwnerRef.current !== projectName) return;
           if (store.getState().currentSessionId !== null) return;
           store.getState().setSessionConfig({
-            credential_id: res.credential_id,
+            engine_kind: res.engine_kind ?? undefined,
+            connection_id: res.connection_id,
             model: res.model,
             reasoning_effort: res.reasoning_effort,
-            credential_missing: false,
+            permission_mode: parsePermissionMode(res.permission_mode),
+            connection_missing: false,
+            account_changed: false,
+            archived_readonly: false,
+            capabilities: res.capabilities ?? null,
             reasoning_efforts_known: res.reasoning_efforts_known,
             allowed_reasoning_efforts: res.allowed_reasoning_efforts,
             hide_reasoning_effort: res.hide_reasoning_effort,
@@ -444,7 +507,7 @@ export function useAssistantSession(projectName: string | null) {
       if (typeof sessionObj.id === "string") {
         store.getState().updateSessionMeta(sessionObj as unknown as SessionMeta);
       }
-      clearPendingQuestion();
+      clearPendingInteractions();
 
       if (status !== "running") {
         const data = await API.listAssistantEntries(projectName!, sessionId, -1, { signal });
@@ -461,7 +524,7 @@ export function useAssistantSession(projectName: string | null) {
         connectStream(sessionId);
       }
     }
-  }, [projectName, clearPendingQuestion, connectStream, store]);
+  }, [projectName, clearPendingInteractions, connectStream, store]);
 
   useEffect(() => {
     if (!projectName) {
@@ -497,7 +560,7 @@ export function useAssistantSession(projectName: string | null) {
         }
         if (!sessionId) {
           store.getState().setCurrentSessionId(null);
-          clearPendingQuestion();
+          clearPendingInteractions();
           loadSessionDefaults(projectAbort.signal);
           store.getState().setMessagesLoading(false);
           return;
@@ -537,7 +600,7 @@ export function useAssistantSession(projectName: string | null) {
     projectName,
     abortSessionLoad,
     beginSessionLoad,
-    clearPendingQuestion,
+    clearPendingInteractions,
     closeStream,
     invalidateSession,
     loadSession,
@@ -572,11 +635,15 @@ export function useAssistantSession(projectName: string | null) {
       const draftConfig = !sessionId ? store.getState().sessionConfig : null;
       const sessionConfigArg =
         draftConfig &&
-        (draftConfig.credential_id !== null || draftConfig.model !== null || draftConfig.reasoning_effort !== null)
+        (draftConfig.connection_id !== null ||
+          draftConfig.model !== null ||
+          draftConfig.reasoning_effort !== null ||
+          draftConfig.permission_mode !== "full-access")
           ? {
-              ...(draftConfig.credential_id !== null ? { credential_id: draftConfig.credential_id } : {}),
+              ...(draftConfig.connection_id !== null ? { connection_id: draftConfig.connection_id } : {}),
               model: draftConfig.model,
               reasoning_effort: draftConfig.reasoning_effort,
+              permission_mode: draftConfig.permission_mode,
             }
           : undefined;
 
@@ -611,10 +678,13 @@ export function useAssistantSession(projectName: string | null) {
             project_name: projectName,
             title: content.trim().slice(0, 30) || "图片消息",
             status: "running",
-            credential_id: draftConfig?.credential_id ?? null,
+            connection_id: draftConfig?.connection_id ?? null,
             model: draftConfig?.model ?? null,
             reasoning_effort: draftConfig?.reasoning_effort ?? null,
-            credential_missing: false,
+            permission_mode: draftConfig?.permission_mode ?? "full-access",
+            connection_missing: false,
+            account_changed: false,
+            archived_readonly: false,
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
           };
@@ -689,6 +759,31 @@ export function useAssistantSession(projectName: string | null) {
       }
     },
     [projectName, sessionOperation, store],
+  );
+
+  const respondApproval = useCallback(
+    async (approvalId: string, decision: ApprovalDecision, feedback?: string | null) => {
+      const operation = sessionOperation();
+      const { sessionId } = operation;
+      if (!projectName || !sessionId || !operation.isCurrent()) return;
+
+      const state = store.getState();
+      if (state.pendingApprovals[0]?.approval_id !== approvalId || state.respondingApprovalId === approvalId) return;
+      state.setRespondingApprovalId(approvalId);
+      state.setError(null);
+
+      try {
+        const result = await API.respondAssistantApproval(projectName, sessionId, approvalId, decision, feedback);
+        if (!operation.isCurrent()) return;
+        removeApproval(approvalId);
+        if (result.status === "rule_saved") useAppStore.getState().pushToast(t("agent_approval_rule_saved_after_cancel"), "info");
+      } catch (err) {
+        if (!operation.isCurrent() || store.getState().respondingApprovalId !== approvalId) return;
+        store.getState().setRespondingApprovalId(null);
+        store.getState().setError(errMsg(err, t("agent_approval_respond_failed")));
+      }
+    },
+    [projectName, removeApproval, sessionOperation, store, t],
   );
 
   const withdrawQueuedMessage = useCallback(
@@ -773,13 +868,13 @@ export function useAssistantSession(projectName: string | null) {
     store.getState().resetTimeline();
     store.getState().setError(null);
     store.getState().setSessionStatus("idle");
-    clearPendingQuestion();
+    clearPendingInteractions();
     store.getState().setCurrentSessionId(null);
     store.getState().setIsDraftSession(true);
     store.getState().setMessagesLoading(false);
     statusRef.current = "idle";
     loadSessionDefaults(projectAbortRef.current?.signal);
-  }, [projectName, abortSessionLoad, clearPendingQuestion, closeStream, invalidateSession, loadSessionDefaults, store]);
+  }, [projectName, abortSessionLoad, clearPendingInteractions, closeStream, invalidateSession, loadSessionDefaults, store]);
 
   const updateSessionConfig = useCallback(
     async (patch: AgentSessionConfigPatch): Promise<boolean> => {
@@ -790,7 +885,8 @@ export function useAssistantSession(projectName: string | null) {
         state.sending ||
         state.sessionStatus === "running" ||
         state.queuedMessages.length > 0 ||
-        state.pendingQuestion !== null
+        state.pendingQuestion !== null ||
+        state.pendingApprovals.length > 0
       ) {
         return false;
       }
@@ -829,10 +925,15 @@ export function useAssistantSession(projectName: string | null) {
         const res = await API.updateAgentSessionDefaults(patch);
         if (!operation.isCurrent(null)) return false;
         store.getState().setSessionConfig({
-          credential_id: res.credential_id,
+          engine_kind: res.engine_kind ?? undefined,
+          connection_id: res.connection_id,
           model: res.model,
           reasoning_effort: res.reasoning_effort,
-          credential_missing: false,
+          permission_mode: parsePermissionMode(res.permission_mode),
+          connection_missing: false,
+          account_changed: false,
+          archived_readonly: false,
+          capabilities: res.capabilities ?? null,
           reasoning_efforts_known: res.reasoning_efforts_known,
           allowed_reasoning_efforts: res.allowed_reasoning_efforts,
           hide_reasoning_effort: res.hide_reasoning_effort,
@@ -876,7 +977,7 @@ export function useAssistantSession(projectName: string | null) {
     store.getState().setCurrentSessionId(sessionId);
     store.getState().setIsDraftSession(false);
     store.getState().resetTimeline();
-    clearPendingQuestion();
+    clearPendingInteractions();
     store.getState().setError(null);
     store.getState().setMessagesLoading(true);
 
@@ -891,7 +992,7 @@ export function useAssistantSession(projectName: string | null) {
     } finally {
       if (!signal.aborted) store.getState().setMessagesLoading(false);
     }
-  }, [projectName, beginSessionLoad, clearPendingQuestion, closeStream, invalidateSession, loadSession, store, t]);
+  }, [projectName, beginSessionLoad, clearPendingInteractions, closeStream, invalidateSession, loadSession, store, t]);
 
   const rewriteMessage = useCallback(
     async (anchorEntryUuid: string, content: string, images?: ImagePayload[]): Promise<boolean> => {
@@ -944,9 +1045,10 @@ export function useAssistantSession(projectName: string | null) {
           project_name: projectName,
           title: origin?.title ?? "",
           status: "running",
-          credential_id: origin?.credential_id ?? store.getState().sessionConfig?.credential_id ?? null,
+          connection_id: origin?.connection_id ?? store.getState().sessionConfig?.connection_id ?? null,
           model: origin?.model ?? store.getState().sessionConfig?.model ?? null,
           reasoning_effort: origin?.reasoning_effort ?? store.getState().sessionConfig?.reasoning_effort ?? null,
+          permission_mode: origin?.permission_mode ?? store.getState().sessionConfig?.permission_mode ?? "full-access",
           created_at: origin?.created_at ?? new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
@@ -1002,7 +1104,7 @@ export function useAssistantSession(projectName: string | null) {
           store.getState().resetTimeline();
           store.getState().setError(null);
           store.getState().setSessionStatus(null);
-          clearPendingQuestion();
+          clearPendingInteractions();
           store.getState().setMessagesLoading(false);
           statusRef.current = "idle";
           loadSessionDefaults(projectAbortRef.current?.signal);
@@ -1026,7 +1128,7 @@ export function useAssistantSession(projectName: string | null) {
   }, [
     projectName,
     abortSessionLoad,
-    clearPendingQuestion,
+    clearPendingInteractions,
     closeStream,
     invalidateSession,
     loadSessionDefaults,
@@ -1041,6 +1143,7 @@ export function useAssistantSession(projectName: string | null) {
     sendMessage,
     rewriteMessage,
     answerQuestion,
+    respondApproval,
     interrupt,
     createNewSession,
     switchSession,
@@ -1066,5 +1169,26 @@ function getPendingQuestionFromEvent(payload: Record<string, unknown>): PendingQ
   return {
     question_id: payload.question_id,
     questions: payload.questions as PendingQuestion["questions"],
+  };
+}
+
+function getPendingApprovalFromEvent(payload: Record<string, unknown>): PendingApproval | null {
+  if (typeof payload.approval_id !== "string" || typeof payload.tool_name !== "string") {
+    return null;
+  }
+  return {
+    approval_id: payload.approval_id,
+    session_id: typeof payload.session_id === "string" ? payload.session_id : "",
+    category: (typeof payload.category === "string" ? payload.category : "generic") as PendingApproval["category"],
+    tool_name: payload.tool_name,
+    title: typeof payload.title === "string" ? payload.title : undefined,
+    description: typeof payload.description === "string" ? payload.description : undefined,
+    tool_input: (payload.tool_input && typeof payload.tool_input === "object"
+      ? (payload.tool_input as Record<string, unknown>)
+      : undefined),
+    blocked_path: typeof payload.blocked_path === "string" ? payload.blocked_path : null,
+    decision_reason: typeof payload.decision_reason === "string" ? payload.decision_reason : null,
+    tool_use_id: typeof payload.tool_use_id === "string" ? payload.tool_use_id : null,
+    created_at: typeof payload.created_at === "string" ? payload.created_at : undefined,
   };
 }

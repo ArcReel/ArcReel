@@ -69,6 +69,11 @@ class GenerationBatch(UserOwnedMixin, Base):
     requested_json: Mapped[str] = mapped_column(Text, nullable=False)
     blocked_json: Mapped[str] = mapped_column(Text, nullable=False)
     source: Mapped[str] = mapped_column(String, nullable=False)
+    submission_state: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="submitting", server_default="submitted"
+    )
+    origin_session_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    origin_tool_call_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

@@ -18,23 +18,63 @@ const ICON_MAP: Record<string, LucideIcon> = {
   "audio-lines": AudioLines,
 };
 
+const CREATOR_SKILL_ORDER: readonly string[] = [
+  "video-workflow",
+  "generate-assets",
+  "generate-storyboard",
+  "generate-grid",
+  "generate-video",
+  "generate-narration-audio",
+  "edit-video",
+];
+
+const DEVELOPER_LAST_SKILLS = new Set(["adapt-custom-endpoint"]);
+
+function skillRank(name: string): [number, number, string] {
+  if (DEVELOPER_LAST_SKILLS.has(name)) return [2, 0, name];
+  const orderIndex = CREATOR_SKILL_ORDER.indexOf(name);
+  if (orderIndex >= 0) return [0, orderIndex, name];
+  return [1, 0, name];
+}
+
+export function sortSlashSkills(skills: readonly SkillInfo[]): SkillInfo[] {
+  return [...skills].sort((a, b) => {
+    const [aGroup, aIdx, aName] = skillRank(a.name);
+    const [bGroup, bIdx, bName] = skillRank(b.name);
+    if (aGroup !== bGroup) return aGroup - bGroup;
+    if (aIdx !== bIdx) return aIdx - bIdx;
+    return aName.localeCompare(bName);
+  });
+}
+
 function skillLabel(t: TFunction, skillName: string): string | undefined {
   const value = t(`dashboard:skill_name_${skillName.replace(/-/g, "_")}`, { defaultValue: undefined });
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function skillDescription(t: TFunction, skill: SkillInfo): string {
+  const value = t(`dashboard:skill_desc_${skill.name.replace(/-/g, "_")}`, { defaultValue: "" });
+  return typeof value === "string" && value.length > 0 ? value : skill.description;
+}
+
+export function isCommittedSlashCommand(filter: string, skills: readonly SkillInfo[]): boolean {
+  const firstSpace = filter.search(/\s/);
+  return firstSpace >= 0 && skills.some((skill) => skill.name === filter.slice(0, firstSpace));
 }
 
 export function useSlashCommands(filter: string | null): SkillInfo[] {
   const { t } = useTranslation("dashboard");
   const skills = useAssistantStore((s) => s.skills);
   return useMemo(() => {
-    if (filter === null) return [];
-    const query = filter.toLowerCase();
-    return skills.filter(
-      (skill) =>
-        skill.name.toLowerCase().includes(query) ||
-        skill.description.toLowerCase().includes(query) ||
-        (skillLabel(t, skill.name) ?? "").toLowerCase().includes(query),
-    );
+    if (filter === null || isCommittedSlashCommand(filter, skills)) return [];
+    const query = filter.trim().toLowerCase();
+    const ordered = sortSlashSkills(skills);
+    if (!query) return ordered;
+    const words = query.split(/\s+/);
+    return ordered.filter((skill) => {
+      const searchable = [skill.name, skillLabel(t, skill.name), skillDescription(t, skill)].join(" ").toLowerCase();
+      return words.every((word) => searchable.includes(word));
+    });
   }, [filter, skills, t]);
 }
 
@@ -114,6 +154,7 @@ export function SlashCommandMenu({
               {skills.map((skill) => {
                 const Icon = (skill.icon && ICON_MAP[skill.icon]) || Zap;
                 const label = skillLabel(t, skill.name);
+                const description = skillDescription(t, skill);
                 return (
                   <CommandItem
                     key={skill.name}
@@ -128,7 +169,7 @@ export function SlashCommandMenu({
                         {label ?? `/${skill.name}`}
                         {label && <span className="ml-1.5 text-muted-foreground">/{skill.name}</span>}
                       </span>
-                      <span className="truncate text-xs text-muted-foreground">{skill.description}</span>
+                      <span className="truncate text-xs text-muted-foreground">{description}</span>
                     </span>
                   </CommandItem>
                 );

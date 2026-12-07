@@ -145,6 +145,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         highlight: true,
         highlight_style: target.highlight_style ?? "flash",
         expires_at: target.expires_at ?? Date.now() + 3000,
+        ...(target.project === undefined ? {} : { project: target.project }),
       },
     }),
   clearScrollTarget: (requestId) =>

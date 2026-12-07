@@ -28,7 +28,6 @@ export function LobbyToolbar({ filter, onFilterChange, counts }: LobbyToolbarPro
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
-      <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t("lobby_sort_recent")}</span>
     </div>
   );
 }

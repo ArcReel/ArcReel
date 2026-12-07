@@ -10,9 +10,10 @@ import asyncio
 import logging
 import threading
 import uuid
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any
+from collections.abc import AsyncGenerator, Callable, Collection
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal
 
 from lib.backends.backend_runtime import install_provider_job_id_store
 from lib.catalog.errors import ModelNotInCatalogError
@@ -106,16 +107,31 @@ async def cleanup_fresh_generation_batch(
     user_id: str,
     failure: BaseException,
 ) -> None:
-    """Settle best-effort cleanup without replacing the submission failure."""
+    """Settle best-effort cleanup without replacing the submission failure.
+
+    A batch with no members is deleted. Once any member has been enqueued the batch cannot be
+    deleted, and submission has ended, so it settles to ``submitted`` to let its enqueued members
+    reach a terminal state instead of staying ``submitting`` forever. A batch row that was never
+    persisted has nothing to settle.
+    """
 
     try:
-        await run_noninterruptible_async(
+        deleted = await run_noninterruptible_async(
             queue.delete_fresh_generation_batch(
                 project_name=project_name,
                 batch_id=batch_id,
                 user_id=user_id,
             )
         )
+        if not deleted:
+            with suppress(GenerationBatchNotFound):
+                await run_noninterruptible_async(
+                    queue.mark_generation_batch_submitted(
+                        project_name=project_name,
+                        batch_id=batch_id,
+                        user_id=user_id,
+                    )
+                )
     except BaseException as cleanup_failure:
         failure.add_note(f"fresh batch cleanup also failed: {cleanup_failure}")
 
@@ -371,6 +387,49 @@ _QUEUE_LOCK = threading.Lock()
 _QUEUE_INSTANCE: GenerationQueue | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class BatchLifecycleEvent:
+    """Post-commit notification that one or more batches may have reached terminal state."""
+
+    kind: Literal["batch_submitted", "tasks_terminal"]
+    project_name: str | None = None
+    batch_id: str | None = None
+    user_id: str | None = None
+    task_ids: tuple[str, ...] = ()
+
+
+type BatchLifecycleListener = Callable[[BatchLifecycleEvent], None]
+
+_GLOBAL_BATCH_LISTENERS: list[BatchLifecycleListener] = []
+_GLOBAL_BATCH_LISTENERS_LOCK = threading.Lock()
+
+
+def add_batch_lifecycle_listener(listener: BatchLifecycleListener) -> Callable[[], None]:
+    """Register a process-wide post-commit batch lifecycle listener; returns an unsubscribe callable."""
+    with _GLOBAL_BATCH_LISTENERS_LOCK:
+        _GLOBAL_BATCH_LISTENERS.append(listener)
+
+    def _remove() -> None:
+        with _GLOBAL_BATCH_LISTENERS_LOCK:
+            if listener in _GLOBAL_BATCH_LISTENERS:
+                _GLOBAL_BATCH_LISTENERS.remove(listener)
+
+    return _remove
+
+
+def _notify_batch_listeners(
+    instance_listeners: Collection[BatchLifecycleListener],
+    event: BatchLifecycleEvent,
+) -> None:
+    with _GLOBAL_BATCH_LISTENERS_LOCK:
+        listeners = [*instance_listeners, *_GLOBAL_BATCH_LISTENERS]
+    for listener in listeners:
+        try:
+            listener(event)
+        except Exception:
+            logger.exception("批次生命周期监听器处理失败 kind=%s batch_id=%s", event.kind, event.batch_id)
+
+
 class GenerationQueue:
     """Async queue manager wrapping TaskRepository."""
 
@@ -382,6 +441,22 @@ class GenerationQueue:
     ):
         self._session_factory = session_factory or safe_session_factory
         self._project_manager = project_manager
+        self._batch_listeners: list[BatchLifecycleListener] = []
+        self._active_submitting_batches: set[str] = set()
+
+    def is_batch_submitting_locally(self, batch_id: str) -> bool:
+        """Return True if this process currently has an in-flight batch submission for ``batch_id``."""
+        return batch_id in self._active_submitting_batches
+
+    def add_batch_listener(self, listener: BatchLifecycleListener) -> Callable[[], None]:
+        """Register a queue-scoped post-commit batch lifecycle listener; returns an unsubscribe callable."""
+        self._batch_listeners.append(listener)
+
+        def _remove() -> None:
+            if listener in self._batch_listeners:
+                self._batch_listeners.remove(listener)
+
+        return _remove
 
     @property
     def session_factory(self):
@@ -405,6 +480,17 @@ class GenerationQueue:
             repo = TaskRepository(session)
             yield repo
         emit_task_terminal_events(repo.terminal_events)
+        if repo.terminal_events:
+            task_ids = tuple(
+                str(ev["task_id"])
+                for ev in repo.terminal_events
+                if isinstance(ev.get("task_id"), str) and ev["task_id"]
+            )
+            if task_ids:
+                _notify_batch_listeners(
+                    self._batch_listeners,
+                    BatchLifecycleEvent(kind="tasks_terminal", task_ids=task_ids),
+                )
 
     async def enqueue_task(
         self,
@@ -536,9 +622,14 @@ class GenerationQueue:
         blocked: list[GenerationBatchBlockedItem],
         source: str,
         user_id: str = DEFAULT_USER_ID,
+        submission_state: str = "submitting",
+        origin_session_id: str | None = None,
+        origin_tool_call_id: str | None = None,
     ) -> str:
         validate_blocked_items(requested, blocked)
         batch_id = uuid.uuid4().hex
+        if submission_state == "submitting":
+            self._active_submitting_batches.add(batch_id)
         try:
             async with self._task_repo() as repo:
                 await repo.create_batch(
@@ -549,8 +640,12 @@ class GenerationQueue:
                     blocked=[item.model_dump(mode="json") for item in blocked],
                     source=source,
                     user_id=user_id,
+                    submission_state=submission_state,
+                    origin_session_id=origin_session_id,
+                    origin_tool_call_id=origin_tool_call_id,
                 )
         except BaseException as failure:
+            self._active_submitting_batches.discard(batch_id)
             await cleanup_fresh_generation_batch(
                 self,
                 project_name=project_name,
@@ -560,6 +655,68 @@ class GenerationQueue:
             )
             raise
         return batch_id
+
+    async def mark_generation_batch_submitted(
+        self,
+        *,
+        project_name: str,
+        batch_id: str,
+        user_id: str = DEFAULT_USER_ID,
+    ) -> None:
+        """Flip ``submission_state`` to ``submitted`` with bounded retry on transient DB errors."""
+        attempts = 3
+        updated = False
+        try:
+            for attempt in range(attempts):
+                try:
+                    async with self._task_repo() as repo:
+                        updated = await repo.mark_batch_submitted(
+                            project_name=project_name,
+                            batch_id=batch_id,
+                            user_id=user_id,
+                        )
+                    break
+                except Exception:
+                    if attempt == attempts - 1:
+                        raise
+                    await asyncio.sleep(0.05 * (attempt + 1))
+        finally:
+            self._active_submitting_batches.discard(batch_id)
+        if not updated:
+            raise GenerationBatchNotFound(f"batch '{batch_id}' does not belong to project '{project_name}'")
+        _notify_batch_listeners(
+            self._batch_listeners,
+            BatchLifecycleEvent(
+                kind="batch_submitted",
+                project_name=project_name,
+                batch_id=batch_id,
+                user_id=user_id,
+            ),
+        )
+
+    async def recover_stranded_submitting_batch(
+        self,
+        *,
+        project_name: str,
+        batch_id: str,
+        user_id: str = DEFAULT_USER_ID,
+    ) -> bool:
+        """Promote a stranded ``submitting`` batch that already has enqueued tasks to ``submitted``."""
+        if batch_id in self._active_submitting_batches:
+            return False
+        async with self._task_repo() as repo:
+            updated = await repo.mark_batch_submitted(
+                project_name=project_name,
+                batch_id=batch_id,
+                user_id=user_id,
+            )
+        if updated:
+            logger.warning("恢复遗留 submitting 批次为 submitted batch_id=%s project=%s", batch_id, project_name)
+        return updated
+
+    async def list_batch_ids_for_tasks(self, task_ids: Collection[str]) -> list[str]:
+        async with self._task_repo() as repo:
+            return await repo.list_batch_ids_for_tasks(task_ids)
 
     async def save_generation_batch_snapshot(
         self,
@@ -602,6 +759,7 @@ class GenerationQueue:
         batch_id: str,
         user_id: str = DEFAULT_USER_ID,
     ) -> int:
+        self._active_submitting_batches.discard(batch_id)
         async with self._task_repo() as repo:
             return await repo.delete_fresh_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
 

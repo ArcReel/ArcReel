@@ -24,6 +24,7 @@ import { UsageKpiStrip } from "./UsageKpiStrip";
 import { UsageRecordDetailModal } from "./UsageRecordDetailModal";
 import { UsageRecordsCard } from "./UsageRecordsCard";
 import { UsageSessionsCard } from "./UsageSessionsCard";
+import { UsageSubscriptionCard } from "./UsageSubscriptionCard";
 import { UsageTrendCard } from "./UsageTrendCard";
 import { providerLabelResolver } from "./usage-record-format";
 import { useRefreshResumedDownloads } from "./use-refresh-resumed-downloads";
@@ -247,6 +248,8 @@ export function UsageRecordsSection() {
       )}
 
       <UsageKpiStrip summary={summary} />
+
+      <UsageSubscriptionCard summary={summary} />
 
       <UsageTrendCard summary={summary} />
 

@@ -1425,7 +1425,9 @@ describe("API", () => {
       const onEvent = vi.fn();
       const onError = vi.fn();
 
+      const onOpen = vi.fn();
       const handle = API.openAssistantEntriesStream({
+        onOpen,
         projectName: "demo",
         sessionId: "session-1",
         after: 4,
@@ -1453,6 +1455,7 @@ describe("API", () => {
       await flushStream();
       expect(fake.connections).toHaveLength(2);
       expect(fake.latest.headers.get("Last-Event-ID")).toBe("5");
+      expect(onOpen).toHaveBeenCalledTimes(2);
 
       fake.latest.end();
       await flushStream();

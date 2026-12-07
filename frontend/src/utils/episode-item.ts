@@ -53,6 +53,22 @@ function itemThumbnail(item: Item): string | null {
 }
 
 const BARE_ITEM_ID = /^[SU]\d+(?:_\d+)?$/;
+const PURE_DIGITS = /^\d+$/;
+
+export function matchesEpisodeItemSearch(
+  rawQuery: string,
+  item: { id: string; position?: number | null; text: string },
+): boolean {
+  const query = rawQuery.trim().toLowerCase();
+  if (!query) return true;
+  if (PURE_DIGITS.test(query)) {
+    return (
+      (item.position != null && String(item.position) === query) ||
+      item.text.toLowerCase().includes(query)
+    );
+  }
+  return item.id.toLowerCase().includes(query) || item.text.toLowerCase().includes(query);
+}
 
 export function isPositionedItemId(itemId: string): boolean {
   return /^E\d+[SU]\d/.test(itemId);

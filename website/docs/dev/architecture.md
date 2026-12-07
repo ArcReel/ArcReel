@@ -49,7 +49,7 @@ flowchart TB
 | 改动对象 | 入口 |
 | --- | --- |
 | 页面布局和滚动 | `components/shared/page-shell`、`components/shared/master-detail` 与 `components/layout/StudioLayout.tsx` |
-| 设置页深链和返回目标 | `frontend/src/app-routes.ts` 与 `components/shared/page-shell/return-to.ts` |
+| 设置页深链和返回目标 | `frontend/src/app-routes.ts` 与 `components/shared/page-shell/return-to.ts`；项目设置仅恢复同一项目进入前的工作台位置（无匹配记录时返回当前项目首页），项目文件分页在 `components/pages/project-settings/files/`，旧的项目 `/files` 地址只做重定向 |
 | 项目刷新和配置问题 | `frontend/src/stores/projects-store.ts` 负责合并刷新，写入操作后通过 `components/canvas/shared/refreshAfterWrite.ts` 触发刷新；`frontend/src/stores/config-status-store.ts` 按设置分区提供配置问题状态。 |
 
 工作台首屏接口 `GET /api/v1/projects/{name}/workspace` 返回项目账本、逐集摘要和资产指纹。摘要采用 `currency: "registered"` 口径，按产物清单登记与文件在场统计可用产物，单独报告待重新规划的视频单元数，不返回各集脚本正文，也不做全项目产物时效比对或全项目脚本衍生引用扫描；单集脚本与资产图时效由相应详情接口按需读取。旧项目详情接口 `GET /api/v1/projects/{name}` 在过渡期保留兼容，仍返回全项目脚本正文、按生成依据逐件核验（`verified`）的摘要计数与全项目衍生引用标注；在大项目上开销显著高于 `/workspace`，新调用方应优先使用 `/workspace` 配合单集与资产按需接口。直接打开分集页时，工作台并行读取项目账本和该集的默认脚本。脚本请求携带 `X-ArcReel-Optional-Read: 1` 时，文件缺失返回 HTTP 200 和 JSON `null`；普通读取缺失文件返回 404。为避免订阅建立前的跨会话写入遗漏，首屏请求可用 `X-ArcReel-Script-Version: include` 同时获取文件标识；同时携带可选读取头且文件缺失时，标识为 `missing`。事件流请求携带 `X-ArcReel-Active-Episode` 时，首个 `snapshot.episode_script` 返回对应集号、绑定文件名和文件标识。工作台核对标识后才使用推测读取的正文。订阅迟到时，`X-ArcReel-Script-Version: only` 只查询目标文件标识。确认脚本规划成功后，工作台重新读取该集摘要，并按最新状态加载正式脚本。资产页可用 `asset-sheets/status?include=derivative_references` 查询衍生引用，读取不完整且未找到引用时返回 `referenced: null`。
@@ -57,6 +57,8 @@ flowchart TB
 单集变更时，客户端通过可重复的 `episodes` 查询参数读取指定集。响应中的 `project.episodes` 仍是完整分集清单，`summary.episodes` 与 `asset_fingerprints` 仅覆盖指定集，`summary.episodes_summary` 为 `null`，客户端合并摘要行后重新统计全项目进度。冷开工作台首页时，客户端可先带 `include_episodes=false` 请求首页轻量快照，只读取项目账本、项目级资产计数与广告模式商品图指纹，跳过逐集摘要与全量媒体指纹扫描，待后台全量 `/workspace` 返回后再补齐分集摘要；`include_episodes=false` 不能与 `episodes` 同时传入（否则返回 HTTP 400）。
 
 可见条目通过 `POST /api/v1/projects/{name}/item-locations` 批量定位。请求体 `{"item_ids":["E2S01","S01"]}` 最多含 200 个 ID。响应的 `items` 按请求顺序返回。仅 `found` 返回从 1 开始的 `position`，`deleted`、`ambiguous` 和 `unloaded` 的 `position` 均为 `null`。索引尚未加载时，已存在条目也可能返回 `unloaded` 且 `position` 为 `null`；该接口只查询现有索引，重复调用不会建立索引，客户端待项目事件快照就绪后重新查询仍可见的条目。
+
+展开态的分镜列表（`ShotList`）与视频单元列表（`UnitList`）在首行直接展示完整稳定条目 ID（如 `E1S01`、`E1U1`，超长 ID 在行内安全折行），状态徽标与时长同处元数据行，便于创作者在调整顺序后仍能准确向 Agent 指认目标条目；其中分镜列表保留分镜图缩略图但移除叠在缩略图上的位置角标，视频单元列表不显示缩略图并移除行首位置角标。两处列表共用 `frontend/src/utils/episode-item.ts` 的 `matchesEpisodeItemSearch` 执行搜索：输入先去首尾空白并转小写，纯数字查询按当前顺序位置精确匹配或匹配正文，非纯数字查询匹配稳定 ID 子串或正文。详情页头、折叠索引栏、剪辑时间线轨道及跨视图条目引用仍沿用当前位置展示规则。
 
 制作状态 `GET /api/v1/projects/{name}/workflow-status`、制作计划 `POST /api/v1/projects/{name}/workflow-plan` 及内嵌 Agent 与远程 MCP 共用的 `get_workflow_plan` 工具均使用 `schema_version: 3`。其中 `artifacts.asset_sheets`、引用资产计数、资产步骤与活跃资产任务仅覆盖目标集正式脚本直接引用的项目资产（无目标集、无可用脚本或无已登记引用时为空；仅为衍生准入读取但未被脚本直接引用的角色本体不并入 `artifacts.asset_sheets`）；全项目资产图状态由 `GET /api/v1/projects/{name}/asset-sheets/status` 提供。逐集下一步接口 `GET /api/v1/projects/{name}/workflow-status/episodes` 支持游标分页与按集查询：省略参数时按分集账本顺序每页最多返回 32 集，可取响应中的 `next_cursor` 传入 `cursor` 续读（末页为 `null`）；也可通过可重复的 `episodes` 查询参数一次指定 1～32 个互异正整数集号。未知集号、过期或非法游标，或同时传入 `episodes` 与 `cursor` 时返回 HTTP 400。已完成集跳过详细下一步规划，`episode_complete` 为 `true` 且 `next_action` 为 `null`。
 
@@ -127,7 +129,7 @@ flowchart TB
 
 创作者可以取消排队中的生成任务；客户端断开时在途任务继续执行。服务收到停机信号后，立即关闭新任务领取与重试下载准入，主动结束项目事件流与 Agent 会话流等活跃 SSE 连接（前端随后自动重连并同步状态，远程 MCP 流式连接随同一停机周期退出），再在停机宽限期内并行等待在途生成任务完成与常驻 Agent 会话优雅退出。
 
-在途生成任务可能因超时或进程在宽限期外终止而中断。服务停机时不主动取消超时的在途任务；重启后，仍处于运行中、已记录供应商任务号、执行检查点有效且调用通道支持续查的视频任务会自动继续轮询并取回原结果，其余中断的在途任务则标记为失败，由创作者决定是否重试。恢复实现见 `lib/generation/restart_recovery.py`，线程写入和落账的取消约束见[后端规范](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/backend.md)。测试连接与 Agent 会话另有各自的取消入口。参见 [ADR 0006](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0006-cancel-only-queued-tasks.md)、[ADR 0007](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0007-orphan-tasks-not-requeued-on-restart.md) 与 [ADR 0046](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0046-session-manager-decomposition-boundaries.md)。
+在途生成任务可能因超时或进程在宽限期外终止而中断。服务停机时不主动取消超时的在途任务；重启后，仍处于运行中、已记录供应商任务号、执行检查点有效且调用通道支持续查的视频任务会自动继续轮询并取回原结果，其余中断的在途任务则标记为失败，由创作者决定是否重试。恢复实现见 `lib/generation/restart_recovery.py`，线程写入和落账的取消约束见[后端规范](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/backend.md)。试生成与 Agent 会话另有各自的取消入口。参见 [ADR 0006](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0006-cancel-only-queued-tasks.md)、[ADR 0007](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0007-orphan-tasks-not-requeued-on-restart.md) 与 [ADR 0046](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0046-session-manager-decomposition-boundaries.md)。
 
 ### 用量和费用 {#usage-and-cost}
 

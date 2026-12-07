@@ -11,9 +11,21 @@ interface LoadedStreamdown {
   rehypePlugins: unknown[];
 }
 
+let cachedStreamdown: LoadedStreamdown | null = null;
 let streamdownPromise: Promise<LoadedStreamdown | null> | null = null;
 
+const CJK_ATTENTION_PUNCTUATION_CODES = [
+  ..."「」『』（）【】《》“”‘’：，。、；！？—…·〔〕〈〉～«»",
+].map((ch) => ch.charCodeAt(0));
+
+function remarkCjkAttention(this: { data: () => Record<string, unknown> }) {
+  const data = this.data();
+  const extensions = (data.micromarkExtensions ??= []) as unknown[];
+  extensions.push({ attentionMarkers: { null: CJK_ATTENTION_PUNCTUATION_CODES } });
+}
+
 async function loadStreamdownComponent(): Promise<LoadedStreamdown | null> {
+  if (cachedStreamdown) return cachedStreamdown;
   if (streamdownPromise) return streamdownPromise;
 
   streamdownPromise = import("streamdown")
@@ -21,15 +33,21 @@ async function loadStreamdownComponent(): Promise<LoadedStreamdown | null> {
       const Comp = (mod as Record<string, unknown>).Streamdown ??
         (mod as Record<string, unknown>).default ??
         null;
-      if (!Comp) return null;
-      return {
+      if (!Comp) {
+        streamdownPromise = null;
+        return null;
+      }
+      const loaded: LoadedStreamdown = {
         Component: Comp as ComponentType<Record<string, unknown>>,
-        remarkPlugins: [...Object.values(mod.defaultRemarkPlugins), remarkAppLinks],
+        remarkPlugins: [...Object.values(mod.defaultRemarkPlugins), remarkCjkAttention, remarkAppLinks],
         rehypePlugins: buildRehypePlugins(mod.defaultRehypePlugins),
       };
+      cachedStreamdown = loaded;
+      return loaded;
     })
     .catch((error) => {
       console.warn("Failed to load Streamdown:", error);
+      streamdownPromise = null;
       return null;
     });
 
@@ -182,7 +200,7 @@ interface StreamMarkdownProps {
 
 export function StreamMarkdown({ content, size = "default" }: StreamMarkdownProps) {
   const { t, i18n } = useTranslation("dashboard");
-  const [streamdown, setStreamdown] = useState<LoadedStreamdown | null>(null);
+  const [streamdown, setStreamdown] = useState<LoadedStreamdown | null>(() => cachedStreamdown);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useKeepCodeBlockFocus(root);
   const codeLabel = t("chat_code_block_label");
@@ -225,6 +243,7 @@ export function StreamMarkdown({ content, size = "default" }: StreamMarkdownProp
   );
 
   useEffect(() => {
+    if (streamdown) return;
     let mounted = true;
 
     voidCall(loadStreamdownComponent().then((component) => {
@@ -235,7 +254,7 @@ export function StreamMarkdown({ content, size = "default" }: StreamMarkdownProp
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [streamdown]);
 
   if (!streamdown) {
     return <div className="whitespace-pre-wrap wrap-break-word">{content || ""}</div>;

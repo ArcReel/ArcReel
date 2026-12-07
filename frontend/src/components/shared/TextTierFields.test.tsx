@@ -24,7 +24,7 @@ describe("TextTierFields", () => {
       />,
     );
     expect(screen.getByRole("combobox", { name: "默认模型" })).toBeInTheDocument();
-    expect(screen.getByText(/Agent 供应商/)).toBeInTheDocument();
+    expect(screen.getByText(/智能体接入/)).toBeInTheDocument();
 
     await expandTiers(user);
     expect(screen.getByRole("combobox", { name: "简单任务" })).toBeInTheDocument();

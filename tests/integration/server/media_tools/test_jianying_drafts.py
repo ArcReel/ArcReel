@@ -13,6 +13,7 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.edit_timeline import EditTimelineService, RevisionAuthor
 from lib.generation.generation_batch import GenerationBatchReadModel
 from lib.generation.generation_queue import GenerationQueue
+from lib.generation.generation_queue_client import batch_enqueue_and_wait
 from lib.generation.generation_worker import CapacityTable, GenerationWorker
 from lib.project.project_manager import ProjectManager
 from server.agent_toolset.jianying_drafts import EXPORT_JIANYING_DRAFT
@@ -23,7 +24,7 @@ from tests.factories import install_current_video, install_uploaded_video, make_
 from tests.fakes import refuse_resume_execution
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
-EMBEDDED = CallerContext(user_id=DEFAULT_USER_ID, source="embedded")
+EMBEDDED = CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", batch_waiter=batch_enqueue_and_wait)
 REMOTE = CallerContext(user_id=DEFAULT_USER_ID, source="mcp")
 
 

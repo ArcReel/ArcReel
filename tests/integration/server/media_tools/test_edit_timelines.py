@@ -23,7 +23,7 @@ from tests.integration.server.agent_tool_support import ToolHarness, run_declare
 @pytest.mark.parametrize(
     ("caller", "author"),
     [
-        (CallerContext(user_id=DEFAULT_USER_ID, source="embedded"), "arcreel_agent"),
+        (CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", session_id="s1"), "arcreel_agent"),
         (CallerContext(user_id=DEFAULT_USER_ID, source="mcp"), "external_agent"),
     ],
 )
@@ -55,7 +55,7 @@ def harness(tmp_path: Path) -> ToolHarness:
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     pm.save_script("demo", {"episode": 1, "title": "E1", "content_mode": "narration", "segments": []}, "episode_1.json")
-    caller = CallerContext(user_id=DEFAULT_USER_ID, source="embedded")
+    caller = CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp")
     return ToolHarness("demo", tmp_path, pm, caller=caller)
 
 

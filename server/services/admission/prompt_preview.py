@@ -144,7 +144,7 @@ async def preview_item_prompts(
         manager = projects if projects is not None else get_project_manager()
         project = manager.load_project(project_name)
         project_path = manager.get_project_path(project_name)
-        script = manager.load_script(project_name, script_file)
+        script = manager.load_script_readonly(project_name, script_file)
         is_reference_unit = is_reference_video_project(project) and "video_units" in script
         items, id_field, *_ = (
             resolve_items(script, kind="video_units") if is_reference_unit else get_storyboard_items(script)

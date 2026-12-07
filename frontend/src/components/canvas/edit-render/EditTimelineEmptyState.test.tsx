@@ -101,11 +101,11 @@ describe("EditTimelineEmptyState", () => {
     await waitFor(() => expect(create).toHaveBeenCalledWith("demo", 2, "完整版 2"));
   });
 
-  it("交给 Agent 剪辑只预填请求并打开面板", async () => {
+  it("让 Agent 协助剪辑只预填请求并打开面板", async () => {
     const create = vi.spyOn(API, "createEditTimeline");
 
     render(<EditTimelineEmptyState projectName="demo" episode={3} onCreated={vi.fn()} />);
-    await userEvent.click(screen.getByRole("button", { name: "交给 Agent 剪辑" }));
+    await userEvent.click(screen.getByRole("button", { name: "让 Agent 协助剪辑" }));
 
     expect(useAssistantStore.getState().input).toBe(PREFILL);
     expect(useAppStore.getState().assistantPanelOpen).toBe(true);
@@ -116,7 +116,7 @@ describe("EditTimelineEmptyState", () => {
     refuseCreate("demo", 1);
     render(<EditTimelineEmptyState projectName="demo" episode={1} onCreated={vi.fn()} />);
 
-    expect(screen.getByRole("button", { name: "交给 Agent 剪辑" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "让 Agent 协助剪辑" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "新建剪辑时间线" })).toBeDisabled();
     expect(screen.getByText("需要先生成视频")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "新建剪辑时间线" }).parentElement).toHaveAttribute(

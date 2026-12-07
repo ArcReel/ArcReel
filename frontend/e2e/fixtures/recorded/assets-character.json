@@ -13,6 +13,7 @@
         "image_path": null,
         "audio_path": null,
         "source_project": null,
+        "source_project_title": null,
         "updated_at": "2026-01-01T08:00:00.000Z",
         "derivatives": []
       },
@@ -25,6 +26,7 @@
         "image_path": null,
         "audio_path": null,
         "source_project": null,
+        "source_project_title": null,
         "updated_at": "2026-01-01T08:00:00.000Z",
         "derivatives": []
       }

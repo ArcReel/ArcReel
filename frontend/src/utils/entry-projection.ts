@@ -288,6 +288,27 @@ export function createTimelineProjector(): TimelineProjector {
         startTurn(fold, "system", [{ type: "interrupt_notice" }], entry);
         return;
       }
+      if (entry.subtype === "wakeup_terminal_result") {
+        startTurn(
+          fold,
+          "system",
+          [
+            {
+              type: "wakeup_terminal_result",
+              delivery_id: entry.delivery_id,
+              source_kind: entry.source_kind,
+              operation: entry.operation,
+              batch_id: entry.batch_id ?? null,
+              delegated_session_id: entry.delegated_session_id ?? null,
+              tool_use_id: entry.tool_use_id ?? undefined,
+              reason: entry.reason,
+              terminal_payload: entry.terminal_payload ? structuredClone(entry.terminal_payload) : undefined,
+            },
+          ],
+          entry,
+        );
+        return;
+      }
       if (entry.subtype === "subagent_outcome") {
         if (entry.tool_use_id) {
           subagentOutcomes.set(entry.tool_use_id, {
@@ -296,8 +317,11 @@ export function createTimelineProjector(): TimelineProjector {
             description: entry.description ?? "",
             summary: entry.summary ?? undefined,
             task_status: entry.task_status ?? undefined,
+            timeout_seconds: entry.timeout_seconds ?? undefined,
             tool_use_id: entry.tool_use_id,
           });
+          const site = toolUseSites.get(entry.tool_use_id);
+          if (site) touch(site.fold, site.turn);
           composedDirty = true;
         }
         return;
@@ -386,6 +410,8 @@ export function createTimelineProjector(): TimelineProjector {
         if (block.id) {
           const group = groups.get(block.id);
           if (group && group.anchor?.block === block) view.sub_turns = foldDisplay(group.fold);
+          const outcome = subagentOutcomes.get(block.id);
+          if (outcome && !view.task_info) view.task_info = { ...outcome };
           (toolUseById ??= new Map()).set(block.id, view);
           if (view.name === "Agent" && view.result !== undefined) (completedAgentIds ??= new Set()).add(block.id);
         }

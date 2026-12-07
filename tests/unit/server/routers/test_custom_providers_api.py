@@ -1632,10 +1632,14 @@ class TestDiscoverAnthropic:
 
     async def test_falls_back_to_stored_api_key(self, custom_providers_client: TestClient, db_session: AsyncSession):
         """请求未带 api_key 时，从 active AgentAnthropicCredential fallback。"""
-        from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
+        from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 
-        repo = AgentCredentialRepository(db_session)
+        repo = AgentConnectionRepository(db_session)
         cred = await repo.create(
+            auth_mode="api_key",
+            billing_mode="metered",
+            protocol="anthropic",
+            engine_kind="claude_code",
             preset_id="__custom__",
             display_name="stored",
             base_url="https://stored.example",
@@ -1670,10 +1674,14 @@ class TestDiscoverAnthropic:
         stored_base_url: str,
         expected_discovery_base: str,
     ):
-        from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
+        from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 
-        repo = AgentCredentialRepository(db_session)
+        repo = AgentConnectionRepository(db_session)
         cred = await repo.create(
+            auth_mode="api_key",
+            billing_mode="metered",
+            protocol="anthropic",
+            engine_kind="claude_code",
             preset_id="deepseek",
             display_name="DeepSeek",
             base_url=stored_base_url,
@@ -1720,10 +1728,14 @@ class TestDiscoverAnthropic:
         self, custom_providers_client: TestClient, db_session: AsyncSession
     ):
         """body.api_key 仅含空白时按缺失处理，回退至 active credential 而非送上游空白 key。"""
-        from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
+        from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 
-        repo = AgentCredentialRepository(db_session)
+        repo = AgentConnectionRepository(db_session)
         cred = await repo.create(
+            auth_mode="api_key",
+            billing_mode="metered",
+            protocol="anthropic",
+            engine_kind="claude_code",
             preset_id="__custom__",
             display_name="stored",
             base_url="https://stored.example",

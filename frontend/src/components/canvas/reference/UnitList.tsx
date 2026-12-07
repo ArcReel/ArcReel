@@ -7,7 +7,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { resolveUnitStatus } from "./unit-status";
 import { UnitStatusBadge } from "./UnitStatusBadge";
 import type { ReferenceVideoUnit, UnitStatus } from "@/types";
-import { ItemPositionBadge } from "@/components/shared/episode-item/ItemPositionBadge";
+import { matchesEpisodeItemSearch } from "@/utils/episode-item";
 
 export interface UnitListProps {
   units: ReferenceVideoUnit[];
@@ -34,10 +34,15 @@ export function UnitList({ units, selectedId, onSelect, onAdd, statusMap, onMove
 
   const shown = useMemo(() => {
     const ordered = ids.flatMap((id) => byId.get(id) ?? []);
-    const q = query.trim().toLowerCase();
-    if (!q) return ordered;
-    return ordered.filter((u) => String(positionById.get(u.unit_id)) === q || u.text.toLowerCase().includes(q));
-  }, [ids, byId, positionById, query]);
+    if (!filtering) return ordered;
+    return ordered.filter((u) =>
+      matchesEpisodeItemSearch(query, {
+        id: u.unit_id,
+        position: positionById.get(u.unit_id),
+        text: u.text,
+      }),
+    );
+  }, [ids, byId, filtering, positionById, query]);
 
   const move = ({ id, to, ids: next }: SortableMove<string>) => {
     if (!onMove) return;
@@ -112,25 +117,28 @@ export function UnitList({ units, selectedId, onSelect, onAdd, statusMap, onMove
                       selected ? "border-primary/30 bg-primary/10" : "border-transparent hover:bg-muted/50"
                     }`}
                   >
-                    <span className="flex items-center gap-1.5">
-                      <ItemPositionBadge position={positionById.get(u.unit_id) ?? null} kind="unit" active={selected} />
+                    <span translate="no" className="num text-xs font-semibold wrap-anywhere text-foreground">
+                      {u.unit_id}
+                    </span>
+                    {u.text ? (
+                      <span
+                        className={`line-clamp-2 text-xs leading-snug ${
+                          selected ? "text-foreground" : "text-subtle-foreground"
+                        }`}
+                      >
+                        {u.text}
+                      </span>
+                    ) : null}
+                    <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                       <UnitStatusBadge status={resolveUnitStatus(u, statusMap)} />
+                      <span className="num">
+                        {t("reference_editor_unit_meta", { duration: u.duration_seconds })}
+                      </span>
                       {u.pending_authoring === true && (
                         <span className="rounded-sm bg-warn/15 px-1.5 py-0.5 text-xs font-medium text-warn">
                           {t("prompt_authoring_entry_pending")}
                         </span>
                       )}
-                      <span className="flex-1" />
-                      <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                        {t("reference_editor_unit_meta", { duration: u.duration_seconds })}
-                      </span>
-                    </span>
-                    <span
-                      className={`line-clamp-2 text-xs leading-snug ${
-                        selected ? "text-subtle-foreground" : "text-muted-foreground"
-                      }`}
-                    >
-                      {u.text}
                     </span>
                   </button>
                 </SortableItem>

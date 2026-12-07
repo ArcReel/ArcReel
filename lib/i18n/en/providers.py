@@ -13,7 +13,7 @@ MESSAGES: dict[str, str] = {
     "provider_name_kling": "Kling",
     "provider_name_agnes": "Agnes",
     "deleted_provider_display_name": "Deleted provider",
-    "deleted_agent_provider_display_name": "Deleted Agent provider",
+    "deleted_agent_provider_display_name": "Deleted agent connection",
     "provider_desc_gemini-aistudio": "Web-based IDE developed by Google for prototyping applications with generative AI models.",
     "provider_desc_gemini-vertex": "Machine learning service offered by Google Cloud, now renamed Gemini Enterprise Agent Platform.",
     "provider_desc_ark": "Large-model service platform (MaaS) from Volcengine, ByteDance's cloud, offering model fine-tuning, evaluation and inference for businesses.",

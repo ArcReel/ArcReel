@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { box, viewport, waitForEntrance, clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios, defineViewportContracts } from "../support/scenarios.ts";
@@ -5,6 +6,7 @@ import { expect, test, type ApiOverrides } from "../support/test.ts";
 import { RECORDED_ACCESS_TOKEN } from "../support/recorded.ts";
 import { recordedDemoScript, workspaceOverride } from "../support/workspace-override.ts";
 
+const landscapeVideo = readFileSync(new URL("../fixtures/landscape.webm", import.meta.url));
 const BOARD_PATH = "/app/projects/demo/episodes/1";
 
 const recordedScript = recordedDemoScript().script;
@@ -185,7 +187,15 @@ defineRegionScenarios("分镜详情", [
     a11y: true,
     ready: boardReady,
     act: async (page) => {
-      await expect(shotList(page).getByRole("button", { name: /^分镜 1(?!\d)/ })).toHaveAttribute("aria-current", "true");
+      await expect(shotList(page).getByRole("button", { name: /^E1S01\s/ })).toHaveAttribute("aria-current", "true");
+      const shotIdLabel = shotList(page).getByText("E1S01", { exact: true });
+      await expect(shotIdLabel).toBeVisible();
+      expect(await shotIdLabel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const idBounds = await box(shotIdLabel);
+      const listBounds = await box(shotList(page));
+      expect(idBounds.x).toBeGreaterThanOrEqual(listBounds.x);
+      expect(idBounds.x + idBounds.width).toBeLessThanOrEqual(listBounds.x + listBounds.width);
+      await expect(shotList(page).getByRole("img", { name: /^分镜 \d+$/ })).toHaveCount(0);
       if (viewport(page).width === 1440) {
         await expect(agentToggle(page)).toHaveAttribute("aria-pressed", "true");
         await expect(page.getByRole("heading", { name: "引用" })).toBeInViewport();
@@ -342,10 +352,72 @@ defineRegionScenarios("分镜详情", [
     ready: boardReady,
     act: async (page) => {
       await clearAgentOverlay(page);
-      await page.getByRole("button", { name: "结构化" }).first().click();
-      const dialog = page.getByRole("alertdialog", { name: "切换回结构化提示词？" });
-      await expect(dialog.getByRole("button", { name: "丢弃并切换" })).toBeVisible();
+      await page.getByRole("button", { name: "清空文本并改用结构化编辑", exact: true }).first().click();
+      const dialog = page.getByRole("alertdialog", { name: "清空文本并改用结构化编辑？" });
+      await expect(dialog.getByRole("button", { name: "清空文本并改用结构化编辑" })).toBeVisible();
       await waitForEntrance(dialog);
+    },
+  },
+  {
+    name: "分镜列表长 ID 在窄栏安全折行不溢出，搜索支持完整 ID、位置与正文且纯数字不误命中 ID",
+    path: BOARD_PATH,
+    api: {
+      ...API,
+      ...workspaceOverride(
+        { content_mode: "drama" },
+        {
+          scripts: {
+            "episode_1.json": {
+              ...recordedScript,
+              content_mode: "drama",
+              segments: undefined,
+              scenes: Array.from({ length: 12 }, (_, i) => {
+                const id = i === 0 ? "E1S01_split_long_suffix_1234567890" : shotId(i + 1);
+                return {
+                  ...scenes[i === 0 ? 0 : 1],
+                  scene_id: id,
+                  image_prompt: i === 1 ? "清晨码头的薄雾与孤舟" : "雨夜旧城茶馆木窗微开",
+                  video_prompt: "镜头缓慢推进。",
+                  utterances: [{ kind: "dialogue", speaker: CHARACTERS[0], text: "窗外还在下雨。" }],
+                  source_text: "雨夜无声。",
+                };
+              }),
+            },
+          },
+        },
+      ),
+    },
+    viewports: "both",
+    ready: boardReady,
+    act: async (page) => {
+      const list = shotList(page);
+      const longId = list.getByText("E1S01_split_long_suffix_1234567890", { exact: true });
+      await expect(longId).toBeVisible();
+      expect(await longId.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const idBounds = await box(longId);
+      const listBounds = await box(list);
+      expect(idBounds.x).toBeGreaterThanOrEqual(listBounds.x);
+      expect(idBounds.x + idBounds.width).toBeLessThanOrEqual(listBounds.x + listBounds.width);
+      expect(
+        await list.locator("div.overflow-y-auto").evaluate((node) => node.scrollWidth <= node.clientWidth),
+      ).toBe(true);
+      await expect(list.getByRole("img", { name: /^分镜 \d+$/ })).toHaveCount(0);
+
+      const searchbox = list.getByRole("searchbox", { name: "搜索分镜…" });
+      await searchbox.fill("  e1s12  ");
+      await expect(list.getByRole("listitem")).toHaveCount(1);
+      await expect(list.getByText("E1S12", { exact: true })).toBeVisible();
+
+      await searchbox.fill("2");
+      await expect(list.getByRole("listitem")).toHaveCount(1);
+      await expect(list.getByText("E1S02", { exact: true })).toBeVisible();
+
+      await searchbox.fill("清晨码头");
+      await expect(list.getByRole("listitem")).toHaveCount(1);
+      await expect(list.getByText("E1S02", { exact: true })).toBeVisible();
+
+      await searchbox.fill("   ");
+      await expect(list.getByRole("listitem")).toHaveCount(12);
     },
   },
   {
@@ -357,6 +429,24 @@ defineRegionScenarios("分镜详情", [
       const move = page.waitForRequest(
         (request) => request.method() === "POST" && request.url().endsWith("/script-items/E1S02/move"),
       );
+      const refreshed = page.waitForResponse(
+        (response) => response.request().method() === "GET" && response.url().endsWith("/scripts/episode_1.json"),
+      );
+      await page.route("**/api/v1/projects/demo/scripts/episode_1.json", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            script: {
+              ...recordedScript,
+              content_mode: "drama",
+              segments: undefined,
+              scenes: [scenes[1], scenes[0], ...scenes.slice(2)],
+            },
+            revision: "rev-after-move",
+          }),
+        });
+      });
       await shotList(page).getByRole("button", { name: "调整「分镜 2」的顺序" }).focus();
       await page.keyboard.press("Space");
       await expect(page.getByText(/已拿起「分镜 2」/)).toBeAttached();
@@ -364,11 +454,76 @@ defineRegionScenarios("分镜详情", [
       await expect(page.getByText(/「分镜 2」移到第 1 项/)).toBeAttached();
       await page.keyboard.press("Space");
       expect((await move).postDataJSON()).toEqual({ script_file: "episode_1.json", after_id: null });
+      await refreshed;
+      await expect(shotList(page).getByRole("button", { name: "调整「分镜 1」的顺序" })).toBeEnabled();
+      const items = shotList(page).getByRole("listitem");
+      await expect(items.first().getByText("E1S02", { exact: true })).toBeVisible();
+      await expect(items.nth(1).getByText("E1S01", { exact: true })).toBeVisible();
     },
   },
 ]);
 
 defineViewportContracts("分镜详情", [
+  {
+    name: "窄媒体栏的双行字幕完整显示，并避开版本标签与原生控件",
+    viewport: { width: 1440, height: 900 },
+    path: BOARD_PATH,
+    api: {
+      ...API,
+      ...workspaceOverride(
+        { content_mode: "drama", aspect_ratio: "16:9" },
+        {
+          scripts: {
+            "episode_1.json": {
+              ...recordedScript, content_mode: "drama", segments: undefined,
+              scenes: [{
+                ...scenes[0],
+                generated_assets: { ...scenes[0].generated_assets, video_clip: "videos/scene_E1S01.mp4" },
+              }],
+            },
+          },
+        },
+      ),
+      "GET /api/v1/projects/demo/presentations/videos/E1S01?variant=post_production": {
+        status: 200,
+        body: {
+          selection: "current", currency: "current", timing: "mechanical", speech_mode: "narrator_voiceover",
+          video: {
+            artifact_path: "data:video/webm;base64," + landscapeVideo.toString("base64"),
+            start_microseconds: 0, duration_microseconds: 2_000_000, audio_enabled: true, gain: 1,
+          },
+          subtitles: [{ start_microseconds: 0, duration_microseconds: 2_000_000, text: "第一行字幕\n第二行字幕" }],
+        },
+      },
+    },
+    ready: boardReady,
+    act: async (page) => {
+      const video = page.getByLabel("分镜 1 成片预览");
+      await video.scrollIntoViewIfNeeded();
+      await expect.poll(() => video.evaluate((el) => (el as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(2);
+      await expect(video).toHaveJSProperty("controls", true);
+      await video.hover();
+      const overlay = page.getByTestId("presentation-subtitle-overlay");
+      const cue = overlay.getByText("第一行字幕 第二行字幕", { exact: true });
+      await expect(cue).toBeVisible();
+      const frame = await box(video);
+      const caption = await box(cue);
+      const badges = await box(page.getByRole("button", { name: "下载可编辑包" }).locator(".."));
+      expect(Math.abs(frame.width - 268)).toBeLessThanOrEqual(1);
+      expect(Math.abs(frame.height - 151)).toBeLessThanOrEqual(1);
+      const text = await cue.evaluate((el) => ({
+        clientHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+        lineHeight: parseFloat(getComputedStyle(el).lineHeight),
+      }));
+      expect(text.clientHeight).toBeGreaterThanOrEqual(2 * text.lineHeight);
+      expect(text.scrollHeight).toBeLessThanOrEqual(text.clientHeight);
+      expect(caption.y).toBeGreaterThanOrEqual(badges.y + badges.height);
+      expect(await overlay.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+      const nativeControlsReservePx = 72;
+      expect(frame.y + frame.height - caption.y - caption.height).toBeGreaterThanOrEqual(nativeControlsReservePx);
+    },
+  },
   {
     name: "宽屏下分镜图与视频并排展示",
     viewport: { width: 1920, height: 1080 },

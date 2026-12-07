@@ -29,6 +29,7 @@ LIST_GRIDS = ToolDeclaration(
     migration=BLOCKED,
     domain_key="grids",
     handler=list_grids,
+    read_only=True,
     summary=list_grids_summary,
 )
 

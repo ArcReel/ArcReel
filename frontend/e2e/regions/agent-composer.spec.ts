@@ -10,6 +10,7 @@ const PANEL_WIDTH_KEY = "arcreel_assistant_panel_width";
 const ASK_SESSION_ID = "session-ask";
 const IDLE_SESSION_ID = "session-0";
 const QUEUE_SESSION_ID = "session-queue";
+const BLOCKED_PATH = `/projects/demo/${"x".repeat(180)}.json`;
 
 const IMAGE_DATA =
   "iVBORw0KGgoAAAANSUhEUgAAAKAAAABgCAIAAAAVRe7OAAAA+UlEQVR42u3bQQ0AIAwDwKnihQI08EAVeidjYVxSA+29G3vdkox5SvJb3wAMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwbcCtjQvfsCBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAED7gVsaA9/wIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwIABAwYMGDBgwM/0TQmWp5SVOq3vAAAAAElFTkSuQmCC";
@@ -249,6 +250,56 @@ defineRegionScenarios("Agent 输入区", [
       await expect(questionnaire(page).getByRole("button", { name: "下一题" })).toBeInViewport();
       const flowHeight = (await transcript(page).boundingBox())?.height ?? 0;
       expect(flowHeight, "问卷与待办之上仍要留出消息区").toBeGreaterThan(48);
+    },
+  },
+  {
+    name: "320px 面板内的审批卡片完整显示长路径",
+    path: EPISODE_PATH,
+    api: {
+      ...ASK_API,
+      [`GET ${SESSIONS_PATH}/${ASK_SESSION_ID}/entries/stream`]: {
+        status: 200,
+        body: [
+          "retry: 30000", "",
+          "event: approval",
+          `data: ${JSON.stringify({ approval_id: "read", tool_name: "Read", category: "file_read", blocked_path: BLOCKED_PATH })}`, "",
+          "event: status", 'data: {"status":"running"}', "", "",
+        ].join("\n"),
+      },
+    },
+    ready: async (page) => { await page.getByText(BLOCKED_PATH, { exact: true }).waitFor(); },
+    act: async (page) => {
+      const card = agentPanel(page).getByRole("region", { name: "待审批操作" });
+      await withPanelWidth(page, 320, () => card.waitFor());
+      const path = card.getByText(BLOCKED_PATH, { exact: true });
+      await expect(path).toBeInViewport({ ratio: 1 });
+      expect(await card.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(320);
+      expect(await path.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    },
+  },
+  {
+    name: "320px 面板内禁用的权限选择器仍显示当前模式提示",
+    path: EPISODE_PATH,
+    api: {
+      ...QUEUE_API,
+      [`GET ${SESSIONS_PATH}/${QUEUE_SESSION_ID}`]: {
+        status: 200, body: { session: { ...QUEUE_SESSION, permission_mode: "approval-required" } },
+      },
+    },
+    ready: queueReady,
+    act: async (page) => {
+      await withPanelWidth(page, 320, queueReady);
+      const panel = agentPanel(page);
+      const label = "权限模式：每次审批";
+      const mode = panel.getByRole("combobox", { name: label });
+      await expect(mode).toBeDisabled();
+      await expect(mode).toHaveAttribute("title", label);
+      await expect(mode).toBeInViewport({ ratio: 1 });
+      const stop = panel.getByRole("button", { name: "停止回复", exact: true });
+      await expect(stop).toBeInViewport({ ratio: 1 });
+      const panelBounds = (await panel.boundingBox())!;
+      const stopBounds = (await stop.boundingBox())!;
+      expect(stopBounds.x + stopBounds.width).toBeLessThanOrEqual(panelBounds.x + panelBounds.width);
     },
   },
   {

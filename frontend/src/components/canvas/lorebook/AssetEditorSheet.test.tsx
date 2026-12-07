@@ -345,7 +345,7 @@ describe("资产详情 Sheet", () => {
     await user.click(within(sheet).getByRole("button", { name: "保存" }));
     await user.type(within(sheet).getByRole("textbox", { name: "描述" }), "，披风");
 
-    expect(within(sheet).getByRole("button", { name: "保存并预览" })).toBeDisabled();
+    expect(within(sheet).getByRole("button", { name: "保存并查看最终提示词" })).toBeDisabled();
     await act(() => saving.resolve({ success: true }));
   });
 
@@ -378,7 +378,7 @@ describe("资产详情 Sheet", () => {
     const sheet = await openAsset(user, "林夕");
     await user.type(within(sheet).getByRole("textbox", { name: "描述" }), "，佩剑");
 
-    await user.click(within(sheet).getByRole("button", { name: "保存并预览" }));
+    await user.click(within(sheet).getByRole("button", { name: "保存并查看最终提示词" }));
 
     expect(await screen.findByText(/白衣少女，佩剑/, { selector: "pre" })).toBeInTheDocument();
     expect(API.updateCharacter).toHaveBeenCalledWith("demo", "林夕", { description: "白衣少女，佩剑" });

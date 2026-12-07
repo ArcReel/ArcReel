@@ -173,6 +173,8 @@ def _expected_row(**overrides: Any) -> dict[str, Any]:
         "cache_read_tokens": None,
         "cache_write_5m_tokens": None,
         "cache_write_1h_tokens": None,
+        "billing_mode": "metered",
+        "api_equivalent_cost": None,
     }
     row.update(overrides)
     return row

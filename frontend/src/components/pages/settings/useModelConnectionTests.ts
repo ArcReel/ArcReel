@@ -126,10 +126,8 @@ function isAbortError(err: unknown): boolean {
 
 export function needsBillingConfirmation(
   models: readonly ProviderModelItem[],
-  options: { isBatch?: boolean } = {},
 ): boolean {
-  if (options.isBatch || models.length > 1) return true;
-  return models.some((m) => m.media_type !== "text");
+  return models.length > 0;
 }
 
 export function useModelConnectionTests(

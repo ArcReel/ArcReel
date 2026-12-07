@@ -51,6 +51,8 @@ class ApiCall(TimestampMixin, UserOwnedMixin, Base):
     cache_read_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cache_write_5m_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cache_write_1h_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    billing_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="metered", server_default="metered")
+    api_equivalent_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
     __table_args__ = (
         Index("idx_api_calls_project_name", "project_name"),
         Index("idx_api_calls_call_type", "call_type"),
