@@ -243,6 +243,8 @@ class FakeEngineSessionHandle:
         if message_uuid not in self._waiting:
             return False
         task = self._waiting.pop(message_uuid)
+        if self._driver.before_cancel_queued is not None:
+            await self._driver.before_cancel_queued(self, message_uuid)
         if task is not None:
             task.cancel()
         return True
@@ -270,6 +272,8 @@ class FakeEngineSessionHandle:
         self.active_permission_mode = effective
 
     async def get_context_usage(self) -> dict[str, Any] | None:
+        if self._driver.context_usage is not None:
+            return await self._driver.context_usage()
         return {
             "model": self.active_model or self._driver.default_model,
             "totalTokens": self._driver.default_input_tokens,
@@ -325,7 +329,9 @@ class FakeEngineDriver:
     default_output_tokens: int = 250
     accept_inputs: bool = True
     turn_handler: TurnHandler | None = None
+    context_usage: Callable[[], Awaitable[dict[str, Any] | None]] | None = None
     before_start: Callable[[FakeEngineSessionHandle], Awaitable[None]] | None = None
+    before_cancel_queued: Callable[[FakeEngineSessionHandle, str], Awaitable[None]] | None = None
     fail_next_start: BaseException | None = None
     fail_next_send: BaseException | None = None
     fail_next_set_model: BaseException | None = None

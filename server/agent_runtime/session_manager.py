@@ -9,7 +9,7 @@ import logging
 import os
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 from uuid import uuid4
@@ -386,6 +386,15 @@ class ManagedSession:
         self.turn_result = None
         return True
 
+    def can_evict(self, *, idle_before: float | None = None) -> bool:
+        return (
+            self.status != "running"
+            and not self.queued_messages
+            and not self.pending_questions
+            and not self.pending_approvals
+            and (idle_before is None or self.last_activity < idle_before)
+        )
+
     def find_queued_message(
         self, *, cli_uuid: str | None = None, message_id: str | None = None
     ) -> QueuedMessage | None:
@@ -486,16 +495,13 @@ class SessionManager:
     async def _patrol_loop(self) -> None:
         while not self._streams_stopped.is_set():
             await asyncio.sleep(60.0)
-            now = time.monotonic()
-            for session_id, managed in list(self.sessions.items()):
-                if (
-                    managed.status != "running"
-                    and not managed.queued_messages
-                    and not managed.pending_questions
-                    and not managed.pending_approvals
-                    and (now - managed.last_activity) > self.idle_timeout_seconds
-                ):
-                    await self.close_session(session_id, reason="idle timeout")
+            await self.evict_idle_sessions()
+
+    async def evict_idle_sessions(self) -> None:
+        cutoff = time.monotonic() - self.idle_timeout_seconds
+        for managed in list(self.sessions.values()):
+            if managed.can_evict(idle_before=cutoff):
+                await self._close_resident(managed, reason="idle timeout", only_if_idle=True, idle_before=cutoff)
 
     def _db_session_factory(self):
         return getattr(self.meta_store, "_session_factory", None) or async_session_factory
@@ -658,22 +664,15 @@ class SessionManager:
                 return probe.account_ref
         except Exception:
             logger.debug("探测订阅账号身份失败 engine=%s", driver.engine_kind, exc_info=True)
-        return connection.account_ref
+        return None
 
-    async def _verify_account_identity(
-        self,
-        *,
-        expected_account_ref: str | None,
-        driver: AgentEngineDriver,
-        connection: AgentConnection | None,
-    ) -> str | None:
-        live_ref = await self._resolve_live_account_ref(driver, connection)
-        if expected_account_ref and live_ref != expected_account_ref:
+    @staticmethod
+    def _verify_account_identity(expected_account_ref: str | None, actual_account_ref: str | None) -> None:
+        if expected_account_ref and actual_account_ref != expected_account_ref:
             raise EngineAccountMismatchError(
                 expected_account_ref=expected_account_ref,
-                actual_account_ref=live_ref,
+                actual_account_ref=actual_account_ref,
             )
-        return live_ref
 
     async def _load_always_allowed_rules(self) -> set[str]:
         factory = self._db_session_factory()
@@ -694,21 +693,12 @@ class SessionManager:
             await repo.upsert(APPROVAL_ALWAYS_SETTING_KEY, json.dumps(sorted(rules)))
 
     async def _evict_if_at_capacity(self, *, excluding: str | None = None) -> None:
-        if len(self.sessions) < self.max_sessions:
-            return
-        candidates = [
-            (managed.last_activity, sid)
-            for sid, managed in self.sessions.items()
-            if sid != excluding
-            and managed.status != "running"
-            and not managed.queued_messages
-            and not managed.pending_questions
-            and not managed.pending_approvals
-        ]
-        if not candidates:
-            raise SessionCapacityError("all session slots are busy")
-        candidates.sort()
-        await self.close_session(candidates[0][1], reason="capacity eviction")
+        while len(self.sessions) >= self.max_sessions:
+            candidates = (m for sid, m in self.sessions.items() if sid != excluding and m.can_evict())
+            oldest = min(candidates, key=lambda m: m.last_activity, default=None)
+            if oldest is None:
+                raise SessionCapacityError("all session slots are busy")
+            await self._close_resident(oldest, reason="capacity eviction", only_if_idle=True)
 
     async def _open_handle_for_session(
         self,
@@ -736,11 +726,10 @@ class SessionManager:
             supported_modes=driver.capabilities.supported_permission_modes,
             enforces_approval_required=driver.capabilities.enforces_approval_required,
         )
-        live_account_ref = await self._verify_account_identity(
-            expected_account_ref=expected_account_ref,
-            driver=driver,
-            connection=connection,
-        )
+        is_subscription = connection is not None and connection.auth_mode == "subscription"
+        live_account_ref = await self._resolve_live_account_ref(driver, connection)
+        if live_account_ref is not None or not is_subscription:
+            self._verify_account_identity(expected_account_ref, live_account_ref)
 
         project_cwd = self._project_cwd(project_name)
         pricing = agent_pricing(connection, settings) if connection is not None else AgentPricing()
@@ -872,6 +861,30 @@ class SessionManager:
                 on_approval=_on_approval,
             )
 
+            if (
+                is_subscription
+                and expected_account_ref
+                and live_account_ref is None
+                and (resume_thread_id or fork_from_thread_id)
+            ):
+                identity_spec = replace(
+                    spec,
+                    resume_thread_id=None,
+                    fork_from_thread_id=None,
+                    fork_anchor_uuid=None,
+                    mcp_url=None,
+                    mcp_bearer_token=None,
+                    on_question=None,
+                    on_approval=None,
+                )
+                identity_handle = await driver.open_session(identity_spec)
+                try:
+                    await identity_handle.start()
+                    live_account_ref = identity_handle.account_ref
+                    self._verify_account_identity(expected_account_ref, live_account_ref)
+                finally:
+                    await identity_handle.close()
+
             handle = await driver.open_session(spec)
             channel = existing_channel or self._get_or_create_channel(session_id)
             managed = ManagedSession(
@@ -901,18 +914,10 @@ class SessionManager:
             managed_holder.append(managed)
 
             await handle.start()
-            is_subscription = connection is not None and connection.auth_mode == "subscription"
             actual_account_ref = (handle.account_ref or live_account_ref) if is_subscription else live_account_ref
-            if (
-                is_subscription
-                and expected_account_ref
-                and actual_account_ref
-                and actual_account_ref != expected_account_ref
-            ):
-                raise EngineAccountMismatchError(
-                    expected_account_ref=expected_account_ref,
-                    actual_account_ref=actual_account_ref,
-                )
+            if is_subscription and actual_account_ref is None and connection is not None:
+                expected_account_ref = expected_account_ref or connection.account_ref
+            self._verify_account_identity(expected_account_ref, actual_account_ref)
             managed.account_ref = actual_account_ref
         except BaseException as exc:
             pending_channel = self._pending_channels.get(session_id)
@@ -955,12 +960,16 @@ class SessionManager:
                     await self._handle_engine_frame(managed, frame)
                 else:
                     async with managed.send_lock:
+                        if self.sessions.get(managed.session_id) is not managed:
+                            break
                         await self._handle_engine_frame(managed, frame)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             logger.exception("引擎事件流异常 session_id=%s", managed.session_id)
             async with managed.send_lock:
+                if self.sessions.get(managed.session_id) is not managed:
+                    return
                 try:
                     await self._record_turn_usage(managed, "error")
                     await self.meta_store.update_status(managed.session_id, "error")
@@ -980,17 +989,23 @@ class SessionManager:
                     await self._teardown_managed(managed)
         finally:
             async with managed.send_lock:
-                if managed.status == "running":
-                    final_status: SessionStatus = "interrupted" if managed.interrupt_requested else "idle"
-                    managed.status = final_status
-                    with contextlib.suppress(Exception):
-                        await self.meta_store.update_status(managed.session_id, final_status)
-                    managed.channel.broadcast(
-                        {"type": "runtime_status", "session_id": managed.session_id, "status": final_status}
-                    )
                 if self.sessions.get(managed.session_id) is managed:
+                    await self._settle_disconnected_turn(managed)
                     self._detach_resident(managed)
                     await self._teardown_managed(managed)
+
+    async def _settle_disconnected_turn(self, managed: ManagedSession) -> None:
+        if managed.status != "running":
+            return
+        final_status: SessionStatus = (
+            resolve_result_status(managed.turn_result)
+            if managed.turn_result is not None
+            else ("interrupted" if managed.interrupt_requested else "idle")
+        )
+        managed.status = final_status
+        with contextlib.suppress(Exception):
+            await self.meta_store.update_status(managed.session_id, final_status)
+        managed.channel.broadcast({"type": "runtime_status", "session_id": managed.session_id, "status": final_status})
 
     async def _handle_engine_frame(self, managed: ManagedSession, frame: dict[str, Any]) -> None:
         managed.last_activity = time.monotonic()
@@ -1085,7 +1100,8 @@ class SessionManager:
                 managed.last_user_prompt = _content_text(queued.content)
             await self._record_accepted_input(managed, queued)
         elif state in ("cancelled", "dropped"):
-            if queued.withdrawal == "send_now" and queued.withdrawing:
+            if queued.withdrawal == "send_now":
+                self._confirm_send_now_withdrawal(managed, queued)
                 return
             queued.withdrawn = True
         else:
@@ -1104,7 +1120,7 @@ class SessionManager:
 
     async def _settle_turn_idle(self, managed: ManagedSession) -> None:
         async with managed.send_lock:
-            if managed.status != "running":
+            if self.sessions.get(managed.session_id) is not managed or managed.status != "running":
                 return
             managed.engine_turn_open = False
             result_frame, managed.turn_result = managed.turn_result, None
@@ -1478,7 +1494,7 @@ class SessionManager:
         session_id: str,
         approval_id: str,
         resolution: ApprovalResolution,
-    ) -> None:
+    ) -> Literal["accepted", "rule_saved"]:
         managed = self.sessions.get(session_id)
         if managed is None:
             raise FileNotFoundError(f"session {session_id} is not active")
@@ -1492,14 +1508,14 @@ class SessionManager:
         try:
             if resolution.decision == "allow_always":
                 await self._persist_always_allowed_rule(rule_key)
+                if pending.decision_future.done():
+                    return "rule_saved"
         except Exception as exc:
             if not pending.decision_future.done():
                 pending.decision_future.set_exception(exc)
             raise
         finally:
             pending.submitting = False
-        if pending.decision_future.done():
-            raise FileNotFoundError(f"approval {approval_id} is no longer pending")
         if resolution.decision in ("allow_session", "allow_always"):
             managed.session_allowed_rules.add(rule_key)
         pending.decision_future.set_result(resolution)
@@ -1511,6 +1527,7 @@ class SessionManager:
                 "decision": resolution.decision,
             }
         )
+        return "accepted"
 
     async def withdraw_queued_message(
         self,
@@ -1604,6 +1621,25 @@ class SessionManager:
         finally:
             managed.channel.broadcast({"type": "queued_message", "op": "upsert", "message": queued.to_payload()})
 
+    def _confirm_send_now_withdrawal(self, managed: ManagedSession, queued: QueuedMessage) -> None:
+        managed.sent_message_entries.pop(queued.cli_uuid, None)
+        queued.cli_uuid = str(uuid4())
+        queued.state = "unsent"
+        queued.withdrawal = None
+        sid = managed.session_id
+        resident = self.sessions.get(sid)
+        if resident is not managed:
+            messages = resident.queued_messages if resident else self._pending_messages.setdefault(sid, [])
+            messages.append(queued)
+            unknown = self._unrecorded_inputs.get(sid, {})
+            if queued.client_key is not None and unknown.get(queued.client_key) is None:
+                unknown.pop(queued.client_key, None)
+                if not unknown:
+                    self._unrecorded_inputs.pop(sid, None)
+        channel = resident.channel if resident else self._pending_channels.get(sid)
+        if channel is not None:
+            channel.broadcast({"type": "queued_message", "op": "upsert", "message": queued.to_payload()})
+
     async def send_queued_message_now(
         self,
         session_id: str,
@@ -1619,20 +1655,27 @@ class SessionManager:
             raise QueuedMessageNotFoundError(message_id)
         if before_deliver is not None:
             await before_deliver()
+        if self.sessions.get(session_id) is not managed or queued not in managed.queued_messages:
+            raise QueuedMessageNotFoundError(message_id)
         if queued.withdrawing:
             raise QueuedMessageWithdrawalPendingError(message_id)
         queued.withdrawal = "send_now"
         queued.withdrawing = True
         try:
-            if queued.state == "queued" and not await managed.handle.cancel_queued_message(queued.cli_uuid):
-                return "accepted"
+            cancelled = queued.state == "unsent" or await managed.handle.cancel_queued_message(queued.cli_uuid)
             async with managed.send_lock:
-                managed.sent_message_entries.pop(queued.cli_uuid, None)
-                queued.cli_uuid = str(uuid4())
+                if queued not in managed.queued_messages:
+                    return "accepted"
+                if queued.state == "queued":
+                    if not cancelled:
+                        return "accepted"
+                    self._confirm_send_now_withdrawal(managed, queued)
+                if self.sessions.get(session_id) is not managed:
+                    raise EngineInputNotSentError("Engine disconnected before redelivery")
+                queued.withdrawal = None
                 await self._redeliver(managed, queued, priority="now")
             return "sent"
         finally:
-            queued.withdrawal = None
             queued.withdrawing = False
 
     async def interrupt_session(self, session_id: str) -> SessionStatus:
@@ -1669,12 +1712,7 @@ class SessionManager:
             raise SessionArchivedError(session_id)
 
         managed = self.sessions.get(session_id)
-        if managed is not None and (
-            managed.status == "running"
-            or managed.queued_messages
-            or managed.pending_questions
-            or managed.pending_approvals
-        ):
+        if managed is not None and not managed.can_evict():
             raise SessionBusyError(f"session {session_id} is busy")
 
         connection, settings = await self._load_connection_and_settings(target_connection_id)
@@ -1779,11 +1817,9 @@ class SessionManager:
                 except Exception as exc:
                     raise SessionConfigSwitchError(f"reconnect config switch failed: {exc}") from exc
         else:
-            target_account = await self._verify_account_identity(
-                expected_account_ref=target_account,
-                driver=driver,
-                connection=connection,
-            )
+            live_account = await self._resolve_live_account_ref(driver, connection)
+            self._verify_account_identity(target_account, live_account)
+            target_account = live_account
 
         new_account_ref = new_managed.account_ref if new_managed is not None else target_account
         try:
@@ -1872,16 +1908,31 @@ class SessionManager:
 
     async def close_session(self, session_id: str, *, reason: str = "") -> None:
         managed = self.sessions.get(session_id)
-        if managed is None:
-            return
-        async with managed.send_lock:
-            if self.sessions.get(session_id) is not managed:
-                return
-            self._detach_resident(managed)
-        logger.debug("关闭会话 session_id=%s reason=%s", session_id, reason)
-        await self._teardown_managed(managed)
+        if managed is not None:
+            await self._close_resident(managed, reason=reason)
 
-    async def _teardown_managed(self, managed: ManagedSession, *, close_channel: bool = False) -> None:
+    async def _close_resident(
+        self,
+        managed: ManagedSession,
+        *,
+        reason: str,
+        only_if_idle: bool = False,
+        idle_before: float | None = None,
+    ) -> None:
+        async with managed.send_lock:
+            if self.sessions.get(managed.session_id) is not managed:
+                return
+            if only_if_idle and not managed.can_evict(idle_before=idle_before):
+                return
+            was_running = managed.status == "running"
+            await self._settle_disconnected_turn(managed)
+            self._detach_resident(managed)
+        logger.debug("关闭会话 session_id=%s reason=%s", managed.session_id, reason)
+        await self._teardown_managed(managed, interrupt_first=was_running)
+
+    async def _teardown_managed(
+        self, managed: ManagedSession, *, close_channel: bool = False, interrupt_first: bool = False
+    ) -> None:
         self._revoke_mcp_token(managed)
         for pq in list(managed.pending_questions.values()):
             if not pq.answer_future.done():
@@ -1893,7 +1944,7 @@ class SessionManager:
         managed.pending_approvals.clear()
 
         with contextlib.suppress(Exception):
-            await managed.handle.close(interrupt_first=managed.status == "running")
+            await managed.handle.close(interrupt_first=interrupt_first or managed.status == "running")
 
         if (
             managed._event_task is not None

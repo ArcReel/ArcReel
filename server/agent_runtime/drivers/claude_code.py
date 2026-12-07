@@ -91,23 +91,23 @@ def resolve_claude_cli_path(explicit_path: str | None = None) -> str | None:
     if explicit_path and explicit_path.strip():
         candidate = Path(explicit_path.strip()).expanduser()
         if candidate.is_file():
-            return str(candidate)
+            return str(candidate.absolute())
         found = shutil.which(explicit_path.strip())
         if found:
-            return found
+            return str(Path(found).absolute())
         return None
 
     env_path = os.environ.get("ARCREEL_CLAUDE_CLI_PATH", "").strip()
     if env_path:
         candidate = Path(env_path).expanduser()
         if candidate.is_file():
-            return str(candidate)
+            return str(candidate.absolute())
 
     is_windows = platform.system() == "Windows"
     binary_name = "claude.exe" if is_windows else "claude"
     found = shutil.which(binary_name)
     if found and not (is_windows and found.lower().endswith((".bat", ".cmd"))):
-        return found
+        return str(Path(found).absolute())
 
     candidates = (
         [Path.home() / ".local/bin/claude.exe"]
@@ -370,7 +370,7 @@ class ClaudeCodeSessionHandle:
         self._req_counter = 0
         self._closed = False
         self._engine_thread_id: str | None = spec.resume_thread_id
-        self._account_ref: str | None = spec.connection.account_ref if spec.connection is not None else None
+        self._account_ref: str | None = None
         self._effective_permission_mode: PermissionMode = resolve_effective_permission_mode(
             spec.permission_mode,
             engine_kind="claude_code",

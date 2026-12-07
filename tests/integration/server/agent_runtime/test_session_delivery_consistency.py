@@ -5,6 +5,7 @@ import asyncio
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.util import await_only
 
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, EngineInputNotSentError
@@ -13,6 +14,7 @@ from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.session_manager import QueuedMessageNotFoundError, UnrecordedMessageError
 from server.agent_runtime.wakeup_delivery import wakeup_client_key
 from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
+from tests.unit.server.agent_runtime.cli_process_support import database_event
 
 
 @pytest.fixture
@@ -87,7 +89,7 @@ async def test_failed_permanent_approval_reaches_submitter_and_engine_and_prompt
 
 
 async def test_hot_switch_during_idle_usage_read_discards_old_snapshot(conversation):
-    sid, first, service, _, _ = conversation
+    sid, first, service, driver, _ = conversation
     manager = service.session_manager
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -96,7 +98,7 @@ async def test_hot_switch_during_idle_usage_read_discards_old_snapshot(conversat
         await release.wait()
         return {"model": "old-model", "totalTokens": 123, "maxTokens": 200, "percentage": 61.5}
 
-    first.handle.get_context_usage = delayed_usage
+    driver.context_usage = delayed_usage
     async with manager.stream_messages(sid) as stream, asyncio.timeout(5):
         finish_turn(first)
         await entered.wait()
@@ -223,3 +225,83 @@ async def test_confirmed_unsent_item_can_be_redelivered(conversation, reattach):
         handle.push_event({"type": "command_lifecycle", "state": "started", "command_uuid": sent["message_uuid"]})
         await wait_message(stream, "queued_message", op="remove", id=queued["id"])
     assert (await service.event_log_store.find_by_client_key(sid, "urgent"))["uuid"] == queued["id"]
+
+
+@pytest.mark.parametrize(
+    ("frame", "expected"),
+    [
+        ({"subtype": "success"}, "completed"),
+        ({"subtype": "error_during_execution", "is_error": True}, "error"),
+        ({"session_status": "interrupted"}, "interrupted"),
+    ],
+)
+async def test_eof_preserves_received_result(conversation, frame, expected):
+    sid, first, service, _, _ = conversation
+    async with service.session_manager.stream_messages(sid) as stream:
+        first.emit({"type": "result", **frame})
+        first.handle.end_event_stream()
+        terminal = await wait_message(stream, "runtime_status")
+        assert terminal["status"] == expected
+    assert (await service.meta_store.get(sid)).status == expected
+
+
+@pytest.mark.parametrize("confirmation", ["lifecycle", "control"])
+async def test_confirmed_cancellation_at_disconnect_remains_available_for_resend(conversation, confirmation):
+    sid, _, service, driver, _ = conversation
+    manager = service.session_manager
+    driver.accept_inputs = False
+    queued = (await service.send_or_create("demo", "urgent", session_id=sid, client_key="urgent"))["queued_message"]
+    disconnected = asyncio.Event()
+
+    async def cancel_then_disconnect(handle, message_uuid):
+        if confirmation == "lifecycle":
+            handle.push_event({"type": "command_lifecycle", "state": "cancelled", "command_uuid": message_uuid})
+        handle.end_event_stream()
+        await disconnected.wait()
+        if confirmation == "lifecycle":
+            raise ConnectionError("control stream closed")
+
+    driver.before_cancel_queued = cancel_then_disconnect
+    async with manager.stream_messages(sid) as stream, asyncio.timeout(5):
+        send_now = asyncio.create_task(service.send_queued_message_now("demo", sid, queued["id"]))
+        try:
+            await wait_message(stream, "runtime_status")
+        finally:
+            disconnected.set()
+        error = ConnectionError if confirmation == "lifecycle" else EngineInputNotSentError
+        with pytest.raises(error):
+            await send_now
+    pending = manager.get_queued_messages_snapshot(sid)
+    assert [(item["id"], item["state"]) for item in pending] == [(queued["id"], "unsent")]
+    resent = await service.resend_queued_message("demo", sid, queued["id"])
+    assert resent["queued_message"]["state"] == "queued"
+    assert [message["content"] for message in driver.handles[-1].sent_messages] == ["urgent"]
+
+
+async def test_committed_permanent_rule_is_reported_when_engine_cancels(conversation):
+    sid, first, service, _, factory = conversation
+    request = ApprovalRequest(approval_id="one", session_id=sid, category="command", tool_name="Bash")
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    def gate_commit(conn):
+        entered.set()
+        await_only(release.wait())
+
+    async with service.session_manager.stream_messages(sid) as stream, asyncio.timeout(5):
+        approval = asyncio.create_task(first.request_approval(request))
+        await wait_message(stream, "approval")
+        with database_event(factory.kw["bind"].sync_engine, "commit", gate_commit):
+            response = asyncio.create_task(
+                service.respond_approval(sid, "one", ApprovalResolution(decision="allow_always"))
+            )
+            try:
+                await entered.wait()
+                approval.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await approval
+                await wait_message(stream, "approval_resolved", decision="cancelled")
+            finally:
+                release.set()
+            assert (await response)["status"] == "rule_saved"
+        following = await first.request_approval(request.model_copy(update={"approval_id": "two"}))
+        assert following.decision == "allow_once"

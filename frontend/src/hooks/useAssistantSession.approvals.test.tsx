@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { AgentCopilot } from "@/components/copilot/AgentCopilot";
+import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { SessionMeta } from "@/types";
@@ -79,6 +80,18 @@ describe("approval cards", () => {
     expect(screen.getByTestId("agent-approval-card")).toHaveTextContent("Read B");
     act(() => stream.resolve("b"));
     expect(screen.queryByTestId("agent-approval-card")).not.toBeInTheDocument();
+  });
+
+  it("tells the user an always-allow rule was saved after the Agent cancelled the call", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "respondAssistantApproval").mockResolvedValue({ success: true, status: "rule_saved" });
+    const stream = await openApprovals();
+    act(() => stream.approval("a", "Read A"));
+
+    await user.click(screen.getByRole("button", { name: "始终允许" }));
+
+    expect(screen.queryByTestId("agent-approval-card")).not.toBeInTheDocument();
+    expect(useAppStore.getState().toast?.text).toContain("已保存永久允许规则");
   });
 
   it("updates replayed approvals in place and removes a resolved approval behind the head", async () => {

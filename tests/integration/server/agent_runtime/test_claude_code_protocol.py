@@ -187,6 +187,8 @@ async def test_disconnect_removes_unconfirmed_write_and_continues_subscription(c
                 {"type": "text", "text": "continue"}
             ]:
                 break
+        else:
+            pytest.fail("Original subscription ended before receiving the continuation")
 
 
 @pytest.mark.parametrize("busy", [True, False])

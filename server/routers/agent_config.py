@@ -614,10 +614,12 @@ class CompleteOAuthCallbackRequest(BaseModel):
 @router.get("/oauth/probe", response_model=EngineAuthProbe)
 async def probe_oauth(
     registry: RegistryDep,
+    _t: Translator,
     engine_kind: str = Query("claude_code"),
     cli_path: str | None = Query(None),
     state_dir: str | None = Query(None),
 ) -> EngineAuthProbe:
+    state_dir = _validated_state_dir(state_dir, _t)
     driver = registry.get(engine_kind)
     if driver is None:
         return EngineAuthProbe(engine_kind=engine_kind, cli_installed=False)
@@ -625,13 +627,14 @@ async def probe_oauth(
 
 
 @router.post("/oauth/login", response_model=OAuthLoginStart)
-async def start_oauth_login(registry: RegistryDep, body: StartOAuthLoginRequest) -> OAuthLoginStart:
+async def start_oauth_login(registry: RegistryDep, body: StartOAuthLoginRequest, _t: Translator) -> OAuthLoginStart:
+    state_dir = _validated_state_dir(body.state_dir, _t)
     try:
         driver = registry.require(body.engine_kind)
         return await driver.start_oauth_login(
             mode=body.mode,
             cli_path=body.cli_path,
-            state_dir=body.state_dir,
+            state_dir=state_dir,
         )
     except EngineError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

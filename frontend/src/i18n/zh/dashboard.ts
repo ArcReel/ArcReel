@@ -1601,6 +1601,7 @@ export default {
   agent_approval_feedback_placeholder: "输入给智能体的反馈说明…",
   agent_approval_send_feedback: "发送反馈",
   agent_approval_respond_failed: "提交审批结果失败",
+  agent_approval_rule_saved_after_cancel: "已保存永久允许规则。本次调用已被 Agent 取消，之后的同类操作将自动允许",
   agent_auth_mode_label: "认证方式",
   agent_auth_mode_subscription: "订阅账号登录",
   agent_auth_mode_api_key: "上游 API 密钥",

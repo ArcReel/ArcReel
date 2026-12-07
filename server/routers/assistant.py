@@ -61,6 +61,13 @@ from server.routers.agent_config import raise_unsupported_agent_effort
 
 logger = logging.getLogger(__name__)
 
+
+def _account_conflict(exc: EngineAccountMismatchError) -> ConflictError:
+    if exc.actual_account_ref is None:
+        return ConflictError("agent_session_account_unverified")
+    return ConflictError("agent_session_account_changed")
+
+
 router = APIRouter()
 
 assistant_service = AssistantService(project_root=PROJECT_ROOT)
@@ -212,7 +219,7 @@ async def send_message(
     except MissingAgentConnectionError as exc:
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:
-        raise ConflictError("agent_session_account_changed") from exc
+        raise _account_conflict(exc) from exc
     except InvalidPermissionModeError as exc:
         raise UnprocessableError("agent_permission_mode_invalid", value=exc.value) from exc
     except PermissionModeUnsupportedError as exc:
@@ -279,7 +286,7 @@ async def update_session_config(
     except MissingAgentConnectionError as exc:
         raise NotFoundError("agent_connection_not_found") from exc
     except EngineAccountMismatchError as exc:
-        raise ConflictError("agent_session_account_changed") from exc
+        raise _account_conflict(exc) from exc
     except CrossEngineSwitchUnsupportedError as exc:
         raise UnprocessableError("agent_cross_engine_switch_unsupported") from exc
     except InvalidPermissionModeError as exc:
@@ -345,7 +352,7 @@ async def rewrite_message(
     except MissingAgentConnectionError as exc:
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:
-        raise ConflictError("agent_session_account_changed") from exc
+        raise _account_conflict(exc) from exc
     except RewriteAnchorError as exc:
         raise BadRequestError("rewrite_anchor_invalid") from exc
     except PendingQuestionError as exc:
@@ -528,7 +535,7 @@ async def _act_on_queued_message(
     except MissingAgentConnectionError as exc:
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:
-        raise ConflictError("agent_session_account_changed") from exc
+        raise _account_conflict(exc) from exc
     except QueuedMessageNotFoundError as exc:
         raise NotFoundError("queued_message_not_found") from exc
     except QueuedMessageWithdrawalPendingError as exc:

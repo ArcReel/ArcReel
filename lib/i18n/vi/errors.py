@@ -974,6 +974,7 @@ MESSAGES = {
     "agent_session_connection_deleted": "Kết nối Agent gắn với phiên này đã bị xóa. Hãy chọn lại kết nối trên thanh nhập trước khi gửi.",
     "agent_session_credential_deleted": "Kết nối Agent gắn với phiên này đã bị xóa. Hãy chọn lại kết nối trên thanh nhập trước khi gửi.",
     "agent_session_account_changed": "Tài khoản gói đăng ký hiện tại không khớp với tài khoản đã tạo phiên này. Hãy đăng nhập lại hoặc tạo phiên mới.",
+    "agent_session_account_unverified": "Tạm thời không thể xác minh tài khoản đăng ký hiện tại nên phiên này chưa được khôi phục. Hãy đảm bảo CLI đã đăng nhập tài khoản đã tạo phiên rồi thử lại.",
     "agent_session_archived_readonly": "Phiên cũ này đã được lưu trữ ở chế độ chỉ đọc và không thể tiếp tục trò chuyện. Hãy tạo phiên mới.",
     "agent_cross_engine_switch_unsupported": "Không hỗ trợ chuyển đổi engine ngay trong phiên hiện tại. Hãy tạo phiên mới.",
     "agent_permission_mode_invalid": "Chế độ quyền không hợp lệ: {value}",

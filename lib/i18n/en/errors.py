@@ -972,6 +972,7 @@ MESSAGES = {
     "agent_session_connection_deleted": "The agent connection bound to this session was deleted. Re-select a connection in the composer bar before sending.",
     "agent_session_credential_deleted": "The agent connection bound to this session was deleted. Re-select a connection in the composer bar before sending.",
     "agent_session_account_changed": "The signed-in subscription account no longer matches the account that created this session. Sign back in or start a new session.",
+    "agent_session_account_unverified": "The current subscription account could not be verified, so this session was not resumed. Make sure the CLI is signed in to the account that created the session, then try again.",
     "agent_session_archived_readonly": "This legacy session is archived as read-only and cannot continue chatting. Start a new session instead.",
     "agent_cross_engine_switch_unsupported": "Switching engines within an active session is not supported. Start a new session for another engine.",
     "agent_permission_mode_invalid": "Invalid permission mode: {value}",

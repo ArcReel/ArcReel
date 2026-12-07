@@ -27,6 +27,7 @@ from server.agent_runtime.delegation import (
     DelegateTaskRequest,
 )
 from server.agent_runtime.driver import (
+    AgentEngineDriver,
     ApprovalRequest,
     ApprovalResolution,
     DriverRegistry,
@@ -60,7 +61,7 @@ from server.session_mcp import (
 from server.tool_runtime import CallerContext, ProjectScope
 
 
-async def _make_env(tmp_path: Path, driver: FakeEngineDriver, *, admission_locks: KeyedLocks | None = None):
+async def _make_env(tmp_path: Path, driver: AgentEngineDriver, *, admission_locks: KeyedLocks | None = None):
     db_path = tmp_path / "runtime.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
     async with engine.begin() as conn:
@@ -212,76 +213,46 @@ async def test_reconnect_switch_keeps_live_handle_mcp_token_valid(tmp_path: Path
 
 @pytest.mark.asyncio
 async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_path: Path) -> None:
-    release_first = asyncio.Event()
+    settle_entered, release_settle = asyncio.Event(), asyncio.Event()
+    finish_next = asyncio.Event()
 
-    async def first_turn(ctx: FakeTurnContext) -> None:
-        await release_first.wait()
-        await ctx.handle._default_turn_handler(ctx)
+    async def gated_context_usage() -> None:
+        settle_entered.set()
+        await release_settle.wait()
 
-    driver = FakeEngineDriver(turn_handler=first_turn)
-    engine, _factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
+    async def turn(ctx: FakeTurnContext) -> None:
+        ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
+        if ctx.content == "next":
+            ctx.emit({"type": "assistant", "content": [{"type": "text", "text": "next turn entered"}]})
+            await finish_next.wait()
+        ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+
+    driver = FakeEngineDriver(turn_handler=turn, context_usage=gated_context_usage)
+    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    manager = service.session_manager
     try:
-        res = await service.send_or_create("demo", "first")
-        session_id = res["session_id"]
-        async with service.session_manager.stream_messages(session_id) as stream, asyncio.timeout(5):
-            release_first.set()
+        session_id = (await service.send_or_create("demo", "first"))["session_id"]
+        async with manager.stream_messages(session_id) as stream, asyncio.timeout(5):
+            await settle_entered.wait()
+            await service.send_or_create("demo", "next", session_id=session_id)
+            release_settle.set()
+            async for item in stream:
+                if isinstance(item, LiveMessage):
+                    assert item.message.get("type") != "runtime_status" or item.message["status"] != "completed"
+                    if item.message.get("entry", {}).get("content") == [{"type": "text", "text": "next turn entered"}]:
+                        break
+            else:
+                pytest.fail("session stream closed before the next turn")
+            assert await manager.get_status(session_id) == "running"
+            finish_next.set()
             async for item in stream:
                 if isinstance(item, LiveMessage) and item.message.get("status") == "completed":
                     break
-        driver.turn_handler = None
-        managed = service.session_manager.sessions[session_id]
-        handle = driver.handles[-1]
-
-        settle_entered = asyncio.Event()
-        release_settle = asyncio.Event()
-
-        async def _gated_context_usage() -> dict[str, object] | None:
-            settle_entered.set()
-            await release_settle.wait()
-            return None
-
-        handle.get_context_usage = _gated_context_usage
-        statuses: list[str] = []
-        original_broadcast = managed.channel.broadcast
-
-        def _record(payload: dict[str, object]) -> None:
-            if payload.get("type") == "runtime_status":
-                statuses.append(str(payload.get("status")))
-            original_broadcast(payload)
-
-        managed.channel.broadcast = _record
-
-        release_second_turn = asyncio.Event()
-        default_handler = handle._default_turn_handler
-
-        async def _second_turn(ctx: FakeTurnContext) -> None:
-            driver.turn_handler = None
-            ctx.handle.push_event({"type": "system", "subtype": "session_state_changed", "state": "running"})
-            ctx.emit({"type": "assistant", "content": [{"type": "text", "text": "third turn entered"}]})
-            await release_second_turn.wait()
-            await default_handler(ctx)
-
-        await service.send_or_create("demo", "second", session_id=session_id)
-        async with asyncio.timeout(5.0):
-            await settle_entered.wait()
-        driver.turn_handler = _second_turn
-        await service.send_or_create("demo", "third", session_id=session_id)
-        assert managed.status == "running"
-        statuses.clear()
-
-        async with service.session_manager.stream_messages(session_id) as stream, asyncio.timeout(5):
-            release_settle.set()
-            async for item in stream:
-                if isinstance(item, LiveMessage) and item.message.get("entry", {}).get("content") == [
-                    {"type": "text", "text": "third turn entered"}
-                ]:
-                    break
-        assert "completed" not in statuses
-        assert managed.status == "running"
-
-        release_second_turn.set()
-        await _wait_idle(service, session_id)
+            else:
+                pytest.fail("session stream closed before completion")
     finally:
+        release_settle.set()
+        finish_next.set()
         await service.shutdown()
         await engine.dispose()
 

@@ -1647,6 +1647,7 @@ export default {
   agent_approval_feedback_placeholder: "Введите комментарий для агента...",
   agent_approval_send_feedback: "Отправить",
   agent_approval_respond_failed: "Не удалось отправить решение",
+  agent_approval_rule_saved_after_cancel: "Правило «всегда разрешать» сохранено. Агент отменил этот вызов; такие действия теперь будут разрешаться автоматически",
   agent_auth_mode_label: "Аутентификация",
   agent_auth_mode_subscription: "Вход по подписке",
   agent_auth_mode_api_key: "Внешний API-ключ",

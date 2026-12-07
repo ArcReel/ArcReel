@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,7 +11,7 @@ import pytest
 from lib.db.models.agent_connection import AgentConnection
 from server.agent_runtime.driver import EngineCLINotFoundError, EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, ClaudeCodeSessionHandle
-from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
+from tests.unit.server.agent_runtime.cli_process_support import oauth_cli_process, stub_cli_spawn
 
 
 async def _spawned_env(
@@ -111,12 +110,11 @@ async def test_oauth_login_and_status_use_the_same_selected_config(
 ) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "parent-config"))
     config_dirs = {}
-    spawn = asyncio.create_subprocess_exec
 
     async def fake_cli(_cli: str, *args: str, env: dict[str, str], **kwargs: Any):
         if args[0] == "auth":
             config_dirs[args[1]] = env.get("CLAUDE_CONFIG_DIR")
-        return await spawn(sys.executable, "-c", """print('{"loggedIn": true}')""", env=env, **kwargs)
+        return oauth_cli_process(args)
 
     stub_cli_spawn(monkeypatch, fake_cli)
     monkeypatch.chdir(tmp_path)

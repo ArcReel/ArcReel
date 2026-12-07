@@ -1601,6 +1601,7 @@ export default {
   agent_approval_feedback_placeholder: "Enter feedback for the agent...",
   agent_approval_send_feedback: "Send feedback",
   agent_approval_respond_failed: "Failed to submit approval decision",
+  agent_approval_rule_saved_after_cancel: "The always-allow rule was saved. The Agent cancelled this call; matching actions will be allowed automatically from now on",
   agent_auth_mode_label: "Authentication",
   agent_auth_mode_subscription: "Subscription login",
   agent_auth_mode_api_key: "Upstream API Key",

@@ -824,9 +824,9 @@ class AssistantService:
             meta = await self.meta_store.get(session_id)
             if meta is None:
                 raise FileNotFoundError(f"session not found: {session_id}")
-        await self.session_manager.respond_approval(session_id, approval_id, resolution)
+        status = await self.session_manager.respond_approval(session_id, approval_id, resolution)
         return {
-            "status": "accepted",
+            "status": status,
             "session_id": session_id,
             "approval_id": approval_id,
             "decision": resolution.decision,

@@ -8,6 +8,7 @@ from lib.agent.session_config import (
     MissingAgentConnectionError,
     UnsupportedAgentReasoningEffortError,
 )
+from server.agent_runtime.driver import EngineAccountMismatchError
 from server.agent_runtime.service import SessionSupersededError
 from server.agent_runtime.session_manager import (
     SessionArchivedError,
@@ -112,6 +113,11 @@ class _FakeService:
         if permission_mode == "approval-required":
             raise PermissionModeUnsupportedError(
                 requested="approval-required", engine_kind="claude_code", reason="not supported"
+            )
+        if model in ("account-other", "account-unverified"):
+            raise EngineAccountMismatchError(
+                expected_account_ref="claude:org:a",
+                actual_account_ref="claude:org:b" if model == "account-other" else None,
             )
         if model == "history-locked":
             raise SessionTranscriptTransferError("The original Claude transcript is unavailable")
@@ -397,6 +403,12 @@ class TestAssistantRouter:
                 ).status_code
                 == 422
             )
+            other = client.patch(f"{PREFIX}/sessions/session-1/config", json={"model": "account-other"})
+            assert other.status_code == 409
+            assert "已变更" in str(other.json()["detail"])
+            unverified = client.patch(f"{PREFIX}/sessions/session-1/config", json={"model": "account-unverified"})
+            assert unverified.status_code == 409
+            assert "暂时无法核验" in str(unverified.json()["detail"])
             locked = client.patch(f"{PREFIX}/sessions/session-1/config", json={"model": "history-locked"})
             assert locked.status_code == 409
             assert "新建会话" in str(locked.json()["detail"])

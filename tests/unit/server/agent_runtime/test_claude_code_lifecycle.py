@@ -10,7 +10,7 @@ import pytest
 from lib.db.models.agent_connection import AgentConnection
 from server.agent_runtime.driver import EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, ClaudeCodeSessionHandle
-from tests.unit.server.agent_runtime.cli_process_support import CliProcess, stub_cli_spawn
+from tests.unit.server.agent_runtime.cli_process_support import CliProcess, oauth_cli_process, stub_cli_spawn
 
 
 class WaitingProcess:
@@ -71,13 +71,13 @@ async def test_expired_login_reaped_and_removed_without_polling(monkeypatch):
 
 async def test_account_limit_cache_is_scoped_to_requested_identity(monkeypatch, tmp_path):
     driver = ClaudeCodeDriver(default_cli_path=sys.executable)
-    proc = CliProcess(())
-    spawn = asyncio.create_subprocess_exec
+    email = "b@example.test"
+    proc = CliProcess((), account_email=email)
 
     async def fake_cli(_cli, *args, **kwargs):
         if "--input-format" in args:
             return proc
-        return await spawn(sys.executable, "-c", """print('{"loggedIn":true,"email":"b@example.test"}')""", **kwargs)
+        return oauth_cli_process(args, email=email)
 
     stub_cli_spawn(monkeypatch, fake_cli)
     account = (await driver.probe_auth()).account_ref

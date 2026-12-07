@@ -1597,6 +1597,7 @@ export default {
   agent_approval_feedback_placeholder: "Nhập phản hồi cho Agent...",
   agent_approval_send_feedback: "Gửi phản hồi",
   agent_approval_respond_failed: "Không thể gửi quyết định phê duyệt",
+  agent_approval_rule_saved_after_cancel: "Đã lưu quy tắc luôn cho phép. Agent đã hủy lần gọi này; các thao tác cùng loại sau này sẽ được tự động cho phép",
   agent_auth_mode_label: "Phương thức xác thực",
   agent_auth_mode_subscription: "Đăng nhập gói thuê bao",
   agent_auth_mode_api_key: "Khóa API nguồn",

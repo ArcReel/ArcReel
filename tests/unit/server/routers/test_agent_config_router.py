@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
+
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
@@ -11,6 +14,7 @@ from lib.db import get_async_session
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from server.agent_runtime.driver import DriverRegistry
+from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver
 from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
@@ -430,6 +434,23 @@ async def test_create_connection_rejects_relative_state_dir(agent_config_client)
     )
     assert response.status_code == 422
     assert (await agent_config_client.get(url)).json()["connections"] == []
+
+
+@pytest.mark.parametrize(("method", "endpoint", "field"), [("POST", "login", "json"), ("GET", "probe", "params")])
+async def test_oauth_rejects_relative_state_dir_before_spawning_cli(monkeypatch, method, endpoint, field):
+    async def unexpected_spawn(*args, **kwargs):
+        pytest.fail(f"Unexpected CLI invocation for {endpoint}")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", unexpected_spawn)
+    registry = DriverRegistry({"claude_code": ClaudeCodeDriver(default_cli_path=sys.executable)})
+    app = FastAPI()
+    app.include_router(agent_config.router, prefix="/api/v1")
+    app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.request(
+            method, f"/api/v1/agent/oauth/{endpoint}", **{field: {"state_dir": "profiles/demo"}}
+        )
+    assert response.status_code == 422
 
 
 async def test_relative_update_preserves_home_relative_state_dir(agent_config_client):

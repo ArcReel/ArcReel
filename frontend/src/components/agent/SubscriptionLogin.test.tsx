@@ -172,6 +172,11 @@ describe("subscription login", () => {
     expect(screen.getByRole("button", { name: "打开浏览器登录" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
     expect(screen.queryByText(/Creator B/)).not.toBeInTheDocument();
+
+    probe.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "重新检测" })));
+    expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
+    expect(screen.queryByText(/Creator B/)).not.toBeInTheDocument();
   });
 
   async function startOverlappingProbes() {

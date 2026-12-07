@@ -2892,7 +2892,7 @@ class API {
     approvalId: string,
     decision: ApprovalDecision,
     feedback?: string | null
-  ): Promise<SuccessResponse> {
+  ): Promise<SuccessResponse & { status?: "accepted" | "rule_saved" }> {
     return this.request(
       `${this.assistantBase(projectName)}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}/respond`,
       {

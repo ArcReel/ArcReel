@@ -916,6 +916,7 @@ MESSAGES = {
     "agent_session_connection_deleted": "当前会话使用的智能体接入已被删除，请先在对话栏重新选择接入后再发送。",
     "agent_session_credential_deleted": "当前会话使用的智能体接入已被删除，请先在对话栏重新选择接入后再发送。",
     "agent_session_account_changed": "当前订阅登录账号身份已变更，与该会话创建时不一致。请切回原账号或新建会话。",
+    "agent_session_account_unverified": "暂时无法核验当前订阅登录账号，已暂停恢复该会话。请确认 CLI 已登录该会话创建时的账号后重试。",
     "agent_session_archived_readonly": "该历史会话已归档为只读，无法继续发送或改写消息，请新建会话继续创作。",
     "agent_cross_engine_switch_unsupported": "当前会话暂不支持跨引擎切换，请新建会话以使用其他引擎。",
     "agent_permission_mode_invalid": "不支持的权限模式：{value}",

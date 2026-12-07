@@ -125,7 +125,7 @@ export function AddCredentialModal({
       const res = await API.probeAgentOAuth(oauthScope, { signal: controller.signal });
       if (!controller.signal.aborted) setOauthProbe(res);
     } catch {
-      if (!controller.signal.aborted) setOauthProbe(null);
+      return;
     } finally {
       if (!controller.signal.aborted) setProbingOAuth(false);
     }
