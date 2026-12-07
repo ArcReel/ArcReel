@@ -159,7 +159,9 @@ The endpoint is not an OAuth resource server: it publishes no RFC 9728 protected
   the scrubbing hides secret values from the sandboxed process but does not bound what an Agent holding the token
   can do with the stored credentials through the API. Creator-only routes reject the token: writes to the MCP
   server registry, CLI path and install management, Agent connection management, OAuth probes, account limit
-  queries, and API key management. An Agent therefore cannot persist a launch command or mint a credential that outlives the token.
+  queries, and API key management. An Agent therefore cannot persist a launch command or mint a general-purpose credential that outlives the token.
+  Project export download tokens are the exception: one issued before the session token expires stays valid for its
+  own short lifetime, but only downloads the project it was issued for and is not accepted as a bearer token.
 - Vertex credential files are written with restrictive permissions where supported.
 
 The database holds built-in provider, custom-provider, Agent, and object-storage credentials. Access to the database or its backups must be treated as access to stored credentials. API masking protects only response payloads.
