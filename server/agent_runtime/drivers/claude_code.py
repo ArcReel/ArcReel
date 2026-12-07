@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import hashlib
 import json
 import logging
 import os
-import platform
 import re
 import shutil
 import struct
+import sys
 import tempfile
 import uuid
 from collections.abc import AsyncIterator
@@ -23,21 +24,18 @@ from urllib.parse import urlparse
 
 import httpx
 
+from lib.agent.cli_lifecycle import CliLease, CliLeaseManager, ResolvedCli, resolve_cli_executable
 from lib.agent.permissions import (
     PermissionMode,
     classify_tool_approval_category,
     resolve_effective_permission_mode,
 )
 from lib.agent.session_config import claude_reasoning_cli_args
-from lib.config.env_keys import (
-    ANTHROPIC_ENV_KEYS,
-    OTHER_PROVIDER_ENV_KEYS,
-    PROVIDER_SECRET_KEYS,
-    is_secret_env_name,
-)
 from lib.db.models.agent_connection import AgentConnection
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.logging_utils import redact_diagnostic_text
+from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES, looks_like_hardcoded_secret
+from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
@@ -53,6 +51,7 @@ from server.agent_runtime.driver import (
     OAuthLoginStart,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
+from server.agent_runtime.process_env import build_allowlisted_base_env
 
 logger = logging.getLogger(__name__)
 
@@ -86,44 +85,9 @@ CLAUDE_CODE_CAPABILITIES = EngineCapabilities(
 )
 
 
-def resolve_claude_cli_path(explicit_path: str | None = None) -> str | None:
-    """Resolve Claude Code CLI binary: explicit path > PATH > standard user install locations."""
-    if explicit_path and explicit_path.strip():
-        candidate = Path(explicit_path.strip()).expanduser()
-        if candidate.is_file():
-            return str(candidate.absolute())
-        found = shutil.which(explicit_path.strip())
-        if found:
-            return str(Path(found).absolute())
-        return None
-
-    env_path = os.environ.get("ARCREEL_CLAUDE_CLI_PATH", "").strip()
-    if env_path:
-        candidate = Path(env_path).expanduser()
-        if candidate.is_file():
-            return str(candidate.absolute())
-
-    is_windows = platform.system() == "Windows"
-    binary_name = "claude.exe" if is_windows else "claude"
-    found = shutil.which(binary_name)
-    if found and not (is_windows and found.lower().endswith((".bat", ".cmd"))):
-        return str(Path(found).absolute())
-
-    candidates = (
-        [Path.home() / ".local/bin/claude.exe"]
-        if is_windows
-        else [
-            Path.home() / ".local/bin/claude",
-            Path("/usr/local/bin/claude"),
-            Path("/opt/homebrew/bin/claude"),
-            Path.home() / ".npm-global/bin/claude",
-            Path.home() / ".claude/local/claude",
-        ]
-    )
-    for path in candidates:
-        if path.is_file():
-            return str(path)
-    return None
+def resolve_claude_cli_path(explicit_path: str | None = None, *, data_root: Path | None = None) -> str | None:
+    """Resolve Claude Code CLI binary: explicit path > ArcReel managed dir > login shell PATH."""
+    return resolve_cli_executable("claude_code", explicit_path=explicit_path, data_root=data_root).executable_path
 
 
 def _account_ref_from_auth(
@@ -142,10 +106,7 @@ def _account_ref_from_auth(
 
 
 def _cli_env(config_dir: Path | None, overrides: dict[str, str] | None = None) -> dict[str, str]:
-    blocked = PROVIDER_SECRET_KEYS.union(
-        ANTHROPIC_ENV_KEYS, OTHER_PROVIDER_ENV_KEYS, {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"}
-    )
-    env = {k: v for k, v in os.environ.items() if k not in blocked and not is_secret_env_name(k)}
+    env = build_allowlisted_base_env()
     if overrides:
         env.update(overrides)
     env.pop("CLAUDE_CONFIG_DIR", None)
@@ -355,12 +316,18 @@ class ClaudeCodeSessionHandle:
         spec: EngineSessionSpec,
         cli_path: str,
         limits_cache: dict[str, list[AccountLimitWindow]],
+        lease_manager: CliLeaseManager | None = None,
+        managed_version: str | None = None,
     ) -> None:
         self._spec = spec
         self._cli_path = cli_path
         self._limits_cache = limits_cache
+        self._lease_manager = lease_manager
+        self._managed_version = managed_version
+        self._cli_lease: CliLease | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._temp_dir: Path | None = None
+        self._mcp_env_vars: dict[str, str] = {}
         self._event_queue: asyncio.Queue[dict[str, Any] | BaseException | None] = asyncio.Queue()
         self._stdout_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
@@ -391,22 +358,74 @@ class ClaudeCodeSessionHandle:
         return CLAUDE_CODE_CAPABILITIES
 
     def _prepare_temp_mcp_config(self) -> Path | None:
-        if not self._spec.mcp_url or not self._spec.mcp_bearer_token:
+        servers: dict[str, dict[str, Any]] = {}
+        mcp_env: dict[str, str] = {}
+
+        if self._spec.mcp_url and self._spec.mcp_bearer_token:
+            mcp_env["ARCREEL_SESSION_MCP_TOKEN"] = self._spec.mcp_bearer_token
+            servers["arcreel"] = {
+                "type": "http",
+                "url": self._spec.mcp_url,
+                "headers": {
+                    "Authorization": "Bearer ${ARCREEL_SESSION_MCP_TOKEN}",
+                },
+            }
+
+        if self._spec.role != "review":
+            hdr_counter = 0
+            stdio_counter = 0
+            for srv in self._spec.mcp_servers:
+                if not srv.enabled or srv.name.lower() in RESERVED_MCP_SERVER_NAMES:
+                    continue
+                if srv.transport == "stdio" and srv.command:
+                    stdio_counter += 1
+                    payload_var = f"ARCREEL_MCP_STDIO_PAYLOAD_{stdio_counter}"
+                    encoded = base64.urlsafe_b64encode(json.dumps(srv.env, ensure_ascii=False).encode("utf-8")).decode(
+                        "ascii"
+                    )
+                    mcp_env[payload_var] = encoded
+                    launcher_args: list[str] = [
+                        "-m",
+                        "server.mcp_stdio_launcher",
+                        "--payload-env",
+                        payload_var,
+                    ]
+                    if srv.cwd:
+                        launcher_args.extend(["--cwd", srv.cwd])
+                    launcher_args.append("--")
+                    launcher_args.append(srv.command)
+                    launcher_args.extend(srv.args)
+                    servers[srv.name] = {
+                        "type": "stdio",
+                        "command": sys.executable,
+                        "args": launcher_args,
+                    }
+                elif srv.transport == "http" and srv.url:
+                    headers_out: dict[str, str] = {}
+                    secret_keys = set(srv.secret_header_keys)
+                    for hk, hv in srv.headers.items():
+                        if hk in secret_keys or looks_like_hardcoded_secret(hk, hv, kind="header"):
+                            hdr_counter += 1
+                            env_name = f"ARCREEL_MCP_HDR_{hdr_counter}"
+                            mcp_env[env_name] = hv
+                            headers_out[hk] = f"${{{env_name}}}"
+                        else:
+                            headers_out[hk] = hv
+                    entry: dict[str, Any] = {
+                        "type": "http",
+                        "url": srv.url,
+                    }
+                    if headers_out:
+                        entry["headers"] = headers_out
+                    servers[srv.name] = entry
+
+        self._mcp_env_vars = mcp_env
+        if not servers:
             return None
         tmp_dir = Path(tempfile.mkdtemp(prefix="arcreel-claude-mcp-"))
         self._temp_dir = tmp_dir
         cfg_path = tmp_dir / "mcp-config.json"
-        payload = {
-            "mcpServers": {
-                "arcreel": {
-                    "type": "http",
-                    "url": self._spec.mcp_url,
-                    "headers": {
-                        "Authorization": f"Bearer {self._spec.mcp_bearer_token}",
-                    },
-                }
-            }
-        }
+        payload = {"mcpServers": servers}
         cfg_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         with contextlib.suppress(OSError):
             os.chmod(cfg_path, 0o600)
@@ -417,7 +436,9 @@ class ClaudeCodeSessionHandle:
         config_dir = _connection_config_dir(conn, self._spec.data_root)
         if config_dir is not None and conn is not None and conn.auth_mode == "api_key":
             config_dir.mkdir(parents=True, exist_ok=True)
-        env = _cli_env(config_dir, self._spec.env_overrides)
+        merged_overrides = dict(self._spec.env_overrides)
+        merged_overrides.update(self._mcp_env_vars)
+        env = _cli_env(config_dir, merged_overrides)
         env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
         env["CLAUDE_CODE_SDK_READS_SESSION_STATE"] = "1"
         env["PWD"] = str(self._spec.project_cwd)
@@ -459,9 +480,9 @@ class ClaudeCodeSessionHandle:
             cmd.extend(["--max-turns", str(self._spec.max_turns)])
 
         if mcp_config_path is not None:
-            cmd.extend(["--mcp-config", str(mcp_config_path)])
+            cmd.extend(["--mcp-config", str(mcp_config_path), "--strict-mcp-config"])
             if self._spec.role == "review":
-                cmd.extend(["--tools", "", "--strict-mcp-config"])
+                cmd.extend(["--tools", ""])
 
         if not self._spec.resume_thread_id or self._spec.fork_from_thread_id:
             self._engine_thread_id = str(uuid.uuid4())
@@ -484,6 +505,15 @@ class ClaudeCodeSessionHandle:
             raise
 
     async def _start(self) -> None:
+        if self._lease_manager is not None and self._cli_lease is None:
+            lease_manager = self._lease_manager
+            self._cli_lease = await asyncio.to_thread(
+                lease_manager.acquire,
+                engine_kind="claude_code",
+                executable_path=self._cli_path,
+                session_id=self._spec.session_id,
+                version=self._managed_version,
+            )
         mcp_path = await run_sync_transaction(self._prepare_temp_mcp_config)
         env = await run_sync_transaction(self._build_env)
         cmd = self._build_command(mcp_path)
@@ -852,6 +882,11 @@ class ClaudeCodeSessionHandle:
         self._fail_pending_controls(EngineConnectionError("Claude Code session closed"))
         self._event_queue.put_nowait(None)
         await run_sync_transaction(self._cleanup_temp_dir)
+        if self._lease_manager is not None and self._cli_lease is not None:
+            lease_manager = self._lease_manager
+            lease = self._cli_lease
+            self._cli_lease = None
+            await run_sync_transaction(lease_manager.release, lease.lease_id)
 
 
 async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
@@ -884,13 +919,22 @@ class ClaudeCodeDriver:
     """``AgentEngineDriver`` implementation backed directly by the local ``claude`` CLI."""
 
     def __init__(
-        self, *, default_cli_path: str | None = None, oauth_timeout: float = 600, oauth_retention: float = 300
+        self,
+        *,
+        default_cli_path: str | None = None,
+        oauth_timeout: float = 600,
+        oauth_retention: float = 300,
+        cli_manager: CliLifecycleManager | None = None,
     ) -> None:
         self._oauth_timeout = oauth_timeout
         self._oauth_retention = oauth_retention
         self._default_cli_path = default_cli_path
+        self._cli_manager = cli_manager
         self._limits_cache: dict[str, list[AccountLimitWindow]] = {}
         self._oauth_logins: dict[str, _OAuthLoginProcess] = {}
+
+    def _active_cli_manager(self) -> CliLifecycleManager:
+        return self._cli_manager if self._cli_manager is not None else get_cli_lifecycle_manager()
 
     @property
     def engine_kind(self) -> str:
@@ -900,19 +944,36 @@ class ClaudeCodeDriver:
     def capabilities(self) -> EngineCapabilities:
         return CLAUDE_CODE_CAPABILITIES
 
-    def _find_cli_or_raise(self, explicit_path: str | None = None) -> str:
-        resolved = resolve_claude_cli_path(explicit_path or self._default_cli_path)
-        if not resolved:
+    def _resolve_cli_or_raise(self, explicit_path: str | None = None, *, data_root: Path | None = None) -> ResolvedCli:
+        chosen = explicit_path or self._default_cli_path
+        resolved = resolve_cli_executable("claude_code", explicit_path=chosen, data_root=data_root)
+        if not resolved.executable_path:
             raise EngineCLINotFoundError(
-                "Claude Code CLI not found. Install Claude Code (`curl -fsSL https://claude.ai/install.sh | bash`) "
+                "Claude Code CLI not found. Install Claude Code via Settings or `curl -fsSL https://claude.ai/install.sh | bash`, "
                 "or specify the CLI path in connection settings."
             )
         return resolved
 
+    def _find_cli_or_raise(self, explicit_path: str | None = None, *, data_root: Path | None = None) -> str:
+        resolved = self._resolve_cli_or_raise(explicit_path, data_root=data_root)
+        assert resolved.executable_path is not None
+        return resolved.executable_path
+
     async def open_session(self, spec: EngineSessionSpec) -> ClaudeCodeSessionHandle:
-        explicit = spec.connection.cli_path if spec.connection is not None else None
-        cli_path = await asyncio.to_thread(self._find_cli_or_raise, explicit)
-        return ClaudeCodeSessionHandle(spec=spec, cli_path=cli_path, limits_cache=self._limits_cache)
+        explicit = (
+            spec.connection.cli_path
+            if spec.connection is not None and spec.connection.cli_path
+            else spec.explicit_cli_path
+        )
+        resolved = await asyncio.to_thread(self._resolve_cli_or_raise, explicit, data_root=spec.data_root)
+        assert resolved.executable_path is not None
+        return ClaudeCodeSessionHandle(
+            spec=spec,
+            cli_path=resolved.executable_path,
+            limits_cache=self._limits_cache,
+            lease_manager=self._active_cli_manager().leases,
+            managed_version=resolved.managed_version,
+        )
 
     async def probe_auth(
         self,

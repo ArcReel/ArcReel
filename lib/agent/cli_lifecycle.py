@@ -1,0 +1,764 @@
+"""Three-layer Agent CLI lifecycle management: resolution, ownership detection, verified installs, and leases."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import hmac
+import json
+import os
+import platform
+import re
+import secrets
+import shutil
+import subprocess
+import tarfile
+import threading
+import time
+import zipfile
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from lib.infra.data_root_layout import DataRootLayout
+
+CliResolutionSource = Literal["explicit", "managed", "path", "none"]
+CliInstallChannel = Literal["managed", "native_updater", "homebrew", "npm", "pnpm", "bun", "unknown", "none"]
+CliUpdatePolicy = Literal["managed_verified", "controlled_channel", "manual_only"]
+
+MANAGED_ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "acp", "pi")
+
+_VERSION_SAFE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+_LOGIN_SHELL_PATH_LOCK = threading.Lock()
+_LOGIN_SHELL_PATH_CACHE: str | None = None
+_LOGIN_SHELL_PATH_PROBED = False
+
+
+class CliLifecycleError(RuntimeError):
+    """Base error for Agent CLI lifecycle management."""
+
+
+class CliChecksumVerificationError(CliLifecycleError):
+    """Raised when a managed CLI release lacks a valid checksum or fails SHA-256 verification."""
+
+
+class CliManualUpdateRequiredError(CliLifecycleError):
+    """Raised when attempting to auto-update a CLI whose provenance requires explicit manual update."""
+
+
+class CliActiveSessionConflictError(CliLifecycleError):
+    """Raised when an in-place self-installed CLI update would interrupt an active session."""
+
+
+@dataclass(frozen=True, slots=True)
+class CliEngineSpec:
+    engine_kind: str
+    display_name: str
+    binary_names: tuple[str, ...]
+    env_path_var: str
+    setting_path_key: str
+    supports_managed_distribution: bool
+    version_args: tuple[str, ...] = ("--version",)
+    npm_package: str | None = None
+    brew_formula: str | None = None
+    native_update_args: tuple[str, ...] | None = None
+    manual_install_hint: str = ""
+    allow_package_manager_auto_update: bool = True
+
+
+CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
+    "claude_code": CliEngineSpec(
+        engine_kind="claude_code",
+        display_name="Claude Code",
+        binary_names=("claude",),
+        env_path_var="ARCREEL_CLAUDE_CLI_PATH",
+        setting_path_key="agent_cli_path_claude_code",
+        supports_managed_distribution=True,
+        npm_package="@anthropic-ai/claude-code",
+        brew_formula="claude-code",
+        native_update_args=("update",),
+        manual_install_hint="curl -fsSL https://claude.ai/install.sh | bash",
+        allow_package_manager_auto_update=True,
+    ),
+    "codex": CliEngineSpec(
+        engine_kind="codex",
+        display_name="Codex",
+        binary_names=("codex",),
+        env_path_var="ARCREEL_CODEX_CLI_PATH",
+        setting_path_key="agent_cli_path_codex",
+        supports_managed_distribution=True,
+        npm_package="@openai/codex",
+        brew_formula="codex",
+        native_update_args=None,
+        manual_install_hint="npm install -g @openai/codex",
+        allow_package_manager_auto_update=True,
+    ),
+    "acp": CliEngineSpec(
+        engine_kind="acp",
+        display_name="Antigravity / ACP",
+        binary_names=("agy", "antigravity"),
+        env_path_var="ARCREEL_ACP_CLI_PATH",
+        setting_path_key="agent_cli_path_acp",
+        supports_managed_distribution=False,
+        manual_install_hint="Install Antigravity CLI (`agy`) or configure an explicit local ACP executable path.",
+        allow_package_manager_auto_update=False,
+    ),
+    "pi": CliEngineSpec(
+        engine_kind="pi",
+        display_name="Pi",
+        binary_names=("pi",),
+        env_path_var="ARCREEL_PI_CLI_PATH",
+        setting_path_key="agent_cli_path_pi",
+        supports_managed_distribution=False,
+        npm_package="@mariozechner/pi-coding-agent",
+        manual_install_hint="npm install -g @mariozechner/pi-coding-agent",
+        allow_package_manager_auto_update=False,
+    ),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ManagedInstallReceipt:
+    engine_kind: str
+    version: str
+    executable_relpath: str
+    source_url: str
+    sha256: str
+    binary_sha256: str
+    installed_at: str
+    platform_name: str
+    arch: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "engine_kind": self.engine_kind,
+            "version": self.version,
+            "executable_relpath": self.executable_relpath,
+            "source_url": self.source_url,
+            "sha256": self.sha256,
+            "binary_sha256": self.binary_sha256,
+            "installed_at": self.installed_at,
+            "platform": self.platform_name,
+            "arch": self.arch,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> ManagedInstallReceipt:
+        return cls(
+            engine_kind=str(raw["engine_kind"]),
+            version=str(raw["version"]),
+            executable_relpath=str(raw["executable_relpath"]),
+            source_url=str(raw.get("source_url") or ""),
+            sha256=str(raw["sha256"]),
+            binary_sha256=str(raw.get("binary_sha256") or raw["sha256"]),
+            installed_at=str(raw.get("installed_at") or ""),
+            platform_name=str(raw.get("platform") or ""),
+            arch=str(raw.get("arch") or ""),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ManagedReleaseArtifact:
+    engine_kind: str
+    version: str
+    url: str
+    sha256: str
+    archive_type: Literal["binary", "tar.gz", "zip"] = "binary"
+    binary_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedCli:
+    engine_kind: str
+    executable_path: str | None
+    real_path: str | None
+    source: CliResolutionSource
+    install_channel: CliInstallChannel
+    update_policy: CliUpdatePolicy
+    managed_version: str | None = None
+    update_command: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CliLease:
+    lease_id: str
+    engine_kind: str
+    version: str | None
+    executable_path: str
+    session_id: str
+    acquired_at: float
+
+
+def get_engine_cli_spec(engine_kind: str) -> CliEngineSpec:
+    spec = CLI_ENGINE_SPECS.get(engine_kind)
+    if spec is None:
+        raise ValueError(f"unsupported CLI engine_kind: {engine_kind!r}")
+    return spec
+
+
+def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp_path, path)
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(65536):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _managed_engine_root(engine_kind: str, data_root: Path | None = None) -> Path:
+    layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
+    return layout.managed_cli_dir / engine_kind
+
+
+def read_managed_current(
+    engine_kind: str, *, data_root: Path | None = None
+) -> tuple[str, Path, ManagedInstallReceipt] | None:
+    """Read and validate the active managed CLI pointer & receipt for ``engine_kind``."""
+    root = _managed_engine_root(engine_kind, data_root=data_root)
+    pointer_path = root / "current.json"
+    if not pointer_path.is_file():
+        return None
+    try:
+        pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+        version = str(pointer["version"])
+        exec_rel = str(pointer["executable"])
+        receipt_rel = str(pointer["receipt"])
+    except Exception:
+        return None
+
+    if not _VERSION_SAFE_RE.fullmatch(version):
+        return None
+    resolved_root = root.resolve()
+    exec_path = (root / exec_rel).resolve()
+    receipt_path = (root / receipt_rel).resolve()
+    if not exec_path.is_relative_to(resolved_root) or not receipt_path.is_relative_to(resolved_root):
+        return None
+    if not exec_path.is_file() or not receipt_path.is_file():
+        return None
+    try:
+        receipt = ManagedInstallReceipt.from_dict(json.loads(receipt_path.read_text(encoding="utf-8")))
+    except Exception:
+        return None
+    if receipt.engine_kind != engine_kind or receipt.version != version or not _SHA256_RE.fullmatch(receipt.sha256):
+        return None
+    return version, exec_path, receipt
+
+
+def list_managed_versions(engine_kind: str, *, data_root: Path | None = None) -> list[str]:
+    versions_dir = _managed_engine_root(engine_kind, data_root=data_root) / "versions"
+    if not versions_dir.is_dir():
+        return []
+    return [
+        child.name for child in sorted(versions_dir.iterdir()) if child.is_dir() and (child / "receipt.json").is_file()
+    ]
+
+
+def get_login_shell_path(*, force_refresh: bool = False) -> str | None:
+    """Probe the user's login shell PATH on POSIX so GUI/daemon launches still locate user CLIs."""
+    global _LOGIN_SHELL_PATH_CACHE, _LOGIN_SHELL_PATH_PROBED
+    if platform.system() == "Windows":
+        return None
+    with _LOGIN_SHELL_PATH_LOCK:
+        if _LOGIN_SHELL_PATH_PROBED and not force_refresh:
+            return _LOGIN_SHELL_PATH_CACHE
+        _LOGIN_SHELL_PATH_PROBED = True
+        shell = os.environ.get("SHELL", "").strip()
+        if not shell or not Path(shell).is_file():
+            return None
+        try:
+            proc = subprocess.run(
+                [shell, "-lc", 'printf "%s" "$PATH"'],
+                capture_output=True,
+                text=True,
+                timeout=2.5,
+                check=False,
+                env={
+                    "HOME": os.environ.get("HOME", ""),
+                    "USER": os.environ.get("USER", ""),
+                    "PATH": os.environ.get("PATH", ""),
+                },
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                _LOGIN_SHELL_PATH_CACHE = proc.stdout.strip()
+        except Exception:
+            _LOGIN_SHELL_PATH_CACHE = None
+        return _LOGIN_SHELL_PATH_CACHE
+
+
+def _standard_fallback_bin_dirs(home_dir: Path | None = None) -> list[Path]:
+    home = (home_dir or Path.home()).expanduser()
+    if platform.system() == "Windows":
+        return [
+            home / ".local" / "bin",
+            home / "AppData" / "Roaming" / "npm",
+            home / ".bun" / "bin",
+        ]
+    return [
+        home / ".local" / "bin",
+        Path("/opt/homebrew/bin"),
+        Path("/usr/local/bin"),
+        home / ".npm-global" / "bin",
+        home / ".bun" / "bin",
+        home / ".claude" / "local",
+        home / ".codex" / "packages" / "standalone" / "current" / "bin",
+    ]
+
+
+def _find_in_search_path(
+    binary_names: Iterable[str],
+    *,
+    search_path: str | None = None,
+    home_dir: Path | None = None,
+    include_login_shell: bool = True,
+) -> Path | None:
+    is_windows = platform.system() == "Windows"
+    path_parts: list[str] = []
+    base_path = search_path if search_path is not None else os.environ.get("PATH", "")
+    if base_path:
+        path_parts.extend(p for p in base_path.split(os.pathsep) if p)
+    if include_login_shell and search_path is None:
+        login_path = get_login_shell_path()
+        if login_path:
+            for part in login_path.split(os.pathsep):
+                if part and part not in path_parts:
+                    path_parts.append(part)
+    combined_path = os.pathsep.join(path_parts)
+
+    for name in binary_names:
+        target = f"{name}.exe" if is_windows and not name.lower().endswith(".exe") else name
+        found = shutil.which(target, path=combined_path) if combined_path else None
+        if found and not (is_windows and found.lower().endswith((".bat", ".cmd"))):
+            return Path(found).absolute()
+        if not is_windows:
+            for directory in _standard_fallback_bin_dirs(home_dir):
+                candidate = directory / target
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    return candidate.absolute()
+        else:
+            for directory in _standard_fallback_bin_dirs(home_dir):
+                candidate = directory / target
+                if candidate.is_file():
+                    return candidate.absolute()
+    return None
+
+
+def classify_install_channel(
+    *,
+    executable_path: Path,
+    engine_kind: str,
+    data_root: Path | None = None,
+    home_dir: Path | None = None,
+) -> tuple[str, CliInstallChannel, CliUpdatePolicy, tuple[str, ...] | None]:
+    """Identify the realpath ownership and safe update policy of a resolved CLI executable."""
+    spec = get_engine_cli_spec(engine_kind)
+    real = Path(os.path.realpath(executable_path))
+    real_str = str(real)
+    lower = real_str.lower().replace("\\", "/")
+    managed_root = _managed_engine_root(engine_kind, data_root=data_root).resolve()
+
+    if real.is_relative_to(managed_root):
+        return real_str, "managed", "managed_verified", None
+
+    home = (home_dir or Path.home()).expanduser().resolve()
+    home_lower = str(home).lower().replace("\\", "/")
+
+    if engine_kind == "claude_code" and (
+        "/.local/share/claude/" in lower
+        or "/.claude/local/" in lower
+        or f"{home_lower}/.local/share/claude/" in lower
+        or f"{home_lower}/.claude/local/" in lower
+    ):
+        cmd = (str(executable_path), *spec.native_update_args) if spec.native_update_args else None
+        return real_str, "native_updater", "controlled_channel" if cmd else "manual_only", cmd
+
+    if engine_kind == "codex" and (
+        "/.codex/packages/standalone/" in lower or f"{home_lower}/.codex/packages/standalone/" in lower
+    ):
+        return real_str, "native_updater", "manual_only", None
+
+    if any(token in lower for token in ("/opt/homebrew/", "/usr/local/cellar/", "/home/linuxbrew/", "/linuxbrew/")):
+        if spec.brew_formula and spec.allow_package_manager_auto_update:
+            return real_str, "homebrew", "controlled_channel", ("brew", "upgrade", spec.brew_formula)
+        return real_str, "homebrew", "manual_only", None
+
+    pnpm_home = os.environ.get("PNPM_HOME", "").strip().lower().replace("\\", "/")
+    if "/pnpm/" in lower or (pnpm_home and lower.startswith(pnpm_home)):
+        if spec.npm_package and spec.allow_package_manager_auto_update:
+            return real_str, "pnpm", "controlled_channel", ("pnpm", "add", "-g", f"{spec.npm_package}@latest")
+        return real_str, "pnpm", "manual_only", None
+
+    if "/.bun/" in lower or "/bun/" in lower:
+        if spec.npm_package and spec.allow_package_manager_auto_update:
+            return real_str, "bun", "controlled_channel", ("bun", "add", "-g", f"{spec.npm_package}@latest")
+        return real_str, "bun", "manual_only", None
+
+    if "/node_modules/" in lower or "/.npm-global/" in lower or "/.nvm/" in lower or "/.volta/" in lower:
+        if spec.npm_package and spec.allow_package_manager_auto_update:
+            return real_str, "npm", "controlled_channel", ("npm", "install", "-g", f"{spec.npm_package}@latest")
+        return real_str, "npm", "manual_only", None
+
+    return real_str, "unknown", "manual_only", None
+
+
+def resolve_cli_executable(
+    engine_kind: str,
+    *,
+    explicit_path: str | None = None,
+    data_root: Path | None = None,
+    search_path: str | None = None,
+    home_dir: Path | None = None,
+    include_login_shell: bool = True,
+    env: Mapping[str, str] | None = None,
+) -> ResolvedCli:
+    """Resolve an agent CLI following strict priority: explicit path > managed dir > login shell PATH."""
+    spec = get_engine_cli_spec(engine_kind)
+    env_map = env if env is not None else os.environ
+
+    chosen_explicit = (explicit_path or "").strip() or str(env_map.get(spec.env_path_var, "")).strip()
+    if chosen_explicit:
+        candidate = Path(chosen_explicit).expanduser()
+        if candidate.is_file():
+            resolved = candidate.absolute()
+        else:
+            found = (
+                shutil.which(chosen_explicit, path=search_path)
+                if search_path is not None
+                else shutil.which(chosen_explicit)
+            )
+            resolved = Path(found).absolute() if found else None
+        if resolved is None:
+            return ResolvedCli(
+                engine_kind=engine_kind,
+                executable_path=None,
+                real_path=None,
+                source="explicit",
+                install_channel="none",
+                update_policy="manual_only",
+            )
+        real_str, channel, policy, update_cmd = classify_install_channel(
+            executable_path=resolved,
+            engine_kind=engine_kind,
+            data_root=data_root,
+            home_dir=home_dir,
+        )
+        managed_ver: str | None = None
+        if channel == "managed":
+            current = read_managed_current(engine_kind, data_root=data_root)
+            if current is not None and current[1].resolve() == Path(real_str):
+                managed_ver = current[0]
+        return ResolvedCli(
+            engine_kind=engine_kind,
+            executable_path=str(resolved),
+            real_path=real_str,
+            source="explicit",
+            install_channel=channel,
+            update_policy=policy,
+            managed_version=managed_ver,
+            update_command=update_cmd,
+        )
+
+    managed = read_managed_current(engine_kind, data_root=data_root)
+    if managed is not None:
+        version, exec_path, _receipt = managed
+        return ResolvedCli(
+            engine_kind=engine_kind,
+            executable_path=str(exec_path),
+            real_path=os.path.realpath(exec_path),
+            source="managed",
+            install_channel="managed",
+            update_policy="managed_verified",
+            managed_version=version,
+            update_command=None,
+        )
+
+    from_path = _find_in_search_path(
+        spec.binary_names,
+        search_path=search_path,
+        home_dir=home_dir,
+        include_login_shell=include_login_shell,
+    )
+    if from_path is not None:
+        real_str, channel, policy, update_cmd = classify_install_channel(
+            executable_path=from_path,
+            engine_kind=engine_kind,
+            data_root=data_root,
+            home_dir=home_dir,
+        )
+        return ResolvedCli(
+            engine_kind=engine_kind,
+            executable_path=str(from_path),
+            real_path=real_str,
+            source="path",
+            install_channel=channel,
+            update_policy=policy,
+            managed_version=None,
+            update_command=update_cmd,
+        )
+
+    return ResolvedCli(
+        engine_kind=engine_kind,
+        executable_path=None,
+        real_path=None,
+        source="none",
+        install_channel="none",
+        update_policy="managed_verified" if spec.supports_managed_distribution else "manual_only",
+    )
+
+
+class CliLeaseManager:
+    """Tracks active session leases on CLI versions/binaries so upgrades never disrupt running sessions."""
+
+    def __init__(self, *, data_root: Path | None = None) -> None:
+        self._data_root = data_root
+        self._lock = threading.RLock()
+        self._leases: dict[str, CliLease] = {}
+
+    def acquire(
+        self,
+        *,
+        engine_kind: str,
+        executable_path: str,
+        session_id: str,
+        version: str | None = None,
+    ) -> CliLease:
+        lease = CliLease(
+            lease_id=f"lease-{secrets.token_hex(8)}",
+            engine_kind=engine_kind,
+            version=version,
+            executable_path=os.path.realpath(executable_path) if os.path.exists(executable_path) else executable_path,
+            session_id=session_id,
+            acquired_at=time.monotonic(),
+        )
+        with self._lock:
+            self._leases[lease.lease_id] = lease
+        return lease
+
+    def release(self, lease_id: str) -> CliLease | None:
+        with self._lock:
+            lease = self._leases.pop(lease_id, None)
+        if lease is not None and lease.version is not None:
+            prune_unleased_managed_versions(
+                lease.engine_kind,
+                data_root=self._data_root,
+                leased_versions=self.active_versions(lease.engine_kind),
+            )
+        return lease
+
+    def active_versions(self, engine_kind: str) -> set[str]:
+        with self._lock:
+            return {
+                lease.version
+                for lease in self._leases.values()
+                if lease.engine_kind == engine_kind and lease.version is not None
+            }
+
+    def active_count(self, engine_kind: str) -> int:
+        with self._lock:
+            return sum(1 for lease in self._leases.values() if lease.engine_kind == engine_kind)
+
+    def has_active_lease_for_path(self, executable_path: str) -> bool:
+        target = os.path.realpath(executable_path) if os.path.exists(executable_path) else executable_path
+        with self._lock:
+            return any(lease.executable_path == target for lease in self._leases.values())
+
+
+def prune_unleased_managed_versions(
+    engine_kind: str,
+    *,
+    data_root: Path | None = None,
+    leased_versions: Iterable[str] = (),
+    keep_versions: Iterable[str] = (),
+) -> list[str]:
+    """Delete obsolete managed CLI version directories that are neither active nor leased."""
+    root = _managed_engine_root(engine_kind, data_root=data_root)
+    versions_dir = root / "versions"
+    if not versions_dir.is_dir():
+        return []
+    protected = set(leased_versions) | set(keep_versions)
+    current = read_managed_current(engine_kind, data_root=data_root)
+    if current is not None:
+        protected.add(current[0])
+
+    removed: list[str] = []
+    for child in list(versions_dir.iterdir()):
+        if not child.is_dir() or child.name in protected:
+            continue
+        if not (child / "receipt.json").is_file():
+            continue
+        with contextlib.suppress(OSError):
+            shutil.rmtree(child)  # hard-delete: infra -- 回收已无活跃会话租约的旧版托管 CLI 目录
+            removed.append(child.name)
+    return removed
+
+
+def _extract_archive_binary(archive_path: Path, archive_type: str, target_dir: Path, binary_name: str) -> Path:
+    if archive_type == "tar.gz":
+        with tarfile.open(archive_path, "r:gz") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    continue
+                if Path(member.name).name == binary_name:
+                    dest = target_dir / binary_name
+                    extracted = tf.extractfile(member)
+                    if extracted is None:
+                        continue
+                    with extracted, dest.open("wb") as out:
+                        shutil.copyfileobj(extracted, out)
+                    return dest
+        raise CliLifecycleError(f"binary {binary_name!r} not found in tar.gz archive")
+
+    if archive_type == "zip":
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            for name in zf.namelist():
+                if Path(name).name == binary_name:
+                    dest = target_dir / binary_name
+                    with zf.open(name, "r") as src, dest.open("wb") as out:
+                        shutil.copyfileobj(src, out)
+                    return dest
+        raise CliLifecycleError(f"binary {binary_name!r} not found in zip archive")
+
+    dest = target_dir / binary_name
+    shutil.move(str(archive_path), str(dest))
+    return dest
+
+
+def install_managed_artifact(
+    artifact: ManagedReleaseArtifact,
+    *,
+    download_to: Callable[[str, Path], None],
+    data_root: Path | None = None,
+    leases: CliLeaseManager | None = None,
+) -> tuple[Path, ManagedInstallReceipt]:
+    """Download, verify SHA-256 checksum, record receipt, and atomically activate a managed CLI version.
+
+    Refuses activation and leaves any existing active version untouched if checksum verification fails.
+    Preserves any previous version directory currently held by an active session lease.
+    """
+    spec = get_engine_cli_spec(artifact.engine_kind)
+    if not spec.supports_managed_distribution:
+        raise CliManualUpdateRequiredError(
+            f"engine {artifact.engine_kind!r} does not support verified managed distribution installation"
+        )
+    if not _VERSION_SAFE_RE.fullmatch(artifact.version):
+        raise CliLifecycleError(f"invalid managed CLI version: {artifact.version!r}")
+    expected_sha = (artifact.sha256 or "").strip().lower()
+    if not _SHA256_RE.fullmatch(expected_sha):
+        raise CliChecksumVerificationError(
+            f"managed CLI release {artifact.engine_kind}@{artifact.version} is missing a valid SHA-256 checksum"
+        )
+
+    is_windows = platform.system() == "Windows"
+    default_bin = spec.binary_names[0]
+    binary_name = artifact.binary_name or (f"{default_bin}.exe" if is_windows else default_bin)
+    if Path(binary_name).name != binary_name:
+        raise CliLifecycleError(f"invalid managed CLI binary name: {binary_name!r}")
+
+    engine_root = _managed_engine_root(artifact.engine_kind, data_root=data_root)
+    versions_dir = engine_root / "versions"
+    versions_dir.mkdir(parents=True, exist_ok=True)
+    staging_dir = engine_root / f".staging-{artifact.version}-{secrets.token_hex(6)}"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        download_file = staging_dir / "payload"
+        download_to(artifact.url, download_file)
+        if not download_file.is_file():
+            raise CliLifecycleError("downloaded artifact payload is missing")
+        actual_sha = _sha256_file(download_file).lower()
+        if not hmac.compare_digest(actual_sha, expected_sha):
+            raise CliChecksumVerificationError(
+                f"SHA-256 mismatch for {artifact.engine_kind}@{artifact.version}: "
+                f"expected {expected_sha}, got {actual_sha}"
+            )
+
+        version_stage = staging_dir / "version"
+        version_stage.mkdir(parents=True, exist_ok=True)
+        staged_binary = _extract_archive_binary(download_file, artifact.archive_type, version_stage, binary_name)
+        if not is_windows:
+            os.chmod(staged_binary, 0o755)
+        binary_sha = _sha256_file(staged_binary).lower()
+
+        exec_rel = f"versions/{artifact.version}/{binary_name}"
+        receipt_rel = f"versions/{artifact.version}/receipt.json"
+        receipt = ManagedInstallReceipt(
+            engine_kind=artifact.engine_kind,
+            version=artifact.version,
+            executable_relpath=exec_rel,
+            source_url=artifact.url,
+            sha256=actual_sha,
+            binary_sha256=binary_sha,
+            installed_at=datetime.now(UTC).isoformat(),
+            platform_name=platform.system().lower(),
+            arch=platform.machine().lower(),
+        )
+        _write_json_atomic(version_stage / "receipt.json", receipt.to_dict())
+
+        final_version_dir = versions_dir / artifact.version
+        if final_version_dir.exists():
+            if leases is not None and artifact.version in leases.active_versions(artifact.engine_kind):
+                raise CliActiveSessionConflictError(
+                    f"managed CLI version {artifact.engine_kind}@{artifact.version} has an active session lease"
+                )
+            shutil.rmtree(final_version_dir)  # hard-delete: infra -- 替换无活跃租约的同版本托管 CLI 目录
+        os.replace(version_stage, final_version_dir)
+
+        _write_json_atomic(
+            engine_root / "current.json",
+            {
+                "engine_kind": artifact.engine_kind,
+                "version": artifact.version,
+                "executable": exec_rel,
+                "receipt": receipt_rel,
+                "activated_at": datetime.now(UTC).isoformat(),
+            },
+        )
+    finally:
+        with contextlib.suppress(OSError):
+            if staging_dir.exists():
+                shutil.rmtree(staging_dir)  # hard-delete: temp -- 清理托管 CLI 下载校验临时暂存目录
+
+    leased = leases.active_versions(artifact.engine_kind) if leases is not None else set()
+    prune_unleased_managed_versions(
+        artifact.engine_kind,
+        data_root=data_root,
+        leased_versions=leased,
+        keep_versions={artifact.version},
+    )
+    return engine_root / exec_rel, receipt
+
+
+__all__ = [
+    "CLI_ENGINE_SPECS",
+    "MANAGED_ENGINE_KINDS",
+    "CliActiveSessionConflictError",
+    "CliChecksumVerificationError",
+    "CliEngineSpec",
+    "CliInstallChannel",
+    "CliLease",
+    "CliLeaseManager",
+    "CliLifecycleError",
+    "CliManualUpdateRequiredError",
+    "CliResolutionSource",
+    "CliUpdatePolicy",
+    "ManagedInstallReceipt",
+    "ManagedReleaseArtifact",
+    "ResolvedCli",
+    "classify_install_channel",
+    "get_engine_cli_spec",
+    "get_login_shell_path",
+    "install_managed_artifact",
+    "list_managed_versions",
+    "prune_unleased_managed_versions",
+    "read_managed_current",
+    "resolve_cli_executable",
+]

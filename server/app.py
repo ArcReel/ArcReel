@@ -65,6 +65,7 @@ from server.error_handlers import register_error_handlers
 from server.remote_mcp import mount_remote_mcp, remote_mcp_host
 from server.routers import (
     ad_script,
+    agent_cli,
     agent_config,
     agent_memory,
     api_keys,
@@ -90,6 +91,7 @@ from server.routers import (
     grids,
     market,
     market_submissions,
+    mcp_registry,
     object_storage,
     official_service,
     onboarding,
@@ -597,6 +599,10 @@ app.include_router(system_config.router, prefix="/api/v1", dependencies=[Depends
 app.include_router(system.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["系统"])
 app.include_router(api_keys.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["API Key 管理"])
 app.include_router(agent_config.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Agent 配置"])
+app.include_router(
+    agent_cli.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Agent CLI 生命周期"]
+)
+app.include_router(mcp_registry.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["MCP 服务"])
 app.include_router(
     custom_providers.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["自定义供应商"]
 )

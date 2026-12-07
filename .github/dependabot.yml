@@ -62,6 +62,7 @@ updates:
         patterns:
           - "pyjwt"
           - "pwdlib*"
+          - "cryptography"
         update-types:
           - "minor"
           - "patch"

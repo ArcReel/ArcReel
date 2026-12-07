@@ -185,6 +185,21 @@ class DataRootLayout:
         return self.runtime_dir / "auth-token-secret"
 
     @property
+    def secret_store_key_path(self) -> Path:
+        """服务端加密密钥库的主密钥文件；仅属主可读写。"""
+        return self.runtime_dir / "secret-store.key"
+
+    @property
+    def managed_cli_dir(self) -> Path:
+        """ArcReel 托管智能体 CLI 的版本化安装根目录。"""
+        return self.runtime_dir / "managed-cli"
+
+    @property
+    def cli_leases_dir(self) -> Path:
+        """活跃会话 CLI 版本租约目录。"""
+        return self.runtime_dir / "cli-leases"
+
+    @property
     def image_thumbnail_cache_dir(self) -> Path:
         """公开媒体端点按 ``?w=`` 生成的图片缩略图缓存，可随时整目录删除。
 

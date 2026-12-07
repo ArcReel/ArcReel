@@ -35,6 +35,7 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.agent_connection import AgentConnection
 from lib.db.models.config import SystemSetting
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.repositories.mcp_server_repo import McpServerRepository
 from lib.db.repositories.usage_repo import AgentModelCall
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRecord
 from lib.i18n import DEFAULT_LOCALE
@@ -42,6 +43,8 @@ from lib.i18n.display_names import agent_provider_id
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
+from lib.mcp_registry.models import ResolvedMcpServer
+from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.context_usage import (
     ContextUsageTracker,
     snapshot_from_sdk_context_usage,
@@ -741,6 +744,7 @@ class SessionManager:
             verified_account_ref=None,
             mcp_url=None,
             mcp_bearer_token=None,
+            mcp_servers=(),
             on_question=None,
             on_approval=None,
         )
@@ -753,6 +757,25 @@ class SessionManager:
             await identity_handle.close()
         assert live_account_ref is not None
         return live_account_ref
+
+    async def _load_effective_mcp_servers(
+        self,
+        *,
+        project_name: str,
+        session_id: str | None,
+        user_id: str = DEFAULT_USER_ID,
+    ) -> tuple[ResolvedMcpServer, ...]:
+        factory = self._db_session_factory()
+        async with factory() as db:
+            repo = McpServerRepository(db, data_root=self.data_root)
+            resolved = await repo.resolve_effective(
+                project_name=project_name,
+                session_id=session_id,
+                user_id=user_id,
+                include_disabled=False,
+                decrypt_secrets=True,
+            )
+            return tuple(resolved)
 
     async def _open_handle_for_session(
         self,
@@ -883,6 +906,13 @@ class SessionManager:
             finally:
                 managed.pending_approvals.pop(request.approval_id, None)
 
+        effective_mcp_servers = await self._load_effective_mcp_servers(
+            project_name=project_name,
+            session_id=session_id,
+            user_id=DEFAULT_USER_ID,
+        )
+
+        explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(driver.engine_kind)
         handle = None
         try:
             spec = EngineSessionSpec(
@@ -899,6 +929,8 @@ class SessionManager:
                 locale=locale,
                 mcp_url=mcp_url,
                 mcp_bearer_token=mcp_token,
+                mcp_servers=effective_mcp_servers,
+                explicit_cli_path=explicit_cli_path,
                 resume_thread_id=resume_thread_id,
                 fork_from_thread_id=fork_from_thread_id,
                 fork_anchor_uuid=fork_anchor_uuid,
@@ -2101,6 +2133,20 @@ class DriverDelegatedSessionRunner:
             else "You are a managed general child agent for a bounded subtask. "
             "Complete the assigned task using the provided ArcReel MCP tools and return a concise summary."
         )
+        child_mcp_servers: tuple[ResolvedMcpServer, ...] = ()
+        if spec.role != "review":
+            async with self._session_factory() as db:
+                repo = McpServerRepository(db, data_root=spec.data_root)
+                child_mcp_servers = tuple(
+                    await repo.resolve_effective(
+                        project_name=spec.project_name,
+                        session_id=spec.parent_session_id,
+                        user_id=spec.user_id or DEFAULT_USER_ID,
+                        include_disabled=False,
+                        decrypt_secrets=True,
+                    )
+                )
+
         engine_spec = EngineSessionSpec(
             session_id=spec.delegated_session_id,
             project_name=spec.project_name,
@@ -2113,6 +2159,8 @@ class DriverDelegatedSessionRunner:
             permission_mode="full-access",
             mcp_url=spec.mcp_url,
             mcp_bearer_token=spec.mcp_bearer_token,
+            mcp_servers=child_mcp_servers,
+            explicit_cli_path=get_explicit_cli_paths_from_settings(settings).get(engine_kind),
             append_system_prompt=role_prompt,
             env_overrides=env_overrides,
             pricing=agent_pricing(connection, settings) if connection is not None else AgentPricing(),
