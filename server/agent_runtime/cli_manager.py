@@ -32,6 +32,7 @@ from lib.agent.cli_lifecycle import (
     CliLeaseManager,
     CliLifecycleError,
     CliManualUpdateRequiredError,
+    CliPathUnsafeError,
     CliResolutionSource,
     CliUpdatePolicy,
     ManagedReleaseArtifact,
@@ -136,6 +137,21 @@ def _current_codex_asset_target() -> tuple[str, str]:
     return f"codex-{arch}-unknown-linux-musl.tar.gz", f"codex-{arch}-unknown-linux-musl"
 
 
+_ANTIGRAVITY_MANIFEST_ENV = "ARCREEL_ANTIGRAVITY_MANIFEST_URL"
+_ANTIGRAVITY_DEFAULT_MANIFEST_URL = "https://storage.googleapis.com/antigravity-cli-releases/manifests/latest.json"
+
+
+def _current_antigravity_platform_key() -> str:
+    sys_name = platform.system().lower()
+    mach = platform.machine().lower()
+    arch = "arm64" if mach in {"arm64", "aarch64"} else "amd64"
+    if sys_name == "darwin":
+        return f"darwin-{arch}"
+    if sys_name == "windows":
+        return f"windows-{arch}"
+    return f"linux-{arch}"
+
+
 async def fetch_official_managed_artifact(engine_kind: str, *, version: str | None = None) -> ManagedReleaseArtifact:
     """Resolve official managed CLI artifact URL + verified SHA-256 checksum from vendor release manifest."""
     async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
@@ -195,6 +211,47 @@ async def fetch_official_managed_artifact(engine_kind: str, *, version: str | No
                 sha256=digest,
                 archive_type=archive_type,
                 binary_name=inner_binary,
+            )
+
+        if engine_kind == "acp":
+            manifest_url = os.environ.get(_ANTIGRAVITY_MANIFEST_ENV, "").strip() or _ANTIGRAVITY_DEFAULT_MANIFEST_URL
+            resp = await client.get(manifest_url)
+            resp.raise_for_status()
+            manifest = resp.json()
+            target_version = (version or "").strip() or str(manifest.get("version") or "").strip()
+            if not target_version:
+                raise CliLifecycleError("Antigravity release manifest is missing a version")
+            plat_key = _current_antigravity_platform_key()
+            platforms = manifest.get("platforms") if isinstance(manifest, dict) else None
+            plat_entry = platforms.get(plat_key) if isinstance(platforms, dict) else None
+            if not isinstance(plat_entry, dict):
+                raise CliLifecycleError(f"Antigravity release {target_version} has no artifact for {plat_key}")
+            checksum = str(plat_entry.get("sha256") or plat_entry.get("checksum") or "").strip()
+            if checksum.startswith("sha256:"):
+                checksum = checksum[7:].strip()
+            if not checksum:
+                raise CliChecksumVerificationError(
+                    f"Antigravity release {target_version} ({plat_key}) is missing a verified SHA-256 checksum"
+                )
+            url = str(plat_entry.get("url") or "").strip()
+            if not url:
+                raise CliLifecycleError(f"Antigravity release {target_version} ({plat_key}) is missing download URL")
+            raw_archive = str(plat_entry.get("archive_type") or "binary").strip()
+            if raw_archive == "tar.gz":
+                archive_kind: Literal["binary", "tar.gz", "zip"] = "tar.gz"
+            elif raw_archive == "zip":
+                archive_kind = "zip"
+            else:
+                archive_kind = "binary"
+            default_bin = "agy.exe" if platform.system() == "Windows" else "agy"
+            binary_name = str(plat_entry.get("binary_name") or default_bin).strip() or default_bin
+            return ManagedReleaseArtifact(
+                engine_kind="acp",
+                version=target_version,
+                url=url,
+                sha256=checksum,
+                archive_type=archive_kind,
+                binary_name=binary_name,
             )
 
     raise CliManualUpdateRequiredError(f"engine {engine_kind!r} does not have an official verified managed release")
@@ -356,12 +413,23 @@ class CliLifecycleManager:
         explicit_path: str | None = None,
     ) -> CliEngineStatus:
         spec = get_engine_cli_spec(engine_kind)
-        resolved = await asyncio.to_thread(
-            resolve_cli_executable,
-            engine_kind,
-            explicit_path=explicit_path,
-            data_root=self.data_root,
-        )
+        try:
+            resolved = await asyncio.to_thread(
+                resolve_cli_executable,
+                engine_kind,
+                explicit_path=explicit_path,
+                data_root=self.data_root,
+            )
+        except CliPathUnsafeError:
+            logger.warning("Ignoring unsafe CLI executable path during status probe for %s", engine_kind)
+            resolved = ResolvedCli(
+                engine_kind=engine_kind,
+                executable_path=None,
+                real_path=None,
+                source="explicit" if (explicit_path or "").strip() else "none",
+                install_channel="none",
+                update_policy="manual_only",
+            )
         version: str | None = None
         if resolved.executable_path:
             version = await self._version_probe(resolved.executable_path, spec.version_args, engine_kind=engine_kind)

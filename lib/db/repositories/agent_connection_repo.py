@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from sqlalchemy import delete, select, update
 
@@ -38,6 +38,7 @@ class AgentConnectionRepository(BaseRepository):
         multiplier: float = 1.0,
         tier_bindings: Mapping[Tier, str] | None = None,
         cli_path: str | None = None,
+        cli_args: Sequence[str] | None = None,
         state_dir: str | None = None,
         account_ref: str | None = None,
         account_label: str | None = None,
@@ -63,6 +64,7 @@ class AgentConnectionRepository(BaseRepository):
             multiplier=multiplier,
             tier_bindings=dict(tier_bindings) if tier_bindings else None,
             cli_path=cli_path,
+            cli_args=list(cli_args) if cli_args is not None else None,
             state_dir=state_dir,
             account_ref=account_ref,
             account_label=account_label,

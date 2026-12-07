@@ -101,6 +101,8 @@ export function CredentialsSection() {
         account_ref: req.account_ref,
         account_label: req.account_label,
         plan_tier: req.plan_tier,
+        cli_path: req.cli_path,
+        cli_args: req.cli_args,
       };
       if (req.api_key) patch.api_key = req.api_key;
       await API.updateAgentConnection(editingConn.id, patch);
@@ -241,6 +243,7 @@ export function CredentialsSection() {
                 display_name: editingConn.display_name,
                 base_url: editingConn.base_url ?? undefined,
                 cli_path: editingConn.cli_path,
+                cli_args: editingConn.cli_args,
                 state_dir: editingConn.state_dir,
                 account_ref: editingConn.account_ref ?? undefined,
                 account_label: editingConn.account_label ?? undefined,

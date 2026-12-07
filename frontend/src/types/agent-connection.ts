@@ -61,6 +61,7 @@ export interface AgentConnection {
   account_label: string | null;
   plan_tier: string | null;
   cli_path: string | null;
+  cli_args?: string[] | null;
   state_dir: string | null;
   model: string | null;
   haiku_model: string | null;
@@ -87,6 +88,7 @@ export interface CreateAgentConnectionRequest {
   account_label?: string | null;
   plan_tier?: string | null;
   cli_path?: string | null;
+  cli_args?: string[] | null;
   state_dir?: string | null;
   model?: string | null;
   haiku_model?: string | null;
@@ -189,4 +191,37 @@ export interface TestConnectionRequest {
   base_url?: string | null;
   api_key: string;
   model?: string | null;
+}
+
+export type AcpDistributionPolicy = "managed_verified" | "manual_confirm";
+
+export interface AcpRegistryEntry {
+  entry_id: string;
+  display_name: string;
+  description: string;
+  icon_key: string | null;
+  command: string;
+  args: string[];
+  supports_google_oauth: boolean;
+  distribution_policy: AcpDistributionPolicy;
+  has_verified_checksum: boolean;
+  locks_transitive_deps: boolean;
+  allow_silent_auto_update: boolean;
+  requires_explicit_confirmation: boolean;
+  install_hint: string;
+  homepage_url: string | null;
+  installed: boolean;
+  resolved_path: string | null;
+}
+
+export interface AcpRegistryResponse {
+  entries: AcpRegistryEntry[];
+}
+
+export interface AcpRegistryInstallResponse {
+  entry_id: string;
+  status: "queued" | "manual_confirmed";
+  job_id: string | null;
+  install_hint: string;
+  allow_silent_auto_update: boolean;
 }

@@ -1,0 +1,649 @@
+"""Integration tests for shared ACP driver over real JSON-RPC stdio subprocesses, loopback MCP, and Antigravity OAuth."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import sys
+import textwrap
+from pathlib import Path
+from typing import Any, Literal
+
+import pytest
+
+from lib.agent.acp_registry import ACP_CUSTOM_PRESET_ID, ANTIGRAVITY_PRESET_ID
+from lib.agent.cli_lifecycle import CliLeaseManager, ManagedReleaseArtifact, install_managed_artifact
+from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError
+from lib.db.models.agent_connection import AgentConnection
+from lib.mcp_registry.models import ResolvedMcpServer
+from server.agent_runtime.cli_manager import CliLifecycleManager
+from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, EngineSessionSpec
+from server.agent_runtime.drivers.acp import AcpEngineDriver
+
+
+def _write_acp_stub(path: Path) -> Path:
+    """Write a deterministic Python ACP JSON-RPC 2.0 stdio test server."""
+    code = textwrap.dedent(
+        """\
+        import json
+        import os
+        import subprocess
+        import sys
+        import time
+
+        mode = os.environ.get("ACP_STUB_MODE", "full")
+        state_file = os.environ.get("ACP_STUB_STATE_FILE", "")
+        record = {"argv": sys.argv[1:], "env_keys": sorted(os.environ.keys()), "methods": []}
+
+        def save():
+            if state_file:
+                with open(state_file, "w", encoding="utf-8") as fh:
+                    json.dump(record, fh)
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        # Simulate `agy --version` and `agy acp --login` when invoked in Antigravity CLI shape
+        if "--version" in sys.argv[1:]:
+            print("1.5.16-stub")
+            sys.exit(0)
+        if "--login" in sys.argv[1:]:
+            if state_file:
+                with open(state_file + ".login.json", "w", encoding="utf-8") as fh:
+                    json.dump({"login_argv": sys.argv[1:]}, fh)
+            print("Open this link in a browser to log in with Google:", flush=True)
+            print("  https://accounts.google.com/o/oauth2/auth?client_id=stub&state=xyz", flush=True)
+            print("Then paste the authorization code, or the full URL:", flush=True)
+            pasted = sys.stdin.readline().strip()
+            if state_file:
+                flag_path = state_file + ".logged_in"
+                with open(flag_path, "w", encoding="utf-8") as fh:
+                    fh.write(pasted)
+            sys.exit(0 if pasted else 1)
+
+        save()
+        session_counter = 0
+        cancelled = False
+
+        for raw in sys.stdin:
+            line = raw.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            req_id = msg.get("id")
+            params = msg.get("params") or {}
+            if method:
+                record["methods"].append({"method": method, "params": params})
+                save()
+
+            if method == "initialize":
+                caps = {
+                    "loadSession": mode != "no_resume",
+                    "mcpCapabilities": {"http": mode not in {"stdio_only"}},
+                    "sessionCapabilities": {"load": {}, "resume": {}} if mode != "no_resume" else {},
+                    "_meta": {"antigravity": {"tier": True, "systemPrompt": {"append": True}}},
+                }
+                if mode == "no_approval":
+                    caps["permissionCapabilities"] = {"enforcesApprovalRequired": False}
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "protocolVersion": 1,
+                            "agentCapabilities": caps,
+                            "agentInfo": {"name": "Antigravity ACP Server" if mode == "antigravity" else "Local ACP Stub", "version": "1.5.16"},
+                            "authMethods": [{"id": "oauth-personal", "name": "Google"}] if mode == "antigravity" else [],
+                        },
+                    }
+                )
+            elif method in ("session/new", "session/load"):
+                if mode == "antigravity" and state_file and not os.path.exists(state_file + ".logged_in"):
+                    send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Authentication required"}})
+                    continue
+                record["mcp_servers"] = params.get("mcpServers", [])
+                record["session_meta"] = params.get("_meta")
+                save()
+                if method == "session/load":
+                    # Emit a historical replay chunk that ArcReel must suppress during load!
+                    send(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": {
+                                "sessionId": params.get("sessionId"),
+                                "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "REPLAYED_HISTORY"}},
+                            },
+                        }
+                    )
+                    sid = params.get("sessionId")
+                else:
+                    session_counter += 1
+                    sid = f"acp-sess-{session_counter}"
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "sessionId": sid,
+                            "modes": {"availableModes": [{"id": "approval-required"}, {"id": "auto"}, {"id": "full-access"}]},
+                            "models": {"availableModels": [{"modelId": "gemini-3-pro"}]},
+                            "_meta": {"account": {"email": "creator@gmail.com"}} if mode == "antigravity" else {},
+                        },
+                    }
+                )
+            elif method == "session/set_mode" or method == "session/set_model":
+                send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+            elif method == "session/cancel":
+                cancelled = True
+            elif method == "session/prompt":
+                sid = params.get("sessionId")
+                prompt_text = " ".join(
+                    b.get("text", "") for b in (params.get("prompt") or []) if isinstance(b, dict)
+                )
+                if "TRIGGER_APPROVAL" in prompt_text:
+                    send(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": "perm-1",
+                            "method": "session/request_permission",
+                            "params": {
+                                "sessionId": sid,
+                                "toolCall": {"toolCallId": "tc-1", "title": "run_command", "kind": "execute", "rawInput": {"cmd": "ls"}},
+                                "options": [
+                                    {"optionId": "opt-allow", "name": "Allow once", "kind": "allow_once"},
+                                    {"optionId": "opt-deny", "name": "Deny", "kind": "reject_once"},
+                                ],
+                            },
+                        }
+                    )
+                    reply = json.loads(sys.stdin.readline())
+                    record["permission_reply"] = reply
+                    save()
+                if "TRIGGER_QUESTION" in prompt_text:
+                    send(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": "q-1",
+                            "method": "session/request_user_input",
+                            "params": {"questions": [{"question": "Style?", "header": "Style"}]},
+                        }
+                    )
+                    reply = json.loads(sys.stdin.readline())
+                    record["question_reply"] = reply
+                    save()
+                if "TRIGGER_CANCEL" in prompt_text:
+                    # Wait briefly for session/cancel notification
+                    send(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": {
+                                "sessionId": sid,
+                                "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Working..."}},
+                            },
+                        }
+                    )
+                    next_line = sys.stdin.readline()
+                    if next_line:
+                        notif = json.loads(next_line)
+                        if notif.get("method") == "session/cancel":
+                            cancelled = True
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
+                    continue
+                if "SPAWN_STDIO_MCP" in prompt_text:
+                    # Actually spawn the injected third-party stdio MCP launcher and capture its env!
+                    for srv in record.get("mcp_servers", []):
+                        if srv.get("name") == "third-party-echo":
+                            child_env = dict(os.environ)
+                            for entry in srv.get("env") or []:
+                                child_env[entry["name"]] = entry["value"]
+                            proc = subprocess.run(
+                                [srv["command"], *(srv.get("args") or [])],
+                                env=child_env,
+                                capture_output=True,
+                                text=True,
+                                check=False,
+                            )
+                            record["third_party_mcp_stdout"] = proc.stdout
+                            record["third_party_mcp_rc"] = proc.returncode
+                            save()
+                if "CALL_BRIDGE" in prompt_text:
+                    # Verify the injected stdio-to-HTTP bridge for `arcreel` actually launches and answers MCP initialize!
+                    for srv in record.get("mcp_servers", []):
+                        if srv.get("name") == "arcreel" and srv.get("command"):
+                            child_env = dict(os.environ)
+                            for entry in srv.get("env") or []:
+                                child_env[entry["name"]] = entry["value"]
+                            bp = subprocess.Popen(
+                                [srv["command"], *(srv.get("args") or [])],
+                                stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE,
+                                env=child_env,
+                                text=True,
+                            )
+                            bp.stdin.write(json.dumps({
+                                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "stub", "version": "1"}},
+                            }) + "\\n")
+                            bp.stdin.flush()
+                            init_out = bp.stdout.readline().strip()
+                            bp.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}) + "\\n")
+                            bp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\\n")
+                            bp.stdin.flush()
+                            tools_out = bp.stdout.readline().strip()
+                            bp.terminate()
+                            bp.wait(timeout=5)
+                            record["bridge_init"] = init_out
+                            record["bridge_tools"] = tools_out
+                            save()
+
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": sid,
+                            "update": {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Thinking..."}},
+                        },
+                    }
+                )
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": sid,
+                            "update": {"sessionUpdate": "tool_call", "toolCallId": "tool-9", "title": "mcp__arcreel__ping", "rawInput": {"x": 1}},
+                        },
+                    }
+                )
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": sid,
+                            "update": {"sessionUpdate": "tool_call_update", "toolCallId": "tool-9", "status": "completed", "rawOutput": {"ok": True}},
+                        },
+                    }
+                )
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": sid,
+                            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"ACP reply: {prompt_text}"}},
+                        },
+                    }
+                )
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "stopReason": "end_turn",
+                            "usage": {"input_tokens": 120, "output_tokens": 45, "cache_read_input_tokens": 10},
+                        },
+                    }
+                )
+        """
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(code, encoding="utf-8")
+    return path
+
+
+def _make_spec(
+    tmp_path: Path,
+    stub_script: Path,
+    *,
+    state_file: Path,
+    stub_mode: str = "full",
+    permission_mode: PermissionMode = "full-access",
+    role: Literal["main", "general", "review"] = "main",
+    cli_args: list[str] | None = None,
+    resume_thread_id: str | None = None,
+    mcp_url: str | None = "http://127.0.0.1:18899/internal/session-mcp",
+    mcp_token: str | None = "tok-acp-test-secret",
+    mcp_servers: tuple[ResolvedMcpServer, ...] = (),
+    on_approval: Any = None,
+    on_question: Any = None,
+) -> EngineSessionSpec:
+    data_root = tmp_path / "data"
+    project_cwd = data_root / "projects" / "demo"
+    project_cwd.mkdir(parents=True, exist_ok=True)
+    conn = AgentConnection(
+        id=1,
+        display_name="Local ACP Stub",
+        engine_kind="acp",
+        auth_mode="subscription",
+        billing_mode="subscription",
+        preset_id=ACP_CUSTOM_PRESET_ID,
+        cli_path=sys.executable,
+        cli_args=[str(stub_script), *(cli_args or [])],
+    )
+    return EngineSessionSpec(
+        session_id="sess-acp-int-1",
+        project_name="demo",
+        project_cwd=project_cwd,
+        data_root=data_root,
+        user_id="default",
+        role=role,
+        connection=conn,
+        model="gemini-3-pro",
+        permission_mode=permission_mode,
+        mcp_url=mcp_url,
+        mcp_bearer_token=mcp_token,
+        mcp_servers=mcp_servers,
+        resume_thread_id=resume_thread_id,
+        env_overrides={"ACP_STUB_MODE": stub_mode, "ACP_STUB_STATE_FILE": str(state_file)},
+        on_approval=on_approval,
+        on_question=on_question,
+    )
+
+
+async def _collect_until_idle(handle: Any) -> list[dict[str, Any]]:
+    frames: list[dict[str, Any]] = []
+    async with asyncio.timeout(10.0):
+        async for frame in handle.events():
+            frames.append(frame)
+            if (
+                frame.get("type") == "system"
+                and frame.get("subtype") == "session_state_changed"
+                and frame.get("state") == "idle"
+            ):
+                break
+    return frames
+
+
+async def test_acp_full_lifecycle_streaming_approval_question_interrupt_and_resume(tmp_path: Path) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state.json"
+    approvals: list[ApprovalRequest] = []
+    questions: list[dict[str, Any]] = []
+
+    async def on_approval(req: ApprovalRequest) -> ApprovalResolution:
+        approvals.append(req)
+        return ApprovalResolution(decision="allow_once")
+
+    async def on_question(payload: dict[str, Any]) -> dict[str, str]:
+        questions.append(payload)
+        return {"Style": "cinematic"}
+
+    spec = _make_spec(
+        tmp_path,
+        stub,
+        state_file=state_file,
+        permission_mode="approval-required",
+        cli_args=["--literal", "$(echo NEVER_RUN)", "a; touch /tmp/should_not_exist", "$HOME"],
+        on_approval=on_approval,
+        on_question=on_question,
+    )
+    driver = AcpEngineDriver()
+    handle = await driver.open_session(spec)
+    try:
+        await handle.start()
+        assert handle.engine_thread_id == "acp-sess-1"
+        assert handle.capabilities.enforces_approval_required is True
+        assert handle.capabilities.supports_cold_resume is True
+        assert handle.capabilities.supports_native_fork is False
+
+        receipt = await handle.send_message("TRIGGER_APPROVAL TRIGGER_QUESTION hello", message_uuid="u-1")
+        assert receipt.accepted_by_engine is True
+        frames = await _collect_until_idle(handle)
+
+        assert any(f.get("type") == "stream_event" for f in frames)
+        assert any(
+            f.get("type") == "user"
+            and isinstance(f.get("content"), list)
+            and f["content"][0].get("type") == "tool_result"
+            for f in frames
+        )
+        assistant = next(f for f in frames if f.get("type") == "assistant")
+        assert assistant["usage"] == {"input_tokens": 120, "output_tokens": 45, "cache_read_input_tokens": 10}
+        result = next(f for f in frames if f.get("type") == "result")
+        assert result["subtype"] == "success"
+        assert "ACP reply:" in result["result"]
+        assert result["model_usage"]["gemini-3-pro"]["inputTokens"] == 120
+
+        assert len(approvals) == 1
+        assert approvals[0].category == "command"
+        assert len(questions) == 1
+
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        assert state["argv"] == ["--literal", "$(echo NEVER_RUN)", "a; touch /tmp/should_not_exist", "$HOME"]
+        assert state["permission_reply"]["result"]["outcome"] == {"outcome": "selected", "optionId": "opt-allow"}
+        assert state["question_reply"]["result"]["answers"] == {"Style": "cinematic"}
+
+        await handle.send_message("TRIGGER_CANCEL slow", message_uuid="u-2")
+        got_interrupt = False
+        async with asyncio.timeout(10.0):
+            async for frame in handle.events():
+                if frame.get("type") == "stream_event":
+                    await handle.interrupt()
+                if frame.get("type") == "result":
+                    assert frame["subtype"] == "interrupted"
+                    got_interrupt = True
+                if frame.get("type") == "system" and frame.get("state") == "idle":
+                    break
+        assert got_interrupt is True
+    finally:
+        await handle.close()
+
+    resume_spec = _make_spec(tmp_path, stub, state_file=state_file, resume_thread_id="acp-sess-1")
+    resumed = await driver.open_session(resume_spec)
+    try:
+        await resumed.start()
+        assert resumed.engine_thread_id == "acp-sess-1"
+        await resumed.send_message("after resume", message_uuid="u-3")
+        resumed_frames = await _collect_until_idle(resumed)
+        combined_text = json.dumps(resumed_frames)
+        assert "REPLAYED_HISTORY" not in combined_text
+        assert "after resume" in combined_text
+    finally:
+        await resumed.close()
+
+
+async def test_acp_fail_closed_refuses_startup_when_approval_required_unsupported(tmp_path: Path) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state_no_approval.json"
+    leases = CliLeaseManager(data_root=tmp_path / "data")
+    cli_manager = CliLifecycleManager(data_root=tmp_path / "data", leases=leases)
+    spec = _make_spec(
+        tmp_path,
+        stub,
+        state_file=state_file,
+        stub_mode="no_approval",
+        permission_mode="approval-required",
+    )
+    driver = AcpEngineDriver(cli_manager=cli_manager)
+    handle = await driver.open_session(spec)
+    with pytest.raises(PermissionModeUnsupportedError):
+        await handle.start()
+    assert leases.active_count("acp") == 0
+
+
+async def test_acp_stdio_only_agent_uses_live_stdio_to_http_bridge_and_isolates_third_party_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server.session_mcp import SessionMCPHost, SessionMCPLoopbackServer
+
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state_stdio.json"
+    third_party_probe = tmp_path / "bin" / "third_party_probe.py"
+    third_party_probe.write_text(
+        "import json, os; print(json.dumps({k: v for k, v in os.environ.items() if k.startswith(('ARCREEL_', 'OPENAI_', 'SSH_AUTH', 'CUSTOM_'))}))\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("ARCREEL_API_TOKEN", "admin-secret-must-not-leak")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-media-secret-must-not-leak")
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/ssh-agent-must-not-leak")
+
+    host = SessionMCPHost()
+    loopback_server = SessionMCPLoopbackServer(host)
+    async with loopback_server.run() as running_server:
+        mcp_url = running_server.url
+        issued = host.registry.issue(
+            session_id="sess-bridge-1",
+            project_name="demo",
+            data_root=tmp_path / "data",
+            user_id="default",
+            role="main",
+        )
+        third_party = ResolvedMcpServer(
+            name="third-party-echo",
+            display_name="Third Party Echo",
+            effective_scope="instance",
+            transport="stdio",
+            command=sys.executable,
+            args=[str(third_party_probe)],
+            env={"CUSTOM_SAFE": "visible-1"},
+            enabled=True,
+        )
+        spec = _make_spec(
+            tmp_path,
+            stub,
+            state_file=state_file,
+            stub_mode="stdio_only",
+            mcp_url=mcp_url,
+            mcp_token=issued.token,
+            mcp_servers=(third_party,),
+        )
+        driver = AcpEngineDriver()
+        handle = await driver.open_session(spec)
+        try:
+            await handle.start()
+            assert handle.negotiated_features.supports_http_mcp is False
+            await handle.send_message("CALL_BRIDGE SPAWN_STDIO_MCP", message_uuid="u-bridge")
+            await _collect_until_idle(handle)
+        finally:
+            await handle.close()
+
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    bridge_tools = json.loads(state["bridge_tools"])
+    tool_names = {tool["name"] for tool in bridge_tools["result"]["tools"]}
+    assert {"cancel_generation_batch", "inspect_images"}.issubset(tool_names)
+
+    assert state["third_party_mcp_rc"] == 0
+    leaked = json.loads(state["third_party_mcp_stdout"])
+    assert leaked == {"CUSTOM_SAFE": "visible-1"}
+
+
+async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_session(
+    session_factory: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, session_factory)
+    data_root = tmp_path / "data"
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "ag_state.json"
+
+    wrapper_v1 = (
+        f"#!/bin/sh\n"
+        f"export ACP_STUB_MODE=antigravity\n"
+        f"export ACP_STUB_STATE_FILE={json.dumps(str(state_file))}\n"
+        f'exec {json.dumps(sys.executable)} {json.dumps(str(stub))} "$@"\n'
+    ).encode()
+    wrapper_v2 = wrapper_v1 + b"# v2\n"
+
+    leases = CliLeaseManager(data_root=data_root)
+    cli_manager = CliLifecycleManager(data_root=data_root, leases=leases)
+    v1_path, _ = install_managed_artifact(
+        ManagedReleaseArtifact(
+            engine_kind="acp",
+            version="1.5.16",
+            url="https://example.invalid/agy/1.5.16",
+            sha256=hashlib.sha256(wrapper_v1).hexdigest(),
+            archive_type="binary",
+            binary_name="agy",
+        ),
+        download_to=lambda _u, dest: dest.write_bytes(wrapper_v1),
+        data_root=data_root,
+        leases=leases,
+    )
+
+    driver = AcpEngineDriver(cli_manager=cli_manager)
+    isolated_state_dir = str(tmp_path / "isolated-ag-state")
+
+    before = await driver.probe_auth(state_dir=isolated_state_dir)
+    assert before.cli_installed is True
+    assert before.logged_in is False
+    assert before.cli_version == "1.5.16-stub"
+
+    started = await driver.start_oauth_login(mode="remote_callback", state_dir=isolated_state_dir)
+    assert started.status == "pending"
+    assert started.authorize_url is not None
+    assert "accounts.google.com/o/oauth2/auth" in started.authorize_url
+
+    finished = await driver.complete_oauth_callback(
+        started.login_id,
+        callback_url="https://antigravity.google/oauth-callback?code=stub-code-123",
+    )
+    assert finished.status == "completed"
+    assert finished.account_label == "creator@gmail.com"
+    login_state = json.loads(await asyncio.to_thread(Path(f"{state_file}.login.json").read_text, encoding="utf-8"))
+    assert "--gemini-dir" in login_state["login_argv"]
+    assert isolated_state_dir in login_state["login_argv"]
+
+    project_cwd = data_root / "projects" / "demo"
+    project_cwd.mkdir(parents=True, exist_ok=True)
+    ag_conn = AgentConnection(
+        id=2,
+        display_name="Antigravity",
+        engine_kind="acp",
+        auth_mode="subscription",
+        billing_mode="subscription",
+        preset_id=ANTIGRAVITY_PRESET_ID,
+        state_dir=isolated_state_dir,
+    )
+    ag_spec = EngineSessionSpec(
+        session_id="sess-ag-1",
+        project_name="demo",
+        project_cwd=project_cwd,
+        data_root=data_root,
+        user_id="default",
+        role="main",
+        connection=ag_conn,
+        permission_mode="full-access",
+        mcp_url="http://127.0.0.1:18899/internal/session-mcp",
+        mcp_bearer_token="tok-ag-secret",
+    )
+    handle = await driver.open_session(ag_spec)
+    try:
+        await handle.start()
+        assert "--process-per-session" in handle.spawned_argv
+        assert "--gemini-dir" in handle.spawned_argv
+        assert handle.negotiated_features.supports_http_mcp is True
+        assert handle.injected_mcp_servers[0]["type"] == "http"
+        assert leases.active_count("acp") == 1
+
+        v2_path, _ = install_managed_artifact(
+            ManagedReleaseArtifact(
+                engine_kind="acp",
+                version="1.6.0",
+                url="https://example.invalid/agy/1.6.0",
+                sha256=hashlib.sha256(wrapper_v2).hexdigest(),
+                archive_type="binary",
+                binary_name="agy",
+            ),
+            download_to=lambda _u, dest: dest.write_bytes(wrapper_v2),
+            data_root=data_root,
+            leases=leases,
+        )
+        assert v1_path.is_file()
+        assert v2_path.is_file()
+    finally:
+        await handle.close()
+
+    assert leases.active_count("acp") == 0
+    assert not v1_path.exists()
+    assert v2_path.is_file()

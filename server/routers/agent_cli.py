@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
@@ -13,9 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from lib.agent.cli_lifecycle import (
     CliInstallChannel,
     CliLifecycleError,
+    CliPathInvalidError,
+    CliPathUnsafeError,
     CliResolutionSource,
     CliUpdatePolicy,
     get_engine_cli_spec,
+    validate_explicit_cli_path,
 )
 from lib.config.repository import SystemSettingRepository
 from lib.db import get_async_session
@@ -145,11 +147,6 @@ async def list_cli_statuses(db: DbDep, manager: CliManagerDep, translate: Transl
     return CliStatusListResponse(engines=[_status_to_response(s, translate) for s in statuses])
 
 
-def _validate_explicit_cli_path(cleaned: str) -> tuple[bool, bool]:
-    candidate = Path(cleaned).expanduser()
-    return candidate.is_absolute(), candidate.is_file()
-
-
 @router.put(
     "/{engine_kind}/path", response_model=CliEngineStatusResponse, dependencies=[Depends(reject_embedded_agent)]
 )
@@ -163,11 +160,19 @@ async def set_explicit_cli_path(
     spec = _require_engine_spec(engine_kind)
     cleaned = (req.cli_path or "").strip()
     if cleaned:
-        is_abs, exists = await asyncio.to_thread(_validate_explicit_cli_path, cleaned)
-        if not is_abs:
-            raise UnprocessableError("cli_path_absolute")
-        if not exists:
-            raise UnprocessableError("cli_path_missing", path=cleaned)
+        try:
+            await asyncio.to_thread(
+                validate_explicit_cli_path,
+                cleaned,
+                data_root=manager.data_root,
+                require_exists=True,
+            )
+        except CliPathUnsafeError as exc:
+            raise UnprocessableError("cli_path_unsafe") from exc
+        except CliPathInvalidError as exc:
+            if exc.message_key == "cli_path_missing":
+                raise UnprocessableError("cli_path_missing", path=exc.path or cleaned) from exc
+            raise UnprocessableError("cli_path_absolute") from exc
 
     repo = SystemSettingRepository(db)
     if cleaned:

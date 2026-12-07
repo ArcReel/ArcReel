@@ -95,6 +95,14 @@ def build_claude_cli_env() -> dict[str, str]:
     return env
 
 
+def build_acp_cli_env() -> dict[str, str]:
+    """Build an allowlisted subprocess environment for ACP / Antigravity agents."""
+    env = build_allowlisted_base_env()
+    if path := cli_search_path():
+        env["PATH"] = path
+    return env
+
+
 def build_third_party_mcp_env(
     configured_env: Mapping[str, str] | None = None,
     *,
@@ -118,6 +126,7 @@ def build_third_party_mcp_env(
 __all__ = [
     "CLI_ENV_ALLOWLIST",
     "CLI_ENV_ALLOWLIST_PREFIXES",
+    "build_acp_cli_env",
     "build_allowlisted_base_env",
     "build_claude_cli_env",
     "build_third_party_mcp_env",

@@ -282,13 +282,16 @@ async def test_start_uses_current_binary_after_previous_version_was_pruned(monke
     from server.agent_runtime.cli_manager import CliLifecycleManager
     from tests.unit.lib.agent.test_cli_lifecycle import _install_fake_managed
 
-    manager = CliLifecycleManager(data_root=tmp_path)
+    data_root = tmp_path / "data"
+    project_cwd = data_root / "projects" / "p"
+    project_cwd.mkdir(parents=True)
+    manager = CliLifecycleManager(data_root=data_root)
     monkeypatch.delenv("ARCREEL_CLAUDE_CLI_PATH", raising=False)
-    _install_fake_managed(tmp_path, "A", b"first", leases=manager.leases)
+    _install_fake_managed(data_root, "A", b"first", leases=manager.leases)
     handle = await ClaudeCodeDriver(cli_manager=manager).open_session(
-        EngineSessionSpec(session_id="s", project_name="p", data_root=tmp_path, project_cwd=tmp_path, user_id="u")
+        EngineSessionSpec(session_id="s", project_name="p", data_root=data_root, project_cwd=project_cwd, user_id="u")
     )
-    latest = _install_fake_managed(tmp_path, "B", b"second", leases=manager.leases)
+    latest = _install_fake_managed(data_root, "B", b"second", leases=manager.leases)
     commands = []
 
     async def spawn(path, *args, **kwargs):

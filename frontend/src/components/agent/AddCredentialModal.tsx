@@ -55,11 +55,28 @@ import {
 } from "@/utils/anthropic-url";
 import { errMsg } from "@/utils/async";
 
+import { ACP_CUSTOM_PRESET_ID, AcpLocalCommandEditor } from "./AcpLocalCommandEditor";
 import { ModelIdField } from "./ModelIdField";
 import { PresetIcon } from "./PresetIcon";
 import { TestResultPanel } from "./TestResultPanel";
 
 const ANTHROPIC_OFFICIAL_PRESET_ID = "anthropic-official";
+const ANTIGRAVITY_PRESET_ID = "antigravity";
+type SubscriptionEngineChoice = "claude_code" | "antigravity" | "acp_local";
+
+function initialSubscriptionChoice(initial?: Partial<CreateAgentConnectionRequest>): SubscriptionEngineChoice {
+  if (initial?.engine_kind === "acp") {
+    if (
+      initial.preset_id === ACP_CUSTOM_PRESET_ID ||
+      (initial.preset_id && initial.preset_id !== ANTIGRAVITY_PRESET_ID) ||
+      (initial.cli_args && initial.cli_args.length > 0)
+    ) {
+      return "acp_local";
+    }
+    return "antigravity";
+  }
+  return "claude_code";
+}
 interface Props {
   open: boolean;
   mode?: "create" | "edit";
@@ -105,17 +122,23 @@ export function AddCredentialModal({
   const [oauthLogin, setOauthLogin] = useState<OAuthLoginStart | null>(null);
   const [oauthCallbackInput, setOauthCallbackInput] = useState("");
   const [busyLoginOperation, setBusyLoginOperation] = useState<number | null>(null);
+  const [subscriptionChoice, setSubscriptionChoice] = useState<SubscriptionEngineChoice>(() =>
+    initialSubscriptionChoice(initial),
+  );
   const oauthBusy = busyLoginOperation !== null;
 
   const sessionRef = useRef(0);
   const loginOperation = useRef(0);
 
   const probeController = useRef<AbortController | null>(null);
+  const activeSubEngine = subscriptionChoice === "claude_code" ? "claude_code" : "acp";
+  const isLocalAcp = form.authMode === "subscription" && subscriptionChoice === "acp_local";
+  const isAntigravity = form.authMode === "subscription" && subscriptionChoice === "antigravity";
   const oauthScope = useMemo(() => ({
-    engine_kind: initial?.engine_kind || "claude_code",
+    engine_kind: activeSubEngine,
     state_dir: initial?.state_dir ?? undefined,
     cli_path: initial?.cli_path ?? undefined,
-  }), [initial?.engine_kind, initial?.state_dir, initial?.cli_path]);
+  }), [activeSubEngine, initial?.state_dir, initial?.cli_path]);
 
   const runOAuthProbe = useCallback(async (options?: { preserveCompletedLogin?: boolean }) => {
     probeController.current?.abort();
@@ -160,12 +183,14 @@ export function AddCredentialModal({
     API.listAgentProtocols({ signal: controller.signal }).then((res) => {
       if (!controller.signal.aborted) setRoutes(res.protocols);
     }).catch(() => {});
-    void runOAuthProbe();
+    if (subscriptionChoice !== "acp_local") {
+      void runOAuthProbe();
+    }
     return () => {
       controller.abort();
       cancelled = true;
     };
-  }, [open, mode, runOAuthProbe]);
+  }, [open, mode, runOAuthProbe, subscriptionChoice]);
 
   useEffect(
     () => () => {
@@ -376,6 +401,34 @@ export function AddCredentialModal({
   const accountChanged = (["account_ref", "account_label", "plan_tier"] as const)
     .some((key) => (account?.[key] ?? null) !== (initial?.[key] ?? null));
 
+  const handleSubscriptionChoiceChange = (nextChoice: SubscriptionEngineChoice) => {
+    if (nextChoice === subscriptionChoice) return;
+    loginOperation.current += 1;
+    probeController.current?.abort();
+    setOauthLogin(null);
+    setOauthCallbackInput("");
+    setBusyLoginOperation(null);
+    setOauthProbe(null);
+    setOauthProbeError(null);
+    setProbingOAuth(false);
+    setSubmitError(null);
+    setSubscriptionChoice(nextChoice);
+    if (nextChoice === "claude_code") {
+      form.setEngineKind("claude_code");
+      form.setPresetIdRaw(customSentinelId);
+      form.setCliPath("");
+      form.setCliArgs([]);
+    } else if (nextChoice === "antigravity") {
+      form.setEngineKind("acp");
+      form.setPresetIdRaw(ANTIGRAVITY_PRESET_ID);
+      form.setCliPath("");
+      form.setCliArgs([]);
+    } else {
+      form.setEngineKind("acp");
+      form.setPresetIdRaw(ACP_CUSTOM_PRESET_ID);
+    }
+  };
+
   const handleSubmit = async () => {
     if (baseUrlRejected) {
       setSubmitError(t("base_url_unsupported_components"));
@@ -386,13 +439,26 @@ export function AddCredentialModal({
     try {
       const req = form.buildRequest();
       if (isSubscription) {
-        await onSubmit({
-          ...req,
-          engine_kind: form.engineKind || "claude_code",
-          account_ref: account?.account_ref,
-          account_label: account?.account_label,
-          plan_tier: account?.plan_tier,
-        });
+        if (isLocalAcp) {
+          await onSubmit({
+            ...req,
+            engine_kind: "acp",
+            preset_id: form.presetId || ACP_CUSTOM_PRESET_ID,
+            cli_path: form.cliPath.trim(),
+            cli_args: form.cliArgs,
+          });
+        } else {
+          await onSubmit({
+            ...req,
+            engine_kind: activeSubEngine,
+            preset_id: isAntigravity ? ANTIGRAVITY_PRESET_ID : undefined,
+            cli_path: undefined,
+            cli_args: undefined,
+            account_ref: account?.account_ref,
+            account_label: account?.account_label,
+            plan_tier: account?.plan_tier,
+          });
+        }
       } else {
         const baseUrlOverride =
           importSource && form.baseUrl.trim() !== importSource.base_url ? req.base_url : undefined;
@@ -418,11 +484,13 @@ export function AddCredentialModal({
   const availableProtocols = routes?.filter((route) => route.available_engine_kinds.length > 0).map((route) => route.protocol)
     ?? ["anthropic"];
   const submitDisabled = isSubscription
-    ? submitting || oauthBusy || Boolean(pendingLoginId)
-      || Boolean(oauthProbeError && !detectedAccount)
-      || Boolean(completedLogin && !account?.account_ref && !account?.account_label)
-      || (mode === "create" && oauthProbe !== null && !detectedAccount)
-      || (mode === "edit" && !form.isDirty(initial) && !accountChanged)
+    ? isLocalAcp
+      ? submitting || !form.cliPath.trim() || (mode === "edit" && !form.isDirty(initial))
+      : submitting || oauthBusy || Boolean(pendingLoginId)
+        || Boolean(oauthProbeError && !detectedAccount)
+        || Boolean(completedLogin && !account?.account_ref && !account?.account_label)
+        || (mode === "create" && oauthProbe !== null && !detectedAccount)
+        || (mode === "edit" && !form.isDirty(initial) && !accountChanged)
     : submitting ||
       (mode === "create" && !form.apiKey.trim() && !importSource) ||
       !form.baseUrl.trim() ||
@@ -485,107 +553,169 @@ export function AddCredentialModal({
 
             {isSubscription ? (
               <div className="flex flex-col gap-4 rounded-lg border border-border bg-muted/30 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-sm font-medium">{t("agent_oauth_claude_title")}</span>
-                    <span className="text-xs text-muted-foreground">{t("agent_oauth_claude_desc")}</span>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    disabled={probingOAuth}
-                    onClick={() => void runOAuthProbe()}
-                  >
-                    {probingOAuth ? (
-                      <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
-                    ) : (
-                      <RefreshCw aria-hidden data-icon="inline-start" />
-                    )}
-                    {t("agent_oauth_recheck")}
-                  </Button>
-                </div>
-
-                {detectedAccount ? (
-                  <div className="flex items-center gap-2 rounded-md border border-good/40 bg-good/10 px-3 py-2 text-xs text-good">
-                    <CheckCircle aria-hidden className="size-4 shrink-0" />
-                    <span>
-                      {t("agent_oauth_detected_account", {
-                        account: detectedAccount.account_label || detectedAccount.account_ref || "Claude",
-                      })}
-                      {detectedAccount.plan_tier ? ` · ${detectedAccount.plan_tier}` : ""}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    {oauthProbeError ? (
-                      <p role="alert" className="text-xs text-destructive">
-                        {oauthProbeError}
-                      </p>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">
-                        {oauthProbe && !oauthProbe.cli_installed
-                          ? t("agent_oauth_cli_missing")
-                          : t("agent_oauth_not_logged_in")}
-                      </p>
-                    )}
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={oauthBusy}
-                        onClick={() => void handleStartOAuth("browser")}
-                      >
-                        {t("agent_oauth_login_browser")}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={oauthBusy}
-                        onClick={() => void handleStartOAuth("remote_callback")}
-                      >
-                        {t("agent_oauth_login_remote")}
-                      </Button>
-                    </div>
+                {mode === "create" && (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-sm font-medium">{t("agent_subscription_engine_label")}</span>
+                    <ToggleGroup
+                      variant="outline"
+                      value={[subscriptionChoice]}
+                      onValueChange={(next: string[]) => {
+                        const chosen = next[0];
+                        if (chosen === "claude_code" || chosen === "antigravity" || chosen === "acp_local") {
+                          handleSubscriptionChoiceChange(chosen);
+                        }
+                      }}
+                      spacing={1.5}
+                      className="grid w-full grid-cols-1 @sm/page:grid-cols-3"
+                    >
+                      <ToggleGroupItem value="claude_code" data-testid="sub-engine-claude">
+                        <span className="truncate">Claude Code</span>
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="antigravity" data-testid="sub-engine-antigravity">
+                        <span className="truncate">{t("agent_engine_antigravity_option")}</span>
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="acp_local" data-testid="sub-engine-acp-local">
+                        <span className="truncate">{t("agent_engine_acp_local_option")}</span>
+                      </ToggleGroupItem>
+                    </ToggleGroup>
                   </div>
                 )}
 
-                {oauthLogin && oauthLogin.status === "pending" && (
-                  <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-xs">
-                    {oauthLogin.authorize_url && (
-                      <div className="flex flex-col gap-1">
-                        <span className="font-medium">{t("agent_oauth_open_url_hint")}</span>
-                        <a
-                          href={oauthLogin.authorize_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="break-all font-mono text-primary underline-offset-4 hover:underline"
-                        >
-                          {oauthLogin.authorize_url}
-                        </a>
+                {isLocalAcp ? (
+                  <AcpLocalCommandEditor
+                    mode={mode}
+                    presetId={form.presetId || ACP_CUSTOM_PRESET_ID}
+                    cliPath={form.cliPath}
+                    cliArgs={form.cliArgs}
+                    onSelectPreset={(entry) => {
+                      if (entry === null) {
+                        form.setPresetIdRaw(ACP_CUSTOM_PRESET_ID);
+                        form.setCliPath("");
+                        form.setCliArgs([]);
+                      } else {
+                        form.setPresetIdRaw(entry.entry_id);
+                        form.setCliPath(entry.command);
+                        form.setCliArgs([...entry.args]);
+                        if (!form.displayName.trim()) {
+                          form.setDisplayName(entry.display_name);
+                        }
+                      }
+                    }}
+                    onChangeCliPath={form.setCliPath}
+                    onChangeCliArgs={form.setCliArgs}
+                  />
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-sm font-medium">
+                          {t(isAntigravity ? "agent_oauth_antigravity_title" : "agent_oauth_claude_title")}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {t(isAntigravity ? "agent_oauth_antigravity_desc" : "agent_oauth_claude_desc")}
+                        </span>
                       </div>
-                    )}
-                    <div className="flex items-center gap-2">
-                      <Input
-                        mono
-                        value={oauthCallbackInput}
-                        onChange={(e) => setOauthCallbackInput(e.target.value)}
-                        placeholder={t("agent_oauth_callback_placeholder")}
-                        disabled={oauthBusy}
-                        className="h-8 flex-1"
-                      />
                       <Button
                         type="button"
+                        variant="outline"
                         size="xs"
-                        disabled={oauthBusy || !oauthCallbackInput.trim()}
-                        onClick={() => void handleCompleteOAuthCallback()}
+                        disabled={probingOAuth}
+                        onClick={() => void runOAuthProbe()}
                       >
-                        {t("agent_oauth_submit_callback")}
+                        {probingOAuth ? (
+                          <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
+                        ) : (
+                          <RefreshCw aria-hidden data-icon="inline-start" />
+                        )}
+                        {t("agent_oauth_recheck")}
                       </Button>
                     </div>
-                  </div>
+
+                    {detectedAccount ? (
+                      <div className="flex items-center gap-2 rounded-md border border-good/40 bg-good/10 px-3 py-2 text-xs text-good">
+                        <CheckCircle aria-hidden className="size-4 shrink-0" />
+                        <span>
+                          {t("agent_oauth_detected_account", {
+                            account:
+                              detectedAccount.account_label ||
+                              detectedAccount.account_ref ||
+                              (isAntigravity ? "Antigravity" : "Claude"),
+                          })}
+                          {detectedAccount.plan_tier ? ` · ${detectedAccount.plan_tier}` : ""}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {oauthProbeError ? (
+                          <p role="alert" className="text-xs text-destructive">
+                            {oauthProbeError}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            {oauthProbe && !oauthProbe.cli_installed
+                              ? t(isAntigravity ? "agent_oauth_antigravity_cli_missing" : "agent_oauth_cli_missing")
+                              : t(isAntigravity ? "agent_oauth_antigravity_not_logged_in" : "agent_oauth_not_logged_in")}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={oauthBusy}
+                            onClick={() => void handleStartOAuth("browser")}
+                          >
+                            {t("agent_oauth_login_browser")}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={oauthBusy}
+                            onClick={() => void handleStartOAuth("remote_callback")}
+                          >
+                            {t("agent_oauth_login_remote")}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {oauthLogin && oauthLogin.status === "pending" && (
+                      <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-xs">
+                        {oauthLogin.authorize_url && (
+                          <div className="flex flex-col gap-1">
+                            <span className="font-medium">{t("agent_oauth_open_url_hint")}</span>
+                            <a
+                              href={oauthLogin.authorize_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="break-all font-mono text-primary underline-offset-4 hover:underline"
+                            >
+                              {oauthLogin.authorize_url}
+                            </a>
+                          </div>
+                        )}
+                        <div className="flex items-center gap-2">
+                          <Input
+                            mono
+                            value={oauthCallbackInput}
+                            onChange={(e) => setOauthCallbackInput(e.target.value)}
+                            placeholder={t("agent_oauth_callback_placeholder")}
+                            disabled={oauthBusy}
+                            className="h-8 flex-1"
+                          />
+                          <Button
+                            type="button"
+                            size="xs"
+                            disabled={oauthBusy || !oauthCallbackInput.trim()}
+                            onClick={() => void handleCompleteOAuthCallback()}
+                          >
+                            {t("agent_oauth_submit_callback")}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 <Field label={t("display_name")} htmlFor="cred-name">
@@ -593,7 +723,17 @@ export function AddCredentialModal({
                     id="cred-name"
                     value={form.displayName}
                     onChange={(e) => form.setDisplayName(e.target.value)}
-                    placeholder={detectedAccount?.account_label ? `Claude (${detectedAccount.account_label})` : t("agent_oauth_name_placeholder")}
+                    placeholder={
+                      isLocalAcp
+                        ? t("acp_local_name_placeholder")
+                        : isAntigravity
+                          ? detectedAccount?.account_label
+                            ? `Antigravity (${detectedAccount.account_label})`
+                            : t("agent_oauth_antigravity_name_placeholder")
+                          : detectedAccount?.account_label
+                            ? `Claude (${detectedAccount.account_label})`
+                            : t("agent_oauth_name_placeholder")
+                    }
                   />
                 </Field>
               </div>

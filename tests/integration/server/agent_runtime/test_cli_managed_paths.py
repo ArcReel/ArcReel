@@ -40,7 +40,7 @@ async def test_login_shell_node_available_to_claude_version_probe(tmp_path, monk
             host.delenv("ARCREEL_CLAUDE_CLI_PATH", raising=False)
             await asyncio.to_thread(cli_lifecycle.get_login_shell_path, force_refresh=True)
 
-            status = await CliLifecycleManager(data_root=tmp_path).get_engine_status("claude_code")
+            status = await CliLifecycleManager(data_root=tmp_path / "data").get_engine_status("claude_code")
             assert status.resolved_path == str(cli)
             assert status.version == "fixture version"
             assert build_claude_cli_env()["PATH"].split(os.pathsep) == [str(service), str(login)]
@@ -70,8 +70,11 @@ async def test_saved_managed_path_survives_pruning(tmp_path, monkeypatch, sessio
             binary_name="claude",
         )
 
+    data_root = tmp_path / "data"
+    project_cwd = data_root / "projects" / "p"
+    project_cwd.mkdir(parents=True)
     manager = CliLifecycleManager(
-        data_root=tmp_path, manifest_fetcher=manifest, artifact_downloader=lambda url, path: path.write_bytes(payload)
+        data_root=data_root, manifest_fetcher=manifest, artifact_downloader=lambda url, path: path.write_bytes(payload)
     )
 
     async def install(version):
@@ -98,7 +101,12 @@ async def test_saved_managed_path_survives_pruning(tmp_path, monkeypatch, sessio
     stub_cli_spawn(monkeypatch, spawn)
     driver = ClaudeCodeDriver(cli_manager=manager)
     spec = EngineSessionSpec(
-        session_id="s", project_name="p", data_root=tmp_path, project_cwd=tmp_path, user_id="u", explicit_cli_path=old
+        session_id="s",
+        project_name="p",
+        data_root=data_root,
+        project_cwd=project_cwd,
+        user_id="u",
+        explicit_cli_path=old,
     )
     leased = await driver.open_session(spec) if prune_on == "release" else None
     if leased is not None:

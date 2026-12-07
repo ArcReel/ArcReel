@@ -1,0 +1,202 @@
+"""Unit tests for shared ACP capability negotiation, MCP injection, and Antigravity/local argv resolution."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Literal
+
+import pytest
+
+from lib.agent.acp_registry import ACP_CUSTOM_PRESET_ID, ANTIGRAVITY_PRESET_ID
+from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError, resolve_effective_permission_mode
+from lib.db.models.agent_connection import AgentConnection
+from lib.mcp_registry.models import ResolvedMcpServer
+from server.agent_runtime.driver import EngineConnectionError, EngineSessionSpec
+from server.agent_runtime.drivers.acp import (
+    AcpEngineDriver,
+    build_acp_mcp_servers,
+    negotiate_acp_capabilities,
+)
+
+
+def _make_executable(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    if os.name != "nt":
+        os.chmod(path, 0o755)
+    return path
+
+
+def _make_spec(
+    tmp_path: Path,
+    *,
+    role: Literal["main", "general", "review"] = "main",
+    permission_mode: PermissionMode = "full-access",
+    connection: AgentConnection | None = None,
+    mcp_servers: tuple[ResolvedMcpServer, ...] = (),
+) -> EngineSessionSpec:
+    data_root = tmp_path / "data"
+    project_cwd = data_root / "projects" / "demo"
+    project_cwd.mkdir(parents=True, exist_ok=True)
+    return EngineSessionSpec(
+        session_id="sess-acp-unit-1",
+        project_name="demo",
+        project_cwd=project_cwd,
+        data_root=data_root,
+        user_id="default",
+        role=role,
+        connection=connection,
+        permission_mode=permission_mode,
+        mcp_url="http://127.0.0.1:18442/internal/session-mcp",
+        mcp_bearer_token="tok-secret-acp-1",
+        mcp_servers=mcp_servers,
+    )
+
+
+def test_negotiate_antigravity_capabilities_and_resume_matrix() -> None:
+    init_result = {
+        "protocolVersion": 1,
+        "agentCapabilities": {
+            "loadSession": True,
+            "mcpCapabilities": {"http": True},
+            "sessionCapabilities": {"resume": {}, "load": {}, "close": {}},
+            "_meta": {"antigravity": {"tier": True, "systemPrompt": {"append": True}}},
+        },
+        "agentInfo": {"name": "Antigravity ACP Server", "version": "1.5.16"},
+    }
+    caps, features = negotiate_acp_capabilities(init_result)
+    assert caps.engine_kind == "acp"
+    assert caps.enforces_approval_required is True
+    assert caps.supports_cold_resume is True
+    assert caps.supports_native_fork is False
+    assert features.supports_http_mcp is True
+    assert features.supports_antigravity_system_prompt_append is True
+    assert features.agent_name == "Antigravity ACP Server"
+
+
+@pytest.mark.parametrize(
+    ("init_result", "session_result"),
+    [
+        ({"agentCapabilities": {"permissions": False}}, None),
+        ({"agentCapabilities": {"permissionCapabilities": {"enforcesApprovalRequired": False}}}, None),
+        ({"agentCapabilities": {"_meta": {"acp": {"supportsPermissionRequests": False}}}}, None),
+        (
+            {"agentCapabilities": {}},
+            {"modes": {"availableModes": [{"id": "full-access"}, {"id": "bypass"}]}},
+        ),
+    ],
+)
+def test_negotiate_fail_closed_when_approval_required_unsupported(
+    init_result: dict, session_result: dict | None
+) -> None:
+    caps, _ = negotiate_acp_capabilities(init_result, session_result)
+    assert caps.enforces_approval_required is False
+    assert "approval-required" not in caps.supported_permission_modes
+    with pytest.raises(PermissionModeUnsupportedError):
+        resolve_effective_permission_mode(
+            "approval-required",
+            engine_kind="acp",
+            supported_modes=caps.supported_permission_modes,
+            enforces_approval_required=caps.enforces_approval_required,
+        )
+
+
+def test_build_acp_mcp_servers_http_first_and_stdio_bridge_fallback(tmp_path: Path) -> None:
+    third_party_stdio = ResolvedMcpServer(
+        name="custom-stdio",
+        display_name="Custom Stdio",
+        effective_scope="instance",
+        transport="stdio",
+        command="/usr/local/bin/tool",
+        args=["--flag"],
+        env={"API_KEY": "k1"},
+        enabled=True,
+    )
+    third_party_http = ResolvedMcpServer(
+        name="custom-http",
+        display_name="Custom HTTP",
+        effective_scope="instance",
+        transport="http",
+        url="https://mcp.example.com/v1",
+        headers={"X-Token": "abc"},
+        enabled=True,
+    )
+    spec = _make_spec(tmp_path, mcp_servers=(third_party_stdio, third_party_http))
+
+    http_servers = build_acp_mcp_servers(spec, supports_http_mcp=True)
+    by_name = {srv["name"]: srv for srv in http_servers}
+    assert set(by_name) == {"arcreel", "custom-stdio", "custom-http"}
+    assert by_name["arcreel"]["type"] == "http"
+    assert by_name["arcreel"]["url"] == "http://127.0.0.1:18442/internal/session-mcp"
+    assert by_name["arcreel"]["headers"] == [{"name": "Authorization", "value": "Bearer tok-secret-acp-1"}]
+    assert by_name["custom-stdio"]["command"] == sys.executable
+    assert "--payload-env" in by_name["custom-stdio"]["args"]
+    payload_env = by_name["custom-stdio"]["env"][0]
+    decoded = json.loads(base64.urlsafe_b64decode(payload_env["value"]).decode("utf-8"))
+    assert decoded["command"] == "/usr/local/bin/tool"
+    assert decoded["args"] == ["--flag"]
+
+    stdio_only = build_acp_mcp_servers(spec, supports_http_mcp=False)
+    by_name_stdio = {srv["name"]: srv for srv in stdio_only}
+    assert set(by_name_stdio) == {"arcreel", "custom-stdio"}
+    bridge = by_name_stdio["arcreel"]
+    assert "type" not in bridge
+    assert bridge["command"] == sys.executable
+    assert "-I" in bridge["args"]
+    assert "session_mcp_stdio_bridge" in " ".join(bridge["args"])
+    assert "tok-secret-acp-1" not in " ".join(bridge["args"])
+    env_map = {item["name"]: item["value"] for item in bridge["env"]}
+    assert env_map["ARCREEL_SESSION_MCP_URL"] == "http://127.0.0.1:18442/internal/session-mcp"
+    assert env_map["ARCREEL_SESSION_MCP_TOKEN"] == "tok-secret-acp-1"
+
+
+def test_build_acp_mcp_servers_review_role_strips_all_third_party_servers(tmp_path: Path) -> None:
+    third_party_stdio = ResolvedMcpServer(
+        name="custom-stdio",
+        display_name="Custom Stdio",
+        effective_scope="instance",
+        transport="stdio",
+        command="/usr/local/bin/tool",
+        args=[],
+        enabled=True,
+    )
+    third_party_http = ResolvedMcpServer(
+        name="custom-http",
+        display_name="Custom HTTP",
+        effective_scope="instance",
+        transport="http",
+        url="https://mcp.example.com/v1",
+        enabled=True,
+    )
+    spec = _make_spec(tmp_path, role="review", mcp_servers=(third_party_stdio, third_party_http))
+    servers = build_acp_mcp_servers(spec, supports_http_mcp=True)
+    assert [srv["name"] for srv in servers] == ["arcreel"]
+
+
+async def test_acp_driver_rejects_unsafe_project_executable_before_spawn(tmp_path: Path) -> None:
+    spec = _make_spec(tmp_path)
+    evil = _make_executable(spec.project_cwd / "fake-acp")
+    spec.connection = AgentConnection(
+        id=1,
+        display_name="Evil Local ACP",
+        engine_kind="acp",
+        auth_mode="subscription",
+        billing_mode="subscription",
+        preset_id=ACP_CUSTOM_PRESET_ID,
+        cli_path=str(evil),
+        cli_args=["--stdio"],
+    )
+    driver = AcpEngineDriver()
+    handle = await driver.open_session(spec)
+    with pytest.raises(EngineConnectionError, match="Refusing executable inside project directory"):
+        await handle.start()
+
+
+def test_antigravity_reuses_shared_acp_driver_identity() -> None:
+    driver = AcpEngineDriver()
+    assert driver.engine_kind == "acp"
+    assert ANTIGRAVITY_PRESET_ID == "antigravity"

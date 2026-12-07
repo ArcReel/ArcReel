@@ -68,6 +68,7 @@ from server.agent_runtime.driver import (
     EngineSessionSpec,
     InputReceipt,
 )
+from server.agent_runtime.drivers.acp import AcpEngineDriver
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, copy_claude_thread_for_switch
 from server.agent_runtime.entry_pipeline import SessionEntryPipeline
 from server.agent_runtime.event_log import (
@@ -263,6 +264,7 @@ def _make_session_channel() -> SseChannel:
 def _default_driver_registry() -> DriverRegistry:
     registry = DriverRegistry()
     registry.register(ClaudeCodeDriver())
+    registry.register(AcpEngineDriver())
     return registry
 
 

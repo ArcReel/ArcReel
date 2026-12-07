@@ -13,7 +13,7 @@ from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
 @pytest.mark.parametrize("stop", ["timeout", "cancel", "complete"])
 async def test_update_excludes_leases_and_settles_process_group(tmp_path, monkeypatch, stop):
-    manager = CliLifecycleManager(data_root=tmp_path)
+    manager = CliLifecycleManager(data_root=tmp_path / "data")
     binary = tmp_path / ".local/share/claude/versions/1"
     binary.parent.mkdir(parents=True)
     binary.touch()
@@ -76,7 +76,7 @@ async def test_update_excludes_leases_and_settles_process_group(tmp_path, monkey
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
 async def test_update_completion_keeps_event_loop_free_while_lease_lock_is_held(tmp_path, monkeypatch):
-    manager = CliLifecycleManager(data_root=tmp_path)
+    manager = CliLifecycleManager(data_root=tmp_path / "data")
     binary = tmp_path / ".local/share/claude/versions/1"
     binary.parent.mkdir(parents=True)
     binary.touch()
@@ -167,7 +167,7 @@ async def test_version_timeout_reaps_process_ignoring_terminate(tmp_path, monkey
         return HungProbe()
 
     stub_cli_spawn(monkeypatch, spawn)
-    manager = CliLifecycleManager(data_root=tmp_path)
+    manager = CliLifecycleManager(data_root=tmp_path / "data")
     async with asyncio.timeout(2):
         status = await manager.get_engine_status("claude_code", explicit_path=str(binary))
     assert status.installed

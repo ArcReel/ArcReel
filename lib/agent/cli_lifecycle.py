@@ -16,7 +16,7 @@ import tarfile
 import threading
 import time
 import zipfile
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -73,6 +73,25 @@ class CliJobConflictError(CliLifecycleError):
     status_code = 409
 
 
+class CliPathInvalidError(CliLifecycleError):
+    """Explicit CLI or local ACP executable path is malformed or missing."""
+
+    message_key = "cli_path_absolute"
+    status_code = 422
+
+    def __init__(self, message: str, *, message_key: str = "cli_path_absolute", path: str | None = None) -> None:
+        self.message_key = message_key
+        self.path = path
+        super().__init__(message)
+
+
+class CliPathUnsafeError(CliLifecycleError):
+    """Executable resolves into a project directory or unmanaged data directory (writable by agents)."""
+
+    message_key = "cli_path_unsafe"
+    status_code = 422
+
+
 @dataclass(frozen=True, slots=True)
 class CliEngineSpec:
     engine_kind: str
@@ -122,7 +141,8 @@ CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
         binary_names=("agy", "antigravity"),
         env_path_var="ARCREEL_ACP_CLI_PATH",
         setting_path_key="agent_cli_path_acp",
-        supports_managed_distribution=False,
+        supports_managed_distribution=True,
+        native_update_args=("update",),
         manual_install_hint="Install Antigravity CLI (`agy`) or configure an explicit local ACP executable path.",
         allow_package_manager_auto_update=False,
     ),
@@ -462,11 +482,135 @@ def classify_install_channel(
     return real_str, "unknown", "manual_only", None
 
 
+def validate_executable_path_safety(
+    executable_path: Path | str,
+    *,
+    data_root: Path | None = None,
+    project_cwd: Path | None = None,
+) -> Path:
+    """Resolve ``realpath`` and reject executables inside project dirs or unmanaged data dirs.
+
+    Executables inside ArcReel's own verified managed directory (``data_root/runtime/managed-cli``)
+    and external system/user paths outside the data root and project directory are permitted.
+    """
+    raw = str(executable_path)
+    if "\x00" in raw:
+        raise CliPathInvalidError("CLI executable path must not contain NUL bytes", message_key="cli_path_absolute")
+    real = Path(os.path.realpath(Path(raw).expanduser()))
+    layout = DataRootLayout(data_root) if data_root is not None else DataRootLayout.current()
+    real_data_root = Path(os.path.realpath(layout.root))
+    real_managed_cli = Path(os.path.realpath(layout.managed_cli_dir))
+
+    if project_cwd is not None:
+        real_project = Path(os.path.realpath(project_cwd))
+        if real == real_project or real.is_relative_to(real_project):
+            raise CliPathUnsafeError(f"Refusing executable inside project directory: {real}")
+
+    if real == real_data_root or real.is_relative_to(real_data_root):
+        if real.is_relative_to(real_managed_cli) and real != real_managed_cli:
+            return real
+        raise CliPathUnsafeError(f"Refusing executable inside unmanaged ArcReel data directory: {real}")
+
+    return real
+
+
+def validate_explicit_cli_path(
+    raw_path: str,
+    *,
+    data_root: Path | None = None,
+    project_cwd: Path | None = None,
+    require_exists: bool = True,
+) -> tuple[Path, Path]:
+    """Validate an explicit CLI path for absoluteness, optional existence, and realpath safety."""
+    cleaned = raw_path.strip()
+    if not cleaned or "\x00" in cleaned:
+        raise CliPathInvalidError("CLI path must be a non-empty absolute path", message_key="cli_path_absolute")
+    candidate = Path(cleaned).expanduser()
+    if not candidate.is_absolute():
+        raise CliPathInvalidError(
+            f"CLI path must be absolute: {cleaned!r}", message_key="cli_path_absolute", path=cleaned
+        )
+    real = validate_executable_path_safety(candidate, data_root=data_root, project_cwd=project_cwd)
+    if require_exists and not candidate.is_file():
+        raise CliPathInvalidError(
+            f"CLI executable not found at {cleaned!r}", message_key="cli_path_missing", path=cleaned
+        )
+    return candidate.absolute(), real
+
+
+def _looks_like_path(command: str) -> bool:
+    if command.startswith("~"):
+        return True
+    if os.path.sep in command or "/" in command or "\\" in command:
+        return True
+    return Path(command).is_absolute()
+
+
+def validate_literal_argv(
+    argv: Sequence[str],
+    *,
+    data_root: Path | None = None,
+    project_cwd: Path | None = None,
+    require_exists: bool = False,
+    search_path: str | None = None,
+    home_dir: Path | None = None,
+    include_login_shell: bool = True,
+) -> tuple[str, list[str]]:
+    """Validate a literal ``argv`` array (executable + literal args, never shell-expanded).
+
+    Rejects relative path executables, NUL bytes, and any executable whose ``realpath`` falls
+    inside a project directory or unmanaged ArcReel data directory.
+    """
+    if not argv:
+        raise CliPathInvalidError("ACP command argv must not be empty", message_key="acp_command_required")
+    cleaned_args: list[str] = []
+    for idx, item in enumerate(argv):
+        if "\x00" in item:
+            raise CliPathInvalidError(
+                "ACP argv elements must be strings without NUL bytes", message_key="acp_args_invalid"
+            )
+        if idx == 0:
+            exe = item.strip()
+            if not exe:
+                raise CliPathInvalidError("ACP executable must be non-empty", message_key="acp_command_required")
+            cleaned_args.append(exe)
+        else:
+            cleaned_args.append(item)
+
+    executable = cleaned_args[0]
+    literal_args = cleaned_args[1:]
+
+    if _looks_like_path(executable):
+        resolved_abs, _ = validate_explicit_cli_path(
+            executable,
+            data_root=data_root,
+            project_cwd=project_cwd,
+            require_exists=require_exists,
+        )
+        return str(resolved_abs), literal_args
+
+    found = _find_in_search_path(
+        (executable,),
+        search_path=search_path,
+        home_dir=home_dir,
+        include_login_shell=include_login_shell,
+    )
+    if found is not None:
+        validate_executable_path_safety(found, data_root=data_root, project_cwd=project_cwd)
+        return str(found), literal_args
+    if require_exists:
+        raise CliPathInvalidError(
+            f"CLI executable not found on PATH: {executable!r}", message_key="cli_path_missing", path=executable
+        )
+    return executable, literal_args
+
+
 def resolve_cli_executable(
     engine_kind: str,
     *,
     explicit_path: str | None = None,
     data_root: Path | None = None,
+    project_cwd: Path | None = None,
     search_path: str | None = None,
     home_dir: Path | None = None,
     include_login_shell: bool = True,
@@ -489,6 +633,8 @@ def resolve_cli_executable(
             )
             resolved = Path(found).absolute() if found else None
         if resolved is None and (explicit_path or "").strip():
+            if _looks_like_path(chosen_explicit):
+                validate_executable_path_safety(candidate, data_root=data_root, project_cwd=project_cwd)
             return ResolvedCli(
                 engine_kind=engine_kind,
                 executable_path=None,
@@ -498,6 +644,7 @@ def resolve_cli_executable(
                 update_policy="manual_only",
             )
         if resolved is not None:
+            validate_executable_path_safety(resolved, data_root=data_root, project_cwd=project_cwd)
             real_str, channel, policy, update_cmd = classify_install_channel(
                 executable_path=resolved,
                 engine_kind=engine_kind,
@@ -523,6 +670,7 @@ def resolve_cli_executable(
     managed = read_managed_current(engine_kind, data_root=data_root)
     if managed is not None:
         version, exec_path, _receipt = managed
+        validate_executable_path_safety(exec_path, data_root=data_root, project_cwd=project_cwd)
         return ResolvedCli(
             engine_kind=engine_kind,
             executable_path=str(exec_path),
@@ -541,6 +689,7 @@ def resolve_cli_executable(
         include_login_shell=include_login_shell,
     )
     if from_path is not None:
+        validate_executable_path_safety(from_path, data_root=data_root, project_cwd=project_cwd)
         real_str, channel, policy, update_cmd = classify_install_channel(
             executable_path=from_path,
             engine_kind=engine_kind,
@@ -841,6 +990,8 @@ __all__ = [
     "CliLeaseManager",
     "CliLifecycleError",
     "CliManualUpdateRequiredError",
+    "CliPathInvalidError",
+    "CliPathUnsafeError",
     "CliResolutionSource",
     "CliUpdatePolicy",
     "ManagedInstallReceipt",
@@ -856,4 +1007,7 @@ __all__ = [
     "prune_unleased_managed_versions",
     "read_managed_current",
     "resolve_cli_executable",
+    "validate_executable_path_safety",
+    "validate_explicit_cli_path",
+    "validate_literal_argv",
 ]
