@@ -105,7 +105,7 @@ paths:
 
 ### 改变对象标识时，按旧标识键控或引用的记录一起改写
 
-对象的名称、条目编号、模型 ID 和所在目录的绝对路径都是标识。换名恢复、换号恢复、改模型 ID 这类改变标识的写入路径，除了改对象本身，还要把按旧标识派生键的记录（SDK 会话按项目目录绝对路径派生的 `project_key`、产物清单按条目编号的登记）和引用旧标识的设置（项目与全局的模型设置键、`model_settings`）一起改到新标识下：先按旧标识搜出全部持有方，在 PR 里列明。漏掉的记录留在旧标识下，Agent 续聊报找不到对话，已有产物读作缺失、界面引导用户重新生成，悬空的模型引用在之后出现同 ID 的新模型时被静默接管。旧标识可能已被同名的新对象占用（新建的同名项目与旧路径共用一个 key），改写按对象自己的记录限定范围，例如按 session_id，不整键替换。标识在进程之外改变时（数据根搬到别的绝对路径），在启动时对齐。参考 `lib/agent/agent_session_store/rekey.py`、`lib/agent/agent_session_store/key_alignment.py` 与 `server/routers/custom_providers.py` 的 `rename_project_model_refs`。
+对象的名称、条目编号、模型 ID 和所在目录的绝对路径都是标识。换名恢复、换号恢复、改模型 ID 这类改变标识的写入路径，除了改对象本身，还要把按旧标识派生键的记录（产物清单按条目编号的登记、项目级引用记录）和引用旧标识的设置（项目与全局的模型设置键、`model_settings`）一起改到新标识下：先按旧标识搜出全部持有方，在 PR 里列明。漏掉的记录留在旧标识下，已有产物会读作缺失、界面引导用户重新生成，悬空的模型引用在之后出现同 ID 的新模型时会被静默接管。旧标识可能已被同名的新对象占用，改写按对象自己的记录限定范围，不整键替换。参考 `server/routers/custom_providers.py` 的 `rename_project_model_refs` 与 `server/services/project/asset_identity.py` 的 `rename_project_asset`。
 
 ## 缓存与失效
 
