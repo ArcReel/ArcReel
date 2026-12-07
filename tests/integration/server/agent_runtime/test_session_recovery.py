@@ -328,14 +328,13 @@ async def test_delegated_eof_reports_partial_answer_as_failure(runtime):
     assert outcome.summary == "partial report"
 
 
-async def test_startup_wakeup_receives_ready_loopback_grant(runtime, app_lifespan_stubs, bound_db_factory, monkeypatch):
-    from contextlib import asynccontextmanager
-
+async def test_startup_wakeup_receives_ready_loopback_grant(
+    runtime, app_lifespan_background_stubs, bound_db_factory, monkeypatch
+):
     import server.app as app_module
     from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
 
     driver, factory, service, _ = runtime
-    registry = SessionMCPTokenRegistry()
     sid = (await service.send_or_create("demo", "first"))["session_id"]
     await _wait_idle(service, sid)
     await service.session_manager.close_session(sid)
@@ -351,19 +350,13 @@ async def test_startup_wakeup_receives_ready_loopback_grant(runtime, app_lifespa
         )
         await repo.save_terminal_payload(record.delivery_id, {"status": "completed"})
 
-    @asynccontextmanager
-    async def loopback(app):
-        service.session_manager.configure_session_mcp(registry, lambda: "http://127.0.0.1:9/mcp")
-        yield
-
     stub_lifespan_dependencies(monkeypatch)
     monkeypatch.setattr(app_module.assistant, "assistant_service", service)
-    monkeypatch.setattr(app_module, "start_session_mcp_loopback", loopback)
     async with app_module.lifespan(app_module.app):
         assert len(driver.opened_specs) == 2
         spec = driver.opened_specs[-1]
-        assert spec.mcp_url == "http://127.0.0.1:9/mcp"
-        assert registry.resolve(spec.mcp_bearer_token).session_id == sid
+        assert spec.mcp_url == app_module.app.state.session_mcp_server.url
+        assert app_module.session_mcp_registry.resolve(spec.mcp_bearer_token).session_id == sid
 
 
 async def test_cancelling_candidate_start_revokes_its_grant(runtime, monkeypatch):

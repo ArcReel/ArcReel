@@ -15,6 +15,7 @@ from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import agent_config
+from server.routers.assistant import get_assistant_service
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import bind_session_factory
 
@@ -858,7 +859,7 @@ async def test_registered_supported_override_can_be_reset_to_protocol_default(ag
     registry = DriverRegistry(
         {"codex": FakeEngineDriver(engine_kind="codex"), "pi": FakeEngineDriver(engine_kind="pi")}
     )
-    monkeypatch.setattr(agent_config, "_driver_registry", lambda: registry)
+    monkeypatch.setattr(get_assistant_service().session_manager, "drivers", registry)
     url = "/api/v1/agent/connections"
     response = await agent_config_client.post(
         url,
