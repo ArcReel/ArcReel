@@ -10,6 +10,17 @@ export interface AgentMemoryState {
   error: string | null;
   scope: AgentMemoryScope;
   reload: () => Promise<void>;
+  forget: (filename?: string) => void;
+}
+
+function withoutMemoryFile(data: AgentMemoryOverview, filename?: string): AgentMemoryOverview {
+  const kept = (name: string) => filename !== undefined && name !== filename;
+  return {
+    ...data,
+    files: data.files.filter((file) => kept(file.name)),
+    index: kept(data.index.filename ?? "MEMORY.md") ? data.index : { ...data.index, exists: false },
+    log: data.log && !kept(data.log.filename || "log.md") ? { ...data.log, exists: false } : data.log,
+  };
 }
 
 interface LoadedMemory {
@@ -49,6 +60,17 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
     }
   }, [target]);
 
+  const forget = useCallback(
+    (filename?: string) => {
+      setLoaded((previous) =>
+        previous?.target === target && previous.data
+          ? { ...previous, data: withoutMemoryFile(previous.data, filename) }
+          : previous,
+      );
+    },
+    [target],
+  );
+
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 挂载时拉一次，reload 同步点亮加载态，属于受控的初始化加载
     void reload();
@@ -62,5 +84,6 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
     error: current?.error ?? null,
     scope: target,
     reload,
+    forget,
   };
 }

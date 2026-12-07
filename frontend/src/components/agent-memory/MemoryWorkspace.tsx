@@ -124,7 +124,7 @@ export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace
   const { t } = useTranslation("dashboard");
   const [, navigate] = useLocation();
   const [confirm, setConfirm] = useState<MemoryConfirmRequest | null>(null);
-  const { scope, reload, entries, selection, hrefFor, bumpRevision } = workspace;
+  const { scope, reload, forget, entries, selection, hrefFor, bumpRevision } = workspace;
   const dir = workspace.overview?.path ?? "";
 
   const onSaved = useCallback(() => {
@@ -157,6 +157,7 @@ export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace
       confirmLabel: scope.level === "user" ? t("common:delete") : t("file_view_move_to_trash"),
       run: async () => {
         await API.deleteAgentMemoryFile(scope, name);
+        forget(name);
         navigate(hrefFor(""), { replace: true });
         await reload();
         bumpRevision();
@@ -176,6 +177,7 @@ export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace
       confirmLabel: t("agent_memory_clear"),
       run: async () => {
         await API.clearAgentMemory(scope);
+        forget();
         navigate(hrefFor(""), { replace: true });
         await reload();
         bumpRevision();
