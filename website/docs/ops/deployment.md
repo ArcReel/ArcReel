@@ -457,31 +457,33 @@ docker compose start arcreel
 在当前生产 Compose 目录执行。首次部署默认位于 `deploy/production/`。即使实例数据库使用 PostgreSQL，各项目的版本历史仍保存在数据根下的 `projects/<项目名>/versions/history.sqlite3`（SQLite WAL 模式）中，`pg_dump` 不包含项目版本历史。备份时先停止 ArcReel 应用并保持 PostgreSQL 运行，再执行 `pg_dump` 与数据根归档，以确保 PostgreSQL、各项目版本库与媒体文件处于同一备份时间点，并避免在写入期间打包活动 `history.sqlite3` 造成 `-wal` 错配或损坏。归档 Compose 配置中实际挂载的数据根与引擎状态目录（以下脚本自动跳过旧部署中尚未创建的新引擎状态目录；若 `docker compose config` 显示状态目录或自定义 `state_dir` 位于当前目录之外，请一并归档那些实际宿主机路径，并检查所有备份命令成功退出）。
 
 ```bash
-set -euo pipefail
-data_dir="$(pwd -P)/projects"
-# 自定义数据目录示例：data_dir="/srv/arcreel/projects"
-umask 077
-mkdir -p backups
-chmod 700 backups
-docker compose stop arcreel
+(
+  set -euo pipefail
+  data_dir="$(pwd -P)/projects"
+  # 自定义数据目录示例：data_dir="/srv/arcreel/projects"
+  umask 077
+  mkdir -p backups
+  chmod 700 backups
 
-backup_stamp="$(date +%Y%m%d-%H%M%S)"
+  docker compose stop arcreel
+  trap 'docker compose start arcreel' EXIT
 
-docker compose exec -T postgres sh -c \
-  'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -h 127.0.0.1 -U arcreel -d arcreel' \
-  > "backups/arcreel-db-${backup_stamp}.sql"
+  backup_stamp="$(date +%Y%m%d-%H%M%S)"
 
-config_items=(.env docker-compose.yml)
-for state_dir in claude_data codex_data gemini_data pi_data; do
-  if [ -d "${state_dir}" ]; then
-    config_items+=("${state_dir}")
-  fi
-done
-tar -czf "backups/arcreel-files-${backup_stamp}.tar.gz" "${config_items[@]}"
-tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
-  -C "${data_dir}" .
+  docker compose exec -T postgres sh -c \
+    'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -h 127.0.0.1 -U arcreel -d arcreel' \
+    > "backups/arcreel-db-${backup_stamp}.sql"
 
-docker compose start arcreel
+  config_items=(.env docker-compose.yml)
+  for state_dir in claude_data codex_data gemini_data pi_data; do
+    if [ -d "${state_dir}" ]; then
+      config_items+=("${state_dir}")
+    fi
+  done
+  tar -czf "backups/arcreel-files-${backup_stamp}.tar.gz" "${config_items[@]}"
+  tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
+    -C "${data_dir}" .
+)
 ```
 
 SQL、配置和数据根归档使用同一时间标签，须配套保存和恢复。数据根归档已包含日志与 Vertex 凭据。配置归档中的 `docker-compose.yml` 和 `.env` 会保留自定义的 `DATABASE_URL`。`umask 077` 与备份目录模式 `0700` 会让宿主机重定向生成的 SQL 文件和文件归档仅对当前用户可读写。

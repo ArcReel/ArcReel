@@ -457,31 +457,33 @@ These database commands apply only when ArcReel connects to the `postgres` servi
 Run these commands from the active production Compose directory. The initial deployment uses `deploy/production/` by default. Even when the instance uses PostgreSQL, each project's version history still lives in the data root at `projects/<project-name>/versions/history.sqlite3` (SQLite WAL mode) and is not included in `pg_dump`. Stop ArcReel while leaving PostgreSQL running before you run `pg_dump` and archive the data root so PostgreSQL, every project's SQLite version database, and media files represent the same point in time, and to avoid archiving a live `history.sqlite3` with mismatched `-wal` state. Archive the data root and engine state directories actually mounted by Compose (the script skips new-engine directories absent on pre-1.0 deployments; if `docker compose config` shows any state directory or custom `state_dir` outside the current directory, back up those actual host paths too and verify all backup commands exit cleanly).
 
 ```bash
-set -euo pipefail
-data_dir="$(pwd -P)/projects"
-# Custom data directory example: data_dir="/srv/arcreel/projects"
-umask 077
-mkdir -p backups
-chmod 700 backups
-docker compose stop arcreel
+(
+  set -euo pipefail
+  data_dir="$(pwd -P)/projects"
+  # Custom data directory example: data_dir="/srv/arcreel/projects"
+  umask 077
+  mkdir -p backups
+  chmod 700 backups
 
-backup_stamp="$(date +%Y%m%d-%H%M%S)"
+  docker compose stop arcreel
+  trap 'docker compose start arcreel' EXIT
 
-docker compose exec -T postgres sh -c \
-  'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -h 127.0.0.1 -U arcreel -d arcreel' \
-  > "backups/arcreel-db-${backup_stamp}.sql"
+  backup_stamp="$(date +%Y%m%d-%H%M%S)"
 
-config_items=(.env docker-compose.yml)
-for state_dir in claude_data codex_data gemini_data pi_data; do
-  if [ -d "${state_dir}" ]; then
-    config_items+=("${state_dir}")
-  fi
-done
-tar -czf "backups/arcreel-files-${backup_stamp}.tar.gz" "${config_items[@]}"
-tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
-  -C "${data_dir}" .
+  docker compose exec -T postgres sh -c \
+    'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -h 127.0.0.1 -U arcreel -d arcreel' \
+    > "backups/arcreel-db-${backup_stamp}.sql"
 
-docker compose start arcreel
+  config_items=(.env docker-compose.yml)
+  for state_dir in claude_data codex_data gemini_data pi_data; do
+    if [ -d "${state_dir}" ]; then
+      config_items+=("${state_dir}")
+    fi
+  done
+  tar -czf "backups/arcreel-files-${backup_stamp}.tar.gz" "${config_items[@]}"
+  tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
+    -C "${data_dir}" .
+)
 ```
 
 Keep and restore the SQL dump, configuration archive, and data root archive with the same timestamp. The data root includes logs and Vertex credentials. The archived `docker-compose.yml` and `.env` preserve any custom `DATABASE_URL`. `umask 077` and backup directory mode `0700` ensure that the host-created SQL file and file archive are readable and writable only by the current user.

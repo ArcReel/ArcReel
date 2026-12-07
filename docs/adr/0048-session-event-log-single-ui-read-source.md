@@ -15,7 +15,7 @@ status: accepted
 
 ## Considered Options
 
-- **保留 SDK JSONL transcript 数据库镜像双写（原 ADR 0029）**：否决。该镜像强绑定单一 Claude SDK 私有格式，无法复用到 Codex、Pi 与 ACP；升级迁移前逐会话完成事件日志回填并校验通过后即以只读归档保留，回填校验失败（例如数据库记录与本地 transcript 分支不一致）的会话保留原记录并标记 `backfill_failed_needs_review` 待人工排查，不静默清空。
+- **保留 SDK JSONL transcript 数据库镜像双写（原 ADR 0029）**：否决。该镜像强绑定单一 Claude SDK 私有格式，无法复用到 Codex、Pi 与 ACP；升级迁移前逐会话完成事件日志回填并校验通过后即以只读归档保留，回填校验失败（例如数据库记录与本地 transcript 分支不一致）的会话保留原记录并标记 `backfill_failed_needs_review` 待人工排查，不静默清空。注意若旧本地 JSONL 仅存于未继续提供的自定义 `CLAUDE_CONFIG_DIR` 且会话缺少带 `firstPrompt` 的摘要，回填会将空来源标为 `migrated_readonly` 而非待检查，因此升级前须按[1.0.0-rc 升级迁移指南](../../website/docs/guide/upgrade-1.0.md#before-upgrade)保留并挂载原配置目录。
 - **POST 时即写日志或直接以引擎本地存储为 UI 读源**：否决。前者在排队/自主唤醒并发时会导致时序错位，后者会让多引擎前端渲染割裂。
 
 ## Consequences

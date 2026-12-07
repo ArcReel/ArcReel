@@ -10,7 +10,7 @@ ArcReel Agent 支持在同一项目下并发运行绑定不同智能体接入（
 
 - **接入与计费随会话绑定**：会话冷启动与重连装配均按该会话持久化的 `connection_id` 读取引擎类型、认证模式（OAuth / 上游 API 密钥）、协议路由、条目绑定、`billing_mode` 与计价倍率，不回退到实例级默认接入。
 - **跨引擎切换显式拒收与账号身份核验**：同会话空闲切换仅允许在相同 `engine_kind` 内变更连接、模型、推理强度或权限模式；若目标连接对应的底层引擎与当前会话不同，服务端以 `agent_cross_engine_switch_unsupported` 明确拒收并引导新建会话（见 [ADR 0058](0058-session-branch-prefix-fork.md)）。冷恢复 OAuth 会话时按绑定接入（`agent_connections`）的 `cli_path` / `state_dir` 探测当前认证态，在会话持久化有预期 `account_ref` 时核对是否一致，宿主机登录账号变化时阻断静默串号并提示重选。
-- **单一推理强度映射与目录三态求值**：规范档位为「默认（`None`）」及 `off`、`low`、`medium`、`high`、`xhigh`、`max`，由各引擎驱动按原生协议映射。已知模型经条目绑定与 [ADR 0105](0105-model-name-to-entry-matching.md) 查询目录三态 `reasoning_efforts`；仅更换模型且目标模型的已知目录不支持当前显式推理强度时，推理强度重置为「默认（不传参）」、走重连路径并在响应中返回重置标记（`reasoning_effort_reset` / `reasoning_effort_reset_from`）；切换至能力未知模型时全展示全部档位、保留显式选择且不做本地拦截。
+- **单一推理强度映射与目录三态求值**：规范档位为「默认（`None`）」及 `off`、`low`、`medium`、`high`、`xhigh`、`max`，由各引擎驱动按原生协议映射。已知模型经条目绑定与 [ADR 0105](0105-model-name-to-entry-matching.md) 查询目录三态 `reasoning_efforts`；更换接入或模型（且未显式指定新的受支持强度）而目标模型的已知目录不支持当前显式推理强度时，推理强度重置为「默认（不传参）」、走重连路径并在响应中返回重置标记（`reasoning_effort_reset` / `reasoning_effort_reset_from`）；切换至能力未知模型时全展示全部档位、保留显式选择且不做本地拦截。
 - **空闲原子切换与失败保底**：仅在会话空闲且无排队消息、无待回答提问/审批时接受切换，与发送、改写、唤醒共用按会话串行锁（见 [ADR 0028](0028-session-actor-single-task-serialization.md)）。新配置重连成功后再落库并同步更新独立存储的「新会话默认配置」；重连失败保留旧持久化状态与用户输入草稿。
 - **历史与已删接入语义**：`agent_sessions.connection_id` 不设级联置空外键，以区分「尚未初始化的老会话」与「所引接入已被删除」；后者阻断发送与自动唤醒并引导重选。打开历史会话、新建分支会话或升级后只读回看 `legacy_sdk` 归档均不回写新会话默认。
 
