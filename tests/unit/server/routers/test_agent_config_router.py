@@ -16,7 +16,7 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from server.agent_runtime.driver import DriverRegistry
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver
 from server.agent_runtime.fake_driver import FakeEngineDriver
-from server.auth import CurrentUserInfo, get_current_user
+from server.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import agent_config
 from tests.auth_deps import AUTH_DEPENDENCIES
@@ -964,3 +964,37 @@ async def test_oauth_uses_instance_cli_path_without_request_override(
     override = await agent_config_client.get(f"{url}/probe", params={"cli_path": absent})
     assert override.status_code == 200
     assert not override.json()["cli_installed"]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/connections", {"engine_kind": "claude_code", "auth_mode": "subscription", "cli_path": "/bin/sh"}),
+        ("PATCH", "/connections/1", {"cli_path": "/bin/sh"}),
+        ("PUT", "/connections/1/tiers/default/binding", {"model": "m"}),
+        ("DELETE", "/connections/1/tiers/default/binding", None),
+        ("DELETE", "/connections/1", None),
+        ("POST", "/connections/1/activate", None),
+        ("GET", "/oauth/probe?cli_path=/bin/sh", None),
+        ("POST", "/oauth/login", {"cli_path": "/bin/sh"}),
+        ("POST", "/oauth/login/x/callback", {"code": "c"}),
+        ("PUT", "/session-defaults", {}),
+        ("POST", "/test-connection", {"preset_id": "anthropic", "api_key": "k"}),
+        ("POST", "/connections/1/test", None),
+    ],
+)
+async def test_embedded_agent_cannot_manage_agent_access(
+    agent_config_app, agent_config_client, monkeypatch, method, path, body
+) -> None:
+    async def unexpected_spawn(*args, **kwargs):
+        pytest.fail(f"Unexpected CLI invocation for {method} {path}")
+
+    stub_cli_spawn(monkeypatch, unexpected_spawn)
+    url = f"/api/v1/agent{path}"
+    agent_config_app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(
+        id="default", sub=EMBEDDED_AGENT_SUB, role="admin"
+    )
+    assert (await agent_config_client.get("/api/v1/agent/connections")).status_code == 200
+    response = await agent_config_client.request(method, url, json=body)
+    assert response.status_code == 403
+    assert (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"] == []

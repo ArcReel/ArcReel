@@ -62,6 +62,7 @@ from server.agent_runtime.driver import (
     EngineError,
     OAuthLoginStart,
 )
+from server.auth import reject_embedded_agent
 from server.i18n import Translator
 
 logger = logging.getLogger(__name__)
@@ -377,7 +378,9 @@ async def list_connections(
     return ConnectionListResponse(connections=[_conn_to_response(c, settings) for c in conns])
 
 
-@router.post("/connections", response_model=ConnectionResponse, status_code=201)
+@router.post(
+    "/connections", response_model=ConnectionResponse, status_code=201, dependencies=[Depends(reject_embedded_agent)]
+)
 async def create_connection(
     registry: RegistryDep,
     cli_paths: InstanceCliPaths,
@@ -474,7 +477,9 @@ async def create_connection(
     return _conn_to_response(conn, await SystemSettingRepository(session).get_all())
 
 
-@router.patch("/connections/{conn_id}", response_model=ConnectionResponse)
+@router.patch(
+    "/connections/{conn_id}", response_model=ConnectionResponse, dependencies=[Depends(reject_embedded_agent)]
+)
 async def update_connection(
     registry: RegistryDep,
     conn_id: int,
@@ -520,7 +525,11 @@ async def update_connection(
     return _conn_to_response(conn, await SystemSettingRepository(session).get_all())
 
 
-@router.put("/connections/{conn_id}/tiers/{tier}/binding", response_model=ConnectionResponse)
+@router.put(
+    "/connections/{conn_id}/tiers/{tier}/binding",
+    response_model=ConnectionResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def bind_tier(
     conn_id: int,
     tier: Tier,
@@ -538,7 +547,11 @@ async def bind_tier(
     return _conn_to_response(conn, await SystemSettingRepository(session).get_all())
 
 
-@router.delete("/connections/{conn_id}/tiers/{tier}/binding", response_model=ConnectionResponse)
+@router.delete(
+    "/connections/{conn_id}/tiers/{tier}/binding",
+    response_model=ConnectionResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def unbind_tier(
     conn_id: int,
     tier: Tier,
@@ -552,7 +565,7 @@ async def unbind_tier(
     return _conn_to_response(conn, await SystemSettingRepository(session).get_all())
 
 
-@router.delete("/connections/{conn_id}", status_code=204)
+@router.delete("/connections/{conn_id}", status_code=204, dependencies=[Depends(reject_embedded_agent)])
 async def delete_connection(
     conn_id: int,
     _t: Translator,
@@ -587,7 +600,9 @@ def raise_unsupported_agent_effort(exc: UnsupportedAgentReasoningEffortError) ->
     ) from exc
 
 
-@router.post("/connections/{conn_id}/activate", response_model=ActivateResponse)
+@router.post(
+    "/connections/{conn_id}/activate", response_model=ActivateResponse, dependencies=[Depends(reject_embedded_agent)]
+)
 async def activate_connection(
     registry: RegistryDep,
     conn_id: int,
@@ -623,7 +638,7 @@ class CompleteOAuthCallbackRequest(BaseModel):
     code: str | None = None
 
 
-@router.get("/oauth/probe", response_model=EngineAuthProbe)
+@router.get("/oauth/probe", response_model=EngineAuthProbe, dependencies=[Depends(reject_embedded_agent)])
 async def probe_oauth(
     registry: RegistryDep,
     cli_paths: InstanceCliPaths,
@@ -639,7 +654,7 @@ async def probe_oauth(
     return await driver.probe_auth(cli_path=cli_path or cli_paths.get(engine_kind), state_dir=state_dir)
 
 
-@router.post("/oauth/login", response_model=OAuthLoginStart)
+@router.post("/oauth/login", response_model=OAuthLoginStart, dependencies=[Depends(reject_embedded_agent)])
 async def start_oauth_login(
     registry: RegistryDep, cli_paths: InstanceCliPaths, body: StartOAuthLoginRequest, _t: Translator
 ) -> OAuthLoginStart:
@@ -668,7 +683,9 @@ async def poll_oauth_login(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.post("/oauth/login/{login_id}/callback", response_model=OAuthLoginStart)
+@router.post(
+    "/oauth/login/{login_id}/callback", response_model=OAuthLoginStart, dependencies=[Depends(reject_embedded_agent)]
+)
 async def complete_oauth_callback(
     registry: RegistryDep,
     login_id: str,
@@ -819,7 +836,9 @@ async def get_agent_session_defaults(
     )
 
 
-@router.put("/session-defaults", response_model=AgentSessionDefaultsResponse)
+@router.put(
+    "/session-defaults", response_model=AgentSessionDefaultsResponse, dependencies=[Depends(reject_embedded_agent)]
+)
 async def update_agent_session_defaults(
     registry: RegistryDep,
     body: UpdateAgentSessionDefaultsRequest,
@@ -957,7 +976,9 @@ async def _run_and_serialize(
     return _serialize_test_response(result)
 
 
-@router.post("/test-connection", response_model=TestConnectionResponseModel)
+@router.post(
+    "/test-connection", response_model=TestConnectionResponseModel, dependencies=[Depends(reject_embedded_agent)]
+)
 async def run_draft_connection_test(
     body: TestConnectionRequest,
     _t: Translator,
@@ -971,7 +992,11 @@ async def run_draft_connection_test(
     )
 
 
-@router.post("/connections/{conn_id}/test", response_model=TestConnectionResponseModel)
+@router.post(
+    "/connections/{conn_id}/test",
+    response_model=TestConnectionResponseModel,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def run_connection_test(
     registry: RegistryDep,
     cli_paths: InstanceCliPaths,
