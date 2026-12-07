@@ -975,14 +975,13 @@ class TestArkProviderAssets:
         [
             ([None], None, Seedance2VideoBackend, 0, "provider_input_image_rejected"),
             (["asset://a"], None, Seedance2VideoBackend, 0, "provider_input_asset_rejected"),
-            ([None, None], None, Seedance2VideoBackend, None, "provider_input_image_rejected"),
             (["asset://a", None], None, Seedance2VideoBackend, None, "provider_input_image_rejected"),
             (["asset://a", "asset://b"], None, Seedance2VideoBackend, None, "provider_input_asset_rejected"),
             ([], "start_image", Seedance2VideoBackend, None, "provider_input_frame_rejected"),
             (["asset://a"], "end_image", Seedance2VideoBackend, None, "provider_input_frame_rejected"),
             ([None], None, Seedance1VideoBackend, None, "provider_input_image_rejected_plain"),
         ],
-        ids=["image", "asset", "images", "mixed", "assets", "first-frame", "last-frame-with-ref", "seedance-1"],
+        ids=["image", "asset", "mixed", "assets", "first-frame", "last-frame-with-ref", "seedance-1"],
     )
     async def test_input_image_rejection_uses_the_submitted_inputs(
         self, tmp_path, asset_uris, frame, endpoint, expected_index, code

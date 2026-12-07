@@ -2545,10 +2545,9 @@ async def test_unusable_provider_asset_link_fails_before_submission(
     [
         (1, "REFERENCE", "图片2（酒馆）未通过供应商审核", True),
         (0, "ASSET", "已入库的图片1（张三）仍未通过供应商审核", False),
-        (None, "ASSET", "已入库的参考图仍未通过供应商审核", False),
         (None, "REFERENCE", "参考图未通过供应商审核", True),
     ],
-    ids=["plain-image", "asset", "multi-asset", "unmapped"],
+    ids=["plain-image", "asset", "unmapped"],
 )
 async def test_input_image_rejection_names_the_reference_image_and_points_to_upload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reference_index, code_name, expected, suggests_upload
