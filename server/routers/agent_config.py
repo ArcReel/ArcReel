@@ -23,10 +23,10 @@ from lib.agent.protocols import (
     PROTOCOL_ROUTES,
     AuthMode,
     BillingMode,
+    EngineKind,
     WireProtocol,
     normalize_auth_mode,
     normalize_billing_mode,
-    normalize_wire_protocol,
     resolve_engine_for_connection,
 )
 from lib.agent.session_config import (
@@ -304,6 +304,28 @@ def _normalized_base_url(raw: str, _t: Translator) -> str:
         raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
 
 
+def _connection_engine(
+    auth_mode: str, protocol: str | None, engine_kind: str | None, _t: Translator
+) -> tuple[EngineKind, bool]:
+    try:
+        chosen, override = resolve_engine_for_connection(
+            auth_mode=normalize_auth_mode(auth_mode),
+            protocol=protocol,
+            engine_kind=engine_kind,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=_t("agent_engine_incompatible")) from exc
+    if _driver_registry().get(chosen) is None:
+        raise HTTPException(status_code=422, detail=_t("agent_engine_unavailable", engine=chosen))
+    return chosen, override
+
+
+def _validate_stored_engine(conn: AgentConnection, _t: Translator) -> None:
+    engine, _ = _connection_engine(conn.auth_mode, conn.protocol, conn.engine_kind, _t)
+    if engine != conn.engine_kind:
+        raise HTTPException(status_code=422, detail=_t("agent_engine_incompatible"))
+
+
 async def _resolve_api_key_source(
     body: CreateConnectionRequest, _t: Translator, session: AsyncSession
 ) -> tuple[str, str | None]:
@@ -352,15 +374,10 @@ async def create_connection(
     plan_tier: str | None = body.plan_tier
     model: str | None = body.model
 
+    if auth_mode == "api_key":
+        protocol = body.protocol or "anthropic"
+    engine_kind, engine_override = _connection_engine(auth_mode, protocol, body.engine_kind, _t)
     if auth_mode == "subscription":
-        try:
-            engine_kind, engine_override = resolve_engine_for_connection(
-                auth_mode="subscription",
-                engine_kind=body.engine_kind,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
         if not account_ref or not account_label:
             driver = _driver_registry().get(engine_kind)
             if driver is not None:
@@ -373,16 +390,6 @@ async def create_connection(
             f"Claude ({account_label})" if account_label else "Claude Subscription"
         )
     else:
-        try:
-            protocol = normalize_wire_protocol(body.protocol, default="anthropic")
-            engine_kind, engine_override = resolve_engine_for_connection(
-                auth_mode="api_key",
-                protocol=protocol,
-                engine_kind=body.engine_kind,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
         api_key, requested_base_url = await _resolve_api_key_source(body, _t, session)
         if protocol == "anthropic":
             preset_id = body.preset_id or CUSTOM_SENTINEL_ID
@@ -432,6 +439,7 @@ async def create_connection(
     should_activate = body.activate is True or (body.activate is None and await repo.get_active() is None)
     if should_activate:
         await repo.set_active(conn.id)
+        await clear_agent_session_defaults(session)
     await session.commit()
     await session.refresh(conn)
     return _conn_to_response(conn, await SystemSettingRepository(session).get_all())
@@ -456,22 +464,19 @@ async def update_connection(
     if fields.get("api_key") is None:
         fields.pop("api_key", None)
     binding_changes = _validated_tier_bindings(fields.pop("tier_bindings", None), _t)
+    if existing.auth_mode == "api_key" and "base_url" in fields and not (fields["base_url"] or "").strip():
+        raise HTTPException(status_code=422, detail=_t("agent_base_url_required_custom"))
     if "base_url" in fields and fields["base_url"] is not None:
         if existing.protocol == "anthropic":
             fields["base_url"] = _normalized_base_url(fields["base_url"], _t)
         else:
             fields["base_url"] = str(fields["base_url"]).strip()
-    if fields.get("engine_kind"):
-        try:
-            ek, override = resolve_engine_for_connection(
-                auth_mode=existing.auth_mode,  # type: ignore[arg-type]  # persisted AuthMode value
-                protocol=existing.protocol,  # type: ignore[arg-type]  # persisted WireProtocol value
-                engine_kind=fields["engine_kind"],
-            )
-            fields["engine_kind"] = ek
-            fields["engine_override"] = override
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if "engine_kind" in fields:
+        fields["engine_kind"], fields["engine_override"] = _connection_engine(
+            existing.auth_mode, existing.protocol, fields["engine_kind"], _t
+        )
+    else:
+        _validate_stored_engine(existing, _t)
     if not fields and not binding_changes:
         raise HTTPException(status_code=400, detail=_t("agent_no_fields_to_update"))
     conn = await repo.update(conn_id, **fields)
@@ -557,6 +562,10 @@ async def activate_connection(
     session: AsyncSession = Depends(get_async_session),
 ) -> ActivateResponse:
     repo = AgentConnectionRepository(session)
+    conn = await repo.get(conn_id)
+    if conn is None:
+        raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
+    _validate_stored_engine(conn, _t)
     prev_active = await repo.get_active()
     try:
         await repo.set_active(conn_id)

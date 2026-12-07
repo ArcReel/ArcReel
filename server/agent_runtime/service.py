@@ -15,7 +15,7 @@ from fastapi import Request
 from fastapi.sse import ServerSentEvent
 
 from lib.agent.agent_profile import agent_profile_dir
-from lib.agent.permissions import DEFAULT_PERMISSION_MODE
+from lib.agent.permissions import DEFAULT_PERMISSION_MODE, resolve_effective_permission_mode
 from lib.agent.profile_frontmatter import FrontmatterError, parse_profile_metadata
 from lib.agent.profile_manifest import VALID_CONTENT_MODES
 from lib.agent.session_config import (
@@ -74,6 +74,7 @@ from server.agent_runtime.wakeup_delivery import (
 )
 
 if TYPE_CHECKING:
+    from lib.db.models.agent_connection import AgentConnection
     from server.routers.assistant import ImageAttachment
 
 logger = logging.getLogger(__name__)
@@ -247,7 +248,6 @@ class AssistantService:
             connection_id=defaults.connection_id,
             model=defaults.model,
             reasoning_effort=defaults.reasoning_effort,
-            permission_mode=defaults.permission_mode,
             engine_kind=engine_kind,
             clear_context_usage=True,
             only_if_uninitialized=True,
@@ -259,7 +259,6 @@ class AssistantService:
                 "connection_id": defaults.connection_id,
                 "model": defaults.model,
                 "reasoning_effort": defaults.reasoning_effort,
-                "permission_mode": defaults.permission_mode,
                 "engine_kind": engine_kind,
                 "context_usage": None,
             }
@@ -278,6 +277,17 @@ class AssistantService:
         if conn is None:
             raise MissingAgentConnectionError(meta.connection_id)
 
+    @staticmethod
+    def _account_changed(meta: SessionMeta, conn: AgentConnection | None) -> bool:
+        return (
+            not meta.archived_readonly
+            and bool(meta.account_ref)
+            and conn is not None
+            and conn.auth_mode == "subscription"
+            and bool(conn.account_ref)
+            and conn.account_ref != meta.account_ref
+        )
+
     async def _enrich_sessions(self, sessions: list[SessionMeta]) -> list[SessionMeta]:
         if not sessions:
             return sessions
@@ -292,14 +302,7 @@ class AssistantService:
         for meta in sessions:
             conn = conns.get(meta.connection_id) if meta.connection_id is not None else None
             missing = (not meta.archived_readonly) and meta.connection_id is not None and conn is None
-            account_changed = (
-                (not meta.archived_readonly)
-                and bool(meta.account_ref)
-                and conn is not None
-                and conn.auth_mode == "subscription"
-                and bool(conn.account_ref)
-                and conn.account_ref != meta.account_ref
-            )
+            account_changed = self._account_changed(meta, conn)
             driver = self.session_manager.drivers.get(conn.engine_kind if conn is not None else meta.engine_kind)
             capabilities = driver.capabilities if driver is not None else None
             cap = evaluate_agent_model_capability(None if missing else conn, None if missing else meta.model, settings)
@@ -675,10 +678,6 @@ class AssistantService:
 
         prompt = self._prepare_content(content, images)
 
-        anchor = await self.event_log.resolve_user_message_anchor(session_id, anchor_entry_uuid)
-        if anchor is None:
-            raise RewriteAnchorError(f"anchor {anchor_entry_uuid} is not a user message of session {session_id}")
-
         if await self.session_manager.get_pending_questions_snapshot(session_id):
             raise PendingQuestionError(f"session {session_id} has pending questions")
 
@@ -932,16 +931,46 @@ class AssistantService:
             config_epoch = self.session_manager.config_epoch
             config_revision = self.session_manager.config_revision(session_id)
 
-        updated = await self.get_session(session_id)
-        if updated is None:
-            updated = meta.model_copy(
+            engine_kind = resolved.connection.engine_kind if resolved.connection is not None else meta.engine_kind
+            driver = self.session_manager.drivers.require(engine_kind)
+            try:
+                updated = await self.meta_store.get(session_id)
+            except Exception:
+                logger.warning("配置已切换，读取会话快照失败 session_id=%s", session_id, exc_info=True)
+                updated = None
+            resident = self.session_manager.sessions.get(session_id)
+            if updated is None:
+                same_connection = meta.connection_id == resolved.config.connection_id
+                account_ref = meta.account_ref
+                if not same_connection and resolved.connection is not None:
+                    account_ref = resident.account_ref if resident is not None else resolved.connection.account_ref
+                updated = meta.model_copy(
+                    update={
+                        "connection_id": resolved.config.connection_id,
+                        "model": resolved.config.model,
+                        "reasoning_effort": resolved.config.reasoning_effort,
+                        "permission_mode": resolve_effective_permission_mode(
+                            resolved.config.permission_mode,
+                            engine_kind=engine_kind,
+                            supported_modes=driver.capabilities.supported_permission_modes,
+                            enforces_approval_required=driver.capabilities.enforces_approval_required,
+                        ),
+                        "engine_kind": engine_kind,
+                        "account_ref": account_ref,
+                        "engine_thread_id": resident.handle.engine_thread_id
+                        if resident is not None
+                        else meta.engine_thread_id,
+                        "context_usage": meta.context_usage
+                        if same_connection and meta.model == resolved.config.model
+                        else None,
+                    }
+                )
+            updated = updated.model_copy(
                 update={
-                    "connection_id": resolved.config.connection_id,
-                    "model": resolved.config.model,
-                    "reasoning_effort": resolved.config.reasoning_effort,
-                    "permission_mode": resolved.config.permission_mode,
-                    "connection_missing": False,
-                    "account_changed": False,
+                    **extra_broadcast,
+                    "account_changed": self._account_changed(updated, resolved.connection),
+                    "status": resident.status if resident is not None else updated.status,
+                    "capabilities": driver.capabilities,
                 }
             )
         return {

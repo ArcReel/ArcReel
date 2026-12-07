@@ -35,6 +35,10 @@ class EngineConnectionError(EngineError):
     """Failed to connect to or initialize an engine session."""
 
 
+class EngineInputNotSentError(EngineConnectionError):
+    """Input failed before any byte reached the engine transport."""
+
+
 class EngineProcessError(EngineError):
     """Engine subprocess exited unexpectedly."""
 
@@ -116,6 +120,7 @@ class AccountLimitWindow(BaseModel):
     utilization_percent: float | None = None
     resets_at: str | None = None
     status: Literal["ok", "warning", "limited", "unknown"] = "unknown"
+    account_ref: str | None = None
 
 
 class EngineAuthProbe(BaseModel):

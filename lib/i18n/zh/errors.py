@@ -681,6 +681,8 @@ MESSAGES = {
     "video_request_conflicts_with_active_task": "单元「{resource_id}」已有确认申请时长不同的视频任务在处理中；请等待任务完成后重试（仍在排队的任务可先取消）",
     "audio_restore_conflicts_with_active_task": "单元「{resource_id}」的旁白配音正在生成；请等待任务完成后再切换音频版本（仍在排队的任务可先取消）",
     "agent_preset_unknown": "未知预设供应商：{preset_id}",
+    "agent_engine_incompatible": "所选接入方式不支持此引擎。请选择兼容的引擎。",
+    "agent_engine_unavailable": "此环境无法使用引擎 {engine}。请选择可用的引擎。",
     "agent_base_url_required_custom": "自定义配置需要填写 base_url",
     "agent_api_key_required": "请填写 api_key 或选择要导入的自定义供应商",
     "agent_api_key_source_conflict": "从自定义供应商导入时不能同时提供 api_key",

@@ -4,6 +4,7 @@
 那些用 HTTP 造数据代价过高、或需要精确数值锚点的边界。
 """
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -192,3 +193,21 @@ class TestAttentionOrdering:
         body = summarize([row(index=1, cost_amount=None), row(index=2, cost_amount=None)])
         assert body["primary_currency"] is None
         assert body["kpi"]["cost"] == {}
+
+
+def test_subscription_stats_include_estimates_in_kpi_groups_and_overflow():
+    rows = [row(project_name=f"p{i:02d}") for i in range(MAX_BREAKDOWN_ROWS)]
+    for project, currency, amount in [("aa", "USD", 1.0), ("za", "EUR", 0.5), ("zb", "USD", None)]:
+        rows.append(
+            replace(
+                row(project_name=project, currency=currency), billing_mode="subscription", api_equivalent_cost=amount
+            )
+        )
+    summary = summarize(rows)
+    assert summary["kpi"]["subscription_calls"] == 3
+    assert summary["kpi"]["api_equivalent_cost"] == {"USD": 1.0, "EUR": 0.5}
+    project = summary["breakdown"]["project"]
+    assert project["rows"][0]["subscription_calls"] == 1
+    assert project["rows"][0]["api_equivalent_cost"] == {"USD": 1.0}
+    assert project["other"]["subscription_calls"] == 2
+    assert project["other"]["api_equivalent_cost"] == {"EUR": 0.5}

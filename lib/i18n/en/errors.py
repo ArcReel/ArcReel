@@ -737,6 +737,8 @@ MESSAGES = {
     "video_request_conflicts_with_active_task": "Unit '{resource_id}' already has a video task with a different confirmed request duration; wait for it to finish before retrying (a task that is still queued can be cancelled first).",
     "audio_restore_conflicts_with_active_task": "Unit '{resource_id}' has narration audio being generated; wait for it to finish before switching audio versions (a task that is still queued can be cancelled first).",
     "agent_preset_unknown": "Unknown preset provider: {preset_id}",
+    "agent_engine_incompatible": "The selected connection type does not support this engine. Choose a compatible engine.",
+    "agent_engine_unavailable": "The {engine} engine is unavailable in this environment. Choose an available engine.",
     "agent_base_url_required_custom": "base_url is required for custom configuration",
     "agent_api_key_required": "Provide an api_key or choose a custom provider to import from",
     "agent_api_key_source_conflict": "api_key cannot be provided when importing from a custom provider",

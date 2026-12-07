@@ -330,8 +330,8 @@ class UsageStats(BaseModel):
     cancelled: int
     success_rate: float | None
     cost: dict[str, float]
-    api_equivalent_cost: dict[str, float] = Field(default_factory=dict)
-    subscription_calls: int = 0
+    api_equivalent_cost: dict[str, float]
+    subscription_calls: int
     unpriced_calls: int
 
 

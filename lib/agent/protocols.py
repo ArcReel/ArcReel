@@ -96,7 +96,7 @@ def normalize_wire_protocol(raw: str | None, *, default: WireProtocol = "anthrop
 def resolve_engine_for_connection(
     *,
     auth_mode: AuthMode,
-    protocol: WireProtocol | None = None,
+    protocol: str | None = None,
     engine_kind: str | None = None,
 ) -> tuple[EngineKind, bool]:
     """Resolve ``(engine_kind, engine_override)`` from auth mode, wire protocol, and optional override."""
@@ -111,8 +111,8 @@ def resolve_engine_for_connection(
     if not engine_kind or not engine_kind.strip():
         return default_engine, False
     chosen = engine_kind.strip().lower()
-    if chosen not in {"claude_code", "codex", "acp", "pi", "fake"}:
-        raise ValueError(f"invalid engine_kind: {engine_kind!r}")
+    if chosen not in PROTOCOL_ROUTES[resolved_protocol].supported_engine_kinds:
+        raise ValueError(f"protocol {resolved_protocol!r} does not support engine {chosen!r}")
     return cast(EngineKind, chosen), chosen != default_engine
 
 

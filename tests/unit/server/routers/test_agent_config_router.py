@@ -10,6 +10,8 @@ from httpx import ASGITransport, AsyncClient
 from lib.db import get_async_session
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from server.agent_runtime.driver import DriverRegistry
+from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import agent_config
@@ -763,6 +765,7 @@ async def test_protocols_engines_and_subscription_connection_endpoints(agent_con
             "engine_kind": "claude_code",
             "display_name": "Claude Subscription",
             "account_ref": "claude.ai:org-demo:acct-demo",
+            "account_label": "Demo account",
         },
     )
     assert sub.status_code == 201
@@ -770,3 +773,107 @@ async def test_protocols_engines_and_subscription_connection_endpoints(agent_con
     assert body["auth_mode"] == "subscription"
     assert body["billing_mode"] == "subscription"
     assert body["account_ref"] == "claude.ai:org-demo:acct-demo"
+
+
+@pytest.mark.parametrize(("protocol", "engine_kind"), [("openai_chat", "claude_code"), ("openai_responses", None)])
+async def test_create_rejects_unrunnable_engine(agent_config_client, protocol, engine_kind):
+    url = "/api/v1/agent/connections"
+    response = await agent_config_client.post(
+        url,
+        json={
+            "protocol": protocol,
+            "engine_kind": engine_kind,
+            "base_url": "https://example.com",
+            "api_key": "sk",
+        },
+    )
+    assert response.status_code == 422
+    assert (await agent_config_client.get(url)).json()["connections"] == []
+
+
+@pytest.mark.parametrize(("protocol", "engine_kind"), [("openai_chat", "claude_code"), ("openai_responses", "codex")])
+async def test_existing_unrunnable_connection_rejected_on_edit_and_activate(
+    agent_config_client, db_factory, protocol, engine_kind
+):
+    url = "/api/v1/agent/connections"
+    active = (await agent_config_client.post(url, json={"preset_id": "deepseek", "api_key": "sk"})).json()
+    async with db_factory() as db:
+        existing = await AgentConnectionRepository(db).create(
+            display_name="Inactive", protocol=protocol, engine_kind=engine_kind
+        )
+        await db.commit()
+        connection_id = existing.id
+    edited = await agent_config_client.patch(f"{url}/{connection_id}", json={"display_name": "Edited"})
+    assert edited.status_code == 422
+    activated = await agent_config_client.post(f"{url}/{connection_id}/activate")
+    assert activated.status_code == 422
+    rows = (await agent_config_client.get(url)).json()["connections"]
+    assert [c["id"] for c in rows if c["is_active"]] == [active["id"]]
+    assert next(c["display_name"] for c in rows if c["id"] == connection_id) == "Inactive"
+
+
+async def test_patch_rejects_incompatible_engine_override(agent_config_client):
+    url = "/api/v1/agent/connections"
+    conn = (await agent_config_client.post(url, json={"preset_id": "deepseek", "api_key": "sk"})).json()
+    edited = await agent_config_client.patch(f"{url}/{conn['id']}", json={"engine_kind": "pi"})
+    assert edited.status_code == 422
+    assert (await agent_config_client.get(url)).json()["connections"][0]["engine_kind"] == "claude_code"
+
+
+@pytest.mark.parametrize("value", ["", None])
+async def test_patch_empty_engine_resets_to_protocol_default(agent_config_client, value):
+    url = "/api/v1/agent/connections"
+    conn = (await agent_config_client.post(url, json={"preset_id": "deepseek", "api_key": "sk"})).json()
+    response = await agent_config_client.patch(f"{url}/{conn['id']}", json={"engine_kind": value})
+    assert response.status_code == 200
+    assert response.json()["engine_kind"] == "claude_code"
+    assert response.json()["engine_override"] is False
+
+
+async def test_patch_rejects_null_api_key_base_url(agent_config_client):
+    url = "/api/v1/agent/connections"
+    conn = (await agent_config_client.post(url, json={"preset_id": "deepseek", "api_key": "sk"})).json()
+    response = await agent_config_client.patch(f"{url}/{conn['id']}", json={"base_url": None})
+    assert response.status_code == 422
+    assert (await agent_config_client.get(url)).json()["connections"][0]["base_url"] == conn["base_url"]
+
+
+async def test_create_and_activate_clears_previous_session_defaults(agent_config_client):
+    url = "/api/v1/agent/connections"
+    first = (await agent_config_client.post(url, json={"preset_id": "deepseek", "api_key": "sk"})).json()
+    defaults_url = "/api/v1/agent/session-defaults"
+    saved = await agent_config_client.put(defaults_url, json={"connection_id": first["id"], "model": "previous"})
+    assert saved.status_code == 200
+    active = (
+        await agent_config_client.post(
+            url, json={"preset_id": "anthropic-official", "api_key": "sk", "model": "new-model", "activate": True}
+        )
+    ).json()
+    defaults = (await agent_config_client.get(defaults_url)).json()
+    assert defaults["connection_id"] == active["id"]
+    assert defaults["model"] == active["model"]
+
+
+async def test_registered_supported_override_can_be_reset_to_protocol_default(agent_config_client, monkeypatch):
+    registry = DriverRegistry(
+        {"codex": FakeEngineDriver(engine_kind="codex"), "pi": FakeEngineDriver(engine_kind="pi")}
+    )
+    monkeypatch.setattr(agent_config, "_driver_registry", lambda: registry)
+    url = "/api/v1/agent/connections"
+    response = await agent_config_client.post(
+        url,
+        json={
+            "protocol": "openai_responses",
+            "engine_kind": "pi",
+            "base_url": "https://example.com",
+            "api_key": "sk",
+        },
+    )
+    assert response.status_code == 201
+    connection = response.json()
+    assert connection["engine_kind"] == "pi"
+    assert connection["engine_override"] is True
+    reset = await agent_config_client.patch(f"{url}/{connection['id']}", json={"engine_kind": None})
+    assert reset.status_code == 200
+    assert reset.json()["engine_kind"] == "codex"
+    assert reset.json()["engine_override"] is False
