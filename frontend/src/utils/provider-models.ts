@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { API } from "@/api";
 import type { EndpointConstraints } from "@/stores/endpoint-catalog-store";
 import type {
@@ -204,7 +205,7 @@ export function lookupEndpointConstraints(
 
 export function resolutionPlaceholder(
   constraints: EndpointConstraints | undefined,
-  t: (key: string, params?: Record<string, unknown>) => string,
+  t: TFunction,
 ): string {
   const native = constraints?.nativeResolution;
   if (native) return t("resolution_native_placeholder", { value: native });

@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import type { ScriptReviewViolation } from "@/types";
 
 export interface ReviewItemJump {
@@ -20,7 +21,7 @@ export function withUniqueKeys<T>(
 }
 
 export function scriptPlanFixRequestText(
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
   episodeRef: string,
   blockingIssues: ScriptReviewViolation[],
 ): string {
