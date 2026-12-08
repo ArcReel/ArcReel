@@ -5,8 +5,6 @@ when the runtime profile lives outside the source tree (e.g. read-only
 installations that ship the profile at a fixed path).
 """
 
-from __future__ import annotations
-
 import os
 from pathlib import Path
 

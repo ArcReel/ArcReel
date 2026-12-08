@@ -9,8 +9,6 @@
 产物规划（时新性判定）与版本管理共用同一套坐标，避免各处自行拼 ``本体名/衍生名``。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath

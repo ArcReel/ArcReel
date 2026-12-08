@@ -1,7 +1,5 @@
 """Web 与 Agent 共用的整批准入判定适配层：分镜图生视频与参考生视频的当前状态判定。"""
 
-from __future__ import annotations
-
 import asyncio
 import json
 from pathlib import Path

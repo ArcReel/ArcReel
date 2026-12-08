@@ -1,7 +1,5 @@
 """脚本规划的正式文件名、历史别名和分集路径。"""
 
-from __future__ import annotations
-
 import re
 from pathlib import Path
 

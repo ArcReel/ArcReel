@@ -1,7 +1,5 @@
 """Byte ranges for on-demand resource reads from the legacy JSON history."""
 
-from __future__ import annotations
-
 import codecs
 import json
 import os

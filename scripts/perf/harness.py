@@ -4,8 +4,6 @@
 所以本模块的 lib / server 导入一律放在函数体内。
 """
 
-from __future__ import annotations
-
 import asyncio
 import builtins
 import contextvars

@@ -77,8 +77,6 @@
 它不解决此前的跳过原因，runner 合并链上更早一步或已有迁移报告的跳过项。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 import re

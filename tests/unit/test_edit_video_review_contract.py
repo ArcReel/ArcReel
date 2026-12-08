@@ -1,7 +1,5 @@
 """edit-video 的审阅—交付—验收链路：skill 与审片细则里写死的机器契约须与代码真相源一致。"""
 
-from __future__ import annotations
-
 import re
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """FastAPI lifespan 用例共用的启动依赖替身。"""
 
-from __future__ import annotations
-
 import lib.db
 import server.app as app_module
 from server.routers import assistant as assistant_router

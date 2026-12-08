@@ -17,8 +17,6 @@
 :meth:`lib.project.project_manager.ProjectManager.merge_asset` 在与重命名同一组锁内先扫描、再落盘。
 """
 
-from __future__ import annotations
-
 import unicodedata
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field

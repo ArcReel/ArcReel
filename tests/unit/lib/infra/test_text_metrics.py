@@ -1,7 +1,5 @@
 """lib.infra.text_metrics 的覆盖测试。"""
 
-from __future__ import annotations
-
 from lib.infra.text_metrics import count_reading_units, find_reading_unit_offset, reading_unit_noun
 
 

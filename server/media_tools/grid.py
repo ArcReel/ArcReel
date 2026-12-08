@@ -8,8 +8,6 @@ storyboards are written by ``split_grids``, which the agent calls only after the
 user reviewed the composite and agreed to split it.
 """
 
-from __future__ import annotations
-
 import asyncio
 import copy
 import functools

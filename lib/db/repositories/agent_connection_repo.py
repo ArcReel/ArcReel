@@ -1,7 +1,5 @@
 """Repository for multi-engine ``AgentConnection`` records."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 
 from sqlalchemy import delete, select, update

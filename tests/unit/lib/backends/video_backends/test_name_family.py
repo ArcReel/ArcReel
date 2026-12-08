@@ -1,7 +1,5 @@
 """视频调用通道按名字族认定请求形态：名字的取法；对应不上条目时生效能力的保守回落。"""
 
-from __future__ import annotations
-
 import pytest
 
 from arcreel_market_core.video_backend_contract import ReferenceAudioMode

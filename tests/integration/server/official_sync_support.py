@@ -1,7 +1,5 @@
 """经应用启动时的入口跑一轮官方目录同步：上游发布的数据由 capture_http() 供给，``done`` 成立后停掉同步循环。"""
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import hashlib

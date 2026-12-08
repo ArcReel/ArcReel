@@ -4,8 +4,6 @@
 条目上，替身替掉任何一层，断言就不再是「这条路真的成立」。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 from typing import Any
 

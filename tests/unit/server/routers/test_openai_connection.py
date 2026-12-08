@@ -1,7 +1,5 @@
 """OpenAI 连通性探针单元测试（经共享连通性服务与 capture_http() 拦截出站 HTTP）。"""
 
-from __future__ import annotations
-
 import httpx2
 import pytest
 

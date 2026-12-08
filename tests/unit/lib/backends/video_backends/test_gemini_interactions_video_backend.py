@@ -3,8 +3,6 @@
 SDK 保持真实，出站 HTTP 由 capture_http() 拦截，断言落在序列化后的请求与落盘的成片上。
 """
 
-from __future__ import annotations
-
 import base64
 import json
 from pathlib import Path

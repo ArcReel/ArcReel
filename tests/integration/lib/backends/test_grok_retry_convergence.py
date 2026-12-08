@@ -1,7 +1,5 @@
 """Grok 回环 RPC 提交与取件回归测试。"""
 
-from __future__ import annotations
-
 import gc
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager

@@ -9,8 +9,6 @@ Create Date: 2026-10-18 10:00:00.000000
 存量副本都是用户改过官方条目产生的，默认值 false 即正确。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

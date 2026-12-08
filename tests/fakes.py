@@ -4,8 +4,6 @@ Only objects used across multiple test files belong here.
 Single-file fakes stay in their respective test modules.
 """
 
-from __future__ import annotations
-
 import ast
 import asyncio
 import functools

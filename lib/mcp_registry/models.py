@@ -1,7 +1,5 @@
 """Unified MCP service registry models, secret classification, variable expansion, and 3-layer merging."""
 
-from __future__ import annotations
-
 import logging
 import os
 import re

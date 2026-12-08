@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from pathlib import Path
 
 from scripts.audit_tests import FILE_LINE_LIMIT, gate_violations, main, run

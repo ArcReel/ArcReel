@@ -11,8 +11,6 @@
 两者都与登记写入同属一次提交。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Callable
 from pathlib import Path

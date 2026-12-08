@@ -12,8 +12,6 @@ If a backend skill ships without corresponding translations in any supported
 locale, this test fails CI so the gap is caught at PR time.
 """
 
-from __future__ import annotations
-
 import ast
 import re
 from pathlib import Path

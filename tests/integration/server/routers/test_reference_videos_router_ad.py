@@ -1,7 +1,5 @@
 """广告/短片的参考生视频复用通用 video-unit Web API。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock

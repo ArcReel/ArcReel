@@ -13,8 +13,6 @@
 跑法：uv run python scripts/probe_smoke.py
 """
 
-from __future__ import annotations
-
 import asyncio
 import dataclasses
 

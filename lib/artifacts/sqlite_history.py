@@ -1,7 +1,5 @@
 """项目内的记录级版本历史。数据库的存在表示项目已显式选择该后端。"""
 
-from __future__ import annotations
-
 import json
 import os
 import sqlite3

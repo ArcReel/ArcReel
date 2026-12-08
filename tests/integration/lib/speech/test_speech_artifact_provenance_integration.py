@@ -1,7 +1,5 @@
 """Filesystem-backed sound provenance contracts."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.speech.speech_artifact_provenance import CharacterVoiceEvidence, build_video_speech_basis

@@ -3,8 +3,6 @@
 状态计算只读，不写盘。
 """
 
-from __future__ import annotations
-
 import contextlib
 import json
 import logging

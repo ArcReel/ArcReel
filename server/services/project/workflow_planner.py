@@ -1,7 +1,5 @@
 """Async current-state adapter for the side-effect-free workflow planner."""
 
-from __future__ import annotations
-
 import asyncio
 from dataclasses import dataclass
 from pathlib import Path

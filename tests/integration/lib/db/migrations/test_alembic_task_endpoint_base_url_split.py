@@ -1,7 +1,5 @@
 """Alembic b3f9c07ae214（tasks 协议标识与请求域名分列）双向迁移测试。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

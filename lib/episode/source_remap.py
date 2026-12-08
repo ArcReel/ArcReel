@@ -16,8 +16,6 @@
 服务之外的改动以快照为旧文本、以盘上文件为新文本，走同一套映射。本模块是纯函数，不读写磁盘与账本。
 """
 
-from __future__ import annotations
-
 import difflib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass

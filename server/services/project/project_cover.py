@@ -27,8 +27,6 @@
 里写 `cover_thumbnail` 字段，每次 list_projects 按当前磁盘真相重新解析。
 """
 
-from __future__ import annotations
-
 import logging
 from typing import TYPE_CHECKING
 

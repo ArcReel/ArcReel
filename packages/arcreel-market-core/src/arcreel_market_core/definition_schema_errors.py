@@ -7,8 +7,6 @@
 ``removed_fields`` 由调用方传入：字段是否「已移除」是某一种 kind 的历史，不是翻译层的知识。
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterator, Mapping, Sequence
 
 from jsonschema.exceptions import ValidationError

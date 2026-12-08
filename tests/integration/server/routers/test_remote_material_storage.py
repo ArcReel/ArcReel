@@ -6,8 +6,6 @@
 只替换对象存储的网络边界：TOS SDK 在 ``create_sdk_client`` 换成内存桶。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import io

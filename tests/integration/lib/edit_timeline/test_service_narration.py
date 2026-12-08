@@ -1,7 +1,5 @@
 """剪辑时间线的旁白落点与旁白检查：在真实临时项目目录上经公开服务命令验证。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from typing import Any
 

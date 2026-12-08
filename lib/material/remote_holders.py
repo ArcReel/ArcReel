@@ -12,8 +12,6 @@
 :func:`register_remote_content_holder_factory` 或 ``extra_holders`` 接入，无需改写收敛编排器。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import hashlib

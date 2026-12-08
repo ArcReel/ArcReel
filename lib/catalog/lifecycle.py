@@ -5,8 +5,6 @@
 同步，候选与调用也立即随之变化。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Literal

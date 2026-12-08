@@ -8,8 +8,6 @@
 - 所有错误文案均本地化且经 ``redact_diagnostic_text`` 脱敏，不透传堆栈或凭证。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging

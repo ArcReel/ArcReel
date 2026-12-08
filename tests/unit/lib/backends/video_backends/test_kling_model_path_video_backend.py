@@ -4,8 +4,6 @@
 job_id 持久化与续跑、旧版 job_id 拒绝、内置与自定义供应商的装配。
 """
 
-from __future__ import annotations
-
 import json
 from dataclasses import replace
 from functools import partial

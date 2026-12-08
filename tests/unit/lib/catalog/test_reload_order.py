@@ -1,7 +1,5 @@
 """并发的两次重读装入：开始读得晚的结果不被开始读得早、却读得慢的结果覆盖。"""
 
-from __future__ import annotations
-
 import asyncio
 
 from lib.catalog.reload_order import LatestReadWins

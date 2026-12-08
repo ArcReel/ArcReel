@@ -1,7 +1,5 @@
 """从已装载的凭证和调用端点构造内置视频通道。"""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any

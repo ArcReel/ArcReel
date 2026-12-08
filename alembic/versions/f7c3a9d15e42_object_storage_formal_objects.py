@@ -8,8 +8,6 @@ Create Date: 2026-11-03 20:00:00.000000
 失败补偿与连接变更保护都按这两张表判断。两张都是新表，存量实例为空。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

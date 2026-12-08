@@ -1,7 +1,5 @@
 """HTTP compatibility adapters for the shared episode-script edit command."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 

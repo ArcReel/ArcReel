@@ -1,7 +1,5 @@
 """预置与自定义供应商路由共用的连通性检查响应模型。"""
 
-from __future__ import annotations
-
 from pydantic import BaseModel
 
 from lib.backends.connectivity import ConnectivityErrorCode, ConnectivityOperation, ConnectivityResult

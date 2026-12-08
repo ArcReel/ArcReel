@@ -1,7 +1,5 @@
 """音频 provider 解析：AudioRuntime（payload > project > 全局默认 / auto）与新建 TTS 项目的预填值。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.config.recommended_models import FROZEN_SETTING_KEY

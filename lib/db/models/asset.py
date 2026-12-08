@@ -1,7 +1,5 @@
 """Asset ORM: 全局资产库条目。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint

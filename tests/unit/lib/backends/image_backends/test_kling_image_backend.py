@@ -4,8 +4,6 @@
 缺失参考图 fail-loud、脱敏日志视图、submit→轮询→取 image_url→下载端到端、失败终态、多图取首张。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json

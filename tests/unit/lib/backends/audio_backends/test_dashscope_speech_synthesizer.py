@@ -4,8 +4,6 @@
 3.1 系的 token 用量字段名见同页 ``usage`` 字段说明。
 """
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path

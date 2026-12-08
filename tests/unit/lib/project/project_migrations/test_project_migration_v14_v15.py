@@ -1,7 +1,5 @@
 """v14→v15：退役条目指纹与整集指纹，已确认无正式脚本的集整份转出，存量正式脚本补齐内容层与待编写标记。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

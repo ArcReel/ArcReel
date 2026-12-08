@@ -3,8 +3,6 @@
 不打真实 HTTP、不调真实墙钟——token 续签语义用可控时间源验证。
 """
 
-from __future__ import annotations
-
 import jwt
 import pytest
 

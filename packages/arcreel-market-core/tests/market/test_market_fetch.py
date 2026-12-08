@@ -1,7 +1,5 @@
 """市场源索引抓取的边界：只经 https、限时、限体积与嵌套、限重定向，ETag 与绕缓存，代理前缀。"""
 
-from __future__ import annotations
-
 import asyncio
 import json
 from collections.abc import AsyncGenerator

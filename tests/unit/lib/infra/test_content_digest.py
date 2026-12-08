@@ -1,7 +1,5 @@
 """内容摘要原语的口径测试。"""
 
-from __future__ import annotations
-
 import hashlib
 import json
 import math

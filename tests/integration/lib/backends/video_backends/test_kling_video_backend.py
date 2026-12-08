@@ -5,8 +5,6 @@
 续跑 404 判过期、续跑回放提交域名、建任务与轮询的出站目的地闸。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Generator
 from contextlib import contextmanager

@@ -1,7 +1,5 @@
 """``CORS_ORIGINS`` 的解析规则；应用中间件与远程 MCP 挂载共用这一份结果。"""
 
-from __future__ import annotations
-
 import os
 from unittest.mock import patch
 

@@ -20,8 +20,6 @@
 设计依据（含明确不采用的复合键 / 宽表 / 静默兜底）见 ``docs/adr/0045``。
 """
 
-from __future__ import annotations
-
 import logging
 import re
 from dataclasses import dataclass

@@ -1,7 +1,5 @@
 """Tests for split_narration_segments."""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import unicodedata

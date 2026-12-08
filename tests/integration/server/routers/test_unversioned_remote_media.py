@@ -4,8 +4,6 @@
 仅在对象存储 SDK（``use_object_storage_sdk``）与风格分析文本模型（``use_text_generator``）边界替换替身。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import io

@@ -10,8 +10,6 @@
 日志严格只打 URL 与 status，不打 body / headers / api_key。
 """
 
-from __future__ import annotations
-
 import logging
 import re
 import time

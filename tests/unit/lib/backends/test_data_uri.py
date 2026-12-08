@@ -1,7 +1,5 @@
 """lib.backends.data_uri 单元测试 — 出站素材编码的 MIME 查表与回落语义。"""
 
-from __future__ import annotations
-
 import base64
 from pathlib import Path
 

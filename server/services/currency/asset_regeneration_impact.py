@@ -11,8 +11,6 @@
   上传或从资产库带入的衍生资产图是成品，依据只由图字节决定，不随本体重生过期，不计入。
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any

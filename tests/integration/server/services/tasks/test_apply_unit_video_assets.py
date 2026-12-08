@@ -1,7 +1,5 @@
 """Tests for apply_unit_video_assets."""
 
-from __future__ import annotations
-
 import pytest
 
 

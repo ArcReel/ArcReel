@@ -1,7 +1,5 @@
 """视频信号：对随包 ffmpeg 合成的带黑屏、定格与切点的素材断言三类信号的区间，以及联系表的抽帧与标注。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

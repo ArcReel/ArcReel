@@ -12,8 +12,6 @@
 除 :func:`is_project_dir` 与 :func:`list_project_dirs` 外零 I/O：只派生路径，不检查存在、不建目录。
 """
 
-from __future__ import annotations
-
 import re
 from dataclasses import dataclass
 from pathlib import Path

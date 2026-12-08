@@ -13,8 +13,6 @@
 记录一并清除。另提供远端素材本地工作文件的清理入口，清理不删除对象存储里的任何对象。
 """
 
-from __future__ import annotations
-
 from contextlib import AsyncExitStack
 from datetime import timedelta
 from typing import Annotated, Any, cast

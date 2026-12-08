@@ -10,8 +10,6 @@
 写入返回后各步的 hint 均已送达，扫描才读盘。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import json

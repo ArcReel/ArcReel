@@ -5,8 +5,6 @@
 VersionManager 改回手写副本、与真相源漂移，立刻红。
 """
 
-from __future__ import annotations
-
 from lib.artifacts.version_manager import VersionManager
 from lib.project.resource_paths import RESOURCE_TYPES, resource_extension
 

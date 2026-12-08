@@ -1,7 +1,5 @@
 """OpenAIVideoBackend 与随包 ffmpeg：自管落盘的成片经真实重封装变成 faststart（OpenAI SDK 用替身）。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 

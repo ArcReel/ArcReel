@@ -8,8 +8,6 @@ server.routers.custom_providers 通过 GET /custom-providers/endpoints 把目录
 让前端的下拉选项、路径展示完全派生自此真相源。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, is_dataclass

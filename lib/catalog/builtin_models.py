@@ -6,8 +6,6 @@
 （``server.routers.provider_models.reload_user_added_models``）。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import Literal
 

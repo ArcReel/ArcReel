@@ -8,8 +8,6 @@
 调用通道只用一个报出推理凭证的替身）；源实例的关联记录直接写进它的数据库，不经供应商控制面。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import io

@@ -3,8 +3,6 @@
 删除记录用旧形态项目样本在旧 schema 下构造，再把当前项目升级到最新 schema，模拟「删除后应用升级」。
 """
 
-from __future__ import annotations
-
 import json
 import zipfile
 from pathlib import Path

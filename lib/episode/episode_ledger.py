@@ -10,8 +10,6 @@ project.json 的 episodes 列表是分集单一真相源，条目在 episode/tit
 ``lib.episode.episode_reset``）。
 """
 
-from __future__ import annotations
-
 import hashlib
 import re
 import unicodedata

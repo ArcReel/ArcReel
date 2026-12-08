@@ -1,7 +1,5 @@
 """本地全局资产库复用工具的声明（严格限定本地跨项目复用，绝不触发供应商素材库上传，ADR 0114）。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, UnscopedToolDeclaration
 from server.media_tools.global_asset_library import (
     ApplyGlobalAssetsRequest,

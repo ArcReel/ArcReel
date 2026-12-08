@@ -3,8 +3,6 @@
 真实数据库（关联、绑定、凭证）与真实版本记录；调用通道只用一个报出推理凭证与素材引用声明的替身。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from pathlib import Path
 

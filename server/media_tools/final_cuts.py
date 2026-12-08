@@ -4,8 +4,6 @@ The check runs before anything is queued, so blocking issues and unsupported con
 without creating a batch; the render task checks again when it starts.
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field

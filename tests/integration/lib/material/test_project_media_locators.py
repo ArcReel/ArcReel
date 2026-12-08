@@ -13,8 +13,6 @@
 - 与 Stage 2 外部图片 URL 直签（``GET=0, PUT=0``）的集成。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import io

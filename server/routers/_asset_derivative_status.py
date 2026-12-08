@@ -5,8 +5,6 @@
 项目读取这条最热的路径上不合算，故单列一个按角色寻址的端点，由需要它的界面按需取。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Callable

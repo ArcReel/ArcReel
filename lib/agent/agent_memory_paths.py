@@ -12,8 +12,6 @@
 「恢复内置 profile」都会整树删除。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 ARCREEL_DIRNAME = ".arcreel"

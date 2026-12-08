@@ -1,7 +1,5 @@
 """共享校验函数，供多个 router 复用。"""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 
 from fastapi import Request

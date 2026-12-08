@@ -21,8 +21,6 @@ current、且目标登记变了」的清单条目改写为改写后的登记：�
 既不重复改写也不丢失修复结果。反序则会在重跑时把已修复的条目认成陌生摘要，永久留下过期标记。
 """
 
-from __future__ import annotations
-
 import copy
 import json
 import re

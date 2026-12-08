@@ -1,7 +1,5 @@
 """新建项目的旁白配置继承与显式覆盖。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.config.resolver import ConfigResolver

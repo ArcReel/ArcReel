@@ -8,8 +8,6 @@ Create Date: 2026-10-21 10:00:00.000000
 失败原因，供系统诊断信息使用（docs/adr/0103）。存量实例尚未同步过，新表为空，目录照旧使用出厂快照。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

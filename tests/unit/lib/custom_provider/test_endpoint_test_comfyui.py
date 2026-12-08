@@ -1,7 +1,5 @@
 """ComfyUI 端点的预览请求与测试连接目标。"""
 
-from __future__ import annotations
-
 from random import Random
 from typing import Any
 

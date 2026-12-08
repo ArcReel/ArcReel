@@ -8,8 +8,6 @@
 由调用方拼绝对路径时自行负责。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 
 

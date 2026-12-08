@@ -1,7 +1,5 @@
 """供应商模型的生效模型事实：能力覆盖 > 对应条目 > 运行时回落。"""
 
-from __future__ import annotations
-
 import pytest
 
 from arcreel_catalog_core import DurationConstraints

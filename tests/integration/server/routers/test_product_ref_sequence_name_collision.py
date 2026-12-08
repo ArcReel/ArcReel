@@ -1,7 +1,5 @@
 """商品 Cup 与 Cup_1 同时存在时，经真实 REST 入口改名 / 删除 / 恢复 Cup_1，不得带走 Cup 的原图。"""
 
-from __future__ import annotations
-
 import json
 from io import BytesIO
 from pathlib import Path

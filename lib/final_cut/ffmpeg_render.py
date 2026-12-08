@@ -10,8 +10,6 @@
 重叠处同时响起，超出末尾的部分随成片截止。
 """
 
-from __future__ import annotations
-
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass

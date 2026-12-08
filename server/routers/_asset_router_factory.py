@@ -13,8 +13,6 @@
 见 server/routers/_asset_derivatives.py。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Callable, Iterable, Mapping

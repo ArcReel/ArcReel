@@ -6,8 +6,6 @@
 视为同一个市场源。``http://``、本地路径与 ``git@`` 一律拒绝。纯逻辑，不发请求。
 """
 
-from __future__ import annotations
-
 import re
 from dataclasses import dataclass
 from enum import StrEnum

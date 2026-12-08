@@ -4,8 +4,6 @@
 未知类型的处理。纯函数，无 fixture、不读盘。
 """
 
-from __future__ import annotations
-
 import pytest
 
 from lib.project.resource_paths import (

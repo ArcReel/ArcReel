@@ -1,7 +1,5 @@
 """Shared Pydantic request parameter definitions for episode-scoped server tools."""
 
-from __future__ import annotations
-
 from typing import Annotated
 
 from pydantic import Field

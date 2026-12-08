@@ -4,8 +4,6 @@
 诊断信息与日志严格剥离预签名查询串与访问凭证。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import re

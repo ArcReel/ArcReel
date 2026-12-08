@@ -1,7 +1,5 @@
 """用户条目表的装入：读不了或身份对不上的副本跳过，这些条目回到跟随官方。"""
 
-from __future__ import annotations
-
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from arcreel_catalog_core import EntryKey

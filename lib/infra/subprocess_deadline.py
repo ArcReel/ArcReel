@@ -5,8 +5,6 @@
 子进程 stdin 固定接 DEVNULL，不从父进程读取输入。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging

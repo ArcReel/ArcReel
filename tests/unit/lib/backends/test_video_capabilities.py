@@ -1,7 +1,5 @@
 """视频的生效输入能力：调用通道与模型条目两侧求值，候选与执行时的校验读同一个结果（docs/adr/0104）。"""
 
-from __future__ import annotations
-
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock

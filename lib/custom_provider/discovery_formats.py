@@ -11,8 +11,6 @@ ComfyUI 服务只认 workflow 提交。把两者配错在保存期毫无征兆�
 本模块只有常量与纯谓词，不引任何会拉起运行时的模块——写入校验、容量装载与前端目录三处共读它。
 """
 
-from __future__ import annotations
-
 from arcreel_market_core.endpoint_definition import COMFYUI_KIND
 
 COMFYUI_DISCOVERY_FORMAT = "comfyui"

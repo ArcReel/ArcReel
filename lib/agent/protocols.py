@@ -1,7 +1,5 @@
 """Agent engine kinds, auth/billing modes, and wire-protocol routing."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import Literal, cast
 

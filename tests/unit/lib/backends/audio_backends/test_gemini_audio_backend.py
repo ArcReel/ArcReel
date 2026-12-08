@@ -1,7 +1,5 @@
 """GeminiAudioBackend：capture_http() 拦截 generateContent，验证 PCM→WAV 封装与请求体。"""
 
-from __future__ import annotations
-
 import base64
 import wave
 

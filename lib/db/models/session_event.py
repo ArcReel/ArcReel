@@ -1,7 +1,5 @@
 """会话事件日志 ORM 模型 — UI 时间线唯一读源。"""
 
-from __future__ import annotations
-
 from sqlalchemy import JSON, BigInteger, Index, PrimaryKeyConstraint, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 

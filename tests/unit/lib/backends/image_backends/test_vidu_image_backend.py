@@ -1,7 +1,5 @@
 """ViduImageBackend 单元测试 — 重点校验 prompt/aspect_ratio 白名单兜底与 resolution 原样透传。"""
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """剪辑时间线工具：经 get_timeline / manage_timeline / edit_timeline 验证作者记录与生命周期操作。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """v8→v9 参考生视频单元正文收敛迁移。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

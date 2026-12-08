@@ -1,7 +1,5 @@
 """脚本规划带出的新增资产：登记名与项目里已有资产或本次另一项新增只差大小写时视为重名。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

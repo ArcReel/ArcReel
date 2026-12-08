@@ -1,7 +1,5 @@
 """Alembic 迁移：custom_endpoint 建表的 upgrade / downgrade。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """Narration-audio basis and TTS artifact registration contracts."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

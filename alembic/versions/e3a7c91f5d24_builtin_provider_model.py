@@ -9,8 +9,6 @@ Create Date: 2026-10-16 10:00:00.000000
 迁移后为停用；存量数据里没有用户添加的模型。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 from datetime import UTC, datetime
 

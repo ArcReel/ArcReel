@@ -17,8 +17,6 @@ Create Date: 2026-12-07 05:30:00.000000
 4. Adds dual-plane billing columns (``billing_mode``, ``api_equivalent_cost``) on ``api_calls``.
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

@@ -4,8 +4,6 @@
 官方服务地址为空时 ``available`` 为 false，开关存值但不生效。
 """
 
-from __future__ import annotations
-
 from typing import Annotated
 
 from fastapi import APIRouter, Depends

@@ -9,8 +9,6 @@
 (a derivative is ``character/<owner>/<derivative>``).
 """
 
-from __future__ import annotations
-
 import asyncio
 from typing import Any, Literal, Self, get_args
 

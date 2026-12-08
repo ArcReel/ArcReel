@@ -1,7 +1,5 @@
 """统一外部图片取图租约 ORM model（覆盖对象存储直签、对象存储中转与实例公网单文件回源）。"""
 
-from __future__ import annotations
-
 from datetime import datetime
 
 from sqlalchemy import DateTime, Index, Integer, String, Text

@@ -6,8 +6,6 @@
 调用方，不作为长期存储定位。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor

@@ -1,7 +1,5 @@
 """Anthropic probe 单元测试：capture_http() 在 transport 层拦截，不打真实网络。"""
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterator
 
 import httpx2

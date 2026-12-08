@@ -8,8 +8,6 @@
 替换下面的读写后端即可，端点契约不变。
 """
 
-from __future__ import annotations
-
 from typing import Annotated
 
 from fastapi import APIRouter, Depends

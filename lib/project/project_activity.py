@@ -11,8 +11,6 @@
 记账失败只记日志：业务写入已经落盘，活动时间写不进去不应让这次写入报错。
 """
 
-from __future__ import annotations
-
 import logging
 from datetime import UTC, datetime
 from pathlib import Path

@@ -1,7 +1,5 @@
 """Tests for validate_script_filename."""
 
-from __future__ import annotations
-
 import pytest
 
 

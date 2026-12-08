@@ -1,7 +1,5 @@
 """Data-driven workflow step rules for every content and generation mode pair."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 
 from lib.script.script_plan_entries import ScriptPlanKind

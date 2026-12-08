@@ -1,7 +1,5 @@
 """市场源 ORM 模型：全局实体，无 user 维度。"""
 
-from __future__ import annotations
-
 from datetime import datetime
 from typing import Any
 

@@ -4,8 +4,6 @@
 SDK（OpenAI、Anthropic、google-genai）与直连 httpx2 的调用通道都一样。
 """
 
-from __future__ import annotations
-
 import contextlib
 from collections.abc import Awaitable, Callable
 from pathlib import Path

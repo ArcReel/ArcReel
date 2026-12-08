@@ -5,8 +5,6 @@
 只在前端编码挡不住。
 """
 
-from __future__ import annotations
-
 
 def has_dot_segment(model_id: str) -> bool:
     """模型 ID 按 ``/`` 切分后有任一段等于 ``.`` 或 ``..``。``a.b``、``gpt-4.1``、``x/y`` 不受影响。"""

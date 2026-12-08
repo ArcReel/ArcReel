@@ -7,8 +7,6 @@ image 元素；覆盖 qwen-image-2.0 融合系列、qwen-image-edit 编辑系列
 schema 依据 docs/api-docs/providers/dashscope.md 所列一手官方文档。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from pathlib import Path

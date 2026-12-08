@@ -5,8 +5,6 @@
 ``verified`` 与工作台逐件同数，``registered`` 只看登记与在场、不读产物内容。
 """
 
-from __future__ import annotations
-
 import json
 import os
 import shutil

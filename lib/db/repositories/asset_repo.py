@@ -1,7 +1,5 @@
 """AssetRepository: 全局资产库条目与其衍生子表的异步 CRUD。"""
 
-from __future__ import annotations
-
 import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any

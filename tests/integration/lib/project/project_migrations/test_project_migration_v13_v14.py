@@ -1,7 +1,5 @@
 """v13→v14：遗留风格值归一、依据补记风格描述后，既有产物不因升级翻过期，本就过期的不被伪造成时新。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping
 from pathlib import Path

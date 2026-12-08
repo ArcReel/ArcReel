@@ -1,7 +1,5 @@
 """定向工具的声明：制作计划、模型能力与统一提示词预览。"""
 
-from __future__ import annotations
-
 from pydantic import BaseModel
 
 from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest

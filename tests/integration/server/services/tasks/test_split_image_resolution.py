@@ -1,7 +1,5 @@
 """异模型文生图与图生图的分辨率读取：批量分镜估价与执行共享同一组项目配置。"""
 
-from __future__ import annotations
-
 import base64
 
 import pytest

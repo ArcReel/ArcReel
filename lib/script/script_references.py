@@ -11,8 +11,6 @@
 :mod:`lib.script.storyboard_mentions`），所以改名要改它，「引用了吗」不数它。
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Literal
 

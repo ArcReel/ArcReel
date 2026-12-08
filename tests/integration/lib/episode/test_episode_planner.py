@@ -4,8 +4,6 @@
 逐字兼容契约下锁定，内部调用次数仅在重试语义下断言。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import json

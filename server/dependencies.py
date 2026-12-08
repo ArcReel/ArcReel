@@ -1,7 +1,5 @@
 """Shared FastAPI dependency factories."""
 
-from __future__ import annotations
-
 import asyncio
 from typing import Annotated
 

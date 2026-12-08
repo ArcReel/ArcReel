@@ -10,8 +10,6 @@
 离线模式（``--sql``）生成的脚本由别处执行，这里记不了来源，``env.py`` 直接拒绝。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass

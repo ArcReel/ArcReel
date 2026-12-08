@@ -1,7 +1,5 @@
 """删一集再从项目回收站恢复：集管理、剪辑时间线与项目回收站路由串起来，在真实项目目录上验证。"""
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterator
 from typing import Any
 

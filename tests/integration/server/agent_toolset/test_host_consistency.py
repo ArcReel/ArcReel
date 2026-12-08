@@ -6,8 +6,6 @@
 领域行为在 handler 的 ``ToolOutcome`` 层测，这里的 fake handler 只用于观察 adapter 是否原样透传。
 """
 
-from __future__ import annotations
-
 import base64
 import json
 import shutil

@@ -1,7 +1,5 @@
 """剪映草稿路由：提交入队到 render 车道、读取现状、凭下载 token 下载，以及领域错误到 HTTP 状态码的映射。"""
 
-from __future__ import annotations
-
 import zipfile
 from collections.abc import AsyncIterator
 from io import BytesIO

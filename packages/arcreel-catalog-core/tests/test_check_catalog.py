@@ -1,7 +1,5 @@
 """构建侧从严：目录数据有任何问题都不发布。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from typing import Any
 

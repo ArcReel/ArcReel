@@ -4,8 +4,6 @@
 分别淡出、淡入到 ``fade_color``。两端的视觉一致性由人工 QA 逐项核对，对不上的项从词表剔除。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from types import MappingProxyType
 

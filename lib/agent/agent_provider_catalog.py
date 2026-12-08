@@ -7,8 +7,6 @@
 新增 entries 在此文件添加；前端 ICON_LOADERS 通过 icon_key 与 @lobehub/icons 对齐。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 
 CUSTOM_SENTINEL_ID = "__custom__"

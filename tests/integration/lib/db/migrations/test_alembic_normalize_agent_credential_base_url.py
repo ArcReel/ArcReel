@@ -1,7 +1,5 @@
 """Alembic 数据迁移：存量 Agent 凭证的 base_url 归一到「存储值即调用值」形态。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

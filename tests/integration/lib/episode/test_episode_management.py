@@ -1,7 +1,5 @@
 """集管理的服务命令：新建、调序与删除，在真实的临时项目目录上只经公开命令验证账本与盘上文件。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

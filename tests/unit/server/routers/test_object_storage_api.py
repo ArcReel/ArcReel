@@ -3,8 +3,6 @@
 boto3 / botocore 基于 urllib3，不经 httpx2；对象存储的网络边界在 ``create_sdk_client`` 一处替换为内存替身。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Generator
 from typing import Any, ClassVar

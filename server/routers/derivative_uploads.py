@@ -8,8 +8,6 @@
 扩展名固定为 ``.png``，提交走衍生资产图生成与图片编辑共用的正式活化回调。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 

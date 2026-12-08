@@ -1,7 +1,5 @@
 """Multi-engine AgentEngineDriver contract, capability matrix, and driver registry."""
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path

@@ -7,8 +7,6 @@
 已登记产物的时效。备份由 runner 负责。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping
 from pathlib import Path

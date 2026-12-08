@@ -1,7 +1,5 @@
 """v7 → v8: eagerly activate the complete Artifact Manifest target state."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.artifacts.artifact_activation import activate_artifact_target_state, plan_artifact_target_state

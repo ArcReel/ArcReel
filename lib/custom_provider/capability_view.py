@@ -18,8 +18,6 @@
 那一维：通道没实现的能力覆盖为开启也打不开。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field

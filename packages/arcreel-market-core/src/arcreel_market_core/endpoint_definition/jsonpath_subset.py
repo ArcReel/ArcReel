@@ -11,8 +11,6 @@ step、函数扩展一律拒绝：它们在各实现之间行为分叉，写定�
 校验器判断路径是否含通配（对象通配只取首个，键序在两端可能不同）。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from enum import StrEnum
 

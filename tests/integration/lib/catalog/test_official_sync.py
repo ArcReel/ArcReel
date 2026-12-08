@@ -1,7 +1,5 @@
 """官方同步：从目录数据仓库的 raw 地址取回新数据集并整批应用（docs/adr/0103）。raw 抓取由 capture_http() 替身，绑内存库。"""
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import json

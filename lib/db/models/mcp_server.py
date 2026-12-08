@@ -1,7 +1,5 @@
 """Unified MCP server registry ORM model (instance -> project -> session scopes)."""
 
-from __future__ import annotations
-
 from sqlalchemy import JSON, Boolean, Index, String, Text, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 

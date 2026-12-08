@@ -17,8 +17,6 @@
 ``project.json`` 仅在全部文件整理完成后原子写入 ``schema_version = 22``，保留原有 ``metadata.updated_at``。
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import os

@@ -4,8 +4,6 @@
 输入**的图像编辑请求，且守卫与反向约束经过资产图模版渲染。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import httpx2

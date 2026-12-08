@@ -1,7 +1,5 @@
 """模型发现（discover_models / infer_endpoint smoke check）单元测试。"""
 
-from __future__ import annotations
-
 import asyncio
 
 import httpx2

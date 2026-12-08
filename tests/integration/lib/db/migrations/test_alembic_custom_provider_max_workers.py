@@ -1,7 +1,5 @@
 """Alembic 迁移：custom_provider 三个并发上限定型列的 upgrade / downgrade。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

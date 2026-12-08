@@ -1,7 +1,5 @@
 """供应商素材库工具的声明：查询关联/素材库、上传、导入选择与解除关联（ADR 0114）。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, Exempt, ToolDeclaration
 from server.media_tools.provider_assets import (
     QueryProviderAssetsRequest,

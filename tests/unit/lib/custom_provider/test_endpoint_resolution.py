@@ -1,7 +1,5 @@
 """端点键的前缀分流：内置查表、``ce-`` 读库现构造，以及定义到 spec 的投影。"""
 
-from __future__ import annotations
-
 import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast

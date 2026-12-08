@@ -10,8 +10,6 @@
 docs/api-docs/endpoints/ark-agent-plan-tts.md 所列官方文档。只服务内置 ``ark-agent-plan`` 供应商。
 """
 
-from __future__ import annotations
-
 import base64
 import binascii
 import io

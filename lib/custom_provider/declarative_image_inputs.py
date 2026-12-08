@@ -11,8 +11,6 @@
 拉入 ``lib.custom_provider``）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import mimetypes

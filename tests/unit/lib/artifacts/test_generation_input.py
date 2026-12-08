@@ -3,8 +3,6 @@
 观测走执行器的 adapter，配内存清单 adapter；参考图是临时目录里的真实小图。
 """
 
-from __future__ import annotations
-
 import copy
 import json
 import unicodedata

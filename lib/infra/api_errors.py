@@ -7,8 +7,6 @@
 - ``str(exc)`` 只进服务端日志，永不面向客户端输出。
 """
 
-from __future__ import annotations
-
 from typing import Self
 
 

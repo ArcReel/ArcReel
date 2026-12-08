@@ -5,8 +5,6 @@
 按最终参考图列表的序位换成「图N」（见 :mod:`lib.prompts.reference_image_numbering`）。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from math import gcd
 

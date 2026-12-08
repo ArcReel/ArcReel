@@ -20,8 +20,6 @@ Create Date: 2026-11-03 22:00:00.000000
 - 降级不删除补上的字段：旧版本读条目时忽略不认识的字段，补上的值与当时的行为一致。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Callable, Iterable, Sequence
 

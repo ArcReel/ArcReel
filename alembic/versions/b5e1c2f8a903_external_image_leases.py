@@ -10,8 +10,6 @@ Create Date: 2026-11-29 06:00:00.000000
   的冻结文件名（``local_relpath``），``connection_id`` 为空，不受对象存储连接处置影响。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

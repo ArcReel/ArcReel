@@ -19,8 +19,6 @@
 存量条目三列都为空，按库存储里的本地文件解释，照常预览与应用。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import hashlib

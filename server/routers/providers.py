@@ -4,8 +4,6 @@
 提供供应商列表查询、单个供应商配置读写和连通性检查端点。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging

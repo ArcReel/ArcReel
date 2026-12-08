@@ -5,8 +5,6 @@ WebUI 提交入口拒绝的配置（成片恒有声的模型 + 关闭音频）�
 ``server.services.tasks.video_caps``，参考生视频由公共 request projection 承载相同判据。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

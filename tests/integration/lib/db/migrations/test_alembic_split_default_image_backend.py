@@ -1,7 +1,5 @@
 """Alembic split_default_image_backend_setting 双向迁移测试。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import sqlalchemy as sa

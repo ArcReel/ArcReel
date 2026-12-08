@@ -5,8 +5,6 @@
 换成内存桶，素材地址的主机解析换成固定的公网地址。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging

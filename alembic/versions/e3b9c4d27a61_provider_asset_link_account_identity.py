@@ -12,8 +12,6 @@ Create Date: 2026-11-03 21:00:00.000000
 之前就已被换过 Key 的关联无法追溯，按当前 Key 归属。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 from collections.abc import Sequence

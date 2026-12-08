@@ -1,7 +1,5 @@
 """已删除项目换名恢复后，项目会话元数据改归新项目名，session_event_log 历史照常可读且与同名新项目会话隔离。"""
 
-from __future__ import annotations
-
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path

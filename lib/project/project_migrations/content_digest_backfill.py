@@ -8,8 +8,6 @@ v18 起视频与音频产物登记时，清单条目记下正式文件的内容�
 字节数与 mtime 取自取指纹时打开的那个描述符。
 """
 
-from __future__ import annotations
-
 import json
 from dataclasses import replace
 from pathlib import Path

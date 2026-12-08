@@ -1,7 +1,5 @@
 """URL 规范化工具单元测试。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.config.url_utils import (

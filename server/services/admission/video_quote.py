@@ -6,8 +6,6 @@
 之间变了（换了模型、改了编排时长），准入照常重新要求确认。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field

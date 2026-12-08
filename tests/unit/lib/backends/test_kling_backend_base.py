@@ -1,8 +1,6 @@
 """KlingBackendBase 共享脚手架基类测试：断言两个 Kling 媒体后端的鉴权头、凭证装配与
 submit/poll 骨架出处单一（仅定义于基类，子类不各自逐字复制）。"""
 
-from __future__ import annotations
-
 import inspect
 
 import httpx2

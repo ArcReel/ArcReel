@@ -8,8 +8,6 @@
 时效判定，不改写任何已落盘产物的身份。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 from typing import Any
 

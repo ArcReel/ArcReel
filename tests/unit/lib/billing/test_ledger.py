@@ -6,8 +6,6 @@ Exception 翻 failed（可识别的失败类别另落 error_code + error_params�
 CancelledError 结算 cancelled 后重抛。
 """
 
-from __future__ import annotations
-
 import asyncio
 import re
 from collections.abc import AsyncGenerator

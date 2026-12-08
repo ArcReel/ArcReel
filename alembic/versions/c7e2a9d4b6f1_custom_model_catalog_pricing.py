@@ -19,8 +19,6 @@ Create Date: 2026-10-15 12:00:00.000000
 存量时长里还有早年回填迁移（``4c643f3ff5b9``）按当时的预设写入的值，那份预设表在下面原样抄一份，一并视为预设。
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import re

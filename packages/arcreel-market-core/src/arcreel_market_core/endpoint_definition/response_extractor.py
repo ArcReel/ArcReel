@@ -1,7 +1,5 @@
 """声明式调用端点的响应 JSONPath 提取与状态映射。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping, Sequence
 from typing import Any

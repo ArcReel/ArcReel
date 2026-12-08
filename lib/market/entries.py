@@ -5,8 +5,6 @@
 把关，合规结果进程内 LRU 缓存。跨源同 slug 的条目并列，不归并。
 """
 
-from __future__ import annotations
-
 import logging
 from collections import OrderedDict
 from collections.abc import Callable, Iterable

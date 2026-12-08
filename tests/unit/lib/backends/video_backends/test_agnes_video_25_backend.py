@@ -1,7 +1,5 @@
 """Agnes 2.5 video contract tests: request variants, polling, and pre-submit validation."""
 
-from __future__ import annotations
-
 import base64
 from collections.abc import Generator
 from contextlib import contextmanager

@@ -1,7 +1,5 @@
 """Unit tests for three-layer Agent CLI lifecycle: priority, checksums, realpath ownership, and active leases."""
 
-from __future__ import annotations
-
 import hashlib
 import os
 import threading

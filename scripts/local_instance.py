@@ -8,8 +8,6 @@
 后端在同一端口托管 frontend/dist，默认使用独立临时数据目录、关闭 .env 加载并剥离父进程供应商密钥。
 """
 
-from __future__ import annotations
-
 import argparse
 import contextlib
 import ipaddress

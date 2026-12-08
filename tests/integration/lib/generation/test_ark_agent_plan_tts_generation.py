@@ -3,8 +3,6 @@
 旁白配音与角色试音都走 ``MediaGenerator.generate_audio_async``，区别只在资源 ID 与产物所属资源，两种都跑一遍。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import io

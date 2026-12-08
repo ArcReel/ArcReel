@@ -7,8 +7,6 @@
 - ``GET /api/v1/external-image-relay/ping`` 仅响应本进程发起的一次性可达性探测 challenge，平时返回 404。
 """
 
-from __future__ import annotations
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 

@@ -1,7 +1,5 @@
 """GET /api/v1/system/logs/download 行为测试。"""
 
-from __future__ import annotations
-
 import io
 import zipfile
 from pathlib import Path

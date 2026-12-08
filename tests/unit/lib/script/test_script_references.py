@@ -1,7 +1,5 @@
 """剧本载荷里引用名的落点遍历与「被引用」判定。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

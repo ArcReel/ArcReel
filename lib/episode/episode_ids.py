@@ -9,8 +9,6 @@
 任何写入路径登记的集 ID 都被它覆盖。
 """
 
-from __future__ import annotations
-
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping

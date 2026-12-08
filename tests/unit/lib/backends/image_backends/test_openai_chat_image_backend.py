@@ -3,8 +3,6 @@
 按供应商模型经端点注册表构造调用通道，HTTP 层由 capture_http() 在真实 SDK 外拦截。
 """
 
-from __future__ import annotations
-
 import base64
 from types import SimpleNamespace
 

@@ -5,8 +5,6 @@ All public functions are async wrappers around the async GenerationQueue.
 Skill scripts that run outside the event loop should use asyncio.run().
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import time

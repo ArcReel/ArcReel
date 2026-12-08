@@ -13,8 +13,6 @@
 源文件或项目被删除后，对应缓存目录留在原处（缓存根整目录删除即可回收，不影响正确性）。
 """
 
-from __future__ import annotations
-
 import contextlib
 import hashlib
 import logging

@@ -1,7 +1,5 @@
 """分镜画面描述里 ``@[登记名]`` 的绑定检查。"""
 
-from __future__ import annotations
-
 from lib.script.storyboard_mentions import (
     WARN_STORYBOARD_MENTION_UNBOUND,
     render_storyboard_mention_warnings,

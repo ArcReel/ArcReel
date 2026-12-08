@@ -13,8 +13,6 @@
 清理只删除远端已确认保存、且本地内容与记录摘要一致的工作文件，从不删除对象存储里的正式对象。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import hashlib

@@ -4,8 +4,6 @@
 `list_scripts()` 或项目导出 ZIP。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import threading

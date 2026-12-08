@@ -7,8 +7,6 @@
   名字在条目之间冲突、清单引用不存在的条目等，有任何一条就不发布。
 """
 
-from __future__ import annotations
-
 import math
 import re
 from collections.abc import Iterable, Mapping

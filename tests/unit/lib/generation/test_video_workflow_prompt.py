@@ -6,8 +6,6 @@
 与 ``AgentAccessPolicy`` 在工具边界上拒绝，不靠在测试里抄一遍 prompt 原文。
 """
 
-from __future__ import annotations
-
 import re
 from pathlib import Path
 

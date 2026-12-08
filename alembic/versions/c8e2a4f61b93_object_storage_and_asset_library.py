@@ -8,8 +8,6 @@ Create Date: 2026-11-03 10:00:00.000000
 推理凭证之间的显式绑定。三张都是新表，存量实例为空，没有云配置的本地项目照常工作。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

@@ -10,8 +10,6 @@
 档位与单元列表由本模块投影为槽位值。
 """
 
-from __future__ import annotations
-
 from lib.infra.text_metrics import reading_unit_noun
 from lib.prompts.prompt_builders_script import outline_slot, overview_slot, project_asset_appearances
 from lib.prompts.prompt_rules.asset_appearance import asset_reference_names

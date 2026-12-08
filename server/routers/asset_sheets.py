@@ -8,8 +8,6 @@
 - 重生影响：单张重生一张过期资产图前，列出会随之过期的分镜图、视频与衍生资产图数量。
 """
 
-from __future__ import annotations
-
 import asyncio
 from typing import Any, Literal, Self
 

@@ -1,7 +1,5 @@
 """模型名的归一化（见 docs/adr/0105）。"""
 
-from __future__ import annotations
-
 
 def normalize_model_name(name: str) -> str:
     """忽略大小写，去掉最后一个 ``/`` 及之前的命名空间，点号视同连字符。

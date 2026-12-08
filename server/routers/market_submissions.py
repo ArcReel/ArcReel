@@ -8,8 +8,6 @@
 因此同一端点的并发提交与刷新不会互相覆盖，出站期间也不持有写锁。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 from typing import Annotated, Literal

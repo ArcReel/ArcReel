@@ -4,8 +4,6 @@
     python scripts/verify_reference_video_sdks.py --provider ark --refs 9 --duration 10 --multi-shot
 """
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import time

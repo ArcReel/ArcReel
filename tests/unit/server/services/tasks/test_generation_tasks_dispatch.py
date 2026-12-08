@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import pytest
 
 from arcreel_market_core.video_backend_contract import VideoCapabilityError

@@ -1,7 +1,5 @@
 """ComfyUI 定义的校验：绑定齐备且落在真实的字面值字段上，凭证只从 auth 节写入。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

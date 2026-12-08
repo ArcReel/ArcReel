@@ -1,7 +1,5 @@
 """内置清单全部图片模型的计价维度护栏，执行走真实通道，供应商响应由传输层替代。"""
 
-from __future__ import annotations
-
 import base64
 from io import BytesIO
 from pathlib import Path

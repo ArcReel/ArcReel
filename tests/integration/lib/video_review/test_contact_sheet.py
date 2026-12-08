@@ -1,7 +1,5 @@
 """联系表：对随包 ffmpeg 现场合成的分色素材断言帧数、尺寸上限与时间码。"""
 
-from __future__ import annotations
-
 import io
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """「自动选择」的实际模型预览：跨内置与自定义默认模型层，供设置界面展示。"""
 
-from __future__ import annotations
-
 from lib.config.resolver import AutoResolvePurpose, ConfigResolver
 from lib.custom_provider import make_provider_id
 from lib.custom_provider.default_models import callable_models, filter_by_bucket

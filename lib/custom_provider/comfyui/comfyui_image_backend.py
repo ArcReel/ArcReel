@@ -15,8 +15,6 @@
   日志。导入期的绑定推断另有一条 ``batch_size_above_one`` 的界面提示，用户在保存端点之前就看得到。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Mapping

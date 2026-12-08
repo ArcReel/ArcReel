@@ -9,8 +9,6 @@
   响应与 OpenAI Images 同形（``data[]`` 的 url / b64_json），用量按 token 拆分回报。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import logging

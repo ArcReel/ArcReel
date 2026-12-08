@@ -12,8 +12,6 @@ Covers:
 - Real loopback TCP listener + ultra-thin stdio-to-HTTP bridge.
 """
 
-from __future__ import annotations
-
 import logging
 import os
 import signal

@@ -9,8 +9,6 @@
 本体没有可用资产图时衍生无从生成。工作流清单只列脚本直接引用的名称。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any

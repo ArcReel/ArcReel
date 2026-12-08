@@ -1,7 +1,5 @@
 """生成任务的调用通道与执行事实（ADR 0049）。"""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass

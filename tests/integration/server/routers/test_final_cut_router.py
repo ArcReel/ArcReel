@@ -1,7 +1,5 @@
 """成片路由：提交入队到 render 车道、读取现状与下载地址，以及成片错误到 HTTP 状态码的映射。"""
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path

@@ -1,7 +1,5 @@
 """Alembic 迁移：对象存储连接在数据库层保证单例，迁移前的重复记录按确定规则处理。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

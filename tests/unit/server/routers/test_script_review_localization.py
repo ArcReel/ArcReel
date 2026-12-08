@@ -1,7 +1,5 @@
 """草稿违约的 Web 本地化：按 code 与 params 渲染，Agent 读到的原文不变。"""
 
-from __future__ import annotations
-
 from functools import partial
 
 import pytest

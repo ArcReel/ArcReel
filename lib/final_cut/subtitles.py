@@ -7,8 +7,6 @@
 换行与版式是纯函数；:func:`ass_document` 只负责把它们写成 ASS 文本。
 """
 
-from __future__ import annotations
-
 import math
 import unicodedata
 from collections.abc import Sequence

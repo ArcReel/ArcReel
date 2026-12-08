@@ -1,7 +1,5 @@
 """Alembic 迁移：新建对象存储连接、素材库账号与绑定表，降级时删除。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

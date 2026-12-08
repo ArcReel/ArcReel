@@ -1,7 +1,5 @@
 """v14→v15：正式脚本成为唯一内容真相后，存量项目在用户口径上可继续制作，剧本登记不因依据改版翻过期。"""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import os

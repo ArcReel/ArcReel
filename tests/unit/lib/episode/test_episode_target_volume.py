@@ -1,7 +1,5 @@
 """分集规划有效目标体量的来源优先级与时长折算口径。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.episode.episode_target_duration import EPISODE_TARGET_DURATION_FIELD

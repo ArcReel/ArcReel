@@ -8,8 +8,6 @@
 某个入口放行、执行到一半才发现这种 kind 根本没有实现。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from enum import StrEnum
 

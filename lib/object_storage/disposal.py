@@ -1,7 +1,5 @@
 """连接离开桶之前，按登记定位一次性删除或放弃对象，不扫描桶。"""
 
-from __future__ import annotations
-
 from collections import Counter
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager

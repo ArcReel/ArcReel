@@ -1,7 +1,5 @@
 """内容确认领域错误到 HTTP 错误的映射。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.infra.api_errors import ConflictError, UnprocessableError

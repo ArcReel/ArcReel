@@ -12,8 +12,6 @@
 图片与视频的能力求值共用，候选、执行时的校验、编排层的数量检查与设置页都读同一个求值结果。
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar

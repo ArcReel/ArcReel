@@ -1,7 +1,5 @@
 """逐单元定桶：按可用参考图落桶、取所落桶事实、点名分裂的引用。"""
 
-from __future__ import annotations
-
 import json
 import os
 from collections.abc import Iterable

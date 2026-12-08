@@ -16,8 +16,6 @@
 编辑与保存路径不消费本模块：作者写作时不必先建资产，那里仍只发警告（见 ``docs/adr/0064``）。
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 

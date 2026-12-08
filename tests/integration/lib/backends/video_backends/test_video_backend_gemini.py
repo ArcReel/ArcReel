@@ -1,7 +1,5 @@
 """GeminiVideoBackend 与随包 ffmpeg：自管落盘的成片经真实重封装变成 faststart（genai SDK 用替身）。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch

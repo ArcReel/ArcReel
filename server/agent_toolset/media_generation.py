@@ -1,7 +1,5 @@
 """媒体生成与全项目资产图状态工具的声明。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from typing import Any, overload
 

@@ -1,7 +1,5 @@
 """官方同步取回的目录数据与同步状态。"""
 
-from __future__ import annotations
-
 from datetime import datetime
 
 from sqlalchemy import DateTime, Integer, LargeBinary, String, Text

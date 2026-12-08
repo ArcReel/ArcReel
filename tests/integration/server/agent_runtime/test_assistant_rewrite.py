@@ -1,7 +1,5 @@
 """消息改写编排集成测试：基于 FakeEngineDriver + 真实 SQLite + EventLogStore 的改写、幂等与归档拒写。"""
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 

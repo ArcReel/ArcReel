@@ -1,7 +1,5 @@
 """自定义供应商模型发现（按 discovery_format 选 SDK；返回 endpoint）。"""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Mapping

@@ -3,8 +3,6 @@
 零封套贯穿全部用例——请求体与 ``definition`` 响应字段都是定义 JSON 原样。
 """
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from typing import Any
 

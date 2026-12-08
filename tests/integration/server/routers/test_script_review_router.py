@@ -1,7 +1,5 @@
 """script_plan→prompt_authoring 内容确认路由测试：审阅读取、内容编辑、确认动作的可测状态流转。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import cast

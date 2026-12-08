@@ -10,8 +10,6 @@ Project memory deletions move files to project trash (``docs/adr/0107``); user m
 remove files directly.
 """
 
-from __future__ import annotations
-
 import os
 import re
 import shutil

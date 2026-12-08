@@ -10,8 +10,6 @@
     uv run python scripts/generate_style_thumbnails.py --cards-only
 """
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import sys

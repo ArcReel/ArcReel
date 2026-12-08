@@ -1,7 +1,5 @@
 """Host-neutral tools for video generation (episode / scene / all / selected)."""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Callable, Collection, Mapping

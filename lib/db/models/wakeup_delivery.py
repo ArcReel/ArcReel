@@ -1,7 +1,5 @@
 """Persistent per-session wakeup delivery ORM model."""
 
-from __future__ import annotations
-
 from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, text

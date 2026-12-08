@@ -1,7 +1,5 @@
 """项目内容读取工具的声明。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, READ_CHECK, Exempt, ToolDeclaration
 from server.tool_runtime import (
     EpisodeScriptRequest,

@@ -1,7 +1,5 @@
 """v17→v18 迁移：剪辑时间线修订删去 Agent 轮次字段；补录此前因生成缺口跳过的产物。"""
 
-from __future__ import annotations
-
 import json
 import os
 from pathlib import Path

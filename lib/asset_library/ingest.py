@@ -11,8 +11,6 @@
 新任务创建后由 :func:`wake_asset_ingest` 提前唤醒。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging

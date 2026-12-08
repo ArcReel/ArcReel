@@ -8,8 +8,6 @@
 出现某一层把 kind 名拼错还照跑的情形。
 """
 
-from __future__ import annotations
-
 DECLARATIVE_KIND = "declarative"
 
 COMFYUI_KIND = "comfyui"

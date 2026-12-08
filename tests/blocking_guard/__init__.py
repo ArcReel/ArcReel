@@ -37,8 +37,6 @@ asyncpg 建连时解析连接参数、coverage 记录覆盖数据时等待自身
 文件系统整体换成替身的路由，阻塞照样漏网；给这类路由补用例时让替身保留真实 I/O 的那一步。
 """
 
-from __future__ import annotations
-
 import inspect
 import logging
 import os

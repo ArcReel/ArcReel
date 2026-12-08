@@ -5,8 +5,6 @@
 预览、下载与删除前从对象存储取回（见 :mod:`lib.project.file_view`）。
 """
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 from typing import BinaryIO

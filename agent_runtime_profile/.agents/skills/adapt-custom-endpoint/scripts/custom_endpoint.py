@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Thin stdlib CLI for ArcReel custom endpoint HTTP APIs."""
 
-from __future__ import annotations
-
 import argparse
 import ipaddress
 import json

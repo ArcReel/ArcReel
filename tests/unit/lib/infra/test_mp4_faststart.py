@@ -1,7 +1,5 @@
 """MP4 faststart：顶层 box 解析与重封装的降级路径，子进程由 spawn 替身驱动。"""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable
 from pathlib import Path

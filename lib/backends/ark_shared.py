@@ -1,7 +1,5 @@
 """火山方舟的基础地址、鉴权与生成请求客户端。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping
 from typing import Any

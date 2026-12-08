@@ -12,8 +12,6 @@
 超过所选模型的参考图上限时，先报告超出的输入，再由用户调整后重新提交。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 from typing import Protocol
 

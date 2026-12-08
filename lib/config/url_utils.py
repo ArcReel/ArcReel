@@ -1,7 +1,5 @@
 """URL 归一化工具函数。"""
 
-from __future__ import annotations
-
 import re
 from urllib.parse import urlparse
 

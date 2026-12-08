@@ -5,8 +5,6 @@ Revises: d4f2a8c7e301
 Create Date: 2026-12-08 12:30:00.000000
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Literal

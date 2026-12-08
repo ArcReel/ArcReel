@@ -1,7 +1,5 @@
 """Alembic 迁移：custom_provider_model.path_overrides 的 upgrade / downgrade。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable
 from pathlib import Path

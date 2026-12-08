@@ -1,7 +1,5 @@
 """三段论渲染管线：A/B/C 三档注入差异、编号顺序契约与降级 warning。"""
 
-from __future__ import annotations
-
 import unicodedata
 from dataclasses import replace
 

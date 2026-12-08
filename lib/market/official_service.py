@@ -9,8 +9,6 @@
 落到通用键），``code`` 与 ``params`` 原样挂在诊断上；取不回或响应不可用时为 502 ``official_service_unavailable``。
 """
 
-from __future__ import annotations
-
 import base64
 import logging
 import os

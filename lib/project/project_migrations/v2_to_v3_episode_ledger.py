@@ -6,8 +6,6 @@
 位置记录），要重新规划则走一次全量重置（``reset_episode_planning``）进入新机制。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.infra.json_io import atomic_write_json, load_json

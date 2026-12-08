@@ -17,8 +17,6 @@
 runner 负责。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path

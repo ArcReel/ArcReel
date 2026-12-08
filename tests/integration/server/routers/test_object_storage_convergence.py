@@ -4,8 +4,6 @@
 仅在 ``create_sdk_client`` 一处替换 S3 网络边界。
 """
 
-from __future__ import annotations
-
 import asyncio
 import errno
 import hashlib

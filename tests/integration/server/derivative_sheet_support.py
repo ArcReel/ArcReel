@@ -5,8 +5,6 @@
 替身，出站流量交给 capture_http() 在 transport 层拦截。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json

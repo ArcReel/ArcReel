@@ -5,8 +5,6 @@
 避免长 prompt、参考图 base64、bytes 等大字段把日志撑爆。
 """
 
-from __future__ import annotations
-
 import json
 import math
 import re

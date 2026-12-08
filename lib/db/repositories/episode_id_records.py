@@ -5,8 +5,6 @@
 认领旧集的费用与任务。资产类任务（资产图、衍生资产图、试听音，以及改图对象是资产的改图）的资源 ID 是资产名，不算。
 """
 
-from __future__ import annotations
-
 import json
 
 from sqlalchemy import select

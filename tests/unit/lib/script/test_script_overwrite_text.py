@@ -1,7 +1,5 @@
 """内容确认覆盖清单的丢失清单文本：服务端唯一成文处，Web 确认框与 Agent 回执共用。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.i18n import SUPPORTED_LOCALES

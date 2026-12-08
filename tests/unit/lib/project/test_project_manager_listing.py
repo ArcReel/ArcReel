@@ -1,7 +1,5 @@
 """ProjectManager 列项目：只有项目目录下名字合法且带 project.json 的目录是项目。"""
 
-from __future__ import annotations
-
 from lib.project.project_manager import ProjectManager
 
 

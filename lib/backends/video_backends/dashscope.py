@@ -13,8 +13,6 @@ schema 的确权程度按型号分两档：happyhorse 与 wan2.7 依据 docs/api
 声明首帧能力，不臆造。wan3.0 的尾帧是上述类推档的一部分，不受这条约束。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from dataclasses import dataclass

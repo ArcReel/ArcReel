@@ -5,8 +5,6 @@ Revises: 3b7c921d5e44
 Create Date: 2026-08-28 20:35:00.000000
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 from collections.abc import Mapping, Sequence

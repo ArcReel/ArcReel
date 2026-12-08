@@ -12,8 +12,6 @@ Agent 会话按凭证计价（docs/adr/0102）：
   的映射；存量为空，即全部档位按模型名对应条目。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

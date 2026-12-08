@@ -1,7 +1,5 @@
 """ArcReel 的应用版本：取自仓库根的 ``pyproject.toml``（release-please 维护）。"""
 
-from __future__ import annotations
-
 import functools
 import tomllib
 from pathlib import Path

@@ -1,7 +1,5 @@
 """资产候选块的引用名与外观展开：角色的本体与衍生。"""
 
-from __future__ import annotations
-
 from lib.prompts.prompt_rules.asset_appearance import asset_reference_names, iter_asset_appearances
 
 

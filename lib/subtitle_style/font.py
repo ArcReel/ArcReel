@@ -5,8 +5,6 @@
 ``SourceHanSansCN_Bold``。:func:`missing_glyphs` 按字体的 cmap 预检字幕文本里字体覆盖不到的字符。
 """
 
-from __future__ import annotations
-
 import bisect
 import functools
 import struct

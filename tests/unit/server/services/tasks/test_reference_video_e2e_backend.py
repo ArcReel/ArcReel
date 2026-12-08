@@ -4,8 +4,6 @@
 `execute_generation_task` dispatch 到 `execute_reference_video_task` 串起来。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock

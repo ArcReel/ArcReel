@@ -4,8 +4,6 @@
 该协议特有的连通性检查、模型发现「不适用」、端点挂接双向校验与能力覆盖关闭集中在这里。
 """
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from typing import Any
 

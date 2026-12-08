@@ -1,7 +1,5 @@
 """图片生成服务层核心接口定义。"""
 
-from __future__ import annotations
-
 import base64
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field

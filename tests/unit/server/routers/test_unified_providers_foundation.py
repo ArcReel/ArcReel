@@ -6,8 +6,6 @@
 3. 自定义供应商支持 billing_mode 与 discovery_format="anthropic" 的创建、更新、发现与连通性检查。
 """
 
-from __future__ import annotations
-
 import socket
 
 import pytest

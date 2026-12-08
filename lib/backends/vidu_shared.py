@@ -12,8 +12,6 @@
 - test_vidu_connection — 连接测试（fork-only，从 providers router 抽出）
 """
 
-from __future__ import annotations
-
 import json
 import logging
 from collections.abc import Mapping

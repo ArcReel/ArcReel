@@ -6,8 +6,6 @@ stdio MCP requests to the session-scoped loopback Streamable HTTP endpoint using
 ``Authorization: Bearer <token>``.
 """
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import ipaddress

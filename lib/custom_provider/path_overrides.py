@@ -5,8 +5,6 @@
 路径相对供应商填写的 base_url 原样值，不再经过端点的 base_url 归一化。
 """
 
-from __future__ import annotations
-
 import json
 import re
 from collections.abc import Generator, Iterable, Iterator, Mapping

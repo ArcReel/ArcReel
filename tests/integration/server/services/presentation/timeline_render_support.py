@@ -1,7 +1,5 @@
 """剪辑时间线渲染测试共用的项目：两个画外音分镜的视频、旁白配音与一条改过的剪辑时间线。"""
 
-from __future__ import annotations
-
 import json
 from datetime import UTC, datetime
 from pathlib import Path

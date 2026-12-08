@@ -1,7 +1,5 @@
 """新建参考生视频 unit 的默认时长：按所落桶的视频请求事实取档。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.config.resolver import ConfigResolver

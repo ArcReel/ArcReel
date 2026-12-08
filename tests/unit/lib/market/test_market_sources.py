@@ -1,7 +1,5 @@
 """市场源登记与刷新：官方源 seed、添加即抓取、五态转换与失败保留快照、ETag 与绕缓存、并发去重。"""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta

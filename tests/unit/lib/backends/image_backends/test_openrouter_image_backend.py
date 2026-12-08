@@ -6,8 +6,6 @@
 - 只声明 aspect_ratio（gpt-image 系）→ size + aspect_ratio（+ quality）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import io

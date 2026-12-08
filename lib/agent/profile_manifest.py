@@ -12,8 +12,6 @@ customizations and deletions. Legacy ``schema_version == 1`` projects undergo a 
 of unmodified ``.claude/`` built-in files while retaining user-modified and user-only files.
 """
 
-from __future__ import annotations
-
 import contextlib
 import dataclasses
 import errno

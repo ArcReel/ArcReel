@@ -5,8 +5,6 @@
 取用它；它不带 ffprobe，媒体探测见 :mod:`lib.infra.media_probe`。
 """
 
-from __future__ import annotations
-
 import functools
 import importlib.resources
 import logging

@@ -4,8 +4,6 @@
 所在价目表按未定价处理；构建侧直接拒绝。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType

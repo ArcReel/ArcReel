@@ -4,8 +4,6 @@
 只有视频请求事实用构造好的结果对象。不发出任何网络请求。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path

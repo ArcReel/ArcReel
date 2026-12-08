@@ -12,8 +12,6 @@
 纯逻辑：不碰数据库、不发请求、不读环境，输入是一份已解析的 JSON 值。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, fields

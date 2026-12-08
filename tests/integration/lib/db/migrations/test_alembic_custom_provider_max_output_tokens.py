@@ -1,7 +1,5 @@
 """Alembic 迁移：custom_provider_model.max_output_tokens 的 upgrade / downgrade。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

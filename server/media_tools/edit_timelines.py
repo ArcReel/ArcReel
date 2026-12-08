@@ -3,8 +3,6 @@ lifecycle management (create / rename / restore_revision; #4253 extends with del
 and batch clip/BGM editing.
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import Any, Literal, Self
 

@@ -6,8 +6,6 @@
 所列官方文档。内置 ``minimax`` 供应商与自定义供应商的 ``minimax-tts`` 端点共用本通道。
 """
 
-from __future__ import annotations
-
 import logging
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """Alembic 迁移：agent_sessions 新增会话级 credential_id、model 与 reasoning_effort 列。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

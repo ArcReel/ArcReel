@@ -13,8 +13,6 @@ SSE fanout，两处的语义差异全部经参数表达：
 的原子性由消费方持锁/同步临界区保证（见 docs/adr/0046）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable

@@ -5,8 +5,6 @@
 AK 与 SK 均使用 TEST- 前缀，避免样例命中 secret scanning；期望签名按 V4 标准 HMAC 推导。
 """
 
-from __future__ import annotations
-
 from datetime import UTC, datetime
 
 from lib.asset_library.control_plane import sign_request

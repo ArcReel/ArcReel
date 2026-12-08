@@ -4,8 +4,6 @@
 需先软取消其中较晚入队的一条，否则重建唯一索引会因约束冲突失败。
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

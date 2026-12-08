@@ -1,7 +1,5 @@
 """Sound-owned Artifact Manifest provenance contracts."""
 
-from __future__ import annotations
-
 import json
 
 import pytest

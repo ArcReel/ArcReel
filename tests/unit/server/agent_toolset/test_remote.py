@@ -1,7 +1,5 @@
 """远程 MCP adapter 的错误消息口径。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

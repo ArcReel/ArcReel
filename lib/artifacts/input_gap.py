@@ -5,8 +5,6 @@
 已登记条目的摘要不受影响。补齐缺口让依据变化，已登记的产物按常规判过期。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 

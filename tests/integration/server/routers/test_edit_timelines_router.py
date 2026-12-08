@@ -1,7 +1,5 @@
 """剪辑时间线路由：命令结果、新建的准入，以及领域错误到 HTTP 状态码的映射。"""
 
-from __future__ import annotations
-
 from functools import partial
 from types import SimpleNamespace
 from typing import Any

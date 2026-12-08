@@ -1,7 +1,5 @@
 """Alembic 迁移：新建正式素材对象与引用表，降级时删除。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

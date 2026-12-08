@@ -1,7 +1,5 @@
 """费用估算服务 — 计算预估 + 汇总实际费用。"""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import re

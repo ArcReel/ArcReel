@@ -1,7 +1,5 @@
 """Streamable-HTTP adapter for ArcReel's host-independent tools."""
 
-from __future__ import annotations
-
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any

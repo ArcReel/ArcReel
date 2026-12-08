@@ -8,8 +8,6 @@ PNG、JPEG 或 WebP。签名访问地址在有效期内等同下载凭证，不�
 :func:`lib.asset_library.links.record_imported_link` 为这个新内容版本建立关联。
 """
 
-from __future__ import annotations
-
 import asyncio
 import ipaddress
 from collections.abc import Iterable

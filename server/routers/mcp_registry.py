@@ -1,7 +1,5 @@
 """Unified MCP service registry REST API (instance -> project -> session scopes, read-only local discovery)."""
 
-from __future__ import annotations
-
 import asyncio
 from typing import Annotated
 

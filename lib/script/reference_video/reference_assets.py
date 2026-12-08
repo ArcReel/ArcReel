@@ -1,7 +1,5 @@
 """视频单元参考图候选展开与文件可用性水合（纯资产解析，不依赖配置解析与运行时）。"""
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path

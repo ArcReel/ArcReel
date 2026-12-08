@@ -5,8 +5,6 @@ storyboard uploads share this transaction: version activation, project/script me
 Manifest registration commit together, and a failed commit never leaves the new selection current.
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager

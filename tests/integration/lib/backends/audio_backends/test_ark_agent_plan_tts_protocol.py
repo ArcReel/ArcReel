@@ -4,8 +4,6 @@
 docs/api-docs/endpoints/ark-agent-plan-tts.md 所列官方文档。装配路径见单测 test_ark_agent_plan_audio_backend.py。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import io

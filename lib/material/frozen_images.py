@@ -7,8 +7,6 @@
 - 仅在实际需要内联字节或本地压缩的槽位上，由调用层按需经 :func:`materialize_frozen_image` 落盘并按摘要校验。
 """
 
-from __future__ import annotations
-
 import asyncio
 import errno
 import hashlib

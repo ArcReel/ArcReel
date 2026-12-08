@@ -1,7 +1,5 @@
 """Alembic 迁移：Agent 凭证新增倍率与档位的条目绑定，存量倍率为 1、绑定为空。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

@@ -8,8 +8,6 @@ Create Date: 2026-10-17 10:00:00.000000
 存量数据里没有用户修改，新表为空。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

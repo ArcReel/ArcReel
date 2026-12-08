@@ -1,7 +1,5 @@
 """双作用域 LLM Wiki 记忆工具的宿主无关声明（项目记忆 + 用户记忆）。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, Exempt, ToolDeclaration, UnscopedToolDeclaration
 from server.media_tools.agent_memory import (
     DeleteMemoryRequest,

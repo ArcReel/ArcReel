@@ -1,7 +1,5 @@
 """剪辑时间线管理路由：复制、改名、修订历史、回滚、删除与从项目回收站恢复，在真实项目目录与任务队列上验证。"""
 
-from __future__ import annotations
-
 import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path

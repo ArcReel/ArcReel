@@ -1,7 +1,5 @@
 """重新规划：在真实的临时项目目录上只经公开命令验证候选的生成、采纳与放弃。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

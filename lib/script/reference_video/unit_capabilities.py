@@ -8,8 +8,6 @@
 按桶查找提供，同一次请求内每个桶至多求值一次，单元数不放大配置解析次数。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass

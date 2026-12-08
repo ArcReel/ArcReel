@@ -4,8 +4,6 @@
 修改方式与起始版本的填写规则见 ``docs/adr/0103``。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass

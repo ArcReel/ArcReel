@@ -1,7 +1,5 @@
 """视频调用通道按用量契约上报的计量（docs/adr/0100）：计量项、选择维度与方舟视频 token 估算。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

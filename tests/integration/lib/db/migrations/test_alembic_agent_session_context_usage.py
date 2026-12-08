@@ -1,7 +1,5 @@
 """Alembic 迁移：agent_sessions 新增上下文窗口用量快照列 context_usage_json。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

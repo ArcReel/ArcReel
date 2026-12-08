@@ -1,7 +1,5 @@
 """宫格提交的规划与落地：选目标、在途复用 / 冲突、未切分跳过、整批准入。"""
 
-from __future__ import annotations
-
 import asyncio
 import json
 from collections.abc import AsyncIterator

@@ -1,7 +1,5 @@
 """费用估算 API 路由。"""
 
-from __future__ import annotations
-
 import logging
 
 from fastapi import APIRouter, Request

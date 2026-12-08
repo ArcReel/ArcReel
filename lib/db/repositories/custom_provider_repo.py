@@ -1,7 +1,5 @@
 """Custom provider repository."""
 
-from __future__ import annotations
-
 import logging
 from typing import NamedTuple
 

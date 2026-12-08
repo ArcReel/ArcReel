@@ -7,8 +7,6 @@
 其中任意层级键名或 URL 查询参数名形似凭证、剔除占位符后仍有字面值的同样阻断；请求头的值另按字面凭证形态判定。
 """
 
-from __future__ import annotations
-
 import json
 import re
 import tempfile

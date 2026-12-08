@@ -1,7 +1,5 @@
 """「AI 规划分集」逐窗串联：真实队列与 worker 上经服务命令规划到结尾、停止与接续。"""
 
-from __future__ import annotations
-
 import asyncio
 import json
 from pathlib import Path

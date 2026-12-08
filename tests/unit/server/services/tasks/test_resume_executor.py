@@ -7,8 +7,6 @@
 - ResumeExpiredError 沿调用链上抛由 worker mark_failed 时识别。
 """
 
-from __future__ import annotations
-
 import json
 import tempfile
 from pathlib import Path

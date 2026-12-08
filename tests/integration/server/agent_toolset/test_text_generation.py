@@ -1,7 +1,5 @@
 """Tests for text_generation."""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import threading

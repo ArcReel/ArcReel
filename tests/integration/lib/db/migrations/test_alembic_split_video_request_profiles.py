@@ -1,7 +1,5 @@
 """Alembic 迁移：视频请求端点拆分保持已有模型行为。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable
 from pathlib import Path

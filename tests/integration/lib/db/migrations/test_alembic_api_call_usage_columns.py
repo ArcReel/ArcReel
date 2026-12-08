@@ -1,7 +1,5 @@
 """Alembic 迁移：api_calls 的使用记录列（加列 + 从任务载荷反查 task_id 的回填）。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

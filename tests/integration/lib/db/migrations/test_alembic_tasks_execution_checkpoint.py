@@ -1,7 +1,5 @@
 """Alembic migration for the reference-video execution checkpoint."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import sqlalchemy as sa

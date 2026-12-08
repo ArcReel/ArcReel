@@ -1,7 +1,5 @@
 """v18→v19 迁移：每集记下条目编号用过的最大号，此后的新增不再取回删掉的编号；分镜图与宫格的依据平移到不记资产名的口径，时效不变。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping
 from pathlib import Path

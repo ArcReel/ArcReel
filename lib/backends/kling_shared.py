@@ -14,8 +14,6 @@
   ``outputs[type=video|image].url`` 与计费时长 ``usage.output_duration``。
 """
 
-from __future__ import annotations
-
 import base64
 import time
 from collections.abc import Callable, Mapping

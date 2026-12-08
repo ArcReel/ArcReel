@@ -7,8 +7,6 @@ Revises: f6c2d8a4b901
 不改能力覆盖、条目或检查点。续跑守卫接受旧端点的后继；降级后新任务的守卫无法被旧代码认得。
 """
 
-from __future__ import annotations
-
 import json
 import re
 from collections.abc import Sequence

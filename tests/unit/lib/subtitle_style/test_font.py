@@ -1,7 +1,5 @@
 """随包字幕字体的缺字预检：按字体 cmap 找出画不出的字符。"""
 
-from __future__ import annotations
-
 from lib.subtitle_style.font import missing_glyphs
 
 

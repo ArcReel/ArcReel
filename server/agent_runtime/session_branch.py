@@ -1,7 +1,5 @@
 """Native session branching service backed by ``agent_session_event_log`` and driver native fork."""
 
-from __future__ import annotations
-
 import logging
 from dataclasses import dataclass
 from uuid import uuid4

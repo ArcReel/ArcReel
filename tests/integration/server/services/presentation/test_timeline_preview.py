@@ -1,7 +1,5 @@
 """剪辑视图预览的素材层：旁白版本取项目默认值，字幕与剪映草稿取自同一份呈现模型。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

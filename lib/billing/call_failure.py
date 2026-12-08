@@ -15,8 +15,6 @@
 分类依据取异常类型与其结构化属性（HTTP 状态、上游错误体的 ``code``），不做消息文本猜测。
 """
 
-from __future__ import annotations
-
 import json
 from dataclasses import dataclass
 from enum import StrEnum

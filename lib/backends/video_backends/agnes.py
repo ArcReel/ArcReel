@@ -9,8 +9,6 @@ v2.0 走 ``POST /v1/videos`` 后轮询 ``GET /v1/videos/{task_id}``，请求以 
 ``keyframe``，参考图走 ``reference``，参考图不与帧混用。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from dataclasses import dataclass

@@ -5,8 +5,6 @@
 GitHub API；代理前缀只拼在 ``raw.githubusercontent.com`` 地址前，失败不回退直连。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 from dataclasses import dataclass

@@ -10,8 +10,6 @@ Status 由 repo 侧状态（triage 标签、assignee、关联 PR、开闭状态�
     GH_TOKEN=... python3 scripts/project_status_sync.py --all
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import os

@@ -1,7 +1,5 @@
 """图片后缀只在 ``lib.infra.image_utils`` 定义一处：导入按内容确定的后缀，上传校验与生成侧都认得。"""
 
-from __future__ import annotations
-
 from io import BytesIO
 
 import pytest

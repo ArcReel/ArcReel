@@ -4,8 +4,6 @@
 补建正式脚本与补录字段时读同一份投影；两处按本模块取变体、归一条目、投影内容层，不各写一份。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal

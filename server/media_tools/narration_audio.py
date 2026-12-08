@@ -6,8 +6,6 @@ missing-only 选择只服务于用户显式要求生成旁白配音的这个入�
 不经过这里，缺少 TTS 在那条路径上既不自动补齐，也不算工作流缺口。
 """
 
-from __future__ import annotations
-
 import asyncio
 from typing import Any
 

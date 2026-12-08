@@ -12,8 +12,6 @@
      均为 ``None``，绝不伪造默认窗口。
 """
 
-from __future__ import annotations
-
 import math
 from collections.abc import Mapping
 from typing import Any

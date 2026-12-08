@@ -12,8 +12,6 @@
   :func:`lib.material.formal_objects.formal_commit`、项目锁与项目写入日志回滚。
 """
 
-from __future__ import annotations
-
 import logging
 import os
 import tempfile

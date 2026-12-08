@@ -10,8 +10,6 @@
 ARCREEL_TESTMON_SEED_DIR 可覆盖增量测试种子缓存目录。
 """
 
-from __future__ import annotations
-
 import argparse
 import contextlib
 import fnmatch

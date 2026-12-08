@@ -1,7 +1,5 @@
 """Read-only business validation for script plans; callers own persistence and capability lookup."""
 
-from __future__ import annotations
-
 import re
 import unicodedata
 from collections import Counter

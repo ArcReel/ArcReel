@@ -1,7 +1,5 @@
 """异步文本协议的流消费、等待边界、复验与逐请求计量。"""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging

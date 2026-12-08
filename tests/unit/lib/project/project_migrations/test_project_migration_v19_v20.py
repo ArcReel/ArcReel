@@ -1,7 +1,5 @@
 """v19→v20 迁移：只写了内置供应商的模型字段按推荐模型固化；版本守卫与幂等。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

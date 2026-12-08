@@ -2,8 +2,6 @@
 Helpers for storyboard sequence ordering and dependency planning.
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path

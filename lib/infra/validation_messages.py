@@ -6,8 +6,6 @@
 （中文）translator，Web 边界改用 ``server.i18n.get_translator`` 按请求语言渲染。
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any

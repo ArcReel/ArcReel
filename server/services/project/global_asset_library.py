@@ -4,8 +4,6 @@
 绝不发起或隐含任何供应商素材库上传请求（ADR 0114）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging

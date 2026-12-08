@@ -1,7 +1,5 @@
 """剪辑时间线服务命令的批量编辑：在真实临时项目目录上经公开命令验证操作、逐条报错与乐观并发。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from typing import Any
 

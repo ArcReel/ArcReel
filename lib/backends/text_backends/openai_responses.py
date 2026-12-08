@@ -5,8 +5,6 @@
 注入路径，降级仍走 Responses，只支持 Responses 的模型也能完成。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import AsyncGenerator
 from dataclasses import asdict

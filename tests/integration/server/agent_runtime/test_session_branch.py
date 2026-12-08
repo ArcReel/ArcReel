@@ -1,7 +1,5 @@
 """分支会话服务集成测试：基于 session_event_log 的前缀拷贝、锚点校验、原会话 superseded 与回退。"""
 
-from __future__ import annotations
-
 from uuid import uuid4
 
 import pytest

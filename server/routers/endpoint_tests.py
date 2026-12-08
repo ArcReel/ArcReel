@@ -11,8 +11,6 @@
 那一个共享校验器：这里放行的定义，保存接口必然也放行。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging

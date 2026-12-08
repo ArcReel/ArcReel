@@ -1,7 +1,5 @@
 """宫格失败原因持久化编码与公开投影脱敏单测。"""
 
-from __future__ import annotations
-
 import traceback
 
 import pytest

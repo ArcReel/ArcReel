@@ -4,8 +4,6 @@
 衍生的本体资产图不可用）预览不可用并带缺口码；超过模型上限时返回与执行器相同的错误。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Mapping
 from pathlib import Path

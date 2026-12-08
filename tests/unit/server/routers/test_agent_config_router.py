@@ -1,7 +1,5 @@
 """Agent config 路由测试。"""
 
-from __future__ import annotations
-
 import sys
 
 import httpx2

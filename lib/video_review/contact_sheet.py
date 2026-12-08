@@ -9,8 +9,6 @@
 因此标注的时刻就是画面那一帧自身的起点。
 """
 
-from __future__ import annotations
-
 import asyncio
 import io
 import math

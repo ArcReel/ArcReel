@@ -1,7 +1,5 @@
 """剪辑时间线管理命令：复制、改名、修订历史、回滚与删除，在真实临时项目目录上经公开服务命令验证。"""
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any

@@ -11,8 +11,6 @@ v18 起生成缺口只拦生成，期望依据把缺的项记为缺席（``lib.a
 补录的产物判 current；之后补齐缺口让依据变化，按常规判 stale。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any

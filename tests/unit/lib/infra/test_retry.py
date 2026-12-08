@@ -1,7 +1,5 @@
 """lib/infra/retry.py 通用重试装饰器单元测试。"""
 
-from __future__ import annotations
-
 import asyncio
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime

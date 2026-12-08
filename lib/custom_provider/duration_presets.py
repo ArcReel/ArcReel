@@ -11,8 +11,6 @@
 秒数可能不同。预设只是启发；渠道限制由用户写进能力覆盖。
 """
 
-from __future__ import annotations
-
 import re
 
 from lib.backends.dashscope_model_names import classify_wan_model

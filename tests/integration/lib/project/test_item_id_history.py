@@ -1,7 +1,5 @@
 """分镜与视频单元编号只分配、不复用：用过的编号从哪里认，新编号从哪里往后取。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

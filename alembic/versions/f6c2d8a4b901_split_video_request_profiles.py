@@ -6,8 +6,6 @@
 旧任务检查点不改写，由 RETIRED_ENDPOINT_SUCCESSORS 放行等价轮询；降级后新检查点无法在旧版本续跑。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Sequence
 

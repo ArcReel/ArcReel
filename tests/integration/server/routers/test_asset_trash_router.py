@@ -1,7 +1,5 @@
 """资产进出项目回收站：删除、衍生删除与资产合并成为删除记录，恢复按落地规则加回，名字被占用时走改名级联加后缀。"""
 
-from __future__ import annotations
-
 import errno
 import json
 import sys

@@ -5,8 +5,6 @@
 同步数据中数据集版本较新的那份，叠上用户修改过的条目副本。
 """
 
-from __future__ import annotations
-
 import asyncio
 from dataclasses import replace
 from datetime import timedelta

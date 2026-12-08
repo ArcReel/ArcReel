@@ -12,8 +12,6 @@ ComfyUI 的 history 条目不说「这次成功了」——它把每个节点的
 该产什么」有两种理解，一边放行的扩展名另一边会判类型不符。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any

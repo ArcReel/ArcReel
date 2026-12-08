@@ -1,7 +1,5 @@
 """Alembic 迁移：用户条目副本按升级前生效的规则补齐参考图上限、视频输入方式与参考音频、图片 token 估算基数。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable
 from pathlib import Path

@@ -1,7 +1,5 @@
 """数据根布局迁移入口：旧布局的全局资产库迁移后照常可读，重跑不改变结果。"""
 
-from __future__ import annotations
-
 import sys
 from datetime import datetime
 from pathlib import Path

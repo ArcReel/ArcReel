@@ -1,7 +1,5 @@
 """随包 ffmpeg 查找器在真实环境中的取用：只认 imageio-ffmpeg 自带的二进制。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import imageio_ffmpeg

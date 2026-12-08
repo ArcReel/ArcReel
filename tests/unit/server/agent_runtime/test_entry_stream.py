@@ -1,7 +1,5 @@
 """SSE entry 流与 REST entries：cursor 续传、draft 首帧、状态事件、常驻不关流。"""
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 

@@ -1,7 +1,5 @@
 """DashScopePixVerseVideoBackend 契约测试：文生/首帧图生、外部 URL 传图、规格校验、重试边界、续跑与计价。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Iterator, Sequence
 from pathlib import Path

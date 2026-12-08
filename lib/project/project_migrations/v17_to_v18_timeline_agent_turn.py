@@ -15,8 +15,6 @@ v18 起生成缺口只拦生成、依据照常投影（``docs/adr/0098``）。�
 产物的时效。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Iterator, Mapping
 from pathlib import Path

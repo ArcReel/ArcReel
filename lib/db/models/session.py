@@ -1,7 +1,5 @@
 """Agent session ORM model."""
 
-from __future__ import annotations
-
 from sqlalchemy import Boolean, Index, Integer, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 

@@ -5,8 +5,6 @@
 名字对不上时整条下行链断在那里，而只测 ``upgrade head`` 的用例发现不了。
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

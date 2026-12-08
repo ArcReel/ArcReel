@@ -6,8 +6,6 @@
 继承 NonRetryableError 的异常类型始终不重试，不受消息文本模式匹配影响。
 """
 
-from __future__ import annotations
-
 import asyncio
 import email.utils
 import functools

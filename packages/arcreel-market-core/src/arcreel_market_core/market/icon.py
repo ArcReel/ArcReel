@@ -1,7 +1,5 @@
 """条目 icon 的格式把关（规则 ③ 的文件内容部分）：PNG / WebP / SVG、正方形、≤ 64 KB。"""
 
-from __future__ import annotations
-
 import math
 import re
 from io import BytesIO

@@ -6,8 +6,6 @@ Provider execution, prompt rendering, thumbnail extraction, and post-production
 remain outside this boundary.
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path

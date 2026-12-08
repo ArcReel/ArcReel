@@ -5,8 +5,6 @@
 以及解析不出模型的场景一律放行。
 """
 
-from __future__ import annotations
-
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker

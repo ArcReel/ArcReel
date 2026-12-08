@@ -15,8 +15,6 @@ Child sessions are physically barred from invoking ``delegate_task`` (both omitt
 Sub-timeline events reuse the existing ``parent_tool_use_id`` + ``subagent_outcome`` convention.
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import uuid

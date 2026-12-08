@@ -1,7 +1,5 @@
 """供应商素材库控制面账号、推理凭证绑定与供应商素材关联的 ORM model。"""
 
-from __future__ import annotations
-
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text

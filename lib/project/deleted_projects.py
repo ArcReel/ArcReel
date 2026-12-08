@@ -9,8 +9,6 @@
 这里是已删除项目真正被删掉的地方，``scripts/audit_conventions.py`` 的硬删除检查豁免本模块。
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import shutil

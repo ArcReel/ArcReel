@@ -4,8 +4,6 @@
 这条性能约定例外：在文件系统边界上按 inode 记录产物内容被整读的次数。
 """
 
-from __future__ import annotations
-
 import os
 import shutil
 import time

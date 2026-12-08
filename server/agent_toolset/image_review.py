@@ -1,7 +1,5 @@
 """看图工具的声明：把资产图或分镜图以图片内容块交给 Agent 看。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
 from server.media_tools.image_review import (
     DEFAULT_IMAGES_PER_PAGE,

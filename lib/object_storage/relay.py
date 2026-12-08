@@ -14,8 +14,6 @@
 删除失败按指数退避重试，原因记在记录上；连接离开桶时按用户选择删除或放弃，记录一并清除。
 """
 
-from __future__ import annotations
-
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta

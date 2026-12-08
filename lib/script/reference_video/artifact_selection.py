@@ -1,7 +1,5 @@
 """Manifest-aware selection and recheck evidence for reference-video images."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 

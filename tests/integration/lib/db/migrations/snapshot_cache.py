@@ -5,8 +5,6 @@
 最多运行一次），定向运行早期迁移时只构建到所需版本。
 """
 
-from __future__ import annotations
-
 import os
 import shutil
 import uuid

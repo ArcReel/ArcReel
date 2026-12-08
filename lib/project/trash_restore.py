@@ -17,8 +17,6 @@
 新的对象类型在 :func:`_rules` 里登记一个取出函数，返回描述落地的 :class:`Restoration`。
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import os

@@ -1,7 +1,5 @@
 """Direct Claude Code CLI engine driver over NDJSON stream-json stdio (zero SDK dependency)."""
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import contextlib

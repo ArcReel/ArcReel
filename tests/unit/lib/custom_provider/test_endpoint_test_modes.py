@@ -1,7 +1,5 @@
 """端点测试的模式支持矩阵：哪种定义 kind 能跑哪几种模式，以及支持的模式有没有实现。"""
 
-from __future__ import annotations
-
 import pytest
 
 from arcreel_market_core.endpoint_definition import COMFYUI_KIND, DECLARATIVE_KIND

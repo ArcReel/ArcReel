@@ -4,8 +4,6 @@
 capture_http() 在 transport 层应答。
 """
 
-from __future__ import annotations
-
 from types import SimpleNamespace
 from typing import Any, cast
 

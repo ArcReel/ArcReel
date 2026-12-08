@@ -25,8 +25,6 @@
 创作者确认后带上清单的 ``revision`` 重新调用，锁内复核出的清单变了时退回确认，不写入。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 import logging

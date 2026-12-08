@@ -1,7 +1,5 @@
 """视频与音频产物登记时记下正式文件自身的内容事实：内容指纹、字节数与纳秒 mtime。"""
 
-from __future__ import annotations
-
 import hashlib
 import json
 import shutil

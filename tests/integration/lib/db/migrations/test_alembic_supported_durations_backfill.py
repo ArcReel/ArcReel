@@ -1,7 +1,5 @@
 """Alembic 回填迁移：验证 video endpoint 模型的 NULL supported_durations 被启发式填充。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

@@ -7,8 +7,6 @@ recheck only record the job and wake the background loop; they return at once an
 Results carry state facts only: no control-plane secrets, relay objects or signed download URLs.
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path

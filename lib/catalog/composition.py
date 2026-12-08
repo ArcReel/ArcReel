@@ -9,8 +9,6 @@
 本模块只做纯计算；副本的存储与装入见 ``lib.catalog.user_entries``，进程内的缓存见 ``lib.catalog.query``。
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal

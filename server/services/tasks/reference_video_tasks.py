@@ -1,7 +1,5 @@
 """参考生视频 executor。"""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence

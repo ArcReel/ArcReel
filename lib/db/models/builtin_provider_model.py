@@ -1,7 +1,5 @@
 """内置供应商的供应商模型在本实例的状态。"""
 
-from __future__ import annotations
-
 from sqlalchemy import JSON, Boolean, Float, Index, String, UniqueConstraint
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Mapped, mapped_column

@@ -4,8 +4,6 @@
 （见各内置调用通道的 ``estimate_usage``），选择维度取自它会发给供应商的请求字段（docs/adr/0056）。
 """
 
-from __future__ import annotations
-
 from dataclasses import replace
 
 from lib.backends.backend_assembly.specs import builtin_model_spec

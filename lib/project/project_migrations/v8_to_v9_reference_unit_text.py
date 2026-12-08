@@ -22,8 +22,6 @@
 任一剧本损坏时项目目录一个字节都没被动过，runner 据此落「需要修复」裁决。
 """
 
-from __future__ import annotations
-
 import copy
 import logging
 from collections.abc import Generator

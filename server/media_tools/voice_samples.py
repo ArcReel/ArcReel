@@ -7,8 +7,6 @@
   经 ``idle_asset_write`` 将预览音频正式落盘为角色 ``reference_audio``。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 from typing import Any

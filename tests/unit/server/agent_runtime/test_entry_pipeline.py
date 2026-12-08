@@ -1,7 +1,5 @@
 """Live 写入点管道：draft 累积、log_entry/log_delta 广播、精确替换。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 from server.agent_runtime.entry_pipeline import DraftAccumulator, SessionEntryPipeline

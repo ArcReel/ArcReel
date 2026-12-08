@@ -9,8 +9,6 @@
 结算与预估走同一组函数，两边口径一致。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace

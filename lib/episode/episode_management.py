@@ -6,8 +6,6 @@
   之间恒按源文位置排列，违背这一顺序的移动被拒。
 """
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING, Any
 
 from lib.episode.episode_ids import allocate_episode_ids

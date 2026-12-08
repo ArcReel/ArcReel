@@ -4,8 +4,6 @@
 以及"新增 content_mode 登记一处即被 gate / web / Agent 写盘共同覆盖"这一收敛不变量。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.episode import episode_paths

@@ -10,8 +10,6 @@
 并把项目里的素材一起打进下载包。
 """
 
-from __future__ import annotations
-
 import json
 import os
 import shutil

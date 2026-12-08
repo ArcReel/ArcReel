@@ -1,7 +1,5 @@
 """Contract tests for the shared per-ID generation selection/result module."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

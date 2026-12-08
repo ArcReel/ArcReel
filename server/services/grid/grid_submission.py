@@ -17,8 +17,6 @@
 宫格记录与队列任务因此总是一致的：不会有另一请求写了记录、还没入队。
 """
 
-from __future__ import annotations
-
 import asyncio
 import weakref
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence

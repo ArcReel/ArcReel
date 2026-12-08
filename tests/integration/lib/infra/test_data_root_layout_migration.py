@@ -1,7 +1,5 @@
 """数据根布局迁移入口：迁移后旧布局的项目与存量数据（调用记录、用户记忆、运行时标记）按当前布局可用，各步骤重跑不改变结果。"""
 
-from __future__ import annotations
-
 from datetime import datetime
 from pathlib import Path
 

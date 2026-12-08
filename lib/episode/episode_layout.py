@@ -10,8 +10,6 @@
 本模块只读，不取锁；读到的是调用瞬间的快照。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path

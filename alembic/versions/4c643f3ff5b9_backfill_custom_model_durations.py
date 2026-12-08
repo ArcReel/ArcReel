@@ -10,8 +10,6 @@ Create Date: 2026-05-04 01:18:25.316138
 
 """
 
-from __future__ import annotations
-
 import json
 import re
 from collections.abc import Sequence

@@ -1,7 +1,5 @@
 """ENDPOINT_REGISTRY 完整性与工具函数单测。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.custom_provider.endpoints import (

@@ -1,7 +1,5 @@
 """API 格式 MiniMax H3 样本的参考音频与画幅契约；HTTP 全部由 capture_http() 捕获。"""
 
-from __future__ import annotations
-
 import asyncio
 import json
 from copy import deepcopy

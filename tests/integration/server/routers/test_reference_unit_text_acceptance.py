@@ -5,8 +5,6 @@ Agent 剧本工具读写的是同一份正文，而参考图集合按正文里 `
 派生——落盘里没有任何一份可以与正文分叉的引用列表。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

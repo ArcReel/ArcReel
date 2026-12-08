@@ -6,8 +6,6 @@ durable project/script inputs through that frozen shape; it never consults
 whichever provider configuration happens to be active later.
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path

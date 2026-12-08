@@ -1,7 +1,5 @@
 """视频请求事实求值接口：真实 ConfigResolver + 内存测试库，按「项目 × 路线 × 桶 × 身份来源」断言事实或失败。"""
 
-from __future__ import annotations
-
 from contextlib import asynccontextmanager
 
 import pytest

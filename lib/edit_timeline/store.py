@@ -4,8 +4,6 @@
 目录锁下串行，保证显示名在集内不重名、修订号连续。删除与恢复见 :mod:`lib.edit_timeline.trash`。
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import os

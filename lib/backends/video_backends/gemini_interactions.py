@@ -6,8 +6,6 @@
 ``docs/api-docs/providers/gemini-aistudio.md`` 与 ``gemini-vertex.md``。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import logging

@@ -1,7 +1,5 @@
 """全局资产库提交之后的响应失败不能撤销已保存的图片，提交前失败仍清理新内容。"""
 
-from __future__ import annotations
-
 from types import SimpleNamespace
 
 import httpx2

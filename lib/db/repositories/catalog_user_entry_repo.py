@@ -1,7 +1,5 @@
 """用户条目表的读写。"""
 
-from __future__ import annotations
-
 from sqlalchemy import delete, select
 
 from arcreel_catalog_core import EntryKey

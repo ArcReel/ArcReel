@@ -1,7 +1,5 @@
 """Shared Agent Client Protocol (ACP) engine driver covering Antigravity and custom local ACP agents."""
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import contextlib

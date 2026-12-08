@@ -1,7 +1,5 @@
 """Strict parsing for the persisted project schema discriminator."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 
 CURRENT_PROJECT_SCHEMA_VERSION = 22

@@ -4,8 +4,6 @@
 生成（ADR 0098）：v17→v18 把此前因缺口没登记的资产图补录，之后补齐缺口按常规判过期。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

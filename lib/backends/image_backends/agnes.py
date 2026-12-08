@@ -5,8 +5,6 @@ URL 或 base64，立即落地为本地资产。T2I 与 I2I 共用同一端点，
 2.1 按 ADR 0011 aspect_size 精确算出并显式下发 ``size: WxH``；2.5 改发 ``size`` 档位 + ``ratio``。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import logging

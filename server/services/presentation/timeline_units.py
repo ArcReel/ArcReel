@@ -3,8 +3,6 @@
 剪映草稿、成片与剪辑视图预览共用这里的口径，三者的字幕与旁白取自同一份呈现模型。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Mapping
 from typing import Any

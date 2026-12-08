@@ -9,8 +9,6 @@ state; ordinary readers never repair or infer entries on first access.
 本模块留下激活与提交编排，并作为四者对外的统一入口 re-export 全部公开符号。
 """
 
-from __future__ import annotations
-
 import json
 import os
 import time

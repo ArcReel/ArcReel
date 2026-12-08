@@ -13,8 +13,6 @@
 它的取消路径上决定，与结算无关：钱可能已经花了，账本不能因为用户点了取消就假装没发生。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import hashlib

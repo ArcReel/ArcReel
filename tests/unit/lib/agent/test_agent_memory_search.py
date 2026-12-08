@@ -1,7 +1,5 @@
 """High-value tests for portable SQLite/PostgreSQL LLM Wiki memory search and rebuild."""
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock

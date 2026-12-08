@@ -9,8 +9,6 @@
 派生产物，不加回。所属的集也在项目回收站里时只能随集恢复。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path

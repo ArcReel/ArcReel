@@ -1,7 +1,5 @@
 """能力类失败原因的落库编码与多语言渲染。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

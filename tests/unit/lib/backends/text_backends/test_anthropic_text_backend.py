@@ -1,7 +1,5 @@
 """anthropic-messages 调用通道：经端点注册表构造，真实 anthropic SDK 发出的请求由 capture_http() 捕获。"""
 
-from __future__ import annotations
-
 import base64
 import json
 from pathlib import Path

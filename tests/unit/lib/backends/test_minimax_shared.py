@@ -1,7 +1,5 @@
 """lib.backends.minimax_shared 纯函数单元测试（不打真实 HTTP）。"""
 
-from __future__ import annotations
-
 import base64
 
 import pytest

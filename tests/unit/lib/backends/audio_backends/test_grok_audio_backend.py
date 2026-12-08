@@ -1,7 +1,5 @@
 """内置 grok 供应商的语音合成：经实际装配路径发出的 ``POST /v1/tts`` 请求，capture_http() 在 transport 层捕获。"""
 
-from __future__ import annotations
-
 from functools import partial
 from pathlib import Path
 

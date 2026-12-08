@@ -1,7 +1,5 @@
 """lib.backends.agnes_shared 纯函数单元测试（不打真实 HTTP）。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.backends.agnes_shared import (

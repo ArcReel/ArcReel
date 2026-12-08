@@ -1,7 +1,5 @@
 """Tests for execute_reference_video_task."""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import threading

@@ -1,7 +1,5 @@
 """媒体工具 handler 共用的结果构造、生成类结果钩子与请求字段类型。"""
 
-from __future__ import annotations
-
 from typing import Annotated, Any
 
 from pydantic import AfterValidator, Field

@@ -5,8 +5,6 @@ is registered, downscaled to JPEG in memory and returned as image content blocks
 Nothing is written and no model is called.
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Mapping

@@ -4,8 +4,6 @@
 不触碰 ProjectManager 内部实现。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

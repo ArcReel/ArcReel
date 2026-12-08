@@ -1,7 +1,5 @@
 """媒体时长探测与音频上传校验工具。"""
 
-from __future__ import annotations
-
 import logging
 import os
 import tempfile

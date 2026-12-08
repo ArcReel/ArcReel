@@ -17,8 +17,6 @@
 - 项目根目录的 `CLAUDE.md`：内嵌 Agent 的配置由启动时的配置同步改写。
 """
 
-from __future__ import annotations
-
 import logging
 import os
 from collections.abc import Iterable, Mapping

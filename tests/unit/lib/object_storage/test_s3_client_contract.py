@@ -1,7 +1,5 @@
 """真实 botocore 传输层契约测试：不替换 create_sdk_client，在 URLLib3Session.send 边界核验真实请求与签名。"""
 
-from __future__ import annotations
-
 import io
 from typing import Any
 from urllib.parse import parse_qs, urlsplit

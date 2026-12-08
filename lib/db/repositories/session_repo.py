@@ -1,7 +1,5 @@
 """Async repository for agent sessions."""
 
-from __future__ import annotations
-
 import uuid
 from typing import Any
 

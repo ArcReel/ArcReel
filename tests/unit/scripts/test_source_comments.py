@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import pytest
 
 from scripts.audit_comments import comment_additions

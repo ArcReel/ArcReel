@@ -25,8 +25,6 @@ memory. Any new fixed literal task_type introduced by future backend changes
 must be added here alongside its zh/en/vi translations.
 """
 
-from __future__ import annotations
-
 import re
 from pathlib import Path
 

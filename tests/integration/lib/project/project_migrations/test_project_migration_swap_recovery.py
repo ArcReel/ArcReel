@@ -1,7 +1,5 @@
 """v5→v6 目录交换中间目录的命名、磁盘预检与清理。"""
 
-from __future__ import annotations
-
 import json
 import os
 import time

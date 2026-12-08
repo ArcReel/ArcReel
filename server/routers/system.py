@@ -1,7 +1,5 @@
 """系统级端点：诊断日志打包下载。"""
 
-from __future__ import annotations
-
 import tempfile
 import zipfile
 from collections.abc import Iterator

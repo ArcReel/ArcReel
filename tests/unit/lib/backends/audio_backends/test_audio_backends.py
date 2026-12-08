@@ -1,8 +1,6 @@
 """AudioBackend 家族测试：registry 注册/创建 + DashScopeAudioBackend（mock httpx2，同步端点）
 + OpenAIAudioBackend（mock SDK client，/v1/audio/speech）+ extract_audio_url。"""
 
-from __future__ import annotations
-
 import re
 import struct
 import wave

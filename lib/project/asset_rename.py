@@ -12,8 +12,6 @@
 形式存量落盘，按字节比对会漏改同一资产的引用。文件 stem 仍只做 NFC，避免改变路径语义。
 """
 
-from __future__ import annotations
-
 import posixpath
 import tempfile
 import unicodedata

@@ -1,7 +1,5 @@
 """ComfyUI 视频通道：上传、提交、轮询、产物入库、续跑、叫停远端与八个失败码。"""
 
-from __future__ import annotations
-
 import asyncio
 import itertools
 from collections.abc import Sequence

@@ -1,7 +1,5 @@
 """Agent connection ORM model (replaces legacy ``agent_anthropic_credentials``)."""
 
-from __future__ import annotations
-
 from sqlalchemy import JSON, Boolean, Float, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 

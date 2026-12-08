@@ -1,7 +1,5 @@
 """Agent 故障观测：从明确的 runtime/SDK 证据构造最小通用外壳。"""
 
-from __future__ import annotations
-
 import json
 import traceback
 from collections.abc import Mapping

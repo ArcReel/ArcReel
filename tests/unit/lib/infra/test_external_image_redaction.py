@@ -1,7 +1,5 @@
 """外部图片 URL 预签名查询串与公网回源 token 脱敏回归测试（HTTP/S3 SDK DEBUG 日志、错误摘要、Agent 输出）。"""
 
-from __future__ import annotations
-
 import logging
 
 import httpx2

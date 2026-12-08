@@ -1,7 +1,5 @@
 """资产图与分镜图的审核检查点：skill 与评审细则里的机器契约须与代码真相源一致。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

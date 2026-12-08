@@ -1,7 +1,5 @@
 """定义格式的 JSON Schema 契约：自身合法，且与运行时的数据结构对齐。"""
 
-from __future__ import annotations
-
 from dataclasses import fields
 
 from jsonschema import Draft202012Validator

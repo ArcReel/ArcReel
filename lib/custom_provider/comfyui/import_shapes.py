@@ -9,8 +9,6 @@ API 格式在这里被包成一份 ``kind: comfyui`` 定义，节点绑定留空
 路，绑定推断是另一步，此刻还没有任何一项语义有着落。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any

@@ -1,7 +1,5 @@
 """图片编辑 HTTP 入口预检的集成回归测试（真实 ConfigResolver + ImageRuntime.read_bucket）。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

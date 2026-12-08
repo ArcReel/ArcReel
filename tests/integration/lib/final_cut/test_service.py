@@ -1,7 +1,5 @@
 """成片服务：在真实临时项目上用随包 ffmpeg 渲染现场合成的低分辨率素材，登记为产物并按时效判定。"""
 
-from __future__ import annotations
-
 import asyncio
 import io
 import math

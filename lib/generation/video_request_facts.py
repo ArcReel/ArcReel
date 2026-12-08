@@ -4,8 +4,6 @@
 不访问数据库，也不回查配置解析器。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path

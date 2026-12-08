@@ -6,8 +6,6 @@ lock order (metadata/script/grid lock -> versions lock -> artifact manifest clai
 and guards asset writes with ``idle_asset_write`` plus ``local_work_files``.
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Callable, Mapping

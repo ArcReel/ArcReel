@@ -1,7 +1,5 @@
 """带 deadline 运行真实子进程：超时后子进程被收尸。"""
 
-from __future__ import annotations
-
 import asyncio
 import shutil
 

@@ -15,8 +15,6 @@
 - v2 视频单步取 URL 状态机：submit→轮询 query 至 task.status=succeeded 直接取 task.content.url
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.backends.data_uri import image_to_data_uri as _image_to_data_uri

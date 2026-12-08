@@ -1,7 +1,5 @@
 """待补全工具的声明：把制作计划要求的完成事实原子记入项目，让计划继续收敛。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
 from server.tool_runtime import CompleteScriptPlanRebuildRequest, complete_script_plan_rebuild
 

@@ -8,8 +8,6 @@
 绕过快照复制、重新引入悬空引用与越界路径。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Generator
 from contextlib import contextmanager

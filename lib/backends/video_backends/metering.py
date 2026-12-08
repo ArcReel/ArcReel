@@ -13,8 +13,6 @@
 同理，价目表的计量项不按它分档时不参与查价。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest, VideoGenerationResult

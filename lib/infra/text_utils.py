@@ -1,7 +1,5 @@
 """面向字符串的文本预处理工具。"""
 
-from __future__ import annotations
-
 import re
 
 _OPENING_FENCE = re.compile(r"^```[ \t]*(?:json)?[ \t]*\n?", re.IGNORECASE)

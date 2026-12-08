@@ -1,7 +1,5 @@
 """移除分镜再从项目回收站恢复：剧本条目路由与项目回收站路由串起来，在真实项目目录上验证。"""
 
-from __future__ import annotations
-
 import json
 import threading
 from pathlib import Path

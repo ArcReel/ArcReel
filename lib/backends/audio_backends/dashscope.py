@@ -10,8 +10,6 @@ schema 依据 docs/api-docs/providers/dashscope.md 所列一手官方文档。
 「计费 POST 取 URL → 独立重试下载」流程，子类只换请求路径、请求体、音色表与用量解析。
 """
 
-from __future__ import annotations
-
 import logging
 from pathlib import Path
 from typing import Any

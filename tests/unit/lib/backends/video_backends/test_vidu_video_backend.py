@@ -1,7 +1,5 @@
 """ViduVideoBackend 单元测试 — 重点：endpoint 选择、duration 强制、resolution 原样透传、build_request 字段。"""
 
-from __future__ import annotations
-
 from base64 import b64encode
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch

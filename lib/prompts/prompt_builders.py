@@ -7,8 +7,6 @@ WebUI（server/services/tasks/generation_tasks.py）和 Skill（agent_runtime_pr
 反向提示词写在正文末尾的 Avoid 键，不使用 backend 的 negative_prompt 参数通道。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 from lib.prompts.prompt_style import normalize_style_value

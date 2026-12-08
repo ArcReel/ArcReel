@@ -1,7 +1,5 @@
 """对象存储连接 repository。"""
 
-from __future__ import annotations
-
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 

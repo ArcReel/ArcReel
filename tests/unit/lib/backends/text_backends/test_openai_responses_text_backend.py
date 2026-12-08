@@ -1,7 +1,5 @@
 """OpenAIResponsesTextBackend 单元测试：经端点注册表构造，HTTP 层用 capture_http() 替身。"""
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json

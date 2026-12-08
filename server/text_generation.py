@@ -1,7 +1,5 @@
 """Host-independent implementations for ArcReel text-generation tools."""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging

@@ -1,7 +1,5 @@
 """MiniMaxAudioBackend：同步 ``t2a_v2`` 一次合成，capture_http() 在 transport 层捕获真实请求。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import httpx2

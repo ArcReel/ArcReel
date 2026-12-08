@@ -8,8 +8,6 @@
 （标 ``remote_only``，大小取对象登记的字节数），不触发下载；要读字节或删除时经 :func:`local_file` 先从对象存储取回。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import json

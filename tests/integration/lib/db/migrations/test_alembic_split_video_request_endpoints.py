@@ -1,7 +1,5 @@
 """Alembic 迁移：视频请求端点回填保留绑定、用户别名与用户选过的其他端点。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

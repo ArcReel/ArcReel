@@ -1,7 +1,5 @@
 """图片画质的两侧求值：条目收录的画质取值，与调用端点是否接受显式画质（docs/adr/0104）。"""
 
-from __future__ import annotations
-
 from collections.abc import Iterator
 from dataclasses import replace
 

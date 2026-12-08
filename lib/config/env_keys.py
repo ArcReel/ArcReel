@@ -3,8 +3,6 @@
 唯一真相源 — 凡是涉及 os.environ 名单的代码都从这里 import。
 """
 
-from __future__ import annotations
-
 ANTHROPIC_ENV_KEYS: tuple[str, ...] = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_BASE_URL",

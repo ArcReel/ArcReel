@@ -1,7 +1,5 @@
 """数据根布局迁移入口：存量 Vertex 凭证迁移后收进数据根并照常可加载，旧位置被清空。"""
 
-from __future__ import annotations
-
 import json
 import os
 from pathlib import Path

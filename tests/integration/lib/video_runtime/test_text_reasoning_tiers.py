@@ -1,7 +1,5 @@
 """普通文本模型使用侧推理强度解析、保存校验与文本试跑高价值集成测试（Issue #4248）。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import AsyncIterator
 

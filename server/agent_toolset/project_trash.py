@@ -1,7 +1,5 @@
 """项目回收站工具的声明：删除未引用文件或历史版本（只进回收站）、列出与恢复删除记录（ADR 0107）。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, Exempt, ToolDeclaration
 from server.media_tools.project_trash import (
     DeleteProjectFileRequest,

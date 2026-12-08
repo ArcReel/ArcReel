@@ -1,7 +1,5 @@
 """集管理的 Web 入口：新建一集、调序与删除一集。"""
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Callable
 from typing import Annotated, Any

@@ -1,7 +1,5 @@
 """ComfyUI 定义的 JSON Schema 契约：自身合法，与名录同步，且与声明式定义共用同一批 $defs。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

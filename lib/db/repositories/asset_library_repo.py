@@ -1,7 +1,5 @@
 """供应商素材库账号与推理凭证绑定 repository。"""
 
-from __future__ import annotations
-
 from datetime import datetime
 
 from sqlalchemy import select

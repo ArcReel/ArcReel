@@ -1,7 +1,5 @@
 """Alembic 迁移：统一对象存储为标准 S3 兼容协议并原子升级存量活跃火山 TOS 连接。"""
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import io

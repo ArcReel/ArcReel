@@ -10,8 +10,6 @@
   7. generated_assets.status / video_clip / video_thumbnail 写回
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock

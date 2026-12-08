@@ -26,8 +26,6 @@ read-modify-write 回写——迁移一次落盘、谁先跑谁定终局，二�
 - 加载期回写另有硬阻：``load_script`` 是同步调用、无 DB 会话，拿不到档位表。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 from arcreel_market_core.validation_messages import ValidationMessage

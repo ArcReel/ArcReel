@@ -1,7 +1,5 @@
 """资产名与衍生名判重不区分大小写，产物身份与依据仍用名字原样的大小写：判重口径不进入清单键与依据摘要。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

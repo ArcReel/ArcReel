@@ -9,8 +9,6 @@ Create Date: 2026-12-01 18:05:00.000000
 存量会话默认为 ``NULL``；切换模型/凭证、会话重置或创建分支会话时置空。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

@@ -4,8 +4,6 @@
 提供自定义供应商 CRUD、模型管理、模型发现和连通性检查端点。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass

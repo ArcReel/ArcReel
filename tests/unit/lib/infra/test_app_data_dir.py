@@ -1,7 +1,5 @@
 """Tests for lib.infra.app_data_dir env resolution."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

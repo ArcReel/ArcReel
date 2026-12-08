@@ -1,7 +1,5 @@
 """内置供应商的调用端点清单与默认值查询。"""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 

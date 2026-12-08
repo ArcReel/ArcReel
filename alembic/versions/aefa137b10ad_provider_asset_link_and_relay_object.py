@@ -8,8 +8,6 @@ Create Date: 2026-11-03 18:00:00.000000
 取图写进用户对象存储的临时对象，供保留期结束后清理。两张都是新表，存量实例为空。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

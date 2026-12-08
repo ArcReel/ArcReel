@@ -5,8 +5,6 @@
 以及降级后列移除且保留 AUTOINCREMENT（不倒退主键复用语义）。
 """
 
-from __future__ import annotations
-
 import contextlib
 import sqlite3
 from collections.abc import Callable

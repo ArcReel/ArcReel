@@ -3,8 +3,6 @@
 规划器与重置器经 handler 的关键字参数注入替身；请求校验与迁移阻断走两宿主共用的声明入口。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 from typing import Any
 

@@ -1,7 +1,5 @@
 """渲染成片工具：经工具声明入口提交到 render 车道，内嵌调用方拿到可下载的成片，外部调用方拿到批次句柄。"""
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any

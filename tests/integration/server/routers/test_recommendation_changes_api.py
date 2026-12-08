@@ -1,7 +1,5 @@
 """推荐变化的提示接口：读取提示、保留当前设置或改用推荐模型，使用真实数据库。"""
 
-from __future__ import annotations
-
 from collections.abc import Iterator
 
 import pytest

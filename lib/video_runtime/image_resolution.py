@@ -1,7 +1,5 @@
 """图片目标的配置读取、能力快照与通道装配（ADR 0049、0104）。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal

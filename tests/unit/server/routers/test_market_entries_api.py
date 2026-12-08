@@ -1,7 +1,5 @@
 """市场条目 API：启用源条目合并、版本门槛、条目详情不抓定义、定义原文与 icon 代理的状态码与缓存头。"""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Generator
 from io import BytesIO

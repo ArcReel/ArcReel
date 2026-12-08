@@ -5,8 +5,6 @@ Verifies that enabled custom provider models are included in the options
 lists returned by the system config endpoint.
 """
 
-from __future__ import annotations
-
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest

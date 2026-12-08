@@ -1,7 +1,5 @@
 """OpenAIVideoBackend — OpenAI Sora 视频生成后端。"""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from pathlib import Path

@@ -1,7 +1,5 @@
 """lib.backends.ark_shared 纯函数单元测试（不打真实 HTTP）。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.backends.ark_shared import ARK_BASE_URL, ark_base_url, resolve_ark_api_key

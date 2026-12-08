@@ -2,8 +2,6 @@
 Task execution service for queued generation jobs.
 """
 
-from __future__ import annotations
-
 import asyncio
 import copy
 import logging

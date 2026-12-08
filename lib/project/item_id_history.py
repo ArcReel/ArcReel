@@ -5,8 +5,6 @@
 由账本高水位保留，内容确认另发新号，不依赖会被清理的历史记录来判断编号能否沿用。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path

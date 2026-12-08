@@ -14,8 +14,6 @@ GenerationWorker，二者生命周期一致，孤儿任务只来自进程重启�
 ``video_resume``，由 worker 持有。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging

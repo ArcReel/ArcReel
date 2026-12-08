@@ -1,7 +1,5 @@
 """Alembic 迁移：方舟 Seedance 端点按代际拆成三个，已有模型回填为升级前实际使用的那一代。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable
 from pathlib import Path

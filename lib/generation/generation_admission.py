@@ -1,7 +1,5 @@
 """Cross-process admission guard for generation and media selection."""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager

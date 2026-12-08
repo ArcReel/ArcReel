@@ -7,8 +7,6 @@
 作为任务结果正常结束，费用记录不受影响，被删的内容也不会复活。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 from typing import Any
 

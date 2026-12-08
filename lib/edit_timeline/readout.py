@@ -4,8 +4,6 @@
 字幕缺字按随包字幕字体的字符覆盖表判断，覆盖表只读一次。
 """
 
-from __future__ import annotations
-
 from collections.abc import Collection
 from dataclasses import dataclass
 from enum import StrEnum

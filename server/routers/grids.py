@@ -5,8 +5,6 @@
 所有生成请求入队到 GenerationQueue，由 GenerationWorker 异步执行。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable
 from pathlib import Path

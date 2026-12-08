@@ -1,7 +1,5 @@
 """资产合并命令：真实 ProjectManager 走 扫描 → 校验 → 落盘，以 dry_run 报告与执行后的项目状态断言。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

@@ -5,8 +5,6 @@
 换到可能不支持图像输入的模型）。迁移后删除旧键。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.infra.json_io import atomic_write_json, load_json

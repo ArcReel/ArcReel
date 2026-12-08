@@ -11,8 +11,6 @@
   切点两侧仍按硬切分段。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction

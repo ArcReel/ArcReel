@@ -24,8 +24,6 @@ ad 项目没有脚本规划，本步只提升版本号。提交顺序是剧本 �
 重跑，已写的剧本与清单都按「已是目标形态」跳过，``project.json`` 的版本号最后落盘。
 """
 
-from __future__ import annotations
-
 import contextlib
 import copy
 import json

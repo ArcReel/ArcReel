@@ -17,8 +17,6 @@ aware(finished_at) 相减，duration_ms 按真实步进（单次 start→finish 
 真实时钟、非记账语义字段，仅断言为 datetime。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace

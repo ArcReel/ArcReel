@@ -1,7 +1,5 @@
 """``build_generation_batch_read_model``：持久化批次到共享结果契约的终态换算。"""
 
-from __future__ import annotations
-
 import json
 from typing import Any
 

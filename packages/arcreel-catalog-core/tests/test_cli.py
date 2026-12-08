@@ -1,7 +1,5 @@
 """``python -m arcreel_catalog_core``：退出码即 CI 判定，问题逐行可定位。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

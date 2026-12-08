@@ -9,8 +9,6 @@ physically mounts only read-only tools, and child sessions physically cannot inv
 ``delegate_task``.
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import contextvars

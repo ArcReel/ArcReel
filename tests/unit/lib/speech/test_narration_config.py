@@ -1,7 +1,5 @@
 """项目旁白配置：交付方式与 TTS 快照只从 project.json 读，不回落全局默认。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.speech.narration_config import (
