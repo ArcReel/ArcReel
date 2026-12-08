@@ -6,44 +6,57 @@ import os
 import uuid
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 import sqlalchemy as sa
 from alembic.config import Config
-from sqlalchemy.ext.asyncio import create_async_engine
+from hypothesis import example, given
+from hypothesis import strategies as st
+from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from alembic import command
 from tests.integration.lib.db.migrations.snapshot_cache import make_alembic_config
+from tests.invariant_profiles import io_property_settings
+
+_POSTGRES = os.environ.get("DATABASE_URL", "").startswith("postgresql")
+
+
+@asynccontextmanager
+async def _postgres_database_at(revision: str):
+    admin = create_async_engine(os.environ["DATABASE_URL"], isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    name = f"unified_agent_{uuid.uuid4().hex}"
+    async with admin.connect() as conn:
+        await conn.execute(sa.text(f'CREATE DATABASE "{name}"'))
+    url = admin.url.set(database=name)
+    cfg = make_alembic_config()
+    cfg.attributes["database_url"] = url
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        await asyncio.to_thread(command.upgrade, cfg, revision)
+        yield cfg, engine
+    finally:
+        await engine.dispose()
+        async with admin.connect() as conn:
+            await conn.execute(sa.text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+        await admin.dispose()
 
 
 @asynccontextmanager
 async def _database_at(revision: str, alembic_at: Callable[[str], tuple[Config, Path]]):
-    configured = os.environ.get("DATABASE_URL", "")
-    admin = None
-    name = f"unified_agent_{uuid.uuid4().hex}"
-    if configured.startswith("postgresql"):
-        admin = create_async_engine(configured, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-        async with admin.connect() as conn:
-            await conn.execute(sa.text(f'CREATE DATABASE "{name}"'))
-        url = sa.make_url(configured).set(database=name)
-        cfg = make_alembic_config()
-        cfg.attributes["database_url"] = url
-    else:
-        cfg, path = await asyncio.to_thread(alembic_at, revision)
-        url = sa.make_url(f"sqlite+aiosqlite:///{path}")
-    engine = create_async_engine(url, poolclass=NullPool)
+    if _POSTGRES:
+        async with _postgres_database_at(revision) as database:
+            yield database
+        return
+    cfg, path = await asyncio.to_thread(alembic_at, revision)
+    engine = create_async_engine(sa.make_url(f"sqlite+aiosqlite:///{path}"), poolclass=NullPool)
     try:
-        if admin is not None:
-            await asyncio.to_thread(command.upgrade, cfg, revision)
         yield cfg, engine
     finally:
         await engine.dispose()
-        if admin is not None:
-            async with admin.connect() as conn:
-                await conn.execute(sa.text(f'DROP DATABASE "{name}" WITH (FORCE)'))
-            await admin.dispose()
 
 
 def _seed_v040_fixture(conn: sa.Connection) -> None:
@@ -190,6 +203,7 @@ async def test_upgrade_from_v040_f9c4e2a1b803_to_head(
             await ac.run_sync(verify)
 
 
+@pytest.mark.uses_db
 async def test_upgrade_from_recent_1_0_e5f3b9a8c412_to_head(
     alembic_at: Callable[[str], tuple[Config, Path]], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -376,6 +390,154 @@ async def test_upgrade_from_recent_1_0_e5f3b9a8c412_to_head(
                 await ac.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_connection_id'"))
                 == "11"
             )
+
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+
+
+# Every application timestamp column at e5f3b9a8c412, read back from a fresh PostgreSQL database.
+_E5F3_UTC_COLUMN_COUNT = 89
+# Ambiguous in America/New_York, so an implicit cast through the session time zone loses the instant.
+_DST_FALLBACK_UTC_WALL_TIME = datetime(2020, 11, 1, 1, 30, 0, 123456)
+
+
+async def _column_shapes(
+    conn: AsyncConnection, columns: list[tuple[str, str]]
+) -> list[tuple[str, str, str, str, bool]]:
+    rows = await conn.exec_driver_sql(
+        "SELECT table_name, column_name, data_type, is_nullable, column_default IS NOT NULL AS has_default "
+        "FROM information_schema.columns WHERE table_schema = current_schema()"
+    )
+    shapes = {
+        (row["table_name"], row["column_name"]): (
+            row["table_name"],
+            row["column_name"],
+            row["data_type"],
+            row["is_nullable"],
+            row["has_default"],
+        )
+        for row in rows.mappings()
+    }
+    return [shapes[column] for column in columns]
+
+
+class _LegacyUpgrade(NamedTuple):
+    expected_shapes: list[tuple[str, str, str, str, bool]]
+    upgraded_shapes: list[tuple[str, str, str, str, bool]]
+    foreign_shapes: list[tuple[str, str, str, str, bool]]
+    upgraded_values: list[datetime]
+    foreign_values: list[datetime]
+    price_multiplier: str
+
+
+async def _upgrade_legacy_utc_timestamps(
+    instant: datetime, zone: str, drifted_indexes: frozenset[int]
+) -> _LegacyUpgrade:
+    async with _postgres_database_at("e5f3b9a8c412") as (cfg, engine):
+        async with engine.begin() as conn:
+            candidates = [
+                (row["table_name"], row["column_name"])
+                for row in (
+                    await conn.exec_driver_sql(
+                        "SELECT table_name, column_name FROM information_schema.columns "
+                        "WHERE table_schema = current_schema() AND data_type = 'timestamp with time zone' "
+                        "ORDER BY table_name, column_name"
+                    )
+                ).mappings()
+            ]
+            assert len(candidates) == _E5F3_UTC_COLUMN_COUNT
+            carriers = {("provider_config", "updated_at"), ("system_setting", "updated_at")}
+            drifted = carriers | {candidates[index] for index in drifted_indexes}
+            await conn.exec_driver_sql(
+                "ALTER TABLE system_setting ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP"
+            )
+            expected_shapes = await _column_shapes(conn, candidates)
+            for table, column in sorted(drifted):
+                await conn.exec_driver_sql(
+                    f'ALTER TABLE {table} ALTER COLUMN "{column}" TYPE timestamp USING "{column}" AT TIME ZONE \'UTC\''
+                )
+            # Alembic opens its own connection, so the database default decides how implicit casts read old values.
+            await conn.exec_driver_sql(f"ALTER DATABASE \"{engine.url.database}\" SET timezone TO '{zone}'")
+            await conn.exec_driver_sql("ALTER TABLE system_setting ADD COLUMN legacy_at timestamp")
+            await conn.exec_driver_sql("CREATE TABLE unrelated (updated_at timestamp)")
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO system_setting (key, value, updated_at, legacy_at) "
+                    "VALUES ('retained', 'setting', :instant, :instant)"
+                ),
+                {"instant": instant},
+            )
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO provider_config (provider, key, value, is_secret, updated_at) "
+                    "VALUES ('legacy', 'retained', 'config', false, :instant)"
+                ),
+                {"instant": instant},
+            )
+            await conn.execute(sa.text("INSERT INTO unrelated (updated_at) VALUES (:instant)"), {"instant": instant})
+            await conn.exec_driver_sql(
+                "INSERT INTO agent_connections (user_id, display_name, api_key, is_active, multiplier, created_at, updated_at) "
+                "VALUES ('default', 'Legacy', 'fixture-token', true, 1.5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            observed = _LegacyUpgrade(
+                expected_shapes=expected_shapes,
+                upgraded_shapes=await _column_shapes(conn, candidates),
+                foreign_shapes=await _column_shapes(
+                    conn, [("system_setting", "legacy_at"), ("unrelated", "updated_at")]
+                ),
+                upgraded_values=[
+                    (await conn.exec_driver_sql(f"SELECT updated_at FROM {table} WHERE key = 'retained'")).scalar_one()
+                    for table in ("system_setting", "provider_config")
+                ],
+                foreign_values=[
+                    (
+                        await conn.exec_driver_sql("SELECT legacy_at FROM system_setting WHERE key = 'retained'")
+                    ).scalar_one(),
+                    (await conn.exec_driver_sql("SELECT updated_at FROM unrelated")).scalar_one(),
+                ],
+                price_multiplier=(
+                    await conn.exec_driver_sql(
+                        "SELECT p.value FROM provider_config p JOIN system_setting s ON p.provider = s.value "
+                        "WHERE s.key = 'agent_default_provider_id' AND p.key = 'price_multiplier'"
+                    )
+                ).scalar_one(),
+            )
+
+        await asyncio.to_thread(command.downgrade, cfg, "e5f3b9a8c412")
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        return observed
+
+
+# Not marked invariant: the Nightly suite has no PostgreSQL and rejects skipped registrations.
+@pytest.mark.uses_db
+@pytest.mark.skipif(not _POSTGRES, reason="PostgreSQL timestamp DDL")
+@io_property_settings()
+@given(
+    instant=st.datetimes(min_value=datetime(1900, 1, 1), max_value=datetime(2199, 12, 31)),
+    zone=st.sampled_from(("UTC", "America/New_York", "Asia/Shanghai", "Pacific/Chatham")),
+    drifted_indexes=st.frozensets(st.integers(min_value=0, max_value=_E5F3_UTC_COLUMN_COUNT - 1)),
+)
+@example(instant=_DST_FALLBACK_UTC_WALL_TIME, zone="America/New_York", drifted_indexes=frozenset())
+@example(
+    instant=_DST_FALLBACK_UTC_WALL_TIME,
+    zone="America/New_York",
+    drifted_indexes=frozenset(range(_E5F3_UTC_COLUMN_COUNT)),
+)
+def test_upgrade_reads_legacy_postgres_timestamps_as_utc(
+    instant: datetime, zone: str, drifted_indexes: frozenset[int]
+) -> None:
+    observed = asyncio.run(_upgrade_legacy_utc_timestamps(instant, zone, drifted_indexes))
+
+    assert observed.upgraded_shapes == observed.expected_shapes
+    assert observed.foreign_shapes == [
+        ("system_setting", "legacy_at", "timestamp without time zone", "YES", False),
+        ("unrelated", "updated_at", "timestamp without time zone", "YES", False),
+    ]
+    assert observed.upgraded_values == [instant.replace(tzinfo=UTC)] * 2
+    assert observed.foreign_values == [instant] * 2
+    assert observed.price_multiplier == "1.5"
 
 
 def test_credential_migration_failure_hides_bound_parameters(alembic_at):
