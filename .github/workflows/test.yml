@@ -327,6 +327,11 @@ jobs:
         working-directory: frontend
         run: pnpm knip
 
+      - name: Dependency boundaries (dependency-cruiser)
+        if: needs.changes.outputs.frontend == 'true'
+        working-directory: frontend
+        run: pnpm lint:deps
+
       - name: Build
         working-directory: frontend
         run: |

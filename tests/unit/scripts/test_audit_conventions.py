@@ -191,6 +191,24 @@ def test_development_group_does_not_cover_production_dependencies(repo: Path) ->
     assert _rules(repo) == [("DEPENDABOT-GROUP", "frontend/package.json")]
 
 
+def test_workspace_package_pyproject_dependencies_must_belong_to_named_dependabot_group(repo: Path) -> None:
+    _write(
+        repo,
+        "packages/demo-core/pyproject.toml",
+        '[project]\nname = "demo-core"\ndependencies = [\n    "fastapi>=0.100",\n    "unmapped-pkg>=1.0",\n]\n'
+        '[dependency-groups]\ndev = [\n    "pytest>=9",\n    "unmapped-dev>=1.0",\n]\n',
+    )
+
+    violations = audit(repo)
+
+    assert [(v.rule, v.path.as_posix(), v.line) for v in violations] == [
+        ("DEPENDABOT-GROUP", "packages/demo-core/pyproject.toml", 5),
+        ("DEPENDABOT-GROUP", "packages/demo-core/pyproject.toml", 10),
+    ]
+    assert "`unmapped-pkg`" in violations[0].guidance
+    assert "`unmapped-dev`" in violations[1].guidance
+
+
 def test_tool_version_drift_between_pre_commit_and_workflow_is_reported(repo: Path) -> None:
     _write(repo, ".github/workflows/test.yml", _WORKFLOW.replace("zizmor@1.29.0", "zizmor@1.30.0"))
 

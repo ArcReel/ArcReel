@@ -14,11 +14,16 @@ import posixpath
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, cast
 from urllib.parse import unquote
 
 from lib.agent.profile_frontmatter import FrontmatterError, ProfileMetadata, parse_profile_metadata
-from lib.agent.profile_manifest import VALID_CONTENT_MODES, ProfileMisconfiguredError, resolve_profile_files_for_mode
+from lib.agent.profile_manifest import (
+    VALID_CONTENT_MODES,
+    ContentMode,
+    ProfileMisconfiguredError,
+    resolve_profile_files_for_mode,
+)
 from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 
 _MCP_RE = re.compile(r"mcp__arcreel__([a-zA-Z0-9_*.-]+)")
@@ -85,7 +90,7 @@ def _markdown_link_pointers(text: str) -> set[str]:
 
 def _validate_projection(
     profile_dir: Path,
-    mode: str,
+    mode: ContentMode,
     registered_tools: set[str],
     errors: list[str],
 ) -> None:
@@ -193,7 +198,7 @@ def lint_profile(profile_dir: Path, *, registered_tools: set[str] | None = None)
     _validate_metadata(profile_dir, errors)
     tool_ids = set(ARCREEL_MCP_TOOL_IDS) if registered_tools is None else registered_tools
     for mode in sorted(VALID_CONTENT_MODES):
-        _validate_projection(profile_dir, mode, tool_ids, errors)
+        _validate_projection(profile_dir, cast(ContentMode, mode), tool_ids, errors)
     _validate_evals(profile_dir, tool_ids, errors)
     return sorted(set(errors))
 

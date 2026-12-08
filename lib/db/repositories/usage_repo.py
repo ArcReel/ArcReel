@@ -10,7 +10,14 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ColumnElement, and_, case, func, null, or_, select, update
 
-from lib.backends.providers import CALL_TYPE_TEXT, CallPurpose, CallStatus, CallType
+from lib.backends.providers import (
+    CALL_TYPE_TEXT,
+    CallPurpose,
+    CallStatus,
+    CallType,
+    is_custom_provider,
+    parse_provider_id,
+)
 from lib.billing.call_failure import CallErrorCode
 from lib.billing.catalog_pricing import (
     is_builtin_provider,
@@ -22,7 +29,6 @@ from lib.billing.metering import Priced, UnpricedReason, Usage
 from lib.billing.multipliers import get_provider_multiplier
 from lib.billing.usage_summary import UsageFilterOptions, UsageSummaryRow
 from lib.catalog import query as catalog
-from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.db.base import DEFAULT_USER_ID, as_utc, utc_now
 from lib.db.models.api_call import ApiCall
 from lib.db.models.session import AgentSession

@@ -116,6 +116,18 @@ from server.routers.projects._source_file_changes import (
 )
 from server.routers.projects._source_uploads import extract_uploaded_source_text, source_loader_http_error
 from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
+from server.services.project.style_reference import (
+    PUBLIC_ROOT_MEDIA_STEM as PUBLIC_ROOT_MEDIA_STEM,
+)
+from server.services.project.style_reference import (
+    STYLE_UPLOAD_MARKER as STYLE_UPLOAD_MARKER,
+)
+from server.services.project.style_reference import (
+    invalidate_pending_style_upload as invalidate_pending_style_upload,
+)
+from server.services.project.style_reference import (
+    is_style_reference_path as is_style_reference_path,
+)
 
 router = APIRouter()
 
@@ -143,24 +155,8 @@ PUBLIC_MEDIA_DIRS: frozenset[str] = frozenset(
     }
 )
 PUBLIC_VERSIONS_DIR = "versions"
-PUBLIC_ROOT_MEDIA_STEM = "style_reference"
-STYLE_UPLOAD_MARKER = ".style-upload"
 PUBLIC_MEDIA_EXTENSIONS: frozenset[str] = frozenset({*_IMAGE_EXTS, ".mp4", ".wav", ".mp3", ".m4a"})
 _PUBLIC_FILE_HEADERS: dict[str, str] = {"X-Content-Type-Options": "nosniff"}
-
-
-def is_style_reference_path(rel: object) -> bool:
-    """判断项目内相对路径是否是根目录的风格参考图。"""
-    if not isinstance(rel, str) or not rel or "/" in rel or "\\" in rel:
-        return False
-    name = PurePosixPath(rel)
-    return name.stem == PUBLIC_ROOT_MEDIA_STEM and name.suffix.lower() in _IMAGE_EXTS
-
-
-def invalidate_pending_style_upload(project_dir: Path) -> None:
-    """清除在途风格图上传标记（调用方持项目锁），使较早的慢分析请求在提交时判为已过时。"""
-    marker = project_dir / STYLE_UPLOAD_MARKER
-    marker.unlink(missing_ok=True)  # hard-delete: temp -- 风格配置更新时作废在途上传标记
 
 
 def _style_state_snapshot(project: Mapping[str, object]) -> tuple[object, object, object, object]:

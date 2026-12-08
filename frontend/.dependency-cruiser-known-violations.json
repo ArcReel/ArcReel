@@ -1,0 +1,450 @@
+[
+  {
+    "type": "dependency",
+    "from": "src/api/transport.ts",
+    "to": "src/onboarding/demo-project.ts",
+    "unresolvedTo": "@/onboarding/demo-project",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "api-no-upward-imports"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/hooks/useModelCapabilities.ts",
+    "to": "src/onboarding/demo-project.ts",
+    "unresolvedTo": "@/onboarding/demo-project",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/hooks/useProjectEventsSSE.ts",
+    "to": "src/components/shared/edit-unit/LeaveGuard.tsx",
+    "unresolvedTo": "@/components/shared/edit-unit/LeaveGuard",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/hooks/useReferenceDurationGate.ts",
+    "to": "src/components/canvas/reference/ReferenceDurationConfirmDialog.tsx",
+    "unresolvedTo": "@/components/canvas/reference/ReferenceDurationConfirmDialog",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/hooks/useScriptPlanSubmit.ts",
+    "to": "src/components/shared/prefill-assistant.ts",
+    "unresolvedTo": "@/components/shared/prefill-assistant",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/hooks/useScriptReviewDraft.ts",
+    "to": "src/components/canvas/shared/refreshAfterWrite.ts",
+    "unresolvedTo": "@/components/canvas/shared/refreshAfterWrite",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/hooks/useScriptReviewDraft.ts",
+    "to": "src/components/shared/edit-unit/edit-unit-retention.ts",
+    "unresolvedTo": "@/components/shared/edit-unit/edit-unit-retention",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/hooks/useScriptReviewDraft.ts",
+    "to": "src/components/shared/edit-unit/LeaveGuard.tsx",
+    "unresolvedTo": "@/components/shared/edit-unit/LeaveGuard",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/hooks/useTaskFailureNotifications.ts",
+    "to": "src/components/canvas/reference/prompt-authoring-partial.ts",
+    "unresolvedTo": "@/components/canvas/reference/prompt-authoring-partial",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/hooks/useUnitPromptHighlight.ts",
+    "to": "src/components/canvas/reference/asset-colors.ts",
+    "unresolvedTo": "@/components/canvas/reference/asset-colors",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/stores/cost-store.ts",
+    "to": "src/onboarding/demo-project.ts",
+    "unresolvedTo": "@/onboarding/demo-project",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/stores/item-locations-store.ts",
+    "to": "src/onboarding/demo-project.ts",
+    "unresolvedTo": "@/onboarding/demo-project",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/stores/projects-store.ts",
+    "to": "src/onboarding/demo-project.ts",
+    "unresolvedTo": "@/onboarding/demo-project",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    }
+  },
+  {
+    "type": "cycle",
+    "from": "src/components/copilot/chat/arcreel-tool-summaries.ts",
+    "to": "src/components/copilot/chat/work-label.ts",
+    "unresolvedTo": "./work-label",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/components/copilot/chat/work-label.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/copilot/chat/arcreel-tool-summaries.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/components/copilot/chat/ContentBlockRenderer.tsx",
+    "to": "src/components/copilot/chat/SubagentCard.tsx",
+    "unresolvedTo": "./SubagentCard",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/components/copilot/chat/SubagentCard.tsx",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/copilot/chat/ContentBlockRenderer.tsx",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/components/pages/settings/ManualEntryDialog.tsx",
+    "to": "src/components/pages/settings/ProviderModelEntryInfo.tsx",
+    "unresolvedTo": "./ProviderModelEntryInfo",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/components/pages/settings/ProviderModelEntryInfo.tsx",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/pages/settings/ManualEntryDialog.tsx",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/components/shared/model-config/model-overrides.ts",
+    "to": "src/components/shared/model-config/ModelConfigSection.tsx",
+    "unresolvedTo": "./ModelConfigSection",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/components/shared/model-config/ModelConfigSection.tsx",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/shared/model-config/model-overrides.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/types/generation/reference-video.ts",
+    "to": "src/types/projects/script.ts",
+    "unresolvedTo": "../projects/script",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/types/projects/script.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/types/generation/reference-video.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/types/providers/custom-provider.ts",
+    "to": "src/types/providers/provider.ts",
+    "unresolvedTo": "./provider",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/types/providers/provider.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/types/providers/custom-provider.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "dependency",
+    "from": "src/components/shared/ScriptHighlight.tsx",
+    "to": "src/components/canvas/reference/asset-colors.ts",
+    "unresolvedTo": "@/components/canvas/reference/asset-colors",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-components-no-feature-pages"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/utils/providers/provider-models.ts",
+    "to": "src/stores/endpoint-catalog-store.ts",
+    "unresolvedTo": "@/stores/endpoint-catalog-store",
+    "dependencyTypes": [
+      "aliased",
+      "aliased-tsconfig",
+      "aliased-tsconfig-paths",
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "utils-no-upward-imports"
+    }
+  }
+]

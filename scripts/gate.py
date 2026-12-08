@@ -127,14 +127,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     "workflows": (".github/*", ".pre-commit-config.yaml"),
     "frontend": ("frontend/*",),
     "website": ("website/*", "CONTRIBUTING.md", "README.md", "README.en.md"),
-    "e2e-live": (
-        "frontend/e2e/live/*",
-        "frontend/playwright.config.ts",
-        "frontend/e2e/support/viewports.ts",
-        "frontend/package.json",
-        "frontend/pnpm-lock.yaml",
-        "frontend/pnpm-workspace.yaml",
-    ),
+    "e2e-live": (*BACKEND_TRIGGERS, "evals/*", "frontend/*"),
     "e2e-freshness": (*BACKEND_TRIGGERS, "frontend/e2e/fixtures/recorded/*"),
     "e2e-record": (
         "scripts/e2e_record_backend.py",
@@ -175,7 +168,7 @@ def select_domains(paths: Iterable[str]) -> list[str]:
         if any(fnmatch.fnmatchcase(path, pattern) for path in changed for pattern in patterns)
     }
     if any(_unknown(path) for path in changed):
-        hit.update(("backend", "frontend", "e2e-freshness"))
+        hit.update(("backend", "frontend", "e2e-live", "e2e-freshness"))
     if "e2e-record" in hit:
         hit.add("e2e-freshness")
     hit.update(ALWAYS_WHEN_CHANGED)

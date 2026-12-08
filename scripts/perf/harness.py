@@ -107,21 +107,22 @@ def commit_video(unit_id: str, video_kb: int, script_file: str, *, register: boo
     current.parent.mkdir(parents=True, exist_ok=True)
     staged = current.parent / f".{unit_id}.upload.mp4"
     staged.write_bytes(os.urandom(video_kb * 1024))
+
+    def _register_artifact() -> None:
+        register_current_resource_artifact(
+            path,
+            resource_type="reference_videos",
+            resource_id=unit_id,
+            script_file=script_file,
+        )
+
     VersionManager(path).commit_staged_version(
         "reference_videos",
         unit_id,
         "",
         staged_file=staged,
         current_file=current,
-        on_commit=functools.partial(
-            register_current_resource_artifact,
-            path,
-            resource_type="reference_videos",
-            resource_id=unit_id,
-            script_file=script_file,
-        )
-        if register
-        else None,
+        on_commit=_register_artifact if register else None,
         source=MANUAL_UPLOAD_VERSION_SOURCE,
     )
 
@@ -297,6 +298,7 @@ def build(
 
     def _confirm(project: dict[str, Any]) -> None:
         for n, rev in revisions.items():
+            assert rev is not None
             script_review.apply_confirmation(project, n, rev, "2026-10-01T00:00:00Z")
 
     pm.update_project(PROJECT, _confirm)
@@ -542,7 +544,7 @@ class Probe:
             actual = original.__get__(manager, VersionManager)
             return timed(actual) if VERSION_WRITE.get() else actual
 
-        VersionManager._lock = property(lock)
+        type.__setattr__(VersionManager, "_lock", property(lock))
 
     def _install_to_thread(self) -> None:
         orig = asyncio.to_thread

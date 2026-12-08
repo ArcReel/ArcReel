@@ -115,11 +115,8 @@ def _log_level() -> str:
     return os.environ.get("LOG_LEVEL", "INFO")
 
 
-def _agent_engines() -> str:
-    from server.routers.agent.assistant import get_assistant_service
-
-    caps = get_assistant_service().session_manager.drivers.list_capabilities()
-    return ", ".join(sorted(c.engine_kind for c in caps)) if caps else "<none>"
+def _default_agent_engines() -> str:
+    return "<none>"
 
 
 def _providers() -> str:
@@ -148,7 +145,11 @@ def _catalog_sync_error() -> str:
     return sync_status().last_error or "<none>"
 
 
-def collect_diagnostics(*, app_version: Callable[[], object] | None = None) -> str:
+def collect_diagnostics(
+    *,
+    app_version: Callable[[], object] | None = None,
+    agent_engines: Callable[[], object] | None = None,
+) -> str:
     """返回脱敏的 plain-text 诊断报告。任一字段失败用 <unavailable> 占位，整体不抛。"""
     fields: list[tuple[str, Callable[[], object]]] = [
         ("App version", app_version or _app_version),
@@ -157,7 +158,7 @@ def collect_diagnostics(*, app_version: Callable[[], object] | None = None) -> s
         *_DATA_ROOT_FIELDS,
         ("Database URL", _db_url),
         ("Log level", _log_level),
-        ("Agent engines", _agent_engines),
+        ("Agent engines", agent_engines or _default_agent_engines),
         ("Registered providers", _providers),
         ("Catalog dataset version", _catalog_dataset_version),
         ("Catalog last sync", _catalog_last_sync),

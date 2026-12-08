@@ -122,9 +122,6 @@ exclude_lines = [
 root_packages = ["lib", "server", "arcreel_market_core", "arcreel_catalog_core"]
 include_external_packages = true
 
-# ignore_imports 是存量违规的 baseline，逐条掐的是**违规链的终端边**而非首跳，这样中间模块
-# （project_manager / usage_repo 等）后续新增的反向依赖仍会被契约拦下。
-# 新增条目前先确认该边无法就地清零；清零一条即删一行。
 [[tool.importlinter.contracts]]
 name = "lib.config / lib.backends.*_backends / lib.custom_provider / lib.market 分层契约"
 type = "layers"
@@ -136,14 +133,6 @@ layers = [
     "config",
 ]
 containers = ["lib"]
-ignore_imports = [
-    "lib.billing.multipliers -> lib.custom_provider",
-    "lib.billing.multipliers -> lib.custom_provider.discovery_formats",
-    "lib.db.repositories.usage_repo -> lib.custom_provider",
-    "lib.db.repositories.custom_provider_repo -> lib.custom_provider",
-    "lib.db.repositories.custom_provider_repo -> lib.custom_provider.endpoints",
-    "lib.db.models.custom_provider -> lib.custom_provider",
-]
 
 [[tool.importlinter.contracts]]
 name = "内置端点查询与预填不依赖装配或端点实现"
@@ -242,41 +231,29 @@ name = "Agent 工具集声明不依赖宿主 SDK"
 type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
-    "server.agent_toolset.content_read",
-    "server.agent_toolset.declaration",
-    "server.agent_toolset.envelope",
-    "server.agent_toolset.episode_planning",
-    "server.agent_toolset.generation_batches",
-    "server.agent_toolset.global_asset_library",
-    "server.agent_toolset.grid_storyboards",
-    "server.agent_toolset.media_generation",
-    "server.agent_toolset.orientation",
-    "server.agent_toolset.project_assets",
-    "server.agent_toolset.project_entry",
-    "server.agent_toolset.repair_channel",
-    "server.agent_toolset.resource_versions",
-    "server.agent_toolset.script_authoring",
-    "server.agent_toolset.script_editing",
-    "server.agent_toolset.toolset",
-    "server.agent_toolset.video_review",
-    "server.agent_toolset.voice_samples",
-    "server.agent_toolset.workflow_completion",
-    "server.media_tools.assets",
-    "server.media_tools.context",
-    "server.media_tools.global_asset_library",
-    "server.media_tools.grid",
-    "server.media_tools.image_edits",
-    "server.media_tools.narration_audio",
-    "server.media_tools.project_assets",
-    "server.media_tools.resource_versions",
-    "server.media_tools.storyboards",
-    "server.media_tools.video_review",
-    "server.media_tools.videos",
-    "server.media_tools.voice_samples",
+    "server.agent_toolset",
+    "server.media_tools",
     "server.http.episode_params",
     "server.tool_runtime",
 ]
 forbidden_modules = ["mcp"]
+# 仅豁免远程 MCP 宿主适配器本身；其余工具声明与媒体工具包级全覆盖，新增模块不再漏网。
+ignore_imports = [
+    "server.agent_toolset.remote -> mcp",
+]
+
+[[tool.importlinter.contracts]]
+name = "服务端入口层与服务层分层契约（routers / agent_toolset → services）"
+type = "layers"
+containers = ["server"]
+layers = [
+    "routers : agent_toolset",
+    "services",
+]
+# 仅允许 Wave 2 (#4411) 待拆的 server.tool_runtime 过渡边；只减不增，拆完即清零。
+ignore_imports = [
+    "server.services.tasks.generation_tasks -> server.tool_runtime",
+]
 
 [tool.deptry]
 exclude = ["venv", "\\.venv", "\\.direnv", "\\.git", "setup\\.py", "\\.worktrees", "\\.claude/worktrees"]
@@ -433,22 +410,4 @@ extraPaths = ["packages/arcreel-catalog-core/tests"]
 [[tool.basedpyright.executionEnvironments]]
 root = "alembic"
 # alembic 模板里的 `from alembic import context` 等运行期注入符号静态不可解析，此域不做闸门
-reportMissingImports = "none"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "scripts"
-reportArgumentType = "none"
-reportReturnType = "none"
-reportAssignmentType = "none"
-reportOptionalMemberAccess = "none"
-reportOptionalSubscript = "none"
-reportOptionalCall = "none"
-reportOptionalOperand = "none"
-reportOptionalIterable = "none"
-reportOperatorIssue = "none"
-reportAttributeAccessIssue = "none"
-reportPossiblyUnboundVariable = "none"
-reportGeneralTypeIssues = "none"
-reportCallIssue = "none"
-reportIndexIssue = "none"
 reportMissingImports = "none"

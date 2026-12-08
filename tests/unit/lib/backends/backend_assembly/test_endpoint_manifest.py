@@ -7,8 +7,12 @@ from packaging.version import Version
 
 from arcreel_catalog_core import BUILTIN_ENDPOINTS, BUILTIN_PROVIDER_ENDPOINTS, ENDPOINT_DECLARATIONS_SINCE
 from lib.backends.backend_assembly.specs import PROVIDER_ENDPOINT_SPECS
-from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS
-from lib.custom_provider.endpoints import ENDPOINT_REGISTRY
+from lib.backends.builtin_endpoints import (
+    CUSTOM_ENDPOINT_KEYS_BY_MEDIA_TYPE,
+    CUSTOM_ENDPOINT_MEDIA_TYPES,
+    PROVIDER_ONLY_ENDPOINTS,
+)
+from lib.custom_provider.endpoints import ENDPOINT_KEYS_BY_MEDIA_TYPE, ENDPOINT_REGISTRY
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
 
@@ -33,6 +37,10 @@ def test_endpoint_manifest_matches_assembly_and_custom_endpoints():
         if ENDPOINT_REGISTRY[endpoint].source == "builtin"
     }
     assert not (PROVIDER_ONLY_ENDPOINTS.keys() & ENDPOINT_REGISTRY.keys())
+    assert dict(CUSTOM_ENDPOINT_MEDIA_TYPES) == {k: s.media_type for k, s in ENDPOINT_REGISTRY.items()}
+    assert {mt: set(keys) for mt, keys in CUSTOM_ENDPOINT_KEYS_BY_MEDIA_TYPE.items()} == {
+        mt: set(keys) for mt, keys in ENDPOINT_KEYS_BY_MEDIA_TYPE.items()
+    }
 
 
 def test_start_versions_do_not_exceed_next_release():

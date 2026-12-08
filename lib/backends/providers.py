@@ -31,11 +31,18 @@ PROVIDER_XIAOMI = "xiaomi"
 PROVIDER_XIAOMI_TOKEN_PLAN = "xiaomi-token-plan"
 PROVIDER_OPENROUTER = "openrouter"
 CUSTOM_PROVIDER_PREFIX = "custom-"
+CUSTOM_ENDPOINT_KEY_PREFIX = "ce-"
+COMFYUI_DISCOVERY_FORMAT = "comfyui"
 
 
 def is_custom_provider(provider_id: str) -> bool:
     """判断是否为自定义供应商的 provider_id。"""
     return provider_id.startswith(CUSTOM_PROVIDER_PREFIX)
+
+
+def make_provider_id(db_id: int) -> str:
+    """构造自定义供应商的 provider_id 字符串，如 'custom-3'。"""
+    return f"{CUSTOM_PROVIDER_PREFIX}{db_id}"
 
 
 def parse_provider_id(provider_id: str) -> int:
@@ -45,6 +52,11 @@ def parse_provider_id(provider_id: str) -> int:
         ValueError: 如果格式不正确
     """
     return int(provider_id.removeprefix(CUSTOM_PROVIDER_PREFIX))
+
+
+def is_comfyui_protocol(discovery_format: str) -> bool:
+    """该供应商是否声明了 ComfyUI 协议。"""
+    return discovery_format == COMFYUI_DISCOVERY_FORMAT
 
 
 CallType = Literal["image", "video", "text", "audio"]
