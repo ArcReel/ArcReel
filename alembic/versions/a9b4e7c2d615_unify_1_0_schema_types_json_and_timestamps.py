@@ -503,9 +503,20 @@ def _sanitize_sqlite_json_column(bind: sa.Connection, table: str, col: _ColumnAl
 
             raw_str = str(raw)
             if col.wrap_invalid_json:
+                keep_native = False
                 try:
-                    json.loads(raw_str, parse_constant=_reject_non_finite)
+                    parsed = json.loads(raw_str, parse_constant=_reject_non_finite)
                 except ValueError:
+                    parsed = None
+                else:
+                    is_marker_shape = (
+                        isinstance(parsed, dict)
+                        and len(parsed) == 1
+                        and _LEGACY_MALFORMED_TEXT_KEY in parsed
+                        and isinstance(parsed[_LEGACY_MALFORMED_TEXT_KEY], str)
+                    )
+                    keep_native = isinstance(parsed, dict) and not is_marker_shape
+                if not keep_native:
                     replacement = json.dumps({_LEGACY_MALFORMED_TEXT_KEY: raw_str}, ensure_ascii=False)
                     bind.execute(
                         sa.text(f"UPDATE {quoted_table} SET {quoted_col} = :val WHERE rowid = :rowid"),
@@ -578,11 +589,7 @@ def _unwrap_sqlite_legacy_malformed_json_column(bind: sa.Connection, table: str,
 
 def _pg_text_to_json_using(quoted_col: str, col: _ColumnAlter) -> str:
     if col.wrap_invalid_json:
-        return (
-            f"CASE WHEN {quoted_col} IS NULL THEN NULL "
-            f"WHEN {quoted_col} IS JSON THEN {quoted_col}::json "
-            f"ELSE json_build_object('{_LEGACY_MALFORMED_TEXT_KEY}', {quoted_col}) END"
-        )
+        return f"{quoted_col}::json"
     if col.nullable:
         return (
             f"CASE WHEN {quoted_col} IS NULL OR BTRIM({quoted_col}) = '' THEN NULL "
@@ -597,20 +604,43 @@ def _pg_text_to_json_using(quoted_col: str, col: _ColumnAlter) -> str:
     )
 
 
-def _pg_json_to_text_using(quoted_col: str, col: _ColumnAlter) -> str:
-    if col.wrap_invalid_json:
-        key = _LEGACY_MALFORMED_TEXT_KEY
-        return (
-            f"CASE WHEN {quoted_col} IS NULL THEN NULL "
-            f"WHEN json_typeof({quoted_col}) = 'object' "
-            f"AND json_typeof({quoted_col} -> '{key}') = 'string' "
-            f"THEN CASE "
-            f"WHEN ({quoted_col}::jsonb - '{key}') = '{{}}'::jsonb "
-            f"THEN {quoted_col} ->> '{key}' "
-            f"ELSE {quoted_col}::text END "
-            f"ELSE {quoted_col}::text END"
+def _pg_prepare_wrapped_text_before_json(bind: sa.Connection, table: str, col: _ColumnAlter) -> None:
+    """Wrap any non-object, malformed, or marker-colliding text before PG ``TEXT -> JSON``."""
+    quoted_table = bind.dialect.identifier_preparer.quote(table)
+    quoted_col = bind.dialect.identifier_preparer.quote(col.name)
+    key = _LEGACY_MALFORMED_TEXT_KEY
+    bind.execute(
+        sa.text(
+            f"UPDATE {quoted_table} "
+            f"SET {quoted_col} = json_build_object('{key}', {quoted_col})::text "
+            f"WHERE {quoted_col} IS NOT NULL "
+            f"AND NOT ("
+            f"{quoted_col} IS JSON OBJECT "
+            f"AND NOT ("
+            f"{quoted_col} ~ '^\\s*\\{{\\s*\"{key}\"\\s*:' "
+            f"AND (SELECT count(*) FROM json_object_keys({quoted_col}::json)) = 1 "
+            f"AND json_typeof({quoted_col}::json -> '{key}') = 'string'"
+            f"))"
         )
-    return f"{quoted_col}::text"
+    )
+
+
+def _pg_unwrap_wrapped_text_after_downgrade(bind: sa.Connection, table: str, col: _ColumnAlter) -> None:
+    """Restore opaque wrapper objects back to exact original text after PG ``JSON -> TEXT``."""
+    quoted_table = bind.dialect.identifier_preparer.quote(table)
+    quoted_col = bind.dialect.identifier_preparer.quote(col.name)
+    key = _LEGACY_MALFORMED_TEXT_KEY
+    bind.execute(
+        sa.text(
+            f"UPDATE {quoted_table} "
+            f"SET {quoted_col} = ({quoted_col}::json ->> '{key}') "
+            f"WHERE {quoted_col} IS NOT NULL "
+            f"AND {quoted_col} ~ '^\\s*\\{{\\s*\"{key}\"\\s*:' "
+            f"AND json_typeof({quoted_col}::json) = 'object' "
+            f"AND (SELECT count(*) FROM json_object_keys({quoted_col}::json)) = 1 "
+            f"AND json_typeof({quoted_col}::json -> '{key}') = 'string'"
+        )
+    )
 
 
 def _normalize_postgres_utc_columns(bind: sa.Connection) -> None:
@@ -717,6 +747,8 @@ def _apply_table_spec_postgres(bind: sa.Connection, spec: _TableSpec, *, downgra
         quoted_col = bind.dialect.identifier_preparer.quote(col.name)
 
         if not downgrade and isinstance(dst_type, sa.JSON):
+            if col.wrap_invalid_json:
+                _pg_prepare_wrapped_text_before_json(bind, spec.name, col)
             if col.old_server_default is not False or col.new_server_default is not False:
                 op.alter_column(
                     spec.name,
@@ -758,8 +790,10 @@ def _apply_table_spec_postgres(bind: sa.Connection, spec: _TableSpec, *, downgra
                 existing_type=src_type,
                 type_=dst_type,
                 existing_nullable=col.nullable,
-                postgresql_using=_pg_json_to_text_using(quoted_col, col),
+                postgresql_using=f"{quoted_col}::text",
             )
+            if col.wrap_invalid_json:
+                _pg_unwrap_wrapped_text_after_downgrade(bind, spec.name, col)
             if col.old_server_default not in (False, None):
                 op.alter_column(
                     spec.name,

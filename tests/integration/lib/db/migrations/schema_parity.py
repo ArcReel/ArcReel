@@ -35,21 +35,13 @@ _SQLITE_HISTORICAL_VARCHAR_TIMESTAMPS: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
-_EXPECTED_DEDUPE_EXPRESSIONS: tuple[str, ...] = (
-    "project_name",
-    "user_id",
-    "task_type",
-    "resource_id",
-    "COALESCE(script_file, '')",
-    "COALESCE(resource_type, '')",
-)
-_EXPECTED_DEDUPE_WHERE = "status IN ('queued', 'running')"
 _SQLITE_DEDUPE_INDEX_RE = re.compile(
     r"^\s*CREATE\s+(?P<unique>UNIQUE\s+)?INDEX\s+"
     r'(?:"?idx_tasks_dedupe_active"?)\s+ON\s+(?:"?tasks"?)\s*'
     r"\((?P<exprs>.+)\)\s+WHERE\s+(?P<where>.+?)\s*$",
     re.IGNORECASE | re.DOTALL,
 )
+_SQL_STRING_LITERAL_RE = re.compile(r"('(?:''|[^'])*')")
 
 
 def _compare_sqlite_datetime_compat(
@@ -104,29 +96,50 @@ def _split_sql_expressions(raw: str) -> list[str]:
     return parts
 
 
+def _normalize_sql_non_literal(chunk: str) -> str:
+    chunk = re.sub(r"\s+", " ", chunk)
+    chunk = re.sub(r'"([A-Za-z_][A-Za-z0-9_]*)"', r"\1", chunk)
+    chunk = re.sub(r"\s*,\s*", ", ", chunk)
+    chunk = re.sub(r"\(\s+", "(", chunk)
+    chunk = re.sub(r"\s+\)", ")", chunk)
+    chunk = re.sub(r"\bcoalesce\s*\(", "COALESCE(", chunk, flags=re.IGNORECASE)
+    return re.sub(r"\bin\s*\(", "IN (", chunk, flags=re.IGNORECASE)
+
+
 def _normalize_sql_fragment(fragment: str) -> str:
-    collapsed = re.sub(r"\s+", " ", fragment.strip())
-    while collapsed.startswith("(") and collapsed.endswith(")"):
+    """Normalize SQL spacing, outer parens, and identifier quoting while preserving string literals verbatim."""
+    trimmed = fragment.strip()
+    while trimmed.startswith("(") and trimmed.endswith(")"):
         depth = 0
+        in_single = False
         wraps_all = True
-        for idx, ch in enumerate(collapsed):
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0 and idx < len(collapsed) - 1:
-                    wraps_all = False
-                    break
-        if wraps_all and depth == 0:
-            collapsed = collapsed[1:-1].strip()
+        idx = 0
+        while idx < len(trimmed):
+            ch = trimmed[idx]
+            if ch == "'":
+                if in_single and idx + 1 < len(trimmed) and trimmed[idx + 1] == "'":
+                    idx += 2
+                    continue
+                in_single = not in_single
+            elif not in_single:
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0 and idx < len(trimmed) - 1:
+                        wraps_all = False
+                        break
+            idx += 1
+        if wraps_all and depth == 0 and not in_single:
+            trimmed = trimmed[1:-1].strip()
         else:
             break
-    collapsed = re.sub(r'"([A-Za-z_][A-Za-z0-9_]*)"', r"\1", collapsed)
-    collapsed = re.sub(r"\s*,\s*", ", ", collapsed)
-    collapsed = re.sub(r"\(\s+", "(", collapsed)
-    collapsed = re.sub(r"\s+\)", ")", collapsed)
-    collapsed = re.sub(r"\bcoalesce\s*\(", "COALESCE(", collapsed, flags=re.IGNORECASE)
-    return re.sub(r"\bin\s*\(", "IN (", collapsed, flags=re.IGNORECASE)
+
+    tokens = _SQL_STRING_LITERAL_RE.split(trimmed)
+    normalized = "".join(
+        token if idx % 2 == 1 else _normalize_sql_non_literal(token) for idx, token in enumerate(tokens)
+    )
+    return normalized.strip()
 
 
 def _assert_sqlite_columns_parity(sync_conn: sa.Connection) -> None:
@@ -162,13 +175,26 @@ def _assert_sqlite_columns_parity(sync_conn: sa.Connection) -> None:
 
 
 def _assert_sqlite_dedupe_index_parity(sync_conn: sa.Connection) -> None:
+    tasks_table = Base.metadata.tables["tasks"]
+    orm_index = next((idx for idx in tasks_table.indexes if idx.name == "idx_tasks_dedupe_active"), None)
+    assert orm_index is not None, "ORM tasks table is missing idx_tasks_dedupe_active"
+    orm_ddl = str(sa.schema.CreateIndex(orm_index).compile(dialect=sync_conn.dialect)).strip()
+    orm_match = _SQLITE_DEDUPE_INDEX_RE.match(orm_ddl)
+    assert orm_match is not None, f"Compiled ORM idx_tasks_dedupe_active DDL did not match expected form: {orm_ddl!r}"
+    expected_unique = bool(orm_index.unique)
+    assert bool(orm_match.group("unique")) == expected_unique
+    expected_exprs = tuple(_normalize_sql_fragment(part) for part in _split_sql_expressions(orm_match.group("exprs")))
+    expected_where = _normalize_sql_fragment(orm_match.group("where"))
+
     index_rows = {
         row[1]: {"unique": int(row[2]), "partial": int(row[4])}
         for row in sync_conn.execute(text('PRAGMA index_list("tasks")')).all()
     }
     assert "idx_tasks_dedupe_active" in index_rows, "SQLite expression index idx_tasks_dedupe_active missing"
     meta = index_rows["idx_tasks_dedupe_active"]
-    assert meta["unique"] == 1, f"SQLite idx_tasks_dedupe_active must be UNIQUE, got unique={meta['unique']}"
+    assert bool(meta["unique"]) == expected_unique, (
+        f"SQLite idx_tasks_dedupe_active UNIQUE drift: db unique={bool(meta['unique'])} != orm unique={expected_unique}"
+    )
     assert meta["partial"] == 1, f"SQLite idx_tasks_dedupe_active must be partial, got partial={meta['partial']}"
 
     ddl = sync_conn.execute(
@@ -182,16 +208,18 @@ def _assert_sqlite_dedupe_index_parity(sync_conn: sa.Connection) -> None:
 
     match = _SQLITE_DEDUPE_INDEX_RE.match(ddl)
     assert match is not None, f"SQLite idx_tasks_dedupe_active DDL does not match expected structure: {ddl!r}"
-    assert match.group("unique"), f"SQLite idx_tasks_dedupe_active must be CREATE UNIQUE INDEX: {ddl!r}"
+    assert bool(match.group("unique")) == expected_unique, (
+        f"SQLite idx_tasks_dedupe_active UNIQUE DDL drift: {ddl!r} (orm unique={expected_unique})"
+    )
 
     actual_exprs = tuple(_normalize_sql_fragment(part) for part in _split_sql_expressions(match.group("exprs")))
-    assert actual_exprs == _EXPECTED_DEDUPE_EXPRESSIONS, (
-        f"SQLite idx_tasks_dedupe_active expressions drift: {actual_exprs!r} != {_EXPECTED_DEDUPE_EXPRESSIONS!r}"
+    assert actual_exprs == expected_exprs, (
+        f"SQLite idx_tasks_dedupe_active expressions drift: {actual_exprs!r} != {expected_exprs!r}"
     )
 
     actual_where = _normalize_sql_fragment(match.group("where"))
-    assert actual_where == _EXPECTED_DEDUPE_WHERE, (
-        f"SQLite idx_tasks_dedupe_active WHERE predicate drift: {actual_where!r} != {_EXPECTED_DEDUPE_WHERE!r}"
+    assert actual_where == expected_where, (
+        f"SQLite idx_tasks_dedupe_active WHERE predicate drift: {actual_where!r} != {expected_where!r}"
     )
 
 

@@ -678,6 +678,54 @@ async def test_checkpoint_malformed_whitespace_double_encoded_guard_and_lossless
             "now": now,
         },
         {
+            "tid": "cp-extra-huge-num",
+            "rid": "R-extra-huge",
+            "rtype": None,
+            "job": "job-extra-huge",
+            "cp": '{"__legacy_malformed_text__": "keep", "more": 1e200000}',
+            "now": now,
+        },
+        {
+            "tid": "cp-nul-escape",
+            "rid": "R-nul-escape",
+            "rtype": None,
+            "job": "job-nul-escape",
+            "cp": '{"note": "\\u0000"}',
+            "now": now,
+        },
+        {
+            "tid": "cp-marker-collision",
+            "rid": "R-marker-collision",
+            "rtype": None,
+            "job": "job-marker-collision",
+            "cp": '{"__legacy_malformed_text__": "foo"}',
+            "now": now,
+        },
+        {
+            "tid": "cp-big-int",
+            "rid": "R-big-int",
+            "rtype": None,
+            "job": "job-big-int",
+            "cp": "9223372036854775809",
+            "now": now,
+        },
+        {
+            "tid": "cp-huge-exp",
+            "rid": "R-huge-exp",
+            "rtype": None,
+            "job": "job-huge-exp",
+            "cp": "1e999",
+            "now": now,
+        },
+        {
+            "tid": "cp-json-null-nojob",
+            "rid": "R-json-null-nojob",
+            "rtype": None,
+            "job": None,
+            "cp": "null",
+            "now": now,
+        },
+        {
             "tid": "cp-non-str-val",
             "rid": "R-nonstr",
             "rtype": None,
@@ -754,13 +802,23 @@ async def test_checkpoint_malformed_whitespace_double_encoded_guard_and_lossless
 
         double_task = await task_repo.get("cp-double")
         assert double_task is not None
-        assert double_task["execution_checkpoint_json"] == double_cp_inner
+        assert double_task["execution_checkpoint_json"] == {"__legacy_malformed_text__": double_encoded_text}
         double_state, double_cp = classify_video_resume_state(double_task)
         assert double_state is VideoResumeState.IDENTITY_UNRECOVERABLE
         assert double_cp is None
 
         with pytest.raises(ValueError, match="persistence guard rejected"):
             await task_repo.persist_execution_checkpoint("cp-double-guard", {"attempt": "second"}, "ark")
+
+        # Non-NULL JSON literal "null" without provider_job_id must still report CHECKPOINT_WITHOUT_JOB
+        # and keep the once-only write guard closed.
+        json_null_task = await task_repo.get("cp-json-null-nojob")
+        assert json_null_task is not None
+        assert json_null_task["execution_checkpoint_json"] == {"__legacy_malformed_text__": "null"}
+        json_null_state, _ = classify_video_resume_state(json_null_task)
+        assert json_null_state is VideoResumeState.CHECKPOINT_WITHOUT_JOB
+        with pytest.raises(ValueError, match="persistence guard rejected"):
+            await task_repo.persist_execution_checkpoint("cp-json-null-nojob", {"attempt": "second"}, "ark")
 
         for label, raw_text in malformed_samples.items():
             job_task = await task_repo.get(f"cp-job-{label}")
@@ -815,12 +873,44 @@ async def test_checkpoint_malformed_whitespace_double_encoded_guard_and_lossless
         restored_double = (
             await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-double'"))
         ).scalar_one()
-        assert json.loads(restored_double) == double_cp_inner
+        assert restored_double == double_encoded_text
 
         restored_extra = (
             await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-extra-keys'"))
         ).scalar_one()
         assert json.loads(restored_extra) == {"__legacy_malformed_text__": "keep", "extra": 1}
+
+        restored_extra_huge = (
+            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-extra-huge-num'"))
+        ).scalar_one()
+        assert restored_extra_huge == '{"__legacy_malformed_text__": "keep", "more": 1e200000}'
+
+        restored_nul_escape = (
+            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-nul-escape'"))
+        ).scalar_one()
+        assert restored_nul_escape == '{"note": "\\u0000"}'
+
+        restored_marker_collision = (
+            await conn.execute(
+                text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-marker-collision'")
+            )
+        ).scalar_one()
+        assert restored_marker_collision == '{"__legacy_malformed_text__": "foo"}'
+
+        restored_big_int = (
+            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-big-int'"))
+        ).scalar_one()
+        assert restored_big_int == "9223372036854775809"
+
+        restored_huge_exp = (
+            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-huge-exp'"))
+        ).scalar_one()
+        assert restored_huge_exp == "1e999"
+
+        restored_json_null = (
+            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-json-null-nojob'"))
+        ).scalar_one()
+        assert restored_json_null == "null"
 
         restored_nonstr = (
             await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-non-str-val'"))
@@ -1052,5 +1142,41 @@ async def test_sqlite_parity_guard_catches_injected_schema_regressions(tmp_path:
         async with eng_idx.connect() as conn:
             with pytest.raises(AssertionError, match="expressions drift"):
                 await conn.run_sync(assert_strict_orm_parity)
+
+        # 3d. Double quotes inside SQL string literal must NOT be stripped by normalization.
+        async with eng_idx.begin() as conn:
+            await conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
+            await conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
+                    "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, '')) "
+                    "WHERE status IN ('\"queued\"', 'running')"
+                )
+            )
+        async with eng_idx.connect() as conn:
+            with pytest.raises(AssertionError, match="WHERE predicate drift"):
+                await conn.run_sync(assert_strict_orm_parity)
+
+        # 3e. Drifting ONLY ORM index uniqueness (unique=False) must fail against the DB unique index.
+        async with eng_idx.begin() as conn:
+            await conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
+            await conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
+                    "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, '')) "
+                    "WHERE status IN ('queued', 'running')"
+                )
+            )
+        from lib.db.base import Base
+
+        orm_idx = next(idx for idx in Base.metadata.tables["tasks"].indexes if idx.name == "idx_tasks_dedupe_active")
+        original_unique = orm_idx.unique
+        orm_idx.unique = False
+        try:
+            async with eng_idx.connect() as conn:
+                with pytest.raises(AssertionError, match="UNIQUE drift"):
+                    await conn.run_sync(assert_strict_orm_parity)
+        finally:
+            orm_idx.unique = original_unique
     finally:
         await eng_idx.dispose()
