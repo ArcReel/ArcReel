@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { TFunction } from "i18next";
 import { ChevronRight, CloudUpload, Loader2, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
@@ -239,7 +240,7 @@ interface LinkRowProps {
 
 function linkDetail(
   link: ProviderAssetLink,
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction<readonly ["assets", "common"]>,
 ): { summary: string; raw: string | null } | null {
   if (link.state === "failed") {
     if (link.error_code && PROVIDER_ASSET_LOCAL_FAILURES.has(link.error_code)) {

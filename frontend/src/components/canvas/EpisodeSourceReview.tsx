@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Anchor, ChevronRight } from "lucide-react";
 import { Link } from "wouter";
@@ -62,7 +63,7 @@ function GuideContent({ meta }: { meta: EpisodeMeta | undefined }) {
   );
 }
 
-function guideSummary(meta: EpisodeMeta | undefined, t: (key: string, options?: Record<string, unknown>) => string) {
+function guideSummary(meta: EpisodeMeta | undefined, t: TFunction<"dashboard">) {
   const beats = meta?.outline?.story_beats?.length ?? 0;
   return [
     beats > 0 ? t("episode_workspace_guide_beats", { count: beats }) : null,
