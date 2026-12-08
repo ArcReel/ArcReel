@@ -84,6 +84,25 @@ describe("TextTierFields", () => {
     expect(screen.queryByText("按用途指定模型")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["ark-coding-plan/model", true],
+    ["gemini/g25", false],
+  ] as const)("checks hidden tiers against the inherited simple model %s", (simple, expectedRisk) => {
+    render(
+      <TextTierFields
+        value={EMPTY}
+        onChange={() => {}}
+        options={OPTIONS}
+        providerNames={PROVIDER_NAMES}
+        defaultLabel="使用全局默认"
+        fallbacks={{ default: "ark/qwen", simple, complex: "ark/qwen" }}
+        planRiskProviders={new Set(["ark-coding-plan"])}
+        showTiers={false}
+      />,
+    );
+    expect(screen.queryByRole("note") !== null).toBe(expectedRisk);
+  });
+
   it("calls onChange writing only the edited tier key", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

@@ -13,19 +13,21 @@ from fastapi.testclient import TestClient
 
 from lib.db import get_async_session
 from server.routers import custom_providers, providers
+from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.http_capture import capture_http
 
 
 def _make_app(session_factory) -> FastAPI:
     app = FastAPI()
-    app.include_router(providers.router, prefix="/api/v1")
-    app.include_router(custom_providers.router, prefix="/api/v1")
+    app.include_router(providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    app.include_router(custom_providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
 
     async def _override_session():
         async with session_factory() as session:
             yield session
 
     app.dependency_overrides[get_async_session] = _override_session
+    override_auth(app)
     return app
 
 
@@ -38,6 +40,11 @@ def test_providers_api_exposes_vendor_grouping_site_presets_and_risk_hints(custo
 
         assert len({p["vendor_id"] for p in by_id.values()}) == 14
         assert len(by_id) == 21
+        openai_models = by_id["openai"]["models"]
+        for model_id in ("o3-pro", "gpt-5.3-codex", "gpt-5.4-pro", "gpt-5.5-pro"):
+            assert openai_models[model_id]["agent_protocols"] == ["openai_responses"]
+            assert openai_models[model_id]["default_agent_protocol"] == "openai_responses"
+        assert openai_models["gpt-5.4-mini"]["agent_protocols"] == ["openai_responses", "openai_chat"]
 
         assert by_id["ark"]["vendor_id"] == "ark"
         assert by_id["ark"]["default_billing_mode"] == "metered"
@@ -60,6 +67,20 @@ def test_providers_api_exposes_vendor_grouping_site_presets_and_risk_hints(custo
         assert body["default_agent_protocol"] == "anthropic"
 
 
+def test_builtin_anthropic_connectivity_stops_after_first_page(custom_providers_app_session_factory):
+    with TestClient(_make_app(custom_providers_app_session_factory)) as client, capture_http() as http:
+        created = client.post("/api/v1/providers/anthropic/credentials", json={"name": "key", "api_key": "test"})
+        assert created.status_code == 201
+        route = http.get("https://api.anthropic.com/v1/models").respond(
+            json={"data": [{"id": "a"}], "has_more": True, "last_id": "a"}
+        )
+        response = client.post("/api/v1/providers/anthropic/test")
+
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    assert route.call_count == 1
+
+
 def test_multi_plan_channels_coexist_independently_with_billing_mode(custom_providers_app_session_factory):
     app = _make_app(custom_providers_app_session_factory)
     with TestClient(app) as client:
@@ -79,22 +100,24 @@ def test_multi_plan_channels_coexist_independently_with_billing_mode(custom_prov
 
         c_coding = client.post(
             "/api/v1/providers/ark-coding-plan/credentials",
-            json={"name": "Ark Coding", "api_key": "sk-ark-coding", "billing_mode": "subscription"},
+            json={"name": "Ark Coding", "api_key": "sk-ark-coding", "billing_mode": "metered"},
         )
         assert c_coding.status_code == 201
         probe = client.post("/api/v1/providers/ark-coding-plan/test")
         assert probe.status_code == 200
         assert probe.json()["error_code"] == "unsupported"
         coding_id = c_coding.json()["id"]
-        assert c_coding.json()["billing_mode"] == "subscription"
+        assert c_coding.json()["billing_mode"] == "metered"
+        [created] = client.get("/api/v1/providers/ark-coding-plan/credentials").json()["credentials"]
+        assert created["billing_mode"] == "metered"
 
         patch_resp = client.patch(
             f"/api/v1/providers/ark-coding-plan/credentials/{coding_id}",
-            json={"billing_mode": "metered"},
+            json={"billing_mode": "subscription"},
         )
         assert patch_resp.status_code == 204
         listed = client.get("/api/v1/providers/ark-coding-plan/credentials").json()["credentials"]
-        assert listed[0]["billing_mode"] == "metered"
+        assert listed[0]["billing_mode"] == "subscription"
 
         by_id = {p["id"]: p for p in client.get("/api/v1/providers").json()["providers"]}
         assert by_id["ark"]["status"] == "ready"

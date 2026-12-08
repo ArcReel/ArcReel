@@ -10,6 +10,8 @@ from arcreel_catalog_core import MEDIA_TYPES, CatalogEntry
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.probe_clients import (
+    MAX_ANTHROPIC_MODEL_PAGES,
+    next_anthropic_model_cursor,
     open_google_aistudio_probe_client,
     open_openai_probe_client,
     openai_probe_extra_headers,
@@ -107,29 +109,35 @@ async def _discover_anthropic(base_url: str | None, api_key: str) -> list[dict]:
     一律拒绝，环回与私网放行（自建网关合法地跑在其中）。这道校验的主机名解析在 client 的
     I/O 超时预算之外，解析不通时一次请求最多再等 ``DNS_RESOLVE_TIMEOUT_SECONDS``。
 
-    返回 dict 与 OpenAI/Google 路径同形态，但 endpoint 字段为空字符串
-    （anthropic 不参与 ENDPOINT_REGISTRY 派发，前端只读 model_id）。
-
     Raises:
         InvalidAnthropicBaseUrlError: base_url 含 query / fragment / userinfo 或不是绝对 http(s) 地址。
         ArtifactDestinationRejectedError: 目标协议或解析出的地址不在允许范围内。
     """
     normalized = validate_anthropic_base_url(base_url or "https://api.anthropic.com")
     url = anthropic_endpoint_url(normalized, "/v1/models")
-    async with artifact_http_client(timeout=_DISCOVERY_TIMEOUT_SECONDS) as client:
-        resp = await client.get(url, headers=anthropic_auth_headers(api_key))
-        if resp.status_code == 401:
-            # 部分网关（火山方舟）只认 Authorization: Bearer，对 x-api-key 一律 401
-            resp = await client.get(url, headers=anthropic_auth_headers(api_key, bearer=True))
-    raise_for_status_redacted(resp)
-    data = resp.json()
-    entries = sorted(
-        (m for m in data.get("data", []) if m.get("id")),
-        key=lambda m: m["id"],
-    )
-    model_ids = [m["id"] for m in entries]
-    display_names = {m["id"]: m["display_name"] for m in entries if m.get("display_name")}
-    return _build_result_list(model_ids, "anthropic", display_names=display_names)
+    model_ids: dict[str, None] = {}
+    display_names: dict[str, str] = {}
+    seen_cursors: set[str] = set()
+    after_id = None
+    bearer = False
+    async with artifact_http_client(timeout=_DISCOVERY_TIMEOUT_SECONDS, follow_redirects=False) as client:
+        for _ in range(MAX_ANTHROPIC_MODEL_PAGES):
+            params = {"after_id": after_id} if after_id is not None else None
+            resp = await client.get(url, params=params, headers=anthropic_auth_headers(api_key, bearer=bearer))
+            if resp.status_code == 401 and api_key and not bearer:
+                bearer = True
+                resp = await client.get(url, params=params, headers=anthropic_auth_headers(api_key, bearer=True))
+            raise_for_status_redacted(resp)
+            payload = resp.json()
+            for model in payload.get("data", []):
+                if isinstance(model, Mapping) and isinstance(model_id := model.get("id"), str) and model_id:
+                    model_ids[model_id] = None
+                    if isinstance(name := model.get("display_name"), str) and name:
+                        display_names.setdefault(model_id, name)
+            after_id = next_anthropic_model_cursor(payload, seen_cursors)
+            if after_id is None:
+                break
+    return await asyncio.to_thread(_build_result_list, sorted(model_ids), "anthropic", display_names=display_names)
 
 
 def match_discovered_model(

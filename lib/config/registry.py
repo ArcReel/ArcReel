@@ -673,7 +673,7 @@ def effective_builtin_agent_protocols(
     if meta is None or not meta.agent_protocols:
         return (), None
     channel_allowed = set(meta.agent_protocols)
-    if model_protocols:
+    if model_protocols is not None:
         routes = tuple(dict.fromkeys(p for p in model_protocols if p in channel_allowed))
     else:
         routes = meta.agent_protocols

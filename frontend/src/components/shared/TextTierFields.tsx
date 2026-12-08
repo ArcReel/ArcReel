@@ -52,6 +52,19 @@ function providerIdFromBackend(backend: string | null | undefined): string | nul
   return slash === -1 ? backend : backend.slice(0, slash);
 }
 
+function hasEffectivePlanRisk({
+  value,
+  fallbacks,
+  auto,
+  planRiskProviders,
+}: Pick<TextTierFieldsProps, "value" | "fallbacks" | "auto" | "planRiskProviders">): boolean {
+  if (!planRiskProviders?.size) return false;
+  return (["default", "simple", "complex"] as const).some((tier) => {
+    const provider = providerIdFromBackend(value[tier] || fallbacks?.[tier] || auto);
+    return provider !== null && planRiskProviders.has(provider);
+  });
+}
+
 export function TextTierFields({
   value,
   onChange,
@@ -70,23 +83,7 @@ export function TextTierFields({
 }: TextTierFieldsProps) {
   const { t } = useTranslation("templates");
 
-  const activeTextBackends = [
-    value.default || fallbacks?.default || auto || "",
-    ...(showTiers
-      ? [
-          value.simple || fallbacks?.simple || auto || "",
-          value.complex || fallbacks?.complex || auto || "",
-        ]
-      : []),
-  ];
-  const hasPlanRisk = Boolean(
-    planRiskProviders &&
-      planRiskProviders.size > 0 &&
-      activeTextBackends.some((backend) => {
-        const providerId = providerIdFromBackend(backend);
-        return providerId !== null && planRiskProviders.has(providerId);
-      }),
-  );
+  const hasPlanRisk = hasEffectivePlanRisk({ value, fallbacks, auto, planRiskProviders });
 
   const subFields: LayeredSubField[] = SUB_TIERS.map(({ key, reasoningKey, labelKey, captionKey }) => {
     const effortValue = value[reasoningKey] ?? "";

@@ -6,6 +6,7 @@ import { cn } from "cn";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
+import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   AlertDialog,
@@ -564,25 +565,39 @@ function CredentialDialog({
     return { mode: "edit", credId: current.id, changed };
   };
 
-  const handleSubmit = async () => {
-    if (!name.trim()) return;
+  const dirty =
+    name !== (cred?.name ?? "") ||
+    baseUrl !== (cred?.base_url ?? "") ||
+    billingMode !== (cred?.billing_mode ?? defaultBillingMode) ||
+    Object.values(secrets).some(Boolean) ||
+    (!editing && file !== null);
+
+  const handleSubmit = async (): Promise<boolean> => {
+    if (!name.trim()) return false;
     setSubmitting(true);
     setError(null);
     try {
       const done = cred ? await submitEdit(cred) : await submitAdd();
-      if (done) onDone(done);
+      if (!done) return false;
+      onDone(done);
+      return true;
     } catch (err) {
       setError(errMsg(err));
+      return false;
     } finally {
       setSubmitting(false);
     }
   };
 
+  useLeaveGuard({ dirty, saving: submitting, save: handleSubmit, discard: onCancel });
+  const confirmLeave = useConfirmLeave();
+  const requestClose = () => confirmLeave(onCancel);
+
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !submitting) onCancel();
+        if (!open && !submitting) requestClose();
       }}
     >
       <DialogContent initialFocus={nameRef}>
@@ -725,7 +740,7 @@ function CredentialDialog({
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="outline" disabled={submitting} onClick={onCancel}>
+            <Button variant="outline" disabled={submitting} onClick={requestClose}>
               {t("common:cancel")}
             </Button>
             <Button type="submit" disabled={submitting || !name.trim()}>

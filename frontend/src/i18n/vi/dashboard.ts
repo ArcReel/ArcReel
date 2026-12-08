@@ -1971,7 +1971,7 @@ export default {
   'billing_mode_label': 'Chế độ tính phí',
   'billing_mode_metered': 'Trả theo mức dùng',
   'billing_mode_subscription': 'Gói / Thuê bao',
-  'billing_mode_help': 'Phân loại mức sử dụng của thông tin xác thực này theo hình thức trả theo mức dùng hoặc thuê bao.',
+  'billing_mode_help': 'Ghi lại hình thức thanh toán của thông tin xác thực này (trả theo mức sử dụng hoặc thuê bao) để phân biệt các gói truy cập.',
   'provider_site_preset_label': 'Khu vực máy chủ',
   'discovery_not_applicable': 'Lấy mô hình không áp dụng cho ComfyUI: gọi được gì là do các workflow bạn nhập quyết định. Hãy nhập một endpoint ComfyUI ở mục "Endpoint", rồi chọn nó trong vùng chỉnh sửa của mô hình.',
   'cp_comfyui_connectivity_hint': 'Kiểm tra kết nối gửi khóa dưới dạng Bearer trần tới /system_stats (để trống khóa thì không kèm thông tin xác thực). Nếu reverse proxy của bạn xác thực bằng header tùy chỉnh, kiểm tra này có thể báo không truy cập được — khi đó hãy kiểm tra trong trang kiểm thử điểm cuối.',

@@ -284,8 +284,10 @@ export function CustomProviderForm({
   const comfyuiEndpoints = useMemo(() => catalogEndpoints.filter(isComfyuiEndpoint), [catalogEndpoints]);
   const noComfyuiEndpointYet = isComfyui && comfyuiEndpoints.length === 0;
   const addModel = () => {
-    const endpoint = isComfyui ? comfyuiEndpoints[0]?.key : undefined;
-    const row = endpoint ? newModelRow({ endpoint }) : newModelRow();
+    let endpoint: EndpointKey | undefined;
+    if (isComfyui) endpoint = comfyuiEndpoints[0]?.key;
+    else if (discoveryFormat === "anthropic") endpoint = "anthropic-messages";
+    const row = newModelRow(endpoint ? { endpoint } : undefined);
     updateModels((rows) => [...rows, row]);
     setExpanded((prev) => new Set(prev).add(row.key));
   };

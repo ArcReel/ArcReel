@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { API } from "@/api";
 import { createDeferred } from "@/test/deferred";
 import type { CredentialSecretField, ProviderCredential } from "@/types";
@@ -73,6 +74,34 @@ describe("pages/CredentialList", () => {
     const dialog = await openAddDialog();
     expect(within(dialog).getByLabelText("名称")).toBeInTheDocument();
     expect(within(dialog).queryByLabelText(BASE_URL_LABEL)).not.toBeInTheDocument();
+  });
+
+  it("guards billing mode edits and lets the user save before leaving", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [mockCred({ billing_mode: "metered" })] });
+    const update = vi.spyOn(API, "updateCredential").mockResolvedValue();
+    render(
+      <LeaveGuardProvider>
+        <CredentialList
+          providerId="dashscope"
+          supportsBaseUrl={false}
+          secretFields={API_KEY_FIELDS}
+          secretFieldGroups={[["api_key"]]}
+        />
+      </LeaveGuardProvider>,
+    );
+    const dialog = within(await openEditDialog("默认账号"));
+    await user.click(dialog.getByRole("combobox", { name: "计费模式" }));
+    await user.click(await screen.findByRole("option", { name: "套餐 / 订阅" }));
+    await user.click(dialog.getByRole("button", { name: "取消" }));
+
+    const leave = within(await screen.findByRole("alertdialog"));
+    await user.click(leave.getByRole("button", { name: "保存并离开" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(update).toHaveBeenCalledWith("dashscope", 1, { billing_mode: "subscription" });
+
+    fireEvent.click(within(await openEditDialog("默认账号")).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("switches the active key immediately and reports the change", async () => {

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -28,13 +29,13 @@ def _column_map(db_path: Path, table: str) -> dict[str, dict[str, object]]:
 
 
 def _table_sql(db_path: Path, table: str) -> str:
-    with sqlite3.connect(db_path) as conn:
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
         row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
         return str(row[0]) if row and row[0] else ""
 
 
 def _index_names(db_path: Path, table: str) -> set[str]:
-    with sqlite3.connect(db_path) as conn:
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
         rows = conn.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=?", (table,)).fetchall()
         return {str(r[0]) for r in rows}
 
@@ -49,7 +50,7 @@ def test_provider_billing_mode_and_credential_autoincrement_migration(
     assert "billing_mode" not in _column_map(db_path, "provider_credential")
     assert "billing_mode" not in _column_map(db_path, "custom_provider")
 
-    with sqlite3.connect(db_path) as conn:
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
         conn.execute(
             """
             INSERT INTO provider_credential (provider, name, api_key, is_active, created_at, updated_at)
@@ -63,7 +64,6 @@ def test_provider_billing_mode_and_credential_autoincrement_migration(
             VALUES ('My Relay', 'openai', 'https://relay.example.com', 'sk-relay', '2026-01-01 00:00:00', '2026-01-01 00:00:00')
             """
         )
-        conn.commit()
 
     command.upgrade(cfg, revision)
 
@@ -74,7 +74,7 @@ def test_provider_billing_mode_and_credential_autoincrement_migration(
         db_path, "provider_credential"
     )
 
-    with sqlite3.connect(db_path) as conn:
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
         rows = dict(conn.execute("SELECT provider, billing_mode FROM provider_credential").fetchall())
         assert rows == {"ark": "metered", "ark-agent-plan": "subscription"}
         custom_mode = conn.execute("SELECT billing_mode FROM custom_provider WHERE display_name='My Relay'").fetchone()
@@ -98,7 +98,6 @@ def test_provider_billing_mode_and_credential_autoincrement_migration(
         )
         new_id = conn.execute("SELECT id FROM provider_credential WHERE provider='ark-coding-plan'").fetchone()[0]
         assert new_id > max_id
-        conn.commit()
 
     command.downgrade(cfg, parent)
     assert "billing_mode" not in _column_map(db_path, "provider_credential")
@@ -127,18 +126,52 @@ def test_rebuild_preserves_deleted_ids(alembic_at, migration_revisions, reupgrad
             VALUES (?, 'openai', 'https://relay.example.com', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         """,
     }
-    with sqlite3.connect(db_path) as conn:
+    deletes = {
+        "provider_credential": "DELETE FROM provider_credential WHERE id = 2",
+        "custom_provider": "DELETE FROM custom_provider WHERE id = 2",
+    }
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
         for table, statement in inserts.items():
             assert conn.execute(statement, ("one",)).lastrowid == 1
             assert conn.execute(statement, ("two",)).lastrowid == 2
-            conn.execute(f"DELETE FROM {table} WHERE id = 2")
+            conn.execute(deletes[table])
 
     command.downgrade(cfg, parent)
     if reupgrade:
         command.upgrade(cfg, revision)
 
-    with sqlite3.connect(db_path) as conn:
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
         for statement in inserts.values():
             new_id = conn.execute(statement, ("three",)).lastrowid
             assert new_id is not None
             assert new_id >= 3
+
+
+def test_first_upgrade_reserves_deleted_builtin_credential_referenced_by_binding(alembic_at, migration_revisions):
+    revision, parent = migration_revisions("*_provider_billing_mode_and_credential_autoincrement.py")
+    cfg, db_path = alembic_at(parent)
+    insert = """
+        INSERT INTO provider_credential (provider, name, is_active, created_at, updated_at)
+        VALUES ('ark', ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    """
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
+        assert conn.execute(insert, ("one",)).lastrowid == 1
+        assert conn.execute(insert, ("two",)).lastrowid == 2
+        conn.execute("""
+            INSERT INTO asset_library_account
+                (site, name, region, project_name, access_key_id, secret_access_key, created_at, updated_at)
+            VALUES ('cn', 'library', 'cn', 'test', '', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        """)
+        conn.execute("""
+            INSERT INTO asset_library_binding
+                (account_id, credential_type, credential_id, confirmed_fingerprint, confirmed_at, created_at, updated_at)
+            VALUES (1, 'builtin', 2, 'fingerprint', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        """)
+        conn.execute("DELETE FROM provider_credential WHERE id = 2")
+
+    command.upgrade(cfg, revision)
+
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
+        new_id = conn.execute(insert, ("three",)).lastrowid
+        assert new_id is not None
+        assert new_id >= 3

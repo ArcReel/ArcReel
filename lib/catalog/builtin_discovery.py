@@ -17,10 +17,12 @@ from arcreel_catalog_core import CatalogEntry
 from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.probe_clients import (
     DEFAULT_DISCOVERY_TIMEOUT_SECONDS,
+    MAX_ANTHROPIC_MODEL_PAGES,
     XAI_OPENAI_BASE_URL,
     ProbeConfigError,
     fetch_anthropic_models_sync,
     load_vertex_probe_credentials,
+    next_anthropic_model_cursor,
     open_google_aistudio_probe_client,
     open_google_vertex_probe_client,
     open_openai_probe_client,
@@ -226,10 +228,20 @@ def _list_openai(api_key: str | None, base_url: str, *, timeout: float = _LIST_T
 
 
 def _list_anthropic(api_key: str | None, base_url: str, *, timeout: float = _LIST_TIMEOUT_SECONDS) -> list[str]:
-    resp = fetch_anthropic_models_sync(base_url, api_key, timeout=timeout)
-    raise_for_status_redacted(resp)
-    payload = resp.json()
-    return [m["id"] for m in payload.get("data", []) if isinstance(m, Mapping) and m.get("id")]
+    ids: dict[str, None] = {}
+    seen_cursors: set[str] = set()
+    after_id = None
+    for _ in range(MAX_ANTHROPIC_MODEL_PAGES):
+        resp = fetch_anthropic_models_sync(base_url, api_key, timeout=timeout, after_id=after_id)
+        raise_for_status_redacted(resp)
+        payload = resp.json()
+        for model in payload.get("data", []):
+            if isinstance(model, Mapping) and isinstance(model_id := model.get("id"), str) and model_id:
+                ids[model_id] = None
+        after_id = next_anthropic_model_cursor(payload, seen_cursors)
+        if after_id is None:
+            break
+    return list(ids)
 
 
 def _short_name(name: str | None) -> str:

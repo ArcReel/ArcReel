@@ -71,6 +71,21 @@ def _sse(text: str, *, usage: dict, output_tokens: int, stop_reason: str = "end_
     return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode())
 
 
+@pytest.mark.parametrize(("host", "expected_key"), [("relay.example.com", "sk-relay"), ("other.example.com", None)])
+async def test_redirect_only_sends_auth_to_original_origin(host, expected_key):
+    backend = create_custom_backend(provider=_provider(), model_id="claude-x", endpoint="anthropic-messages")
+    target_url = f"https://{host}/redirected/messages"
+    with capture_http() as router:
+        source = router.post(_MESSAGES_URL).respond(307, headers={"location": target_url})
+        target = router.post(target_url).mock(return_value=_sse("ok", usage={}, output_tokens=1))
+        result = await backend.generate(TextGenerationRequest(prompt="hello"))
+
+    assert result.text == "ok"
+    assert only_request(source).headers["x-api-key"] == "sk-relay"
+    assert only_request(target).headers.get("x-api-key") == expected_key
+    assert "authorization" not in only_request(target).headers
+
+
 @pytest.mark.parametrize(("requested", "sent"), [(None, 16384), (4000, 4000)])
 async def test_structured_output_with_image_is_encoded_natively(tmp_path: Path, requested, sent):
     image = tmp_path / "ref.png"

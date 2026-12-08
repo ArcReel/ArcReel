@@ -28,7 +28,14 @@ def _preserve_sqlite_sequence(table: Literal["provider_credential", "custom_prov
     seq = 0
     if bind.scalar(sa.text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")):
         seq = bind.scalar(sa.text("SELECT seq FROM sqlite_sequence WHERE name = :table"), {"table": table})
-    high_water = max(max_id or 0, seq or 0)
+    binding_id = 0
+    if table == "provider_credential" and bind.scalar(
+        sa.text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'asset_library_binding'")
+    ):
+        binding_id = bind.scalar(
+            sa.text("SELECT MAX(credential_id) FROM asset_library_binding WHERE credential_type = 'builtin'")
+        )
+    high_water = max(max_id or 0, seq or 0, binding_id or 0)
     yield
     if high_water:
         params = {"table": table, "hw": high_water}

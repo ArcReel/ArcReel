@@ -332,6 +332,28 @@ class TestUnknownFormat:
 
 
 class TestDiscoverModelsAnthropic:
+    async def test_pages_preserve_ids_and_first_display_name(self):
+        from lib.custom_provider.discovery import discover_models
+
+        with capture_http() as http:
+            route = http.get("https://relay.example.com/v1/models").mock(
+                side_effect=[
+                    httpx.Response(
+                        200, json={"data": [{"id": "z", "display_name": "First"}], "has_more": True, "last_id": "z"}
+                    ),
+                    httpx.Response(
+                        200, json={"data": [{"id": "z", "display_name": "Duplicate"}, {"id": "a"}], "has_more": False}
+                    ),
+                ]
+            )
+            models = await discover_models(
+                discovery_format="anthropic", base_url="https://relay.example.com", api_key="key"
+            )
+
+        assert [dict(call.request.url.params) for call in route.calls] == [{}, {"after_id": "z"}]
+        assert [model["model_id"] for model in models] == ["a", "z"]
+        assert models[1]["display_name"] == "First"
+
     async def test_basic_discovery(self):
         """Anthropic 协议返回的模型按 id 排序，附带 anthropic-messages 端点与首条默认标记并保留上游 display_name。"""
         from lib.custom_provider.discovery import discover_models

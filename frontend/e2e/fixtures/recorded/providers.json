@@ -2290,8 +2290,7 @@
             "reference_route_audio_track": "always_off",
             "voice_consistency": "none",
             "agent_protocols": [
-              "openai_responses",
-              "openai_chat"
+              "openai_responses"
             ],
             "default_agent_protocol": "openai_responses"
           },
@@ -2352,8 +2351,7 @@
             "reference_route_audio_track": "always_off",
             "voice_consistency": "none",
             "agent_protocols": [
-              "openai_responses",
-              "openai_chat"
+              "openai_responses"
             ],
             "default_agent_protocol": "openai_responses"
           },
@@ -2394,8 +2392,7 @@
             "reference_route_audio_track": "always_off",
             "voice_consistency": "none",
             "agent_protocols": [
-              "openai_responses",
-              "openai_chat"
+              "openai_responses"
             ],
             "default_agent_protocol": "openai_responses"
           },

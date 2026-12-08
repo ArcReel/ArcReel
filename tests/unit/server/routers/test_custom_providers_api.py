@@ -570,6 +570,48 @@ def _google_models_page(count: int) -> dict[str, object]:
 
 
 class TestConnectionTest:
+    @pytest.mark.parametrize(("status", "error_code"), [(200, None), (403, "permission_denied"), (503, "unknown")])
+    def test_anthropic_probe_retries_after_closing_401_and_limits_body(
+        self, custom_providers_client, status, error_code
+    ):
+        from lib.backends.artifact_download_guard import ERROR_BODY_MAX_BYTES
+
+        class ProbeBody(httpx.AsyncByteStream):
+            def __init__(self, *, allow_error_prefix=False):
+                self.allow_error_prefix = allow_error_prefix
+                self.closed = False
+
+            async def __aiter__(self):
+                if self.allow_error_prefix:
+                    yield b"x" * ERROR_BODY_MAX_BYTES
+                pytest.fail("probe read beyond the allowed response body")
+
+            async def aclose(self):
+                self.closed = True
+
+        unauthorized = ProbeBody()
+        final = ProbeBody(allow_error_prefix=status != 200)
+
+        def respond(request):
+            if "x-api-key" in request.headers:
+                return httpx.Response(401, stream=unauthorized)
+            assert unauthorized.closed
+            assert request.headers["authorization"] == "Bearer test"
+            assert "x-api-key" not in request.headers
+            return httpx.Response(status, stream=final)
+
+        with capture_http() as http:
+            route = http.get("https://relay.example.com/v1/models").mock(side_effect=respond)
+            response = custom_providers_client.post(
+                "/api/v1/custom-providers/test",
+                json={"discovery_format": "anthropic", "base_url": "https://relay.example.com", "api_key": "test"},
+            )
+        assert route.call_count == 2
+        assert final.closed
+        assert response.status_code == 200
+        assert response.json()["success"] is (status == 200)
+        assert response.json()["error_code"] == error_code
+
     def test_openai_success_first_page_only_and_empty_page(self, custom_providers_client: TestClient):
         with capture_http(assert_all_called=True) as http:
             route = http.get("https://api.example.com/v1/models").respond(

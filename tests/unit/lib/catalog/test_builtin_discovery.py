@@ -44,6 +44,19 @@ def test_openai_form_lists_ids_from_provider_base_url(provider_id: str, base_url
     assert sorted(ids) == ["a-model", "b-model"]
 
 
+def test_anthropic_discovery_pages_preserve_order_and_stop_on_repeated_cursor():
+    with capture_http() as http:
+        route = http.get("https://source.example/v1/models").mock(
+            side_effect=[
+                httpx.Response(200, json={"data": [{"id": "z"}, {"id": "a"}], "has_more": True, "last_id": "a"}),
+                httpx.Response(200, json={"data": [{"id": "a"}, {"id": "b"}], "has_more": True, "last_id": "a"}),
+            ]
+        )
+        ids = builtin_discovery.list_model_ids("anthropic", {"base_url": "https://source.example", "api_key": "test"})
+    assert ids == ["z", "a", "b"]
+    assert [dict(call.request.url.params) for call in route.calls] == [{}, {"after_id": "a"}]
+
+
 @pytest.mark.parametrize("bearer_retry", [False, True])
 def test_anthropic_models_redirect_scopes_credentials_to_initial_origin(bearer_retry):
     with capture_http() as http:

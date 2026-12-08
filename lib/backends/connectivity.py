@@ -550,17 +550,19 @@ async def _probe_custom_comfyui(
     return _t("connectivity_check_comfyui_ok_unknown_version")
 
 
-async def _probe_custom_anthropic(base_url: str, api_key: str, timeout_seconds: float) -> str | None:
+async def _probe_custom_anthropic(base_url: str, api_key: str, timeout_seconds: float) -> None:
     """自定义 Anthropic 协议只读 ``GET /v1/models`` 探针，出站地址经 ``artifact_http_client`` 校验。"""
     normalized = validate_anthropic_base_url(base_url or OFFICIAL_ANTHROPIC_BASE_URL)
     url = anthropic_endpoint_url(normalized, "/v1/models")
     key = (api_key or "").strip()
-    async with artifact_http_client(timeout=timeout_seconds) as client:
-        resp = await client.get(url, headers=anthropic_auth_headers(key))
-        if resp.status_code == 401 and key:
-            resp = await client.get(url, headers=anthropic_auth_headers(key, bearer=True))
-    raise_for_status_redacted(resp)
-    return None
+    async with artifact_http_client(timeout=timeout_seconds, follow_redirects=False) as client:
+        for bearer in (False, True):
+            async with client.stream("GET", url, headers=anthropic_auth_headers(key, bearer=bearer)) as resp:
+                if not bearer and key and resp.status_code == 401:
+                    continue
+                if not resp.is_success:
+                    raise_for_status_redacted(await buffered_error_response(resp))
+                return
 
 
 async def run_custom_connectivity_check(

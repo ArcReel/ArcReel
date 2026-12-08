@@ -16265,7 +16265,11 @@
         {
           "api_model_name": "gpt-5.3-codex",
           "entry": "openai/gpt-5.3-codex",
-          "endpoint": "openai-responses"
+          "endpoint": "openai-responses",
+          "agent_protocols": [
+            "openai_responses"
+          ],
+          "default_agent_protocol": "openai_responses"
         },
         {
           "api_model_name": "gpt-5.4",
@@ -16280,7 +16284,11 @@
         {
           "api_model_name": "gpt-5.4-pro",
           "entry": "openai/gpt-5.4-pro",
-          "endpoint": "openai-responses"
+          "endpoint": "openai-responses",
+          "agent_protocols": [
+            "openai_responses"
+          ],
+          "default_agent_protocol": "openai_responses"
         },
         {
           "api_model_name": "gpt-5.5",
@@ -16290,7 +16298,11 @@
         {
           "api_model_name": "gpt-5.5-pro",
           "entry": "openai/gpt-5.5-pro",
-          "endpoint": "openai-responses"
+          "endpoint": "openai-responses",
+          "agent_protocols": [
+            "openai_responses"
+          ],
+          "default_agent_protocol": "openai_responses"
         },
         {
           "api_model_name": "gpt-5.6",

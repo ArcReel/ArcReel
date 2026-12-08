@@ -95,6 +95,7 @@ def test_protocol_missing_from_site_stays_unavailable(monkeypatch):
 
 
 def test_effective_builtin_agent_protocols_respects_overrides_and_vertex_exclusion():
+    assert effective_builtin_agent_protocols("openai", media_type="text", model_protocols=[]) == ((), None)
     assert effective_builtin_agent_protocols("gemini-vertex", media_type="text") == ((), None)
     assert effective_builtin_agent_protocols("anthropic", media_type="text") == (("anthropic",), "anthropic")
     assert effective_builtin_agent_protocols("anthropic", media_type="image") == ((), None)

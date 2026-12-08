@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
 DEFAULT_PROBE_TIMEOUT_SECONDS = 15.0
 DEFAULT_DISCOVERY_TIMEOUT_SECONDS = 30.0
+MAX_ANTHROPIC_MODEL_PAGES = 20
 
 XAI_OPENAI_BASE_URL = "https://api.x.ai/v1"
 
@@ -119,8 +120,21 @@ def resolve_google_aistudio_base_url(configured: str | None, *, require_explicit
     return ensure_google_base_url(validated) or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
 
 
+def next_anthropic_model_cursor(payload: Mapping[str, Any], seen: set[str]) -> str | None:
+    cursor = payload.get("last_id")
+    if payload.get("has_more") is not True or not isinstance(cursor, str) or not cursor.strip() or cursor in seen:
+        return None
+    seen.add(cursor)
+    return cursor
+
+
 def fetch_anthropic_models_sync(
-    base_url: str | None, api_key: str | None, *, timeout: float, require_api_key: bool = True
+    base_url: str | None,
+    api_key: str | None,
+    *,
+    timeout: float,
+    require_api_key: bool = True,
+    after_id: str | None = None,
 ) -> httpx.Response:
     key = (api_key or "").strip()
     if require_api_key and not key:
@@ -130,7 +144,8 @@ def fetch_anthropic_models_sync(
     origin = url_origin(url)
     redirects = 0
     with httpx.Client(timeout=timeout, follow_redirects=False) as client:
-        request = client.build_request("GET", url, headers=anthropic_auth_headers(key))
+        params = {"after_id": after_id} if after_id is not None else None
+        request = client.build_request("GET", url, headers=anthropic_auth_headers(key), params=params)
         while True:
             response = client.send(request)
             if response.status_code == 401 and key and "x-api-key" in request.headers:
