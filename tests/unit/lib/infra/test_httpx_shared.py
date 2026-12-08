@@ -19,10 +19,12 @@ def test_default_ssl_context_returns_fresh_contexts_and_respects_trust_env(
     assert isinstance(ctx_b, ssl.SSLContext)
     assert ctx_a is not ctx_b
 
-    recorded: list[tuple[str | None, str | None]] = []
+    recorded: list[tuple[str | None, str | None, bool]] = []
 
-    def fake_create_default_context(*, cafile: str | None = None, capath: str | None = None) -> ssl.SSLContext:
-        recorded.append((cafile, capath))
+    def fake_create_default_context(
+        *, cafile: str | None = None, capath: str | None = None, cadata: str | None = None
+    ) -> ssl.SSLContext:
+        recorded.append((cafile, capath, cadata is not None))
         return ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 
     cert_dir = tmp_path / "certs"
@@ -32,16 +34,20 @@ def test_default_ssl_context_returns_fresh_contexts_and_respects_trust_env(
     monkeypatch.setattr(httpx_shared.ssl, "create_default_context", fake_create_default_context)
     monkeypatch.setenv("SSL_CERT_DIR", str(cert_dir))
     assert isinstance(httpx_shared.default_ssl_context(trust_env=True), ssl.SSLContext)
-    assert isinstance(httpx_shared.default_ssl_context(trust_env=False), ssl.SSLContext)
+    assert recorded == [(None, str(cert_dir), False)]
 
+    recorded.clear()
+    assert isinstance(httpx_shared.default_ssl_context(trust_env=False), ssl.SSLContext)
+    assert all(cafile is None and capath != str(cert_dir) for cafile, capath, _ in recorded)
+
+    recorded.clear()
     monkeypatch.setenv("SSL_CERT_FILE", str(cert_file))
     file_first_ctx = httpx_shared.default_ssl_context(trust_env=True)
     combined_ctx = httpx_shared.default_ssl_context(trust_env=True, combine_env_ca=True)
     assert file_first_ctx is not combined_ctx
     assert recorded == [
-        (None, str(cert_dir)),
-        (str(cert_file), None),
-        (str(cert_file), str(cert_dir)),
+        (str(cert_file), None, False),
+        (str(cert_file), str(cert_dir), False),
     ]
 
 
