@@ -177,6 +177,7 @@ def quote_video_request_from_price(facts: VideoRequestCostFacts, source: VideoPr
             media_type="video",
             requests=(usage,),
             provider_multiplier=1.0 if is_subscription else source.provider_multiplier,
+            model_multiplier=1.0 if is_subscription else None,
             estimate=True,
         )
     else:

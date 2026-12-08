@@ -599,6 +599,7 @@ async def _resolve_builtin_binding_from_credential(
     pricing = AgentPricing(
         provider_id=provider_id,
         source_kind="builtin",
+        model=model,
         multiplier=multiplier,
         model_multiplier=target.multiplier if target is not None else 1.0,
         entry_binding=entry.key.ref if entry is not None else None,
@@ -636,6 +637,7 @@ async def _resolve_custom_binding_from_provider(
     pricing = AgentPricing(
         provider_id=pid,
         source_kind="custom",
+        model=model_row.model_id if model_row is not None else None,
         multiplier=provider_multiplier,
         model_multiplier=model_multiplier,
         entry_binding=entry_binding,
@@ -727,9 +729,11 @@ async def resolve_session_runtime_source(
             raise MissingAgentConnectionError(connection_id)
     resolved_engine = conn.engine_kind if conn is not None else (engine_kind or "claude_code")
     billing_mode = _normalize_billing(conn.billing_mode, default="subscription") if conn is not None else "metered"
+    resolved_model = model or (conn.model if conn is not None else None)
     pricing = AgentPricing(
         provider_id=None,
         source_kind="direct",
+        model=resolved_model,
         multiplier=1.0,
         model_multiplier=1.0,
         entry_binding=None,
@@ -738,7 +742,7 @@ async def resolve_session_runtime_source(
     return ResolvedRuntimeSource(
         source_kind="direct",
         engine_kind=resolved_engine,
-        model=model or (conn.model if conn is not None else None),
+        model=resolved_model,
         billing_mode=billing_mode,
         pricing=pricing,
         connection=conn,
@@ -1379,6 +1383,7 @@ async def resolve_switch_target(
     pricing = AgentPricing(
         provider_id=None,
         source_kind="direct",
+        model=target_model,
         multiplier=1.0,
         model_multiplier=1.0,
         entry_binding=None,

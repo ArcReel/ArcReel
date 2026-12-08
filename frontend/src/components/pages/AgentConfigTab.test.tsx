@@ -153,7 +153,7 @@ describe("AgentConfigTab", () => {
     const item = await screen.findByRole("listitem", { name: "备用订阅" });
     await user.click(within(item).getByRole("button", { name: "删除" }));
     const dialog = await screen.findByRole("alertdialog");
-    await user.click(within(dialog).getByRole("button", { name: "删除" }));
+    await user.click(within(dialog).getByRole("button", { name: "删除接入" }));
 
     await waitFor(() => expect(screen.queryByRole("listitem", { name: "备用订阅" })).not.toBeInTheDocument());
   });

@@ -227,14 +227,14 @@ export function CredentialsSection({ onChange }: { onChange?: () => void }) {
           <AlertDialogHeader>
             <AlertDialogTitle>{t("cred_delete_confirm_title")}</AlertDialogTitle>
             <AlertDialogDescription>
-              {t("cred_delete_confirm_desc", { name: deleteTarget?.display_name ?? "" })}
+              {t("cred_delete_confirm", { name: deleteTarget?.display_name ?? "" })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deletingConn}>{t("common:cancel")}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={deletingConn} onClick={() => void confirmDelete()}>
               {deletingConn && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
-              {t("common:delete")}
+              {t("cred_delete_action")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -39,19 +39,21 @@ def price_builtin_call(
     ``requests`` 是这次调用所含各次供应商请求的用量，各自落上下文档、单独计价后相加；``estimate`` 的含义见
     :func:`lib.billing.metering.price_usage`。
     """
-    target = catalog.provider_model_price(provider, model, media_type)
-    if model_multiplier is None:
-        model_multiplier = target.multiplier if target is not None else 1.0
-    if target is None and entry_binding:
+    current_entry = catalog.provider_model_entry(provider, model, media_type) if entry_binding else None
+    current_ref = current_entry.key.ref if current_entry is not None else None
+    if entry_binding and current_ref != entry_binding:
         return price_custom_call(
             model=model,
             media_type=media_type,
             requests=requests,
             entry_binding=entry_binding,
             provider_multiplier=provider_multiplier,
-            model_multiplier=model_multiplier,
+            model_multiplier=1.0 if model_multiplier is None else model_multiplier,
             estimate=estimate,
         )
+    target = catalog.provider_model_price(provider, model, media_type)
+    if model_multiplier is None:
+        model_multiplier = target.multiplier if target is not None else 1.0
     multiplier = provider_multiplier * model_multiplier
     return price_requests(
         target.price if target is not None else None,

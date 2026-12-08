@@ -5,50 +5,24 @@ import { expect, type ApiOverrides } from "../support/test.ts";
 
 const PATH = "/app/settings?section=arcreel-agent";
 
-function tierStatus(
-  tier: string,
-  model_name: string,
-  entry_display_name: string | null,
-  manually_bound = false,
-  binding_stale = false,
-) {
-  return { tier, model_name, entry_display_name, manually_bound, binding_stale, priced: entry_display_name !== null };
-}
-
 const MANY_AGENT_CONNECTIONS: ApiOverrides = {
   "GET /api/v1/agent/connections": {
     status: 200,
     body: {
       connections: Array.from({ length: 8 }, (_, i) => ({
         id: i + 1,
-        auth_mode: "api_key",
-        billing_mode: "metered",
-        protocol: "anthropic",
-        engine_kind: "claude_code",
-        engine_override: false,
-        preset_id: "__custom__",
-        display_name: `自建 Anthropic 兼容网关 ${i + 1} · 华东二区备用线路（按量计费，仅限内部项目使用）`,
-        icon_key: null,
-        base_url: `https://anthropic-gateway-${i + 1}.internal.example.com/v1/proxy/claude-compatible/messages-endpoint`,
-        api_key_masked: "sk-ant-****…a1b2",
-        account_ref: null,
-        account_label: null,
-        plan_tier: null,
-        cli_path: null,
+        auth_mode: i % 2 === 0 ? "oauth" : "local_acp",
+        billing_mode: "subscription",
+        engine_kind: i % 2 === 0 ? "claude_code" : "acp",
+        preset_id: i % 2 === 0 ? null : "acp-custom",
+        display_name: `智能体直连 ${i + 1} · 华东二区备用订阅账号（仅限内部项目使用）`,
+        account_ref: i % 2 === 0 ? `acct-${i + 1}` : null,
+        account_label: i % 2 === 0 ? `team-${i + 1}@example.com` : null,
+        plan_tier: i % 2 === 0 ? "Max" : null,
+        cli_path: i % 2 === 0 ? null : `/usr/local/bin/custom-acp-${i + 1}`,
+        cli_args: i % 2 === 0 ? null : ["--stdio"],
         state_dir: null,
-        model: "claude-sonnet-4-5-20250929-extended-context-preview",
-        haiku_model: "claude-haiku-4-5-20251001",
-        sonnet_model: "claude-sonnet-4-5-20250929",
-        opus_model: "claude-opus-4-1-20250805",
-        subagent_model: "claude-haiku-4-5-20251001",
-        multiplier: 0.85,
-        tiers: [
-          tierStatus("model", "claude-sonnet-4-5-20250929-extended-context-preview", null),
-          tierStatus("haiku", "claude-haiku-4-5-20251001", "Claude Haiku 4.5"),
-          tierStatus("sonnet", "claude-sonnet-4-5-20250929", "Claude Sonnet 4.5", true),
-          tierStatus("opus", "claude-opus-4-1-20250805", null, false, true),
-          tierStatus("subagent", "claude-haiku-4-5-20251001", "Claude Haiku 4.5"),
-        ],
+        model: i % 2 === 0 ? "claude-sonnet-4-6" : null,
         is_active: i === 0,
         created_at: "2026-09-01T00:00:00Z",
       })),
@@ -77,7 +51,7 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
     api: MANY_AGENT_CONNECTIONS,
     ready: async (page) => {
       await sectionReady(page);
-      await page.getByRole("listitem", { name: /网关 8 ·/ }).waitFor();
+      await page.getByRole("listitem", { name: /直连 8 ·/ }).waitFor();
     },
     act: async (page) => {
       await page.getByRole("button", { name: "高级", exact: true }).click();
@@ -92,21 +66,27 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
     },
   },
   {
-    name: "添加智能体接入对话框展开模型路由后，内容可滚动到底，底部按钮始终可见",
+    name: "添加智能体接入对话框切换到本地 ACP 后，内容可滚动到底，底部按钮始终可见",
     viewports: "both",
     a11y: true,
     path: PATH,
+    api: {
+      "GET /api/v1/agent/acp/registry": {
+        status: 200,
+        body: { entries: [] },
+      },
+    },
     ready: sectionReady,
     act: async (page) => {
       await page.getByRole("button", { name: "添加接入" }).click();
       const dialog = page.getByRole("dialog", { name: "添加接入" });
-      await expect(dialog.getByRole("textbox", { name: "上游 API 密钥" })).toBeVisible();
-      await dialog.getByRole("button", { name: "高级模型路由" }).click();
-      const last = dialog.getByRole("combobox", { name: "智能体引擎" });
+      await dialog.getByTestId("auth-mode-local-acp").click();
+      await expect(dialog.getByTestId("acp-command-input")).toBeVisible();
+      const last = dialog.getByLabel("默认模型");
       await last.scrollIntoViewIfNeeded();
       await expect(last).toBeInViewport({ ratio: 1 });
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
-      await expect(dialog.getByRole("button", { name: "测试连接" })).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByRole("button", { name: "添加", exact: true })).toBeInViewport({ ratio: 1 });
     },
   },
   {
@@ -115,12 +95,12 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
     api: MANY_AGENT_CONNECTIONS,
     ready: async (page) => {
       await sectionReady(page);
-      await page.getByRole("listitem", { name: /网关 2 ·/ }).waitFor();
+      await page.getByRole("listitem", { name: /直连 2 ·/ }).waitFor();
     },
     act: async (page) => {
-      await page.getByRole("listitem", { name: /网关 2 ·/ }).getByRole("button", { name: "删除" }).click();
+      await page.getByRole("listitem", { name: /直连 2 ·/ }).getByRole("button", { name: "删除" }).click();
       const dialog = page.getByRole("alertdialog", { name: "删除智能体接入" });
-      await expect(dialog).toContainText("自建 Anthropic 兼容网关 2");
+      await expect(dialog).toContainText("智能体直连 2");
       await expect(dialog.getByRole("button", { name: "删除接入" })).toBeVisible();
       await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
     },

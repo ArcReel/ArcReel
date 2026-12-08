@@ -3285,7 +3285,7 @@ export default {
   'is_active': 'Active',
   'cred_delete_active_blocked': 'The active agent connection cannot be deleted. Activate another connection first.',
   'cred_delete_confirm_title': 'Delete agent connection',
-  'cred_delete_confirm': 'Deleting “{{name}}” removes its saved configuration, including its URL, upstream API key and model routing. This cannot be undone.',
+  'cred_delete_confirm': 'Deleting “{{name}}” removes this agent connection configuration. Existing sessions bound to it will require selecting another source before sending again. This cannot be undone.',
   'edit_credential_title': 'Edit agent connection',
   'preset_locked_in_edit': 'The provider type cannot be changed while editing.',
   'api_key_unchanged_hint': 'Leave empty to keep unchanged',

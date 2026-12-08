@@ -3285,7 +3285,7 @@ export default {
   'is_active': '生效中',
   'cred_delete_active_blocked': '生效中的智能体接入不能删除。请先将其他接入设为生效。',
   'cred_delete_confirm_title': '删除智能体接入',
-  'cred_delete_confirm': '删除「{{name}}」会移除此接入保存的配置，包括地址、上游 API 密钥和模型路由。此操作无法撤销。',
+  'cred_delete_confirm': '删除「{{name}}」会移除此智能体接入的配置，已绑定此接入的历史会话将无法继续发送，需要重新选择来源。此操作无法撤销。',
   'edit_credential_title': '编辑智能体接入',
   'preset_locked_in_edit': '编辑时不能更换供应商类型。',
   'api_key_unchanged_hint': '留空保持不变',

@@ -414,9 +414,9 @@ async def test_video_quote_and_batch_admission_recognize_subscription_plane(sess
     assert estimate.unpriced_count == 0
 
 
-@pytest.mark.parametrize("removed", [True, False], ids=["deleted", "edited"])
+@pytest.mark.parametrize("mutation", ["deleted", "edited", "rebound"])
 @pytest.mark.parametrize("billing_mode", ["metered", "subscription"])
-async def test_builtin_call_freezes_user_model_price_inputs(session_factory, removed, billing_mode):
+async def test_builtin_call_freezes_user_model_price_inputs(session_factory, mutation, billing_mode):
     model = catalog.UserAddedModel(
         "anthropic", "fixture-alias", "text", multiplier=2.5, entry_binding="anthropic/claude-sonnet-4-6"
     )
@@ -432,7 +432,14 @@ async def test_builtin_call_freezes_user_model_price_inputs(session_factory, rem
                 call_type="text",
                 billing_mode=billing_mode,
             )
-            catalog.install_user_added_models([] if removed else [replace(model, multiplier=0)])
+            if mutation == "deleted":
+                catalog.install_user_added_models([])
+            elif mutation == "edited":
+                catalog.install_user_added_models([replace(model, multiplier=0)])
+            else:
+                catalog.install_user_added_models(
+                    [replace(model, multiplier=0.5, entry_binding="anthropic/claude-opus-4-6")]
+                )
             await repo.finish_call(
                 call_id,
                 status=CallStatus.SUCCESS,
@@ -448,5 +455,133 @@ async def test_builtin_call_freezes_user_model_price_inputs(session_factory, rem
             else:
                 assert row.cost_amount == pytest.approx(15.0)
                 assert row.api_equivalent_cost is None
+    finally:
+        catalog.install_user_added_models([])
+
+
+@pytest.mark.parametrize("billing_mode", ["metered", "subscription"])
+async def test_official_anthropic_submodel_fallback_uses_reported_model_pricing(session_factory, billing_mode):
+    async with session_factory() as db:
+        cred = await CredentialRepository(db).create(
+            provider="anthropic",
+            name="Official Anthropic",
+            api_key="sk-ant-official",
+            billing_mode=billing_mode,
+        )
+        await db.commit()
+        runtime_source = await resolve_session_runtime_source(
+            db,
+            source_kind="provider",
+            provider_id="anthropic",
+            credential_type="builtin",
+            credential_id=cred.id,
+            wire_protocol="anthropic",
+            engine_kind="claude_code",
+            model="claude-sonnet-4-6",
+        )
+        assert runtime_source.pricing.entry_binding_for("claude-sonnet-4-6") == "anthropic/claude-sonnet-4-6"
+        assert runtime_source.pricing.entry_binding_for("claude-haiku-4-5-20251001") is None
+
+        repo = UsageRepository(db)
+        usage = (Usage(quantities=token_usage(input_tokens=1_000_000, output_tokens=0)),)
+        ids = await repo.record_agent_turn(
+            project_name="demo",
+            session_id="sess-submodel",
+            prompt="hello",
+            user_id="default",
+            provider="anthropic",
+            pricing=runtime_source.pricing,
+            status=CallStatus.SUCCESS,
+            calls=[
+                AgentModelCall(
+                    model="claude-sonnet-4-6",
+                    requests=usage,
+                    input_tokens=1_000_000,
+                    output_tokens=0,
+                    cache_read_tokens=0,
+                    cache_write_5m_tokens=0,
+                    cache_write_1h_tokens=0,
+                ),
+                AgentModelCall(
+                    model="claude-haiku-4-5-20251001",
+                    requests=usage,
+                    input_tokens=1_000_000,
+                    output_tokens=0,
+                    cache_read_tokens=0,
+                    cache_write_5m_tokens=0,
+                    cache_write_1h_tokens=0,
+                ),
+            ],
+            billing_mode=billing_mode,
+        )
+        sonnet_row = await db.get(ApiCall, ids[0])
+        haiku_row = await db.get(ApiCall, ids[1])
+        assert sonnet_row is not None
+        assert haiku_row is not None
+        if billing_mode == "subscription":
+            assert sonnet_row.cost_amount is None
+            assert haiku_row.cost_amount is None
+            assert sonnet_row.api_equivalent_cost == pytest.approx(3.0)
+            assert haiku_row.api_equivalent_cost == pytest.approx(1.0)
+        else:
+            assert sonnet_row.cost_amount == pytest.approx(3.0)
+            assert haiku_row.cost_amount == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("model_multiplier", [2.5, 0.0])
+def test_builtin_subscription_video_quote_excludes_model_multiplier(model_multiplier):
+    from lib.generation.video_request_facts import VideoRequestCostFacts, VideoRequestFacts
+
+    model = catalog.UserAddedModel(
+        "openai",
+        "sub-video-alias",
+        "video",
+        multiplier=model_multiplier,
+        entry_binding="openai/sora-2-pro",
+        endpoint="openai-video",
+    )
+    catalog.install_user_added_models([model])
+    try:
+        req_facts = VideoRequestFacts(
+            route="storyboard",
+            generation_type="i2v",
+            provider_id="openai",
+            model_id=model.model_id,
+            resolution="720p",
+            supported_durations=(4, 8),
+            allowed_durations=(4, 8),
+            excluded_durations=(),
+            duration_endpoint_fixed=False,
+            requested_generate_audio=False,
+            generate_audio=False,
+            has_audio_track=False,
+            audio_switch_controllable=False,
+            max_reference_images=None,
+            text_to_video=True,
+            first_frame=True,
+            voice_consistency="none",
+            max_reference_audio_count=None,
+            reference_audio_per_image=False,
+        )
+        facts = VideoRequestCostFacts(
+            request_facts=req_facts,
+            duration_seconds=4,
+            aspect_ratio="16:9",
+            has_first_frame=True,
+        )
+        baseline = quote_video_request_from_price(
+            facts, VideoPriceSource(custom=None, provider_multiplier=1.0, billing_mode="metered")
+        )
+        sub_quote = quote_video_request_from_price(
+            facts, VideoPriceSource(custom=None, provider_multiplier=3.0, billing_mode="subscription")
+        )
+        assert sub_quote.billing_mode == "subscription"
+        assert sub_quote.amount is None
+        assert sub_quote.unpriced_reason is None
+        assert sub_quote.api_equivalent_amount is not None
+        assert sub_quote.api_equivalent_amount > 0
+        if model_multiplier > 0:
+            assert baseline.amount is not None
+            assert sub_quote.api_equivalent_amount == pytest.approx(baseline.amount / model_multiplier)
     finally:
         catalog.install_user_added_models([])

@@ -616,20 +616,26 @@ class UsageRepository(BaseRepository):
         rows: list[ApiCall] = []
         for call in calls:
             if pricing.source_kind == "builtin" and is_builtin_provider(provider):
+                matches_primary = pricing.matches_model(call.model)
                 cost = price_builtin_call(
                     provider=provider,
                     model=call.model,
                     media_type=CALL_TYPE_TEXT,
                     requests=call.requests,
-                    model_multiplier=1.0 if is_subscription else pricing.model_multiplier,
+                    model_multiplier=(
+                        1.0 if is_subscription else (pricing.model_multiplier if matches_primary else None)
+                    ),
                     provider_multiplier=1.0 if is_subscription else pricing.multiplier,
+                    entry_binding=pricing.entry_binding_for(call.model),
                 )
                 if not isinstance(cost, Priced):
                     cost = price_agent_call(
                         model=call.model,
                         entry_binding=pricing.entry_binding_for(call.model),
                         requests=call.requests,
-                        multiplier=1.0 if is_subscription else pricing.multiplier * pricing.model_multiplier,
+                        multiplier=(
+                            1.0 if is_subscription else pricing.multiplier * pricing.model_multiplier_for(call.model)
+                        ),
                     )
             elif pricing.source_kind == "custom":
                 cost = price_custom_call(
@@ -638,7 +644,7 @@ class UsageRepository(BaseRepository):
                     entry_binding=pricing.entry_binding_for(call.model),
                     requests=call.requests,
                     provider_multiplier=1.0 if is_subscription else pricing.multiplier,
-                    model_multiplier=1.0 if is_subscription else pricing.model_multiplier,
+                    model_multiplier=1.0 if is_subscription else pricing.model_multiplier_for(call.model),
                 )
             else:
                 cost = price_agent_call(

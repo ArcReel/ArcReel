@@ -39,13 +39,24 @@ class AgentPricing:
 
     provider_id: str | None = None
     source_kind: Literal["builtin", "custom", "direct"] = "direct"
+    model: str | None = None
     multiplier: float = 1.0
     model_multiplier: float = 1.0
     entry_binding: str | None = None
     billing_mode: BillingMode = "metered"
 
-    def entry_binding_for(self, _model: str | None = None) -> str | None:
-        return self.entry_binding
+    def matches_model(self, model: str | None) -> bool:
+        if model is None or self.model is None:
+            return True
+        return model.strip().casefold() == self.model.strip().casefold()
+
+    def entry_binding_for(self, model: str | None = None) -> str | None:
+        if self.entry_binding is None:
+            return None
+        return self.entry_binding if self.matches_model(model) else None
+
+    def model_multiplier_for(self, model: str | None = None) -> float:
+        return self.model_multiplier if self.matches_model(model) else 1.0
 
 
 def build_anthropic_env(binding: UpstreamApiBinding, model: str | None) -> dict[str, str]:

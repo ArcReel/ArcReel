@@ -3289,7 +3289,7 @@ export default {
   'is_active': 'Đang dùng',
   'cred_delete_active_blocked': 'Không thể xoá kết nối Agent đang hoạt động. Hãy kích hoạt kết nối khác trước.',
   'cred_delete_confirm_title': 'Xoá kết nối Agent',
-  'cred_delete_confirm': 'Xoá “{{name}}” sẽ xoá cấu hình đã lưu của kết nối, gồm địa chỉ, khóa API nguồn và định tuyến mô hình. Không thể hoàn tác.',
+  'cred_delete_confirm': 'Xoá “{{name}}” sẽ xoá cấu hình kết nối Agent này. Các phiên hiện có gắn với kết nối này sẽ cần chọn nguồn khác trước khi gửi tiếp. Không thể hoàn tác.',
   'edit_credential_title': 'Chỉnh sửa kết nối Agent',
   'preset_locked_in_edit': 'Không thể đổi loại nhà cung cấp khi chỉnh sửa.',
   'api_key_unchanged_hint': 'Để trống để giữ nguyên',
