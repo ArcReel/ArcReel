@@ -17,7 +17,6 @@ from urllib.parse import urlparse
 import httpx
 
 from lib.backends.agnes_shared import agnes_base_url
-from lib.backends.ark_shared import ark_base_url, create_ark_client
 from lib.backends.dashscope_shared import dashscope_text_base_url
 from lib.backends.gemini_shared import (
     OFFICIAL_GOOGLE_AISTUDIO_BASE_URL,
@@ -222,22 +221,3 @@ def open_google_vertex_probe_client(
         timeout=timeout,
     ) as client:
         yield client
-
-
-@contextmanager
-def open_ark_probe_client(
-    *,
-    api_key: str | None,
-    base_url: str | None = None,
-    timeout: float = DEFAULT_PROBE_TIMEOUT_SECONDS,
-) -> Generator[Any]:
-    """构造同步火山方舟 ``Ark`` 探测客户端：显式超时、禁用重试、自动关闭。"""
-    key = (api_key or "").strip()
-    if not key:
-        raise ProbeConfigError("missing_credentials")
-    effective_base = validate_probe_base_url(ark_base_url(base_url))
-    client = create_ark_client(api_key=key, base_url=effective_base, timeout=timeout)
-    try:
-        yield client
-    finally:
-        client.close()

@@ -17,12 +17,12 @@ import pytest
 from google.genai import errors as genai_errors
 from openai import APIStatusError as OpenAIAPIStatusError
 from openai import APITimeoutError as OpenAIAPITimeoutError
-from volcenginesdkarkruntime._exceptions import ArkAPIStatusError
 
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
 from lib.backends.audio_backends.base import AudioSynthesisRequest
 from lib.backends.audio_backends.openai import OpenAIAudioBackend
 from lib.backends.gemini_shared import RateLimiter
+from lib.backends.http_status_errors import ProviderRejectedError
 from lib.backends.image_backends.ark import ArkImageBackend
 from lib.backends.image_backends.base import ImageGenerationRequest
 from lib.backends.image_backends.dashscope import DashScopeImageBackend
@@ -103,6 +103,28 @@ class TestDirectHttpSubmitCounts:
         assert clock.sleeps == [11.0]
         assert result.image_path.is_file()
 
+    @pytest.mark.parametrize("status", _RETRYABLE_STATUSES)
+    async def test_ark_image_retryable_status_sends_three_attempts(self, tmp_path: Path, status: int):
+        backend = ArkImageBackend(api_key="ark-k", base_url="https://ark.test/api/v3")
+        with capture_http() as router, bounded_poll_clock():
+            route = router.post("https://ark.test/api/v3/images/generations").mock(
+                return_value=httpx.Response(status, json={"error": {"message": "transient"}})
+            )
+            with pytest.raises(httpx.HTTPStatusError):
+                await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
+        assert route.call_count == 3
+
+    @pytest.mark.parametrize("status", _NON_RETRYABLE_STATUSES)
+    async def test_ark_image_non_retryable_4xx_sends_single_attempt(self, tmp_path: Path, status: int):
+        backend = ArkImageBackend(api_key="ark-k", base_url="https://ark.test/api/v3")
+        with capture_http() as router, bounded_poll_clock():
+            route = router.post("https://ark.test/api/v3/images/generations").mock(
+                return_value=httpx.Response(status, json={"error": {"message": "rejected"}})
+            )
+            with pytest.raises(ProviderRejectedError):
+                await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
+        assert route.call_count == 1
+
 
 class TestSdkSubmitCountsWithoutStacking:
     """真实 SDK 客户端入口：关闭 SDK 内建重试后仅在共享提交层重试至多 3 次，禁止嵌套放大。"""
@@ -153,28 +175,6 @@ class TestSdkSubmitCountsWithoutStacking:
             await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
         assert route.call_count == 2
         assert clock.sleeps == [7.0]
-
-    @pytest.mark.parametrize("status", _RETRYABLE_STATUSES)
-    async def test_ark_image_retryable_status_sends_three_attempts(self, tmp_path: Path, status: int):
-        backend = ArkImageBackend(api_key="ark-k", base_url="https://ark.test/api/v3")
-        with capture_http() as router, bounded_poll_clock():
-            route = router.post("https://ark.test/api/v3/images/generations").mock(
-                return_value=httpx.Response(status, json={"error": {"message": "transient"}})
-            )
-            with pytest.raises(ArkAPIStatusError):
-                await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
-        assert route.call_count == 3
-
-    @pytest.mark.parametrize("status", _NON_RETRYABLE_STATUSES)
-    async def test_ark_image_non_retryable_4xx_sends_single_attempt(self, tmp_path: Path, status: int):
-        backend = ArkImageBackend(api_key="ark-k", base_url="https://ark.test/api/v3")
-        with capture_http() as router, bounded_poll_clock():
-            route = router.post("https://ark.test/api/v3/images/generations").mock(
-                return_value=httpx.Response(status, json={"error": {"message": "rejected"}})
-            )
-            with pytest.raises(ArkAPIStatusError):
-                await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
-        assert route.call_count == 1
 
     @pytest.mark.parametrize("status", _RETRYABLE_STATUSES)
     async def test_gemini_image_retryable_status_sends_three_attempts(self, tmp_path: Path, status: int):

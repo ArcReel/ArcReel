@@ -2,14 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
-from contextlib import contextmanager
-from typing import Any
-from unittest.mock import MagicMock, patch
-
 import pytest
 
-from lib.backends.ark_shared import ARK_BASE_URL, ark_base_url, create_ark_client, resolve_ark_api_key
+from lib.backends.ark_shared import ARK_BASE_URL, ark_base_url, resolve_ark_api_key
 
 
 class TestBaseUrlNormalization:
@@ -50,26 +45,26 @@ class TestApiKeyResolution:
             resolve_ark_api_key("   ")
 
 
-@contextmanager
-def _recorded_ark_sdk() -> Generator[list[dict[str, Any]]]:
-    """Ark SDK 类构造的记录器：收下建客户端的参数，回一个空替身。"""
-    created: list[dict[str, Any]] = []
+class TestArkConnectivityProbe:
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"text": "<html><body>SPA fallback</body></html>"},
+            {"json": ["not", "a", "dict"]},
+        ],
+    )
+    async def test_probe_ark_rejects_non_json_or_non_dict_200(self, payload: dict):
+        import httpx
 
-    def _create(**kwargs: Any) -> Any:
-        created.append(kwargs)
-        return MagicMock()
+        from lib.backends.connectivity import run_builtin_connectivity_check
+        from tests.http_capture import capture_http
 
-    with patch("volcenginesdkarkruntime.Ark", _create):
-        yield created
+        with capture_http() as router:
+            route = router.get(f"{ARK_BASE_URL}/contents/generations/tasks", params={"page_size": "1"}).mock(
+                return_value=httpx.Response(200, **payload)
+            )
+            result = await run_builtin_connectivity_check("ark", {"api_key": "sk-test"}, lambda key, **_kw: key)
 
-
-class TestCreateArkClient:
-    def test_trailing_slash_normalized_before_client_construction(self):
-        with _recorded_ark_sdk() as created:
-            create_ark_client(api_key="k", base_url="https://ark.cn-beijing.volces.com/api/v3/")
-        assert created == [{"base_url": ARK_BASE_URL, "api_key": "k", "max_retries": 0}]
-
-    def test_default_base_url_when_omitted(self):
-        with _recorded_ark_sdk() as created:
-            create_ark_client(api_key="k")
-        assert created == [{"base_url": ARK_BASE_URL, "api_key": "k", "max_retries": 0}]
+        assert route.call_count == 1
+        assert result.success is False
+        assert result.error_code == "invalid_endpoint"

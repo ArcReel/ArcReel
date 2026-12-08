@@ -21,7 +21,7 @@
   判定的 `should_retry`。提交重试由 `lib/backends/backend_runtime.py` 的 `submit_post` / `submit_sdk` 单层承担，
   取件重试走 `poll_with_retry` / `with_artifact_retry`。
 - SDK-CLIENT-FACTORY：媒体后端不绕过共享工厂直接实例化生成用 SDK 客户端（`AsyncOpenAI` / `OpenAI` / `genai.Client`
-  / `Ark` / `xai_sdk.AsyncClient` 等），统一经对应 `*_shared.py` 工厂创建并关闭 SDK 内建重试。
+  / `xai_sdk.AsyncClient` 等），统一经对应 `*_shared.py` 工厂创建并关闭 SDK 内建重试。
 
 `--check` 以 `规则号 file:line 修复指引` 列出全部命中，非零即退出码 1；
 `--fix` 重新生成索引表与 CodeRabbit 映射后再检查其余规则。
@@ -731,7 +731,6 @@ _SDK_FACTORY_EXEMPT = frozenset({Path("lib/custom_provider/discovery.py")})
 _SDK_CLIENT_CONSTRUCTORS: dict[str, tuple[frozenset[str], str]] = {
     "openai": (frozenset({"AsyncOpenAI", "OpenAI"}), "lib.backends.openai_shared.create_openai_client"),
     "google.genai": (frozenset({"Client"}), "lib.backends.gemini_shared.create_gemini_client"),
-    "volcenginesdkarkruntime": (frozenset({"Ark", "AsyncArk"}), "lib.backends.ark_shared.create_ark_client"),
     "xai_sdk": (frozenset({"AsyncClient", "Client"}), "lib.backends.grok_shared.create_grok_client"),
     "anthropic": (frozenset({"AsyncAnthropic", "Anthropic"}), "共享客户端工厂（并显式关闭 max_retries）"),
 }

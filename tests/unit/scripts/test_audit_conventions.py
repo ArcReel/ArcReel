@@ -625,14 +625,12 @@ def test_direct_sdk_client_instantiation_in_media_backends_is_reported(repo: Pat
         "lib/backends/image_backends/direct_sdk.py",
         "from openai import AsyncOpenAI\n"
         "from google import genai as _genai\n"
-        "from volcenginesdkarkruntime import Ark\n"
         "import xai_sdk\n"
         "def make():\n"
         "    a = AsyncOpenAI(api_key='k')\n"
         "    b = _genai.Client(api_key='k')\n"
-        "    c = Ark(api_key='k')\n"
-        "    d = xai_sdk.AsyncClient(api_key='k')\n"
-        "    return a, b, c, d\n",
+        "    c = xai_sdk.AsyncClient(api_key='k')\n"
+        "    return a, b, c\n",
     )
     _write(
         repo,
@@ -655,10 +653,9 @@ def test_direct_sdk_client_instantiation_in_media_backends_is_reported(repo: Pat
     hits = [(v.path.as_posix(), v.line) for v in audit(repo) if v.rule == "SDK-CLIENT-FACTORY"]
     assert hits == [
         ("lib/backends/audio_backends/partial_sdk.py", 3),
+        ("lib/backends/image_backends/direct_sdk.py", 5),
         ("lib/backends/image_backends/direct_sdk.py", 6),
         ("lib/backends/image_backends/direct_sdk.py", 7),
-        ("lib/backends/image_backends/direct_sdk.py", 8),
-        ("lib/backends/image_backends/direct_sdk.py", 9),
     ]
 
 

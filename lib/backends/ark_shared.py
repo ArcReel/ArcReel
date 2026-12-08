@@ -1,32 +1,19 @@
-"""
-Ark (火山方舟) 共享工具模块
-
-供 text_backends / image_backends / video_backends / providers 复用。
-
-包含：
-- ARK_BASE_URL — 火山方舟 API 基础 URL
-- resolve_ark_api_key — API Key 解析（缺失即 raise，不再走 env fallback）
-- ark_base_url — 归一化用户输入（strip + 去尾斜杠），缺省回落 ARK_BASE_URL
-- create_ark_client — Ark 客户端工厂
-"""
+"""火山方舟的基础地址、鉴权与生成请求客户端。"""
 
 from __future__ import annotations
 
-from typing import TypedDict
+import json
+from collections.abc import Mapping
+from typing import Any
 
 import httpx
 
-from lib.backends.transport_layer import TransportLayer, layer_sync_client
+from lib.backends.artifact_download_guard import artifact_http_client
+from lib.backends.transport_layer import TransportLayer
 
 ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
-
-ARK_TRANSPORT_ERRORS: tuple[type[Exception], ...] = ()
-try:
-    from volcenginesdkarkruntime._exceptions import ArkAPIConnectionError
-
-    ARK_TRANSPORT_ERRORS = (ArkAPIConnectionError,)
-except ImportError:
-    pass
+ARK_TASKS_PATH = "/contents/generations/tasks"
+ARK_JSON_HEADERS: dict[str, str] = {"Content-Type": "application/json"}
 
 
 def resolve_ark_api_key(api_key: str | None = None) -> str:
@@ -46,37 +33,20 @@ def ark_base_url(configured: str | None = None) -> str:
     return base.rstrip("/") if base else ARK_BASE_URL
 
 
-class _ClientOptions(TypedDict, total=False):
-    max_retries: int
-    timeout: float | httpx.Timeout
-    http_client: httpx.Client
+def ark_auth_headers(api_key: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {api_key}"}
 
 
-def create_ark_client(
-    *,
-    api_key: str | None = None,
-    base_url: str | None = None,
-    timeout: float | httpx.Timeout | None = None,
-    transport_layer: TransportLayer | None = None,
-):
-    """创建 Ark 客户端；base_url 缺省走 ARK_BASE_URL（即 /api/v3），经 ark_base_url 归一化。
+def encode_ark_json_body(payload: Mapping[str, Any]) -> bytes:
+    """将含内联 base64 素材的请求体预编码为 UTF-8 JSON 字节，供工作线程调用并在提交重试间复用。"""
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
-    ``volcenginesdkarkruntime.Ark`` 默认 ``max_retries=2``，本工厂一律显式设为 ``max_retries=0``
-    关闭 SDK 内建重试，只由共享提交执行器（``submit_sdk``）承担唯一一层重试。
-    SDK 是同步客户端，``transport_layer`` 叠在同步 httpx 客户端之上。
-    """
-    from volcenginesdkarkruntime import Ark
 
-    base = ark_base_url(base_url)
-    key = resolve_ark_api_key(api_key)
-    options: _ClientOptions = {"max_retries": 0}
-    if timeout is not None:
-        options["timeout"] = timeout
-    if transport_layer is not None:
-        client = (
-            httpx.Client(follow_redirects=True, timeout=timeout)
-            if timeout is not None
-            else httpx.Client(follow_redirects=True)
-        )
-        options["http_client"] = layer_sync_client(client, transport_layer)
-    return Ark(base_url=base, api_key=key, **options)
+def ark_http_client(base_url: str, api_key: str, transport_layer: TransportLayer | None) -> httpx.AsyncClient:
+    return artifact_http_client(
+        base_url=base_url,
+        headers=ark_auth_headers(api_key),
+        timeout=httpx.Timeout(600.0, connect=60.0),
+        follow_redirects=True,
+        transport_layer=transport_layer,
+    )

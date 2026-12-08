@@ -66,7 +66,7 @@ def layer_async_client(client: httpx.AsyncClient, layer: TransportLayer | None) 
 
 
 def layer_sync_client(client: httpx.Client, layer: TransportLayer | None) -> httpx.Client:
-    """:func:`layer_async_client` 的同步版本，供同步 SDK 客户端（方舟、google-genai 的同步通道）使用。"""
+    """:func:`layer_async_client` 的同步版本，供同步 SDK 客户端（如 google-genai 的同步通道）使用。"""
     if layer is None:
         return client
     return httpx.Client(

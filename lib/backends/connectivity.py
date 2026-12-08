@@ -21,7 +21,7 @@ from typing import Literal
 
 import httpx
 
-from lib.backends.ark_shared import ARK_TRANSPORT_ERRORS
+from lib.backends.ark_shared import ARK_TASKS_PATH, ark_auth_headers, ark_base_url
 from lib.backends.artifact_download_guard import (
     ArtifactDestinationRejectedError,
     ArtifactTooLargeError,
@@ -43,7 +43,6 @@ from lib.backends.kling_shared import (
 from lib.backends.probe_clients import (
     DEFAULT_PROBE_TIMEOUT_SECONDS,
     ProbeConfigError,
-    open_ark_probe_client,
     open_google_aistudio_probe_client,
     open_google_vertex_probe_client,
     open_openai_probe_client,
@@ -171,13 +170,6 @@ def _is_timeout_exception(exc: BaseException) -> bool:
             return True
     except ImportError:
         pass
-    try:
-        from volcenginesdkarkruntime._exceptions import ArkAPITimeoutError
-
-        if isinstance(exc, ArkAPITimeoutError):
-            return True
-    except ImportError:
-        pass
     return _grpc_status_name(exc) == "DEADLINE_EXCEEDED"
 
 
@@ -185,8 +177,6 @@ def _is_network_exception(exc: BaseException) -> bool:
     if isinstance(exc, (httpx.NetworkError, httpx.ProtocolError, ConnectionError, OSError)):
         return True
     if GEMINI_TRANSPORT_ERRORS and isinstance(exc, GEMINI_TRANSPORT_ERRORS):
-        return True
-    if ARK_TRANSPORT_ERRORS and isinstance(exc, ARK_TRANSPORT_ERRORS):
         return True
     try:
         from openai import APIConnectionError
@@ -327,12 +317,15 @@ def _probe_gemini_vertex(config: Mapping[str, str], timeout: float) -> str | Non
 
 
 def _probe_ark(config: Mapping[str, str], timeout: float) -> str | None:
-    with open_ark_probe_client(
-        api_key=config.get("api_key"),
-        base_url=config.get("base_url"),
-        timeout=timeout,
-    ) as client:
-        client.content_generation.tasks.list(page_size=1)
+    key = (config.get("api_key") or "").strip()
+    if not key:
+        raise ProbeConfigError("missing_credentials")
+    base = validate_probe_base_url(ark_base_url(config.get("base_url")))
+    with httpx.Client(base_url=base, timeout=timeout, follow_redirects=True) as client:
+        response = client.get(ARK_TASKS_PATH, params={"page_size": 1}, headers=ark_auth_headers(key))
+        raise_for_status_redacted(response)
+        if not isinstance(response.json(), dict):
+            raise ProbeConfigError("connectivity_error_invalid_response", error_code="invalid_endpoint")
     return None
 
 

@@ -1,20 +1,22 @@
-"""ArkVideoBackend 单元测试 — mock Ark SDK。"""
+"""ArkVideoBackend 单元测试。"""
 
 import asyncio
 import json
 import os
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-import respx
 
 from arcreel_market_core.video_backend_contract import (
     ReferenceAudioMode,
+    ResumeExpiredError,
     VideoCapabilityError,
     VideoGenerationRequest,
     VideoGenerationResult,
 )
+from lib.backends.ark_shared import ARK_BASE_URL
+from lib.backends.http_status_errors import ProviderRejectedError
 from lib.backends.video_backends.ark import (
     SEEDANCE_BACKENDS,
     ArkVideoBackend,
@@ -25,45 +27,28 @@ from lib.backends.video_backends.ark import (
 from lib.backends.video_frame_slots import FIRST_FRAME_ADAPTIVE_RATIO, resolve_first_frame_aspect_ratio
 from tests.factories import image_bytes
 from tests.fakes import (
+    ark_video_routes,
     blocking_file_read_gate,
     bounded_poll_clock,
-    captured_ark_clients,
     captured_provider_job_ids,
 )
-from tests.http_capture import capture_http, only_request
+from tests.http_capture import capture_http, only_request, request_json
 
 _SEEDANCE_1_5_PRO = "doubao-seedance-1-5-pro-251215"
 
 
-@pytest.fixture
-def mock_ark_client():
-    client = MagicMock()
-    client.content_generation = MagicMock()
-    client.content_generation.tasks = MagicMock()
-    return client
+_TASKS = f"{ARK_BASE_URL}/contents/generations/tasks"
 
 
 @pytest.fixture
-def ark_backend(mock_ark_client):
-    with patch("lib.backends.video_backends.ark.create_ark_client", return_value=mock_ark_client):
-        b = Seedance1VideoBackend(
-            api_key="test-ark-key",
-            model=_SEEDANCE_1_5_PRO,
-        )
-    b._client = mock_ark_client
-    return b
+def ark_backend():
+    return Seedance1VideoBackend(api_key="test-ark-key", model=_SEEDANCE_1_5_PRO)
 
 
-def _mock_httpx_stream(data: bytes = b"fake-mp4-data"):
-    """成片下载的出站流：respx 在 transport 层拦截，任一下载 URL 都回给定字节。
-
-    保留 start/stop 形态（调用方以 try/finally 收尾），换掉的是拦截层——落在断言范围内的
-    是真实序列化后的流式 GET，而不是客户端替身记录的调用参数。
-    """
-    router = respx.mock(assert_all_called=False)
-    router.start()
-    router.get(url__regex=r".*").mock(return_value=httpx.Response(200, content=data))
-    return router
+@pytest.fixture
+def router():
+    with capture_http() as routes:
+        yield routes
 
 
 class TestArkProperties:
@@ -72,34 +57,23 @@ class TestArkProperties:
 
 
 class TestArkGenerate:
-    async def test_text_to_video(self, ark_backend, tmp_path):
+    async def test_text_to_video(self, ark_backend, tmp_path, router):
         """文生视频：无 start_image。"""
         output = tmp_path / "out.mp4"
 
-        create_result = MagicMock()
-        create_result.id = "cgt-20250101-test"
-        ark_backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
+        submit = ark_video_routes(
+            router, "cgt-20250101-test", "https://cdn.example.com/video.mp4", seed=58944, tokens=246840
+        )
+        router.get("https://cdn.example.com/video.mp4").respond(200, content=b"fake-mp4-data")
 
-        get_result = MagicMock()
-        get_result.status = "succeeded"
-        get_result.content = MagicMock()
-        get_result.content.video_url = "https://cdn.example.com/video.mp4"
-        get_result.seed = 58944
-        get_result.usage = MagicMock()
-        get_result.usage.completion_tokens = 246840
-        ark_backend._client.content_generation.tasks.get = MagicMock(return_value=get_result)
+        request = VideoGenerationRequest(
+            prompt="a flower field",
+            output_path=output,
+            duration_seconds=5,
+        )
+        result = await ark_backend.generate(request)
 
-        patcher = _mock_httpx_stream()
-        try:
-            request = VideoGenerationRequest(
-                prompt="a flower field",
-                output_path=output,
-                duration_seconds=5,
-            )
-            result = await ark_backend.generate(request)
-        finally:
-            patcher.stop()
-
+        assert request_json(only_request(submit))["content"] == [{"type": "text", "text": "a flower field"}]
         assert isinstance(result, VideoGenerationResult)
         assert result.provider == "ark"
         assert result.model == "doubao-seedance-1-5-pro-251215"
@@ -107,85 +81,58 @@ class TestArkGenerate:
         assert result.usage_tokens == 246840
         assert result.task_id == "cgt-20250101-test"
 
-    async def test_image_to_video(self, ark_backend, tmp_path):
+    async def test_image_to_video(self, ark_backend, tmp_path, router):
         """图生视频：有 start_image，必须带 role=first_frame。"""
         output = tmp_path / "out.mp4"
         frame = tmp_path / "scene_E1S01.png"
         frame.write_bytes(image_bytes())
 
-        create_result = MagicMock()
-        create_result.id = "cgt-i2v-test"
-        ark_backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
+        submit = ark_video_routes(
+            router, "cgt-i2v-test", "https://cdn.example.com/video2.mp4", seed=12345, tokens=200000
+        )
+        router.get("https://cdn.example.com/video2.mp4").respond(200, content=b"fake-mp4-data")
 
-        get_result = MagicMock()
-        get_result.status = "succeeded"
-        get_result.content = MagicMock()
-        get_result.content.video_url = "https://cdn.example.com/video2.mp4"
-        get_result.seed = 12345
-        get_result.usage = MagicMock()
-        get_result.usage.completion_tokens = 200000
-        ark_backend._client.content_generation.tasks.get = MagicMock(return_value=get_result)
-
-        patcher = _mock_httpx_stream()
-        try:
-            request = VideoGenerationRequest(
-                prompt="girl opens eyes",
-                output_path=output,
-                start_image=frame,
-                generate_audio=True,
-            )
-            result = await ark_backend.generate(request)
-        finally:
-            patcher.stop()
+        request = VideoGenerationRequest(
+            prompt="girl opens eyes",
+            output_path=output,
+            start_image=frame,
+            generate_audio=True,
+        )
+        result = await ark_backend.generate(request)
 
         assert result.provider == "ark"
-        create_call = ark_backend._client.content_generation.tasks.create
-        call_kwargs = create_call.call_args
-        content_arg = call_kwargs.kwargs.get("content") or call_kwargs[1].get("content")
+        content_arg = request_json(only_request(submit))["content"]
         assert len(content_arg) == 2
         assert content_arg[1]["type"] == "image_url"
         assert content_arg[1]["image_url"]["url"].startswith("data:image/")
         assert content_arg[1]["role"] == "first_frame"
 
-    async def test_start_image_encoding_keeps_event_loop_running(self, ark_backend, tmp_path, monkeypatch):
+    async def test_start_image_encoding_keeps_event_loop_running(self, ark_backend, tmp_path, monkeypatch, router):
         """首帧 base64 编码要读整张图，必须卸载到线程，否则事件循环被读堵住。"""
         output = tmp_path / "out.mp4"
         frame = tmp_path / "scene_E1S01.png"
         frame.write_bytes(image_bytes())
 
-        create_result = MagicMock()
-        create_result.id = "cgt-i2v-gate"
-        ark_backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
+        submit = ark_video_routes(router, "cgt-i2v-gate", "https://cdn.example.com/video-gate.mp4", tokens=1)
+        router.get("https://cdn.example.com/video-gate.mp4").respond(200, content=b"fake-mp4-data")
 
-        get_result = MagicMock()
-        get_result.status = "succeeded"
-        get_result.content = MagicMock()
-        get_result.content.video_url = "https://cdn.example.com/video-gate.mp4"
-        get_result.usage = MagicMock()
-        get_result.usage.completion_tokens = 1
-        ark_backend._client.content_generation.tasks.get = MagicMock(return_value=get_result)
-
-        patcher = _mock_httpx_stream()
-        try:
-            request = VideoGenerationRequest(
-                prompt="girl opens eyes",
-                output_path=output,
-                start_image=frame,
-            )
-            with blocking_file_read_gate(monkeypatch, frame) as gate:
-                task = asyncio.create_task(ark_backend.generate(request))
-                await gate.wait_until_read_started()
-                gate.release()
-                result = await task
-                gate.assert_read_was_offloaded()
-        finally:
-            patcher.stop()
+        request = VideoGenerationRequest(
+            prompt="girl opens eyes",
+            output_path=output,
+            start_image=frame,
+        )
+        with blocking_file_read_gate(monkeypatch, frame) as gate:
+            task = asyncio.create_task(ark_backend.generate(request))
+            await gate.wait_until_read_started()
+            gate.release()
+            result = await task
+            gate.assert_read_was_offloaded()
 
         assert result.provider == "ark"
-        content_arg = ark_backend._client.content_generation.tasks.create.call_args.kwargs["content"]
+        content_arg = request_json(only_request(submit))["content"]
         assert content_arg[1]["image_url"]["url"].startswith("data:image/png;base64,")
 
-    async def test_first_last_frame_role_fields(self, ark_backend, tmp_path):
+    async def test_first_last_frame_role_fields(self, ark_backend, tmp_path, router):
         """首尾帧：start_image/end_image 必须分别带 role=first_frame / role=last_frame，
         image_url 对象不带 position，位置由 role 表达。"""
         output = tmp_path / "out.mp4"
@@ -194,31 +141,18 @@ class TestArkGenerate:
         last = tmp_path / "last.png"
         last.write_bytes(image_bytes(1))
 
-        create_result = MagicMock()
-        create_result.id = "cgt-fl-test"
-        ark_backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
+        submit = ark_video_routes(router, "cgt-fl-test", "https://cdn.example.com/video.mp4")
+        router.get("https://cdn.example.com/video.mp4").respond(200, content=b"fake-mp4-data")
 
-        get_result = MagicMock()
-        get_result.status = "succeeded"
-        get_result.content = MagicMock()
-        get_result.content.video_url = "https://cdn.example.com/video.mp4"
-        get_result.seed = None
-        get_result.usage = None
-        ark_backend._client.content_generation.tasks.get = MagicMock(return_value=get_result)
+        request = VideoGenerationRequest(
+            prompt="morph",
+            output_path=output,
+            start_image=first,
+            end_image=last,
+        )
+        await ark_backend.generate(request)
 
-        patcher = _mock_httpx_stream()
-        try:
-            request = VideoGenerationRequest(
-                prompt="morph",
-                output_path=output,
-                start_image=first,
-                end_image=last,
-            )
-            await ark_backend.generate(request)
-        finally:
-            patcher.stop()
-
-        create_kwargs = ark_backend._client.content_generation.tasks.create.call_args.kwargs
+        create_kwargs = request_json(only_request(submit))
         content_arg = create_kwargs["content"]
         image_items = [c for c in content_arg if c["type"] == "image_url"]
         assert len(image_items) == 2
@@ -226,7 +160,7 @@ class TestArkGenerate:
         assert image_items[1]["role"] == "last_frame"
         assert "position" not in image_items[1]["image_url"]
 
-    async def test_reference_images_role(self, ark_backend, tmp_path):
+    async def test_reference_images_role(self, ark_backend, tmp_path, router):
         """参考图：每张 reference_images 必须带 role=reference_image（Ark 多图触发条件）。"""
         output = tmp_path / "out.mp4"
         ref1 = tmp_path / "ref1.jpg"
@@ -234,38 +168,25 @@ class TestArkGenerate:
         ref2 = tmp_path / "ref2.jpg"
         ref2.write_bytes(image_bytes(1))
 
-        create_result = MagicMock()
-        create_result.id = "cgt-refs-test"
-        ark_backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
+        submit = ark_video_routes(router, "cgt-refs-test", "https://cdn.example.com/video.mp4")
+        router.get("https://cdn.example.com/video.mp4").respond(200, content=b"fake-mp4-data")
 
-        get_result = MagicMock()
-        get_result.status = "succeeded"
-        get_result.content = MagicMock()
-        get_result.content.video_url = "https://cdn.example.com/video.mp4"
-        get_result.seed = None
-        get_result.usage = None
-        ark_backend._client.content_generation.tasks.get = MagicMock(return_value=get_result)
+        request = VideoGenerationRequest(
+            prompt="[图1] 与 [图2] 对话",
+            output_path=output,
+            reference_images=[ref1, ref2],
+        )
+        await ark_backend.generate(request)
 
-        patcher = _mock_httpx_stream()
-        try:
-            request = VideoGenerationRequest(
-                prompt="[图1] 与 [图2] 对话",
-                output_path=output,
-                reference_images=[ref1, ref2],
-            )
-            await ark_backend.generate(request)
-        finally:
-            patcher.stop()
-
-        create_kwargs = ark_backend._client.content_generation.tasks.create.call_args.kwargs
+        create_kwargs = request_json(only_request(submit))
         content_arg = create_kwargs["content"]
         image_items = [c for c in content_arg if c["type"] == "image_url"]
         assert len(image_items) == 2
         assert all(item["role"] == "reference_image" for item in image_items)
 
-    async def test_missing_end_image_fails_loud(self, ark_backend, tmp_path):
+    async def test_missing_end_image_fails_loud(self, ark_backend, tmp_path, router):
         """尾帧文件不存在时中止提交：静默跳过会照常计费并产出没有尾帧的成片。"""
-        ark_backend._client.content_generation.tasks.create = MagicMock()
+        submit = router.post(_TASKS)
 
         request = VideoGenerationRequest(
             prompt="morph",
@@ -275,13 +196,13 @@ class TestArkGenerate:
         with pytest.raises(VideoCapabilityError) as exc:
             await ark_backend.generate(request)
         assert exc.value.code == "video_end_image_unreadable"
-        ark_backend._client.content_generation.tasks.create.assert_not_called()
+        assert not submit.called
 
-    async def test_missing_reference_image_fails_loud(self, ark_backend, tmp_path):
+    async def test_missing_reference_image_fails_loud(self, ark_backend, tmp_path, router):
         """参考图缺失时中止提交，理由同尾帧：少一张仍会出片，成片却与意图不符。"""
         present = tmp_path / "ref1.jpg"
         present.write_bytes(image_bytes())
-        ark_backend._client.content_generation.tasks.create = MagicMock()
+        submit = router.post(_TASKS)
 
         request = VideoGenerationRequest(
             prompt="[图1] 与 [图2] 对话",
@@ -291,56 +212,36 @@ class TestArkGenerate:
         with pytest.raises(VideoCapabilityError) as exc:
             await ark_backend.generate(request)
         assert exc.value.code == "video_reference_images_unreadable"
-        ark_backend._client.content_generation.tasks.create.assert_not_called()
+        assert not submit.called
 
-    async def test_failed_task_raises(self, ark_backend, tmp_path):
+    async def test_failed_task_raises(self, ark_backend, tmp_path, router):
         output = tmp_path / "out.mp4"
 
-        create_result = MagicMock()
-        create_result.id = "cgt-fail"
-        ark_backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
+        router.post(_TASKS).respond(200, json={"id": "cgt-fail"})
 
-        get_result = MagicMock()
-        get_result.status = "failed"
-        get_result.error = "content violation"
-        ark_backend._client.content_generation.tasks.get = MagicMock(return_value=get_result)
+        router.get(_TASKS + "/cgt-fail").respond(200, json={"status": "failed", "error": "content violation"})
 
         request = VideoGenerationRequest(prompt="test", output_path=output)
         with pytest.raises(RuntimeError, match="Ark 视频生成失败"):
             await ark_backend.generate(request)
 
-    async def test_with_seed_and_flex(self, ark_backend, tmp_path):
+    async def test_with_seed_and_flex(self, ark_backend, tmp_path, router):
         output = tmp_path / "out.mp4"
 
-        create_result = MagicMock()
-        create_result.id = "cgt-flex"
-        ark_backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
+        submit = ark_video_routes(router, "cgt-flex", "https://cdn.example.com/video.mp4", seed=42, tokens=100000)
+        router.get("https://cdn.example.com/video.mp4").respond(200, content=b"fake-mp4-data")
 
-        get_result = MagicMock()
-        get_result.status = "succeeded"
-        get_result.content = MagicMock()
-        get_result.content.video_url = "https://cdn.example.com/video.mp4"
-        get_result.seed = 42
-        get_result.usage = MagicMock()
-        get_result.usage.completion_tokens = 100000
-        ark_backend._client.content_generation.tasks.get = MagicMock(return_value=get_result)
+        request = VideoGenerationRequest(
+            prompt="test",
+            output_path=output,
+            seed=42,
+            service_tier="flex",
+        )
+        await ark_backend.generate(request)
 
-        patcher = _mock_httpx_stream()
-        try:
-            request = VideoGenerationRequest(
-                prompt="test",
-                output_path=output,
-                seed=42,
-                service_tier="flex",
-            )
-            await ark_backend.generate(request)
-        finally:
-            patcher.stop()
-
-        create_call = ark_backend._client.content_generation.tasks.create
-        call_kwargs = create_call.call_args
-        assert call_kwargs.kwargs.get("seed") == 42 or call_kwargs[1].get("seed") == 42
-        assert call_kwargs.kwargs.get("service_tier") == "flex" or call_kwargs[1].get("service_tier") == "flex"
+        params = request_json(only_request(submit))
+        assert params["seed"] == 42
+        assert params["service_tier"] == "flex"
 
     def test_missing_api_key_raises(self):
         with patch.dict(os.environ, {}, clear=True), pytest.raises(ValueError, match="Ark API Key"):
@@ -350,84 +251,77 @@ class TestArkGenerate:
 class TestArkRetryBehavior:
     """测试任务创建与轮询的重试分离行为。"""
 
-    async def test_poll_transient_error_retries_without_recreating_task(self, ark_backend, tmp_path):
+    async def test_poll_transient_error_retries_without_recreating_task(self, ark_backend, tmp_path, router):
         """轮询阶段瞬态错误应重试轮询，而不是重新创建任务。"""
         output = tmp_path / "out.mp4"
 
-        create_result = MagicMock()
-        create_result.id = "cgt-retry-test"
-        ark_backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
+        submit = router.post(_TASKS).respond(200, json={"id": "cgt-retry-test"})
 
-        get_success = MagicMock()
-        get_success.status = "succeeded"
-        get_success.content = MagicMock()
-        get_success.content.video_url = "https://cdn.example.com/video.mp4"
-        get_success.seed = None
-        get_success.usage = None
-
-        ark_backend._client.content_generation.tasks.get = MagicMock(
-            side_effect=[ConnectionError("connection reset"), get_success]
+        poll = router.get(_TASKS + "/cgt-retry-test").mock(
+            side_effect=[
+                httpx.ConnectError("connection reset"),
+                httpx.Response(200, json=_ark_task_json("cgt-retry-test")),
+            ]
         )
+        router.get(_ARK_VIDEO_URL).respond(200, content=b"video")
 
-        patcher = _mock_httpx_stream()
-        try:
-            request = VideoGenerationRequest(prompt="test", output_path=output)
-            with bounded_poll_clock():
-                result = await ark_backend.generate(request)
-        finally:
-            patcher.stop()
+        request = VideoGenerationRequest(prompt="test", output_path=output)
+        with bounded_poll_clock():
+            result = await ark_backend.generate(request)
 
         assert result.task_id == "cgt-retry-test"
-        assert ark_backend._client.content_generation.tasks.create.call_count == 1
-        assert ark_backend._client.content_generation.tasks.get.call_count == 2
+        assert submit.call_count == 1
+        assert poll.call_count == 2
 
-    async def test_create_retries_on_transient_error(self, ark_backend, tmp_path):
+    async def test_create_retries_on_transient_error(self, ark_backend, tmp_path, router):
         """任务创建阶段确定未送达的建连错误应由共享提交重试机制重试。"""
         output = tmp_path / "out.mp4"
 
-        create_result = MagicMock()
-        create_result.id = "cgt-create-retry"
-        ark_backend._client.content_generation.tasks.create = MagicMock(
-            side_effect=[httpx.ConnectError("connection refused"), create_result]
+        submit = router.post(_TASKS).mock(
+            side_effect=[httpx.ConnectError("connection refused"), httpx.Response(200, json={"id": "cgt-create-retry"})]
         )
 
-        get_result = MagicMock()
-        get_result.status = "succeeded"
-        get_result.content = MagicMock()
-        get_result.content.video_url = "https://cdn.example.com/video.mp4"
-        get_result.seed = None
-        get_result.usage = None
-        ark_backend._client.content_generation.tasks.get = MagicMock(return_value=get_result)
+        router.get(_TASKS + "/cgt-create-retry").respond(
+            200, json={"status": "succeeded", "content": {"video_url": "https://cdn.example.com/video.mp4"}}
+        )
+        router.get("https://cdn.example.com/video.mp4").respond(200, content=b"fake-mp4-data")
 
-        patcher = _mock_httpx_stream()
-        try:
-            request = VideoGenerationRequest(prompt="test", output_path=output)
-            with (
-                bounded_poll_clock(),
-            ):
-                result = await ark_backend.generate(request)
-        finally:
-            patcher.stop()
+        request = VideoGenerationRequest(prompt="test", output_path=output)
+        with bounded_poll_clock():
+            result = await ark_backend.generate(request)
 
         assert result.task_id == "cgt-create-retry"
-        assert ark_backend._client.content_generation.tasks.create.call_count == 2
+        assert submit.call_count == 2
 
-    async def test_poll_non_retryable_error_propagates(self, ark_backend, tmp_path):
+    async def test_video_not_ready_retries_only_the_download(self, ark_backend, router, tmp_path):
+        url = "https://cdn.example.com/video.mp4"
+        submit = ark_video_routes(router, "job", url)
+        download = router.get(url).mock(
+            side_effect=[
+                httpx.Response(400, json={"error": "video_not_ready"}),
+                httpx.Response(200, content=b"ready"),
+            ]
+        )
+        with bounded_poll_clock():
+            result = await ark_backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "v.mp4"))
+        assert result.video_path.read_bytes() == b"ready"
+        assert submit.call_count == 1
+        assert download.call_count == 2
+
+    async def test_poll_non_retryable_error_propagates(self, ark_backend, tmp_path, router):
         """轮询阶段不可重试的错误应直接抛出。"""
         output = tmp_path / "out.mp4"
 
-        create_result = MagicMock()
-        create_result.id = "cgt-no-retry"
-        ark_backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
+        submit = router.post(_TASKS).respond(200, json={"id": "cgt-no-retry"})
 
-        ark_backend._client.content_generation.tasks.get = MagicMock(side_effect=ValueError("invalid response"))
+        poll = router.get(_TASKS + "/cgt-no-retry").respond(200, content=b"invalid JSON")
 
         request = VideoGenerationRequest(prompt="test", output_path=output)
-        with pytest.raises(ValueError, match="invalid response"), bounded_poll_clock():
+        with pytest.raises(json.JSONDecodeError), bounded_poll_clock():
             await ark_backend.generate(request)
 
-        assert ark_backend._client.content_generation.tasks.create.call_count == 1
-        assert ark_backend._client.content_generation.tasks.get.call_count == 1
+        assert submit.call_count == 1
+        assert poll.call_count == 1
 
 
 def _effective(model: str):
@@ -557,18 +451,11 @@ class TestArkPollBudget:
 
 async def _created_params(backend_class: type[ArkVideoBackend], model: str, tmp_path, **request_fields) -> dict:
     """``backend_class`` 对一次请求发出的创建任务参数（只走到创建任务为止）。"""
-    with patch("lib.backends.video_backends.ark.create_ark_client", return_value=MagicMock()):
-        backend = backend_class(api_key="test", model=model)
-    captured: dict = {}
-
-    def fake_create(**kwargs):
-        captured.update(kwargs)
-        raise RuntimeError("stop")
-
-    backend._client.content_generation.tasks.create = fake_create
-    with pytest.raises(RuntimeError):
+    backend = backend_class(api_key="test", model=model)
+    with capture_http() as router:
+        submit = router.post(_TASKS).respond(200, json={"id": "job"})
         await backend._create_task(VideoGenerationRequest(prompt="x", output_path=tmp_path / "o.mp4", **request_fields))
-    return captured
+    return request_json(only_request(submit))
 
 
 class TestArkServiceTierParam:
@@ -618,51 +505,29 @@ class TestArkServiceTierParam:
         assert params["duration"] == 5
         assert "service_tier" not in params
 
-    async def test_seedance_1_5_sends_service_tier(self, ark_backend, tmp_path):
+    async def test_seedance_1_5_sends_service_tier(self, ark_backend, tmp_path, router):
         output = tmp_path / "out.mp4"
 
-        create_result = MagicMock()
-        create_result.id = "cgt-seedance15"
-        ark_backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
+        submit = ark_video_routes(router, "cgt-seedance15", "https://cdn.example.com/v.mp4")
+        router.get("https://cdn.example.com/v.mp4").respond(200, content=b"fake-mp4-data")
 
-        get_result = MagicMock()
-        get_result.status = "succeeded"
-        get_result.content = MagicMock()
-        get_result.content.video_url = "https://cdn.example.com/v.mp4"
-        get_result.seed = None
-        get_result.usage = None
-        ark_backend._client.content_generation.tasks.get = MagicMock(return_value=get_result)
+        request = VideoGenerationRequest(prompt="test", output_path=output)
+        with bounded_poll_clock():
+            await ark_backend.generate(request)
 
-        patcher = _mock_httpx_stream()
-        try:
-            request = VideoGenerationRequest(prompt="test", output_path=output)
-            with bounded_poll_clock():
-                await ark_backend.generate(request)
-        finally:
-            patcher.stop()
-
-        create_kwargs = ark_backend._client.content_generation.tasks.create.call_args.kwargs
+        create_kwargs = request_json(only_request(submit))
         assert create_kwargs.get("service_tier") == "default"
 
 
 class TestArkVideoBackendBaseUrl:
-    def test_custom_base_url_passed_through(self):
-        with captured_ark_clients("lib.backends.video_backends.ark") as created:
-            Seedance1VideoBackend(
-                api_key="k", model=_SEEDANCE_1_5_PRO, base_url="https://ark.cn-beijing.volces.com/api/plan/v3"
-            )
-        assert created == [
-            {
-                "api_key": "k",
-                "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3",
-                "transport_layer": None,
-            }
-        ]
-
-    def test_default_base_url_is_none(self):
-        with captured_ark_clients("lib.backends.video_backends.ark") as created:
-            Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO)
-        assert created == [{"api_key": "k", "base_url": None, "transport_layer": None}]
+    @pytest.mark.parametrize("base", [None, "https://relay.example/api/plan/v3/"])
+    async def test_submits_with_auth_to_configured_base(self, base, tmp_path, router):
+        backend = Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=base)
+        submit = router.post((base or ARK_BASE_URL).rstrip("/") + "/contents/generations/tasks").respond(
+            200, json={"id": "job"}
+        )
+        await backend._create_task(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+        assert only_request(submit).headers["Authorization"] == "Bearer k"
 
 
 _RELAY_A = "https://relay-a.example.com/api/v3"
@@ -684,7 +549,7 @@ def _ark_task_json(task_id: str) -> dict:
 
 
 class TestArkSubmittedBaseUrlReplay:
-    """挂在自定义供应商下的 Ark 协议：提交时落下实际请求域名，续跑按该域名轮询（真实 SDK，respx 拦截）。"""
+    """挂在自定义供应商下的 Ark 协议：提交时落下实际请求域名，续跑按该域名轮询。"""
 
     async def test_generate_persists_request_base_url(self, tmp_path):
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
@@ -744,12 +609,22 @@ class TestIsArkNotFound:
 
         assert _is_ark_not_found(RuntimeError("Ark 任务失败 ... status=expired")) is True
 
-    def test_recognizes_404(self):
-        from lib.backends.video_backends.ark import _is_ark_not_found
-
-        exc = RuntimeError("any")
-        exc.status_code = 404
-        assert _is_ark_not_found(exc) is True
+    @pytest.mark.parametrize(
+        ("status", "body"),
+        [
+            (404, {}),
+            (400, {"error": {"code": "TaskNotFound"}}),
+            (400, {"error": {"message": "task expired"}}),
+            (200, {"status": "expired"}),
+        ],
+    )
+    async def test_resume_expired_without_resubmitting(self, ark_backend, router, tmp_path, status, body):
+        poll = router.get(_TASKS + "/old-job").respond(status, json=body)
+        with pytest.raises(ResumeExpiredError):
+            await ark_backend.resume_video(
+                "old-job", VideoGenerationRequest(prompt="p", output_path=tmp_path / "v.mp4")
+            )
+        assert only_request(poll).headers["Authorization"] == "Bearer test-ark-key"
 
 
 class TestArkReferenceAudio:
@@ -757,8 +632,7 @@ class TestArkReferenceAudio:
 
     @staticmethod
     def _seedance_2_backend():
-        with patch("lib.backends.video_backends.ark.create_ark_client", return_value=MagicMock()):
-            return Seedance2VideoBackend(api_key="test", model="doubao-seedance-2-0-260128")
+        return Seedance2VideoBackend(api_key="test", model="doubao-seedance-2-0-260128")
 
     def test_request_log_view_collapses_media_without_base64(self):
         """素材不进日志：content 内的图片与音频都是 base64 data URI，原样交给日志格式化
@@ -799,7 +673,7 @@ class TestArkReferenceAudio:
     def test_seedance_1_5_declares_no_audio_capability(self):
         assert _effective("doubao-seedance-1-5-pro-251215").reference_audio_mode is ReferenceAudioMode.NONE
 
-    async def test_reference_audio_sent_as_audio_url_entries(self, tmp_path):
+    async def test_reference_audio_sent_as_audio_url_entries(self, tmp_path, router):
         """每段音频发一条 type=audio_url + role=reference_audio，且顺序与请求字段一致。"""
         ark_backend = self._seedance_2_backend()
         first_audio = tmp_path / "a.mp3"
@@ -809,7 +683,7 @@ class TestArkReferenceAudio:
         ref = tmp_path / "r.png"
         ref.write_bytes(image_bytes())
 
-        ark_backend._client.content_generation.tasks.create = MagicMock(side_effect=RuntimeError("stop"))
+        submit = router.post(_TASKS).respond(200, json={"id": "job"})
 
         request = VideoGenerationRequest(
             prompt="两人对话",
@@ -817,25 +691,22 @@ class TestArkReferenceAudio:
             reference_images=[ref],
             reference_audio_files=[first_audio, second_audio],
         )
-        with pytest.raises(RuntimeError):
-            await ark_backend._create_task(request)
+        await ark_backend._create_task(request)
 
-        content = ark_backend._client.content_generation.tasks.create.call_args.kwargs["content"]
+        content = request_json(only_request(submit))["content"]
         audio_items = [c for c in content if c["type"] == "audio_url"]
         assert len(audio_items) == 2
         assert [c["role"] for c in audio_items] == ["reference_audio", "reference_audio"]
         assert audio_items[0]["audio_url"]["url"].startswith("data:audio/mp3;base64,")
         assert audio_items[1]["audio_url"]["url"].startswith("data:audio/wav;base64,")
 
-    async def test_reference_audio_encoding_keeps_event_loop_running(self, tmp_path, monkeypatch):
+    async def test_reference_audio_encoding_keeps_event_loop_running(self, tmp_path, monkeypatch, router):
         """参考音频 base64 编码要读整段音频，必须卸载到线程，否则事件循环被读堵住。"""
         ark_backend = self._seedance_2_backend()
         audio = tmp_path / "voice.mp3"
         audio.write_bytes(b"ID3" + b"\x00" * 100)
 
-        create_result = MagicMock()
-        create_result.id = "cgt-audio-gate"
-        ark_backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
+        submit = router.post(_TASKS).respond(200, json={"id": "cgt-audio-gate"})
 
         request = VideoGenerationRequest(
             prompt="两人对话",
@@ -850,22 +721,21 @@ class TestArkReferenceAudio:
             gate.assert_read_was_offloaded()
 
         assert task_id == "cgt-audio-gate"
-        content = ark_backend._client.content_generation.tasks.create.call_args.kwargs["content"]
+        content = request_json(only_request(submit))["content"]
         audio_items = [c for c in content if c["type"] == "audio_url"]
         assert audio_items[0]["audio_url"]["url"].startswith("data:audio/mp3;base64,")
 
-    async def test_no_audio_entries_when_request_has_none(self, tmp_path):
+    async def test_no_audio_entries_when_request_has_none(self, tmp_path, router):
         ark_backend = self._seedance_2_backend()
         ref = tmp_path / "r.png"
         ref.write_bytes(image_bytes())
-        ark_backend._client.content_generation.tasks.create = MagicMock(side_effect=RuntimeError("stop"))
+        submit = router.post(_TASKS).respond(200, json={"id": "job"})
 
-        with pytest.raises(RuntimeError):
-            await ark_backend._create_task(
-                VideoGenerationRequest(prompt="x", output_path=tmp_path / "o.mp4", reference_images=[ref])
-            )
+        await ark_backend._create_task(
+            VideoGenerationRequest(prompt="x", output_path=tmp_path / "o.mp4", reference_images=[ref])
+        )
 
-        content = ark_backend._client.content_generation.tasks.create.call_args.kwargs["content"]
+        content = request_json(only_request(submit))["content"]
         assert not [c for c in content if c["type"] == "audio_url"]
 
     async def test_unsupported_audio_format_raises(self, tmp_path):
@@ -905,21 +775,7 @@ class TestArkProviderAssets:
     def _backend(
         backend: type[ArkVideoBackend] = Seedance2VideoBackend, model: str = "doubao-seedance-2-0-260128"
     ) -> ArkVideoBackend:
-        client = MagicMock()
-        with patch("lib.backends.video_backends.ark.create_ark_client", return_value=client):
-            return backend(api_key="TEST-ark-key", model=model)
-
-    @staticmethod
-    def _rejection(code: str) -> Exception:
-        from volcenginesdkarkruntime._exceptions import ArkBadRequestError
-
-        response = httpx.Response(400, request=httpx.Request("POST", "https://ark.test/api/v3/contents"))
-        return ArkBadRequestError(
-            "rejected",
-            response=response,
-            body={"code": code, "message": "input image may contain a real person"},
-            request_id="req-1",
-        )
+        return backend(api_key="TEST-ark-key", model=model)
 
     def test_only_seedance_2_reference_slots_accept_asset_references(self):
         """按端点认定：2.0 / 2.5 端点声明参考图槽位，1.x 端点不声明，与型号名无关。"""
@@ -931,15 +787,13 @@ class TestArkProviderAssets:
         )
         assert self._backend(Seedance1VideoBackend, "doubao-seedance-2-0-260128").provider_asset_roles == frozenset()
 
-    async def test_asset_reference_replaces_its_image_in_place(self, tmp_path):
+    async def test_asset_reference_replaces_its_image_in_place(self, tmp_path, router):
         """素材引用占原图片的位置，不读本地内容；其余参考图照常内嵌，条目数量与顺序不变。"""
         backend = self._backend()
         scene = tmp_path / "scene.png"
         scene.write_bytes(image_bytes())
-        create_result = MagicMock()
-        create_result.id = "cgt-asset"
-        backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
-        backend._client.content_generation.tasks.get = MagicMock(side_effect=RuntimeError("stop after create"))
+        submit = router.post(_TASKS).respond(200, json={"id": "cgt-asset"})
+        router.get(_TASKS + "/cgt-asset").respond(200, json={"status": "failed", "error": "stop after create"})
 
         request = VideoGenerationRequest(
             prompt="@图片1 的角色走进 @图片2",
@@ -950,16 +804,16 @@ class TestArkProviderAssets:
         with pytest.raises(RuntimeError, match="stop after create"):
             await backend.generate(request)
 
-        content = backend._client.content_generation.tasks.create.call_args.kwargs["content"]
+        content = request_json(only_request(submit))["content"]
         images = [item for item in content if item["type"] == "image_url"]
         assert [item["role"] for item in images] == ["reference_image", "reference_image"]
         assert images[0]["image_url"]["url"] == "asset://asset-alice-1"
         assert images[1]["image_url"]["url"].startswith("data:image/")
         assert content[0] == {"type": "text", "text": "@图片1 的角色走进 @图片2"}
 
-    async def test_model_without_asset_support_refuses_asset_references(self, tmp_path):
+    async def test_model_without_asset_support_refuses_asset_references(self, tmp_path, router):
         backend = self._backend(Seedance1VideoBackend, _SEEDANCE_1_5_PRO)
-        backend._client.content_generation.tasks.create = MagicMock()
+        submit = router.post(_TASKS)
         request = VideoGenerationRequest(
             prompt="p",
             output_path=tmp_path / "out.mp4",
@@ -968,7 +822,7 @@ class TestArkProviderAssets:
         )
         with pytest.raises(ValueError, match="provider asset"):
             await backend.generate(request)
-        backend._client.content_generation.tasks.create.assert_not_called()
+        assert not submit.called
 
     @pytest.mark.parametrize(
         ("asset_uris", "frame", "endpoint", "expected_index", "code"),
@@ -1016,19 +870,16 @@ class TestArkProviderAssets:
             "provider_reason": "input image may contain a real person",
         }
 
-    async def test_input_image_rejection_reported_by_the_task_is_structured(self, tmp_path):
+    async def test_input_image_rejection_reported_by_the_task_is_structured(self, tmp_path, router):
         from lib.backends.provider_assets import ProviderInputImageRejectedError
 
         backend = self._backend()
         ref = tmp_path / "ref.png"
         ref.write_bytes(image_bytes())
-        create_result = MagicMock()
-        create_result.id = "cgt-rejected"
-        backend._client.content_generation.tasks.create = MagicMock(return_value=create_result)
-        task = MagicMock()
-        task.status = "failed"
-        task.error = MagicMock(code=self._PRIVACY_CODE, message="flagged")
-        backend._client.content_generation.tasks.get = MagicMock(return_value=task)
+        router.post(_TASKS).respond(200, json={"id": "cgt-rejected"})
+        router.get(_TASKS + "/cgt-rejected").respond(
+            200, json={"status": "failed", "error": {"code": self._PRIVACY_CODE, "message": "flagged"}}
+        )
 
         with pytest.raises(ProviderInputImageRejectedError) as excinfo:
             await backend.generate(
@@ -1036,7 +887,8 @@ class TestArkProviderAssets:
             )
         assert excinfo.value.reference_index == 0
 
-    async def test_resumed_image_rejection_has_no_reference_context(self, tmp_path):
+    @pytest.mark.parametrize("http_status", [200, 400])
+    async def test_resumed_image_rejection_has_no_reference_context(self, tmp_path, http_status):
         from lib.backends.provider_assets import ProviderInputImageRejectedError
 
         backend = Seedance2VideoBackend(api_key="k", model="ep-test", base_url=_RELAY_A)
@@ -1045,7 +897,7 @@ class TestArkProviderAssets:
             "error": {"code": self._PRIVACY_CODE, "message": "review expired"},
         }
         with capture_http() as router:
-            router.get(f"{_RELAY_A}/contents/generations/tasks/job").mock(return_value=httpx.Response(200, json=task))
+            router.get(f"{_RELAY_A}/contents/generations/tasks/job").respond(http_status, json=task)
             with pytest.raises(ProviderInputImageRejectedError) as caught:
                 await backend.resume_video("job", VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
 
@@ -1053,28 +905,24 @@ class TestArkProviderAssets:
         assert caught.value.reference_index is None
         assert caught.value.params == {"error_code": self._PRIVACY_CODE, "provider_reason": "review expired"}
 
-    async def test_other_bad_requests_propagate_unchanged(self, tmp_path):
-        from volcenginesdkarkruntime._exceptions import ArkBadRequestError
-
+    async def test_other_bad_requests_propagate_unchanged(self, tmp_path, router):
         backend = self._backend()
-        backend._client.content_generation.tasks.create = MagicMock(side_effect=self._rejection("InvalidParameter"))
-        with pytest.raises(ArkBadRequestError):
+        router.post(_TASKS).respond(400, json={"error": {"code": "InvalidParameter", "message": "invalid"}})
+        with pytest.raises(ProviderRejectedError):
             await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
 
 
 class TestArkSubmitRetryBoundary:
-    """Ark SDK 视频创建提交边界：真实 Ark Client + respx 验证实际出站 POST 次数。"""
+    """Ark 视频创建提交边界：验证实际出站 POST 次数。"""
 
     @pytest.mark.parametrize("status", [502, 504])
     async def test_gateway_status_retries_single_layer_budget_without_sdk_stacking(self, tmp_path, status: int):
-        from volcenginesdkarkruntime._exceptions import ArkInternalServerError
-
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
                 return_value=httpx.Response(status, text="bad gateway")
             )
 
-            with pytest.raises(ArkInternalServerError):
+            with pytest.raises(httpx.HTTPStatusError):
                 await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
                 )
@@ -1087,14 +935,12 @@ class TestArkSubmitRetryBoundary:
         ids=["read-timeout", "remote-disconnect"],
     )
     async def test_transport_error_retries_single_layer_budget(self, tmp_path, transport_exc: Exception):
-        from volcenginesdkarkruntime._exceptions import ArkAPIConnectionError, ArkAPITimeoutError
-
         from lib.billing.call_failure import CallErrorCode, classify_call_failure
 
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(side_effect=transport_exc)
 
-            with pytest.raises((ArkAPITimeoutError, ArkAPIConnectionError)) as ei:
+            with pytest.raises(type(transport_exc)) as ei:
                 await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
                 )
@@ -1138,14 +984,12 @@ class TestArkSubmitRetryBoundary:
         assert (tmp_path / "o.mp4").read_bytes() == b"mp4"
 
     async def test_retryable_submit_exhausts_single_layer_budget_without_sdk_stacking(self, tmp_path):
-        from volcenginesdkarkruntime._exceptions import ArkInternalServerError
-
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
                 return_value=httpx.Response(503, text="unavailable")
             )
 
-            with pytest.raises(ArkInternalServerError):
+            with pytest.raises(httpx.HTTPStatusError):
                 await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
                 )
@@ -1154,20 +998,18 @@ class TestArkSubmitRetryBoundary:
 
     @pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
     async def test_deterministic_4xx_sends_single_post(self, tmp_path, status: int):
-        from volcenginesdkarkruntime._exceptions import ArkAPIStatusError
-
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
                 return_value=httpx.Response(status, json={"error": {"code": "Invalid", "message": "rejected"}})
             )
 
-            with pytest.raises(ArkAPIStatusError) as ei:
+            with pytest.raises(ProviderRejectedError) as ei:
                 await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
                 )
 
         assert create.call_count == 1
-        assert ei.value.status_code == status
+        assert ei.value.response.status_code == status
 
     async def test_poll_still_retries_gateway_and_read_timeout_without_recreating(self, tmp_path):
         with capture_http() as router, bounded_poll_clock():
@@ -1190,3 +1032,34 @@ class TestArkSubmitRetryBoundary:
         assert create.call_count == 1
         assert poll.call_count == 3
         assert result.task_id == "cgt-poll"
+
+    @pytest.mark.parametrize(
+        ("response", "exc_match"),
+        [
+            (httpx.Response(200, text="not-json"), r"Expecting value"),
+            (httpx.Response(200, json=["not", "a", "dict"]), r"缺少任务 ID"),
+            (httpx.Response(200, json={"id": ""}), r"缺少任务 ID"),
+        ],
+    )
+    async def test_2xx_parse_failure_broadcasts_resubmit_unsafe_and_raises_value_error(
+        self, tmp_path, response: httpx.Response, exc_match: str
+    ):
+        unsafe_calls = 0
+
+        def _mark_unsafe() -> None:
+            nonlocal unsafe_calls
+            unsafe_calls += 1
+
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(return_value=response)
+            with pytest.raises(ValueError, match=exc_match):
+                await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
+                    VideoGenerationRequest(
+                        prompt="p",
+                        output_path=tmp_path / "o.mp4",
+                        on_provider_resubmit_unsafe=_mark_unsafe,
+                    )
+                )
+
+        assert create.call_count == 1
+        assert unsafe_calls == 1

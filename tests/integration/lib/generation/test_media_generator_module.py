@@ -1814,30 +1814,28 @@ class TestReferenceCompressionSeam:
 
     async def test_provider_asset_slot_is_sent_as_reference_without_upload_or_compression(self, tmp_path):
         """以素材引用发出的参考图不读内容、不压缩，在请求、序位与记账输入里都与原图片位置一一对应。"""
-        from unittest.mock import MagicMock
-
+        from lib.backends.ark_shared import ARK_BASE_URL
         from lib.backends.video_backends.ark import Seedance2VideoBackend
-        from tests.fakes import captured_ark_clients
 
         gen = _build_generator(tmp_path)
-        client = MagicMock()
-        client.content_generation.tasks.create.return_value = MagicMock(id="cgt-asset")
-        client.content_generation.tasks.get.side_effect = RuntimeError("stop after submit")
-        with captured_ark_clients("lib.backends.video_backends.ark", client):
-            gen._video_backend = Seedance2VideoBackend(api_key="TEST-ark-key", model="doubao-seedance-2-0-260128")
+        gen._video_backend = Seedance2VideoBackend(api_key="TEST-ark-key", model="doubao-seedance-2-0-260128")
         character = _noise_png(gen.project_path, "character.png", 3000, 3000)
         scene = _noise_png(gen.project_path, "scene.png", 3000, 3000)
 
-        with pytest.raises(RuntimeError, match="stop after submit"):
-            await gen.generate_video_async(
-                prompt="@图片1 走进 @图片2",
-                resource_type="reference_videos",
-                resource_id="E1U1",
-                reference_images=[character, scene],
-                reference_image_asset_uris=["asset://asset-alice-1", None],
-            )
+        with capture_http() as router:
+            tasks = f"{ARK_BASE_URL}/contents/generations/tasks"
+            submit = router.post(tasks).respond(200, json={"id": "job"})
+            router.get(f"{tasks}/job").respond(200, json={"status": "failed", "error": "stop after submit"})
+            with pytest.raises(RuntimeError, match="stop after submit"):
+                await gen.generate_video_async(
+                    prompt="@图片1 走进 @图片2",
+                    resource_type="reference_videos",
+                    resource_id="E1U1",
+                    reference_images=[character, scene],
+                    reference_image_asset_uris=["asset://asset-alice-1", None],
+                )
 
-        content = client.content_generation.tasks.create.call_args.kwargs["content"]
+        content = request_json(only_request(submit))["content"]
         urls = [item["image_url"]["url"] for item in content if item["type"] == "image_url"]
         assert urls[0] == "asset://asset-alice-1"
         assert urls[1].startswith("data:image/jpeg;base64,")
