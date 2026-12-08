@@ -1,7 +1,5 @@
 """内置供应商的供应商模型经调用端点装配：每个「供应商 + 媒体类型」声明可选端点与默认端点，模型挂哪个端点决定请求。"""
 
-from __future__ import annotations
-
 from collections.abc import Iterator
 from dataclasses import replace
 

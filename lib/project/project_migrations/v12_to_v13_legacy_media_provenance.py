@@ -14,8 +14,6 @@ precedes the activation preflight, so the plan reads the amended bytes and the
 activation's stability gate holds them fixed through the commit.
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.artifacts.artifact_activation import activate_artifact_target_state, plan_artifact_target_state

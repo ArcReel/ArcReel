@@ -1,7 +1,5 @@
 """Typed media-version restore coordinated with script and Artifact Manifest state."""
 
-from __future__ import annotations
-
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path

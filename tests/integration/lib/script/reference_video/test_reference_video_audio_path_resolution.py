@@ -3,8 +3,6 @@
 独立文件——档位由所在目录决定，同一个文件放不下两个档位。
 """
 
-from __future__ import annotations
-
 import unicodedata
 
 from lib.script.reference_video.prompt_render import resolve_reference_audio_paths

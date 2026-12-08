@@ -1,7 +1,5 @@
 """Alembic 迁移：market_source 建表的 upgrade / downgrade。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

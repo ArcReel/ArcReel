@@ -1,7 +1,5 @@
 """剪辑时间线服务命令：在真实临时项目目录上经公开命令验证机械新建、列出与读取。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from typing import Any
 

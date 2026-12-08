@@ -9,8 +9,6 @@ anyio 若恰在同一轮调度里取消自己的域，外部的 ``Task.cancel()`
 等待方只取消一次、一直等到任务结束。
 """
 
-from __future__ import annotations
-
 import asyncio
 
 

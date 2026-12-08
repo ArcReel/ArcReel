@@ -13,8 +13,6 @@
 账本、删除记录、产物清单与版本历史在同一把项目锁内提交，任一步失败都撤回删除记录、账本回到删除前。
 """
 
-from __future__ import annotations
-
 import contextlib
 import hashlib
 import json

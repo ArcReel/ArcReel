@@ -4,8 +4,6 @@
 这里只做把请求映射到语言的那一层。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Callable
 from typing import Annotated, Any

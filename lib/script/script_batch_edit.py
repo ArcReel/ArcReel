@@ -6,8 +6,6 @@ optimistic concurrency under the episode lock, then commits the script, project 
 applicable Artifact Manifest entry as one recoverable operation.
 """
 
-from __future__ import annotations
-
 import copy
 import logging
 import re

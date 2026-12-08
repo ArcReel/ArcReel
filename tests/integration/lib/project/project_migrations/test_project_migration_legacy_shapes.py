@@ -3,8 +3,6 @@
 样本取自 ``tests/legacy_project_shapes.py``，形态清单见 ``docs/agents/project-migrations.md``「已知旧形态」。
 """
 
-from __future__ import annotations
-
 import json
 import os
 from dataclasses import replace

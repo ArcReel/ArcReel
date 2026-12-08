@@ -1,7 +1,5 @@
 """Env-driven CORS origin policy, shared by the app middleware and the remote MCP mount."""
 
-from __future__ import annotations
-
 import os
 
 WILDCARD = "*"

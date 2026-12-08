@@ -1,7 +1,5 @@
 """``lib.script.script_plan_entries``：脚本规划条目的读取归一与到正式脚本内容层的投影。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.script.script_plan_entries import entry_id_field, plan_entries_from_document, plan_entry_content, plan_variant

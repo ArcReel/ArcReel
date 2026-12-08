@@ -5,8 +5,6 @@
 与 Agent 工具共用；本路由只做参数与响应映射。
 """
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 

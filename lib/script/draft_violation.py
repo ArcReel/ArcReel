@@ -1,7 +1,5 @@
 """三条脚本规划路线共用的违约条目与报告。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Protocol

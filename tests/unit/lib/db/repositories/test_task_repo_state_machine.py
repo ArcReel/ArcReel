@@ -3,8 +3,6 @@
 只验证外部可观察行为：合法源 → rows=1 + DB 变化；非法源 → rows=0 + DB 不变。
 """
 
-from __future__ import annotations
-
 import pytest
 
 from lib.db.repositories.task_repo import TaskNotCancellableError, TaskRepository

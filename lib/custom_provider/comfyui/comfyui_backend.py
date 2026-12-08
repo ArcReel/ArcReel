@@ -17,8 +17,6 @@
 超时则反过来——本地这一侧不要这次执行了，就顺手把远端也停掉，否则它会一直占着用户的显卡。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Mapping

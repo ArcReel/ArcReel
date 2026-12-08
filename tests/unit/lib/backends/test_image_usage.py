@@ -1,7 +1,5 @@
 """内置图片调用通道的预估用量：每条内置通道都能按请求事实推出用量，并能按目录价目表计价。"""
 
-from __future__ import annotations
-
 import pytest
 
 from arcreel_catalog_core import ScaledOutputTokenBase

@@ -1,7 +1,5 @@
 """Alembic 迁移：api_calls 费用可空，新增未定价原因与缓存读写列。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

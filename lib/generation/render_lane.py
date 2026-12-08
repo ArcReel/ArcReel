@@ -4,8 +4,6 @@
 不调用供应商，因此不写用量记录；渲染的峰值内存以 GB 计，并发只能是 1。
 """
 
-from __future__ import annotations
-
 RENDER_MEDIA_TYPE = "render"
 RENDER_PROVIDER_ID = "render"
 RENDER_TASK_PREFIX = "render_"

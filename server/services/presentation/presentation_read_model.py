@@ -1,7 +1,5 @@
 """Project/version adapter for the unified speech presentation read model."""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace

@@ -1,7 +1,5 @@
 """generate_videos 的整批准入：全有或全无、逐单元结论与按调用方隔离的在途任务。"""
 
-from __future__ import annotations
-
 import json
 from typing import Any
 from unittest.mock import AsyncMock

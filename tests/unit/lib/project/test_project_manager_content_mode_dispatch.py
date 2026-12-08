@@ -9,8 +9,6 @@
 守卫，这些断言会变红——这正是它们要守的回归。只断言外部行为，不 patch 私有方法。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.project.project_manager import ProjectManager

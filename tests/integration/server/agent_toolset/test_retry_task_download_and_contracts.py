@@ -8,8 +8,6 @@
 4. 已整合/取代的旧工具名不再出现在 ``ARCREEL_MCP_TOOL_IDS`` 中（零兼容别名层）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 from dataclasses import replace

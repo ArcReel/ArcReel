@@ -4,8 +4,6 @@ endpoints 模块内的真实后端类换成记录型工厂：工厂的产出就�
 断言落在整条构造记录上（能抓多传/漏传参数），delegate 仍是可用对象供包装层继续构造。
 """
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
 from typing import Any

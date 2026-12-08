@@ -8,8 +8,6 @@
 （尺寸压缩、时长与格式校验），本模块只负责把已落盘的素材编成出站请求体里的字段。
 """
 
-from __future__ import annotations
-
 import base64
 from collections.abc import Mapping
 from pathlib import Path

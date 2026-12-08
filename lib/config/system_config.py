@@ -12,8 +12,6 @@ This module intentionally avoids importing lib/__init__.py to prevent circular
 imports during early environment initialization.
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import os

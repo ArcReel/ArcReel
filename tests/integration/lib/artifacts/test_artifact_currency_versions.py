@@ -1,7 +1,5 @@
 """逐集读取旧版 JSON 历史时，只解码所需资源，并识别替换、删除与损坏。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

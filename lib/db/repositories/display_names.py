@@ -4,8 +4,6 @@
 改名后旧记录跟着显示新名字，语言也跟随读取它的请求。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 
 from sqlalchemy.ext.asyncio import AsyncSession

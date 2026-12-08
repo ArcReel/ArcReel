@@ -1,7 +1,5 @@
 """一集有没有排队或执行中的任务：改动要移除或退下切出集之前的检查，Web 路由与 Agent 工具共用。"""
 
-from __future__ import annotations
-
 from lib.episode.episode_ids import episode_ids_in_record
 from lib.generation.generation_queue import GenerationQueue
 

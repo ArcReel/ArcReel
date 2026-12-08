@@ -4,8 +4,6 @@
 剪辑时间线的那几条：渲染过的任一版本落后就算。从未出片的剪辑时间线不算落后。
 """
 
-from __future__ import annotations
-
 import asyncio
 
 from pydantic import BaseModel, ConfigDict

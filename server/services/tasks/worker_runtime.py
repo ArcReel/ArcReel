@@ -5,8 +5,6 @@ worker 的真实下载续传能力（``retry_artifact_download``），确保嵌�
 共享同一运行期取件链路，不落成内存占位实现。
 """
 
-from __future__ import annotations
-
 from typing import Any, Protocol
 
 

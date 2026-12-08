@@ -1,7 +1,5 @@
 """BGM 响度：ebur128 汇总的解析与折算到目标响度的静态增益。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.bgm.library import TARGET_LOUDNESS_LUFS, loudness_gain_db

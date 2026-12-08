@@ -1,7 +1,5 @@
 """Direct Pi coding-agent CLI driver over ``pi --mode rpc`` JSONL stdio with runtime MCP extension."""
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import contextlib

@@ -8,8 +8,6 @@
 job）每个用例另建一个空库。故障用数据库触发器在写入处注入。
 """
 
-from __future__ import annotations
-
 import asyncio
 import os
 import subprocess

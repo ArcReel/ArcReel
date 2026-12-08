@@ -1,7 +1,5 @@
 """Locate source comments without treating string literals and data as comments."""
 
-from __future__ import annotations
-
 import bisect
 import io
 import re

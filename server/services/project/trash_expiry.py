@@ -1,7 +1,5 @@
 """项目回收站与已删除项目的过期清理：应用启动时清一次，之后定期清理。"""
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging

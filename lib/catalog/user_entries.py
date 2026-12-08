@@ -5,8 +5,6 @@
 都在应用进程里，装入即对门面、能力与计价全部生效。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass

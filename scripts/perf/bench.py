@@ -4,8 +4,6 @@ uv run python -m scripts.perf.bench all                 # 构建 90 集项目，
 uv run python -m scripts.perf.bench idle --only cost    # 只测某个接口
 """
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import contextlib

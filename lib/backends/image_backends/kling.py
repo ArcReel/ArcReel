@@ -22,8 +22,6 @@
 resolution 由模型目录声明可选档位，请求按 API 要求转为小写，计费维度使用大写档位。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from pathlib import Path

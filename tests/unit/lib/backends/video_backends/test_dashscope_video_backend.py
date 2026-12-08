@@ -1,7 +1,5 @@
 """DashScopeVideoBackend 单元测试（mock httpx2，异步两步式）。"""
 
-from __future__ import annotations
-
 import json
 from dataclasses import replace
 from pathlib import Path

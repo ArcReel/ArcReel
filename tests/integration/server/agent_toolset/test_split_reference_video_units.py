@@ -1,7 +1,5 @@
 """Tests for split_reference_video_units."""
 
-from __future__ import annotations
-
 import json
 from typing import Any
 

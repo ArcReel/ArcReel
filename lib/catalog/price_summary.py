@@ -1,7 +1,5 @@
 """供应商模型列表上的价格摘要：从价目表里挑出最能代表这个模型的一两个计费项，给出单价范围。"""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final

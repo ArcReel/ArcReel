@@ -1,7 +1,5 @@
 """在 httpx2 transport 层捕获序列化后的出站请求。"""
 
-from __future__ import annotations
-
 import inspect
 import json
 import re

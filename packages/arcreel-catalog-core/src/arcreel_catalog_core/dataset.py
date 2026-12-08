@@ -5,8 +5,6 @@
 校验哈希与版本一致后整份读入。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 import re

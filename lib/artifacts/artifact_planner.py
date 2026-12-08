@@ -4,8 +4,6 @@
 供激活提交与运行期比对复用；写回与提交守卫都不在本模块。
 """
 
-from __future__ import annotations
-
 import json
 import re
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping, Sequence

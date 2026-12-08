@@ -8,8 +8,6 @@ The single source of truth is :data:`ARCREEL_MCP_TOOL_IDS` in
 tool name. This test fails CI in that case so the gap is caught at PR time.
 """
 
-from __future__ import annotations
-
 import re
 from pathlib import Path
 

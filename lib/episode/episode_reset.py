@@ -27,8 +27,6 @@
 script_plan 中间文件、媒体）一律不删，产物清单不动。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field

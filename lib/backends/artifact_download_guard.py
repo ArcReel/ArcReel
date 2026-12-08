@@ -12,8 +12,6 @@
 位于 backend 各子包之外的共用层：视频 / 图片 / 音频 backend 与自定义供应商运行时共用本模块。
 """
 
-from __future__ import annotations
-
 import asyncio
 import ipaddress
 import os

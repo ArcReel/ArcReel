@@ -1,7 +1,5 @@
 """_discover_anthropic 的请求路径：base_url 原样保留，只在 path 上追加 /v1/models。"""
 
-from __future__ import annotations
-
 import httpx2
 import pytest
 

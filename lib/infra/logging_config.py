@@ -1,7 +1,5 @@
 """统一日志配置。"""
 
-from __future__ import annotations
-
 import contextlib
 import logging
 import os

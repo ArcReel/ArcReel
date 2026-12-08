@@ -1,7 +1,5 @@
 """已声明的 Agent 工具，以及由声明派生的工具名集合与迁移阻断集合。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.agent_memory import AGENT_MEMORY_TOOLS
 from server.agent_toolset.asset_library import ASSET_LIBRARY_TOOLS
 from server.agent_toolset.content_read import CONTENT_READ_TOOLS

@@ -1,7 +1,5 @@
 """DashScope 跨层集成测试：文本记账 provider、目录计价、自定义 endpoint 派发、能力 fallthrough。"""
 
-from __future__ import annotations
-
 from unittest.mock import MagicMock
 
 import pytest

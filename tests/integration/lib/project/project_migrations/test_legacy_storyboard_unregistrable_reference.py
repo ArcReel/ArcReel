@@ -3,8 +3,6 @@
 生成缺口只拦生成（ADR 0098）：v17→v18 补录此前因缺口没登记的分镜图，已登记条目不动。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

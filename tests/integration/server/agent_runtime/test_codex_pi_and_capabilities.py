@@ -1,7 +1,5 @@
 """High-value integration & contract tests for Codex/Pi drivers, protocol routing, and EngineCapabilities gating."""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import os

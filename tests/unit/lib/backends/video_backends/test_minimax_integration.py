@@ -1,7 +1,5 @@
 """MiniMax 跨层集成测试：内置 provider 注册、文本记账 provider、目录计价、env keys。"""
 
-from __future__ import annotations
-
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest

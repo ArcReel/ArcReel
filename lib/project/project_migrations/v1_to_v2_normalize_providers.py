@@ -1,7 +1,5 @@
 """v1→v2 迁移：归一化 legacy provider 名 + 拆分 legacy image_backend 字段。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.config.registry import PROVIDER_REGISTRY

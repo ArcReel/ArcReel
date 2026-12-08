@@ -17,8 +17,6 @@ Create Date: 2026-11-28 12:00:00.000000
 列变更使用原生 ``ALTER TABLE ADD COLUMN``，SQLite 上不重建表以保留 ``AUTOINCREMENT``。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Sequence
 from urllib.parse import urlsplit

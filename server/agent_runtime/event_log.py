@@ -6,8 +6,6 @@
 仅有 transcript 的旧会话首次访问时重放重建（懒生成）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import random

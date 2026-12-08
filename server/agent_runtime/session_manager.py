@@ -1,7 +1,5 @@
 """Multi-engine SessionManager and DriverDelegatedSessionRunner."""
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import json

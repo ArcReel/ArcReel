@@ -4,8 +4,6 @@
 ``ToolOutcome`` 与落盘结果（结构「不更坏」校验、upsert 校验真实生效），不 mock 私有方法。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

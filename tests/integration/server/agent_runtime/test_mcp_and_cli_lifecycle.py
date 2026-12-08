@@ -1,7 +1,5 @@
 """Integration tests for MCP registry REST API, real stdio launcher isolation, CLI lifecycle API, and review isolation."""
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import hashlib

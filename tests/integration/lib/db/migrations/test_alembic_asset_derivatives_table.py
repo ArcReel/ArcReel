@@ -1,7 +1,5 @@
 """Alembic 迁移：asset_derivatives 建表的 upgrade / downgrade 与外键级联。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

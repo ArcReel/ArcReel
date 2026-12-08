@@ -5,8 +5,6 @@
 上传后的 BGM 不能替换或删除。
 """
 
-from __future__ import annotations
-
 import asyncio
 import secrets
 import unicodedata

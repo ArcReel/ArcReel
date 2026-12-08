@@ -1,7 +1,5 @@
 """CustomProviderRepository 测试。"""
 
-from __future__ import annotations
-
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 

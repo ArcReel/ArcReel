@@ -1,7 +1,5 @@
 """TimedRotatingFileHandler 注册与降级行为测试。"""
 
-from __future__ import annotations
-
 import logging
 import os
 from collections.abc import Iterator

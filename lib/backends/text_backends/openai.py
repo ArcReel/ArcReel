@@ -1,7 +1,5 @@
 """OpenAI Chat Completions 异步流式文本驱动。"""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import AsyncGenerator
 

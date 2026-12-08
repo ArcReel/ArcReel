@@ -6,8 +6,6 @@ pixel resolution, seeds, audio controls, and prompt-renderer revisions are not
 Artifact Manifest currency inputs.
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path

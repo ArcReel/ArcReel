@@ -12,8 +12,6 @@
    ``confirm_character_voice_sample``（校验同项目同角色成功任务后正式落盘）。
 """
 
-from __future__ import annotations
-
 import io
 import json
 from pathlib import Path

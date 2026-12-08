@@ -8,8 +8,6 @@ skill 与工具是否仍存在。
 在工具边界上拒绝，不靠对散文做黑名单。
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import posixpath

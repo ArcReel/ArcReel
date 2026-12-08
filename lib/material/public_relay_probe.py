@@ -8,8 +8,6 @@ ArcReel 实例自身：
 - 返回结果明确区分「实例自测」与「外部供应商公网可达」。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hmac
 import json

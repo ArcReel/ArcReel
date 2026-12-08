@@ -6,8 +6,6 @@
 - prompt_authoring 视觉模型 DramaSceneVisual / DramaVisualScript
 """
 
-from __future__ import annotations
-
 import pytest
 from pydantic import ValidationError
 

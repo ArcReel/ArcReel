@@ -15,8 +15,6 @@ token 总量拆出的一部分，缺单价就算查不到单价，不按 0 计�
 总量落上下文档、单独计价，再把费用相加。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field

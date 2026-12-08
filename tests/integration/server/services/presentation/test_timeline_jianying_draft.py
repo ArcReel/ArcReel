@@ -1,7 +1,5 @@
 """由剪辑时间线生成剪映草稿：字段级映射、下载时代入本机目录与剪映版本、产物时效、登记版本与导出前阻断。"""
 
-from __future__ import annotations
-
 import json
 import shutil
 import zipfile

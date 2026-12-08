@@ -1,7 +1,5 @@
 """DashScopeViduImageBackend 契约测试：文生图/参考生图/编辑、外部 URL 传图、输入规格校验、重试边界与计价。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Iterator, Sequence
 from pathlib import Path

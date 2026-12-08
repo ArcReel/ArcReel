@@ -18,8 +18,6 @@
 资产，恢复后读作过期。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping
 from dataclasses import replace

@@ -31,8 +31,6 @@
 生成、导入已有素材与 Agent 工具都经本模块查询与改变关联，不在路由里各自实现。
 """
 
-from __future__ import annotations
-
 import asyncio
 import uuid
 from collections.abc import Iterable

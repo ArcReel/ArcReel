@@ -1,7 +1,5 @@
 """导入分流：带 kind 的是端点定义，其余按 ComfyUI 的两种导出格式区分。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

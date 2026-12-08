@@ -1,7 +1,5 @@
 """项目资产与角色衍生管理工具（删除、列举衍生与衍生重命名）。"""
 
-from __future__ import annotations
-
 import asyncio
 from typing import Literal, Self
 

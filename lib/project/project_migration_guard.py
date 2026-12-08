@@ -7,8 +7,6 @@ vouch for — a chain that failed, or one that never carried the project to the
 current schema at all.
 """
 
-from __future__ import annotations
-
 from lib.infra.api_errors import ConflictError
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.project_migration_failure import (

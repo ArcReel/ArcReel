@@ -1,7 +1,5 @@
 """按字符串键分配 asyncio.Lock 的弱引用注册表（进程内互斥的共享原语）。"""
 
-from __future__ import annotations
-
 import asyncio
 import weakref
 

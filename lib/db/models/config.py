@@ -1,7 +1,5 @@
 """Provider config and system setting ORM models."""
 
-from __future__ import annotations
-
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Index, String, Text, UniqueConstraint

@@ -14,8 +14,6 @@ providers / media_generator 等模块复用，避免循环依赖。
 - create_gemini_client — google-genai 客户端统一工厂（AI Studio 与 Vertex 共用）
 """
 
-from __future__ import annotations
-
 import asyncio
 import json as json_module
 import logging

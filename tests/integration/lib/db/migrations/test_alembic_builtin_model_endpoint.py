@@ -1,7 +1,5 @@
 """Alembic 迁移：内置供应商下用户添加的模型记下调用端点，回填为升级前实际使用的通道。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

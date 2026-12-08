@@ -20,8 +20,6 @@ standing. A succeeded task does not imply the artifact matches the current
 basis.
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum

@@ -1,7 +1,5 @@
 """项目最近活动时间：取账本里的业务时间戳与内容文件修改时间中最晚的一个。"""
 
-from __future__ import annotations
-
 import os
 from datetime import UTC, datetime
 from pathlib import Path

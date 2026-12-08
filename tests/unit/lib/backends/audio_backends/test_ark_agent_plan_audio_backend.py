@@ -1,7 +1,5 @@
 """方舟 Agent Plan 语音合成的装配与声明；线路协议见 tests/integration/lib/backends/audio_backends/test_ark_agent_plan_tts_protocol.py。"""
 
-from __future__ import annotations
-
 import base64
 import json
 import traceback

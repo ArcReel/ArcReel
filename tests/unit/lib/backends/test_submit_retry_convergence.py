@@ -8,8 +8,6 @@
    覆盖 DashScope 图像、Grok 图像、OpenAI 图像 url 返回分支与 DashScope 异步视频通道。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import httpx2

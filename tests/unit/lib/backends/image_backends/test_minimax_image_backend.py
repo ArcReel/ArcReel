@@ -1,7 +1,5 @@
 """MiniMaxImageBackend 单元测试（mock httpx2，单步同步端点，不打真实 HTTP）。"""
 
-from __future__ import annotations
-
 import base64
 from collections.abc import Generator
 from contextlib import contextmanager

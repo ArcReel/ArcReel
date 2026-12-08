@@ -1,7 +1,5 @@
 """Integration tests for Stage 3 carry-over CLI path safety (4824742904), ACP routes, and embedded-agent 403 guards."""
 
-from __future__ import annotations
-
 import hashlib
 import os
 from collections.abc import AsyncIterator

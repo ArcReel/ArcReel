@@ -7,8 +7,6 @@ for the same starting version is not written again, so a migration that keeps
 failing on an unchanged project leaves one backup, not one per attempt.
 """
 
-from __future__ import annotations
-
 import re
 import time
 from pathlib import Path

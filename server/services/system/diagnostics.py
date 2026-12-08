@@ -1,7 +1,5 @@
 """收集脱敏后的系统诊断信息，供 /system/logs/download 打包。"""
 
-from __future__ import annotations
-
 import os
 import platform
 import sys

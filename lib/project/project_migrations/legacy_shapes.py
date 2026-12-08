@@ -33,8 +33,6 @@ v6→v7 的剧本改写、产物目标态规划（v7→v8 起的各步与归档�
 读不出的 ``project.json`` 或剧本不在这里处理：之后的迁移步照旧拒绝整个项目。
 """
 
-from __future__ import annotations
-
 import contextlib
 import json
 import logging

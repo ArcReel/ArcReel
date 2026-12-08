@@ -5,8 +5,6 @@
 渲染函数都把目录作为必填参数传到这里。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any

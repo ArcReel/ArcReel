@@ -1,7 +1,5 @@
 """Reject additions to the source comment inventory relative to a Git base."""
 
-from __future__ import annotations
-
 import argparse
 import json
 import subprocess

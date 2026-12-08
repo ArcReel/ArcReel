@@ -4,8 +4,6 @@
 项目回收站与对象存储收敛编排，仅在 S3 SDK 与模型供应商的 HTTP 传输层替换网络边界。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import hashlib

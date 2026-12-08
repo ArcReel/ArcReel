@@ -1,7 +1,5 @@
 """Immutable execution facts and task-local provider media for submitted video jobs."""
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import errno

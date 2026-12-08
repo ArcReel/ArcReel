@@ -1,7 +1,5 @@
 """Agent 的回收站工具：删除只把未引用文件或历史版本移进项目回收站并记为 Agent 发起，列出与恢复走同一个回收站模块。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.agent.agent_memory_store import AgentMemoryStore

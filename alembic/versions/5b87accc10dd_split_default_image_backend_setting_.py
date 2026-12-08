@@ -6,8 +6,6 @@ Create Date: 2026-05-02 21:51:02.087612
 
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

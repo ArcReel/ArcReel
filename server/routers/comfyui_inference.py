@@ -10,8 +10,6 @@
 节点大半已不存在，那正是重匹配要处理的输入。
 """
 
-from __future__ import annotations
-
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body

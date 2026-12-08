@@ -1,7 +1,5 @@
 """统一的 JSON 读写工具，提供严格加载与原子写入。"""
 
-from __future__ import annotations
-
 import json
 import os
 import tempfile

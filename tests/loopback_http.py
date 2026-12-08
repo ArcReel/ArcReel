@@ -6,8 +6,6 @@ capture_http() 在 transport 层拦截，拿不到「分块编码中途断开」
 用例需要标 ``local_port``：禁止绑定本地端口的环境由根 conftest 跳过。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager

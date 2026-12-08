@@ -1,7 +1,5 @@
 """带 deadline 运行子进程：超时与取消时的终止升级与产物清理。"""
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 

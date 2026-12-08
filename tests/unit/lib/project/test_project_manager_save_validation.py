@@ -4,8 +4,6 @@
 以及资产回写豁免、validate 默认值，不 patch 私有方法。
 """
 
-from __future__ import annotations
-
 import logging
 from pathlib import Path
 

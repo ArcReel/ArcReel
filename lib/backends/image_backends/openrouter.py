@@ -22,8 +22,6 @@ I2I 统一走 ``POST {base_url}/images`` 的 JSON 端点——参考图以 data 
 usage 只按张上报输出与参考图张数，不解析响应里的 ``usage.cost``。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import logging

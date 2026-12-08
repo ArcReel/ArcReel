@@ -1,7 +1,5 @@
 """批量生成入口共用的浏览器载荷：整批准入结论与入队失败，按请求语言补上说明文字。"""
 
-from __future__ import annotations
-
 import logging
 from typing import Any
 

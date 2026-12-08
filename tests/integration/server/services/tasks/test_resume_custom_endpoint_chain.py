@@ -7,8 +7,6 @@ custom_endpoint / custom_provider / custom_provider_model 三行与 running 任�
 行为上：HTTP 计数（resume 不重复提交计费）、任务终态与付费产物字节。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 from datetime import date

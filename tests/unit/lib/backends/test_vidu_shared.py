@@ -1,7 +1,5 @@
 """lib.backends.vidu_shared 单元测试 — 重点校验凭证解析与连接测试的环境变量回退语义。"""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from contextlib import contextmanager
 

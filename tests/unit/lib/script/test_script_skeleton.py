@@ -8,8 +8,6 @@
 - 生成模式闸门：跨族失配拒绝、族内差异放行
 """
 
-from __future__ import annotations
-
 import pytest
 
 from lib.script import script_skeleton

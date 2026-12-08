@@ -8,8 +8,6 @@ Create Date: 2026-11-03 22:00:00.000000
 存量行没有这些事实，按库存储里的本地文件解释，不回填。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

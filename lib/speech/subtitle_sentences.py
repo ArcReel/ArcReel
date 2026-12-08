@@ -5,8 +5,6 @@ including any foreign words embedded in it; all other text follows the Latin rul
 (cut at ``.!?`` followed by whitespace, so abbreviations may be cut early).
 """
 
-from __future__ import annotations
-
 import re
 
 from lib.infra.text_metrics import count_reading_units

@@ -1,7 +1,5 @@
 """文本生成、内容确认与草稿工具的声明。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 from lib.generation.generation_batch import GenerationBatchReadModel

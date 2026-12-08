@@ -4,8 +4,6 @@
 生成路径与叫停共用同一个 base URL，base URL 落在被拒网段时提交就先被拦下，走不到叫停。
 """
 
-from __future__ import annotations
-
 import httpx2
 
 from lib.custom_provider.comfyui.comfyui_client import ComfyuiClient

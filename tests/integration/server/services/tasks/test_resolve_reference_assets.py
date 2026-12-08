@@ -1,7 +1,5 @@
 """Tests for resolve_reference_assets."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

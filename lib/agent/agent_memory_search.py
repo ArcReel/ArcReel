@@ -6,8 +6,6 @@ or database-specific extensions) and automatically reconciles against disk on se
 delete, clear, and project-trash restore.
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import json

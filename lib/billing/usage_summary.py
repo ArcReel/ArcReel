@@ -5,8 +5,6 @@
 在 Python 侧聚合还回避了 SQLite 与 PostgreSQL 日期函数的方言差异。
 """
 
-from __future__ import annotations
-
 import math
 from collections import defaultdict
 from collections.abc import Callable

@@ -4,8 +4,6 @@
 在状态推导、SSE 刷新、版本回滚上与 AI 生成的资产行为一致。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import os

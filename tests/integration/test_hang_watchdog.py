@@ -10,8 +10,6 @@
 - 未设转储目录时插件不写任何文件。
 """
 
-from __future__ import annotations
-
 import faulthandler
 import os
 import signal

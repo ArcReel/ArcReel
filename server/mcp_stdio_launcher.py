@@ -4,8 +4,6 @@ Strips ``ARCREEL_API_TOKEN``, internal ``ARCREEL_*`` tokens, host DB/auth secret
 media provider secrets before exec'ing the target stdio MCP server command.
 """
 
-from __future__ import annotations
-
 import argparse
 import base64
 import json

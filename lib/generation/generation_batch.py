@@ -1,7 +1,5 @@
 """Durable generation batch request and read-model contracts."""
 
-from __future__ import annotations
-
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Annotated, Any, Literal

@@ -4,8 +4,6 @@
 配置。本文件按「默认层 × t2i × i2i」的取值形态穷举存量组合，锁定迁移后的键状态与解析结果。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

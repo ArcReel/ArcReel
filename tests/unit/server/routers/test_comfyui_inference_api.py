@@ -4,8 +4,6 @@
 路径挂在 ``/custom-endpoints/comfyui/infer``，须先于 ``/{endpoint_id}`` 匹配。
 """
 
-from __future__ import annotations
-
 from collections.abc import Generator
 
 import pytest

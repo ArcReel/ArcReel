@@ -1,7 +1,5 @@
 """旧项目的逐字段媒体内容在原地迁移与带信封的归档导入后保持不变。"""
 
-from __future__ import annotations
-
 import hashlib
 import json
 import tempfile

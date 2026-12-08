@@ -1,7 +1,5 @@
 """High-value tests for cross-engine .agents/skills + AGENTS.md projection, legacy cleanup, and archive export."""
 
-from __future__ import annotations
-
 import errno
 import json
 import os

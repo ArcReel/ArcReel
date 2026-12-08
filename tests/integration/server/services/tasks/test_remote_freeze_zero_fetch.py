@@ -5,8 +5,6 @@
 真实 SQLite 队列/数据库与对象存储/回收站路由验证全链路行为，仅替换外部 S3 SDK 与供应商网络边界。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import io

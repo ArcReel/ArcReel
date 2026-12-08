@@ -1,7 +1,5 @@
 """AssetRepository 的衍生子表读写：方言敏感，PostgreSQL 与 SQLite 上同一套判据。"""
 
-from __future__ import annotations
-
 import pytest
 from sqlalchemy import select
 

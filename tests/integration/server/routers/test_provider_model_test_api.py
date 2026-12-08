@@ -1,7 +1,5 @@
 """全模态保存态单模型连接测试路由与试跑集成测试（文本、图片、视频、音频与不支持兜底）。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Generator
 from typing import Any

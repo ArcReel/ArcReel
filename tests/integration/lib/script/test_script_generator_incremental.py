@@ -5,8 +5,6 @@
 规划或剧本。
 """
 
-from __future__ import annotations
-
 import copy
 import json
 from collections.abc import Callable

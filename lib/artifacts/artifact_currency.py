@@ -4,8 +4,6 @@
 以及由此派生的剧集身份解析与可用性分类。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager

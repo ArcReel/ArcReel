@@ -6,8 +6,6 @@ v6 迁移在同父目录 staging 树上改写，全部成功后用两次 ``os.re
 不删项目目录缺失时的 rollback 目录，留给人工改回。
 """
 
-from __future__ import annotations
-
 import logging
 import os
 import shutil

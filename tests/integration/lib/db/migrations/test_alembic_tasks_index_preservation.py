@@ -6,8 +6,6 @@ batch 重建表的 downgrade 都可能把它静默丢掉——丢了等于去重
 head→base 全链走查（新迁移引入同类缺陷时也会红）。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

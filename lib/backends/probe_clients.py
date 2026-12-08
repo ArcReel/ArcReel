@@ -7,8 +7,6 @@
 - 统一凭证加载、显式超时、关闭 SDK 隐式重试（``max_retries=0`` / ``retry_options={"attempts": 1}``）与退出清理。
 """
 
-from __future__ import annotations
-
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Literal

@@ -6,8 +6,6 @@
 体积摘要、轮询节的 ``task_id`` / ``result_id`` 保持占位符原样（提交之前它们本就还不存在）。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any

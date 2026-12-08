@@ -4,8 +4,6 @@
 联合图内容变更只刷新联合图自身，落格必须经本服务显式执行。HTTP 路由与 Agent 工具共用。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import os

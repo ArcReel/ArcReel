@@ -1,7 +1,5 @@
 """对象存储连接、中转副本与正式素材对象 ORM model。"""
 
-from __future__ import annotations
-
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text, false

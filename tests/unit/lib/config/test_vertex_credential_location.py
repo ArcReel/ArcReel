@@ -3,8 +3,6 @@
 位置由凭证 id 经数据根布局推导；推导位置没有文件时回退到凭证记录上的路径（存量凭证）。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

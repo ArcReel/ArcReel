@@ -6,8 +6,6 @@
 异常原样上抛，调用方不得在半迁移的布局上继续遍历项目。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging

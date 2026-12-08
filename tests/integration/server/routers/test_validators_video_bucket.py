@@ -5,8 +5,6 @@
 - 其余解析失败（未配置任何供应商）→ 放行，不把非能力类失败升级为提交期拒绝。
 """
 
-from __future__ import annotations
-
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 

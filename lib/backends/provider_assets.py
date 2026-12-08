@@ -7,8 +7,6 @@
 独立于各通道包：内置与自定义两种装配都要构造凭证引用，编排层读声明时也不必依赖具体通道。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Literal

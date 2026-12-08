@@ -3,8 +3,6 @@
 只断言对外行为：账本状态、文件去向、二段确认出口与错误路径。
 """
 
-from __future__ import annotations
-
 import json
 import shutil
 import sys

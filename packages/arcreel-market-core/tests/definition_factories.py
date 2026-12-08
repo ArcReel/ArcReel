@@ -1,7 +1,5 @@
 """测试输入构造器：最小可用的端点定义，用例就地改出反例。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 

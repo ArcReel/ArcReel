@@ -1,7 +1,5 @@
 """Multi-engine ordered permission model and unified approval contracts."""
 
-from __future__ import annotations
-
 from collections.abc import Collection
 from typing import Literal, cast
 

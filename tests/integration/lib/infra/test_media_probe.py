@@ -1,7 +1,5 @@
 """媒体探测接口：对随包 ffmpeg 现场合成的素材断言容器格式、流与时长。"""
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 from unittest.mock import patch

@@ -16,8 +16,6 @@ CreateAsset 只接受供应商可下载的 URL，异步处理且不承诺入库�
 本模块只做协议：签名、发送与响应解析。Access Key 只进签名，不进日志与异常文本。
 """
 
-from __future__ import annotations
-
 import hashlib
 import hmac
 import json

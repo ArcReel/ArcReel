@@ -5,8 +5,6 @@
 读前端源码的先例）。
 """
 
-from __future__ import annotations
-
 import json
 import re
 from pathlib import Path

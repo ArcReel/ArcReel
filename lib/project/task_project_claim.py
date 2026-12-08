@@ -7,8 +7,6 @@
 认领与作废都只在本进程内生效：删除项目的路由、导入项目的路由与生成 worker 运行在同一进程。
 """
 
-from __future__ import annotations
-
 import threading
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager

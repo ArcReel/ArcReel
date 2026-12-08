@@ -1,7 +1,5 @@
 """Async session metadata storage wrapping SessionRepository."""
 
-from __future__ import annotations
-
 import logging
 from typing import Any, cast
 

@@ -1,7 +1,5 @@
 """v5→v6 项目资产共享名称空间迁移。"""
 
-from __future__ import annotations
-
 import json
 import os
 import unicodedata

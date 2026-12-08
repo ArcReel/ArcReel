@@ -14,8 +14,6 @@ warning 是 locale-neutral 的 ``{"key", "params"}`` 条目（同 ``result.warni
 由 router / 任务列表按请求语言渲染。
 """
 
-from __future__ import annotations
-
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any

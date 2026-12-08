@@ -4,8 +4,6 @@
 真实 PDF（来源详见 data/SOURCES.md）。
 """
 
-from __future__ import annotations
-
 import zipfile
 from pathlib import Path
 from typing import Literal

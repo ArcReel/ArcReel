@@ -1,7 +1,5 @@
 """单元换了选中媒体后，基于旧媒体版本物化的字幕与呈现登记在导出与导入时暂不适用，不让导出失败。"""
 
-from __future__ import annotations
-
 import json
 import shutil
 import zipfile

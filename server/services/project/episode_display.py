@@ -1,7 +1,5 @@
 """Web 诊断里的集与条目指称；内部 ID 和 Agent 回执保持原样。"""
 
-from __future__ import annotations
-
 import asyncio
 import re
 from collections.abc import Callable, Mapping

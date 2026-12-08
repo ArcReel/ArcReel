@@ -1,7 +1,5 @@
 """Tests for CustomProvider and CustomProviderModel ORM models."""
 
-from __future__ import annotations
-
 import pytest
 from sqlalchemy import inspect, select
 from sqlalchemy.exc import IntegrityError

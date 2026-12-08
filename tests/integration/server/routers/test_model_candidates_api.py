@@ -8,8 +8,6 @@ dashscope 被选作内置侧的样本供应商：它同时提供 i2v-only、t2v-
 t2i+i2i 图片模型。出厂目录里仍可用的 i2i-only 图片模型只有 Vidu 的 viduq1，图片桶的用例另把 vidu 设为 ready。
 """
 
-from __future__ import annotations
-
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date

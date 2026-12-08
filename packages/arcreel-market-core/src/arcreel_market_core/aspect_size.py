@@ -14,8 +14,6 @@
 各后端再按自身像素约束用 ``max_long_edge`` / ``max_total_pixels`` 夹取。
 """
 
-from __future__ import annotations
-
 import logging
 import math
 import re

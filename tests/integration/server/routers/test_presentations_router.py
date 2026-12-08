@@ -1,7 +1,5 @@
 """REST projection for presentation preview and editable download."""
 
-from __future__ import annotations
-
 import json
 import zipfile
 from pathlib import Path

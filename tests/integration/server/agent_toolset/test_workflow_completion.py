@@ -3,8 +3,6 @@
 提交完成事实的服务函数与线程卸载经 handler 的关键字参数注入替身；请求校验走两宿主共用的声明入口。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.project.project_manager import ProjectManager

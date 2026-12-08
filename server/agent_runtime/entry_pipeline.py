@@ -7,8 +7,6 @@
   以此过滤订阅间隙内重复投递的 delta——身份比对，不做内容比对。
 """
 
-from __future__ import annotations
-
 import asyncio
 import copy
 import json

@@ -6,8 +6,6 @@
 同进程遍历有其盲区，:func:`test_module_imports_first_in_fresh_process` 补上，理由见该函数。
 """
 
-from __future__ import annotations
-
 import importlib
 import subprocess
 import sys

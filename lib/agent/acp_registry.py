@@ -8,8 +8,6 @@ Registry entries distinguish between:
   installation and manual updates thereafter.
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import Literal
 

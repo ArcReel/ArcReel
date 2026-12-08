@@ -23,8 +23,6 @@
 写源文、账本、派生集文件与快照在同一把项目锁内完成，失败时整体撤销。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 import logging

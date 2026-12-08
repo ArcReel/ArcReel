@@ -4,8 +4,6 @@
 ``ark-agent-plan`` 与 ComfyUI 协议的自定义供应商默认为 0。值存在 ``provider_config`` 表里这个供应商名下的 :data:`PROVIDER_MULTIPLIER_KEY` 键。
 """
 
-from __future__ import annotations
-
 import math
 from collections.abc import Mapping
 from types import MappingProxyType

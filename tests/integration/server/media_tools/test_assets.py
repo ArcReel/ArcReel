@@ -1,7 +1,5 @@
 """get_asset_sheet_status 与 generate_assets handler 的 ``ToolOutcome``。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

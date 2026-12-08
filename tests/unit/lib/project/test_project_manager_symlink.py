@@ -7,8 +7,6 @@
 - 命名碰撞 / 状态机回流 / 上游删除等 15 行决策表完整覆盖
 """
 
-from __future__ import annotations
-
 import json
 import os
 from pathlib import Path

@@ -5,8 +5,6 @@
 （记账层的失败分类）同理——它按异常类型认出「下载失败」，而记账层在 backend 层之下。
 """
 
-from __future__ import annotations
-
 import httpx2
 
 from lib.infra.retry import NonRetryableError

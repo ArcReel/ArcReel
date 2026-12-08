@@ -1,7 +1,5 @@
 """Side-effect-free projection of authoritative workflow facts into an executable plan."""
 
-from __future__ import annotations
-
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 

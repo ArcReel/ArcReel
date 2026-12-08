@@ -1,7 +1,5 @@
 """image_utils 单元测试。"""
 
-from __future__ import annotations
-
 from io import BytesIO
 
 import pytest

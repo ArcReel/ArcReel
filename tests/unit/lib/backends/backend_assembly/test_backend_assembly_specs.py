@@ -5,8 +5,6 @@
 优先级、gemini/kling 特例族的分叉与参数解耦。
 """
 
-from __future__ import annotations
-
 import dataclasses
 from collections.abc import Callable, Generator
 from contextlib import contextmanager

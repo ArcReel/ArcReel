@@ -1,7 +1,5 @@
 """脚本规划的路径、内容指纹、确认状态与持锁写盘。"""
 
-from __future__ import annotations
-
 import enum
 import hashlib
 import json

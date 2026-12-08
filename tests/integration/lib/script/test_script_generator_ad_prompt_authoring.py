@@ -1,7 +1,5 @@
 """广告/短片的提示词编写：已有正式脚本时只填待编写的分镜 / 单元，尚无正式脚本时整份生成。"""
 
-from __future__ import annotations
-
 import copy
 import json
 from collections.abc import Callable

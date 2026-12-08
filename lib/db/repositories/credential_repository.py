@@ -1,7 +1,5 @@
 """Provider credential repository."""
 
-from __future__ import annotations
-
 from sqlalchemy import func, select, update
 
 from lib.config.registry import PROVIDER_REGISTRY, VALID_BILLING_MODES

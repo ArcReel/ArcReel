@@ -15,8 +15,6 @@ plan() 从账本推导的规划起点（按源文位置排在最后的切出集�
 （历史残留），标 stale 而非直接覆盖状态，产物不删除。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging

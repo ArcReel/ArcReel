@@ -7,8 +7,6 @@
   :func:`redact_diagnostic_text` / :func:`sanitize_diagnostic_payload` 遮蔽凭据。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Callable
 from typing import Any

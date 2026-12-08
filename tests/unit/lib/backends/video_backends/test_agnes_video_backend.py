@@ -1,7 +1,5 @@
 """AgnesVideoBackend 单元测试（capture_http() 捕获出站请求，假表压缩轮询等待）。"""
 
-from __future__ import annotations
-
 import base64
 import re
 from collections.abc import Generator

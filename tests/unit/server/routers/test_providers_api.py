@@ -5,8 +5,6 @@
 无需实际数据库或应用启动。
 """
 
-from __future__ import annotations
-
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest

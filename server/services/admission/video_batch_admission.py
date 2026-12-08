@@ -10,8 +10,6 @@ Both entries evaluate the same request options once — any confirmed request ti
 so the two cannot reach different conclusions about the same project.
 """
 
-from __future__ import annotations
-
 import asyncio
 import functools
 import json

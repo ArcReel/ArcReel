@@ -6,8 +6,6 @@ Provider-specific configuration (API keys, rate limits, credentials, connection 
 is managed by the providers router.
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Callable, Mapping

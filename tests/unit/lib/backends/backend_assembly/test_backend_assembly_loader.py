@@ -1,7 +1,5 @@
 """load_builtin_config 单测：内存 SQLite + 真 ConfigResolver。"""
 
-from __future__ import annotations
-
 from lib.backends.backend_assembly.assembler import load_builtin_config
 from lib.config.resolver import ConfigResolver
 from lib.config.service import ConfigService

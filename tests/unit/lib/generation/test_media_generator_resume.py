@@ -8,8 +8,6 @@
 - ResumeExpiredError 沿调用链上抛，pending 翻 failed
 """
 
-from __future__ import annotations
-
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path

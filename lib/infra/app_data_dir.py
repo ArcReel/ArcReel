@@ -14,8 +14,6 @@ Relative paths resolve against :data:`lib.infra.env_init.PROJECT_ROOT`. The dire
 is created on first call.
 """
 
-from __future__ import annotations
-
 import functools
 import os
 from pathlib import Path

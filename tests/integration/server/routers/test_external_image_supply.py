@@ -1,7 +1,5 @@
 """统一外部图片 URL 供给、实例公网单文件回源安全边界、泛化租约清理与对象存储收敛协作集成测试。"""
 
-from __future__ import annotations
-
 import hashlib
 import json
 import shutil

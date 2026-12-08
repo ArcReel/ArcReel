@@ -1,7 +1,5 @@
 """Integration tests for shared ACP driver over real JSON-RPC stdio subprocesses, loopback MCP, and Antigravity OAuth."""
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import json

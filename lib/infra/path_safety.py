@@ -8,8 +8,6 @@ symlink），但前缀比较是 CodeQL ``py/path-injection`` 能识别的 saniti
 返回值一律由 ``realpath`` 的输出构造，而非调用方传入的原始路径，避免污染值继续外流。
 """
 
-from __future__ import annotations
-
 import os
 from pathlib import Path
 

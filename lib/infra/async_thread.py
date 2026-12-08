@@ -1,7 +1,5 @@
 """Bridges for non-interruptible synchronous transactions in async workflows."""
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import threading

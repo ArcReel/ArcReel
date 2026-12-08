@@ -3,8 +3,6 @@
 用真 ``ProjectManager``、真版本记录与真产物清单：判据落在盘上的图、版本快照与清单条目上。
 """
 
-from __future__ import annotations
-
 from io import BytesIO
 from pathlib import Path
 

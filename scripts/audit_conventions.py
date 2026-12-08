@@ -27,8 +27,6 @@
 `--fix` 重新生成索引表与 CodeRabbit 映射后再检查其余规则。
 """
 
-from __future__ import annotations
-
 import argparse
 import ast
 import io

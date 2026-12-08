@@ -10,8 +10,6 @@
 - 确无测试后端、已下线或版本不满足的模型返回结构化 ``unsupported`` 与清晰原因。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import shutil

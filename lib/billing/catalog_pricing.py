@@ -10,8 +10,6 @@
 - Agent 会话：模型名按 Agent 凭证档位的条目绑定或名字对应条目，倍率只有 Agent 凭证倍率一级（docs/adr/0102）。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 from lib.billing.metering import Cost, Usage, price_requests

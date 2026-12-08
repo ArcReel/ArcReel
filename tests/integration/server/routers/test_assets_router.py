@@ -1,7 +1,5 @@
 """assets 路由基础 CRUD 测试。"""
 
-from __future__ import annotations
-
 import json
 
 import pytest

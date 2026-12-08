@@ -10,8 +10,6 @@
 workflow 收——用户手上最常见的文件是 ComfyUI 自己导出的 workflow，而不是端点定义。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Callable, Mapping
 from typing import Annotated, Any, Literal

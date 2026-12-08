@@ -15,8 +15,6 @@
 :func:`find_entry` 返回 ``arcreel_catalog_core`` 的 ``CatalogEntry``，调用方要的正是条目本身的键、事实与价目表。
 """
 
-from __future__ import annotations
-
 import functools
 import logging
 from collections.abc import Iterable, Mapping

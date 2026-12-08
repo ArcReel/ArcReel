@@ -1,7 +1,5 @@
 """BGM 条目数据模型与摘要渲染（供 ``get_timeline(view=bgm)`` 共用）。"""
 
-from __future__ import annotations
-
 from pydantic import BaseModel, ConfigDict
 
 

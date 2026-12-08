@@ -5,8 +5,6 @@
 否则之后同 ID 的新模型会接管这些引用。
 """
 
-from __future__ import annotations
-
 import io
 import wave
 from collections.abc import Generator

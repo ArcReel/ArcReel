@@ -1,7 +1,5 @@
 """Tests for stage_provider_media_for_task."""
 
-from __future__ import annotations
-
 import asyncio
 import threading
 from pathlib import Path

@@ -1,7 +1,5 @@
 """v20→v21：升级旁白交付依据，将退役的隔离草稿移入项目回收站。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Iterator
 from pathlib import Path

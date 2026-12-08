@@ -1,7 +1,5 @@
 """Alembic migration test for the portable ``agent_memory_search_docs`` wiki memory index."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import sqlalchemy as sa

@@ -1,7 +1,5 @@
 """市场源目录的整体校验：六条规则各自给出定位到文件与字段的诊断。"""
 
-from __future__ import annotations
-
 import json
 import random
 from io import BytesIO

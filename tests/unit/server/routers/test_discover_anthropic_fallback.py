@@ -1,7 +1,5 @@
 """/custom-providers/discover-anthropic 回退到 active credential 的回归测试。"""
 
-from __future__ import annotations
-
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI

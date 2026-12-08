@@ -4,8 +4,6 @@
 适用范围、内容编辑后重新等待确认、结构校验。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import threading

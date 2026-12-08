@@ -1,7 +1,5 @@
 """generate_storyboards handler 的 ``ToolOutcome``。"""
 
-from __future__ import annotations
-
 from copy import deepcopy
 from typing import Any
 

@@ -2,8 +2,6 @@
 任务队列与 SSE 路由。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable
 from typing import Any, cast

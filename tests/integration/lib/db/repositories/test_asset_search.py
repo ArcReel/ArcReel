@@ -3,8 +3,6 @@
 搜索词按字面子串匹配、不区分普通 Unicode 字母大小写；``%``、``_`` 与转义字符不作通配符。
 """
 
-from __future__ import annotations
-
 import pytest
 
 from lib.db.repositories.asset_repo import AssetRepository

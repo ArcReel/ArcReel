@@ -1,7 +1,5 @@
 """Deterministic revisions for the source text covered by asset analysis."""
 
-from __future__ import annotations
-
 import hashlib
 import stat
 import unicodedata

@@ -1,7 +1,5 @@
 """AUTH_ENABLED kill-switch behavior tests."""
 
-from __future__ import annotations
-
 import os
 from unittest.mock import patch
 

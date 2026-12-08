@@ -1,7 +1,5 @@
 """修复通道工具的声明：项目数据升级失败时仍可用的受控写入，以及重跑升级链。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import Exempt, ToolDeclaration
 from server.tool_runtime import (
     EPISODE_META_FIELDS,

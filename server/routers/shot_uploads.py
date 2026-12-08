@@ -10,8 +10,6 @@ upload_finalize.validate_upload。
 按分镜上传即覆盖该单元格，宫格记录不动；联合图整图上传走 grids.py 的独立端点。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from pathlib import Path

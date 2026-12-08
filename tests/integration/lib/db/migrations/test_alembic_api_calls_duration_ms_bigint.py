@@ -1,7 +1,5 @@
 """Alembic api_calls.duration_ms 扩为 64 位整数迁移的双向测试。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

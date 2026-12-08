@@ -1,7 +1,5 @@
 """Read-only discovery of MCP servers configured in local agent CLIs (never mutates external files)."""
 
-from __future__ import annotations
-
 import json
 import logging
 import tomllib

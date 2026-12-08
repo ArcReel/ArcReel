@@ -1,7 +1,5 @@
 """文本与音频统一运行时解析、装配与纯能力内核收口测试（Issue #4015）。"""
 
-from __future__ import annotations
-
 from dataclasses import fields
 from datetime import date
 

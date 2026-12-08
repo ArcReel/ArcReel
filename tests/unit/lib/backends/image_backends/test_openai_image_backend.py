@@ -1,7 +1,5 @@
 """OpenAIImageBackend 单元测试。"""
 
-from __future__ import annotations
-
 import base64
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch

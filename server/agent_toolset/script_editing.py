@@ -1,7 +1,5 @@
 """正式剧本与未确认脚本规划编辑工具的声明。"""
 
-from __future__ import annotations
-
 from pydantic import ValidationError
 
 from lib.i18n import _ as translate

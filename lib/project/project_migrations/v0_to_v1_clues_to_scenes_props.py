@@ -1,7 +1,5 @@
 """v0→v1 迁移：拆分 clues → scenes + props；删除 importance；级联剧本 JSON。"""
 
-from __future__ import annotations
-
 import contextlib
 import shutil
 from pathlib import Path

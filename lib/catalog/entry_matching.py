@@ -4,8 +4,6 @@
 ``arcreel_catalog_core.normalize_model_name``，构建侧的名字冲突检查与这里是同一份实现。
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterable
 
 from arcreel_catalog_core import CatalogEntry, EntryKey, normalize_model_name

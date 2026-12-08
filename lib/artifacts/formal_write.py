@@ -1,7 +1,5 @@
 """Rollback support for multi-file formal artifact commits."""
 
-from __future__ import annotations
-
 import os
 import threading
 from collections.abc import Generator

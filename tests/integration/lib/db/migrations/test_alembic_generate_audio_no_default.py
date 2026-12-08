@@ -1,7 +1,5 @@
 """Alembic api_calls.generate_audio 去默认迁移的双向测试。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import sqlalchemy as sa

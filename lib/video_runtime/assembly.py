@@ -1,7 +1,5 @@
 """只消费视频装配规格，构造该次解析选定的通道。"""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field

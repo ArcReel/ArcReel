@@ -14,8 +14,6 @@ wakeup turn was already recorded, and otherwise passively appends the strongly-t
 result to the session event log and marks the delivery ``suppressed``.
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging

@@ -1,7 +1,5 @@
 """项目入口工具的声明：列出、创建项目，上传与编辑源文。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, UnscopedToolDeclaration
 from server.tool_runtime import (
     CreateProjectToolRequest,

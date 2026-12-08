@@ -9,8 +9,6 @@ Sheet 下段「模型信息」是对应到的模型条目，由所有使用它�
 另可「关联其他模型」（存为条目绑定，docs/adr/0105），或手动填写目录里没有的模型的信息（新建条目并绑定）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from dataclasses import dataclass, replace

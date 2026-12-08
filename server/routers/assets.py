@@ -5,8 +5,6 @@
 经正式提交写入目标的新内容版本，并把关联再复制给它。远端图片的工作文件缺失时，读取前从对象存储取回。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging

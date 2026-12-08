@@ -1,7 +1,5 @@
 """Unit tests for shared ACP capability negotiation, MCP injection, and Antigravity/local argv resolution."""
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json

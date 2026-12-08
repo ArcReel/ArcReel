@@ -5,8 +5,6 @@ https://platform.minimax.cn/docs/api-reference/image-generation-h3-generations
 https://platform.minimax.cn/docs/api-reference/image-generation-h3-edits
 """
 
-from __future__ import annotations
-
 import base64
 from collections.abc import Generator
 from contextlib import contextmanager

@@ -5,8 +5,6 @@
 DataValidator 引用扫描范围内，须直接断言改写结果，不能只看校验无新增 error。
 """
 
-from __future__ import annotations
-
 import unicodedata
 from pathlib import Path
 from typing import Any

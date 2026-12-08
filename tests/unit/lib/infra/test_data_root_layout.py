@@ -1,7 +1,5 @@
 """数据根布局：纯派生、零 I/O；由项目目录求数据根与由数据根求项目目录互逆。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

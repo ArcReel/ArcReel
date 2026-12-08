@@ -1,7 +1,5 @@
 """参考生视频专用异常。"""
 
-from __future__ import annotations
-
 
 class ProviderUnsupportedFeatureError(Exception):
     """供应商不支持某项能力（如 Sora 多参考图）。"""

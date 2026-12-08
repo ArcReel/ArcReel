@@ -11,8 +11,6 @@ Anything that is not a recognised ``[code]`` form — raw provider exception tex
 verbatim, so no stored reason is ever lost or mis-parsed.
 """
 
-from __future__ import annotations
-
 import json
 import re
 from collections.abc import Callable, Mapping

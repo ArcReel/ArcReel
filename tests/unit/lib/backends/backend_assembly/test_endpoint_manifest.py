@@ -1,7 +1,5 @@
 """目录数据格式包里的端点清单与应用代码一致，起始版本按 release-please 的版本号填写（docs/adr/0103）。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """Guard the project asset identity transactions shared by Web and Agent."""
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 from typing import Any

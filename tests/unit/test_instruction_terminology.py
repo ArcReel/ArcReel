@@ -6,8 +6,6 @@
 skill-optimization-workspace 调研笔记）保留原文不纳入。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]

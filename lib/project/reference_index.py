@@ -14,8 +14,6 @@
 索引是构建那一刻的只读快照，不取锁；要据此删除的调用方在项目锁内重建一次再判定。
 """
 
-from __future__ import annotations
-
 import errno
 import json
 import os

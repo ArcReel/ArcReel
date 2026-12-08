@@ -1,7 +1,5 @@
 """Three-layer Agent CLI lifecycle management: resolution, ownership detection, verified installs, and leases."""
 
-from __future__ import annotations
-
 import contextlib
 import hashlib
 import hmac

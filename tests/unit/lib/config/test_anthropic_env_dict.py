@@ -1,7 +1,5 @@
 """build_anthropic_env 行为测试 — 按 API 密钥接入与系统设置回退值生成注入引擎子进程的环境变量，不写 environ。"""
 
-from __future__ import annotations
-
 import os
 
 import pytest

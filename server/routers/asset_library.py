@@ -4,8 +4,6 @@
 名称、类型与可用状态，不下发供应商的签名下载地址，也不导入任何素材。
 """
 
-from __future__ import annotations
-
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response

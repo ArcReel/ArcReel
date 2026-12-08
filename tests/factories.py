@@ -1,7 +1,5 @@
 """Test data factories — reduce boilerplate when constructing common objects."""
 
-from __future__ import annotations
-
 import math
 import struct
 import subprocess

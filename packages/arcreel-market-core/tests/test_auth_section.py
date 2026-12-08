@@ -1,7 +1,5 @@
 """``auth`` 节的共用检查与渲染：两种 kind 共读一份，凭证只从占位符来。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

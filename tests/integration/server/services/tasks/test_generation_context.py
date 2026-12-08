@@ -5,8 +5,6 @@
 （仅替换 assemble_backend 构造缝），不 mock ConfigResolver / ProjectManager，不断言私有属性。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 from contextlib import suppress

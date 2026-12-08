@@ -1,7 +1,5 @@
 """v9→v10 脚本规划 / 提示词编写落盘改名迁移。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

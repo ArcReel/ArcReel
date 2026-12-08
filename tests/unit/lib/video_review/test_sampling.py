@@ -1,7 +1,5 @@
 """抽帧计划：每个镜头至少一帧、信号两侧加密、无信号时即均匀取样。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.video_review.sampling import plan_frame_indices

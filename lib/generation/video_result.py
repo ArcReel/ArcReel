@@ -1,7 +1,5 @@
 """Canonical result-payload builder for formal and historical video tasks."""
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 from typing import Any
 

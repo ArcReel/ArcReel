@@ -1,7 +1,5 @@
 """实发 workflow 的构造：填值、尺寸与帧数换算、种子、`Avoid` 拆分与按张数改图。"""
 
-from __future__ import annotations
-
 from random import Random
 from typing import Any
 

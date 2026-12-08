@@ -1,7 +1,5 @@
 """server.services.tasks.reference_video_tasks 测试共享的替身与 helper。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

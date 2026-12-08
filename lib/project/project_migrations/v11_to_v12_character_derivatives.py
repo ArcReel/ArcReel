@@ -8,8 +8,6 @@
 的身份，也不引入新的引用。
 """
 
-from __future__ import annotations
-
 import copy
 from pathlib import Path
 from typing import Any

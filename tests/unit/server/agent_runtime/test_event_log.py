@@ -1,7 +1,5 @@
 """会话事件日志：写入点定型、seq 单调、幂等键、懒生成。"""
 
-from __future__ import annotations
-
 import asyncio
 
 import pytest

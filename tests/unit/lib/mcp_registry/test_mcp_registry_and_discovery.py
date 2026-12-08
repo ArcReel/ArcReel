@@ -1,7 +1,5 @@
 """Unit tests for SecretStore, 3-layer MCP override merging, env isolation, and read-only local CLI discovery."""
 
-from __future__ import annotations
-
 import json
 import os
 from pathlib import Path

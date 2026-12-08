@@ -1,7 +1,5 @@
 """``python -m arcreel_catalog_core``：目录数据仓库 CI 使用的命令行。"""
 
-from __future__ import annotations
-
 import argparse
 import json
 import sys

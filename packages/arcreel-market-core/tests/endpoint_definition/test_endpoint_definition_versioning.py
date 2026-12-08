@@ -1,7 +1,5 @@
 """``schema_version`` 档位与重复血统的新旧判定。"""
 
-from __future__ import annotations
-
 import pytest
 
 from arcreel_market_core.endpoint_definition import (

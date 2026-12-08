@@ -1,7 +1,5 @@
 """Shared six-route speech contract cases for planning and generation entry tests."""
 
-from __future__ import annotations
-
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any

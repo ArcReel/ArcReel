@@ -1,7 +1,5 @@
 """Tests for reference_visual_basis."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.script.reference_video.request_projection import resolve_reference_assets

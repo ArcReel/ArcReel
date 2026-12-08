@@ -8,8 +8,6 @@
 ``tests/integration/server/routers/test_web_write_change_source.py`` 经真实项目事件服务验证。
 """
 
-from __future__ import annotations
-
 import ast
 import inspect
 import sys

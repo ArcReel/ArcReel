@@ -4,8 +4,6 @@
 客户端）须为这里的每个键备好各语言文案。集合按码表与键表派生，新增码或键即自动进入。
 """
 
-from __future__ import annotations
-
 from arcreel_market_core.comfyui.validator import REMOVED_FIELD_REASONS as COMFYUI_REMOVED_FIELD_REASONS
 from arcreel_market_core.definition_diagnostics import DefinitionErrorCode
 from arcreel_market_core.definition_diagnostics import message_key as definition_message_key

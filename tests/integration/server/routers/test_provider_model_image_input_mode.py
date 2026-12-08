@@ -1,7 +1,5 @@
 """供应商模型级图片传入方式（default / url）接口、注册表真源与本地持久化集成测试。"""
 
-from __future__ import annotations
-
 import importlib
 from collections.abc import Generator
 

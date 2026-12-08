@@ -6,8 +6,6 @@ project trash (30-day recoverable); user memory is shared across projects for th
 user. Search automatically reconciles/rebuilds the SQLite/PostgreSQL-compatible index from disk.
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime

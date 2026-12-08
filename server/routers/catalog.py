@@ -1,8 +1,6 @@
 """模型目录 API：按名称与媒体类型搜索模型条目；用户手动填写新条目；把用户改过的条目恢复为官方数据（用户新建的条目
 在官方数据收录后改用官方数据，是同一个接口）。"""
 
-from __future__ import annotations
-
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response

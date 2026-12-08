@@ -1,7 +1,5 @@
 """Alembic 迁移：能力覆盖扩到两类维度时，已有覆盖按维度原样保留，ComfyUI 端点上的清除。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable
 from pathlib import Path

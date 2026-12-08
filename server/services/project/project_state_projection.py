@@ -11,8 +11,6 @@
   分镜图 / 视频就绪，其余变化归显式事件。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass

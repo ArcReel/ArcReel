@@ -1,7 +1,5 @@
 """成片渲染规划：剪辑片段如何落到输出帧网格上、如何展开转场、如何按硬切分段。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.edit_timeline.model import ClipTrim, EditClip, TransitionType

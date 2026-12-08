@@ -1,7 +1,5 @@
 """Runtime Agent CLI lifecycle manager: status probing, managed downloads, controlled updates, and leases."""
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging

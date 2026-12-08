@@ -1,7 +1,5 @@
 """ArkImageBackend — 火山方舟 Seedream 图片生成后端。"""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from pathlib import Path

@@ -1,7 +1,5 @@
 """视频预检报价单：已定价的单元合计，未定价的单元如实列出。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.generation.batch_admission import BatchAdmission, UnitAdmissionTicket

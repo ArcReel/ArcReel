@@ -1,7 +1,5 @@
 """价目表计算器按计量项类别处理价目表之外的用量（docs/adr/0100）。"""
 
-from __future__ import annotations
-
 import pytest
 
 from arcreel_catalog_core import METERS, Meter, PriceRow, PriceTable

@@ -4,8 +4,6 @@
 远程 Agent 同样能定位文件。只改写项目目录前缀本身，消息的其余正文原样保留。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Iterable
 from pathlib import Path, PurePath

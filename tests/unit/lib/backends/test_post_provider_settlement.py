@@ -5,8 +5,6 @@
 的同类用例在各自的测试文件里。
 """
 
-from __future__ import annotations
-
 import base64
 import os
 from pathlib import Path

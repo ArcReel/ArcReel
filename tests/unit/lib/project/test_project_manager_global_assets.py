@@ -1,7 +1,5 @@
 """ProjectManager global_assets helper."""
 
-from __future__ import annotations
-
 from lib.project.project_manager import ProjectManager
 
 

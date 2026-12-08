@@ -9,8 +9,6 @@
 4xx 静默降级成 500。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging

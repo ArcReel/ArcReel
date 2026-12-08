@@ -6,8 +6,6 @@
 核对它本身的格式与可加载性。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import date

@@ -17,8 +17,6 @@ Python 线程，取栈与格式化都在持有 GIL 时进行，不会读到其�
 只用标准库，心跳本身不含阻塞调用。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import hashlib

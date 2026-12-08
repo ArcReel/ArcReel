@@ -1,7 +1,5 @@
 """项目活动账本：写入出口记下的时刻能原样读回，坏账本按没有账本处理。"""
 
-from __future__ import annotations
-
 from datetime import UTC, datetime
 from pathlib import Path
 

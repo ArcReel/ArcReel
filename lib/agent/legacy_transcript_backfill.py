@@ -11,8 +11,6 @@ the session is marked ``migration_status='backfill_failed_needs_review'`` instea
 silently dropping conversation history.
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging

@@ -10,8 +10,6 @@
 不复制任何约束——模型变更即校验变更（单一真相源）。
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 from pydantic import BaseModel, ValidationError

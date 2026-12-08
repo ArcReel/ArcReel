@@ -11,8 +11,6 @@
 经同一个事实函数，不各写一份「有没有源文」的判据。
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterable, Mapping, Sequence
 from enum import StrEnum
 from pathlib import Path

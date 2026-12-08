@@ -1,7 +1,5 @@
 """项目回收站：文件视图只能删除未引用文件，删除成为一条记录；恢复从不覆盖现有文件；过期记录被清除。"""
 
-from __future__ import annotations
-
 import hashlib
 import json
 import unicodedata

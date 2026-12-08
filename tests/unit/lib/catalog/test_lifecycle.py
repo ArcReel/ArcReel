@@ -1,7 +1,5 @@
 """目录读模型的生命周期：按当天日期（UTC）推出状态，候选、默认模型与调用随日期变化，不依赖同步。"""
 
-from __future__ import annotations
-
 from datetime import date
 
 import pytest

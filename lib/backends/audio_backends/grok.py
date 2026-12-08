@@ -4,8 +4,6 @@
 schema 依据 docs/api-docs/endpoints/grok-tts.md 所列官方文档。只服务内置 ``grok`` 供应商。
 """
 
-from __future__ import annotations
-
 import logging
 from pathlib import Path
 from typing import Any

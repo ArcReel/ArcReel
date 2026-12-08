@@ -6,8 +6,6 @@ BGM 片段按绝对起点摆放，放完截取区间即止；同一时刻只有�
 剪辑视图预览直接取读取结果里摆放后的起止与淡入淡出，不另算一遍。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 

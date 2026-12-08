@@ -1,7 +1,5 @@
 """分集规划与集生命周期工具的声明：分集规划、重置账本与集增删调序/空白脚本。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 from lib.generation.generation_batch import GenerationBatchReadModel

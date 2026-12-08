@@ -1,7 +1,5 @@
 """Integration tests for dual-scope LLM Wiki memory tools across loopback session MCP and external /mcp."""
 
-from __future__ import annotations
-
 from pathlib import Path
 from typing import Any
 

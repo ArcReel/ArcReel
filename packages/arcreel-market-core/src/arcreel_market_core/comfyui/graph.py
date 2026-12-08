@@ -8,8 +8,6 @@
 入口接 6 号节点的 0 号输出」。反向边（谁接了我）在导出物里没有，本模块按整图扫描一次建出来。
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any

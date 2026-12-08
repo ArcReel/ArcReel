@@ -4,8 +4,6 @@
 每次调用从 DB 读取，不缓存（本地 SQLite 开销可忽略）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from contextlib import asynccontextmanager

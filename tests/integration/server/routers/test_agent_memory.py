@@ -4,8 +4,6 @@
 可观察结果：状态码、JSON 形状、正文字节与磁盘落点。
 """
 
-from __future__ import annotations
-
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient

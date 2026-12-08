@@ -5,8 +5,6 @@ Uses an in-memory SQLite database and dependency overrides to test
 GET/PATCH /api/v1/system/config without real providers.
 """
 
-from __future__ import annotations
-
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest

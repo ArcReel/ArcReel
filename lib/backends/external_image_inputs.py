@@ -5,8 +5,6 @@
 ``pyproject.toml`` ``[tool.importlinter]`` 分层契约。
 """
 
-from __future__ import annotations
-
 import asyncio
 import copy
 import logging

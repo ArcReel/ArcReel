@@ -7,8 +7,6 @@
 边界渲染：归档 router 按请求语言渲染，Agent 与 CLI 走默认语言。
 """
 
-from __future__ import annotations
-
 import logging
 import re
 from collections.abc import Container, Iterable, Mapping

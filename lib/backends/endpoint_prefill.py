@@ -1,7 +1,5 @@
 """按模型名称预填调用端点的规则，供内置与自定义供应商共用。"""
 
-from __future__ import annotations
-
 import re
 from collections.abc import Mapping
 

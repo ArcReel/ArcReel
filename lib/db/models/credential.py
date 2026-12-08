@@ -1,7 +1,5 @@
 """Provider credential ORM model."""
 
-from __future__ import annotations
-
 from sqlalchemy import Boolean, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 

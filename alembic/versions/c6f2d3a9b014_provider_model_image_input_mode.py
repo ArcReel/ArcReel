@@ -9,8 +9,6 @@ Create Date: 2026-11-29 07:10:00.000000
 以实例本地偏好保存模型级传图方式，不改动官方模型目录或市场条目定义。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

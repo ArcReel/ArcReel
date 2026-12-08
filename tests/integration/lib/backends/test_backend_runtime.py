@@ -1,7 +1,5 @@
 """产物下载接随包 ffmpeg：视频在下载预算之外做 faststart。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import httpx2

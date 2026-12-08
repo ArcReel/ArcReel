@@ -5,8 +5,6 @@
 不同请求撞上活动任务时报冲突而不去重。
 """
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any

@@ -9,8 +9,6 @@
 - 不触碰剧本文件。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.infra.json_io import atomic_write_json, load_json

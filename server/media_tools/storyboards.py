@@ -1,7 +1,5 @@
 """Host-neutral tool for storyboard image generation (narration / drama)."""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import threading

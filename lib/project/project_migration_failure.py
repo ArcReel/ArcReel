@@ -14,8 +14,6 @@ alone. Only an actual failed attempt writes a record, and that record wins
 because it names the exact inputs to repair.
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import os

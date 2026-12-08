@@ -1,7 +1,5 @@
 """Alembic coverage for user-scoped active task deduplication."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import sqlalchemy as sa

@@ -10,8 +10,6 @@
 本身：不符合当前单元模型的单元原样留下、标为待重新规划，交给运行期的重新规划处理。
 """
 
-from __future__ import annotations
-
 import copy
 import json
 from collections.abc import Iterable, Mapping

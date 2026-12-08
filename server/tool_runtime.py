@@ -1,7 +1,5 @@
 """Host-independent ArcReel tool handlers and their typed call contract."""
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import copy

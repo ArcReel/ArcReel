@@ -14,8 +14,6 @@
 ``record-fixtures.ts --check`` 用它和不加 ``--perturb`` 的后端各录一次，比对两份替身。
 """
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import json

@@ -1,7 +1,5 @@
 """Portable SQLite/PostgreSQL search index table derived from Markdown LLM Wiki memory files."""
 
-from __future__ import annotations
-
 from datetime import datetime
 
 from sqlalchemy import BigInteger, DateTime, Index, Integer, String, Text

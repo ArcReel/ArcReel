@@ -6,8 +6,6 @@
 视频单元的画面、旁白配音与字幕草稿都取自它当前的呈现模型；BGM 取自项目里登记的 BGM，音量是响度增益乘以片段音量。
 """
 
-from __future__ import annotations
-
 import asyncio
 import shutil
 import tempfile

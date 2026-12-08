@@ -1,7 +1,5 @@
 """项目旁白交付与配音设置。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 

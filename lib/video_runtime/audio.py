@@ -3,8 +3,6 @@
 音频无能力覆盖维度，不构造空壳能力快照；完整保留既有音色枚举与 AudioBackend.capabilities 契约。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field

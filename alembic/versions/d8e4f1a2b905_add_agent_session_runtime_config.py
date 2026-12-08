@@ -9,8 +9,6 @@ Create Date: 2026-12-01 17:15:00.000000
 与「尚未初始化的旧会话」。存量会话三列均为 ``NULL``，首次恢复时按当前可解析默认初始化一次。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

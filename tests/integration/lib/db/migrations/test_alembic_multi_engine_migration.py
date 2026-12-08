@@ -1,7 +1,5 @@
 """Alembic 1.0.0-rc migration: legacy transcript backfill + agent_anthropic_credentials -> agent_connections."""
 
-from __future__ import annotations
-
 import json
 import re
 import sqlite3

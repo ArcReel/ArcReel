@@ -15,8 +15,6 @@ Create Date: 2026-11-04 12:00:00.000000
 降级删除该列。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

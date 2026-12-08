@@ -1,8 +1,6 @@
 """「分集」视图：整本源文按集分段的只读投影、``source/`` 里没有登记的文件的处置，整本源文文件的类型、
 替换、编辑、删除与调序，以及按文件在服务之外的改动更新分集账本。"""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Callable

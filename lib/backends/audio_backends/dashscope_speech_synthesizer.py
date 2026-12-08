@@ -19,8 +19,6 @@ https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list 、
 https://help.aliyun.com/zh/model-studio/regions 。
 """
 
-from __future__ import annotations
-
 import logging
 from typing import Any
 

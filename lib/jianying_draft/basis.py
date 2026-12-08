@@ -6,8 +6,6 @@
 本机草稿目录与剪映版本在下载时才代入，不进依据。登记与比对都经 :func:`build_jianying_draft_basis` 构造依据。
 """
 
-from __future__ import annotations
-
 import hashlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass

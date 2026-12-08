@@ -1,7 +1,5 @@
 """运行时数据库引擎惰性生命周期、清理所有权与单点绑定契约测试。"""
 
-from __future__ import annotations
-
 import asyncio
 import concurrent.futures
 import os

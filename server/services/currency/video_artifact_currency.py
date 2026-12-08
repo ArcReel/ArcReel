@@ -1,7 +1,5 @@
 """Project-state adapter for typed video Artifact Manifest currency."""
 
-from __future__ import annotations
-
 import copy
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, contextmanager, nullcontext

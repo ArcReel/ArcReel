@@ -1,7 +1,5 @@
 """generate_narration_audio handler 的 ``ToolOutcome``。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

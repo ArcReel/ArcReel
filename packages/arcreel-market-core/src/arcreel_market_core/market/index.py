@@ -4,8 +4,6 @@
 版本认识的条目。纯逻辑：输入是已解析的 JSON 值。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass

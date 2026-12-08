@@ -3,8 +3,6 @@
 路由前缀: /api/v1/prompt-templates
 """
 
-from __future__ import annotations
-
 import importlib
 from typing import Annotated, Any
 

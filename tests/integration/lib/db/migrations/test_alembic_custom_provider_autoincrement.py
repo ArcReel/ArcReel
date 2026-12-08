@@ -1,7 +1,5 @@
 """Alembic 迁移：custom_provider 在 SQLite 上启用 AUTOINCREMENT 的 upgrade / downgrade。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

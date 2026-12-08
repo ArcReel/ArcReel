@@ -5,8 +5,6 @@
 单文件失败被记录，不影响其它文件 / 项目 / server 启动。
 """
 
-from __future__ import annotations
-
 import logging
 import shutil
 from collections.abc import Callable

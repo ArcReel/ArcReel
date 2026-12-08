@@ -1,7 +1,5 @@
 """Alembic c4a91f7d2b18（tasks.provider_endpoint）双向迁移测试。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import sqlalchemy as sa

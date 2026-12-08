@@ -6,8 +6,6 @@
 backend 各写一份的话，判丢失与叫停这类只在异常路径上跑到的逻辑迟早各判各的。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import re

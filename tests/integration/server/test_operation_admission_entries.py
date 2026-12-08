@@ -1,7 +1,5 @@
 """AI 操作入口与制作状态共用一份准入：同一条件下，入口的拒绝理由码等于状态里该操作的理由码。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

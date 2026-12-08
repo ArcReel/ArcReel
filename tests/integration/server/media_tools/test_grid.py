@@ -1,7 +1,5 @@
 """宫格分镜工具（generate_grid / split_grids）的 handler 行为：经声明入口调用，断言 ``ToolOutcome``。"""
 
-from __future__ import annotations
-
 import asyncio
 from typing import Any
 from unittest.mock import AsyncMock

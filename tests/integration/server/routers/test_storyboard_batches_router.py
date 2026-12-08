@@ -3,8 +3,6 @@
 使用真实项目、产物清单、队列与供应商配置；分镜图费用按测试数据库中的各通道单价计算。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path

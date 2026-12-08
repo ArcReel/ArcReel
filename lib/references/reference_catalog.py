@@ -11,8 +11,6 @@ project.json 拼装名称集合。引用命名空间的构成只在 :func:`build
 定义，判等坐标系也只在这一处落地；分散拼装会让同一份数据在各处得出不同结论。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any

@@ -1,7 +1,5 @@
 """用随包 ffmpeg 的 ``ebur128`` 滤镜实测音频的 EBU R128 积分响度。"""
 
-from __future__ import annotations
-
 import re
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """Alembic 迁移测试：object_storage_connection 新增收敛回本地持久化状态列（a3e8b1c4d7f2）。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

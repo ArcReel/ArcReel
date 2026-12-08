@@ -8,8 +8,6 @@
 抛失败码——上传没成功、提交被拒。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import mimetypes

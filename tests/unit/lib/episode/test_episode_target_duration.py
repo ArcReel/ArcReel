@@ -1,7 +1,5 @@
 """单集目标时长的区间守卫与 project.json 读时解析。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.episode.episode_target_duration import (

@@ -1,7 +1,5 @@
 """整批准入判定的纯折叠：一批目标的整体结论与逐 unit 转述。"""
 
-from __future__ import annotations
-
 from typing import Any, cast
 
 import pytest

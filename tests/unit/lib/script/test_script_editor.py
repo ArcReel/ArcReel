@@ -5,8 +5,6 @@
 私有方法。fixture 形态与 `tests/test_script_structure_validator.py` 一致。
 """
 
-from __future__ import annotations
-
 import pytest
 
 from lib.script.script_editor import (

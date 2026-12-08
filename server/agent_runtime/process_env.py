@@ -1,7 +1,5 @@
 """Explicit allowlist subprocess environment builders for agent CLIs and third-party MCP servers."""
 
-from __future__ import annotations
-
 import os
 from collections.abc import Mapping
 

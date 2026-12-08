@@ -3,8 +3,6 @@
 未带画质时的档位映射由 ``test_openai_image_backend.py::test_quality_mapping`` 与 ``test_quality_propagation.py`` 锁住。
 """
 
-from __future__ import annotations
-
 import base64
 from pathlib import Path
 

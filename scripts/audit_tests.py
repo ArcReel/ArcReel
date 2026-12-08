@@ -32,8 +32,6 @@
 零第三方依赖，只用 `ast`。用法见 `--help`。
 """
 
-from __future__ import annotations
-
 import argparse
 import ast
 import json

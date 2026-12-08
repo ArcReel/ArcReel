@@ -1,7 +1,5 @@
 """图片生成准入与规划复用执行器的模型上限和参考图装配。"""
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Mapping, Sequence, Set
 from pathlib import Path

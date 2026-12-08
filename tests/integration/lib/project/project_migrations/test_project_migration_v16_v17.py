@@ -1,7 +1,5 @@
 """v16→v17 迁移：项目文本 backend 里已退役的 Flash-Lite preview ID 改为正式 ID。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

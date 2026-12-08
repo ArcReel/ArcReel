@@ -1,7 +1,5 @@
 """Direct Codex CLI engine driver over ``codex app-server --stdio`` JSON-RPC."""
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import contextlib

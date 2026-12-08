@@ -9,8 +9,6 @@
 5. 只读视觉评审子智能体白名单持续与全部新增写/控制工具隔离。
 """
 
-from __future__ import annotations
-
 import asyncio
 from io import BytesIO
 from pathlib import Path

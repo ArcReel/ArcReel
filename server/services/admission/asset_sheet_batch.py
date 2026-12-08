@@ -15,8 +15,6 @@
 规划只读：选目标、判准入、算预估费用都不建任务；提交由调用方经批次入口完成。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Mapping, Sequence

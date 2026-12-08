@@ -13,8 +13,6 @@
 本通道只支持普通单图生成（一次 1 张）；多张独立图、关联组图、自动决定输出张数与长图接口不在本通道范围内。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from pathlib import Path

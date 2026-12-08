@@ -1,7 +1,5 @@
 """用户修改的模型条目副本。"""
 
-from __future__ import annotations
-
 from sqlalchemy import JSON, Boolean, Integer, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 

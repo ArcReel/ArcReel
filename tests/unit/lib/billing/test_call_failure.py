@@ -1,7 +1,5 @@
 """失败调用的机器码分类：四类可识别失败各自的识别依据与参数，认不出的异常只留原文。"""
 
-from __future__ import annotations
-
 import httpx2
 import pytest
 from openai import APITimeoutError, BadRequestError, RateLimitError

@@ -8,8 +8,6 @@
 本集关闭音频）在产品口径上同形，判据写成属性才不会在渲染层各处各写一遍、日后分叉。
 """
 
-from __future__ import annotations
-
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any

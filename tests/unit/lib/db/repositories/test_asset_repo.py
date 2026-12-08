@@ -1,7 +1,5 @@
 """AssetRepository 异步 CRUD 测试。"""
 
-from __future__ import annotations
-
 from datetime import UTC, datetime
 
 import pytest

@@ -1,7 +1,5 @@
 """项目数据升级的 Web 入口：确认升级报告后制作状态不再给出它。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

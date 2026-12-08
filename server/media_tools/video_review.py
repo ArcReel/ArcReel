@@ -6,8 +6,6 @@ sampled around them and laid out by ``lib.video_review.contact_sheet``. The shee
 blocks after the JSON, which carries the signals too.
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace

@@ -1,7 +1,5 @@
 """分镜图生视频的剧本条目筛查：成不了目标的条目按记名拒收，不被静默滤掉，也不打断整批。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

@@ -1,7 +1,5 @@
 """抽帧的降级、回退与 deadline：随包 ffmpeg 不可用时跳过，子进程由 spawn 替身驱动。"""
 
-from __future__ import annotations
-
 import asyncio
 import subprocess
 from collections.abc import Iterator

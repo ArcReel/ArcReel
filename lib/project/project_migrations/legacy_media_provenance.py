@@ -18,8 +18,6 @@ or reference image and a pending prompt are recorded as absent in the projected
 basis. Manual uploads are left alone there: their basis is the uploaded bytes.
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime

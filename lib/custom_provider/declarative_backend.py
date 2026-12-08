@@ -6,8 +6,6 @@
 ``endpoints.py`` 装配各家 backend 一致——上层消费下层，下层不知道声明式定义的存在。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import mimetypes

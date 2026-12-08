@@ -5,8 +5,6 @@
 在事件循环线程上同步等待会自锁。
 """
 
-from __future__ import annotations
-
 import asyncio
 
 from lib.db import async_session_factory

@@ -1,7 +1,5 @@
 """内置供应商调用端点与后端注册表的映射。"""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING

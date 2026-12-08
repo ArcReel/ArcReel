@@ -1,7 +1,5 @@
 """声明式调用端点 URL 传图运行时、远端正式对象零回源直签、asset:// 优先级、试跑租约与脱敏集成测试。"""
 
-from __future__ import annotations
-
 import base64
 import hashlib
 import io

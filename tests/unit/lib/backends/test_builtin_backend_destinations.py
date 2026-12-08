@@ -5,8 +5,6 @@
 的请求在发出前被拦下，API Key 不会随请求出站。
 """
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 

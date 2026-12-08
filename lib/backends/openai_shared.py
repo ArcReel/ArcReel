@@ -11,8 +11,6 @@ OpenAI 共享工具模块
   （比例优先、清晰度其次），见 docs/adr/0011。
 """
 
-from __future__ import annotations
-
 import logging
 
 import httpx2

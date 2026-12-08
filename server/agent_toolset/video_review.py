@@ -1,7 +1,5 @@
 """看素材工具的声明：为视频单元出联系表，以图片内容块交给 Agent 看。"""
 
-from __future__ import annotations
-
 from lib.video_review.contact_sheet import MAX_FRAMES_PER_SHEET
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
 from server.media_tools.video_review import (

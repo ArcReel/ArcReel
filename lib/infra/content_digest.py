@@ -5,8 +5,6 @@
 ``sha256-v1:`` 前缀、要不要连带文件长度）由各薄包装表达，读字节与哈希的循环只此一处。
 """
 
-from __future__ import annotations
-
 import errno
 import hashlib
 import json

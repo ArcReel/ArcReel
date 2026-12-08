@@ -1,7 +1,5 @@
 """整本源文文件的插入、替换、编辑、删除与调序：在真实的临时项目目录上只经公开命令验证账本、集文件与确认握手。"""
 
-from __future__ import annotations
-
 import json
 from contextlib import ExitStack
 from pathlib import Path

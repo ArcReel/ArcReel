@@ -7,8 +7,6 @@ resolution reuse the same helpers the HTTP endpoint (``server/routers/generate.p
 uses, so the two entry points can't diverge (see ``server/services/tasks/image_edit_tasks.py``).
 """
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 from typing import Any, Literal, Self, get_args

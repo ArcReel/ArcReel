@@ -11,8 +11,6 @@
 注入）。数据集未变化或这一次作废时不调用。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import json

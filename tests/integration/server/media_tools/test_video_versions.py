@@ -1,7 +1,5 @@
 """统一资源版本工具（list_resource_versions / restore_resource_version）的 handler 契约测试。"""
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 

@@ -8,8 +8,6 @@
 的 ``_TASK_FAILURE_ACTIONS``，否则 worker 编码失败原因时会降级成裸文本。
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 UPLOAD_FAILED = "comfyui_upload_failed"

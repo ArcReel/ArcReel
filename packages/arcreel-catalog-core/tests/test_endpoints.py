@@ -1,7 +1,5 @@
 """端点清单自洽，最低应用版本的下限按清单推导。"""
 
-from __future__ import annotations
-
 import pytest
 
 from arcreel_catalog_core import (

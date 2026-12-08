@@ -1,7 +1,5 @@
 """Alembic 迁移测试：external_image_leases（升级建表建索引、降级删除）。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

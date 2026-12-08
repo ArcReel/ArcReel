@@ -1,7 +1,5 @@
 """验证 request_logging_middleware 对高频轮询接口的静默策略。"""
 
-from __future__ import annotations
-
 import logging
 from functools import partial
 

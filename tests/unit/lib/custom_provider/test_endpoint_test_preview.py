@@ -1,7 +1,5 @@
 """预览请求与验证响应：不外发一个字节的两种端点测试。"""
 
-from __future__ import annotations
-
 import base64
 import json
 

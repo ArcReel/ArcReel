@@ -1,7 +1,5 @@
 """OpenAI 图片的 quality 选择维度：按 image_size 映射出的 quality 随请求发送，并作为用量的选择维度上报。"""
 
-from __future__ import annotations
-
 import base64
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock

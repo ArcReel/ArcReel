@@ -1,7 +1,5 @@
 """lib.infra.env_init 读取 .env 的覆盖规则与不一致告警。"""
 
-from __future__ import annotations
-
 import logging
 import os
 from pathlib import Path

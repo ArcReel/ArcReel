@@ -5,8 +5,6 @@
 TestClient 范式，同源侧沿用 test_custom_provider_loader.py 的真 repo 装载范式。
 """
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from unittest.mock import MagicMock, patch
 

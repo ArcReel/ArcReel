@@ -1,7 +1,5 @@
 """Alembic 迁移：供应商素材关联补写云账号身份，选定唯一键改按身份；降级回到按账号记录 ID。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """已有图片模型的尺寸请求与计量保持不变，用户选过的其他端点不变。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

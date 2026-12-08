@@ -7,8 +7,6 @@ project lock before anything moves; the record's origin is the Agent because the
 A remote history version whose local cache was cleared is fetched first, exactly as in the file view.
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable
 from pathlib import Path

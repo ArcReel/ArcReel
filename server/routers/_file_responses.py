@@ -6,8 +6,6 @@ Starlette 的 ``FileResponse`` 会发 ETag / Last-Modified 并处理 Range，但
 因此与 Starlette 静态文件服务的再验证语义完全一致。
 """
 
-from __future__ import annotations
-
 import mimetypes
 import os
 from collections.abc import Mapping

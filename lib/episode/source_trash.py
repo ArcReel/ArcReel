@@ -5,8 +5,6 @@
 否则源文件与原始上传件一起换成「<主干> (n)」，保持主干对应。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from contextlib import ExitStack
 from pathlib import Path, PurePosixPath

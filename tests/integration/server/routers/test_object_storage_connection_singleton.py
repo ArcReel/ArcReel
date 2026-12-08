@@ -8,8 +8,6 @@ SQLite（WAL 文件库）上都按真实的唯一索引冲突运行。
 用例为每个请求换一把独立的锁，验证唯一索引与重做这道兜底仍然成立。
 """
 
-from __future__ import annotations
-
 import asyncio
 
 import httpx2

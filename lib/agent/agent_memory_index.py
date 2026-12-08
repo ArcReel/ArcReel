@@ -1,7 +1,5 @@
 """记忆索引 ``index.md``（兼容既有 ``MEMORY.md``）的加载口径：行数、字节数、超限判定与截断的单一实现。"""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 
 WIKI_INDEX_FILENAME = "index.md"

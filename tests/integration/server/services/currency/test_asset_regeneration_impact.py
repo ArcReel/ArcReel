@@ -3,8 +3,6 @@
 选角项目 fixture 见同目录 ``conftest.py``。
 """
 
-from __future__ import annotations
-
 import pytest
 
 from lib.project.project_manager import ProjectManager

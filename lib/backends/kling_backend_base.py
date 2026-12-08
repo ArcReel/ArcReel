@@ -9,8 +9,6 @@ JWT 加密原语在 ``lib.backends.kling_shared`` 共享（``KlingJWTManager`` /
 复用 ``lib.backends.backend_runtime``（``submit_post`` / ``poll_with_retry`` 及重试谓词）。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Awaitable, Callable
 from typing import ClassVar

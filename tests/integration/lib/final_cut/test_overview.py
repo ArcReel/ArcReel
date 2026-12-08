@@ -1,7 +1,5 @@
 """一集的剪辑概况：剪辑时间线条数、最近修改那条的问题数，以及成片落后于剪辑时间线的那几条。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.edit_timeline import EditTimelineService, RevisionAuthor

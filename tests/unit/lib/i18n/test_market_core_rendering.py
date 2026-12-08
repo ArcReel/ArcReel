@@ -1,7 +1,5 @@
 """arcreel-market-core 的诊断经应用翻译目录渲染：嵌套翻译键、约束细节与抓取失败原因按请求语言成文。"""
 
-from __future__ import annotations
-
 import pytest
 
 from arcreel_market_core.endpoint_definition import JsonPathEvaluationError, extract_value, validate_definition

@@ -6,8 +6,6 @@
 经 ``openai-tts`` endpoint 包装为 ``CustomAudioBackend`` 后接入。
 """
 
-from __future__ import annotations
-
 import logging
 from contextlib import AsyncExitStack
 from pathlib import Path

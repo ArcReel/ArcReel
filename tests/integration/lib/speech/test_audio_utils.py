@@ -1,7 +1,5 @@
 """媒体时长探测（lib/speech/audio_utils.py）的降级与探测行为。"""
 
-from __future__ import annotations
-
 import asyncio
 import tempfile
 import threading

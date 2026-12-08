@@ -1,7 +1,5 @@
 """测试 project_resolution、自定义模型默认分辨率（经 VideoRuntime）与 constrain_durations。"""
 
-from __future__ import annotations
-
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 

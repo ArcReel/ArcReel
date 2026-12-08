@@ -10,8 +10,6 @@ BGM 按片段起点混入整集音频，音量是登记时缓存的响度增益�
 与剪映草稿用同一份摆放：旁白从承载片段的起点整段混入，越界如实渲染；字幕跟随旁白或按源素材时间烧入。
 """
 
-from __future__ import annotations
-
 import asyncio
 from dataclasses import dataclass, replace
 from pathlib import Path

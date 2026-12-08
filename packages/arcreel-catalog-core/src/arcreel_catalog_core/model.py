@@ -5,8 +5,6 @@
 官方收录的供应商模型，以及按媒体类型指定的默认模型。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date

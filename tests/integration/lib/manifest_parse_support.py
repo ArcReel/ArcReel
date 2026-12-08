@@ -1,7 +1,5 @@
 """产物清单与版本历史整份解析次数的观测：在 JSON 解码边界上按各自的顶层结构识别。"""
 
-from __future__ import annotations
-
 import json
 from typing import Any
 

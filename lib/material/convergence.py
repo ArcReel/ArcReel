@@ -11,8 +11,6 @@
    转为永久本地文件，再在短连接锁内清理登记记录、移除旧连接并将新增图片保存位置切回本地。
 """
 
-from __future__ import annotations
-
 import asyncio
 import errno
 import hashlib

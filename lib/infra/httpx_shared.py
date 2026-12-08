@@ -7,8 +7,6 @@
 但每次调用仍返回全新的 ``SSLContext`` 实例，避免跨线程建连并发修改 ALPN 状态。
 """
 
-from __future__ import annotations
-
 import asyncio
 import os
 import platform

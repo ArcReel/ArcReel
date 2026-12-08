@@ -4,8 +4,6 @@
 入队被拒、以及重试工具的返回，不断言内部调用顺序。
 """
 
-from __future__ import annotations
-
 from dataclasses import replace
 from pathlib import Path
 from typing import Any

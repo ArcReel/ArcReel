@@ -1,7 +1,5 @@
 """声明式定义共享校验器：合法定义放行，违规定义产出定位到字段的结构化诊断。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

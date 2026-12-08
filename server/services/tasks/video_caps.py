@@ -6,8 +6,6 @@ Voice_Profiles 注入判定）。入队时机尚未 resolve 任务实际的 prov
 ``server.services.tasks.generation_context.resolve_generation_context`` 的精确结果。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Iterable, Mapping

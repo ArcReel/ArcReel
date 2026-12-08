@@ -11,8 +11,6 @@
 设计见 ``docs/adr/0012-reference-compression-conservative-ceiling.md``。
 """
 
-from __future__ import annotations
-
 import contextlib
 import shutil
 import tempfile

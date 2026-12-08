@@ -6,8 +6,6 @@
 通道经本模块不会加载视频通道包：视频请求只作类型标注出现，视频能力异常只在视频专属函数里取。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import io

@@ -1,7 +1,5 @@
 """AI 规划脚本带出本集新增资产：上下文带已登记资产，引用须已登记或在本次新增项中。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

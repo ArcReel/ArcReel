@@ -1,7 +1,5 @@
 """Preserve launch argument and query boundaries while moving literal credentials to service secrets."""
 
-from __future__ import annotations
-
 import re
 from collections.abc import Iterable, Sequence
 from urllib.parse import unquote_plus

@@ -1,7 +1,5 @@
 """AgentConnectionRepository 集成测试。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository

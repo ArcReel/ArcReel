@@ -15,8 +15,6 @@
 :func:`resolve_final_cut_inputs` 与 :func:`final_cut_basis`。
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path

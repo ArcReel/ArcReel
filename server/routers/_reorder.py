@@ -4,8 +4,6 @@
 校验语义（长度一致、无重复、集合相等）单点维护。
 """
 
-from __future__ import annotations
-
 from collections.abc import Hashable, Sequence
 from typing import Literal
 

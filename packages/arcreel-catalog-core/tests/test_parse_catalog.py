@@ -1,7 +1,5 @@
 """实例侧从宽：不认识的内容不阻断读入，只有结构无法解析时整份拒收。"""
 
-from __future__ import annotations
-
 from datetime import date
 from typing import get_args
 

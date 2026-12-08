@@ -1,7 +1,5 @@
 """引用索引：按项目数据给任意路径定角色，并判断资源是否仍在项目中。"""
 
-from __future__ import annotations
-
 import json
 import unicodedata
 from pathlib import Path

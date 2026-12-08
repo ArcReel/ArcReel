@@ -1,7 +1,5 @@
 """图片生效能力：模型条目与调用通道都满足的部分。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

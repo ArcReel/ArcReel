@@ -1,7 +1,5 @@
 """Runner: 扫描 projects/ 并按版本顺序跑迁移器。"""
 
-from __future__ import annotations
-
 import json
 import logging
 import os

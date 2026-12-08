@@ -6,8 +6,6 @@
 3. 远端声明上限严格施加在用户覆盖之后，未声明或探测失败时保留既有回退规则。
 """
 
-from __future__ import annotations
-
 import base64
 import io
 from contextlib import asynccontextmanager

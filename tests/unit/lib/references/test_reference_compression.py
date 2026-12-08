@@ -4,8 +4,6 @@
 生命周期与非回归透传。
 """
 
-from __future__ import annotations
-
 from io import BytesIO
 from pathlib import Path
 

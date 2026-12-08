@@ -6,8 +6,6 @@
 改回恢复后的项目名。
 """
 
-from __future__ import annotations
-
 import re
 from datetime import UTC, datetime
 

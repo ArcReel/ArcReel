@@ -1,7 +1,5 @@
 """Project adapter contracts for the shared presentation read model."""
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import json

@@ -1,7 +1,5 @@
 """验证 duration_presets 启发式表覆盖排行榜 Top-20 模型 + 未匹配回退。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.custom_provider.duration_presets import (

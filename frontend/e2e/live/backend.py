@@ -1,7 +1,5 @@
 """Run the production ASGI app and worker with deterministic local generation results."""
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import json

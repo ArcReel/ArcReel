@@ -1,7 +1,5 @@
 """自定义供应商视频能力合成函数（系统判定 ⊕ 用户覆盖）。"""
 
-from __future__ import annotations
-
 import logging
 
 import pytest

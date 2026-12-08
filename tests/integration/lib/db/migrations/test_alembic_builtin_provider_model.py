@@ -1,7 +1,5 @@
 """Alembic 迁移：新建内置供应商模型表，迁移后非隐藏的官方收录模型为启用，原先隐藏的 3 个 Agnes 旧模型为停用。"""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable
 from pathlib import Path

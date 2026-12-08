@@ -1,7 +1,5 @@
 """节点绑定名录上的读取原语：``fps`` 只读绑定各自读出的字面值。"""
 
-from __future__ import annotations
-
 from definition_factories import comfyui_endpoint_definition
 
 from arcreel_market_core.comfyui.bindings import fps_literals

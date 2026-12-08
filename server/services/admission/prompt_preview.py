@@ -11,8 +11,6 @@
 主体，最终文本复用参考视频请求投影与共享预览 renderer。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from dataclasses import dataclass, field, replace

@@ -6,8 +6,6 @@ Web ``PATCH /api/v1/projects/{name}`` 与 Agent ``patch_project(settings=...)`` 
 ``update_project_reconciling_episode_bindings`` 事务锁内原子提交。
 """
 
-from __future__ import annotations
-
 import logging
 import math
 from collections.abc import Callable, Mapping, Sequence

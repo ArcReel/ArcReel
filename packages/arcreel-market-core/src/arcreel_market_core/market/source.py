@@ -4,8 +4,6 @@
 不过）时不再跑逐文件规则。
 """
 
-from __future__ import annotations
-
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 

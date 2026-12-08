@@ -1,7 +1,5 @@
 """共享测试助手的隔离回归测试。"""
 
-from __future__ import annotations
-
 import subprocess
 import sys
 from pathlib import Path

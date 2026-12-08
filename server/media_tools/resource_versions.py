@@ -9,8 +9,6 @@
 - ``narration_audio``：旁白配音（ID 为分镜/单元 ID，自动走 typed restore 与在途 TTS 冲突检查）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging

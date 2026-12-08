@@ -3,8 +3,6 @@
 枚举是唯一真相源；前端联合类型与 profile 受控动作表都从它派生，这里守住派生结果没有漂移。
 """
 
-from __future__ import annotations
-
 import re
 from pathlib import Path
 

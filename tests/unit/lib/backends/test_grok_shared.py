@@ -1,7 +1,5 @@
 """lib/backends/grok_shared.py 测试：xAI 客户端工厂与 grok_should_retry 重试谓词。"""
 
-from __future__ import annotations
-
 import asyncio
 from unittest.mock import AsyncMock
 

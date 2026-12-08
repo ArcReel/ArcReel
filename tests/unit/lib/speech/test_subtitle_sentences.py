@@ -1,7 +1,5 @@
 """Sentence splitting and reading-unit weighting for subtitle drafts."""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.speech.subtitle_sentences import split_sentences, subtitle_reading_units

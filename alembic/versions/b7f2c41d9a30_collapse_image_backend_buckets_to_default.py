@@ -6,8 +6,6 @@ Create Date: 2026-08-02 20:10:00.000000
 
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 from typing import TypeGuard
 

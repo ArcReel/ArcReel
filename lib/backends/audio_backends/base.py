@@ -1,7 +1,5 @@
 """语音合成（TTS）服务层核心接口定义。"""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path

@@ -5,8 +5,6 @@ Web 路由与 Agent 工具共用这里的编排与结果形状；关联与账号
 结果只含状态事实，不含控制面密钥、中转对象或供应商的签名下载地址。
 """
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 from typing import Any, Literal

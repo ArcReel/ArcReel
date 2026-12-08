@@ -17,8 +17,6 @@ DB fixture 一律派生自唯一的 engine 构造点 `make_test_engine`：
   `create_all` 不同，故自建 engine。
 """
 
-from __future__ import annotations
-
 import asyncio
 import atexit
 import functools

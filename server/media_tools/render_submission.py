@@ -4,8 +4,6 @@ ArcReel Agent 等到任务终态拿到任务结果；外部 Agent 立即拿到�
 成片与剪映草稿的工具共用这一入口。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import Any
 

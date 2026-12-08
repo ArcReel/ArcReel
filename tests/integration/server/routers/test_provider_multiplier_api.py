@@ -1,7 +1,5 @@
 """供应商倍率接口：GET / PUT /api/v1/providers/{provider_id}/multiplier，以及通用配置接口对倍率键的拒绝，绑内存库。"""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 
 import pytest

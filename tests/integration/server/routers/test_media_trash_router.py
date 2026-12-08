@@ -1,7 +1,5 @@
 """宫格、尾帧与角色参考音频进项目回收站：删除成为删除记录，恢复时原位置空闲则回原位，被占用则换新名。"""
 
-from __future__ import annotations
-
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient

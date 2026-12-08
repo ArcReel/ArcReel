@@ -2,8 +2,6 @@
 Project data change detection and SSE fanout for workspace realtime updates.
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import hashlib

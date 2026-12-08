@@ -1,7 +1,5 @@
 """google 家族 Python 端点的路径覆盖：经 transport 层按请求名改写 google-genai SDK 发出的路径。"""
 
-from __future__ import annotations
-
 import contextlib
 from pathlib import Path
 from types import SimpleNamespace

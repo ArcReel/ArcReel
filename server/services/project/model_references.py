@@ -1,7 +1,5 @@
 """项目 ``project.json`` 里的模型引用：每个项目的模型设置字段各引用了哪个 ``provider/model``。"""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 

@@ -1,7 +1,5 @@
 """一集原文的首句与尾句，供创作者核对集的起止（分集规划摘要与「分集」视图共用）。"""
 
-from __future__ import annotations
-
 import re
 
 EDGE_SENTENCE_MAX_CHARS = 60

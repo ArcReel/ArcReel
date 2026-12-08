@@ -1,7 +1,5 @@
 """Before-images for a project operation, published before each participating write."""
 
-from __future__ import annotations
-
 import os
 import shutil
 import sqlite3

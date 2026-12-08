@@ -4,8 +4,6 @@
 默认模型被用户停用或被最低应用版本挡住时报错。迁移后用户看到的生成模型与升级前一致，升级前报错的仍报错。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

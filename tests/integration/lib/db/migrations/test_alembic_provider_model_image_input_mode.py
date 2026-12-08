@@ -1,7 +1,5 @@
 """Alembic 迁移测试：provider_model_image_input_mode（升级新增可空列、降级回退）。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """Alembic coverage for durable generation batches."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import sqlalchemy as sa

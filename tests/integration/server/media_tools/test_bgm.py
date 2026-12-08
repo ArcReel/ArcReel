@@ -1,7 +1,5 @@
 """get_timeline(view=bgm) 工具：列出项目里已上传的 BGM 供 edit_timeline 引用。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.bgm.service import BgmLibraryService

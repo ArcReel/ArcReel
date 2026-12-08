@@ -1,7 +1,5 @@
 """公开 custom endpoint skill 的 HTTP CLI 契约。"""
 
-from __future__ import annotations
-
 import json
 import os
 import subprocess

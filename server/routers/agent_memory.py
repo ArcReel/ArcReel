@@ -1,7 +1,5 @@
 """Agent 记忆的两根对称 REST 路由：用户记忆与项目记忆（含全文检索与索引重建）。"""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable
 from typing import Any

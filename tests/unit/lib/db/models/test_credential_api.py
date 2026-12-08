@@ -1,7 +1,5 @@
 """供应商凭证管理 API 测试。"""
 
-from __future__ import annotations
-
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 

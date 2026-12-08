@@ -1,7 +1,5 @@
 """分镜图与分镜视频的集范围批量：选目标、跳过项、整批准入与提交，落在真实项目目录与真实队列上。"""
 
-from __future__ import annotations
-
 import json
 from dataclasses import replace
 from pathlib import Path

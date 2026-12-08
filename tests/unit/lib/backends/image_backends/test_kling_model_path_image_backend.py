@@ -10,8 +10,6 @@
 - 内置装配（含两栖别名 kling-4.0-image → kling-4.0）、自定义供应商（含路径覆盖）与目录校验
 """
 
-from __future__ import annotations
-
 import base64
 from collections.abc import Generator
 from contextlib import contextmanager

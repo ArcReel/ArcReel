@@ -1,7 +1,5 @@
 """路径覆盖的校验、生效值与续跑比对标识。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast

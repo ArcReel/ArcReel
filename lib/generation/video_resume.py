@@ -4,8 +4,6 @@
 或用户对产物下载失败的任务发起「重试下载」。续跑执行器由应用装配处注入。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from typing import TYPE_CHECKING, Any, Protocol

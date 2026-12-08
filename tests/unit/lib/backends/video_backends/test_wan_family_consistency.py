@@ -11,8 +11,6 @@ image-to-video 续接语法、videoedit 模态排除的唯一判定入口；端�
 逐点单测无法发现，只有跨判定点的组合校验能发现。
 """
 
-from __future__ import annotations
-
 import itertools
 
 import pytest

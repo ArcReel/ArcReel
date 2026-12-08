@@ -1,7 +1,5 @@
 """本地全局资产库复用工具（严格限定为本地跨项目复用，绝不触碰供应商素材库上传，ADR 0114）。"""
 
-from __future__ import annotations
-
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt

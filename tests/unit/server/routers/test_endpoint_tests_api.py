@@ -3,8 +3,6 @@
 三者共用保存接口那一个校验器，因此错误码集一致——本文件用同一份非法定义打四个入口来锁住这一点。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json

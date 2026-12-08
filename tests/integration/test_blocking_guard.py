@@ -16,8 +16,6 @@
 - 永久豁免清单里的条目放行。不同会话范围的清单完整性由同目录的豁免测试覆盖。
 """
 
-from __future__ import annotations
-
 import re
 import subprocess
 import textwrap

@@ -1,7 +1,5 @@
 """inspect_images：经声明入口调用，断言结果信封里的结构化结果与图片内容块。"""
 
-from __future__ import annotations
-
 import io
 from pathlib import Path
 from typing import Any

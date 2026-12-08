@@ -4,8 +4,6 @@
 顶掉 backend 或账本就把这条判据换成了「替身被调用过」。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json

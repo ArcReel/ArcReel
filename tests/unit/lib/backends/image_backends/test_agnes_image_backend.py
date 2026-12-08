@@ -1,7 +1,5 @@
 """AgnesImageBackend 单元测试（capture_http() 捕获出站请求，单步同步 OpenAI 兼容端点）。"""
 
-from __future__ import annotations
-
 import asyncio
 import base64
 from collections.abc import Generator

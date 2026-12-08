@@ -4,8 +4,6 @@ Async generation task queue shared by WebUI and skills.
 Wraps TaskRepository with a module-level singleton pattern.
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import threading

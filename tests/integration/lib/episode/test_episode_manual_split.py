@@ -1,7 +1,5 @@
 """手工切分的服务命令：在真实的临时项目目录上只经公开命令验证账本、集文件与确认出口。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

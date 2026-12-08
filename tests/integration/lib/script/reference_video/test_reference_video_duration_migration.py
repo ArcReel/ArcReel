@@ -1,7 +1,5 @@
 """per-shot 时长 → unit 时长的存量迁移。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

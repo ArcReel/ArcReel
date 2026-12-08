@@ -5,8 +5,6 @@
 原客户端上的出站目的地校验（request event hook）与环境代理因此作用于改写后的请求。不注入时原客户端原样使用。
 """
 
-from __future__ import annotations
-
 from typing import Protocol, overload
 
 import httpx2

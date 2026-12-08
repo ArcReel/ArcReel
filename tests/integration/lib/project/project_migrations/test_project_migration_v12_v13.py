@@ -1,7 +1,5 @@
 """v12→v13：为旧视频版本记录补写类型化来源、无计划剧本按固定依据登记、迁移报告落盘。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

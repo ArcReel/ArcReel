@@ -17,8 +17,6 @@ rerun, so the runner completes its report when it finds the project current. Arc
 report and acknowledges it once the user confirms the import.
 """
 
-from __future__ import annotations
-
 import json
 import logging
 from collections import Counter

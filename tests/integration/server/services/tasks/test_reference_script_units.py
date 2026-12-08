@@ -1,7 +1,5 @@
 """Agent 能力载荷逐单元标注读取的正式视频单元：只读取剧本，单集损坏不拖垮整份能力查询。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

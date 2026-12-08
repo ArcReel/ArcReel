@@ -10,8 +10,6 @@
   否则加回的文件不被引用。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath

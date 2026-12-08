@@ -1,7 +1,5 @@
 """env_keys 模块集合不变量测试。"""
 
-from __future__ import annotations
-
 from lib.config.env_keys import (
     ANTHROPIC_ENV_KEYS,
     OTHER_PROVIDER_ENV_KEYS,

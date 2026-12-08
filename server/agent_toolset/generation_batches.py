@@ -1,7 +1,5 @@
 """生成批次、活跃任务、单任务控制与项目费用工具的声明。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, Exempt, ToolDeclaration
 from server.tool_runtime import (
     CancelTaskRequest,

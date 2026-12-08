@@ -1,7 +1,5 @@
 """输入数量类能力的生效上限：两侧取较小值，能力覆盖整维替换，路径不通时为不支持。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.backends.input_limits import InputLimit, effective_input_limit

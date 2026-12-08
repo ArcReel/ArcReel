@@ -9,8 +9,6 @@
 持久批次，立即返回。过期的产物不进批量。
 """
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any

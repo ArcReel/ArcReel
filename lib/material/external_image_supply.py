@@ -15,8 +15,6 @@
 3. 两者均未配置时在准入前与签发前明确报错阻断。明确不引入第三方图床。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import hmac

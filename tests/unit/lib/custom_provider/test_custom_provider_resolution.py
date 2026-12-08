@@ -1,7 +1,5 @@
 """测试 CustomProviderModel.endpoint 字段及 resolver 的 fail-loud 行为。"""
 
-from __future__ import annotations
-
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker

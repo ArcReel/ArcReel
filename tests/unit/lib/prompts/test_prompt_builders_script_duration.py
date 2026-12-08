@@ -1,7 +1,5 @@
 """script_plan prompt 的时长约束：档位文案、空集守卫与单集目标时长软约束的注入。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.prompts.prompt_builders_script import (

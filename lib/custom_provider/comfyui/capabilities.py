@@ -15,8 +15,6 @@ ComfyUI 端点的定义里没有 ``capabilities`` 节（``docs/adr/0082``）：�
 推导只读定义，不读库、不发请求，也不写回定义。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal

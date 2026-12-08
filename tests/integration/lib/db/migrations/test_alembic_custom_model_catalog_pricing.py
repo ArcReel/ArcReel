@@ -4,8 +4,6 @@
 默认分辨率与调用端点原样保留；新增供应商模型倍率（默认 1）与条目绑定。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable
 from pathlib import Path

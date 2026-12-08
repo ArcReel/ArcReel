@@ -1,7 +1,5 @@
 """剧情演绎项目缺 ``aspect_ratio``：分镜图依据按项目比例规则取 16:9，经整条迁移链升级后的制作状态。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

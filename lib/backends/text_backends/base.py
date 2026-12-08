@@ -1,7 +1,5 @@
 """文本生成服务层核心接口定义。"""
 
-from __future__ import annotations
-
 import inspect
 import json
 import logging

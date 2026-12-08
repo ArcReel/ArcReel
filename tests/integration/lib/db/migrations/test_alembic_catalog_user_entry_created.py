@@ -1,7 +1,5 @@
 """Alembic 迁移：用户条目表新增「用户新建」列，存量副本取假（都是改过官方条目产生的），降级时删除。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

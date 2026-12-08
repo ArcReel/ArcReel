@@ -1,7 +1,5 @@
 """High-value FakeEngineDriver top-level integration tests for Spec #4302 / Issue #4304."""
 
-from __future__ import annotations
-
 import asyncio
 from datetime import UTC
 from pathlib import Path

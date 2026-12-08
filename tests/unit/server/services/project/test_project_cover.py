@@ -1,7 +1,5 @@
 """项目封面选择器单测：验证 fallback 链的优先级与鲁棒性。"""
 
-from __future__ import annotations
-
 import os
 from pathlib import Path
 from unittest.mock import MagicMock

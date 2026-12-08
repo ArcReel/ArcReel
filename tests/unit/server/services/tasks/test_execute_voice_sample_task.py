@@ -1,8 +1,6 @@
 """execute_character_voice_sample_task 执行链单测：文本/音色显式必填、
 生成产物落盘 + 与上传同口径的时长/大小校验、resource_id 隔离命名空间、任务注册表。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

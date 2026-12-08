@@ -20,8 +20,6 @@
 被改动过时拒绝，账本更新前不能在它上面切分；清除之后的切分不改原文范围，不受限。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field

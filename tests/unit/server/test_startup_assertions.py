@@ -1,7 +1,5 @@
 """启动断言测试 — 父进程 env 不得含 provider 密钥，容器探测与 profile 同步日志正常。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.config.env_keys import PROVIDER_SECRET_KEYS

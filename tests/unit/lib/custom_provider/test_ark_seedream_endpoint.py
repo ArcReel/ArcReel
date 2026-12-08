@@ -4,8 +4,6 @@
 ``image`` 字段。参考图上限、尺寸推导与计量都与内置方舟后端同一份。
 """
 
-from __future__ import annotations
-
 import base64
 from functools import partial
 from pathlib import Path

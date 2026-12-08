@@ -1,7 +1,5 @@
 """Agent 工具测试共享的装配、替身与 helper；``fake_ctx`` 等 fixture 在 ``tests/integration/server/conftest.py``。"""
 
-from __future__ import annotations
-
 import json
 from dataclasses import replace
 from functools import partial

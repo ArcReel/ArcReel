@@ -2,8 +2,6 @@
 _get_or_create_audio_backend 缓存与自定义供应商路径 /
 compute_affected_fingerprints tts 分支 / 任务注册表。"""
 
-from __future__ import annotations
-
 import asyncio
 import copy
 import json

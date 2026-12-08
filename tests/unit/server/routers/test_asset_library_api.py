@@ -3,8 +3,6 @@
 只替换供应商网络边界：控制面请求经 capture_http() 拦截，断言实发主机、签名与请求体。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Generator
 

@@ -20,8 +20,6 @@ Create Date: 2026-11-04 18:00:00.000000
 降级把三个端点改回 ``ark-seedance``。降级后，升级期间提交的任务检查点里的新端点名不再被认得，续跑会被拒绝。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Sequence
 from datetime import datetime

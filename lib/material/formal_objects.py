@@ -26,8 +26,6 @@
 - 跨项目消费者：使用前 :func:`add_reference`，不再使用时 :func:`remove_reference`，整体消失时 :func:`release_holder`。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import json

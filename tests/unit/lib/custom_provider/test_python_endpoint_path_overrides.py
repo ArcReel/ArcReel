@@ -1,7 +1,5 @@
 """Python 端点的路径覆盖：经端点注册表构造调用通道，capture_http() 捕获 transport 层改写后的真实请求。"""
 
-from __future__ import annotations
-
 import base64
 from pathlib import Path
 from types import SimpleNamespace

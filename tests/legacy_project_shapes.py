@@ -5,8 +5,6 @@
 模拟已经升级过的安装。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 import zipfile

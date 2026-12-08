@@ -1,7 +1,5 @@
 """同一本体下的衍生名判重不区分大小写：衍生图落在 ``characters/derivatives/{本体}/{衍生}.png``。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

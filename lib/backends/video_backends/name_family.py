@@ -5,8 +5,6 @@ DashScope 的提示词上限按条目官方名与别名识别；对应不上条�
 条目由调用方给出时直接用它，否则按 API 模型名现查（docs/adr/0105）。
 """
 
-from __future__ import annotations
-
 import copy
 from collections.abc import Callable
 from types import EllipsisType

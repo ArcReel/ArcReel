@@ -5,8 +5,6 @@
 ``prepend_sys_path = .``）。
 """
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from contextlib import contextmanager
 

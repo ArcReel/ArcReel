@@ -6,8 +6,6 @@
 每个项目的账本、每集的剧本各只读一次。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any

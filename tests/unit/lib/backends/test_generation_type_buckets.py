@@ -1,7 +1,5 @@
 """内置模型的任务类型桶归属：直读目录快照与 backend 能力声明。"""
 
-from __future__ import annotations
-
 from lib.backends.generation_type_buckets import builtin_model_buckets
 from lib.catalog import query as catalog
 

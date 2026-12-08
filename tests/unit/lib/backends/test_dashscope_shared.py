@@ -1,7 +1,5 @@
 """lib.backends.dashscope_shared 纯函数单元测试（不打真实 HTTP）。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

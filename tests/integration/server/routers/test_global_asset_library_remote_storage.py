@@ -7,8 +7,6 @@
 不发出供应商 HTTP 请求。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import io

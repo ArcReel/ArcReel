@@ -1,7 +1,5 @@
 """Multi-engine AssistantService orchestration."""
 
-from __future__ import annotations
-
 import asyncio
 import copy
 import logging

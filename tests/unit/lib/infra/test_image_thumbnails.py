@@ -1,7 +1,5 @@
 """按需图片缩略图：宽度吸附、WebP 编码、原图回退与磁盘缓存。"""
 
-from __future__ import annotations
-
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor

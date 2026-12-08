@@ -4,8 +4,6 @@
 模型发现和连接测试端点。使用内存 SQLite 数据库。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Generator
 from dataclasses import replace

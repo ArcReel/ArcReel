@@ -1,7 +1,5 @@
 """assets namespace 注册到 MESSAGES。"""
 
-from __future__ import annotations
-
 from lib.i18n import MESSAGES, _
 
 

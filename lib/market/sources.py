@@ -5,8 +5,6 @@
 ``last_error``，保留上次成功的快照。同一源的并发刷新共享一次请求，但手动刷新不并入在途的自动刷新。网络请求期间不持有数据库会话。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Callable

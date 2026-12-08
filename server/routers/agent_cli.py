@@ -1,7 +1,5 @@
 """Agent CLI three-layer lifecycle REST API (status, explicit path, verified managed install, controlled update)."""
 
-from __future__ import annotations
-
 import asyncio
 from typing import Annotated, Literal
 

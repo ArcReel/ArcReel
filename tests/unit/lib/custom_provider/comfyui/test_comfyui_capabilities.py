@@ -1,7 +1,5 @@
 """从节点绑定推导能力位与参数约束：图绑定四位、音轨三形态、原生时长与固定维度。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

@@ -10,8 +10,6 @@
 ``raise_if_violated`` 再抛一次。同一任务里嵌套打开的 session 不算并发。
 """
 
-from __future__ import annotations
-
 import asyncio
 import re
 import weakref

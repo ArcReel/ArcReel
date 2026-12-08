@@ -15,8 +15,6 @@
 再与条目共同求值。多图主体子路径没有音轨字段，各端点均声明该路径无声。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Mapping

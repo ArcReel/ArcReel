@@ -19,8 +19,6 @@ Create Date: 2026-11-04 10:00:00.000000
 降级删除索引与列；退役连接仍保留，降级后按 ID 最小取当前连接，与迁移前的读取规则一致。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

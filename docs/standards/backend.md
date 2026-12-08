@@ -124,3 +124,11 @@ paths:
 不可信路径（用户或 Agent 能影响其中目录项的路径）分两步校验。打开前逐级拒绝符号链接，并把路径约束在数据根内，因为 `os.lstat` 会跟随中间目录的链接；打开后再用 `os.fstat` 与 `os.lstat` 比对 `st_dev` / `st_ino`。参考 `server/tool_runtime.py` 的 `_resolve_business_file` 与 `_read_business_file`，以及 `lib/artifacts/artifact_manifest.py` 对父目录身份的校验。做不到时在该平台拒绝操作。
 
 放行条件：路径由服务端自行生成，目录内不会出现外部写入的符号链接，例如 `lib/agent/profile_manifest.py` 的项目锁、服务端自己原子落盘的产物。这类路径只做预检即可。
+
+## 类型注解
+
+### 运行期会求值的注解，引用类型放在模块运行期作用域而非 `if TYPE_CHECKING:`
+
+项目基线为 Python 3.14+，PEP 649/749 已原生支持延迟求值注解，不再添加 `from __future__ import annotations`（由 ruff `TID251` 禁止 `"__future__.annotations"` 强制拦截）。原生延迟注解在运行期消费者（Pydantic `BaseModel` / `TypeAdapter`、FastAPI 路由参数与返回模型、SQLAlchemy `Mapped[...]`、`typing.get_type_hints` 等）实际读取注解时，会按模块运行期全局作用域求值表达式；若引用了躲在 `if TYPE_CHECKING:` 里的符号，导入阶段可能不暴露，到模型解析、OpenAPI 生成或映射配置时才触发 `NameError`。这类运行期求值注解涉及的类型应在模块顶层正常导入，并确保 `lint-imports` 契约全绿。
+
+仅用于静态检查、不会被运行期读取的注解可继续按需放在 `if TYPE_CHECKING:` 中以规避循环依赖。由 CI 宿主机系统 Python 3.12 裸执行的脚本（无 `uv` 环境）同样不得添加 `from __future__ import annotations`，且注解中不可出现 Python 3.12 导入期无法解析的前向引用。

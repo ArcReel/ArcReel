@@ -13,8 +13,6 @@
 现有计量表达不了。各型号接受哪些输入、时长与分辨率记在模型条目上，与本通道的声明两侧求值（docs/adr/0104）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from pathlib import Path

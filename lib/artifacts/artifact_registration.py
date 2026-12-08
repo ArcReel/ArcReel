@@ -4,8 +4,6 @@
 无法证明的替换则移除 claim，宁可判 missing 也不留下无据条目。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path

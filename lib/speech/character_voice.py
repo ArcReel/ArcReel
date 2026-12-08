@@ -8,8 +8,6 @@
 本模块是叶子模块（不依赖 lib 内任何其它模块），供 lib.config 及其上各层与 server 侧共同引用。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from typing import Literal, cast, get_args
 

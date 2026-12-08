@@ -1,7 +1,5 @@
 """文本调用端点的推理强度协议边界、三态求值与能力覆盖校验。"""
 
-from __future__ import annotations
-
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st

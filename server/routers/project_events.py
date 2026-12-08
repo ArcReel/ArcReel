@@ -2,8 +2,6 @@
 SSE stream for project data changes inside the workspace.
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import AsyncIterator

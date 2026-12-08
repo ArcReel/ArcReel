@@ -1,7 +1,5 @@
 """前端构建产物挂载行为测试（server/app.py 的 frontend_dist_dir 分支）。"""
 
-from __future__ import annotations
-
 import importlib
 from pathlib import Path
 

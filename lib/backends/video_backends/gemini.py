@@ -1,7 +1,5 @@
 """GeminiVideoBackend — 从 GeminiClient 提取的视频生成逻辑。"""
 
-from __future__ import annotations
-
 import asyncio
 import io
 import json

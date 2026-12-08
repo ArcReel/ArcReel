@@ -1,7 +1,5 @@
 """公开媒体文件响应的缓存头与条件请求（304）。"""
 
-from __future__ import annotations
-
 from email.utils import formatdate
 from pathlib import Path
 

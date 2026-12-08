@@ -11,8 +11,6 @@
 都不建任务；提交由调用方经批次入口完成。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace

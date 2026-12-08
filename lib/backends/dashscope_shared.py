@@ -12,8 +12,6 @@
 - safe_body_for_log — 日志白名单视图（避免 base64 图片或长 prompt 进日志）
 """
 
-from __future__ import annotations
-
 import logging
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path

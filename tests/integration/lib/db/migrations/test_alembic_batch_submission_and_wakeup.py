@@ -1,7 +1,5 @@
 """Alembic coverage for batch submission_state and agent_wakeup_deliveries."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import sqlalchemy as sa

@@ -7,8 +7,6 @@
 产物没能取回时也接不回原任务，只能重新生成。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import binascii

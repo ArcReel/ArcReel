@@ -1,7 +1,5 @@
 """市场源索引的读取口径：过索引 schema 才可用，旧客户端忽略未知可选字段与未知条目类型。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

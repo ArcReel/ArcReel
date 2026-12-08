@@ -3,8 +3,6 @@
 主动移除时按条目留存可恢复的结构快照。确认整份新剧本时，只归档被替换剧本、旧条目的文件及版本记录。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path

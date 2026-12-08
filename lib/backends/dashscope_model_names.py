@@ -1,7 +1,5 @@
 """百炼视频模型名称的家族、模态与别名归一化规则。"""
 
-from __future__ import annotations
-
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
