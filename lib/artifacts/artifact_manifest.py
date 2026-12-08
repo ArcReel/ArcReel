@@ -675,8 +675,14 @@ class InMemoryArtifactManifestAdapter:
             return True
 
 
-MANIFEST_READ_CACHE_PROJECT_LIMIT = 32
-"""Projects whose latest parsed Manifest stays cached in process, one snapshot each."""
+MANIFEST_READ_CACHE_PROJECT_LIMIT = 256
+"""Projects whose latest parsed Manifest stays cached in process, one snapshot each.
+
+The project list reads every project's Manifest in the same order on each call, so a
+limit below the project count evicts every entry before it is reused and the list
+reparses all Manifests every time. Keep it well above realistic project counts; a
+parsed Manifest costs little memory next to reparsing it.
+"""
 
 _MANIFEST_SETTLED_AGE_NS = 2_000_000_000
 """Age a Manifest change must have when read before its file identity alone proves it unchanged.
