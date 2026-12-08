@@ -14,31 +14,35 @@ ArcReel 1.0.0 introduces the unified API provider system, site-wide dual-plane b
 
 ArcReel 1.0.0 directly supports upgrading from **`v0.40.0` (project schema `v22` and database Alembic revision `e9a1c3f4d812` or newer known revisions)**. Earlier deployments—project directories or ZIP archives with `schema_version < 22` / missing `schema_version`, or databases predating `v0.40.0` / Alembic—are no longer migrated in place by 1.0.0:
 
-- When startup scanning, database pre-flight checks, or ZIP import encounters an incompatible project or pre-`v0.40.0` database, ArcReel rejects it **before mutating any file on disk or database state**, leaving the original directory, database, and ZIP archive untouched, and instructs you to upgrade through `v0.40.0` first.
+- **Non-destructive rejection**: if the database predates `v0.40.0` or lacks Alembic versioning, startup pre-flight refuses before any database write and leaves the database files untouched. When the database meets the `v0.40.0` baseline (and therefore upgrades normally at startup) while an individual project directory or uploaded ZIP archive is `< v22`, ArcReel refuses that project **before mutating any file inside it**, leaving the original directory and ZIP archive untouched with guidance to upgrade through `v0.40.0` first.
 - **Live deployments older than `v0.40.0`**: upgrade to and start ArcReel `v0.40.0` first, verify that the database reached `v0.40.0` (`e9a1c3f4d812`), every project migrated cleanly to `schema_version = 22`, and the workbench opens normally, then upgrade to 1.0.0.
 
 ### 1.2 Upgrading Offline Legacy Project ZIP Archives (`< v22`) {#offline-zip-upgrade}
 
 If you have offline `.zip` archives exported before `v0.40.0`, do not hand-edit `schema_version` inside `project.json`. Instead, run a temporary **isolated `v0.40.0` instance** to convert and re-export them without touching your 1.0.0 data root or database:
 
-1. **Start an isolated `v0.40.0` instance** with a dedicated temporary data directory, isolated database, free loopback port (for example `18000`), and an explicit temporary login password (default username `admin`):
+1. **Start an isolated `v0.40.0` instance** with a dedicated temporary data directory, isolated database, free loopback port (for example `18000`), and an explicit temporary login password (username `admin`):
    - **Docker**:
      ```bash
      mkdir -p /tmp/arcreel-v040-upgrade
      docker run --rm --name arcreel-v040-upgrade \
        -p 127.0.0.1:18000:1241 \
+       -e AUTH_USERNAME=admin \
        -e AUTH_PASSWORD=upgrade-temp-pass \
        -v /tmp/arcreel-v040-upgrade:/app/projects \
        arcreel/arcreel:0.40.0
      ```
-   - **From source**: check out the `v0.40.0` git tag in a separate directory, isolate both the data root and SQLite database, and disable `.env` loading so an existing `DATABASE_URL` cannot touch your production database:
+   - **From source**: check out the `v0.40.0` git tag in a separate directory, install dependencies and build the frontend (`frontend/dist`), then start in a clean environment (`env -i`) so parent-shell `DATABASE_URL`, `AUTH_USERNAME`, or provider API-key variables cannot leak into the temporary instance:
      ```bash
      mkdir -p /tmp/arcreel-v040-upgrade
-     PYTHON_DOTENV_DISABLED=1 \
-     ARCREEL_DATA_DIR=/tmp/arcreel-v040-upgrade \
-     DATABASE_URL=sqlite+aiosqlite:////tmp/arcreel-v040-upgrade/arcreel.db \
-     AUTH_PASSWORD=upgrade-temp-pass \
-     uv run uvicorn server.app:app --host 127.0.0.1 --port 18000
+     uv sync --frozen && pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build
+     env -i PATH="$PATH" HOME="$HOME" \
+       PYTHON_DOTENV_DISABLED=1 \
+       ARCREEL_DATA_DIR=/tmp/arcreel-v040-upgrade \
+       DATABASE_URL=sqlite+aiosqlite:////tmp/arcreel-v040-upgrade/arcreel.db \
+       AUTH_USERNAME=admin \
+       AUTH_PASSWORD=upgrade-temp-pass \
+       uv run uvicorn server.app:app --host 127.0.0.1 --port 18000
      ```
 2. **Import the legacy ZIP into `v0.40.0`**: open `http://127.0.0.1:18000`, sign in with `admin` / `upgrade-temp-pass`, use **Import Project** to upload the legacy `.zip`, wait for `v0.40.0` to migrate it to `schema_version = 22`, and verify that episodes, assets, and version history are intact.
 3. **Re-export a `v22` ZIP archive**: export the upgraded project from `v0.40.0`—use **Full archive** (`full`) to preserve version history, or **Current** (`current`) if you only need active files—and save the new `.zip`.

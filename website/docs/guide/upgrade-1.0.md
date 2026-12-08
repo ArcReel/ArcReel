@@ -14,31 +14,35 @@ ArcReel 1.0.0 完成了统一 API 供应商体系、全站双平面计费、多�
 
 ArcReel 1.0.0 直接兼容从 **`v0.40.0`（项目结构 `v22`，数据库 Alembic 基线 `e9a1c3f4d812` 及之后已知版本）** 升级。更早版本（项目 `schema_version < 22` / 缺少 `schema_version`，或数据库停留在 `v0.40.0` 之前 / 未纳入 Alembic 管理的旧库）不再在 1.0.0 中原地自动迁移：
 
-- 启动扫描、数据库迁移或导入 `< v22` 项目时，ArcReel 会在**修改磁盘与数据库中的任何数据之前**直接拒绝，保持原项目目录、数据库文件与 ZIP 归档完全不被改动，并提示先经 `v0.40.0` 升级。
+- **不兼容版本零破坏拒绝**：数据库停留在 `v0.40.0` 之前或未纳入 Alembic 管理时，启动预检会在任何写库操作前直接拒绝，保持原数据库文件完全不被改动；对于数据库已满足 `v0.40.0` 基线但包含 `< v22` 存量项目或导入 `< v22` ZIP 的场景，扫描与导入入口会在修改该项目的任何文件之前拒绝，保持原项目目录与 ZIP 归档完全不被改动（注：数据库满足基线时启动会照常先完成数据库升级，仅对不兼容项目单独阻断并提示先经 `v0.40.0` 升级）。
 - **当前运行版本低于 `v0.40.0` 的在线实例**：请先升级并启动一次 ArcReel `v0.40.0`，确认数据库已升级至 `v0.40.0`（`e9a1c3f4d812`）且所有项目均已自动迁移至 `schema_version = 22`、工作台可正常打开后，再升级到 1.0.0。
 
 ### 1.2 离线旧项目 ZIP 归档（`< v22`）升级步骤 {#offline-zip-upgrade}
 
 如果你手头有在 `v0.40.0` 之前导出的离线项目 `.zip` 归档，不要直接修改包内 `project.json` 的版本号；请使用**隔离的临时 `v0.40.0` 实例**完成一次中转导出，避免污染现有 1.0.0 数据目录与数据库：
 
-1. **准备独立临时目录、数据库与端口**：为临时 `v0.40.0` 实例创建空数据目录（或独立 Docker 数据卷），绑定与当前 1.0.0 不同的本机回环端口（例如 `18000`），并显式指定临时登录密码（默认账号 `admin`）：
+1. **准备独立临时目录、数据库与端口**：为临时 `v0.40.0` 实例创建空数据目录（或独立 Docker 数据卷），绑定与当前 1.0.0 不同的本机回环端口（例如 `18000`），并显式指定临时登录密码（账号 `admin`）：
    - **Docker 方式**：
      ```bash
      mkdir -p /tmp/arcreel-v040-upgrade
      docker run --rm --name arcreel-v040-upgrade \
        -p 127.0.0.1:18000:1241 \
+       -e AUTH_USERNAME=admin \
        -e AUTH_PASSWORD=upgrade-temp-pass \
        -v /tmp/arcreel-v040-upgrade:/app/projects \
        arcreel/arcreel:0.40.0
      ```
-   - **源码方式**：将仓库 `v0.40.0` 标签检出至独立临时目录，同时隔离数据根、SQLite 数据库并禁用 `.env` 回填（避免继承已有 `DATABASE_URL` 污染生产库）：
+   - **源码方式**：将仓库 `v0.40.0` 标签检出至独立临时目录，先安装依赖并构建前端产物（`frontend/dist`），再用干净环境变量启动（隔离数据根与 SQLite 数据库，避免父 shell 中的 `DATABASE_URL`、`AUTH_USERNAME` 或供应商密钥环境变量影响临时实例）：
      ```bash
      mkdir -p /tmp/arcreel-v040-upgrade
-     PYTHON_DOTENV_DISABLED=1 \
-     ARCREEL_DATA_DIR=/tmp/arcreel-v040-upgrade \
-     DATABASE_URL=sqlite+aiosqlite:////tmp/arcreel-v040-upgrade/arcreel.db \
-     AUTH_PASSWORD=upgrade-temp-pass \
-     uv run uvicorn server.app:app --host 127.0.0.1 --port 18000
+     uv sync --frozen && pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build
+     env -i PATH="$PATH" HOME="$HOME" \
+       PYTHON_DOTENV_DISABLED=1 \
+       ARCREEL_DATA_DIR=/tmp/arcreel-v040-upgrade \
+       DATABASE_URL=sqlite+aiosqlite:////tmp/arcreel-v040-upgrade/arcreel.db \
+       AUTH_USERNAME=admin \
+       AUTH_PASSWORD=upgrade-temp-pass \
+       uv run uvicorn server.app:app --host 127.0.0.1 --port 18000
      ```
 2. **在临时 `v0.40.0` 实例中导入旧 ZIP**：打开 `http://127.0.0.1:18000` 并使用 `admin` / `upgrade-temp-pass` 登录，通过「导入项目」上传旧版 `.zip` 归档，等待 `v0.40.0` 自动完成向 `schema_version = 22` 的迁移，并核对分集、素材与历史版本完整无误。
 3. **重新导出 `v22` ZIP 归档**：在临时 `v0.40.0` 实例中点击项目导出，建议选择「完整归档」（`full`，保留历史版本；若只需当前生效文件可选 `current`），将新生成的 `.zip` 保存到本地。
